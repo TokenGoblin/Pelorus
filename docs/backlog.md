@@ -1506,18 +1506,17 @@ follows.
   `button`, `select`, `textarea`, `meter` and `progress` a 10px squircle that
   authored CSS overrides. Not possible yet, because the thing itself does not
   exist in the engine:
-  - `outline` is not painted at all (no `:focus-visible` ring, so no rounded
-    one); when it is, it must follow the border shape (`outline-offset` adds
-    to the radii).
+  - ~~`outline` is not painted at all.~~ Done 2026-12-22, following the border
+    shape; every `outline-style` is drawn solid. `:focus-visible` still never
+    matches.
   - Form controls have no native rendering (no box for a checkbox, a caret, a
     select arrow); only their CSS box paints, now with soft corners.
   - Scrollbars and thumbs do not exist (`overflow` clips, never scrolls); the
     thumb and track are to be squircles when scrolling lands.
   - Text selection highlight rects do not exist (no selection model); the
     highlight, when it lands, should be a rounded rect per line box.
-  - `box-shadow`, `background-image`, `border-style` other than solid, and
-    `border-image` do not paint, so they cannot follow the shape yet; a future
-    shadow must be drawn from the same `RoundedRect`.
+  - `border-style` other than solid and `border-image` do not paint.
+    ~~`box-shadow`, `background-image`~~ do, from the same `RoundedRect`.
   - `layout.unimplemented` is switched on to get `corner-shape` out of stylo;
     it also enables `zoom` (applies correctly, pinned by a test), `contain`,
     counters, `user-select`, `mask-*` parse. None other changes a used value
@@ -1525,6 +1524,20 @@ follows.
   - Radii of an inline box piece are resolved against the piece, not the whole
     inline box, and a corner shared across line fragments is square on the cut
     edge (`box-decoration-break: slice` only).
+
+## Page effects (2026-12-22): what is approximated
+
+- **Gradient colour spaces.** `in oklab`, `in oklch` and the rest interpolate in sRGB. A
+  midpoint hint is two straight pieces, not the specified power curve.
+- **Opacity of an inline box** multiplies the colours it paints with instead of
+  grouping, and does not reach an inline-block inside it (`px_paint::build`).
+- **`-webkit-gradient()`** (the 2008 syntax) is not parsed by stylo here.
+- **`text-shadow`, `filter`, `backdrop-filter`, `mix-blend-mode`, `mask`, `clip-path`**
+  are not painted.
+- **GPU wire.** Gradients, shadows and opacity groups cross it as nothing, like
+  images. The software rasterizer, which the shell uses, draws them all.
+- **Shadows are blurred again on every frame.** Cheap for square boxes; a page of large
+  rounded shadows would want a cache.
 
 ## Phase 12 / 18 integration: live web in the shell (px-shell + px-net `browse`)
 
@@ -1589,7 +1602,7 @@ sites showed, none of it fixed here:
   frame (Phase 19 moves the loader off it). There is no image cache across loads.
 - **Background images.** `background-origin: content-box` and
   `background-clip: content-box` are treated as the padding box (padding is not in
-  `PaintStyle`); gradients are not painted (such a layer is skipped); a layer that
+  `PaintStyle`); a layer that
   expands to more than 20,000 tiles paints nothing; `background-attachment:
   fixed` scrolls like `scroll`; the canvas background image is placed against the
   whole canvas, not the root element's box.

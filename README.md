@@ -29,7 +29,7 @@ Rust is what reduces how often it has to save you. See `docs/build-spec.md` §4.
 5  Style                   ████████████████░░░░  80%
 6  Block/inline layout     ████████████████░░░░  78%
 7  Flex & grid             ██████████░░░░░░░░░░  50%
-8  Paint & compositing     ███████████████░░░░░  75%
+8  Paint & compositing     ████████████████░░░░  80%
 9  Text & input            ████████████░░░░░░░░  58%
 10 Script host (Boa)       ████████████░░░░░░░░  60%
 11 Bindings                ██████████░░░░░░░░░░  50%
@@ -42,14 +42,22 @@ Rust is what reduces how often it has to save you. See `docs/build-spec.md` §4.
 18 Chrome                  ████████████░░░░░░░░  60%
 19 Privacy                 ███░░░░░░░░░░░░░░░░░  15%
 20 Release engineering     ███░░░░░░░░░░░░░░░░░  15%
-21 MCP                     ██████░░░░░░░░░░░░░░  30%
+21 MCP                     ░░░░░░░░░░░░░░░░░░░░   0%
 22 Extensions              █░░░░░░░░░░░░░░░░░░░   5%
-OVERALL                    57%
+OVERALL                    56%
 ```
 Estimates by the maintainers, not measurements; a phase is only closed when its gate passes in CI on Windows and Linux.
 <!-- progress:end -->
 
 ## Status
+
+**What is left before it is an everyday browser, in order:
+[`docs/roadmap-to-daily-driver.md`](docs/roadmap-to-daily-driver.md).** The shell
+(`cargo run --release -p px-shell -- https://example.com`) opens real pages and draws
+static HTML and CSS. It runs no page script, has no forms, keeps no cookies between
+pages and is not sandboxed yet.
+
+The rest of this section was written at Phase 6 and describes that point.
 
 **Phases 0 through 5 are merged. Phase 6 — block and inline layout — passes its
 three gate items on branch `phase/06-layout`:** the WPT CSS2 reftest subset at a

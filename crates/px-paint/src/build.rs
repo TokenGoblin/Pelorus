@@ -4,11 +4,12 @@
 //!
 //! CSS 2.1 Appendix E, for what the engine has. Per stacking context (the root, and
 //! any element with `position` other than `static` and a `z-index` other than
-//! `auto`): 1 the context root's background and border, 2 child contexts with
+//! `auto`, and any with `opacity` below 1): 1 the context root's background and border, 2 child contexts with
 //! negative `z-index`, 3 in-flow non-positioned blocks' backgrounds and borders in
 //! tree order, 4 non-positioned floats, 5 inline content (text placeholders), 6
 //! positioned `z-index: auto` boxes and `z-index: 0` contexts in tree order, 7
-//! positive `z-index` contexts in z order, ties in tree order. A float and a
+//! positive `z-index` contexts in z order, ties in tree order, 8 the outlines of the
+//! context's boxes, over everything else in it (step 10 of Appendix E). A float and a
 //! positioned `z-index: auto` box are painted atomically as if they were contexts,
 //! but their positioned descendants belong to the enclosing real context.
 //!
@@ -17,9 +18,18 @@
 //! clipping ancestors; an absolutely positioned box escapes the clips between it
 //! and its containing block.
 //!
-//! Not done, and not approximated: `opacity` contexts, transforms, `outline`,
-//! `text-decoration`, shadows, background images. `position:
-//! sticky` counts as positioned. A page using them paints without them.
+//! Not done, and not approximated: transforms other than a translation (layout does
+//! those), `text-shadow`, filters, blend modes, masks. `position: sticky` counts as
+//! positioned. A page using them paints without them.
+//!
+//! # Opacity
+//!
+//! A context whose root has `opacity` below 1 is bracketed with
+//! [`Item::PushOpacity`] and [`Item::PopOpacity`] and so composited as one group; at
+//! 0 nothing of it is emitted. An *inline* box has no bracket: its pieces and its
+//! text sit among other boxes' on shared lines, so its alpha multiplies the
+//! colours it paints with. That differs from a group only where its own parts
+//! overlap, and an inline-block inside it is not faded.
 //!
 //! # Inline content
 //!
@@ -42,6 +52,11 @@
 //!   (border box by default; padding box). `content-box` is painted as
 //!   padding-box, because padding is not carried in [`px_css::paint::PaintStyle`]
 //!   yet. Nothing for a fully transparent colour. Alpha is passed through.
+//! - `background-image`: `url()` and gradient layers, see [`crate::imgpaint`].
+//! - `box-shadow`: an outer shadow under the box's background, an inset one over
+//!   its background and under its border, the first listed on top.
+//! - `outline`: a solid ring outside the border edge, whatever its style, with the
+//!   corners' radii grown to match.
 //! - Borders: one [`Item::Border`], sides in top, right, bottom, left order, when
 //!   any side is drawn with a width. `none` and `hidden` become width zero and
 //!   style `None`. Every other style (dashed, double, ...) is emitted as `Solid`
@@ -110,6 +125,8 @@ enum Op {
     Boxed(FragmentId),
     /// A line's text placeholder.
     Text(FragmentId),
+    /// A box's outline.
+    Outline(FragmentId),
 }
 
 /// A unit of Appendix E painting: a real stacking context, or a *pseudo* one (a
@@ -137,11 +154,16 @@ struct Unit {
     zero: Vec<usize>,
     /// Child contexts with positive `z-index` (step 7).
     positive: Vec<(i32, usize)>,
+    /// Outlines of this unit's boxes (step 10).
+    outlines: Vec<Op>,
+    /// The group alpha when the unit is an `opacity` context.
+    opacity: Option<u8>,
 }
 
 enum Job {
     Unit(usize),
     Ops(Vec<Op>),
+    EndGroup,
 }
 
 /// Per-fragment facts gathered once, top-down.
@@ -243,6 +265,7 @@ fn gather(
 fn build_units(tree: &FragmentTree, facts: &Facts, root: FragmentId) -> Vec<Unit> {
     let mut units: Vec<Unit> = vec![Unit::default()];
     units[0].root_box = facts.style[root.index()].map(|_| root);
+    let faded = |s: &PaintStyle| (s.opacity < 255).then_some(s.opacity);
     let mut contexts = vec![(0usize, root)];
     while let Some((real, ctx_root)) = contexts.pop() {
         // The flag marks an inline-block: a block-level fragment that is a child
@@ -258,6 +281,13 @@ fn build_units(tree: &FragmentTree, facts: &Facts, root: FragmentId) -> Vec<Unit
                 continue;
             };
             let mut kids_unit = carried;
+            if fragment.kind != FragmentKind::Line
+                && facts.style[id.index()].is_some_and(|s| s.outline.is_some())
+            {
+                // Collected with the real context: a float's outline is above the
+                // text beside it too.
+                units[real].outlines.push(Op::Outline(id));
+            }
             if fragment.kind == FragmentKind::Line {
                 // Inline boxes first, so their backgrounds and borders are under
                 // the text; they have no children of their own.
@@ -267,6 +297,9 @@ fn build_units(tree: &FragmentTree, facts: &Facts, root: FragmentId) -> Vec<Unit
                         .is_some_and(|k| matches!(k.kind, FragmentKind::Inline { .. }))
                     {
                         units[carried].inline.push(Op::Boxed(*kid));
+                        if facts.style[kid.index()].is_some_and(|s| s.outline.is_some()) {
+                            units[real].outlines.push(Op::Outline(*kid));
+                        }
                     }
                 }
                 units[carried].inline.push(Op::Text(id));
@@ -278,6 +311,21 @@ fn build_units(tree: &FragmentTree, facts: &Facts, root: FragmentId) -> Vec<Unit
                         stack.push((*kid, carried, true));
                     }
                 }
+                continue;
+            } else if let Some(s) = facts.style[id.index()]
+                && let Some(alpha) = faded(&s)
+                && !(s.positioned && s.z_index.is_some())
+            {
+                // A stacking context at the `z-index: 0` level, whatever kind of
+                // box it is.
+                let u = units.len();
+                units.push(Unit {
+                    root_box: Some(id),
+                    opacity: Some(alpha),
+                    ..Unit::default()
+                });
+                units[real].zero.push(u);
+                contexts.push((u, id));
                 continue;
             } else if atomic {
                 let u = units.len();
@@ -297,6 +345,7 @@ fn build_units(tree: &FragmentTree, facts: &Facts, root: FragmentId) -> Vec<Unit
                     let u = units.len();
                     units.push(Unit {
                         root_box: Some(id),
+                        opacity: faded(&s),
                         ..Unit::default()
                     });
                     match z {
@@ -347,11 +396,21 @@ fn emit(
     while let Some(job) = jobs.pop() {
         match job {
             Job::Ops(ops) => emit_ops(list, tree, facts, &ops, propagated, styles),
+            Job::EndGroup => list.push(Item::PopOpacity),
             Job::Unit(u) => {
                 let Some(unit) = units.get_mut(u).map(std::mem::take) else {
                     continue;
                 };
-                // Pushed last-first: step 7 is popped last.
+                match unit.opacity {
+                    Some(0) => continue,
+                    Some(alpha) => {
+                        list.push(Item::PushOpacity { alpha });
+                        jobs.push(Job::EndGroup);
+                    }
+                    None => {}
+                }
+                // Pushed last-first: the outlines are popped last.
+                jobs.push(Job::Ops(unit.outlines));
                 let mut positive = unit.positive;
                 positive.sort_by_key(|(z, _)| *z);
                 for (_, c) in positive.into_iter().rev() {
@@ -393,7 +452,7 @@ fn emit_ops(
 ) {
     let mut open: Vec<FragmentId> = Vec::new();
     for op in ops {
-        let (Op::Boxed(id) | Op::Text(id)) = *op;
+        let (Op::Boxed(id) | Op::Text(id) | Op::Outline(id)) = *op;
         let Some(fragment) = tree.get(id) else {
             continue;
         };
@@ -420,6 +479,11 @@ fn emit_ops(
         let rect = frag_rect(fragment);
         match *op {
             Op::Text(_) => emit_line(list, tree, facts, id, styles),
+            Op::Outline(_) => {
+                if let Some(style) = facts.style[id.index()].filter(|s| s.visible) {
+                    emit_outline(list, fragment, rect, &style, styles);
+                }
+            }
             Op::Boxed(_) => {
                 if facts.style[id.index()].is_none()
                     && let Some(fill) = fragment.fill
@@ -440,9 +504,30 @@ fn emit_ops(
                         FragmentKind::Inline { left, right } => (left, right),
                         _ => (true, true),
                     };
-                    let extras = image_items(list, fragment, rect, &style, skip_bg, styles);
-                    paint_box(list, rect, &style, skip_bg, (left, right), &extras.0);
-                    list.items.extend(extras.1);
+                    let mut style = style;
+                    if style.inline_box
+                        && let Some(n) = fragment.node
+                    {
+                        style = with_alpha(style, styles.inline_alpha(n));
+                    }
+                    let shadows = match fragment.node {
+                        Some(n) if style.has_shadows => px_css::paint::box_shadows(styles.dom, n),
+                        _ => Vec::new(),
+                    };
+                    let shape = shadow_edge(rect, &style, (left, right));
+                    push_shadows(list, &shadows, false, shape);
+                    let (mut layers, content) =
+                        image_items(list, fragment, rect, &style, skip_bg, styles);
+                    let mut inset = DisplayList::new();
+                    push_shadows(
+                        &mut inset,
+                        &shadows,
+                        true,
+                        shape.inset(border_widths(&style)),
+                    );
+                    layers.extend(inset.items);
+                    paint_box(list, rect, &style, skip_bg, (left, right), &layers);
+                    list.items.extend(content);
                 }
             }
         }
@@ -463,6 +548,102 @@ fn frag_rect(fragment: &px_layout::fragment::Fragment) -> Rect {
 
 fn border_widths(style: &PaintStyle) -> [Au; 4] {
     style.borders.map(|b| b.width)
+}
+
+/// `style` with the alpha of everything it paints itself multiplied by `alpha`.
+fn with_alpha(mut style: PaintStyle, alpha: u8) -> PaintStyle {
+    if alpha == 255 {
+        return style;
+    }
+    style.background = fade(style.background, alpha);
+    for b in &mut style.borders {
+        b.color = fade(b.color, alpha);
+    }
+    style
+}
+
+fn fade(mut c: Rgba, alpha: u8) -> Rgba {
+    c[3] = ((u32::from(c[3]) * u32::from(alpha) + 127) / 255) as u8;
+    c
+}
+
+/// The border box as the shape shadows and outlines follow, square corners
+/// included.
+fn shadow_edge(rect: Rect, style: &PaintStyle, owned: (bool, bool)) -> RoundedRect {
+    border_shape(rect, style, owned).unwrap_or(RoundedRect {
+        rect,
+        corners: [Corner::SQUARE_CORNER; 4],
+    })
+}
+
+/// The shadows that are (not) `inset`, bottom first. `edge` is the border box for
+/// an outer shadow and the padding box for an inset one.
+fn push_shadows(
+    list: &mut DisplayList,
+    shadows: &[px_css::paint::BoxShadow],
+    inset: bool,
+    edge: RoundedRect,
+) {
+    if edge.rect.width <= Au(0) || edge.rect.height <= Au(0) {
+        return;
+    }
+    for s in shadows.iter().rev().filter(|s| s.inset == inset) {
+        // An inset shadow is cast by the box's inside, which spread shrinks.
+        let spread = if inset {
+            s.spread.0.saturating_neg()
+        } else {
+            s.spread.0
+        };
+        let mut shape = edge.outset(Au(spread));
+        shape.rect.x = add(shape.rect.x, s.x);
+        shape.rect.y = add(shape.rect.y, s.y);
+        list.push(Item::Shadow {
+            shape,
+            edge,
+            blur: s.blur,
+            color: color(s.color),
+            inset,
+        });
+    }
+}
+
+fn emit_outline(
+    list: &mut DisplayList,
+    fragment: &px_layout::fragment::Fragment,
+    rect: Rect,
+    style: &PaintStyle,
+    styles: &Styles<'_, '_>,
+) {
+    let Some(o) = style.outline else { return };
+    let mut c = o.color;
+    if style.inline_box
+        && let Some(n) = fragment.node
+    {
+        c = fade(c, styles.inline_alpha(n));
+    }
+    let shape = shadow_edge(rect, style, (true, true))
+        .outset(o.offset)
+        .outset(o.width);
+    // A negative offset stops where the ring would close up.
+    if shape.rect.width < add(o.width, o.width) || shape.rect.height < add(o.width, o.width) {
+        return;
+    }
+    let side = BorderSide {
+        width: o.width,
+        style: BorderStyle::Solid,
+        color: color(c),
+    };
+    list.push(if shape.is_rounded() {
+        Item::RoundedBorder {
+            shape,
+            sides: [side; 4],
+        }
+    } else {
+        Item::Border {
+            rect: shape.rect,
+            sides: [side; 4],
+        }
+    });
 }
 
 fn resolve_radius(r: RadiusLen, basis: Au) -> Au {
@@ -561,79 +742,37 @@ pub fn build_with_images(
             rect: canvas,
             color: Color::WHITE,
         });
-        let (source, propagated) = canvas_background(arena, |n| paint_style(dom, n));
-        if let Some(bg) = source
-            && bg[3] > 0
-        {
-            list.push(Item::FillRect {
-                rect: canvas,
-                color: color(bg),
-            });
-        }
-        // The propagated element's image layers cover the whole canvas.
-        let canvas_images = if images.urls.is_empty() {
-            None
-        } else {
-            canvas_image_source(arena, |n| px_css::image_style::background_layers(dom, n))
-        };
-        if let Some((_, layers)) = &canvas_images {
-            let items = imgpaint::canvas_items(&mut list, canvas, layers, images);
+        // The propagated background, colour and image layers, covers the canvas.
+        let propagated = canvas_background(arena, |n| paint_style(dom, n));
+        if let Some(node) = propagated {
+            let bg = paint_style(dom, node).map_or([0; 4], |s| s.background);
+            if bg[3] > 0 {
+                list.push(Item::FillRect {
+                    rect: canvas,
+                    color: color(bg),
+                });
+            }
+            let layers = px_css::image_style::background_layers(dom, node);
+            let items = imgpaint::canvas_items(&mut list, canvas, &layers, images);
             list.items.extend(items);
         }
 
         let facts = gather(tree, root, |n| paint_style(dom, n));
         let units = build_units(tree, &facts, root);
         let style_of = |n| paint_style(dom, n);
-        let styles = Styles::new(
-            &style_of,
-            dom,
-            images,
-            canvas_images.as_ref().map(|(n, _)| *n),
-        );
+        let styles = Styles::new(&style_of, dom, images);
         emit(&mut list, tree, &facts, units, propagated, &styles);
     });
     list
 }
 
-/// The element whose `background-image` layers paint against the canvas, and its
-/// layers: the root element's when it has any, else the `<body>`'s when the root
-/// is `html` (the same rule as the colour, CSS Backgrounds 3 section 2.11.2).
-fn canvas_image_source(
-    arena: &Arena,
-    layers_of: impl Fn(NodeId) -> Vec<px_css::image_style::BgLayer>,
-) -> Option<(NodeId, Vec<px_css::image_style::BgLayer>)> {
-    let name_is = |id: NodeId, name: &str| {
-        arena
-            .get(id)
-            .and_then(|n| n.element_name())
-            .is_some_and(|q| q.local.as_ref() == name)
-    };
-    let is_element = |id: NodeId| arena.get(id).is_some_and(|n| n.element_name().is_some());
-    let root = arena
-        .children(arena.document())
-        .and_then(|k| k.into_iter().find(|k| is_element(*k)))?;
-    let l = layers_of(root);
-    if !l.is_empty() {
-        return Some((root, l));
-    }
-    if name_is(root, "html") {
-        let body = arena
-            .children(root)
-            .and_then(|k| k.into_iter().find(|k| name_is(*k, "body")))?;
-        let l = layers_of(body);
-        if !l.is_empty() {
-            return Some((body, l));
-        }
-    }
-    None
-}
-
-/// Which colour fills the canvas, and which node it was taken from (so that node
-/// does not paint it a second time).
+/// The element whose background paints the canvas instead of its own box: the root
+/// element when it has a background colour or image, else the `<body>` when the
+/// root is `html` and the body has one (CSS Backgrounds 3 section 2.11.2).
 fn canvas_background(
     arena: &Arena,
     style_of: impl Fn(NodeId) -> Option<PaintStyle>,
-) -> (Option<Rgba>, Option<NodeId>) {
+) -> Option<NodeId> {
     let name_is = |id: NodeId, name: &str| {
         arena
             .get(id)
@@ -641,26 +780,21 @@ fn canvas_background(
             .is_some_and(|q| q.local.as_ref() == name)
     };
     let is_element = |id: NodeId| arena.get(id).is_some_and(|n| n.element_name().is_some());
-    let Some(root) = arena
+    let has =
+        |id: NodeId| style_of(id).is_some_and(|s| s.background[3] > 0 || s.has_background_image);
+    let root = arena
         .children(arena.document())
-        .and_then(|k| k.into_iter().find(|k| is_element(*k)))
-    else {
-        return (None, None);
-    };
-    let root_bg = style_of(root).map(|s| s.background);
-    if root_bg.is_some_and(|c| c[3] > 0) {
-        return (root_bg, Some(root));
+        .and_then(|k| k.into_iter().find(|k| is_element(*k)))?;
+    if has(root) {
+        return Some(root);
     }
-    if name_is(root, "html")
-        && let Some(body) = arena
-            .children(root)
-            .and_then(|k| k.into_iter().find(|k| name_is(*k, "body")))
-        && let Some(bg) = style_of(body).map(|s| s.background)
-        && bg[3] > 0
-    {
-        return (Some(bg), Some(body));
+    if !name_is(root, "html") {
+        return None;
     }
-    (None, None)
+    arena
+        .children(root)
+        .and_then(|k| k.into_iter().find(|k| name_is(*k, "body")))
+        .filter(|b| has(*b))
 }
 
 fn paint_box(
@@ -737,14 +871,16 @@ fn image_items(
     styles: &Styles<'_, '_>,
 ) -> (Vec<Item>, Vec<Item>) {
     let images = styles.images;
-    let Some(node) = fragment.node.filter(|_| !images.is_empty()) else {
+    let Some(node) = fragment
+        .node
+        .filter(|_| style.has_background_image || !images.is_empty())
+    else {
         return (Vec::new(), Vec::new());
     };
     let owns_edges = !matches!(fragment.kind, FragmentKind::Inline { .. });
     let shape = border_shape(rect, style, (true, true)).filter(|_| owns_edges);
     let borders = border_widths(style);
-    let layers = if skip_background || images.urls.is_empty() || styles.canvas_images == Some(node)
-    {
+    let layers = if skip_background || !style.has_background_image {
         Vec::new()
     } else {
         let l = px_css::image_style::background_layers(styles.dom, node);
@@ -781,8 +917,6 @@ fn padding_box(rect: Rect, style: &PaintStyle) -> Rect {
 struct Styles<'a, 'd> {
     dom: px_css::view::Dom<'d>,
     images: &'a ImageSet,
-    /// The element whose image layers were painted against the canvas.
-    canvas_images: Option<NodeId>,
     of: &'a dyn Fn(NodeId) -> Option<PaintStyle>,
     memo: std::cell::RefCell<std::collections::BTreeMap<NodeId, Option<PaintStyle>>>,
     /// SVG pictures rendered again at their used size (ADR 051).
@@ -794,16 +928,33 @@ impl<'a, 'd> Styles<'a, 'd> {
         of: &'a dyn Fn(NodeId) -> Option<PaintStyle>,
         dom: px_css::view::Dom<'d>,
         images: &'a ImageSet,
-        canvas_images: Option<NodeId>,
     ) -> Self {
         Self {
             dom,
             images,
-            canvas_images,
             of,
             memo: std::cell::RefCell::new(std::collections::BTreeMap::new()),
             vectors: imgpaint::VectorCache::default(),
         }
+    }
+
+    /// The product of the `opacity` of `node` and its ancestors, as far up as they
+    /// are inline boxes: what the text and pieces of an inline box fade by.
+    fn inline_alpha(&self, node: NodeId) -> u8 {
+        let mut alpha = 255u32;
+        let mut at = Some(node);
+        while let Some(n) = at {
+            match self.get(n) {
+                Some(s) if s.inline_box => {
+                    alpha = (alpha * u32::from(s.opacity) + 127) / 255;
+                }
+                Some(_) => break,
+                // A text node, or something without a style.
+                None => {}
+            }
+            at = self.dom.arena().get(n).and_then(|x| x.parent());
+        }
+        alpha as u8
     }
 
     fn get(&self, node: NodeId) -> Option<PaintStyle> {
@@ -845,6 +996,8 @@ fn emit_line(
             Some(s) => (s.color, s.visible),
             None => (inherited.color, inherited.visible),
         };
+        let alpha = run.node.map_or(255, |n| styles.inline_alpha(n));
+        let rgba = fade(rgba, alpha);
         if !visible || rgba[3] == 0 {
             continue;
         }
@@ -866,6 +1019,7 @@ fn emit_line(
             let Some(c) = node.and_then(|n| styles.get(n)).map(|s| s.decoration_color) else {
                 return;
             };
+            let c = fade(c, alpha);
             if c[3] == 0 || run.deco.thickness <= Au(0) {
                 return;
             }

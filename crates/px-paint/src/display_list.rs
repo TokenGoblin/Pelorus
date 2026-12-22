@@ -225,6 +225,36 @@ impl RoundedRect {
             corners: c,
         }
     }
+
+    /// The same shape grown by `d` on every side, or shrunk for a negative `d`
+    /// (`box-shadow` spread, `outline-offset`). A square corner stays square; a
+    /// rounded one's radii change by `d`, never below zero.
+    #[must_use]
+    pub fn outset(self, d: Au) -> RoundedRect {
+        let grow = |v: Au| Au(v.0.saturating_add(d.0).max(0));
+        let twice = d.0.saturating_mul(2);
+        let side = |v: Au| Au(v.0.saturating_add(twice).max(0));
+        RoundedRect {
+            rect: Rect {
+                x: Au(self.rect.x.0.saturating_sub(d.0)),
+                y: Au(self.rect.y.0.saturating_sub(d.0)),
+                width: side(self.rect.width),
+                height: side(self.rect.height),
+            },
+            corners: self.corners.map(|c| {
+                if c.is_rounded() {
+                    Corner {
+                        rx: grow(c.rx),
+                        ry: grow(c.ry),
+                        ..c
+                    }
+                } else {
+                    c
+                }
+            }),
+        }
+        .clamped()
+    }
 }
 
 /// `floor(v * l / s)` for `0 <= v <= s`, `s > 0`; never above `v`.
@@ -274,6 +304,9 @@ pub enum ListError {
     BadImage,
     /// An [`Item::Image`] names an image the list does not have.
     ImageOutOfBounds,
+    /// Too many gradients, or an [`Item::Gradient`] naming one the list does not
+    /// have.
+    BadGradient,
 }
 
 impl std::fmt::Display for ListError {
@@ -284,6 +317,7 @@ impl std::fmt::Display for ListError {
             ListError::RunOutOfBounds => "glyph run outside the arena",
             ListError::BadImage => "malformed or too many images",
             ListError::ImageOutOfBounds => "image index outside the table",
+            ListError::BadGradient => "gradient index outside the table, or too many",
         })
     }
 }
@@ -319,6 +353,50 @@ pub enum ImageFilter {
     /// Bilinear when magnifying, a box filter when minifying, per axis.
     Smooth,
 }
+
+/// One colour stop of a [`GradientFill`]: `at` is in
+/// [`crate::gradient::UNIT`]ths of the gradient line (or of a turn).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct GradientStop {
+    pub at: i32,
+    pub color: Color,
+}
+
+/// Where the gradient line runs, in Au from the corner of the tile.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GradientGeometry {
+    Linear {
+        x0: i32,
+        y0: i32,
+        x1: i32,
+        y1: i32,
+    },
+    /// Radii are at least 1.
+    Radial {
+        cx: i32,
+        cy: i32,
+        rx: i32,
+        ry: i32,
+    },
+    /// `from` is the start angle in [`crate::gradient::UNIT`]ths of a turn,
+    /// clockwise from the top.
+    Conic {
+        cx: i32,
+        cy: i32,
+        from: i32,
+    },
+}
+
+/// A gradient sized for one tile: geometry and stops in position order.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GradientFill {
+    pub geometry: GradientGeometry,
+    pub stops: Vec<GradientStop>,
+    pub repeating: bool,
+}
+
+/// Most distinct gradient fills one list may carry.
+pub const MAX_GRADIENTS: usize = 4096;
 
 /// Most distinct images one list may carry.
 pub const MAX_IMAGES: usize = 1024;
@@ -383,6 +461,29 @@ pub enum Item {
         image: u32,
         filter: ImageFilter,
     },
+    /// Fill `rect` with gradient number `gradient` of [`DisplayList::gradients`],
+    /// whose geometry is relative to `rect`'s corner.
+    Gradient {
+        rect: Rect,
+        gradient: u32,
+    },
+    /// A `box-shadow`. `shape` casts it (already offset and spread) and `edge` is
+    /// the box's own edge: an outer shadow is drawn only outside `edge`, an
+    /// inset one only inside it, where `shape` does *not* cover. `blur` is the
+    /// CSS blur radius.
+    Shadow {
+        shape: RoundedRect,
+        edge: RoundedRect,
+        blur: Au,
+        color: Color,
+        inset: bool,
+    },
+    /// Everything until the matching [`Item::PopOpacity`] is one group, composited
+    /// with this alpha (`opacity`).
+    PushOpacity {
+        alpha: u8,
+    },
+    PopOpacity,
 }
 
 /// Items in paint order, back to front.
@@ -393,6 +494,9 @@ pub struct DisplayList {
     pub glyphs: Vec<PositionedGlyph>,
     /// The images [`Item::Image`] names, by index. At most [`MAX_IMAGES`].
     pub images: Vec<std::sync::Arc<ImageData>>,
+    /// The gradients [`Item::Gradient`] names, by index. At most
+    /// [`MAX_GRADIENTS`]. Behind `Arc` for the same reason as the images.
+    pub gradients: Vec<std::sync::Arc<GradientFill>>,
 }
 
 impl DisplayList {
@@ -460,6 +564,18 @@ impl DisplayList {
         u32::try_from(self.images.len() - 1).ok()
     }
 
+    /// Add a gradient to the list's table (an equal one already last in it is
+    /// reused) and return its index, or `None` when the table is full.
+    pub fn add_gradient(&mut self, fill: GradientFill) -> Option<u32> {
+        if self.gradients.last().is_none_or(|g| **g != fill) {
+            if self.gradients.len() >= MAX_GRADIENTS {
+                return None;
+            }
+            self.gradients.push(std::sync::Arc::new(fill));
+        }
+        u32::try_from(self.gradients.len() - 1).ok()
+    }
+
     /// The glyphs of a run, or `None` if the window is outside the arena.
     pub fn run_glyphs(&self, start: u32, len: u32) -> Option<&[PositionedGlyph]> {
         let start = usize::try_from(start).ok()?;
@@ -476,8 +592,14 @@ impl DisplayList {
         if self.images.len() > MAX_IMAGES || self.images.iter().any(|i| !i.is_well_formed()) {
             return Err(ListError::BadImage);
         }
+        if self.gradients.len() > MAX_GRADIENTS {
+            return Err(ListError::BadGradient);
+        }
         for item in &self.items {
             match item {
+                Item::Gradient { gradient, .. } if (*gradient as usize) >= self.gradients.len() => {
+                    return Err(ListError::BadGradient);
+                }
                 Item::GlyphRun { start, len, .. } => {
                     if *len > MAX_GLYPHS_PER_RUN {
                         return Err(ListError::RunTooLong);
@@ -495,21 +617,22 @@ impl DisplayList {
         Ok(())
     }
 
-    /// Clip nesting is balanced: every `PushClip` has its `PopClip`, and none is
-    /// popped before it is pushed. A rasterizer may assume this holds.
+    /// Clips and opacity groups are balanced and properly nested: every push has
+    /// its own kind of pop, and none is popped before it is pushed. A rasterizer
+    /// may assume this holds.
     pub fn clips_balanced(&self) -> bool {
-        let mut depth = 0usize;
+        // `true` for an opacity group, `false` for a clip.
+        let mut open = Vec::new();
         for item in &self.items {
             match item {
-                Item::PushClip { .. } | Item::PushRoundedClip { .. } => depth += 1,
-                Item::PopClip => match depth.checked_sub(1) {
-                    Some(d) => depth = d,
-                    None => return false,
-                },
+                Item::PushClip { .. } | Item::PushRoundedClip { .. } => open.push(false),
+                Item::PushOpacity { .. } => open.push(true),
+                Item::PopClip if open.pop() != Some(false) => return false,
+                Item::PopOpacity if open.pop() != Some(true) => return false,
                 _ => {}
             }
         }
-        depth == 0
+        open.is_empty()
     }
 }
 
@@ -643,6 +766,23 @@ mod tests {
         });
         l.push(Item::PopClip);
         assert!(l.clips_balanced());
+    }
+
+    #[test]
+    fn clips_and_opacity_groups_must_nest() {
+        let list = |items: Vec<Item>| DisplayList {
+            items,
+            ..DisplayList::default()
+        };
+        let clip = Item::PushClip { rect: r() };
+        let group = Item::PushOpacity { alpha: 9 };
+        let (pc, po) = (Item::PopClip, Item::PopOpacity);
+        assert!(list(vec![group, clip, pc, po]).clips_balanced());
+        assert!(!list(vec![group, clip, po, pc]).clips_balanced());
+        assert!(!list(vec![group, pc]).clips_balanced());
+        assert!(!list(vec![clip, po]).clips_balanced());
+        assert!(!list(vec![group]).clips_balanced());
+        assert!(!list(vec![po]).clips_balanced());
     }
 
     #[test]

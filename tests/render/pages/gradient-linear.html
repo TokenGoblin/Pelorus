@@ -1,0 +1,21 @@
+<!doctype html>
+<title>linear-gradient: angles, corners, stops, hints, repeating, prefixed</title>
+<style>
+body { margin: 10px; background: linear-gradient(#fff, #e8eefc) }
+.g { float: left; width: 180px; height: 80px; margin: 6px }
+.a { background: linear-gradient(red, blue) }
+.b { background: linear-gradient(to right, #0a7, #fd0 30%, #0a7) }
+.c { background: linear-gradient(to bottom right, black, white) }
+.d { background: linear-gradient(45deg, #06c 25%, #fff 25%, #fff 75%, #06c 75%) }
+.e { background: linear-gradient(to right, red, transparent), linear-gradient(#ff0, #0ff) }
+.f { background: repeating-linear-gradient(-45deg, #333 0 6px, #ccc 6px 12px) }
+.h { background: linear-gradient(90deg, #000, 20%, #fff) }
+.i { background: -webkit-linear-gradient(left, #000, #f80) }
+.j { background: linear-gradient(#08f, #08f) 10px 10px / 40px 20px no-repeat, #eee }
+.k { background: linear-gradient(90deg, #0004 1px, transparent 1px), linear-gradient(#0004 1px, transparent 1px); background-size: 16px 16px }
+.l { background: linear-gradient(.25turn, #909, #9f9); border-radius: 30px }
+.m { border: 8px solid #0005; background: linear-gradient(red, lime) padding-box }
+</style>
+<div class="g a"></div><div class="g b"></div><div class="g c"></div><div class="g d"></div>
+<div class="g e"></div><div class="g f"></div><div class="g h"></div><div class="g i"></div>
+<div class="g j"></div><div class="g k"></div><div class="g l"></div><div class="g m"></div>

@@ -95,7 +95,8 @@ pub(crate) struct InlineBox {
     pub text: TextStyle,
     /// Its resolved margin, border and padding.
     pub edges: Edges,
-    /// Whether anything is painted for it: a border or a background colour.
+    /// Whether anything is painted for it: a border, a background, a shadow or an
+    /// outline.
     pub decorated: bool,
     /// The start edge is not here: the box began in an earlier run, before a
     /// block-level box interrupted it (§9.2.1.1).

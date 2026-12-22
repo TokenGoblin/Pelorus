@@ -1,0 +1,20 @@
+<!doctype html>
+<title>opacity: groups, nesting, stacking order, inline boxes</title>
+<style>
+body { margin: 20px; font: 20px "Noto Sans" }
+.box { float: left; position: relative; width: 150px; height: 110px; margin: 12px; background: #eee }
+.box > div { position: absolute; width: 80px; height: 60px }
+.x { left: 10px; top: 10px; background: #d00 }
+.y { left: 50px; top: 40px; background: #00d }
+.half { opacity: .5 }
+.wide { clear: both; padding: 10px; background: #cde }
+</style>
+<div class="box"><div class="x"></div><div class="y"></div></div>
+<div class="box half"><div class="x"></div><div class="y"></div></div>
+<div class="box"><div class="x half"></div><div class="y half"></div></div>
+<div class="box half"><div class="x half"></div><div class="y"></div></div>
+<div class="box"><div style="opacity:0; left:0; top:0; background:#000"></div><div class="y" style="opacity:.99"></div></div>
+<div class="wide"><div class="half" style="margin-bottom:-14px; height:30px; background:#070"></div>
+<div style="background:#fc0">Under the faded box: it is a stacking context</div>
+<p>Plain, <span class="half">half <b style="opacity:.5">quarter</b></span>, plain <span style="opacity:.3; background:#c00; color:#fff">faded pill</span></p>
+<p class="half">A paragraph over <span style="background:#fff">white</span> at half</p></div>

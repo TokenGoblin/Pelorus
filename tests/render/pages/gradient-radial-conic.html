@@ -1,0 +1,21 @@
+<!doctype html>
+<title>radial-gradient sizes and positions, conic-gradient</title>
+<style>
+body { margin: 10px }
+.g { float: left; width: 180px; height: 100px; margin: 6px }
+.a { background: radial-gradient(red, blue) }
+.b { background: radial-gradient(circle, #ff0, #080) }
+.c { background: radial-gradient(circle closest-side, white, black) }
+.d { background: radial-gradient(closest-corner at 30% 40%, white, black) }
+.e { background: radial-gradient(farthest-side at 0 0, #0cf, #024) }
+.f { background: radial-gradient(30px at 40px 50px, #f00 50%, #0000 51%), #eee }
+.h { background: radial-gradient(60px 20px, #fa0, #0000) }
+.i { background: repeating-radial-gradient(circle, #fff 0 5px, #06c 5px 10px) }
+.j { background: conic-gradient(red, yellow, lime, aqua, blue, magenta, red) }
+.k { width: 100px; border-radius: 50%; background: conic-gradient(#0a7 0 35%, #fa0 0 60%, #ddd 0) }
+.l { background: conic-gradient(from 90deg at 25% 50%, #000, #fff) }
+.m { background: repeating-conic-gradient(#000 0 25%, #fff 0 50%) 0 0 / 20px 20px }
+</style>
+<div class="g a"></div><div class="g b"></div><div class="g c"></div><div class="g d"></div>
+<div class="g e"></div><div class="g f"></div><div class="g h"></div><div class="g i"></div>
+<div class="g j"></div><div class="g k"></div><div class="g l"></div><div class="g m"></div>

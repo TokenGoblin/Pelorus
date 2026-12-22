@@ -471,3 +471,97 @@ fn px_paint_deep_nesting_builds_without_overflowing_the_stack() {
     let len = worker.join().expect("no panic or overflow");
     assert!(len > 1);
 }
+
+/// The kinds of the items after the canvas, for tests about order.
+fn kinds(list: &DisplayList) -> Vec<&'static str> {
+    list.items[1..]
+        .iter()
+        .map(|i| match i {
+            Item::FillRect { .. } => "fill",
+            Item::Border { .. } => "border",
+            Item::Gradient { .. } => "gradient",
+            Item::Shadow { inset: false, .. } => "shadow",
+            Item::Shadow { inset: true, .. } => "inset",
+            Item::PushClip { .. } => "clip",
+            Item::PopClip => "unclip",
+            Item::PushOpacity { .. } => "group",
+            Item::PopOpacity => "ungroup",
+            _ => "other",
+        })
+        .collect()
+}
+
+#[test]
+fn shadows_sit_around_the_background_and_under_the_border() {
+    let list = list_for(
+        "<style>div { width: 9px; height: 9px; border: 1px solid; \
+         background: linear-gradient(red, blue) no-repeat #0f0; \
+         box-shadow: 1px 2px 3px 4px red, inset 0 0 5px blue, 7px 0 transparent }</style><div></div>",
+    );
+    assert_eq!(
+        kinds(&list),
+        [
+            "shadow", "fill", "clip", "gradient", "unclip", "inset", "border"
+        ],
+        "the transparent shadow is left out"
+    );
+    let Item::Shadow {
+        shape, edge, blur, ..
+    } = list.items[1]
+    else {
+        panic!("{:?}", list.items[1]);
+    };
+    assert_eq!(edge.rect, rect(0, 0, 11, 11));
+    assert_eq!(shape.rect, rect(-3, -2, 19, 19), "offset, then grown by 4");
+    assert_eq!(blur, px(3));
+}
+
+#[test]
+fn opacity_groups_a_stacking_context_and_zero_paints_nothing() {
+    let css = "<style>div { height: 9px; background: red }</style>";
+    let list = list_for(&format!(
+        "{css}<div style='opacity:.5'><div></div></div><div></div>"
+    ));
+    // The faded box is painted after the block that follows it.
+    assert_eq!(kinds(&list), ["fill", "group", "fill", "fill", "ungroup"]);
+    assert!(matches!(list.items[2], Item::PushOpacity { alpha: 128 }));
+    let list = list_for(&format!("{css}<div style='opacity:0'><div></div></div>"));
+    assert!(kinds(&list).is_empty());
+    let list = list_for(&format!("{css}<div style='opacity:1'></div>"));
+    assert_eq!(kinds(&list), ["fill"]);
+    // A clip outside a group and one inside it both nest.
+    let list = list_for(&format!(
+        "{css}<div style='overflow:hidden'><div style='opacity:.5; overflow:hidden'><div></div></div></div>"
+    ));
+    assert!(list.clips_balanced(), "{:?}", kinds(&list));
+}
+
+#[test]
+fn outlines_come_last_and_take_no_space() {
+    let list = list_for(
+        "<style>div { height: 9px; background: red }</style>\
+         <div style='outline: 2px solid blue; outline-offset: 3px'></div><div></div>",
+    );
+    assert_eq!(kinds(&list), ["fill", "fill", "border"]);
+    assert_eq!(list.items[2], fill(rect(0, 9, VIEWPORT, 9), rgb(255, 0, 0)));
+    let Item::Border { rect: r, .. } = list.items[3] else {
+        panic!("{:?}", list.items[3]);
+    };
+    assert_eq!(r, rect(-5, -5, VIEWPORT + 10, 19));
+}
+
+#[test]
+fn the_canvas_takes_one_elements_whole_background() {
+    // The root has an image and no colour: the body keeps its own background.
+    let list = list_for(
+        "<style>html { background: linear-gradient(red, blue) } \
+         body { background: #0f0; height: 5px }</style>",
+    );
+    assert_eq!(kinds(&list), ["clip", "gradient", "unclip", "fill"]);
+    assert_eq!(list.items[4], fill(rect(0, 0, VIEWPORT, 5), rgb(0, 255, 0)));
+    // Without one, the body's colour and image both go to the canvas, once.
+    let list = list_for(
+        "<style>body { background: linear-gradient(red, blue) #0f0; height: 5px }</style>",
+    );
+    assert_eq!(kinds(&list), ["fill", "clip", "gradient", "unclip"]);
+}

@@ -482,8 +482,10 @@ fn background_urls(arena: &px_dom::Arena, root: &px_css::view::StyleRoot) -> Vec
         let mut out = Vec::new();
         for id in arena.descendants(arena.document()) {
             for layer in px_css::image_style::background_layers(dom, id) {
-                if seen.insert(layer.url.clone()) {
-                    out.push(layer.url);
+                if let Some(url) = layer.url()
+                    && seen.insert(url.to_string())
+                {
+                    out.push(url.to_string());
                 }
             }
         }
@@ -670,11 +672,19 @@ impl Laid {
                 | Item::TextRun { rect, .. }
                 | Item::Border { rect, .. }
                 | Item::Image { rect, .. }
+                | Item::Gradient { rect, .. }
                 | Item::PushClip { rect } => rect.y = shift(rect.y),
                 Item::FillRoundedRect { shape, .. }
                 | Item::RoundedBorder { shape, .. }
                 | Item::PushRoundedClip { shape } => shape.rect.y = shift(shape.rect.y),
-                Item::GlyphRun { .. } | Item::PopClip => {}
+                Item::Shadow { shape, edge, .. } => {
+                    shape.rect.y = shift(shape.rect.y);
+                    edge.rect.y = shift(edge.rect.y);
+                }
+                Item::GlyphRun { .. }
+                | Item::PopClip
+                | Item::PushOpacity { .. }
+                | Item::PopOpacity => {}
             }
         }
         for g in &mut list.glyphs {

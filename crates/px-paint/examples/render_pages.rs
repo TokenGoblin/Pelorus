@@ -204,10 +204,11 @@ fn pictures(
         }
         for id in arena.descendants(arena.document()) {
             for layer in px_css::image_style::background_layers(dom, id) {
-                if let Some(rel) = layer.url.strip_prefix("https://corpus.invalid/")
+                if let Some(url) = layer.url()
+                    && let Some(rel) = url.strip_prefix("https://corpus.invalid/")
                     && let Some(img) = picture(page, rel)
                 {
-                    set.urls.insert(layer.url, img);
+                    set.urls.insert(url.to_string(), img);
                 }
             }
         }

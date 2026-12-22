@@ -38,6 +38,7 @@ pub mod element;
 pub mod engine;
 pub mod font_face;
 pub mod generated;
+pub mod gradient;
 pub mod hints;
 pub mod image_style;
 pub mod paint;

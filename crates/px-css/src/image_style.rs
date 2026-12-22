@@ -1,9 +1,9 @@
 //! The slice of computed style that raster images read, as plain data.
 //!
 //! Like [`crate::paint`], this converts stylo's types once so that `px-layout`
-//! and `px-paint` name none of them: `background-image` (only `url()` layers; a
-//! gradient or `none` layer is an empty layer, so a later layer's
-//! number still lines up), `background-size`, `-position`, `-repeat`,
+//! and `px-paint` name none of them: `background-image` (`url()` and gradient
+//! layers; a `none` layer is omitted, its neighbours keep their own values),
+//! `background-size`, `-position`, `-repeat`,
 //! `-origin` and `-clip`, and for replaced elements `object-fit`,
 //! `object-position` and the padding that separates the content box from the
 //! border box.
@@ -18,6 +18,7 @@ use px_dom::NodeId;
 use style::properties::ComputedValues;
 use style::values::computed::Length;
 
+use crate::gradient::Gradient;
 use crate::view::Dom;
 
 /// `abs + pct * basis / 2^20`.
@@ -40,7 +41,7 @@ impl LenPct {
     }
 }
 
-fn len_pct(lp: &style::values::computed::LengthPercentage) -> LenPct {
+pub(crate) fn len_pct(lp: &style::values::computed::LengthPercentage) -> LenPct {
     let abs = lp.resolve(Length::new(0.0)).to_i32_au();
     let slope = i64::from(lp.resolve(Length::from(Au(1 << 20))).to_i32_au()) - i64::from(abs);
     LenPct {
@@ -81,12 +82,19 @@ pub enum RefBox {
     Content,
 }
 
-/// One background layer that is a `url()` image.
+/// What a background layer draws.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct BgLayer {
+pub enum BgImage {
     /// The absolute URL when the stylesheet's base made one, else the string as
     /// written.
-    pub url: String,
+    Url(String),
+    Gradient(Gradient),
+}
+
+/// One background layer that has an image.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BgLayer {
+    pub image: BgImage,
     pub size: BgSize,
     pub pos_x: LenPct,
     pub pos_y: LenPct,
@@ -96,6 +104,17 @@ pub struct BgLayer {
     pub clip: RefBox,
     /// `image-rendering` asks for no smoothing (`pixelated`, `crisp-edges`).
     pub nearest: bool,
+}
+
+impl BgLayer {
+    /// The URL of a `url()` layer.
+    #[must_use]
+    pub fn url(&self) -> Option<&str> {
+        match &self.image {
+            BgImage::Url(u) => Some(u),
+            BgImage::Gradient(_) => None,
+        }
+    }
 }
 
 /// `object-fit`.
@@ -146,10 +165,10 @@ fn repeat_of(k: style::values::specified::background::BackgroundRepeatKeyword) -
     }
 }
 
-/// The `url()` layers of `style`'s `background-image`, top layer first, each with
+/// The image layers of `style`'s `background-image`, top layer first, each with
 /// the property values the CSS Backgrounds 3 section 2 repetition rule gives it
-/// (a shorter list repeats). A layer that is `none` or a gradient is omitted: it
-/// paints nothing here, and a layer's neighbours keep their own values.
+/// (a shorter list repeats). A layer that is `none` is omitted: it paints nothing,
+/// and its neighbours keep their own values.
 #[must_use]
 pub fn background_layers_of(style: &ComputedValues) -> Vec<BgLayer> {
     use style::values::computed::background::BackgroundSize;
@@ -160,8 +179,13 @@ pub fn background_layers_of(style: &ComputedValues) -> Vec<BgLayer> {
     let images = &bg.background_image.0;
     let mut out = Vec::new();
     for (i, image) in images.iter().enumerate() {
-        let GenericImage::Url(u) = image else {
-            continue;
+        let image = match image {
+            GenericImage::Url(u) => BgImage::Url(url_of(u)),
+            GenericImage::Gradient(g) => match crate::gradient::gradient_of(style, g) {
+                Some(g) => BgImage::Gradient(g),
+                None => continue,
+            },
+            _ => continue,
         };
         let at = |n: usize| i % n.max(1);
         let size = match bg.background_size.0.get(at(bg.background_size.0.len())) {
@@ -210,7 +234,7 @@ pub fn background_layers_of(style: &ComputedValues) -> Vec<BgLayer> {
             }
         };
         out.push(BgLayer {
-            url: url_of(u),
+            image,
             size,
             pos_x: px,
             pos_y: py,
@@ -255,7 +279,7 @@ pub fn replaced_style_of(style: &ComputedValues) -> ReplacedStyle {
     }
 }
 
-/// The `url()` background layers of `node`, if it is a styled element.
+/// The background image layers of `node`, if it is a styled element.
 #[must_use]
 pub fn background_layers(dom: Dom<'_>, node: NodeId) -> Vec<BgLayer> {
     let Some(view) = dom.node(node) else {
