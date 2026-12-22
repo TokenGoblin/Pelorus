@@ -16,6 +16,7 @@
 
 pub mod address;
 pub mod chrome;
+pub mod edit;
 pub mod geom;
 pub mod input;
 pub mod layout;
