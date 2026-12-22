@@ -667,16 +667,11 @@ impl<'a> selectors::Element for StyleElement<'a> {
 
     /// Pseudo-classes that need more than the selector engine can see.
     ///
-    /// **Phase 5 answers only the structural ones and returns `false` for the
-    /// rest, and that is a real limitation rather than a stub.** `:hover`,
-    /// `:focus`, `:active` and friends are driven by `ElementState`, which is
-    /// input state this engine does not have yet — there is no event loop before
-    /// Phase 13. Returning `false` means such a rule does not apply, which is
-    /// the same thing the user sees before they interact with the page.
-    ///
-    /// It is listed in the phase report rather than left to be discovered: a
-    /// stylesheet that styles `a:hover` will compute the un-hovered style, and
-    /// that is correct until there is a pointer.
+    /// Links are read from the element. What a control is or holds, and what has the
+    /// keyboard, is `ElementState` (see [`crate::controls`]): the same flags stylo's
+    /// own style sharing compares, so two elements never share a style across them.
+    /// `:hover`, `:active` and `:target` have no flag set by anything yet and never
+    /// match, which is what the reader of an untouched page sees.
     fn match_non_ts_pseudo_class(
         &self,
         pc: &<Self::Impl as selectors::parser::SelectorImpl>::NonTSPseudoClass,
@@ -695,7 +690,17 @@ impl<'a> selectors::Element for StyleElement<'a> {
             // engine answers them itself through `is_root`, `is_empty` and the
             // sibling accessors above. Reaching for `P::Root` here is the
             // natural mistake and does not compile, which is the good outcome.
-            _ => false,
+            //
+            // Whatever nobody can write in.
+            P::ReadOnly => {
+                !style::dom::TElement::state(self).intersects(stylo_dom::ElementState::READWRITE)
+            }
+            // An element with a dash in its name is defined by a script, if at all.
+            P::Defined => !style::dom::TElement::local_name(self).contains('-'),
+            _ => {
+                let flag = pc.state_flag();
+                !flag.is_empty() && style::dom::TElement::state(self).intersects(flag)
+            }
         }
     }
 

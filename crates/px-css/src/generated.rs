@@ -34,10 +34,12 @@
 
 use std::collections::BTreeMap;
 
+use px_dom::form::Forms;
 use px_dom::{Arena, NodeData, NodeId};
 use style::properties::ComputedValues;
 use style::servo_arc::Arc;
 
+use crate::controls::{Focus, States};
 use crate::dom::StyleElement;
 use crate::engine::StyleEngine;
 use crate::view::{Dom, StyleRoot};
@@ -105,10 +107,28 @@ impl StyleEngine {
     /// earlier call, resolves style, then inserts `<px-before>`, `<px-after>`
     /// and `<px-marker>` elements and styles them. `None` if the document has no
     /// root element.
+    ///
+    /// The controls of the document are as its markup leaves them, and nothing has the
+    /// keyboard; [`Self::style_document_with`] is for a page somebody is using.
     pub fn style_document(&self, arena: &mut Arena) -> Option<StyleRoot> {
         strip_generated(arena);
-        let mut root = self.style_root_for(arena);
+        let forms = Forms::read(arena, &[]);
+        self.style_document_with(arena, &forms, None)
+    }
+
+    /// [`Self::style_document`], with these controls and this focus.
+    pub fn style_document_with(
+        &self,
+        arena: &mut Arena,
+        forms: &Forms,
+        focus: Option<Focus>,
+    ) -> Option<StyleRoot> {
+        strip_generated(arena);
+        let states = States::of(arena, forms, focus);
+        let mut root = self.style_root_for(arena).with_states(states);
         self.resolve(arena, &root)?;
+        let placeholders = self.placeholders(arena, &root, forms);
+        root.set_placeholders(placeholders);
 
         let plan = crate::view::with_dom(arena, &root, |dom| Planner::new(self, dom).run())?;
         if plan.is_empty() {

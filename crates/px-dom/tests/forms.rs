@@ -28,7 +28,7 @@ impl Page {
                     })
                 })
             })
-            .unwrap_or_else(|| panic!("no #{id}"))
+            .expect("an element with that id")
     }
 
     fn sent(&self, form: &str, button: Option<&str>) -> String {
