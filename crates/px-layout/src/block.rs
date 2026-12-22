@@ -546,6 +546,9 @@ pub fn layout_document_in(
         },
     ];
 
+    // Buttons, with the height their content took and how far it was moved down.
+    let mut centred: Vec<(FragmentId, Au, Au)> = Vec::new();
+
     let viewport_overflow = px_css::view::with_dom(arena, root, |dom| {
         crate::scroll::viewport_overflow(arena, dom)
     })?;
@@ -661,6 +664,7 @@ pub fn layout_document_in(
                             node: n,
                             style: &style,
                             containing,
+                            containing_block: None,
                             surround: (
                                 resolved.border.inline_sum() + resolved.padding.inline_sum(),
                                 resolved.border.block_sum() + resolved.padding.block_sum(),
@@ -669,6 +673,9 @@ pub fn layout_document_in(
                             height_bounds: (hb.min, hb.max),
                         })
                     });
+                    // A button is as wide as what it says, whatever its `display`
+                    // (HTML section 15.5.3).
+                    let button = is_button(arena, node);
                     let content_inline = if let Some(f) = &forced {
                         f.content_inline
                     } else if let Some(p) = &table_plan {
@@ -712,7 +719,10 @@ pub fn layout_document_in(
                                     _ => available,
                                 }
                             }
-                            _ if (side.is_some() || is_inline_grid(&style) || inline_block)
+                            _ if (side.is_some()
+                                || is_inline_grid(&style)
+                                || inline_block
+                                || button)
                                 && definite_inline_size(&style, Some(containing), Au(0))
                                     .is_none() =>
                             {
@@ -785,6 +795,11 @@ pub fn layout_document_in(
                         ),
                     ));
                     if let Some(f) = tree.get_mut(fragment) {
+                        f.baseline = replaced_size
+                            .and_then(|(_, h)| crate::control::baseline(node, &style, h))
+                            .map_or(Au(0), |b| {
+                                b + resolved.border.block_start + resolved.padding.block_start
+                            });
                         f.node = match &table_plan {
                             Some(p) => p.node,
                             None => Some(node),
@@ -1710,6 +1725,15 @@ pub fn layout_document_in(
                     }
 
                     tree.set_children(fragment, &kids);
+                    if tree
+                        .get(fragment)
+                        .and_then(|f| f.node)
+                        .is_some_and(|n| is_button(arena, n))
+                    {
+                        let spare = crate::control::centred(content, cursor).max(Au(0));
+                        shift_children(&mut tree, fragment, spare);
+                        centred.push((fragment, surround + cursor, spare));
+                    }
                     if let Some(f) = tree.get_mut(fragment) {
                         // A specified `height` wins; `auto` takes the content's
                         // block size (§10.6.3). Either way the box's own border
@@ -1721,6 +1745,13 @@ pub fn layout_document_in(
             }
         }
     })?;
+
+    // A button its container made taller has its content in the middle still.
+    for (button, taken, had) in centred {
+        let height = tree.get(button).map_or(Au(0), |f| f.size.block);
+        let spare = crate::control::centred(height, taken).max(Au(0));
+        shift_children(&mut tree, button, spare - had);
+    }
 
     make_offsets_absolute(&mut tree);
     apply_relative(&mut tree, &tables);
@@ -2079,6 +2110,26 @@ fn make_offsets_absolute(tree: &mut FragmentTree) {
     }
 }
 
+/// Whether `node` is a `<button>` that is not laid out as a container of another kind.
+fn is_button(arena: &Arena, node: NodeId) -> bool {
+    arena
+        .get(node)
+        .and_then(px_dom::Node::element_name)
+        .is_some_and(|q| &*q.ns == "http://www.w3.org/1999/xhtml" && &*q.local == "button")
+}
+
+/// Move what is directly in a box down by `by`.
+fn shift_children(tree: &mut FragmentTree, parent: FragmentId, by: Au) {
+    if by == Au(0) {
+        return;
+    }
+    for kid in tree.children(parent).to_vec() {
+        if let Some(f) = tree.get_mut(kid) {
+            f.block_offset += by;
+        }
+    }
+}
+
 /// The first element in the document, which is `<html>` for a parsed page.
 fn first_element(arena: &Arena) -> Option<NodeId> {
     let document = arena.document();
@@ -2244,6 +2295,8 @@ fn atomic_baseline(tree: &FragmentTree, root: FragmentId, clips: bool) -> Option
         };
         match f.kind {
             FragmentKind::Line => last = Some(here + f.baseline),
+            // A form control's own.
+            FragmentKind::Block if id == root && f.baseline != Au(0) => return Some(f.baseline),
             FragmentKind::Block | FragmentKind::AnonymousBlock => {
                 for kid in tree.children(id).iter().rev() {
                     stack.push((*kid, here));
@@ -2601,7 +2654,7 @@ fn float_side(style: &ComputedValues) -> Option<crate::float::FloatSide> {
 fn partition_content(dom: px_css::view::Dom<'_>, arena: &Arena, node: NodeId) -> Vec<Content> {
     // A replaced element's children are not rendered content (an inline `<svg>`
     // is drawn as a picture; what is inside it is that picture's business).
-    if crate::replaced::has_picture(node) {
+    if crate::replaced::is_replaced(node) {
         return Vec::new();
     }
     partition_nodes(dom, arena, node, children_in_order(arena, node))
@@ -3200,6 +3253,7 @@ fn intrinsic_walk(
                         node: arena_node,
                         style: &style,
                         containing: Au(0),
+                        containing_block: None,
                         surround: (
                             edges.border.inline_sum() + edges.padding.inline_sum(),
                             edges.border.block_sum() + edges.padding.block_sum(),

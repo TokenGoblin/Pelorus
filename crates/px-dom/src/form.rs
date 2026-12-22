@@ -125,6 +125,8 @@ struct Overrides {
 pub struct Control {
     pub node: NodeId,
     pub kind: Kind,
+    /// An `<input>`: if it is a button, its text is [`Control::label`] and not its content.
+    pub is_input: bool,
     pub name: String,
     /// The form it belongs to.
     pub form: Option<NodeId>,
@@ -1278,6 +1280,7 @@ fn new_control(
     let mut c = Control {
         node: id,
         kind,
+        is_input: element == "input",
         name: own("name").unwrap_or_default(),
         form: None,
         disabled: has("disabled") || up.disabled,
