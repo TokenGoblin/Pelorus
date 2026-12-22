@@ -86,7 +86,7 @@ use px_websec::referrer::{self, ReferrerPolicy};
 use px_websec::{coop, frame, mixed, sri};
 
 use crate::coding;
-use crate::cookie::{Cookie, Jar};
+use crate::cookie::{Asker, Cookie, Jar};
 use crate::fetch::{FetchError, RequestSpec};
 use crate::hsts::PreloadList;
 use crate::partition::{Origin as NetOrigin, PartitionKey};
@@ -289,6 +289,12 @@ pub struct FetchContext {
     pub parser_inserted: bool,
     /// For an `<iframe>`: its `sandbox` attribute.
     pub iframe_sandbox: Option<String>,
+    /// A navigation the person at the browser asked for, by address or by going back.
+    /// It comes from no site.
+    pub by_user: bool,
+    /// A navigation that sends a form: the document's `form-action` decides where to,
+    /// and its sandbox whether at all.
+    pub form: bool,
 }
 
 impl FetchContext {
@@ -338,6 +344,8 @@ impl FetchContext {
             nonce: None,
             parser_inserted: false,
             iframe_sandbox: None,
+            by_user: false,
+            form: false,
         })
     }
 }
@@ -848,7 +856,16 @@ impl<'a> SecureFetcher<'a> {
             );
             return HopResult::Denied;
         }
-        let Some(top_host) = ctx.top_level.host().map(|h| h.serialize()) else {
+        // A navigation makes the site it goes to the top-level one, redirects included:
+        // what `accounts.example` sets on the way to `example` is not `example`'s.
+        let own;
+        let top_level = if ctx.destination == Destination::Navigation {
+            own = WOrigin::from_url(&url);
+            &own
+        } else {
+            &ctx.top_level
+        };
+        let Some(top_host) = top_level.host().map(|h| h.serialize()) else {
             out.deny(
                 "net::partition",
                 ViolationKind::Request,
@@ -1004,12 +1021,12 @@ impl<'a> SecureFetcher<'a> {
             };
             wire.push((h.name.clone(), value));
         }
-        if cors::should_send_origin_header(&creq, taint) {
-            wire.push(("Origin".to_string(), cors::serialize_request_origin(&creq)));
-        }
         let policy = state.redirect_referrer_policy.unwrap_or_else(|| {
             referrer::effective_policy(ctx.request_referrer_policy, ctx.document_referrer_policy)
         });
+        if let Some(o) = cors::origin_header_value(&creq, taint, policy) {
+            wire.push(("Origin".to_string(), o));
+        }
         if let Some(r) = referrer::compute(Some(&ctx.document_url), policy, &url) {
             wire.push(("Referer".to_string(), r));
         }
@@ -1017,15 +1034,11 @@ impl<'a> SecureFetcher<'a> {
             || (ctx.credentials == CredentialsMode::SameOrigin && taint == Tainting::Basic);
         let target = target_of(&url);
         if send_credentials {
-            let cross_site = wsorigin::cross_site_for_cookies(
-                &ctx.top_level,
-                &WOrigin::from_url(&url),
-                self.psl,
-            );
+            let from = Self::comes_from(self.psl, ctx, &state.method, &url);
             // Bound here so that the jar is free again before the request goes out.
             let line = {
                 let jar = self.state.jar_for(self.psl, &key);
-                jar.cookies_for(&key, url.path(), cross_site)
+                jar.cookies_for(&key, url.path(), from)
                     .iter()
                     .map(|c| format!("{}={}", c.name, c.value))
                     .collect::<Vec<_>>()
@@ -1086,7 +1099,19 @@ impl<'a> SecureFetcher<'a> {
             {
                 state.redirect_referrer_policy = Some(p);
             }
-            let hop = match chain.follow(self.psl, None, &top_host, key.origin(), location) {
+            // Against the address that sent it, as any reference is (RFC 9110 10.2.2).
+            let location = crate::browse::resolve(&url.serialize(true), location)
+                .unwrap_or_else(|| location.to_string());
+            let next_host = WUrl::parse(&location)
+                .filter(|_| ctx.destination == Destination::Navigation)
+                .and_then(|u| u.host().map(|h| h.serialize()));
+            let hop = match chain.follow(
+                self.psl,
+                None,
+                next_host.as_deref().unwrap_or(&top_host),
+                key.origin(),
+                &location,
+            ) {
                 Ok(h) => h,
                 Err(e) => {
                     out.deny(
@@ -1133,6 +1158,23 @@ impl<'a> SecureFetcher<'a> {
             }
         };
         self.finish(ctx, &creq, taint, cresp, body, out)
+    }
+
+    /// Where a request comes from, as the cookies of the site it goes to see it.
+    fn comes_from(psl: &PublicSuffixList, ctx: &FetchContext, method: &str, url: &WUrl) -> Asker {
+        let to = WOrigin::from_url(url);
+        let nav = ctx.destination == Destination::Navigation;
+        if nav && ctx.by_user {
+            return Asker::SameSite;
+        }
+        let from = if nav { &ctx.initiator } else { &ctx.top_level };
+        if !wsorigin::cross_site_for_cookies(from, &to, psl) {
+            Asker::SameSite
+        } else if nav && matches!(method, "GET" | "HEAD") {
+            Asker::Link
+        } else {
+            Asker::Elsewhere
+        }
     }
 
     /// The request as the transport sends it, with the headers that are the same
@@ -1216,8 +1258,22 @@ impl<'a> SecureFetcher<'a> {
             );
             return Some(HopResult::Denied);
         }
-        let kind = ctx.destination.csp_kind()?;
         let origin = csp_origin_of(&ctx.initiator);
+        if ctx.form {
+            let verdict = ctx
+                .csp
+                .check_form_action(&cu, &origin, state.redirect_count);
+            let shut = ctx
+                .csp
+                .sandbox_flags()
+                .is_some_and(|f| !f.allows(csp::SandboxAllow::Forms));
+            if verdict.is_blocked() || shut {
+                let by = if shut { "sandbox" } else { "form-action" };
+                out.deny(by, ViolationKind::Csp, url, format!("blocked by {by}"));
+                return Some(HopResult::Denied);
+            }
+        }
+        let kind = ctx.destination.csp_kind()?;
         let opts = csp::RequestOptions {
             nonce: ctx.nonce.as_deref(),
             integrity: &[],

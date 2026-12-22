@@ -18,8 +18,8 @@
 //!
 //! # What is not here
 //!
-//! Scripts, frames and forms are not fetched (the engine cannot use them), so
-//! the embedder never asks for them. Images are ([`Loader::image`]) and web
+//! Scripts and frames are not fetched (the engine cannot use them), so the embedder
+//! never asks for them. Images are ([`Loader::image`]) and web
 //! fonts are ([`Loader::font`]). HTTP/2 is not implemented
 //! (ADR 015). A loader blocks the thread it is called on, in-process; the
 //! content/network process split is Phase 19.
@@ -194,6 +194,49 @@ pub struct Document {
     pub content_type: Option<String>,
     /// The response body, undecoded.
     pub body: Vec<u8>,
+    /// The site asked for nothing of this page to be kept (`Cache-Control: no-store`).
+    pub no_store: bool,
+    /// What its links and forms go out with.
+    pub source: Arc<Source>,
+}
+
+/// A document as the starting point of the next navigation: its address and the rules
+/// its site gave it. Only [`Loader::navigate_to`] reads it.
+#[derive(Debug)]
+pub struct Source {
+    url: String,
+    facts: Option<DocumentFacts>,
+}
+
+/// A form's body.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Post {
+    pub content_type: String,
+    pub body: Vec<u8>,
+}
+
+/// A page being asked for.
+#[derive(Debug, Clone, Default)]
+pub struct Ask {
+    /// An absolute http(s) address.
+    pub url: String,
+    /// What to send it.
+    pub post: Option<Arc<Post>>,
+    /// The page whose link or form this is; `None` when the person at the browser asked.
+    pub from: Option<Arc<Source>>,
+    /// It is a form being sent, and not a link.
+    pub form: bool,
+}
+
+impl Ask {
+    /// The page at `url`, asked for by the person at the browser.
+    #[must_use]
+    pub fn for_url(url: &str) -> Ask {
+        Ask {
+            url: url.to_string(),
+            ..Ask::default()
+        }
+    }
 }
 
 /// An image body that passed the loader's checks.
@@ -264,16 +307,10 @@ impl WebSession {
     }
 }
 
-/// What a navigation established, kept for the subresource requests that follow.
-struct Established {
-    url: String,
-    facts: Option<DocumentFacts>,
-}
-
 /// One page load: a navigation and the subresources it asks for.
 pub struct Loader<'a> {
     fetcher: SecureFetcher<'a>,
-    document: Option<Established>,
+    document: Option<Arc<Source>>,
 }
 
 fn blocked(out: &FetchOutcome) -> Option<LoadError> {
@@ -319,9 +356,42 @@ impl Loader<'_> {
     /// Navigate to `url` (an absolute http(s) URL): the browser-initiated
     /// top-level fetch, no referrer.
     pub fn navigate(&mut self, url: &str) -> Result<Document, LoadError> {
-        let mut ctx = FetchContext::top_level_document(url, Destination::Navigation)
+        self.navigate_to(&Ask::for_url(url))
+    }
+
+    /// Navigate as a link or a form of another page does: with its `Referer` and
+    /// `Origin` as its policy has them, the cookies `SameSite` lets through from there,
+    /// and, for a form, its `form-action`. An ask with no page behind it is
+    /// [`Loader::navigate`].
+    pub fn navigate_to(&mut self, ask: &Ask) -> Result<Document, LoadError> {
+        let url = ask.url.as_str();
+        let of = ask.from.as_ref().map_or(url, |f| f.url.as_str());
+        let mut ctx = FetchContext::top_level_document(of, Destination::Navigation)
             .ok_or(LoadError::BadAddress)?;
-        ctx.document_referrer_policy = Some(ReferrerPolicy::NoReferrer);
+        match &ask.from {
+            Some(from) => {
+                if let Some(facts) = &from.facts {
+                    ctx.initiator = facts.origin.clone();
+                    ctx.csp = facts.csp.clone();
+                    ctx.document_referrer_policy = facts.referrer_policy;
+                }
+                ctx.form = ask.form;
+            }
+            None => {
+                ctx.by_user = true;
+                ctx.document_referrer_policy = Some(ReferrerPolicy::NoReferrer);
+            }
+        }
+        // Whatever the site, it is asked as a page of its own is.
+        ctx.credentials = CredentialsMode::Include;
+        if let Some(post) = &ask.post {
+            ctx.method = "POST".to_string();
+            ctx.body.clone_from(&post.body);
+            ctx.headers.push(px_websec::cors::Header::new(
+                "Content-Type",
+                &post.content_type,
+            ));
+        }
         let mut out = self.fetcher.fetch(&ctx, url);
         let Some(resp) = out.response.take() else {
             return Err(failure(out));
@@ -332,15 +402,25 @@ impl Loader<'_> {
             .iter()
             .find(|h| h.name.eq_ignore_ascii_case("content-type"))
             .and_then(|h| String::from_utf8(h.value.clone()).ok());
-        self.document = Some(Established {
+        let source = Arc::new(Source {
             url: final_url.clone(),
             facts: out.document.take(),
+        });
+        self.document = Some(Arc::clone(&source));
+        let no_store = resp.headers.iter().any(|h| {
+            h.name.eq_ignore_ascii_case("cache-control")
+                && String::from_utf8_lossy(&h.value)
+                    .to_ascii_lowercase()
+                    .split(',')
+                    .any(|d| d.trim() == "no-store")
         });
         Ok(Document {
             url: final_url,
             status: resp.status,
             content_type,
             body: resp.embedder_body().to_vec(),
+            no_store,
+            source,
         })
     }
 

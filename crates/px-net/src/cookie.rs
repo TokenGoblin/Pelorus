@@ -173,6 +173,28 @@ fn is_under(host: &str, domain: &str) -> bool {
         .is_some_and(|prefix| !prefix.is_empty())
 }
 
+/// Where a request comes from, seen from the site it goes to (RFC 6265bis 5.2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Asker {
+    /// The site itself, or the person at the browser.
+    SameSite,
+    /// A link on another site that is taken there: the page changes, and the request
+    /// asks for nothing to be done (`GET`).
+    Link,
+    /// Another site, in any other way.
+    Elsewhere,
+}
+
+impl From<bool> for Asker {
+    fn from(cross_site: bool) -> Asker {
+        if cross_site {
+            Asker::Elsewhere
+        } else {
+            Asker::SameSite
+        }
+    }
+}
+
 /// Cookies, partitioned by the top-level site of the key.
 #[derive(Debug, Default)]
 pub struct Jar {
@@ -236,10 +258,16 @@ impl Jar {
 
     /// The cookies to send with a request to `key`'s origin at `path`.
     ///
-    /// `cross_site` says whether this request is cross-site, which decides
-    /// what `SameSite` permits. The caller knows; the jar cannot work it out,
-    /// and guessing would make the attribute decorative.
-    pub fn cookies_for(&self, key: &PartitionKey, path: &str, cross_site: bool) -> Vec<&Cookie> {
+    /// `from` says where the request comes from, which decides what `SameSite`
+    /// permits. The caller knows; the jar cannot work it out, and guessing would make
+    /// the attribute decorative. A `bool` is whether the request is cross-site.
+    pub fn cookies_for(
+        &self,
+        key: &PartitionKey,
+        path: &str,
+        from: impl Into<Asker>,
+    ) -> Vec<&Cookie> {
+        let from = from.into();
         let now = Instant::now();
         let origin = key.origin();
         let Some(jar) = self.by_site.get(key.top_level_site()) else {
@@ -257,7 +285,8 @@ impl Jar {
             .filter(|cookie| !cookie.secure || origin.is_secure())
             .filter(|cookie| match cookie.same_site {
                 SameSite::None => true,
-                SameSite::Lax | SameSite::Strict => !cross_site,
+                SameSite::Lax => from != Asker::Elsewhere,
+                SameSite::Strict => from == Asker::SameSite,
             })
             .collect();
         // RFC 6265bis 5.8.3: longer paths first. The sort is stable, so ties
