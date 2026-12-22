@@ -47,7 +47,8 @@ const UA_STYLESHEET: &str = "html, body, div, p, section, article, header, foote
      dl { margin: 1em 0 } dd { margin-left: 40px } \
      a { color: #0b57d0 } \
      li { display: list-item } \
-     b, strong, th { font-weight: bolder } \
+     h1, h2, h3, h4, h5, h6, th { font-weight: bold } \
+     b, strong { font-weight: bolder } \
      i, em, cite, dfn, var { font-style: italic } \
      small { font-size: smaller } \
      code, kbd, samp, tt { font-family: monospace } \

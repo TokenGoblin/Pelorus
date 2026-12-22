@@ -32,7 +32,8 @@
 //! code points it names. Layout takes, per character, the first candidate that
 //! both allows and maps it, so several faces with disjoint ranges compose into
 //! one family and a missing glyph in the best-weight face falls to the next.
-//! No synthetic bold or italic is made.
+//! A generic family has up to four faces of its family on this machine, chosen among by
+//! the same rules. No synthetic bold or italic is made.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -169,28 +170,54 @@ fn generic_index(g: GenericFamily) -> usize {
     }
 }
 
-fn system_generics() -> &'static RwLock<[Option<FontId>; 6]> {
-    static G: std::sync::OnceLock<RwLock<[Option<FontId>; 6]>> = std::sync::OnceLock::new();
-    G.get_or_init(|| RwLock::new([None; 6]))
+/// One face of the family a generic resolves to on this machine.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct GenericFace {
+    /// In thousandths of the CSS number (400 is `400_000`).
+    pub weight: i32,
+    pub style: FaceStyle,
+    pub font: FontId,
 }
 
-/// Make `family` resolve to `font` for every page (the faces found on this
-/// machine, chosen by the browser binary at startup). `None` removes it.
-pub fn set_system_generic(family: GenericFamily, font: Option<FontId>) {
+fn system_generics() -> &'static RwLock<[Vec<GenericFace>; 6]> {
+    static G: std::sync::OnceLock<RwLock<[Vec<GenericFace>; 6]>> = std::sync::OnceLock::new();
+    G.get_or_init(RwLock::default)
+}
+
+/// Make `family` resolve to these faces for every page (the family found on this
+/// machine, chosen by the browser binary at startup). None at all removes it.
+pub fn set_system_family(family: GenericFamily, faces: Vec<GenericFace>) {
     if let Ok(mut g) = system_generics().write()
         && let Some(slot) = g.get_mut(generic_index(family))
     {
-        *slot = font;
+        *slot = faces;
     }
 }
 
-/// The face installed for `family`, if any.
+/// As [`set_system_family`], with one face for every weight and style.
+pub fn set_system_generic(family: GenericFamily, font: Option<FontId>) {
+    let faces = font.map(|font| GenericFace {
+        weight: 400_000,
+        style: FaceStyle::Normal,
+        font,
+    });
+    set_system_family(family, faces.into_iter().collect());
+}
+
+/// The face installed for `family` that is nearest to a weight and a style, by the rules
+/// that choose among a page's own.
 #[must_use]
-pub fn system_generic(family: GenericFamily) -> Option<FontId> {
-    system_generics()
-        .read()
-        .ok()
-        .and_then(|g| g.get(generic_index(family)).copied().flatten())
+pub fn system_generic(family: GenericFamily, weight: i32, style: FaceStyle) -> Option<FontId> {
+    let all = system_generics().read().ok()?;
+    all.get(generic_index(family))?
+        .iter()
+        .min_by_key(|f| {
+            (
+                style_rank(style, f.style),
+                weight_rank(weight, f.weight, f.weight),
+            )
+        })
+        .map(|f| f.font)
 }
 
 // ------------------------------------------------------------------ page faces
@@ -321,12 +348,12 @@ impl PageFonts {
     /// The face a generic family resolves to on this page: the page's override,
     /// else the installed system face.
     #[must_use]
-    pub fn generic(&self, g: GenericFamily) -> Option<FontId> {
+    pub fn generic(&self, g: GenericFamily, weight: i32, style: FaceStyle) -> Option<FontId> {
         self.generics
             .get(generic_index(g))
             .copied()
             .flatten()
-            .or_else(|| system_generic(g))
+            .or_else(|| system_generic(g, weight, style))
     }
 }
 
@@ -417,10 +444,10 @@ pub fn current_page_fonts() -> Option<Arc<PageFonts>> {
 
 /// Resolve a generic family on the current page.
 #[must_use]
-pub fn resolve_generic(g: GenericFamily) -> Option<FontId> {
+pub fn resolve_generic(g: GenericFamily, weight: i32, style: FaceStyle) -> Option<FontId> {
     match current_page_fonts() {
-        Some(p) => p.generic(g),
-        None => system_generic(g),
+        Some(p) => p.generic(g, weight, style),
+        None => system_generic(g, weight, style),
     }
 }
 

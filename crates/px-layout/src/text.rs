@@ -166,6 +166,55 @@ fn generic_of(g: style::values::computed::font::GenericFontFamily) -> Option<Gen
     }
 }
 
+/// The generic family that a font most systems have is an example of, for a page that
+/// names it and nothing else that is here.
+fn stands_for(name: &str) -> Option<GenericFamily> {
+    let is = |names: &[&str]| names.iter().any(|n| n.eq_ignore_ascii_case(name));
+    if is(&[
+        "Arial",
+        "Helvetica",
+        "Helvetica Neue",
+        "Verdana",
+        "Tahoma",
+        "Trebuchet MS",
+        "Geneva",
+        "Lucida Grande",
+        "Lucida Sans Unicode",
+        "Calibri",
+        "Segoe UI",
+        "Roboto",
+        "Open Sans",
+    ]) {
+        Some(GenericFamily::SansSerif)
+    } else if is(&[
+        "Times",
+        "Times New Roman",
+        "Georgia",
+        "Garamond",
+        "Palatino",
+        "Palatino Linotype",
+        "Book Antiqua",
+        "Cambria",
+    ]) {
+        Some(GenericFamily::Serif)
+    } else if is(&[
+        "Courier",
+        "Courier New",
+        "Consolas",
+        "Menlo",
+        "Monaco",
+        "SF Mono",
+        "Lucida Console",
+        "Andale Mono",
+    ]) {
+        Some(GenericFamily::Monospace)
+    } else if is(&["-apple-system", "BlinkMacSystemFont"]) {
+        Some(GenericFamily::SystemUi)
+    } else {
+        None
+    }
+}
+
 /// Resolve `style`'s `font-family` list to the primary face and the chain.
 ///
 /// In list order, a family name is looked up first among the page's `@font-face`
@@ -213,10 +262,7 @@ fn resolve_family(style: &ComputedValues) -> (FontId, ChainId) {
                 }
             }
             F::Generic(g) => {
-                let id = generic_of(*g).and_then(|g| match &page {
-                    Some(p) => p.generic(g),
-                    None => fontset::system_generic(g),
-                });
+                let id = generic_of(*g).and_then(|g| fontset::resolve_generic(g, weight, fstyle));
                 if let Some(id) = id {
                     chain.push(Cand {
                         font: id,
@@ -224,6 +270,20 @@ fn resolve_family(style: &ComputedValues) -> (FontId, ChainId) {
                     });
                 }
             }
+        }
+    }
+    if chain.is_empty() {
+        // Everybody's names for what a generic is here. They are taken from this table
+        // and never looked up, so a page learns nothing about the machine from them.
+        let like = family.families.iter().find_map(|item| match item {
+            F::FamilyName(n) => stands_for(n.name.as_ref()),
+            F::Generic(_) => None,
+        });
+        if let Some(id) = like.and_then(|g| fontset::resolve_generic(g, weight, fstyle)) {
+            chain.push(Cand {
+                font: id,
+                ranges: None,
+            });
         }
     }
     let font = chain

@@ -111,7 +111,8 @@ pub struct SystemFace {
     /// The legacy family (ID 1), which differs from `family` for fonts such as
     /// `Foo Light` filed under `Foo`.
     pub legacy_family: String,
-    /// `OS/2.usWeightClass`, 100..=900 (400 when the table is missing).
+    /// `OS/2.usWeightClass`, 100..=900 (400, or 700 by `head.macStyle`, when the table is
+    /// missing).
     pub weight: u16,
     pub italic: bool,
 }
@@ -497,12 +498,16 @@ fn parse_face_at(data: &[u8], base: usize) -> Option<FaceInfo> {
         .unwrap_or_default();
 
     let os2 = table(data, base, b"OS/2");
+    let fs_selection = os2.and_then(|t| u16_at(t, 62));
+    let mac_style = table(data, base, b"head").and_then(|t| u16_at(t, 44));
     let weight = os2
         .and_then(|t| u16_at(t, 4))
         .filter(|w| (1..=1000).contains(w))
-        .unwrap_or(400);
-    let fs_selection = os2.and_then(|t| u16_at(t, 62));
-    let mac_style = table(data, base, b"head").and_then(|t| u16_at(t, 44));
+        // Without that table there is one bit to go by.
+        .unwrap_or(match mac_style {
+            Some(m) if os2.is_none() && m & 1 != 0 => 700,
+            _ => 400,
+        });
     let italic = match fs_selection {
         Some(fs) => fs & 1 != 0 || fs & (1 << 9) != 0,
         None => mac_style.is_some_and(|m| m & 2 != 0),

@@ -28,6 +28,7 @@ use std::time::{Duration, Instant};
 
 use px_css::font_face::{FontDisplay, FontFaceDecl, FontSource};
 use px_layout::fontset::build_page_fonts;
+use px_layout::fontset::{FaceStyle, GenericFace};
 use px_paint::FontId;
 use px_paint::glyph::{PathCmd, Pt};
 use px_paint::raster::GlyphSource;
@@ -179,7 +180,8 @@ pub fn load_local(source: &str, res: &mut Resources) {
 /// The largest system font file read for a generic family.
 pub const MAX_SYSTEM_FONT_BYTES: u64 = 16 * 1024 * 1024;
 
-/// The faces for the six generic families found in `sys`.
+/// The faces for the six generic families found in `sys`: of each, the regular one and
+/// its bold, italic and bold italic, where the family has them.
 ///
 /// For each family, its preference list ([`GenericFamily::preferences`], or
 /// whatever `prefs` returns) is walked in order; the first name the machine has
@@ -192,17 +194,45 @@ pub fn resolve_generics(
     sys: &SystemFonts,
     read: &dyn Fn(&SystemFace) -> Option<Vec<u8>>,
     prefs: &dyn Fn(GenericFamily) -> Vec<String>,
-) -> Vec<(GenericFamily, px_text::FontId)> {
+) -> Vec<(GenericFamily, Vec<GenericFace>)> {
     use GenericFamily::{Cursive, Fantasy, Monospace, SansSerif, Serif, SystemUi};
     let mut out = Vec::new();
     for g in [Serif, SansSerif, Monospace, Cursive, Fantasy, SystemUi] {
         for name in prefs(g) {
-            let Some(face) = sys.best_match(&name, 400, false) else {
-                continue;
-            };
-            let Some(bytes) = read(face) else { continue };
-            if let Ok(id) = px_layout::fontset::register_font_face(&bytes, face.index) {
-                out.push((g, id));
+            let mut faces: Vec<GenericFace> = Vec::new();
+            for (weight, italic) in [(400, false), (700, false), (400, true), (700, true)] {
+                // Without a regular face the name is passed over.
+                if faces.is_empty() && (weight, italic) != (400, false) {
+                    break;
+                }
+                let Some(face) = sys.best_match(&name, weight, italic) else {
+                    continue;
+                };
+                let found = GenericFace {
+                    weight: i32::from(face.weight) * 1000,
+                    style: if face.italic {
+                        FaceStyle::Italic
+                    } else {
+                        FaceStyle::Normal
+                    },
+                    font: px_text::FontId(0),
+                };
+                // A family with fewer faces answers with one that is here already.
+                if faces
+                    .iter()
+                    .any(|f| (f.weight, f.style) == (found.weight, found.style))
+                {
+                    continue;
+                }
+                let id = read(face).and_then(|bytes| {
+                    px_layout::fontset::register_font_face(&bytes, face.index).ok()
+                });
+                if let Some(font) = id {
+                    faces.push(GenericFace { font, ..found });
+                }
+            }
+            if !faces.is_empty() {
+                out.push((g, faces));
                 break;
             }
         }
@@ -222,8 +252,9 @@ pub fn install_system_generics() -> usize {
         &|f| reader.read_bytes(&f.path, MAX_SYSTEM_FONT_BYTES).ok(),
         &|g| g.preferences().iter().map(|s| (*s).to_string()).collect(),
     );
-    for (g, id) in &found {
-        px_layout::fontset::set_system_generic(*g, Some(*id));
+    let n = found.len();
+    for (g, faces) in found {
+        px_layout::fontset::set_system_family(g, faces);
     }
-    found.len()
+    n
 }

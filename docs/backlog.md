@@ -1784,3 +1784,9 @@ translate-only `transform`, `z-index` on flex/grid items. Still open:
   and the scrollbars stay as they are at every size.
 - Finding does not see through accents (`e` does not find `é`), and what is in a box that
   scrolls sideways or is cut off is found and may still be out of sight.
+
+## Bold and italic (px-layout `fontset`)
+
+- Where a font has no bold or italic of its own, none is made up: a page whose web font
+  comes in one weight, and the bundled Noto Sans, show `<b>` and `<em>` as plain text.
+  Every other browser slants and thickens the letters (`font-synthesis`).
