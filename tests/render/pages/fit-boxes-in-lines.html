@@ -1,0 +1,17 @@
+<!DOCTYPE html>
+<title>fit-boxes-in-lines</title>
+<style>
+body { margin: 20px; font: 16px/24px "Noto Sans"; color: #223 }
+i { display: inline-block; width: 20px; height: 14px; background: #6b8 }
+.w { float: left; clear: left; border: 1px solid #9ab; padding: 4px 8px; margin-bottom: 10px }
+.min { width: min-content }
+.max { float: none; clear: left; width: max-content }
+.flex { display: flex; clear: left; gap: 10px }
+.flex > * { border: 1px solid #a30; padding: 4px 8px }
+.pill { display: inline-block; border-radius: 10px; background: #dce6f5; padding: 2px 10px }
+</style>
+<div class="w"><i></i> A picture and words</div>
+<div class="w">Words <i></i> and <i></i> pictures <i></i></div>
+<div class="w min">At its <i style="width: 90px"></i> narrowest</div>
+<div class="w max"><i></i><i></i><i></i> as wide as it gets</div>
+<div class="flex"><a><i></i> Home</a><a><i></i> Search <span class="pill">12 <i></i></span></a><a>Plain</a></div>

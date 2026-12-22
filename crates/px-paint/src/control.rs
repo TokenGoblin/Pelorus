@@ -20,7 +20,7 @@ use std::sync::Arc;
 use px_css::controls::ControlStyle;
 use px_dom::NodeId;
 use px_dom::form::{Control, Kind, Row};
-use px_layout::control::{FieldText, centred, is_hidden, masked, style_of};
+use px_layout::control::{FieldText, MENU_ARROW, centred, is_hidden, masked, style_of};
 use px_layout::geom::{Au, px};
 use px_layout::scroll::SpaceId;
 use px_layout::text::{Align, TextStyle};
@@ -327,20 +327,26 @@ pub fn draw(list: &mut DisplayList, slot: &Slot, control: &Control, look: &Look)
                 .and_then(|i| control.choices.get(i))
                 .map_or("", |c| c.label.as_str());
             // Letters lower than the line go on over the padding.
-            let rect = Rect {
+            let mut rect = Rect {
                 y: slot.frame.y,
                 height: slot.frame.height,
                 ..slot.content
             };
-            label(list, text, &slot.text, rect, ink);
             if slot.style.native {
                 let size = px(10);
-                let f = slot.frame;
+                let (f, inside) = (slot.frame, slot.content);
+                rect.width = (rect.width - px(MENU_ARROW)).max(Au(0));
+                let x = if slot.text.rtl {
+                    rect.x = inside.x + inside.width - rect.width;
+                    inside.x + px(1)
+                } else {
+                    inside.x + inside.width - size - px(1)
+                };
                 mark(
                     list,
                     ARROW,
                     Rect {
-                        x: f.x + f.width - px(18),
+                        x,
                         y: f.y + centred(f.height, size),
                         width: size,
                         height: size,
@@ -348,6 +354,7 @@ pub fn draw(list: &mut DisplayList, slot: &Slot, control: &Control, look: &Look)
                     ink,
                 );
             }
+            label(list, text, &slot.text, rect, ink);
         }
         Kind::List { .. } => draw_list(list, slot, control, look, ink),
         Kind::Submit | Kind::Reset | Kind::Button | Kind::Image | Kind::File => {

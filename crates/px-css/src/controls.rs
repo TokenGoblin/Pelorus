@@ -44,8 +44,7 @@ pub const SHEET: &str = "input, button, select, textarea, meter, progress { \
      button, input:is([type=submit], [type=reset], [type=button], [type=file]) { \
        background: #ececf0; border: 1px solid #8a8a94; border-radius: 6px; \
        corner-shape: squircle; padding: 2px 7px; text-align: center } \
-     select { padding: 2px 24px 2px 6px } \
-     select:is([multiple], [size]:not([size='1'], [size='0'])) { padding: 2px 6px } \
+     select { padding: 2px 6px } \
      input:is([type=checkbox], [type=radio]) { width: 13px; height: 13px; border: 0; \
        padding: 0; background: none; border-radius: 4px; margin: 3px 3px 3px 4px } \
      input[type=radio] { border-radius: 50%; corner-shape: round; margin: 3px 3px 0 5px } \

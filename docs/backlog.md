@@ -1507,10 +1507,8 @@ follows.
   authored CSS overrides. Not possible yet, because the thing itself does not
   exist in the engine:
   - ~~`outline` is not painted at all.~~ Done 2026-12-22, following the border
-    shape; every `outline-style` is drawn solid. `:focus-visible` still never
-    matches.
-  - Form controls have no native rendering (no box for a checkbox, a caret, a
-    select arrow); only their CSS box paints, now with soft corners.
+    shape; every `outline-style` is drawn solid.
+  - ~~Form controls have no native rendering.~~ Done 2026-12-22; see Forms below.
   - ~~Scrollbars and thumbs do not exist.~~ Done 2026-12-22: a squircle thumb and no
     track.
   - Text selection highlight rects do not exist (no selection model); the
@@ -1743,3 +1741,31 @@ translate-only `transform`, `z-index` on flex/grid items. Still open:
   right-to-left line is clipped without a mark, and a first value (`ellipsis clip`) is
   ignored. The background of an inline box that is cut still reaches as far as it did.
 - `-webkit-line-clamp` does nothing: the block shows every line.
+
+## Forms (px-dom `form`, px-layout and px-paint `control`, px-shell `forms`)
+
+- **A file cannot be chosen.** The button is drawn and does nothing; it is sent as no
+  file. It needs the system's dialog, which phase 18's window layer does not have, and
+  `px-broker` to hand over what was chosen.
+- `type=date`, `time`, `month`, `week`, `datetime-local` and `color` are fields of text,
+  checked for their form when sent. There are no pickers.
+- `<progress>` and `<meter>` draw an empty box; `<datalist>` suggests nothing.
+- The `pattern` attribute is not checked: it is a script regular expression, and there is
+  no engine for one outside `px-content`. The site checks it again in any case.
+- `<legend>` is a line inside its box and not in the border.
+- A form is sent in UTF-8 whatever the page's encoding and `accept-charset` say.
+- `target` is ignored: everything opens in the same tab, `_blank` too.
+- `:hover` and `:active` never match. They need a style pass for each move of the pointer
+  over something that asks, which is worth doing once a pass is cheaper than the page.
+- The caret moves by character and not by what the reader sees as one (an accent on its
+  own, most emoji sequences). `px-text` has no grapheme segmentation yet.
+- A tab in a field is always eight spaces wide.
+- What was typed is kept for the last five pages of a tab, whole pages at a time. Going
+  back further than that asks the site again and the form is empty.
+- Nothing says so when a form on an `https` page is sent to an `http` address, and nothing
+  marks a password field on an `http` page.
+- `Sec-Fetch-Site`, `-Mode`, `-Dest` and `-User` are not sent. Some sites check a form's
+  origin with them; `Origin` is sent, which is what the rest use.
+- Percentages in the padding of a control are resolved against zero when its text is
+  placed.
+- A password cannot be shown, generated or remembered.

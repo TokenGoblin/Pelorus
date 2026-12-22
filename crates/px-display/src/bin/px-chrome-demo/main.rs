@@ -157,6 +157,7 @@ fn real_main(light: bool, stop: Option<Instant>) -> Result<(), String> {
             px_paint::raster::rasterize_with(&list, s.w.max(1) as u32, s.h.max(1) as u32, &font)
                 .ok()
         },
+        |_| None,
     )
     .map_err(|e| e.to_string())
 }

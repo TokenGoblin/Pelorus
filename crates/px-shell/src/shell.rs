@@ -1087,10 +1087,10 @@ impl Shell {
                     PointerKind::Move => {
                         self.fill_in(window, |f, at| f.drag(point, at));
                     }
-                    PointerKind::Up(Button::Primary) => {
-                        if self.fill_in(window, |f, at| f.release(point, at)) {
-                            return;
-                        }
+                    PointerKind::Up(Button::Primary)
+                        if self.fill_in(window, |f, at| f.release(point, at)) =>
+                    {
+                        return;
                     }
                     _ => {}
                 }

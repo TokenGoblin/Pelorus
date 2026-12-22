@@ -5,7 +5,7 @@
 //! Opens a window with the browser chrome and a real page below it. `PAGE` is a
 //! path to a local HTML file, `about:welcome`, `about:flex`, `about:long`, or a web
 //! address, with or without `https://` (fetched through `px-net`: stylesheets, pictures and
-//! web fonts; no script or forms); one tab each.
+//! web fonts, cookies and forms; no script); one tab each.
 //!
 //! ```text
 //! --light            light theme

@@ -10,13 +10,13 @@ work between here and there. Sizes are relative (S, M, L, XL); there are no date
 `px-shell` is the program a person would run. It opens `http(s)` pages over
 HTTP/1.1 with real TLS checks, HSTS, CSP, CORS and mixed-content rules, and draws
 static HTML and CSS: block, inline, flex, grid and table layout, web fonts, PNG,
-GIF, JPEG and SVG, in tabs with back, forward and reload.
+GIF, JPEG and SVG, in tabs with back, forward and reload. Forms can be filled in and
+sent, so searching and signing in work on sites that need no script for it.
 
 It is a viewer of static pages. In the shell today:
 
 - **No page script runs.** Boa and its test262 score live in `px-content`, which the
   shell does not use, and there is no `document` or `window` for a script to see.
-- **No forms.** Nothing can be typed, ticked or submitted, so no search, no login.
 - **Only cookies are remembered.** No history, bookmarks, settings or downloads.
 - **One process, no sandbox.** The broker, the sandbox and the IPC are built and
   tested, and the shell uses none of them: hostile bytes are parsed with the user's
@@ -38,7 +38,7 @@ owns the window and the user's files is the one thing not to do on the way.
 | 4 | Loading off the UI thread, connections reused, images in parallel, Stop works (done) | M |
 | 5 | Scrolling: `position: fixed` and `sticky`, scrolling boxes inside a page (done) | M |
 | 6 | Cookies that outlive a page load and the window, partitioned by site (done; ADR 054 wants the owner's yes) | M |
-| 7 | Forms: fields, focus, caret, typing, checkboxes, menus, submit | L |
+| 7 | Forms: fields, focus, caret, typing, checkboxes, menus, submit (done; what is left is in `docs/backlog.md`) | L |
 | 8 | Select and copy, find in page, zoom, downloads, history, bookmarks, settings | L |
 
 ### B. Safe enough to meet hostile pages

@@ -51,7 +51,12 @@ must not see one jar. The inner half, for cookies, is a job the cookie's own `Do
 6. **One window owns the profile.** A lock on a file in it says so. A second one, a
    profile that cannot be opened and a profile from a newer version all run without
    one: nothing is remembered, and nothing of it is touched.
-7. **The directory is the user's alone**: mode 0700 on Linux; on Windows it is under
+7. **Every hop of a navigation belongs to its own site.** A link or a form that is
+   redirected through three sites reads and sets each one's cookies in that one's own
+   partition, as it would had the reader gone there. `SameSite` still goes by who sent
+   the reader: `Strict` only from the site itself or the address bar, `Lax` with a link
+   but not with another site's `POST`.
+8. **The directory is the user's alone**: mode 0700 on Linux; on Windows it is under
    the user's local application data, which the system keeps to that user.
 
 ## Alternatives rejected

@@ -36,15 +36,27 @@ pub enum Natural {
     /// So many characters wide and lines high.
     Field { cols: u32, rows: u32 },
     /// As wide as the widest of these, and so many lines high.
-    Texts { texts: Vec<String>, rows: u32 },
+    /// `beside` is the px next to them for an arrow or a scrollbar.
+    Texts {
+        texts: Vec<String>,
+        rows: u32,
+        beside: i32,
+    },
     /// So many px.
     Fixed { w: i32, h: i32 },
 }
 
+/// The px at the end of a menu that its arrow has to itself.
+pub const MENU_ARROW: i32 = 18;
+
 /// The [`Natural`] size of each control in `forms` that is laid out as one.
 #[must_use]
 pub fn naturals(forms: &Forms) -> BTreeMap<NodeId, Natural> {
-    let one = |texts| Natural::Texts { texts, rows: 1 };
+    let one = |texts, beside| Natural::Texts {
+        texts,
+        rows: 1,
+        beside,
+    };
     forms
         .controls()
         .iter()
@@ -58,7 +70,10 @@ pub fn naturals(forms: &Forms) -> BTreeMap<NodeId, Natural> {
                 Kind::Area { cols, rows } => Natural::Field { cols, rows },
                 Kind::Checkbox | Kind::Radio => Natural::Fixed { w: 13, h: 13 },
                 Kind::Range => Natural::Fixed { w: 129, h: 16 },
-                Kind::Menu => one(c.choices.iter().map(|o| o.label.clone()).collect()),
+                Kind::Menu => one(
+                    c.choices.iter().map(|o| o.label.clone()).collect(),
+                    MENU_ARROW,
+                ),
                 Kind::List { rows, .. } => Natural::Texts {
                     texts: c
                         .rows()
@@ -71,11 +86,12 @@ pub fn naturals(forms: &Forms) -> BTreeMap<NodeId, Natural> {
                         })
                         .collect(),
                     rows,
+                    beside: if c.rows().len() > rows as usize { 8 } else { 0 },
                 },
                 Kind::Submit | Kind::Reset | Kind::Button | Kind::Image | Kind::File
                     if c.is_input =>
                 {
-                    one(vec![c.label.clone()])
+                    one(vec![c.label.clone()], 0)
                 }
                 _ => return None,
             };
@@ -142,21 +158,24 @@ fn natural_size(natural: &Natural, style: &ComputedValues) -> (Au, Au) {
             let n = |v: u32| i32::try_from(v).unwrap_or(1000);
             (column(&t) * n(*cols), t.line_height * n(*rows))
         }
-        Natural::Texts { texts, rows } => {
+        Natural::Texts {
+            texts,
+            rows,
+            beside,
+        } => {
             let t = text_style(style, false);
             let widest = texts
                 .iter()
                 .map(|s| Prepared::new(s, t).intrinsic().1)
                 .max()
                 .unwrap_or(Au(0));
-            // Room beside the rows of a list for its scrollbar.
-            let bar = if *rows > 1 && texts.len() > usize::try_from(*rows).unwrap_or(usize::MAX) {
-                px(8)
-            } else {
+            let beside = if style.clone_appearance() == Appearance::None {
                 Au(0)
+            } else {
+                px(*beside)
             };
             (
-                widest + bar,
+                widest + beside,
                 t.line_height * i32::try_from(*rows).unwrap_or(1),
             )
         }

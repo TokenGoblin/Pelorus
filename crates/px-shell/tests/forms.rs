@@ -10,8 +10,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use px_paint::raster::Canvas;
+use px_shell::Shell;
 use px_shell::web::Net;
-use px_shell::{Shell, Target};
 use px_ui::PlatformConfig;
 use px_ui::geom::{Rect, Size};
 use px_ui::input::{

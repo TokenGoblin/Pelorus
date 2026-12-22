@@ -870,8 +870,15 @@ fn shape_piece(
             continue;
         };
         let upem = sfont.units_per_em();
+        // A tab is eight spaces wide (`tab-size` is not implemented). Only the text of a
+        // field still has any here.
+        let spaced = if seg_text.contains('\t') {
+            std::borrow::Cow::Owned(seg_text.replace('\t', " "))
+        } else {
+            std::borrow::Cow::Borrowed(seg_text)
+        };
         let input = ShapeInput {
-            text: seg_text,
+            text: &spaced,
             script: script_of(seg_text),
             language: None,
             direction: if rtl {
@@ -893,14 +900,12 @@ fn shape_piece(
                     let atomic = atomics.binary_search_by_key(&cluster, |a| a.offset).ok();
                     // `letter-spacing` follows every glyph and `word-spacing` every
                     // word separator; an atomic inline is neither.
+                    let from = seg_text
+                        .get(usize::try_from(g.cluster).unwrap_or(usize::MAX)..)
+                        .and_then(|t| t.chars().next());
                     let spacing = if atomic.is_some() {
                         Au(0)
-                    } else if matches!(
-                        seg_text
-                            .get(usize::try_from(g.cluster).unwrap_or(usize::MAX)..)
-                            .and_then(|t| t.chars().next()),
-                        Some(' ' | '\u{a0}')
-                    ) {
+                    } else if matches!(from, Some(' ' | '\u{a0}')) {
                         style.letter_spacing + style.word_spacing
                     } else {
                         style.letter_spacing
@@ -912,7 +917,10 @@ fn shape_piece(
                         end: piece.end,
                         advance: match atomic.and_then(|i| atomics.get(i)) {
                             Some(a) => a.width,
-                            None => au(font_units_to_au(g.x_advance, upem, size)) + spacing,
+                            None => {
+                                let own = au(font_units_to_au(g.x_advance, upem, size)) + spacing;
+                                if from == Some('\t') { own * 8 } else { own }
+                            }
                         },
                         x_offset: au(font_units_to_au(g.x_offset, upem, size)),
                         y_offset: au(font_units_to_au(g.y_offset, upem, size)),

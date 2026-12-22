@@ -79,3 +79,8 @@ scroll-containers (added 2026-12-22, floor 103): a hand-written page for what fi
 absolute and sticky boxes are placed against and what clips them, unscrolled. What
 scrolling does to a page is tested in crates/px-layout/tests/scroll.rs and in px-shell:
 the corpus draws whole pages.
+
+form-controls, fit-boxes-in-lines (added 2026-12-22, floor 105): hand-written pages, the
+first for every kind of form control as its markup says it starts, bare and dressed by the
+page; the second for boxes sized to lines that hold both text and inline-blocks. What
+typing and pressing do to a control is tested in crates/px-shell/tests/forms.rs.
