@@ -19,7 +19,7 @@ use std::sync::Arc;
 
 use px_css::controls::ControlStyle;
 use px_dom::NodeId;
-use px_dom::form::{Control, Kind, Row};
+use px_dom::form::{Bar, Control, Kind, Row, Tone};
 use px_layout::control::{FieldText, MENU_ARROW, centred, is_hidden, masked, style_of};
 use px_layout::geom::{Au, px};
 use px_layout::scroll::SpaceId;
@@ -369,6 +369,7 @@ pub fn draw(list: &mut DisplayList, slot: &Slot, control: &Control, look: &Look)
             };
             label(list, &control.label, &style, rect, ink);
         }
+        Kind::Bar(bar) => draw_bar(list, slot, bar),
         Kind::Checkbox | Kind::Radio | Kind::Range | Kind::Hidden => {}
     }
 }
@@ -524,6 +525,59 @@ pub fn range_at(slot: &Slot, x: Au) -> u32 {
     let travel = i64::from((slot.content.width - px(THUMB)).to_nearest_px().max(1));
     let from = i64::from((x - slot.content.x - px(THUMB) / 2).to_nearest_px());
     u32::try_from((from.clamp(0, travel) * 1000 + travel / 2) / travel).unwrap_or(0)
+}
+
+const GOOD: Color = rgb(0x2f, 0x9e, 0x5b);
+const FAIR: Color = rgb(0xe0, 0xa1, 0x00);
+const POOR: Color = rgb(0xd0, 0x45, 0x3a);
+
+/// A page that takes the look of one away gives it a background of its own, and is
+/// still to be told how full it is.
+fn draw_bar(list: &mut DisplayList, slot: &Slot, bar: Bar) {
+    let c = slot.content;
+    let height = if slot.style.native {
+        c.height.min(px(8))
+    } else {
+        c.height
+    };
+    let track = Rect {
+        y: c.y + centred(c.height, height),
+        height,
+        ..c
+    };
+    let round = |rect: Rect| soft(rect, 4);
+    if slot.style.native {
+        fill(list, round(track), FAINT);
+    }
+    let of = |thousandths: u16| {
+        let w = i64::from(track.width.to_nearest_px()) * i64::from(thousandths);
+        // Something of what there is always shows.
+        let least = i32::from(thousandths > 0);
+        px(i32::try_from((w + 500) / 1000).unwrap_or(0).max(least))
+    };
+    let done = match bar.full {
+        Some(full) => {
+            let width = of(full);
+            let from_right = slot.text.rtl.then_some(track.width - width);
+            Rect {
+                x: track.x + from_right.unwrap_or(Au(0)),
+                width,
+                ..track
+            }
+        }
+        None => Rect {
+            x: track.x + of(350),
+            width: of(300),
+            ..track
+        },
+    };
+    let tone = match bar.tone {
+        Tone::Plain => ACCENT,
+        Tone::Good => GOOD,
+        Tone::Fair => FAIR,
+        Tone::Poor => POOR,
+    };
+    fill(list, round(done), tone);
 }
 
 fn draw_range(list: &mut DisplayList, slot: &Slot, control: &Control) {

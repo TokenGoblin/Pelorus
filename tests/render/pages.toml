@@ -433,3 +433,7 @@ source = "tests/render/pages/form-controls.html"
 [[page]]
 id = "fit-boxes-in-lines"
 source = "tests/render/pages/fit-boxes-in-lines.html"
+
+[[page]]
+id = "aligned-inline-boxes"
+source = "tests/render/pages/aligned-inline-boxes.html"

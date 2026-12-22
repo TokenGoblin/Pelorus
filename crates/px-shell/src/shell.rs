@@ -80,6 +80,17 @@ struct Doc {
     keeps: bool,
 }
 
+impl Doc {
+    /// Open whatever sections hide the fragment that is waiting to be scrolled to.
+    /// Whether any was closed: then the page is to be laid out again.
+    fn reveal(&mut self) -> bool {
+        let (Some(name), Some(filling)) = (&self.seek, &mut self.filling) else {
+            return false;
+        };
+        filling.reveal(name) || page::percent_decode(name).is_some_and(|n| filling.reveal(&n))
+    }
+}
+
 /// A scrollbar's thumb being dragged.
 struct Drag {
     bar: Bar,
@@ -1108,8 +1119,10 @@ impl Shell {
                 let (mut over, mut text) = (None, false);
                 if inside && bar.is_none() && !covered {
                     over = self.link_at(p.pos);
-                    text = self.fill(|f, at| f.is_over_text(point, at) || at.is_on_text(point))
-                        == Some(true);
+                    text = self.fill(|f, at| {
+                        f.is_over_text(point, at)
+                            || (at.is_on_text(point) && f.summary_at(point, at).is_none())
+                    }) == Some(true);
                 }
                 let shape = if over.is_some() {
                     CursorShape::Pointer
@@ -1128,9 +1141,11 @@ impl Shell {
                         // A press on a control goes no further. One beside them all may
                         // still take the keyboard from one, and is then a press on
                         // whatever is there.
-                        let own = self
-                            .fill(|f, at| f.has_menu() || (f.control_at(point, at).is_some()))
-                            == Some(true);
+                        let own = self.fill(|f, at| {
+                            f.has_menu()
+                                || f.control_at(point, at).is_some()
+                                || f.summary_at(point, at).is_some()
+                        }) == Some(true);
                         self.fill_in(window, |f, at| f.press(point, p.mods, at));
                         if own {
                             self.pressed = None;
@@ -1220,10 +1235,12 @@ impl Shell {
         let Some(t) = self.tabs.get_mut(self.active) else {
             return;
         };
-        if t.doc
-            .laid
-            .as_ref()
-            .is_some_and(|l| l.view == (w, h) && l.zoom == zoom)
+        let opened = t.doc.reveal();
+        if !opened
+            && t.doc
+                .laid
+                .as_ref()
+                .is_some_and(|l| l.view == (w, h) && l.zoom == zoom)
         {
             t.seek((v.w, v.h));
             return;
@@ -1262,8 +1279,9 @@ impl Shell {
             let mut filling = Filling::new(laid.forms.clone());
             let again = filling.take_autofocus(&laid);
             t.doc.filling = Some(filling);
-            if again {
-                // Once more, for how the page shows what has the keyboard.
+            if t.doc.reveal() || again {
+                // Once more, for how the page shows what has the keyboard, or what the
+                // address names.
                 self.ensure_layout();
                 return;
             }

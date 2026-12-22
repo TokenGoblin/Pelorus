@@ -28,34 +28,6 @@ use crate::marks::Marks;
 
 const AU_PER_PX: i64 = 60;
 
-/// Enough of a user-agent stylesheet for block layout, plus a default face and
-/// size so an ordinary page reads as text and not as Ahem squares.
-const UA_STYLESHEET: &str = "html, body, div, p, section, article, header, footer, \
-     nav, aside, main, figure, blockquote, h1, h2, h3, h4, h5, h6, ul, ol, li, \
-     form, fieldset, pre, hr, dl, dd, dt { display: block } \
-     html { font-family: \"Noto Sans\"; font-size: 16px; line-height: 1.4; color: #1b1b1f } \
-     body { margin: 8px } \
-     p, blockquote, figure { margin: 1em 0 } \
-     h1 { margin: 0.67em 0; font-size: 2em } \
-     h2 { margin: 0.83em 0; font-size: 1.5em } \
-     h3 { margin: 1em 0; font-size: 1.17em } \
-     ul, ol { margin: 1em 0; padding-left: 40px } \
-     h4 { margin: 1.33em 0 } \
-     h5 { margin: 1.67em 0; font-size: 0.83em } \
-     h6 { margin: 2.33em 0; font-size: 0.67em } \
-     pre { margin: 1em 0; white-space: pre } \
-     dl { margin: 1em 0 } dd { margin-left: 40px } \
-     a { color: #0b57d0 } \
-     li { display: list-item } \
-     h1, h2, h3, h4, h5, h6, th { font-weight: bold } \
-     b, strong { font-weight: bolder } \
-     i, em, cite, dfn, var { font-style: italic } \
-     small { font-size: smaller } \
-     code, kbd, samp, tt { font-family: monospace } \
-     hr { margin: 0.5em auto; border: 1px inset; color: gray } \
-     [hidden] { display: none } \
-     head, style, script, template, title, meta, link, source, track { display: none }";
-
 /// Parse a page the way a browser with scripting disabled does (HTML, "scripting
 /// flag"): this shell never runs a script, so a `<noscript>` element's contents
 /// are markup, not a single text node, and they render (the user-agent
@@ -354,7 +326,7 @@ fn inline_sheet(href: &str) -> Option<String> {
 
 /// What an element looks like before the page says anything.
 fn add_ua_sheets(engine: &mut px_css::engine::StyleEngine) {
-    engine.add_user_agent_stylesheet(UA_STYLESHEET, "about:ua");
+    engine.add_user_agent_stylesheet(crate::ua::SHEET, "about:ua");
     engine.add_user_agent_stylesheet(px_css::controls::SHEET, "about:controls");
 }
 
@@ -612,8 +584,9 @@ fn layout_inner(
         return Err("parse abandoned".into());
     }
     let quirks = px_css::engine::quirks_mode_of(&dom);
-    let fresh = Forms::read(&dom.arena, &dom.form_owners);
     let mut arena = dom.arena;
+    px_dom::fold::arrange(&mut arena, px_brand::ui::DETAILS);
+    let fresh = Forms::read(&arena, &dom.form_owners);
     let zoom = if used.zoom == 0 { 100 } else { used.zoom };
     // A page shown larger is a page in a smaller window whose every length is longer.
     let media = |px: u32| px as f32 * 100.0 / zoom as f32;
@@ -625,6 +598,8 @@ fn layout_inner(
     }
     add_sheets(&mut engine, page, &arena);
     let (forms, focus) = used.forms.unwrap_or((&fresh, None));
+    // After the stylesheets: a closed section hides what is in it, not what it says.
+    forms.folds.apply(&mut arena);
     let style_root = engine
         .style_document_with(&mut arena, forms, focus)
         .ok_or("style resolve failed")?;
@@ -641,8 +616,7 @@ fn layout_inner(
     // One that is a picture is laid out and drawn as one.
     controls.retain(|n, _| !sizes.contains_key(n));
     images.controls = forms
-        .controls()
-        .iter()
+        .drawn()
         .filter(|c| controls.contains_key(&c.node))
         .map(|c| (c.node, c.kind))
         .collect();

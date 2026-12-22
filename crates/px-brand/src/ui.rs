@@ -15,6 +15,8 @@ pub const ELLIPSIS: &str = "\u{2026}";
 
 /// The find bar and the overflow menu.
 pub const FIND: &str = "Find in page";
+/// What opens a folded section of a page that does not say itself.
+pub const DETAILS: &str = "Details";
 pub const NOT_FOUND: &str = "Not found";
 pub const PREVIOUS: &str = "Previous";
 pub const NEXT: &str = "Next";

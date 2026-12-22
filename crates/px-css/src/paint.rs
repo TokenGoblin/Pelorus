@@ -34,6 +34,17 @@ pub enum BackgroundClip {
     ContentBox,
 }
 
+/// How the line under, over or through text is drawn.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Decoration {
+    #[default]
+    Solid,
+    Double,
+    Dotted,
+    Dashed,
+    Wavy,
+}
+
 /// How a border or an outline is drawn.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LineStyle {
@@ -130,6 +141,8 @@ pub struct PaintStyle {
     /// `text-decoration-color`, `currentcolor` resolved: what an underline,
     /// overline or line-through this element declares is drawn in.
     pub decoration_color: Rgba,
+    /// `text-decoration-style`: how that line is drawn.
+    pub decoration_style: Decoration,
     /// `background-color`, `currentcolor` resolved.
     pub background: Rgba,
     /// The clip of the last background layer, which is the one the colour layer
@@ -516,6 +529,16 @@ pub fn paint_style_of(style: &ComputedValues) -> PaintStyle {
         decoration_color: rgba(
             style.resolve_color(&style.get_text().clone_text_decoration_color()),
         ),
+        decoration_style: {
+            use style::computed_values::text_decoration_style::T;
+            match style.get_text().clone_text_decoration_style() {
+                T::Double => Decoration::Double,
+                T::Dotted => Decoration::Dotted,
+                T::Dashed => Decoration::Dashed,
+                T::Wavy => Decoration::Wavy,
+                T::Solid | T::MozNone => Decoration::Solid,
+            }
+        },
         background: rgba(style.resolve_color(&style.get_background().clone_background_color())),
         background_clip: clip,
         borders,

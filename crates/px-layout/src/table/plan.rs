@@ -1,6 +1,7 @@
 //! Measuring a table and resolving its widths (the Enter-time half).
 
 use super::*;
+use crate::block::Push;
 
 /// What a cell's own box adds around its content, along the inline axis.
 fn surround(e: &Edges) -> Au {
@@ -405,7 +406,8 @@ pub(crate) fn plan(
     table.wrapper_inline = wrapper;
 
     if centre_auto && real {
-        centre_margins(style, containing, wrapper, &mut margins);
+        let push = crate::block::pushed(dom, arena, node);
+        centre_margins(style, containing, wrapper, push, &mut margins);
     }
     let has_captions = !table.captions.is_empty();
     let edges = Edges {
@@ -430,19 +432,27 @@ pub(crate) fn plan(
 }
 
 /// Auto margins on a table split the leftover width, whatever `width` is.
-fn centre_margins(style: &ComputedValues, containing: Au, width: Au, m: &mut LogicalEdges) {
+fn centre_margins(
+    style: &ComputedValues,
+    containing: Au,
+    width: Au,
+    push: Push,
+    m: &mut LogicalEdges,
+) {
     use style::values::generics::length::GenericMargin;
     let margin = style.get_margin();
     let start_auto = matches!(margin.margin_left, GenericMargin::Auto);
     let end_auto = matches!(margin.margin_right, GenericMargin::Auto);
-    if !start_auto && !end_auto {
+    if !start_auto && !end_auto && push == Push::No {
         return;
     }
     let leftover = containing - width - m.inline_sum();
     if leftover <= Au(0) {
         return;
     }
-    if start_auto && end_auto {
+    if !start_auto && !end_auto {
+        m.inline_start += push.share(leftover);
+    } else if start_auto && end_auto {
         let half = leftover / 2;
         m.inline_start = half;
         m.inline_end = leftover - half;

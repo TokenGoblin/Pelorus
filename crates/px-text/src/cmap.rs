@@ -73,6 +73,51 @@ impl Cmap {
         }?;
         (g != 0).then_some(g)
     }
+
+    /// The code points the subtable has an entry for, as sorted, disjoint ranges, at
+    /// most `most` of them. A range may hold a few that map to `.notdef`:
+    /// [`Self::glyph`] has the last word.
+    pub(crate) fn ranges(&self, data: &[u8], most: usize) -> Vec<(u32, u32)> {
+        let s = self.sub.slice(data);
+        let entry = |i: usize| -> Option<(u32, u32)> {
+            match self.format {
+                Format::Four => {
+                    let count = usize::from(u16_at(s, 6)?) / 2;
+                    if i >= count {
+                        return None;
+                    }
+                    let end = u16_at(s, 14 + i * 2)?;
+                    let start = u16_at(s, 16 + (count + i) * 2)?;
+                    Some((u32::from(start), u32::from(end)))
+                }
+                Format::Twelve => {
+                    if i >= u32_at(s, 12)? as usize {
+                        return None;
+                    }
+                    Some((u32_at(s, 16 + i * 12)?, u32_at(s, 20 + i * 12)?))
+                }
+            }
+        };
+        let mut out: Vec<(u32, u32)> = Vec::new();
+        for (start, end) in (0..).map_while(entry) {
+            // The last segment of format 4 is U+FFFF alone, for the search to end on.
+            if start > end || end > 0x10_FFFF || (start, end) == (0xFFFF, 0xFFFF) {
+                continue;
+            }
+            let full = out.len() >= most;
+            match out.last_mut() {
+                Some((_, e)) if start <= e.saturating_add(1) => {
+                    // Out of order is not a font to trust with more.
+                    if end > *e && start >= *e {
+                        *e = end;
+                    }
+                }
+                _ if full => break,
+                _ => out.push((start, end)),
+            }
+        }
+        out
+    }
 }
 
 /// Check that a subtable's own header fits inside `t` and return its span

@@ -59,8 +59,7 @@ pub fn naturals(forms: &Forms) -> BTreeMap<NodeId, Natural> {
         beside,
     };
     forms
-        .controls()
-        .iter()
+        .drawn()
         .filter_map(|c| {
             // The text of a `<button>` is the page's own.
             let natural = match c.kind {
@@ -71,6 +70,7 @@ pub fn naturals(forms: &Forms) -> BTreeMap<NodeId, Natural> {
                 Kind::Area { cols, rows } => Natural::Field { cols, rows },
                 Kind::Checkbox | Kind::Radio => Natural::Fixed { w: 13, h: 13 },
                 Kind::Range => Natural::Fixed { w: 129, h: 16 },
+                Kind::Bar(_) => Natural::Fixed { w: 160, h: 16 },
                 Kind::Menu => one(
                     c.choices.iter().map(|o| o.label.clone()).collect(),
                     MENU_ARROW,

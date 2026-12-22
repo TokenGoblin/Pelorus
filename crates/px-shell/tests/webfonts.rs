@@ -266,6 +266,41 @@ fn a_generic_family_has_its_bold_and_italic_where_the_machine_does() {
     set_system_family(GenericFamily::Fantasy, Vec::new());
 }
 
+#[test]
+fn a_character_nobody_nearer_has_is_found_among_the_other_fonts() {
+    use px_text::sysfonts::{DirReader, FakeFs, ScanLimits, SystemFace, SystemFonts};
+    use std::sync::{Arc, Mutex};
+    let mut fs = FakeFs::new();
+    // Said to have it and cannot be read; then one that has it.
+    fs.file("/f/a.ttf", fixture("PxSerif-Regular.ttf"));
+    fs.file("/f/b.ttf", fixture("PxText-Regular.ttf"));
+    let sys = SystemFonts::scan(&fs, &["/f".into()], &ScanLimits::default());
+    let asked: Arc<Mutex<Vec<String>>> = Arc::default();
+    let log = asked.clone();
+    let read = move |f: &SystemFace| {
+        let name = f.path.to_string_lossy().into_owned();
+        log.lock().unwrap().push(name.clone());
+        let bytes = fs.read_bytes(&f.path, 1 << 24).ok()?;
+        (!name.ends_with("a.ttf")).then_some(bytes)
+    };
+    let find = px_shell::fonts::other_faces(sys, Box::new(read));
+    let id = find('A', false, false).unwrap();
+    let f = px_layout::text::font_of(id).unwrap();
+    assert_eq!(f.advance(f.glyph_index('A').unwrap()), Some(600));
+    assert_eq!(
+        find('B', true, false),
+        Some(id),
+        "no bold one: the one there is"
+    );
+    assert_eq!(find('\u{4E00}', false, false), None);
+    let asked = asked.lock().unwrap();
+    assert_eq!(
+        asked.as_slice(),
+        ["/f/a.ttf", "/f/b.ttf"],
+        "each opened once"
+    );
+}
+
 // -- Generic families from an in-memory font directory --------------------------
 
 #[test]

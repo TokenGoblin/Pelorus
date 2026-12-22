@@ -364,3 +364,33 @@ fn traits_for_selectors() {
     );
     assert_eq!(p.forms.traits(p.id("p")), None);
 }
+
+#[test]
+fn bars_say_how_full_they_are_and_are_nothing_of_a_forms() {
+    use px_dom::form::{Bar, Tone};
+    let p = page(
+        "<form id=f><label id=l>x<progress id=a name=n></progress></label>\
+         <progress id=b value=3 max=4></progress><progress id=c value=9></progress>\
+         <progress id=d value=x max=-1></progress>\
+         <meter id=e value=.25></meter><meter id=g value=5 min=10 max=20></meter>\
+         <meter id=h value=2 max=10 low=3 high=8 optimum=9></meter>\
+         <meter id=i value=5 max=10 low=3 high=8 optimum=9></meter>\
+         <meter id=j value=9 max=10 low=3 high=8 optimum=9></meter></form>",
+    );
+    let bar = |id: &str| match p.forms.drawn_at(p.id(id)).unwrap().kind {
+        Kind::Bar(Bar { full, tone }) => (full, tone),
+        k => unreachable!("{k:?}"),
+    };
+    assert_eq!(bar("a"), (None, Tone::Plain));
+    assert_eq!(bar("b"), (Some(750), Tone::Plain));
+    assert_eq!(bar("c"), (Some(1000), Tone::Plain));
+    assert_eq!(bar("d"), (Some(0), Tone::Plain));
+    assert_eq!(bar("e"), (Some(250), Tone::Good));
+    assert_eq!(bar("g"), (Some(0), Tone::Good));
+    assert_eq!(bar("h"), (Some(200), Tone::Poor));
+    assert_eq!(bar("i"), (Some(500), Tone::Fair));
+    assert_eq!(bar("j"), (Some(900), Tone::Good));
+    assert_eq!(p.sent("f", None), "");
+    assert!(p.forms.controls().is_empty() && p.forms.stops().is_empty());
+    assert_eq!(p.forms.touched_by(p.id("l")), None);
+}

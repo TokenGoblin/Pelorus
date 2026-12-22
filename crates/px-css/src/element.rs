@@ -120,10 +120,16 @@ impl<'a> style::dom::TElement for StyleElement<'a> {
     }
 
     /// The state behind `:focus`, `:checked` and friends: what the style root was given
-    /// (see [`crate::controls`]), and nothing for a page nobody has touched.
+    /// (see [`crate::controls`]), and nothing for a page nobody has touched. A link says
+    /// it is one: stylo looks at rules that begin with `:link` for no other element.
     fn state(&self) -> stylo_dom::ElementState {
         let node = self.as_node();
-        node.dom().root().state(node.id())
+        let own = node.dom().root().state(node.id());
+        if selectors::Element::is_link(self) {
+            own | stylo_dom::ElementState::UNVISITED
+        } else {
+            own
+        }
     }
 
     fn has_part_attr(&self) -> bool {

@@ -338,3 +338,90 @@ fn roots_windows_from_a_fake_environment() {
     assert!(r[1].ends_with("Fonts"));
     assert!(default_roots(Platform::Windows, &|_| None).is_empty());
 }
+
+/// A `cmap` with one format 12 subtable that maps `ranges` to glyphs from 1 on.
+fn cmap12(ranges: &[(u32, u32)]) -> Vec<u8> {
+    let mut out = Vec::new();
+    for v in [0, 1, 3, 10] {
+        be16(&mut out, v);
+    }
+    be32(&mut out, 12);
+    be16(&mut out, 12);
+    be16(&mut out, 0);
+    for v in [16 + 12 * ranges.len() as u32, 0, ranges.len() as u32] {
+        be32(&mut out, v);
+    }
+    for (a, b) in ranges {
+        for v in [*a, *b, 1] {
+            be32(&mut out, v);
+        }
+    }
+    out
+}
+
+fn font_with(family: &str, weight: u16, ranges: &[(u32, u32)]) -> Vec<u8> {
+    let f = utf16(family);
+    let mut t = tables(name_table(&[(3, 1, 0x409, 1, &f)]), weight, 0);
+    t.insert(0, (b"cmap", cmap12(ranges)));
+    sfnt_at(0, &t)
+}
+
+#[test]
+fn a_face_says_which_characters_it_has() {
+    let data = font_with("A", 400, &[(0x41, 0x43), (0x44, 0x46), (0x1F600, 0x1F600)]);
+    let (_, f) = parse_faces(&data).remove(0);
+    assert_eq!(format!("{:?}", f.covers), "Coverage(2 ranges)");
+    for (c, has) in [
+        ('@', false),
+        ('A', true),
+        ('F', true),
+        ('G', false),
+        ('\u{1F600}', true),
+        ('\u{1F601}', false),
+    ] {
+        assert_eq!(f.covers.has(c), has, "{c}");
+    }
+    // One that is out of order, upside down or past the end of Unicode says less.
+    let odd = [(0x50, 0x60), (0x41, 0x42), (9, 3), (0x70, 0xFFFF_FFFF)];
+    let (_, f) = parse_faces(&font_with("B", 400, &odd)).remove(0);
+    assert!(f.covers.has('P') && !f.covers.has('A') && !f.covers.has('p'));
+    // And none at all has nothing.
+    let (_, f) = parse_faces(&font("C", "Regular", 400, false)).remove(0);
+    assert!(!f.covers.has('A'));
+}
+
+#[test]
+fn whoever_has_a_character_is_asked_in_order() {
+    let mut fs = FakeFs::new();
+    let star = [(0x2605, 0x2605)];
+    for (path, family, weight) in [
+        ("/f/a.ttf", "Unifont", 400),
+        ("/f/b.ttf", "Zed", 400),
+        ("/f/c.ttf", "DejaVu Sans", 400),
+        ("/f/d.ttf", "DejaVu Sans", 700),
+        ("/f/e.ttf", "Noto Sans Symbols2", 400),
+    ] {
+        fs.file(path, font_with(family, weight, &star));
+    }
+    fs.file("/f/g.ttf", font_with("Noto Sans", 400, &[(0x41, 0x5A)]));
+    let sys = SystemFonts::scan(&fs, &["/f".into()], &ScanLimits::default());
+    let names = |bold: u16| -> Vec<(String, u16)> {
+        sys.having('\u{2605}', bold, false)
+            .iter()
+            .map(|f| (f.family.clone(), f.weight))
+            .collect()
+    };
+    let want = |w: u16| -> Vec<(String, u16)> {
+        [
+            ("Noto Sans Symbols2", 400),
+            ("DejaVu Sans", w),
+            ("Zed", 400),
+            ("Unifont", 400),
+        ]
+        .map(|(n, w)| (n.to_string(), w))
+        .to_vec()
+    };
+    assert_eq!(names(400), want(400));
+    assert_eq!(names(700), want(700));
+    assert!(sys.having('\u{2606}', 400, false).is_empty());
+}

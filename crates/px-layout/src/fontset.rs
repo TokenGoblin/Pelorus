@@ -220,6 +220,61 @@ pub fn system_generic(family: GenericFamily, weight: i32, style: FaceStyle) -> O
         .map(|f| f.font)
 }
 
+// ------------------------------------------------------------------ any other face
+
+/// Finds a face for a character, given whether bold and italic are wanted.
+pub type Fallback = dyn Fn(char, bool, bool) -> Option<FontId> + Send + Sync;
+
+/// Most answers of the fallback remembered; past it, it starts afresh.
+const MAX_ANSWERS: usize = 16_384;
+
+#[derive(Default)]
+struct Others {
+    find: Option<Box<Fallback>>,
+    answers: HashMap<(char, bool, bool), Option<FontId>>,
+}
+
+fn others() -> &'static Mutex<Others> {
+    static O: std::sync::OnceLock<Mutex<Others>> = std::sync::OnceLock::new();
+    O.get_or_init(Mutex::default)
+}
+
+/// Where to look for a character that neither the fonts a page names nor the bundled
+/// ones have: the other fonts of this machine, for the browser binary. With none set,
+/// which is how every test and the render corpus run, there is nowhere.
+pub fn set_fallback(find: Option<Box<Fallback>>) {
+    if let Ok(mut o) = others().lock() {
+        *o = Others {
+            find,
+            answers: HashMap::new(),
+        };
+    }
+}
+
+/// The face to draw `c` with when nothing nearer has it.
+#[must_use]
+pub fn fallback(c: char, bold: bool, italic: bool) -> Option<FontId> {
+    // Private characters mean something in one font only: another font's glyph there is
+    // a wrong picture, not a missing one.
+    let private = matches!(u32::from(c), 0xE000..=0xF8FF | 0xF_0000..=0x10_FFFF);
+    if private || c.is_control() {
+        return None;
+    }
+    let mut o = others().lock().ok()?;
+    let Others { find, answers } = &mut *o;
+    let find = find.as_ref()?;
+    let key = (c, bold, italic);
+    if let Some(known) = answers.get(&key) {
+        return *known;
+    }
+    if answers.len() >= MAX_ANSWERS {
+        answers.clear();
+    }
+    let found = find(c, bold, italic);
+    answers.insert(key, found);
+    found
+}
+
 // ------------------------------------------------------------------ page faces
 
 /// One `@font-face` rule that loaded.

@@ -94,6 +94,8 @@ enum Held {
     Range(NodeId),
     /// A box, a button or a label: letting go on it is what counts.
     Press(NodeId),
+    /// So it is for what folds a section.
+    Fold(NodeId),
 }
 
 /// A menu that is open.
@@ -618,6 +620,15 @@ impl Filling {
                 self.held = Some(Held::Press(to));
                 return Did::Taken;
             }
+            if let Some(summary) = self.summary_at(point, at) {
+                self.note = None;
+                self.held = Some(Held::Fold(summary));
+                return if self.focus_on(Some(summary), false) {
+                    Did::Restyle
+                } else {
+                    Did::Taken
+                };
+            }
             let had = self.note.take().is_some();
             // A press on nothing in particular takes the keyboard back to the page.
             let moved = self.focus_on(None, false);
@@ -721,7 +732,7 @@ impl Filling {
                 Did::Draw
             }
             Some(Held::Range(node)) => self.slide(node, point, at),
-            Some(Held::Press(_)) | None => Did::Nothing,
+            Some(Held::Press(_) | Held::Fold(_)) | None => Did::Nothing,
         }
     }
 
@@ -738,9 +749,32 @@ impl Filling {
                 });
                 self.activate(node, pressed, direct, at)
             }
+            Some(Held::Fold(summary)) if self.summary_at(point, at) == Some(summary) => {
+                self.fold(summary)
+            }
             Some(_) => Did::Taken,
             None => Did::Nothing,
         }
+    }
+
+    /// The summary of a `<details>` that a click at `point` is for: not one on a link in it.
+    #[must_use]
+    pub fn summary_at(&self, point: (i32, i32), at: At<'_>) -> Option<NodeId> {
+        let node = at.node(point).filter(|n| at.laid.href(*n).is_none())?;
+        self.forms.folds.summary_at(node)
+    }
+
+    fn fold(&mut self, summary: NodeId) -> Did {
+        if self.forms.folds.toggle(summary) {
+            Did::Restyle
+        } else {
+            Did::Taken
+        }
+    }
+
+    /// Open the sections that hide what an address names. Whether any was closed.
+    pub fn reveal(&mut self, name: &str) -> bool {
+        self.forms.folds.reveal(name)
     }
 
     /// The wheel over a list or a page of text that scrolls. `None` when there is
@@ -865,6 +899,12 @@ impl Filling {
         }
         let Some((kind, disabled)) = self.forms.get(node).map(|c| (c.kind, c.disabled)) else {
             // A link, or something else that Tab stops at.
+            if self.forms.folds.is_summary(node)
+                && plain
+                && matches!(k.key, Key::Enter | Key::Char(' '))
+            {
+                return self.fold(node);
+            }
             return match (k.key, at.laid.href(node)) {
                 (Key::Enter, Some(h)) if !m.alt => Did::Follow(h.to_string()),
                 _ => Did::Nothing,
@@ -1080,7 +1120,7 @@ impl Filling {
 
     /// Draw the inside of a control.
     pub fn draw(&self, list: &mut DisplayList, slot: &Slot, active: bool) {
-        let Some(c) = self.forms.get(slot.node) else {
+        let Some(c) = self.forms.drawn_at(slot.node) else {
             return;
         };
         let mut look = Look {

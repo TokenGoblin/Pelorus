@@ -350,6 +350,9 @@ pub struct TextStyle {
     pub word_spacing: Au,
     /// `text-transform`'s case mapping, applied when the run's text is built.
     pub transform: Transform,
+    /// Bold and italic, for the characters another font has to be found for.
+    pub heavy: bool,
+    pub slanted: bool,
 }
 
 /// The case mapping of `text-transform` (`full-width` and `full-size-kana` are
@@ -497,6 +500,8 @@ impl TextStyle {
             letter_spacing: Au(0),
             word_spacing: Au(0),
             transform: Transform::None,
+            heavy: false,
+            slanted: false,
         };
         s.line_height = s.metrics().normal_line_height();
         s
@@ -527,6 +532,8 @@ impl TextStyle {
             letter_spacing: style.clone_letter_spacing().0.to_used_value(size),
             word_spacing: style.clone_word_spacing().to_used_value(size),
             transform: transform_of(style),
+            heavy: style.clone_font_weight().value() >= 600.0,
+            slanted: style.clone_font_style() != style::values::computed::FontStyle::NORMAL,
         };
         out.line_height = match style.clone_line_height() {
             LineHeight::Normal => out.metrics().normal_line_height(),
@@ -828,13 +835,39 @@ fn is_weak(c: char) -> bool {
     c.is_whitespace() || c.is_ascii_punctuation() || c.is_ascii_digit()
 }
 
+/// Characters that shape what is beside them and draw nothing (joiners, direction marks,
+/// variation selectors): they go with the face before them, whether it has them or not.
+fn is_invisible(c: char) -> bool {
+    matches!(u32::from(c),
+        0xAD | 0x200B..=0x200F | 0x202A..=0x202E | 0x2060..=0x206F | 0xFE00..=0xFE0F | 0xFEFF
+            | 0xE_0100..=0xE_01EF)
+}
+
+/// The face to draw `c` with where `primary` is what the text is in: the first that has
+/// it of that one, the bundled ones and what [`fontset::fallback`] finds; `primary` if
+/// none has. `None` for a character that draws nothing.
+#[must_use]
+pub fn face_for(primary: FontId, c: char) -> Option<FontId> {
+    if is_invisible(c) {
+        return None;
+    }
+    if covers(primary, c) {
+        return Some(primary);
+    }
+    let bundled = fonts().registry.fallback_for(c, &[]);
+    bundled
+        .or_else(|| fontset::fallback(c, false, false))
+        .or(Some(primary))
+}
+
 /// Split `text` into maximal ranges drawn by one face (per-character fallback).
 ///
 /// The rule, pure and deterministic. With no chain (bundled faces only): start in
 /// `primary`; a character the current face maps stays in it (so spaces, digits
 /// and marks do not fragment a run); otherwise `primary` if it maps the
 /// character; otherwise the registry's `fallback_for(c, &[])` (Noto Sans first,
-/// then Hebrew, Arabic, Devanagari); otherwise `primary` again, which draws
+/// then Hebrew, Arabic, Devanagari); otherwise what [`fontset::fallback`] finds, which
+/// is nothing unless a browser installed it; otherwise `primary` again, which draws
 /// `.notdef`. With a chain (web fonts, installed generics): a weak character
 /// (space, ASCII punctuation, digit) stays in the current face when that face
 /// maps it and a candidate for it allows it by `unicode-range`; any other
@@ -844,10 +877,11 @@ fn is_weak(c: char) -> bool {
 /// primary of Ahem is never split.
 fn split_by_font(
     registry: &FontRegistry,
-    primary: FontId,
+    style: &TextStyle,
     chain: &[Cand],
     text: &str,
 ) -> Vec<(std::ops::Range<usize>, FontId)> {
+    let primary = style.font;
     let mut out: Vec<(std::ops::Range<usize>, FontId)> = Vec::new();
     if registry.family(primary) == Some("Ahem") {
         out.push((0..text.len(), primary));
@@ -855,9 +889,17 @@ fn split_by_font(
     }
     let allows =
         |id: FontId, c: char| covers(id, c) && chain.iter().any(|k| k.font == id && k.allows(c));
+    let elsewhere = |c: char| {
+        registry
+            .fallback_for(c, &[])
+            .or_else(|| fontset::fallback(c, style.heavy, style.slanted))
+            .unwrap_or(primary)
+    };
     let mut cur = primary;
     for (i, c) in text.char_indices() {
-        let stay = if chain.is_empty() {
+        let stay = if is_invisible(c) {
+            true
+        } else if chain.is_empty() {
             covers(cur, c)
         } else {
             is_weak(c) && (allows(cur, c) || (cur == primary && covers(cur, c)))
@@ -867,14 +909,14 @@ fn split_by_font(
                 if covers(primary, c) {
                     primary
                 } else {
-                    registry.fallback_for(c, &[]).unwrap_or(primary)
+                    elsewhere(c)
                 }
             } else if let Some(k) = chain.iter().find(|k| k.allows(c) && covers(k.font, c)) {
                 k.font
             } else if covers(primary, c) {
                 primary
             } else {
-                registry.fallback_for(c, &[]).unwrap_or(primary)
+                elsewhere(c)
             };
         }
         let end = i + c.len_utf8();
@@ -922,7 +964,7 @@ fn shape_piece(
     let mut segments: Vec<Vec<Glyph>> = Vec::new();
     // One shaping call per (directional run, element, face): per-character
     // fallback splits the piece where the face changes.
-    for (seg, seg_font) in split_by_font(&f.registry, style.font, &chain, &shaped_text) {
+    for (seg, seg_font) in split_by_font(&f.registry, style, &chain, &shaped_text) {
         let Some(seg_text) = shaped_text.get(seg.clone()) else {
             continue;
         };
@@ -1203,10 +1245,22 @@ impl<'a> Prepared<'a> {
         self.hyphen.map_or(Au(0), |(_, w)| w)
     }
 
-    /// Whether spaces at the end of a line are removed (or hang) rather than
-    /// measured: every mode but `break-spaces` (CSS Text 3, section 4.1.3).
+    /// Whether spaces at the end of a line are removed, or hang, rather than
+    /// measured (CSS Text 3, section 4.1.3): `pre` and `break-spaces` keep them.
     fn trims_trailing_spaces(&self) -> bool {
-        self.style.breaking.white_space != WhiteSpace::BreakSpaces
+        !matches!(
+            self.style.breaking.white_space,
+            WhiteSpace::Pre | WhiteSpace::BreakSpaces
+        )
+    }
+
+    /// Whether spaces at the start of a line are removed: where they collapse. What
+    /// `pre` and `pre-wrap` indent with stays.
+    fn trims_leading_spaces(&self) -> bool {
+        matches!(
+            self.style.breaking.white_space,
+            WhiteSpace::Normal | WhiteSpace::Nowrap | WhiteSpace::PreLine
+        )
     }
 
     /// The end of the content of a line that runs `from..to`: forced-break
@@ -1281,9 +1335,8 @@ impl<'a> Prepared<'a> {
     #[must_use]
     pub fn next_line(&self, from: usize, available: Au) -> Option<LineBreak> {
         let mut from = from;
-        if self.trims_trailing_spaces() {
-            // Collapsible and hanging spaces at the start of a line after a soft
-            // break are removed.
+        if self.trims_leading_spaces() {
+            // Collapsible spaces at the start of a line are removed.
             while self.text.get(from..).is_some_and(|s| s.starts_with(' ')) {
                 from += 1;
             }
@@ -1539,7 +1592,7 @@ impl<'a> Prepared<'a> {
 /// One line, as the breaker found it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LineBreak {
-    /// First byte of the line (leading spaces removed).
+    /// First byte of the line (collapsible leading spaces removed).
     pub start: usize,
     /// One past the last byte of its content (trailing spaces and the forced
     /// break character removed).
@@ -1706,7 +1759,7 @@ mod tests {
         let r = &fonts().registry;
         let sans = resolve_font(["Noto Sans"]);
         let hebrew = resolve_font(["Noto Sans Hebrew"]);
-        let segs = split_by_font(r, sans, &[], "ab שלום cd");
+        let segs = split_by_font(r, &noto(10), &[], "ab שלום cd");
         // Latin in Noto Sans, the Hebrew word (and the space, which the Hebrew face
         // also maps, if it does) in the Hebrew face, Latin again.
         let faces: Vec<FontId> = segs.iter().map(|(_, f)| *f).collect();
@@ -1721,8 +1774,7 @@ mod tests {
         }
         assert_eq!(at, "ab שלום cd".len());
         // Ahem is never split.
-        let ahem_id = FontId(0);
-        assert_eq!(split_by_font(r, ahem_id, &[], "ab שלום").len(), 1);
+        assert_eq!(split_by_font(r, &ahem(10), &[], "ab שלום").len(), 1);
     }
 
     #[test]

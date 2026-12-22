@@ -23,7 +23,9 @@
 //! out on a late font. A failed, refused (CSP `font-src`, mixed content, CORS),
 //! oversized or invalid font is the same as an absent one.
 
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use px_css::font_face::{FontDisplay, FontFaceDecl, FontSource};
@@ -82,8 +84,8 @@ impl ChromeFont {
         }
     }
 
-    fn scale(&self, units: i32, size_px: i32) -> i32 {
-        let upem = px_layout::text::font_of(self.id).map_or(1000, |f| i64::from(f.units_per_em()));
+    fn scale(id: px_text::FontId, units: i32, size_px: i32) -> i32 {
+        let upem = px_layout::text::font_of(id).map_or(1000, |f| i64::from(f.units_per_em()));
         let upem = upem.max(1);
         let v = i64::from(units) * i64::from(size_px) * i64::from(AU_PER_PX);
         ((v * 2 + upem) / (2 * upem)) as i32
@@ -92,21 +94,25 @@ impl ChromeFont {
 
 impl TextShaper for ChromeFont {
     fn shape(&self, text: &str, size_px: i32) -> Shaped {
-        let font = px_layout::text::font_of(self.id);
         let mut glyphs = Vec::new();
         let mut x = 0;
         for (i, c) in text.char_indices() {
+            // `None` draws nothing: a joiner in the title of a page.
+            let Some(id) = px_layout::text::face_for(self.id, c) else {
+                continue;
+            };
+            let font = px_layout::text::font_of(id);
             let g = font.and_then(|f| f.glyph_index(c)).unwrap_or(0);
             glyphs.push(ShapedGlyph {
+                font: FontId(id.0),
                 glyph_id: u32::from(g),
                 x,
                 cluster: i,
             });
             let adv = font.and_then(|f| f.advance(g)).unwrap_or(0);
-            x += self.scale(i32::from(adv), size_px);
+            x += Self::scale(id, i32::from(adv), size_px);
         }
         Shaped {
-            font: FontId(self.id.0),
             size_px,
             glyphs,
             width: x,
@@ -118,8 +124,8 @@ impl TextShaper for ChromeFont {
             (i32::from(f.ascent()), -i32::from(f.descent()))
         });
         FontMetrics {
-            ascent: self.scale(a, size_px),
-            descent: self.scale(d, size_px),
+            ascent: Self::scale(self.id, a, size_px),
+            descent: Self::scale(self.id, d, size_px),
         }
     }
 }
@@ -240,21 +246,71 @@ pub fn resolve_generics(
     out
 }
 
-/// Scan this machine's fonts and install the generic families (once, at
-/// startup). Returns how many of the six resolved; one that did not keeps its
+/// Most fonts opened for characters the others lack, and most bytes read for them: of
+/// the room there is for fonts in all ([`px_layout::fontset::MAX_WEB_BYTES`]), so that
+/// the pages keep some.
+const MAX_OTHERS: usize = 24;
+const MAX_OTHER_BYTES: usize = 64 * 1024 * 1024;
+/// The largest file opened for them: those for Chinese, Japanese and Korean are large.
+const MAX_OTHER_FILE: u64 = 32 * 1024 * 1024;
+
+/// Reads the file of a face.
+pub type ReadFace = dyn Fn(&SystemFace) -> Option<Vec<u8>> + Send + Sync;
+
+/// What finds a character among all of `sys`: the first face said to have it that can be
+/// read and does. Each is opened once, when a character first asks for it.
+#[must_use]
+pub fn other_faces(sys: SystemFonts, read: Box<ReadFace>) -> Box<px_layout::fontset::Fallback> {
+    #[derive(Default)]
+    struct Opened {
+        faces: HashMap<(PathBuf, u32), Option<px_text::FontId>>,
+        bytes: usize,
+    }
+    let opened: Mutex<Opened> = Mutex::default();
+    Box::new(move |c, bold, italic| {
+        let mut o = opened.lock().ok()?;
+        for face in sys.having(c, if bold { 700 } else { 400 }, italic) {
+            let key = (face.path.clone(), face.index);
+            let id = match o.faces.get(&key) {
+                Some(id) => *id,
+                None if o.faces.len() >= MAX_OTHERS || o.bytes >= MAX_OTHER_BYTES => continue,
+                None => {
+                    let id = read(face).and_then(|bytes| {
+                        o.bytes += bytes.len();
+                        px_layout::fontset::register_font_face(&bytes, face.index).ok()
+                    });
+                    o.faces.insert(key, id);
+                    id
+                }
+            };
+            let has = |id: &px_text::FontId| {
+                px_layout::text::font_of(*id).is_some_and(|f| f.glyph_index(c).is_some())
+            };
+            if let Some(id) = id.filter(has) {
+                return Some(id);
+            }
+        }
+        None
+    })
+}
+
+/// Scan this machine's fonts, install the generic families, and leave the rest to be
+/// looked in for characters those lack (once, at startup). Returns how many of the six resolved; one that did not keeps its
 /// deterministic fallback, the bundled Noto Sans.
 pub fn install_system_generics() -> usize {
+    use px_broker::system_fonts::FsReader;
     use px_text::sysfonts::DirReader;
     let sys = px_broker::system_fonts::scan_system_fonts();
-    let reader = px_broker::system_fonts::FsReader;
     let found = resolve_generics(
         &sys,
-        &|f| reader.read_bytes(&f.path, MAX_SYSTEM_FONT_BYTES).ok(),
+        &|f| FsReader.read_bytes(&f.path, MAX_SYSTEM_FONT_BYTES).ok(),
         &|g| g.preferences().iter().map(|s| (*s).to_string()).collect(),
     );
     let n = found.len();
     for (g, faces) in found {
         px_layout::fontset::set_system_family(g, faces);
     }
+    let read = |f: &SystemFace| FsReader.read_bytes(&f.path, MAX_OTHER_FILE).ok();
+    px_layout::fontset::set_fallback(Some(other_faces(sys, Box::new(read))));
     n
 }

@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<title>Inline boxes in aligned lines, blocks moved by align, decoration styles, bars</title>
+<style>
+body { margin: 8px; font: 20px/1.4 "Noto Sans"; color: #222 }
+div { width: 420px; margin: 0 0 6px 0; background: #eef }
+b { display: inline-block; width: 24px; height: 12px; background: #c33 }
+i { font-style: normal; background: #fd6; border: 1px solid #a70; padding: 0 4px }
+.c { text-align: center } .r { text-align: right } .rtl { direction: rtl }
+.in { text-indent: 40px }
+.blocks { text-align: -webkit-center } .right { text-align: -webkit-right }
+p { width: 120px; margin: 4px 0; background: #9cf; text-align: left }
+u { text-decoration-line: underline; margin-right: 12px }
+</style>
+<div class="c">centre <b></b> box <i>inline</i> end</div>
+<div class="r">right <b></b> box <i>inline</i> end</div>
+<div class="rtl">right to left <b></b> <i>inline</i> end</div>
+<div class="c in">centre and indent <b></b> <i>x</i></div>
+<div class="blocks"><p>centred block<table><tr><td>a table</table></div>
+<div class="right"><p>to the right</div>
+<div><u style="text-decoration-style: dotted">dotted</u><u style="text-decoration-style: dashed">dashed</u><u style="text-decoration-style: double">double</u><u style="text-decoration-style: wavy; text-decoration-color: #d00">wavy</u></div>
+<div><progress></progress> <progress value="0.3"></progress></div>
+<div><meter value="0.7"></meter> <meter value="2" max="10" low="3" high="8" optimum="9"></meter></div>
+<div class="rtl"><progress value="30" max="100"></progress> <meter value="2" max="10" low="3" high="8" optimum="5"></meter></div>

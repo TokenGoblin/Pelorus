@@ -305,8 +305,7 @@ fn render(root: &Path, path: &Path, dark: bool) -> Result<px_paint::Canvas, Stri
     let mut controls = px_layout::control::naturals(&forms);
     controls.retain(|n, _| !sizes.contains_key(n));
     images.controls = forms
-        .controls()
-        .iter()
+        .drawn()
         .filter(|c| controls.contains_key(&c.node))
         .map(|c| (c.node, c.kind))
         .collect();
@@ -345,7 +344,7 @@ fn render(root: &Path, path: &Path, dark: bool) -> Result<px_paint::Canvas, Stri
         px_layout::geom::LogicalSize::new(px(WIDTH as i32), px(height as i32)),
         &mut |list, place| {
             if let px_paint::scene::Place::Control(slot) = place
-                && let Some(c) = forms.get(slot.node)
+                && let Some(c) = forms.drawn_at(slot.node)
             {
                 px_paint::control::draw(list, slot, c, &Default::default());
             }

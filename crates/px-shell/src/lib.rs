@@ -16,6 +16,7 @@ pub mod marks;
 pub mod nav;
 pub mod page;
 pub mod shell;
+mod ua;
 pub mod web;
 
 pub use nav::{Location, Target};

@@ -1749,7 +1749,8 @@ translate-only `transform`, `z-index` on flex/grid items. Still open:
   `px-broker` to hand over what was chosen.
 - `type=date`, `time`, `month`, `week`, `datetime-local` and `color` are fields of text,
   checked for their form when sent. There are no pickers.
-- `<progress>` and `<meter>` draw an empty box; `<datalist>` suggests nothing.
+- `<datalist>` suggests nothing. A `<progress>` that does not say how far it is stands
+  still.
 - The `pattern` attribute is not checked: it is a script regular expression, and there is
   no engine for one outside `px-content`. The site checks it again in any case.
 - `<legend>` is a line inside its box and not in the border.
@@ -1790,3 +1791,26 @@ translate-only `transform`, `z-index` on flex/grid items. Still open:
 - Where a font has no bold or italic of its own, none is made up: a page whose web font
   comes in one weight, and the bundled Noto Sans, show `<b>` and `<em>` as plain text.
   Every other browser slants and thickens the letters (`font-synthesis`).
+
+## What pages take for granted (px-shell `ua`, px-dom `fold`, px-layout `fontset`)
+
+- **Emoji are drawn in one colour, or not at all.** `px-text` reads outlines only, and the
+  colour emoji fonts of Linux are pictures (`CBDT`); Windows' are layers (`COLR`), of which
+  the plain outline is drawn. Sequences (flags, families, skin tones) fall apart into
+  their characters.
+- Chinese, Japanese and Korean share characters that each draws its own way. The font is
+  chosen by what is installed and not by the page's `lang`.
+- The other fonts of the machine are opened one at a time by the thread that lays out, so
+  the first page in a new script waits for its font to be read.
+- Text in the window's own frame (tab titles, the address) finds characters in other fonts
+  and is not shaped: Arabic there is not joined, and nothing runs right to left.
+- `<iframe>` shows nothing at all, not even a frame. Phase 14.
+- A word that is in a closed `<details>` is not found by the find bar.
+- `-webkit-line-clamp`, `::first-letter`, `text-decoration-thickness` and
+  `text-underline-offset` do nothing: the first two are not in stylo's Servo half, the
+  others are behind a preference that turns on much else. `transform` moves a box and
+  does not turn or scale it.
+- `<pre>` and `<code>` are 16px where other browsers make a font that is only
+  `monospace` 13px.
+- `<body vlink alink>`, `<table background>` and the sizes of `<iframe>` and `<video>` say
+  nothing.

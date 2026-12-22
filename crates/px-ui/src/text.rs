@@ -21,6 +21,8 @@ pub struct FontMetrics {
 /// `cluster` is the byte offset in the source text of the character it renders.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ShapedGlyph {
+    /// The face the glyph is of: not every character is in the chrome's own.
+    pub font: FontId,
     pub glyph_id: u32,
     pub x: i32,
     pub cluster: usize,
@@ -29,7 +31,6 @@ pub struct ShapedGlyph {
 /// A shaped line: glyphs left to right and the total advance, in `Au`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Shaped {
-    pub font: FontId,
     pub size_px: i32,
     pub glyphs: Vec<ShapedGlyph>,
     pub width: i32,
@@ -120,26 +121,23 @@ pub fn baseline_in(shaper: &dyn TextShaper, size_px: i32, top: i32, height: i32)
 
 /// Append `shaped` to the list with its origin at pixel `(x, baseline)`.
 pub fn push(list: &mut DisplayList, shaped: &Shaped, x: i32, baseline: i32, color: Color) {
-    if shaped.glyphs.is_empty() {
-        return;
-    }
     let ox = x.saturating_mul(AU_PER_PX);
     let oy = baseline.saturating_mul(AU_PER_PX);
-    let glyphs: Vec<PositionedGlyph> = shaped
-        .glyphs
-        .iter()
-        .map(|g| PositionedGlyph {
-            glyph_id: g.glyph_id,
-            x: Au(ox.saturating_add(g.x)),
-            y: Au(oy),
-        })
-        .collect();
-    list.push_glyph_run(
-        shaped.font,
-        Au(shaped.size_px.saturating_mul(AU_PER_PX)),
-        color,
-        &glyphs,
-    );
+    let size = Au(shaped.size_px.saturating_mul(AU_PER_PX));
+    for run in shaped.glyphs.chunk_by(|a, b| a.font == b.font) {
+        let Some(font) = run.first().map(|g| g.font) else {
+            continue;
+        };
+        let glyphs: Vec<PositionedGlyph> = run
+            .iter()
+            .map(|g| PositionedGlyph {
+                glyph_id: g.glyph_id,
+                x: Au(ox.saturating_add(g.x)),
+                y: Au(oy),
+            })
+            .collect();
+        list.push_glyph_run(font, size, color, &glyphs);
+    }
 }
 
 #[cfg(test)]
@@ -157,6 +155,7 @@ pub(crate) mod testing {
             let mut x = 0;
             for (i, c) in text.char_indices() {
                 glyphs.push(ShapedGlyph {
+                    font: FontId(0),
                     glyph_id: u32::from(c),
                     x,
                     cluster: i,
@@ -164,7 +163,6 @@ pub(crate) mod testing {
                 x += adv;
             }
             Shaped {
-                font: FontId(0),
                 size_px,
                 glyphs,
                 width: x,

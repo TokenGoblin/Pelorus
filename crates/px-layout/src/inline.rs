@@ -933,7 +933,8 @@ pub(crate) fn layout_lines(
                 LogicalSize::new(x1 - x0, bottom - top),
             );
             f.node = Some(b.node);
-            f.inline_offset = shift + x0;
+            // The line itself is where the alignment put it.
+            f.inline_offset = x0;
             f.block_offset = top;
             kids.push(tree.push(f));
         }
@@ -948,7 +949,7 @@ pub(crate) fn layout_lines(
                 .and_then(|k| infos.get(k).zip(effective.get(k)))
                 && let Some(f) = tree.get_mut(info.fragment)
             {
-                f.inline_offset = shift + slot.x0 + info.margin.inline_start;
+                f.inline_offset = slot.x0 + info.margin.inline_start;
                 f.block_offset = match *align {
                     VAlign::Raise(r) => baseline - info.above() - r + info.margin.block_start,
                     VAlign::Top => info.margin.block_start,

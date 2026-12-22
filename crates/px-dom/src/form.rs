@@ -20,6 +20,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::fold::Folds;
 use crate::{Arena, Node, NodeId};
 
 /// The most characters kept of one field's text.
@@ -75,6 +76,26 @@ pub enum Kind {
     File,
     Range,
     Hidden,
+    /// `<progress>` and `<meter>`: only shown. Nothing of a form's.
+    Bar(Bar),
+}
+
+/// How full a `<progress>` or a `<meter>` is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Bar {
+    /// In thousandths. `None` for work that does not say how far it has come.
+    pub full: Option<u16>,
+    pub tone: Tone,
+}
+
+/// What a meter's own bounds make of its value.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tone {
+    /// Of progress, which is neither good nor bad.
+    Plain,
+    Good,
+    Fair,
+    Poor,
 }
 
 impl Kind {
@@ -410,6 +431,10 @@ pub struct Forms {
     disabled_sets: BTreeSet<NodeId>,
     sets: BTreeSet<NodeId>,
     options: BTreeMap<NodeId, (NodeId, usize)>,
+    /// The bars of the document, which are drawn like controls and are none.
+    bars: Vec<Control>,
+    /// The sections of the document a reader can fold.
+    pub folds: Folds,
 }
 
 fn attr<'a>(node: &'a Node, local: &str) -> Option<&'a str> {
@@ -587,6 +612,54 @@ fn settle(kind: Kind, choices: &mut [Choice]) {
     }
 }
 
+fn thousandths(part: f64, whole: f64) -> u16 {
+    if whole > 0.0 {
+        ((part / whole).clamp(0.0, 1.0) * 1000.0).round() as u16
+    } else {
+        0
+    }
+}
+
+fn progress(node: &Node) -> Bar {
+    let num = |n: &str| attr(node, n).and_then(|v| number(v.trim()));
+    let max = num("max").filter(|m| *m > 0.0).unwrap_or(1.0);
+    Bar {
+        full: attr(node, "value").map(|_| thousandths(num("value").unwrap_or(0.0), max)),
+        tone: Tone::Plain,
+    }
+}
+
+/// HTML's rules for the six numbers of a meter, each kept between those around it.
+fn meter(node: &Node) -> Bar {
+    let num = |n: &str| attr(node, n).and_then(|v| number(v.trim()));
+    let min = num("min").unwrap_or(0.0);
+    let max = num("max").unwrap_or(1.0).max(min);
+    let value = num("value").unwrap_or(0.0).clamp(min, max);
+    let low = num("low").unwrap_or(min).clamp(min, max);
+    let high = num("high").unwrap_or(max).clamp(low, max);
+    let best = num("optimum")
+        .unwrap_or(min + (max - min) / 2.0)
+        .clamp(min, max);
+    // Which of the three stretches a number is in; then how far off the best one it is.
+    let part = |v: f64| {
+        if v < low {
+            0i32
+        } else if v <= high {
+            1
+        } else {
+            2
+        }
+    };
+    Bar {
+        full: Some(thousandths(value - min, max - min)),
+        tone: match (part(value) - part(best)).abs() {
+            0 => Tone::Good,
+            1 => Tone::Fair,
+            _ => Tone::Poor,
+        },
+    }
+}
+
 fn input_kind(node: &Node) -> Kind {
     let t = attr(node, "type").unwrap_or("").to_ascii_lowercase();
     match t.as_str() {
@@ -644,6 +717,8 @@ pub fn kind_of(node: &Node) -> Option<Kind> {
                 Kind::Menu
             }
         }
+        "progress" => Kind::Bar(progress(node)),
+        "meter" => Kind::Bar(meter(node)),
         "button" => match attr(node, "type")
             .unwrap_or("")
             .to_ascii_lowercase()
@@ -675,7 +750,10 @@ impl Forms {
     /// are not inside them (see [`crate::Dom::form_owners`]).
     #[must_use]
     pub fn read(arena: &Arena, owners: &[(NodeId, NodeId)]) -> Forms {
-        let mut out = Forms::default();
+        let mut out = Forms {
+            folds: Folds::read(arena),
+            ..Forms::default()
+        };
         let owners: BTreeMap<NodeId, NodeId> = owners.iter().copied().collect();
         let mut ids: BTreeMap<String, NodeId> = BTreeMap::new();
         let mut above: BTreeMap<NodeId, Above> = BTreeMap::new();
@@ -774,6 +852,11 @@ impl Forms {
                     here.select = Some(id);
                 }
                 let control = new_control(arena, id, node, name, kind, &up, tab_index);
+                if matches!(kind, Kind::Bar(_)) {
+                    out.bars.push(control);
+                    above.insert(id, here);
+                    continue;
+                }
                 if let Some(f) = attr(node, "form") {
                     named_forms.push((out.controls.len(), f.to_string()));
                 }
@@ -794,7 +877,9 @@ impl Forms {
                 if t >= 0 {
                     stops.push((t, id));
                 }
-            } else if matches!(name, "a" | "area") && attr(node, "href").is_some() {
+            } else if matches!(name, "a" | "area") && attr(node, "href").is_some()
+                || out.folds.is_summary(id)
+            {
                 stops.push((0, id));
             }
             above.insert(id, here);
@@ -869,6 +954,18 @@ impl Forms {
     #[must_use]
     pub fn controls(&self) -> &[Control] {
         &self.controls
+    }
+
+    /// Everything that is drawn as a control: the controls, and the bars.
+    pub fn drawn(&self) -> impl Iterator<Item = &Control> {
+        self.controls.iter().chain(&self.bars)
+    }
+
+    /// What of [`Self::drawn`] is at `node`.
+    #[must_use]
+    pub fn drawn_at(&self, node: NodeId) -> Option<&Control> {
+        self.get(node)
+            .or_else(|| self.bars.iter().find(|b| b.node == node))
     }
 
     #[must_use]

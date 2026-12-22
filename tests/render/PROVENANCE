@@ -84,3 +84,6 @@ form-controls, fit-boxes-in-lines (added 2026-12-22, floor 105): hand-written pa
 first for every kind of form control as its markup says it starts, bare and dressed by the
 page; the second for boxes sized to lines that hold both text and inline-blocks. What
 typing and pressing do to a control is tested in crates/px-shell/tests/forms.rs.
+aligned-inline-boxes (added 2026-12-22, floor 106): hand-written; inline-blocks and
+painted inline boxes in centred, right-aligned and right-to-left lines, blocks placed
+by HTML's `align`, the styles of a decoration line, and `<progress>` and `<meter>`.

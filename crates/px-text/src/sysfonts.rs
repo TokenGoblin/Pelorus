@@ -33,7 +33,8 @@
 use std::io;
 use std::path::{Path, PathBuf};
 
-use crate::sfnt::{u16_at, u32_at};
+use crate::cmap::Cmap;
+use crate::sfnt::{Span, u16_at, u32_at};
 
 /// What a directory entry is. Symlinks are reported as such, never resolved.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -94,6 +95,8 @@ impl Default for ScanLimits {
 
 /// Longest family or style string kept, in `char`s.
 pub const MAX_NAME_CHARS: usize = 128;
+/// Most stretches of characters remembered of one face.
+pub const MAX_RANGES: usize = 16_384;
 /// Most faces read from one collection.
 pub const MAX_FACES_PER_FILE: u32 = 64;
 
@@ -115,7 +118,67 @@ pub struct SystemFace {
     /// missing).
     pub weight: u16,
     pub italic: bool,
+    /// The characters its `cmap` has an entry for.
+    pub covers: Coverage,
 }
+
+/// Which characters a face has, near enough: a face is asked again before one of its
+/// glyphs is drawn.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct Coverage(std::sync::Arc<[(u32, u32)]>);
+
+impl Coverage {
+    #[must_use]
+    pub fn has(&self, c: char) -> bool {
+        let c = u32::from(c);
+        let i = self.0.partition_point(|r| r.1 < c);
+        self.0.get(i).is_some_and(|r| r.0 <= c)
+    }
+}
+
+impl std::fmt::Debug for Coverage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Coverage({} ranges)", self.0.len())
+    }
+}
+
+/// Families to look in, in order, for a character that no font the page asked for has.
+/// Symbols first, since those are asked for most and other fonts draw them by the way;
+/// then the scripts. Whatever else is installed comes after these.
+const FALLBACKS: &[&str] = &[
+    "Noto Sans",
+    "Segoe UI",
+    "Noto Sans Symbols",
+    "Noto Sans Symbols 2",
+    "Noto Sans Symbols2",
+    "Noto Sans Math",
+    "Segoe UI Symbol",
+    "Segoe UI Emoji",
+    "DejaVu Sans",
+    "Noto Sans CJK SC",
+    "Noto Sans CJK JP",
+    "Noto Sans SC",
+    "Noto Sans JP",
+    "Noto Sans KR",
+    "Source Han Sans SC",
+    "Microsoft YaHei",
+    "Yu Gothic UI",
+    "Yu Gothic",
+    "Malgun Gothic",
+    "Microsoft JhengHei",
+    "WenQuanYi Micro Hei",
+    "WenQuanYi Zen Hei",
+    "Nirmala UI",
+    "Leelawadee UI",
+    "Ebrima",
+    "Gadugi",
+    "Liberation Sans",
+    "FreeSans",
+    "Symbola",
+];
+
+/// Families that have a glyph for nearly everything, and none to read: the very last.
+const LAST_RESORTS: &[&str] = &["Unifont", "Last Resort", "LastResort"];
 
 /// The CSS generic families with preference lists of our own.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -268,6 +331,14 @@ pub fn default_roots(platform: Platform, env: &dyn Fn(&str) -> Option<String>) -
     out
 }
 
+impl SystemFace {
+    /// How far this is from a weight and a slant.
+    fn distance(&self, weight: u16, italic: bool) -> u32 {
+        let w = i32::from(self.weight) - i32::from(weight);
+        w.unsigned_abs() + if self.italic == italic { 0 } else { 1000 }
+    }
+}
+
 impl SystemFonts {
     /// Scan `roots` in order. Deterministic: same tree, same result.
     pub fn scan(reader: &dyn DirReader, roots: &[PathBuf], limits: &ScanLimits) -> SystemFonts {
@@ -318,10 +389,27 @@ impl SystemFonts {
                 f.family.eq_ignore_ascii_case(family)
                     || f.legacy_family.eq_ignore_ascii_case(family)
             })
-            .min_by_key(|f| {
-                let w = i32::from(f.weight) - i32::from(weight);
-                w.unsigned_abs() + if f.italic == italic { 0 } else { 1000 }
-            })
+            .min_by_key(|f| f.distance(weight, italic))
+    }
+
+    /// The faces that have `c`, one of a family, in the order to try them.
+    pub fn having(&self, c: char, weight: u16, italic: bool) -> Vec<&SystemFace> {
+        let mut out: Vec<(usize, &SystemFace)> = Vec::new();
+        for f in self.faces.iter().filter(|f| f.covers.has(c)) {
+            let named = FALLBACKS
+                .iter()
+                .position(|n| f.family.eq_ignore_ascii_case(n));
+            let last = LAST_RESORTS.iter().any(|n| f.family.starts_with(n));
+            let rank = named.unwrap_or(FALLBACKS.len() + usize::from(last));
+            let far = |f: &SystemFace| f.distance(weight, italic);
+            match out.iter_mut().find(|(_, o)| o.family == f.family) {
+                Some((_, o)) if far(f) < far(o) => *o = f,
+                Some(_) => {}
+                None => out.push((rank, f)),
+            }
+        }
+        out.sort_by_key(|(rank, _)| *rank);
+        out.into_iter().map(|(_, f)| f).collect()
     }
 
     /// The face for a generic family: the first installed entry of its
@@ -425,6 +513,7 @@ impl Scan<'_> {
                 legacy_family: face.legacy_family,
                 weight: face.weight,
                 italic: face.italic,
+                covers: face.covers,
             });
         }
     }
@@ -447,6 +536,7 @@ pub struct FaceInfo {
     pub style: String,
     pub weight: u16,
     pub italic: bool,
+    pub covers: Coverage,
 }
 
 /// The faces of a font file: one for `ttf`/`otf`, up to
@@ -480,6 +570,17 @@ fn table<'d>(data: &'d [u8], base: usize, tag: &[u8; 4]) -> Option<&'d [u8]> {
         }
     }
     None
+}
+
+/// What the `cmap` of the face at `base` has.
+fn coverage(data: &[u8], base: usize) -> Option<Coverage> {
+    let t = table(data, base, b"cmap")?;
+    let span = Span {
+        offset: 0,
+        len: t.len(),
+    };
+    let map = Cmap::parse(t, span).ok()?;
+    Some(Coverage(map.ranges(t, MAX_RANGES).into()))
 }
 
 fn parse_face_at(data: &[u8], base: usize) -> Option<FaceInfo> {
@@ -518,6 +619,7 @@ fn parse_face_at(data: &[u8], base: usize) -> Option<FaceInfo> {
         style,
         weight,
         italic,
+        covers: coverage(data, base).unwrap_or_default(),
     })
 }
 

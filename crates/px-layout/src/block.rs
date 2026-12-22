@@ -699,25 +699,12 @@ pub fn layout_document_in(
                             // (css-sizing-3 section 3.1) -- common in modern
                             // stylesheets, and used to fall through to `auto`.
                             _ if intrinsic_width_keyword(&style).is_some() => {
-                                let keyword = intrinsic_width_keyword(&style);
-                                let available =
-                                    (containing - resolved.inline_surround()).max(Au(0));
-                                let intrinsic = intrinsic_inline_size(dom, arena, node);
-                                let surround =
-                                    resolved.border.inline_sum() + resolved.padding.inline_sum();
-                                let sizes = Intrinsic {
-                                    min: (intrinsic.min - surround).max(Au(0)),
-                                    max: (intrinsic.max - surround).max(Au(0)),
-                                };
-                                match keyword {
-                                    Some(WidthKeyword::Min) => sizes.min,
-                                    Some(WidthKeyword::Max) => sizes.max,
-                                    Some(WidthKeyword::Fit) => shrink_to_fit(sizes, available),
-                                    Some(WidthKeyword::FitContent(limit)) => {
-                                        shrink_to_fit(sizes, limit.min(available).max(sizes.min))
-                                    }
-                                    _ => available,
-                                }
+                                let surround = resolved.inline_surround();
+                                intrinsic_width(
+                                    intrinsic_width_keyword(&style).unwrap_or(WidthKeyword::Fill),
+                                    intrinsic_inline_size(dom, arena, node).within(surround),
+                                    (containing - surround).max(Au(0)),
+                                )
                             }
                             _ if (side.is_some()
                                 || is_inline_grid(&style)
@@ -726,19 +713,10 @@ pub fn layout_document_in(
                                 && definite_inline_size(&style, Some(containing), Au(0))
                                     .is_none() =>
                             {
-                                let available = containing - resolved.inline_surround();
-                                let available = available.max(Au(0));
-                                let intrinsic = intrinsic_inline_size(dom, arena, node);
-                                // The intrinsic figures include this box's own margin, border
-                                // and padding (the walk counts the root's surround like any
-                                // other box's), and all three are already counted in `available`.
                                 let surround = resolved.inline_surround();
                                 shrink_to_fit(
-                                    Intrinsic {
-                                        min: (intrinsic.min - surround).max(Au(0)),
-                                        max: (intrinsic.max - surround).max(Au(0)),
-                                    },
-                                    available,
+                                    intrinsic_inline_size(dom, arena, node).within(surround),
+                                    (containing - surround).max(Au(0)),
                                 )
                             }
                             _ => resolve_inline_size(&style, containing, &resolved),
@@ -774,7 +752,14 @@ pub fn layout_document_in(
                         && !flex.is_item(node)
                         && !sized_elsewhere
                     {
-                        centre_if_auto_margins(&style, containing, content_inline, &mut resolved);
+                        let push = pushed(dom, arena, node);
+                        centre_if_auto_margins(
+                            &style,
+                            containing,
+                            content_inline,
+                            push,
+                            &mut resolved,
+                        );
                     }
                     let content_inline = match grid_item {
                         Some(g) => {
@@ -2544,22 +2529,34 @@ fn absolute_inline_size(
     let left = inline_inset(&style.clone_left(), containing);
     let right = inline_inset(&style.clone_right(), containing);
 
-    if let (Some(left), Some(right)) = (left, right) {
-        return (containing - left - right - surround).max(Au(0));
+    let keyword = intrinsic_width_keyword(style);
+    let available =
+        (containing - left.unwrap_or(Au(0)) - right.unwrap_or(Au(0)) - surround).max(Au(0));
+    if left.is_some() && right.is_some() && keyword.is_none() {
+        return available;
     }
 
     // Shrink-to-fit against what is left after the stated offset, which is the
     // available width §10.3.7 names.
-    let available =
-        (containing - left.unwrap_or(Au(0)) - right.unwrap_or(Au(0)) - surround).max(Au(0));
-    let inner = edges.border.inline_sum() + edges.padding.inline_sum();
-    shrink_to_fit(
-        Intrinsic {
-            min: (intrinsic.min - inner).max(Au(0)),
-            max: (intrinsic.max - inner).max(Au(0)),
-        },
+    intrinsic_width(
+        keyword.unwrap_or(WidthKeyword::Fit),
+        intrinsic.within(surround),
         available,
     )
+}
+
+/// The width a sizing keyword gives (css-sizing-3 section 3.1), of content that is
+/// `sizes` wide where there is `available` room.
+fn intrinsic_width(keyword: WidthKeyword, sizes: Intrinsic, available: Au) -> Au {
+    match keyword {
+        WidthKeyword::Min => sizes.min,
+        WidthKeyword::Max => sizes.max,
+        WidthKeyword::Fit => shrink_to_fit(sizes, available),
+        WidthKeyword::FitContent(limit) => {
+            shrink_to_fit(sizes, limit.min(available).max(sizes.min))
+        }
+        WidthKeyword::Fill => available,
+    }
 }
 
 /// An inline-axis inset (`left`, `right`), resolved, or `None` for `auto`.
@@ -3055,6 +3052,15 @@ pub(crate) struct Intrinsic {
 }
 
 impl Intrinsic {
+    /// Of the content of a box whose own margin, border and padding are `surround`: the
+    /// walk counts the root's like any other box's.
+    fn within(self, surround: Au) -> Self {
+        Self {
+            min: (self.min - surround).max(Au(0)),
+            max: (self.max - surround).max(Au(0)),
+        }
+    }
+
     pub(crate) const ZERO: Self = Self {
         min: Au(0),
         max: Au(0),
@@ -3814,6 +3820,42 @@ fn used_margin(margin: &style::values::computed::Margin, containing: Au) -> Au {
     }
 }
 
+/// Where a parent puts a block narrower than itself, by HTML's `align`: `<center>` and
+/// `<div align=right>` place the blocks in them, not only their lines.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Push {
+    No,
+    Centre,
+    Right,
+}
+
+impl Push {
+    /// What goes before the box, of the space it leaves.
+    pub(crate) fn share(self, leftover: Au) -> Au {
+        match self {
+            Push::No => Au(0),
+            Push::Centre => leftover / 2,
+            Push::Right => leftover,
+        }
+    }
+}
+
+/// What the parent of `node` says of it: its `text-align`, when that is one of the values
+/// only HTML's own attributes and `-webkit-` give.
+pub(crate) fn pushed(dom: px_css::view::Dom<'_>, arena: &Arena, node: NodeId) -> Push {
+    use style::values::specified::text::TextAlignKeyword as K;
+    let align = arena
+        .get(node)
+        .and_then(px_dom::Node::parent)
+        .and_then(|p| computed_style(dom, p))
+        .map(|s| s.clone_text_align());
+    match align {
+        Some(K::MozCenter) => Push::Centre,
+        Some(K::MozRight) => Push::Right,
+        _ => Push::No,
+    }
+}
+
 /// Split the leftover inline space between `auto` margins — §10.3.3's centring.
 ///
 /// With `width: auto` the box already fills the containing block, so the leftover
@@ -3823,6 +3865,7 @@ fn centre_if_auto_margins(
     style: &ComputedValues,
     containing: Au,
     content_inline: Au,
+    push: Push,
     edges: &mut Edges,
 ) {
     use style::values::generics::length::GenericMargin;
@@ -3835,7 +3878,7 @@ fn centre_if_auto_margins(
     let margin = style.get_margin();
     let start_auto = matches!(margin.margin_left, GenericMargin::Auto);
     let end_auto = matches!(margin.margin_right, GenericMargin::Auto);
-    if !start_auto && !end_auto {
+    if !start_auto && !end_auto && push == Push::No {
         return;
     }
 
@@ -3845,7 +3888,9 @@ fn centre_if_auto_margins(
         return;
     }
 
-    if start_auto && end_auto {
+    if !start_auto && !end_auto {
+        edges.margin.inline_start += push.share(leftover);
+    } else if start_auto && end_auto {
         // Halved in app units, so the result is exact rather than rounded twice.
         let half = leftover / 2;
         edges.margin.inline_start = half;

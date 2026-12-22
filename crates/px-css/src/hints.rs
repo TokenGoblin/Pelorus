@@ -1,4 +1,4 @@
-//! HTML presentational hints for tables, as CSS declaration text.
+//! HTML presentational hints, as CSS declaration text.
 //!
 //! HTML Standard section 15.3.8 ("Tables") maps the table elements to CSS and the
 //! legacy attributes (`border`, `cellspacing`, `cellpadding`, `width`, `align`,
@@ -90,6 +90,16 @@ fn align_keyword(value: &str) -> Option<&'static str> {
         "justify" => Some("justify"),
         _ => None,
     }
+}
+
+/// The same on a part of a table, where it places the blocks in a cell too.
+fn align_blocks(value: &str) -> Option<&'static str> {
+    Some(match align_keyword(value)? {
+        "left" => "-webkit-left",
+        "right" => "-webkit-right",
+        "center" => "-webkit-center",
+        other => other,
+    })
 }
 
 fn valign_keyword(value: &str) -> Option<&'static str> {
@@ -212,7 +222,7 @@ pub fn css_for(arena: &Arena, id: NodeId) -> Option<String> {
                 _ => "display:table-row-group;",
             });
             css.push_str("vertical-align:middle;");
-            if let Some(a) = get("align").and_then(align_keyword) {
+            if let Some(a) = get("align").and_then(align_blocks) {
                 css.push_str(&format!("text-align:{a};"));
             }
             if let Some(v) = get("valign").and_then(valign_keyword) {
@@ -221,7 +231,7 @@ pub fn css_for(arena: &Arena, id: NodeId) -> Option<String> {
         }
         "tr" => {
             css.push_str("display:table-row;vertical-align:inherit;");
-            if let Some(a) = get("align").and_then(align_keyword) {
+            if let Some(a) = get("align").and_then(align_blocks) {
                 css.push_str(&format!("text-align:{a};"));
             }
             if let Some(v) = get("valign").and_then(valign_keyword) {
@@ -262,7 +272,7 @@ pub fn css_for(arena: &Arena, id: NodeId) -> Option<String> {
             if let Some(c) = get("bgcolor").and_then(legacy_color) {
                 css.push_str(&format!("background-color:{c};"));
             }
-            if let Some(a) = get("align").and_then(align_keyword) {
+            if let Some(a) = get("align").and_then(align_blocks) {
                 css.push_str(&format!("text-align:{a};"));
             }
             if let Some(v) = get("valign").and_then(valign_keyword) {
@@ -296,9 +306,159 @@ pub fn css_for(arena: &Arena, id: NodeId) -> Option<String> {
             css.push_str(value);
             css.push(';');
         }
+        // 15.3.4 (Phrasing content): what `<font>` says.
+        "font" => {
+            if let Some(c) = get("color").and_then(legacy_color) {
+                css.push_str(&format!("color:{c};"));
+            }
+            if let Some(f) = get("face").and_then(font_names) {
+                css.push_str(&format!("font-family:{f};"));
+            }
+            if let Some(s) = get("size").and_then(font_size) {
+                css.push_str(&format!("font-size:{s};"));
+            }
+        }
+        // 15.3.2 (The page).
+        "body" => {
+            for (name, sides) in [
+                ("marginheight", ["margin-top", "margin-bottom"]),
+                ("marginwidth", ["margin-left", "margin-right"]),
+            ] {
+                let own = get(name).or_else(|| match name {
+                    "marginheight" => get("topmargin"),
+                    _ => get("leftmargin"),
+                });
+                if let Some(n) = own.and_then(non_negative) {
+                    for side in sides {
+                        css.push_str(&format!("{side}:{n}px;"));
+                    }
+                }
+            }
+            if let Some(c) = get("bgcolor").and_then(legacy_color) {
+                css.push_str(&format!("background-color:{c};"));
+            }
+            if let Some(c) = get("text").and_then(legacy_color) {
+                css.push_str(&format!("color:{c};"));
+            }
+        }
+        "a" if get("href").is_some() => {
+            if let Some(c) = body_of(arena).and_then(|b| attr(arena, b, "link")) {
+                css.push_str(&format!("color:{};", legacy_color(c)?));
+            }
+        }
+        // 15.3.7 (The hr element).
+        "hr" => {
+            match get("align")
+                .map(|a| a.trim().to_ascii_lowercase())
+                .as_deref()
+            {
+                Some("left") => css.push_str("margin-left:0;margin-right:auto;"),
+                Some("right") => css.push_str("margin-left:auto;margin-right:0;"),
+                Some("center") => css.push_str("margin-left:auto;margin-right:auto;"),
+                _ => {}
+            }
+            let color = get("color").and_then(legacy_color);
+            let solid = color.is_some() || get("noshade").is_some();
+            if solid {
+                css.push_str("border-style:solid;");
+            }
+            if let Some(n) = get("size").and_then(non_negative) {
+                match n {
+                    _ if solid => {
+                        // Half of it above, half below: a line that thick.
+                        css.push_str(&format!("border-width:{}px;", f64::from(n) / 2.0));
+                    }
+                    0 => {}
+                    1 => css.push_str("border-bottom-width:0;"),
+                    n => css.push_str(&format!("height:{}px;", n - 2)),
+                }
+            }
+            if let Some(c) = color {
+                css.push_str(&format!("color:{c};"));
+            }
+            if let Some(d) = get("width").and_then(dimension) {
+                css.push_str(&format!("width:{d};"));
+            }
+        }
+        // 15.4.3 (Attributes for embedded content and images). Their size is layout's,
+        // which has the picture's own to go by.
+        "img" => {
+            for (name, sides) in [
+                ("hspace", ["margin-left", "margin-right"]),
+                ("vspace", ["margin-top", "margin-bottom"]),
+            ] {
+                if let Some(d) = get(name).and_then(dimension) {
+                    for side in sides {
+                        css.push_str(&format!("{side}:{d};"));
+                    }
+                }
+            }
+            if let Some(n) = get("border").and_then(non_negative).filter(|n| *n > 0) {
+                css.push_str(&format!("border:{n}px solid;"));
+            }
+        }
+        "br" => {
+            let clear = match get("clear")?.trim().to_ascii_lowercase().as_str() {
+                "left" => "left",
+                "right" => "right",
+                "all" | "both" => "both",
+                _ => return None,
+            };
+            css.push_str(&format!("clear:{clear};"));
+        }
         _ => return None,
     }
-    Some(css)
+    (!css.is_empty()).then_some(css)
+}
+
+/// The document's `<body>`.
+fn body_of(arena: &Arena) -> Option<NodeId> {
+    let is = |id: &NodeId, local: &str| {
+        arena
+            .get(*id)
+            .and_then(px_dom::Node::element_name)
+            .is_some_and(|q| q.ns == html5ever::ns!(html) && &*q.local == local)
+    };
+    let root = arena.child_ids(arena.document()).find(|c| is(c, "html"))?;
+    arena.child_ids(root).find(|c| is(c, "body"))
+}
+
+/// HTML's "rules for parsing a legacy font size".
+fn font_size(value: &str) -> Option<&'static str> {
+    let v = value.trim();
+    let (by, digits) = match v.as_bytes().first()? {
+        b'+' => (Some(1), &v[1..]),
+        b'-' => (Some(-1), &v[1..]),
+        _ => (None, v),
+    };
+    let digits: String = digits.chars().take_while(char::is_ascii_digit).collect();
+    let n = digits.parse::<i32>().ok()?.min(100);
+    Some(match by.map_or(n, |s| 3 + s * n).clamp(1, 7) {
+        1 => "x-small",
+        2 => "small",
+        3 => "medium",
+        4 => "large",
+        5 => "x-large",
+        6 => "xx-large",
+        _ => "xxx-large",
+    })
+}
+
+/// A list of font names, each as a string: what an attribute says is not to be read as
+/// anything else.
+fn font_names(value: &str) -> Option<String> {
+    let names: Vec<String> = value
+        .split(',')
+        .map(|n| n.trim().trim_matches(['"', '\'']))
+        .filter(|n| !n.is_empty() && n.chars().all(|c| c.is_alphanumeric() || " -_.".contains(c)))
+        .map(|n| match n.to_ascii_lowercase().as_str() {
+            g @ ("serif" | "sans-serif" | "monospace" | "cursive" | "fantasy" | "system-ui") => {
+                g.to_string()
+            }
+            _ => format!("\"{n}\""),
+        })
+        .collect();
+    (!names.is_empty()).then(|| names.join(","))
 }
 
 #[cfg(test)]
@@ -351,5 +511,35 @@ mod tests {
     fn hints_bgcolor_accepts_bare_hex() {
         let css = css_of("<table bgcolor=ff0000><tr><td>x", "table").unwrap();
         assert!(css.contains("background-color:#ff0000"));
+    }
+
+    #[test]
+    fn hints_of_old_markup() {
+        let css = |h: &str, t: &str| css_of(h, t).unwrap_or_default();
+        assert_eq!(
+            css("<font color=red size=+2 face='Comic Sans, serif'>x", "font"),
+            "color:red;font-family:\"Comic Sans\",serif;font-size:x-large;"
+        );
+        assert_eq!(css("<font size=9>x", "font"), "font-size:xxx-large;");
+        assert_eq!(css("<font size=-9>x", "font"), "font-size:x-small;");
+        // What an attribute says cannot end the declaration it is in.
+        assert_eq!(css("<font face='a\";color:red' size=x>x", "font"), "");
+        let body = "<body bgcolor=#ffe text=111111 link=#0a0 marginheight=3><a href=x>x</a>";
+        assert_eq!(
+            css(body, "body"),
+            "margin-top:3px;margin-bottom:3px;background-color:#ffe;color:#111111;"
+        );
+        assert_eq!(css(body, "a"), "color:#0a0;");
+        assert_eq!(css("<body link=red><a name=x>x</a>", "a"), "");
+        assert_eq!(css("<br clear=all>", "br"), "clear:both;");
+        assert_eq!(
+            css("<img hspace=4 border=1>", "img"),
+            "margin-left:4px;margin-right:4px;border:1px solid;"
+        );
+        assert_eq!(
+            css("<hr noshade size=5 width=50% align=left>", "hr"),
+            "margin-left:0;margin-right:auto;border-style:solid;border-width:2.5px;width:50%;"
+        );
+        assert!(css("<table><tr><td align=center>x", "td").contains("text-align:-webkit-center;"));
     }
 }
