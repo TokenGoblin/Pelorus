@@ -1,0 +1,21 @@
+<!doctype html>
+<title>box-shadow: offset, blur, spread, inset, rounded, several, translucent box</title>
+<style>
+body { margin: 20px; background: #f4f5f7 }
+.s { float: left; width: 130px; height: 70px; margin: 22px; background: #fff }
+.a { box-shadow: 6px 6px #333 }
+.b { box-shadow: 0 2px 8px rgba(0, 0, 0, .35) }
+.c { box-shadow: 0 0 0 4px #06c }
+.d { box-shadow: 0 10px 30px -10px #000 }
+.e { box-shadow: inset 0 0 12px #c00 }
+.f { box-shadow: inset 5px 5px 0 #ccc, inset -3px 0 0 #06c }
+.g { border-radius: 16px; box-shadow: 0 4px 16px rgba(0, 0, 0, .5) }
+.h { border-radius: 50%; box-shadow: 0 0 0 3px #fff, 0 0 0 6px #06c, 0 8px 12px 4px #0008 }
+.i { background: none; border: 1px solid #888; box-shadow: 8px 8px 6px #00f8 }
+.j { border: 10px solid #0004; border-radius: 20px; box-shadow: inset 0 6px 8px #000 }
+.k { corner-shape: squircle; border-radius: 28px; box-shadow: 0 6px 20px #0009 }
+.l { box-shadow: 30px 0 0 -10px #0a7; color: #fff }
+</style>
+<div class="s a"></div><div class="s b"></div><div class="s c"></div><div class="s d"></div>
+<div class="s e"></div><div class="s f"></div><div class="s g"></div><div class="s h"></div>
+<div class="s i"></div><div class="s j"></div><div class="s k"></div><div class="s l"></div>

@@ -18,7 +18,7 @@ use style::computed_values::float::T as Float;
 use style::computed_values::position::T as Position;
 use style::properties::ComputedValues;
 use style::properties::longhands::visibility::computed_value::T as Visibility;
-use style::values::computed::{BorderStyle, Overflow, ZIndex};
+use style::values::computed::{BorderStyle, ZIndex};
 
 use crate::view::Dom;
 
@@ -34,14 +34,43 @@ pub enum BackgroundClip {
     ContentBox,
 }
 
+/// How a border or an outline is drawn.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LineStyle {
+    /// `none` and `hidden`.
+    None,
+    Solid,
+    Double,
+    Dotted,
+    Dashed,
+    Groove,
+    Ridge,
+    Inset,
+    Outset,
+}
+
+impl From<BorderStyle> for LineStyle {
+    fn from(s: BorderStyle) -> LineStyle {
+        match s {
+            BorderStyle::None | BorderStyle::Hidden => LineStyle::None,
+            BorderStyle::Solid => LineStyle::Solid,
+            BorderStyle::Double => LineStyle::Double,
+            BorderStyle::Dotted => LineStyle::Dotted,
+            BorderStyle::Dashed => LineStyle::Dashed,
+            BorderStyle::Groove => LineStyle::Groove,
+            BorderStyle::Ridge => LineStyle::Ridge,
+            BorderStyle::Inset => LineStyle::Inset,
+            BorderStyle::Outset => LineStyle::Outset,
+        }
+    }
+}
+
 /// One border side as painting sees it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PaintBorder {
     /// Used width: zero when the style is `none` or `hidden` (CSS 2.1 section 8.5.1).
     pub width: Au,
-    /// Whether a line is drawn: every style except `none` and `hidden`. The
-    /// particular style (dashed, double, ...) is not carried yet.
-    pub drawn: bool,
+    pub style: LineStyle,
     pub color: Rgba,
 }
 
@@ -93,6 +122,9 @@ pub struct PaintStyle {
     /// `visibility: visible`. `hidden` and `collapse` paint nothing of this box
     /// but do not hide visible descendants.
     pub visible: bool,
+    /// `pointer-events` is not `none`: a click lands on the box and not on what is
+    /// under it.
+    pub touchable: bool,
     /// The computed `color`: the text colour.
     pub color: Rgba,
     /// `text-decoration-color`, `currentcolor` resolved: what an underline,
@@ -105,15 +137,11 @@ pub struct PaintStyle {
     pub background_clip: BackgroundClip,
     /// Borders in CSS order: top, right, bottom, left.
     pub borders: [PaintBorder; 4],
-    /// `overflow-x` or `overflow-y` is not `visible`. `clip` also counts: it
-    /// clips, it merely cannot scroll.
-    pub clips_overflow: bool,
-    /// `position` is anything but `static` (relative, absolute, fixed, sticky).
+    /// Painted with the positioned boxes: `position` is anything but `static`, or
+    /// the box is a stacking context for another reason.
     pub positioned: bool,
-    /// `position` is `absolute` or `fixed`: the box is out of flow and its
-    /// containing block, not its parent, decides which `overflow` clips it.
-    pub position_absolute: bool,
-    /// The computed `z-index`: `None` for `auto`.
+    /// The computed `z-index`: `None` for `auto`, except that a box that is a
+    /// stacking context whatever its `z-index` (fixed, sticky, transformed) has 0.
     pub z_index: Option<i32>,
     /// `float` is not `none` (and the box is not absolutely positioned, which
     /// computes `float` to `none` by CSS 2.1 section 9.7).
@@ -121,6 +149,93 @@ pub struct PaintStyle {
     /// `border-radius` and `corner-shape`, corners in the order top-left,
     /// top-right, bottom-right, bottom-left.
     pub corners: [PaintCorner; 4],
+    /// `opacity` as an 8-bit alpha. Below 255 the element is a stacking context.
+    pub opacity: u8,
+    /// `display: inline`: a box made of pieces on lines, which paint has no single
+    /// place to group (see `px_paint::build`).
+    pub inline_box: bool,
+    /// `outline`, when it draws anything.
+    pub outline: Option<PaintOutline>,
+    /// `box-shadow` is not `none`; [`box_shadows`] lists them.
+    pub has_shadows: bool,
+    /// `background-image` has a layer that is not `none`.
+    pub has_background_image: bool,
+}
+
+/// An `outline`: a line outside the border edge that takes no space.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PaintOutline {
+    pub width: Au,
+    /// `outline-offset`: the gap from the border edge, negative inwards.
+    pub offset: Au,
+    pub style: LineStyle,
+    pub color: Rgba,
+}
+
+/// One `box-shadow`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BoxShadow {
+    pub x: Au,
+    pub y: Au,
+    /// The blur radius, never negative (twice the standard deviation).
+    pub blur: Au,
+    pub spread: Au,
+    pub color: Rgba,
+    pub inset: bool,
+}
+
+/// Most shadows painted for one box.
+pub const MAX_SHADOWS: usize = 16;
+
+/// The shadows of `node`, first listed first (the topmost), at most
+/// [`MAX_SHADOWS`]. A fully transparent one is left out.
+#[must_use]
+pub fn box_shadows(dom: Dom<'_>, node: NodeId) -> Vec<BoxShadow> {
+    let Some(view) = dom.node(node) else {
+        return Vec::new();
+    };
+    let Some(element) = crate::dom::StyleElement::new(view) else {
+        return Vec::new();
+    };
+    let Some(data) = style::dom::TElement::borrow_data(&element) else {
+        return Vec::new();
+    };
+    let style = data.styles.primary();
+    style
+        .get_effects()
+        .box_shadow
+        .0
+        .iter()
+        .take(MAX_SHADOWS)
+        .map(|s| BoxShadow {
+            x: Au(s.base.horizontal.to_i32_au()),
+            y: Au(s.base.vertical.to_i32_au()),
+            blur: Au(s.base.blur.0.to_i32_au().max(0)),
+            spread: Au(s.spread.to_i32_au()),
+            color: rgba(style.resolve_color(&s.base.color)),
+            inset: s.inset,
+        })
+        .filter(|s| s.color[3] > 0)
+        .collect()
+}
+
+fn outline(style: &ComputedValues) -> Option<PaintOutline> {
+    let o = style.get_outline();
+    let width = o.outline_width.0;
+    if o.outline_style.none_or_hidden() || width <= Au(0) {
+        return None;
+    }
+    let color = rgba(style.resolve_color(&o.outline_color));
+    (color[3] > 0).then_some(PaintOutline {
+        width,
+        offset: o.outline_offset,
+        style: match o.outline_style {
+            // `auto` is the browser's own focus ring: a plain line here.
+            style::values::specified::outline::OutlineStyle::Auto => LineStyle::Solid,
+            style::values::specified::outline::OutlineStyle::BorderStyle(s) => s.into(),
+        },
+        color,
+    })
 }
 
 /// Linear coefficients of a radius component.
@@ -189,10 +304,14 @@ fn border(
     s: BorderStyle,
     color: &style::values::computed::Color,
 ) -> PaintBorder {
-    let drawn = !matches!(s, BorderStyle::None | BorderStyle::Hidden);
+    let line = LineStyle::from(s);
     PaintBorder {
-        width: if drawn { width } else { Au(0) },
-        drawn,
+        width: if line == LineStyle::None {
+            Au(0)
+        } else {
+            width
+        },
+        style: line,
         color: rgba(style.resolve_color(color)),
     }
 }
@@ -279,6 +398,30 @@ pub fn collapsed_sides(style: &ComputedValues) -> [CollapsedSide; 4] {
     ]
 }
 
+/// Whether this box is a containing block for its fixed descendants, as well as its
+/// absolutely positioned ones: it has a transform, a perspective or a filter, or
+/// says it will have (css-transforms-1 section 3, filter-effects-1 section 5,
+/// css-will-change-1 section 3). Each of these is a stacking context too. `transform` does not apply to an inline box, and
+/// nothing asks about one.
+#[must_use]
+pub fn contains_fixed(style: &ComputedValues) -> bool {
+    use style::values::generics::transform::{GenericRotate, GenericScale, GenericTranslate};
+    use style::values::specified::box_::WillChangeBits;
+    !style.clone_transform().0.is_empty()
+        || !matches!(style.clone_translate(), GenericTranslate::None)
+        || !matches!(style.clone_rotate(), GenericRotate::None)
+        || !matches!(style.clone_scale(), GenericScale::None)
+        || !matches!(
+            style.clone_perspective(),
+            style::values::generics::box_::Perspective::None
+        )
+        || !style.clone_filter().0.is_empty()
+        || style
+            .clone_will_change()
+            .bits
+            .intersects(WillChangeBits::TRANSFORM | WillChangeBits::PERSPECTIVE)
+}
+
 /// Read the paint-relevant parts of `style`.
 #[must_use]
 pub fn paint_style_of(style: &ComputedValues) -> PaintStyle {
@@ -328,10 +471,32 @@ pub fn paint_style_of(style: &ComputedValues) -> PaintStyle {
     if table_borders_not_drawn_by_box(style) {
         for side in &mut borders {
             side.width = Au(0);
-            side.drawn = false;
+            side.style = LineStyle::None;
         }
     }
+    // css-position-3 section 2.1 and css-transforms-1 section 3.
+    let context = matches!(style.clone_position(), Position::Fixed | Position::Sticky)
+        || contains_fixed(style);
     PaintStyle {
+        // Rounded like a colour's alpha, and never up to opaque: a stacking
+        // context stays one.
+        opacity: match style.get_effects().clone_opacity() {
+            o if o >= 1.0 => 255,
+            o => (o.clamp(0.0, 1.0) * 255.0).round().min(254.0) as u8,
+        },
+        inline_box: {
+            use style::values::specified::box_::{DisplayInside, DisplayOutside};
+            let d = style.clone_display();
+            d.outside() == DisplayOutside::Inline && d.inside() == DisplayInside::Flow
+        },
+        outline: outline(style),
+        has_shadows: !style.get_effects().box_shadow.0.is_empty(),
+        has_background_image: style
+            .get_background()
+            .background_image
+            .0
+            .iter()
+            .any(|i| !matches!(i, style::values::generics::image::GenericImage::None)),
         corners: [
             corner(&b.border_top_left_radius, b.clone_corner_top_left_shape()),
             corner(&b.border_top_right_radius, b.clone_corner_top_right_shape()),
@@ -344,6 +509,8 @@ pub fn paint_style_of(style: &ComputedValues) -> PaintStyle {
                 b.clone_corner_bottom_left_shape(),
             ),
         ],
+        touchable: style.clone_pointer_events()
+            != style::values::specified::ui::PointerEvents::None,
         visible: style.get_inherited_box().clone_visibility() == Visibility::Visible,
         color: rgba(style.get_inherited_text().clone_color()),
         decoration_color: rgba(
@@ -352,17 +519,28 @@ pub fn paint_style_of(style: &ComputedValues) -> PaintStyle {
         background: rgba(style.resolve_color(&style.get_background().clone_background_color())),
         background_clip: clip,
         borders,
-        clips_overflow: style.clone_overflow_x() != Overflow::Visible
-            || style.clone_overflow_y() != Overflow::Visible,
-        positioned: !matches!(style.clone_position(), Position::Static),
-        position_absolute: matches!(style.clone_position(), Position::Absolute | Position::Fixed),
+        positioned: context || !matches!(style.clone_position(), Position::Static),
         z_index: match style.clone_z_index() {
             ZIndex::Integer(n) => Some(n),
-            ZIndex::Auto => None,
+            ZIndex::Auto => context.then_some(0),
         },
         floated: !matches!(style.clone_float(), Float::None)
             && !matches!(style.clone_position(), Position::Absolute | Position::Fixed),
     }
+}
+
+/// Whether `node` is an element that is being rendered: it has a computed style
+/// (nothing inside a `display: none` element does) and is not `display: none`.
+#[must_use]
+pub fn is_rendered(dom: Dom<'_>, node: NodeId) -> bool {
+    let Some(element) = dom.node(node).and_then(crate::dom::StyleElement::new) else {
+        return false;
+    };
+    style::dom::TElement::borrow_data(&element).is_some_and(|data| {
+        data.styles
+            .get_primary()
+            .is_some_and(|s| s.clone_display() != style::values::specified::box_::Display::None)
+    })
 }
 
 /// The paint style of `node`, if it is a styled element.
@@ -375,8 +553,7 @@ pub fn paint_style(dom: Dom<'_>, node: NodeId) -> Option<PaintStyle> {
     // css-flexbox-1 section 4.3 and css-grid-1 section 6: a flex or grid item
     // honours `z-index` although it is not positioned, and with one other than
     // `auto` it is a stacking context. Treating it as positioned is how paint
-    // orders it -- the one thing `positioned` decides that differs is which
-    // clip an absolutely positioned descendant escapes, which is the same box.
+    // orders it, which is all that `positioned` decides.
     if !paint.positioned
         && paint.z_index.is_some()
         && let Some(parent) = dom.arena().get(node).and_then(|n| n.parent())

@@ -23,7 +23,7 @@ fn temp_dir(name: &str) -> PathBuf {
 /// The width in CSS px of the link box around the text of `<a>` in `html`.
 fn link_width(source: &str, res: &Resources) -> i32 {
     let laid = page::layout(source, res, 800, 200).unwrap();
-    laid.links
+    laid.links()
         .iter()
         .map(|l| l.w)
         .max()
@@ -56,7 +56,7 @@ fn a_local_page_uses_the_fonts_it_declares_and_measures_with_them() {
     let load = |family: &str, weight: &str| {
         let src = html(family, weight);
         std::fs::write(dir.join("p.html"), &src).unwrap();
-        let loaded = Location::File(dir.join("p.html")).load(&mut Net::default());
+        let loaded = Location::File(dir.join("p.html")).load(&Net::default());
         assert!(!loaded.failed);
         link_width(&loaded.source, &loaded.res)
     };
@@ -82,7 +82,7 @@ fn a_local_page_cannot_reach_fonts_outside_its_directory_or_the_web() {
                @font-face{font-family:'Px T2';src:url(http://127.0.0.1:1/x.ttf)} \
                @font-face{font-family:'Px T3';src:url(file:///etc/passwd)}";
     std::fs::write(dir.join("pages/p.html"), page_with(css, "'Px T'")).unwrap();
-    let loaded = Location::File(dir.join("pages/p.html")).load(&mut Net::default());
+    let loaded = Location::File(dir.join("pages/p.html")).load(&Net::default());
     assert!(loaded.res.fonts.faces.is_empty());
     std::fs::remove_dir_all(&dir).unwrap();
 }
@@ -117,7 +117,7 @@ fn hostile_font_files_are_skipped_and_the_page_still_lays_out() {
                @font-face{font-family:G;src:url(missing.ttf)}";
     let src = page_with(css, "A, B, C, D, E, F, G, 'Noto Sans'");
     std::fs::write(dir.join("p.html"), &src).unwrap();
-    let loaded = Location::File(dir.join("p.html")).load(&mut Net::default());
+    let loaded = Location::File(dir.join("p.html")).load(&Net::default());
     assert!(!loaded.failed);
     assert!(
         loaded.res.fonts.faces.is_empty(),
@@ -146,7 +146,7 @@ fn only_a_bounded_number_of_font_rules_is_loaded() {
         css.push_str(&format!("@font-face{{font-family:F{i};src:url(f{i}.ttf)}}"));
     }
     std::fs::write(dir.join("p.html"), page_with(&css, "F0")).unwrap();
-    let loaded = Location::File(dir.join("p.html")).load(&mut Net::default());
+    let loaded = Location::File(dir.join("p.html")).load(&Net::default());
     assert_eq!(
         loaded.res.fonts.faces.len(),
         px_layout::fontset::MAX_FACE_RULES
@@ -179,7 +179,7 @@ fn cff_fonts_and_collection_faces_are_used_by_a_page() {
         let css = format!("@font-face{{font-family:'Px C';src:url({file})}}");
         let src = page_with(&css, "'Px C'");
         std::fs::write(dir.join("p.html"), &src).unwrap();
-        let loaded = Location::File(dir.join("p.html")).load(&mut Net::default());
+        let loaded = Location::File(dir.join("p.html")).load(&Net::default());
         assert!(!loaded.failed);
         assert_eq!(loaded.res.fonts.faces.len(), 1, "{file}");
         assert_eq!(link_width(&loaded.source, &loaded.res), want, "{file}");

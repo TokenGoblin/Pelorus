@@ -5,8 +5,10 @@ edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 
-# No dependencies, by design (ADR 042): std only. Adding one needs an ADR.
+# No third-party dependencies, by design (ADR 042). Adding one needs an ADR.
 [dependencies]
+# Workspace crate: zlib and CRC-32 for PNG (ADR 053).
+px-compress = { path = "../px-compress", version = "0.0.0" }
 
 # build-spec section 4.3: this crate decodes image bytes written by anyone.
 [lints]

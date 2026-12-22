@@ -38,14 +38,35 @@ Full specification: `docs/build-spec.md`. Root working agreement:
   SVG is drawn at its intrinsic size and loads nothing, ADR 049; WebP is refused).
   Inline `<svg>` elements are drawn too, from their own markup (`px_paint::svg`). A picture that fails for any reason is skipped and the
   page shows its `alt` text. Scripts, fonts, frames and forms are never
-  requested and never run. Nothing persists:
-  the cookie jar lives for one page load, there is no cache and no history store.
-  A local page cannot link out to the web. Any failure shows `px-pages`' error
-  page. The loader is synchronous on the UI thread, in-process; the content /
-  network process split and a non-blocking load are Phase 19.
+  requested and never run. Nothing persists: cookies and open connections live in
+  `px_net::browse::WebSession` until the window closes, filed by partition, and there
+  is no cache and no history store. A local page cannot link out to the web. Any
+  failure shows `px-pages`' error page.
+- A web page loads on a thread of its own (`src/loads.rs`), in-process; the content /
+  network process split is Phase 19. The history changes when the page arrives and not
+  before, so Stop leaves the tab as it was, and the address bar names a page that is
+  not here yet only when the reader typed it. `Shell::poll` is where results come in;
+  nothing else in the shell may wait for the network. A page is shown once its
+  stylesheets are in and laid out again when its pictures and fonts are.
+- Scrolling never lays out or paints anew: `Laid` holds a `px_paint::scene::Scene`, and a
+  history entry holds the `Positions` of the page and of every box in it that was
+  scrolled, by element. What is under the pointer is asked of the scene
+  (`Laid::link_at`), which knows what covers what; never look a link up by its place on
+  the unscrolled page. The page is laid out again when the window's height changes too:
+  fixed boxes and `vh` depend on it.
+- An address is a `nav::Target`: a location and a `#fragment`, kept apart because the
+  fragment is never loaded or sent. History entries that differ only in the fragment
+  share a document (`Entry::doc`), so moving between them scrolls and loads nothing.
+  Text typed without a scheme is a web address over https (http for this machine) or
+  refused; only the command line looks for a file by a relative name, so a file in the
+  current directory can never stand in for a site. `file:` URLs that name another
+  machine are refused, typed or linked. A web page's `<base href>` is honoured unless
+  its `base-uri` policy refuses it; a local page's is ignored.
 - A local page reads pictures only from its own directory or below (`Resources::key`:
-  no scheme, no absolute path, no `..`). A web page's pictures are `http(s)` URLs only;
-  `data:` and `file:` are never fetched.
+  no scheme, no absolute path, no `..`). A web page's pictures are `http(s)` URLs;
+  `file:` never is. A `data:` picture, font or stylesheet reaches nothing, so it works
+  on every page, decoded by `px_net::data_url`; on a web page it goes through `Loader`,
+  because the document's CSP still decides (`img-src 'self'` refuses it).
 - The `testing` feature (`px-net/testing`) adds proxy support and an extra trust
   anchor file for sandboxes that only allow egress through a TLS-terminating
   proxy (`HTTPS_PROXY`, `PX_TEST_CA_BUNDLE`). It is scanned for in release

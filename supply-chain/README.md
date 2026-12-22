@@ -47,6 +47,10 @@ and the number belongs somewhere a person will see it rather than spread across
 230 lines of generated TOML. `cargo vet fmt` strips comments from `config.toml`,
 which is why it is here.
 
+The count has grown with each phase's dependencies since (134 on 2026-12-22, by
+`cargo vet`). `form_urlencoded` joined it that day: the audits we import cover 1.2.2,
+which has an advisory, and not yet 1.2.3, which fixes it. Drop the entry when they do.
+
 ### What would actually reduce it
 
 Two things, both in `docs/backlog.md`:

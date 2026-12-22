@@ -1,0 +1,392 @@
+//! A display list that can be scrolled, and asked what is at a point.
+//!
+//! [`crate::build`] makes one list for the whole page, in page space, as if nothing
+//! were scrolled. A [`Scene`] is that list with the space each item moves with (see
+//! [`px_layout::scroll`]), so that [`Scene::at`] gives the list for any scroll
+//! position without building another: every item is moved by its space's offset, and
+//! the scrollbars are put in.
+//!
+//! It also keeps, in painting order, where each box and piece of text is and which
+//! node it came from. The last one that covers a point is what the reader sees there,
+//! which is what [`Scene::hit`] answers: a link under a fixed header is not there to
+//! be clicked.
+//!
+//! # Scrollbars
+//!
+//! Drawn over the content, taking no room, and only where there is something to
+//! scroll by hand. A box's own is painted right after its content, so that what
+//! covers the box covers its bar too; the page's is over everything. The thumb is a
+//! squircle, in a grey that shows on light and dark alike.
+
+use std::collections::BTreeMap;
+
+use px_dom::NodeId;
+use px_layout::fragment::FragmentId;
+use px_layout::geom::{Au, LogicalSize, px};
+use px_layout::scroll::{Positions, ScrollTree, SpaceId};
+
+use crate::display_list::{Color, Corner, CornerShape, DisplayList, Item, Rect, RoundedRect};
+
+/// How thick a scrollbar's thumb is, and its gap to the edge, in px.
+const BAR: i32 = 6;
+const BAR_GAP: i32 = 2;
+/// How far beyond its inner edge a thumb can still be taken hold of, in px.
+const BAR_REACH: i32 = 6;
+/// The shortest thumb, in px.
+const BAR_MIN: i32 = 24;
+
+const BAR_COLOR: Color = Color {
+    r: 118,
+    g: 118,
+    b: 126,
+    a: 176,
+};
+
+/// Something at a point of the page.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Hit {
+    /// Where it is, unscrolled.
+    pub rect: Rect,
+    /// What it moves with.
+    pub space: SpaceId,
+    /// The element whose box it is, or whose text.
+    pub node: NodeId,
+    /// The nearest box that clips it.
+    clip: Option<FragmentId>,
+}
+
+/// A box that clips what is in it.
+#[derive(Clone, Copy, Debug)]
+struct Clip {
+    rect: Rect,
+    space: SpaceId,
+    outer: Option<FragmentId>,
+}
+
+/// A scrollbar, in the window's page area.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Bar {
+    /// What it scrolls.
+    pub space: SpaceId,
+    /// Along the block axis; otherwise the inline one.
+    pub vertical: bool,
+    /// The thumb.
+    pub thumb: Rect,
+    /// How far the thumb can go, from its start.
+    pub travel: Au,
+    /// The scroll position, in px, at the end of that.
+    pub limit: i32,
+}
+
+/// A page's display list, and what moves in it. See the module documentation.
+#[derive(Clone, Debug, Default)]
+pub struct Scene {
+    /// The list, unscrolled and without scrollbars.
+    pub list: DisplayList,
+    scroll: ScrollTree,
+    /// The items, as runs in one space each: where the run ends, and its space.
+    runs: Vec<(usize, SpaceId)>,
+    /// Before which item each scroller's bars go, in item order.
+    slots: Vec<(usize, SpaceId)>,
+    hits: Vec<Hit>,
+    clips: BTreeMap<FragmentId, Clip>,
+}
+
+impl Scene {
+    pub(crate) fn new(scroll: ScrollTree) -> Self {
+        Self {
+            scroll,
+            ..Self::default()
+        }
+    }
+
+    /// Say that the items added since the last call move with `space`.
+    pub(crate) fn mark(&mut self, space: SpaceId) {
+        let end = self.list.items.len();
+        match self.runs.last_mut() {
+            Some((e, s)) if *s == space => *e = end,
+            Some((e, _)) if *e == end => {}
+            _ => self.runs.push((end, space)),
+        }
+    }
+
+    /// Put the bars of the scroller whose content is `space` here.
+    pub(crate) fn slot(&mut self, space: SpaceId) {
+        self.slots.push((self.list.items.len(), space));
+    }
+
+    pub(crate) fn add_hit(&mut self, f: FragmentId, rect: Rect, node: NodeId) {
+        self.hits.push(Hit {
+            rect,
+            space: self.scroll.space_of(f),
+            node,
+            clip: self.scroll.clip_of(f),
+        });
+    }
+
+    pub(crate) fn add_clip(&mut self, f: FragmentId, rect: Rect) {
+        self.clips.entry(f).or_insert(Clip {
+            rect,
+            space: self.scroll.space_of(f),
+            outer: self.scroll.clip_of(f),
+        });
+    }
+
+    /// What scrolls with what.
+    #[must_use]
+    pub fn scroll(&self) -> &ScrollTree {
+        &self.scroll
+    }
+
+    /// The boxes and texts of the page, bottom first.
+    #[must_use]
+    pub fn hits(&self) -> &[Hit] {
+        &self.hits
+    }
+
+    /// The list for these scroll positions, with its scrollbars, in the coordinates of
+    /// a page area of size `viewport`.
+    #[must_use]
+    pub fn at(&self, positions: &Positions, viewport: LogicalSize) -> DisplayList {
+        let offsets = self.scroll.offsets(positions, viewport);
+        let bars = self.bars(positions, viewport);
+        let mut out = DisplayList {
+            items: Vec::with_capacity(self.list.items.len() + bars.len()),
+            ..self.list.clone()
+        };
+        let draw = |out: &mut DisplayList, space: SpaceId| {
+            for b in bars.iter().filter(|b| b.space == space) {
+                out.push(thumb_item(b.thumb));
+            }
+        };
+        let mut runs = self.runs.iter();
+        let mut run = runs.next();
+        let mut slots = self.slots.iter().peekable();
+        for (i, item) in self.list.items.iter().enumerate() {
+            while let Some((_, s)) = slots.next_if(|(at, _)| *at <= i) {
+                draw(&mut out, *s);
+            }
+            while run.is_some_and(|(end, _)| *end <= i) {
+                run = runs.next();
+            }
+            let d = run
+                .and_then(|(_, s)| offsets.get(s.index()).copied())
+                .unwrap_or_default();
+            let mut item = *item;
+            shift(&mut item, &mut out.glyphs, d);
+            out.items.push(item);
+        }
+        for (_, s) in slots {
+            draw(&mut out, *s);
+        }
+        draw(&mut out, SpaceId::DOCUMENT);
+        out
+    }
+
+    /// What is on top at a point of the page area.
+    #[must_use]
+    pub fn hit(
+        &self,
+        (x, y): (i32, i32),
+        positions: &Positions,
+        viewport: LogicalSize,
+    ) -> Option<&Hit> {
+        let offsets = self.scroll.offsets(positions, viewport);
+        let (x, y) = (px(x), px(y));
+        let covers = |r: &Rect, s: SpaceId| {
+            let d = offsets.get(s.index()).copied().unwrap_or_default();
+            let (left, top) = (r.x + d.0, r.y + d.1);
+            x >= left && x < left + r.width && y >= top && y < top + r.height
+        };
+        self.hits.iter().rev().find(|h| {
+            covers(&h.rect, h.space)
+                && std::iter::successors(h.clip.and_then(|c| self.clips.get(&c)), |c| {
+                    c.outer.and_then(|c| self.clips.get(&c))
+                })
+                .all(|c| covers(&c.rect, c.space))
+        })
+    }
+
+    /// Every scrollbar there is to draw at these scroll positions.
+    #[must_use]
+    pub fn bars(&self, positions: &Positions, viewport: LogicalSize) -> Vec<Bar> {
+        let offsets = self.scroll.offsets(positions, viewport);
+        let mut out = Vec::new();
+        let mut add = |space: SpaceId, port: Rect| {
+            let limit = self.scroll.limit(space, viewport);
+            let at = self.scroll.position(space, positions, viewport);
+            let hand = self.scroll.by_hand(space);
+            let show = (hand.0 && limit.0 > 0, hand.1 && limit.1 > 0);
+            // Where both show, neither reaches into the corner.
+            let corner = if show.0 && show.1 {
+                px(BAR + BAR_GAP)
+            } else {
+                Au(0)
+            };
+            let (thick, gap) = (px(BAR), px(BAR_GAP));
+            for vertical in [true, false] {
+                let ((shown, limit, at), length) = if vertical {
+                    ((show.1, limit.1, at.1), port.height)
+                } else {
+                    ((show.0, limit.0, at.0), port.width)
+                };
+                let length = length - corner - gap - gap;
+                if !shown || length < px(BAR_MIN) || port.width < px(16) || port.height < px(16) {
+                    continue;
+                }
+                let whole = i64::from(length.0) + i64::from(limit) * i64::from(px(1).0);
+                let size = i64::from(length.0) * i64::from(length.0) / whole.max(1);
+                let size = Au(i32::try_from(size).unwrap_or(length.0))
+                    .max(px(BAR_MIN))
+                    .min(length);
+                let travel = length - size;
+                let start = i64::from(travel.0) * i64::from(at) / i64::from(limit.max(1));
+                let start = Au(i32::try_from(start).unwrap_or(0));
+                let thumb = if vertical {
+                    Rect {
+                        x: port.x + port.width - gap - thick,
+                        y: port.y + gap + start,
+                        width: thick,
+                        height: size,
+                    }
+                } else {
+                    Rect {
+                        x: port.x + gap + start,
+                        y: port.y + port.height - gap - thick,
+                        width: size,
+                        height: thick,
+                    }
+                };
+                out.push(Bar {
+                    space,
+                    vertical,
+                    thumb,
+                    travel,
+                    limit,
+                });
+            }
+        };
+        for (_, space) in &self.slots {
+            let (Some(b), Some(outer)) = (
+                self.scroll.scroller(*space),
+                self.scroll
+                    .spaces()
+                    .get(space.index())
+                    .and_then(|s| s.parent),
+            ) else {
+                continue;
+            };
+            let d = offsets.get(outer.index()).copied().unwrap_or_default();
+            let port = b.port.shifted(d);
+            add(
+                *space,
+                Rect {
+                    x: port.left,
+                    y: port.top,
+                    width: port.right - port.left,
+                    height: port.bottom - port.top,
+                },
+            );
+        }
+        add(
+            SpaceId::DOCUMENT,
+            Rect {
+                x: Au(0),
+                y: Au(0),
+                width: viewport.inline,
+                height: viewport.block,
+            },
+        );
+        out
+    }
+
+    /// The scrollbar at a point of the page area, if one is on top there.
+    #[must_use]
+    pub fn bar_at(
+        &self,
+        point: (i32, i32),
+        positions: &Positions,
+        viewport: LogicalSize,
+    ) -> Option<Bar> {
+        let (x, y) = (px(point.0), px(point.1));
+        let bars = self.bars(positions, viewport);
+        let on = |b: &&Bar| {
+            // Wider than it looks: nobody aims at six pixels, and a frameless window
+            // keeps the outermost ones for resizing.
+            let (inner, outer) = (px(BAR_REACH), px(BAR_GAP));
+            let t = b.thumb;
+            let (dx, dy) = if b.vertical {
+                (inner, Au(0))
+            } else {
+                (Au(0), inner)
+            };
+            x >= t.x - dx
+                && x < t.x + t.width + outer
+                && y >= t.y - dy
+                && y < t.y + t.height + outer
+        };
+        let bar = bars.iter().rev().find(on).copied()?;
+        // Another box may be over it: what is on top there has to scroll with it.
+        let mine = bar.space == SpaceId::DOCUMENT
+            || self.hit(point, positions, viewport).is_none_or(|h| {
+                std::iter::successors(Some(h.space), |s| {
+                    self.scroll.spaces().get(s.index()).and_then(|s| s.parent)
+                })
+                .any(|s| s == bar.space)
+                    || self
+                        .scroll
+                        .scroller(bar.space)
+                        .is_some_and(|b| b.node == h.node)
+            });
+        mine.then_some(bar)
+    }
+}
+
+fn thumb_item(rect: Rect) -> Item {
+    let r = Au(px(BAR).0 / 2);
+    Item::FillRoundedRect {
+        shape: RoundedRect::new(
+            rect,
+            [Corner {
+                rx: r,
+                ry: r,
+                shape: CornerShape::SQUIRCLE,
+            }; 4],
+        ),
+        color: BAR_COLOR,
+    }
+}
+
+fn shift(item: &mut Item, glyphs: &mut [crate::display_list::PositionedGlyph], (dx, dy): (Au, Au)) {
+    if dx == Au(0) && dy == Au(0) {
+        return;
+    }
+    let by = |r: &mut Rect| {
+        r.x = Au(r.x.0.saturating_add(dx.0));
+        r.y = Au(r.y.0.saturating_add(dy.0));
+    };
+    match item {
+        Item::FillRect { rect, .. }
+        | Item::TextRun { rect, .. }
+        | Item::Border { rect, .. }
+        | Item::Image { rect, .. }
+        | Item::Gradient { rect, .. }
+        | Item::PushClip { rect } => by(rect),
+        Item::FillRoundedRect { shape, .. }
+        | Item::RoundedBorder { shape, .. }
+        | Item::PushRoundedClip { shape } => by(&mut shape.rect),
+        Item::Shadow { shape, edge, .. } => {
+            by(&mut shape.rect);
+            by(&mut edge.rect);
+        }
+        // Each run has glyphs of its own.
+        Item::GlyphRun { start, len, .. } => {
+            let from = *start as usize;
+            for g in glyphs.iter_mut().skip(from).take(*len as usize) {
+                g.x = Au(g.x.0.saturating_add(dx.0));
+                g.y = Au(g.y.0.saturating_add(dy.0));
+            }
+        }
+        Item::PopClip | Item::PushOpacity { .. } | Item::PopOpacity => {}
+    }
+}

@@ -11,7 +11,7 @@
 5|80|Style
 6|78|Block/inline layout
 7|50|Flex & grid
-8|75|Paint & compositing
+8|80|Paint & compositing
 9|58|Text & input
 10|60|Script host (Boa)
 11|50|Bindings
@@ -24,5 +24,5 @@
 18|60|Chrome
 19|15|Privacy
 20|15|Release engineering
-21|30|MCP
+21|0|MCP
 22|5|Extensions

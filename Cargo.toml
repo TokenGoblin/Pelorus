@@ -8,6 +8,7 @@ members = [
     "crates/px-block",
     "crates/px-brand",
     "crates/px-broker",
+    "crates/px-compress",
     "crates/px-content",
     "crates/px-css",
     "crates/px-display",
@@ -70,6 +71,8 @@ debug = false
 # times (truncate and corrupt at every byte). Unoptimised, that is minutes.
 # Overflow checks and debug assertions stay on, so the tests still trap.
 [profile.dev.package.px-image]
+opt-level = 2
+[profile.dev.package.px-compress]
 opt-level = 2
 
 # build-spec §4.2.

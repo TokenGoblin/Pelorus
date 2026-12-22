@@ -99,6 +99,9 @@ pub fn client_config() -> Result<Arc<ClientConfig>, FetchError> {
     // `h2` and then speaking HTTP/1.1 is how a connection desynchronises on
     // the first byte.
     config.alpn_protocols = vec![b"http/1.1".to_vec()];
+    // One configuration serves every partition, and a ticket is filed by host.
+    // See `crate::transport`.
+    config.resumption = rustls::client::Resumption::disabled();
     Ok(Arc::new(config))
 }
 

@@ -80,7 +80,10 @@ fn redirect_then_stylesheet_with_policy_applied() {
     for req in seen.iter() {
         let lower = req.to_ascii_lowercase();
         assert!(!lower.contains("cookie:"), "no cookie: {req}");
-        assert!(!lower.contains("user-agent"), "no user agent: {req}");
+        assert!(
+            req.contains("\r\nUser-Agent: Mozilla/5.0\r\n"),
+            "the frozen user agent (ADR 053) and nothing after it: {req}"
+        );
     }
     assert!(
         !seen[0].to_ascii_lowercase().contains("referer:"),

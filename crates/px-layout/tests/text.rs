@@ -522,3 +522,93 @@ fn layout_text_deep_document_with_text_lays_out_on_a_small_stack() {
         .expect("spawns");
     handle.join().expect("no stack overflow");
 }
+
+/// Per line, the runs as `(offset, width, glyph count)`.
+fn run_boxes(tree: &FragmentTree) -> Vec<Vec<(Au, Au, usize)>> {
+    lines(tree)
+        .into_iter()
+        .map(|id| {
+            tree.text_runs(id)
+                .iter()
+                .map(|r| (r.inline_offset, r.width, tree.glyphs(r).len()))
+                .collect()
+        })
+        .collect()
+}
+
+#[test]
+fn layout_text_overflow_ends_a_line_that_does_not_fit_with_its_mark() {
+    let clipped = "width: 55px; overflow: hidden; white-space: nowrap; text-overflow: \"-\"";
+    let of =
+        |css: &str, text: &str| run_boxes(&lay(&format!("<div style='{css}'>{text}</div>"), ""));
+    // 55px holds four 10px letters and the 10px mark.
+    assert_eq!(
+        of(clipped, "abcdefghij"),
+        vec![vec![(px(0), px(40), 4), (px(40), px(10), 1)]]
+    );
+    // What fits is left alone.
+    assert_eq!(of(clipped, "abcde"), vec![vec![(px(0), px(50), 5)]]);
+    // Nothing is marked unless the box clips and asks for it.
+    let all = vec![vec![(px(0), px(100), 10)]];
+    for css in [
+        "width: 55px; white-space: nowrap; text-overflow: \"-\"",
+        "width: 55px; white-space: nowrap; overflow: hidden",
+        "width: 55px; white-space: nowrap; overflow: hidden; text-overflow: clip",
+    ] {
+        assert_eq!(of(css, "abcdefghij"), all, "{css}");
+    }
+    // The first letter stays even where there is no room for it and the mark.
+    assert_eq!(
+        of(
+            "width: 5px; overflow: hidden; white-space: nowrap; text-overflow: \"-\"",
+            "abc"
+        ),
+        vec![vec![(px(0), px(10), 1), (px(10), px(10), 1)]]
+    );
+    // Every line of the block on its own.
+    let two = of(
+        "width: 35px; overflow: hidden; white-space: pre; text-overflow: \"-\"",
+        "ab\nabcdef",
+    );
+    assert_eq!(
+        two,
+        vec![
+            vec![(px(0), px(20), 2)],
+            vec![(px(0), px(20), 2), (px(20), px(10), 1)]
+        ]
+    );
+    // `ellipsis` is one character, whatever face has it.
+    let dots = of(
+        "width: 55px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis",
+        "abcdefghij",
+    );
+    let last = dots[0].last().expect("the ellipsis");
+    assert_eq!(last.2, 1);
+    assert!(last.0 + last.1 <= px(55), "{last:?}");
+}
+
+#[test]
+fn layout_text_overflow_cuts_through_elements_and_drops_inline_blocks() {
+    let css = "width: 55px; overflow: hidden; white-space: nowrap; text-overflow: \"-\"";
+    // The cut falls in the second element; the third is gone.
+    let tree = lay(
+        &format!("<div style='{css}'>ab<b>cdef</b><i>gh</i></div>"),
+        "",
+    );
+    assert_eq!(
+        run_boxes(&tree),
+        vec![vec![
+            (px(0), px(20), 2),
+            (px(20), px(20), 2),
+            (px(40), px(10), 1)
+        ]]
+    );
+    // An inline-block that does not fit goes whole, with what follows it.
+    let block = "<span style='display: inline-block; width: 30px; height: 10px'></span>";
+    let tree = lay(&format!("<div style='{css}'>ab{block}cd</div>"), "");
+    assert_eq!(
+        run_boxes(&tree),
+        vec![vec![(px(0), px(20), 2), (px(20), px(10), 1)]]
+    );
+    assert!(narrow_blocks(&tree).iter().all(|w| *w != px(30)));
+}

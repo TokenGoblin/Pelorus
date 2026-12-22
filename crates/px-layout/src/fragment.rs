@@ -278,6 +278,8 @@ pub struct FragmentTree {
     /// children do: a fragment that owned a `Vec` could not be `Copy`.
     glyphs: Vec<GlyphPos>,
     root: Option<FragmentId>,
+    /// What scrolls with what (see [`crate::scroll`]).
+    scroll: crate::scroll::ScrollTree,
 }
 
 impl FragmentTree {
@@ -303,6 +305,17 @@ impl FragmentTree {
     #[must_use]
     pub fn root(&self) -> Option<FragmentId> {
         self.root
+    }
+
+    /// What scrolls with what, and how far.
+    #[must_use]
+    pub fn scroll(&self) -> &crate::scroll::ScrollTree {
+        &self.scroll
+    }
+
+    /// Set by layout once every fragment is in place.
+    pub(crate) fn set_scroll(&mut self, scroll: crate::scroll::ScrollTree) {
+        self.scroll = scroll;
     }
 
     /// Read a fragment.

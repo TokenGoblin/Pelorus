@@ -18,7 +18,6 @@
 //! breaking are separate units; see docs/phase-09-plan.md and this crate's
 //! CLAUDE.md.
 
-mod brotli_tables;
 mod cff;
 mod cmap;
 pub mod font;
@@ -31,7 +30,6 @@ mod woff2;
 
 // Phase 9 units 2, 6 and 7 (ADR 036).
 pub mod bidi;
-pub mod brotli;
 pub mod linebreak;
 pub mod shaper;
 

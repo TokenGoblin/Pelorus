@@ -1,8 +1,7 @@
-//! zlib / DEFLATE decoding, CRC-32 and Adler-32. Copied in structure from the
-//! px-paint PNG decoder (see docs/backlog.md) and rewritten to satisfy the
-//! panic lints: no indexing, bounded output, no allocation from input lengths.
+//! zlib / DEFLATE decoding, CRC-32 and Adler-32: no indexing, bounded output, no
+//! allocation from input lengths.
 
-use crate::DecodeError;
+use crate::Error;
 
 fn crc_table() -> &'static [u32; 256] {
     static TABLE: std::sync::OnceLock<[u32; 256]> = std::sync::OnceLock::new();
@@ -89,11 +88,11 @@ impl<'a> BitReader<'a> {
         }
     }
     /// Read `n` (<= 16) bits, least significant first.
-    fn bits(&mut self, n: u32) -> Result<u32, DecodeError> {
+    fn bits(&mut self, n: u32) -> Result<u32, Error> {
         if self.n < n {
             self.refill();
             if self.n < n {
-                return Err(DecodeError::Truncated);
+                return Err(Error::Truncated);
             }
         }
         let v = (self.acc & ((1u64 << n) - 1)) as u32;
@@ -101,7 +100,7 @@ impl<'a> BitReader<'a> {
         self.n -= n;
         Ok(v)
     }
-    fn bit(&mut self) -> Result<u32, DecodeError> {
+    fn bit(&mut self) -> Result<u32, Error> {
         self.bits(1)
     }
     /// Drop the partial byte and hand prefetched whole bytes back.
@@ -119,7 +118,7 @@ struct Huffman {
 }
 
 impl Huffman {
-    fn new(lengths: &[u8]) -> Result<Huffman, DecodeError> {
+    fn new(lengths: &[u8]) -> Result<Huffman, Error> {
         let mut count = [0u16; 16];
         for &l in lengths {
             if let Some(c) = count.get_mut(usize::from(l & 15)) {
@@ -130,7 +129,7 @@ impl Huffman {
         for &c in count.iter().skip(1) {
             left = (left << 1) - i32::from(c);
             if left < 0 {
-                return Err(DecodeError::Malformed("over-subscribed Huffman code"));
+                return Err(Error::Malformed("over-subscribed Huffman code"));
             }
         }
         let mut offs = [0u16; 16];
@@ -155,7 +154,7 @@ impl Huffman {
         Ok(Huffman { count, symbol })
     }
 
-    fn decode(&self, r: &mut BitReader) -> Result<u16, DecodeError> {
+    fn decode(&self, r: &mut BitReader) -> Result<u16, Error> {
         let (mut code, mut first, mut index) = (0i32, 0i32, 0i32);
         for len in 1..16 {
             code |= r.bit()? as i32;
@@ -165,18 +164,18 @@ impl Huffman {
                     .symbol
                     .get((index + (code - first)) as usize)
                     .copied()
-                    .ok_or(DecodeError::Malformed("bad Huffman symbol"));
+                    .ok_or(Error::Malformed("bad Huffman symbol"));
             }
             index += count;
             first += count;
             first <<= 1;
             code <<= 1;
         }
-        Err(DecodeError::Malformed("invalid Huffman code"))
+        Err(Error::Malformed("invalid Huffman code"))
     }
 }
 
-fn fixed_tables() -> Result<(Huffman, Huffman), DecodeError> {
+fn fixed_tables() -> Result<(Huffman, Huffman), Error> {
     let mut l = [0u8; 288];
     for (i, v) in l.iter_mut().enumerate() {
         *v = match i {
@@ -196,11 +195,9 @@ struct Out {
 }
 
 impl Out {
-    fn room(&mut self, extra: usize) -> Result<(), DecodeError> {
+    fn room(&mut self, extra: usize) -> Result<(), Error> {
         if extra > self.limit.saturating_sub(self.v.len()) {
-            return Err(DecodeError::Malformed(
-                "inflated data exceeds expected size",
-            ));
+            return Err(Error::TooLarge);
         }
         let need = self.v.len() + extra;
         if need > self.v.capacity() {
@@ -210,7 +207,7 @@ impl Out {
                 .min(self.limit);
             self.v
                 .try_reserve_exact(want - self.v.len())
-                .map_err(|_| DecodeError::LimitExceeded("allocation"))?;
+                .map_err(|_| Error::TooLarge)?;
         }
         Ok(())
     }
@@ -221,7 +218,7 @@ fn inflate_codes(
     out: &mut Out,
     lit: &Huffman,
     dist: &Huffman,
-) -> Result<(), DecodeError> {
+) -> Result<(), Error> {
     loop {
         let sym = usize::from(lit.decode(r)?);
         if sym < 256 {
@@ -232,16 +229,16 @@ fn inflate_codes(
         } else {
             let li = sym - 257;
             let (Some(&lb), Some(&le)) = (LBASE.get(li), LEXT.get(li)) else {
-                return Err(DecodeError::Malformed("bad length symbol"));
+                return Err(Error::Malformed("bad length symbol"));
             };
             let len = usize::from(lb) + r.bits(u32::from(le))? as usize;
             let di = usize::from(dist.decode(r)?);
             let (Some(&db), Some(&de)) = (DBASE.get(di), DEXT.get(di)) else {
-                return Err(DecodeError::Malformed("bad distance symbol"));
+                return Err(Error::Malformed("bad distance symbol"));
             };
             let d = usize::from(db) + r.bits(u32::from(de))? as usize;
             if d > out.v.len() {
-                return Err(DecodeError::Malformed("distance too far back"));
+                return Err(Error::Malformed("distance too far back"));
             }
             out.room(len)?;
             let start = out.v.len() - d;
@@ -253,7 +250,7 @@ fn inflate_codes(
     }
 }
 
-fn read_dynamic(r: &mut BitReader) -> Result<(Huffman, Huffman), DecodeError> {
+fn read_dynamic(r: &mut BitReader) -> Result<(Huffman, Huffman), Error> {
     const ORDER: [usize; 19] = [
         16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15,
     ];
@@ -261,7 +258,7 @@ fn read_dynamic(r: &mut BitReader) -> Result<(Huffman, Huffman), DecodeError> {
     let ndist = r.bits(5)? as usize + 1;
     let ncode = r.bits(4)? as usize + 4;
     if nlen > 286 || ndist > 30 {
-        return Err(DecodeError::Malformed("too many Huffman codes"));
+        return Err(Error::Malformed("too many Huffman codes"));
     }
     let mut cl = [0u8; 19];
     for &o in ORDER.iter().take(ncode) {
@@ -288,14 +285,14 @@ fn read_dynamic(r: &mut BitReader) -> Result<(Huffman, Huffman), DecodeError> {
                         .checked_sub(1)
                         .and_then(|j| lengths.get(j))
                         .copied()
-                        .ok_or(DecodeError::Malformed("repeat with no previous length"))?;
+                        .ok_or(Error::Malformed("repeat with no previous length"))?;
                     (prev, 3 + r.bits(2)? as usize)
                 }
                 17 => (0, 3 + r.bits(3)? as usize),
                 _ => (0, 11 + r.bits(7)? as usize),
             };
             if i + rep > total {
-                return Err(DecodeError::Malformed("code length repeat overruns"));
+                return Err(Error::Malformed("code length repeat overruns"));
             }
             for _ in 0..rep {
                 if let Some(s) = lengths.get_mut(i) {
@@ -306,19 +303,25 @@ fn read_dynamic(r: &mut BitReader) -> Result<(Huffman, Huffman), DecodeError> {
         }
     }
     if lengths.get(256).copied().unwrap_or(0) == 0 {
-        return Err(DecodeError::Malformed("no end-of-block code"));
+        return Err(Error::Malformed("no end-of-block code"));
     }
     let lit = lengths
         .get(..nlen)
-        .ok_or(DecodeError::Malformed("code lengths"))?;
+        .ok_or(Error::Malformed("code lengths"))?;
     let dist = lengths
         .get(nlen..total)
-        .ok_or(DecodeError::Malformed("code lengths"))?;
+        .ok_or(Error::Malformed("code lengths"))?;
     Ok((Huffman::new(lit)?, Huffman::new(dist)?))
 }
 
 /// Inflate a raw DEFLATE stream, refusing to produce more than `limit` bytes.
-pub fn inflate(data: &[u8], limit: usize) -> Result<Vec<u8>, DecodeError> {
+pub fn inflate(data: &[u8], limit: usize) -> Result<Vec<u8>, Error> {
+    inflate_prefix(data, limit).map(|(out, _)| out)
+}
+
+/// As [`inflate`], with the number of input bytes the stream took: what follows it
+/// is the caller's.
+pub fn inflate_prefix(data: &[u8], limit: usize) -> Result<(Vec<u8>, usize), Error> {
     let mut r = BitReader::new(data);
     let mut out = Out {
         v: Vec::new(),
@@ -332,18 +335,18 @@ pub fn inflate(data: &[u8], limit: usize) -> Result<Vec<u8>, DecodeError> {
                 let hdr = data
                     .get(r.pos..)
                     .and_then(|s| s.get(..4))
-                    .ok_or(DecodeError::Truncated)?;
+                    .ok_or(Error::Truncated)?;
                 let len = u16::from_le_bytes([at(hdr, 0), at(hdr, 1)]);
                 let nlen = u16::from_le_bytes([at(hdr, 2), at(hdr, 3)]);
                 if len != !nlen {
-                    return Err(DecodeError::Malformed("stored block length check"));
+                    return Err(Error::Malformed("stored block length check"));
                 }
                 let len = usize::from(len);
                 let start = r.pos + 4;
                 let body = data
                     .get(start..)
                     .and_then(|s| s.get(..len))
-                    .ok_or(DecodeError::Truncated)?;
+                    .ok_or(Error::Truncated)?;
                 out.room(len)?;
                 out.v.extend_from_slice(body);
                 r.pos = start + len;
@@ -356,38 +359,38 @@ pub fn inflate(data: &[u8], limit: usize) -> Result<Vec<u8>, DecodeError> {
                 let (l, d) = read_dynamic(&mut r)?;
                 inflate_codes(&mut r, &mut out, &l, &d)?;
             }
-            _ => return Err(DecodeError::Malformed("reserved block type")),
+            _ => return Err(Error::Malformed("reserved block type")),
         }
         if last == 1 {
-            return Ok(out.v);
+            r.byte_align();
+            return Ok((out.v, r.pos));
         }
     }
 }
 
 fn at(d: &[u8], i: usize) -> u8 {
-    crate::at(d, i)
+    d.get(i).copied().unwrap_or(0)
 }
 
 /// Decompress a zlib stream into at most `limit` bytes and check its Adler-32.
-pub fn zlib_decompress(z: &[u8], limit: usize) -> Result<Vec<u8>, DecodeError> {
+pub fn zlib_decompress(z: &[u8], limit: usize) -> Result<Vec<u8>, Error> {
     if z.len() < 6 {
-        return Err(DecodeError::Truncated);
+        return Err(Error::Truncated);
     }
     let (cmf, flg) = (at(z, 0), at(z, 1));
     if cmf & 0x0F != 8
         || cmf >> 4 > 7
         || !((u32::from(cmf) << 8) | u32::from(flg)).is_multiple_of(31)
     {
-        return Err(DecodeError::Malformed("bad zlib header"));
+        return Err(Error::Malformed("bad zlib header"));
     }
     if flg & 0x20 != 0 {
-        return Err(DecodeError::Unsupported("zlib preset dictionary"));
+        return Err(Error::Unsupported("zlib preset dictionary"));
     }
-    let body = z.get(2..z.len() - 4).ok_or(DecodeError::Truncated)?;
-    let out = inflate(body, limit)?;
-    let want = crate::be32(z, z.len() - 4);
-    if adler32(&out) != want {
-        return Err(DecodeError::Malformed("zlib Adler-32 mismatch"));
+    let (rest, sum) = z.split_last_chunk::<4>().ok_or(Error::Truncated)?;
+    let out = inflate(rest.get(2..).ok_or(Error::Truncated)?, limit)?;
+    if adler32(&out) != u32::from_be_bytes(*sum) {
+        return Err(Error::Malformed("zlib Adler-32 mismatch"));
     }
     Ok(out)
 }

@@ -30,8 +30,10 @@
 //! gaps (one tile that fits is placed at the start), `round` rescales the tile so
 //! a whole number fits. Tiles are separate [`Item::Image`]s inside one clip, so
 //! each snaps on its own and neighbours share an edge. A layer that would need
-//! more than [`MAX_TILES`] tiles paints nothing. Gradients and `none` layers are
-//! absent from the layer list (see `px_css::image_style`).
+//! more than [`MAX_TILES`] tiles paints nothing. A gradient layer (see
+//! [`crate::gradient`]) is sized, placed and tiled the same way; it has no size of its
+//! own, so `auto` is the whole positioning area. `none` layers are absent from the
+//! layer list (see `px_css::image_style`).
 //!
 //! # Vector pictures (ADR 051)
 //!
@@ -53,7 +55,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use px_css::image_style::{
-    BgLayer, BgSize, LenPct, ObjectFit, RefBox, Repeat, ReplacedStyle, SizeComp,
+    BgImage, BgLayer, BgSize, LenPct, ObjectFit, RefBox, Repeat, ReplacedStyle, SizeComp,
 };
 use px_dom::NodeId;
 use px_layout::geom::Au;
@@ -349,23 +351,33 @@ fn tiles_1d(
 }
 
 /// The size of the tile: CSS Backgrounds 3 section 3.9, with the intrinsic size
-/// `(iw, ih)` in px.
-fn layer_size(layer: &BgLayer, (iw, ih): (i64, i64), (pw, ph): (i64, i64)) -> (i64, i64) {
+/// `(iw, ih)` in px, `None` for a gradient, which has neither size nor ratio.
+fn layer_size(layer: &BgLayer, intrinsic: Option<(i64, i64)>, (pw, ph): (i64, i64)) -> (i64, i64) {
+    let explicit = |wc: SizeComp, hc: SizeComp| {
+        let comp = |c: SizeComp, basis: i64| match c {
+            SizeComp::Auto => None,
+            SizeComp::Len(lp) => Some(i64::from(lp.resolve(au(basis)).0).max(0)),
+        };
+        (comp(wc, pw), comp(hc, ph))
+    };
+    let Some((iw, ih)) = intrinsic else {
+        return match layer.size {
+            BgSize::Contain | BgSize::Cover => (pw, ph),
+            BgSize::Explicit(wc, hc) => {
+                let (w, h) = explicit(wc, hc);
+                (w.unwrap_or(pw), h.unwrap_or(ph))
+            }
+        };
+    };
     match layer.size {
         BgSize::Contain => fitted(ObjectFit::Contain, (iw, ih), (pw, ph)),
         BgSize::Cover => fitted(ObjectFit::Cover, (iw, ih), (pw, ph)),
-        BgSize::Explicit(wc, hc) => {
-            let comp = |c: SizeComp, basis: i64| match c {
-                SizeComp::Auto => None,
-                SizeComp::Len(lp) => Some(i64::from(lp.resolve(au(basis)).0).max(0)),
-            };
-            match (comp(wc, pw), comp(hc, ph)) {
-                (Some(w), Some(h)) => (w, h),
-                (Some(w), None) => (w, mul_div(w, ih, iw)),
-                (None, Some(h)) => (mul_div(h, iw, ih), h),
-                (None, None) => (iw * 60, ih * 60),
-            }
-        }
+        BgSize::Explicit(wc, hc) => match explicit(wc, hc) {
+            (Some(w), Some(h)) => (w, h),
+            (Some(w), None) => (w, mul_div(w, ih, iw)),
+            (None, Some(h)) => (mul_div(h, iw, ih), h),
+            (None, None) => (iw * 60, ih * 60),
+        },
     }
 }
 
@@ -382,8 +394,12 @@ pub(crate) fn background_items(
     let mut out = Vec::new();
     // Bottom layer first.
     for layer in layers.iter().rev() {
-        let Some(img) = images.urls.get(&layer.url) else {
-            continue;
+        let img = match &layer.image {
+            BgImage::Url(u) => match images.urls.get(u) {
+                Some(img) if img.width > 0 && img.height > 0 => Some(img),
+                _ => continue,
+            },
+            BgImage::Gradient(_) => None,
         };
         layer_items(&mut out, list, border_box, shape, borders, layer, img);
     }
@@ -417,11 +433,8 @@ fn layer_items(
     shape: Option<RoundedRect>,
     borders: [Au; 4],
     layer: &BgLayer,
-    img: &Arc<ImageData>,
+    img: Option<&Arc<ImageData>>,
 ) {
-    if img.width == 0 || img.height == 0 {
-        return;
-    }
     let (pos_rect, _) = ref_box(layer.origin, border_box, shape, borders);
     let (paint_rect, paint_shape) = ref_box(layer.clip, border_box, shape, borders);
     let (px0, py0, pw, ph) = r64(pos_rect);
@@ -429,8 +442,8 @@ fn layer_items(
     if pw <= 0 || ph <= 0 || cw <= 0 || ch <= 0 {
         return;
     }
-    let (iw, ih) = (i64::from(img.width), i64::from(img.height));
-    let (w, h) = layer_size(layer, (iw, ih), (pw, ph));
+    let intrinsic = img.map(|i| (i64::from(i.width), i64::from(i.height)));
+    let (w, h) = layer_size(layer, intrinsic, (pw, ph));
     if w <= 0 || h <= 0 {
         return;
     }
@@ -438,7 +451,8 @@ fn layer_items(
     let y = py0 + LenPct::resolve(layer.pos_y, au(ph - h)).0 as i64;
     let (xs, w) = tiles_1d(layer.repeat_x, (px0, pw), (cx0, cx0 + cw), x, w);
     // `round` in one axis with `auto` in the other keeps the ratio.
-    let h = if layer.repeat_x == Repeat::Round
+    let h = if let Some((iw, ih)) = intrinsic
+        && layer.repeat_x == Repeat::Round
         && matches!(layer.size, BgSize::Explicit(_, SizeComp::Auto))
         && layer.repeat_y != Repeat::Round
     {
@@ -450,16 +464,32 @@ fn layer_items(
     if xs.is_empty() || ys.is_empty() || xs.len().saturating_mul(ys.len()) > MAX_TILES {
         return;
     }
-    let Some(idx) = list.add_image(img) else {
+    // Every tile of a gradient has one size, so they share one resolved fill.
+    let index = match (&layer.image, img) {
+        (_, Some(img)) => list.add_image(img),
+        (BgImage::Gradient(g), None) => {
+            crate::gradient::resolve(g, w, h).and_then(|f| list.add_gradient(f))
+        }
+        (BgImage::Url(_), None) => None,
+    };
+    let Some(index) = index else {
         return;
     };
     out.push(clip_item(paint_shape, paint_rect));
     for ty in &ys {
         for tx in &xs {
-            out.push(Item::Image {
-                rect: rect_of(*tx, *ty, w, h),
-                image: idx,
-                filter: filter(layer.nearest),
+            let rect = rect_of(*tx, *ty, w, h);
+            out.push(if img.is_some() {
+                Item::Image {
+                    rect,
+                    image: index,
+                    filter: filter(layer.nearest),
+                }
+            } else {
+                Item::Gradient {
+                    rect,
+                    gradient: index,
+                }
             });
         }
     }

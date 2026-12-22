@@ -263,7 +263,7 @@ mod scenarios {
     fn same_origin_allowed() {
         let srv = start(|_| Resp::ok(b"hello").h("X-Plain", "1"));
         let psl = psl();
-        let mut f = fetcher(&psl, &srv);
+        let f = fetcher(&psl, &srv);
         let doc = json_get(srv.port, "app.test", "/page");
         let mut c = ctx(&doc, Destination::Fetch);
         c.mode = RequestMode::Cors;
@@ -280,7 +280,7 @@ mod scenarios {
     fn no_cors_cross_origin_is_opaque() {
         let srv = start(|_| Resp::ok(b"PNGDATA").h("X-Secret", "s"));
         let psl = psl();
-        let mut f = fetcher(&psl, &srv);
+        let f = fetcher(&psl, &srv);
         let c = ctx("http://app.test/", Destination::Image);
         let o = f.fetch(&c, &json_get(srv.port, "cdn.test", "/i.png"));
         assert!(o.allowed(), "{:?}", o.violations);
@@ -307,7 +307,7 @@ mod scenarios {
                 .h("Content-Type", "application/json")
         });
         let psl = psl();
-        let mut f = fetcher(&psl, &srv);
+        let f = fetcher(&psl, &srv);
         let c = ctx("http://app.test/", Destination::Fetch);
         let o = f.fetch(&c, &json_get(srv.port, "api.test", "/data"));
         assert!(o.allowed(), "{:?}", o.violations);
@@ -332,7 +332,7 @@ mod scenarios {
     fn cors_blocked_without_acao() {
         let srv = start(|_| Resp::ok(b"secret"));
         let psl = psl();
-        let mut f = fetcher(&psl, &srv);
+        let f = fetcher(&psl, &srv);
         let c = ctx("http://app.test/", Destination::Fetch);
         let o = f.fetch(&c, &json_get(srv.port, "api.test", "/data"));
         assert!(!o.allowed());
@@ -350,7 +350,7 @@ mod scenarios {
     fn credentialed_wildcard_blocked() {
         let srv = start(|_| Resp::ok(b"x").h("Access-Control-Allow-Origin", "*"));
         let psl = psl();
-        let mut f = fetcher(&psl, &srv);
+        let f = fetcher(&psl, &srv);
         let mut c = ctx("http://app.test/", Destination::Fetch);
         c.credentials = CredentialsMode::Include;
         let o = f.fetch(&c, &json_get(srv.port, "api.test", "/data"));
@@ -377,7 +377,7 @@ mod scenarios {
             resp
         });
         let psl = psl();
-        let mut f = fetcher(&psl, &srv);
+        let f = fetcher(&psl, &srv);
         let mut c = ctx("http://app.test/", Destination::Fetch);
         c.credentials = CredentialsMode::Include;
         assert!(
@@ -409,7 +409,7 @@ mod scenarios {
     fn preflight_for_custom_header() {
         let srv = preflight_server("GET", "x-custom");
         let psl = psl();
-        let mut f = fetcher(&psl, &srv);
+        let f = fetcher(&psl, &srv);
         let mut c = ctx("http://app.test/", Destination::Fetch);
         c.headers = vec![Header::new("X-Custom", "1")];
         let o = f.fetch(&c, &json_get(srv.port, "api.test", "/r"));
@@ -440,7 +440,7 @@ mod scenarios {
     fn preflight_for_put() {
         let srv = preflight_server("PUT", "");
         let psl = psl();
-        let mut f = fetcher(&psl, &srv);
+        let f = fetcher(&psl, &srv);
         let mut c = ctx("http://app.test/", Destination::Fetch);
         c.method = "put".to_string();
         c.body = b"payload".to_vec();
@@ -457,7 +457,7 @@ mod scenarios {
     fn preflight_refusal_stops_the_request() {
         let srv = preflight_server("GET", "x-other");
         let psl = psl();
-        let mut f = fetcher(&psl, &srv);
+        let f = fetcher(&psl, &srv);
         let mut c = ctx("http://app.test/", Destination::Fetch);
         c.headers = vec![Header::new("X-Custom", "1")];
         let o = f.fetch(&c, &json_get(srv.port, "api.test", "/r"));
@@ -475,7 +475,7 @@ mod scenarios {
     fn preflight_cache_hit_on_second_request() {
         let srv = preflight_server("GET", "x-custom");
         let psl = psl();
-        let mut f = fetcher(&psl, &srv);
+        let f = fetcher(&psl, &srv);
         let mut c = ctx("http://app.test/", Destination::Fetch);
         c.headers = vec![Header::new("X-Custom", "1")];
         let url = json_get(srv.port, "api.test", "/r");
@@ -495,7 +495,7 @@ mod scenarios {
     fn preflight_cache_is_partitioned() {
         let srv = preflight_server("GET", "x-custom");
         let psl = psl();
-        let mut f = fetcher(&psl, &srv);
+        let f = fetcher(&psl, &srv);
         // The same initiating origin (a frame of http://frame.test), embedded
         // under two different top-level sites: the only thing that differs is
         // the partition key.
@@ -530,7 +530,7 @@ mod scenarios {
     fn mixed_content_blocks_script() {
         let srv = start(|_| Resp::ok(b"alert(1)"));
         let psl = psl();
-        let mut f = fetcher(&psl, &srv);
+        let f = fetcher(&psl, &srv);
         let o = f.fetch(
             &secure_doc(Destination::Script),
             &json_get(srv.port, "plain.test", "/x.js"),
@@ -545,7 +545,7 @@ mod scenarios {
     fn mixed_content_upgrades_image() {
         let srv = start(|_| Resp::ok(b"img"));
         let psl = psl();
-        let mut f = fetcher(&psl, &srv);
+        let f = fetcher(&psl, &srv);
         let from = json_get(srv.port, "plain.test", "/i.png");
         let o = f.fetch(&secure_doc(Destination::Image), &from);
         assert_eq!(
@@ -580,7 +580,7 @@ mod scenarios {
         });
         port_cell.store(srv.port as usize, Ordering::SeqCst);
         let psl = psl();
-        let mut f = fetcher(&psl, &srv);
+        let f = fetcher(&psl, &srv);
         let o = f.fetch(
             &secure_doc(Destination::Script),
             &json_get(srv.port, "localhost", "/start"),
@@ -630,7 +630,7 @@ mod scenarios {
     fn csp_script_src_blocks_script() {
         let srv = start(|_| Resp::ok(b"x"));
         let psl = psl();
-        let mut f = fetcher(&psl, &srv);
+        let f = fetcher(&psl, &srv);
         let mut c = ctx(&json_get(srv.port, "app.test", "/"), Destination::Script);
         c.csp = csp_set(&["script-src 'self'"], &[]);
         let o = f.fetch(&c, &json_get(srv.port, "cdn.test", "/x.js"));
@@ -649,7 +649,7 @@ mod scenarios {
     fn csp_connect_src_blocks_fetch() {
         let srv = start(|_| Resp::ok(b"x").h("Access-Control-Allow-Origin", "*"));
         let psl = psl();
-        let mut f = fetcher(&psl, &srv);
+        let f = fetcher(&psl, &srv);
         let mut c = ctx("http://app.test/", Destination::Fetch);
         c.csp = csp_set(&["connect-src 'self'"], &[]);
         let o = f.fetch(&c, &json_get(srv.port, "api.test", "/d"));
@@ -664,7 +664,7 @@ mod scenarios {
     fn csp_report_only_records_but_allows() {
         let srv = start(|_| Resp::ok(b"x"));
         let psl = psl();
-        let mut f = fetcher(&psl, &srv);
+        let f = fetcher(&psl, &srv);
         let mut c = ctx("http://app.test/", Destination::Script);
         c.csp = csp_set(&[], &["script-src 'none'"]);
         let o = f.fetch(&c, &json_get(srv.port, "cdn.test", "/x.js"));
@@ -682,7 +682,7 @@ mod scenarios {
     fn csp_governs_every_destination() {
         let srv = start(|_| Resp::ok(b"x"));
         let psl = psl();
-        let mut f = fetcher(&psl, &srv);
+        let f = fetcher(&psl, &srv);
         let mut seen = BTreeSet::new();
         for dest in Destination::ALL {
             let Some(kind) = dest.csp_kind() else {
@@ -721,7 +721,7 @@ mod scenarios {
     fn csp_upgrade_insecure_requests_and_block_all_mixed() {
         let srv = start(|_| Resp::ok(b"x"));
         let psl = psl();
-        let mut f = fetcher(&psl, &srv);
+        let f = fetcher(&psl, &srv);
         let mut c = ctx("http://app.test/", Destination::Image);
         c.csp = csp_set(&["upgrade-insecure-requests"], &[]);
         let from = json_get(srv.port, "cdn.test", "/i.png");
@@ -730,7 +730,7 @@ mod scenarios {
         assert_eq!(srv.requests()[0].method, "NOT-HTTP-0x16");
 
         let srv2 = start(|_| Resp::ok(b"x"));
-        let mut f2 = fetcher(&psl, &srv2);
+        let f2 = fetcher(&psl, &srv2);
         let mut c2 = secure_doc(Destination::Fetch);
         c2.csp = csp_set(&["block-all-mixed-content"], &[]);
         // localhost is trustworthy, so mixed content allows it; the CSP
@@ -848,7 +848,7 @@ mod scenarios {
                 srv.clear();
                 let mut c = ctx(doc, Destination::Navigation);
                 c.document_referrer_policy = Some(policy);
-                let mut f = fetcher(&psl, &srv);
+                let f = fetcher(&psl, &srv);
                 let o = f.fetch(&c, &target);
                 assert!(
                     o.allowed(),
@@ -920,7 +920,7 @@ mod scenarios {
             resp
         });
         let psl = psl();
-        let mut f = fetcher(&psl, &srv);
+        let f = fetcher(&psl, &srv);
         let url = json_get(srv.port, "app.test", "/s.js");
         let mut c = ctx(&json_get(srv.port, "app.test", "/"), Destination::Script);
         c.integrity = Some(SRI_ABC.to_string());
@@ -974,7 +974,7 @@ mod scenarios {
             resp
         });
         let psl = psl();
-        let mut f = fetcher(&psl, &srv);
+        let f = fetcher(&psl, &srv);
         let c = ctx("http://app.test/", Destination::Image);
         let o = f.fetch(&c, &json_get(srv.port, "cdn.test", "/same-origin"));
         let v = o.enforced().next().unwrap();
@@ -1045,7 +1045,7 @@ mod scenarios {
             resp
         });
         let psl = psl();
-        let mut f = fetcher(&psl, &srv);
+        let f = fetcher(&psl, &srv);
         let top = "http://app.test/";
         let cross = |p: &str| json_get(srv.port, "other.test", p);
         let blocked = |o: &FetchOutcome, kind: ViolationKind, point: &str| {
@@ -1131,7 +1131,7 @@ mod scenarios {
                 )
         });
         let psl = psl();
-        let mut f = fetcher(&psl, &srv);
+        let f = fetcher(&psl, &srv);
         let c = ctx("http://app.test/", Destination::Navigation);
         let o = f.fetch(&c, &json_get(srv.port, "other.test", "/"));
         let d = o.document.unwrap();
@@ -1229,7 +1229,7 @@ mod scenarios {
         });
         port.store(srv.port as usize, Ordering::SeqCst);
         let psl = psl();
-        let mut f = fetcher(&psl, &srv);
+        let f = fetcher(&psl, &srv);
         let c = ctx("http://app.test/", Destination::Fetch);
         let o = f.fetch(&c, &json_get(srv.port, "x.test", "/r1"));
         assert!(o.allowed(), "{:?} {:?}", o.violations, o.error);
@@ -1311,12 +1311,12 @@ mod scenarios {
             // A frame of api.test inside app.test: cross-site, Lax withheld.
             ("http://app.test/", "app.test", false),
         ] {
-            let mut f = fetcher(&psl, &srv);
+            let f = fetcher(&psl, &srv);
             let key = PartitionKey::new(&psl, top_host, dest.clone()).unwrap();
-            f.jar
+            f.jar()
                 .store(&psl, &key, "sid=1; SameSite=Lax; Path=/")
                 .unwrap();
-            assert_eq!(f.jar.len(), 1);
+            assert_eq!(f.jar().len(), 1);
             let mut c = ctx(&json_get(p, "api.test", "/"), Destination::Fetch);
             c.top_level = origin_of(top_url);
             c.credentials = CredentialsMode::Include;
@@ -1345,15 +1345,15 @@ mod scenarios {
                 .h("Access-Control-Allow-Origin", "*")
         });
         let psl = psl();
-        let mut f = fetcher(&psl, &srv);
+        let f = fetcher(&psl, &srv);
         let mut c = ctx(&json_get(srv.port, "api.test", "/"), Destination::Fetch);
         c.credentials = CredentialsMode::Omit;
         assert!(f.fetch(&c, &json_get(srv.port, "api.test", "/a")).allowed());
-        assert!(f.jar.is_empty());
+        assert!(f.jar().is_empty());
         c.credentials = CredentialsMode::SameOrigin;
         let o = f.fetch(&c, &json_get(srv.port, "api.test", "/a"));
         assert!(o.allowed());
-        assert_eq!(f.jar.len(), 1);
+        assert_eq!(f.jar().len(), 1);
         // Set-Cookie is a forbidden response header: script never sees it.
         assert!(
             !o.response
@@ -1404,7 +1404,7 @@ mod scenarios {
             _ => Resp::ok(b"x"),
         });
         let psl = psl();
-        let mut f = fetcher(&psl, &srv);
+        let f = fetcher(&psl, &srv);
         let fetch_c = ctx("http://app.test/", Destination::Fetch);
         for path in ["/dup-acao", "/two-origins"] {
             let o = f.fetch(&fetch_c, &json_get(srv.port, "api.test", path));
@@ -1452,7 +1452,7 @@ mod scenarios {
     fn hostile_requests_fail_closed() {
         let srv = start(|_| Resp::ok(b"x"));
         let psl = psl();
-        let mut f = fetcher(&psl, &srv);
+        let f = fetcher(&psl, &srv);
         let url = json_get(srv.port, "app.test", "/r");
         let base = ctx(&json_get(srv.port, "app.test", "/"), Destination::Fetch);
 
@@ -1827,5 +1827,109 @@ mod scenarios {
             all.len() - unwired.len(),
             unwired.len()
         );
+    }
+
+    // ------------------------------------------------ what a request says (ADR 053)
+
+    /// Every request carries the same constants, an `Accept` for what it fetches,
+    /// and nothing else that was not decided by a policy: a header added by accident
+    /// is a header that tells people apart.
+    #[test]
+    fn a_request_says_these_headers_and_no_others() {
+        let srv = start(|_| Resp::ok(b"x"));
+        let list = psl();
+        let f = fetcher(&list, &srv);
+        let page = json_get(srv.port, "site.test", "/p.html");
+        for dest in [
+            Destination::Navigation,
+            Destination::Style,
+            Destination::Image,
+            Destination::Font,
+        ] {
+            let mut c = ctx(&page, dest);
+            c.document_referrer_policy = Some(ReferrerPolicy::NoReferrer);
+            srv.clear();
+            let _ = f.fetch(&c, &json_get(srv.port, "site.test", "/x"));
+            let accept = match dest {
+                Destination::Navigation => {
+                    "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"
+                }
+                Destination::Style => "text/css,*/*;q=0.1",
+                Destination::Image => "image/png,image/svg+xml,image/*;q=0.8,*/*;q=0.5",
+                _ => "*/*",
+            };
+            let host = format!("site.test:{}", srv.port);
+            let want = [
+                ("host", host.as_str()),
+                ("accept", accept),
+                ("user-agent", "Mozilla/5.0"),
+                ("accept-language", "en-US,en;q=0.5"),
+                ("accept-encoding", "gzip, deflate, br"),
+            ];
+            let sent = srv.requests();
+            let got: Vec<(&str, &str)> = sent[0]
+                .headers
+                .iter()
+                .map(|(n, v)| (n.as_str(), v.as_str()))
+                .collect();
+            assert_eq!(got, want, "{dest:?}");
+        }
+    }
+
+    #[test]
+    fn a_page_keeps_the_accept_it_set() {
+        let srv = start(|_| Resp::ok(b"x"));
+        let list = psl();
+        let f = fetcher(&list, &srv);
+        let page = json_get(srv.port, "site.test", "/p.html");
+        let mut c = ctx(&page, Destination::Fetch);
+        c.headers.push(Header::new("Accept", "application/json"));
+        let _ = f.fetch(&c, &json_get(srv.port, "site.test", "/x"));
+        let sent = srv.requests();
+        let accepts: Vec<&String> = sent[0]
+            .headers
+            .iter()
+            .filter(|(n, _)| n == "accept")
+            .map(|(_, v)| v)
+            .collect();
+        assert_eq!(accepts, ["application/json"]);
+    }
+
+    /// `p{color:red}` four times, from gzip.
+    const GZIPPED: &[u8] = &[
+        0x1F, 0x8B, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02, 0x03, 0x2B, 0xA8, 0x4E, 0xCE, 0xCF,
+        0xC9, 0x2F, 0xB2, 0x2A, 0x4A, 0x4D, 0xA9, 0x2D, 0x20, 0x82, 0x0D, 0x00, 0x02, 0x9C, 0x41,
+        0x82, 0x30, 0x00, 0x00, 0x00,
+    ];
+
+    #[test]
+    fn a_compressed_response_is_undone_before_anything_reads_it() {
+        let plain = b"p{color:red}".repeat(4);
+        let srv = start(|r| match r.target.as_str() {
+            "/good" => Resp::ok(GZIPPED).h("Content-Encoding", "gzip"),
+            "/cut" => Resp::ok(&GZIPPED[..GZIPPED.len() - 9]).h("Content-Encoding", "gzip"),
+            "/unasked" => Resp::ok(GZIPPED).h("Content-Encoding", "zstd"),
+            "/empty" => Resp::new(204, b"").h("Content-Encoding", "gzip"),
+            _ => Resp::ok(GZIPPED),
+        });
+        let list = psl();
+        let f = fetcher(&list, &srv);
+        let page = json_get(srv.port, "site.test", "/p.html");
+        let c = ctx(&page, Destination::Style);
+        let get = |path: &str| f.fetch(&c, &json_get(srv.port, "site.test", path));
+        let body = |o: &FetchOutcome| o.response.as_ref().map(|r| r.embedder_body().to_vec());
+        assert_eq!(body(&get("/good")), Some(plain));
+        // A gzip file nobody called compressed is a gzip file.
+        assert_eq!(body(&get("/file")), Some(GZIPPED.to_vec()));
+        assert_eq!(body(&get("/empty")), Some(Vec::new()));
+        for path in ["/cut", "/unasked"] {
+            let o = get(path);
+            assert!(o.response.is_none(), "{path}");
+            assert!(
+                matches!(o.error, Some(px_net::fetch::FetchError::Encoding(_))),
+                "{path}: {:?}",
+                o.error
+            );
+        }
     }
 }

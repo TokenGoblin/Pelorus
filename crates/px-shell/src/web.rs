@@ -4,30 +4,67 @@
 //! navigation and then for each stylesheet the page links, and every one of
 //! those requests passes the checks wired into `px-net`'s secure fetch
 //! (partitioned state, HSTS, CSP, mixed content, CORS, referrer policy,
-//! redirect rules). Pictures are fetched too (see [`crate::images`]). What the
-//! engine cannot use yet (scripts, fonts, frames, forms) is never requested and
-//! never run. A failure of any kind
-//! becomes the built-in error page, in calm words.
+//! redirect rules). Pictures (see [`crate::images`]) and web fonts (see
+//! [`crate::fonts`]) are fetched too. What the engine cannot use yet (scripts,
+//! frames, forms) is never requested and never run. A failure of any kind becomes
+//! the built-in error page, in calm words.
 //!
-//! This runs on the UI thread and blocks while it waits; the content/network
-//! process split and a non-blocking load are Phase 19.
+//! These calls block the thread they are made on; [`crate::loads`] gives each page
+//! one of its own. Stylesheets and pictures are fetched [`AT_ONCE`] at a time. The
+//! content/network process split is Phase 19.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Mutex, OnceLock, PoisonError};
 
+use px_css::import::import_urls;
 use px_net::browse::{LoadError, WebSession};
+use px_net::transport::Cancel;
 
 use crate::decode::decode_html;
 use crate::images;
 use crate::nav::Loaded;
-use crate::page::{Resources, image_plan, subresource_plan};
+use crate::page::{Resources, base_href, font_plan, image_plan, subresource_plan};
 
-/// The most stylesheets fetched for one page.
-const MAX_SHEETS: usize = 12;
+/// The most stylesheets fetched for one page, imported ones included.
+const MAX_SHEETS: usize = 32;
 
-/// The shell's handle on the network: the parsed lists, built on first use.
+/// How many stylesheets or pictures of one page are fetched at the same time: what
+/// browsers have settled on per site over HTTP/1.1.
+pub const AT_ONCE: usize = 6;
+
+/// `work` over `items`, at most [`AT_ONCE`] at a time, answers in the order of the
+/// items.
+fn all_at_once<T: Send>(items: &[String], work: impl Fn(&str) -> T + Sync) -> Vec<T> {
+    let next = AtomicUsize::new(0);
+    let done: Vec<Mutex<Option<T>>> = items.iter().map(|_| Mutex::new(None)).collect();
+    let take = || {
+        loop {
+            let i = next.fetch_add(1, Ordering::Relaxed);
+            let (Some(item), Some(slot)) = (items.get(i), done.get(i)) else {
+                return;
+            };
+            let answer = work(item);
+            *slot.lock().unwrap_or_else(PoisonError::into_inner) = Some(answer);
+        }
+    };
+    std::thread::scope(|s| {
+        // This thread is one of them, so a single item starts no thread at all.
+        for _ in 1..items.len().min(AT_ONCE) {
+            s.spawn(take);
+        }
+        take();
+    });
+    done.into_iter()
+        .filter_map(|slot| slot.into_inner().unwrap_or_else(PoisonError::into_inner))
+        .collect()
+}
+
+/// The shell's handle on the network: the browsing session, begun on first use and
+/// shared by every load.
 #[derive(Default)]
 pub struct Net {
-    session: Option<Result<WebSession, ()>>,
+    session: OnceLock<Result<WebSession, ()>>,
     /// Test-only: send every connection to this address (a local server) while
     /// the URLs keep their site names. Behind the `testing` feature, which no
     /// shipping build enables.
@@ -35,7 +72,7 @@ pub struct Net {
     pub connect_to: Option<std::net::SocketAddr>,
 }
 
-fn failed(url: &str, reason: &str) -> Loaded {
+pub(crate) fn failed(url: &str, reason: &str) -> Loaded {
     Loaded {
         source: px_pages::error_page(url, reason),
         res: Resources::default(),
@@ -52,14 +89,27 @@ fn escape(s: &str) -> String {
 
 impl Net {
     /// Fetch and prepare the page at `url`.
-    pub fn load(&mut self, url: &str) -> Loaded {
+    pub fn load(&self, url: &str) -> Loaded {
+        self.load_in_steps(url, &Cancel::default(), &mut |_| {})
+    }
+
+    /// As [`Net::load`], until `cancel` says to stop. A page that has pictures or
+    /// fonts is given to `early` without them as soon as it can be read, and
+    /// returned with them.
+    pub fn load_in_steps(
+        &self,
+        url: &str,
+        cancel: &Cancel,
+        early: &mut dyn FnMut(Loaded),
+    ) -> Loaded {
         let session = self
             .session
-            .get_or_insert_with(|| WebSession::new().map_err(|_| ()));
+            .get_or_init(|| WebSession::new().map_err(|_| ()));
         let Ok(session) = session else {
             return failed(url, &LoadError::Setup.reason());
         };
         let mut loader = session.loader();
+        loader.stop_with(cancel.clone());
         #[cfg(feature = "testing")]
         if let Some(addr) = self.connect_to {
             loader.connect_to(addr);
@@ -102,7 +152,9 @@ impl Net {
 
         let (links, styles) = subresource_plan(&source);
         let mut res = Resources {
-            base: Some(doc.url.clone()),
+            base: base_href(&source)
+                .and_then(|h| loader.document_base(&h))
+                .or_else(|| Some(doc.url.clone())),
             fetched: HashMap::new(),
             blocked_inline: HashSet::new(),
             file: None,
@@ -110,57 +162,85 @@ impl Net {
             vectors: HashMap::new(),
             fonts: Default::default(),
         };
+        // The page's own sheets, then what they import, and so on down, a level at a
+        // time.
+        let mut wave: Vec<String> = links.iter().filter_map(|h| res.sheet_key(h)).collect();
         for text in styles {
-            if !loader.allows_inline_style(&text) {
+            if loader.allows_inline_style(&text) {
+                wave.extend(import_urls(&text, &res.sheet_base(None)));
+            } else {
                 res.blocked_inline.insert(text);
             }
         }
-        for href in links.iter().take(MAX_SHEETS) {
-            let Some(abs) = px_net::browse::resolve(&doc.url, href) else {
-                continue;
-            };
-            if res.fetched.contains_key(&abs) {
-                continue;
+        let mut asked: HashSet<String> = HashSet::new();
+        loop {
+            let left = MAX_SHEETS.saturating_sub(asked.len());
+            wave.retain(|url| asked.insert(url.clone()));
+            wave.truncate(left);
+            if wave.is_empty() {
+                break;
             }
-            // A stylesheet that cannot be fetched is skipped: the page still
-            // shows, without it.
-            if let Ok(bytes) = loader.stylesheet(href) {
-                let css = decode_html(&bytes, None);
-                // A server that answers a stylesheet request with a page is
-                // not sending a stylesheet.
+            let bodies = all_at_once(&wave, |url| loader.stylesheet(url).ok());
+            let mut below = Vec::new();
+            for (url, body) in wave.into_iter().zip(bodies) {
+                // A stylesheet that cannot be fetched is skipped: the page still
+                // shows, without it.
+                let Some(css) = body.map(|b| decode_html(&b, None)) else {
+                    continue;
+                };
+                // A server that answers a stylesheet request with a page is not
+                // sending a stylesheet.
                 if !css.trim_start().starts_with('<') {
-                    res.fetched.insert(abs, css);
+                    below.extend(import_urls(&css, &url));
+                    res.fetched.insert(url, css);
                 }
             }
+            wave = below;
         }
+
+        // The page can be read from here on. What follows only adds to it.
+        let pictures = image_plan(&source, &res);
+        let mut page = Loaded {
+            source,
+            res,
+            failed: false,
+            final_url: Some(doc.url),
+        };
+        if !pictures.is_empty() || !font_plan(&page.source, &page.res).is_empty() {
+            early(page.clone());
+        }
+        let (source, res) = (&page.source, &mut page.res);
+
         // Pictures: each is a `Destination::Image` fetch through the same secure
         // path as the stylesheets (CSP `img-src`, mixed content, referrer
         // policy). One that is refused, fails, is not a decodable picture or
         // would push the page past its decoded-bytes budget is skipped, and
         // layout shows the `alt` text.
+        let decoded = AtomicUsize::new(0);
+        let drawn = all_at_once(&pictures, |key| {
+            if decoded.load(Ordering::Relaxed) > images::MAX_TOTAL_BYTES {
+                return None;
+            }
+            let picture = images::decode_with_vector(&loader.image(key).ok()?.body)?;
+            decoded.fetch_add(picture.0.rgba.len(), Ordering::Relaxed);
+            Some(picture)
+        });
         let mut total = 0usize;
-        for key in image_plan(&source, &res) {
-            let Ok(fetched) = loader.image(&key) else {
+        for (key, picture) in pictures.into_iter().zip(drawn) {
+            let Some((img, vector)) = picture else {
                 continue;
             };
-            if let Some((img, vector)) = images::decode_with_vector(&fetched.body) {
-                total += img.rgba.len();
-                if total > images::MAX_TOTAL_BYTES {
-                    break;
-                }
-                if let Some(v) = vector {
-                    res.vectors.insert(key.clone(), v);
-                }
-                res.images.insert(key, img);
+            total += img.rgba.len();
+            if total > images::MAX_TOTAL_BYTES {
+                break;
             }
+            if let Some(v) = vector {
+                res.vectors.insert(key.clone(), v);
+            }
+            res.images.insert(key, img);
         }
         // Web fonts: `@font-face` sources, CORS-mode fetches, bounded in time.
-        crate::fonts::load_web(&mut loader, &source, &mut res);
-        Loaded {
-            source,
-            res,
-            failed: false,
-            final_url: Some(doc.url),
-        }
+        crate::fonts::load_web(&loader, source, res);
+        page
     }
 }

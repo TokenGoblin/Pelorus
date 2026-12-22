@@ -1307,7 +1307,7 @@ follows.
 
 - **Found in:** phase 15 (px-image, ADR 042)
 - **Belongs to:** unassigned (after px-image lands; before px-paint grows more PNG code)
-- **What:** `crates/px-image/src/inflate.rs` and `crates/px-image/src/png.rs` began as a
+- **What:** `px-image`'s PNG decoder and its inflate (now `crates/px-compress`) began as a
   copy of the decoder half of `crates/px-paint/src/png.rs`, rewritten to satisfy the panic
   lints and extended (all bit depths, Adam7, APNG). px-paint now has an older, narrower
   decoder (8-bit, non-interlaced) beside the better one. px-paint also keeps the PNG
@@ -1506,18 +1506,17 @@ follows.
   `button`, `select`, `textarea`, `meter` and `progress` a 10px squircle that
   authored CSS overrides. Not possible yet, because the thing itself does not
   exist in the engine:
-  - `outline` is not painted at all (no `:focus-visible` ring, so no rounded
-    one); when it is, it must follow the border shape (`outline-offset` adds
-    to the radii).
+  - ~~`outline` is not painted at all.~~ Done 2026-12-22, following the border
+    shape; every `outline-style` is drawn solid. `:focus-visible` still never
+    matches.
   - Form controls have no native rendering (no box for a checkbox, a caret, a
     select arrow); only their CSS box paints, now with soft corners.
-  - Scrollbars and thumbs do not exist (`overflow` clips, never scrolls); the
-    thumb and track are to be squircles when scrolling lands.
+  - ~~Scrollbars and thumbs do not exist.~~ Done 2026-12-22: a squircle thumb and no
+    track.
   - Text selection highlight rects do not exist (no selection model); the
     highlight, when it lands, should be a rounded rect per line box.
-  - `box-shadow`, `background-image`, `border-style` other than solid, and
-    `border-image` do not paint, so they cannot follow the shape yet; a future
-    shadow must be drawn from the same `RoundedRect`.
+  - `border-style` other than solid and `border-image` do not paint.
+    ~~`box-shadow`, `background-image`~~ do, from the same `RoundedRect`.
   - `layout.unimplemented` is switched on to get `corner-shape` out of stylo;
     it also enables `zoom` (applies correctly, pinned by a test), `contain`,
     counters, `user-select`, `mask-*` parse. None other changes a used value
@@ -1526,21 +1525,41 @@ follows.
     inline box, and a corner shared across line fragments is square on the cut
     edge (`box-decoration-break: slice` only).
 
+## Page effects (2026-12-22): what is approximated
+
+- **Gradient colour spaces.** `in oklab`, `in oklch` and the rest interpolate in sRGB. A
+  midpoint hint is two straight pieces, not the specified power curve.
+- **Opacity of an inline box** multiplies the colours it paints with instead of
+  grouping, and does not reach an inline-block inside it (`px_paint::build`).
+- **`-webkit-gradient()`** (the 2008 syntax) is not parsed by stylo here.
+- **`text-shadow`, `filter`, `backdrop-filter`, `mix-blend-mode`, `mask`, `clip-path`**
+  are not painted.
+- **GPU wire.** Gradients, shadows and opacity groups cross it as nothing, like
+  images. The software rasterizer, which the shell uses, draws them all.
+- **Shadows are blurred again on every frame.** Cheap for square boxes; a page of large
+  rounded shadows would want a cache.
+
 ## Phase 12 / 18 integration: live web in the shell (px-shell + px-net `browse`)
 
 `px-shell https://...` now loads real pages through `SecureFetcher` (see
 `docs/phase-12-integration.md`, "Live web in the shell"). What the first real
 sites showed, none of it fixed here:
 
-- **Blocking load.** The fetch runs on the UI thread; the window does not repaint
-  or respond until the page and its stylesheets arrive (30 s per request cap).
-  Needs the Phase 19 content/network split, or a worker thread first.
-- **No HTTP/2, no compression.** HTTP/1.1 with no `Accept-Encoding`, no `User-Agent`
-  and no `Accept`: sites that require one of them will refuse or serve a reduced
-  page. Deliberate (invariant 4); revisit with ADR 015.
-- **`@import` in stylesheets, `<base href>`, `<style media>`, `<link media>` other
-  than `print`** are not handled: no `@import` fetch, relative URLs always resolve
-  against the document URL.
+- **Layout still blocks.** Pages load on their own threads now, but a page is parsed,
+  styled and laid out on the window's thread, twice when it has pictures. Belongs with the
+  Phase 19 split.
+- **A name is resolved by the system resolver**, on the load's thread, and Stop cannot
+  interrupt it. `px_net::resolver` (DoH) has no caller.
+- **A cookie with only `Expires` is a session cookie** (`px_net::cookie`), which was safe
+  while cookies died with the page. They now last until the window closes, so a site that
+  signs out by setting an `Expires` in the past does not sign out. Parse the date.
+- **No HTTP/2.** Deliberate (ADR 015). Compression, `User-Agent`, `Accept` and
+  `Accept-Language` came with ADR 053. Still not sent: `Sec-Fetch-*`, which servers use
+  to refuse forged cross-site requests; it needs to know whether the user caused the
+  navigation. A gzip body is decoded whole after it arrives, not as it does.
+- An imported stylesheet is requested with the document's referrer, not the importing
+  sheet's address, which is what Fetch asks for (`Loader::stylesheet` has no client but
+  the document). Page CSS reaches inline `<svg>` without the sheets it imports.
 - **Stylesheet MIME sniffing.** A no-cors cross-origin stylesheet is opaque, so its
   `Content-Type` is not visible; the shell only drops a body that starts with `<`.
 - **Inline `style=""` attributes are not checked against CSP** (`style-src-attr`
@@ -1577,8 +1596,9 @@ sites showed, none of it fixed here:
   bare `<img>` of one shows its `alt`. SVG is refused by `Loader::image` and by the
   `<source type>` rule. An animated GIF or APNG shows its first frame (no frame
   clock yet). EXIF orientation and ICC profiles are ignored (ADR 042).
-- **`data:` URLs** in `src`, `srcset` and `url()` are not fetched or decoded (the
-  loader is for `http(s)`); inline pictures show their `alt`.
+- ~~**`data:` URLs** in `src`, `srcset` and `url()` are not fetched or decoded.~~ Done
+  2026-12-22 (`px_net::data_url`): pictures, fonts and `text/css` sheets, under the
+  document's CSP, at most 256 inline pictures a page.
 - **`srcset`/`sizes`** are evaluated at a device pixel ratio of 1; `sizes` knows
   `px`, `vw`, `em` and `(min|max)-width` conditions, not `calc()`. A page resized
   after load falls back on what was fetched for the plan width (1024 px).
@@ -1588,7 +1608,7 @@ sites showed, none of it fixed here:
   frame (Phase 19 moves the loader off it). There is no image cache across loads.
 - **Background images.** `background-origin: content-box` and
   `background-clip: content-box` are treated as the padding box (padding is not in
-  `PaintStyle`); gradients are not painted (such a layer is skipped); a layer that
+  `PaintStyle`); a layer that
   expands to more than 20,000 tiles paints nothing; `background-attachment:
   fixed` scrolls like `scroll`; the canvas background image is placed against the
   whole canvas, not the root element's box.
@@ -1643,13 +1663,11 @@ translate-only `transform`, `z-index` on flex/grid items. Still open:
     and the `gen-*` / `site-generated` render fixtures.
   - A shrink-to-fit inline-block no longer counts its own margin in its width (found by
     the marker's margin; grid floor 67 to 70).
-- **`position: sticky` and `position: fixed` are positioned once, at scroll 0.** A
-  sticky header is laid out like a static box and a fixed bar scrolls with the page.
-  Needs scroll-offset-aware paint (the shell clips and offsets the display list).
-- **Non-translate transforms** (`scale`, `rotate`, `skew`, `matrix`) are ignored, and a
-  transform does not create a containing block for fixed/absolute descendants.
-- **Percentage heights through flex items and absolute boxes** still compute to `auto`
-  (an absolute box with a definite height is a basis; a stretched flex item is not).
+- **Non-translate transforms** (`scale`, `rotate`, `skew`, `matrix`) are ignored.
+- **Percentage heights through flex items** still compute to `auto` (a stretched flex item
+  is not a basis), and so does one inside an absolute box whose own height is a percentage
+  of a containing block that is as tall as its content: the box gets its height after its
+  content was laid out.
   `top`/`bottom` percentages on `position: relative` resolve against nothing.
 - **WPT reftest oracle.** Most remaining css2/flexbox/grid failures are the geometry
   oracle's blind spot (float/flex/abspos reference spelled with different box
@@ -1679,3 +1697,47 @@ translate-only `transform`, `z-index` on flex/grid items. Still open:
   `clipPath` units, nested-`svg` overflow clipping, radial focal points, animation.
 - No device scale factor exists in paint yet; when one is added, multiply the render
   size in `imgpaint::content_items` by it so SVG stays sharp on HiDPI.
+
+## Navigation (px-shell)
+
+- **A `<meta http-equiv=Content-Security-Policy>` is not applied.** `px-websec` parses the
+  meta subset; nothing hands it the page's elements, so only the header counts. Found while
+  adding `<base href>`, which `base-uri` governs. It matters most before scripts run.
+- A redirect whose `Location` has its own `#fragment` loses it (`Loader::navigate`
+  serializes without one); the fragment asked for is kept, as Fetch says when the redirect
+  has none.
+- `:target` does not match: the style engine is not told the fragment. `scroll-margin` and
+  `scroll-padding` are not honoured when scrolling to one.
+- Text that is no address gets a page saying so. Searching from the address bar needs a
+  search service, which is the owner's choice and not made yet.
+
+## Scrolling (px-layout `scroll`, px-paint `scene`, px-shell)
+
+- A right-to-left scroller starts at its left, and what overflows to its left cannot be
+  reached. A page wider than the window starts at its left likewise.
+- `position: sticky` on an inline box does nothing, and an inline box is no containing
+  block for an absolute one.
+- `overflow-y: hidden` on the root or `<body>` does not stop the page from scrolling:
+  with no script to take it back, a page that starts so could not be read. Revisit when
+  scripts run.
+- `scrollbar-width`, `scrollbar-gutter`, `scrollbar-color`, `overscroll-behavior`,
+  `scroll-behavior`, `scroll-snap-*`, `scroll-margin-*` and `scroll-padding-*` are not in
+  stylo's servo build, so nothing honours them. Bars take no room, which is what
+  `scrollbar-gutter: auto` means for overlay bars.
+- `background-attachment: fixed` scrolls with its box.
+- Every frame copies the page's whole display list and rasterizes it again. A very long
+  page scrolls slowly before it scrolls wrongly; keep the raster of what did not move when
+  it matters.
+- A box's own bar is painted under positioned boxes that scroll in it.
+- Pressing beside a thumb does nothing; it should go a page that way. Middle-click
+  scrolling does not exist.
+
+## Borders and `text-overflow` (px-paint, px-layout)
+
+- Collapsed table borders are still filled rectangles, one per edge, whatever their style:
+  `border-collapse: collapse` with `dashed` draws a solid line. `border-image` is not drawn.
+- `text-decoration-style` (`wavy`, `dotted`, `double`) is drawn solid.
+- `text-overflow` marks only the end edge of left-to-right lines. An overflowing
+  right-to-left line is clipped without a mark, and a first value (`ellipsis clip`) is
+  ignored. The background of an inline box that is cut still reaches as far as it did.
+- `-webkit-line-clamp` does nothing: the block shows every line.

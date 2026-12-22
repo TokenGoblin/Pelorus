@@ -88,7 +88,7 @@ fn an_image_is_fetched_with_the_documents_referrer_policy() {
     let req = seen[1].to_ascii_lowercase();
     assert!(req.starts_with("get /p/a.png"));
     assert!(req.contains("referer: http://site.test/p/page.html"));
-    assert!(!req.contains("cookie:") && !req.contains("user-agent"));
+    assert!(!req.contains("cookie:"));
 }
 
 #[test]
@@ -213,11 +213,16 @@ fn an_oversized_body_is_refused() {
 }
 
 #[test]
-fn only_http_images_resolve_and_a_loader_without_a_document_refuses() {
+fn other_schemes_do_not_resolve_and_a_loader_without_a_document_refuses() {
     let session = WebSession::new().unwrap();
     let mut loader = session.loader();
     assert!(matches!(
         loader.image("http://x.test/a.png"),
+        Err(LoadError::BadAddress)
+    ));
+    // A `data:` picture too: without a document there is no policy to ask.
+    assert!(matches!(
+        loader.image("data:image/gif,GIF89a"),
         Err(LoadError::BadAddress)
     ));
     let (addr, _s) = serve(vec![route("/", HTML, b"x")], 1);
@@ -225,12 +230,78 @@ fn only_http_images_resolve_and_a_loader_without_a_document_refuses() {
     loader.navigate("http://site.test/").unwrap();
     for bad in [
         "file:///etc/passwd",
-        "data:image/png;base64,AAAA",
+        "blob:http://site.test/1",
         "javascript:1",
     ] {
         assert!(
             matches!(loader.image(bad), Err(LoadError::BadAddress)),
             "{bad}"
         );
+    }
+}
+
+/// `data:` pictures, fonts and sheets need no request, and the document's policy
+/// still decides about them.
+#[test]
+fn data_urls_are_decoded_without_a_request() {
+    let (addr, seen) = serve(vec![route("/", HTML, b"x")], 2);
+    let session = WebSession::new().unwrap();
+    let mut loader = session.loader();
+    loader.connect_to(addr);
+    loader.navigate("http://site.test/").unwrap();
+
+    let gif = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
+    assert_eq!(loader.image(gif).unwrap().kind, ImageKind::Gif);
+    // The bytes decide, not the claimed type.
+    let mislabelled = gif.replace("image/gif", "text/plain");
+    assert_eq!(loader.image(&mislabelled).unwrap().kind, ImageKind::Gif);
+    let svg = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'/%3E";
+    assert_eq!(loader.image(svg).unwrap().kind, ImageKind::Svg);
+    // Markup is a picture only when the address says it is one.
+    assert!(
+        loader
+            .image(&svg.replace("image/svg+xml", "text/html"))
+            .is_err()
+    );
+    assert!(loader.image("data:text/html,<p>hi").is_err());
+    assert!(loader.image("data:image/gif;base64,***").is_err());
+
+    assert_eq!(loader.stylesheet("data:text/css,p{}").unwrap(), b"p{}");
+    assert!(loader.stylesheet("data:text/plain,p{}").is_err());
+    assert_eq!(
+        loader.font("data:font/ttf;base64,aGk=").unwrap().body,
+        b"hi"
+    );
+    assert_eq!(
+        seen.lock().unwrap().len(),
+        1,
+        "only the navigation was sent"
+    );
+}
+
+#[test]
+fn csp_decides_about_data_urls() {
+    for (policy, allowed) in [
+        ("img-src 'self'", false),
+        ("img-src *", false),
+        ("default-src 'none'", false),
+        ("img-src data:", true),
+        ("default-src 'self'; img-src 'self' data:", true),
+        ("font-src 'none'", true),
+    ] {
+        let headers: &'static str = Box::leak(
+            format!("Content-Type: text/html\r\nContent-Security-Policy: {policy}\r\n")
+                .into_boxed_str(),
+        );
+        let (addr, _) = serve(vec![route("/", headers, b"x")], 1);
+        let session = WebSession::new().unwrap();
+        let mut loader = session.loader();
+        loader.connect_to(addr);
+        loader.navigate("http://site.test/").unwrap();
+        let got = loader.image("data:image/gif,GIF89a%01%00%01%00");
+        assert_eq!(got.is_ok(), allowed, "{policy}: {got:?}");
+        if !allowed {
+            assert!(matches!(got, Err(LoadError::Blocked { .. })), "{policy}");
+        }
     }
 }

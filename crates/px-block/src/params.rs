@@ -318,6 +318,23 @@ mod tests {
         }
     }
 
+    /// Reproducers from the `filter_parse` fuzz campaign. A kept `twclid\0` lost
+    /// its NUL when the cleaned URL was parsed again and became `twclid`, so
+    /// the second pass removed a parameter the first had looked at and kept.
+    #[test]
+    fn a_control_character_at_the_end_does_not_make_a_new_tracker() {
+        let p = TrackingParams::default();
+        for q in [
+            "\0\0\0cid&&twclid\0&twclid",
+            "x&&&ttclid\0\0\0\0\n\0\0&utm_ P\u{fffd}dsu\u{fffd}",
+            "gclid &utm_a=1",
+        ] {
+            let u = Url::parse(&format!("https://a.test/?{q}")).unwrap();
+            let r = strip_tracking_params(&u, &p).unwrap();
+            assert_eq!(strip_tracking_params(&r.url, &p), None, "{q:?}");
+        }
+    }
+
     #[test]
     fn empty_segments_survive() {
         assert_eq!(

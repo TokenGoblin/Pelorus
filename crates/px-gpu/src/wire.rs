@@ -84,6 +84,13 @@ fn side_to_wire(side: &BorderSide) -> WireBorderSide {
         style: match side.style {
             BorderStyle::None => WireBorderStyle::None,
             BorderStyle::Solid => WireBorderStyle::Solid,
+            BorderStyle::Double => WireBorderStyle::Double,
+            BorderStyle::Dotted => WireBorderStyle::Dotted,
+            BorderStyle::Dashed => WireBorderStyle::Dashed,
+            BorderStyle::Groove => WireBorderStyle::Groove,
+            BorderStyle::Ridge => WireBorderStyle::Ridge,
+            BorderStyle::Inset => WireBorderStyle::Inset,
+            BorderStyle::Outset => WireBorderStyle::Outset,
         },
         color: color_to_wire(side.color),
     }
@@ -95,6 +102,13 @@ fn side_from_wire(side: &WireBorderSide) -> Result<BorderSide, BadCoordinate> {
         style: match side.style {
             WireBorderStyle::None => BorderStyle::None,
             WireBorderStyle::Solid => BorderStyle::Solid,
+            WireBorderStyle::Double => BorderStyle::Double,
+            WireBorderStyle::Dotted => BorderStyle::Dotted,
+            WireBorderStyle::Dashed => BorderStyle::Dashed,
+            WireBorderStyle::Groove => BorderStyle::Groove,
+            WireBorderStyle::Ridge => BorderStyle::Ridge,
+            WireBorderStyle::Inset => BorderStyle::Inset,
+            WireBorderStyle::Outset => BorderStyle::Outset,
         },
         color: color_from_wire(side.color),
     })
@@ -184,8 +198,23 @@ pub fn item_to_wire(item: &Item) -> WireItem {
         // The GPU wire carries no image table yet (backlog): an image is
         // dropped there as an empty fill, and the in-process rasterizer, which
         // the shell uses, draws it.
-        Item::Image { rect, .. } => WireItem::FillRect {
+        // Gradients, shadows and opacity groups are the same: nothing on the
+        // wire yet, so a transparent fill keeps the item count and the nesting.
+        Item::Image { rect, .. } | Item::Gradient { rect, .. } => WireItem::FillRect {
             rect: rect_to_wire(rect),
+            color: color_to_wire(Color::TRANSPARENT),
+        },
+        Item::Shadow { edge, .. } => WireItem::FillRect {
+            rect: rect_to_wire(&edge.rect),
+            color: color_to_wire(Color::TRANSPARENT),
+        },
+        Item::PushOpacity { .. } | Item::PopOpacity => WireItem::FillRect {
+            rect: rect_to_wire(&Rect {
+                x: Au(0),
+                y: Au(0),
+                width: Au(0),
+                height: Au(0),
+            }),
             color: color_to_wire(Color::TRANSPARENT),
         },
         Item::GlyphRun {

@@ -171,11 +171,11 @@ fn gpu_hostile_an_unknown_variant_or_enum_value_is_refused() {
 
 #[test]
 fn gpu_hostile_a_border_with_a_bad_style_is_refused() {
-    // Items { [Border { rect, sides: 4 x { width, style: 7, colour } }] }.
+    // Items { [Border { rect, sides: 4 x { width, style: 9, colour } }] }.
     let mut body = varint(1); // one item
     body.extend(varint(1)); // Border
     body.extend([0, 0, 0, 0]); // rect
-    body.extend([0, 7, 0, 0, 0, 0]); // side: width 0, style 7 (invalid)
+    body.extend([0, 9, 0, 0, 0, 0]); // side: width 0, style 9 (one past the last)
     body.extend([0, 0, 0, 0, 0, 0].repeat(3));
     assert!(rejected::<GpuRequest>(&items_claiming_raw(&body)));
 }

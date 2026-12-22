@@ -139,6 +139,8 @@ pub(crate) struct Container {
     min_block: Au,
     max_block: Option<Au>,
     fuel: Fuel,
+    /// Each item's grid area, from the container's border box, once `finish` has run.
+    pub(crate) areas: crate::scroll::GridAreas,
 }
 
 /// What `finish` needs to know about each laid-out item.
@@ -574,6 +576,7 @@ impl Container {
             min_block: inp.min_block,
             max_block: inp.max_block,
             fuel,
+            areas: crate::scroll::GridAreas::new(),
         }
     }
 
@@ -895,6 +898,16 @@ impl Container {
                 f.block_offset = origin_block + top + offset;
             }
             order.push(kid.fragment);
+            let (start, width) = area(&self.col_pos, &self.col_size, it.col.0, it.col.1);
+            self.areas.insert(
+                kid.fragment,
+                crate::scroll::Area {
+                    left: origin_inline + start,
+                    top: origin_block + top,
+                    right: origin_inline + start + width,
+                    bottom: origin_block + top + space,
+                },
+            );
         }
         (height, order)
     }

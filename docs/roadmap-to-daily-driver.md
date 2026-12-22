@@ -1,0 +1,93 @@
+# From today's main to a browser for every day
+
+Written 2026-12-22 from the code, not from the phase percentages. "Finished" is the
+Phase 23 gate in `docs/build-spec.md`: forty real sites green, thirty days of use
+with no fallback, fifty tabs for a day with stable memory. This file orders the
+work between here and there. Sizes are relative (S, M, L, XL); there are no dates.
+
+## Where it is
+
+`px-shell` is the program a person would run. It opens `http(s)` pages over
+HTTP/1.1 with real TLS checks, HSTS, CSP, CORS and mixed-content rules, and draws
+static HTML and CSS: block, inline, flex, grid and table layout, web fonts, PNG,
+GIF, JPEG and SVG, in tabs with back, forward and reload.
+
+It is a viewer of static pages. In the shell today:
+
+- **No page script runs.** Boa and its test262 score live in `px-content`, which the
+  shell does not use, and there is no `document` or `window` for a script to see.
+- **No forms.** Nothing can be typed, ticked or submitted, so no search, no login.
+- **Nothing is remembered.** Cookies last until the window closes; `px-store` has no caller.
+- **One process, no sandbox.** The broker, the sandbox and the IPC are built and
+  tested, and the shell uses none of them: hostile bytes are parsed with the user's
+  full rights.
+- `px-block`, `px-update` and `px-a11y` are libraries nobody calls. `px-mcp` is empty.
+
+## The order
+
+Script comes after the sandbox on purpose: running a page's code in the process that
+owns the window and the user's files is the one thing not to do on the way.
+
+### A. A good reader of pages that do not need scripts
+
+| # | Work | Size |
+|---|---|---|
+| 1 | Page effects: `data:` URLs, gradients, shadows, opacity, outlines, border styles, `text-overflow`, `@import` (done) | S |
+| 2 | Addresses: a bare `example.com`, `#fragment` links, `<base href>` (done) | S |
+| 3 | Requests sites accept: `Accept`, a generic `User-Agent`, compressed responses (done) | M |
+| 4 | Loading off the UI thread, connections reused, images in parallel, Stop works (done) | M |
+| 5 | Scrolling: `position: fixed` and `sticky`, scrolling boxes inside a page (done) | M |
+| 6 | Cookies that outlive a page load (done, in memory), `Expires`, then on disk, partitioned (`px-store`) | M |
+| 7 | Forms: fields, focus, caret, typing, checkboxes, menus, submit | L |
+| 8 | Select and copy, find in page, zoom, downloads, history, bookmarks, settings | L |
+
+### B. Safe enough to meet hostile pages
+
+| # | Work | Size |
+|---|---|---|
+| 9 | Parse, style, lay out and paint in the sandboxed content process; network in its own | L |
+| 10 | Content blocking and tracking protection switched on (`px-block`) | S |
+
+### C. Pages that are programs
+
+| # | Work | Size |
+|---|---|---|
+| 11 | The DOM for scripts: the binding host, events, change the page and lay it out again | XL |
+| 12 | `window`, timers, `fetch`, storage, history, observers, the HTML element interfaces | XL |
+| 13 | Relayout of what changed instead of the whole page; script speed work in Boa | XL |
+| 14 | Frames, each other site in its own process | L |
+| 15 | WebP, then canvas; AVIF and video by decision | L |
+
+### D. A product
+
+| # | Work | Size |
+|---|---|---|
+| 16 | Signed updates and releases, Windows code signing (Phase 20; nothing ships before it) | M |
+| 17 | The MCP subsystem, off by default (Phase 21) | M |
+| 18 | Screen readers, input methods on Linux, high-DPI on Windows | L |
+| 19 | Dark mode, animation, transforms, the long tail of CSS | L |
+| 20 | The forty sites, fixed one at a time; then the thirty days | XL |
+
+12, 13 and 20 are most of the project. Servo and Ladybird have had paid teams on
+the same work for years, and neither is a daily driver yet.
+
+## What may never match a mainstream browser
+
+- **Speed on heavy web apps.** No JIT is a settled decision (invariant 6): 10 to 50
+  times slower script than Chrome. Mail, maps, office suites and dashboards will feel
+  it most, and some will not be usable.
+- **Protected video.** Netflix and the like need a licensed DRM module. A non-goal.
+- **Video calls** (WebRTC), **WebGL** and **browser extensions**. Non-goals.
+- **Sites that test for a known browser.** Some banks, shops and bot checks refuse
+  anything they do not recognise, however correct it is.
+
+The realistic aim is a private everyday browser for reading, searching, shopping and
+ordinary logins, with another browser kept for the list above.
+
+## Decisions that are the owner's
+
+- The forty sites (`tests/compat/sites.toml`). `compat-list` stays red until they are
+  named, and items 3 to 15 are ordered by guess until then. ADR 002 has the scheme
+  for keeping them out of a public repository.
+- Open decisions 3 (video), 6 (login partitioning), 9 (licence) and 10 (distribution)
+  in the build spec, when their items come up.

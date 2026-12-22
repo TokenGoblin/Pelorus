@@ -1,0 +1,17 @@
+<!doctype html>
+<title>outline: width, offset, rounded, over neighbours, no space taken</title>
+<style>
+body { margin: 20px; font: 16px "Noto Sans" }
+.o { float: left; width: 130px; height: 60px; margin: 16px; background: #dde }
+.a { outline: 3px solid #c00 }
+.b { outline: 3px solid #06c; outline-offset: 5px }
+.c { outline: 2px solid #000; outline-offset: -8px }
+.d { border-radius: 18px; outline: 3px solid #080; outline-offset: 3px }
+.e { outline: 12px solid #f808 }
+.f { outline: 2px auto #06c }
+.g { outline: 5px none red }
+</style>
+<div class="o a"></div><div class="o b"></div><div class="o c"></div><div class="o d"></div>
+<div class="o e"></div><div class="o f"></div><div class="o g"></div>
+<p style="clear:both">An <span style="outline:2px solid #c0c">inline outline</span> in a line of text.</p>
+<p style="outline:1px solid #888">Takes no space.</p><p style="margin:0">Next.</p>

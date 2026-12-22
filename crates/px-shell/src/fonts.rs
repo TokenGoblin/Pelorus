@@ -130,7 +130,7 @@ pub const PHASE_BUDGET: Duration = Duration::from_secs(3);
 pub const OPTIONAL_BUDGET: Duration = Duration::from_millis(100);
 
 /// Fetch the fonts of a web page through `loader` and attach them to `res`.
-pub fn load_web(loader: &mut px_net::browse::Loader<'_>, source: &str, res: &mut Resources) {
+pub fn load_web(loader: &px_net::browse::Loader<'_>, source: &str, res: &mut Resources) {
     let decls = crate::page::font_plan(source, res);
     if decls.is_empty() {
         return;
@@ -160,6 +160,10 @@ pub fn load_local(source: &str, res: &mut Resources) {
         let res: &Resources = res;
         let mut fetch = |_: &FontFaceDecl, src: &FontSource| -> Option<Vec<u8>> {
             let key = res.key(&src.url)?;
+            if px_net::data_url::is_data_url(&key) {
+                return px_net::data_url::decode(&key, px_net::browse::MAX_FONT_BYTES)
+                    .map(|d| d.body);
+            }
             let path = std::path::Path::new(&key);
             let meta = std::fs::metadata(path).ok()?;
             if !meta.is_file() || meta.len() > px_net::browse::MAX_FONT_BYTES as u64 {

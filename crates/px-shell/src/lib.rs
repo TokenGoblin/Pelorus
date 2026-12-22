@@ -10,10 +10,11 @@
 pub mod decode;
 pub mod fonts;
 pub mod images;
+pub mod loads;
 pub mod nav;
 pub mod page;
 pub mod shell;
 pub mod web;
 
-pub use nav::Location;
+pub use nav::{Location, Target};
 pub use shell::Shell;

@@ -393,3 +393,35 @@ source = "tests/render/pages/webfont-cff.html"
 [[page]]
 id = "webfont-cff-containers"
 source = "tests/render/pages/webfont-cff-containers.html"
+
+[[page]]
+id = "gradient-linear"
+source = "tests/render/pages/gradient-linear.html"
+
+[[page]]
+id = "gradient-radial-conic"
+source = "tests/render/pages/gradient-radial-conic.html"
+
+[[page]]
+id = "box-shadow"
+source = "tests/render/pages/box-shadow.html"
+
+[[page]]
+id = "opacity"
+source = "tests/render/pages/opacity.html"
+
+[[page]]
+id = "outline"
+source = "tests/render/pages/outline.html"
+
+[[page]]
+id = "border-styles"
+source = "tests/render/pages/border-styles.html"
+
+[[page]]
+id = "text-overflow"
+source = "tests/render/pages/text-overflow.html"
+
+[[page]]
+id = "scroll-containers"
+source = "tests/render/pages/scroll-containers.html"

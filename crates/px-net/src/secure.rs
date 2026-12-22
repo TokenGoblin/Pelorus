@@ -75,6 +75,7 @@
 //! attribute over its bounds, a transport error. A denied fetch has no
 //! [`FetchOutcome::response`].
 
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
 
 use px_websec::cors::{self, CredentialsMode, RequestMode, Tainting};
@@ -83,12 +84,14 @@ use px_websec::origin::{self as wsorigin, Origin as WOrigin, Url as WUrl};
 use px_websec::referrer::{self, ReferrerPolicy};
 use px_websec::{coop, frame, mixed, sri};
 
+use crate::coding;
 use crate::cookie::Jar;
-use crate::fetch::{self, FetchError, RequestSpec};
+use crate::fetch::{FetchError, RequestSpec};
 use crate::hsts::PreloadList;
 use crate::partition::{Origin as NetOrigin, PartitionKey};
 use crate::psl::PublicSuffixList;
 use crate::redirect::{Chain, RefusedRedirect};
+use crate::transport::{Cancel, Connections};
 
 /// Maximum bytes of `Referer`-bearing or otherwise caller-supplied header
 /// value accepted by [`FetchContext::headers`]; larger is denied.
@@ -139,7 +142,29 @@ pub enum Destination {
     Prefetch,
 }
 
+/// The user agent every request names: no product, version or system (ADR 001,
+/// ADR 053). Changing it makes everyone who has updated tell themselves apart from
+/// everyone who has not, so it does not follow releases.
+pub const USER_AGENT: &str = "Mozilla/5.0";
+
+/// The language every request asks for, whatever the system's own is: a language
+/// list is one of the easier ways to tell people apart.
+pub const ACCEPT_LANGUAGE: &str = "en-US,en;q=0.5";
+
 impl Destination {
+    /// The `Accept` header for a request without one of its own (Fetch, "fetch",
+    /// step 12).
+    #[must_use]
+    pub fn accept(self) -> &'static str {
+        match self {
+            Destination::Navigation | Destination::Iframe | Destination::Prefetch => {
+                "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"
+            }
+            Destination::Image => "image/png,image/svg+xml,image/*;q=0.8,*/*;q=0.5",
+            Destination::Style => "text/css,*/*;q=0.1",
+            _ => "*/*",
+        }
+    }
     /// Every destination, for exhaustive tests.
     pub const ALL: [Destination; 19] = [
         Destination::Navigation,
@@ -480,16 +505,64 @@ impl FetchOutcome {
     }
 }
 
-/// The fetch path with every policy wired in. Owns the state a policy needs
-/// across requests: the preflight cache and the cookie jar.
+/// What a browsing session remembers between requests, all of it in memory and all
+/// of it filed by partition: cookies, preflight grants and open connections.
+///
+/// Shared by every load of the session, on whatever thread it runs, so each part
+/// has a lock of its own that is held for one lookup or one store and never while
+/// the network is waited for.
+#[derive(Debug)]
+pub struct State {
+    preflight_cache: Mutex<cors::PreflightCache>,
+    jar: Mutex<Jar>,
+    connections: Connections,
+    started: Instant,
+}
+
+impl Default for State {
+    fn default() -> Self {
+        Self::new(Connections::new())
+    }
+}
+
+/// The value behind `lock`. A thread that panicked while it held one did so between
+/// whole operations on it, so what is there is still usable.
+fn held<T>(lock: &Mutex<T>) -> MutexGuard<'_, T> {
+    lock.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+impl State {
+    /// Nothing remembered yet, with requests sent over `connections`.
+    #[must_use]
+    pub fn new(connections: Connections) -> Self {
+        Self {
+            preflight_cache: Mutex::new(cors::PreflightCache::new()),
+            jar: Mutex::new(Jar::new()),
+            connections,
+            started: Instant::now(),
+        }
+    }
+
+    /// The cookie jar. Requests attach cookies from it when credentials mode
+    /// allows, and responses' `Set-Cookie` are stored into it.
+    pub fn jar(&self) -> MutexGuard<'_, Jar> {
+        held(&self.jar)
+    }
+
+    /// The open connections.
+    #[must_use]
+    pub fn connections(&self) -> &Connections {
+        &self.connections
+    }
+}
+
+/// The fetch path with every policy wired in, over a session's [`State`].
 pub struct SecureFetcher<'a> {
     psl: &'a PublicSuffixList,
     preload: Option<&'a PreloadList>,
-    preflight_cache: cors::PreflightCache,
-    /// The cookie jar. Requests attach cookies from it when credentials mode
-    /// allows, and responses' `Set-Cookie` are stored into it.
-    pub jar: Jar,
-    started: Instant,
+    state: Arc<State>,
+    /// Whether what this fetcher loads is still wanted.
+    pub cancel: Cancel,
     /// Test-only: connect every request here instead of resolving its host.
     #[cfg(feature = "testing")]
     pub connect_to: Option<std::net::SocketAddr>,
@@ -514,7 +587,7 @@ enum HopResult {
     Final,
 }
 
-fn csp_origin_of(origin: &WOrigin) -> csp::Origin {
+pub(crate) fn csp_origin_of(origin: &WOrigin) -> csp::Origin {
     csp::Origin::from_url_str(&origin.serialize())
 }
 
@@ -544,35 +617,49 @@ fn header_strs<'h>(headers: &'h [cors::Header], name: &str) -> Option<Vec<&'h st
 
 impl<'a> SecureFetcher<'a> {
     /// A fetcher using `psl` for sites and partitions and, optionally, an
-    /// HSTS preload list.
+    /// HSTS preload list, that remembers nothing from before and keeps nothing for
+    /// after.
     pub fn new(psl: &'a PublicSuffixList, preload: Option<&'a PreloadList>) -> Self {
+        Self::with_state(psl, preload, Arc::default())
+    }
+
+    /// As [`SecureFetcher::new`], over a session's own state.
+    pub fn with_state(
+        psl: &'a PublicSuffixList,
+        preload: Option<&'a PreloadList>,
+        state: Arc<State>,
+    ) -> Self {
         Self {
             psl,
             preload,
-            preflight_cache: cors::PreflightCache::new(),
-            jar: Jar::new(),
-            started: Instant::now(),
+            state,
+            cancel: Cancel::default(),
             #[cfg(feature = "testing")]
             connect_to: None,
         }
     }
 
     fn now(&self) -> u64 {
-        self.started.elapsed().as_secs()
+        self.state.started.elapsed().as_secs()
+    }
+
+    /// The session's cookie jar.
+    pub fn jar(&self) -> MutexGuard<'_, Jar> {
+        self.state.jar()
     }
 
     /// Drop every cached preflight (e.g. when storage is cleared).
-    pub fn forget_preflights_for(&mut self, key: &PartitionKey) {
-        self.preflight_cache.forget_partition(&key.to_string());
+    pub fn forget_preflights_for(&self, key: &PartitionKey) {
+        held(&self.state.preflight_cache).forget_partition(&key.to_string());
     }
 
     /// Number of cached preflight entries.
     pub fn preflight_cache_len(&self) -> usize {
-        self.preflight_cache.len()
+        held(&self.state.preflight_cache).len()
     }
 
     /// Fetch `url` as described by `ctx`, running every check.
-    pub fn fetch(&mut self, ctx: &FetchContext, url: &str) -> FetchOutcome {
+    pub fn fetch(&self, ctx: &FetchContext, url: &str) -> FetchOutcome {
         let mut out = FetchOutcome::new();
         let Some(start) = WUrl::parse(url) else {
             out.violations.push(Violation {
@@ -665,7 +752,7 @@ impl<'a> SecureFetcher<'a> {
 
     /// One request/response, up to (not including) following a redirect.
     fn hop(
-        &mut self,
+        &self,
         ctx: &FetchContext,
         state: &mut HopState,
         chain: &mut Chain,
@@ -818,7 +905,8 @@ impl<'a> SecureFetcher<'a> {
             && matches!(cors::classify(&creq), cors::Classification::Preflighted(_))
         {
             let partition = key.to_string();
-            if self.preflight_cache.covers(&partition, &creq, self.now()) {
+            let now = self.now();
+            if held(&self.state.preflight_cache).covers(&partition, &creq, now) {
                 out.preflight_cache_hits += 1;
             } else if let Some(denied) = self.preflight(ctx, state, &creq, &key, &partition, out) {
                 return denied;
@@ -857,20 +945,26 @@ impl<'a> SecureFetcher<'a> {
                 &WOrigin::from_url(&url),
                 self.psl,
             );
-            let cookies = self.jar.cookies_for(&key, url.path(), cross_site);
-            if !cookies.is_empty() {
-                let line = cookies
+            // Bound here so that the jar is free again before the request goes out.
+            let line = {
+                let jar = self.jar();
+                jar.cookies_for(&key, url.path(), cross_site)
                     .iter()
                     .map(|c| format!("{}={}", c.name, c.value))
                     .collect::<Vec<_>>()
-                    .join("; ");
+                    .join("; ")
+            };
+            if !line.is_empty() {
                 wire.push(("Cookie".to_string(), line));
             }
         }
 
         // 9. transport.
+        if !wire.iter().any(|(n, _)| n.eq_ignore_ascii_case("accept")) {
+            wire.push(("Accept".to_string(), ctx.destination.accept().to_string()));
+        }
         let spec = self.spec(state, &target, wire);
-        let response = match fetch::fetch_request(&key, &spec, self.preload) {
+        let response = match self.state.connections.request(&key, &spec, self.preload) {
             Ok(r) => r,
             Err(e) => {
                 out.error = Some(e);
@@ -887,7 +981,7 @@ impl<'a> SecureFetcher<'a> {
         if send_credentials {
             for line in header_strs(&headers, "set-cookie").unwrap_or_default() {
                 // A rejected cookie is dropped, never an error for the fetch.
-                let _ = self.jar.store(self.psl, &key, line);
+                let _ = self.jar().store(self.psl, &key, line);
             }
         }
         let cresp = cors::CorsResponse {
@@ -946,19 +1040,71 @@ impl<'a> SecureFetcher<'a> {
             return HopResult::Redirect { to: next, status };
         }
 
-        // Response-side checks on the final response.
-        self.finish(ctx, &creq, taint, cresp, response.body, out)
+        // Response-side checks on the final response, which are about the body
+        // the server meant and not the form it travelled in.
+        let codings = response
+            .head
+            .headers
+            .iter()
+            .filter(|h| h.name.eq_ignore_ascii_case("content-encoding"))
+            .map(|h| h.value.as_str());
+        let body = match coding::decode(codings, response.body, crate::http1::MAX_BODY_BYTES) {
+            Ok(b) => b,
+            Err(e) => {
+                out.error = Some(FetchError::Encoding(e));
+                return HopResult::Denied;
+            }
+        };
+        self.finish(ctx, &creq, taint, cresp, body, out)
     }
 
-    fn spec(&self, state: &HopState, target: &str, headers: Vec<(String, String)>) -> RequestSpec {
+    /// The request as the transport sends it, with the headers that are the same
+    /// on every request from everyone (ADR 053).
+    fn spec(
+        &self,
+        state: &HopState,
+        target: &str,
+        mut headers: Vec<(String, String)>,
+    ) -> RequestSpec {
+        for (name, value) in [
+            ("User-Agent", USER_AGENT),
+            ("Accept-Language", ACCEPT_LANGUAGE),
+            ("Accept-Encoding", coding::ACCEPT_ENCODING),
+        ] {
+            if !headers.iter().any(|(n, _)| n.eq_ignore_ascii_case(name)) {
+                headers.push((name.to_string(), value.to_string()));
+            }
+        }
         RequestSpec {
             method: state.method.clone(),
             path: target.to_string(),
             headers,
             body: state.body.clone(),
+            cancel: self.cancel.clone(),
             #[cfg(feature = "testing")]
             connect_to: self.connect_to,
         }
+    }
+
+    /// The directive that stops `ctx`'s document from using a `data:` URL for
+    /// `ctx`'s destination, if one does. The fetch directives apply to `data:`
+    /// though nothing is sent; only its scheme can match a source, so the
+    /// address itself is not needed. Fails closed: a destination with no fetch
+    /// directive is refused.
+    pub fn data_url_blocked_by(&self, ctx: &FetchContext) -> Option<&'static str> {
+        let (Some(url), Some(kind)) = (CspUrl::parse("data:,"), ctx.destination.csp_kind()) else {
+            return Some("default-src");
+        };
+        let opts = csp::RequestOptions {
+            nonce: ctx.nonce.as_deref(),
+            integrity: &[],
+            parser_inserted: ctx.parser_inserted,
+            redirect_count: 0,
+        };
+        let verdict = ctx
+            .csp
+            .check_request(kind, &url, &csp_origin_of(&ctx.initiator), &opts);
+        verdict.blocked.map(|(_, b)| b.violated_directive)
     }
 
     /// CSP blocking and report-only recording, then block-all-mixed-content.
@@ -1025,7 +1171,7 @@ impl<'a> SecureFetcher<'a> {
 
     /// Send the CORS-preflight through the same transport and validate it.
     fn preflight(
-        &mut self,
+        &self,
         ctx: &FetchContext,
         state: &HopState,
         creq: &cors::CorsRequest,
@@ -1059,7 +1205,7 @@ impl<'a> SecureFetcher<'a> {
         };
         let spec = self.spec(&probe, &target_of(&creq.url), wire);
         out.preflights_sent += 1;
-        let response = match fetch::fetch_request(key, &spec, self.preload) {
+        let response = match self.state.connections.request(key, &spec, self.preload) {
             Ok(r) => r,
             Err(e) => {
                 out.error = Some(e);
@@ -1079,8 +1225,8 @@ impl<'a> SecureFetcher<'a> {
         };
         match cors::validate_preflight(creq, &cresp) {
             Ok(grant) => {
-                self.preflight_cache
-                    .store(partition, creq, &grant, self.now());
+                let now = self.now();
+                held(&self.state.preflight_cache).store(partition, creq, &grant, now);
                 None
             }
             Err(e) => {

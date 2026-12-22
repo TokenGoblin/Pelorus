@@ -9,7 +9,8 @@ Full specification: `docs/build-spec.md`. Root working agreement:
 
 ## Local invariants
 
-- No dependencies. std only (ADR 042). The `image` crate named in the build
+- No dependency but `px-compress`, a workspace crate that holds the zlib decoder
+  (ADR 042, 053). The `image` crate named in the build
   spec section 3 is replaced by this crate; do not add it, or any codec crate.
 - Every byte decoded here is hostile. Held to the panic lints
   (`[lints] workspace = true`): no unwrap, expect, panic or indexing in
@@ -25,7 +26,7 @@ Full specification: `docs/build-spec.md`. Root working agreement:
   already composited.
 - Unsupported is an error, never a guess: arithmetic-coded, 12-bit, lossless
   and CMYK JPEG, WebP, and other unsupported features return `Unsupported`.
-- `inflate.rs` and the PNG decoder started as a copy of
+- The PNG decoder started as a copy of
   `crates/px-paint/src/png.rs`; the duplication is recorded in
   `docs/backlog.md` and is to be removed by making px-paint depend on this
   crate. Do not make this crate depend on px-paint.

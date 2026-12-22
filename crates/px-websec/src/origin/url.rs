@@ -7,10 +7,16 @@
 //! Deviations from the WHATWG URL Standard, all fail-closed (`None`):
 //! - only absolute URLs; no base resolution;
 //! - hosts must already be ASCII (IDNA/punycode is the caller's job);
-//! - the path is kept as written: no dot-segment removal, no re-encoding;
+//! - dot segments in the path are kept: removal is the resolver's job;
 //! - userinfo is kept as written.
 //!
-//! Input is bounded by [`MAX_URL_BYTES`].
+//! Path, query and fragment are percent-encoded with the Standard's encode sets,
+//! so a serialised URL parses back to itself. Keeping them as written looked
+//! simpler and was wrong: a control character or space at the end survived in the
+//! parsed value, was trimmed when the URL was parsed again, and `twclid\0` became
+//! `twclid`, a different parameter from the one that had just been checked.
+//!
+//! Input is bounded by [`MAX_URL_BYTES`], and so is each component once encoded.
 
 /// Longest URL accepted. Longer input is refused, not truncated.
 pub const MAX_URL_BYTES: usize = 8192;
@@ -110,6 +116,38 @@ pub fn is_special_scheme(scheme: &str) -> bool {
     matches!(scheme, "http" | "https" | "ws" | "wss" | "ftp" | "file")
 }
 
+/// The WHATWG percent-encode sets this type needs, beyond the C0 control set
+/// (controls, DEL and everything outside ASCII), which every one of them contains.
+const FRAGMENT_SET: &str = " \"<>`";
+const QUERY_SET: &str = " \"#<>";
+const SPECIAL_QUERY_SET: &str = " \"#<>'";
+const PATH_SET: &str = " \"#<>?^`{}";
+/// An opaque path (`data:`, `about:`): the C0 control set alone.
+const OPAQUE_PATH_SET: &str = "";
+
+/// "UTF-8 percent-encode" `s` with `set`. An existing `%XX` is left alone, as the
+/// Standard does, so encoding twice changes nothing. `None` when the result
+/// would be longer than any URL accepted here.
+fn percent_encode(s: &str, set: &str) -> Option<String> {
+    const HEX: [char; 16] = [
+        '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'A', 'B', 'C', 'D', 'E', 'F',
+    ];
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        if c.is_ascii() && !c.is_ascii_control() && !set.contains(c) {
+            out.push(c);
+            continue;
+        }
+        let mut buf = [0u8; 4];
+        for b in c.encode_utf8(&mut buf).bytes() {
+            out.push('%');
+            out.push(HEX.get(usize::from(b >> 4)).copied()?);
+            out.push(HEX.get(usize::from(b & 0x0f)).copied()?);
+        }
+    }
+    (out.len() <= MAX_URL_BYTES).then_some(out)
+}
+
 impl Url {
     /// Parse an absolute URL; `None` for anything this type cannot represent.
     pub fn parse(input: &str) -> Option<Url> {
@@ -123,14 +161,19 @@ impl Url {
             .collect();
         let (scheme, rest) = split_scheme(&cleaned)?;
         let (rest, fragment) = match rest.split_once('#') {
-            Some((a, f)) => (a, Some(f.to_string())),
-            None => (rest, None),
-        };
-        let (rest, query) = match rest.split_once('?') {
-            Some((a, q)) => (a, Some(q.to_string())),
+            Some((a, f)) => (a, Some(percent_encode(f, FRAGMENT_SET)?)),
             None => (rest, None),
         };
         let special = is_special_scheme(&scheme);
+        let query_set = if special {
+            SPECIAL_QUERY_SET
+        } else {
+            QUERY_SET
+        };
+        let (rest, query) = match rest.split_once('?') {
+            Some((a, q)) => (a, Some(percent_encode(q, query_set)?)),
+            None => (rest, None),
+        };
         let is_slash = |c: char| c == '/' || (special && c == '\\');
 
         let mut url = Url {
@@ -186,9 +229,14 @@ impl Url {
                 .chars()
                 .map(|c| if c == '\\' { '/' } else { c })
                 .collect();
-            if p.is_empty() { "/".to_string() } else { p }
+            // `file:a/b` has no slash to start its path. Without one it would
+            // serialise as `file://a/b`, where `a` is a host.
+            let slash = if p.starts_with('/') { "" } else { "/" };
+            percent_encode(&format!("{slash}{p}"), PATH_SET)?
+        } else if url.host.is_some() {
+            percent_encode(after_auth, PATH_SET)?
         } else {
-            after_auth.to_string()
+            percent_encode(after_auth, OPAQUE_PATH_SET)?
         };
         if let (Some(p), Some(d)) = (url.port, default_port(&url.scheme))
             && p == d
@@ -222,15 +270,15 @@ impl Url {
     pub fn effective_port(&self) -> Option<u16> {
         self.port.or_else(|| default_port(&self.scheme))
     }
-    /// Path as written.
+    /// Path, percent-encoded; dot segments are kept.
     pub fn path(&self) -> &str {
         &self.path
     }
-    /// Query without `?`.
+    /// Query without `?`, percent-encoded.
     pub fn query(&self) -> Option<&str> {
         self.query.as_deref()
     }
-    /// Fragment without `#`.
+    /// Fragment without `#`, percent-encoded.
     pub fn fragment(&self) -> Option<&str> {
         self.fragment.as_deref()
     }
@@ -651,6 +699,9 @@ mod tests {
         let f = Url::parse("file:///etc/passwd").unwrap();
         assert_eq!(f.host(), Some(&Host::Empty));
         assert_eq!(f.serialize(true), "file:///etc/passwd");
+        // A path without a slash does not turn into a host when serialised.
+        let r = Url::parse("file:evil.test/a").unwrap();
+        assert_eq!(r.serialize(true), "file:///evil.test/a");
         let a = Url::parse("about:blank").unwrap();
         assert_eq!(a.path(), "blank");
         let c = Url::parse("custom://Host:81/x").unwrap();
@@ -662,5 +713,47 @@ mod tests {
     fn strips_whitespace_controls() {
         let u = Url::parse("  ht\ttp://exa\nmple.com/ ").unwrap();
         assert_eq!(u.serialize(true), "http://example.com/");
+    }
+    #[test]
+    fn path_query_and_fragment_are_percent_encoded() {
+        let u = Url::parse("https://a.com/my photo\u{1}.png?q=\"a b\"&n='\u{e9}#x y`").unwrap();
+        assert_eq!(u.path(), "/my%20photo%01.png");
+        assert_eq!(u.query(), Some("q=%22a%20b%22&n=%27%C3%A9"));
+        assert_eq!(u.fragment(), Some("x%20y%60"));
+        // An existing escape is not escaped again, valid or not.
+        let e = Url::parse("https://a.com/%20%zz?%41%").unwrap();
+        assert_eq!((e.path(), e.query()), ("/%20%zz", Some("%41%")));
+        // `'` is encoded in the query of a special scheme only.
+        let n = Url::parse("custom://h/p?a='b'").unwrap();
+        assert_eq!(n.query(), Some("a='b'"));
+        // An opaque path keeps its spaces and quotes, not its controls.
+        let d = Url::parse("data:text/html,<p>a b\u{0}</p>").unwrap();
+        assert_eq!(d.path(), "text/html,<p>a b%00</p>");
+    }
+
+    #[test]
+    fn a_serialised_url_parses_back_to_itself() {
+        for s in [
+            "https://a.com/?x=1&twclid\0#",
+            "https://a.com/p \u{1f}",
+            "https://a.com/?ttclid\0\0\0\0\n\0\0",
+            "https://a.com/?a#frag \u{7f}",
+            "http://a.com/\\x\\y?z\\",
+            "https://u:p@a.com:8443/a/b;c?k=v#f?x=1",
+            "custom://Host:81/x y",
+            "data:text/plain,hi there\u{1}",
+            "file:///tmp/a b.html",
+            "file:evil.test/a",
+            "file:",
+        ] {
+            let u = Url::parse(s).unwrap();
+            assert_eq!(Url::parse(&u.serialize(false)), Some(u), "{s:?}");
+        }
+    }
+
+    #[test]
+    fn a_component_that_outgrows_the_limit_is_refused() {
+        let grows = format!("https://a/?{}", "\"".repeat(MAX_URL_BYTES - 20));
+        assert!(Url::parse(&grows).is_none());
     }
 }

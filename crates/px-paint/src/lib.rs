@@ -7,20 +7,25 @@
 //! software rasterizer and the PNG encoder are separate modules added in their own
 //! commits; see docs/build-spec.md section 9 and this crate's CLAUDE.md.
 
+mod border;
 pub mod build;
 pub mod display_list;
 pub mod glyph;
+pub mod gradient;
 pub mod image;
 pub mod imgpaint;
 pub mod png;
 pub mod raster;
 pub mod round;
+pub mod scene;
+pub mod shadow;
 pub mod svg;
 
-pub use build::{build, build_with_images, build_with_viewport};
+pub use build::{build, build_scene, build_with_images, build_with_viewport};
 pub use display_list::{
-    BorderSide, BorderStyle, Color, Corner, CornerShape, DisplayList, FontId, ImageData,
-    ImageFilter, Item, ListError, PositionedGlyph, Rect, RoundedRect,
+    BorderSide, BorderStyle, Color, Corner, CornerShape, DisplayList, FontId, GradientFill,
+    GradientGeometry, GradientStop, ImageData, ImageFilter, Item, ListError, PositionedGlyph, Rect,
+    RoundedRect,
 };
 pub use imgpaint::{ImageSet, Vector};
 pub use png::{decode, encode};

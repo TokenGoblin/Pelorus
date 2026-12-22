@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use px_ui::address::UrlDisplay;
 
-use crate::page::Resources;
+use crate::page::{Resources, drive_path, file_url, percent_decode};
 use crate::web::Net;
 
 /// Pages compiled into the binary.
@@ -29,6 +29,7 @@ pub enum Location {
 
 /// What loading a location produced. A failure is a page too (the error page),
 /// so a tab always has something to show.
+#[derive(Clone)]
 pub struct Loaded {
     pub source: String,
     /// Where relative stylesheets come from (a file, or a fetched set).
@@ -38,75 +39,243 @@ pub struct Loaded {
     pub final_url: Option<String>,
 }
 
+/// Somewhere to go: a location, and the fragment in it to scroll to. The fragment
+/// is kept apart because it is not part of what is loaded, and is never sent.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Target {
+    pub loc: Location,
+    pub fragment: Option<String>,
+}
+
+impl From<Location> for Target {
+    fn from(loc: Location) -> Target {
+        Target {
+            loc,
+            fragment: None,
+        }
+    }
+}
+
+/// Split `#fragment` off a reference.
+fn split_fragment(s: &str) -> (&str, Option<String>) {
+    match s.split_once('#') {
+        Some((head, f)) => (head, Some(f.to_string())),
+        None => (s, None),
+    }
+}
+
+impl Target {
+    /// An `http(s)` address, which may carry a fragment.
+    #[must_use]
+    pub fn web(url: &str) -> Target {
+        let (url, fragment) = split_fragment(url);
+        Target {
+            loc: Location::Web(url.to_string()),
+            fragment,
+        }
+    }
+
+    /// A page named on the command line. A file that is there wins, because a
+    /// shell user means the file `notes.md` and not the site of that name; then
+    /// it is an address, like one typed in the address bar.
+    pub fn from_argument(text: &str) -> Result<Target, String> {
+        if Path::new(text).is_file() {
+            return Ok(Location::File(PathBuf::from(text)).into());
+        }
+        Target::from_address(text)
+    }
+
+    /// What was typed in the address bar: `about:name`, a `file:` or `http(s)`
+    /// URL, an absolute or dotted path, or a web address without its scheme
+    /// (`example.com/x`, `localhost:8080`). A relative file name is never
+    /// guessed at, so no file in the current directory can stand in for a site.
+    pub fn from_address(text: &str) -> Result<Target, String> {
+        let t = text.trim();
+        if t.is_empty() {
+            return Err("empty address".into());
+        }
+        if let Some(rest) = strip_scheme(t, "about:") {
+            let (name, fragment) = split_fragment(rest);
+            return Ok(Target {
+                loc: Location::About(name.to_string()),
+                fragment,
+            });
+        }
+        if let Some(rest) = strip_scheme(t, "file:") {
+            return file_target(rest)
+                .ok_or_else(|| "that file address could not be understood".to_string());
+        }
+        if is_path(t) {
+            return Ok(Location::File(PathBuf::from(t)).into());
+        }
+        let web = |address: &str| {
+            px_net::browse::address_from_text(address)
+                .map(|u| Target::web(&u))
+                .ok_or_else(|| "that web address could not be understood".to_string())
+        };
+        if strip_scheme(t, "http://").is_some() || strip_scheme(t, "https://").is_some() {
+            return web(t);
+        }
+        match typed_host(t) {
+            // This machine: nothing leaves it, and a local server rarely has a
+            // certificate.
+            Some(host) if is_loopback(host) => web(&format!("http://{t}")),
+            Some(_) => web(&format!("https://{t}")),
+            None if has_scheme(t) => Err(format!(
+                "{} pages are not available: this build opens web (http, https) and local pages only",
+                t.split(':').next().unwrap_or("network")
+            )),
+            None => Err(format!(
+                "\u{201c}{t}\u{201d} is not an address. Searching from the address bar is not \
+                 available yet, so type an address such as example.com."
+            )),
+        }
+    }
+
+    /// Resolve a link `href` found on this page, whose relative links are against
+    /// `base` when it is a web page. `None` means "do nothing": a target this
+    /// kind of page may not open.
+    pub fn resolve(&self, base: Option<&str>, href: &str) -> Option<Target> {
+        let h = href.trim();
+        if let Location::Web(own) = &self.loc {
+            return px_net::browse::resolve(base.unwrap_or(own), h).map(|u| Target::web(&u));
+        }
+        let (h, fragment) = split_fragment(h);
+        let h = h.split('?').next().unwrap_or("");
+        if h.is_empty() {
+            return Some(Target {
+                loc: self.loc.clone(),
+                fragment,
+            });
+        }
+        if let Some(name) = strip_scheme(h, "about:") {
+            return Some(Target {
+                loc: Location::About(name.to_string()),
+                fragment,
+            });
+        }
+        if let Some(rest) = strip_scheme(h, "file:") {
+            return file_target(rest).map(|t| Target {
+                loc: t.loc,
+                fragment,
+            });
+        }
+        // A backslash is a slash in a `file:` URL; two of them name a server.
+        let h = h.replace('\\', "/");
+        if has_scheme(&h) || h.starts_with("//") {
+            return None;
+        }
+        let dir: PathBuf = match &self.loc {
+            Location::File(p) => p.parent().map(Path::to_path_buf).unwrap_or_default(),
+            Location::About(_) | Location::Web(_) => PathBuf::new(),
+        };
+        Some(Target {
+            loc: Location::File(dir.join(percent_decode(&h)?)),
+            fragment,
+        })
+    }
+
+    /// The address bar: scheme hidden in the edit text, the file name emphasised.
+    pub fn display(&self) -> UrlDisplay {
+        self.loc.display(self.fragment.as_deref())
+    }
+}
+
+/// What follows `scheme` in `s`, whatever the case of the scheme.
+fn strip_scheme<'a>(s: &'a str, scheme: &str) -> Option<&'a str> {
+    let head = s.get(..scheme.len())?;
+    if head.eq_ignore_ascii_case(scheme) {
+        s.get(scheme.len()..)
+    } else {
+        None
+    }
+}
+
+/// The file in a `file:` URL, given what follows `file:`. A URL that names
+/// another machine is refused: opening it would sign in to that machine.
+fn file_target(rest: &str) -> Option<Target> {
+    let (rest, fragment) = split_fragment(rest);
+    let rest = rest.split('?').next()?.replace('\\', "/");
+    let path = match rest.strip_prefix("//") {
+        Some(r) => {
+            let r = r.strip_prefix("localhost/").map_or(r, |_| &r[9..]);
+            if !r.starts_with('/') {
+                return None;
+            }
+            r
+        }
+        None => rest.as_str(),
+    };
+    if path.starts_with("//") {
+        return None;
+    }
+    Some(Target {
+        loc: Location::File(PathBuf::from(drive_path(&percent_decode(path)?))),
+        fragment,
+    })
+}
+
+/// Typed text that can only be a path: absolute, dotted, or with a drive letter.
+fn is_path(t: &str) -> bool {
+    let b = t.as_bytes();
+    let drive = b.first().is_some_and(u8::is_ascii_alphabetic)
+        && b.get(1) == Some(&b':')
+        && matches!(b.get(2), Some(b'/' | b'\\'));
+    drive
+        || t.starts_with(['/', '\\'])
+        || ["./", "../", ".\\", "..\\"]
+            .iter()
+            .any(|p| t.starts_with(p))
+}
+
+/// The host in typed text that reads as a web address without a scheme, or
+/// `None` when it does not: words, or something with another scheme.
+fn typed_host(t: &str) -> Option<&str> {
+    let authority = t.split(['/', '\\', '?', '#']).next()?;
+    if authority.contains(char::is_whitespace) {
+        return None;
+    }
+    if authority.starts_with('[') {
+        let end = authority.find(']')?;
+        return authority.get(..=end);
+    }
+    let (host, port) = match authority.split_once(':') {
+        Some((h, p)) => (h, Some(p)),
+        None => (authority, None),
+    };
+    if port.is_some_and(|p| p.is_empty() || !p.bytes().all(|b| b.is_ascii_digit())) {
+        return None;
+    }
+    let last = host.trim_end_matches('.').rsplit('.').next()?;
+    let number = !last.is_empty() && last.bytes().all(|b| b.is_ascii_digit());
+    let named = if number {
+        // `3.14` is a number and not the address 3.0.0.14 it would parse as.
+        host.parse::<std::net::Ipv4Addr>().is_ok()
+    } else {
+        !last.is_empty() && (host.contains('.') || port.is_some() || is_loopback(host))
+    };
+    named.then_some(host)
+}
+
+/// A name or address of this machine.
+fn is_loopback(host: &str) -> bool {
+    let h = host.trim_end_matches('.').to_ascii_lowercase();
+    h == "localhost"
+        || h.ends_with(".localhost")
+        || h == "[::1]"
+        || h.parse::<std::net::Ipv4Addr>()
+            .is_ok_and(|a| a.is_loopback())
+}
+
 impl Location {
     pub fn welcome() -> Location {
         Location::About("welcome".into())
     }
 
-    /// Parse argv or address-bar text: `about:name`, `file:///path`, or a path.
-    pub fn parse(text: &str) -> Result<Location, String> {
-        let t = text.trim();
-        if t.is_empty() {
-            return Err("empty address".into());
-        }
-        if let Some(name) = t.strip_prefix("about:") {
-            return Ok(Location::About(name.to_string()));
-        }
-        if let Some(rest) = t.strip_prefix("file://") {
-            return Ok(Location::File(PathBuf::from(rest)));
-        }
-        let lower = t.to_ascii_lowercase();
-        if lower.starts_with("http://") || lower.starts_with("https://") {
-            return px_net::browse::address_from_text(t)
-                .map(Location::Web)
-                .ok_or_else(|| "that web address could not be understood".to_string());
-        }
-        if has_scheme(t) {
-            return Err(format!(
-                "{} pages are not available: this build opens web (http, https) and local pages only",
-                t.split(':').next().unwrap_or("network")
-            ));
-        }
-        Ok(Location::File(PathBuf::from(t)))
-    }
-
-    /// Resolve a link `href` found on a page at `self`. `None` means "do
-    /// nothing": a same-page fragment, or a target that is not local.
-    pub fn resolve(&self, href: &str) -> Option<Location> {
-        if let Location::Web(base) = self {
-            let h = href.trim();
-            if h.is_empty() || h.starts_with('#') {
-                return None;
-            }
-            let target = px_net::browse::resolve(base, h)?;
-            let target = target.split('#').next().unwrap_or("").to_string();
-            return Some(Location::Web(target));
-        }
-        let h = href.trim();
-        let h = h.split(['#', '?']).next().unwrap_or("");
-        if h.is_empty() {
-            return None;
-        }
-        if let Some(name) = h.strip_prefix("about:") {
-            return Some(Location::About(name.to_string()));
-        }
-        if let Some(rest) = h.strip_prefix("file://") {
-            return Some(Location::File(PathBuf::from(rest)));
-        }
-        if has_scheme(h) || h.starts_with("//") {
-            return None;
-        }
-        let base: PathBuf = match self {
-            Location::File(p) => p.parent().map(Path::to_path_buf).unwrap_or_default(),
-            Location::About(_) | Location::Web(_) => PathBuf::new(),
-        };
-        Some(Location::File(base.join(h)))
-    }
-
-    /// The address bar: scheme hidden in the edit text, the file name emphasised.
-    pub fn display(&self) -> UrlDisplay {
+    fn display(&self, fragment: Option<&str>) -> UrlDisplay {
+        let mark = fragment.map(|f| format!("#{f}")).unwrap_or_default();
         match self {
-            Location::About(n) => UrlDisplay::from_parts("about:", "", n, ""),
+            Location::About(n) => UrlDisplay::from_parts("about:", "", n, &mark),
             Location::Web(u) => {
                 // The whole host is emphasised and nothing is muted as a
                 // "subdomain": the registrable-domain split needs the public
@@ -114,25 +283,24 @@ impl Location {
                 let (scheme, rest) = u.split_once("://").unwrap_or(("https", u.as_str()));
                 let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
                 let (host, tail) = rest.split_at(end);
-                let tail = if tail == "/" { "" } else { tail };
-                UrlDisplay::from_parts(&format!("{scheme}://"), "", host, tail)
+                let tail = if tail == "/" && mark.is_empty() {
+                    ""
+                } else {
+                    tail
+                };
+                UrlDisplay::from_parts(&format!("{scheme}://"), "", host, &format!("{tail}{mark}"))
             }
             Location::File(p) => {
+                // As a URL, so what is shown can be typed back: only the
+                // characters that would end the path are escaped.
                 let abs = std::path::absolute(p).unwrap_or_else(|_| p.clone());
-                let name = abs
-                    .file_name()
-                    .map(|n| n.to_string_lossy().into_owned())
-                    .unwrap_or_default();
-                let dir = abs
-                    .parent()
-                    .map(|d| d.to_string_lossy().into_owned())
-                    .unwrap_or_default();
-                let dir = if dir.ends_with('/') {
-                    dir
-                } else {
-                    format!("{dir}/")
-                };
-                UrlDisplay::from_parts("file://", &dir, &name, "")
+                let url = file_url(&abs.to_string_lossy())
+                    .replace('%', "%25")
+                    .replace('#', "%23")
+                    .replace('?', "%3F");
+                let path = url.strip_prefix("file://").unwrap_or(&url);
+                let (dir, name) = path.split_at(path.rfind('/').map_or(0, |i| i + 1));
+                UrlDisplay::from_parts("file://", dir, name, &mark)
             }
         }
     }
@@ -155,7 +323,7 @@ impl Location {
         }
     }
 
-    pub fn load(&self, net: &mut Net) -> Loaded {
+    pub fn load(&self, net: &Net) -> Loaded {
         let result = match self {
             Location::About(n) => BUILTIN
                 .iter()
@@ -235,81 +403,183 @@ pub fn error_page(msg: &str) -> String {
 mod tests {
     use super::*;
 
+    fn file(p: &str) -> Result<Target, String> {
+        Ok(Location::File(p.into()).into())
+    }
+    fn web(u: &str) -> Result<Target, String> {
+        Ok(Target::web(u))
+    }
+
     #[test]
-    fn typed_text_and_argv() {
+    fn typed_addresses() {
+        let t = Target::from_address;
+        assert_eq!(t("about:long"), Ok(Location::About("long".into()).into()));
+        assert_eq!(t(" /tmp/a.html "), file("/tmp/a.html"));
+        assert_eq!(t("./a.html"), file("./a.html"));
+        assert_eq!(t("C:\\pages\\a.html"), file("C:\\pages\\a.html"));
+        assert_eq!(t("https://example.com"), web("https://example.com/"));
+        assert_eq!(t("HTTP://example.com/A"), web("http://example.com/A"));
+        // A bare host is a web address, over https.
+        assert_eq!(t("example.com"), web("https://example.com/"));
+        assert_eq!(t("example.com/a?b=c#d"), web("https://example.com/a?b=c#d"));
+        assert_eq!(t("example.com:8443/a"), web("https://example.com:8443/a"));
+        assert_eq!(t("192.0.2.7"), web("https://192.0.2.7/"));
+        // This machine is http.
+        assert_eq!(t("localhost"), web("http://localhost/"));
+        assert_eq!(t("localhost:8080/x"), web("http://localhost:8080/x"));
+        assert_eq!(t("127.0.0.1:9"), web("http://127.0.0.1:9/"));
+        assert_eq!(t("[::1]:8080"), web("http://[::1]:8080/"));
+        // The fragment is kept apart.
+        let x = t("https://example.com/p#part").unwrap();
+        assert_eq!(x.loc, Location::Web("https://example.com/p".into()));
+        assert_eq!(x.fragment.as_deref(), Some("part"));
+    }
+
+    #[test]
+    fn typed_text_that_is_no_address() {
+        for t in [
+            "",
+            "ftp://example.com/",
+            "javascript:alert(1)",
+            "mailto:a@example.com",
+            "hello",
+            "what is example.com",
+            "3.14",
+            "1.2.3.4.5",
+            "user@example.com",
+            "user:pass@example.com",
+            "https://user:pass@example.com/",
+            "...",
+        ] {
+            assert!(Target::from_address(t).is_err(), "{t}");
+        }
+    }
+
+    #[test]
+    fn file_addresses() {
+        let t = Target::from_address;
+        assert_eq!(t("file:///tmp/a.html"), file("/tmp/a.html"));
+        assert_eq!(t("file://localhost/tmp/a.html"), file("/tmp/a.html"));
+        assert_eq!(t("file:///tmp/a%20b.html"), file("/tmp/a b.html"));
+        // The slash before a drive letter belongs to the URL.
+        assert_eq!(t("file:///C:/pages/a.html"), file("C:/pages/a.html"));
         assert_eq!(
-            Location::parse("about:long"),
-            Ok(Location::About("long".into()))
+            t("file:///tmp/a.html#x").unwrap().fragment.as_deref(),
+            Some("x")
+        );
+        // Another machine: opening it on Windows would sign in to it.
+        for u in [
+            "file://server/share/a.html",
+            "file:////server/share/a.html",
+            "file:\\\\server\\share\\a.html",
+        ] {
+            assert!(t(u).is_err(), "{u}");
+        }
+    }
+
+    #[test]
+    fn a_file_named_on_the_command_line_wins_but_not_in_the_address_bar() {
+        // Cargo runs a crate's tests in its own directory.
+        assert_eq!(Target::from_argument("Cargo.toml"), file("Cargo.toml"));
+        assert_eq!(
+            Target::from_address("Cargo.toml"),
+            web("https://cargo.toml/")
         );
         assert_eq!(
-            Location::parse(" /tmp/a.html "),
-            Ok(Location::File("/tmp/a.html".into()))
+            Target::from_argument("example.com"),
+            web("https://example.com/")
         );
-        assert_eq!(
-            Location::parse("file:///tmp/a.html"),
-            Ok(Location::File("/tmp/a.html".into()))
-        );
-        assert_eq!(
-            Location::parse("https://example.com"),
-            Ok(Location::Web("https://example.com/".into()))
-        );
-        assert!(Location::parse("ftp://example.com/").is_err());
-        assert!(Location::parse("").is_err());
-        // A drive letter is a path.
-        assert!(Location::parse("C:\\pages\\a.html").is_ok());
+    }
+
+    #[test]
+    fn the_address_shown_can_be_typed_back() {
+        let name = if cfg!(windows) {
+            "C:\\pages\\50% off #1.html"
+        } else {
+            "/pages/50% off #1?.html"
+        };
+        let here = Target {
+            loc: Location::File(name.into()),
+            fragment: Some("part".into()),
+        };
+        let again = Target::from_address(&here.display().edit_text).unwrap();
+        assert_eq!(again.fragment, here.fragment);
+        assert_eq!(again.display(), here.display());
+        let here = Target::web("https://example.com/#part");
+        assert_eq!(here.display().edit_text, "https://example.com/#part");
     }
 
     #[test]
     fn links_resolve_locally_or_not_at_all() {
-        let here = Location::File("/pages/a/index.html".into());
+        let here: Target = Location::File("/pages/a/index.html".into()).into();
+        let r = |h: &str| here.resolve(None, h);
         assert_eq!(
-            here.resolve("b.html#top"),
-            Some(Location::File("/pages/a/b.html".into()))
+            r("b.html#top"),
+            Some(Target {
+                loc: Location::File("/pages/a/b.html".into()),
+                fragment: Some("top".into())
+            })
         );
+        assert_eq!(r("../c.html"), file("/pages/a/../c.html").ok());
+        assert_eq!(r("my%20page.html?x"), file("/pages/a/my page.html").ok());
+        assert_eq!(r("about:flex"), Some(Location::About("flex".into()).into()));
         assert_eq!(
-            here.resolve("../c.html"),
-            Some(Location::File("/pages/a/../c.html".into()))
+            r("#frag"),
+            Some(Target {
+                loc: here.loc.clone(),
+                fragment: Some("frag".into())
+            })
         );
+        for h in [
+            "https://example.com/x",
+            "//example.com/x",
+            "\\\\server\\share\\x.html",
+            "file://server/share/x.html",
+            "javascript:alert(1)",
+            "mailto:a@b.c",
+        ] {
+            assert_eq!(r(h), None, "{h}");
+        }
+    }
+
+    #[test]
+    fn web_links_resolve_against_the_base() {
+        let page = Target::web("https://example.com/a/b.html#old");
+        let r = |h: &str| page.resolve(None, h);
         assert_eq!(
-            here.resolve("about:flex"),
-            Some(Location::About("flex".into()))
+            r("../c.html?x#y"),
+            web("https://example.com/c.html?x#y").ok()
         );
-        assert_eq!(here.resolve("#frag"), None);
-        assert_eq!(here.resolve("https://example.com/x"), None);
-        let web = Location::Web("https://example.com/a/b.html".into());
+        assert_eq!(r("#frag"), web("https://example.com/a/b.html#frag").ok());
+        assert_eq!(r("//other.org/"), web("https://other.org/").ok());
+        for h in ["javascript:alert(1)", "mailto:a@b.c", "file:///etc/passwd"] {
+            assert_eq!(r(h), None, "{h}");
+        }
+        let base = Some("https://example.org/docs/");
         assert_eq!(
-            web.resolve("../c.html?x#y"),
-            Some(Location::Web("https://example.com/c.html?x".into()))
+            page.resolve(base, "x.html"),
+            web("https://example.org/docs/x.html").ok()
         );
-        assert_eq!(web.resolve("#frag"), None);
-        assert_eq!(web.resolve("javascript:alert(1)"), None);
-        assert_eq!(web.resolve("mailto:a@b.c"), None);
+        // HTML: a fragment-only link is relative to the base like any other.
         assert_eq!(
-            web.resolve("//other.org/"),
-            Some(Location::Web("https://other.org/".into()))
+            page.resolve(base, "#x"),
+            web("https://example.org/docs/#x").ok()
         );
-        assert_eq!(here.resolve("//example.com/x"), None);
-        assert_eq!(here.resolve("javascript:alert(1)"), None);
-        assert_eq!(here.resolve("mailto:a@b.c"), None);
     }
 
     #[test]
     fn failures_are_pages() {
-        let l = Location::About("nope".into()).load(&mut Net::default());
+        let l = Location::About("nope".into()).load(&Net::default());
         assert!(l.failed);
         assert!(l.source.contains("no built-in page"));
-        let l = Location::File("/nonexistent/x.html".into()).load(&mut Net::default());
+        let l = Location::File("/nonexistent/x.html".into()).load(&Net::default());
         assert!(l.failed);
     }
 
     #[test]
     fn every_builtin_loads() {
         for (n, _) in BUILTIN {
-            assert!(
-                !Location::About((*n).into())
-                    .load(&mut Net::default())
-                    .failed
-            );
+            assert!(!Location::About((*n).into()).load(&Net::default()).failed);
         }
     }
 }

@@ -26,6 +26,8 @@ px-dom = { path = "../crates/px-dom", features = ["testing"] }
 px-text = { path = "../crates/px-text" }
 # Phase 12: the CSP parser reads attacker-controlled headers.
 px-websec = { path = "../crates/px-websec" }
+# ADR 053: gzip, zlib, DEFLATE and Brotli from servers, fonts and pictures.
+px-compress = { path = "../crates/px-compress" }
 # Phase 15: PNG, GIF, JPEG, BMP and ICO decoders of untrusted image bytes (ADR 042).
 px-image = { path = "../crates/px-image" }
 # Phase 19: filter lists are untrusted text through the px-block parser.
@@ -195,6 +197,20 @@ bench = false
 [[bin]]
 name = "frame_vocab_event"
 path = "fuzz_targets/frame_vocab_event.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "decompress"
+path = "fuzz_targets/decompress.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "url_parse"
+path = "fuzz_targets/url_parse.rs"
 test = false
 doc = false
 bench = false
