@@ -15,13 +15,14 @@
 
 use px_paint::raster::Canvas;
 use px_ui::geom::{Point, Rect, Size};
-use px_ui::input::{AppRequest, Button, CursorShape, Event, Key, PointerKind};
+use px_ui::input::{AppRequest, Button, CursorShape, Event, Key, PointerKind, ZoomStep};
 use px_ui::paint;
 use px_ui::platform::{PlatformWindow, pump};
 use px_ui::tabs::{Tab, TabId};
 use px_ui::theme::Theme;
 use px_ui::{Chrome, PlatformConfig};
 
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -34,8 +35,9 @@ use px_paint::scene::Bar;
 use crate::fonts::{ChromeFont, LayoutFonts};
 use crate::forms::{At, Did, Filling};
 use crate::loads::{Loads, Step};
+use crate::marks::{Finding, Selection};
 use crate::nav::{self, Loaded, Location, Target};
-use crate::page::{self, Laid, Resources, px_of};
+use crate::page::{self, Laid, Resources, Use, px_of};
 use crate::web::Net;
 
 /// Pixels per wheel detent, and per arrow-key press.
@@ -70,6 +72,7 @@ struct Doc {
     keys: Option<SpaceId>,
     /// The controls as the reader left them, once the page has been laid out.
     filling: Option<Filling>,
+    selection: Selection,
     /// For a web page: what its links and forms go out with.
     from: Option<Arc<Source>>,
     /// It can be put aside and shown again as it is: all of it is here, and its site
@@ -281,10 +284,13 @@ fn blank_doc() -> Doc {
         title: String::new(),
         keys: None,
         filling: None,
+        selection: Selection::default(),
         from: None,
         keeps: false,
     }
 }
+
+mod reading;
 
 pub struct Shell {
     chrome: Chrome,
@@ -304,6 +310,11 @@ pub struct Shell {
     /// The href a primary press started on; a release on the same one follows it.
     pressed: Option<String>,
     drag: Option<Drag>,
+    selecting: Option<reading::Selecting>,
+    last_press: Option<reading::Press>,
+    finding: Option<Finding>,
+    /// How large the pages of a site are shown, where that is not their own size.
+    zooms: HashMap<String, u32>,
     /// The network handle (parsed lists, built on the first web load).
     net: Arc<Net>,
     loads: Loads,
@@ -337,6 +348,10 @@ impl Shell {
             words: None,
             pressed: None,
             drag: None,
+            selecting: None,
+            last_press: None,
+            finding: None,
+            zooms: HashMap::new(),
             loads: Loads::new(Arc::clone(&net)),
             net,
         };
@@ -661,10 +676,12 @@ impl Shell {
             self.sync();
             window.request_redraw();
         }
+        let more = self.select_on(window);
         self.tabs
             .iter()
             .any(|t| t.loading.is_some())
             .then_some(POLL)
+            .or(more)
     }
 
     pub fn apply(&mut self, r: AppRequest) {
@@ -730,7 +747,14 @@ impl Shell {
                     }
                 }
             }
-            AppRequest::OpenMenu(_) => {}
+            AppRequest::OpenMenu(_) => {
+                let items = self.menu_items();
+                self.chrome.open_menu(items);
+            }
+            AppRequest::Find(what) => self.find(what),
+            AppRequest::FindStep { back } => self.find_step(back),
+            AppRequest::FindClosed => self.find_closed(),
+            AppRequest::Zoom(step) => self.change_zoom(step),
         }
         self.sync();
     }
@@ -824,14 +848,29 @@ impl Shell {
         if self.drag_event(window, &ev) {
             return;
         }
-        let before = (self.positions(), self.active, self.hover.clone());
-        let (reqs, page_owns) = pump(window, &mut self.chrome, &self.font, ev.clone());
-        for r in reqs {
-            self.apply(r);
+        if self.select_event(window, &ev) {
+            return;
         }
+        let before = (self.positions(), self.active, self.hover.clone());
         if matches!(ev, Event::Key(_) | Event::Pointer(_)) && !self.is_idle_move(&ev) {
             self.words = None;
         }
+        // What was pressed in the page is let go in it, wherever the pointer is by then.
+        let held = matches!(&ev, Event::Pointer(p)
+            if matches!(p.kind, PointerKind::Move | PointerKind::Up(_)))
+            && self.filling().is_some_and(Filling::is_held);
+        let page_owns = if held {
+            true
+        } else {
+            if matches!(ev, Event::Key(_)) {
+                self.seed_find();
+            }
+            let (reqs, page_owns) = pump(window, &mut self.chrome, &self.font, ev.clone());
+            for r in reqs {
+                self.apply(r);
+            }
+            page_owns
+        };
         if page_owns {
             self.page_event(window, &ev);
         } else if matches!(&ev, Event::Pointer(p) if matches!(p.kind, PointerKind::Down(_)))
@@ -990,7 +1029,8 @@ impl Shell {
         let step = (page.h * 9 / 10).max(KEY_STEP);
         let primary = self.chrome.config().primary;
         if let Event::Key(k) = ev
-            && self.fill_in(window, |f, at| f.key(*k, primary, at))
+            && (self.fill_in(window, |f, at| f.key(*k, primary, at))
+                || self.reading_key(window, *k))
         {
             return;
         }
@@ -1001,6 +1041,18 @@ impl Shell {
             Event::Wheel(w) => {
                 let v = page;
                 let point = (w.pos.x - v.x, w.pos.y - v.y);
+                if w.mods.primary(primary) {
+                    if w.dy != 0 {
+                        let step = if w.dy < 0 {
+                            ZoomStep::In
+                        } else {
+                            ZoomStep::Out
+                        };
+                        self.change_zoom(step);
+                        window.request_redraw();
+                    }
+                    return;
+                }
                 if !w.mods.shift
                     && w.dy != 0
                     && self.fill_in(window, |f, at| {
@@ -1056,7 +1108,8 @@ impl Shell {
                 let (mut over, mut text) = (None, false);
                 if inside && bar.is_none() && !covered {
                     over = self.link_at(p.pos);
-                    text = self.fill(|f, at| f.is_over_text(point, at)) == Some(true);
+                    text = self.fill(|f, at| f.is_over_text(point, at) || at.is_on_text(point))
+                        == Some(true);
                 }
                 let shape = if over.is_some() {
                     CursorShape::Pointer
@@ -1081,8 +1134,10 @@ impl Shell {
                         self.fill_in(window, |f, at| f.press(point, p.mods, at));
                         if own {
                             self.pressed = None;
+                            self.clear_selection();
                             return;
                         }
+                        self.begin_selecting(*p);
                     }
                     PointerKind::Move => {
                         self.fill_in(window, |f, at| f.drag(point, at));
@@ -1161,14 +1216,35 @@ impl Shell {
     fn ensure_layout(&mut self) {
         let v = self.view();
         let (w, h) = (v.w as u32, v.h as u32);
+        let zoom = self.zoom();
         let Some(t) = self.tabs.get_mut(self.active) else {
             return;
         };
-        if t.doc.laid.as_ref().is_some_and(|l| l.view == (w, h)) {
+        if t.doc
+            .laid
+            .as_ref()
+            .is_some_and(|l| l.view == (w, h) && l.zoom == zoom)
+        {
             t.seek((v.w, v.h));
             return;
         }
-        let used = t.doc.filling.as_ref().map(|f| (f.forms(), f.focus()));
+        // Shown larger, the same words are further down.
+        if let Some(was) = t.doc.laid.as_ref().map(|l| l.zoom).filter(|z| *z != zoom)
+            && let Some(e) = t.history.get_mut(t.pos)
+        {
+            let by = |v: &mut i32| {
+                let to = i64::from(*v) * i64::from(zoom) / i64::from(was);
+                *v = i32::try_from(to).unwrap_or(*v);
+            };
+            for p in e.scroll.boxes.values_mut().chain([&mut e.scroll.document]) {
+                by(&mut p.0);
+                by(&mut p.1);
+            }
+        }
+        let used = Use {
+            forms: t.doc.filling.as_ref().map(|f| (f.forms(), f.focus())),
+            zoom,
+        };
         let laid = match page::layout_in_use(&t.doc.source, &t.doc.res, w, h, used) {
             Ok(l) => l,
             Err(e) => {
@@ -1203,6 +1279,7 @@ impl Shell {
     /// The whole window: chrome, then the page blitted into its area.
     pub fn frame(&mut self) -> Option<Canvas> {
         self.ensure_layout();
+        self.look(None);
         let s = self.chrome.size();
         let (w, h) = (
             u32::try_from(s.w).ok()?.max(1),
@@ -1221,10 +1298,21 @@ impl Shell {
         let laid = self.tabs.get(self.active)?.doc.laid.as_ref()?;
         let filling = self.tabs.get(self.active)?.doc.filling.as_ref()?;
         let (w, h) = (v.w as u32, v.h as u32);
-        let words = self.words.as_deref();
-        let page = laid.render_with(&self.positions(), w, h, filling, self.is_active(), words);
+        let (at, marks) = (self.positions(), self.marks());
+        let page = laid.render_with(&at, w, h, filling, self.is_active(), marks);
         if let Ok(pg) = page {
             blit(&mut cv, &pg, v.x, v.y, self.chrome.config().window_radius);
+        }
+        let mut panels = px_paint::DisplayList::new();
+        paint::paint_panels(
+            &self.chrome,
+            &self.font,
+            self.theme,
+            Point::default(),
+            &mut panels,
+        );
+        if !panels.items.is_empty() {
+            px_paint::raster::rasterize_over(&mut cv, &panels, &LayoutFonts).ok()?;
         }
         Some(cv)
     }

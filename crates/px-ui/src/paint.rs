@@ -23,8 +23,10 @@ use px_paint::{Color, DisplayList, Item, Rect as PaintRect};
 
 use crate::address::Emphasis;
 use crate::chrome::{Chrome, ControlDots, Stop};
+use crate::find::FindPart;
 use crate::geom::{Point, Rect};
 use crate::layout::{self as lay, Layout};
+use crate::menu::{Menu, MenuItem};
 use crate::shape::{self, Circle, Path, SUB, Squircle, color, fill};
 use crate::tabs::Hover;
 use crate::text::{self, AU_PER_PX, TextShaper};
@@ -200,6 +202,161 @@ pub fn paint(
 
     // The one hairline round the window.
     p.stroke(win, r, 1, rgb(s.hairline, 255));
+}
+
+/// Paint what is over the page: the find bar and the menu. A list of its own, because
+/// the page is drawn between the chrome and these.
+pub fn paint_panels(
+    chrome: &Chrome,
+    shaper: &dyn TextShaper,
+    theme: Theme,
+    origin: Point,
+    list: &mut DisplayList,
+) {
+    let mut p = Painter {
+        list,
+        origin,
+        s: chrome.scale(),
+        c: theme.colors(),
+        shaper,
+    };
+    if chrome.find().is_open() {
+        paint_find(&mut p, chrome);
+    }
+    if let Some(menu) = chrome.menu() {
+        paint_menu(&mut p, menu);
+    }
+}
+
+fn paint_panel(p: &mut Painter, r: Rect) {
+    let c = p.c;
+    let (at, k) = (p.at(r), p.s);
+    let peak = u32::from(c.surfaces.shadow_alpha);
+    let radius = lay::PANEL_RADIUS * k;
+    shape::shadow(p.list, at, radius, 6 * k, 20 * k, (peak / 2) as u8);
+    p.squircle(r, lay::PANEL_RADIUS, rgb(c.surfaces.raised, 255));
+    p.stroke(r, lay::PANEL_RADIUS, 1, rgb(c.surfaces.hairline, 255));
+}
+
+fn paint_find(p: &mut Painter, chrome: &Chrome) {
+    let (c, k) = (p.c, p.s);
+    let find = chrome.find();
+    let l = find.layout(chrome.page_rect());
+    paint_panel(p, l.panel);
+    if find.is_focused() {
+        p.stroke(l.panel, lay::PANEL_RADIUS, 2, rgb(c.blue, 255));
+    }
+    let size = lay::TEXT_CHROME;
+    let (visible, caret) = find.edit().visible_text();
+    let shaped = p.shaper.shape(&visible, size * k);
+    let x_of = |i: usize| shaped.x_at(i) / AU_PER_PX;
+    // The end that is typed at stays in view.
+    let over = (x_of(caret) + 2 * k - l.field.w * k).max(0);
+    let left = l.field.x * k + p.origin.x - over;
+    let (iy, ih) = ((l.field.y + 12) * k + p.origin.y, (l.field.h - 24) * k);
+    p.clip(Rect::new(
+        l.field.x - 1,
+        l.field.y,
+        l.field.w + 2,
+        l.field.h,
+    ));
+    if find.is_focused()
+        && find.edit().preedit_range().is_none()
+        && let Some((a, b)) = find.edit().selection()
+    {
+        let r = Rect::new(left + x_of(a), iy, x_of(b) - x_of(a), ih);
+        fill(p.list, &Squircle::new(r, 4 * k), rgb(c.blue, 90));
+    }
+    if visible.is_empty() {
+        p.text(
+            px_brand::ui::FIND,
+            size,
+            l.field.x,
+            l.field,
+            rgb(c.muted, 255),
+        );
+    } else {
+        let base = text::baseline_in(p.shaper, size * k, l.field.y * k, l.field.h * k);
+        text::push(p.list, &shaped, left, base + p.origin.y, rgb(c.text, 255));
+    }
+    if let Some((a, b)) = find.edit().preedit_range() {
+        let r = Rect::new(left + x_of(a), iy + ih - k, x_of(b) - x_of(a), k);
+        p.rect_px(r, rgb(c.text, 255));
+    }
+    if find.is_focused() && find.edit().selection().is_none() {
+        p.rect_px(Rect::new(left + x_of(caret), iy, k, ih), rgb(c.text, 255));
+    }
+    p.pop();
+    if let Some(f) = find.found() {
+        let words = match f {
+            crate::find::Found { of: 0, .. } => px_brand::ui::NOT_FOUND.to_string(),
+            f => format!("{} / {}{}", f.at, f.of, if f.more { "+" } else { "" }),
+        };
+        let w = p.shaper.shape(&words, 12 * k).width / (AU_PER_PX * k);
+        let col = rgb(if f.of == 0 { c.red } else { c.muted }, 255);
+        p.text(&words, 12, l.count.right() - w - 4, l.count, col);
+    }
+    let any = find.found().is_some_and(|f| f.of > 0);
+    for (part, r) in [
+        (FindPart::Previous, l.previous),
+        (FindPart::Next, l.next),
+        (FindPart::Close, l.close),
+    ] {
+        let live = any || part == FindPart::Close;
+        if live && find.hover() == Some(part) {
+            p.squircle(r, 9, rgb(c.surfaces.hairline, 255));
+        }
+        let col = if live {
+            rgb(c.text, 255)
+        } else {
+            rgb(c.muted, 90)
+        };
+        match part {
+            FindPart::Previous => icons::up(p, r, col),
+            FindPart::Next => icons::down(p, r, col),
+            _ => icons::close(p, r, col),
+        }
+    }
+}
+
+fn paint_menu(p: &mut Painter, menu: &Menu) {
+    let (c, k) = (p.c, p.s);
+    paint_panel(p, menu.panel());
+    let size = lay::TEXT_CHROME;
+    for (item, r, marked) in menu.rows() {
+        if marked {
+            p.squircle(r, 9, rgb(c.surfaces.hairline, 255));
+        }
+        match item {
+            MenuItem::Gap => p.rect(
+                Rect::new(r.x + 9, r.y + r.h / 2, r.w - 18, 1),
+                rgb(c.surfaces.hairline, 255),
+            ),
+            MenuItem::Row {
+                label,
+                keys,
+                enabled,
+                ..
+            } => {
+                let col = if *enabled {
+                    rgb(c.text, 255)
+                } else {
+                    rgb(c.muted, 110)
+                };
+                p.text(label, size, r.x + 11, r, col);
+                let w = p.shaper.shape(keys, 12 * k).width / (AU_PER_PX * k);
+                p.text(keys, 12, r.right() - 11 - w, r, rgb(c.muted, 255));
+            }
+            MenuItem::Steps { label, value, .. } => {
+                p.text(label, size, r.x + 11, r, rgb(c.text, 255));
+                let [less, mid, more] = Menu::step_parts(r);
+                let w = p.shaper.shape(value, size * k).width / (AU_PER_PX * k);
+                p.text(value, size, mid.x + (mid.w - w) / 2, mid, rgb(c.text, 255));
+                icons::minus(p, less, rgb(c.text, 255));
+                icons::plus(p, more, rgb(c.text, 255));
+            }
+        }
+    }
 }
 
 /// Backdrop, soft shadow, then the window at `margin` (logical). The returned

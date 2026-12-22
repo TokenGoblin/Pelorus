@@ -521,7 +521,7 @@ pub fn run(g: &mut Gate, root: &Path, args: &[String]) {
         ));
         return;
     }
-    g.info("Text paints as Ahem glyph runs; the corpus floor is 103 pages (bundled fonts only).");
+    g.info("Text paints as Ahem glyph runs; the corpus floor is 105 pages (bundled fonts only).");
     if select {
         run_select(g, root);
         return;
@@ -780,13 +780,13 @@ mod tests {
     }
 
     #[test]
-    fn floor_is_pinned_at_103() {
+    fn floor_is_pinned_at_105() {
         assert_eq!(PAGE_FLOOR, 105);
-        let (p, s) = many(103);
+        let (p, s) = many(105);
         assert!(check_manifest(&p, &s, false).is_empty());
-        let (p, s) = many(102);
+        let (p, s) = many(104);
         let f = check_manifest(&p, &s, false);
-        assert_eq!(f, ["the corpus has 102 pages, the pinned floor is 103"]);
+        assert_eq!(f, ["the corpus has 104 pages, the pinned floor is 105"]);
     }
 
     #[test]

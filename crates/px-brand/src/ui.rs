@@ -13,6 +13,13 @@ pub const NEW_TAB_TITLE: &str = "New tab";
 /// Typographic ellipsis appended to a truncated title.
 pub const ELLIPSIS: &str = "\u{2026}";
 
+/// The find bar and the overflow menu.
+pub const FIND: &str = "Find in page";
+pub const NOT_FOUND: &str = "Not found";
+pub const PREVIOUS: &str = "Previous";
+pub const NEXT: &str = "Next";
+pub const ZOOM: &str = "Zoom";
+
 /// Accessible names and tooltips of the controls.
 pub const BACK: &str = "Back";
 pub const FORWARD: &str = "Forward";

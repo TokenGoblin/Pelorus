@@ -39,7 +39,7 @@ owns the window and the user's files is the one thing not to do on the way.
 | 5 | Scrolling: `position: fixed` and `sticky`, scrolling boxes inside a page (done) | M |
 | 6 | Cookies that outlive a page load and the window, partitioned by site (done; ADR 054 wants the owner's yes) | M |
 | 7 | Forms: fields, focus, caret, typing, checkboxes, menus, submit (done; what is left is in `docs/backlog.md`) | L |
-| 8 | Select and copy, find in page, zoom, downloads, history, bookmarks, settings | L |
+| 8 | Select and copy, find in page, zoom (done); downloads, history, bookmarks, settings | L |
 
 ### B. Safe enough to meet hostile pages
 

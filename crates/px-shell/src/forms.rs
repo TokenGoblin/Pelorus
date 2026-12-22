@@ -66,6 +66,12 @@ impl At<'_> {
         self.laid.slot(node, self.scroll, self.view)
     }
 
+    /// Whether a point is on text of the page itself.
+    #[must_use]
+    pub fn is_on_text(&self, point: (i32, i32)) -> bool {
+        self.laid.is_on_text(point, self.scroll, self.view)
+    }
+
     fn node(&self, point: (i32, i32)) -> Option<NodeId> {
         self.laid.node_at(point, self.scroll, self.view)
     }
@@ -1117,6 +1123,12 @@ impl Filling {
     #[must_use]
     pub fn note(&self) -> Option<&Problem> {
         self.note.as_ref()
+    }
+
+    /// Whether something was pressed and is still to be let go.
+    #[must_use]
+    pub fn is_held(&self) -> bool {
+        self.held.is_some()
     }
 
     /// Something outside the page was pressed.

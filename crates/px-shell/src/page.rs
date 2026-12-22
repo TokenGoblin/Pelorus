@@ -7,6 +7,7 @@
 //! [`crate::web`] through `px-net` beforehand and arrive in [`Resources`].
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::ops::Range;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -14,14 +15,16 @@ use std::sync::Arc;
 use px_css::controls::Focus;
 use px_dom::form::Forms;
 use px_layout::geom::{Au, LogicalSize, px};
+use px_layout::prose::{PageText, Piece};
 use px_layout::scroll::{Moves, Positions, SpaceId};
 use px_paint::Rect;
 use px_paint::control::Slot;
 use px_paint::raster::Canvas;
-use px_paint::scene::{Bar, Scene};
+use px_paint::scene::{Bar, Place, Scene};
 
 use crate::fonts::LayoutFonts;
 use crate::forms::Filling;
+use crate::marks::Marks;
 
 const AU_PER_PX: i64 = 60;
 
@@ -107,6 +110,21 @@ pub struct Laid {
     /// Whether a stylesheet of the page asks what a control holds (`:checked`,
     /// `:invalid`, ...), so that a change in one is a change in how the page looks.
     pub(crate) reacts: bool,
+    /// Its text, for selecting, copying and finding.
+    pub text: PageText,
+    /// The element around each.
+    parents: HashMap<px_dom::NodeId, px_dom::NodeId>,
+    /// How large it is shown, in percent.
+    pub zoom: u32,
+}
+
+/// How a page somebody is using is laid out.
+#[derive(Clone, Copy, Default)]
+pub struct Use<'a> {
+    /// Its controls as they left them, and what has the keyboard.
+    pub forms: Option<(&'a Forms, Option<Focus>)>,
+    /// How large it is shown, in percent of its own size. 0 is 100.
+    pub zoom: u32,
 }
 
 fn attr<'a>(node: &'a px_dom::Node, local: &str) -> Option<&'a str> {
@@ -500,17 +518,16 @@ fn ceil_px(a: Au) -> i32 {
 /// stylesheets); `None` for a built-in page. Never panics: an engine panic is
 /// reported as an error.
 pub fn layout(source: &str, page: &Resources, width: u32, height: u32) -> Result<Laid, String> {
-    layout_in_use(source, page, width, height, None)
+    layout_in_use(source, page, width, height, Use::default())
 }
 
-/// As [`layout`], for a page somebody is using: with its controls as they left them,
-/// and what has the keyboard.
+/// As [`layout`], for a page somebody is using.
 pub fn layout_in_use(
     source: &str,
     page: &Resources,
     width: u32,
     height: u32,
-    used: Option<(&Forms, Option<Focus>)>,
+    used: Use<'_>,
 ) -> Result<Laid, String> {
     let fonts = page.fonts.clone();
     catch_unwind(AssertUnwindSafe(|| {
@@ -585,7 +602,7 @@ fn layout_inner(
     page: &Resources,
     width: u32,
     height: u32,
-    used: Option<(&Forms, Option<Focus>)>,
+    used: Use<'_>,
 ) -> Result<Laid, String> {
     let width = width.max(1);
     let height = height.max(1);
@@ -596,14 +613,29 @@ fn layout_inner(
     let quirks = px_css::engine::quirks_mode_of(&dom);
     let fresh = Forms::read(&dom.arena, &dom.form_owners);
     let mut arena = dom.arena;
-    let mut engine = px_css::engine::StyleEngine::new(width as f32, height as f32, quirks);
+    let zoom = if used.zoom == 0 { 100 } else { used.zoom };
+    // A page shown larger is a page in a smaller window whose every length is longer.
+    let media = |px: u32| px as f32 * 100.0 / zoom as f32;
+    let mut engine = px_css::engine::StyleEngine::new(media(width), media(height), quirks);
     add_ua_sheets(&mut engine);
+    if zoom != 100 {
+        let sheet = format!(":root {{ zoom: {zoom}% }}");
+        engine.add_user_agent_stylesheet(&sheet, "about:zoom");
+    }
     add_sheets(&mut engine, page, &arena);
-    let (forms, focus) = used.unwrap_or((&fresh, None));
+    let (forms, focus) = used.forms.unwrap_or((&fresh, None));
     let style_root = engine
         .style_document_with(&mut arena, forms, focus)
         .ok_or("style resolve failed")?;
-    let (mut images, sizes, ratio_only) = image_tables(&arena, &style_root, page, width);
+    let (mut images, mut sizes, ratio_only) =
+        image_tables(&arena, &style_root, page, width * 100 / zoom);
+    images.zoom = zoom;
+    if zoom != 100 {
+        for s in sizes.values_mut() {
+            let at = |v: u32| (u64::from(v) * u64::from(zoom) / 100).max(1);
+            *s = (at(s.0) as u32, at(s.1) as u32);
+        }
+    }
     let mut controls = px_layout::control::naturals(forms);
     // One that is a picture is laid out and drawn as one.
     controls.retain(|n, _| !sizes.contains_key(n));
@@ -677,6 +709,12 @@ fn layout_inner(
         height: doc_h,
         title: title_of(&arena),
         hrefs: hrefs_of(&arena),
+        text: PageText::read(&arena, &tree),
+        parents: arena
+            .descendants(arena.document())
+            .filter_map(|n| Some((n, arena.get(n)?.parent()?)))
+            .collect(),
+        zoom,
         scene,
     })
 }
@@ -913,19 +951,111 @@ impl Laid {
     /// Scroll no further than it takes to have the stop `node` in sight, with a little
     /// room around it.
     pub fn reveal(&self, node: px_dom::NodeId, at: &mut Positions, view: (i32, i32)) {
-        const ROOM: i32 = 12;
-        let Some((rect, space)) = self.stops.get(&node) else {
-            return;
+        if let Some((rect, space)) = self.stops.get(&node) {
+            self.reveal_rect(*rect, *space, 12, at, view);
+        }
+    }
+
+    /// Scroll no further than it takes to have a stretch of the text in sight, clear of
+    /// what a page may keep at its edges.
+    pub fn reveal_text(&self, range: &Range<usize>, at: &mut Positions, view: (i32, i32)) {
+        let place = self.text.pieces().iter().find_map(|p| {
+            let (x0, x1) = p.boxes(range).first().copied()?;
+            let rect = Rect {
+                x: x0,
+                y: p.y,
+                width: x1 - x0,
+                height: p.height,
+            };
+            Some((rect, p.space))
+        });
+        if let Some((rect, space)) = place {
+            self.reveal_rect(rect, space, (view.1 / 5).clamp(12, 120), at, view);
+        }
+    }
+
+    /// The byte of the page's text that a point is nearest to, in the smallest box around
+    /// the point that has any text.
+    #[must_use]
+    pub fn text_at(&self, point: (i32, i32), at: &Positions, view: (i32, i32)) -> Option<usize> {
+        let offsets = self.scene.scroll().offsets(at, view_size(view.0, view.1));
+        let moved = |s: SpaceId| offsets.get(s.index()).copied().unwrap_or_default();
+        let to = (px(point.0), px(point.1));
+        let up = |n: px_dom::NodeId| self.parents.get(&n).copied();
+        let mut inside = self.node_at(point, at, view);
+        while let Some(node) = inside {
+            // Pieces share blocks, and blocks share what is around them.
+            let known: std::cell::RefCell<HashMap<px_dom::NodeId, bool>> = Default::default();
+            let within = |p: &Piece| {
+                let Some(block) = p.node else { return false };
+                *known.borrow_mut().entry(block).or_insert_with(|| {
+                    std::iter::successors(Some(block), |n| up(*n)).any(|n| n == node)
+                })
+            };
+            if let Some(found) = self.text.nearest(to, &moved, &within) {
+                return Some(found);
+            }
+            inside = up(node);
+        }
+        self.text.nearest(to, &moved, &|_| true)
+    }
+
+    /// Whether a point is on a line of text that the reader sees there.
+    #[must_use]
+    pub fn is_on_text(&self, point: (i32, i32), at: &Positions, view: (i32, i32)) -> bool {
+        let Some(node) = self.node_at(point, at, view) else {
+            return false;
         };
+        let offsets = self.scene.scroll().offsets(at, view_size(view.0, view.1));
+        let (x, y) = (px(point.0), px(point.1));
+        self.text.pieces().iter().any(|p| {
+            let d = offsets.get(p.space.index()).copied().unwrap_or_default();
+            let top = p.y + d.1;
+            if y < top || y >= top + p.height {
+                return false;
+            }
+            let (left, right) = p.span();
+            x >= left + d.0
+                && x < right + d.0
+                && std::iter::successors(Some(node), |n| self.parents.get(n).copied())
+                    .any(|n| Some(n) == p.node)
+        })
+    }
+
+    /// The first byte of the page's text that is in sight.
+    #[must_use]
+    pub fn first_in_sight(&self, at: &Positions, view: (i32, i32)) -> usize {
+        let offsets = self.scene.scroll().offsets(at, view_size(view.0, view.1));
+        self.text
+            .pieces()
+            .iter()
+            .find(|p| {
+                let d = offsets.get(p.space.index()).copied().unwrap_or_default();
+                p.y + d.1 >= Au(0)
+            })
+            .map_or(0, |p| p.range.start)
+    }
+
+    fn reveal_rect(
+        &self,
+        rect: Rect,
+        space: SpaceId,
+        room: i32,
+        at: &mut Positions,
+        view: (i32, i32),
+    ) {
         let view = view_size(view.0, view.1);
         let tree = self.scene.scroll();
         let (mut x, mut y) = (px_of(rect.x), px_of(rect.y));
         let (w, h) = (ceil_px(rect.width), ceil_px(rect.height));
         let nearest = |from: i32, long: i32, now: i32, port: i32| {
             // The start wins over the end when both do not fit.
-            now.max(from + long + ROOM - port).min(from - ROOM)
+            if from >= now + room && from + long + room <= now + port {
+                return now;
+            }
+            now.max(from + long + room - port).min(from - room)
         };
-        let mut next = Some(*space);
+        let mut next = Some(space);
         while let Some(s) = next {
             let Some(found) = tree.spaces().get(s.index()) else {
                 return;
@@ -1181,7 +1311,7 @@ impl Laid {
             view_h,
             &Filling::new(self.forms.clone()),
             false,
-            None,
+            Marks::default(),
         )
     }
 
@@ -1194,16 +1324,19 @@ impl Laid {
         view_h: u32,
         filling: &Filling,
         active: bool,
-        words: Option<&str>,
+        marks: Marks<'_>,
     ) -> Result<Canvas, String> {
         let view = (width as i32, view_h as i32);
-        let mut list = self
-            .scene
-            .draw(at, view_size(view.0, view.1), &mut |list, slot| {
-                filling.draw(list, slot, active);
-            });
+        let mut list = self.scene.draw(
+            at,
+            view_size(view.0, view.1),
+            &mut |list, place| match place {
+                Place::Control(slot) => filling.draw(list, slot, active),
+                Place::Line(line, d) => marks.draw(list, &self.text, line, d),
+            },
+        );
         filling.draw_over(&mut list, self, at, view);
-        if let Some(words) = words {
+        if let Some(words) = marks.words {
             let area = Rect {
                 x: Au(0),
                 y: Au(0),

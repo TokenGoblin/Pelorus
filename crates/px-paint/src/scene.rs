@@ -79,6 +79,21 @@ pub struct Bar {
     pub limit: i32,
 }
 
+/// Something that is drawn while a [`Scene`] is, and is not in its list.
+#[derive(Clone, Copy, Debug)]
+pub enum Place<'a> {
+    /// The inside of a form control, where it is now.
+    Control(&'a Slot),
+    /// Under the text of this line, which is moved by this much.
+    Line(FragmentId, (Au, Au)),
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Inside {
+    Control(Slot),
+    Line(FragmentId, SpaceId),
+}
+
 /// A page's display list, and what moves in it. See the module documentation.
 #[derive(Clone, Debug, Default)]
 pub struct Scene {
@@ -89,8 +104,9 @@ pub struct Scene {
     runs: Vec<(usize, SpaceId)>,
     /// Before which item each scroller's bars go, in item order.
     slots: Vec<(usize, SpaceId)>,
-    /// Before which item the inside of each form control goes, in item order.
-    insides: Vec<(usize, Slot)>,
+    /// Before which item the inside of each form control goes, and what is under each
+    /// line of text, in item order.
+    insides: Vec<(usize, Inside)>,
     hits: Vec<Hit>,
     clips: BTreeMap<FragmentId, Clip>,
 }
@@ -120,7 +136,15 @@ impl Scene {
 
     /// Leave room for the inside of a form control here.
     pub(crate) fn inside(&mut self, slot: Slot) {
-        self.insides.push((self.list.items.len(), slot));
+        self.insides
+            .push((self.list.items.len(), Inside::Control(slot)));
+    }
+
+    /// The text of a line starts here.
+    pub(crate) fn line(&mut self, line: FragmentId) {
+        let space = self.scroll.space_of(line);
+        self.insides
+            .push((self.list.items.len(), Inside::Line(line, space)));
     }
 
     pub(crate) fn add_hit(&mut self, f: FragmentId, rect: Rect, node: NodeId) {
@@ -167,20 +191,22 @@ impl Scene {
         positions: &Positions,
         viewport: LogicalSize,
     ) -> Option<Slot> {
-        let (_, slot) = self.insides.iter().find(|(_, s)| s.node == node)?;
+        let slot = self.insides.iter().find_map(|(_, i)| match i {
+            Inside::Control(s) if s.node == node => Some(s),
+            _ => None,
+        })?;
         let offsets = self.scroll.offsets(positions, viewport);
         let d = offsets.get(slot.space.index()).copied().unwrap_or_default();
         Some(slot.shifted(d))
     }
 
-    /// As [`Scene::at`], calling `inside` for each form control to draw what is in it, at
-    /// the place in the list where that is painted.
+    /// As [`Scene::at`], calling `inside` at each [`Place`] to draw what is there.
     #[must_use]
     pub fn draw(
         &self,
         positions: &Positions,
         viewport: LogicalSize,
-        inside: &mut dyn FnMut(&mut DisplayList, &Slot),
+        inside: &mut dyn FnMut(&mut DisplayList, Place<'_>),
     ) -> DisplayList {
         let offsets = self.scroll.offsets(positions, viewport);
         let bars = self.bars(positions, viewport);
@@ -197,9 +223,14 @@ impl Scene {
         let mut run = runs.next();
         let mut slots = self.slots.iter().peekable();
         let mut insides = self.insides.iter().peekable();
-        let mut fill = |out: &mut DisplayList, slot: &Slot| {
-            let d = offsets.get(slot.space.index()).copied().unwrap_or_default();
-            inside(out, &slot.shifted(d));
+        let mut fill = |out: &mut DisplayList, place: &Inside| {
+            let by = |s: SpaceId| offsets.get(s.index()).copied().unwrap_or_default();
+            match place {
+                Inside::Control(slot) => {
+                    inside(out, Place::Control(&slot.shifted(by(slot.space))));
+                }
+                Inside::Line(line, space) => inside(out, Place::Line(*line, by(*space))),
+            }
         };
         for (i, item) in self.list.items.iter().enumerate() {
             while let Some((_, s)) = insides.next_if(|(at, _)| *at <= i) {

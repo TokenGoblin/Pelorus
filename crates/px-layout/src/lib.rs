@@ -14,6 +14,7 @@ pub mod fragment;
 pub mod geom;
 pub mod grid;
 pub mod inline;
+pub mod prose;
 pub mod replaced;
 pub mod scroll;
 pub mod table;

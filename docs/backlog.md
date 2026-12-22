@@ -1511,8 +1511,8 @@ follows.
   - ~~Form controls have no native rendering.~~ Done 2026-12-22; see Forms below.
   - ~~Scrollbars and thumbs do not exist.~~ Done 2026-12-22: a squircle thumb and no
     track.
-  - Text selection highlight rects do not exist (no selection model); the
-    highlight, when it lands, should be a rounded rect per line box.
+  - ~~Text selection highlight rects do not exist.~~ Done 2026-12-22: a squircle
+    for each stretch of a line, see-through.
   - `border-style` other than solid and `border-image` do not paint.
     ~~`box-shadow`, `background-image`~~ do, from the same `RoundedRect`.
   - `layout.unimplemented` is switched on to get `corner-shape` out of stylo;
@@ -1769,3 +1769,18 @@ translate-only `transform`, `z-index` on flex/grid items. Still open:
 - Percentages in the padding of a control are resolved against zero when its text is
   placed.
 - A password cannot be shown, generated or remembered.
+
+## Reading a page (px-layout `prose`, px-shell `marks` and `shell/reading`)
+
+- `user-select` is not honoured: everything that is text can be selected, the words on
+  buttons too. What `::marker` and `list-style` draw cannot.
+- Text in form fields is not found by the find bar, and an image's `alt` is not copied.
+- Only plain text is copied. The primary selection of X11 (select, then press the middle
+  button) is not set or pasted.
+- Shift with the arrow keys does not extend a selection, and there is no caret browsing.
+- Selected text cannot be dragged elsewhere, nor a link or a picture.
+- There is no menu on the secondary button.
+- The size chosen for a site is forgotten with the window, and the gap for a menu's arrow
+  and the scrollbars stay as they are at every size.
+- Finding does not see through accents (`e` does not find `é`), and what is in a box that
+  scrolls sideways or is cut off is found and may still be out of sight.

@@ -80,6 +80,18 @@ pub struct ImageSet {
     /// pictures; they are here because they are the other thing whose content is not the
     /// page's.
     pub controls: BTreeMap<NodeId, Kind>,
+    /// How large the page is shown, in percent of its own size: what a pixel of a picture
+    /// is where nothing says how large the picture is. 0 is 100.
+    pub zoom: u32,
+}
+
+impl ImageSet {
+    /// The size of a picture at this page's size.
+    pub(crate) fn natural(&self, img: &ImageData) -> (i64, i64) {
+        let zoom = i64::from(if self.zoom == 0 { 100 } else { self.zoom });
+        let at = |v: u32| (i64::from(v) * zoom / 100).max(1);
+        (at(img.width), at(img.height))
+    }
 }
 
 /// An SVG picture that paint renders at the size it is drawn.
@@ -246,7 +258,7 @@ pub(crate) fn content_items(
     shape: Option<RoundedRect>,
     borders: [Au; 4],
     rs: &ReplacedStyle,
-    img: &Arc<ImageData>,
+    (img, natural): (&Arc<ImageData>, (i64, i64)),
     vector: Option<(&Vector, &VectorCache)>,
 ) -> Vec<Item> {
     let inset = [
@@ -267,11 +279,7 @@ pub(crate) fn content_items(
         return Vec::new();
     }
     let content = rect_of(cx, cy, cw, ch);
-    let (dw, dh) = fitted(
-        rs.fit,
-        (i64::from(img.width), i64::from(img.height)),
-        (cw, ch),
-    );
+    let (dw, dh) = fitted(rs.fit, natural, (cw, ch));
     let dx = cx + rs.pos_x.resolve(au(cw - dw)).0 as i64;
     let dy = cy + rs.pos_y.resolve(au(ch - dh)).0 as i64;
     let dest = rect_of(dx, dy, dw, dh);
@@ -401,7 +409,7 @@ pub(crate) fn background_items(
     for layer in layers.iter().rev() {
         let img = match &layer.image {
             BgImage::Url(u) => match images.urls.get(u) {
-                Some(img) if img.width > 0 && img.height > 0 => Some(img),
+                Some(img) if img.width > 0 && img.height > 0 => Some((img, images.natural(img))),
                 _ => continue,
             },
             BgImage::Gradient(_) => None,
@@ -438,7 +446,7 @@ fn layer_items(
     shape: Option<RoundedRect>,
     borders: [Au; 4],
     layer: &BgLayer,
-    img: Option<&Arc<ImageData>>,
+    picture: Option<(&Arc<ImageData>, (i64, i64))>,
 ) {
     let (pos_rect, _) = ref_box(layer.origin, border_box, shape, borders);
     let (paint_rect, paint_shape) = ref_box(layer.clip, border_box, shape, borders);
@@ -447,7 +455,7 @@ fn layer_items(
     if pw <= 0 || ph <= 0 || cw <= 0 || ch <= 0 {
         return;
     }
-    let intrinsic = img.map(|i| (i64::from(i.width), i64::from(i.height)));
+    let (img, intrinsic) = (picture.map(|p| p.0), picture.map(|p| p.1));
     let (w, h) = layer_size(layer, intrinsic, (pw, ph));
     if w <= 0 || h <= 0 {
         return;

@@ -437,6 +437,9 @@ fn emit_ops(
             continue;
         };
         set_clips(scene, tree, facts, &mut open, &clips(tree, id));
+        if let Op::Text(_) = *op {
+            scene.line(id);
+        }
         let list = &mut scene.list;
         let rect = frag_rect(fragment);
         match *op {
@@ -1005,6 +1008,7 @@ fn image_items(
             match px_css::image_style::replaced_style(styles.dom, node) {
                 Some(rs) => {
                     let vector = images.vectors.get(&node).map(|v| (v, &styles.vectors));
+                    let img = (img, images.natural(img));
                     imgpaint::content_items(list, rect, shape, borders, &rs, img, vector)
                 }
                 None => Vec::new(),

@@ -1,0 +1,361 @@
+#![cfg(feature = "testing")]
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
+
+//! Selecting, copying, finding and zooming, with the pointer and the keyboard.
+
+use std::path::PathBuf;
+
+use px_paint::raster::Canvas;
+use px_shell::{Shell, Target};
+use px_ui::PlatformConfig;
+use px_ui::geom::{Point, Rect, Size};
+use px_ui::input::{
+    AppRequest, Button, CursorShape, Event, Key, KeyEvent, Modifiers, PointerEvent, PointerKind,
+    WheelEvent,
+};
+use px_ui::platform::{PlatformError, PlatformWindow};
+use px_ui::theme::Theme;
+
+#[derive(Default)]
+struct Mock {
+    cursor: Option<CursorShape>,
+    clipboard: String,
+}
+
+impl PlatformWindow for Mock {
+    fn config(&self) -> PlatformConfig {
+        PlatformConfig::desktop()
+    }
+    fn size(&self) -> Size {
+        Size::new(900, 600)
+    }
+    fn present(&mut self, _: &Canvas, _: Rect) -> Result<(), PlatformError> {
+        Ok(())
+    }
+    fn set_cursor(&mut self, s: CursorShape) {
+        self.cursor = Some(s);
+    }
+    fn set_ime_allowed(&mut self, _: bool) {}
+    fn set_ime_cursor_area(&mut self, _: Rect) {}
+    fn clipboard_write(&mut self, t: &str) {
+        self.clipboard = t.to_string();
+    }
+    fn clipboard_request_read(&mut self) {}
+    fn window_action(&mut self, _: px_ui::input::WindowAction) {}
+    fn request_redraw(&mut self) {}
+}
+
+struct Window {
+    s: Shell,
+    w: Mock,
+}
+
+const STYLE: &str = "<!doctype html><meta charset=utf-8><style>body { margin: 0; font: 10px/20px Ahem } \
+     a { color: blue } p { margin: 0 0 20px } input { position: absolute; top: 300px }</style>";
+
+/// A page written to a file of its own and opened.
+fn open(name: &str, body: &str) -> Window {
+    let dir = std::env::temp_dir().join(format!("px-reading-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path: PathBuf = dir.join(format!("{name}.html"));
+    std::fs::write(&path, format!("{STYLE}<title>{name}</title>{body}")).unwrap();
+    let at = Target::from_address(path.to_str().unwrap()).unwrap();
+    let mut s = Shell::new(
+        Size::new(900, 600),
+        PlatformConfig::desktop(),
+        Theme::Light,
+        &[at],
+    );
+    s.frame().unwrap();
+    Window {
+        s,
+        w: Mock::default(),
+    }
+}
+
+impl Window {
+    fn pointer(&mut self, x: i32, y: i32, kind: PointerKind, shift: bool) {
+        let v = self.s.view();
+        let mut p = PointerEvent::new(v.x + x, v.y + y, kind);
+        p.mods.shift = shift;
+        self.s.handle(&mut self.w, Event::Pointer(p));
+    }
+
+    fn down(&mut self, x: i32, y: i32) {
+        self.pointer(x, y, PointerKind::Move, false);
+        self.pointer(x, y, PointerKind::Down(Button::Primary), false);
+    }
+
+    fn up(&mut self, x: i32, y: i32) {
+        self.pointer(x, y, PointerKind::Up(Button::Primary), false);
+        self.s.frame().unwrap();
+    }
+
+    fn drag(&mut self, from: (i32, i32), to: (i32, i32)) {
+        self.down(from.0, from.1);
+        self.pointer(to.0, to.1, PointerKind::Move, false);
+        self.up(to.0, to.1);
+    }
+
+    fn click(&mut self, x: i32, y: i32) {
+        self.down(x, y);
+        self.up(x, y);
+    }
+
+    fn key(&mut self, key: Key, ctrl: bool, shift: bool) {
+        let mods = Modifiers {
+            ctrl,
+            shift,
+            ..Modifiers::NONE
+        };
+        self.s
+            .handle(&mut self.w, Event::Key(KeyEvent::with(key, mods)));
+        self.s.frame().unwrap();
+    }
+
+    fn write(&mut self, text: &str) {
+        for c in text.chars() {
+            self.s.handle(&mut self.w, Event::Text(c.to_string()));
+        }
+        self.s.frame().unwrap();
+    }
+
+    fn chosen(&self) -> String {
+        self.s.selected_text().unwrap_or_default()
+    }
+
+    /// Which place the find bar shows, and of how many.
+    fn found(&self) -> (usize, usize) {
+        let c = self.s.finding().unwrap().count().unwrap();
+        (c.at, c.of)
+    }
+}
+
+const TWO: &str = "<p>one two <a href=x.html>three</a> four</p><p>five six</p>";
+
+#[test]
+fn text_is_selected_by_letter_word_and_paragraph_and_copied() {
+    let mut p = open("select", TWO);
+    // Ten px a letter: from before "two" on the first line to after "five" on the third.
+    p.drag((41, 10), (39, 50));
+    assert_eq!(p.w.cursor, Some(CursorShape::Text));
+    assert_eq!(p.chosen(), "two three four\n\nfive");
+    p.key(Key::Char('c'), true, false);
+    assert_eq!(p.w.clipboard, "two three four\n\nfive");
+    p.click(300, 200);
+    assert_eq!(p.chosen(), "");
+    p.click(55, 10);
+    p.click(55, 10);
+    assert_eq!(p.chosen(), "two");
+    p.click(55, 10);
+    assert_eq!(p.chosen(), "one two three four");
+    // By the word, on from a word.
+    p.click(300, 200);
+    p.click(300, 230);
+    p.click(55, 10);
+    p.down(55, 10);
+    p.pointer(5, 11, PointerKind::Move, false);
+    p.up(5, 11);
+    assert_eq!(p.chosen(), "one two");
+    p.pointer(65, 50, PointerKind::Down(Button::Primary), true);
+    p.up(65, 50);
+    assert_eq!(p.chosen(), "two three four\n\nfive six");
+    p.key(Key::Char('a'), true, false);
+    assert_eq!(p.chosen(), "one two three four\n\nfive six");
+    p.key(Key::Escape, false, false);
+    assert_eq!(p.chosen(), "");
+}
+
+#[test]
+fn a_link_is_followed_when_pressed_and_not_when_dragged_over() {
+    let mut p = open("link", TWO);
+    std::fs::write(
+        std::env::temp_dir().join(format!("px-reading-{}/x.html", std::process::id())),
+        "<title>there</title>",
+    )
+    .unwrap();
+    p.drag((86, 10), (126, 10));
+    assert_eq!((p.chosen().as_str(), p.s.history_len()), ("hree", 1));
+    p.click(85, 10);
+    assert_eq!(p.s.tab_titles(), ["there"]);
+}
+
+#[test]
+fn a_selection_is_shown_and_stays_when_the_page_is_laid_out_again() {
+    let mut p = open("again", TWO);
+    let before = p.s.frame().unwrap();
+    p.drag((14, 10), (30, 10));
+    let after = p.s.frame().unwrap();
+    assert!(before.pixels != after.pixels);
+    p.s.handle(&mut p.w, Event::Resize(Size::new(600, 500)));
+    p.s.frame().unwrap();
+    assert_eq!(p.chosen(), "ne");
+}
+
+#[test]
+fn holding_the_pointer_below_the_page_scrolls_on() {
+    let mut p = open("long", &"<p>word</p>".repeat(100));
+    p.down(6, 10);
+    let v = p.s.view();
+    p.pointer(20, v.h + 60, PointerKind::Move, false);
+    let first = p.chosen().len();
+    for _ in 0..5 {
+        assert!(p.s.poll(&mut p.w).is_some());
+    }
+    assert!(p.s.scroll() >= 100, "{}", p.s.scroll());
+    assert!(p.chosen().len() > first);
+    p.up(20, v.h + 60);
+    assert!(p.s.poll(&mut p.w).is_none());
+}
+
+#[test]
+fn a_word_is_found_shown_and_stepped_through() {
+    let body = format!(
+        "<p>Needle one</p>{}<p>a nee<b>dle</b> here</p><p>NEEDLE</p>",
+        "<p>hay</p>".repeat(60)
+    );
+    let mut p = open("find", &body);
+    let plain = p.s.frame().unwrap();
+    p.key(Key::Char('f'), true, false);
+    p.write("needle");
+    assert_eq!(p.found(), (1, 3));
+    assert!(plain.pixels != p.s.frame().unwrap().pixels);
+    p.key(Key::Enter, false, false);
+    assert_eq!(p.found(), (2, 3));
+    let there = p.s.scroll();
+    assert!(there > 1500, "{there}");
+    p.key(Key::F(3), false, false);
+    p.key(Key::F(3), false, false);
+    assert_eq!((p.found(), p.s.scroll()), ((1, 3), 0), "round the end");
+    p.key(Key::Enter, false, true);
+    assert_eq!(p.found(), (3, 3));
+    // More letters stay with the place while it still fits.
+    p.key(Key::Char('a'), true, false);
+    p.write("hay");
+    assert_eq!(p.found().1, 60);
+    p.write("stack");
+    assert_eq!(p.found(), (0, 0));
+    p.key(Key::Char('a'), true, false);
+    p.write("needle h");
+    assert_eq!(p.found(), (1, 1));
+    // Closing leaves what was shown selected, and the keys to the page.
+    p.key(Key::Escape, false, false);
+    assert!(p.s.finding().is_none());
+    assert_eq!(p.chosen(), "needle h");
+    p.key(Key::Home, false, false);
+    assert_eq!(p.s.scroll(), 0);
+    // What is selected is what is looked for next.
+    p.key(Key::Char('f'), true, false);
+    assert_eq!(p.s.finding().unwrap().what, "needle h");
+}
+
+#[test]
+fn the_find_bar_takes_the_pointer_over_the_page() {
+    let mut p = open("bar", &"<p>word <a href=x.html>word</a></p>".repeat(40));
+    p.key(Key::Char('f'), true, false);
+    p.write("word");
+    let v = p.s.view();
+    // Its buttons, from the right: close, next, previous.
+    let button = |n: i32| (v.w - 14 - 9 - 28 * n + 14, 14 + 23);
+    let (x, y) = button(2);
+    p.click(x, y);
+    assert_eq!(p.found(), (2, 80));
+    let (x, y) = button(3);
+    p.click(x, y);
+    p.click(x, y);
+    assert_eq!(p.found(), (80, 80));
+    assert_eq!(p.chosen(), "", "nothing under it was pressed");
+    p.click(100, 300);
+    p.write("x");
+    assert_eq!(
+        p.s.finding().unwrap().what,
+        "word",
+        "the page has the keyboard"
+    );
+    let (x, y) = button(1);
+    p.click(x, y);
+    assert!(p.s.finding().is_none());
+}
+
+#[test]
+fn a_page_is_made_larger_and_keeps_its_place() {
+    let mut p = open(
+        "zoom",
+        &format!("{}<img>", "<p>one two three</p>".repeat(80)),
+    );
+    p.s.set_scroll(800);
+    p.key(Key::Char('+'), true, true);
+    assert_eq!((p.s.zoom(), p.s.words()), (110, Some("110%")));
+    assert_eq!(p.s.scroll(), 880);
+    p.key(Key::Char('='), true, false);
+    p.key(Key::Char('='), true, false);
+    assert_eq!((p.s.zoom(), p.s.scroll()), (150, 1200));
+    // A letter is 15 px wide now.
+    p.s.set_scroll(0);
+    p.drag((20, 15), (45, 15));
+    assert_eq!(p.chosen(), "ne");
+    p.key(Key::Char('0'), true, false);
+    assert_eq!(p.s.zoom(), 100);
+    let v = p.s.view();
+    let mut wheel = WheelEvent::new(v.x + 5, v.y + 5, 0, 40);
+    wheel.mods.ctrl = true;
+    p.s.handle(&mut p.w, Event::Wheel(wheel));
+    assert_eq!((p.s.zoom(), p.s.scroll()), (90, 0));
+    for _ in 0..20 {
+        p.key(Key::Char('-'), true, false);
+    }
+    assert_eq!(p.s.zoom(), 30);
+}
+
+#[test]
+fn the_menu_opens_runs_and_closes() {
+    let mut p = open("menu", TWO);
+    let button = Point { x: 900 - 39, y: 66 };
+    let press = |p: &mut Window, at: Point| {
+        for kind in [
+            PointerKind::Move,
+            PointerKind::Down(Button::Primary),
+            PointerKind::Up(Button::Primary),
+        ] {
+            p.s.handle(
+                &mut p.w,
+                Event::Pointer(PointerEvent::new(at.x, at.y, kind)),
+            );
+        }
+        p.s.frame().unwrap()
+    };
+    let before = p.s.frame().unwrap();
+    assert!(before.pixels != press(&mut p, button).pixels);
+    // Beside it closes it and does nothing else.
+    press(&mut p, Point { x: 85, y: 102 });
+    assert_eq!(p.s.tab_titles(), ["menu"]);
+    // By the keyboard: the third thing that can be taken is the size.
+    press(&mut p, button);
+    for _ in 0..3 {
+        p.key(Key::Down, false, false);
+    }
+    p.key(Key::Right, false, false);
+    assert_eq!(p.s.zoom(), 110);
+    p.key(Key::Left, false, false);
+    p.key(Key::Up, false, false);
+    p.key(Key::Enter, false, false);
+    p.write("two");
+    assert_eq!(p.found(), (1, 1));
+    press(&mut p, button);
+    p.key(Key::Down, false, false);
+    p.key(Key::Enter, false, false);
+    assert_eq!(p.s.tab_titles().len(), 2);
+    p.s.apply(AppRequest::Back);
+}
+
+#[test]
+fn a_press_in_a_field_is_about_the_field() {
+    let mut p = open("field", "<p>one two</p><input value=held>");
+    p.drag((14, 10), (30, 10));
+    assert_eq!(p.chosen(), "ne");
+    p.click(12, 312);
+    assert_eq!(p.chosen(), "");
+    p.key(Key::Char('a'), true, false);
+    p.key(Key::Char('c'), true, false);
+    assert_eq!(p.w.clipboard, "held");
+}

@@ -1,0 +1,494 @@
+//! The text of a page as a reader has it: one string, in reading order, and where each
+//! piece of it is.
+//!
+//! Selecting, copying and finding all speak of ranges of that string, in bytes. It
+//! depends on the document and its style, and not on where lines break, so a range keeps
+//! its meaning when the window is resized or the page is laid out again.
+//!
+//! What is between boxes is what HTML's `innerText` puts there: a line break around a
+//! block, an empty line around a paragraph, a tab between the cells of a row. Text inside
+//! an inline-block is where the inline-block is. The insides of form controls and
+//! pictures are not text of the page.
+//!
+//! [`Piece`]s are what can be shown of it: the part of one line that is one stretch of
+//! the string, with the place of each character on it.
+
+use std::cell::OnceCell;
+use std::collections::BTreeMap;
+use std::ops::Range;
+
+use px_dom::{Arena, NodeId};
+
+use crate::fragment::{FragmentId, FragmentKind, FragmentTree};
+use crate::geom::Au;
+use crate::scroll::SpaceId;
+use crate::text::Slot;
+
+/// The room of one cluster on a line.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Cell {
+    /// Its first byte, in whatever text the line is of.
+    pub at: usize,
+    pub x0: Au,
+    pub x1: Au,
+    pub rtl: bool,
+}
+
+/// The cells of a line, left to right. `rtl` is the direction of one that has no
+/// neighbour to tell it by.
+pub(crate) fn cells_of(slots: &[Slot], rtl: bool) -> Vec<Cell> {
+    let mut cells: Vec<Cell> = Vec::with_capacity(slots.len());
+    for s in slots {
+        match cells.last_mut() {
+            // The glyphs of one cluster are one cell.
+            Some(c) if c.at == s.cluster => c.x1 = c.x1.max(s.x1),
+            _ => cells.push(Cell {
+                at: s.cluster,
+                x0: s.x0,
+                x1: s.x1,
+                rtl: false,
+            }),
+        }
+    }
+    for i in 0..cells.len() {
+        let (Some(a), b) = (cells.get(i).copied(), cells.get(i + 1).copied()) else {
+            continue;
+        };
+        let before = i.checked_sub(1).and_then(|p| cells.get(p)).copied();
+        let rtl = match (b, before) {
+            (Some(b), _) => b.at < a.at,
+            (None, Some(p)) => p.at > a.at,
+            (None, None) => rtl,
+        };
+        if let Some(c) = cells.get_mut(i) {
+            c.rtl = rtl;
+        }
+    }
+    cells
+}
+
+/// Where a caret before byte `at` stands among `cells`, or `None` where there are none.
+pub(crate) fn caret_in(cells: &[Cell], at: usize) -> Option<Au> {
+    let edge = |c: &Cell, before: bool| if before == c.rtl { c.x1 } else { c.x0 };
+    if let Some(c) = cells.iter().find(|c| c.at == at) {
+        return Some(edge(c, true));
+    }
+    // After the last character before it, or before the first of all.
+    let last = cells.iter().filter(|c| c.at < at).max_by_key(|c| c.at);
+    match last {
+        Some(c) => Some(edge(c, false)),
+        None => cells.iter().min_by_key(|c| c.at).map(|c| edge(c, true)),
+    }
+}
+
+/// What a line fragment keeps of the text it shows.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct LineText {
+    /// The text of its paragraph, an index into [`FragmentTree`]'s.
+    pub paragraph: usize,
+    /// Its bytes of it, up to the start of the next line.
+    pub start: usize,
+    pub next: usize,
+    pub cells: Vec<Cell>,
+    /// The inline-blocks on it: where each is in the text, and its box.
+    pub atomics: Vec<(usize, FragmentId)>,
+}
+
+/// A stretch of the text on one line.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Piece {
+    pub range: Range<usize>,
+    /// The line it is on.
+    pub line: FragmentId,
+    /// The line, unscrolled: `x` is what the cells are measured from.
+    pub x: Au,
+    pub y: Au,
+    pub height: Au,
+    pub space: SpaceId,
+    /// The element whose block the line is in.
+    pub node: Option<NodeId>,
+    cells: Vec<Cell>,
+}
+
+impl Piece {
+    /// The left and right edge of what is shown of it.
+    #[must_use]
+    pub fn span(&self) -> (Au, Au) {
+        let left = self.cells.iter().map(|c| c.x0).min().unwrap_or(Au(0));
+        let right = self.cells.iter().map(|c| c.x1).max().unwrap_or(left);
+        (self.x + left, self.x + right)
+    }
+
+    /// The place for a caret nearest to `x`.
+    #[must_use]
+    pub fn at(&self, x: Au) -> usize {
+        let x = x - self.x;
+        let far = |at: usize| caret_in(&self.cells, at).map(|c| if c < x { x - c } else { c - x });
+        self.cells
+            .iter()
+            .map(|c| c.at)
+            .chain([self.end()])
+            .filter_map(|at| Some((far(at)?, at)))
+            .min()
+            .map_or(self.range.start, |(_, at)| at)
+    }
+
+    /// After its last character that is shown.
+    fn end(&self) -> usize {
+        self.range.end
+    }
+
+    /// The left and right edges of the parts of it that are in `range`.
+    #[must_use]
+    pub fn boxes(&self, range: &Range<usize>) -> Vec<(Au, Au)> {
+        let mut out: Vec<(Au, Au)> = Vec::new();
+        for c in self.cells.iter().filter(|c| range.contains(&c.at)) {
+            let (x0, x1) = (self.x + c.x0, self.x + c.x1);
+            match out.last_mut() {
+                Some(last) if last.1 == x0 => last.1 = x1,
+                _ => out.push((x0, x1)),
+            }
+        }
+        out
+    }
+}
+
+/// How two stretches of text are kept apart, weakest first.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Gap {
+    None,
+    Tab,
+    Line,
+    Blank,
+}
+
+/// The text of a page. See the module documentation.
+#[derive(Clone, Debug, Default)]
+pub struct PageText {
+    text: String,
+    pieces: Vec<Piece>,
+    lines: BTreeMap<FragmentId, Vec<usize>>,
+    folded: OnceCell<Folded>,
+}
+
+/// The text as it is searched: lower case, any white space one space. With the byte of
+/// the text that each byte of it came from.
+#[derive(Clone, Debug, Default)]
+struct Folded {
+    text: String,
+    from: Vec<usize>,
+}
+
+fn fold(text: &str) -> Folded {
+    let mut out = Folded::default();
+    let mut put = |c: char, at: usize| {
+        out.text.push(c);
+        out.from.extend(std::iter::repeat_n(at, c.len_utf8()));
+    };
+    let mut space = false;
+    for (at, c) in text.char_indices() {
+        if c.is_whitespace() {
+            if !space {
+                put(' ', at);
+            }
+            space = true;
+            continue;
+        }
+        // A place a word may be broken is no part of the word.
+        if matches!(c, '\u{ad}' | '\u{200b}'..='\u{200d}' | '\u{feff}') {
+            continue;
+        }
+        space = false;
+        match c {
+            '\u{2018}' | '\u{2019}' => put('\'', at),
+            '\u{201c}' | '\u{201d}' => put('"', at),
+            _ => c.to_lowercase().for_each(|c| put(c, at)),
+        }
+    }
+    out.from.push(text.len());
+    out
+}
+
+/// What there is to do next, as the tree is read.
+enum Task {
+    /// A box, with the breaks around it if it is a block.
+    Open(FragmentId),
+    /// What is in an inline-block, which is not a block to the text around it.
+    Inside(FragmentId),
+    /// A block ended.
+    Close(Gap),
+    /// A stretch of a line's paragraph.
+    Text(FragmentId, Range<usize>, Option<NodeId>),
+}
+
+impl PageText {
+    /// The text of the page that `tree` lays out.
+    #[must_use]
+    pub fn read(arena: &Arena, tree: &FragmentTree) -> PageText {
+        let mut out = PageText::default();
+        let mut gap = Gap::None;
+        let mut tasks: Vec<(Task, Option<NodeId>)> = tree
+            .root()
+            .map(|r| (Task::Open(r), None))
+            .into_iter()
+            .collect();
+        while let Some((task, block)) = tasks.pop() {
+            let id = match task {
+                Task::Close(g) => {
+                    gap = gap.max(g);
+                    continue;
+                }
+                Task::Text(line, range, block) => {
+                    out.add(tree, line, range, block, &mut gap);
+                    continue;
+                }
+                Task::Open(id) | Task::Inside(id) => id,
+            };
+            let Some(f) = tree.get(id) else { continue };
+            if f.kind == FragmentKind::Line {
+                let Some(t) = tree.line_text(id) else {
+                    continue;
+                };
+                let mut parts = Vec::new();
+                let mut from = t.start;
+                for (at, inner) in &t.atomics {
+                    parts.push((Task::Text(id, from..*at, block), block));
+                    parts.push((Task::Inside(*inner), block));
+                    from = at + crate::text::OBJECT.len_utf8();
+                }
+                parts.push((Task::Text(id, from..t.next, block), block));
+                tasks.extend(parts.into_iter().rev());
+                continue;
+            }
+            if matches!(f.kind, FragmentKind::Inline { .. }) {
+                continue;
+            }
+            let block = f.node.or(block);
+            if matches!(task, Task::Open(_)) && f.kind == FragmentKind::Block {
+                let around = f.node.map_or(Gap::Line, |n| gap_around(arena, n));
+                gap = gap.max(around);
+                tasks.push((Task::Close(around), block));
+            }
+            for kid in tree.children(id).iter().rev() {
+                tasks.push((Task::Open(*kid), block));
+            }
+        }
+        out
+    }
+
+    fn add(
+        &mut self,
+        tree: &FragmentTree,
+        line: FragmentId,
+        range: Range<usize>,
+        node: Option<NodeId>,
+        gap: &mut Gap,
+    ) {
+        let (Some(f), Some(t)) = (tree.get(line), tree.line_text(line)) else {
+            return;
+        };
+        let Some(text) = tree
+            .paragraph(t.paragraph)
+            .and_then(|p| p.get(range.clone()))
+            .filter(|s| !s.is_empty())
+        else {
+            return;
+        };
+        if !self.text.is_empty() {
+            self.text.push_str(match gap {
+                Gap::None => "",
+                Gap::Tab => "\t",
+                Gap::Line => "\n",
+                Gap::Blank => "\n\n",
+            });
+        }
+        *gap = Gap::None;
+        let start = self.text.len();
+        // The line break it may end in is one kind here: `<br>` is another in a paragraph.
+        let shown = text.trim_end_matches(['\n', '\r', '\u{2028}', '\u{2029}']);
+        self.text.push_str(shown);
+        if shown.len() < text.len() {
+            self.text.push('\n');
+        }
+        let cells: Vec<Cell> = t
+            .cells
+            .iter()
+            .filter(|c| range.contains(&c.at))
+            .map(|c| Cell {
+                at: c.at - range.start + start,
+                ..*c
+            })
+            .collect();
+        self.lines.entry(line).or_default().push(self.pieces.len());
+        self.pieces.push(Piece {
+            range: start..start + shown.len(),
+            line,
+            x: f.inline_offset,
+            y: f.block_offset,
+            height: f.size.block,
+            space: tree.scroll().space_of(line),
+            node,
+            cells,
+        });
+    }
+
+    /// All of it.
+    #[must_use]
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+
+    /// Its pieces, in reading order.
+    #[must_use]
+    pub fn pieces(&self) -> &[Piece] {
+        &self.pieces
+    }
+
+    /// The pieces on a line.
+    pub fn on_line(&self, line: FragmentId) -> impl Iterator<Item = &Piece> {
+        self.lines
+            .get(&line)
+            .into_iter()
+            .flatten()
+            .filter_map(|i| self.pieces.get(*i))
+    }
+
+    /// The byte of the text nearest to a point, among the pieces that `among` takes.
+    /// `moved` says how far a piece is from where it is laid out.
+    #[must_use]
+    pub fn nearest(
+        &self,
+        (x, y): (Au, Au),
+        moved: &dyn Fn(SpaceId) -> (Au, Au),
+        among: &dyn Fn(&Piece) -> bool,
+    ) -> Option<usize> {
+        let beyond = |v: Au, lo: Au, hi: Au| {
+            if v < lo {
+                lo - v
+            } else if v >= hi {
+                v - hi
+            } else {
+                Au(0)
+            }
+        };
+        self.pieces
+            .iter()
+            .filter(|p| !p.cells.is_empty() && among(p))
+            .map(|p| {
+                let (dx, dy) = moved(p.space);
+                let (left, right) = p.span();
+                // A line that is beside the point comes before any above or below it.
+                let far = (
+                    beyond(y - dy, p.y, p.y + p.height),
+                    beyond(x - dx, left, right),
+                );
+                (far, p, x - dx)
+            })
+            .min_by_key(|(far, ..)| *far)
+            .map(|(_, p, x)| p.at(x))
+    }
+
+    /// The word at a byte, or what is there in place of one.
+    #[must_use]
+    pub fn word_at(&self, at: usize) -> Range<usize> {
+        #[derive(PartialEq, Clone, Copy)]
+        enum Class {
+            Word,
+            Space,
+            Break,
+            Other,
+        }
+        let class = |c: char| match c {
+            '\n' | '\t' => Class::Break,
+            '\'' | '\u{2019}' | '_' => Class::Word,
+            c if c.is_alphanumeric() => Class::Word,
+            c if c.is_whitespace() => Class::Space,
+            _ => Class::Other,
+        };
+        let (Some(before), Some(after)) = (self.text.get(..at), self.text.get(at..)) else {
+            return at..at;
+        };
+        // At the end of a word the word is meant, and not what comes after it.
+        let right = after.chars().next().map(class);
+        let left = before.chars().next_back().map(class);
+        let Some(want) = (match (left, right) {
+            (Some(Class::Word), r) if r != Some(Class::Word) => Some(Class::Word),
+            (l, None | Some(Class::Break)) => l,
+            (_, r) => r,
+        }) else {
+            return at..at;
+        };
+        if want == Class::Break {
+            return at..at;
+        }
+        let run = |chars: &mut dyn Iterator<Item = char>| -> usize {
+            chars
+                .take_while(|c| class(*c) == want)
+                .map(char::len_utf8)
+                .sum()
+        };
+        at - run(&mut before.chars().rev())..at + run(&mut after.chars())
+    }
+
+    /// The paragraph at a byte: up to the line breaks around it.
+    #[must_use]
+    pub fn paragraph_at(&self, at: usize) -> Range<usize> {
+        let edge = ['\n', '\t'];
+        let from = self
+            .text
+            .get(..at)
+            .and_then(|s| s.rfind(edge))
+            .map_or(0, |i| i + 1);
+        let to = self
+            .text
+            .get(at..)
+            .and_then(|s| s.find(edge))
+            .map_or(self.text.len(), |i| at + i);
+        from..to
+    }
+
+    /// The text of a range as it is copied: without the places where a word may be
+    /// broken, and with common spaces.
+    #[must_use]
+    pub fn copied(&self, range: Range<usize>) -> String {
+        self.text
+            .get(range)
+            .unwrap_or("")
+            .chars()
+            .filter(|c| !matches!(c, '\u{ad}' | '\u{200b}'))
+            .map(|c| if c == '\u{a0}' { ' ' } else { c })
+            .collect()
+    }
+
+    /// Every place where `what` is, whatever the case and the white space, at most `most`
+    /// of them.
+    #[must_use]
+    pub fn find(&self, what: &str, most: usize) -> Vec<Range<usize>> {
+        let what = fold(what).text;
+        if what.trim().is_empty() {
+            return Vec::new();
+        }
+        let folded = self.folded.get_or_init(|| fold(&self.text));
+        folded
+            .text
+            .match_indices(&what)
+            .take(most)
+            .filter_map(|(i, m)| {
+                let from = *folded.from.get(i)?;
+                let last = *folded.from.get(i + m.len() - 1)?;
+                let end = last + self.text.get(last..)?.chars().next()?.len_utf8();
+                Some(from..end)
+            })
+            .collect()
+    }
+}
+
+/// What is between the box of an element and what is before and after it.
+fn gap_around(arena: &Arena, node: NodeId) -> Gap {
+    let name = arena.get(node).and_then(|n| n.element_name());
+    match name.map_or("", |n| n.local.as_ref()) {
+        "p" => Gap::Blank,
+        "td" | "th" => Gap::Tab,
+        _ => Gap::Line,
+    }
+}

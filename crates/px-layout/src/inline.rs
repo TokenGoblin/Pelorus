@@ -79,6 +79,7 @@ use style::properties::ComputedValues;
 use crate::block::Edges;
 use crate::fragment::{Fragment, FragmentId, FragmentKind, FragmentTree, RunDeco, TextRun};
 use crate::geom::{LogicalEdges, LogicalSize, px};
+use crate::prose::{LineText, cells_of};
 use crate::text::{
     self, Align, Atomic, Deco, Edge, OBJECT, Prepared, StyleRange, TextStyle, WhiteSpace,
 };
@@ -660,6 +661,8 @@ pub(crate) fn layout_lines(
     // Inline boxes that reach the current line, outermost first.
     let mut active: Vec<usize> = Vec::new();
     let mut next_box = 0usize;
+    // The text, kept once there is a line of it.
+    let mut paragraph: Option<usize> = None;
 
     while !prepared.is_done(from) {
         // The band is asked for with the strut's height: the line's own height is
@@ -957,6 +960,29 @@ pub(crate) fn layout_lines(
         if !kids.is_empty() {
             tree.set_children(fragment, &kids);
         }
+        let paragraph = *paragraph.get_or_insert_with(|| tree.add_paragraph(context.text));
+        let glyphs: Vec<text::Slot> = content
+            .slots
+            .iter()
+            .filter(|s| !s.atomic && cut.is_none_or(|c| s.x0 < c))
+            .copied()
+            .collect();
+        let rtl = content.runs.first().is_some_and(|r| r.rtl);
+        tree.set_line_text(
+            fragment,
+            LineText {
+                paragraph,
+                start: line.start,
+                next: line.next,
+                cells: cells_of(&glyphs, rtl),
+                atomics: specs
+                    .iter()
+                    .zip(infos)
+                    .filter(|(s, _)| s.offset >= line.start && s.offset < line.next)
+                    .map(|(s, i)| (s.offset, i.fragment))
+                    .collect(),
+            },
+        );
 
         lines.push(fragment);
         block_cursor += line_height;

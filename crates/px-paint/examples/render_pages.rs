@@ -343,8 +343,10 @@ fn render(root: &Path, path: &Path, dark: bool) -> Result<px_paint::Canvas, Stri
     .draw(
         &Default::default(),
         px_layout::geom::LogicalSize::new(px(WIDTH as i32), px(height as i32)),
-        &mut |list, slot| {
-            if let Some(c) = forms.get(slot.node) {
+        &mut |list, place| {
+            if let px_paint::scene::Place::Control(slot) = place
+                && let Some(c) = forms.get(slot.node)
+            {
                 px_paint::control::draw(list, slot, c, &Default::default());
             }
         },

@@ -17,9 +17,11 @@
 pub mod address;
 pub mod chrome;
 pub mod edit;
+pub mod find;
 pub mod geom;
 pub mod input;
 pub mod layout;
+pub mod menu;
 pub mod paint;
 pub mod platform;
 pub mod shape;

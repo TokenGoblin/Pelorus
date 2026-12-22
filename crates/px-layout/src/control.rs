@@ -24,6 +24,7 @@ use style::properties::ComputedValues;
 use style::values::computed::{Appearance, Size};
 
 use crate::geom::px;
+use crate::prose::{Cell, caret_in, cells_of};
 use crate::replaced::Inputs;
 use crate::text::{Align, LineContent, LineRun, Prepared, TextStyle, font_of};
 
@@ -263,15 +264,6 @@ pub struct FieldLine {
     /// The next line goes on without a line break between.
     wraps: bool,
 }
-
-#[derive(Clone, Copy, Debug)]
-struct Cell {
-    at: usize,
-    x0: Au,
-    x1: Au,
-    rtl: bool,
-}
-
 impl FieldText {
     /// `text` in a box `width` wide.
     #[must_use]
@@ -288,33 +280,7 @@ impl FieldText {
             l.content_end = end;
             let LineContent { runs, slots, .. } = prepared.line_runs(&l, Au(0), Au(0));
             let line_width = slots.iter().map(|s| s.x1).max().unwrap_or(Au(0));
-            let mut cells: Vec<Cell> = Vec::with_capacity(slots.len());
-            for s in &slots {
-                match cells.last_mut() {
-                    // The glyphs of one cluster are one cell.
-                    Some(c) if c.at == s.cluster => c.x1 = c.x1.max(s.x1),
-                    _ => cells.push(Cell {
-                        at: s.cluster,
-                        x0: s.x0,
-                        x1: s.x1,
-                        rtl: false,
-                    }),
-                }
-            }
-            for i in 0..cells.len() {
-                let (Some(a), b) = (cells.get(i).copied(), cells.get(i + 1).copied()) else {
-                    continue;
-                };
-                let before = i.checked_sub(1).and_then(|p| cells.get(p)).copied();
-                let rtl = match (b, before) {
-                    (Some(b), _) => b.at < a.at,
-                    (None, Some(p)) => p.at > a.at,
-                    (None, None) => runs.first().is_some_and(|r| r.rtl),
-                };
-                if let Some(c) = cells.get_mut(i) {
-                    c.rtl = rtl;
-                }
-            }
+            let cells = cells_of(&slots, runs.first().is_some_and(|r| r.rtl));
             lines.push(FieldLine {
                 start: l.start,
                 end,
@@ -427,17 +393,7 @@ impl FieldLine {
     }
 
     fn caret(&self, at: usize) -> Au {
-        let edge = |c: &Cell, before: bool| if before == c.rtl { c.x1 } else { c.x0 };
-        if let Some(c) = self.cells.iter().find(|c| c.at == at) {
-            return edge(c, true);
-        }
-        // After the last character before it.
-        let last = self.cells.iter().filter(|c| c.at < at).max_by_key(|c| c.at);
-        match last {
-            Some(c) => edge(c, false),
-            None if self.rtl => self.width,
-            None => Au(0),
-        }
+        caret_in(&self.cells, at).unwrap_or(if self.rtl { self.width } else { Au(0) })
     }
 
     fn byte_at(&self, x: Au) -> usize {

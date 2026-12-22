@@ -243,8 +243,24 @@ pub enum AppRequest {
         tab: TabId,
         to: usize,
     },
-    /// Open the overflow menu, anchored at this rectangle.
+    /// The overflow button: answer with what is in the menu ([`crate::Chrome::open_menu`]).
     OpenMenu(Rect),
+    /// Look for this in the page, as it is typed. Empty looks for nothing.
+    Find(String),
+    /// Go to the next place, or the one before.
+    FindStep {
+        back: bool,
+    },
+    FindClosed,
+    /// Make the page larger or smaller, or its own size again.
+    Zoom(ZoomStep),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ZoomStep {
+    In,
+    Out,
+    Reset,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

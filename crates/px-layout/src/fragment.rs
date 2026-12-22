@@ -278,6 +278,10 @@ pub struct FragmentTree {
     /// children do: a fragment that owned a `Vec` could not be `Copy`.
     glyphs: Vec<GlyphPos>,
     root: Option<FragmentId>,
+    /// The text of each paragraph, and each line's part of it, by line (see
+    /// [`crate::prose`]).
+    paragraphs: Vec<String>,
+    line_texts: std::collections::BTreeMap<FragmentId, crate::prose::LineText>,
     /// What scrolls with what (see [`crate::scroll`]).
     scroll: crate::scroll::ScrollTree,
 }
@@ -287,6 +291,24 @@ impl FragmentTree {
     #[must_use]
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Keep the text of a paragraph for the lines that are made of it.
+    pub(crate) fn add_paragraph(&mut self, text: &str) -> usize {
+        self.paragraphs.push(text.to_owned());
+        self.paragraphs.len() - 1
+    }
+
+    pub(crate) fn paragraph(&self, at: usize) -> Option<&str> {
+        self.paragraphs.get(at).map(String::as_str)
+    }
+
+    pub(crate) fn set_line_text(&mut self, line: FragmentId, text: crate::prose::LineText) {
+        self.line_texts.insert(line, text);
+    }
+
+    pub(crate) fn line_text(&self, line: FragmentId) -> Option<&crate::prose::LineText> {
+        self.line_texts.get(&line)
     }
 
     /// How many fragments the tree holds.
