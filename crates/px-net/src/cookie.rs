@@ -8,11 +8,13 @@
 //! real list rather than a heuristic about dot counts, which is the check
 //! browsers historically got wrong.
 //!
-//! **The jar is keyed by [`PartitionKey`]**, so a cookie set for `cdn.example`
-//! while the user is on `news.example` is not the same cookie as one set for
-//! `cdn.example` while they are on `other.example`. That is invariant 2, and
-//! without it a third party embedded on two sites can join them — which is the
-//! entire mechanism of third-party tracking.
+//! **The jar is partitioned by the top-level site of a [`PartitionKey`]**, so a
+//! cookie set for `cdn.example` while the user is on `news.example` is not the
+//! same cookie as one set for `cdn.example` while they are on `other.example`.
+//! That is invariant 2, and without it a third party embedded on two sites can
+//! join them — which is the entire mechanism of third-party tracking. *Inside* a
+//! partition a cookie goes where its own `Domain`, `Path`, `Secure` and
+//! `SameSite` say, over every host of it (ADR 054).
 //!
 //! # Everything here fails closed
 //!
@@ -21,15 +23,12 @@
 //! cookie. A cookie is not "mostly stored". The alternative — accept what we
 //! can and ignore the rest — is how a `Secure` flag gets dropped silently.
 //!
-//! # What is not here yet
-//!
-//! No `Expires` parsing: it needs a date parser for three legacy formats, and
-//! `Max-Age` covers the same ground with unambiguous syntax. A cookie carrying
-//! only `Expires` is treated as a session cookie, which is the safe direction —
-//! it is forgotten sooner than asked, never later.
+//! `Expires` is the exception, because its failure is already closed: a date that
+//! cannot be read makes a session cookie, forgotten sooner than asked and never
+//! later.
 
-use std::collections::HashMap;
-use std::time::{Duration, Instant};
+use std::collections::BTreeMap;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::partition::{Origin, PartitionKey};
 use crate::psl::PublicSuffixList;
@@ -37,11 +36,17 @@ use crate::psl::PublicSuffixList;
 /// Longest `Set-Cookie` header accepted, in bytes.
 const MAX_COOKIE_BYTES: usize = 4096;
 
-/// Most cookies stored per partition key.
+/// Most cookies stored for one domain in one partition.
+const MAX_PER_DOMAIN: usize = 50;
+
+/// Most cookies stored in one partition.
 ///
-/// Per key, not per host: partitioning multiplies the number of jars, so a cap
-/// that was reasonable unpartitioned is not the cap that matters now.
-const MAX_PER_KEY: usize = 50;
+/// Partitioning multiplies the number of jars, so a cap per domain alone would
+/// let one page with many third parties store without limit.
+const MAX_PER_SITE: usize = 600;
+
+/// The longest any cookie is kept (RFC 6265bis 5.5).
+const MAX_LIFETIME: Duration = Duration::from_secs(400 * 24 * 60 * 60);
 
 /// How a cookie restricts cross-site sending.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -81,6 +86,11 @@ pub enum Rejected {
     /// RFC 6265bis 5.7: otherwise a network attacker can plant or overwrite a
     /// cookie the site believes only TLS can write.
     InsecureOrigin,
+    /// A cookie set over plaintext would replace or shadow a `Secure` one.
+    ///
+    /// The same rule from the other side (RFC 6265bis 5.7, "leave Secure cookies
+    /// alone"): the attacker does not need the flag to be believed.
+    ShadowsSecure,
 }
 
 impl std::fmt::Display for Rejected {
@@ -97,6 +107,7 @@ impl std::fmt::Display for Rejected {
             Self::PrefixViolation(which) => write!(f, "{which}"),
             Self::JarFull => write!(f, "this partition already holds the maximum cookies"),
             Self::InsecureOrigin => write!(f, "a Secure cookie cannot be set over plaintext"),
+            Self::ShadowsSecure => write!(f, "plaintext cannot replace a Secure cookie"),
         }
     }
 }
@@ -136,15 +147,7 @@ impl Cookie {
     /// be tested through three other layers is one that gets tested loosely.
     pub fn matches_host(&self, host: &str) -> bool {
         let host = host.to_ascii_lowercase();
-        if host == self.domain {
-            return true;
-        }
-        if self.host_only {
-            return false;
-        }
-        host.strip_suffix(&self.domain)
-            .and_then(|prefix| prefix.strip_suffix('.'))
-            .is_some_and(|prefix| !prefix.is_empty())
+        host == self.domain || (!self.host_only && is_under(&host, &self.domain))
     }
 
     /// Whether this cookie applies to `path`, per the RFC 6265 rule.
@@ -163,10 +166,17 @@ impl Cookie {
     }
 }
 
-/// Cookies, partitioned.
+/// Whether `host` is a subdomain of `domain`, by whole labels.
+fn is_under(host: &str, domain: &str) -> bool {
+    host.strip_suffix(domain)
+        .and_then(|prefix| prefix.strip_suffix('.'))
+        .is_some_and(|prefix| !prefix.is_empty())
+}
+
+/// Cookies, partitioned by the top-level site of the key.
 #[derive(Debug, Default)]
 pub struct Jar {
-    by_partition: HashMap<PartitionKey, Vec<Cookie>>,
+    by_site: BTreeMap<String, Vec<Cookie>>,
 }
 
 impl Jar {
@@ -188,7 +198,22 @@ impl Jar {
     ) -> Result<(), Rejected> {
         let cookie = parse(psl, key.origin(), header)?;
 
-        let jar = self.by_partition.entry(key.clone()).or_default();
+        let jar = self
+            .by_site
+            .entry(key.top_level_site().to_owned())
+            .or_default();
+        if !key.origin().is_secure()
+            && jar.iter().any(|stored| {
+                stored.secure
+                    && stored.name == cookie.name
+                    && (stored.domain == cookie.domain
+                        || is_under(&stored.domain, &cookie.domain)
+                        || is_under(&cookie.domain, &stored.domain))
+                    && stored.matches_path(&cookie.path)
+            })
+        {
+            return Err(Rejected::ShadowsSecure);
+        }
         // Replacing an existing cookie is not "adding one", so the cap is
         // checked after the replacement is accounted for.
         if let Some(slot) = jar.iter_mut().find(|stored| {
@@ -199,7 +224,10 @@ impl Jar {
             *slot = cookie;
             return Ok(());
         }
-        if jar.len() >= MAX_PER_KEY {
+        let now = Instant::now();
+        jar.retain(|stored| !stored.is_expired(now));
+        let alike = jar.iter().filter(|c| c.domain == cookie.domain).count();
+        if alike >= MAX_PER_DOMAIN || jar.len() >= MAX_PER_SITE {
             return Err(Rejected::JarFull);
         }
         jar.push(cookie);
@@ -214,7 +242,7 @@ impl Jar {
     pub fn cookies_for(&self, key: &PartitionKey, path: &str, cross_site: bool) -> Vec<&Cookie> {
         let now = Instant::now();
         let origin = key.origin();
-        let Some(jar) = self.by_partition.get(key) else {
+        let Some(jar) = self.by_site.get(key.top_level_site()) else {
             return Vec::new();
         };
 
@@ -238,14 +266,21 @@ impl Jar {
         matching
     }
 
-    /// Drop everything stored for one partition.
+    /// Every cookie of the partition `key` is in, for whoever keeps them.
+    pub fn partition(&self, key: &PartitionKey) -> &[Cookie] {
+        self.by_site
+            .get(key.top_level_site())
+            .map_or(&[], Vec::as_slice)
+    }
+
+    /// Drop everything stored for the partition `key` is in.
     pub fn forget(&mut self, key: &PartitionKey) {
-        self.by_partition.remove(key);
+        self.by_site.remove(key.top_level_site());
     }
 
     /// How many cookies are stored in total.
     pub fn len(&self) -> usize {
-        self.by_partition.values().map(Vec::len).sum()
+        self.by_site.values().map(Vec::len).sum()
     }
 
     /// Whether the jar holds nothing.
@@ -256,10 +291,10 @@ impl Jar {
     /// Drop expired cookies.
     pub fn expire(&mut self) {
         let now = Instant::now();
-        for jar in self.by_partition.values_mut() {
+        for jar in self.by_site.values_mut() {
             jar.retain(|cookie| !cookie.is_expired(now));
         }
-        self.by_partition.retain(|_, jar| !jar.is_empty());
+        self.by_site.retain(|_, jar| !jar.is_empty());
     }
 }
 
@@ -284,6 +319,7 @@ pub fn parse(psl: &PublicSuffixList, origin: &Origin, header: &str) -> Result<Co
     let mut http_only = false;
     let mut same_site = SameSite::Lax;
     let mut max_age: Option<i64> = None;
+    let mut expires: Option<i64> = None;
 
     for attribute in parts {
         let attribute = attribute.trim();
@@ -325,8 +361,8 @@ pub fn parse(psl: &PublicSuffixList, origin: &Origin, header: &str) -> Result<Co
             "max-age" => {
                 max_age = Some(val.parse().map_err(|_| Rejected::BadAttribute("Max-Age"))?);
             }
-            // Expires is accepted and ignored; see the module docs. Unknown
-            // attributes are ignored, which the RFC requires.
+            "expires" => expires = parse_date(val).or(expires),
+            // Unknown attributes are ignored, which the RFC requires.
             _ => {}
         }
     }
@@ -369,6 +405,11 @@ pub fn parse(psl: &PublicSuffixList, origin: &Origin, header: &str) -> Result<Co
 
     let host = origin.host().to_ascii_lowercase();
     let (domain, host_only) = match domain {
+        // A host that is a site by itself has nothing to widen a cookie to (RFC
+        // 6265bis 5.7): an address, `localhost`, a public suffix.
+        Some(requested) if requested == host && psl.registrable_domain(&host).is_none() => {
+            (host, true)
+        }
         Some(requested) => {
             // The supercookie check, against the real list. A cookie for a
             // public suffix would be readable and writable by every site under
@@ -378,12 +419,7 @@ pub fn parse(psl: &PublicSuffixList, origin: &Origin, header: &str) -> Result<Co
             }
             // And it must cover the host that sent it: a site may widen a
             // cookie to its own parent domain, never to somebody else's.
-            if host != requested
-                && !host
-                    .strip_suffix(&requested)
-                    .and_then(|prefix| prefix.strip_suffix('.'))
-                    .is_some_and(|prefix| !prefix.is_empty())
-            {
+            if host != requested && !is_under(&host, &requested) {
                 return Err(Rejected::DomainMismatch);
             }
             (requested, false)
@@ -392,14 +428,17 @@ pub fn parse(psl: &PublicSuffixList, origin: &Origin, header: &str) -> Result<Co
         None => (host, true),
     };
 
-    let expires_at = match max_age {
+    // `Max-Age` wins over `Expires` (RFC 6265bis 5.7).
+    let lifetime = max_age.or_else(|| expires.map(|at| at.saturating_sub(unix_now())));
+    let expires_at = match lifetime {
         // A non-positive Max-Age is the documented way to delete a cookie, and
         // it is represented as one that has already expired rather than as a
         // special case the storage layer has to know about.
         Some(seconds) if seconds <= 0 => Some(Instant::now()),
-        Some(seconds) => u64::try_from(seconds)
-            .ok()
-            .and_then(|seconds| Instant::now().checked_add(Duration::from_secs(seconds))),
+        Some(seconds) => {
+            let asked = Duration::from_secs(seconds.unsigned_abs());
+            Instant::now().checked_add(asked.min(MAX_LIFETIME))
+        }
         None => None,
     };
 
@@ -414,4 +453,146 @@ pub fn parse(psl: &PublicSuffixList, origin: &Origin, header: &str) -> Result<Co
         same_site,
         expires_at,
     })
+}
+
+/// The wall clock, in seconds since 1970.
+fn unix_now() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .ok()
+        .and_then(|d| i64::try_from(d.as_secs()).ok())
+        .unwrap_or(0)
+}
+
+/// A cookie date (RFC 6265 5.1.1), in seconds since 1970: the one algorithm that reads
+/// every form servers send, by looking for a time, a day, a month and a year among
+/// the words and ignoring the rest, time zone included.
+fn parse_date(text: &str) -> Option<i64> {
+    let delimiter =
+        |b: u8| matches!(b, 0x09 | 0x20..=0x2F | 0x3B..=0x40 | 0x5B..=0x60 | 0x7B..=0x7E);
+    let (mut time, mut day, mut month, mut year) = (None, None, None, None);
+    for word in text.as_bytes().split(|b| delimiter(*b)) {
+        if word.is_empty() {
+            continue;
+        }
+        if time.is_none()
+            && let Some(t) = clock_time(word)
+        {
+            time = Some(t);
+        } else if day.is_none()
+            && let Some(d) = leading_number(word, 1, 2)
+        {
+            day = Some(d);
+        } else if month.is_none()
+            && let Some(m) = month_of(word)
+        {
+            month = Some(m);
+        } else if year.is_none()
+            && let Some(y) = leading_number(word, 2, 4)
+        {
+            year = Some(y);
+        }
+    }
+    let ((h, m, s), day, month) = (time?, day?, month?);
+    let year = match year? {
+        y @ 70..=99 => y + 1900,
+        y @ 0..=69 => y + 2000,
+        y => y,
+    };
+    if !(1..=31).contains(&day) || year < 1601 || h > 23 || m > 59 || s > 59 {
+        return None;
+    }
+    let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+    let longest = match month {
+        4 | 6 | 9 | 11 => 30,
+        2 if leap => 29,
+        2 => 28,
+        _ => 31,
+    };
+    (day <= longest).then(|| days_from_1970(year, month, day) * 86_400 + h * 3600 + m * 60 + s)
+}
+
+/// The number at the start of `word`, `least` to `most` digits long and not followed by
+/// another digit.
+fn leading_number(word: &[u8], least: usize, most: usize) -> Option<i64> {
+    let digits = word.iter().take_while(|b| b.is_ascii_digit()).count();
+    if digits < least || digits > most {
+        return None;
+    }
+    std::str::from_utf8(word.get(..digits)?).ok()?.parse().ok()
+}
+
+fn clock_time(word: &[u8]) -> Option<(i64, i64, i64)> {
+    let mut parts = word.splitn(3, |b| *b == b':');
+    let whole = |p: &[u8]| leading_number(p, 1, 2).filter(|_| p.iter().all(u8::is_ascii_digit));
+    let (h, m) = (whole(parts.next()?)?, whole(parts.next()?)?);
+    Some((h, m, leading_number(parts.next()?, 1, 2)?))
+}
+
+fn month_of(word: &[u8]) -> Option<i64> {
+    const NAMES: [&[u8]; 12] = [
+        b"jan", b"feb", b"mar", b"apr", b"may", b"jun", b"jul", b"aug", b"sep", b"oct", b"nov",
+        b"dec",
+    ];
+    let start = word.get(..3)?;
+    let i = NAMES.iter().position(|n| start.eq_ignore_ascii_case(n))?;
+    i64::try_from(i + 1).ok()
+}
+
+/// Days from 1 January 1970 to a date of the Gregorian calendar.
+fn days_from_1970(year: i64, month: i64, day: i64) -> i64 {
+    // Counted from 1 March, so that the leap day is a year's last.
+    let y = if month <= 2 { year - 1 } else { year };
+    let from_march = (month + 9) % 12;
+    let day_of_year = (153 * from_march + 2) / 5 + day - 1;
+    365 * y + y.div_euclid(4) - y.div_euclid(100) + y.div_euclid(400) + day_of_year - 719_468
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dates_in_every_form_servers_send() {
+        // `date -u -d ... +%s`
+        let want = Some(1_445_412_480);
+        for text in [
+            "Wed, 21 Oct 2015 07:28:00 GMT",
+            "Wednesday, 21-Oct-15 07:28:00 GMT",
+            "Wed Oct 21 07:28:00 2015",
+            "Wed, 21-Oct-2015 07:28:00 GMT",
+            "21 oct 2015 7:28:0",
+        ] {
+            assert_eq!(parse_date(text), want, "{text}");
+        }
+        assert_eq!(parse_date("Thu, 01 Jan 1970 00:00:00 GMT"), Some(0));
+        assert_eq!(parse_date("Thu, 01-Jan-70 00:00:01 GMT"), Some(1));
+        assert_eq!(
+            parse_date("Thu, 29 Feb 2024 12:00:00 GMT"),
+            Some(1_709_208_000)
+        );
+        assert_eq!(parse_date("Tue, 19 Jan 2038 03:14:08 GMT"), Some(1 << 31));
+        assert_eq!(
+            parse_date("Fri, 31 Dec 9999 23:59:59 GMT"),
+            Some(253_402_300_799)
+        );
+    }
+
+    #[test]
+    fn what_is_no_date() {
+        for text in [
+            "",
+            "0",
+            "-1",
+            "Wed, 21 Oct 2015",
+            "Oct 2015 07:28:00",
+            "Wed, 21 Oct 2015 24:00:00 GMT",
+            "Thu, 29 Feb 2023 12:00:00 GMT",
+            "Wed, 21 Foo 2015 07:28:00 GMT",
+            "Wed, 21 Oct 1600 07:28:00 GMT",
+            "Wed, 21 Oct 20155 07:28:00 GMT",
+        ] {
+            assert_eq!(parse_date(text), None, "{text}");
+        }
+    }
 }

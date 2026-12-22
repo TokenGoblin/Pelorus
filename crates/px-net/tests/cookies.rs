@@ -217,13 +217,10 @@ fn cookies_do_not_match_across_a_label_boundary() {
         .expect("stored");
 
     let sub = key(&psl, "example.com", "shop.example.com").expect("key");
-    assert_eq!(
-        jar.cookies_for(&sub, "/", false).len(),
-        0,
-        "a different destination origin is a different partition key entirely"
-    );
+    assert_eq!(jar.cookies_for(&sub, "/", false).len(), 1, "a subdomain");
+    let near = key(&psl, "example.com", "notexample.com").expect("key");
+    assert_eq!(jar.cookies_for(&near, "/", false).len(), 0, "another site");
 
-    // Within one key, the host rule itself is what is under test.
     let cookies = jar.cookies_for(&parent, "/", false);
     assert_eq!(cookies.len(), 1);
     assert!(

@@ -129,13 +129,19 @@ impl PartitionKey {
     /// Derive a key for `origin`, loaded on behalf of the page at
     /// `top_level_host`.
     ///
-    /// Returns `None` when the top-level host has no registrable domain — an
-    /// IP literal, a bare public suffix, something malformed. **Every caller
-    /// must treat that as "this request cannot be made"** rather than falling
-    /// back to an unpartitioned path. The fallback is the hole; there is no
-    /// API here that offers one.
+    /// A host with no registrable domain — an address, `localhost`, a machine's
+    /// name on the home network, a bare public suffix — is a site by itself
+    /// (HTML, "obtain a site"; ADR 054). That is the narrowest partition there
+    /// is, shared with nothing.
+    ///
+    /// Returns `None` when the top-level host is malformed. **Every caller must
+    /// treat that as "this request cannot be made"** rather than falling back to
+    /// an unpartitioned path. The fallback is the hole; there is no API here that
+    /// offers one.
     pub fn new(psl: &PublicSuffixList, top_level_host: &str, origin: Origin) -> Option<Self> {
-        let top_level_site = psl.registrable_domain(top_level_host)?;
+        // `Origin` is what knows which hosts are well formed.
+        let top = Origin::new("https", top_level_host, 443)?.host;
+        let top_level_site = psl.registrable_domain(&top).unwrap_or(top);
         Some(Self {
             top_level_site,
             origin,

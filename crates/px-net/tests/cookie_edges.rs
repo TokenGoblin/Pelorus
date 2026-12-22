@@ -49,16 +49,28 @@ fn net_cookie_without_max_age_is_a_session_cookie() {
     assert_eq!(parse(&psl, &from, "a=1").expect("c").expires_at, None);
 }
 
-/// Expires is documented as unparsed. It must never turn a cookie into a
-/// persistent one, and it must not override Max-Age (6265bis 5.6.2: Max-Age
-/// takes precedence).
+/// `Expires` makes a cookie persistent, 400 days at most (6265bis 5.5), a date gone by
+/// deletes it, one that cannot be read is no date, and `Max-Age` wins (5.7).
 #[test]
-fn net_cookie_expires_never_makes_a_cookie_persistent_and_max_age_wins() {
+fn net_cookie_expires_sets_a_lifetime_and_max_age_wins() {
     let psl = psl().expect("psl");
     let from = origin("example.com").expect("origin");
-    let only_expires =
-        parse(&psl, &from, "a=1; Expires=Wed, 21 Oct 2099 07:28:00 GMT").expect("cookie");
-    assert_eq!(only_expires.expires_at, None);
+    let lasts = |header: &str| {
+        let cookie = parse(&psl, &from, header).expect("cookie");
+        cookie
+            .expires_at
+            .map(|at| at.saturating_duration_since(Instant::now()).as_secs())
+    };
+    let longest = 400 * 24 * 60 * 60;
+    for far in [
+        "Expires=Wed, 21 Oct 2099 07:28:00 GMT",
+        "Max-Age=99999999999",
+    ] {
+        let secs = lasts(&format!("a=1; {far}")).expect("persistent");
+        assert!((longest - 5..=longest).contains(&secs), "{far}: {secs}");
+    }
+    assert_eq!(lasts("a=1; Expires=Thu, 01 Jan 1970 00:00:00 GMT"), Some(0));
+    assert_eq!(lasts("a=1; Expires=soon"), None);
 
     let both = parse(
         &psl,
@@ -575,9 +587,8 @@ fn net_cookie_forget_only_drops_one_partition() {
 }
 
 #[test]
-fn net_cookie_a_domain_cookie_is_not_sent_to_a_sibling_partition_host() {
-    // Same top-level, different destination host: different partition key, so
-    // nothing is shared even though the Domain would textually match.
+fn net_cookie_a_domain_cookie_reaches_the_sites_other_hosts() {
+    // One partition, two hosts (ADR 054): `Domain` says which cookies they share.
     let psl = psl().expect("psl");
     let www =
         PartitionKey::new(&psl, "example.com", origin("www.example.com").expect("o")).expect("key");
@@ -586,6 +597,77 @@ fn net_cookie_a_domain_cookie_is_not_sent_to_a_sibling_partition_host() {
     let mut jar = Jar::new();
     jar.store(&psl, &www, "a=1; Domain=example.com")
         .expect("stored");
-    assert!(jar.cookies_for(&api, "/", false).is_empty());
-    assert_eq!(jar.cookies_for(&www, "/", false).len(), 1);
+    jar.store(&psl, &www, "own=1").expect("stored");
+    let names = |k| -> Vec<&str> {
+        let all = jar.cookies_for(k, "/", false);
+        all.iter().map(|c| c.name.as_str()).collect()
+    };
+    assert_eq!(names(&www), ["a", "own"]);
+    assert_eq!(
+        names(&api),
+        ["a"],
+        "a cookie without Domain stays with its host"
+    );
+    // The same host inside another site's page is another partition.
+    let embedded =
+        PartitionKey::new(&psl, "other.com", origin("www.example.com").expect("o")).expect("key");
+    assert!(names(&embedded).is_empty());
+}
+
+/// RFC 6265bis 5.7: what TLS set as `Secure`, plaintext can neither replace nor stand
+/// in front of. One jar holds both schemes' cookies, so this is where it is stopped.
+#[test]
+fn net_cookie_plaintext_cannot_shadow_a_secure_cookie() {
+    let psl = psl().expect("psl");
+    let at = |scheme: &str, host: &str| {
+        let o = Origin::new(scheme, host, 80).expect("origin");
+        PartitionKey::new(&psl, "example.com", o).expect("key")
+    };
+    let mut jar = Jar::new();
+    jar.store(
+        &psl,
+        &at("https", "www.example.com"),
+        "sid=real; Secure; Path=/app",
+    )
+    .expect("stored");
+    let plain = at("http", "www.example.com");
+    for attack in [
+        "sid=fake; Path=/app",
+        "sid=fake; Path=/app/deep",
+        "sid=fake; Domain=example.com; Path=/app",
+        "sid=; Path=/app; Max-Age=0",
+    ] {
+        assert_eq!(
+            jar.store(&psl, &plain, attack),
+            Err(Rejected::ShadowsSecure),
+            "{attack}"
+        );
+    }
+    jar.store(&psl, &plain, "other=1").expect("another name");
+    jar.store(&psl, &plain, "sid=1; Path=/elsewhere")
+        .expect("a path the real one is never sent to");
+    assert_eq!(
+        jar.cookies_for(&plain, "/app", false).len(),
+        1,
+        "the secure one does not travel in plaintext"
+    );
+}
+
+/// A host with no registrable domain is a site by itself, and a cookie there is that
+/// host's alone.
+#[test]
+fn net_cookie_an_address_or_a_bare_name_is_a_site_by_itself() {
+    let psl = psl().expect("psl");
+    let key = |host: &str| {
+        PartitionKey::new(&psl, host, Origin::new("http", host, 80).expect("o")).expect("key")
+    };
+    let mut jar = Jar::new();
+    for host in ["192.168.1.10", "localhost", "[fe80::1]", "com"] {
+        jar.store(&psl, &key(host), &format!("a=1; Domain={host}"))
+            .expect(host);
+        assert!(jar.partition(&key(host)).iter().all(|c| c.host_only));
+    }
+    assert_eq!(jar.cookies_for(&key("192.168.1.10"), "/", false).len(), 1);
+    assert!(jar.cookies_for(&key("192.168.1.11"), "/", false).is_empty());
+    assert!(jar.cookies_for(&key("example.com"), "/", false).is_empty());
 }

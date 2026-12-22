@@ -33,14 +33,17 @@ Full specification: `docs/build-spec.md`. Root working agreement:
   and a 100 ms one for `font-display: optional`; unwrapped (TrueType or CFF outlines in TTF/OTF, WOFF, WOFF2, or a collection's first face; ADR 052) and
   validated by `px-text`; a font that fails or arrives late is absent and text
   falls to the next family (ADR 050). `local()` sources are never read. Scripts,
-  frames and forms are never requested and never run. Nothing persists:
+  frames and forms are never requested and never run. Pictures are
   decoded by `px-image` (PNG/APNG, GIF, JPEG, BMP, ICO; first frame only; static
   SVG is drawn at its intrinsic size and loads nothing, ADR 049; WebP is refused).
   Inline `<svg>` elements are drawn too, from their own markup (`px_paint::svg`). A picture that fails for any reason is skipped and the
   page shows its `alt` text. Scripts, fonts, frames and forms are never
-  requested and never run. Nothing persists: cookies and open connections live in
-  `px_net::browse::WebSession` until the window closes, filed by partition, and there
-  is no cache and no history store. A local page cannot link out to the web. Any
+  requested and never run. Open connections live in
+  `px_net::browse::WebSession` until the window closes. Cookies outlive it: `Net` opens
+  the user's profile (`px_store::profile`) on the first web load, unless there is none
+  to open, another window has it or `--private` was given, and then nothing is kept.
+  Tests never name the user's own profile: `Net::default()` has none. There is no cache
+  and no history store. A local page cannot link out to the web. Any
   failure shows `px-pages`' error page.
 - A web page loads on a thread of its own (`src/loads.rs`), in-process; the content /
   network process split is Phase 19. The history changes when the page arrives and not

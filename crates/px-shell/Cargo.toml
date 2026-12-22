@@ -23,6 +23,7 @@ px-net = { path = "../px-net", version = "0.0.0" }
 px-pages = { path = "../px-pages", version = "0.0.0" }
 px-layout = { path = "../px-layout", version = "0.0.0" }
 px-paint = { path = "../px-paint", version = "0.0.0" }
+px-store = { path = "../px-store", version = "0.0.0" }
 px-text = { path = "../px-text", version = "0.0.0" }
 px-ui = { path = "../px-ui", version = "0.0.0" }
 

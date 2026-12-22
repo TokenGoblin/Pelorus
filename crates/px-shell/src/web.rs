@@ -14,12 +14,14 @@
 //! content/network process split is Phase 19.
 
 use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock, PoisonError};
 
 use px_css::import::import_urls;
 use px_net::browse::{LoadError, WebSession};
 use px_net::transport::Cancel;
+use px_store::profile::Profile;
 
 use crate::decode::decode_html;
 use crate::images;
@@ -65,6 +67,9 @@ fn all_at_once<T: Send>(items: &[String], work: impl Fn(&str) -> T + Sync) -> Ve
 #[derive(Default)]
 pub struct Net {
     session: OnceLock<Result<WebSession, ()>>,
+    /// The directory the profile is in. Without one nothing is remembered once the
+    /// window closes.
+    profile_root: Option<PathBuf>,
     /// Test-only: send every connection to this address (a local server) while
     /// the URLs keep their site names. Behind the `testing` feature, which no
     /// shipping build enables.
@@ -102,12 +107,46 @@ impl Net {
         cancel: &Cancel,
         early: &mut dyn FnMut(Loaded),
     ) -> Loaded {
-        let session = self
-            .session
-            .get_or_init(|| WebSession::new().map_err(|_| ()));
-        let Ok(session) = session else {
+        let Ok(session) = self.session.get_or_init(|| self.begin()) else {
             return failed(url, &LoadError::Setup.reason());
         };
+        let page = self.load_with(session, url, cancel, early);
+        session.save_cookies();
+        page
+    }
+
+    /// Everything remembered under `root` (see `px_store::profile`) from here on.
+    #[must_use]
+    pub fn with_profile(mut self, root: PathBuf) -> Net {
+        self.profile_root = Some(root);
+        self
+    }
+
+    /// Keep what is still to be kept, before the window goes.
+    pub fn finish(&self) {
+        if let Some(Ok(session)) = self.session.get() {
+            session.save_cookies();
+        }
+    }
+
+    fn begin(&self) -> Result<WebSession, ()> {
+        let session = WebSession::new().map_err(|_| ())?;
+        // A profile that cannot be used, or that another window has, is no reason not
+        // to open the page.
+        let profile = self.profile_root.as_deref().map(Profile::open);
+        Ok(match profile {
+            Some(Ok(p)) => session.with_keep(Box::new(p)),
+            _ => session,
+        })
+    }
+
+    fn load_with(
+        &self,
+        session: &WebSession,
+        url: &str,
+        cancel: &Cancel,
+        early: &mut dyn FnMut(Loaded),
+    ) -> Loaded {
         let mut loader = session.loader();
         loader.stop_with(cancel.clone());
         #[cfg(feature = "testing")]

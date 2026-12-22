@@ -279,6 +279,14 @@ impl Shell {
         s
     }
 
+    /// The window is about to go: keep what is to be kept.
+    pub fn close(&mut self) {
+        for t in &mut self.tabs {
+            t.give_up();
+        }
+        self.net.finish();
+    }
+
     // -- inspection (tests and the binary's flags) --------------------------------
 
     pub fn tab_titles(&self) -> Vec<String> {

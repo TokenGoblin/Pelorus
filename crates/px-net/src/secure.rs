@@ -75,6 +75,7 @@
 //! attribute over its bounds, a transport error. A denied fetch has no
 //! [`FetchOutcome::response`].
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
 
@@ -85,7 +86,7 @@ use px_websec::referrer::{self, ReferrerPolicy};
 use px_websec::{coop, frame, mixed, sri};
 
 use crate::coding;
-use crate::cookie::Jar;
+use crate::cookie::{Cookie, Jar};
 use crate::fetch::{FetchError, RequestSpec};
 use crate::hsts::PreloadList;
 use crate::partition::{Origin as NetOrigin, PartitionKey};
@@ -515,8 +516,30 @@ impl FetchOutcome {
 pub struct State {
     preflight_cache: Mutex<cors::PreflightCache>,
     jar: Mutex<Jar>,
+    keep: Option<Box<dyn Keep>>,
+    /// Taken only by who holds the jar.
+    kept: Mutex<Kept>,
+    saving: Mutex<()>,
     connections: Connections,
     started: Instant,
+}
+
+/// Where cookies are between sessions. `px-net` touches no file: whoever owns the
+/// profile implements this.
+pub trait Keep: Send + Sync + std::fmt::Debug {
+    /// Put what is kept for the partition `key` is in into `jar`, by way of
+    /// [`Jar::store`], so that it is held to today's rules.
+    fn load(&self, psl: &PublicSuffixList, key: &PartitionKey, jar: &mut Jar);
+    /// Keep `cookies`, all there are in that partition, or as many of them as there is
+    /// reason to, in place of what was kept.
+    fn save(&self, psl: &PublicSuffixList, key: &PartitionKey, cookies: &[Cookie]);
+}
+
+/// What has passed between the jar and its [`Keep`], by top-level site.
+#[derive(Debug, Default)]
+struct Kept {
+    loaded: BTreeSet<String>,
+    changed: BTreeMap<String, PartitionKey>,
 }
 
 impl Default for State {
@@ -538,8 +561,62 @@ impl State {
         Self {
             preflight_cache: Mutex::new(cors::PreflightCache::new()),
             jar: Mutex::new(Jar::new()),
+            keep: None,
+            kept: Mutex::default(),
+            saving: Mutex::default(),
             connections,
             started: Instant::now(),
+        }
+    }
+
+    /// The same, with cookies kept by `keep` from one session to the next.
+    #[must_use]
+    pub fn with_keep(mut self, keep: Box<dyn Keep>) -> Self {
+        self.keep = Some(keep);
+        self
+    }
+
+    /// The jar, holding what was kept for the partition `key` is in.
+    fn jar_for(&self, psl: &PublicSuffixList, key: &PartitionKey) -> MutexGuard<'_, Jar> {
+        let mut jar = self.jar();
+        if let Some(keep) = &self.keep
+            && held(&self.kept)
+                .loaded
+                .insert(key.top_level_site().to_string())
+        {
+            keep.load(psl, key, &mut jar);
+        }
+        jar
+    }
+
+    /// Put a response's cookie in the jar. A refused one is dropped.
+    fn set_cookie(&self, psl: &PublicSuffixList, key: &PartitionKey, line: &str) {
+        if self.jar_for(psl, key).store(psl, key, line).is_ok() && self.keep.is_some() {
+            held(&self.kept)
+                .changed
+                .insert(key.top_level_site().to_string(), key.clone());
+        }
+    }
+
+    /// Have the cookies that changed since the last call kept, if anything keeps
+    /// them.
+    pub fn save_cookies(&self, psl: &PublicSuffixList) {
+        let Some(keep) = &self.keep else { return };
+        // One at a time, so that an older set never lands on a newer one; and not
+        // with the jar held, because a disk is slow and every request wants the jar.
+        let _turn = held(&self.saving);
+        let changed: Vec<(PartitionKey, Vec<Cookie>)> = {
+            let jar = self.jar();
+            let changed = std::mem::take(&mut held(&self.kept).changed);
+            let all = changed.into_values();
+            all.map(|key| {
+                let cookies = jar.partition(&key).to_vec();
+                (key, cookies)
+            })
+            .collect()
+        };
+        for (key, cookies) in &changed {
+            keep.save(psl, key, cookies);
         }
     }
 
@@ -865,7 +942,7 @@ impl<'a> SecureFetcher<'a> {
                 "net::partition",
                 ViolationKind::Request,
                 &url,
-                "the top-level site has no registrable domain",
+                "the top-level host is malformed",
             );
             return HopResult::Denied;
         };
@@ -947,7 +1024,7 @@ impl<'a> SecureFetcher<'a> {
             );
             // Bound here so that the jar is free again before the request goes out.
             let line = {
-                let jar = self.jar();
+                let jar = self.state.jar_for(self.psl, &key);
                 jar.cookies_for(&key, url.path(), cross_site)
                     .iter()
                     .map(|c| format!("{}={}", c.name, c.value))
@@ -981,7 +1058,7 @@ impl<'a> SecureFetcher<'a> {
         if send_credentials {
             for line in header_strs(&headers, "set-cookie").unwrap_or_default() {
                 // A rejected cookie is dropped, never an error for the fetch.
-                let _ = self.jar().store(self.psl, &key, line);
+                self.state.set_cookie(self.psl, &key, line);
             }
         }
         let cresp = cors::CorsResponse {

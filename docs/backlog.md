@@ -1550,9 +1550,15 @@ sites showed, none of it fixed here:
   Phase 19 split.
 - **A name is resolved by the system resolver**, on the load's thread, and Stop cannot
   interrupt it. `px_net::resolver` (DoH) has no caller.
-- **A cookie with only `Expires` is a session cookie** (`px_net::cookie`), which was safe
-  while cookies died with the page. They now last until the window closes, so a site that
-  signs out by setting an `Expires` in the past does not sign out. Parse the date.
+- **Cookies are kept (ADR 054), and nothing in the window clears them.** `--private` keeps
+  none and `--profile DIR` keeps them elsewhere; clearing a site belongs with settings.
+  A second window has no profile while the first is open: one process should own all the
+  windows.
+- **A cookie with an unreadable `Path`, `Max-Age` or `SameSite` is refused**, where RFC
+  6265bis ignores the attribute. Deliberate (`px_net::cookie`); look here first when a
+  site will not sign in.
+- Cookies come back in the store's order, not the order they were set in, which decides
+  the order of equal paths in a `Cookie` header.
 - **No HTTP/2.** Deliberate (ADR 015). Compression, `User-Agent`, `Accept` and
   `Accept-Language` came with ADR 053. Still not sent: `Sec-Fetch-*`, which servers use
   to refuse forged cross-site requests; it needs to know whether the user caused the
@@ -1567,12 +1573,8 @@ sites showed, none of it fixed here:
 - **COEP** from the navigation response is not carried into stylesheet requests
   (`DocumentFacts::embedder_policy` vs `FetchContext::embedder_policy` differ in
   type); CSP and Referrer-Policy are.
-- **Cookies and sessions do not persist** between page loads (jar lives for one
-  load). Correct for "no identifiers", but sites that need a session cookie to
-  redirect correctly across two navigations will loop or fail.
 - **Address bar** shows the whole host emphasised; the registrable-domain split
   needs the PSL in the UI path. IDN hosts are shown as the parser gives them.
-- **Typed text without a scheme** (`example.com`) is still read as a local path.
 - **Font fallback.** `px_layout::text::set_web_fallback(true)` (the shell turns it
   on) sends unknown/generic families to Noto Sans; the conformance default (Ahem)
   is unchanged. There is no serif/monospace face, no system fonts, no web fonts:

@@ -35,7 +35,8 @@ use crate::fetch::FetchError;
 use crate::hsts::PreloadList;
 use crate::psl::PublicSuffixList;
 use crate::secure::{
-    Destination, DocumentFacts, FetchContext, FetchOutcome, SecureFetcher, State, ViolationKind,
+    Destination, DocumentFacts, FetchContext, FetchOutcome, Keep, SecureFetcher, State,
+    ViolationKind,
 };
 use crate::transport::Cancel;
 
@@ -226,6 +227,21 @@ impl WebSession {
             preload,
             state: Arc::default(),
         })
+    }
+
+    /// The same, with cookies kept by `keep` from one session to the next.
+    #[must_use]
+    pub fn with_keep(self, keep: Box<dyn Keep>) -> Self {
+        Self {
+            state: Arc::new(State::default().with_keep(keep)),
+            ..self
+        }
+    }
+
+    /// Have cookies that changed kept, if anything keeps them. A load does not: ask
+    /// for it when one ends.
+    pub fn save_cookies(&self) {
+        self.state.save_cookies(&self.psl);
     }
 
     /// A loader for one page.

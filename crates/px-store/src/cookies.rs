@@ -7,11 +7,8 @@
 //! * [`StoredCookie`] is a small hand-written binary encoding with the expiry
 //!   as an absolute Unix time (seconds). Callers pass the clock in, so this
 //!   module never reads one and its tests are deterministic.
-//! * **Saving** takes the cookies the caller holds (`&[&Cookie]`): px-net's
-//!   `Jar` has no "list this partition" accessor, only `cookies_for`, which
-//!   filters by path. The caller decides which cookies to persist; a small
-//!   read accessor on `Jar` would let the broker pass everything (see the
-//!   backlog entry).
+//! * **Saving** takes the cookies the caller holds (`&[&Cookie]`): the caller
+//!   decides which to persist (see [`crate::profile`]).
 //! * **Loading** does not build `Cookie` values directly. It rebuilds a
 //!   `Set-Cookie` header and hands it to `Jar::store`, so every persisted
 //!   cookie is re-validated by px-net's parser against the *current* public
@@ -25,7 +22,7 @@
 use std::time::{Duration, Instant};
 
 use px_net::cookie::{Cookie, Jar, SameSite};
-use px_net::partition::PartitionKey;
+use px_net::partition::{Origin, PartitionKey};
 use px_net::psl::PublicSuffixList;
 
 use crate::engine::Namespace;
@@ -289,16 +286,20 @@ pub fn load(
             report.expired += 1;
             continue;
         };
-        // A host-only cookie must belong to this partition's origin; the jar
-        // would derive its host from the origin, so a mismatch is refused here
-        // rather than silently re-scoped.
-        if stored.host_only && stored.domain != partition.origin().host() {
+        // `Domain` on a public suffix was never accepted, so nothing of ours wrote it.
+        // By itself it would come back as the suffix's own.
+        if !stored.host_only && psl.registrable_domain(&stored.domain).is_none() {
             report.rejected += 1;
             continue;
         }
-        match jar.store(psl, partition, &header) {
-            Ok(()) => report.loaded += 1,
-            Err(_) => report.rejected += 1,
+        // A partition holds the cookies of every host in it (ADR 054). Each goes
+        // back as its own host would set it, over TLS, which may set any cookie:
+        // the jar derives a host-only cookie's scope from there.
+        let setter = Origin::new("https", &stored.domain, 443)
+            .and_then(|o| PartitionKey::new(psl, partition.top_level_site(), o));
+        match setter.map(|key| jar.store(psl, &key, &header)) {
+            Some(Ok(())) => report.loaded += 1,
+            _ => report.rejected += 1,
         }
     }
     report
@@ -313,7 +314,6 @@ pub fn remaining(expires_unix: u64, now_unix: u64) -> Duration {
 mod tests {
     use super::*;
     use px_net::cookie::parse;
-    use px_net::partition::Origin;
 
     fn psl() -> PublicSuffixList {
         PublicSuffixList::parse("com\nexample\n").unwrap()
