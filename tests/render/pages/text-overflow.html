@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<title>text-overflow</title>
+<style>
+body { margin: 20px; font: 18px "Noto Sans"; color: #223 }
+.c { width: 220px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; padding: 6px 10px; margin-bottom: 10px; border: 1px solid #9ab }
+.fit { width: 420px }
+.clip { text-overflow: clip }
+.str { text-overflow: " [more]" }
+.pre { white-space: pre }
+b { color: #a30 }
+a { color: #06c; text-decoration: underline }
+.box { display: inline-block; width: 90px; height: 16px; background: #6b8 }
+</style>
+<div class="c">A headline that is much too long for its card</div>
+<div class="c fit">A headline that is not too long for its card</div>
+<div class="c clip">A headline that is much too long for its card</div>
+<div class="c str">A headline that is much too long for its card</div>
+<div class="c">With <b>bold words in the middle</b> of the line</div>
+<div class="c">See <a href="#">this link, which also runs on</a></div>
+<div class="c">Two boxes <span class="box"></span> <span class="box"></span> end</div>
+<div class="c pre">short
+a second line that is too long here
+short again</div>

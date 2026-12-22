@@ -184,7 +184,7 @@ fn px_paint_border_none_and_hidden_emit_no_item_and_mixed_sides_keep_order() {
                 },
                 BorderSide {
                     width: px(3),
-                    style: BorderStyle::Solid,
+                    style: BorderStyle::Dashed,
                     color: rgb(0x33, 0x33, 0x33)
                 },
                 BorderSide {

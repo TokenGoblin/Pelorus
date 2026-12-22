@@ -34,14 +34,43 @@ pub enum BackgroundClip {
     ContentBox,
 }
 
+/// How a border or an outline is drawn.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LineStyle {
+    /// `none` and `hidden`.
+    None,
+    Solid,
+    Double,
+    Dotted,
+    Dashed,
+    Groove,
+    Ridge,
+    Inset,
+    Outset,
+}
+
+impl From<BorderStyle> for LineStyle {
+    fn from(s: BorderStyle) -> LineStyle {
+        match s {
+            BorderStyle::None | BorderStyle::Hidden => LineStyle::None,
+            BorderStyle::Solid => LineStyle::Solid,
+            BorderStyle::Double => LineStyle::Double,
+            BorderStyle::Dotted => LineStyle::Dotted,
+            BorderStyle::Dashed => LineStyle::Dashed,
+            BorderStyle::Groove => LineStyle::Groove,
+            BorderStyle::Ridge => LineStyle::Ridge,
+            BorderStyle::Inset => LineStyle::Inset,
+            BorderStyle::Outset => LineStyle::Outset,
+        }
+    }
+}
+
 /// One border side as painting sees it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PaintBorder {
     /// Used width: zero when the style is `none` or `hidden` (CSS 2.1 section 8.5.1).
     pub width: Au,
-    /// Whether a line is drawn: every style except `none` and `hidden`. The
-    /// particular style (dashed, double, ...) is not carried yet.
-    pub drawn: bool,
+    pub style: LineStyle,
     pub color: Rgba,
 }
 
@@ -140,6 +169,7 @@ pub struct PaintOutline {
     pub width: Au,
     /// `outline-offset`: the gap from the border edge, negative inwards.
     pub offset: Au,
+    pub style: LineStyle,
     pub color: Rgba,
 }
 
@@ -200,6 +230,11 @@ fn outline(style: &ComputedValues) -> Option<PaintOutline> {
     (color[3] > 0).then_some(PaintOutline {
         width,
         offset: o.outline_offset,
+        style: match o.outline_style {
+            // `auto` is the browser's own focus ring: a plain line here.
+            style::values::specified::outline::OutlineStyle::Auto => LineStyle::Solid,
+            style::values::specified::outline::OutlineStyle::BorderStyle(s) => s.into(),
+        },
         color,
     })
 }
@@ -270,10 +305,14 @@ fn border(
     s: BorderStyle,
     color: &style::values::computed::Color,
 ) -> PaintBorder {
-    let drawn = !matches!(s, BorderStyle::None | BorderStyle::Hidden);
+    let line = LineStyle::from(s);
     PaintBorder {
-        width: if drawn { width } else { Au(0) },
-        drawn,
+        width: if line == LineStyle::None {
+            Au(0)
+        } else {
+            width
+        },
+        style: line,
         color: rgba(style.resolve_color(color)),
     }
 }
@@ -409,7 +448,7 @@ pub fn paint_style_of(style: &ComputedValues) -> PaintStyle {
     if table_borders_not_drawn_by_box(style) {
         for side in &mut borders {
             side.width = Au(0);
-            side.drawn = false;
+            side.style = LineStyle::None;
         }
     }
     PaintStyle {

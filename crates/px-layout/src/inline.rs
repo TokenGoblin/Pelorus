@@ -527,7 +527,56 @@ pub(crate) struct InlineContext<'a> {
     /// `text-indent`: the first line starts this far in from the block's start edge
     /// (the right edge in a right-to-left block) and has that much less room.
     pub indent: Au,
+    /// The text that stands for what does not fit on a line (`text-overflow`),
+    /// when the container clips and asks for it.
+    pub mark: Option<&'a str>,
 }
+
+/// Cut a line that is wider than `room` and end it with `mark`: css-ui-4 section
+/// 8.1. Whole characters and atomic inlines go, from the first that would not
+/// leave room for the mark, except that the first thing on a line always stays.
+/// Returns where the cut is, for the atomic inlines.
+fn cut_line(content: &mut text::LineContent, mark: &str, style: TextStyle, room: Au) -> Option<Au> {
+    let plain = TextStyle {
+        letter_spacing: Au(0),
+        word_spacing: Au(0),
+        ..style
+    };
+    let shaped = Prepared::new(mark, plain);
+    let line = shaped.next_line(0, px(1_000_000))?;
+    let limit = room - line.width;
+    let first = content.slots.iter().map(|s| s.x0).min()?;
+    let cut = content
+        .slots
+        .iter()
+        .filter(|s| s.x1 > limit)
+        .map(|s| if s.x0 == first { s.x1 } else { s.x0 })
+        .min()?;
+    let mut kept = Vec::new();
+    for mut run in std::mem::take(&mut content.runs) {
+        let fits = |g: &crate::fragment::GlyphPos| run.inline_offset + g.x < cut;
+        // In visual order, so a mark on a dropped letter goes with it.
+        let n = run.glyphs.iter().take_while(|g| fits(g)).count();
+        if n < run.glyphs.len() {
+            run.glyphs.truncate(n);
+            run.width = cut - run.inline_offset;
+        }
+        if n > 0 {
+            kept.push(run);
+        }
+    }
+    for mut run in shaped.line_runs(&line, Au(0), Au(0)).runs {
+        run.inline_offset += cut;
+        run.style = MARK_STYLE;
+        kept.push(run);
+    }
+    content.runs = kept;
+    Some(cut)
+}
+
+/// The style index of a run that [`cut_line`] added: it is the block container's
+/// text and belongs to none of the paragraph's ranges.
+const MARK_STYLE: usize = usize::MAX;
 
 /// Lay `context` out into line fragments, appended to `tree`.
 ///
@@ -696,7 +745,13 @@ pub(crate) fn layout_lines(
             line.width
         };
 
-        let content = prepared.line_runs(&line, extra_space, remainder);
+        let mut content = prepared.line_runs(&line, extra_space, remainder);
+        // Only the end edge is marked, and only left to right: an overflowing
+        // right-to-left line sticks out to the left of its box.
+        let cut = context
+            .mark
+            .filter(|_| line.width > room - line_indent && !style.rtl)
+            .and_then(|mark| cut_line(&mut content, mark, style, room - line_indent));
 
         // The inline boxes that reach this line. Boxes are in open order, so
         // those starting before the line's end are exactly a prefix; a box that
@@ -786,6 +841,19 @@ pub(crate) fn layout_lines(
             if r.glyphs.is_empty() {
                 continue;
             }
+            if r.style == MARK_STYLE {
+                let record = TextRun::new(
+                    r.font,
+                    style.size,
+                    r.rtl,
+                    context.node,
+                    r.inline_offset,
+                    baseline,
+                    r.width,
+                );
+                tree.add_text_run(fragment, record, &r.glyphs);
+                continue;
+            }
             let Some(range) = ranges.get(r.style) else {
                 continue;
             };
@@ -866,7 +934,11 @@ pub(crate) fn layout_lines(
             f.block_offset = top;
             kids.push(tree.push(f));
         }
-        for slot in content.slots.iter().filter(|s| s.atomic) {
+        for slot in content
+            .slots
+            .iter()
+            .filter(|s| s.atomic && cut.is_none_or(|c| s.x0 < c))
+        {
             if let Some((info, align)) = specs
                 .binary_search_by_key(&slot.cluster, |s| s.offset)
                 .ok()
@@ -1102,6 +1174,7 @@ mod tests {
             block_origin: Au(0),
             content: None,
             indent: Au(0),
+            mark: None,
         }
     }
 

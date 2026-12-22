@@ -218,6 +218,17 @@ impl Shape {
         Some(Shape::from_parts(x0, y0, x1, y1, c))
     }
 
+    /// Radii of corner `i` (order as in `c`), in 1/`per_px` px; zero for a corner
+    /// that cuts nothing.
+    pub fn radii(&self, i: usize, per_px: i64) -> (i64, i64) {
+        let k = &self.c[i];
+        if k.active() {
+            (k.rx * per_px / SUB, k.ry * per_px / SUB)
+        } else {
+            (0, 0)
+        }
+    }
+
     /// Does any corner cut anything?
     pub fn is_rounded(&self) -> bool {
         self.c.iter().any(Corner::active)

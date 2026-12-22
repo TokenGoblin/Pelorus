@@ -248,6 +248,20 @@ pub enum WireBorderStyle {
     None,
     /// A solid line.
     Solid,
+    /// Two lines with a gap.
+    Double,
+    /// Round dots.
+    Dotted,
+    /// Dashes.
+    Dashed,
+    /// Carved in.
+    Groove,
+    /// Raised.
+    Ridge,
+    /// The box looks sunken.
+    Inset,
+    /// The box looks raised.
+    Outset,
 }
 
 /// One border side.

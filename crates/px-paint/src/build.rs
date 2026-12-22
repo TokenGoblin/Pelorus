@@ -55,12 +55,11 @@
 //! - `background-image`: `url()` and gradient layers, see [`crate::imgpaint`].
 //! - `box-shadow`: an outer shadow under the box's background, an inset one over
 //!   its background and under its border, the first listed on top.
-//! - `outline`: a solid ring outside the border edge, whatever its style, with the
-//!   corners' radii grown to match.
+//! - `outline`: a ring outside the border edge, with the corners' radii grown to
+//!   match; `auto` is a solid one.
 //! - Borders: one [`Item::Border`], sides in top, right, bottom, left order, when
 //!   any side is drawn with a width. `none` and `hidden` become width zero and
-//!   style `None`. Every other style (dashed, double, ...) is emitted as `Solid`
-//!   until the rasterizer has them.
+//!   style `None`.
 //! - `border-radius` and `corner-shape` (CSS Backgrounds 3 section 5, CSS Borders
 //!   4): a box with a rounded corner emits [`Item::FillRoundedRect`] for its
 //!   background, [`Item::RoundedBorder`] for its border and
@@ -89,7 +88,7 @@
 //! thread stack, as layout does.
 
 use px_css::paint::{
-    BackgroundClip, CornerKind, PaintCorner, PaintStyle, RadiusLen, Rgba, paint_style,
+    BackgroundClip, CornerKind, LineStyle, PaintCorner, PaintStyle, RadiusLen, Rgba, paint_style,
 };
 use px_css::view::StyleRoot;
 use px_dom::{Arena, NodeId};
@@ -607,6 +606,20 @@ fn push_shadows(
     }
 }
 
+fn line_style(s: LineStyle) -> BorderStyle {
+    match s {
+        LineStyle::None => BorderStyle::None,
+        LineStyle::Solid => BorderStyle::Solid,
+        LineStyle::Double => BorderStyle::Double,
+        LineStyle::Dotted => BorderStyle::Dotted,
+        LineStyle::Dashed => BorderStyle::Dashed,
+        LineStyle::Groove => BorderStyle::Groove,
+        LineStyle::Ridge => BorderStyle::Ridge,
+        LineStyle::Inset => BorderStyle::Inset,
+        LineStyle::Outset => BorderStyle::Outset,
+    }
+}
+
 fn emit_outline(
     list: &mut DisplayList,
     fragment: &px_layout::fragment::Fragment,
@@ -630,7 +643,7 @@ fn emit_outline(
     }
     let side = BorderSide {
         width: o.width,
-        style: BorderStyle::Solid,
+        style: line_style(o.style),
         color: color(c),
     };
     list.push(if shape.is_rounded() {
@@ -830,7 +843,7 @@ fn paint_box(
     }
     list.items.extend_from_slice(background_images);
     let drawn = |i: usize| {
-        style.borders[i].drawn
+        style.borders[i].style != LineStyle::None
             && style.borders[i].width > Au(0)
             && !(i == 3 && !left)
             && !(i == 1 && !right)
@@ -841,7 +854,7 @@ fn paint_box(
             if drawn(i) {
                 BorderSide {
                     width: b.width,
-                    style: BorderStyle::Solid,
+                    style: line_style(b.style),
                     color: color(b.color),
                 }
             } else {

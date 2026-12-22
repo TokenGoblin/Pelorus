@@ -78,9 +78,7 @@
 //! clips are unbalanced is rejected with [`RasterError::UnbalancedClips`]
 //! before anything is drawn.
 
-use crate::display_list::{
-    BorderSide, BorderStyle, Color, DisplayList, FontId, Item, ListError, Rect, RoundedRect,
-};
+use crate::display_list::{Color, DisplayList, FontId, Item, ListError, Rect, RoundedRect};
 use crate::glyph::{self, Mask, PathCmd, Scale};
 use crate::png;
 use crate::round::Shape;
@@ -200,15 +198,15 @@ impl Canvas {
 /// A half-open pixel rectangle `[x0, x1) x [y0, y1)`; empty when `x0 >= x1` or
 /// `y0 >= y1`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct PxRect {
-    x0: i64,
-    y0: i64,
-    x1: i64,
-    y1: i64,
+pub(crate) struct PxRect {
+    pub x0: i64,
+    pub y0: i64,
+    pub x1: i64,
+    pub y1: i64,
 }
 
 impl PxRect {
-    fn intersect(self, o: PxRect) -> PxRect {
+    pub(crate) fn intersect(self, o: PxRect) -> PxRect {
         PxRect {
             x0: self.x0.max(o.x0),
             y0: self.y0.max(o.y0),
@@ -216,17 +214,17 @@ impl PxRect {
             y1: self.y1.min(o.y1),
         }
     }
-    fn is_empty(self) -> bool {
+    pub(crate) fn is_empty(self) -> bool {
         self.x0 >= self.x1 || self.y0 >= self.y1
     }
 }
 
 /// Snap one edge, in Au (1/60 px), to a device pixel boundary. See the module docs.
-fn snap(au: i64) -> i64 {
+pub(crate) fn snap(au: i64) -> i64 {
     (au + 30).div_euclid(60)
 }
 
-fn snap_rect(r: &Rect) -> PxRect {
+pub(crate) fn snap_rect(r: &Rect) -> PxRect {
     let (x, y) = (r.x.0 as i64, r.y.0 as i64);
     PxRect {
         x0: snap(x),
@@ -286,192 +284,11 @@ impl Canvas {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Side {
-    Top,
-    Right,
-    Bottom,
-    Left,
-}
-
-fn draw_border(
-    cv: &mut Canvas,
-    clip: &Clip,
-    rect: &Rect,
-    sides: &[BorderSide; 4],
-    rounded: Option<&Shape>,
-) {
-    let outer = snap_rect(rect);
-    if outer.is_empty() {
-        return;
-    }
-    let eff = |s: &BorderSide| -> i64 {
-        if s.style == BorderStyle::Solid {
-            (s.width.0 as i64).max(0)
-        } else {
-            0
-        }
-    };
-    let (wt, wr, wb, wl) = (
-        eff(&sides[0]),
-        eff(&sides[1]),
-        eff(&sides[2]),
-        eff(&sides[3]),
-    );
-    let (x, y) = (rect.x.0 as i64, rect.y.0 as i64);
-    let (w, h) = (rect.width.0 as i64, rect.height.0 as i64);
-
-    let mut ix0 = snap(x + wl);
-    let mut ix1 = snap(x + w - wr);
-    let mut iy0 = snap(y + wt);
-    let mut iy1 = snap(y + h - wb);
-    // Positive widths cover at least one device pixel.
-    if wl > 0 {
-        ix0 = ix0.max(outer.x0 + 1);
-    } else {
-        ix0 = outer.x0;
-    }
-    if wr > 0 {
-        ix1 = ix1.min(outer.x1 - 1);
-    } else {
-        ix1 = outer.x1;
-    }
-    if wt > 0 {
-        iy0 = iy0.max(outer.y0 + 1);
-    } else {
-        iy0 = outer.y0;
-    }
-    if wb > 0 {
-        iy1 = iy1.min(outer.y1 - 1);
-    } else {
-        iy1 = outer.y1;
-    }
-    // Keep the inner box inside the outer one; crossing edges meet at the midpoint.
-    ix0 = ix0.min(outer.x1);
-    ix1 = ix1.max(outer.x0);
-    iy0 = iy0.min(outer.y1);
-    iy1 = iy1.max(outer.y0);
-    if ix0 > ix1 {
-        let m = (ix0 + ix1).div_euclid(2);
-        ix0 = m;
-        ix1 = m;
-    }
-    if iy0 > iy1 {
-        let m = (iy0 + iy1).div_euclid(2);
-        iy0 = m;
-        iy1 = m;
-    }
-
-    let owner = |px: i64, py: i64| -> Side {
-        let l = px < ix0;
-        let r = px >= ix1;
-        let t = py < iy0;
-        let b = py >= iy1;
-        match (l || r, t || b) {
-            (true, false) => {
-                if l {
-                    Side::Left
-                } else {
-                    Side::Right
-                }
-            }
-            (false, true) => {
-                if t {
-                    Side::Top
-                } else {
-                    Side::Bottom
-                }
-            }
-            _ => {
-                // Corner square: split along the diagonal (doubled coordinates so
-                // pixel centres are integers). A pixel inside the inner box (the
-                // cut-away part of a rounded inner corner) belongs to the nearest
-                // corner's quadrant.
-                let (l, t) = if l || r || t || b {
-                    (l, t)
-                } else {
-                    (
-                        2 * px + 1 < outer.x0 + outer.x1,
-                        2 * py + 1 < outer.y0 + outer.y1,
-                    )
-                };
-                let (dx, vband) = if l {
-                    (2 * (px - outer.x0) + 1, ix0 - outer.x0)
-                } else {
-                    (2 * (outer.x1 - px) - 1, outer.x1 - ix1)
-                };
-                let (dy, hband) = if t {
-                    (2 * (py - outer.y0) + 1, iy0 - outer.y0)
-                } else {
-                    (2 * (outer.y1 - py) - 1, outer.y1 - iy1)
-                };
-                if dy * vband <= dx * hband {
-                    if t { Side::Top } else { Side::Bottom }
-                } else if l {
-                    Side::Left
-                } else {
-                    Side::Right
-                }
-            }
-        }
-    };
-    let color = |s: Side| -> Color {
-        match s {
-            Side::Top => sides[0].color,
-            Side::Right => sides[1].color,
-            Side::Bottom => sides[2].color,
-            Side::Left => sides[3].color,
-        }
-    };
-
-    let vis = outer.intersect(clip.rect);
-    if vis.is_empty() {
-        return;
-    }
-    if let Some(shape) = rounded {
-        // The ring between the outer shape and the padding edge. Every pixel
-        // the inner shape fully contains is skipped; the rest take their side's
-        // colour (mitred as above) at the ring's coverage.
-        let inner = shape.inner(ix0, iy0, ix1, iy1);
-        for py in vis.y0..vis.y1 {
-            let (a, b) = match &inner {
-                Some(i) if py >= iy0 && py < iy1 => i.solid_span(py),
-                _ => (vis.x1, vis.x1),
-            };
-            for px in vis.x0..vis.x1 {
-                if px >= a && px < b {
-                    continue;
-                }
-                let cov = shape.ring_coverage(inner.as_ref(), px, py);
-                if cov > 0 {
-                    plot(cv, clip, px, py, color(owner(px, py)), cov);
-                }
-            }
-        }
-        return;
-    }
-    for py in vis.y0..vis.y1 {
-        let in_band_row = py < iy0 || py >= iy1;
-        if in_band_row {
-            for px in vis.x0..vis.x1 {
-                plot(cv, clip, px, py, color(owner(px, py)), 255);
-            }
-        } else {
-            for px in vis.x0..vis.x1.min(ix0) {
-                plot(cv, clip, px, py, color(owner(px, py)), 255);
-            }
-            for px in vis.x0.max(ix1)..vis.x1 {
-                plot(cv, clip, px, py, color(owner(px, py)), 255);
-            }
-        }
-    }
-}
-
 /// The current clip: a pixel rectangle and any number of rounded shapes (from
 /// [`Item::PushRoundedClip`]) whose coverages multiply into it.
 #[derive(Clone, Debug)]
-struct Clip {
-    rect: PxRect,
+pub(crate) struct Clip {
+    pub(crate) rect: PxRect,
     rounds: Vec<Shape>,
 }
 
@@ -493,7 +310,7 @@ impl Clip {
 
 /// Blend `color` at pixel `(x, y)` with coverage `cov` (0..=255) and the clip's
 /// rounded shapes. `(x, y)` is inside the canvas and the clip rectangle.
-fn plot(cv: &mut Canvas, clip: &Clip, x: i64, y: i64, color: Color, cov: u32) {
+pub(crate) fn plot(cv: &mut Canvas, clip: &Clip, x: i64, y: i64, color: Color, cov: u32) {
     let cov = if clip.rounds.is_empty() {
         cov
     } else {
@@ -820,14 +637,16 @@ pub fn rasterize_with(
                     }
                 }
             }
-            Item::Border { rect, sides } => draw_border(&mut cv, &clip, rect, sides, None),
+            Item::Border { rect, sides } => {
+                let shape =
+                    RoundedRect::new(*rect, [crate::display_list::Corner::SQUARE_CORNER; 4]);
+                crate::border::draw(&mut cv, &clip, &shape, sides);
+            }
             Item::FillRoundedRect { shape, color } => {
                 fill_rounded(&mut cv, &clip, &Shape::from_item(shape), *color);
             }
             Item::RoundedBorder { shape, sides } => {
-                let sh = Shape::from_item(shape);
-                let rounded = sh.is_rounded().then_some(&sh);
-                draw_border(&mut cv, &clip, &shape.rect, sides, rounded);
+                crate::border::draw(&mut cv, &clip, shape, sides);
             }
             Item::PushRoundedClip { shape } => {
                 if stack.len() >= MAX_CLIP_DEPTH {
@@ -1007,6 +826,7 @@ pub fn rasterize_with(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::display_list::{BorderSide, BorderStyle};
     use px_layout::geom::{au, px};
 
     const RED: Color = Color {

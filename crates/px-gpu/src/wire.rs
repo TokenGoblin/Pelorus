@@ -84,6 +84,13 @@ fn side_to_wire(side: &BorderSide) -> WireBorderSide {
         style: match side.style {
             BorderStyle::None => WireBorderStyle::None,
             BorderStyle::Solid => WireBorderStyle::Solid,
+            BorderStyle::Double => WireBorderStyle::Double,
+            BorderStyle::Dotted => WireBorderStyle::Dotted,
+            BorderStyle::Dashed => WireBorderStyle::Dashed,
+            BorderStyle::Groove => WireBorderStyle::Groove,
+            BorderStyle::Ridge => WireBorderStyle::Ridge,
+            BorderStyle::Inset => WireBorderStyle::Inset,
+            BorderStyle::Outset => WireBorderStyle::Outset,
         },
         color: color_to_wire(side.color),
     }
@@ -95,6 +102,13 @@ fn side_from_wire(side: &WireBorderSide) -> Result<BorderSide, BadCoordinate> {
         style: match side.style {
             WireBorderStyle::None => BorderStyle::None,
             WireBorderStyle::Solid => BorderStyle::Solid,
+            WireBorderStyle::Double => BorderStyle::Double,
+            WireBorderStyle::Dotted => BorderStyle::Dotted,
+            WireBorderStyle::Dashed => BorderStyle::Dashed,
+            WireBorderStyle::Groove => BorderStyle::Groove,
+            WireBorderStyle::Ridge => BorderStyle::Ridge,
+            WireBorderStyle::Inset => BorderStyle::Inset,
+            WireBorderStyle::Outset => BorderStyle::Outset,
         },
         color: color_from_wire(side.color),
     })

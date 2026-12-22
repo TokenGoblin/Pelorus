@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<title>Border styles</title>
+<style>
+body { margin: 20px; font: 16px "Noto Sans" }
+.row { display: flex; gap: 14px; margin-bottom: 14px }
+.row > div { width: 76px; height: 54px; background: #f3f5f8 }
+.thin > div { border: 1px #456 }
+.mid > div { border: 5px #0a6 }
+.fat > div { border: 12px #c63 }
+.round > div { border: 5px #349; border-radius: 22px }
+.dotted { border-style: dotted !important }
+.dashed { border-style: dashed !important }
+.double { border-style: double !important }
+.groove { border-style: groove !important }
+.ridge { border-style: ridge !important }
+.inset { border-style: inset !important }
+.outset { border-style: outset !important }
+#mix { border: 8px #222; border-style: solid dashed double dotted; border-color: #a33 #3a3 #33a #a83; width: 200px; height: 60px }
+#one { border-bottom: 3px dotted #c03; width: 200px; height: 40px; background: none }
+#ring { outline: 3px dashed #06c; outline-offset: 4px; width: 120px; height: 50px }
+#pill { border: 4px dotted #717; border-radius: 40px / 24px; width: 160px; height: 50px }
+</style>
+<div class="row thin"><div class="dotted"></div><div class="dashed"></div><div class="double"></div><div class="groove"></div><div class="ridge"></div><div class="inset"></div><div class="outset"></div></div>
+<div class="row mid"><div class="dotted"></div><div class="dashed"></div><div class="double"></div><div class="groove"></div><div class="ridge"></div><div class="inset"></div><div class="outset"></div></div>
+<div class="row fat"><div class="dotted"></div><div class="dashed"></div><div class="double"></div><div class="groove"></div><div class="ridge"></div><div class="inset"></div><div class="outset"></div></div>
+<div class="row round"><div class="dotted"></div><div class="dashed"></div><div class="double"></div><div class="groove"></div><div class="ridge"></div><div class="inset"></div><div class="outset"></div></div>
+<div class="row"><div id="mix"></div><div id="one">underlined</div><div id="ring"></div><div id="pill"></div></div>
+<hr>

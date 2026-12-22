@@ -288,6 +288,22 @@ impl Tables {
     }
 }
 
+/// What `text-overflow` (css-ui-4 section 8.1) puts at the end of a line that
+/// does not fit in the block container `style` belongs to, or `None` when it cuts
+/// nothing: it applies only where the container clips.
+fn overflow_mark(style: &ComputedValues) -> Option<String> {
+    use style::values::computed::Overflow;
+    use style::values::specified::text::TextOverflowSide;
+    if style.clone_overflow_x() == Overflow::Visible {
+        return None;
+    }
+    match &style.get_text().text_overflow.second {
+        TextOverflowSide::Clip => None,
+        TextOverflowSide::Ellipsis => Some("\u{2026}".to_string()),
+        TextOverflowSide::String(s) => Some(s.to_string()),
+    }
+}
+
 /// Inline content recorded on the way down and laid out on the way up.
 ///
 /// # Why the deferral
@@ -313,6 +329,8 @@ struct PendingRun {
     /// run's first line is pushed in from its start edge. Zero for a run that is
     /// not the first thing in its container (CSS Text 3, section 7.1).
     indent: Au,
+    /// What `text-overflow` puts in place of text that does not fit.
+    mark: Option<String>,
     /// Where this run sits among its container's content items.
     ///
     /// Only meaningful for a run held directly by a block container — one wrapped
@@ -1052,6 +1070,7 @@ pub fn layout_document_in(
                                     style: text_style,
                                     node: Some(node),
                                     indent: indent_of(slot),
+                                    mark: style.as_deref().and_then(overflow_mark),
                                     slot,
                                 });
                             }
@@ -1074,6 +1093,7 @@ pub fn layout_document_in(
                                     style: text_style,
                                     node: Some(node),
                                     indent: indent_of(slot),
+                                    mark: style.as_deref().and_then(overflow_mark),
                                     slot,
                                 });
                                 // No `Children` step, because an anonymous block
@@ -2056,6 +2076,7 @@ fn place_run(
         block_origin,
         content,
         indent: run.indent,
+        mark: run.mark.as_deref(),
     };
     let (lines, height) = crate::inline::layout_lines(tree, &context);
 

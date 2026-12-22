@@ -413,3 +413,11 @@ source = "tests/render/pages/opacity.html"
 [[page]]
 id = "outline"
 source = "tests/render/pages/outline.html"
+
+[[page]]
+id = "border-styles"
+source = "tests/render/pages/border-styles.html"
+
+[[page]]
+id = "text-overflow"
+source = "tests/render/pages/text-overflow.html"

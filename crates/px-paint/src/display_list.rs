@@ -58,12 +58,18 @@ impl Color {
     };
 }
 
-/// Border line style. Only what the first rasterizer draws; the rest are added
-/// with their tests, not stubbed.
+/// Border line style (CSS Backgrounds 3 section 3.2); `hidden` is `None` here.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BorderStyle {
     None,
     Solid,
+    Double,
+    Dotted,
+    Dashed,
+    Groove,
+    Ridge,
+    Inset,
+    Outset,
 }
 
 /// One border side.

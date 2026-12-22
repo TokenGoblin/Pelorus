@@ -235,7 +235,7 @@ fn lerp(a: Color, b: Color, num: i64, den: i64) -> Color {
 
 /// The angle of `(x, y)` from the top, clockwise, in 1/[`UNIT`] turn: 16 CORDIC
 /// steps, good to about 1/60000 of a turn.
-fn turn(x: i64, y: i64) -> i64 {
+pub(crate) fn turn(x: i64, y: i64) -> i64 {
     /// `atan(2^-i)` in 1/2^24 turn.
     const ATAN: [i64; 16] = [
         2_097_152, 1_238_021, 654_136, 332_050, 166_669, 83_416, 41_718, 20_860, 10_430, 5_215,
