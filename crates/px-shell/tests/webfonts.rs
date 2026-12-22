@@ -278,7 +278,7 @@ fn a_character_nobody_nearer_has_is_found_among_the_other_fonts() {
     let asked: Arc<Mutex<Vec<String>>> = Arc::default();
     let log = asked.clone();
     let read = move |f: &SystemFace| {
-        let name = f.path.to_string_lossy().into_owned();
+        let name = f.path.to_string_lossy().replace('\\', "/");
         log.lock().unwrap().push(name.clone());
         let bytes = fs.read_bytes(&f.path, 1 << 24).ok()?;
         (!name.ends_with("a.ttf")).then_some(bytes)
