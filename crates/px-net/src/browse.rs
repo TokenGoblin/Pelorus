@@ -9,18 +9,22 @@
 //!
 //! # State
 //!
-//! A [`Loader`] lives for one page load. It owns the fetcher, and so the
-//! (partitioned) cookie jar: cookies the site sets during the load are kept
-//! only for that load's own redirects and stylesheet requests, then dropped with
-//! the loader. Nothing is persisted and nothing identifies the browser.
+//! A [`WebSession`] lives as long as the window. It holds what loads leave for
+//! each other: the cookie jar and the open connections, both filed by partition, so
+//! a site finds its own cookies on the next page and no site finds another's. All
+//! of it is in memory and gone when the browser closes. A [`Loader`] is one page
+//! load over that session; its subresource methods take `&self`, so several can be
+//! fetched at once.
 //!
 //! # What is not here
 //!
 //! Scripts, frames and forms are not fetched (the engine cannot use them), so
 //! the embedder never asks for them. Images are ([`Loader::image`]) and web
 //! fonts are ([`Loader::font`]). HTTP/2 is not implemented
-//! (ADR 015). The loader is synchronous and in-process; the content/network
-//! process split is Phase 19.
+//! (ADR 015). A loader blocks the thread it is called on, in-process; the
+//! content/network process split is Phase 19.
+
+use std::sync::Arc;
 
 use px_websec::cors::{CredentialsMode, RequestMode};
 use px_websec::origin::{Origin as WOrigin, Url as WUrl};
@@ -31,8 +35,9 @@ use crate::fetch::FetchError;
 use crate::hsts::PreloadList;
 use crate::psl::PublicSuffixList;
 use crate::secure::{
-    Destination, DocumentFacts, FetchContext, FetchOutcome, SecureFetcher, ViolationKind,
+    Destination, DocumentFacts, FetchContext, FetchOutcome, SecureFetcher, State, ViolationKind,
 };
+use crate::transport::Cancel;
 
 const PSL_TEXT: &str = include_str!("../../../data/public_suffix_list.dat");
 const HSTS_TEXT: &str = include_str!("../../../data/hsts_preload.txt");
@@ -108,10 +113,12 @@ pub fn sniff_image(body: &[u8]) -> Option<ImageKind> {
     }
 }
 
-/// The lists a load needs, parsed once.
+/// A browsing session: the lists every load needs, parsed once, and what the loads
+/// leave for each other (cookies and open connections, by partition, in memory).
 pub struct WebSession {
     psl: PublicSuffixList,
     preload: PreloadList,
+    state: Arc<State>,
 }
 
 /// Why a load did not produce a page. Every variant has calm wording in
@@ -165,6 +172,7 @@ impl LoadError {
                 FetchError::Io(_) => "The connection ended before the page arrived.".to_string(),
                 FetchError::BadRequest(_) => "The address could not be turned into a request."
                     .to_string(),
+                FetchError::Cancelled => "Loading this page was stopped.".to_string(),
                 FetchError::PlaintextToPreloadedHost => {
                     "This site only accepts secure connections.".to_string()
                 }
@@ -213,16 +221,30 @@ impl WebSession {
     pub fn new() -> Result<Self, LoadError> {
         let psl = PublicSuffixList::parse(PSL_TEXT).map_err(|_| LoadError::Setup)?;
         let preload = PreloadList::parse(HSTS_TEXT).map_err(|_| LoadError::Setup)?;
-        Ok(Self { psl, preload })
+        Ok(Self {
+            psl,
+            preload,
+            state: Arc::default(),
+        })
     }
 
     /// A loader for one page.
     #[must_use]
     pub fn loader(&self) -> Loader<'_> {
         Loader {
-            fetcher: SecureFetcher::new(&self.psl, Some(&self.preload)),
+            fetcher: SecureFetcher::with_state(
+                &self.psl,
+                Some(&self.preload),
+                Arc::clone(&self.state),
+            ),
             document: None,
         }
+    }
+
+    /// What the session remembers.
+    #[must_use]
+    pub fn state(&self) -> &State {
+        &self.state
     }
 }
 
@@ -267,6 +289,11 @@ fn failure(out: FetchOutcome) -> LoadError {
 }
 
 impl Loader<'_> {
+    /// Stop this load, and whatever it is waiting for, when `cancel` says so.
+    pub fn stop_with(&mut self, cancel: Cancel) {
+        self.fetcher.cancel = cancel;
+    }
+
     /// Test-only: send every connection of this loader to `addr`.
     #[cfg(feature = "testing")]
     pub fn connect_to(&mut self, addr: std::net::SocketAddr) {
@@ -366,7 +393,7 @@ impl Loader<'_> {
     /// the document's URL. The request carries the document's CSP and
     /// referrer policy; the result is the body bytes (at most
     /// [`MAX_STYLESHEET_BYTES`]). A `data:` sheet must say `text/css`.
-    pub fn stylesheet(&mut self, href: &str) -> Result<Vec<u8>, LoadError> {
+    pub fn stylesheet(&self, href: &str) -> Result<Vec<u8>, LoadError> {
         if data_url::is_data_url(href) {
             let d = self.inline_resource(Destination::Style, href, MAX_STYLESHEET_BYTES)?;
             if d.essence != "text/css" {
@@ -409,7 +436,7 @@ impl Loader<'_> {
     /// returned.
     ///
     /// A `data:` font is decoded in place, under the same `font-src` and size cap.
-    pub fn font(&mut self, src: &str) -> Result<FetchedFont, LoadError> {
+    pub fn font(&self, src: &str) -> Result<FetchedFont, LoadError> {
         if data_url::is_data_url(src) {
             let d = self.inline_resource(Destination::Font, src, MAX_FONT_BYTES)?;
             if d.body.is_empty() {
@@ -464,7 +491,7 @@ impl Loader<'_> {
     ///
     /// A `data:` picture is decoded in place, under the same `img-src` and size
     /// cap, by [`inline_image`].
-    pub fn image(&mut self, src: &str) -> Result<FetchedImage, LoadError> {
+    pub fn image(&self, src: &str) -> Result<FetchedImage, LoadError> {
         if data_url::is_data_url(src) {
             let d = self.inline_resource(Destination::Image, src, MAX_IMAGE_BYTES)?;
             return checked_inline_image(d).ok_or(LoadError::NoResponse);

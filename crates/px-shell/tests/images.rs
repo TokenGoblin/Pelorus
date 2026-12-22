@@ -58,7 +58,7 @@ fn a_local_page_shows_the_pictures_next_to_it() {
          <img src='missing.png' alt='hi'>",
     )
     .unwrap();
-    let loaded = Location::File(dir.join("p.html")).load(&mut Net::default());
+    let loaded = Location::File(dir.join("p.html")).load(&Net::default());
     assert!(!loaded.failed);
     assert_eq!(
         loaded.res.images.len(),
@@ -93,7 +93,7 @@ fn a_local_page_cannot_reach_outside_its_directory_or_the_web() {
          <img src='file:///etc/passwd'>",
     )
     .unwrap();
-    let loaded = Location::File(dir.join("pages/p.html")).load(&mut Net::default());
+    let loaded = Location::File(dir.join("pages/p.html")).load(&Net::default());
     assert!(loaded.res.images.is_empty());
     std::fs::remove_dir_all(&dir).unwrap();
 }
@@ -119,7 +119,7 @@ fn a_local_page_imports_stylesheets_from_beside_it_and_nowhere_else() {
          <div class=a></div><div class=b></div>",
     )
     .unwrap();
-    let page = Location::File(dir.join("pages/p.html")).load(&mut Net::default());
+    let page = Location::File(dir.join("pages/p.html")).load(&Net::default());
     let cv = draw(&page.source, &page.res, 40, 40);
     assert_eq!(cv.pixel(5, 5), Some(BLUE));
     assert_eq!(cv.pixel(5, 15), Some(WHITE), "outside the page's directory");
@@ -145,7 +145,7 @@ fn an_oversized_or_corrupt_local_file_is_skipped() {
         "<img src=huge.png alt=a><img src=junk.png alt=b><img src=text.png alt=c><img src=bomb.png alt=d>",
     )
     .unwrap();
-    let loaded = Location::File(dir.join("p.html")).load(&mut Net::default());
+    let loaded = Location::File(dir.join("p.html")).load(&Net::default());
     assert!(loaded.res.images.is_empty());
     // And the page still lays out, with the alt texts.
     let laid = page::layout(&loaded.source, &loaded.res, 200, 100).unwrap();
@@ -165,7 +165,7 @@ fn only_a_bounded_number_of_images_is_requested() {
         html.push_str(&format!("<img src=i{i}.png>"));
     }
     std::fs::write(dir.join("p.html"), html).unwrap();
-    let loaded = Location::File(dir.join("p.html")).load(&mut Net::default());
+    let loaded = Location::File(dir.join("p.html")).load(&Net::default());
     assert_eq!(loaded.res.images.len(), px_shell::images::MAX_IMAGES);
     std::fs::remove_dir_all(&dir).unwrap();
 }
@@ -395,13 +395,15 @@ mod web {
             let seen = seen.lock().unwrap().clone();
             (loaded, seen)
         };
-        let (page, seen) = load(HTML);
+        let (page, mut seen) = load(HTML);
+        // The first two are fetched side by side, in either order.
+        seen[1..3].sort();
         assert_eq!(
             seen,
             [
                 "/p.html",
-                "/css/main.css",
                 "/css/inline.css",
+                "/css/main.css",
                 "/css/deep/one.css"
             ]
         );

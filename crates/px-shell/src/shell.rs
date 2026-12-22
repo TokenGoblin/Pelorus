@@ -4,6 +4,14 @@
 //! Window-independent on purpose: events go in through [`Shell::handle`] with any
 //! `PlatformWindow`, frames come out of [`Shell::frame`], so the tests drive it with
 //! a mock window and no display.
+//!
+//! # A web page arrives later
+//!
+//! Local and built-in pages load on the spot. A web page is fetched by
+//! [`crate::loads`] while the tab goes on showing what it had, and [`Shell::poll`],
+//! which the event loop calls while anything is loading, puts it in place: only then
+//! does the history change, so stopping leaves everything as it was. A tab waits for
+//! one load at a time and a new one replaces it.
 
 use px_paint::raster::Canvas;
 use px_ui::geom::{Point, Rect, Size};
@@ -14,13 +22,22 @@ use px_ui::tabs::{Tab, TabId};
 use px_ui::theme::Theme;
 use px_ui::{Chrome, PlatformConfig};
 
+use std::sync::Arc;
+use std::time::Duration;
+
+use px_net::transport::Cancel;
+
 use crate::fonts::{ChromeFont, LayoutFonts};
-use crate::nav::{self, Location, Target};
+use crate::loads::{Loads, Step};
+use crate::nav::{self, Loaded, Location, Target};
 use crate::page::{self, Laid, Resources};
 use crate::web::Net;
 
 /// Pixels per wheel detent, and per arrow-key press.
 const KEY_STEP: i32 = 40;
+
+/// How often the loop looks for finished loads while there are any to wait for.
+const POLL: Duration = Duration::from_millis(15);
 
 struct Entry {
     at: Target,
@@ -47,6 +64,30 @@ struct TabState {
     history: Vec<Entry>,
     pos: usize,
     doc: Doc,
+    loading: Option<Loading>,
+}
+
+/// A web page on its way into a tab.
+struct Loading {
+    /// Its number in [`Loads`].
+    id: u64,
+    cancel: Cancel,
+    goal: Goal,
+}
+
+/// What to do with the page when it arrives.
+enum Goal {
+    /// Show it as a new history entry after the current one, or in its place.
+    /// `typed` when the reader asked for it by address and not through a link.
+    Go {
+        entry: Entry,
+        replace: bool,
+        typed: bool,
+    },
+    /// Show it as the history entry it already has.
+    Return { to: usize },
+    /// It is shown, and its pictures and fonts are still coming.
+    Finish,
 }
 
 impl TabState {
@@ -61,6 +102,89 @@ impl TabState {
     }
     fn scroll(&self) -> i32 {
         self.history.get(self.pos).map_or(0, |e| e.scroll)
+    }
+
+    /// The address to show: where the tab is, or where the reader has just told it
+    /// to go. A link's address is not shown until its page is: the page that is
+    /// still there would be standing under a name it chose.
+    fn shown_address(&self) -> Option<&Target> {
+        match &self.loading {
+            Some(Loading {
+                goal: Goal::Go {
+                    entry, typed: true, ..
+                },
+                ..
+            }) => Some(&entry.at),
+            _ => self.at(),
+        }
+    }
+
+    /// Stop waiting for whatever the tab is waiting for.
+    fn give_up(&mut self) {
+        if let Some(l) = self.loading.take() {
+            l.cancel.cancel();
+        }
+    }
+
+    /// Make `entry` the current history entry, in place of the one that is or after
+    /// it, dropping what was ahead.
+    fn put(&mut self, entry: Entry, replace: bool) {
+        self.history.truncate(self.pos + usize::from(!replace));
+        self.history.push(entry);
+        self.pos = self.history.len() - 1;
+    }
+
+    /// Show `page` as the current history entry's. A web page that ended elsewhere
+    /// (a redirect) makes every entry for this document say where it ended, so the
+    /// address shown is the one that answered.
+    fn set_page(&mut self, page: Loaded) {
+        let id = self.history.get(self.pos).map_or(0, |e| e.doc);
+        if let Some(u) = page.final_url {
+            let end = Target::web(&u).loc;
+            for e in self.history.iter_mut().filter(|e| e.doc == id) {
+                e.at.loc = end.clone();
+            }
+        }
+        self.doc = Doc {
+            id,
+            source: page.source,
+            res: page.res,
+            ..blank_doc()
+        };
+    }
+
+    /// Take in a step of the load this tab is waiting for.
+    fn arrive(&mut self, step: Step) {
+        let Some(mut loading) = self.loading.take() else {
+            return;
+        };
+        let (page, more) = match step {
+            Step::Page(p) => (p, true),
+            Step::Done(p) => (p, false),
+        };
+        match std::mem::replace(&mut loading.goal, Goal::Finish) {
+            Goal::Go { entry, replace, .. } => {
+                let seek = entry.at.fragment.clone();
+                self.put(entry, replace);
+                self.set_page(page);
+                self.doc.seek = seek;
+            }
+            Goal::Return { to } => {
+                let seek = self.doc.seek.take();
+                self.pos = to.min(self.history.len().saturating_sub(1));
+                self.set_page(page);
+                self.doc.seek = seek;
+            }
+            // The same page with more in it: laid out again, where the reader is.
+            Goal::Finish if !page.failed => {
+                self.doc.res = page.res;
+                self.doc.laid = None;
+            }
+            Goal::Finish => {}
+        }
+        if more {
+            self.loading = Some(loading);
+        }
     }
 
     /// Scroll to the fragment waiting for this page's layout, if there is one. A
@@ -101,11 +225,24 @@ pub struct Shell {
     /// The href a primary press started on; a release on the same one follows it.
     pressed: Option<String>,
     /// The network handle (parsed lists, built on the first web load).
-    net: Net,
+    net: Arc<Net>,
+    loads: Loads,
 }
 
 impl Shell {
     pub fn new(size: Size, config: PlatformConfig, theme: Theme, start: &[Target]) -> Shell {
+        Shell::with_net(size, config, theme, start, Net::default())
+    }
+
+    /// As [`Shell::new`], over a network handle that is already set up.
+    pub fn with_net(
+        size: Size,
+        config: PlatformConfig,
+        theme: Theme,
+        start: &[Target],
+        net: Net,
+    ) -> Shell {
+        let net = Arc::new(net);
         let mut s = Shell {
             chrome: Chrome::new(config, size),
             font: ChromeFont::new(),
@@ -116,7 +253,8 @@ impl Shell {
             next_doc: 1,
             hover: None,
             pressed: None,
-            net: Net::default(),
+            loads: Loads::new(Arc::clone(&net)),
+            net,
         };
         for at in start {
             s.open_tab(at.clone());
@@ -133,6 +271,33 @@ impl Shell {
 
     pub fn tab_titles(&self) -> Vec<String> {
         self.tabs.iter().map(|t| self.title_of(t)).collect()
+    }
+
+    pub fn tab_ids(&self) -> Vec<TabId> {
+        self.tabs.iter().map(|t| t.id).collect()
+    }
+
+    pub fn active_tab(&self) -> usize {
+        self.active
+    }
+
+    /// Whether the active tab is waiting for something from the network.
+    pub fn is_loading(&self) -> bool {
+        self.tabs
+            .get(self.active)
+            .is_some_and(|t| t.loading.is_some())
+    }
+
+    /// How many pages the active tab can go back and forward through.
+    pub fn history_len(&self) -> usize {
+        self.tabs.get(self.active).map_or(0, |t| t.history.len())
+    }
+
+    /// How many pictures the page in the active tab has.
+    pub fn picture_count(&self) -> usize {
+        self.tabs
+            .get(self.active)
+            .map_or(0, |t| t.doc.res.images.len())
     }
 
     pub fn active_location(&self) -> Option<&Location> {
@@ -171,19 +336,19 @@ impl Shell {
         let tabs: Vec<Tab> = self
             .tabs
             .iter()
-            .map(|t| Tab::new(t.id, &self.title_of(t), false))
+            .map(|t| Tab::new(t.id, &self.title_of(t), t.loading.is_some()))
             .collect();
         let active = self.tabs.get(self.active).map(|t| t.id);
         self.chrome.set_tabs(tabs, active);
         if let Some(t) = self.tabs.get(self.active) {
             self.chrome.set_url(
-                t.at()
+                t.shown_address()
                     .cloned()
                     .unwrap_or_else(|| Location::welcome().into())
                     .display(),
             );
             self.chrome
-                .set_nav_state(t.pos > 0, t.pos + 1 < t.history.len(), false);
+                .set_nav_state(t.pos > 0, t.pos + 1 < t.history.len(), t.loading.is_some());
         }
     }
 
@@ -193,75 +358,165 @@ impl Shell {
         Entry { at, scroll: 0, doc }
     }
 
-    fn open_tab(&mut self, at: Target) {
+    pub fn open_tab(&mut self, at: Target) {
         let id = TabId(self.next_id);
         self.next_id += 1;
-        let fragment = at.fragment.clone();
-        let mut t = TabState {
+        let entry = self.new_entry(at);
+        self.tabs.push(TabState {
             id,
-            history: vec![self.new_entry(at)],
+            history: vec![entry],
             pos: 0,
             doc: blank_doc(),
-        };
-        load_into(&mut t, &mut self.net);
-        t.doc.seek = fragment;
-        self.tabs.push(t);
+            loading: None,
+        });
         self.active = self.tabs.len() - 1;
+        self.show(self.active, 0);
+        if let Some(t) = self.tabs.get_mut(self.active) {
+            t.doc.seek = t.at().and_then(|at| at.fragment.clone());
+        }
     }
 
     /// Go to `at` in the active tab (HTML "navigate"): within the page already
     /// shown when only the fragment differs, by loading it otherwise. Going to
     /// the very address shown replaces its history entry and does not add one.
-    fn navigate(&mut self, at: Target) {
+    /// `typed` when the reader gave the address, and not a page's link.
+    fn navigate(&mut self, at: Target, typed: bool) {
         let mut entry = self.new_entry(at);
         let Some(t) = self.tabs.get_mut(self.active) else {
             return;
         };
-        let seek = entry.at.fragment.clone();
         let here = t.history.get(t.pos);
-        let same_address = here.is_some_and(|e| e.at == entry.at);
-        let same_document =
-            seek.is_some() && here.is_some_and(|e| e.at.loc == entry.at.loc && e.doc == t.doc.id);
+        let replace = here.is_some_and(|e| e.at == entry.at);
+        let same_document = entry.at.fragment.is_some()
+            && here.is_some_and(|e| e.at.loc == entry.at.loc && e.doc == t.doc.id);
         if same_document {
+            // A page on its way back into the history may not find its place there.
+            if matches!(
+                t.loading,
+                Some(Loading {
+                    goal: Goal::Return { .. },
+                    ..
+                })
+            ) {
+                t.give_up();
+            }
             entry.doc = t.doc.id;
             entry.scroll = t.scroll();
+            t.doc.seek = entry.at.fragment.clone();
+            t.put(entry, replace);
+        } else {
+            t.give_up();
+            if let Location::Web(url) = &entry.at.loc {
+                let cancel = Cancel::default();
+                t.loading = Some(Loading {
+                    id: self.loads.start(url, &cancel),
+                    cancel,
+                    goal: Goal::Go {
+                        entry,
+                        replace,
+                        typed,
+                    },
+                });
+            } else {
+                let page = entry.at.loc.load(&self.net);
+                t.doc.seek = None;
+                let seek = entry.at.fragment.clone();
+                t.put(entry, replace);
+                t.set_page(page);
+                t.doc.seek = seek;
+            }
         }
-        t.history.truncate(t.pos + usize::from(!same_address));
-        t.history.push(entry);
-        t.pos = t.history.len() - 1;
-        if !same_document {
-            load_into(t, &mut self.net);
-        }
-        t.doc.seek = seek;
         self.hover = None;
         self.pressed = None;
         self.sync();
     }
 
     fn go_history(&mut self, delta: i32) {
-        let Some(t) = self.tabs.get_mut(self.active) else {
+        let Some(t) = self.tabs.get(self.active) else {
             return;
         };
-        let to = t.pos as i64 + i64::from(delta);
-        if to < 0 || to as usize >= t.history.len() {
-            return;
-        }
-        t.pos = to as usize;
-        t.doc.seek = None;
-        if t.history.get(t.pos).is_none_or(|e| e.doc != t.doc.id) {
-            load_into(t, &mut self.net);
+        // A second Back while the first is still loading goes one further.
+        let from = match &t.loading {
+            Some(Loading {
+                goal: Goal::Return { to },
+                ..
+            }) => *to,
+            _ => t.pos,
+        };
+        let to = from as i64 + i64::from(delta);
+        if to >= 0 && (to as usize) < t.history.len() {
+            self.show(self.active, to as usize);
         }
         self.hover = None;
         self.sync();
     }
 
-    fn apply(&mut self, r: AppRequest) {
+    /// Show history entry `to` of a tab where the reader left it, loading its page
+    /// again unless it is the one already there. Reload is this with the current
+    /// entry, after which the page is a new one.
+    fn show(&mut self, tab: usize, to: usize) {
+        let Some(t) = self.tabs.get_mut(tab) else {
+            return;
+        };
+        t.give_up();
+        t.doc.seek = None;
+        let Some(entry) = t.history.get(to) else {
+            return;
+        };
+        if to != t.pos && entry.doc == t.doc.id {
+            t.pos = to;
+        } else if let Location::Web(url) = &entry.at.loc {
+            let cancel = Cancel::default();
+            t.loading = Some(Loading {
+                id: self.loads.start(url, &cancel),
+                cancel,
+                goal: Goal::Return { to },
+            });
+        } else {
+            let page = entry.at.loc.load(&self.net);
+            t.pos = to;
+            t.set_page(page);
+        }
+    }
+
+    // -- pages that arrive --------------------------------------------------------
+
+    /// Put what has finished loading in place, and say when to look again: `None`
+    /// when nothing is on its way. Asks `window` for a repaint when a visible
+    /// tab changed.
+    pub fn poll(&mut self, window: &mut dyn PlatformWindow) -> Option<Duration> {
+        let mut changed = false;
+        for (id, step) in self.loads.finished() {
+            let wanted = |t: &TabState| t.loading.as_ref().is_some_and(|l| l.id == id);
+            // No tab waits for a load that was stopped or replaced.
+            if let Some(t) = self.tabs.iter_mut().find(|t| wanted(t)) {
+                t.arrive(step);
+                changed = true;
+            }
+        }
+        if changed {
+            self.hover = None;
+            self.sync();
+            window.request_redraw();
+        }
+        self.tabs
+            .iter()
+            .any(|t| t.loading.is_some())
+            .then_some(POLL)
+    }
+
+    pub fn apply(&mut self, r: AppRequest) {
         match r {
             AppRequest::NewTab => {
                 self.open_tab(Location::welcome().into());
             }
             AppRequest::CloseTab(id) => {
-                self.tabs.retain(|t| t.id != id);
+                self.tabs.retain_mut(|t| {
+                    if t.id == id {
+                        t.give_up();
+                    }
+                    t.id != id
+                });
                 if self.tabs.is_empty() {
                     self.open_tab(Location::welcome().into());
                 }
@@ -285,10 +540,11 @@ impl Shell {
                 }
             }
             AppRequest::Navigate(text) => match Target::from_address(&text) {
-                Ok(at) => self.navigate(at),
+                Ok(at) => self.navigate(at, true),
                 Err(msg) => {
-                    // Show the reason as a page in this tab's history.
+                    // Show the reason in this tab, outside its history.
                     if let Some(t) = self.tabs.get_mut(self.active) {
+                        t.give_up();
                         t.doc = Doc {
                             source: nav::error_page(&msg),
                             ..blank_doc()
@@ -299,18 +555,28 @@ impl Shell {
             AppRequest::Back => self.go_history(-1),
             AppRequest::Forward => self.go_history(1),
             AppRequest::Reload => {
-                if let Some(t) = self.tabs.get_mut(self.active) {
-                    load_into(t, &mut self.net);
+                if let Some(to) = self.tabs.get(self.active).map(|t| t.pos) {
+                    self.show(self.active, to);
                 }
             }
-            AppRequest::Stop | AppRequest::OpenMenu(_) => {}
+            AppRequest::Stop => {
+                if let Some(t) = self.tabs.get_mut(self.active) {
+                    t.give_up();
+                    // A tab opened for this page has nothing else to go back to.
+                    if t.doc.source.is_empty() {
+                        t.doc.source = nav::error_page("Loading this page was stopped.");
+                    }
+                }
+            }
+            AppRequest::OpenMenu(_) => {}
         }
         self.sync();
     }
 
     // -- scrolling ----------------------------------------------------------------
 
-    fn view(&self) -> Rect {
+    /// The part of the window that shows the page.
+    pub fn view(&self) -> Rect {
         let r = self.chrome.page_rect();
         Rect::new(r.x, r.y, r.w.max(1), r.h.max(1))
     }
@@ -398,7 +664,7 @@ impl Shell {
                             && href == down
                             && let Some(at) = self.link_target(&href)
                         {
-                            self.navigate(at);
+                            self.navigate(at, false);
                             self.hover = None;
                             window.set_cursor(CursorShape::Default);
                         }
@@ -490,28 +756,6 @@ impl Shell {
         }
         Some(cv)
     }
-}
-
-/// Load the tab's current history entry. A web page that ended elsewhere (a
-/// redirect) makes every entry for this document say where it ended, so the
-/// address shown is the one that answered.
-fn load_into(t: &mut TabState, net: &mut Net) {
-    let Some((loc, id)) = t.history.get(t.pos).map(|e| (e.at.loc.clone(), e.doc)) else {
-        return;
-    };
-    let l = loc.load(net);
-    if let Some(u) = l.final_url {
-        let end = Target::web(&u).loc;
-        for e in t.history.iter_mut().filter(|e| e.doc == id) {
-            e.at.loc = end.clone();
-        }
-    }
-    t.doc = Doc {
-        id,
-        source: l.source,
-        res: l.res,
-        ..blank_doc()
-    };
 }
 
 /// Copy `src` into `dst` at (`x`, `y`), clipped to `dst`, leaving the chrome's own
@@ -613,6 +857,16 @@ mod tests {
         ] {
             s.handle(w, Event::Pointer(PointerEvent::new(x, y, kind)));
         }
+    }
+
+    /// Let everything that is loading arrive.
+    fn settle(s: &mut Shell, w: &mut Mock) {
+        let until = std::time::Instant::now() + Duration::from_secs(20);
+        while let Some(wait) = s.poll(w) {
+            assert!(std::time::Instant::now() < until, "a load never ended");
+            std::thread::sleep(wait);
+        }
+        s.frame();
     }
 
     fn tmp(name: &str, body: &str) -> std::path::PathBuf {
@@ -726,7 +980,7 @@ mod tests {
         // A closed loopback port: refused at once, no external network.
         let mut s = shell(&[Location::welcome()]);
         s.apply(AppRequest::Navigate("http://127.0.0.1:9/".into()));
-        s.frame();
+        settle(&mut s, &mut Mock::default());
         let src = &s.tabs.first().unwrap().doc.source;
         assert!(src.contains("could not be opened"), "{src}");
         assert!(src.contains("http://127.0.0.1:9/"));
@@ -780,7 +1034,7 @@ mod tests {
         // The same address again scrolls back to it and adds no entry.
         s.scroll_to(0);
         let at = s.tabs.first().unwrap().at().unwrap().clone();
-        s.navigate(at);
+        s.navigate(at, true);
         s.frame();
         assert_eq!(s.scroll(), two);
         assert_eq!(s.tabs.first().unwrap().history.len(), 2);
@@ -815,10 +1069,13 @@ mod tests {
     fn opening_an_address_with_a_fragment_starts_there() {
         let p = tmp("parts2.html", PARTS);
         let mut s = shell(&[Location::welcome()]);
-        s.navigate(Target {
-            loc: Location::File(p),
-            fragment: Some("one".into()),
-        });
+        s.navigate(
+            Target {
+                loc: Location::File(p),
+                fragment: Some("one".into()),
+            },
+            true,
+        );
         s.frame();
         assert!(s.scroll() > 900);
         // Reloading keeps the reader's place.

@@ -143,11 +143,16 @@ pub trait Display: PlatformWindow {
 /// The shared loop. `frame` is called whenever the window needs pixels and
 /// returns the new frame; `input` is called for each chrome event. Returns when
 /// the window is closed, or at `stop_at` if given (tools and tests).
+///
+/// `idle` is called once each time round, before the loop waits, and says how long
+/// it may wait: an embedder with work finishing on other threads collects it there
+/// and asks to be called again soon. `None` waits for the next event.
 pub fn run<D: Display>(
     window: &mut D,
     stop_at: Option<std::time::Instant>,
     mut input: impl FnMut(&mut D, Event),
     mut frame: impl FnMut(&mut D) -> Option<px_paint::raster::Canvas>,
+    mut idle: impl FnMut(&mut D) -> Option<Duration>,
 ) -> Result<(), DisplayError> {
     let mut dirty = Some(full(window));
     loop {
@@ -158,6 +163,7 @@ pub fn run<D: Display>(
                 .present(&canvas, d)
                 .map_err(|e| DisplayError::Protocol(format!("{e:?}")))?;
         }
+        let soon = idle(window);
         let until_stop = stop_at.map(|t| t.saturating_duration_since(std::time::Instant::now()));
         if until_stop.is_some_and(|d| d.is_zero()) {
             return Ok(());
@@ -165,7 +171,8 @@ pub fn run<D: Display>(
         let timeout = if dirty.is_some() {
             Some(Duration::ZERO)
         } else {
-            until_stop
+            // Whichever is sooner; neither means for as long as it takes.
+            [until_stop, soon].into_iter().flatten().min()
         };
         for ev in window.wait_events(timeout)? {
             match ev {

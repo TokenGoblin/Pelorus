@@ -29,6 +29,7 @@ pub enum Location {
 
 /// What loading a location produced. A failure is a page too (the error page),
 /// so a tab always has something to show.
+#[derive(Clone)]
 pub struct Loaded {
     pub source: String,
     /// Where relative stylesheets come from (a file, or a fetched set).
@@ -322,7 +323,7 @@ impl Location {
         }
     }
 
-    pub fn load(&self, net: &mut Net) -> Loaded {
+    pub fn load(&self, net: &Net) -> Loaded {
         let result = match self {
             Location::About(n) => BUILTIN
                 .iter()
@@ -568,21 +569,17 @@ mod tests {
 
     #[test]
     fn failures_are_pages() {
-        let l = Location::About("nope".into()).load(&mut Net::default());
+        let l = Location::About("nope".into()).load(&Net::default());
         assert!(l.failed);
         assert!(l.source.contains("no built-in page"));
-        let l = Location::File("/nonexistent/x.html".into()).load(&mut Net::default());
+        let l = Location::File("/nonexistent/x.html".into()).load(&Net::default());
         assert!(l.failed);
     }
 
     #[test]
     fn every_builtin_loads() {
         for (n, _) in BUILTIN {
-            assert!(
-                !Location::About((*n).into())
-                    .load(&mut Net::default())
-                    .failed
-            );
+            assert!(!Location::About((*n).into()).load(&Net::default()).failed);
         }
     }
 }

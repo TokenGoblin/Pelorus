@@ -130,7 +130,7 @@ pub const PHASE_BUDGET: Duration = Duration::from_secs(3);
 pub const OPTIONAL_BUDGET: Duration = Duration::from_millis(100);
 
 /// Fetch the fonts of a web page through `loader` and attach them to `res`.
-pub fn load_web(loader: &mut px_net::browse::Loader<'_>, source: &str, res: &mut Resources) {
+pub fn load_web(loader: &px_net::browse::Loader<'_>, source: &str, res: &mut Resources) {
     let decls = crate::page::font_plan(source, res);
     if decls.is_empty() {
         return;

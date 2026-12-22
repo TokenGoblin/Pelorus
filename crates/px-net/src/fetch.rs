@@ -26,21 +26,9 @@
 //! parallel connection. `crates/px-net/tests/connections.rs` asserts it by
 //! watching what the process actually opens.
 
-use std::io::{Read, Write};
-use std::net::TcpStream;
-use std::sync::Arc;
-use std::time::Duration;
-
-use crate::http1::{self, Framing, Http1Error, ResponseHead};
+use crate::http1::{Http1Error, ResponseHead};
 use crate::partition::PartitionKey;
-use crate::tls;
-
-/// How long to wait for the connection and for the response.
-///
-/// A server that accepts a connection and never answers is otherwise a way to
-/// hold a slot open indefinitely, which is the same wedge Phase 1's
-/// adversarial session found in the IPC layer wearing different clothes.
-const TIMEOUT: Duration = Duration::from_secs(30);
+use crate::transport::{Cancel, Connections};
 
 /// What can go wrong fetching a resource.
 #[derive(Debug)]
@@ -59,6 +47,8 @@ pub enum FetchError {
     /// The request could not be built — a path with a control character, a
     /// header value that would split the request.
     BadRequest(&'static str),
+    /// The load was stopped before the answer was complete.
+    Cancelled,
     /// The host is on the HSTS preload list and the origin is plaintext.
     ///
     /// Refused rather than upgraded, because upgrading would change the origin
@@ -77,6 +67,7 @@ impl std::fmt::Display for FetchError {
             Self::Encoding(error) => write!(f, "undecodable response: {error}"),
             Self::Io(error) => write!(f, "transport error: {error}"),
             Self::BadRequest(detail) => write!(f, "cannot build the request: {detail}"),
+            Self::Cancelled => write!(f, "stopped"),
             Self::PlaintextToPreloadedHost => write!(
                 f,
                 "this host is on the HSTS preload list and must be reached over                  https; build the key from the upgraded origin"
@@ -150,6 +141,8 @@ pub struct RequestSpec {
     /// Request body. A non-empty body, or `POST`/`PUT`, writes
     /// `Content-Length`.
     pub body: Vec<u8>,
+    /// Whether the answer is still wanted.
+    pub cancel: Cancel,
     /// Test-only: connect here instead of resolving the key's host. Lets a
     /// test give a non-loopback name to a loopback server, which mixed-content
     /// and cross-site scenarios need. Absent from a build without `testing`.
@@ -165,79 +158,21 @@ impl RequestSpec {
             path: path.to_string(),
             headers: Vec::new(),
             body: Vec::new(),
+            cancel: Cancel::default(),
             #[cfg(feature = "testing")]
             connect_to: None,
         }
     }
 }
 
-/// Send `spec` to the origin named by `key`. See [`fetch_with_hsts`].
+/// Send `spec` to the origin named by `key` on a connection of its own. See
+/// [`fetch_with_hsts`]; a browsing session uses [`Connections`], which keeps them.
 pub fn fetch_request(
     key: &PartitionKey,
     spec: &RequestSpec,
     preload: Option<&crate::hsts::PreloadList>,
 ) -> Result<Response, FetchError> {
-    let origin = key.origin();
-
-    // Before anything is built or connected. A plaintext request to a
-    // preloaded host is the sslstrip position, and it must not leave the
-    // machine even once.
-    if let Some(list) = preload
-        && !origin.is_secure()
-        && list.requires_https(origin.host())
-    {
-        return Err(FetchError::PlaintextToPreloadedHost);
-    }
-
-    // The port belongs in `Host` unless it is the scheme's own (RFC 9110 section
-    // 7.2): a server that hosts two sites on two ports picks by it.
-    let usual = if origin.is_secure() { 443 } else { 80 };
-    let host = if origin.port() == usual {
-        origin.host().to_string()
-    } else {
-        format!("{}:{}", origin.host(), origin.port())
-    };
-    let request = build_request(&host, spec)?;
-
-    let address = format!("{}:{}", origin.host(), origin.port());
-    #[cfg(feature = "testing")]
-    let stream = match spec.connect_to {
-        Some(addr) => TcpStream::connect(addr),
-        None => match crate::testing_proxy::connect(origin.host(), origin.port()) {
-            Some(tunnel) => tunnel,
-            None => TcpStream::connect(&address),
-        },
-    }
-    .map_err(FetchError::Connect)?;
-    #[cfg(not(feature = "testing"))]
-    let stream = TcpStream::connect(&address).map_err(FetchError::Connect)?;
-    stream
-        .set_read_timeout(Some(TIMEOUT))
-        .map_err(FetchError::Io)?;
-    stream
-        .set_write_timeout(Some(TIMEOUT))
-        .map_err(FetchError::Io)?;
-
-    if origin.is_secure() {
-        #[cfg(feature = "testing")]
-        let config = if spec.connect_to.is_none() && crate::testing_proxy::applies_to(origin.host())
-        {
-            crate::testing_proxy::config()?
-        } else {
-            tls::client_config()?
-        };
-        #[cfg(not(feature = "testing"))]
-        let config = tls::client_config()?;
-        let mut session = tls::connect_with(origin.host(), stream, config)?;
-        exchange(&mut session, &request)
-    } else {
-        // Plaintext is reachable only for an `http` origin, which
-        // `Origin::new` allows and higher layers will restrict. There is no
-        // path from `https` to here: a TLS failure is an error, never a
-        // fallback (invariant 8).
-        let mut stream = stream;
-        exchange(&mut stream, &request)
-    }
+    Connections::one_shot().request(key, spec, preload)
 }
 
 fn is_token(text: &str) -> bool {
@@ -265,7 +200,11 @@ fn is_token(text: &str) -> bool {
 }
 
 /// Build the request bytes, refusing anything that could split the request.
-fn build_request(host: &str, spec: &RequestSpec) -> Result<Vec<u8>, FetchError> {
+pub(crate) fn build_request(
+    host: &str,
+    spec: &RequestSpec,
+    keep: bool,
+) -> Result<Vec<u8>, FetchError> {
     let path = spec.path.as_str();
     if path.is_empty() || !path.starts_with('/') {
         return Err(FetchError::BadRequest("the path must be origin-relative"));
@@ -289,15 +228,18 @@ fn build_request(host: &str, spec: &RequestSpec) -> Result<Vec<u8>, FetchError> 
 
     // Only what the protocol needs. Every other header, the constant ones a page
     // load sends included, is in `spec.headers`: `crate::secure` decides them
-    // (ADR 053), so this primitive says nothing about anyone. Connection: close because pooling is the caller's business and this
-    // primitive does one exchange.
+    // (ADR 053), so this primitive says nothing about anyone. A connection
+    // is kept unless one side says otherwise (RFC 9112 section 9.3).
     let mut request = Vec::new();
     request.extend_from_slice(spec.method.as_bytes());
     request.push(b' ');
     request.extend_from_slice(path.as_bytes());
     request.extend_from_slice(b" HTTP/1.1\r\nHost: ");
     request.extend_from_slice(host.as_bytes());
-    request.extend_from_slice(b"\r\nConnection: close\r\n");
+    request.extend_from_slice(b"\r\n");
+    if !keep {
+        request.extend_from_slice(b"Connection: close\r\n");
+    }
     for (name, value) in &spec.headers {
         if !is_token(name) {
             return Err(FetchError::BadRequest("a header name is not a token"));
@@ -329,115 +271,4 @@ fn build_request(host: &str, spec: &RequestSpec) -> Result<Vec<u8>, FetchError> 
     request.extend_from_slice(b"\r\n");
     request.extend_from_slice(&spec.body);
     Ok(request)
-}
-
-/// Write the request, read until the message is complete, parse it.
-fn exchange<S: Read + Write>(stream: &mut S, request: &[u8]) -> Result<Response, FetchError> {
-    stream.write_all(request).map_err(FetchError::Io)?;
-    stream.flush().map_err(FetchError::Io)?;
-
-    let mut raw = Vec::new();
-    let mut buffer = [0u8; 16 * 1024];
-
-    // Read until the head parses, then until the body is complete. The head
-    // has to arrive before its own length limit can be applied, so the read
-    // is bounded by the head limit until the head is known.
-    let (head, head_len) = loop {
-        match http1::parse_response_head(&raw) {
-            Ok(parsed) => break parsed,
-            Err(Http1Error::Truncated) => {}
-            Err(error) => return Err(FetchError::Protocol(error)),
-        }
-        if raw.len() > http1::MAX_BODY_BYTES {
-            return Err(FetchError::Protocol(Http1Error::TooLarge {
-                what: "response head",
-            }));
-        }
-        let read = stream.read(&mut buffer).map_err(FetchError::Io)?;
-        if read == 0 {
-            return Err(FetchError::Protocol(Http1Error::Truncated));
-        }
-        raw.extend_from_slice(buffer.get(..read).unwrap_or_default());
-    };
-
-    let body = read_body(stream, &mut raw, head_len, head.framing, &mut buffer)?;
-    Ok(Response { head, body })
-}
-
-/// Read the body according to the framing the head declared.
-fn read_body<S: Read>(
-    stream: &mut S,
-    raw: &mut Vec<u8>,
-    head_len: usize,
-    framing: Framing,
-    buffer: &mut [u8],
-) -> Result<Vec<u8>, FetchError> {
-    let mut fill = |raw: &mut Vec<u8>| -> Result<bool, FetchError> {
-        let read = stream.read(buffer).map_err(FetchError::Io)?;
-        if read == 0 {
-            return Ok(false);
-        }
-        if raw.len().saturating_add(read) > http1::MAX_BODY_BYTES {
-            return Err(FetchError::Protocol(Http1Error::TooLarge { what: "body" }));
-        }
-        raw.extend_from_slice(buffer.get(..read).unwrap_or_default());
-        Ok(true)
-    };
-
-    match framing {
-        Framing::Empty => Ok(Vec::new()),
-        Framing::Length(length) => {
-            while raw.len().saturating_sub(head_len) < length {
-                if !fill(raw)? {
-                    return Err(FetchError::Protocol(Http1Error::Truncated));
-                }
-            }
-            let start = head_len;
-            let end = start.saturating_add(length);
-            Ok(raw.get(start..end).unwrap_or_default().to_vec())
-        }
-        Framing::Chunked => {
-            // Incremental, and that is a correctness property rather than a
-            // performance one. Re-decoding the whole buffer on every read is
-            // quadratic in the body's length — measured at roughly a
-            // quadrupling per doubling, which extrapolates to about twelve
-            // seconds of CPU at MAX_BODY_BYTES, chosen by the server. See
-            // `http1::ChunkedDecoder`.
-            let mut decoder = http1::ChunkedDecoder::new();
-            loop {
-                let rest = raw.get(head_len..).unwrap_or_default();
-                match decoder.push(rest) {
-                    Ok(true) => return Ok(decoder.into_body()),
-                    Ok(false) => {
-                        if !fill(raw)? {
-                            return Err(FetchError::Protocol(Http1Error::Truncated));
-                        }
-                    }
-                    Err(error) => return Err(FetchError::Protocol(error)),
-                }
-            }
-        }
-        Framing::UntilClose => {
-            while fill(raw)? {}
-            Ok(raw.get(head_len..).unwrap_or_default().to_vec())
-        }
-    }
-}
-
-/// A configured fetcher, holding the TLS configuration so it is built once.
-///
-/// Building a `ClientConfig` parses the whole root store, which is expensive
-/// enough that doing it per request would be noticeable.
-#[derive(Clone)]
-pub struct Fetcher {
-    _config: Arc<rustls::ClientConfig>,
-}
-
-impl Fetcher {
-    /// Build a fetcher with the trust anchors ADR 012 specifies.
-    pub fn new() -> Result<Self, FetchError> {
-        Ok(Self {
-            _config: tls::client_config()?,
-        })
-    }
 }

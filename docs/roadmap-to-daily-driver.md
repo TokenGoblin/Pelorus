@@ -17,11 +17,10 @@ It is a viewer of static pages. In the shell today:
 - **No page script runs.** Boa and its test262 score live in `px-content`, which the
   shell does not use, and there is no `document` or `window` for a script to see.
 - **No forms.** Nothing can be typed, ticked or submitted, so no search, no login.
-- **Nothing is remembered.** Cookies die with each page load; `px-store` has no caller.
+- **Nothing is remembered.** Cookies last until the window closes; `px-store` has no caller.
 - **One process, no sandbox.** The broker, the sandbox and the IPC are built and
   tested, and the shell uses none of them: hostile bytes are parsed with the user's
   full rights.
-- **The window waits for the network.** Loading runs on the UI thread.
 - `px-block`, `px-update` and `px-a11y` are libraries nobody calls. `px-mcp` is empty.
 
 ## The order
@@ -36,9 +35,9 @@ owns the window and the user's files is the one thing not to do on the way.
 | 1 | Page effects: `data:` URLs, gradients, shadows, opacity, outlines, border styles, `text-overflow`, `@import` (done) | S |
 | 2 | Addresses: a bare `example.com`, `#fragment` links, `<base href>` (done) | S |
 | 3 | Requests sites accept: `Accept`, a generic `User-Agent`, compressed responses (done) | M |
-| 4 | Loading off the UI thread, connections reused, images in parallel, Stop works | M |
+| 4 | Loading off the UI thread, connections reused, images in parallel, Stop works (done) | M |
 | 5 | Scrolling: `position: fixed` and `sticky`, scrolling boxes inside a page | M |
-| 6 | Cookies that outlive a page load, then on disk, partitioned (`px-store`) | M |
+| 6 | Cookies that outlive a page load (done, in memory), `Expires`, then on disk, partitioned (`px-store`) | M |
 | 7 | Forms: fields, focus, caret, typing, checkboxes, menus, submit | L |
 | 8 | Select and copy, find in page, zoom, downloads, history, bookmarks, settings | L |
 

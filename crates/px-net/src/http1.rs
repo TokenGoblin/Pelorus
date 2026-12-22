@@ -163,6 +163,10 @@ pub struct ResponseHead {
     pub headers: Vec<Header>,
     /// How this message's body is delimited.
     pub framing: Framing,
+    /// Whether the server leaves the connection open after this message (RFC 9112
+    /// section 9.3): HTTP/1.1 without `Connection: close`. An HTTP/1.0 server that
+    /// offers to keep one is not taken up on it.
+    pub persistent: bool,
 }
 
 impl ResponseHead {
@@ -185,6 +189,7 @@ impl ResponseHead {
 pub fn parse_response_head(bytes: &[u8]) -> Result<(ResponseHead, usize), Http1Error> {
     let (line, mut offset) = read_line(bytes, MAX_STATUS_LINE, "status line")?;
     let status = parse_status_line(line)?;
+    let current = line.starts_with(b"HTTP/1.1 ");
 
     let mut headers: Vec<Header> = Vec::new();
     loop {
@@ -209,11 +214,17 @@ pub fn parse_response_head(bytes: &[u8]) -> Result<(ResponseHead, usize), Http1E
     }
 
     let framing = determine_framing(status, &headers)?;
+    let close = headers
+        .iter()
+        .filter(|h| h.name == "connection")
+        .flat_map(|h| h.value.split(','))
+        .any(|token| token.trim().eq_ignore_ascii_case("close"));
     Ok((
         ResponseHead {
             status,
             headers,
             framing,
+            persistent: current && !close,
         },
         offset,
     ))

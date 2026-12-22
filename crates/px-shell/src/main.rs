@@ -112,6 +112,7 @@ fn real_main(args: Args) -> Result<(), String> {
         args.stop,
         |w, ev: Event| shell.borrow_mut().handle(w, ev),
         |_| shell.borrow_mut().frame(),
+        |w| shell.borrow_mut().poll(w),
     )
     .map_err(|e| e.to_string())
 }

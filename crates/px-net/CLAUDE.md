@@ -21,3 +21,9 @@ Full specification: `docs/build-spec.md`. Root working agreement:
   pins the full list.
 - A compressed body is decoded by `coding` before any check reads it, under the
   same cap as a plain one; one that does not decode is a failed load.
+- `transport::Connections` keeps a connection only when the next byte on it cannot
+  belong to the last response, repeats a request only if it is safe to repeat and
+  no byte of an answer came, and never resumes a TLS session: tickets are filed by
+  host, so one would link partitions.
+- Loads run on several threads over one `secure::State`. Its locks are held for one
+  lookup or store, never across the network.

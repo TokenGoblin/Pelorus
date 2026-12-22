@@ -10,6 +10,7 @@
 pub mod decode;
 pub mod fonts;
 pub mod images;
+pub mod loads;
 pub mod nav;
 pub mod page;
 pub mod shell;

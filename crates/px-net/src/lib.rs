@@ -33,6 +33,7 @@ pub mod redirect;
 pub mod resolver;
 pub mod secure;
 pub mod tls;
+pub mod transport;
 
 pub mod browse;
 #[cfg(feature = "testing")]

@@ -38,11 +38,16 @@ Full specification: `docs/build-spec.md`. Root working agreement:
   SVG is drawn at its intrinsic size and loads nothing, ADR 049; WebP is refused).
   Inline `<svg>` elements are drawn too, from their own markup (`px_paint::svg`). A picture that fails for any reason is skipped and the
   page shows its `alt` text. Scripts, fonts, frames and forms are never
-  requested and never run. Nothing persists:
-  the cookie jar lives for one page load, there is no cache and no history store.
-  A local page cannot link out to the web. Any failure shows `px-pages`' error
-  page. The loader is synchronous on the UI thread, in-process; the content /
-  network process split and a non-blocking load are Phase 19.
+  requested and never run. Nothing persists: cookies and open connections live in
+  `px_net::browse::WebSession` until the window closes, filed by partition, and there
+  is no cache and no history store. A local page cannot link out to the web. Any
+  failure shows `px-pages`' error page.
+- A web page loads on a thread of its own (`src/loads.rs`), in-process; the content /
+  network process split is Phase 19. The history changes when the page arrives and not
+  before, so Stop leaves the tab as it was, and the address bar names a page that is
+  not here yet only when the reader typed it. `Shell::poll` is where results come in;
+  nothing else in the shell may wait for the network. A page is shown once its
+  stylesheets are in and laid out again when its pictures and fonts are.
 - An address is a `nav::Target`: a location and a `#fragment`, kept apart because the
   fragment is never loaded or sent. History entries that differ only in the fragment
   share a document (`Entry::doc`), so moving between them scrolls and loads nothing.

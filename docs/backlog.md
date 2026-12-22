@@ -1545,9 +1545,14 @@ follows.
 `docs/phase-12-integration.md`, "Live web in the shell"). What the first real
 sites showed, none of it fixed here:
 
-- **Blocking load.** The fetch runs on the UI thread; the window does not repaint
-  or respond until the page and its stylesheets arrive (30 s per request cap).
-  Needs the Phase 19 content/network split, or a worker thread first.
+- **Layout still blocks.** Pages load on their own threads now, but a page is parsed,
+  styled and laid out on the window's thread, twice when it has pictures. Belongs with the
+  Phase 19 split.
+- **A name is resolved by the system resolver**, on the load's thread, and Stop cannot
+  interrupt it. `px_net::resolver` (DoH) has no caller.
+- **A cookie with only `Expires` is a session cookie** (`px_net::cookie`), which was safe
+  while cookies died with the page. They now last until the window closes, so a site that
+  signs out by setting an `Expires` in the past does not sign out. Parse the date.
 - **No HTTP/2.** Deliberate (ADR 015). Compression, `User-Agent`, `Accept` and
   `Accept-Language` came with ADR 053. Still not sent: `Sec-Fetch-*`, which servers use
   to refuse forged cross-site requests; it needs to know whether the user caused the
