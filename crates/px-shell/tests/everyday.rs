@@ -49,7 +49,10 @@ fn open(name: &str, fragment: &str, body: &str) -> Window {
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("page.html");
     std::fs::write(&path, format!("{STYLE}{body}")).unwrap();
-    let at = Target::from_address(&format!("file://{}{fragment}", path.display())).unwrap();
+    // As a file is written in an address: `file:///C:/…` on Windows.
+    let path = path.display().to_string().replace('\\', "/");
+    let slash = if path.starts_with('/') { "" } else { "/" };
+    let at = Target::from_address(&format!("file://{slash}{path}{fragment}")).unwrap();
     let mut s = Shell::new(
         Size::new(900, 600),
         PlatformConfig::desktop(),
