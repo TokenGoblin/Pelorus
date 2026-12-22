@@ -36,7 +36,7 @@ owns the window and the user's files is the one thing not to do on the way.
 | 2 | Addresses: a bare `example.com`, `#fragment` links, `<base href>` (done) | S |
 | 3 | Requests sites accept: `Accept`, a generic `User-Agent`, compressed responses (done) | M |
 | 4 | Loading off the UI thread, connections reused, images in parallel, Stop works (done) | M |
-| 5 | Scrolling: `position: fixed` and `sticky`, scrolling boxes inside a page | M |
+| 5 | Scrolling: `position: fixed` and `sticky`, scrolling boxes inside a page (done) | M |
 | 6 | Cookies that outlive a page load (done, in memory), `Expires`, then on disk, partitioned (`px-store`) | M |
 | 7 | Forms: fields, focus, caret, typing, checkboxes, menus, submit | L |
 | 8 | Select and copy, find in page, zoom, downloads, history, bookmarks, settings | L |

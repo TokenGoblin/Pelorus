@@ -74,3 +74,8 @@ show it is refused. Only pages under tests/render/ load pictures: the vendored
 WPT pages render without them as they always did (their image tests, such as
 grid-abspos-staticpos-align-self-img-001, are about grid placement, which a
 picture would only make visible; see docs/backlog.md). Corpus floor: 75 pages (69 with the table and site pages, then these six).
+
+scroll-containers (added 2026-12-22, floor 103): a hand-written page for what fixed,
+absolute and sticky boxes are placed against and what clips them, unscrolled. What
+scrolling does to a page is tested in crates/px-layout/tests/scroll.rs and in px-shell:
+the corpus draws whole pages.

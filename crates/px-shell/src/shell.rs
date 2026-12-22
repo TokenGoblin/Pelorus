@@ -25,7 +25,9 @@ use px_ui::{Chrome, PlatformConfig};
 use std::sync::Arc;
 use std::time::Duration;
 
+use px_layout::scroll::{Positions, SpaceId};
 use px_net::transport::Cancel;
+use px_paint::scene::Bar;
 
 use crate::fonts::{ChromeFont, LayoutFonts};
 use crate::loads::{Loads, Step};
@@ -41,7 +43,7 @@ const POLL: Duration = Duration::from_millis(15);
 
 struct Entry {
     at: Target,
-    scroll: i32,
+    scroll: Positions,
     /// The document this entry shows. Entries that differ only in their fragment
     /// share one, so moving between them scrolls and loads nothing.
     doc: u64,
@@ -57,6 +59,15 @@ struct Doc {
     res: Resources,
     laid: Option<Laid>,
     title: String,
+    /// What the keyboard scrolls: what the reader last clicked in.
+    keys: Option<SpaceId>,
+}
+
+/// A scrollbar's thumb being dragged.
+struct Drag {
+    bar: Bar,
+    /// Where the pointer was pressed, and the scroll position then.
+    from: (Point, (i32, i32)),
 }
 
 struct TabState {
@@ -91,17 +102,16 @@ enum Goal {
 }
 
 impl TabState {
-    fn entry(&mut self) -> Option<&mut Entry> {
-        self.history.get_mut(self.pos)
-    }
     fn at(&self) -> Option<&Target> {
         self.history.get(self.pos).map(|e| &e.at)
     }
     fn loc(&self) -> Option<&Location> {
         self.at().map(|t| &t.loc)
     }
-    fn scroll(&self) -> i32 {
-        self.history.get(self.pos).map_or(0, |e| e.scroll)
+    fn scroll(&self) -> Positions {
+        self.history
+            .get(self.pos)
+            .map_or_else(Positions::default, |e| e.scroll.clone())
     }
 
     /// The address to show: where the tab is, or where the reader has just told it
@@ -189,14 +199,13 @@ impl TabState {
 
     /// Scroll to the fragment waiting for this page's layout, if there is one. A
     /// fragment that names nothing leaves the page where it is.
-    fn seek(&mut self, view_h: i32) {
+    fn seek(&mut self, view: (i32, i32)) {
         let Some(laid) = &self.doc.laid else { return };
         let Some(fragment) = self.doc.seek.take() else {
             return;
         };
-        let (y, max) = (laid.anchor(&fragment), laid.max_scroll(view_h));
-        if let (Some(y), Some(e)) = (y, self.entry()) {
-            e.scroll = y.clamp(0, max);
+        if let Some(e) = self.history.get_mut(self.pos) {
+            laid.seek(&fragment, &mut e.scroll, view);
         }
     }
 }
@@ -209,6 +218,7 @@ fn blank_doc() -> Doc {
         res: Resources::default(),
         laid: None,
         title: String::new(),
+        keys: None,
     }
 }
 
@@ -224,6 +234,7 @@ pub struct Shell {
     hover: Option<String>,
     /// The href a primary press started on; a release on the same one follows it.
     pressed: Option<String>,
+    drag: Option<Drag>,
     /// The network handle (parsed lists, built on the first web load).
     net: Arc<Net>,
     loads: Loads,
@@ -253,6 +264,7 @@ impl Shell {
             next_doc: 1,
             hover: None,
             pressed: None,
+            drag: None,
             loads: Loads::new(Arc::clone(&net)),
             net,
         };
@@ -304,8 +316,16 @@ impl Shell {
         self.tabs.get(self.active).and_then(TabState::loc)
     }
 
+    /// How far down the active page is scrolled.
     pub fn scroll(&self) -> i32 {
-        self.tabs.get(self.active).map_or(0, TabState::scroll)
+        self.positions().document.1
+    }
+
+    /// How far everything in the active page is scrolled.
+    pub fn positions(&self) -> Positions {
+        self.tabs
+            .get(self.active)
+            .map_or_else(Positions::default, TabState::scroll)
     }
 
     pub fn address_text(&self) -> String {
@@ -355,7 +375,11 @@ impl Shell {
     fn new_entry(&mut self, at: Target) -> Entry {
         let doc = self.next_doc;
         self.next_doc += 1;
-        Entry { at, scroll: 0, doc }
+        Entry {
+            at,
+            scroll: Positions::default(),
+            doc,
+        }
     }
 
     pub fn open_tab(&mut self, at: Target) {
@@ -581,31 +605,88 @@ impl Shell {
         Rect::new(r.x, r.y, r.w.max(1), r.h.max(1))
     }
 
-    fn max_scroll(&self) -> i32 {
+    /// The size of that part.
+    fn view_size(&self) -> (i32, i32) {
         let v = self.view();
-        self.tabs
-            .get(self.active)
-            .and_then(|t| t.doc.laid.as_ref())
-            .map_or(0, |l| l.max_scroll(v.h))
+        (v.w, v.h)
+    }
+
+    /// Change the active page's scroll positions, once it is laid out.
+    fn scroll_with(&mut self, f: impl FnOnce(&Laid, &mut Positions, (i32, i32))) {
+        self.ensure_layout();
+        let view = self.view_size();
+        let Some(t) = self.tabs.get_mut(self.active) else {
+            return;
+        };
+        let (Some(laid), Some(e)) = (&t.doc.laid, t.history.get_mut(t.pos)) else {
+            return;
+        };
+        f(laid, &mut e.scroll, view);
+        laid.clamp(&mut e.scroll, view);
     }
 
     fn scroll_to(&mut self, y: i32) {
-        self.ensure_layout();
-        let max = self.max_scroll();
-        if let Some(e) = self.tabs.get_mut(self.active).and_then(TabState::entry) {
-            e.scroll = y.clamp(0, max.max(0));
-        }
+        self.scroll_with(|_, at, _| at.document.1 = y);
     }
 
-    fn scroll_by(&mut self, dy: i32) {
-        let now = self.scroll();
-        self.scroll_to(now.saturating_add(dy));
+    /// Scroll what the keyboard scrolls.
+    fn scroll_keys(&mut self, by: (i32, i32)) {
+        let keys = self.tabs.get(self.active).and_then(|t| t.doc.keys);
+        self.scroll_with(|laid, at, view| {
+            let from = keys.unwrap_or_else(|| laid.main_scroller(view));
+            laid.scroll_from(from, by, at, view);
+        });
+    }
+
+    /// Scroll it all the way up or down.
+    fn scroll_keys_to(&mut self, y: i32) {
+        let keys = self.tabs.get(self.active).and_then(|t| t.doc.keys);
+        self.scroll_with(|laid, at, view| {
+            let space = keys.unwrap_or_else(|| laid.main_scroller(view));
+            let x = laid.position(space, at, view).0;
+            laid.put(space, (x, y), at);
+        });
+    }
+
+    /// Follow a scrollbar's thumb being dragged. Returns whether there is one.
+    fn drag_event(&mut self, window: &mut dyn PlatformWindow, ev: &Event) -> bool {
+        let (Some(d), Event::Pointer(p)) = (&self.drag, ev) else {
+            return false;
+        };
+        let bar = d.bar;
+        let ((from, start), vertical) = (d.from, bar.vertical);
+        let moved = if vertical {
+            p.pos.y - from.y
+        } else {
+            p.pos.x - from.x
+        };
+        // Travel is in app units, a pixel's sixtieth.
+        let by = i64::from(moved) * 60 * i64::from(bar.limit) / i64::from(bar.travel.0.max(1));
+        let by = i32::try_from(by).unwrap_or(0);
+        match p.kind {
+            PointerKind::Move => self.scroll_with(|laid, at, view| {
+                let now = laid.position(bar.space, at, view);
+                let to = if vertical {
+                    (now.0, start.1.saturating_add(by))
+                } else {
+                    (start.0.saturating_add(by), now.1)
+                };
+                laid.put(bar.space, to, at);
+            }),
+            PointerKind::Up(_) => self.drag = None,
+            _ => {}
+        }
+        window.request_redraw();
+        true
     }
 
     // -- input --------------------------------------------------------------------
 
     pub fn handle(&mut self, window: &mut dyn PlatformWindow, ev: Event) {
-        let before = (self.scroll(), self.active, self.hover.clone());
+        if self.drag_event(window, &ev) {
+            return;
+        }
+        let before = (self.positions(), self.active, self.hover.clone());
         let (reqs, page_owns) = pump(window, &mut self.chrome, &self.font, ev.clone());
         for r in reqs {
             self.apply(r);
@@ -614,10 +695,9 @@ impl Shell {
             self.page_event(window, &ev);
         }
         if matches!(ev, Event::Resize(_)) {
-            let s = self.scroll();
-            self.scroll_to(s);
+            self.scroll_with(|_, _, _| {});
         }
-        if before != (self.scroll(), self.active, self.hover.clone()) {
+        if before != (self.positions(), self.active, self.hover.clone()) {
             window.request_redraw();
         }
         // Navigation changes the document under an unchanged chrome.
@@ -630,19 +710,48 @@ impl Shell {
         let page = self.view();
         let step = (page.h * 9 / 10).max(KEY_STEP);
         match ev {
-            Event::Wheel(w) => self.scroll_by(w.dy),
+            Event::Wheel(w) => {
+                let v = page;
+                let point = (w.pos.x - v.x, w.pos.y - v.y);
+                // Shift turns a wheel sideways, unless it already is.
+                let by = if w.mods.shift && w.dx == 0 {
+                    (w.dy, 0)
+                } else {
+                    (w.dx, w.dy)
+                };
+                self.scroll_with(|laid, at, view| {
+                    laid.scroll_under(point, by, at, view);
+                });
+            }
             Event::Key(k) if !k.mods.ctrl && !k.mods.alt && !k.mods.meta => match k.key {
-                Key::Down => self.scroll_by(KEY_STEP),
-                Key::Up => self.scroll_by(-KEY_STEP),
-                Key::PageDown => self.scroll_by(step),
-                Key::PageUp => self.scroll_by(-step),
-                Key::Home => self.scroll_to(0),
-                Key::End => self.scroll_to(i32::MAX),
-                Key::Char(' ') => self.scroll_by(if k.mods.shift { -step } else { step }),
+                Key::Down => self.scroll_keys((0, KEY_STEP)),
+                Key::Up => self.scroll_keys((0, -KEY_STEP)),
+                Key::Right => self.scroll_keys((KEY_STEP, 0)),
+                Key::Left => self.scroll_keys((-KEY_STEP, 0)),
+                Key::PageDown => self.scroll_keys((0, step)),
+                Key::PageUp => self.scroll_keys((0, -step)),
+                Key::Home => self.scroll_keys_to(0),
+                Key::End => self.scroll_keys_to(i32::MAX),
+                Key::Char(' ') => {
+                    self.scroll_keys((0, if k.mods.shift { -step } else { step }));
+                }
                 _ => {}
             },
             Event::Pointer(p) => {
-                let over = if self.chrome.is_page_point(p.pos) {
+                let inside = self.chrome.is_page_point(p.pos);
+                let bar = if inside { self.bar_at(p.pos) } else { None };
+                if let (Some(bar), PointerKind::Down(Button::Primary)) = (bar, p.kind) {
+                    let at = self.positions();
+                    let laid = self.tabs.get(self.active).and_then(|t| t.doc.laid.as_ref());
+                    let now = laid.map(|l| l.position(bar.space, &at, self.view_size()));
+                    self.drag = now.map(|now| Drag {
+                        bar,
+                        from: (p.pos, now),
+                    });
+                    self.pressed = None;
+                    return;
+                }
+                let over = if inside && bar.is_none() {
                     self.link_at(p.pos)
                 } else {
                     None
@@ -657,7 +766,20 @@ impl Shell {
                     self.hover = over;
                 }
                 match p.kind {
-                    PointerKind::Down(Button::Primary) => self.pressed = self.hover.clone(),
+                    PointerKind::Down(Button::Primary) => {
+                        self.pressed = self.hover.clone();
+                        let at = self.positions();
+                        let view = self.view_size();
+                        let point = (p.pos.x - page.x, p.pos.y - page.y);
+                        if inside && let Some(t) = self.tabs.get_mut(self.active) {
+                            let laid = t.doc.laid.as_ref();
+                            t.doc.keys = laid.map(|l| l.scroller_at(point, &at, view)).filter(
+                                // Nowhere in particular is the page, or what stands
+                                // in for it.
+                                |s| *s != SpaceId::DOCUMENT,
+                            );
+                        }
+                    }
                     PointerKind::Up(Button::Primary) => {
                         let pressed = self.pressed.take();
                         if let (Some(href), Some(down)) = (self.hover.clone(), pressed)
@@ -684,14 +806,19 @@ impl Shell {
     fn link_at(&mut self, p: Point) -> Option<String> {
         self.ensure_layout();
         let v = self.view();
-        let scroll = self.scroll();
-        self.tabs
-            .get(self.active)?
-            .doc
-            .laid
-            .as_ref()?
-            .link_at(p.x - v.x, p.y - v.y + scroll)
+        let t = self.tabs.get(self.active)?;
+        let laid = t.doc.laid.as_ref()?;
+        laid.link_at((p.x - v.x, p.y - v.y), &t.scroll(), (v.w, v.h))
             .map(str::to_string)
+    }
+
+    /// The scrollbar under a window point.
+    fn bar_at(&mut self, p: Point) -> Option<Bar> {
+        self.ensure_layout();
+        let v = self.view();
+        let t = self.tabs.get(self.active)?;
+        let laid = t.doc.laid.as_ref()?;
+        laid.bar_at((p.x - v.x, p.y - v.y), &t.scroll(), (v.w, v.h))
     }
 
     /// Where a link on the active page goes.
@@ -709,8 +836,8 @@ impl Shell {
         let Some(t) = self.tabs.get_mut(self.active) else {
             return;
         };
-        if t.doc.laid.as_ref().is_some_and(|l| l.width == w) {
-            t.seek(v.h);
+        if t.doc.laid.as_ref().is_some_and(|l| l.view == (w, h)) {
+            t.seek((v.w, v.h));
             return;
         }
         let laid = match page::layout(&t.doc.source, &t.doc.res, w, h) {
@@ -726,9 +853,10 @@ impl Shell {
         };
         t.doc.title = laid.title.clone();
         t.doc.laid = Some(laid);
-        t.seek(v.h);
-        let s = t.scroll();
-        self.scroll_to(s);
+        t.doc.keys = None;
+        self.drag = None;
+        t.seek((v.w, v.h));
+        self.scroll_with(|_, _, _| {});
         self.sync();
     }
 
@@ -751,7 +879,7 @@ impl Shell {
         let mut cv = px_paint::raster::rasterize_with(&list, w, h, &LayoutFonts).ok()?;
         let v = self.view();
         let laid = self.tabs.get(self.active)?.doc.laid.as_ref()?;
-        if let Ok(pg) = laid.render(self.scroll(), v.w as u32, v.h as u32) {
+        if let Ok(pg) = laid.render(&self.positions(), v.w as u32, v.h as u32) {
             blit(&mut cv, &pg, v.x, v.y, self.chrome.config().window_radius);
         }
         Some(cv)
@@ -940,7 +1068,8 @@ mod tests {
         s.handle(&mut w, Event::Resize(Size::new(500, 900)));
         let cv = s.frame().unwrap();
         assert_eq!((cv.width, cv.height), (500, 900));
-        assert!(s.scroll() <= s.max_scroll());
+        let laid = s.tabs[s.active].doc.laid.as_ref().unwrap();
+        assert!(s.scroll() <= laid.max_scroll(s.view().h));
         assert_ne!(before, s.scroll());
     }
 
@@ -1048,21 +1177,18 @@ mod tests {
     #[test]
     fn what_a_fragment_names() {
         let laid = page::layout(PARTS, &Resources::default(), 600, 400).unwrap();
-        let one = laid.anchor("one").unwrap();
+        let anchor = |name: &str| laid.anchor(name).map(|at| at.y);
+        let one = anchor("one").unwrap();
         assert!(one > 900, "{one}");
-        assert_eq!(
-            laid.anchor("empty"),
-            Some(one),
-            "starts where the next box does"
-        );
-        assert!(laid.anchor("two").unwrap() > one);
-        assert_eq!(laid.anchor("gone"), None, "nothing to scroll to");
-        assert_eq!(laid.anchor("caf%C3%A9"), laid.anchor("caf\u{e9}"));
-        assert!(laid.anchor("caf%C3%A9").is_some());
-        assert_eq!(laid.anchor(""), Some(0));
-        assert_eq!(laid.anchor("TOP"), Some(0));
-        assert_eq!(laid.anchor("missing"), None);
-        assert_eq!(laid.anchor("%ff"), None);
+        assert_eq!(anchor("empty"), Some(one), "starts where the next box does");
+        assert!(anchor("two").unwrap() > one);
+        assert_eq!(anchor("gone"), None, "nothing to scroll to");
+        assert_eq!(anchor("caf%C3%A9"), anchor("caf\u{e9}"));
+        assert!(anchor("caf%C3%A9").is_some());
+        assert_eq!(anchor(""), Some(0));
+        assert_eq!(anchor("TOP"), Some(0));
+        assert_eq!(anchor("missing"), None);
+        assert_eq!(anchor("%ff"), None);
     }
 
     #[test]
@@ -1083,5 +1209,179 @@ mod tests {
         s.apply(AppRequest::Reload);
         s.frame();
         assert_eq!(s.scroll(), 50);
+    }
+
+    /// 900 by 600 with a page area of `view()`: a bar that stays, a box that scrolls
+    /// and a long page.
+    const APP: &str = "<!doctype html><title>App</title><style>\
+        body { margin: 0 } #bar { position: fixed; top: 0; left: 0; width: 100%; \
+        height: 40px; background: #00f } #box { overflow: auto; width: 200px; \
+        height: 100px; margin-top: 60px } a { display: block; height: 20px }\
+        #tall { height: 3000px }</style><div id=bar></div>\
+        <div id=box><a href=one>one</a><div style='height:300px'></div>\
+        <a id=deep href=two>two</a><div style='height:300px'></div></div>\
+        <a href=three style='margin-top:20px'>three</a><div id=tall></div>";
+
+    fn app() -> (Shell, Mock, Rect) {
+        let s = shell(&[Location::File(tmp("app.html", APP))]);
+        let v = s.view();
+        (s, Mock::default(), v)
+    }
+
+    fn wheel(s: &mut Shell, w: &mut Mock, (x, y): (i32, i32), dy: i32) {
+        let v = s.view();
+        s.handle(w, Event::Wheel(WheelEvent::new(v.x + x, v.y + y, 0, dy)));
+    }
+
+    /// How far the only box that has been scrolled is.
+    fn boxed(s: &Shell) -> i32 {
+        s.positions().boxes.values().next().map_or(0, |p| p.1)
+    }
+
+    #[test]
+    fn the_wheel_scrolls_what_is_under_it_and_then_the_page() {
+        let (mut s, mut w, _) = app();
+        wheel(&mut s, &mut w, (50, 100), 100);
+        assert_eq!((boxed(&s), s.scroll()), (100, 0));
+        // The box holds 640 px in 100: at its end the page takes over.
+        wheel(&mut s, &mut w, (50, 100), 5000);
+        assert_eq!((boxed(&s), s.scroll()), (540, 0));
+        wheel(&mut s, &mut w, (50, 100), 30);
+        assert_eq!((boxed(&s), s.scroll()), (540, 30));
+        // Beside the box, and on the bar that does not move, it is the page.
+        wheel(&mut s, &mut w, (500, 300), 30);
+        wheel(&mut s, &mut w, (50, 10), 30);
+        assert_eq!((boxed(&s), s.scroll()), (540, 90));
+    }
+
+    #[test]
+    fn a_link_is_where_the_reader_sees_it() {
+        let (mut s, mut w, v) = app();
+        let at = |s: &mut Shell, x: i32, y: i32| {
+            s.link_at(Point {
+                x: v.x + x,
+                y: v.y + y,
+            })
+        };
+        assert_eq!(at(&mut s, 5, 65).as_deref(), Some("one"));
+        assert_eq!(at(&mut s, 5, 185).as_deref(), Some("three"));
+        wheel(&mut s, &mut w, (50, 100), 320);
+        assert_eq!(at(&mut s, 5, 65).as_deref(), Some("two"));
+        // Scrolled under the bar, a link is the bar's to cover.
+        wheel(&mut s, &mut w, (500, 300), 160);
+        assert_eq!(at(&mut s, 5, 25), None);
+        assert_eq!(
+            at(&mut s, 5, 45),
+            None,
+            "what the box cuts off is not there"
+        );
+    }
+
+    #[test]
+    fn the_keyboard_scrolls_what_was_clicked() {
+        let (mut s, mut w, v) = app();
+        s.handle(&mut w, Event::Key(KeyEvent::new(Key::Down)));
+        assert_eq!((boxed(&s), s.scroll()), (0, KEY_STEP));
+        s.handle(&mut w, Event::Key(KeyEvent::new(Key::Home)));
+        click(&mut s, &mut w, v.x + 150, v.y + 120);
+        s.handle(&mut w, Event::Key(KeyEvent::new(Key::Down)));
+        assert_eq!((boxed(&s), s.scroll()), (KEY_STEP, 0));
+        s.handle(&mut w, Event::Key(KeyEvent::new(Key::End)));
+        assert_eq!((boxed(&s), s.scroll()), (540, 0));
+        click(&mut s, &mut w, v.x + 500, v.y + 300);
+        s.handle(&mut w, Event::Key(KeyEvent::new(Key::Down)));
+        assert_eq!((boxed(&s), s.scroll()), (540, KEY_STEP));
+    }
+
+    #[test]
+    fn a_page_that_is_all_one_box_scrolls_by_keyboard() {
+        let src = "<!doctype html><style>body { margin: 0 } main { display: block; \
+            overflow-y: auto; height: 100vh }</style><main><div style='height:4000px'>\
+            </div></main>";
+        let mut s = shell(&[Location::File(tmp("one-box.html", src))]);
+        let mut w = Mock::default();
+        s.handle(&mut w, Event::Key(KeyEvent::new(Key::End)));
+        assert_eq!((boxed(&s), s.scroll()), (4000 - s.view().h, 0));
+    }
+
+    #[test]
+    fn a_scrollbar_can_be_dragged() {
+        let (mut s, mut w, v) = app();
+        let mut to = |s: &mut Shell, x: i32, y: i32, kind| {
+            s.handle(&mut w, Event::Pointer(PointerEvent::new(x, y, kind)));
+        };
+        let (x, down) = (v.x + v.w - 9, PointerKind::Down(Button::Primary));
+        to(&mut s, x, v.y + 5, down);
+        // Off the bar, over the chrome, past the end: it keeps hold.
+        to(&mut s, x - 300, v.y + v.h, PointerKind::Move);
+        let laid = s.tabs[0].doc.laid.as_ref().unwrap();
+        assert_eq!(s.scroll(), laid.max_scroll(v.h));
+        to(&mut s, x, 2, PointerKind::Move);
+        assert_eq!(s.scroll(), 0);
+        to(&mut s, x, 2, PointerKind::Up(Button::Primary));
+        to(&mut s, x, v.y + 200, PointerKind::Move);
+        assert_eq!(s.scroll(), 0, "let go");
+        // The box has one of its own.
+        to(&mut s, v.x + 189, v.y + 65, down);
+        to(&mut s, v.x + 195, v.y + 85, PointerKind::Move);
+        assert!(boxed(&s) > 100, "{}", boxed(&s));
+        assert_eq!(s.scroll(), 0);
+    }
+
+    #[test]
+    fn a_fragment_scrolls_every_box_on_the_way_to_it() {
+        let mut to = Target::from(Location::File(tmp("app-deep.html", APP)));
+        to.fragment = Some("deep".into());
+        let mut s = shell(&[Location::welcome()]);
+        s.navigate(to, true);
+        s.frame();
+        // In the box, 320 down; and the box starts 60 down the page.
+        assert_eq!((boxed(&s), s.scroll()), (320, 60));
+        // Going away and back finds everything where it was.
+        s.navigate(Location::welcome().into(), false);
+        s.frame();
+        assert_eq!((boxed(&s), s.scroll()), (0, 0));
+        s.apply(AppRequest::Back);
+        s.frame();
+        assert_eq!((boxed(&s), s.scroll()), (320, 60));
+    }
+
+    #[test]
+    fn a_fixed_bar_stays_at_the_bottom_when_the_window_changes_height() {
+        let src = "<!doctype html><style>body { margin: 0 } #b { position: fixed; \
+            bottom: 0; left: 0; right: 0; height: 20px; background: #f00 }</style>\
+            <div id=b></div><div style='height:3000px'></div>";
+        let mut s = shell(&[Location::File(tmp("foot.html", src))]);
+        let mut w = Mock::default();
+        for h in [600, 450] {
+            s.handle(&mut w, Event::Resize(Size::new(900, h)));
+            s.scroll_to(200);
+            let (v, cv) = (s.view(), s.frame().unwrap());
+            let row = |y: i32| cv.pixel((v.x + 300) as u32, (v.y + v.h - y) as u32);
+            assert_eq!(row(5), Some([255, 0, 0, 255]), "{h}");
+            assert_ne!(row(25), Some([255, 0, 0, 255]), "{h}");
+        }
+    }
+
+    #[test]
+    fn a_page_wider_than_the_window_scrolls_sideways_unless_it_says_not_to() {
+        let page = |css: &str| {
+            format!(
+                "<!doctype html><style>body {{ margin: 0; {css} }}</style>\
+                 <div style='width:2000px;height:10px'></div>"
+            )
+        };
+        for (css, moved) in [("", 2000 - 900), ("overflow-x: hidden", 0)] {
+            let mut s = shell(&[Location::File(tmp(
+                &format!("wide{moved}.html"),
+                &page(css),
+            ))]);
+            let mut w = Mock::default();
+            let v = s.view();
+            let mut ev = WheelEvent::new(v.x + 100, v.y + 100, 0, 5000);
+            ev.mods.shift = true;
+            s.handle(&mut w, Event::Wheel(ev));
+            assert_eq!(s.positions().document.0, moved, "{css}");
+        }
     }
 }

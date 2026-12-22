@@ -1511,8 +1511,8 @@ follows.
     matches.
   - Form controls have no native rendering (no box for a checkbox, a caret, a
     select arrow); only their CSS box paints, now with soft corners.
-  - Scrollbars and thumbs do not exist (`overflow` clips, never scrolls); the
-    thumb and track are to be squircles when scrolling lands.
+  - ~~Scrollbars and thumbs do not exist.~~ Done 2026-12-22: a squircle thumb and no
+    track.
   - Text selection highlight rects do not exist (no selection model); the
     highlight, when it lands, should be a rounded rect per line box.
   - `border-style` other than solid and `border-image` do not paint.
@@ -1663,13 +1663,11 @@ translate-only `transform`, `z-index` on flex/grid items. Still open:
     and the `gen-*` / `site-generated` render fixtures.
   - A shrink-to-fit inline-block no longer counts its own margin in its width (found by
     the marker's margin; grid floor 67 to 70).
-- **`position: sticky` and `position: fixed` are positioned once, at scroll 0.** A
-  sticky header is laid out like a static box and a fixed bar scrolls with the page.
-  Needs scroll-offset-aware paint (the shell clips and offsets the display list).
-- **Non-translate transforms** (`scale`, `rotate`, `skew`, `matrix`) are ignored, and a
-  transform does not create a containing block for fixed/absolute descendants.
-- **Percentage heights through flex items and absolute boxes** still compute to `auto`
-  (an absolute box with a definite height is a basis; a stretched flex item is not).
+- **Non-translate transforms** (`scale`, `rotate`, `skew`, `matrix`) are ignored.
+- **Percentage heights through flex items** still compute to `auto` (a stretched flex item
+  is not a basis), and so does one inside an absolute box whose own height is a percentage
+  of a containing block that is as tall as its content: the box gets its height after its
+  content was laid out.
   `top`/`bottom` percentages on `position: relative` resolve against nothing.
 - **WPT reftest oracle.** Most remaining css2/flexbox/grid failures are the geometry
   oracle's blind spot (float/flex/abspos reference spelled with different box
@@ -1712,6 +1710,27 @@ translate-only `transform`, `z-index` on flex/grid items. Still open:
   `scroll-padding` are not honoured when scrolling to one.
 - Text that is no address gets a page saying so. Searching from the address bar needs a
   search service, which is the owner's choice and not made yet.
+
+## Scrolling (px-layout `scroll`, px-paint `scene`, px-shell)
+
+- A right-to-left scroller starts at its left, and what overflows to its left cannot be
+  reached. A page wider than the window starts at its left likewise.
+- `position: sticky` on an inline box does nothing, and an inline box is no containing
+  block for an absolute one.
+- `overflow-y: hidden` on the root or `<body>` does not stop the page from scrolling:
+  with no script to take it back, a page that starts so could not be read. Revisit when
+  scripts run.
+- `scrollbar-width`, `scrollbar-gutter`, `scrollbar-color`, `overscroll-behavior`,
+  `scroll-behavior`, `scroll-snap-*`, `scroll-margin-*` and `scroll-padding-*` are not in
+  stylo's servo build, so nothing honours them. Bars take no room, which is what
+  `scrollbar-gutter: auto` means for overlay bars.
+- `background-attachment: fixed` scrolls with its box.
+- Every frame copies the page's whole display list and rasterizes it again. A very long
+  page scrolls slowly before it scrolls wrongly; keep the raster of what did not move when
+  it matters.
+- A box's own bar is painted under positioned boxes that scroll in it.
+- Pressing beside a thumb does nothing; it should go a page that way. Middle-click
+  scrolling does not exist.
 
 ## Borders and `text-overflow` (px-paint, px-layout)
 

@@ -18,7 +18,7 @@ use style::computed_values::float::T as Float;
 use style::computed_values::position::T as Position;
 use style::properties::ComputedValues;
 use style::properties::longhands::visibility::computed_value::T as Visibility;
-use style::values::computed::{BorderStyle, Overflow, ZIndex};
+use style::values::computed::{BorderStyle, ZIndex};
 
 use crate::view::Dom;
 
@@ -122,6 +122,9 @@ pub struct PaintStyle {
     /// `visibility: visible`. `hidden` and `collapse` paint nothing of this box
     /// but do not hide visible descendants.
     pub visible: bool,
+    /// `pointer-events` is not `none`: a click lands on the box and not on what is
+    /// under it.
+    pub touchable: bool,
     /// The computed `color`: the text colour.
     pub color: Rgba,
     /// `text-decoration-color`, `currentcolor` resolved: what an underline,
@@ -134,15 +137,11 @@ pub struct PaintStyle {
     pub background_clip: BackgroundClip,
     /// Borders in CSS order: top, right, bottom, left.
     pub borders: [PaintBorder; 4],
-    /// `overflow-x` or `overflow-y` is not `visible`. `clip` also counts: it
-    /// clips, it merely cannot scroll.
-    pub clips_overflow: bool,
-    /// `position` is anything but `static` (relative, absolute, fixed, sticky).
+    /// Painted with the positioned boxes: `position` is anything but `static`, or
+    /// the box is a stacking context for another reason.
     pub positioned: bool,
-    /// `position` is `absolute` or `fixed`: the box is out of flow and its
-    /// containing block, not its parent, decides which `overflow` clips it.
-    pub position_absolute: bool,
-    /// The computed `z-index`: `None` for `auto`.
+    /// The computed `z-index`: `None` for `auto`, except that a box that is a
+    /// stacking context whatever its `z-index` (fixed, sticky, transformed) has 0.
     pub z_index: Option<i32>,
     /// `float` is not `none` (and the box is not absolutely positioned, which
     /// computes `float` to `none` by CSS 2.1 section 9.7).
@@ -399,6 +398,30 @@ pub fn collapsed_sides(style: &ComputedValues) -> [CollapsedSide; 4] {
     ]
 }
 
+/// Whether this box is a containing block for its fixed descendants, as well as its
+/// absolutely positioned ones: it has a transform, a perspective or a filter, or
+/// says it will have (css-transforms-1 section 3, filter-effects-1 section 5,
+/// css-will-change-1 section 3). Each of these is a stacking context too. `transform` does not apply to an inline box, and
+/// nothing asks about one.
+#[must_use]
+pub fn contains_fixed(style: &ComputedValues) -> bool {
+    use style::values::generics::transform::{GenericRotate, GenericScale, GenericTranslate};
+    use style::values::specified::box_::WillChangeBits;
+    !style.clone_transform().0.is_empty()
+        || !matches!(style.clone_translate(), GenericTranslate::None)
+        || !matches!(style.clone_rotate(), GenericRotate::None)
+        || !matches!(style.clone_scale(), GenericScale::None)
+        || !matches!(
+            style.clone_perspective(),
+            style::values::generics::box_::Perspective::None
+        )
+        || !style.clone_filter().0.is_empty()
+        || style
+            .clone_will_change()
+            .bits
+            .intersects(WillChangeBits::TRANSFORM | WillChangeBits::PERSPECTIVE)
+}
+
 /// Read the paint-relevant parts of `style`.
 #[must_use]
 pub fn paint_style_of(style: &ComputedValues) -> PaintStyle {
@@ -451,6 +474,9 @@ pub fn paint_style_of(style: &ComputedValues) -> PaintStyle {
             side.style = LineStyle::None;
         }
     }
+    // css-position-3 section 2.1 and css-transforms-1 section 3.
+    let context = matches!(style.clone_position(), Position::Fixed | Position::Sticky)
+        || contains_fixed(style);
     PaintStyle {
         // Rounded like a colour's alpha, and never up to opaque: a stacking
         // context stays one.
@@ -483,6 +509,8 @@ pub fn paint_style_of(style: &ComputedValues) -> PaintStyle {
                 b.clone_corner_bottom_left_shape(),
             ),
         ],
+        touchable: style.clone_pointer_events()
+            != style::values::specified::ui::PointerEvents::None,
         visible: style.get_inherited_box().clone_visibility() == Visibility::Visible,
         color: rgba(style.get_inherited_text().clone_color()),
         decoration_color: rgba(
@@ -491,13 +519,10 @@ pub fn paint_style_of(style: &ComputedValues) -> PaintStyle {
         background: rgba(style.resolve_color(&style.get_background().clone_background_color())),
         background_clip: clip,
         borders,
-        clips_overflow: style.clone_overflow_x() != Overflow::Visible
-            || style.clone_overflow_y() != Overflow::Visible,
-        positioned: !matches!(style.clone_position(), Position::Static),
-        position_absolute: matches!(style.clone_position(), Position::Absolute | Position::Fixed),
+        positioned: context || !matches!(style.clone_position(), Position::Static),
         z_index: match style.clone_z_index() {
             ZIndex::Integer(n) => Some(n),
-            ZIndex::Auto => None,
+            ZIndex::Auto => context.then_some(0),
         },
         floated: !matches!(style.clone_float(), Float::None)
             && !matches!(style.clone_position(), Position::Absolute | Position::Fixed),
@@ -528,8 +553,7 @@ pub fn paint_style(dom: Dom<'_>, node: NodeId) -> Option<PaintStyle> {
     // css-flexbox-1 section 4.3 and css-grid-1 section 6: a flex or grid item
     // honours `z-index` although it is not positioned, and with one other than
     // `auto` it is a stacking context. Treating it as positioned is how paint
-    // orders it -- the one thing `positioned` decides that differs is which
-    // clip an absolutely positioned descendant escapes, which is the same box.
+    // orders it, which is all that `positioned` decides.
     if !paint.positioned
         && paint.z_index.is_some()
         && let Some(parent) = dom.arena().get(node).and_then(|n| n.parent())

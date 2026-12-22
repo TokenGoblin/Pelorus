@@ -23,7 +23,7 @@ fn temp_dir(name: &str) -> PathBuf {
 /// The width in CSS px of the link box around the text of `<a>` in `html`.
 fn link_width(source: &str, res: &Resources) -> i32 {
     let laid = page::layout(source, res, 800, 200).unwrap();
-    laid.links
+    laid.links()
         .iter()
         .map(|l| l.w)
         .max()

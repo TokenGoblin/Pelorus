@@ -11,9 +11,10 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use px_layout::geom::{Au, px};
+use px_layout::geom::{Au, LogicalSize, px};
+use px_layout::scroll::{Moves, Positions, SpaceId};
 use px_paint::raster::Canvas;
-use px_paint::{DisplayList, Item};
+use px_paint::scene::{Bar, Scene};
 
 use crate::fonts::LayoutFonts;
 
@@ -54,7 +55,7 @@ fn parse_page(source: &str) -> px_dom::Dom {
     px_dom::parse_with(source, px_dom::ParseOptions { scripting: false })
 }
 
-/// A clickable region of the document, in CSS pixels from its top-left.
+/// Where a link is on the unscrolled page, in CSS pixels from its top-left.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LinkBox {
     pub x: i32,
@@ -64,10 +65,12 @@ pub struct LinkBox {
     pub href: String,
 }
 
-impl LinkBox {
-    fn contains(&self, x: i32, y: i32) -> bool {
-        x >= self.x && x < self.x + self.w && y >= self.y && y < self.y + self.h
-    }
+/// Where something starts on the unscrolled page, and what it moves with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Start {
+    x: i32,
+    pub(crate) y: i32,
+    space: SpaceId,
 }
 
 /// An element a `#fragment` can name, and how far down the document it starts.
@@ -77,18 +80,21 @@ struct Anchor {
     /// Named by its `id`; otherwise by an `<a name>`.
     by_id: bool,
     /// `None` when the element is not rendered: there is nothing to scroll to.
-    y: Option<i32>,
+    at: Option<Start>,
 }
 
 /// A laid-out document at one viewport width.
 pub struct Laid {
     pub width: u32,
-    /// Document height in CSS px (the lowest fragment edge).
+    /// The size of the page area it was laid out for.
+    pub view: (u32, u32),
+    /// Document height in CSS px (the lowest edge of what scrolls with it).
     pub height: i32,
     pub title: String,
-    pub links: Vec<LinkBox>,
     anchors: Vec<Anchor>,
-    list: DisplayList,
+    scene: Scene,
+    /// Where each node inside an `<a href>` leads.
+    hrefs: HashMap<px_dom::NodeId, String>,
 }
 
 fn attr<'a>(node: &'a px_dom::Node, local: &str) -> Option<&'a str> {
@@ -390,17 +396,22 @@ fn title_of(arena: &px_dom::Arena) -> String {
     String::new()
 }
 
-/// The `href` of the nearest `<a href>` at or above `node`.
-fn link_of(arena: &px_dom::Arena, node: px_dom::NodeId) -> Option<String> {
-    let of = |id: px_dom::NodeId| -> Option<String> {
-        let n = arena.get(id)?;
-        if n.element_name()?.local.as_ref() == "a" {
-            attr(n, "href").map(str::to_string)
-        } else {
-            None
+/// Where every node at or under an `<a href>` leads: the nearest one's `href`.
+fn hrefs_of(arena: &px_dom::Arena) -> HashMap<px_dom::NodeId, String> {
+    let mut out: HashMap<px_dom::NodeId, String> = HashMap::new();
+    for id in arena.descendants(arena.document()) {
+        let Some(node) = arena.get(id) else { continue };
+        let own = node
+            .element_name()
+            .filter(|q| &*q.local == "a")
+            .and_then(|_| attr(node, "href"))
+            .map(str::to_string);
+        let href = own.or_else(|| out.get(&node.parent()?).cloned());
+        if let Some(h) = href {
+            out.insert(id, h);
         }
-    };
-    of(node).or_else(|| arena.ancestors(node).find_map(of))
+    }
+    out
 }
 
 /// Every element with an `id`, and every `<a name>`, in document order. `tops` is
@@ -410,16 +421,16 @@ fn link_of(arena: &px_dom::Arena, node: px_dom::NodeId) -> Option<String> {
 fn anchors_of(
     arena: &px_dom::Arena,
     root: &px_css::view::StyleRoot,
-    tops: &HashMap<px_dom::NodeId, i32>,
-    bottom: i32,
+    tops: &HashMap<px_dom::NodeId, Start>,
+    bottom: Start,
 ) -> Vec<Anchor> {
     px_css::view::with_dom(arena, root, |dom| {
         let mut out = Vec::new();
         let nodes: Vec<_> = arena.descendants(arena.document()).collect();
         let mut next = bottom;
         for id in nodes.into_iter().rev() {
-            if let Some(y) = tops.get(&id) {
-                next = *y;
+            if let Some(at) = tops.get(&id) {
+                next = *at;
             }
             let Some(node) = arena.get(id) else { continue };
             let mut add = |name: Option<&str>, by_id: bool| {
@@ -427,7 +438,7 @@ fn anchors_of(
                     out.push(Anchor {
                         name: name.to_string(),
                         by_id,
-                        y: px_css::paint::is_rendered(dom, id).then_some(next),
+                        at: px_css::paint::is_rendered(dom, id).then_some(next),
                     });
                 }
             };
@@ -504,70 +515,57 @@ fn layout_inner(source: &str, page: &Resources, width: u32, height: u32) -> Resu
     )
     .ok_or("layout failed")?;
 
-    let mut bottom: i64 = 0;
-    let mut links = Vec::new();
-    let mut tops: HashMap<px_dom::NodeId, i32> = HashMap::new();
-    let mut starts = |node: Option<px_dom::NodeId>, y: i32| {
+    let mut tops: HashMap<px_dom::NodeId, Start> = HashMap::new();
+    let mut starts = |node: Option<px_dom::NodeId>, at: Start| {
         if let Some(n) = node {
-            tops.entry(n).and_modify(|t| *t = (*t).min(y)).or_insert(y);
+            tops.entry(n)
+                .and_modify(|t| {
+                    if at.y < t.y {
+                        *t = at;
+                    }
+                })
+                .or_insert(at);
         }
     };
     for (_, id) in tree.in_layout_order() {
         let Some(f) = tree.get(id) else { continue };
-        bottom = bottom.max(i64::from(f.block_offset.0) + i64::from(f.size.block.0));
-        let line = matches!(f.kind, px_layout::fragment::FragmentKind::Line);
-        if !line {
-            starts(f.node, px_of(f.block_offset));
-        }
-        if let Some(n) = f.node
-            && !line
-            && let Some(href) = link_of(&arena, n)
-        {
-            let (x, y) = (px_of(f.inline_offset), px_of(f.block_offset));
-            links.push(LinkBox {
-                x,
-                y,
-                w: ceil_px(Au(f.inline_offset.0.saturating_add(f.size.inline.0))) - x,
-                h: ceil_px(Au(f.block_offset.0.saturating_add(f.size.block.0))) - y,
-                href,
-            });
+        let at = Start {
+            x: px_of(f.inline_offset),
+            y: px_of(f.block_offset),
+            space: tree.scroll().space_of(id),
+        };
+        if !matches!(f.kind, px_layout::fragment::FragmentKind::Line) {
+            starts(f.node, at);
         }
         for run in tree.text_runs(id) {
-            starts(run.node, px_of(f.block_offset));
-            if let Some(n) = run.node
-                && let Some(href) = link_of(&arena, n)
-            {
-                let x0 = f.inline_offset.0.saturating_add(run.inline_offset.0);
-                let x = px_of(Au(x0));
-                let y = px_of(f.block_offset);
-                links.push(LinkBox {
-                    x,
-                    y,
-                    w: ceil_px(Au(x0.saturating_add(run.width.0))) - x,
-                    h: ceil_px(Au(f.block_offset.0.saturating_add(f.size.block.0))) - y,
-                    href,
-                });
-            }
+            starts(run.node, at);
         }
     }
-    let doc_px = ((bottom + AU_PER_PX - 1) / AU_PER_PX).clamp(0, i64::from(i32::MAX)) as i32;
+    let size = tree.scroll().document();
+    let (doc_w, doc_h) = (ceil_px(size.inline).max(0), ceil_px(size.block).max(0));
 
-    let list = px_paint::build_with_images(
+    let scene = px_paint::build_scene(
         &arena,
         &style_root,
         &tree,
-        px(width as i32),
-        px(doc_px.max(height as i32)),
+        px(doc_w.max(width as i32)),
+        px(doc_h.max(height as i32)),
         &images,
     );
-    let anchors = anchors_of(&arena, &style_root, &tops, doc_px);
+    let bottom = Start {
+        x: 0,
+        y: doc_h,
+        space: SpaceId::DOCUMENT,
+    };
+    let anchors = anchors_of(&arena, &style_root, &tops, bottom);
     Ok(Laid {
         anchors,
         width,
-        height: doc_px,
+        view: (width, height),
+        height: doc_h,
         title: title_of(&arena),
-        links,
-        list,
+        hrefs: hrefs_of(&arena),
+        scene,
     })
 }
 
@@ -741,25 +739,49 @@ pub fn font_plan(source: &str, res: &Resources) -> Vec<px_css::font_face::FontFa
     engine.font_faces()
 }
 
+/// The size of the window's page area as layout measures it.
+fn view_size(w: i32, h: i32) -> LogicalSize {
+    LogicalSize::new(px(w), px(h))
+}
+
 impl Laid {
-    /// The link under a document point (topmost wins).
-    pub fn link_at(&self, x: i32, y: i32) -> Option<&str> {
-        self.links
-            .iter()
-            .rev()
-            .find(|l| l.contains(x, y))
-            .map(|l| l.href.as_str())
+    /// Where the page's links are, bottom first.
+    #[must_use]
+    pub fn links(&self) -> Vec<LinkBox> {
+        let hits = self.scene.hits().iter();
+        hits.filter_map(|h| {
+            let (x, y) = (px_of(h.rect.x), px_of(h.rect.y));
+            Some(LinkBox {
+                x,
+                y,
+                w: ceil_px(Au(h.rect.x.0.saturating_add(h.rect.width.0))) - x,
+                h: ceil_px(Au(h.rect.y.0.saturating_add(h.rect.height.0))) - y,
+                href: self.hrefs.get(&h.node)?.clone(),
+            })
+        })
+        .collect()
     }
 
-    /// Where a URL fragment points, in px from the top of the document (HTML
-    /// "scroll to the fragment"): the first element with that `id`, then the
-    /// first `<a name>`, trying the fragment as written and then
-    /// percent-decoded; an empty fragment, and `top` when nothing has that name,
-    /// is the top. `None` when it names nothing, or nothing that is rendered.
+    /// The link the reader sees at a point of the page area, which is `view` px large
+    /// and scrolled to `at`.
     #[must_use]
-    pub fn anchor(&self, fragment: &str) -> Option<i32> {
+    pub fn link_at(&self, point: (i32, i32), at: &Positions, view: (i32, i32)) -> Option<&str> {
+        let hit = self.scene.hit(point, at, view_size(view.0, view.1))?;
+        self.hrefs.get(&hit.node).map(String::as_str)
+    }
+
+    /// Where a URL fragment points (HTML "scroll to the fragment"): the first element
+    /// with that `id`, then the first `<a name>`, trying the fragment as written and
+    /// then percent-decoded; an empty fragment, and `top` when nothing has that name,
+    /// is the top. `None` when it names nothing, or nothing that is rendered.
+    pub(crate) fn anchor(&self, fragment: &str) -> Option<Start> {
+        let top = Start {
+            x: 0,
+            y: 0,
+            space: SpaceId::DOCUMENT,
+        };
         if fragment.is_empty() {
-            return Some(0);
+            return Some(top);
         }
         let find = |name: &str| {
             let named = |by_id: bool| {
@@ -771,75 +793,204 @@ impl Laid {
         };
         let decoded = percent_decode(fragment);
         if let Some(a) = find(fragment).or_else(|| find(decoded.as_deref()?)) {
-            return a.y;
+            return a.at;
         }
         decoded
             .is_some_and(|d| d.eq_ignore_ascii_case("top"))
-            .then_some(0)
+            .then_some(top)
     }
 
-    /// The largest useful scroll offset for a viewport `view_h` tall.
+    /// Scroll `at` so that what `fragment` names is at the top: the page, and every
+    /// box that scrolls on the way to it. A fragment that names nothing leaves
+    /// everything where it is; so does a fixed box, which is always there.
+    pub fn seek(&self, fragment: &str, at: &mut Positions, view: (i32, i32)) {
+        let Some(to) = self.anchor(fragment) else {
+            return;
+        };
+        let view = view_size(view.0, view.1);
+        let tree = self.scene.scroll();
+        let (mut x, mut y) = (to.x, to.y);
+        let mut space = Some(to.space);
+        while let Some(s) = space {
+            let Some(found) = tree.spaces().get(s.index()) else {
+                return;
+            };
+            match &found.moves {
+                Moves::Scroller(b) => {
+                    let limit = tree.limit(s, view);
+                    let now = tree.position(s, at, view);
+                    let (left, top) = (px_of(b.port.left), px_of(b.port.top));
+                    let wide = px_of(b.port.right) - left;
+                    // Sideways only as far as it takes to show where it starts.
+                    let seen = (x - left - now.0) >= 0 && (x - left - now.0) < wide;
+                    let go = (
+                        if seen {
+                            now.0
+                        } else {
+                            (x - left).clamp(0, limit.0)
+                        },
+                        (y - top).clamp(0, limit.1),
+                    );
+                    at.boxes.insert(b.node, go);
+                    x -= go.0;
+                    y -= go.1;
+                }
+                Moves::Document => {
+                    let limit = tree.limit(s, view);
+                    at.document.1 = y.clamp(0, limit.1);
+                }
+                Moves::Sticky(_) | Moves::Viewport => {}
+            }
+            space = found.parent;
+        }
+    }
+
+    /// Bring every scroll position within what this layout allows.
+    pub fn clamp(&self, at: &mut Positions, view: (i32, i32)) {
+        let view = view_size(view.0, view.1);
+        let tree = self.scene.scroll();
+        at.document = tree.position(SpaceId::DOCUMENT, at, view);
+        let mut kept = BTreeMap::new();
+        if !at.boxes.is_empty() {
+            for i in 0..tree.spaces().len() {
+                if let Some((id, Moves::Scroller(b))) = tree.nth(i)
+                    && at.boxes.contains_key(&b.node)
+                {
+                    kept.insert(b.node, tree.position(id, at, view));
+                }
+            }
+        }
+        at.boxes = kept;
+    }
+
+    /// Scroll by `(dx, dy)` px what is under a point: the innermost box there that the
+    /// reader can scroll further that way, and otherwise the page. Returns whether
+    /// anything moved.
+    pub fn scroll_under(
+        &self,
+        point: (i32, i32),
+        by: (i32, i32),
+        at: &mut Positions,
+        view: (i32, i32),
+    ) -> bool {
+        self.scroll_from(self.scroller_at(point, at, view), by, at, view)
+    }
+
+    /// The innermost thing that scrolls under a point: a box's content or the page.
+    #[must_use]
+    pub fn scroller_at(&self, point: (i32, i32), at: &Positions, view: (i32, i32)) -> SpaceId {
+        let tree = self.scene.scroll();
+        self.scene
+            .hit(point, at, view_size(view.0, view.1))
+            .and_then(|h| {
+                // On the box itself (its border, its background) counts as in it.
+                let own = (0..tree.spaces().len()).find_map(|i| match tree.nth(i) {
+                    Some((id, Moves::Scroller(b))) if b.node == h.node => Some(id),
+                    _ => None,
+                });
+                own.or_else(|| tree.scrolls_with(h.space))
+            })
+            .unwrap_or(SpaceId::DOCUMENT)
+    }
+
+    /// As [`Laid::scroll_under`], starting from a scrolling space and going outwards.
+    pub fn scroll_from(
+        &self,
+        from: SpaceId,
+        (dx, dy): (i32, i32),
+        at: &mut Positions,
+        view: (i32, i32),
+    ) -> bool {
+        let size = view_size(view.0, view.1);
+        let tree = self.scene.scroll();
+        let mut next = Some(from);
+        // Something fixed has nothing outside it that scrolls: the page does.
+        let mut page = from == SpaceId::DOCUMENT;
+        loop {
+            let space = match next {
+                Some(s) => s,
+                None if !page => SpaceId::DOCUMENT,
+                None => return false,
+            };
+            page |= space == SpaceId::DOCUMENT;
+            let hand = tree.by_hand(space);
+            let limit = tree.limit(space, size);
+            let now = tree.position(space, at, size);
+            let go = (
+                if hand.0 {
+                    now.0.saturating_add(dx).clamp(0, limit.0)
+                } else {
+                    now.0
+                },
+                if hand.1 {
+                    now.1.saturating_add(dy).clamp(0, limit.1)
+                } else {
+                    now.1
+                },
+            );
+            if go != now {
+                self.put(space, go, at);
+                return true;
+            }
+            next = tree.outside(space);
+        }
+    }
+
+    /// Put a scrolling space at a position.
+    pub fn put(&self, space: SpaceId, to: (i32, i32), at: &mut Positions) {
+        if space == SpaceId::DOCUMENT {
+            at.document = to;
+        } else if let Some(b) = self.scene.scroll().scroller(space) {
+            at.boxes.insert(b.node, to);
+        }
+    }
+
+    /// The scroll position of a scrolling space.
+    #[must_use]
+    pub fn position(&self, space: SpaceId, at: &Positions, view: (i32, i32)) -> (i32, i32) {
+        self.scene
+            .scroll()
+            .position(space, at, view_size(view.0, view.1))
+    }
+
+    /// What the keyboard scrolls until the reader clicks somewhere: the page, or, when
+    /// it all fits in the window, the largest box in it that scrolls. A page laid out
+    /// like an application has its text in such a box.
+    #[must_use]
+    pub fn main_scroller(&self, view: (i32, i32)) -> SpaceId {
+        let size = view_size(view.0, view.1);
+        let tree = self.scene.scroll();
+        if tree.limit(SpaceId::DOCUMENT, size).1 > 0 {
+            return SpaceId::DOCUMENT;
+        }
+        (0..tree.spaces().len())
+            .filter_map(|i| match tree.nth(i) {
+                Some((id, Moves::Scroller(b))) if b.by_hand.1 && tree.limit(id, size).1 > 0 => {
+                    let (w, h) = (b.port.right - b.port.left, b.port.bottom - b.port.top);
+                    Some((i64::from(w.0) * i64::from(h.0), id))
+                }
+                _ => None,
+            })
+            .max_by_key(|(area, id)| (*area, std::cmp::Reverse(*id)))
+            .map_or(SpaceId::DOCUMENT, |(_, id)| id)
+    }
+
+    /// The scrollbar under a point of the page area.
+    #[must_use]
+    pub fn bar_at(&self, point: (i32, i32), at: &Positions, view: (i32, i32)) -> Option<Bar> {
+        self.scene.bar_at(point, at, view_size(view.0, view.1))
+    }
+
+    /// The largest useful scroll offset of the page for a viewport `view_h` tall.
     pub fn max_scroll(&self, view_h: i32) -> i32 {
         (self.height - view_h).max(0)
     }
 
-    /// Rasterize the viewport: the display list shifted up by `scroll` px, drawn
-    /// on a `width` by `view_h` canvas, with an overlay scrollbar when the
-    /// document is taller than the view.
-    pub fn render(&self, scroll: i32, width: u32, view_h: u32) -> Result<Canvas, String> {
-        let dy = Au(i32::try_from(i64::from(scroll) * AU_PER_PX).unwrap_or(i32::MAX));
-        let shift = |a: Au| Au(a.0.saturating_sub(dy.0));
-        let mut list = self.list.clone();
-        for item in &mut list.items {
-            match item {
-                Item::FillRect { rect, .. }
-                | Item::TextRun { rect, .. }
-                | Item::Border { rect, .. }
-                | Item::Image { rect, .. }
-                | Item::Gradient { rect, .. }
-                | Item::PushClip { rect } => rect.y = shift(rect.y),
-                Item::FillRoundedRect { shape, .. }
-                | Item::RoundedBorder { shape, .. }
-                | Item::PushRoundedClip { shape } => shape.rect.y = shift(shape.rect.y),
-                Item::Shadow { shape, edge, .. } => {
-                    shape.rect.y = shift(shape.rect.y);
-                    edge.rect.y = shift(edge.rect.y);
-                }
-                Item::GlyphRun { .. }
-                | Item::PopClip
-                | Item::PushOpacity { .. }
-                | Item::PopOpacity => {}
-            }
-        }
-        for g in &mut list.glyphs {
-            g.y = shift(g.y);
-        }
-        let mut cv = px_paint::raster::rasterize_with(&list, width, view_h, &LayoutFonts)
-            .map_err(|e| format!("raster: {e}"))?;
-        if self.height > view_h as i32 {
-            scrollbar(&mut cv, scroll, self.height);
-        }
-        Ok(cv)
-    }
-}
-
-/// A thin overlay thumb on the right edge, 35% black over whatever is there.
-fn scrollbar(cv: &mut Canvas, scroll: i32, doc_h: i32) {
-    let (w, h) = (cv.width as i32, cv.height as i32);
-    let thumb_h =
-        ((i64::from(h) * i64::from(h)) / i64::from(doc_h.max(1))).clamp(24, i64::from(h)) as i32;
-    let travel = (h - thumb_h).max(0);
-    let range = (doc_h - h).max(1);
-    let top = (i64::from(scroll.clamp(0, range)) * i64::from(travel) / i64::from(range)) as i32;
-    for y in top..(top + thumb_h).min(h) {
-        for x in (w - 8).max(0)..(w - 2).max(0) {
-            let i = (y as usize * w as usize + x as usize) * 4;
-            if let Some(px4) = cv.pixels.get_mut(i..i + 3) {
-                for c in px4 {
-                    *c = (u16::from(*c) * 65 / 100) as u8;
-                }
-            }
-        }
+    /// Rasterize the page area, `width` by `view_h`, scrolled to `at`.
+    pub fn render(&self, at: &Positions, width: u32, view_h: u32) -> Result<Canvas, String> {
+        let list = self.scene.at(at, view_size(width as i32, view_h as i32));
+        px_paint::raster::rasterize_with(&list, width, view_h, &LayoutFonts)
+            .map_err(|e| format!("raster: {e}"))
     }
 }
 
@@ -868,9 +1019,12 @@ mod tests {
         assert_eq!(l.title, "Hi there");
         assert_eq!(l.height, 2040);
         assert_eq!(l.width, 400);
-        assert_eq!(l.link_at(5, 5), Some("next.html"));
-        assert_eq!(l.link_at(300, 5), None);
-        assert_eq!(l.link_at(5, 900), None);
+        assert_eq!(
+            l.link_at((5, 5), &Positions::default(), (400, 300)),
+            Some("next.html")
+        );
+        assert_eq!(l.link_at((300, 5), &Positions::default(), (400, 300)), None);
+        assert_eq!(l.link_at((5, 299), &Positions::default(), (400, 300)), None);
         assert_eq!(l.max_scroll(300), 1740);
     }
 
@@ -880,9 +1034,9 @@ mod tests {
             <div style='height:100px;background:#f00'></div>\
             <div style='height:100px;background:#00f'></div>";
         let l = layout(src, &Resources::default(), 50, 100).unwrap();
-        let top = l.render(0, 50, 100).unwrap();
+        let top = l.render(&Positions::default(), 50, 100).unwrap();
         assert_eq!(top.pixel(10, 10), Some([255, 0, 0, 255]));
-        let down = l.render(100, 50, 100).unwrap();
+        let down = l.render(&down_to(100), 50, 100).unwrap();
         assert_eq!(down.pixel(10, 10), Some([0, 0, 255, 255]));
     }
 
@@ -897,7 +1051,16 @@ mod tests {
 
     fn pixel_of(src: &str, x: u32, y: u32) -> Option<[u8; 4]> {
         let l = layout(src, &Resources::default(), 200, 100).unwrap();
-        l.render(0, 200, 100).unwrap().pixel(x, y)
+        l.render(&Positions::default(), 200, 100)
+            .unwrap()
+            .pixel(x, y)
+    }
+
+    fn down_to(y: i32) -> Positions {
+        Positions {
+            document: (0, y),
+            ..Positions::default()
+        }
     }
 
     const RED: Option<[u8; 4]> = Some([255, 0, 0, 255]);

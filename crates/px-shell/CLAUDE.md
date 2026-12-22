@@ -48,6 +48,12 @@ Full specification: `docs/build-spec.md`. Root working agreement:
   not here yet only when the reader typed it. `Shell::poll` is where results come in;
   nothing else in the shell may wait for the network. A page is shown once its
   stylesheets are in and laid out again when its pictures and fonts are.
+- Scrolling never lays out or paints anew: `Laid` holds a `px_paint::scene::Scene`, and a
+  history entry holds the `Positions` of the page and of every box in it that was
+  scrolled, by element. What is under the pointer is asked of the scene
+  (`Laid::link_at`), which knows what covers what; never look a link up by its place on
+  the unscrolled page. The page is laid out again when the window's height changes too:
+  fixed boxes and `vh` depend on it.
 - An address is a `nav::Target`: a location and a `#fragment`, kept apart because the
   fragment is never loaded or sent. History entries that differ only in the fragment
   share a document (`Entry::doc`), so moving between them scrolls and loads nothing.

@@ -34,7 +34,7 @@ fn temp_dir(name: &str) -> PathBuf {
 fn draw(source: &str, res: &Resources, w: u32, h: u32) -> px_paint::Canvas {
     page::layout(source, res, w, h)
         .unwrap()
-        .render(0, w, h)
+        .render(&Default::default(), w, h)
         .unwrap()
 }
 

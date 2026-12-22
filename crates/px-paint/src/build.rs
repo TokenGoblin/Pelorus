@@ -4,7 +4,7 @@
 //!
 //! CSS 2.1 Appendix E, for what the engine has. Per stacking context (the root, and
 //! any element with `position` other than `static` and a `z-index` other than
-//! `auto`, and any with `opacity` below 1): 1 the context root's background and border, 2 child contexts with
+//! `auto`, any that is fixed, sticky or transformed, and any with `opacity` below 1): 1 the context root's background and border, 2 child contexts with
 //! negative `z-index`, 3 in-flow non-positioned blocks' backgrounds and borders in
 //! tree order, 4 non-positioned floats, 5 inline content (text placeholders), 6
 //! positioned `z-index: auto` boxes and `z-index: 0` contexts in tree order, 7
@@ -15,12 +15,14 @@
 //!
 //! `overflow` clips are not bracketed around subtrees (reordering would break the
 //! nesting) but opened and closed per phase from each fragment's chain of
-//! clipping ancestors; an absolutely positioned box escapes the clips between it
-//! and its containing block.
+//! clipping ancestors, which layout knows ([`px_layout::scroll`]): an absolutely
+//! positioned box escapes the clips between it and its containing block.
+//!
+//! The list is of the whole page, unscrolled. What moves when something scrolls, and
+//! where the scrollbars go, is kept beside it in a [`Scene`].
 //!
 //! Not done, and not approximated: transforms other than a translation (layout does
-//! those), `text-shadow`, filters, blend modes, masks. `position: sticky` counts as
-//! positioned. A page using them paints without them.
+//! those), `text-shadow`, filters, blend modes, masks. A page using them paints without them.
 //!
 //! # Opacity
 //!
@@ -94,12 +96,14 @@ use px_css::view::StyleRoot;
 use px_dom::{Arena, NodeId};
 use px_layout::fragment::{FragmentId, FragmentKind, FragmentTree};
 use px_layout::geom::Au;
+use px_layout::scroll::SpaceId;
 
 use crate::display_list::{
     BorderSide, BorderStyle, Color, Corner, CornerShape, DisplayList, FontId, Item,
     PositionedGlyph, Rect, RoundedRect,
 };
 use crate::imgpaint::{self, ImageSet};
+use crate::scene::Scene;
 
 fn color(c: Rgba) -> Color {
     Color {
@@ -157,11 +161,15 @@ struct Unit {
     outlines: Vec<Op>,
     /// The group alpha when the unit is an `opacity` context.
     opacity: Option<u8>,
+    /// The scrollers among this unit's blocks: their bars go over its inline
+    /// content. A scroller that opens a unit has its own over all of it.
+    scrollers: Vec<FragmentId>,
 }
 
 enum Job {
     Unit(usize),
     Ops(Vec<Op>),
+    Bars(Vec<FragmentId>),
     EndGroup,
 }
 
@@ -170,42 +178,18 @@ struct Facts {
     style: Vec<Option<PaintStyle>>,
     /// What the fragment inherits from its parent.
     inherited: Vec<Inherited>,
-    parent: Vec<Option<FragmentId>>,
-    depth: Vec<i64>,
-    /// Depth of the nearest positioned strict ancestor, -1 for the initial
-    /// containing block.
-    cb_depth: Vec<i64>,
 }
 
-impl Facts {
-    /// The `overflow` clips that apply to `f`, outermost first.
-    ///
-    /// Every clipping ancestor applies, except that an absolutely positioned box
-    /// is not clipped by an `overflow` box *between* it and its containing block
-    /// (CSS 2.1 section 11.1.1).
-    fn clips(&self, f: FragmentId) -> Vec<FragmentId> {
-        let mut out = Vec::new();
-        let mut limit = i64::MAX;
-        let mut cur = f;
-        loop {
-            let i = cur.index();
-            if self.style[i].is_some_and(|s| s.position_absolute) {
-                limit = limit.min(self.cb_depth[i]);
-            }
-            let Some(p) = self.parent[i] else { break };
-            if self.style[p.index()].is_some_and(|s| s.clips_overflow)
-                && self.depth[p.index()] <= limit
-            {
-                out.push(p);
-            }
-            cur = p;
-        }
-        out.reverse();
-        out
-    }
+/// The `overflow` clips that apply to `f`, outermost first. Layout knows which boxes
+/// an absolutely positioned one escapes (see [`px_layout::scroll`]).
+fn clips(tree: &FragmentTree, f: FragmentId) -> Vec<FragmentId> {
+    let mut out: Vec<FragmentId> =
+        std::iter::successors(tree.scroll().clip_of(f), |c| tree.scroll().clip_of(*c)).collect();
+    out.reverse();
+    out
 }
 
-/// One top-down pass: styles, inheritance, parents, depths.
+/// One top-down pass: styles and inheritance.
 fn gather(
     tree: &FragmentTree,
     root: FragmentId,
@@ -219,12 +203,9 @@ fn gather(
     let mut facts = Facts {
         style: vec![None; n],
         inherited: vec![initial; n],
-        parent: vec![None; n],
-        depth: vec![0; n],
-        cb_depth: vec![-1; n],
     };
-    let mut stack = vec![(root, None::<FragmentId>, initial, 0i64, -1i64)];
-    while let Some((id, parent, inherited, depth, cb)) = stack.pop() {
+    let mut stack = vec![(root, initial)];
+    while let Some((id, inherited)) = stack.pop() {
         let Some(fragment) = tree.get(id) else {
             continue;
         };
@@ -232,11 +213,7 @@ fn gather(
         let style = fragment.node.and_then(&style_of);
         facts.style[i] = style;
         facts.inherited[i] = inherited;
-        facts.parent[i] = parent;
-        facts.depth[i] = depth;
-        facts.cb_depth[i] = cb;
         let mut out = inherited;
-        let mut child_cb = cb;
         if fragment.kind != FragmentKind::Line
             && let Some(s) = style
         {
@@ -244,12 +221,9 @@ fn gather(
                 color: s.color,
                 visible: s.visible,
             };
-            if s.positioned {
-                child_cb = depth;
-            }
         }
         for kid in tree.children(id).iter().rev() {
-            stack.push((*kid, Some(id), out, depth + 1, child_cb));
+            stack.push((*kid, out));
         }
     }
     facts
@@ -368,6 +342,9 @@ fn build_units(tree: &FragmentTree, facts: &Facts, root: FragmentId) -> Vec<Unit
                     kids_unit = u;
                 } else {
                     units[carried].blocks.push(Op::Boxed(id));
+                    if tree.scroll().scroller(tree.scroll().inside(id)).is_some() {
+                        units[carried].scrollers.push(id);
+                    }
                 }
             } else if fragment.fill.is_some() {
                 // A box with no element behind it that paints a solid colour:
@@ -384,7 +361,7 @@ fn build_units(tree: &FragmentTree, facts: &Facts, root: FragmentId) -> Vec<Unit
 
 /// Walk the units in painting order and emit their items.
 fn emit(
-    list: &mut DisplayList,
+    scene: &mut Scene,
     tree: &FragmentTree,
     facts: &Facts,
     mut units: Vec<Unit>,
@@ -394,8 +371,9 @@ fn emit(
     let mut jobs = vec![Job::Unit(0)];
     while let Some(job) = jobs.pop() {
         match job {
-            Job::Ops(ops) => emit_ops(list, tree, facts, &ops, propagated, styles),
-            Job::EndGroup => list.push(Item::PopOpacity),
+            Job::Ops(ops) => emit_ops(scene, tree, facts, &ops, propagated, styles),
+            Job::Bars(boxes) => emit_bars(scene, tree, facts, &boxes),
+            Job::EndGroup => scene.list.push(Item::PopOpacity),
             Job::Unit(u) => {
                 let Some(unit) = units.get_mut(u).map(std::mem::take) else {
                     continue;
@@ -403,13 +381,14 @@ fn emit(
                 match unit.opacity {
                     Some(0) => continue,
                     Some(alpha) => {
-                        list.push(Item::PushOpacity { alpha });
+                        scene.list.push(Item::PushOpacity { alpha });
                         jobs.push(Job::EndGroup);
                     }
                     None => {}
                 }
                 // Pushed last-first: the outlines are popped last.
                 jobs.push(Job::Ops(unit.outlines));
+                jobs.push(Job::Bars(unit.root_box.into_iter().collect()));
                 let mut positive = unit.positive;
                 positive.sort_by_key(|(z, _)| *z);
                 for (_, c) in positive.into_iter().rev() {
@@ -418,6 +397,7 @@ fn emit(
                 for c in unit.zero.into_iter().rev() {
                     jobs.push(Job::Unit(c));
                 }
+                jobs.push(Job::Bars(unit.scrollers));
                 for c in unit.atomics.into_iter().rev() {
                     jobs.push(Job::Unit(c));
                 }
@@ -442,7 +422,7 @@ fn emit(
 /// Emit one phase's operations, opening and closing `overflow` clips as the chain
 /// of clipping ancestors changes from one operation to the next.
 fn emit_ops(
-    list: &mut DisplayList,
+    scene: &mut Scene,
     tree: &FragmentTree,
     facts: &Facts,
     ops: &[Op],
@@ -455,26 +435,8 @@ fn emit_ops(
         let Some(fragment) = tree.get(id) else {
             continue;
         };
-        let want = facts.clips(id);
-        let common = open.iter().zip(&want).take_while(|(a, b)| a == b).count();
-        while open.len() > common {
-            open.pop();
-            list.push(Item::PopClip);
-        }
-        for g in want.iter().skip(common) {
-            if let (Some(gf), Some(gs)) = (tree.get(*g), facts.style[g.index()]) {
-                let border_box = frag_rect(gf);
-                match border_shape(border_box, &gs, (true, true)) {
-                    Some(shape) => list.push(Item::PushRoundedClip {
-                        shape: shape.inset(border_widths(&gs)),
-                    }),
-                    None => list.push(Item::PushClip {
-                        rect: padding_box(border_box, &gs),
-                    }),
-                }
-                open.push(*g);
-            }
-        }
+        set_clips(scene, tree, facts, &mut open, &clips(tree, id));
+        let list = &mut scene.list;
         let rect = frag_rect(fragment);
         match *op {
             Op::Text(_) => emit_line(list, tree, facts, id, styles),
@@ -530,9 +492,94 @@ fn emit_ops(
                 }
             }
         }
+        scene.mark(tree.scroll().space_of(id));
+        add_hits(scene, tree, facts, *op, rect, styles);
     }
-    for _ in open {
-        list.push(Item::PopClip);
+    set_clips(scene, tree, facts, &mut open, &[]);
+}
+
+/// Close and open `overflow` clips until exactly `want` are open.
+fn set_clips(
+    scene: &mut Scene,
+    tree: &FragmentTree,
+    facts: &Facts,
+    open: &mut Vec<FragmentId>,
+    want: &[FragmentId],
+) {
+    let common = open.iter().zip(want).take_while(|(a, b)| a == b).count();
+    while open.len() > common {
+        open.pop();
+        scene.list.push(Item::PopClip);
+    }
+    for g in want.iter().skip(common) {
+        if let (Some(gf), Some(gs)) = (tree.get(*g), facts.style[g.index()]) {
+            let border_box = frag_rect(gf);
+            let inside = padding_box(border_box, &gs);
+            scene
+                .list
+                .push(match border_shape(border_box, &gs, (true, true)) {
+                    Some(shape) => Item::PushRoundedClip {
+                        shape: shape.inset(border_widths(&gs)),
+                    },
+                    None => Item::PushClip { rect: inside },
+                });
+            scene.mark(tree.scroll().space_of(*g));
+            scene.add_clip(*g, inside);
+            open.push(*g);
+        }
+    }
+}
+
+/// Leave room for the scrollbars of those of `boxes` that scroll.
+fn emit_bars(scene: &mut Scene, tree: &FragmentTree, facts: &Facts, boxes: &[FragmentId]) {
+    let mut open = Vec::new();
+    for f in boxes {
+        let space = tree.scroll().inside(*f);
+        let goes = tree.scroll().scroller(space).is_some_and(|b| {
+            b.fragment == *f
+                && ((b.by_hand.0 && b.content.inline > b.port.right - b.port.left)
+                    || (b.by_hand.1 && b.content.block > b.port.bottom - b.port.top))
+        });
+        if goes && facts.style[f.index()].is_some_and(|s| s.visible) {
+            set_clips(scene, tree, facts, &mut open, &clips(tree, *f));
+            scene.slot(space);
+        }
+    }
+    set_clips(scene, tree, facts, &mut open, &[]);
+}
+
+/// What the reader touches where `op` painted, whether or not it drew anything.
+fn add_hits(
+    scene: &mut Scene,
+    tree: &FragmentTree,
+    facts: &Facts,
+    op: Op,
+    rect: Rect,
+    styles: &Styles<'_, '_>,
+) {
+    match op {
+        Op::Outline(_) => {}
+        Op::Boxed(id) => {
+            if facts.style[id.index()].is_some_and(|s| s.visible && s.touchable)
+                && let Some(node) = tree.get(id).and_then(|f| f.node)
+            {
+                scene.add_hit(id, rect, node);
+            }
+        }
+        Op::Text(id) => {
+            for run in tree.text_runs(id) {
+                if let Some(node) = run.node
+                    && styles.get(node).is_some_and(|s| s.visible && s.touchable)
+                {
+                    let part = Rect {
+                        x: add(rect.x, run.inline_offset),
+                        width: run.width,
+                        ..rect
+                    };
+                    scene.add_hit(id, part, node);
+                }
+            }
+        }
     }
 }
 
@@ -737,9 +784,31 @@ pub fn build_with_images(
     viewport_height: Au,
     images: &ImageSet,
 ) -> DisplayList {
-    let mut list = DisplayList::new();
+    build_scene(
+        arena,
+        style_root,
+        tree,
+        viewport_width,
+        viewport_height,
+        images,
+    )
+    .list
+}
+
+/// As [`build_with_images`], with what it takes to scroll the page and to find what is
+/// at a point (see [`crate::scene`]).
+#[must_use]
+pub fn build_scene(
+    arena: &Arena,
+    style_root: &StyleRoot,
+    tree: &FragmentTree,
+    viewport_width: Au,
+    viewport_height: Au,
+    images: &ImageSet,
+) -> Scene {
+    let mut scene = Scene::new(tree.scroll().clone());
     let Some(root) = tree.root() else {
-        return list;
+        return scene;
     };
     px_css::view::with_dom(arena, style_root, |dom| {
         let (canvas_w, canvas_h) = tree
@@ -751,6 +820,7 @@ pub fn build_with_images(
             width: canvas_w.max(viewport_width),
             height: canvas_h.max(viewport_height),
         };
+        let list = &mut scene.list;
         list.push(Item::FillRect {
             rect: canvas,
             color: Color::WHITE,
@@ -766,17 +836,20 @@ pub fn build_with_images(
                 });
             }
             let layers = px_css::image_style::background_layers(dom, node);
-            let items = imgpaint::canvas_items(&mut list, canvas, &layers, images);
+            let items = imgpaint::canvas_items(list, canvas, &layers, images);
             list.items.extend(items);
         }
+
+        scene.mark(SpaceId::DOCUMENT);
 
         let facts = gather(tree, root, |n| paint_style(dom, n));
         let units = build_units(tree, &facts, root);
         let style_of = |n| paint_style(dom, n);
         let styles = Styles::new(&style_of, dom, images);
-        emit(&mut list, tree, &facts, units, propagated, &styles);
+        emit(&mut scene, tree, &facts, units, propagated, &styles);
+        scene.mark(SpaceId::DOCUMENT);
     });
-    list
+    scene
 }
 
 /// The element whose background paints the canvas instead of its own box: the root
