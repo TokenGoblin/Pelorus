@@ -41,5 +41,6 @@ pub mod generated;
 pub mod gradient;
 pub mod hints;
 pub mod image_style;
+pub mod import;
 pub mod paint;
 pub mod view;

@@ -1551,9 +1551,9 @@ sites showed, none of it fixed here:
 - **No HTTP/2, no compression.** HTTP/1.1 with no `Accept-Encoding`, no `User-Agent`
   and no `Accept`: sites that require one of them will refuse or serve a reduced
   page. Deliberate (invariant 4); revisit with ADR 015.
-- **`@import` in stylesheets, `<base href>`, `<style media>`, `<link media>` other
-  than `print`** are not handled: no `@import` fetch, relative URLs always resolve
-  against the document URL.
+- An imported stylesheet is requested with the document's referrer, not the importing
+  sheet's address, which is what Fetch asks for (`Loader::stylesheet` has no client but
+  the document). Page CSS reaches inline `<svg>` without the sheets it imports.
 - **Stylesheet MIME sniffing.** A no-cors cross-origin stylesheet is opaque, so its
   `Content-Type` is not visible; the shell only drops a body that starts with `<`.
 - **Inline `style=""` attributes are not checked against CSP** (`style-src-attr`
@@ -1706,3 +1706,13 @@ translate-only `transform`, `z-index` on flex/grid items. Still open:
   `scroll-padding` are not honoured when scrolling to one.
 - Text that is no address gets a page saying so. Searching from the address bar needs a
   search service, which is the owner's choice and not made yet.
+
+## Borders and `text-overflow` (px-paint, px-layout)
+
+- Collapsed table borders are still filled rectangles, one per edge, whatever their style:
+  `border-collapse: collapse` with `dashed` draws a solid line. `border-image` is not drawn.
+- `text-decoration-style` (`wavy`, `dotted`, `double`) is drawn solid.
+- `text-overflow` marks only the end edge of left-to-right lines. An overflowing
+  right-to-left line is clipped without a mark, and a first value (`ellipsis clip`) is
+  ignored. The background of an inline box that is cut still reaches as far as it did.
+- `-webkit-line-clamp` does nothing: the block shows every line.

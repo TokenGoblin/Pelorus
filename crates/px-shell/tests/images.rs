@@ -99,6 +99,34 @@ fn a_local_page_cannot_reach_outside_its_directory_or_the_web() {
 }
 
 #[test]
+fn a_local_page_imports_stylesheets_from_beside_it_and_nowhere_else() {
+    let dir = temp_dir("import");
+    std::fs::create_dir_all(dir.join("pages/css")).unwrap();
+    std::fs::write(dir.join("up.css"), ".b { background: red }").unwrap();
+    std::fs::write(
+        dir.join("pages/css/main.css"),
+        "@import 'more.css'; @import '../../up.css'; .b { height: 10px }",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("pages/css/more.css"),
+        ".a { height: 10px; background: blue }",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("pages/p.html"),
+        "<link rel=stylesheet href=css/main.css><body style='margin: 0'>\
+         <div class=a></div><div class=b></div>",
+    )
+    .unwrap();
+    let page = Location::File(dir.join("pages/p.html")).load(&mut Net::default());
+    let cv = draw(&page.source, &page.res, 40, 40);
+    assert_eq!(cv.pixel(5, 5), Some(BLUE));
+    assert_eq!(cv.pixel(5, 15), Some(WHITE), "outside the page's directory");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
 fn an_oversized_or_corrupt_local_file_is_skipped() {
     let dir = temp_dir("bad");
     let mut huge = png_rb();
@@ -334,6 +362,56 @@ mod web {
         assert_eq!(seen.lock().unwrap().as_slice(), ["/p.html"]);
         let cv = draw(&loaded.source, &loaded.res, 200, 60);
         assert!((0..60).any(|y| (0..200).any(|x| cv.pixel(x, y) != Some(WHITE))));
+    }
+
+    /// A sheet's own imports are fetched too, once each, relative to the sheet; the
+    /// page's policy decides on every one of them.
+    #[test]
+    fn imported_stylesheets_are_fetched_and_applied() {
+        const PAGE: &[u8] = b"<link rel=stylesheet href=css/main.css>\
+            <style>@import url(css/inline.css); body { margin: 0 }</style>\
+            <div class=a></div><div class=b></div>";
+        let css = "Content-Type: text/css\r\n";
+        let load = |headers: &str| {
+            let (addr, seen) = serve(vec![
+                route("/p.html", headers, PAGE),
+                route(
+                    "/css/main.css",
+                    css,
+                    b"@import 'deep/one.css'; @import 'inline.css';",
+                ),
+                route(
+                    "/css/deep/one.css",
+                    css,
+                    b"@import '../main.css'; .a { height: 10px; background: red }",
+                ),
+                route(
+                    "/css/inline.css",
+                    css,
+                    b".b { height: 10px; background: blue }",
+                ),
+            ]);
+            let loaded = site(addr).load("http://site.test/p.html");
+            let seen = seen.lock().unwrap().clone();
+            (loaded, seen)
+        };
+        let (page, seen) = load(HTML);
+        assert_eq!(
+            seen,
+            [
+                "/p.html",
+                "/css/main.css",
+                "/css/inline.css",
+                "/css/deep/one.css"
+            ]
+        );
+        let cv = draw(&page.source, &page.res, 40, 40);
+        assert_eq!(cv.pixel(5, 5), Some(RED));
+        assert_eq!(cv.pixel(5, 15), Some(BLUE));
+
+        let policy = format!("{HTML}Content-Security-Policy: style-src 'unsafe-inline'\r\n");
+        let (_, seen) = load(&policy);
+        assert_eq!(seen, ["/p.html"]);
     }
 
     /// `<base href>` moves every relative address on the page, unless the page's

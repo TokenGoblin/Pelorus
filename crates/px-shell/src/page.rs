@@ -228,9 +228,25 @@ impl Resources {
         px_net::browse::resolve(self.base.as_deref()?, href)
     }
 
+    /// The text of a stylesheet another one imports: on the web, what was fetched
+    /// for it; for a local page, a file at or below its directory. `data:` needs
+    /// neither, except that a web page's policy has to have let it in.
+    fn imported(&self, url: &str) -> Option<String> {
+        if self.base.is_some() {
+            return self.fetched.get(&self.sheet_key(url)?).cloned();
+        }
+        if px_net::data_url::is_data_url(url) {
+            return inline_sheet(url);
+        }
+        let path = self.key(url)?;
+        let small = std::fs::metadata(&path)
+            .is_ok_and(|m| m.is_file() && m.len() <= px_net::browse::MAX_STYLESHEET_BYTES as u64);
+        small.then(|| std::fs::read_to_string(&path).ok()).flatten()
+    }
+
     /// The URL relative references in an inline `<style>` resolve against: the
     /// document's URL on the web, `file://` + the page's path for a local page.
-    fn sheet_base(&self, _own: Option<&str>) -> String {
+    pub(crate) fn sheet_base(&self, _own: Option<&str>) -> String {
         if let Some(b) = &self.base {
             return b.clone();
         }
@@ -301,7 +317,9 @@ fn inline_sheet(href: &str) -> Option<String> {
 
 fn add_sheets(engine: &mut px_css::engine::StyleEngine, res: &Resources, arena: &px_dom::Arena) {
     for sheet in stylesheets(res, arena) {
-        engine.add_author_stylesheet_for_media(&sheet.css, &sheet.base, &sheet.media);
+        engine.add_author_stylesheet_with_imports(&sheet.css, &sheet.base, &sheet.media, &|u| {
+            res.imported(u)
+        });
     }
 }
 

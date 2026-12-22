@@ -164,7 +164,7 @@ impl StyleEngine {
     /// stylesheet that stopped at the first unknown property would break every
     /// page using a feature this engine has not implemented.
     pub fn add_author_stylesheet(&mut self, css: &str, url: &str) {
-        self.add_stylesheet(css, url, style::stylesheets::Origin::Author, "");
+        self.add_stylesheet(css, url, style::stylesheets::Origin::Author, "", &|_| None);
     }
 
     /// As [`StyleEngine::add_author_stylesheet`] for a sheet whose owner has a
@@ -172,11 +172,21 @@ impl StyleEngine {
     /// sheet applies only while the media query list `media` matches the viewport.
     /// An empty or blank list always matches; an unparseable query is
     /// "not all" (Media Queries 4 section 3.1), so the sheet never applies.
-    /// (Stylo's `@media` parsing is reused by wrapping the sheet in one; the
-    /// `cssparser` types needed to build a `MediaList` directly are not
-    /// reachable without a new dependency.)
     pub fn add_author_stylesheet_for_media(&mut self, css: &str, url: &str, media: &str) {
-        self.add_stylesheet(css, url, style::stylesheets::Origin::Author, media);
+        self.add_author_stylesheet_with_imports(css, url, media, &|_| None);
+    }
+
+    /// As [`StyleEngine::add_author_stylesheet_for_media`], with the text of the
+    /// sheets it imports from `lookup` (see [`crate::import`]). The other methods
+    /// import nothing.
+    pub fn add_author_stylesheet_with_imports(
+        &mut self,
+        css: &str,
+        url: &str,
+        media: &str,
+        lookup: &crate::import::Lookup<'_>,
+    ) {
+        self.add_stylesheet(css, url, style::stylesheets::Origin::Author, media, lookup);
     }
 
     /// Parse `css` as a user-agent stylesheet and add it to the cascade.
@@ -190,7 +200,9 @@ impl StyleEngine {
     /// rules beat layered ones (section 6.4.1). Hosts give their defaults to
     /// this method.
     pub fn add_user_agent_stylesheet(&mut self, css: &str, url: &str) {
-        self.add_stylesheet(css, url, style::stylesheets::Origin::UserAgent, "");
+        self.add_stylesheet(css, url, style::stylesheets::Origin::UserAgent, "", &|_| {
+            None
+        });
     }
 
     fn add_stylesheet(
@@ -199,51 +211,9 @@ impl StyleEngine {
         url: &str,
         origin: style::stylesheets::Origin,
         media: &str,
+        lookup: &crate::import::Lookup<'_>,
     ) {
-        use style::stylesheets::{AllowImportRules, Stylesheet};
-
-        // A `media` attribute is a media query list, the same grammar as the
-        // prelude of `@media`, so the sheet is evaluated as the body of one.
-        // Text that could end the prelude early is not a media query list.
-        let wrapped;
-        let css = if media.trim().is_empty() {
-            css
-        } else {
-            let list = if media.contains(['{', '}', ';']) {
-                "not all"
-            } else {
-                media
-            };
-            wrapped = format!("@media {list} {{\n{css}\n}}");
-            &wrapped
-        };
-
-        // `about:invalid` when the caller hands us something unparseable. The
-        // URL is only used to resolve relative `url()` values inside the sheet,
-        // so a sheet with a bad base still cascades -- it just cannot resolve
-        // relative references, which is the same outcome as a 404 on them.
-        let base = url::Url::parse(url)
-            .unwrap_or_else(|_| url::Url::parse("about:invalid").expect("a valid literal"));
-        let url_data = style::stylesheets::UrlExtraData(style::servo_arc::Arc::new(base));
-        let sheet = Stylesheet::from_str(
-            css,
-            url_data,
-            origin,
-            // servo_arc::Arc, not std::sync::Arc. They are different types with
-            // the same name and stylo wants its own; importing either one by
-            // bare name is how you spend twenty minutes on "expected
-            // `Arc<Locked<MediaList>>`, found a different `Arc<Locked<MediaList>>`".
-            style::servo_arc::Arc::new(
-                self.shared_lock
-                    .wrap(style::media_queries::MediaList::empty()),
-            ),
-            self.shared_lock.clone(),
-            None,
-            None,
-            QuirksMode::NoQuirks,
-            AllowImportRules::No,
-        );
-
+        let sheet = crate::import::parse(css, url, media, origin, &self.shared_lock, lookup);
         let guard = self.shared_lock.read();
         self.stylist.append_stylesheet(
             style::stylesheets::DocumentStyleSheet(style::servo_arc::Arc::new(sheet)),
@@ -585,7 +555,7 @@ fn mark_thread_as_layout() {
 /// Process-global atomics, so setting them repeatedly is harmless and there is no
 /// ordering hazard — but they are set here, in the constructor, because an engine
 /// that has been built is an engine whose property set should work.
-fn enable_the_css_this_engine_claims_to_support() {
+pub(crate) fn enable_the_css_this_engine_claims_to_support() {
     stylo_static_prefs::set_pref!("layout.grid.enabled", true);
     stylo_static_prefs::set_pref!("layout.writing-mode.enabled", true);
     // Gates `corner-shape` and its longhands (CSS Borders 4), which paint reads.

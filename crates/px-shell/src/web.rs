@@ -12,8 +12,9 @@
 //! This runs on the UI thread and blocks while it waits; the content/network
 //! process split and a non-blocking load are Phase 19.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 
+use px_css::import::import_urls;
 use px_net::browse::{LoadError, WebSession};
 
 use crate::decode::decode_html;
@@ -21,8 +22,8 @@ use crate::images;
 use crate::nav::Loaded;
 use crate::page::{Resources, base_href, image_plan, subresource_plan};
 
-/// The most stylesheets fetched for one page.
-const MAX_SHEETS: usize = 12;
+/// The most stylesheets fetched for one page, imported ones included.
+const MAX_SHEETS: usize = 32;
 
 /// The shell's handle on the network: the parsed lists, built on first use.
 #[derive(Default)]
@@ -112,26 +113,33 @@ impl Net {
             vectors: HashMap::new(),
             fonts: Default::default(),
         };
+        // What to fetch, in the order it is found: the page's own sheets, then
+        // what they import, and so on down.
+        let mut wanted: VecDeque<String> = links.iter().filter_map(|h| res.sheet_key(h)).collect();
         for text in styles {
-            if !loader.allows_inline_style(&text) {
+            if loader.allows_inline_style(&text) {
+                wanted.extend(import_urls(&text, &res.sheet_base(None)));
+            } else {
                 res.blocked_inline.insert(text);
             }
         }
-        for href in links.iter().take(MAX_SHEETS) {
-            let Some(abs) = res.sheet_key(href) else {
-                continue;
-            };
-            if res.fetched.contains_key(&abs) {
+        let mut asked = HashSet::new();
+        while let Some(url) = wanted.pop_front() {
+            if asked.len() >= MAX_SHEETS {
+                break;
+            }
+            if !asked.insert(url.clone()) {
                 continue;
             }
             // A stylesheet that cannot be fetched is skipped: the page still
             // shows, without it.
-            if let Ok(bytes) = loader.stylesheet(&abs) {
+            if let Ok(bytes) = loader.stylesheet(&url) {
                 let css = decode_html(&bytes, None);
                 // A server that answers a stylesheet request with a page is
                 // not sending a stylesheet.
                 if !css.trim_start().starts_with('<') {
-                    res.fetched.insert(abs, css);
+                    wanted.extend(import_urls(&css, &url));
+                    res.fetched.insert(url, css);
                 }
             }
         }
