@@ -998,7 +998,11 @@ mod tests {
     }
 
     fn tmp(name: &str, body: &str) -> std::path::PathBuf {
-        let dir = std::env::temp_dir().join(format!("px-shell-test-{}", std::process::id()));
+        // A directory for each test, which has a thread of its own: one that writes a
+        // page another is reading leaves it with an empty one.
+        let thread = format!("{:?}", std::thread::current().id());
+        let n: String = thread.chars().filter(char::is_ascii_digit).collect();
+        let dir = std::env::temp_dir().join(format!("px-shell-test-{}-{n}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let p = dir.join(name);
         std::fs::write(&p, body).unwrap();
