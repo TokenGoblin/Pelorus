@@ -83,6 +83,7 @@ use px_websec::origin::{self as wsorigin, Origin as WOrigin, Url as WUrl};
 use px_websec::referrer::{self, ReferrerPolicy};
 use px_websec::{coop, frame, mixed, sri};
 
+use crate::coding;
 use crate::cookie::Jar;
 use crate::fetch::{self, FetchError, RequestSpec};
 use crate::hsts::PreloadList;
@@ -139,7 +140,29 @@ pub enum Destination {
     Prefetch,
 }
 
+/// The user agent every request names: no product, version or system (ADR 001,
+/// ADR 053). Changing it makes everyone who has updated tell themselves apart from
+/// everyone who has not, so it does not follow releases.
+pub const USER_AGENT: &str = "Mozilla/5.0";
+
+/// The language every request asks for, whatever the system's own is: a language
+/// list is one of the easier ways to tell people apart.
+pub const ACCEPT_LANGUAGE: &str = "en-US,en;q=0.5";
+
 impl Destination {
+    /// The `Accept` header for a request without one of its own (Fetch, "fetch",
+    /// step 12).
+    #[must_use]
+    pub fn accept(self) -> &'static str {
+        match self {
+            Destination::Navigation | Destination::Iframe | Destination::Prefetch => {
+                "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"
+            }
+            Destination::Image => "image/png,image/svg+xml,image/*;q=0.8,*/*;q=0.5",
+            Destination::Style => "text/css,*/*;q=0.1",
+            _ => "*/*",
+        }
+    }
     /// Every destination, for exhaustive tests.
     pub const ALL: [Destination; 19] = [
         Destination::Navigation,
@@ -869,6 +892,9 @@ impl<'a> SecureFetcher<'a> {
         }
 
         // 9. transport.
+        if !wire.iter().any(|(n, _)| n.eq_ignore_ascii_case("accept")) {
+            wire.push(("Accept".to_string(), ctx.destination.accept().to_string()));
+        }
         let spec = self.spec(state, &target, wire);
         let response = match fetch::fetch_request(&key, &spec, self.preload) {
             Ok(r) => r,
@@ -946,11 +972,41 @@ impl<'a> SecureFetcher<'a> {
             return HopResult::Redirect { to: next, status };
         }
 
-        // Response-side checks on the final response.
-        self.finish(ctx, &creq, taint, cresp, response.body, out)
+        // Response-side checks on the final response, which are about the body
+        // the server meant and not the form it travelled in.
+        let codings = response
+            .head
+            .headers
+            .iter()
+            .filter(|h| h.name.eq_ignore_ascii_case("content-encoding"))
+            .map(|h| h.value.as_str());
+        let body = match coding::decode(codings, response.body, crate::http1::MAX_BODY_BYTES) {
+            Ok(b) => b,
+            Err(e) => {
+                out.error = Some(FetchError::Encoding(e));
+                return HopResult::Denied;
+            }
+        };
+        self.finish(ctx, &creq, taint, cresp, body, out)
     }
 
-    fn spec(&self, state: &HopState, target: &str, headers: Vec<(String, String)>) -> RequestSpec {
+    /// The request as the transport sends it, with the headers that are the same
+    /// on every request from everyone (ADR 053).
+    fn spec(
+        &self,
+        state: &HopState,
+        target: &str,
+        mut headers: Vec<(String, String)>,
+    ) -> RequestSpec {
+        for (name, value) in [
+            ("User-Agent", USER_AGENT),
+            ("Accept-Language", ACCEPT_LANGUAGE),
+            ("Accept-Encoding", coding::ACCEPT_ENCODING),
+        ] {
+            if !headers.iter().any(|(n, _)| n.eq_ignore_ascii_case(name)) {
+                headers.push((name.to_string(), value.to_string()));
+            }
+        }
         RequestSpec {
             method: state.method.clone(),
             path: target.to_string(),

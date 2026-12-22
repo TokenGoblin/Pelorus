@@ -1,7 +1,8 @@
 //! A Brotli (RFC 7932) decompressor, written for hostile input.
 //!
-//! Safe Rust, no dependency. WOFF2 is the only caller: a font file arrives from
-//! the network, so every property below is enforced, not hoped for.
+//! Safe Rust, no dependency. Its callers are WOFF2 and compressed HTTP responses:
+//! both arrive from the network, so every property below is enforced, not hoped
+//! for.
 //!
 //! * No panic: nothing indexes a slice, nothing unwraps, and every arithmetic
 //!   step that input can steer is checked or saturating.
@@ -18,24 +19,14 @@
 //!   7932 Appendix A dictionary, SHA-256 `20e42eb1...f35c70`) is embedded; a unit
 //!   test pins its size and digest-independent spot checks.
 //!
-//! Not supported: the large-window extension (rejected as malformed), as no
-//! WOFF2 encoder uses it.
+//! Not supported: the large-window extension (rejected as malformed), which is not
+//! part of the format either caller may be sent.
 //!
 //! The code follows the RFC's structure: stream header, meta-block header,
 //! block-type/-count codes, context maps, prefix codes, then the command loop.
 
+use crate::Error;
 use crate::brotli_tables::{CTX_SIGNED, CTX_UTF8, PREFIX_SUFFIX, TRANSFORMS};
-
-/// Why decompression stopped.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum BrotliError {
-    /// The input ended inside a structure.
-    Truncated,
-    /// The stream breaks a rule of the format.
-    Malformed(&'static str),
-    /// The output would exceed the cap.
-    TooLarge,
-}
 
 const DICT: &[u8] = include_bytes!("../data/brotli-dictionary.bin");
 
@@ -102,19 +93,19 @@ struct Bits<'a> {
 }
 
 impl<'a> Bits<'a> {
-    fn bit(&mut self) -> Result<u32, BrotliError> {
+    fn bit(&mut self) -> Result<u32, Error> {
         let byte = self
             .data
             .get(self.pos >> 3)
             .copied()
-            .ok_or(BrotliError::Truncated)?;
+            .ok_or(Error::Truncated)?;
         let b = (byte >> (self.pos & 7)) & 1;
         self.pos += 1;
         Ok(u32::from(b))
     }
 
     /// `n <= 24` bits, least significant first.
-    fn read(&mut self, n: u32) -> Result<u32, BrotliError> {
+    fn read(&mut self, n: u32) -> Result<u32, Error> {
         let mut v = 0u32;
         for i in 0..n {
             v |= self.bit()? << i;
@@ -151,12 +142,12 @@ struct Huff {
 }
 
 impl Huff {
-    fn build(lengths: &[u8]) -> Result<Huff, BrotliError> {
+    fn build(lengths: &[u8]) -> Result<Huff, Error> {
         let mut counts = [0u16; MAX_BITS + 1];
         for &l in lengths {
             let c = counts
                 .get_mut(usize::from(l))
-                .ok_or(BrotliError::Malformed("code length"))?;
+                .ok_or(Error::Malformed("code length"))?;
             *c += 1;
         }
         counts[0] = 0;
@@ -166,7 +157,7 @@ impl Huff {
             left <<= 1;
             left -= i32::from(counts.get(len).copied().unwrap_or(0));
             if left < 0 {
-                return Err(BrotliError::Malformed("over-subscribed prefix code"));
+                return Err(Error::Malformed("over-subscribed prefix code"));
             }
         }
         let mut offs = [0usize; MAX_BITS + 2];
@@ -183,9 +174,9 @@ impl Huff {
             if l != 0 {
                 let slot = offs
                     .get_mut(usize::from(l))
-                    .ok_or(BrotliError::Malformed("code length"))?;
+                    .ok_or(Error::Malformed("code length"))?;
                 if let Some(s) = symbols.get_mut(*slot) {
-                    *s = u16::try_from(sym).map_err(|_| BrotliError::Malformed("alphabet"))?;
+                    *s = u16::try_from(sym).map_err(|_| Error::Malformed("alphabet"))?;
                 }
                 *slot += 1;
             }
@@ -202,7 +193,7 @@ impl Huff {
         })
     }
 
-    fn decode(&self, bits: &mut Bits<'_>) -> Result<usize, BrotliError> {
+    fn decode(&self, bits: &mut Bits<'_>) -> Result<usize, Error> {
         if let Some(s) = self.single {
             return Ok(usize::from(s));
         }
@@ -214,19 +205,19 @@ impl Huff {
             let count = i32::from(self.counts.get(len).copied().unwrap_or(0));
             if code - count < first {
                 let i = usize::try_from(index + (code - first))
-                    .map_err(|_| BrotliError::Malformed("prefix code"))?;
+                    .map_err(|_| Error::Malformed("prefix code"))?;
                 return self
                     .symbols
                     .get(i)
                     .map(|&s| usize::from(s))
-                    .ok_or(BrotliError::Malformed("prefix code"));
+                    .ok_or(Error::Malformed("prefix code"));
             }
             index += count;
             first += count;
             first <<= 1;
             code <<= 1;
         }
-        Err(BrotliError::Malformed("invalid prefix code"))
+        Err(Error::Malformed("invalid prefix code"))
     }
 }
 
@@ -235,7 +226,7 @@ fn bit_length(n: usize) -> u32 {
 }
 
 /// RFC 7932 section 3.4 and 3.5: one prefix code over `alphabet` symbols.
-fn read_prefix_code(bits: &mut Bits<'_>, alphabet: usize) -> Result<Huff, BrotliError> {
+fn read_prefix_code(bits: &mut Bits<'_>, alphabet: usize) -> Result<Huff, Error> {
     let hskip = bits.read(2)?;
     let mut lengths = vec![0u8; alphabet];
     if hskip == 1 {
@@ -245,10 +236,10 @@ fn read_prefix_code(bits: &mut Bits<'_>, alphabet: usize) -> Result<Huff, Brotli
         for i in 0..nsym {
             let s = bits.read(sym_bits)? as usize;
             if s >= alphabet {
-                return Err(BrotliError::Malformed("symbol outside alphabet"));
+                return Err(Error::Malformed("symbol outside alphabet"));
             }
             if syms.get(..i).is_some_and(|p| p.contains(&s)) {
-                return Err(BrotliError::Malformed("duplicate symbol"));
+                return Err(Error::Malformed("duplicate symbol"));
             }
             if let Some(slot) = syms.get_mut(i) {
                 *slot = s;
@@ -298,7 +289,7 @@ fn read_prefix_code(bits: &mut Bits<'_>, alphabet: usize) -> Result<Huff, Brotli
         }
     }
     if !(num_codes == 1 || space == 0) {
-        return Err(BrotliError::Malformed("code length code lengths"));
+        return Err(Error::Malformed("code length code lengths"));
     }
     let cl_code = Huff::build(&cl_lengths)?;
 
@@ -333,7 +324,7 @@ fn read_prefix_code(bits: &mut Bits<'_>, alphabet: usize) -> Result<Huff, Brotli
             repeat += bits.read(extra_bits)? + 3;
             let delta = repeat - old;
             if sym + delta as usize > alphabet {
-                return Err(BrotliError::Malformed("repeat past the alphabet"));
+                return Err(Error::Malformed("repeat past the alphabet"));
             }
             for _ in 0..delta {
                 if let Some(slot) = lengths.get_mut(sym) {
@@ -347,13 +338,13 @@ fn read_prefix_code(bits: &mut Bits<'_>, alphabet: usize) -> Result<Huff, Brotli
         }
     }
     if space != 0 {
-        return Err(BrotliError::Malformed("incomplete prefix code"));
+        return Err(Error::Malformed("incomplete prefix code"));
     }
     Huff::build(&lengths)
 }
 
 /// `VarLenUint8`: 1..=256 as used for NBLTYPES and NTREES (value + 1 form).
-fn read_var_u8(bits: &mut Bits<'_>) -> Result<u32, BrotliError> {
+fn read_var_u8(bits: &mut Bits<'_>) -> Result<u32, Error> {
     if bits.bit()? == 0 {
         return Ok(0);
     }
@@ -375,7 +366,7 @@ struct Blocks {
 }
 
 impl Blocks {
-    fn read(bits: &mut Bits<'_>) -> Result<Blocks, BrotliError> {
+    fn read(bits: &mut Bits<'_>) -> Result<Blocks, Error> {
         let ntypes = read_var_u8(bits)? as usize + 1;
         let mut b = Blocks {
             ntypes,
@@ -393,25 +384,25 @@ impl Blocks {
         Ok(b)
     }
 
-    fn read_count(&self, bits: &mut Bits<'_>) -> Result<u32, BrotliError> {
+    fn read_count(&self, bits: &mut Bits<'_>) -> Result<u32, Error> {
         let code = self
             .count_code
             .as_ref()
-            .ok_or(BrotliError::Malformed("block count"))?
+            .ok_or(Error::Malformed("block count"))?
             .decode(bits)?;
         let base = BLOCK_COUNT_BASE
             .get(code)
             .copied()
-            .ok_or(BrotliError::Malformed("block count"))?;
+            .ok_or(Error::Malformed("block count"))?;
         let extra = BLOCK_COUNT_EXTRA.get(code).copied().unwrap_or(0);
         Ok(base.saturating_add(bits.read(u32::from(extra))?))
     }
 
-    fn switch(&mut self, bits: &mut Bits<'_>) -> Result<(), BrotliError> {
+    fn switch(&mut self, bits: &mut Bits<'_>) -> Result<(), Error> {
         let code = self
             .type_code
             .as_ref()
-            .ok_or(BrotliError::Malformed("block switch"))?
+            .ok_or(Error::Malformed("block switch"))?
             .decode(bits)?;
         self.remaining = self.read_count(bits)?;
         let mut t = match code {
@@ -423,7 +414,7 @@ impl Blocks {
             t -= self.ntypes;
         }
         if t >= self.ntypes {
-            return Err(BrotliError::Malformed("block type"));
+            return Err(Error::Malformed("block type"));
         }
         self.rb = [self.rb[1], t];
         self.cur = t;
@@ -431,7 +422,7 @@ impl Blocks {
     }
 
     /// Account for one symbol, switching type first when the block is spent.
-    fn take(&mut self, bits: &mut Bits<'_>) -> Result<(), BrotliError> {
+    fn take(&mut self, bits: &mut Bits<'_>) -> Result<(), Error> {
         if self.remaining == 0 {
             self.switch(bits)?;
         }
@@ -441,7 +432,7 @@ impl Blocks {
 }
 
 /// RFC 7932 section 7.3.
-fn read_context_map(bits: &mut Bits<'_>, size: usize) -> Result<(Vec<u8>, usize), BrotliError> {
+fn read_context_map(bits: &mut Bits<'_>, size: usize) -> Result<(Vec<u8>, usize), Error> {
     let ntrees = read_var_u8(bits)? as usize + 1;
     let mut map = vec![0u8; size];
     if ntrees == 1 {
@@ -461,11 +452,11 @@ fn read_context_map(bits: &mut Bits<'_>, size: usize) -> Result<(Vec<u8>, usize)
         } else if s <= rle_max {
             let run = (1usize << s) + bits.read(s as u32)? as usize;
             if i + run > size {
-                return Err(BrotliError::Malformed("context map run"));
+                return Err(Error::Malformed("context map run"));
             }
             i += run;
         } else {
-            let v = u8::try_from(s - rle_max).map_err(|_| BrotliError::Malformed("context map"))?;
+            let v = u8::try_from(s - rle_max).map_err(|_| Error::Malformed("context map"))?;
             if let Some(slot) = map.get_mut(i) {
                 *slot = v;
             }
@@ -485,7 +476,7 @@ fn read_context_map(bits: &mut Bits<'_>, size: usize) -> Result<(Vec<u8>, usize)
         }
     }
     if map.iter().any(|&v| usize::from(v) >= ntrees) {
-        return Err(BrotliError::Malformed("context map value"));
+        return Err(Error::Malformed("context map value"));
     }
     Ok((map, ntrees))
 }
@@ -534,11 +525,11 @@ fn upper(p: &mut [u8]) -> usize {
 }
 
 /// Apply dictionary transform `t` (0..121) to `word`.
-fn transform(word: &[u8], t: usize) -> Result<Vec<u8>, BrotliError> {
+fn transform(word: &[u8], t: usize) -> Result<Vec<u8>, Error> {
     let (prefix, kind, suffix) = TRANSFORMS
         .get(t)
         .copied()
-        .ok_or(BrotliError::Malformed("transform id"))?;
+        .ok_or(Error::Malformed("transform id"))?;
     let affix = |start: u8| -> &[u8] {
         let tail = PREFIX_SUFFIX.get(usize::from(start)..).unwrap_or(&[]);
         let end = tail.iter().position(|&b| b == 0).unwrap_or(tail.len());
@@ -577,7 +568,7 @@ fn transform(word: &[u8], t: usize) -> Result<Vec<u8>, BrotliError> {
 }
 
 /// Decompress a Brotli stream. The output is never larger than `limit`.
-pub fn decompress(input: &[u8], limit: usize) -> Result<Vec<u8>, BrotliError> {
+pub fn decompress(input: &[u8], limit: usize) -> Result<Vec<u8>, Error> {
     let mut bits = Bits {
         data: input,
         pos: 0,
@@ -593,7 +584,7 @@ pub fn decompress(input: &[u8], limit: usize) -> Result<Vec<u8>, BrotliError> {
             let m = bits.read(3)?;
             match m {
                 0 => 17,
-                1 => return Err(BrotliError::Malformed("large window")),
+                1 => return Err(Error::Malformed("large window")),
                 m => 8 + m,
             }
         }
@@ -611,7 +602,7 @@ pub fn decompress(input: &[u8], limit: usize) -> Result<Vec<u8>, BrotliError> {
         if nibbles == 3 {
             // Metadata: skipped.
             if bits.bit()? != 0 {
-                return Err(BrotliError::Malformed("reserved bit"));
+                return Err(Error::Malformed("reserved bit"));
             }
             let nbytes = bits.read(2)?;
             let mut skip = 0usize;
@@ -623,7 +614,7 @@ pub fn decompress(input: &[u8], limit: usize) -> Result<Vec<u8>, BrotliError> {
             }
             bits.align();
             if skip > bits.bytes_left() {
-                return Err(BrotliError::Truncated);
+                return Err(Error::Truncated);
             }
             bits.pos += skip * 8;
             if is_last {
@@ -634,19 +625,15 @@ pub fn decompress(input: &[u8], limit: usize) -> Result<Vec<u8>, BrotliError> {
         let nibbles = 4 + nibbles;
         let mlen = bits.read(nibbles * 4)? as usize + 1;
         if nibbles > 4 && (mlen - 1) >> ((nibbles - 1) * 4) == 0 {
-            return Err(BrotliError::Malformed(
-                "meta-block length has a zero top nibble",
-            ));
+            return Err(Error::Malformed("meta-block length has a zero top nibble"));
         }
         if out.len().saturating_add(mlen) > limit {
-            return Err(BrotliError::TooLarge);
+            return Err(Error::TooLarge);
         }
         if !is_last && bits.bit()? == 1 {
             bits.align();
             let start = bits.pos >> 3;
-            let body = input
-                .get(start..start + mlen)
-                .ok_or(BrotliError::Truncated)?;
+            let body = input.get(start..start + mlen).ok_or(Error::Truncated)?;
             out.extend_from_slice(body);
             bits.pos += mlen * 8;
             continue;
@@ -683,7 +670,7 @@ pub fn decompress(input: &[u8], limit: usize) -> Result<Vec<u8>, BrotliError> {
             cmd.take(&mut bits)?;
             let sym = cmd_codes
                 .get(cmd.cur)
-                .ok_or(BrotliError::Malformed("command tree"))?
+                .ok_or(Error::Malformed("command tree"))?
                 .decode(&mut bits)?;
             let cell = sym >> 6;
             let ic = CELL_INSERT.get(cell).copied().unwrap_or(0) + ((sym >> 3) & 7);
@@ -699,7 +686,7 @@ pub fn decompress(input: &[u8], limit: usize) -> Result<Vec<u8>, BrotliError> {
                 .saturating_add(bits.read(u32::from(COPY_EXTRA.get(cc).copied().unwrap_or(0)))?)
                 as usize;
             if ins_len > end - out.len() {
-                return Err(BrotliError::Malformed("insert past the meta-block"));
+                return Err(Error::Malformed("insert past the meta-block"));
             }
             for _ in 0..ins_len {
                 lit.take(&mut bits)?;
@@ -723,7 +710,7 @@ pub fn decompress(input: &[u8], limit: usize) -> Result<Vec<u8>, BrotliError> {
                     .unwrap_or(0);
                 let s = lit_codes
                     .get(tree)
-                    .ok_or(BrotliError::Malformed("literal tree"))?
+                    .ok_or(Error::Malformed("literal tree"))?
                     .decode(&mut bits)?;
                 out.push(s as u8);
             }
@@ -749,7 +736,7 @@ pub fn decompress(input: &[u8], limit: usize) -> Result<Vec<u8>, BrotliError> {
                     .unwrap_or(0);
                 dist_code = dist_codes
                     .get(tree)
-                    .ok_or(BrotliError::Malformed("distance tree"))?
+                    .ok_or(Error::Malformed("distance tree"))?
                     .decode(&mut bits)?;
             }
             let last = |k: usize| dist_rb.get(3 - k).copied().unwrap_or(0);
@@ -785,7 +772,7 @@ pub fn decompress(input: &[u8], limit: usize) -> Result<Vec<u8>, BrotliError> {
                 (((offset + extra) << npostfix) + lcode + ndirect + 1) as i64
             };
             if distance <= 0 {
-                return Err(BrotliError::Malformed("non-positive distance"));
+                return Err(Error::Malformed("non-positive distance"));
             }
             let max_distance = i64::try_from(out.len().min(window)).unwrap_or(i64::MAX);
             if distance <= max_distance {
@@ -793,7 +780,7 @@ pub fn decompress(input: &[u8], limit: usize) -> Result<Vec<u8>, BrotliError> {
                     dist_rb = [dist_rb[1], dist_rb[2], dist_rb[3], distance];
                 }
                 if copy_len > end - out.len() {
-                    return Err(BrotliError::Malformed("copy past the meta-block"));
+                    return Err(Error::Malformed("copy past the meta-block"));
                 }
                 let from = out.len() - distance as usize;
                 for k in 0..copy_len {
@@ -803,7 +790,7 @@ pub fn decompress(input: &[u8], limit: usize) -> Result<Vec<u8>, BrotliError> {
             } else {
                 // A static dictionary reference.
                 if !(4..=24).contains(&copy_len) {
-                    return Err(BrotliError::Malformed("dictionary word length"));
+                    return Err(Error::Malformed("dictionary word length"));
                 }
                 let word_id = (distance - max_distance - 1) as usize;
                 let nbits = u32::from(NDBITS.get(copy_len).copied().unwrap_or(0));
@@ -817,12 +804,10 @@ pub fn decompress(input: &[u8], limit: usize) -> Result<Vec<u8>, BrotliError> {
                 let start = offset + idx * copy_len;
                 let word = DICT
                     .get(start..start + copy_len)
-                    .ok_or(BrotliError::Malformed("dictionary word"))?;
+                    .ok_or(Error::Malformed("dictionary word"))?;
                 let w = transform(word, t)?;
                 if w.len() > end - out.len() {
-                    return Err(BrotliError::Malformed(
-                        "dictionary word past the meta-block",
-                    ));
+                    return Err(Error::Malformed("dictionary word past the meta-block"));
                 }
                 out.extend_from_slice(&w);
             }
@@ -875,7 +860,7 @@ mod tests {
         bytes.extend_from_slice(b"hi");
         bytes.push(0b11); // ISLAST=1, ISLASTEMPTY=1
         assert_eq!(decompress(&bytes, 10), Ok(b"hi".to_vec()));
-        assert_eq!(decompress(&bytes, 1), Err(BrotliError::TooLarge));
+        assert_eq!(decompress(&bytes, 1), Err(Error::TooLarge));
     }
 
     macro_rules! vector {
@@ -904,11 +889,7 @@ mod tests {
             let out = decompress(z, raw.len()).unwrap_or_else(|e| panic!("{name}: {e:?}"));
             assert_eq!(out, raw, "{name}");
             // One byte under the cap is refused, not truncated.
-            assert_eq!(
-                decompress(z, raw.len() - 1),
-                Err(BrotliError::TooLarge),
-                "{name}"
-            );
+            assert_eq!(decompress(z, raw.len() - 1), Err(Error::TooLarge), "{name}");
         }
     }
 

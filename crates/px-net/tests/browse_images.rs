@@ -88,7 +88,7 @@ fn an_image_is_fetched_with_the_documents_referrer_policy() {
     let req = seen[1].to_ascii_lowercase();
     assert!(req.starts_with("get /p/a.png"));
     assert!(req.contains("referer: http://site.test/p/page.html"));
-    assert!(!req.contains("cookie:") && !req.contains("user-agent"));
+    assert!(!req.contains("cookie:"));
 }
 
 #[test]

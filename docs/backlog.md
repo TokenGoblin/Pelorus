@@ -1307,7 +1307,7 @@ follows.
 
 - **Found in:** phase 15 (px-image, ADR 042)
 - **Belongs to:** unassigned (after px-image lands; before px-paint grows more PNG code)
-- **What:** `crates/px-image/src/inflate.rs` and `crates/px-image/src/png.rs` began as a
+- **What:** `px-image`'s PNG decoder and its inflate (now `crates/px-compress`) began as a
   copy of the decoder half of `crates/px-paint/src/png.rs`, rewritten to satisfy the panic
   lints and extended (all bit depths, Adam7, APNG). px-paint now has an older, narrower
   decoder (8-bit, non-interlaced) beside the better one. px-paint also keeps the PNG
@@ -1548,9 +1548,10 @@ sites showed, none of it fixed here:
 - **Blocking load.** The fetch runs on the UI thread; the window does not repaint
   or respond until the page and its stylesheets arrive (30 s per request cap).
   Needs the Phase 19 content/network split, or a worker thread first.
-- **No HTTP/2, no compression.** HTTP/1.1 with no `Accept-Encoding`, no `User-Agent`
-  and no `Accept`: sites that require one of them will refuse or serve a reduced
-  page. Deliberate (invariant 4); revisit with ADR 015.
+- **No HTTP/2.** Deliberate (ADR 015). Compression, `User-Agent`, `Accept` and
+  `Accept-Language` came with ADR 053. Still not sent: `Sec-Fetch-*`, which servers use
+  to refuse forged cross-site requests; it needs to know whether the user caused the
+  navigation. A gzip body is decoded whole after it arrives, not as it does.
 - An imported stylesheet is requested with the document's referrer, not the importing
   sheet's address, which is what Fetch asks for (`Loader::stylesheet` has no client but
   the document). Page CSS reaches inline `<svg>` without the sheets it imports.

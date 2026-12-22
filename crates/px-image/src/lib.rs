@@ -36,7 +36,6 @@
 pub mod bmp;
 pub mod gif;
 pub mod ico;
-pub mod inflate;
 pub mod jpeg;
 pub mod limits;
 pub mod png;
@@ -106,6 +105,19 @@ pub enum DecodeError {
     Unsupported(&'static str),
     /// The magic bytes match no supported format.
     UnknownFormat,
+}
+
+impl From<px_compress::Error> for DecodeError {
+    fn from(e: px_compress::Error) -> DecodeError {
+        match e {
+            px_compress::Error::Truncated => DecodeError::Truncated,
+            px_compress::Error::Malformed(m) => DecodeError::Malformed(m),
+            px_compress::Error::Unsupported(m) => DecodeError::Unsupported(m),
+            px_compress::Error::TooLarge => {
+                DecodeError::Malformed("inflated data exceeds expected size")
+            }
+        }
+    }
 }
 
 impl fmt::Display for DecodeError {

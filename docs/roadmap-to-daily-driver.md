@@ -35,7 +35,7 @@ owns the window and the user's files is the one thing not to do on the way.
 |---|---|---|
 | 1 | Page effects: `data:` URLs, gradients, shadows, opacity, outlines, border styles, `text-overflow`, `@import` (done) | S |
 | 2 | Addresses: a bare `example.com`, `#fragment` links, `<base href>` (done) | S |
-| 3 | Requests sites accept: `Accept`, a generic `User-Agent`, compressed responses | M |
+| 3 | Requests sites accept: `Accept`, a generic `User-Agent`, compressed responses (done) | M |
 | 4 | Loading off the UI thread, connections reused, images in parallel, Stop works | M |
 | 5 | Scrolling: `position: fixed` and `sticky`, scrolling boxes inside a page | M |
 | 6 | Cookies that outlive a page load, then on disk, partitioned (`px-store`) | M |

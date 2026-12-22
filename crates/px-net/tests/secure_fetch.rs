@@ -1828,4 +1828,109 @@ mod scenarios {
             unwired.len()
         );
     }
+
+    // ------------------------------------------------ what a request says (ADR 053)
+
+    /// Every request carries the same constants, an `Accept` for what it fetches,
+    /// and nothing else that was not decided by a policy: a header added by accident
+    /// is a header that tells people apart.
+    #[test]
+    fn a_request_says_these_headers_and_no_others() {
+        let srv = start(|_| Resp::ok(b"x"));
+        let list = psl();
+        let mut f = fetcher(&list, &srv);
+        let page = json_get(srv.port, "site.test", "/p.html");
+        for dest in [
+            Destination::Navigation,
+            Destination::Style,
+            Destination::Image,
+            Destination::Font,
+        ] {
+            let mut c = ctx(&page, dest);
+            c.document_referrer_policy = Some(ReferrerPolicy::NoReferrer);
+            srv.clear();
+            let _ = f.fetch(&c, &json_get(srv.port, "site.test", "/x"));
+            let accept = match dest {
+                Destination::Navigation => {
+                    "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"
+                }
+                Destination::Style => "text/css,*/*;q=0.1",
+                Destination::Image => "image/png,image/svg+xml,image/*;q=0.8,*/*;q=0.5",
+                _ => "*/*",
+            };
+            let host = format!("site.test:{}", srv.port);
+            let want = [
+                ("host", host.as_str()),
+                ("connection", "close"),
+                ("accept", accept),
+                ("user-agent", "Mozilla/5.0"),
+                ("accept-language", "en-US,en;q=0.5"),
+                ("accept-encoding", "gzip, deflate, br"),
+            ];
+            let sent = srv.requests();
+            let got: Vec<(&str, &str)> = sent[0]
+                .headers
+                .iter()
+                .map(|(n, v)| (n.as_str(), v.as_str()))
+                .collect();
+            assert_eq!(got, want, "{dest:?}");
+        }
+    }
+
+    #[test]
+    fn a_page_keeps_the_accept_it_set() {
+        let srv = start(|_| Resp::ok(b"x"));
+        let list = psl();
+        let mut f = fetcher(&list, &srv);
+        let page = json_get(srv.port, "site.test", "/p.html");
+        let mut c = ctx(&page, Destination::Fetch);
+        c.headers.push(Header::new("Accept", "application/json"));
+        let _ = f.fetch(&c, &json_get(srv.port, "site.test", "/x"));
+        let sent = srv.requests();
+        let accepts: Vec<&String> = sent[0]
+            .headers
+            .iter()
+            .filter(|(n, _)| n == "accept")
+            .map(|(_, v)| v)
+            .collect();
+        assert_eq!(accepts, ["application/json"]);
+    }
+
+    /// `p{color:red}` four times, from gzip.
+    const GZIPPED: &[u8] = &[
+        0x1F, 0x8B, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02, 0x03, 0x2B, 0xA8, 0x4E, 0xCE, 0xCF,
+        0xC9, 0x2F, 0xB2, 0x2A, 0x4A, 0x4D, 0xA9, 0x2D, 0x20, 0x82, 0x0D, 0x00, 0x02, 0x9C, 0x41,
+        0x82, 0x30, 0x00, 0x00, 0x00,
+    ];
+
+    #[test]
+    fn a_compressed_response_is_undone_before_anything_reads_it() {
+        let plain = b"p{color:red}".repeat(4);
+        let srv = start(|r| match r.target.as_str() {
+            "/good" => Resp::ok(GZIPPED).h("Content-Encoding", "gzip"),
+            "/cut" => Resp::ok(&GZIPPED[..GZIPPED.len() - 9]).h("Content-Encoding", "gzip"),
+            "/unasked" => Resp::ok(GZIPPED).h("Content-Encoding", "zstd"),
+            "/empty" => Resp::new(204, b"").h("Content-Encoding", "gzip"),
+            _ => Resp::ok(GZIPPED),
+        });
+        let list = psl();
+        let mut f = fetcher(&list, &srv);
+        let page = json_get(srv.port, "site.test", "/p.html");
+        let c = ctx(&page, Destination::Style);
+        let mut get = |path: &str| f.fetch(&c, &json_get(srv.port, "site.test", path));
+        let body = |o: &FetchOutcome| o.response.as_ref().map(|r| r.embedder_body().to_vec());
+        assert_eq!(body(&get("/good")), Some(plain));
+        // A gzip file nobody called compressed is a gzip file.
+        assert_eq!(body(&get("/file")), Some(GZIPPED.to_vec()));
+        assert_eq!(body(&get("/empty")), Some(Vec::new()));
+        for path in ["/cut", "/unasked"] {
+            let o = get(path);
+            assert!(o.response.is_none(), "{path}");
+            assert!(
+                matches!(o.error, Some(px_net::fetch::FetchError::Encoding(_))),
+                "{path}: {:?}",
+                o.error
+            );
+        }
+    }
 }

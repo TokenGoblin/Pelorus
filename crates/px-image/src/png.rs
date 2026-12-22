@@ -19,9 +19,9 @@
 //! any buffer is created; inflate never produces a byte beyond the computed
 //! size, so a few bytes claiming a huge image cost nothing.
 
-use crate::inflate::{crc32, zlib_decompress};
 use crate::limits::{Budget, mul};
 use crate::{Animation, DecodeError, Decoded, Frame, Image, Limits, at, be32, put};
+use px_compress::inflate::{crc32, zlib_decompress};
 
 const SIGNATURE: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
 

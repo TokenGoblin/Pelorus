@@ -4,7 +4,7 @@
 //! A font from a web page is hostile input. Every size in a container header is
 //! checked against a fixed cap *before* it sizes an allocation, every offset is
 //! checked against the file, and the decompressors are bounded (zlib through
-//! `px_image::inflate`, Brotli through [`crate::brotli`]), so a font cannot make
+//! `px_compress::inflate`, Brotli through `px_compress::brotli`), so a font cannot make
 //! this module allocate more than [`MAX_SFNT_BYTES`] or panic. Nothing here
 //! executes anything: hinting programs are carried as opaque bytes and the
 //! rasterizer never runs them.
@@ -14,7 +14,6 @@
 //! `ttcf` collections (one face, chosen by index, copied out as a standalone sfnt).
 //! Not supported: CFF2, WOFF 2.0 collections.
 
-use crate::brotli;
 use crate::font::Font;
 use crate::sfnt::{Directory, FontError, u16_at, u32_at};
 use crate::woff2;
@@ -223,7 +222,7 @@ fn woff1(data: &[u8]) -> Result<Vec<u8>, FontError> {
         let body = if comp == orig {
             stored.to_vec()
         } else {
-            let v = px_image::inflate::zlib_decompress(stored, orig)
+            let v = px_compress::inflate::zlib_decompress(stored, orig)
                 .map_err(|_| bad("WOFF table does not inflate"))?;
             if v.len() != orig {
                 return Err(bad("WOFF table inflates to the wrong size"));
@@ -241,10 +240,12 @@ fn woff1(data: &[u8]) -> Result<Vec<u8>, FontError> {
 
 /// Brotli, exposed so [`woff2`] and tests share the one entry point.
 pub(crate) fn brotli_bounded(input: &[u8], limit: usize) -> Result<Vec<u8>, FontError> {
-    brotli::decompress(input, limit).map_err(|e| match e {
-        brotli::BrotliError::Truncated => FontError::Truncated,
-        brotli::BrotliError::Malformed(_) => FontError::Malformed("WOFF2 Brotli stream"),
-        brotli::BrotliError::TooLarge => FontError::Malformed("WOFF2 Brotli output too large"),
+    px_compress::brotli::decompress(input, limit).map_err(|e| match e {
+        px_compress::Error::Truncated => FontError::Truncated,
+        px_compress::Error::Malformed(_) | px_compress::Error::Unsupported(_) => {
+            FontError::Malformed("WOFF2 Brotli stream")
+        }
+        px_compress::Error::TooLarge => FontError::Malformed("WOFF2 Brotli output too large"),
     })
 }
 

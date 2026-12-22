@@ -133,7 +133,6 @@ fn no_floating_point_in_the_sources() {
     let sources = [
         include_str!("../src/lib.rs"),
         include_str!("../src/limits.rs"),
-        include_str!("../src/inflate.rs"),
         include_str!("../src/png.rs"),
         include_str!("../src/gif.rs"),
         include_str!("../src/jpeg.rs"),

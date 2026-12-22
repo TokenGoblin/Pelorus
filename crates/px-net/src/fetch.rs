@@ -52,6 +52,8 @@ pub enum FetchError {
     Tls(String),
     /// The response was not a well-formed HTTP/1.1 message.
     Protocol(Http1Error),
+    /// The body does not decode the way its `Content-Encoding` says.
+    Encoding(px_compress::Error),
     /// The transport failed mid-exchange.
     Io(std::io::Error),
     /// The request could not be built — a path with a control character, a
@@ -72,6 +74,7 @@ impl std::fmt::Display for FetchError {
             Self::Connect(error) => write!(f, "could not connect: {error}"),
             Self::Tls(detail) => write!(f, "TLS failed: {detail}"),
             Self::Protocol(error) => write!(f, "malformed response: {error}"),
+            Self::Encoding(error) => write!(f, "undecodable response: {error}"),
             Self::Io(error) => write!(f, "transport error: {error}"),
             Self::BadRequest(detail) => write!(f, "cannot build the request: {detail}"),
             Self::PlaintextToPreloadedHost => write!(
@@ -186,7 +189,15 @@ pub fn fetch_request(
         return Err(FetchError::PlaintextToPreloadedHost);
     }
 
-    let request = build_request(origin.host(), spec)?;
+    // The port belongs in `Host` unless it is the scheme's own (RFC 9110 section
+    // 7.2): a server that hosts two sites on two ports picks by it.
+    let usual = if origin.is_secure() { 443 } else { 80 };
+    let host = if origin.port() == usual {
+        origin.host().to_string()
+    } else {
+        format!("{}:{}", origin.host(), origin.port())
+    };
+    let request = build_request(&host, spec)?;
 
     let address = format!("{}:{}", origin.host(), origin.port());
     #[cfg(feature = "testing")]
@@ -276,10 +287,9 @@ fn build_request(host: &str, spec: &RequestSpec) -> Result<Vec<u8>, FetchError> 
         return Err(FetchError::BadRequest("the method is not a token"));
     }
 
-    // Deliberately minimal. Every header sent is a bit of entropy, and
-    // invariant 4's "no identifiers" is easier to keep by not adding them in
-    // the first place: no User-Agent, no Accept-Language, no Accept-Encoding.
-    // Connection: close because pooling is the caller's business and this
+    // Only what the protocol needs. Every other header, the constant ones a page
+    // load sends included, is in `spec.headers`: `crate::secure` decides them
+    // (ADR 053), so this primitive says nothing about anyone. Connection: close because pooling is the caller's business and this
     // primitive does one exchange.
     let mut request = Vec::new();
     request.extend_from_slice(spec.method.as_bytes());

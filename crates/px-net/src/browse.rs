@@ -159,7 +159,7 @@ impl LoadError {
                     "A private, verified connection to the site could not be set up, so the page was not opened."
                         .to_string()
                 }
-                FetchError::Protocol(_) => {
+                FetchError::Protocol(_) | FetchError::Encoding(_) => {
                     "The site replied in a way this browser does not accept.".to_string()
                 }
                 FetchError::Io(_) => "The connection ended before the page arrived.".to_string(),

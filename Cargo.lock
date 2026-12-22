@@ -1393,6 +1393,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "px-compress"
+version = "0.0.0"
+
+[[package]]
 name = "px-content"
 version = "0.0.0"
 dependencies = [
@@ -1453,6 +1457,9 @@ dependencies = [
 [[package]]
 name = "px-image"
 version = "0.0.0"
+dependencies = [
+ "px-compress",
+]
 
 [[package]]
 name = "px-ipc"
@@ -1482,6 +1489,7 @@ version = "0.0.0"
 name = "px-net"
 version = "0.0.0"
 dependencies = [
+ "px-compress",
  "px-sandbox",
  "px-websec",
  "rustls",
@@ -1557,7 +1565,7 @@ dependencies = [
  "harfrust",
  "icu_properties",
  "icu_segmenter",
- "px-image",
+ "px-compress",
  "skrifa",
  "unicode-bidi",
 ]
