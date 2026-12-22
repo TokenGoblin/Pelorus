@@ -37,6 +37,9 @@ nags: invariant 5) more than by shields and padlocks.
 - **Honest about limits.** The spec lists who it is *not* defending against
   (local admin, physical access, a state actor with a full zero-day chain).
   The brand says so too. Candour is the trust signal.
+- **Straight.** "We want nothing that tricks a user into anything. Privacy is number 1"
+  (the owner; invariant 11). A choice says what it costs beside what it gives, and no
+  answer is dressed up.
 - **Quiet.** No exclamation marks, no fear, no "hackers are after you".
 
 ### Words we do not use
@@ -54,6 +57,7 @@ green. If the gate is red or the phase is not done, the claim is not made.
 |---|---|
 | Pages run in a sandbox, and the browser will not start unsandboxed | Invariants 1, 8; Phase 2 gate |
 | Sites cannot follow you from one site to another through cookies, cache or connections | Invariant 2; `px-net` partitioning tests |
+| Nothing a site leaves is on your disk unless you turn that on | ADR 054; `px-store` and `px-shell` cookie tests |
 | No telemetry, crash reporting or call-home | Invariant 4; no such endpoint is compiled in |
 | The only non-page network call is a signed update check with no identifiers | Invariant 4 |
 | No JIT in the script engine | Invariant 6 |

@@ -1548,8 +1548,9 @@ sites showed, none of it fixed here:
   Phase 19 split.
 - **A name is resolved by the system resolver**, on the load's thread, and Stop cannot
   interrupt it. `px_net::resolver` (DoH) has no caller.
-- **Cookies are kept (ADR 054), and nothing in the window clears them.** `--private` keeps
-  none and `--profile DIR` keeps them elsewhere; clearing a site belongs with settings.
+- **Cookies are kept or not, all of them (ADR 054).** Off in Settings forgets everything;
+  forgetting one site, or keeping only some, has no control yet. The file is not
+  encrypted, which the switch says (Phase 19 has that ADR; change the words with it).
   A second window has no profile while the first is open: one process should own all the
   windows.
 - **A cookie with an unreadable `Path`, `Max-Age` or `SameSite` is refused**, where RFC
@@ -1814,3 +1815,10 @@ translate-only `transform`, `z-index` on flex/grid items. Still open:
   `monospace` 13px.
 - `<body vlink alink>`, `<table background>` and the sizes of `<iframe>` and `<video>` say
   nothing.
+
+## Said before it is so (ADR 055)
+
+- `crates/px-pages/pages/privacy.html` says that pages run in a sandbox and that the
+  browser does not start without one, and that updates are checked weekly. Neither is so
+  yet, and nothing opens the page. It is not to be reachable before both are, or before it
+  says what is not.

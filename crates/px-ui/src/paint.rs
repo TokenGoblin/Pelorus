@@ -27,6 +27,7 @@ use crate::find::FindPart;
 use crate::geom::{Point, Rect};
 use crate::layout::{self as lay, Layout};
 use crate::menu::{Menu, MenuItem};
+use crate::settings::{SettingPart, Settings, SettingsLayout};
 use crate::shape::{self, Circle, Path, SUB, Squircle, color, fill};
 use crate::tabs::Hover;
 use crate::text::{self, AU_PER_PX, TextShaper};
@@ -204,7 +205,7 @@ pub fn paint(
     p.stroke(win, r, 1, rgb(s.hairline, 255));
 }
 
-/// Paint what is over the page: the find bar and the menu. A list of its own, because
+/// Paint what is over the page: the find bar, the settings and the menu. A list of its own, because
 /// the page is drawn between the chrome and these.
 pub fn paint_panels(
     chrome: &Chrome,
@@ -222,6 +223,9 @@ pub fn paint_panels(
     };
     if chrome.find().is_open() {
         paint_find(&mut p, chrome);
+    }
+    if let Some(l) = chrome.settings().layout() {
+        paint_settings(&mut p, chrome.settings(), l);
     }
     if let Some(menu) = chrome.menu() {
         paint_menu(&mut p, menu);
@@ -315,6 +319,70 @@ fn paint_find(p: &mut Painter, chrome: &Chrome) {
             FindPart::Previous => icons::up(p, r, col),
             FindPart::Next => icons::down(p, r, col),
             _ => icons::close(p, r, col),
+        }
+    }
+}
+
+fn paint_settings(p: &mut Painter, s: &Settings, l: &SettingsLayout) {
+    let c = p.c;
+    paint_panel(p, l.panel);
+    let size = lay::TEXT_CHROME;
+    p.text(
+        px_brand::ui::SETTINGS,
+        size,
+        l.title.x,
+        l.title,
+        rgb(c.muted, 255),
+    );
+    if s.hover() == Some(SettingPart::Close) {
+        p.squircle(l.close, 9, rgb(c.surfaces.hairline, 255));
+    }
+    if s.focus() == Some(SettingPart::Close) {
+        p.stroke(l.close, 9, 2, rgb(c.blue, 255));
+    }
+    icons::close(p, l.close, rgb(c.text, 255));
+    for r in &l.rows {
+        let Some(row) = s.rows().get(r.index) else {
+            continue;
+        };
+        let faint = if row.enabled { 255 } else { 110 };
+        p.text(&row.label, size, r.label.x, r.label, rgb(c.text, faint));
+        let word = if row.on {
+            px_brand::ui::ON
+        } else {
+            px_brand::ui::OFF
+        };
+        p.text(
+            word,
+            crate::settings::TEXT_ABOUT,
+            r.state.x,
+            r.state,
+            rgb(c.muted, faint),
+        );
+        // The knob is on the right and the track filled when it is on.
+        let radius = r.switch.h / 2;
+        let (track, knob) = if row.on {
+            (rgb(c.blue, faint), c.surfaces.raised)
+        } else {
+            (rgb(c.surfaces.hairline, 255), c.muted)
+        };
+        p.squircle(r.switch, radius, track);
+        let d = r.switch.h - 6;
+        let x = if row.on {
+            r.switch.right() - 3 - d
+        } else {
+            r.switch.x + 3
+        };
+        p.squircle(Rect::new(x, r.switch.y + 3, d, d), d / 2, rgb(knob, faint));
+        if s.focus() == Some(SettingPart::Switch(row.setting)) {
+            p.stroke(r.switch.inset(-3), radius + 3, 2, rgb(c.blue, 255));
+        }
+        let about = crate::settings::TEXT_ABOUT;
+        for (at, line) in &r.about {
+            p.text(line, about, at.x, *at, rgb(c.muted, 255));
+        }
+        for (at, line) in &r.trouble {
+            p.text(line, about, at.x, *at, rgb(c.amber, 255));
         }
     }
 }

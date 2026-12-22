@@ -16,6 +16,7 @@ use crate::input::{
 };
 use crate::layout::{self, ControlsPlacement, Layout, LayoutInput, Region};
 use crate::menu::{Menu, MenuHit, MenuItem};
+use crate::settings::{SettingPart, SettingRow, Settings};
 use crate::shortcuts::{self, Command};
 use crate::tabs::{Tab, TabId, TabStrip};
 use crate::text::{AU_PER_PX, TextShaper};
@@ -100,6 +101,7 @@ pub struct Chrome {
     focus: Option<Stop>,
     find: FindBar,
     menu: Option<Menu>,
+    settings: Settings,
     /// What the find bar opens with.
     find_seed: Option<String>,
 }
@@ -122,6 +124,7 @@ impl Chrome {
             focus: None,
             find: FindBar::default(),
             menu: None,
+            settings: Settings::default(),
             find_seed: None,
         }
     }
@@ -176,6 +179,29 @@ impl Chrome {
         e
     }
 
+    /// Open the settings panel with these, or say how they are now.
+    pub fn set_settings(&mut self, rows: Vec<SettingRow>, shaper: &dyn TextShaper) {
+        let page = self.page_rect();
+        self.settings.set_rows(rows, page, shaper);
+    }
+
+    #[must_use]
+    pub fn settings(&self) -> &Settings {
+        &self.settings
+    }
+
+    fn toggle_settings(&mut self) -> Vec<Effect> {
+        if self.settings.is_open() {
+            self.settings.close();
+            return Vec::new();
+        }
+        let mut e = self.address.blur();
+        e.extend(self.find.close());
+        self.focus = None;
+        e.push(Effect::App(AppRequest::OpenSettings));
+        e
+    }
+
     /// What was found of what the find bar holds.
     pub fn set_found(&mut self, found: Option<Found>) {
         self.find.set_found(found);
@@ -190,6 +216,7 @@ impl Chrome {
     fn is_over_panel(&self, p: Point) -> bool {
         self.menu.as_ref().is_some_and(|m| m.panel().contains(p))
             || self.find.hit(p, self.page_rect()).is_some()
+            || self.settings.hit(p).is_some()
     }
 
     pub fn set_config(&mut self, config: PlatformConfig) {
@@ -363,7 +390,10 @@ impl Chrome {
 
     /// Does the chrome hold keyboard focus (versus the page)?
     pub fn has_keyboard_focus(&self) -> bool {
-        self.address.is_editing() || self.find.is_focused() || self.menu.is_some()
+        self.address.is_editing()
+            || self.find.is_focused()
+            || self.settings.is_focused()
+            || self.menu.is_some()
     }
 
     // -- input -------------------------------------------------------------------
@@ -373,6 +403,7 @@ impl Chrome {
             Event::Resize(size) => {
                 self.size = size;
                 self.menu = None;
+                self.settings.close();
                 consumed(Vec::new())
             }
             Event::WindowFocus(f) => {
@@ -449,6 +480,9 @@ impl Chrome {
             };
             return consumed(self.take(hit));
         }
+        if self.settings.is_focused() {
+            return consumed(self.settings.key(k));
+        }
         if self.find.is_focused() {
             return consumed(self.find.key(k, self.config.primary));
         }
@@ -487,6 +521,9 @@ impl Chrome {
 
     /// Run a command: the same path for a shortcut and (later) a menu item.
     pub fn run(&mut self, cmd: Command) -> Vec<Effect> {
+        if cmd != Command::Settings {
+            self.settings.close();
+        }
         let layout = self.layout();
         let tool = |t: &Toolbar, b| t.activate(b, &layout);
         use crate::toolbar::ToolButton as B;
@@ -528,6 +565,7 @@ impl Chrome {
             Command::ZoomIn => vec![Effect::App(AppRequest::Zoom(ZoomStep::In))],
             Command::ZoomOut => vec![Effect::App(AppRequest::Zoom(ZoomStep::Out))],
             Command::ZoomReset => vec![Effect::App(AppRequest::Zoom(ZoomStep::Reset))],
+            Command::Settings => self.toggle_settings(),
         }
     }
 
@@ -564,14 +602,17 @@ impl Chrome {
             .menu
             .as_ref()
             .is_some_and(|m| m.panel().contains(ev.pos));
-        let on_find = self.find.hit(ev.pos, page).filter(|_| !on_menu);
+        let on_settings = self.settings.hit(ev.pos).filter(|_| !on_menu);
+        let covered = on_menu || on_settings.is_some();
+        let on_find = self.find.hit(ev.pos, page).filter(|_| !covered);
         match ev.kind {
             PointerKind::Move => {
                 if let Some(m) = &mut self.menu {
                     m.hover(ev.pos);
                 }
                 self.find.set_hover(on_find);
-                if !on_menu && on_find.is_none() {
+                self.settings.set_hover(on_settings);
+                if !covered && on_find.is_none() {
                     // An open menu still takes what moves beside it.
                     return self.menu.is_some().then(|| consumed(Vec::new()));
                 }
@@ -580,12 +621,16 @@ impl Chrome {
                     Some(FindPart::Previous | FindPart::Next | FindPart::Close) => {
                         CursorShape::Pointer
                     }
-                    _ => CursorShape::Default,
+                    _ => match on_settings {
+                        Some(SettingPart::Close | SettingPart::Switch(_)) => CursorShape::Pointer,
+                        _ => CursorShape::Default,
+                    },
                 };
                 Some(consumed(self.set_cursor(shape)))
             }
             PointerKind::Leave => {
                 self.find.set_hover(None);
+                self.settings.set_hover(None);
                 None
             }
             PointerKind::Down(button) => {
@@ -600,6 +645,17 @@ impl Chrome {
                     }
                     return Some(consumed(self.take(hit)));
                 }
+                if let Some(part) = on_settings {
+                    self.capture = Capture::Panel;
+                    let mut e = self.address.blur();
+                    self.focus = None;
+                    if button == Button::Primary {
+                        e.extend(self.settings.press(part));
+                    }
+                    return Some(consumed(e));
+                }
+                // A press beside it puts it away, and is a press on what is there.
+                self.settings.close();
                 let Some(part) = on_find else {
                     let effects = self.find.blur();
                     // The press goes on to whatever it is on.

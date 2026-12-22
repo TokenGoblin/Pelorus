@@ -39,9 +39,11 @@ Full specification: `docs/build-spec.md`. Root working agreement:
   Inline `<svg>` elements are drawn too, from their own markup (`px_paint::svg`). A picture that fails for any reason is skipped and the
   page shows its `alt` text. Scripts, fonts, frames and forms are never
   requested and never run. Open connections live in
-  `px_net::browse::WebSession` until the window closes. Cookies outlive it: `Net` opens
-  the user's profile (`px_store::profile`) on the first web load, unless there is none
-  to open, another window has it or `--private` was given, and then nothing is kept.
+  `px_net::browse::WebSession` until the window closes. Cookies die with it
+  too, unless the reader has turned on "Remember sites after closing" (ADR 054): `Net`
+  opens the user's profile (`px_store::profile`) on the first web load or look at the
+  settings, and with the switch off nothing is written, not even a directory. No profile
+  to open, another window that has it and `--private` mean off, and the panel says so.
   Tests never name the user's own profile: `Net::default()` has none. There is no cache
   and no history store. A local page cannot link out to the web. Any
   failure shows `px-pages`' error page.
@@ -78,6 +80,9 @@ Full specification: `docs/build-spec.md`. Root working agreement:
   is simply absent from the picture.
 - Page-controlled text (titles) reaches the chrome only through `px_ui::tabs::Tab`,
   which sanitises it. The page never draws a pixel of chrome.
+- Settings (ADR 055): a default is the private side, `px_brand::ui` says what a switch
+  costs in words that do not change with it, and only `AppRequest::Set`, a press of the
+  reader's, moves one.
 - Fonts: the bundled set through `px-layout` for the chrome and as the page's
   fallback, plus the page's own web fonts, plus the machine's installed faces for
   the six generic families only (`fonts::install_system_generics`, once at

@@ -18,6 +18,7 @@ use px_ui::geom::{Point, Rect, Size};
 use px_ui::input::{AppRequest, Button, CursorShape, Event, Key, PointerKind, ZoomStep};
 use px_ui::paint;
 use px_ui::platform::{PlatformWindow, pump};
+use px_ui::settings::{Setting, SettingRow};
 use px_ui::tabs::{Tab, TabId};
 use px_ui::theme::Theme;
 use px_ui::{Chrome, PlatformConfig};
@@ -386,6 +387,11 @@ impl Shell {
     }
 
     // -- inspection (tests and the binary's flags) --------------------------------
+
+    /// The window around the page.
+    pub fn chrome(&self) -> &Chrome {
+        &self.chrome
+    }
 
     pub fn tab_titles(&self) -> Vec<String> {
         self.tabs.iter().map(|t| self.title_of(t)).collect()
@@ -766,8 +772,30 @@ impl Shell {
             AppRequest::FindStep { back } => self.find_step(back),
             AppRequest::FindClosed => self.find_closed(),
             AppRequest::Zoom(step) => self.change_zoom(step),
+            AppRequest::OpenSettings => self.show_settings(None),
+            AppRequest::Set {
+                setting: Setting::RememberSites,
+                on,
+            } => {
+                let trouble = self.net.set_remember_sites(on).err();
+                self.show_settings(trouble);
+            }
         }
         self.sync();
+    }
+
+    /// Have the settings panel say how things are, and what came of the last press.
+    fn show_settings(&mut self, trouble: Option<&'static str>) {
+        let now = self.net.settings();
+        let row = SettingRow {
+            setting: Setting::RememberSites,
+            label: px_brand::ui::REMEMBER_SITES.to_string(),
+            about: px_brand::ui::REMEMBER_SITES_ABOUT.to_string(),
+            on: now.is_ok_and(|s| s.remember_sites),
+            enabled: now.is_ok(),
+            trouble: now.err().or(trouble).map(str::to_string),
+        };
+        self.chrome.set_settings(vec![row], &self.font);
     }
 
     // -- scrolling ----------------------------------------------------------------

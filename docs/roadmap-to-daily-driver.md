@@ -17,7 +17,8 @@ It is a viewer of static pages. In the shell today:
 
 - **No page script runs.** Boa and its test262 score live in `px-content`, which the
   shell does not use, and there is no `document` or `window` for a script to see.
-- **Only cookies are remembered.** No history, bookmarks, settings or downloads.
+- **Only cookies are remembered, and only if that is turned on.** No history, bookmarks
+  or downloads, and one setting.
 - **One process, no sandbox.** The broker, the sandbox and the IPC are built and
   tested, and the shell uses none of them: hostile bytes are parsed with the user's
   full rights.
@@ -37,7 +38,7 @@ owns the window and the user's files is the one thing not to do on the way.
 | 3 | Requests sites accept: `Accept`, a generic `User-Agent`, compressed responses (done) | M |
 | 4 | Loading off the UI thread, connections reused, images in parallel, Stop works (done) | M |
 | 5 | Scrolling: `position: fixed` and `sticky`, scrolling boxes inside a page (done) | M |
-| 6 | Cookies that outlive a page load and the window, partitioned by site (done; ADR 054 wants the owner's yes) | M |
+| 6 | Cookies that outlive a page load and the window, partitioned by site (done, as a switch that is off; ADR 054) | M |
 | 7 | Forms: fields, focus, caret, typing, checkboxes, menus, submit (done; what is left is in `docs/backlog.md`) | L |
 | 8 | Select and copy, find in page, zoom, the standard look of every element, other scripts and symbols (done); downloads, history, bookmarks, settings | L |
 

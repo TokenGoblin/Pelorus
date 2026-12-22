@@ -274,13 +274,10 @@ impl WebSession {
         })
     }
 
-    /// The same, with cookies kept by `keep` from one session to the next.
-    #[must_use]
-    pub fn with_keep(self, keep: Box<dyn Keep>) -> Self {
-        Self {
-            state: Arc::new(State::default().with_keep(keep)),
-            ..self
-        }
+    /// Have cookies kept by `keep` from one session to the next, or by nobody (see
+    /// [`State::set_keep`]).
+    pub fn set_keep(&self, keep: Option<Arc<dyn Keep>>) {
+        self.state.set_keep(&self.psl, keep);
     }
 
     /// Have cookies that changed kept, if anything keeps them. A load does not: ask

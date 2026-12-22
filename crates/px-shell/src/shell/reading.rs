@@ -319,6 +319,8 @@ impl Shell {
                 less: Command::ZoomOut,
                 more: Command::ZoomIn,
             },
+            MenuItem::Gap,
+            row(px_brand::ui::SETTINGS, Command::Settings),
         ]
     }
 }

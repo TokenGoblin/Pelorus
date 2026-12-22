@@ -16,12 +16,13 @@
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Mutex, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use px_css::import::import_urls;
 use px_net::browse::{Ask, LoadError, WebSession};
+use px_net::secure::Keep;
 use px_net::transport::Cancel;
-use px_store::profile::Profile;
+use px_store::profile::{Profile, ProfileError, Settings};
 
 use crate::decode::decode_html;
 use crate::images;
@@ -67,6 +68,8 @@ fn all_at_once<T: Send>(items: &[String], work: impl Fn(&str) -> T + Sync) -> Ve
 #[derive(Default)]
 pub struct Net {
     session: OnceLock<Result<WebSession, ()>>,
+    /// Opened with the session, or when the reader looks at the settings.
+    profile: OnceLock<Result<Arc<Profile>, &'static str>>,
     /// The directory the profile is in. Without one nothing is remembered once the
     /// window closes.
     profile_root: Option<PathBuf>,
@@ -138,15 +141,59 @@ impl Net {
         }
     }
 
+    /// The profile, or why this window has none.
+    fn profile(&self) -> &Result<Arc<Profile>, &'static str> {
+        self.profile.get_or_init(|| {
+            let root = self.profile_root.as_deref();
+            match root.map(Profile::open) {
+                None => Err(px_brand::ui::SETTINGS_PRIVATE),
+                Some(Ok(p)) => Ok(Arc::new(p)),
+                Some(Err(ProfileError::InUse)) => Err(px_brand::ui::SETTINGS_ELSEWHERE),
+                Some(Err(_)) => Err(px_brand::ui::SETTINGS_UNREADABLE),
+            }
+        })
+    }
+
+    /// What the reader has chosen, or why it cannot be changed here.
+    pub fn settings(&self) -> Result<Settings, &'static str> {
+        self.profile()
+            .as_ref()
+            .map(|p| p.settings())
+            .map_err(|e| *e)
+    }
+
+    /// Have sites remembered from here on, or forget them all now. An error is in words
+    /// for the reader.
+    pub fn set_remember_sites(&self, on: bool) -> Result<(), &'static str> {
+        let profile = self.profile().as_ref().map_err(|e| *e)?;
+        let session = self.session.get().and_then(|s| s.as_ref().ok());
+        // Off: nothing writes to the files any more before they are deleted.
+        if let Some(s) = session.filter(|_| !on) {
+            s.set_keep(None);
+        }
+        let done = profile.set_remember_sites(on);
+        let remembers = profile.settings().remember_sites;
+        if let Some(s) = session.filter(|_| remembers) {
+            s.set_keep(Some(Arc::clone(profile) as Arc<dyn Keep>));
+            s.save_cookies();
+        }
+        done.map_err(|e| match e {
+            ProfileError::Left(_) => px_brand::ui::SETTINGS_NOT_DELETED,
+            ProfileError::InUse => px_brand::ui::SETTINGS_ELSEWHERE,
+            _ => px_brand::ui::SETTINGS_NOT_SAVED,
+        })
+    }
+
     fn begin(&self) -> Result<WebSession, ()> {
         let session = WebSession::new().map_err(|_| ())?;
         // A profile that cannot be used, or that another window has, is no reason not
         // to open the page.
-        let profile = self.profile_root.as_deref().map(Profile::open);
-        Ok(match profile {
-            Some(Ok(p)) => session.with_keep(Box::new(p)),
-            _ => session,
-        })
+        if let Ok(p) = self.profile()
+            && p.settings().remember_sites
+        {
+            session.set_keep(Some(Arc::clone(p) as Arc<dyn Keep>));
+        }
+        Ok(session)
     }
 
     fn load_with(

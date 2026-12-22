@@ -12,9 +12,13 @@
 //! cookie set for `cdn.example` while the user is on `news.example` is not the
 //! same cookie as one set for `cdn.example` while they are on `other.example`.
 //! That is invariant 2, and without it a third party embedded on two sites can
-//! join them — which is the entire mechanism of third-party tracking. *Inside* a
-//! partition a cookie goes where its own `Domain`, `Path`, `Secure` and
-//! `SameSite` say, over every host of it (ADR 054).
+//! join them — which is the entire mechanism of third-party tracking.
+//!
+//! *Inside* a site there are two ways (ADR 054). As a jar starts out, every origin has
+//! its own cookies and no other sees them, whatever `Domain` they ask for: the letter
+//! of invariant 2. When the reader has said that sites may remember them, a cookie goes
+//! where its own `Domain`, `Path`, `Secure` and `SameSite` say, over every host of the
+//! site ([`Jar::share_by_site`]).
 //!
 //! # Everything here fails closed
 //!
@@ -195,16 +199,102 @@ impl From<bool> for Asker {
     }
 }
 
-/// Cookies, partitioned by the top-level site of the key.
+/// The top-level site, and the origin in it whose cookies these are; `None` once the
+/// origins of a site share them.
+type Shelf = (String, Option<String>);
+
+/// Cookies, partitioned by the [`PartitionKey`] they come with.
 #[derive(Debug, Default)]
 pub struct Jar {
-    by_site: BTreeMap<String, Vec<Cookie>>,
+    shelves: BTreeMap<Shelf, Vec<Cookie>>,
+    /// The origins of one site share a shelf.
+    shared: bool,
+}
+
+/// Put `cookie`, which came from a secure origin or not, on a shelf.
+fn admit(shelf: &mut Vec<Cookie>, cookie: Cookie, secure: bool) -> Result<(), Rejected> {
+    if !secure
+        && shelf.iter().any(|stored| {
+            stored.secure
+                && stored.name == cookie.name
+                && (stored.domain == cookie.domain
+                    || is_under(&stored.domain, &cookie.domain)
+                    || is_under(&cookie.domain, &stored.domain))
+                && stored.matches_path(&cookie.path)
+        })
+    {
+        return Err(Rejected::ShadowsSecure);
+    }
+    // Replacing an existing cookie is not "adding one", so the cap is
+    // checked after the replacement is accounted for.
+    if let Some(slot) = shelf.iter_mut().find(|stored| {
+        stored.name == cookie.name && stored.domain == cookie.domain && stored.path == cookie.path
+    }) {
+        *slot = cookie;
+        return Ok(());
+    }
+    let now = Instant::now();
+    shelf.retain(|stored| !stored.is_expired(now));
+    let alike = shelf.iter().filter(|c| c.domain == cookie.domain).count();
+    if alike >= MAX_PER_DOMAIN || shelf.len() >= MAX_PER_SITE {
+        return Err(Rejected::JarFull);
+    }
+    shelf.push(cookie);
+    Ok(())
 }
 
 impl Jar {
-    /// An empty jar.
+    /// An empty jar, in which no origin sees another's cookies.
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// An empty jar whose sites share theirs among their own origins.
+    pub fn by_site() -> Self {
+        Self {
+            shared: true,
+            ..Self::default()
+        }
+    }
+
+    /// Have the origins of each site share their cookies from here on, those that are
+    /// here already included. There is no way back but an empty jar: what is shared does
+    /// not say which origin it came from.
+    pub fn share_by_site(&mut self) {
+        if std::mem::replace(&mut self.shared, true) {
+            return;
+        }
+        let secure =
+            |origin: &Option<String>| origin.as_ref().is_some_and(|o| o.starts_with("https:"));
+        let mut old: Vec<(Shelf, Vec<Cookie>)> =
+            std::mem::take(&mut self.shelves).into_iter().collect();
+        // What came over plaintext gives way to what did not.
+        old.sort_by_key(|((_, origin), _)| !secure(origin));
+        for ((site, origin), cookies) in old {
+            let shelf = self.shelves.entry((site, None)).or_default();
+            for cookie in cookies {
+                let there = shelf.iter().any(|c| {
+                    c.name == cookie.name && c.domain == cookie.domain && c.path == cookie.path
+                });
+                if !there {
+                    // One that is refused is dropped, as when a site sends it.
+                    let _ = admit(shelf, cookie, secure(&origin));
+                }
+            }
+        }
+    }
+
+    fn shelf(&self, key: &PartitionKey) -> Shelf {
+        let origin = (!self.shared).then(|| {
+            let o = key.origin();
+            format!("{}://{}:{}", o.scheme(), o.host(), o.port())
+        });
+        (key.top_level_site().to_owned(), origin)
+    }
+
+    /// The top-level sites that have cookies here.
+    pub fn sites(&self) -> impl Iterator<Item = &str> {
+        self.shelves.keys().map(|(site, _)| site.as_str())
     }
 
     /// Store a `Set-Cookie` received from `key`'s origin.
@@ -220,40 +310,9 @@ impl Jar {
     ) -> Result<(), Rejected> {
         let cookie = parse(psl, key.origin(), header)?;
 
-        let jar = self
-            .by_site
-            .entry(key.top_level_site().to_owned())
-            .or_default();
-        if !key.origin().is_secure()
-            && jar.iter().any(|stored| {
-                stored.secure
-                    && stored.name == cookie.name
-                    && (stored.domain == cookie.domain
-                        || is_under(&stored.domain, &cookie.domain)
-                        || is_under(&cookie.domain, &stored.domain))
-                    && stored.matches_path(&cookie.path)
-            })
-        {
-            return Err(Rejected::ShadowsSecure);
-        }
-        // Replacing an existing cookie is not "adding one", so the cap is
-        // checked after the replacement is accounted for.
-        if let Some(slot) = jar.iter_mut().find(|stored| {
-            stored.name == cookie.name
-                && stored.domain == cookie.domain
-                && stored.path == cookie.path
-        }) {
-            *slot = cookie;
-            return Ok(());
-        }
-        let now = Instant::now();
-        jar.retain(|stored| !stored.is_expired(now));
-        let alike = jar.iter().filter(|c| c.domain == cookie.domain).count();
-        if alike >= MAX_PER_DOMAIN || jar.len() >= MAX_PER_SITE {
-            return Err(Rejected::JarFull);
-        }
-        jar.push(cookie);
-        Ok(())
+        let shelf = self.shelf(key);
+        let shelf = self.shelves.entry(shelf).or_default();
+        admit(shelf, cookie, key.origin().is_secure())
     }
 
     /// The cookies to send with a request to `key`'s origin at `path`.
@@ -270,7 +329,7 @@ impl Jar {
         let from = from.into();
         let now = Instant::now();
         let origin = key.origin();
-        let Some(jar) = self.by_site.get(key.top_level_site()) else {
+        let Some(jar) = self.shelves.get(&self.shelf(key)) else {
             return Vec::new();
         };
 
@@ -295,21 +354,22 @@ impl Jar {
         matching
     }
 
-    /// Every cookie of the partition `key` is in, for whoever keeps them.
+    /// Every cookie that `key` shares a shelf with, for whoever keeps them.
     pub fn partition(&self, key: &PartitionKey) -> &[Cookie] {
-        self.by_site
-            .get(key.top_level_site())
+        self.shelves
+            .get(&self.shelf(key))
             .map_or(&[], Vec::as_slice)
     }
 
     /// Drop everything stored for the partition `key` is in.
     pub fn forget(&mut self, key: &PartitionKey) {
-        self.by_site.remove(key.top_level_site());
+        let shelf = self.shelf(key);
+        self.shelves.remove(&shelf);
     }
 
     /// How many cookies are stored in total.
     pub fn len(&self) -> usize {
-        self.by_site.values().map(Vec::len).sum()
+        self.shelves.values().map(Vec::len).sum()
     }
 
     /// Whether the jar holds nothing.
@@ -320,10 +380,10 @@ impl Jar {
     /// Drop expired cookies.
     pub fn expire(&mut self) {
         let now = Instant::now();
-        for jar in self.by_site.values_mut() {
+        for jar in self.shelves.values_mut() {
             jar.retain(|cookie| !cookie.is_expired(now));
         }
-        self.by_site.retain(|_, jar| !jar.is_empty());
+        self.shelves.retain(|_, jar| !jar.is_empty());
     }
 }
 

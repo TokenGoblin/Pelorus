@@ -111,6 +111,24 @@ pub fn fit(shaper: &dyn TextShaper, text: &str, size_px: i32, max_width_px: i32)
     kept.trim_end().to_string() + px_brand::ui::ELLIPSIS
 }
 
+/// `text` in lines no wider than `max_width_px`, broken between words. A word that is
+/// wider has a line of its own.
+pub fn wrap(shaper: &dyn TextShaper, text: &str, size_px: i32, max_width_px: i32) -> Vec<String> {
+    let max = max_width_px.saturating_mul(AU_PER_PX);
+    let mut lines: Vec<String> = Vec::new();
+    for word in text.split_whitespace() {
+        if let Some(line) = lines.last_mut() {
+            let longer = format!("{line} {word}");
+            if shaper.shape(&longer, size_px).width <= max {
+                *line = longer;
+                continue;
+            }
+        }
+        lines.push(word.to_string());
+    }
+    lines
+}
+
 /// Baseline (pixels) that centres the font's ascent+descent box in a band.
 pub fn baseline_in(shaper: &dyn TextShaper, size_px: i32, top: i32, height: i32) -> i32 {
     let m = shaper.metrics(size_px);

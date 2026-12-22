@@ -24,6 +24,7 @@ pub mod layout;
 pub mod menu;
 pub mod paint;
 pub mod platform;
+pub mod settings;
 pub mod shape;
 pub mod shortcuts;
 pub mod tabs;

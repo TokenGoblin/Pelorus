@@ -5,6 +5,7 @@
 //! is the whole seam: events in, effects out, a `Canvas` for the window to show.
 
 use crate::geom::{Point, Rect, Size};
+use crate::settings::Setting;
 pub use crate::tabs::TabId;
 
 /// A logical key. The platform maps layout-dependent keys to this; the physical
@@ -254,6 +255,13 @@ pub enum AppRequest {
     FindClosed,
     /// Make the page larger or smaller, or its own size again.
     Zoom(ZoomStep),
+    /// Show the settings panel: answer with [`crate::Chrome::set_settings`].
+    OpenSettings,
+    /// The reader moved a switch in it.
+    Set {
+        setting: Setting,
+        on: bool,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -1,11 +1,15 @@
 # 054 — Cookies belong to a site, and are kept
 
-- **Status:** proposed. Built on a branch; it words part of invariant 2 more
-  exactly, so it waits for the owner's word before it reaches `main`.
+- **Status:** accepted 2026-12-22 as a switch that is off until the reader turns it on.
+  The switch is the owner's: "should we make cookies a feature toggle or something",
+  and "Give the user the choice". That it starts out off was proposed by the
+  maintainers and follows the owner's rule in ADR 055.
 - **Date:** 2026-12-22
 - **Phase:** 13 (storage), 19 (privacy)
-- **Invariants touched:** 2 (what a cookie's partition is). Not weakened: what one
-  top-level site stores is still unreachable from every other. No new crate.
+- **Invariants touched:** 2 (what a cookie's partition is), only with the switch on,
+  and then not between sites: what one top-level site stores is unreachable from every
+  other either way. With it off cookies are keyed by the letter of the invariant. No
+  new crate.
 
 ## Context
 
@@ -29,6 +33,24 @@ must not see one jar. The inner half, for cookies, is a job the cookie's own `Do
 `Path`, `Secure` and `SameSite` already do, and do with the site's say.
 
 ## Decision
+
+**Settings has a switch, "Remember sites after closing", and it is off.**
+
+Off, there is a jar per `(top-level site, origin)`, in memory, forgotten when the window
+closes. Nothing is written: a profile directory is not even made. The cost is the first
+two points above. A site that signs people in on one host and is used on another does not
+stay signed in, even while the window is open.
+
+On, points 1 to 8 hold. Turning it on takes in what the window has; turning it off deletes
+the file and empties the jar, because what a site's hosts have shared no longer says which
+of them it came from. The switch says what it does in the same words whichever way it
+stands: that sites can keep the reader signed in and can tell that they have been there
+before, that a site's hosts share, that the file is not encrypted yet, and that turning it
+off deletes it. A window with no profile, and a second one beside the one that has it,
+show it off and say why it cannot be moved.
+
+What is not a matter of the switch is the outer half of the key. There is no setting that
+lets one site see another's cookies (build-spec, Appendix A).
 
 1. **A jar per top-level site.** Within it a cookie goes where RFC 6265bis sends it:
    by host, path, `Secure` and `SameSite`. `Jar` still takes a `PartitionKey` for
@@ -61,6 +83,13 @@ must not see one jar. The inner half, for cookies, is a job the cookie's own `Do
 
 ## Alternatives rejected
 
+**Off, but with a site's hosts sharing while the window is open.** Signing in would work
+in more places. It would also be a change to invariant 2 that nobody had turned on, so it
+is the owner's to ask for.
+
+**On from the start, as other browsers are.** It keeps a record of where someone has been
+that they did not ask for.
+
 **Keep the origin key and copy `Domain` cookies into sibling jars.** The same reach
 with more places to get deletion wrong.
 
@@ -79,3 +108,7 @@ program running as this one.
 
 A cookie set under one top-level site sent under another. `net_cookie_*` and
 `tests/leak.rs` in `px-store` look for it, over the jar and over the file.
+
+A file, or one host's cookie at another, in a window where nobody moved the switch:
+`nothing_is_written_until_the_reader_turns_it_on` and
+`until_it_is_turned_on_every_host_has_its_own_and_nothing_is_written`.

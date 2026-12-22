@@ -11,13 +11,35 @@ mod profile {
     use px_net::secure::Keep;
     use px_store::profile::{Profile, ProfileError};
 
+    /// A profile that keeps cookies.
+    fn keeping(d: &TempDir) -> Profile {
+        let p = Profile::open(d.path()).unwrap();
+        p.set_remember_sites(true).unwrap();
+        p
+    }
+
+    /// Every file and directory under the profile's root.
+    fn everything(d: &TempDir) -> Vec<String> {
+        fn walk(dir: &std::path::Path, out: &mut Vec<String>) {
+            for e in std::fs::read_dir(dir).into_iter().flatten() {
+                let path = e.unwrap().path();
+                out.push(path.file_name().unwrap().to_string_lossy().into_owned());
+                walk(&path, out);
+            }
+        }
+        let mut out = Vec::new();
+        walk(d.path(), &mut out);
+        out.sort_unstable();
+        out
+    }
+
     fn key(top: &str, host: &str) -> PartitionKey {
         PartitionKey::new(&psl(), top, Origin::new("https", host, 443).unwrap()).unwrap()
     }
 
     /// The names of what a fresh window finds for `k`'s partition.
     fn found(p: &Profile, k: &PartitionKey) -> Vec<String> {
-        let mut jar = Jar::new();
+        let mut jar = Jar::by_site();
         p.load(&psl(), k, &mut jar);
         let mut names: Vec<String> = jar.partition(k).iter().map(|c| c.name.clone()).collect();
         names.sort_unstable();
@@ -25,7 +47,7 @@ mod profile {
     }
 
     fn cookies(set: &[(&PartitionKey, &str)]) -> Vec<Cookie> {
-        let mut jar = Jar::new();
+        let mut jar = Jar::by_site();
         for (k, line) in set {
             jar.store(&psl(), k, line).unwrap();
         }
@@ -43,7 +65,7 @@ mod profile {
         );
         let third = key("a.example", "ads.b.example");
         {
-            let p = Profile::open(d.path()).unwrap();
+            let p = keeping(&d);
             let all = cookies(&[
                 (&login, "sid=1; Domain=a.example; Secure; Max-Age=3600"),
                 (&www, "theme=dark; Expires=Wed, 21 Oct 2099 07:28:00 GMT"),
@@ -56,7 +78,7 @@ mod profile {
         let p = Profile::open(d.path()).unwrap();
         // Not the session cookie, and not the third party's.
         assert_eq!(found(&p, &login), ["sid", "theme"]);
-        let mut jar = Jar::new();
+        let mut jar = Jar::by_site();
         p.load(&psl(), &www, &mut jar);
         let to = |k| -> Vec<&str> {
             let sent = jar.cookies_for(k, "/", false);
@@ -71,10 +93,64 @@ mod profile {
     }
 
     #[test]
+    fn nothing_is_written_until_the_reader_turns_it_on() {
+        let d = TempDir::new("profile-off");
+        let www = key("a.example", "www.a.example");
+        let sid = cookies(&[(&www, "sid=1; Max-Age=3600")]);
+        let p = Profile::open(d.path()).unwrap();
+        assert!(!p.settings().remember_sites);
+        p.save(&psl(), &www, &sid);
+        assert!(found(&p, &www).is_empty());
+        assert!(everything(&d).is_empty(), "{:?}", everything(&d));
+        // And leaving it off is no change to write down.
+        p.set_remember_sites(false).unwrap();
+        assert!(everything(&d).is_empty());
+    }
+
+    #[test]
+    fn turning_it_off_deletes_what_was_kept() {
+        let d = TempDir::new("profile-turned-off");
+        let www = key("a.example", "www.a.example");
+        let sid = cookies(&[(&www, "sid=findme; Max-Age=3600")]);
+        let p = keeping(&d);
+        p.save(&psl(), &www, &sid);
+        assert_eq!(found(&p, &www), ["sid"]);
+        drop(p);
+        let p = Profile::open(d.path()).unwrap();
+        assert!(p.settings().remember_sites, "it stays on");
+        p.set_remember_sites(false).unwrap();
+        // Nothing but the empty file that says which window has the profile.
+        let mut left = [px_brand::CONFIG_DIR, "lock"];
+        left.sort_unstable();
+        assert_eq!(everything(&d), left);
+        assert!(found(&p, &www).is_empty());
+        p.save(&psl(), &www, &sid);
+        drop(p);
+        let p = Profile::open(d.path()).unwrap();
+        assert!(!p.settings().remember_sites);
+        // On again begins with nothing.
+        p.set_remember_sites(true).unwrap();
+        assert!(found(&p, &www).is_empty());
+    }
+
+    #[test]
+    fn a_store_left_behind_is_deleted_and_settings_that_say_nothing_are_off() {
+        let d = TempDir::new("profile-left");
+        drop(keeping(&d));
+        let settings = d.path().join(px_brand::CONFIG_DIR).join("settings");
+        for text in ["", "remember-sites", "remember-sites = yes", "x = on"] {
+            std::fs::write(&settings, text).unwrap();
+            let p = Profile::open(d.path()).unwrap();
+            assert!(!p.settings().remember_sites, "{text:?}");
+            assert!(!everything(&d).contains(&"store".to_string()));
+        }
+    }
+
+    #[test]
     fn an_address_has_a_partition_like_any_site() {
         let d = TempDir::new("profile-address");
         let router = key("192.168.1.1", "192.168.1.1");
-        let p = Profile::open(d.path()).unwrap();
+        let p = keeping(&d);
         p.save(&psl(), &router, &cookies(&[(&router, "sid=1; Max-Age=60")]));
         assert_eq!(found(&p, &router), ["sid"]);
         assert!(found(&p, &key("192.168.1.2", "192.168.1.2")).is_empty());
@@ -83,7 +159,7 @@ mod profile {
     #[test]
     fn one_window_has_the_profile() {
         let d = TempDir::new("profile-lock");
-        let first = Profile::open(d.path()).unwrap();
+        let first = keeping(&d);
         assert!(matches!(Profile::open(d.path()), Err(ProfileError::InUse)));
         drop(first);
         assert!(Profile::open(d.path()).is_ok());
@@ -96,7 +172,7 @@ mod profile {
         let d = TempDir::new("profile-mode");
         let dir = d.path().join(px_brand::CONFIG_DIR);
         let mode = || std::fs::metadata(&dir).unwrap().permissions().mode() & 0o777;
-        drop(Profile::open(d.path()).unwrap());
+        drop(keeping(&d));
         assert_eq!(mode(), 0o700);
         // One that was made some other way is put right.
         std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -108,7 +184,7 @@ mod profile {
     fn a_profile_that_cannot_be_read_is_left_alone() {
         let d = TempDir::new("profile-foreign");
         let store = d.path().join(px_brand::CONFIG_DIR).join("store");
-        drop(Profile::open(d.path()).unwrap());
+        drop(keeping(&d));
         let log = std::fs::read_dir(&store).unwrap().next().unwrap();
         let log = log.unwrap().path();
         std::fs::write(&log, b"something else entirely").unwrap();

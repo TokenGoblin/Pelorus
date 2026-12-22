@@ -594,7 +594,7 @@ fn net_cookie_a_domain_cookie_reaches_the_sites_other_hosts() {
         PartitionKey::new(&psl, "example.com", origin("www.example.com").expect("o")).expect("key");
     let api =
         PartitionKey::new(&psl, "example.com", origin("api.example.com").expect("o")).expect("key");
-    let mut jar = Jar::new();
+    let mut jar = Jar::by_site();
     jar.store(&psl, &www, "a=1; Domain=example.com")
         .expect("stored");
     jar.store(&psl, &www, "own=1").expect("stored");
@@ -623,7 +623,7 @@ fn net_cookie_plaintext_cannot_shadow_a_secure_cookie() {
         let o = Origin::new(scheme, host, 80).expect("origin");
         PartitionKey::new(&psl, "example.com", o).expect("key")
     };
-    let mut jar = Jar::new();
+    let mut jar = Jar::by_site();
     jar.store(
         &psl,
         &at("https", "www.example.com"),
@@ -651,6 +651,44 @@ fn net_cookie_plaintext_cannot_shadow_a_secure_cookie() {
         1,
         "the secure one does not travel in plaintext"
     );
+}
+
+/// As a jar starts out no origin of a site sees another's cookies, whatever their
+/// `Domain` asks for. When the site's origins come to share, what is there is shared too,
+/// and what TLS set wins over what plaintext did.
+#[test]
+fn net_cookie_origins_share_only_when_the_jar_is_told_to() {
+    let psl = psl().expect("psl");
+    let at = |scheme: &str, host: &str| {
+        let o = Origin::new(scheme, host, 443).expect("origin");
+        PartitionKey::new(&psl, "example.com", o).expect("key")
+    };
+    let www = at("https", "www.example.com");
+    let api = at("https", "api.example.com");
+    let plain = at("http", "www.example.com");
+    let mut jar = Jar::new();
+    for (key, line) in [
+        (&plain, "id=plain; Domain=example.com"),
+        (&www, "id=real; Domain=example.com; Secure"),
+        (&www, "own=1"),
+    ] {
+        jar.store(&psl, key, line).expect("stored");
+    }
+    let sent = |jar: &Jar, k| -> Vec<String> {
+        let all = jar.cookies_for(k, "/", false);
+        all.iter().map(|c| c.value.clone()).collect()
+    };
+    assert!(sent(&jar, &api).is_empty());
+    assert_eq!(sent(&jar, &plain), ["plain"]);
+    assert_eq!(sent(&jar, &www), ["real", "1"]);
+
+    jar.share_by_site();
+    assert_eq!(sent(&jar, &api), ["real"]);
+    assert_eq!(sent(&jar, &plain), ["1"], "nothing Secure in plaintext");
+    assert_eq!(sent(&jar, &www), ["real", "1"]);
+    // Still no other site's.
+    let there = PartitionKey::new(&psl, "other.com", origin("www.example.com").expect("o"));
+    assert!(sent(&jar, &there.expect("key")).is_empty());
 }
 
 /// A host with no registrable domain is a site by itself, and a cookie there is that

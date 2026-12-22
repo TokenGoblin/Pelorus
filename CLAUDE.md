@@ -38,6 +38,9 @@ start of a phase. Do not load the whole spec every session.
   identifies callers by connection. No process sends its own identity,
   origin, partition key, or TabId and expects it to be trusted.
 - Fail closed. If a check cannot be completed, deny.
+- "We want nothing that tricks a user into anything. Privacy is number 1" (the
+  owner, ADR 055, invariant 11). Every setting starts on its private side; its
+  cost is said in plain words beside its use; nothing nudges or asks twice.
 - DOM handles are generational and every accessor returns Option. Never add
   an infallible index API.
 - No unwrap/expect/panic/indexing in px-content, px-net, px-mcp. Clippy

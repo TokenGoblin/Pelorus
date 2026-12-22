@@ -65,8 +65,8 @@ pub fn error_page(address: &str, reason: &str) -> String {
     let address: String = address.chars().take(300).collect();
     ERROR
         .replace(
-            "The connection ended before the page arrived. Nothing is wrong",
-            "Nothing is wrong",
+            "The connection ended before the page arrived. Nothing from it was run.",
+            "The reason is below. Nothing from the page was run.",
         )
         .replace(
             "data-field=\"address\">The address you asked for<",

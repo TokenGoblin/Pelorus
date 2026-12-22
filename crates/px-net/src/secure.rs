@@ -526,7 +526,7 @@ impl FetchOutcome {
 pub struct State {
     preflight_cache: Mutex<cors::PreflightCache>,
     jar: Mutex<Jar>,
-    keep: Option<Box<dyn Keep>>,
+    keep: Mutex<Option<Arc<dyn Keep>>>,
     /// Taken only by who holds the jar.
     kept: Mutex<Kept>,
     saving: Mutex<()>,
@@ -571,7 +571,7 @@ impl State {
         Self {
             preflight_cache: Mutex::new(cors::PreflightCache::new()),
             jar: Mutex::new(Jar::new()),
-            keep: None,
+            keep: Mutex::default(),
             kept: Mutex::default(),
             saving: Mutex::default(),
             connections,
@@ -579,17 +579,39 @@ impl State {
         }
     }
 
-    /// The same, with cookies kept by `keep` from one session to the next.
-    #[must_use]
-    pub fn with_keep(mut self, keep: Box<dyn Keep>) -> Self {
-        self.keep = Some(keep);
-        self
+    /// Have cookies kept by `keep` from one session to the next, those that are here
+    /// already included, and shared among the origins of the site that set them
+    /// (ADR 054). With `None` it is as if neither had ever been so: nothing is kept from
+    /// here on and every cookie is forgotten now.
+    pub fn set_keep(&self, psl: &PublicSuffixList, keep: Option<Arc<dyn Keep>>) {
+        // Whoever is writing finishes first, and nobody begins until this is done.
+        let _turn = held(&self.saving);
+        let mut jar = self.jar();
+        let mut kept = held(&self.kept);
+        *kept = Kept::default();
+        if keep.is_some() {
+            jar.share_by_site();
+            for site in jar.sites() {
+                let home = NetOrigin::new("https", site, 443)
+                    .and_then(|o| PartitionKey::new(psl, site, o));
+                if let Some(home) = home {
+                    kept.changed.insert(site.to_string(), home);
+                }
+            }
+        } else {
+            *jar = Jar::new();
+        }
+        *held(&self.keep) = keep;
+    }
+
+    fn keep(&self) -> Option<Arc<dyn Keep>> {
+        held(&self.keep).clone()
     }
 
     /// The jar, holding what was kept for the partition `key` is in.
     fn jar_for(&self, psl: &PublicSuffixList, key: &PartitionKey) -> MutexGuard<'_, Jar> {
         let mut jar = self.jar();
-        if let Some(keep) = &self.keep
+        if let Some(keep) = self.keep()
             && held(&self.kept)
                 .loaded
                 .insert(key.top_level_site().to_string())
@@ -601,7 +623,8 @@ impl State {
 
     /// Put a response's cookie in the jar. A refused one is dropped.
     fn set_cookie(&self, psl: &PublicSuffixList, key: &PartitionKey, line: &str) {
-        if self.jar_for(psl, key).store(psl, key, line).is_ok() && self.keep.is_some() {
+        let mut jar = self.jar_for(psl, key);
+        if jar.store(psl, key, line).is_ok() && self.keep().is_some() {
             held(&self.kept)
                 .changed
                 .insert(key.top_level_site().to_string(), key.clone());
@@ -611,10 +634,10 @@ impl State {
     /// Have the cookies that changed since the last call kept, if anything keeps
     /// them.
     pub fn save_cookies(&self, psl: &PublicSuffixList) {
-        let Some(keep) = &self.keep else { return };
         // One at a time, so that an older set never lands on a newer one; and not
         // with the jar held, because a disk is slow and every request wants the jar.
         let _turn = held(&self.saving);
+        let Some(keep) = self.keep() else { return };
         let changed: Vec<(PartitionKey, Vec<Cookie>)> = {
             let jar = self.jar();
             let changed = std::mem::take(&mut held(&self.kept).changed);
