@@ -23,7 +23,8 @@
 //!
 //! # Limits
 //!
-//! At most [`MAX_IMAGES`] distinct images are requested per page, each at most
+//! At most [`MAX_IMAGES`] distinct images are requested per page, and at most
+//! [`MAX_INLINE_IMAGES`] more are decoded from `data:` URLs, each at most
 //! `px_net::browse::MAX_IMAGE_BYTES` compressed, decoded under [`limits`] (a
 //! pixel cap, so a decompression bomb is refused before it allocates), and at
 //! most [`MAX_TOTAL_BYTES`] of decoded pixels are kept in all. Anything that
@@ -49,6 +50,11 @@ use px_paint::ImageData;
 
 /// Most distinct images requested for one page.
 pub const MAX_IMAGES: usize = 64;
+
+/// Most distinct `data:` pictures decoded for one page. They cost no request, and
+/// a page of small inline icons has many, so they do not use up
+/// [`MAX_IMAGES`]; the decoded-bytes budget is shared.
+pub const MAX_INLINE_IMAGES: usize = 256;
 
 /// Most decoded pixel bytes kept for one page.
 pub const MAX_TOTAL_BYTES: usize = 192 << 20;
@@ -425,6 +431,19 @@ pub fn candidates(arena: &Arena, node: NodeId, viewport: u32) -> Vec<String> {
     out
 }
 
+/// The bytes of a picture of a local page: a `data:` URL's own, or the file's.
+fn local_bytes(key: &str) -> Option<Vec<u8>> {
+    if px_net::data_url::is_data_url(key) {
+        return px_net::browse::inline_image(key).map(|i| i.body);
+    }
+    let path = std::path::Path::new(key);
+    let meta = std::fs::metadata(path).ok()?;
+    if !meta.is_file() || meta.len() > px_net::browse::MAX_IMAGE_BYTES as u64 {
+        return None;
+    }
+    std::fs::read(path).ok()
+}
+
 /// Read and decode the images of a local page from next to its file. The key is
 /// the file's path (see `Resources::key`, which keeps it at or below the page's
 /// directory). A file that is missing, too large, not a regular file or not
@@ -432,14 +451,7 @@ pub fn candidates(arena: &Arena, node: NodeId, viewport: u32) -> Vec<String> {
 pub fn load_local(source: &str, res: &mut crate::page::Resources) {
     let mut total = 0usize;
     for key in crate::page::image_plan(source, res) {
-        let path = std::path::Path::new(&key);
-        let Ok(meta) = std::fs::metadata(path) else {
-            continue;
-        };
-        if !meta.is_file() || meta.len() > px_net::browse::MAX_IMAGE_BYTES as u64 {
-            continue;
-        }
-        let Ok(bytes) = std::fs::read(path) else {
+        let Some(bytes) = local_bytes(&key) else {
             continue;
         };
         if let Some((img, vector)) = decode_with_vector(&bytes) {
@@ -455,16 +467,25 @@ pub fn load_local(source: &str, res: &mut crate::page::Resources) {
     }
 }
 
-/// A de-duplicated, capped list of keys, in first-seen order.
+/// A de-duplicated list of keys, in first-seen order: at most [`MAX_IMAGES`] to
+/// request and [`MAX_INLINE_IMAGES`] `data:` ones.
 #[derive(Default)]
 pub struct Wanted {
     seen: HashSet<String>,
+    inline: usize,
     pub keys: Vec<String>,
 }
 
 impl Wanted {
     pub fn add(&mut self, key: String) {
-        if self.keys.len() < MAX_IMAGES && self.seen.insert(key.clone()) {
+        let inline = px_net::data_url::is_data_url(&key);
+        let full = if inline {
+            self.inline >= MAX_INLINE_IMAGES
+        } else {
+            self.keys.len() - self.inline >= MAX_IMAGES
+        };
+        if !full && self.seen.insert(key.clone()) {
+            self.inline += usize::from(inline);
             self.keys.push(key);
         }
     }

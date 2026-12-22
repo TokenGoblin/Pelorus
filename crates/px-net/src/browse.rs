@@ -26,6 +26,7 @@ use px_websec::cors::{CredentialsMode, RequestMode};
 use px_websec::origin::{Origin as WOrigin, Url as WUrl};
 use px_websec::referrer::ReferrerPolicy;
 
+use crate::data_url::{self, DataUrl};
 use crate::fetch::FetchError;
 use crate::hsts::PreloadList;
 use crate::psl::PublicSuffixList;
@@ -314,11 +315,44 @@ impl Loader<'_> {
         }
     }
 
+    /// Decode a `data:` subresource of the current document. Nothing is
+    /// requested, so no referrer, cookie or partition is involved, but the
+    /// document's CSP still decides: `img-src 'self'` refuses an inline picture
+    /// exactly as it refuses one from another host.
+    fn inline_resource(
+        &self,
+        destination: Destination,
+        url: &str,
+        max_body: usize,
+    ) -> Result<DataUrl, LoadError> {
+        let doc = self.document.as_ref().ok_or(LoadError::BadAddress)?;
+        let mut ctx =
+            FetchContext::top_level_document(&doc.url, destination).ok_or(LoadError::BadAddress)?;
+        if let Some(f) = &doc.facts {
+            ctx.csp = f.csp.clone();
+        }
+        if let Some(directive) = self.fetcher.data_url_blocked_by(&ctx) {
+            return Err(LoadError::Blocked {
+                point: directive.to_string(),
+                detail: format!("blocked by {directive}"),
+                kind: "content security",
+            });
+        }
+        data_url::decode(url, max_body).ok_or(LoadError::BadAddress)
+    }
+
     /// Fetch a stylesheet for the current document. `href` is resolved against
     /// the document's URL. The request carries the document's CSP and
     /// referrer policy; the result is the body bytes (at most
-    /// [`MAX_STYLESHEET_BYTES`]).
+    /// [`MAX_STYLESHEET_BYTES`]). A `data:` sheet must say `text/css`.
     pub fn stylesheet(&mut self, href: &str) -> Result<Vec<u8>, LoadError> {
+        if data_url::is_data_url(href) {
+            let d = self.inline_resource(Destination::Style, href, MAX_STYLESHEET_BYTES)?;
+            if d.essence != "text/css" {
+                return Err(LoadError::NoResponse);
+            }
+            return Ok(d.body);
+        }
         let doc = self.document.as_ref().ok_or(LoadError::BadAddress)?;
         let target = resolve(&doc.url, href).ok_or(LoadError::BadAddress)?;
         let mut ctx = FetchContext::top_level_document(&doc.url, Destination::Style)
@@ -352,7 +386,19 @@ impl Loader<'_> {
     /// the document's CSP (`font-src`), mixed-content blocking, referrer policy
     /// and the redirect rules. Only a 2xx body of at most [`MAX_FONT_BYTES`] is
     /// returned.
+    ///
+    /// A `data:` font is decoded in place, under the same `font-src` and size cap.
     pub fn font(&mut self, src: &str) -> Result<FetchedFont, LoadError> {
+        if data_url::is_data_url(src) {
+            let d = self.inline_resource(Destination::Font, src, MAX_FONT_BYTES)?;
+            if d.body.is_empty() {
+                return Err(LoadError::NoResponse);
+            }
+            return Ok(FetchedFont {
+                url: "data:".to_string(),
+                body: d.body,
+            });
+        }
         let doc = self.document.as_ref().ok_or(LoadError::BadAddress)?;
         let target = resolve(&doc.url, src).ok_or(LoadError::BadAddress)?;
         let mut ctx = FetchContext::top_level_document(&doc.url, Destination::Font)
@@ -394,7 +440,14 @@ impl Loader<'_> {
     /// signature [`sniff_image`] knows. Anything else (HTML, JSON, an
     /// unknown signature) is refused with [`LoadError::NoResponse`], whatever
     /// the server called it.
+    ///
+    /// A `data:` picture is decoded in place, under the same `img-src` and size
+    /// cap, by [`inline_image`].
     pub fn image(&mut self, src: &str) -> Result<FetchedImage, LoadError> {
+        if data_url::is_data_url(src) {
+            let d = self.inline_resource(Destination::Image, src, MAX_IMAGE_BYTES)?;
+            return checked_inline_image(d).ok_or(LoadError::NoResponse);
+        }
         let doc = self.document.as_ref().ok_or(LoadError::BadAddress)?;
         let target = resolve(&doc.url, src).ok_or(LoadError::BadAddress)?;
         let mut ctx = FetchContext::top_level_document(&doc.url, Destination::Image)
@@ -444,6 +497,29 @@ impl Loader<'_> {
             body: body.to_vec(),
         })
     }
+}
+
+/// The picture in a `data:` URL, for a page that has no document policy to ask (a
+/// local file, a built-in page). A web page's go through [`Loader::image`],
+/// which asks its Content-Security-Policy first.
+#[must_use]
+pub fn inline_image(url: &str) -> Option<FetchedImage> {
+    checked_inline_image(data_url::decode(url, MAX_IMAGE_BYTES)?)
+}
+
+/// The bytes decide what a raster picture is, whatever type the address claims.
+/// SVG is markup and has no signature to go by, so it is taken only when the
+/// address says `image/svg+xml`, as MIME Sniffing requires.
+fn checked_inline_image(d: DataUrl) -> Option<FetchedImage> {
+    let kind = sniff_image(&d.body)?;
+    if kind == ImageKind::Svg && d.essence != "image/svg+xml" {
+        return None;
+    }
+    Some(FetchedImage {
+        url: "data:".to_string(),
+        kind,
+        body: d.body,
+    })
 }
 
 // -- URL reference resolution ------------------------------------------------

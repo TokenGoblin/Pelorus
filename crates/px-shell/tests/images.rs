@@ -142,6 +142,66 @@ fn only_a_bounded_number_of_images_is_requested() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+fn base64(bytes: &[u8]) -> String {
+    const A: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::new();
+    for c in bytes.chunks(3) {
+        let n = c.iter().fold(0u32, |n, b| n << 8 | u32::from(*b)) << (8 * (3 - c.len()));
+        for i in 0..4 {
+            out.push(if i <= c.len() {
+                char::from(A[(n >> (18 - 6 * i) & 63) as usize])
+            } else {
+                '='
+            });
+        }
+    }
+    out
+}
+
+/// An `<img>`, a `srcset`, a CSS background, an inline SVG with an escaped `#`, and
+/// a `data:` stylesheet, on a page that has no file at all.
+#[test]
+fn data_urls_draw_in_every_place_a_picture_can_be() {
+    let png = format!("data:image/png;base64,{}", base64(&png_rb()));
+    let svg = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='8' \
+               height='8'%3E%3Crect width='8' height='8' fill='%2300f'/%3E%3C/svg%3E";
+    let source = format!(
+        "<!doctype html><link rel=stylesheet href='data:text/css,body%7Bmargin:0%7D'>\
+         <style>img, div {{ display: block; width: 8px; height: 8px; image-rendering: pixelated }}\
+         .p {{ background: url({png}); background-size: 8px 8px }}\
+         .s {{ background: url(\"{svg}\") }}</style>\
+         <img src='{png}'><img srcset='{png} 1x, none.png 2x'><div class=p></div><div class=s></div>"
+    );
+    let mut res = Resources::default();
+    px_shell::images::load_local(&source, &mut res);
+    assert_eq!(
+        res.images.len(),
+        2,
+        "one PNG and one SVG, each decoded once"
+    );
+    let cv = draw(&source, &res, 20, 40);
+    for top in [0, 8, 16] {
+        assert_eq!(cv.pixel(1, top + 1), Some(RED), "left half at {top}");
+        assert_eq!(cv.pixel(6, top + 6), Some(BLUE), "right half at {top}");
+    }
+    assert_eq!(cv.pixel(1, 25), Some(BLUE), "the SVG background");
+    assert_eq!(cv.pixel(9, 25), Some(WHITE));
+}
+
+#[test]
+fn inline_pictures_do_not_use_up_the_request_allowance() {
+    let mut w = px_shell::images::Wanted::default();
+    for i in 0..px_shell::images::MAX_INLINE_IMAGES + 5 {
+        w.add(format!("data:,{i}"));
+    }
+    for i in 0..px_shell::images::MAX_IMAGES + 5 {
+        w.add(format!("https://a.test/{i}"));
+    }
+    let inline = w.keys.iter().filter(|k| k.starts_with("data:")).count();
+    assert_eq!(inline, px_shell::images::MAX_INLINE_IMAGES);
+    assert_eq!(w.keys.len() - inline, px_shell::images::MAX_IMAGES);
+}
+
 // -- The web, from a local server (the `testing` feature's `connect_to`) -------
 
 #[cfg(feature = "testing")]

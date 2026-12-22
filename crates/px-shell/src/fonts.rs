@@ -160,6 +160,10 @@ pub fn load_local(source: &str, res: &mut Resources) {
         let res: &Resources = res;
         let mut fetch = |_: &FontFaceDecl, src: &FontSource| -> Option<Vec<u8>> {
             let key = res.key(&src.url)?;
+            if px_net::data_url::is_data_url(&key) {
+                return px_net::data_url::decode(&key, px_net::browse::MAX_FONT_BYTES)
+                    .map(|d| d.body);
+            }
             let path = std::path::Path::new(&key);
             let meta = std::fs::metadata(path).ok()?;
             if !meta.is_file() || meta.len() > px_net::browse::MAX_FONT_BYTES as u64 {

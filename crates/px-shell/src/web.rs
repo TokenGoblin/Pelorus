@@ -116,7 +116,7 @@ impl Net {
             }
         }
         for href in links.iter().take(MAX_SHEETS) {
-            let Some(abs) = px_net::browse::resolve(&doc.url, href) else {
+            let Some(abs) = res.sheet_key(href) else {
                 continue;
             };
             if res.fetched.contains_key(&abs) {

@@ -963,6 +963,27 @@ impl<'a> SecureFetcher<'a> {
 
     /// CSP blocking and report-only recording, then block-all-mixed-content.
     /// `Some` means the fetch is over.
+    /// The directive that stops `ctx`'s document from using a `data:` URL for
+    /// `ctx`'s destination, if one does. The fetch directives apply to `data:`
+    /// though nothing is sent; only its scheme can match a source, so the
+    /// address itself is not needed. Fails closed: a destination with no fetch
+    /// directive is refused.
+    pub fn data_url_blocked_by(&self, ctx: &FetchContext) -> Option<&'static str> {
+        let (Some(url), Some(kind)) = (CspUrl::parse("data:,"), ctx.destination.csp_kind()) else {
+            return Some("default-src");
+        };
+        let opts = csp::RequestOptions {
+            nonce: ctx.nonce.as_deref(),
+            integrity: &[],
+            parser_inserted: ctx.parser_inserted,
+            redirect_count: 0,
+        };
+        let verdict = ctx
+            .csp
+            .check_request(kind, &url, &csp_origin_of(&ctx.initiator), &opts);
+        verdict.blocked.map(|(_, b)| b.violated_directive)
+    }
+
     fn check_csp(
         &self,
         ctx: &FetchContext,

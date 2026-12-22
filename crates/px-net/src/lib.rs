@@ -20,6 +20,7 @@
 //! response-splitting bug.
 
 pub mod cookie;
+pub mod data_url;
 pub mod dns;
 pub mod fetch;
 pub mod hsts;

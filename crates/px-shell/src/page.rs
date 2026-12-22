@@ -171,10 +171,14 @@ impl Resources {
     /// The key a reference to an image goes by: the absolute URL (fragment
     /// dropped) for a web page; for a local page the path of a file at or below
     /// the page's directory, as a string. `None` for anything else: a local page
-    /// cannot reach the web, a web page cannot reach `file:`, `data:` and the
-    /// like are not fetched, and `..` does not leave the directory.
+    /// cannot reach the web, a web page cannot reach `file:`, and `..` does not
+    /// leave the directory. A `data:` URL is its own key on every kind of page:
+    /// its bytes are in the address, so it reaches nothing.
     #[must_use]
     pub fn key(&self, raw: &str) -> Option<String> {
+        if px_net::data_url::is_data_url(raw) {
+            return Some(raw.trim().to_string());
+        }
         if let Some(base) = &self.base {
             let abs = px_net::browse::resolve(base, raw)?;
             return Some(abs.split('#').next().unwrap_or("").to_string());
@@ -200,6 +204,16 @@ impl Resources {
             return None;
         }
         Some(abs.to_string_lossy().into_owned())
+    }
+
+    /// The key of a web page's stylesheet in `fetched`: its absolute URL, or the
+    /// `data:` URL itself.
+    #[must_use]
+    pub fn sheet_key(&self, href: &str) -> Option<String> {
+        if px_net::data_url::is_data_url(href) {
+            return Some(href.trim().to_string());
+        }
+        px_net::browse::resolve(self.base.as_deref()?, href)
     }
 
     /// The URL relative references in an inline `<style>` resolve against: the
@@ -267,6 +281,12 @@ struct Sheet {
     media: String,
 }
 
+/// The text of a `data:text/css` stylesheet.
+fn inline_sheet(href: &str) -> Option<String> {
+    let d = px_net::data_url::decode(href, px_net::browse::MAX_STYLESHEET_BYTES)?;
+    (d.essence == "text/css").then(|| crate::decode::decode_html(&d.body, None))
+}
+
 fn add_sheets(engine: &mut px_css::engine::StyleEngine, res: &Resources, arena: &px_dom::Arena) {
     for sheet in stylesheets(res, arena) {
         engine.add_author_stylesheet_for_media(&sheet.css, &sheet.base, &sheet.media);
@@ -295,8 +315,12 @@ fn stylesheets(res: &Resources, arena: &px_dom::Arena) -> Vec<Sheet> {
                 let Some(href) = stylesheet_href(node) else {
                     continue;
                 };
-                let css = if let Some(base) = &res.base {
-                    px_net::browse::resolve(base, href)
+                let css = if res.base.is_none() && px_net::data_url::is_data_url(href) {
+                    // A local page has no policy to ask; a web page's were
+                    // vetted and decoded by the loader, like its other sheets.
+                    inline_sheet(href).map(|c| (c, href.trim().to_string()))
+                } else if res.base.is_some() {
+                    res.sheet_key(href)
                         .and_then(|u| res.fetched.get(&u).cloned().map(|c| (c, u)))
                 } else {
                     res.file
@@ -561,7 +585,7 @@ fn image_tables(
 
 /// The images a page asks for, as keys (see [`Resources::key`]) in request
 /// order: each `<img>`'s preferred candidate, then each `background-image`
-/// URL, de-duplicated and capped at [`crate::images::MAX_IMAGES`]. Needs the
+/// URL, de-duplicated and capped (see [`crate::images::Wanted`]). Needs the
 /// stylesheets in `res` already, because backgrounds come from computed style.
 #[must_use]
 pub fn image_plan(source: &str, res: &Resources) -> Vec<String> {

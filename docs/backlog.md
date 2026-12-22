@@ -1577,8 +1577,9 @@ sites showed, none of it fixed here:
   bare `<img>` of one shows its `alt`. SVG is refused by `Loader::image` and by the
   `<source type>` rule. An animated GIF or APNG shows its first frame (no frame
   clock yet). EXIF orientation and ICC profiles are ignored (ADR 042).
-- **`data:` URLs** in `src`, `srcset` and `url()` are not fetched or decoded (the
-  loader is for `http(s)`); inline pictures show their `alt`.
+- ~~**`data:` URLs** in `src`, `srcset` and `url()` are not fetched or decoded.~~ Done
+  2026-12-22 (`px_net::data_url`): pictures, fonts and `text/css` sheets, under the
+  document's CSP, at most 256 inline pictures a page.
 - **`srcset`/`sizes`** are evaluated at a device pixel ratio of 1; `sizes` knows
   `px`, `vw`, `em` and `(min|max)-width` conditions, not `calc()`. A page resized
   after load falls back on what was fetched for the plan width (1024 px).

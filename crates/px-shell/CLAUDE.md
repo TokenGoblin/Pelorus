@@ -44,8 +44,10 @@ Full specification: `docs/build-spec.md`. Root working agreement:
   page. The loader is synchronous on the UI thread, in-process; the content /
   network process split and a non-blocking load are Phase 19.
 - A local page reads pictures only from its own directory or below (`Resources::key`:
-  no scheme, no absolute path, no `..`). A web page's pictures are `http(s)` URLs only;
-  `data:` and `file:` are never fetched.
+  no scheme, no absolute path, no `..`). A web page's pictures are `http(s)` URLs;
+  `file:` never is. A `data:` picture, font or stylesheet reaches nothing, so it works
+  on every page, decoded by `px_net::data_url`; on a web page it goes through `Loader`,
+  because the document's CSP still decides (`img-src 'self'` refuses it).
 - The `testing` feature (`px-net/testing`) adds proxy support and an extra trust
   anchor file for sandboxes that only allow egress through a TLS-terminating
   proxy (`HTTPS_PROXY`, `PX_TEST_CA_BUNDLE`). It is scanned for in release
