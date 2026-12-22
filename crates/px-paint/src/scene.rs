@@ -25,6 +25,7 @@ use px_layout::fragment::FragmentId;
 use px_layout::geom::{Au, LogicalSize, px};
 use px_layout::scroll::{Positions, ScrollTree, SpaceId};
 
+use crate::control::Slot;
 use crate::display_list::{Color, Corner, CornerShape, DisplayList, Item, Rect, RoundedRect};
 
 /// How thick a scrollbar's thumb is, and its gap to the edge, in px.
@@ -88,6 +89,8 @@ pub struct Scene {
     runs: Vec<(usize, SpaceId)>,
     /// Before which item each scroller's bars go, in item order.
     slots: Vec<(usize, SpaceId)>,
+    /// Before which item the inside of each form control goes, in item order.
+    insides: Vec<(usize, Slot)>,
     hits: Vec<Hit>,
     clips: BTreeMap<FragmentId, Clip>,
 }
@@ -113,6 +116,11 @@ impl Scene {
     /// Put the bars of the scroller whose content is `space` here.
     pub(crate) fn slot(&mut self, space: SpaceId) {
         self.slots.push((self.list.items.len(), space));
+    }
+
+    /// Leave room for the inside of a form control here.
+    pub(crate) fn inside(&mut self, slot: Slot) {
+        self.insides.push((self.list.items.len(), slot));
     }
 
     pub(crate) fn add_hit(&mut self, f: FragmentId, rect: Rect, node: NodeId) {
@@ -148,6 +156,32 @@ impl Scene {
     /// a page area of size `viewport`.
     #[must_use]
     pub fn at(&self, positions: &Positions, viewport: LogicalSize) -> DisplayList {
+        self.draw(positions, viewport, &mut |_, _| {})
+    }
+
+    /// The form control `node`, where it is at these scroll positions.
+    #[must_use]
+    pub fn control(
+        &self,
+        node: NodeId,
+        positions: &Positions,
+        viewport: LogicalSize,
+    ) -> Option<Slot> {
+        let (_, slot) = self.insides.iter().find(|(_, s)| s.node == node)?;
+        let offsets = self.scroll.offsets(positions, viewport);
+        let d = offsets.get(slot.space.index()).copied().unwrap_or_default();
+        Some(slot.shifted(d))
+    }
+
+    /// As [`Scene::at`], calling `inside` for each form control to draw what is in it, at
+    /// the place in the list where that is painted.
+    #[must_use]
+    pub fn draw(
+        &self,
+        positions: &Positions,
+        viewport: LogicalSize,
+        inside: &mut dyn FnMut(&mut DisplayList, &Slot),
+    ) -> DisplayList {
         let offsets = self.scroll.offsets(positions, viewport);
         let bars = self.bars(positions, viewport);
         let mut out = DisplayList {
@@ -162,7 +196,15 @@ impl Scene {
         let mut runs = self.runs.iter();
         let mut run = runs.next();
         let mut slots = self.slots.iter().peekable();
+        let mut insides = self.insides.iter().peekable();
+        let mut fill = |out: &mut DisplayList, slot: &Slot| {
+            let d = offsets.get(slot.space.index()).copied().unwrap_or_default();
+            inside(out, &slot.shifted(d));
+        };
         for (i, item) in self.list.items.iter().enumerate() {
+            while let Some((_, s)) = insides.next_if(|(at, _)| *at <= i) {
+                fill(&mut out, s);
+            }
             while let Some((_, s)) = slots.next_if(|(at, _)| *at <= i) {
                 draw(&mut out, *s);
             }
@@ -175,6 +217,9 @@ impl Scene {
             let mut item = *item;
             shift(&mut item, &mut out.glyphs, d);
             out.items.push(item);
+        }
+        for (_, s) in insides {
+            fill(&mut out, s);
         }
         for (_, s) in slots {
             draw(&mut out, *s);

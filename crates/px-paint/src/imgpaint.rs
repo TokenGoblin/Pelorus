@@ -58,6 +58,7 @@ use px_css::image_style::{
     BgImage, BgLayer, BgSize, LenPct, ObjectFit, RefBox, Repeat, ReplacedStyle, SizeComp,
 };
 use px_dom::NodeId;
+use px_dom::form::Kind;
 use px_layout::geom::Au;
 
 use crate::display_list::{DisplayList, ImageData, ImageFilter, Item, Rect, RoundedRect};
@@ -75,6 +76,10 @@ pub struct ImageSet {
     /// For an element in `elements` whose picture is an SVG document: the
     /// document, to be rendered again at the used size (see the module docs).
     pub vectors: BTreeMap<NodeId, Vector>,
+    /// The form controls whose insides are drawn by [`crate::control`]. They are not
+    /// pictures; they are here because they are the other thing whose content is not the
+    /// page's.
+    pub controls: BTreeMap<NodeId, Kind>,
 }
 
 /// An SVG picture that paint renders at the size it is drawn.

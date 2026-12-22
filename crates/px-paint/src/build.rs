@@ -98,6 +98,7 @@ use px_layout::fragment::{FragmentId, FragmentKind, FragmentTree};
 use px_layout::geom::Au;
 use px_layout::scroll::SpaceId;
 
+use crate::control::Slot;
 use crate::display_list::{
     BorderSide, BorderStyle, Color, Corner, CornerShape, DisplayList, FontId, Item,
     PositionedGlyph, Rect, RoundedRect,
@@ -489,6 +490,11 @@ fn emit_ops(
                     layers.extend(inset.items);
                     paint_box(list, rect, &style, skip_bg, (left, right), &layers);
                     list.items.extend(content);
+                    if fragment.kind == FragmentKind::Block
+                        && let Some(slot) = control_slot(tree, id, rect, &style, styles)
+                    {
+                        scene.inside(slot);
+                    }
                 }
             }
         }
@@ -496,6 +502,28 @@ fn emit_ops(
         add_hits(scene, tree, facts, *op, rect, styles);
     }
     set_clips(scene, tree, facts, &mut open, &[]);
+}
+
+/// The inside of a form control, if that is what the box is.
+fn control_slot(
+    tree: &FragmentTree,
+    id: FragmentId,
+    frame: Rect,
+    style: &PaintStyle,
+    styles: &Styles<'_, '_>,
+) -> Option<Slot> {
+    let node = tree.get(id)?.node?;
+    let kind = *styles.images.controls.get(&node)?;
+    let padding = px_css::image_style::replaced_style(styles.dom, node)?.padding;
+    Slot::new(
+        styles.dom,
+        node,
+        kind,
+        tree.scroll().space_of(id),
+        frame,
+        border_widths(style),
+        padding,
+    )
 }
 
 /// Close and open `overflow` clips until exactly `want` are open.

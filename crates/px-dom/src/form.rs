@@ -110,6 +110,15 @@ pub struct Choice {
     default: bool,
 }
 
+/// One row of a list of options as it is shown.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Row<'a> {
+    /// The label of a group, over its options.
+    Group(&'a str),
+    /// Option number so-and-so.
+    Choice(usize, &'a Choice),
+}
+
 /// What a button's `form…` attributes say in place of the form's own.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct Overrides {
@@ -164,6 +173,57 @@ impl Control {
     #[must_use]
     pub fn chosen(&self) -> Option<usize> {
         self.choices.iter().position(|c| c.selected)
+    }
+
+    /// Its options as rows, with the label of each group before its first.
+    #[must_use]
+    pub fn rows(&self) -> Vec<Row<'_>> {
+        let mut out = Vec::with_capacity(self.choices.len());
+        let mut group: Option<&str> = None;
+        for (i, c) in self.choices.iter().enumerate() {
+            let own = c.group.as_deref();
+            if own != group {
+                group = own;
+                out.extend(own.map(Row::Group));
+            }
+            out.push(Row::Choice(i, c));
+        }
+        out
+    }
+
+    /// The option `by` places from the one chosen that can be chosen: what the arrow
+    /// keys go to.
+    #[must_use]
+    pub fn choice_from(&self, from: Option<usize>, by: i32) -> Option<usize> {
+        let ok = |i: &usize| self.choices.get(*i).is_some_and(|c| !c.disabled);
+        let steps = usize::try_from(by.unsigned_abs()).unwrap_or(1).max(1);
+        let start = from.unwrap_or(usize::MAX);
+        if by >= 0 {
+            let first = from.map_or(0, |f| f + 1);
+            let after: Vec<usize> = (first..self.choices.len()).filter(ok).take(steps).collect();
+            after.last().copied().or(from)
+        } else {
+            let after: Vec<usize> = (0..start.min(self.choices.len()))
+                .rev()
+                .filter(ok)
+                .take(steps)
+                .collect();
+            after.last().copied().or(from)
+        }
+    }
+
+    /// The next option after `from` whose label starts with `typed`, going round.
+    #[must_use]
+    pub fn choice_like(&self, from: Option<usize>, typed: &str) -> Option<usize> {
+        let want = typed.to_lowercase();
+        let n = self.choices.len();
+        // Typing on may still mean the same one; a first letter means the next.
+        let first = from.map_or(0, |f| if want.chars().count() > 1 { f } else { f + 1 });
+        (0..n).map(|k| (first + k) % n).find(|i| {
+            self.choices
+                .get(*i)
+                .is_some_and(|c| !c.disabled && c.label.to_lowercase().starts_with(&want))
+        })
     }
 
     /// Nothing is typed in it, so its placeholder shows.

@@ -18,7 +18,7 @@ use std::collections::BTreeMap;
 
 use app_units::Au;
 use px_dom::NodeId;
-use px_dom::form::{Forms, Kind, TextKind};
+use px_dom::form::{Forms, Kind, Row, TextKind};
 use px_text::linebreak::{OverflowWrap, WhiteSpace};
 use style::properties::ComputedValues;
 use style::values::computed::Size;
@@ -26,6 +26,9 @@ use style::values::computed::Size;
 use crate::geom::px;
 use crate::replaced::Inputs;
 use crate::text::{Align, LineContent, LineRun, Prepared, TextStyle, font_of};
+
+/// White space as a field of several lines has it: kept, and wrapped.
+pub const WRAPS: WhiteSpace = WhiteSpace::PreWrap;
 
 /// The size of a control's content when the page states none.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -57,7 +60,16 @@ pub fn naturals(forms: &Forms) -> BTreeMap<NodeId, Natural> {
                 Kind::Range => Natural::Fixed { w: 129, h: 16 },
                 Kind::Menu => one(c.choices.iter().map(|o| o.label.clone()).collect()),
                 Kind::List { rows, .. } => Natural::Texts {
-                    texts: c.choices.iter().map(|o| o.label.clone()).collect(),
+                    texts: c
+                        .rows()
+                        .iter()
+                        .map(|r| match r {
+                            Row::Group(l) => (*l).to_string(),
+                            // Under a group they are set in.
+                            Row::Choice(_, o) if o.group.is_some() => format!("    {}", o.label),
+                            Row::Choice(_, o) => o.label.clone(),
+                        })
+                        .collect(),
                     rows,
                 },
                 Kind::Submit | Kind::Reset | Kind::Button | Kind::Image | Kind::File
