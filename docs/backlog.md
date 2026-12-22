@@ -1843,3 +1843,17 @@ What an address answers with is saved when the engine cannot show it or its site
 - A body with a `Content-Encoding` is held whole to be decoded, so one over 32 MiB is
   refused; `px-compress` has no streaming form.
 - What has no `Content-Type` is taken for a page (MIME Sniffing would look at it).
+
+## Bookmarks and history
+
+Two lists and one panel (`px_store::places`, `px_shell::places`, `px_ui::places`; Ctrl+D,
+Ctrl+Shift+O, Ctrl+H; ADR 056). Not done:
+
+- Bookmarks have no folders, no order but the newest first, and cannot be renamed. There
+  is no import or export, though the file is text.
+- The panel cannot be searched; typing in the address bar does that.
+- History has no days in it, and the only ways to forget are one address or all of them.
+- The two files are not encrypted, like the cookie store (see ADR 054). The words in the
+  panel and in Settings change when they are.
+- The address bar offers nothing before something is typed, and never searches. Which
+  search service, if any, is the owner's to say.

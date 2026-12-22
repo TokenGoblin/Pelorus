@@ -147,6 +147,38 @@ mod profile {
     }
 
     #[test]
+    fn history_is_kept_only_when_asked_and_bookmarks_when_made() {
+        use px_store::places::{Bookmarks, History};
+        let d = TempDir::new("profile-places");
+        let mut been = History::default();
+        been.visit("https://a.example/findme", "A", 5);
+        let p = Profile::open(d.path()).unwrap();
+        p.save_history(&been).unwrap();
+        assert!(p.history().list().is_empty() && everything(&d).is_empty());
+
+        let mut marks = Bookmarks::default();
+        marks.add("https://b.example/", "B");
+        p.save_bookmarks(&marks).unwrap();
+        p.set_keep_history(true).unwrap();
+        p.save_history(&been).unwrap();
+        drop(p);
+        let p = Profile::open(d.path()).unwrap();
+        // One switch does not move the other.
+        assert!(p.settings().keep_history && !p.settings().remember_sites);
+        p.set_remember_sites(true).unwrap();
+        assert!(p.settings().keep_history);
+        assert_eq!(p.history(), been);
+        assert_eq!(p.bookmarks().unwrap(), marks);
+
+        p.set_keep_history(false).unwrap();
+        assert!(p.history().list().is_empty());
+        assert!(!everything(&d).contains(&"history".to_string()));
+        assert_eq!(p.bookmarks().unwrap(), marks, "made to be found again");
+        p.save_bookmarks(&Bookmarks::default()).unwrap();
+        assert!(!everything(&d).contains(&"bookmarks".to_string()));
+    }
+
+    #[test]
     fn an_address_has_a_partition_like_any_site() {
         let d = TempDir::new("profile-address");
         let router = key("192.168.1.1", "192.168.1.1");

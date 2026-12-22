@@ -16,7 +16,7 @@
 //! because its cookies could not be read.
 
 use std::fs::{self, File, TryLockError};
-use std::io;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
@@ -29,12 +29,19 @@ use px_net::secure::Keep;
 use crate::cookies;
 use crate::error::StoreError;
 use crate::migrate::{MigrateError, migrate_default};
+use crate::places::{Bookmarks, History};
 use crate::store::Store;
 
 /// The file whose lock says that a window has the profile.
 const LOCK_NAME: &str = "lock";
 /// The file that says what the reader chose.
 const SETTINGS_NAME: &str = "settings";
+/// The reader's bookmarks.
+const BOOKMARKS_NAME: &str = "bookmarks";
+/// Where the reader has been, with [`Settings::keep_history`].
+const HISTORY_NAME: &str = "history";
+/// The largest of the text files that is read.
+const MAX_TEXT: u64 = 64 << 20;
 /// The directory of the [`Store`] in it.
 const STORE_DIR: &str = "store";
 
@@ -134,6 +141,9 @@ impl Profile {
                 // What a window that was cut off in the middle of it did not delete.
                 delete(&dir.join(STORE_DIR)).map_err(ProfileError::Io)?;
             }
+            if !open.settings.keep_history {
+                delete_file(&dir.join(HISTORY_NAME)).map_err(ProfileError::Io)?;
+            }
         }
         Ok(Self {
             dir,
@@ -160,12 +170,10 @@ impl Profile {
         if remember == open.settings.remember_sites {
             return Ok(());
         }
-        if open.lock.is_none() {
-            private_dir(&self.dir).map_err(ProfileError::Io)?;
-            open.lock = Some(take(&self.dir)?);
-        }
+        self.make(&mut open)?;
         let settings = Settings {
             remember_sites: remember,
+            ..open.settings
         };
         let store = remember.then(|| open_store(&self.dir)).transpose()?;
         settings
@@ -179,6 +187,110 @@ impl Profile {
         }
         Ok(())
     }
+
+    /// Make the directory, if there is none, and have it as ours.
+    fn make(&self, open: &mut Open) -> Result<(), ProfileError> {
+        if open.lock.is_none() {
+            open.lock = Some(take(&self.dir)?);
+        }
+        Ok(())
+    }
+
+    /// Keep history from one window to the next, or delete what is kept and keep no
+    /// more. It fails as [`Profile::set_remember_sites`] does.
+    pub fn set_keep_history(&self, keep: bool) -> Result<(), ProfileError> {
+        let mut open = self.inner();
+        if keep == open.settings.keep_history {
+            return Ok(());
+        }
+        self.make(&mut open)?;
+        let settings = Settings {
+            keep_history: keep,
+            ..open.settings
+        };
+        settings
+            .write(&self.dir.join(SETTINGS_NAME))
+            .map_err(ProfileError::Io)?;
+        open.settings = settings;
+        if !keep {
+            delete_file(&self.dir.join(HISTORY_NAME)).map_err(ProfileError::Left)?;
+        }
+        Ok(())
+    }
+
+    /// The bookmarks. An error is a file that is there and cannot be read, which is then
+    /// not to be written over.
+    pub fn bookmarks(&self) -> Result<Bookmarks, ProfileError> {
+        let _held = self.inner();
+        read_text(&self.dir.join(BOOKMARKS_NAME))
+            .map(|t| Bookmarks::parse(&t))
+            .map_err(ProfileError::Io)
+    }
+
+    /// Keep these in place of those there were.
+    pub fn save_bookmarks(&self, all: &Bookmarks) -> Result<(), ProfileError> {
+        let mut open = self.inner();
+        self.make(&mut open)?;
+        let path = self.dir.join(BOOKMARKS_NAME);
+        if all.list().is_empty() {
+            return delete_file(&path).map_err(ProfileError::Io);
+        }
+        replace(&path, &all.to_text()).map_err(ProfileError::Io)
+    }
+
+    /// What is kept of where the reader has been: nothing, unless they turned it on.
+    #[must_use]
+    pub fn history(&self) -> History {
+        let open = self.inner();
+        if !open.settings.keep_history {
+            return History::default();
+        }
+        // One that cannot be read is no reason not to go on without it.
+        read_text(&self.dir.join(HISTORY_NAME))
+            .map(|t| History::parse(&t))
+            .unwrap_or_default()
+    }
+
+    /// Keep this in place of what was kept, if any is to be.
+    pub fn save_history(&self, all: &History) -> Result<(), ProfileError> {
+        let open = self.inner();
+        if !open.settings.keep_history {
+            return Ok(());
+        }
+        replace(&self.dir.join(HISTORY_NAME), &all.to_text()).map_err(ProfileError::Io)
+    }
+}
+
+/// The text in a file of ours, or none if there is no file.
+fn read_text(path: &Path) -> io::Result<String> {
+    match fs::metadata(path) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(String::new()),
+        Err(e) => return Err(e),
+        Ok(m) if m.len() > MAX_TEXT => return Err(io::ErrorKind::FileTooLarge.into()),
+        Ok(_) => {}
+    }
+    Ok(String::from_utf8_lossy(&fs::read(path)?).into_owned())
+}
+
+/// Put `text` in a file of ours, whole or not at all.
+fn replace(path: &Path, text: &str) -> io::Result<()> {
+    let new = path.with_extension("new");
+    let mut file = File::create(&new)?;
+    file.write_all(text.as_bytes())?;
+    file.sync_all()?;
+    drop(file);
+    fs::rename(&new, path)
+}
+
+/// Delete a file of ours, and the one it was being replaced by, if they are there.
+fn delete_file(path: &Path) -> io::Result<()> {
+    for path in [path.with_extension("new"), path.to_path_buf()] {
+        match fs::remove_file(path) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+            _ => {}
+        }
+    }
+    Ok(())
 }
 
 fn open_store(dir: &Path) -> Result<Store, ProfileError> {
@@ -217,6 +329,8 @@ pub struct Settings {
     /// Sites' cookies are kept when the window closes, and shared among a site's own
     /// hosts (ADR 054).
     pub remember_sites: bool,
+    /// Where the reader has been is kept when the window closes (ADR 056).
+    pub keep_history: bool,
 }
 
 impl Settings {
@@ -237,20 +351,26 @@ impl Settings {
         };
         Settings {
             remember_sites: on("remember-sites"),
+            keep_history: on("keep-history"),
         }
     }
 
     /// Replace the file, whole or not at all. With nothing but defaults there is none.
     fn write(self, path: &Path) -> io::Result<()> {
         if self == Settings::default() {
-            return match fs::remove_file(path) {
-                Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
-                _ => Ok(()),
-            };
+            return delete_file(path);
         }
-        let new = path.with_extension("new");
-        fs::write(&new, "remember-sites = on\n")?;
-        fs::rename(&new, path)
+        let mut text = String::new();
+        for (name, on) in [
+            ("remember-sites", self.remember_sites),
+            ("keep-history", self.keep_history),
+        ] {
+            if on {
+                text.push_str(name);
+                text.push_str(" = on\n");
+            }
+        }
+        replace(path, &text)
     }
 }
 

@@ -22,6 +22,28 @@ pub const PREVIOUS: &str = "Previous";
 pub const NEXT: &str = "Next";
 pub const ZOOM: &str = "Zoom";
 
+/// Bookmarks and history.
+pub const BOOKMARKS: &str = "Bookmarks";
+pub const HISTORY: &str = "History";
+pub const ADD_BOOKMARK: &str = "Bookmark this page";
+pub const REMOVE_BOOKMARK: &str = "Remove bookmark";
+pub const FORGET_ALL: &str = "Forget all";
+/// Where each is kept, which is said in the list itself.
+pub const BOOKMARKS_KEPT: &str = "Saved in a file on this computer, which is not encrypted \
+     yet.";
+pub const NO_BOOKMARKS: &str = "None yet. The ones you make are saved in a file on this \
+     computer, which is not encrypted yet.";
+pub const HISTORY_PASSING: &str = "Kept only until you close this window.";
+pub const HISTORY_KEPT: &str = "Kept in a file on this computer after you close the window. \
+     You can turn that off in Settings.";
+pub const BOOKMARKS_PRIVATE: &str = "This window keeps nothing, so it has no bookmarks.";
+pub const BOOKMARKS_ELSEWHERE: &str = "Another window is open. Bookmarks can be seen and \
+     changed in the one that was opened first.";
+pub const BOOKMARKS_UNREADABLE: &str = "The bookmarks could not be read. They have been left \
+     as they are.";
+pub const BOOKMARKS_NOT_SAVED: &str = "The last change could not be saved, so it will be gone \
+     when you close this window.";
+
 /// The settings panel. What is said about a switch names what it costs as plainly as
 /// what it gives, and does not change with how it stands (ADR 055).
 pub const SETTINGS: &str = "Settings";
@@ -32,6 +54,11 @@ pub const REMEMBER_SITES_ABOUT: &str = "Sites you open can keep you signed in, a
      their own pages, and can tell that you have been there before. Their cookies are saved \
      in a file on this computer, which is not encrypted yet. Turning this off deletes the \
      file and signs you out.";
+pub const KEEP_HISTORY: &str = "Keep history after closing";
+pub const KEEP_HISTORY_ABOUT: &str = "Pages you have been to can be found again from the \
+     address bar next time. They are saved in a file on this computer, which is not \
+     encrypted yet, so whoever can use your account here can read it. Turning this off \
+     deletes the file and empties the list.";
 pub const SETTINGS_ELSEWHERE: &str = "Another window is open. Settings can be changed in the \
      one that was opened first.";
 pub const SETTINGS_PRIVATE: &str = "This window keeps nothing, so there is nothing to change.";

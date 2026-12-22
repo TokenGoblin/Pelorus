@@ -28,6 +28,7 @@ use crate::find::FindPart;
 use crate::geom::{Point, Rect};
 use crate::layout::{self as lay, Layout};
 use crate::menu::{Menu, MenuItem};
+use crate::places::{PlacesPart, PlacesTab};
 use crate::settings::{SettingPart, Settings, SettingsLayout};
 use crate::shape::{self, Circle, Path, SUB, Squircle, color, fill};
 use crate::tabs::Hover;
@@ -206,7 +207,8 @@ pub fn paint(
     p.stroke(win, r, 1, rgb(s.hairline, 255));
 }
 
-/// Paint what is over the page: the find bar, the downloads, the settings and the menu. A list of its own, because
+/// Paint what is over the page: the find bar, the downloads, bookmarks and history, what is offered for
+/// an address, the settings and the menu. A list of its own, because
 /// the page is drawn between the chrome and these.
 pub fn paint_panels(
     chrome: &Chrome,
@@ -227,6 +229,12 @@ pub fn paint_panels(
     }
     if chrome.downloads().is_open() {
         paint_downloads(&mut p, chrome);
+    }
+    if chrome.places().is_open() {
+        paint_places(&mut p, chrome);
+    }
+    if !chrome.offers().list().is_empty() {
+        paint_offers(&mut p, chrome);
     }
     if let Some(l) = chrome.settings().layout() {
         paint_settings(&mut p, chrome.settings(), l);
@@ -457,6 +465,109 @@ fn paint_downloads(p: &mut Painter, chrome: &Chrome) {
             under(p, *at, DownloadPart::Act(row.id, *act));
             let w = p.shaper.shape(words, size * k).width / (AU_PER_PX * k);
             p.text(words, size, at.x + (at.w - w) / 2, *at, rgb(c.text, 255));
+        }
+    }
+}
+
+fn paint_places(p: &mut Painter, chrome: &Chrome) {
+    let (c, k) = (p.c, p.s);
+    let places = chrome.places();
+    let l = places.layout(chrome.page_rect());
+    paint_panel(p, l.panel);
+    let size = lay::TEXT_CHROME;
+    let small = crate::places::TEXT_SMALL;
+    let under = |p: &mut Painter, r: Rect, part: PlacesPart| {
+        if places.hover() == Some(part) {
+            p.squircle(r, 9, rgb(c.surfaces.hairline, 255));
+        }
+        if places.focus() == Some(part) {
+            p.stroke(r, 9, 2, rgb(c.blue, 255));
+        }
+    };
+    for (r, tab) in l.tabs {
+        let here = places.view().tab == tab;
+        under(p, r, PlacesPart::Tab(tab));
+        let words = match tab {
+            PlacesTab::Bookmarks => px_brand::ui::BOOKMARKS,
+            PlacesTab::History => px_brand::ui::HISTORY,
+        };
+        let w = p.shaper.shape(words, size * k).width / (AU_PER_PX * k);
+        let x = r.x + (r.w - w) / 2;
+        p.text(
+            words,
+            size,
+            x,
+            r,
+            rgb(if here { c.text } else { c.muted }, 255),
+        );
+        if here {
+            // Not by color alone.
+            let line = Rect::new(x, r.bottom() - 4, w, 2);
+            p.squircle(line, 1, rgb(c.blue, 255));
+        }
+    }
+    under(p, l.close, PlacesPart::Close);
+    icons::close(p, l.close, rgb(c.text, 255));
+    for (at, line) in &l.about {
+        p.text(line, small, at.x, *at, rgb(c.muted, 255));
+    }
+    for r in &l.rows {
+        let Some(place) = places.view().list.get(r.index) else {
+            continue;
+        };
+        let (go, forget) = (PlacesPart::Go(r.index), PlacesPart::Forget(r.index));
+        let on = |part| places.hover() == Some(part) || places.focus() == Some(part);
+        if places.hover() == Some(forget) {
+            p.squircle(r.row, 9, rgb(c.surfaces.hairline, 255));
+        }
+        under(p, r.row, go);
+        let title = text::fit(p.shaper, place.name(), size * k, r.title.w * k);
+        p.text(&title, size, r.title.x, r.title, rgb(c.text, 255));
+        let url = text::fit(p.shaper, shown(&place.url), small * k, r.address.w * k);
+        p.text(&url, small, r.address.x, r.address, rgb(c.muted, 255));
+        if on(go) || on(forget) {
+            if places.focus() == Some(forget) {
+                p.stroke(r.forget, 9, 2, rgb(c.blue, 255));
+            }
+            icons::close(p, r.forget, rgb(c.muted, 255));
+        }
+    }
+    if !l.forget_all.is_empty() {
+        p.squircle(l.forget_all, 9, rgb(c.surfaces.hairline, 130));
+        under(p, l.forget_all, PlacesPart::ForgetAll);
+        let words = px_brand::ui::FORGET_ALL;
+        let w = p.shaper.shape(words, size * k).width / (AU_PER_PX * k);
+        let at = l.forget_all;
+        p.text(words, size, at.x + (at.w - w) / 2, at, rgb(c.text, 255));
+    }
+}
+
+/// An address as a list shows it: without `https://`, which is the usual. Anything else
+/// is said.
+fn shown(url: &str) -> &str {
+    let rest = url.strip_prefix("https://").unwrap_or(url);
+    rest.strip_suffix('/').unwrap_or(rest)
+}
+
+fn paint_offers(p: &mut Painter, chrome: &Chrome) {
+    let (c, k) = (p.c, p.s);
+    let offers = chrome.offers();
+    let (panel, rows) = offers.layout(chrome.layout().field);
+    paint_panel(p, panel);
+    let size = lay::TEXT_CHROME;
+    let small = crate::places::TEXT_SMALL;
+    for (i, (r, place)) in rows.iter().zip(offers.list()).enumerate() {
+        if offers.at() == Some(i) {
+            p.squircle(*r, 9, rgb(c.surfaces.hairline, 255));
+        }
+        // The address is what decides where it goes, so it has half the room whatever
+        // the title is.
+        let half = (r.w - 32) / 2;
+        let title = text::fit(p.shaper, place.name(), size * k, half * k);
+        let w = p.text(&title, size, r.x + 9, *r, rgb(c.text, 255));
+        if !place.title.is_empty() {
+            let url = text::fit(p.shaper, shown(&place.url), small * k, half * k);
+            p.text(&url, small, r.x + 9 + w + 14, *r, rgb(c.muted, 255));
         }
     }
 }

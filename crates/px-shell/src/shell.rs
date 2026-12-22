@@ -17,6 +17,7 @@ use px_paint::raster::Canvas;
 use px_ui::geom::{Point, Rect, Size};
 use px_ui::input::{AppRequest, Button, CursorShape, Event, Key, PointerKind, ZoomStep};
 use px_ui::paint;
+use px_ui::places::PlacesTab;
 use px_ui::platform::{PlatformWindow, pump};
 use px_ui::settings::{Setting, SettingRow};
 use px_ui::tabs::{Tab, TabId};
@@ -39,6 +40,7 @@ use crate::loads::{Loads, Step};
 use crate::marks::{Finding, Selection};
 use crate::nav::{self, Loaded, Location, Target};
 use crate::page::{self, Laid, Resources, Use, px_of};
+use crate::places::Library;
 use crate::saving::Saves;
 use crate::web::Net;
 
@@ -64,6 +66,8 @@ struct Entry {
     post: Option<Arc<Post>>,
     /// The reader has been told that loading it again sends the form again.
     warned: bool,
+    /// It has been shown, so showing it again is no new visit.
+    seen: bool,
 }
 
 struct Doc {
@@ -86,6 +90,8 @@ struct Doc {
     /// It can be put aside and shown again as it is: all of it is here, and its site
     /// did not ask for it to be forgotten.
     keeps: bool,
+    /// An address to note as visited once the page has said what it is called.
+    visit: Option<String>,
 }
 
 impl Doc {
@@ -262,6 +268,7 @@ impl TabState {
             }
         };
         let keeps = !page.failed && !page.no_store;
+        let failed = page.failed;
         match std::mem::replace(&mut loading.goal, Goal::Finish) {
             Goal::Go { entry, replace, .. } => {
                 let seek = entry.at.fragment.clone();
@@ -283,6 +290,13 @@ impl TabState {
             Goal::Finish => {}
         }
         whole(self, more, keeps);
+        if !failed
+            && let Some(e) = self.history.get_mut(self.pos)
+            && !std::mem::replace(&mut e.seen, true)
+            && let Location::Web(url) = &e.at.loc
+        {
+            self.doc.visit = Some(url.clone());
+        }
         if more {
             self.loading = Some(loading);
         }
@@ -314,6 +328,7 @@ fn blank_doc() -> Doc {
         selection: Selection::default(),
         from: None,
         keeps: false,
+        visit: None,
     }
 }
 
@@ -346,6 +361,7 @@ pub struct Shell {
     net: Arc<Net>,
     loads: Loads,
     saves: Saves,
+    library: Library,
 }
 
 impl Shell {
@@ -382,6 +398,7 @@ impl Shell {
             zooms: HashMap::new(),
             loads: Loads::new(Arc::clone(&net)),
             saves: Saves::default(),
+            library: Library::default(),
             net,
         };
         for at in start {
@@ -407,6 +424,7 @@ impl Shell {
             self.look_at_loads();
             std::thread::sleep(POLL);
         }
+        self.library.write(&self.net);
         self.net.finish();
     }
 
@@ -527,6 +545,7 @@ impl Shell {
             doc,
             post: None,
             warned: false,
+            seen: false,
         }
     }
 
@@ -835,6 +854,7 @@ impl Shell {
                 }
             }
             AppRequest::OpenMenu(_) => {
+                self.library.load(&self.net);
                 let items = self.menu_items();
                 self.chrome.open_menu(items);
             }
@@ -846,30 +866,95 @@ impl Shell {
                 self.saves.act(id, act);
                 self.tell_downloads();
             }
+            AppRequest::OpenPlaces(tab) => self.show_places(tab),
+            AppRequest::ForgetPlace { tab, url } => {
+                self.library.forget(&self.net, tab, &url);
+                self.show_places(tab);
+            }
+            AppRequest::ForgetHistory => {
+                self.library.forget_history(&self.net);
+                self.show_places(PlacesTab::History);
+            }
+            AppRequest::ToggleBookmark => {
+                if let Some(url) = self.page_address() {
+                    let title = self.tabs.get(self.active).map(|t| self.title_of(t));
+                    let title = title.unwrap_or_default();
+                    self.library.toggle(&self.net, &url, &title);
+                    self.show_places(PlacesTab::Bookmarks);
+                }
+            }
+            AppRequest::Offer(typed) => {
+                let list = self.library.offers(&self.net, &typed);
+                self.chrome.set_offers(list);
+            }
             AppRequest::OpenSettings => self.show_settings(None),
-            AppRequest::Set {
-                setting: Setting::RememberSites,
-                on,
-            } => {
-                let trouble = self.net.set_remember_sites(on).err();
-                self.show_settings(trouble);
+            AppRequest::Set { setting, on } => {
+                let done = match setting {
+                    Setting::RememberSites => self.net.set_remember_sites(on),
+                    Setting::KeepHistory => {
+                        let done = self.net.set_keep_history(on);
+                        let keeps = self.net.settings().is_ok_and(|s| s.keep_history);
+                        if keeps == on {
+                            self.library.keeps_changed(&self.net, on);
+                        }
+                        done
+                    }
+                };
+                self.show_settings(done.err().map(|why| (setting, why)));
             }
         }
         self.sync();
     }
 
     /// Have the settings panel say how things are, and what came of the last press.
-    fn show_settings(&mut self, trouble: Option<&'static str>) {
+    fn show_settings(&mut self, trouble: Option<(Setting, &'static str)>) {
         let now = self.net.settings();
-        let row = SettingRow {
-            setting: Setting::RememberSites,
-            label: px_brand::ui::REMEMBER_SITES.to_string(),
-            about: px_brand::ui::REMEMBER_SITES_ABOUT.to_string(),
-            on: now.is_ok_and(|s| s.remember_sites),
+        let row = |setting, label: &str, about: &str, on: bool| SettingRow {
+            setting,
+            label: label.to_string(),
+            about: about.to_string(),
+            on,
             enabled: now.is_ok(),
-            trouble: now.err().or(trouble).map(str::to_string),
+            trouble: trouble
+                .filter(|(s, _)| *s == setting)
+                .map(|(_, why)| why.to_string()),
         };
-        self.chrome.set_settings(vec![row], &self.font);
+        let mut rows = vec![
+            row(
+                Setting::RememberSites,
+                px_brand::ui::REMEMBER_SITES,
+                px_brand::ui::REMEMBER_SITES_ABOUT,
+                now.is_ok_and(|s| s.remember_sites),
+            ),
+            row(
+                Setting::KeepHistory,
+                px_brand::ui::KEEP_HISTORY,
+                px_brand::ui::KEEP_HISTORY_ABOUT,
+                now.is_ok_and(|s| s.keep_history),
+            ),
+        ];
+        // Why nothing can be changed here is said once, under them all.
+        if let (Err(why), Some(last)) = (now, rows.last_mut()) {
+            last.trouble = Some(why.to_string());
+        }
+        self.chrome.set_settings(rows, &self.font);
+    }
+
+    fn show_places(&mut self, tab: PlacesTab) {
+        let view = self.library.view(&self.net, tab);
+        self.chrome.set_places(view, &self.font);
+    }
+
+    /// The address of the page in the active tab, if it is one to come back to.
+    fn page_address(&self) -> Option<String> {
+        match self.active_location()? {
+            Location::Web(url) => Some(url.clone()),
+            Location::File(p) => {
+                let abs = std::path::absolute(p).ok()?;
+                Some(page::file_url(&abs.to_string_lossy()))
+            }
+            Location::About(_) => None,
+        }
     }
 
     // -- scrolling ----------------------------------------------------------------
@@ -1377,6 +1462,9 @@ impl Shell {
             }
         };
         t.doc.title = laid.title.clone();
+        if let Some(url) = t.doc.visit.take() {
+            self.library.visit(&self.net, &url, &t.doc.title);
+        }
         if t.doc.filling.is_none() {
             let mut filling = Filling::new(laid.forms.clone());
             let again = filling.take_autofocus(&laid);

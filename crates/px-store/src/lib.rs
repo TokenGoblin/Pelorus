@@ -22,6 +22,7 @@
 //! * [`cookies`] -- persistence of px-net cookie jar entries per partition.
 //! * [`migrate`] -- the config-directory rename migration.
 //! * [`downloads`] -- the files the reader saves, outside the profile.
+//! * [`places`] -- bookmarks and history.
 //! * [`profile`] -- the directory itself, its lock, and what of the cookies is kept.
 //!
 //! # Caps
@@ -62,6 +63,7 @@ mod engine;
 pub mod error;
 pub mod format;
 pub mod migrate;
+pub mod places;
 pub mod profile;
 pub mod store;
 

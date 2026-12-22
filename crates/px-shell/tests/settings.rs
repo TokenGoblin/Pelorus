@@ -74,6 +74,12 @@ fn row(s: &Shell) -> SettingRow {
     s.chrome().settings().rows()[0].clone()
 }
 
+/// Everything the panel says about why something is not as asked.
+fn trouble(s: &Shell) -> Vec<String> {
+    let rows = s.chrome().settings().rows();
+    rows.iter().filter_map(|r| r.trouble.clone()).collect()
+}
+
 fn temp_dir(name: &str) -> PathBuf {
     let d = std::env::temp_dir().join(format!("px-settings-{}-{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
@@ -86,6 +92,8 @@ fn remembering_sites_is_off_until_the_reader_turns_it_on() {
     let dir = temp_dir("switch");
     let (mut s, mut w) = window(Some(&dir));
     key(&mut s, &mut w, Key::Char(','), true);
+    let rows = s.chrome().settings().rows();
+    assert!(rows.iter().all(|r| !r.on), "every one is off");
     let off = row(&s);
     assert!(!off.on && off.enabled && off.trouble.is_none());
     // Looking at it writes nothing, and it says what it costs before it is touched.
@@ -102,7 +110,8 @@ fn remembering_sites_is_off_until_the_reader_turns_it_on() {
     // A second window can look and not change.
     let (mut other, mut v) = window(Some(&dir));
     key(&mut other, &mut v, Key::Char(','), true);
-    assert!(!row(&other).enabled && row(&other).trouble.is_some());
+    assert!(!row(&other).enabled);
+    assert_eq!(trouble(&other), [px_brand::ui::SETTINGS_ELSEWHERE]);
     drop(other);
     drop(s);
 
@@ -130,8 +139,5 @@ fn a_window_that_keeps_nothing_says_so() {
     let (mut s, mut w) = window(None);
     key(&mut s, &mut w, Key::Char(','), true);
     assert!(!row(&s).on && !row(&s).enabled);
-    assert_eq!(
-        row(&s).trouble.as_deref(),
-        Some(px_brand::ui::SETTINGS_PRIVATE)
-    );
+    assert_eq!(trouble(&s), [px_brand::ui::SETTINGS_PRIVATE]);
 }

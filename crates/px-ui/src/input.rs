@@ -6,6 +6,7 @@
 
 use crate::downloads::DownloadAct;
 use crate::geom::{Point, Rect, Size};
+use crate::places::PlacesTab;
 use crate::settings::Setting;
 pub use crate::tabs::TabId;
 
@@ -263,6 +264,19 @@ pub enum AppRequest {
         setting: Setting,
         on: bool,
     },
+    /// Show this list: answer with [`crate::Chrome::set_places`].
+    OpenPlaces(PlacesTab),
+    /// Take an address out of a list.
+    ForgetPlace {
+        tab: PlacesTab,
+        url: String,
+    },
+    ForgetHistory,
+    /// Bookmark the page, or take its bookmark away.
+    ToggleBookmark,
+    /// This is typed in the address field so far: answer with what the reader's own
+    /// lists have for it ([`crate::Chrome::set_offers`]).
+    Offer(String),
     /// Do this with the file of this number in the downloads panel.
     Download {
         id: u64,

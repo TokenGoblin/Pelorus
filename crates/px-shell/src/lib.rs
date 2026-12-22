@@ -15,6 +15,7 @@ pub mod loads;
 pub mod marks;
 pub mod nav;
 pub mod page;
+mod places;
 pub mod saving;
 pub mod shell;
 mod ua;

@@ -24,6 +24,7 @@ use px_net::disposition::{Disposition, file_name};
 use px_net::save::Taker;
 use px_net::secure::Keep;
 use px_net::transport::Cancel;
+use px_store::places::{Bookmarks, History};
 use px_store::profile::{Profile, ProfileError, Settings};
 
 use crate::decode::decode_html;
@@ -164,6 +165,41 @@ impl Net {
             .map_err(|e| *e)
     }
 
+    /// As [`Net::set_remember_sites`], for where the reader has been.
+    pub fn set_keep_history(&self, on: bool) -> Result<(), &'static str> {
+        let profile = self.profile().as_ref().map_err(|e| *e)?;
+        profile.set_keep_history(on).map_err(|e| not_set(&e))
+    }
+
+    /// The reader's bookmarks, or why there are none to be had here.
+    pub(crate) fn bookmarks(&self) -> Result<Bookmarks, &'static str> {
+        let profile = self.profile().as_ref().map_err(|e| no_bookmarks(e))?;
+        profile
+            .bookmarks()
+            .map_err(|_| px_brand::ui::BOOKMARKS_UNREADABLE)
+    }
+
+    pub(crate) fn save_bookmarks(&self, all: &Bookmarks) -> Result<(), &'static str> {
+        let profile = self.profile().as_ref().map_err(|e| no_bookmarks(e))?;
+        profile.save_bookmarks(all).map_err(|e| match e {
+            ProfileError::InUse => px_brand::ui::BOOKMARKS_ELSEWHERE,
+            _ => px_brand::ui::BOOKMARKS_NOT_SAVED,
+        })
+    }
+
+    /// What is kept of where the reader has been.
+    pub(crate) fn history(&self) -> History {
+        let profile = self.profile().as_ref();
+        profile.map(|p| p.history()).unwrap_or_default()
+    }
+
+    /// Keep it, if any is to be. A full disk keeps what it had.
+    pub(crate) fn save_history(&self, all: &History) {
+        if let Ok(p) = self.profile() {
+            let _ = p.save_history(all);
+        }
+    }
+
     /// Have sites remembered from here on, or forget them all now. An error is in words
     /// for the reader.
     pub fn set_remember_sites(&self, on: bool) -> Result<(), &'static str> {
@@ -179,11 +215,7 @@ impl Net {
             s.set_keep(Some(Arc::clone(profile) as Arc<dyn Keep>));
             s.save_cookies();
         }
-        done.map_err(|e| match e {
-            ProfileError::Left(_) => px_brand::ui::SETTINGS_NOT_DELETED,
-            ProfileError::InUse => px_brand::ui::SETTINGS_ELSEWHERE,
-            _ => px_brand::ui::SETTINGS_NOT_SAVED,
-        })
+        done.map_err(|e| not_set(&e))
     }
 
     fn begin(&self) -> Result<WebSession, ()> {
@@ -357,6 +389,24 @@ impl Net {
         // Web fonts: `@font-face` sources, CORS-mode fetches, bounded in time.
         crate::fonts::load_web(&loader, source, res);
         Step::Done(page)
+    }
+}
+
+/// Why a setting is not what the reader asked for, in words.
+fn not_set(e: &ProfileError) -> &'static str {
+    match e {
+        ProfileError::Left(_) => px_brand::ui::SETTINGS_NOT_DELETED,
+        ProfileError::InUse => px_brand::ui::SETTINGS_ELSEWHERE,
+        _ => px_brand::ui::SETTINGS_NOT_SAVED,
+    }
+}
+
+/// Why a window with no profile, for the reason `why`, has no bookmarks.
+fn no_bookmarks(why: &'static str) -> &'static str {
+    match why {
+        px_brand::ui::SETTINGS_PRIVATE => px_brand::ui::BOOKMARKS_PRIVATE,
+        px_brand::ui::SETTINGS_ELSEWHERE => px_brand::ui::BOOKMARKS_ELSEWHERE,
+        _ => px_brand::ui::BOOKMARKS_UNREADABLE,
     }
 }
 

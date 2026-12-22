@@ -27,6 +27,8 @@ pub const TEXT_ABOUT: i32 = 12;
 pub enum Setting {
     /// Sites' cookies are kept when the window closes.
     RememberSites,
+    /// Where the reader has been is kept when the window closes.
+    KeepHistory,
 }
 
 /// One switch.

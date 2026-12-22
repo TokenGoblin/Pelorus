@@ -32,6 +32,10 @@ pub enum Command {
     ZoomReset,
     Settings,
     Downloads,
+    /// Bookmark the page, or take its bookmark away.
+    Bookmark,
+    Bookmarks,
+    History,
 }
 
 /// The command for `ev`, if it is a chrome shortcut. `primary` is the
@@ -72,6 +76,9 @@ pub fn resolve(ev: KeyEvent, primary: PrimaryModifier) -> Option<Command> {
         Key::Char('+' | '=') if cmd && !m.alt => Some(Command::ZoomIn),
         Key::Char('-' | '_') if cmd && !m.alt => Some(Command::ZoomOut),
         Key::Char(',') if cmd && !m.alt && !m.shift => Some(Command::Settings),
+        Key::Char('d') if cmd && !m.alt && !m.shift => Some(Command::Bookmark),
+        Key::Char('o') if cmd && !m.alt && m.shift => Some(Command::Bookmarks),
+        Key::Char('h') if cmd && !m.alt && !m.shift => Some(Command::History),
         Key::Char('j') if cmd && !m.alt && !m.shift => Some(Command::Downloads),
         Key::Char('0') if cmd && !m.alt && !m.shift => Some(Command::ZoomReset),
         _ => None,
@@ -93,6 +100,9 @@ pub fn keys_of(command: Command, primary: PrimaryModifier) -> String {
         Command::NewTab => "T",
         Command::Find => "F",
         Command::Downloads => "J",
+        Command::Bookmark => "D",
+        Command::Bookmarks => "Shift+O",
+        Command::History => "H",
         Command::Settings => ",",
         _ => return String::new(),
     };

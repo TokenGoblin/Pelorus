@@ -302,6 +302,8 @@ impl Shell {
     // -- the menu -----------------------------------------------------------------
 
     pub(super) fn menu_items(&self) -> Vec<MenuItem> {
+        let page = self.page_address();
+        let marked = page.as_ref().is_some_and(|u| self.library.is_marked(u));
         let primary: PrimaryModifier = self.chrome.config().primary;
         let row = |label: &str, command: Command| MenuItem::Row {
             label: label.to_string(),
@@ -313,6 +315,20 @@ impl Shell {
             row(px_brand::ui::NEW_TAB, Command::NewTab),
             row(px_brand::ui::FIND, Command::Find),
             row(px_brand::ui::DOWNLOADS, Command::Downloads),
+            MenuItem::Gap,
+            MenuItem::Row {
+                label: if marked {
+                    px_brand::ui::REMOVE_BOOKMARK
+                } else {
+                    px_brand::ui::ADD_BOOKMARK
+                }
+                .to_string(),
+                keys: keys_of(Command::Bookmark, primary),
+                command: Command::Bookmark,
+                enabled: page.is_some(),
+            },
+            row(px_brand::ui::BOOKMARKS, Command::Bookmarks),
+            row(px_brand::ui::HISTORY, Command::History),
             MenuItem::Gap,
             MenuItem::Steps {
                 label: px_brand::ui::ZOOM.to_string(),
