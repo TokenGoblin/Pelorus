@@ -15,7 +15,7 @@ use px_ui::theme::Theme;
 use px_ui::{Chrome, PlatformConfig};
 
 use crate::fonts::{ChromeFont, LayoutFonts};
-use crate::nav::{self, Location};
+use crate::nav::{self, Location, Target};
 use crate::page::{self, Laid, Resources};
 use crate::web::Net;
 
@@ -23,11 +23,19 @@ use crate::web::Net;
 const KEY_STEP: i32 = 40;
 
 struct Entry {
-    loc: Location,
+    at: Target,
     scroll: i32,
+    /// The document this entry shows. Entries that differ only in their fragment
+    /// share one, so moving between them scrolls and loads nothing.
+    doc: u64,
 }
 
 struct Doc {
+    /// Which entries show this document; 0 for a page that belongs to none (a
+    /// blank tab, or the reason an address was refused).
+    id: u64,
+    /// The fragment to scroll to once the page is laid out.
+    seek: Option<String>,
     source: String,
     res: Resources,
     laid: Option<Laid>,
@@ -45,16 +53,34 @@ impl TabState {
     fn entry(&mut self) -> Option<&mut Entry> {
         self.history.get_mut(self.pos)
     }
+    fn at(&self) -> Option<&Target> {
+        self.history.get(self.pos).map(|e| &e.at)
+    }
     fn loc(&self) -> Option<&Location> {
-        self.history.get(self.pos).map(|e| &e.loc)
+        self.at().map(|t| &t.loc)
     }
     fn scroll(&self) -> i32 {
         self.history.get(self.pos).map_or(0, |e| e.scroll)
+    }
+
+    /// Scroll to the fragment waiting for this page's layout, if there is one. A
+    /// fragment that names nothing leaves the page where it is.
+    fn seek(&mut self, view_h: i32) {
+        let Some(laid) = &self.doc.laid else { return };
+        let Some(fragment) = self.doc.seek.take() else {
+            return;
+        };
+        let (y, max) = (laid.anchor(&fragment), laid.max_scroll(view_h));
+        if let (Some(y), Some(e)) = (y, self.entry()) {
+            e.scroll = y.clamp(0, max);
+        }
     }
 }
 
 fn blank_doc() -> Doc {
     Doc {
+        id: 0,
+        seek: None,
         source: String::new(),
         res: Resources::default(),
         laid: None,
@@ -69,6 +95,7 @@ pub struct Shell {
     tabs: Vec<TabState>,
     active: usize,
     next_id: u64,
+    next_doc: u64,
     /// The link under the pointer, as a document-space href.
     hover: Option<String>,
     /// The href a primary press started on; a release on the same one follows it.
@@ -78,7 +105,7 @@ pub struct Shell {
 }
 
 impl Shell {
-    pub fn new(size: Size, config: PlatformConfig, theme: Theme, start: &[Location]) -> Shell {
+    pub fn new(size: Size, config: PlatformConfig, theme: Theme, start: &[Target]) -> Shell {
         let mut s = Shell {
             chrome: Chrome::new(config, size),
             font: ChromeFont::new(),
@@ -86,15 +113,16 @@ impl Shell {
             tabs: Vec::new(),
             active: 0,
             next_id: 1,
+            next_doc: 1,
             hover: None,
             pressed: None,
             net: Net::default(),
         };
-        for loc in start {
-            s.open_tab(loc.clone());
+        for at in start {
+            s.open_tab(at.clone());
         }
         if s.tabs.is_empty() {
-            s.open_tab(Location::welcome());
+            s.open_tab(Location::welcome().into());
         }
         s.active = 0;
         s.sync();
@@ -149,43 +177,62 @@ impl Shell {
         self.chrome.set_tabs(tabs, active);
         if let Some(t) = self.tabs.get(self.active) {
             self.chrome.set_url(
-                t.loc()
-                    .map(Location::display)
-                    .unwrap_or_else(|| Location::welcome().display()),
+                t.at()
+                    .cloned()
+                    .unwrap_or_else(|| Location::welcome().into())
+                    .display(),
             );
             self.chrome
                 .set_nav_state(t.pos > 0, t.pos + 1 < t.history.len(), false);
         }
     }
 
-    fn open_tab(&mut self, loc: Location) {
+    fn new_entry(&mut self, at: Target) -> Entry {
+        let doc = self.next_doc;
+        self.next_doc += 1;
+        Entry { at, scroll: 0, doc }
+    }
+
+    fn open_tab(&mut self, at: Target) {
         let id = TabId(self.next_id);
         self.next_id += 1;
+        let fragment = at.fragment.clone();
         let mut t = TabState {
             id,
-            history: vec![Entry {
-                loc: loc.clone(),
-                scroll: 0,
-            }],
+            history: vec![self.new_entry(at)],
             pos: 0,
             doc: blank_doc(),
         };
-        load_into(&mut t, &loc, &mut self.net);
+        load_into(&mut t, &mut self.net);
+        t.doc.seek = fragment;
         self.tabs.push(t);
         self.active = self.tabs.len() - 1;
     }
 
-    fn navigate(&mut self, loc: Location) {
+    /// Go to `at` in the active tab (HTML "navigate"): within the page already
+    /// shown when only the fragment differs, by loading it otherwise. Going to
+    /// the very address shown replaces its history entry and does not add one.
+    fn navigate(&mut self, at: Target) {
+        let mut entry = self.new_entry(at);
         let Some(t) = self.tabs.get_mut(self.active) else {
             return;
         };
-        t.history.truncate(t.pos + 1);
-        t.history.push(Entry {
-            loc: loc.clone(),
-            scroll: 0,
-        });
+        let seek = entry.at.fragment.clone();
+        let here = t.history.get(t.pos);
+        let same_address = here.is_some_and(|e| e.at == entry.at);
+        let same_document =
+            seek.is_some() && here.is_some_and(|e| e.at.loc == entry.at.loc && e.doc == t.doc.id);
+        if same_document {
+            entry.doc = t.doc.id;
+            entry.scroll = t.scroll();
+        }
+        t.history.truncate(t.pos + usize::from(!same_address));
+        t.history.push(entry);
         t.pos = t.history.len() - 1;
-        load_into(t, &loc, &mut self.net);
+        if !same_document {
+            load_into(t, &mut self.net);
+        }
+        t.doc.seek = seek;
         self.hover = None;
         self.pressed = None;
         self.sync();
@@ -200,8 +247,9 @@ impl Shell {
             return;
         }
         t.pos = to as usize;
-        if let Some(loc) = t.loc().cloned() {
-            load_into(t, &loc, &mut self.net);
+        t.doc.seek = None;
+        if t.history.get(t.pos).is_none_or(|e| e.doc != t.doc.id) {
+            load_into(t, &mut self.net);
         }
         self.hover = None;
         self.sync();
@@ -210,12 +258,12 @@ impl Shell {
     fn apply(&mut self, r: AppRequest) {
         match r {
             AppRequest::NewTab => {
-                self.open_tab(Location::welcome());
+                self.open_tab(Location::welcome().into());
             }
             AppRequest::CloseTab(id) => {
                 self.tabs.retain(|t| t.id != id);
                 if self.tabs.is_empty() {
-                    self.open_tab(Location::welcome());
+                    self.open_tab(Location::welcome().into());
                 }
                 self.active = self.active.min(self.tabs.len() - 1);
             }
@@ -236,25 +284,23 @@ impl Shell {
                         .unwrap_or(0);
                 }
             }
-            AppRequest::Navigate(text) => match Location::parse(&text) {
-                Ok(loc) => self.navigate(loc),
+            AppRequest::Navigate(text) => match Target::from_address(&text) {
+                Ok(at) => self.navigate(at),
                 Err(msg) => {
                     // Show the reason as a page in this tab's history.
                     if let Some(t) = self.tabs.get_mut(self.active) {
-                        t.doc.source = nav::error_page(&msg);
-                        t.doc.res = Resources::default();
-                        t.doc.laid = None;
-                        t.doc.title = String::new();
+                        t.doc = Doc {
+                            source: nav::error_page(&msg),
+                            ..blank_doc()
+                        };
                     }
                 }
             },
             AppRequest::Back => self.go_history(-1),
             AppRequest::Forward => self.go_history(1),
             AppRequest::Reload => {
-                if let Some(t) = self.tabs.get_mut(self.active)
-                    && let Some(loc) = t.loc().cloned()
-                {
-                    load_into(t, &loc, &mut self.net);
+                if let Some(t) = self.tabs.get_mut(self.active) {
+                    load_into(t, &mut self.net);
                 }
             }
             AppRequest::Stop | AppRequest::OpenMenu(_) => {}
@@ -350,9 +396,9 @@ impl Shell {
                         let pressed = self.pressed.take();
                         if let (Some(href), Some(down)) = (self.hover.clone(), pressed)
                             && href == down
-                            && let Some(loc) = self.active_location().and_then(|l| l.resolve(&href))
+                            && let Some(at) = self.link_target(&href)
                         {
-                            self.navigate(loc);
+                            self.navigate(at);
                             self.hover = None;
                             window.set_cursor(CursorShape::Default);
                         }
@@ -382,6 +428,12 @@ impl Shell {
             .map(str::to_string)
     }
 
+    /// Where a link on the active page goes.
+    fn link_target(&self, href: &str) -> Option<Target> {
+        let t = self.tabs.get(self.active)?;
+        t.at()?.resolve(t.doc.res.base.as_deref(), href)
+    }
+
     // -- frames -------------------------------------------------------------------
 
     /// Lay the active page out for the current page area if it is not already.
@@ -392,6 +444,7 @@ impl Shell {
             return;
         };
         if t.doc.laid.as_ref().is_some_and(|l| l.width == w) {
+            t.seek(v.h);
             return;
         }
         let laid = match page::layout(&t.doc.source, &t.doc.res, w, h) {
@@ -407,6 +460,7 @@ impl Shell {
         };
         t.doc.title = laid.title.clone();
         t.doc.laid = Some(laid);
+        t.seek(v.h);
         let s = t.scroll();
         self.scroll_to(s);
         self.sync();
@@ -438,19 +492,26 @@ impl Shell {
     }
 }
 
-/// Load `loc` into the tab. A web page that ended elsewhere (a redirect) makes
-/// the tab's history entry say where it ended, so links resolve against that.
-fn load_into(t: &mut TabState, loc: &Location, net: &mut Net) {
+/// Load the tab's current history entry. A web page that ended elsewhere (a
+/// redirect) makes every entry for this document say where it ended, so the
+/// address shown is the one that answered.
+fn load_into(t: &mut TabState, net: &mut Net) {
+    let Some((loc, id)) = t.history.get(t.pos).map(|e| (e.at.loc.clone(), e.doc)) else {
+        return;
+    };
     let l = loc.load(net);
-    if let Some(u) = l.final_url
-        && let Some(e) = t.entry()
-    {
-        e.loc = Location::Web(u);
+    if let Some(u) = l.final_url {
+        let end = Target::web(&u).loc;
+        for e in t.history.iter_mut().filter(|e| e.doc == id) {
+            e.at.loc = end.clone();
+        }
     }
-    t.doc.source = l.source;
-    t.doc.res = l.res;
-    t.doc.laid = None;
-    t.doc.title = String::new();
+    t.doc = Doc {
+        id,
+        source: l.source,
+        res: l.res,
+        ..blank_doc()
+    };
 }
 
 /// Copy `src` into `dst` at (`x`, `y`), clipped to `dst`, leaving the chrome's own
@@ -533,11 +594,12 @@ mod tests {
     }
 
     fn shell(start: &[Location]) -> Shell {
+        let start: Vec<Target> = start.iter().cloned().map(Target::from).collect();
         let mut s = Shell::new(
             Size::new(900, 600),
             PlatformConfig::desktop(),
             Theme::Light,
-            start,
+            &start,
         );
         s.frame();
         s
@@ -682,5 +744,87 @@ mod tests {
         assert_eq!(s.active, 0);
         s.apply(AppRequest::CloseTab(id));
         assert_eq!(s.tab_titles().len(), 2);
+    }
+
+    const PARTS: &str = "<!doctype html><title>Parts</title><body style='margin:0'>\
+         <p style='margin:0'><a href='#two'>go to two go to two</a></p>\
+         <div style='height:900px'></div><a id=empty></a>\
+         <h2 id=one style='margin:0'>one</h2><div style='height:900px'></div>\
+         <p style='margin:0'><a name=two>two</a></p>\
+         <p hidden id=gone>x</p><p id='caf\u{e9}'>c</p>\
+         <div style='height:3000px'></div>";
+
+    #[test]
+    fn a_fragment_link_scrolls_and_loads_nothing() {
+        let p = tmp("parts.html", PARTS);
+        let mut s = shell(&[Location::File(p.clone())]);
+        let mut w = Mock::default();
+        let v = s.view();
+        s.scroll_to(3);
+        click(&mut s, &mut w, v.x + 10, v.y + 8);
+        // Gone from disk: a reload would show the error page.
+        std::fs::remove_file(&p).unwrap();
+        s.frame();
+        let two = s.scroll();
+        assert!(two > 1800, "{two}");
+        assert!(s.address_text().ends_with("parts.html#two"));
+        assert_eq!(s.tab_titles(), vec!["Parts".to_string()]);
+        // Back restores where the page was, and forward the anchor.
+        s.apply(AppRequest::Back);
+        s.frame();
+        assert_eq!(s.scroll(), 3);
+        assert!(s.address_text().ends_with("parts.html"));
+        s.apply(AppRequest::Forward);
+        s.frame();
+        assert_eq!((s.scroll(), s.tab_titles()), (two, vec!["Parts".into()]));
+        // The same address again scrolls back to it and adds no entry.
+        s.scroll_to(0);
+        let at = s.tabs.first().unwrap().at().unwrap().clone();
+        s.navigate(at);
+        s.frame();
+        assert_eq!(s.scroll(), two);
+        assert_eq!(s.tabs.first().unwrap().history.len(), 2);
+        // A new width lays the page out again and does not jump back.
+        s.scroll_to(100);
+        s.handle(&mut w, Event::Resize(Size::new(700, 600)));
+        s.frame();
+        assert_eq!(s.scroll(), 100);
+    }
+
+    #[test]
+    fn what_a_fragment_names() {
+        let laid = page::layout(PARTS, &Resources::default(), 600, 400).unwrap();
+        let one = laid.anchor("one").unwrap();
+        assert!(one > 900, "{one}");
+        assert_eq!(
+            laid.anchor("empty"),
+            Some(one),
+            "starts where the next box does"
+        );
+        assert!(laid.anchor("two").unwrap() > one);
+        assert_eq!(laid.anchor("gone"), None, "nothing to scroll to");
+        assert_eq!(laid.anchor("caf%C3%A9"), laid.anchor("caf\u{e9}"));
+        assert!(laid.anchor("caf%C3%A9").is_some());
+        assert_eq!(laid.anchor(""), Some(0));
+        assert_eq!(laid.anchor("TOP"), Some(0));
+        assert_eq!(laid.anchor("missing"), None);
+        assert_eq!(laid.anchor("%ff"), None);
+    }
+
+    #[test]
+    fn opening_an_address_with_a_fragment_starts_there() {
+        let p = tmp("parts2.html", PARTS);
+        let mut s = shell(&[Location::welcome()]);
+        s.navigate(Target {
+            loc: Location::File(p),
+            fragment: Some("one".into()),
+        });
+        s.frame();
+        assert!(s.scroll() > 900);
+        // Reloading keeps the reader's place.
+        s.scroll_to(50);
+        s.apply(AppRequest::Reload);
+        s.frame();
+        assert_eq!(s.scroll(), 50);
     }
 }

@@ -514,7 +514,7 @@ enum HopResult {
     Final,
 }
 
-fn csp_origin_of(origin: &WOrigin) -> csp::Origin {
+pub(crate) fn csp_origin_of(origin: &WOrigin) -> csp::Origin {
     csp::Origin::from_url_str(&origin.serialize())
 }
 
@@ -961,8 +961,6 @@ impl<'a> SecureFetcher<'a> {
         }
     }
 
-    /// CSP blocking and report-only recording, then block-all-mixed-content.
-    /// `Some` means the fetch is over.
     /// The directive that stops `ctx`'s document from using a `data:` URL for
     /// `ctx`'s destination, if one does. The fetch directives apply to `data:`
     /// though nothing is sent; only its scheme can match a source, so the
@@ -984,6 +982,8 @@ impl<'a> SecureFetcher<'a> {
         verdict.blocked.map(|(_, b)| b.violated_directive)
     }
 
+    /// CSP blocking and report-only recording, then block-all-mixed-content.
+    /// `Some` means the fetch is over.
     fn check_csp(
         &self,
         ctx: &FetchContext,

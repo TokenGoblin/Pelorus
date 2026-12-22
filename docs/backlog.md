@@ -1693,3 +1693,16 @@ translate-only `transform`, `z-index` on flex/grid items. Still open:
   `clipPath` units, nested-`svg` overflow clipping, radial focal points, animation.
 - No device scale factor exists in paint yet; when one is added, multiply the render
   size in `imgpaint::content_items` by it so SVG stays sharp on HiDPI.
+
+## Navigation (px-shell)
+
+- **A `<meta http-equiv=Content-Security-Policy>` is not applied.** `px-websec` parses the
+  meta subset; nothing hands it the page's elements, so only the header counts. Found while
+  adding `<base href>`, which `base-uri` governs. It matters most before scripts run.
+- A redirect whose `Location` has its own `#fragment` loses it (`Loader::navigate`
+  serializes without one); the fragment asked for is kept, as Fetch says when the redirect
+  has none.
+- `:target` does not match: the style engine is not told the fragment. `scroll-margin` and
+  `scroll-padding` are not honoured when scrolling to one.
+- Text that is no address gets a page saying so. Searching from the address bar needs a
+  search service, which is the owner's choice and not made yet.

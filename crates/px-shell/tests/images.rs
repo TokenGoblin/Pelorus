@@ -336,6 +336,33 @@ mod web {
         assert!((0..60).any(|y| (0..200).any(|x| cv.pixel(x, y) != Some(WHITE))));
     }
 
+    /// `<base href>` moves every relative address on the page, unless the page's
+    /// own `base-uri` policy refuses it.
+    #[test]
+    fn a_base_element_moves_relative_addresses_if_the_policy_lets_it() {
+        const PAGE: &[u8] = b"<head><base target=_top><base href='/moved/'><base href='/no/'>\
+            <link rel=stylesheet href=s.css></head><img src=a.png>";
+        let load = |headers: &str| {
+            let (addr, seen) = serve(vec![
+                route("/dir/p.html", headers, PAGE),
+                route("/moved/s.css", "Content-Type: text/css\r\n", b"p{}"),
+                route("/moved/a.png", PNGH, &png_rb()),
+            ]);
+            let loaded = site(addr).load("http://site.test/dir/p.html");
+            let seen = seen.lock().unwrap().clone();
+            (loaded.res.base.unwrap(), seen)
+        };
+        let (base, seen) = load(HTML);
+        assert_eq!(base, "http://site.test/moved/");
+        assert_eq!(seen, ["/dir/p.html", "/moved/s.css", "/moved/a.png"]);
+
+        let (base, seen) = load(&format!(
+            "{HTML}Content-Security-Policy: base-uri 'none'\r\n"
+        ));
+        assert_eq!(base, "http://site.test/dir/p.html");
+        assert_eq!(seen, ["/dir/p.html", "/dir/s.css", "/dir/a.png"]);
+    }
+
     #[test]
     fn the_image_request_carries_the_documents_referrer() {
         // The server records raw requests via the path only; check through the

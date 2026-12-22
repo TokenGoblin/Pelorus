@@ -3,8 +3,8 @@
 //! `px-shell [options] [PAGE ...]`
 //!
 //! Opens a window with the browser chrome and a real page below it. `PAGE` is a
-//! path to a local HTML file, `about:welcome`, `about:flex`, `about:long`, or an
-//! `https://` / `http://` address (fetched through `px-net`: stylesheets, pictures and
+//! path to a local HTML file, `about:welcome`, `about:flex`, `about:long`, or a web
+//! address, with or without `https://` (fetched through `px-net`: stylesheets, pictures and
 //! web fonts; no script or forms); one tab each.
 //!
 //! ```text
@@ -18,7 +18,7 @@ use std::cell::RefCell;
 use std::time::{Duration, Instant};
 
 use px_display::{WindowOptions, run};
-use px_shell::{Location, Shell};
+use px_shell::{Shell, Target};
 use px_ui::input::Event;
 use px_ui::platform::PlatformWindow;
 use px_ui::theme::Theme;
@@ -28,7 +28,7 @@ struct Args {
     size: (u32, u32),
     scroll: i32,
     stop: Option<Instant>,
-    pages: Vec<Location>,
+    pages: Vec<Target>,
 }
 
 fn parse_args(argv: &[String]) -> Result<Args, String> {
@@ -64,7 +64,7 @@ fn parse_args(argv: &[String]) -> Result<Args, String> {
                 a.stop = Some(Instant::now() + Duration::from_millis(ms));
             }
             s if s.starts_with("--") => return Err(format!("unknown option {s}")),
-            page => a.pages.push(Location::parse(page)?),
+            page => a.pages.push(Target::from_argument(page)?),
         }
     }
     Ok(a)

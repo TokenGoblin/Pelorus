@@ -15,5 +15,5 @@ pub mod page;
 pub mod shell;
 pub mod web;
 
-pub use nav::Location;
+pub use nav::{Location, Target};
 pub use shell::Shell;

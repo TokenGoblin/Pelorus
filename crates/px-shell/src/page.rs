@@ -70,6 +70,16 @@ impl LinkBox {
     }
 }
 
+/// An element a `#fragment` can name, and how far down the document it starts.
+#[derive(Clone, Debug)]
+struct Anchor {
+    name: String,
+    /// Named by its `id`; otherwise by an `<a name>`.
+    by_id: bool,
+    /// `None` when the element is not rendered: there is nothing to scroll to.
+    y: Option<i32>,
+}
+
 /// A laid-out document at one viewport width.
 pub struct Laid {
     pub width: u32,
@@ -77,6 +87,7 @@ pub struct Laid {
     pub height: i32,
     pub title: String,
     pub links: Vec<LinkBox>,
+    anchors: Vec<Anchor>,
     list: DisplayList,
 }
 
@@ -100,7 +111,8 @@ fn resolve_css(page: &Path, href: &str) -> Option<PathBuf> {
 /// What a page's subresources resolved to, fetched before layout.
 ///
 /// A local page has `file` (relative stylesheets are read next to it). A web
-/// page has `base` (its final URL) and `fetched`, the stylesheets the network
+/// page has `base` (its base URL: the final URL, unless a `<base href>` that its
+/// policy allows says otherwise) and `fetched`, the stylesheets the network
 /// loader returned keyed by absolute URL; nothing is fetched during layout.
 /// `blocked_inline` holds the text of inline `<style>` elements the page's
 /// Content-Security-Policy refuses.
@@ -124,7 +136,7 @@ pub struct Resources {
 
 /// Percent-decode `s` (bytes that are not valid UTF-8 after decoding make it
 /// `None`).
-fn percent_decode(s: &str) -> Option<String> {
+pub(crate) fn percent_decode(s: &str) -> Option<String> {
     let b = s.as_bytes();
     let mut out = Vec::with_capacity(b.len());
     let mut i = 0;
@@ -147,7 +159,7 @@ fn percent_decode(s: &str) -> Option<String> {
 /// On Windows the path is `C:\dir\p.html`, and `file://C:\dir\p.html` is a
 /// host `C` plus garbage on any parser that does not carry the drive-letter
 /// quirk; the URL is `file:///C:/dir/p.html`.
-fn file_url(path: &str) -> String {
+pub(crate) fn file_url(path: &str) -> String {
     let slashed = path.replace('\\', "/");
     if slashed.starts_with('/') {
         format!("file://{slashed}")
@@ -158,7 +170,7 @@ fn file_url(path: &str) -> String {
 
 /// The path in a `file:` URL, with the leading `/` of `/C:/dir` dropped: that
 /// slash belongs to the URL, and `/C:/dir` is not a path on Windows.
-fn drive_path(path: &str) -> String {
+pub(crate) fn drive_path(path: &str) -> String {
     let b = path.as_bytes();
     if b.len() >= 3 && b[0] == b'/' && b[1].is_ascii_alphabetic() && b[2] == b':' {
         path[1..].to_string()
@@ -373,6 +385,60 @@ fn link_of(arena: &px_dom::Arena, node: px_dom::NodeId) -> Option<String> {
     of(node).or_else(|| arena.ancestors(node).find_map(of))
 }
 
+/// Every element with an `id`, and every `<a name>`, in document order. `tops` is
+/// where each node that made a box or text starts. A rendered element that made
+/// neither (an empty `<a id=x></a>` is the common one) starts where the next
+/// thing in the document does.
+fn anchors_of(
+    arena: &px_dom::Arena,
+    root: &px_css::view::StyleRoot,
+    tops: &HashMap<px_dom::NodeId, i32>,
+    bottom: i32,
+) -> Vec<Anchor> {
+    px_css::view::with_dom(arena, root, |dom| {
+        let mut out = Vec::new();
+        let nodes: Vec<_> = arena.descendants(arena.document()).collect();
+        let mut next = bottom;
+        for id in nodes.into_iter().rev() {
+            if let Some(y) = tops.get(&id) {
+                next = *y;
+            }
+            let Some(node) = arena.get(id) else { continue };
+            let mut add = |name: Option<&str>, by_id: bool| {
+                if let Some(name) = name.filter(|n| !n.is_empty()) {
+                    out.push(Anchor {
+                        name: name.to_string(),
+                        by_id,
+                        y: px_css::paint::is_rendered(dom, id).then_some(next),
+                    });
+                }
+            };
+            add(attr(node, "id"), true);
+            if node.element_name().is_some_and(|q| &*q.local == "a") {
+                add(attr(node, "name"), false);
+            }
+        }
+        out.reverse();
+        out
+    })
+    .unwrap_or_default()
+}
+
+/// The `href` of the document's first `<base href>`.
+#[must_use]
+pub fn base_href(source: &str) -> Option<String> {
+    let dom = parse_page(source);
+    let arena = dom.arena;
+    arena.descendants(arena.document()).find_map(|id| {
+        let n = arena.get(id)?;
+        if n.element_name()?.local.as_ref() == "base" {
+            attr(n, "href").map(str::to_string)
+        } else {
+            None
+        }
+    })
+}
+
 fn px_of(a: Au) -> i32 {
     // Floor for origins, matching the rasterizer's snapping closely enough for
     // a hit box.
@@ -422,11 +488,21 @@ fn layout_inner(source: &str, page: &Resources, width: u32, height: u32) -> Resu
 
     let mut bottom: i64 = 0;
     let mut links = Vec::new();
+    let mut tops: HashMap<px_dom::NodeId, i32> = HashMap::new();
+    let mut starts = |node: Option<px_dom::NodeId>, y: i32| {
+        if let Some(n) = node {
+            tops.entry(n).and_modify(|t| *t = (*t).min(y)).or_insert(y);
+        }
+    };
     for (_, id) in tree.in_layout_order() {
         let Some(f) = tree.get(id) else { continue };
         bottom = bottom.max(i64::from(f.block_offset.0) + i64::from(f.size.block.0));
+        let line = matches!(f.kind, px_layout::fragment::FragmentKind::Line);
+        if !line {
+            starts(f.node, px_of(f.block_offset));
+        }
         if let Some(n) = f.node
-            && !matches!(f.kind, px_layout::fragment::FragmentKind::Line)
+            && !line
             && let Some(href) = link_of(&arena, n)
         {
             let (x, y) = (px_of(f.inline_offset), px_of(f.block_offset));
@@ -439,6 +515,7 @@ fn layout_inner(source: &str, page: &Resources, width: u32, height: u32) -> Resu
             });
         }
         for run in tree.text_runs(id) {
+            starts(run.node, px_of(f.block_offset));
             if let Some(n) = run.node
                 && let Some(href) = link_of(&arena, n)
             {
@@ -465,7 +542,9 @@ fn layout_inner(source: &str, page: &Resources, width: u32, height: u32) -> Resu
         px(doc_px.max(height as i32)),
         &images,
     );
+    let anchors = anchors_of(&arena, &style_root, &tops, doc_px);
     Ok(Laid {
+        anchors,
         width,
         height: doc_px,
         title: title_of(&arena),
@@ -652,6 +731,33 @@ impl Laid {
             .rev()
             .find(|l| l.contains(x, y))
             .map(|l| l.href.as_str())
+    }
+
+    /// Where a URL fragment points, in px from the top of the document (HTML
+    /// "scroll to the fragment"): the first element with that `id`, then the
+    /// first `<a name>`, trying the fragment as written and then
+    /// percent-decoded; an empty fragment, and `top` when nothing has that name,
+    /// is the top. `None` when it names nothing, or nothing that is rendered.
+    #[must_use]
+    pub fn anchor(&self, fragment: &str) -> Option<i32> {
+        if fragment.is_empty() {
+            return Some(0);
+        }
+        let find = |name: &str| {
+            let named = |by_id: bool| {
+                self.anchors
+                    .iter()
+                    .find(|a| a.by_id == by_id && a.name == name)
+            };
+            named(true).or_else(|| named(false))
+        };
+        let decoded = percent_decode(fragment);
+        if let Some(a) = find(fragment).or_else(|| find(decoded.as_deref()?)) {
+            return a.y;
+        }
+        decoded
+            .is_some_and(|d| d.eq_ignore_ascii_case("top"))
+            .then_some(0)
     }
 
     /// The largest useful scroll offset for a viewport `view_h` tall.

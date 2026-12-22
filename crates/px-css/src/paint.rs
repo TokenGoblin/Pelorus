@@ -465,6 +465,20 @@ pub fn paint_style_of(style: &ComputedValues) -> PaintStyle {
     }
 }
 
+/// Whether `node` is an element that is being rendered: it has a computed style
+/// (nothing inside a `display: none` element does) and is not `display: none`.
+#[must_use]
+pub fn is_rendered(dom: Dom<'_>, node: NodeId) -> bool {
+    let Some(element) = dom.node(node).and_then(crate::dom::StyleElement::new) else {
+        return false;
+    };
+    style::dom::TElement::borrow_data(&element).is_some_and(|data| {
+        data.styles
+            .get_primary()
+            .is_some_and(|s| s.clone_display() != style::values::specified::box_::Display::None)
+    })
+}
+
 /// The paint style of `node`, if it is a styled element.
 #[must_use]
 pub fn paint_style(dom: Dom<'_>, node: NodeId) -> Option<PaintStyle> {

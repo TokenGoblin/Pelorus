@@ -315,6 +315,27 @@ impl Loader<'_> {
         }
     }
 
+    /// The document's base URL when its first `<base href>` says `href` (HTML
+    /// "set the frozen base URL"): `href` against the document's own URL, or
+    /// that URL when the result is not an http(s) address or the document's
+    /// `base-uri` policy refuses it. `None` when there is no document.
+    #[must_use]
+    pub fn document_base(&self, href: &str) -> Option<String> {
+        let doc = self.document.as_ref()?;
+        let allowed = |url: &String| {
+            let (Some(facts), Some(cu)) = (&doc.facts, px_websec::csp::CspUrl::parse(url)) else {
+                return false;
+            };
+            let me = crate::secure::csp_origin_of(&facts.origin);
+            !facts.csp.check_base_uri(&cu, &me).is_blocked()
+        };
+        Some(
+            resolve(&doc.url, href)
+                .filter(allowed)
+                .unwrap_or_else(|| doc.url.clone()),
+        )
+    }
+
     /// Decode a `data:` subresource of the current document. Nothing is
     /// requested, so no referrer, cookie or partition is involved, but the
     /// document's CSP still decides: `img-src 'self'` refuses an inline picture

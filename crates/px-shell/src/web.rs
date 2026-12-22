@@ -19,7 +19,7 @@ use px_net::browse::{LoadError, WebSession};
 use crate::decode::decode_html;
 use crate::images;
 use crate::nav::Loaded;
-use crate::page::{Resources, image_plan, subresource_plan};
+use crate::page::{Resources, base_href, image_plan, subresource_plan};
 
 /// The most stylesheets fetched for one page.
 const MAX_SHEETS: usize = 12;
@@ -102,7 +102,9 @@ impl Net {
 
         let (links, styles) = subresource_plan(&source);
         let mut res = Resources {
-            base: Some(doc.url.clone()),
+            base: base_href(&source)
+                .and_then(|h| loader.document_base(&h))
+                .or_else(|| Some(doc.url.clone())),
             fetched: HashMap::new(),
             blocked_inline: HashSet::new(),
             file: None,
@@ -124,7 +126,7 @@ impl Net {
             }
             // A stylesheet that cannot be fetched is skipped: the page still
             // shows, without it.
-            if let Ok(bytes) = loader.stylesheet(href) {
+            if let Ok(bytes) = loader.stylesheet(&abs) {
                 let css = decode_html(&bytes, None);
                 // A server that answers a stylesheet request with a page is
                 // not sending a stylesheet.

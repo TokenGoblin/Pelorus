@@ -43,6 +43,14 @@ Full specification: `docs/build-spec.md`. Root working agreement:
   A local page cannot link out to the web. Any failure shows `px-pages`' error
   page. The loader is synchronous on the UI thread, in-process; the content /
   network process split and a non-blocking load are Phase 19.
+- An address is a `nav::Target`: a location and a `#fragment`, kept apart because the
+  fragment is never loaded or sent. History entries that differ only in the fragment
+  share a document (`Entry::doc`), so moving between them scrolls and loads nothing.
+  Text typed without a scheme is a web address over https (http for this machine) or
+  refused; only the command line looks for a file by a relative name, so a file in the
+  current directory can never stand in for a site. `file:` URLs that name another
+  machine are refused, typed or linked. A web page's `<base href>` is honoured unless
+  its `base-uri` policy refuses it; a local page's is ignored.
 - A local page reads pictures only from its own directory or below (`Resources::key`:
   no scheme, no absolute path, no `..`). A web page's pictures are `http(s)` URLs;
   `file:` never is. A `data:` picture, font or stylesheet reaches nothing, so it works
