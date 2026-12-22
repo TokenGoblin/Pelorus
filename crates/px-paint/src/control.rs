@@ -112,8 +112,8 @@ impl Slot {
     #[must_use]
     pub fn shifted(mut self, (dx, dy): (Au, Au)) -> Slot {
         for r in [&mut self.frame, &mut self.content] {
-            r.x = r.x + dx;
-            r.y = r.y + dy;
+            r.x += dx;
+            r.y += dy;
         }
         self
     }
@@ -659,7 +659,7 @@ pub fn draw_menu(
             ..line
         };
         row_text(list, row, &style, words, INK, |_, _| {});
-        top = top + px(ROW);
+        top += px(ROW);
     }
     let whole = px(ROW) * i32::try_from(rows.len()).unwrap_or(i32::MAX);
     let room = Rect {
