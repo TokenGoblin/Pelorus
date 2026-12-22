@@ -43,9 +43,6 @@ use crate::block::{Edges, computed_style};
 use crate::fragment::{FragmentId, FragmentKind, FragmentTree};
 use crate::geom::{Au, LogicalEdges, LogicalSize, px};
 
-/// App units in one CSS pixel.
-const PER_PX: i32 = 60;
-
 /// The most table boxes (cell, row, row group) between a sticky one and its table.
 const TABLE_DEPTH: usize = 8;
 
@@ -297,11 +294,7 @@ impl ScrollTree {
     /// size of the window's page area.
     #[must_use]
     pub fn limit(&self, s: SpaceId, viewport: LogicalSize) -> (i32, i32) {
-        let over = |content: Au, port: Au| {
-            let d = i64::from(content.0) - i64::from(port.0);
-            let up = d.max(0) + i64::from(PER_PX) - 1;
-            i32::try_from(up / i64::from(PER_PX)).unwrap_or(i32::MAX)
-        };
+        let over = |content: Au, port: Au| (content - port).max(Au(0)).ceil_to_px();
         match self.spaces.get(s.index()).map(|s| &s.moves) {
             Some(Moves::Document) => (
                 over(self.document.inline, viewport.inline),
@@ -375,7 +368,8 @@ impl ScrollTree {
                     s.shift(base, port)
                 }
             };
-            out.push((base.0 + own.0, base.1 + own.1));
+            let ((x, y), (dx, dy)) = (base, own);
+            out.push((x + dx, y + dy));
         }
         out
     }
@@ -668,9 +662,10 @@ impl Facts {
                     .is_some_and(|p| matches!(p.clips, Some(Some(_))))
             {
                 let (mine, theirs) = ((inputs.edges)(*f), (inputs.edges)(p));
+                let (right, bottom) = flow;
                 let end = (
-                    flow.0 + mine.margin.inline_end.min(Au(0)) + theirs.padding.inline_end,
-                    flow.1 + mine.margin.block_end + theirs.padding.block_end,
+                    right + mine.margin.inline_end.min(Au(0)) + theirs.padding.inline_end,
+                    bottom + mine.margin.block_end + theirs.padding.block_end,
                 );
                 reach = (reach.0.max(end.0), reach.1.max(end.1));
             }
