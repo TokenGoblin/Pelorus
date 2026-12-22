@@ -410,6 +410,15 @@ fn escape(s: &str) -> String {
         .replace('>', "&gt;")
 }
 
+/// A page that says one thing, which is no error.
+pub fn note_page(msg: &str) -> String {
+    format!(
+        "<!doctype html><title>Nothing to show</title>\
+         <body style=\"padding: 32px 40px\"><p>{}</p>",
+        escape(msg)
+    )
+}
+
 pub fn error_page(msg: &str) -> String {
     format!(
         "<!doctype html><title>Cannot open this page</title>\

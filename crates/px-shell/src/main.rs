@@ -119,6 +119,7 @@ fn real_main(args: Args) -> Result<(), String> {
         Some(root) => Net::default().with_profile(root),
         None => Net::default(),
     };
+    let net = net.with_downloads(px_store::downloads::default_folder());
     let (size, config) = (window.size(), window.config());
     let mut shell = Shell::with_net(size, config, theme, &args.pages, net);
     shell.set_scroll(args.scroll);

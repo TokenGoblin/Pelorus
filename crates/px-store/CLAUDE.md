@@ -11,6 +11,9 @@ Full specification: `docs/build-spec.md`. Root working agreement:
   other). CI enforces by symbol audit.
 - Everything is keyed by (eTLD+1 of top-level, origin). There is no
   unpartitioned code path to leave enabled by accident (invariant 2).
+- `downloads` is the one thing here that is outside the profile and belongs to no
+  partition: files the reader saves, in their own downloads folder. It writes only new
+  files, never over one, and on Windows marks each as from the internet.
 - Reads CONFIG_DIR plus LEGACY_CONFIG_DIRS from px-brand and migrates on
   first run (§2.3). The migration must be exercised against a populated
   profile, not an empty one.

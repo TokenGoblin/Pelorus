@@ -312,6 +312,7 @@ impl Shell {
         vec![
             row(px_brand::ui::NEW_TAB, Command::NewTab),
             row(px_brand::ui::FIND, Command::Find),
+            row(px_brand::ui::DOWNLOADS, Command::Downloads),
             MenuItem::Gap,
             MenuItem::Steps {
                 label: px_brand::ui::ZOOM.to_string(),

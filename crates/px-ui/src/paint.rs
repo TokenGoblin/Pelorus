@@ -23,6 +23,7 @@ use px_paint::{Color, DisplayList, Item, Rect as PaintRect};
 
 use crate::address::Emphasis;
 use crate::chrome::{Chrome, ControlDots, Stop};
+use crate::downloads::{DownloadAct, DownloadPart, DownloadState};
 use crate::find::FindPart;
 use crate::geom::{Point, Rect};
 use crate::layout::{self as lay, Layout};
@@ -205,7 +206,7 @@ pub fn paint(
     p.stroke(win, r, 1, rgb(s.hairline, 255));
 }
 
-/// Paint what is over the page: the find bar, the settings and the menu. A list of its own, because
+/// Paint what is over the page: the find bar, the downloads, the settings and the menu. A list of its own, because
 /// the page is drawn between the chrome and these.
 pub fn paint_panels(
     chrome: &Chrome,
@@ -223,6 +224,9 @@ pub fn paint_panels(
     };
     if chrome.find().is_open() {
         paint_find(&mut p, chrome);
+    }
+    if chrome.downloads().is_open() {
+        paint_downloads(&mut p, chrome);
     }
     if let Some(l) = chrome.settings().layout() {
         paint_settings(&mut p, chrome.settings(), l);
@@ -383,6 +387,76 @@ fn paint_settings(p: &mut Painter, s: &Settings, l: &SettingsLayout) {
         }
         for (at, line) in &r.trouble {
             p.text(line, about, at.x, *at, rgb(c.amber, 255));
+        }
+    }
+}
+
+fn paint_downloads(p: &mut Painter, chrome: &Chrome) {
+    let (c, k) = (p.c, p.s);
+    let d = chrome.downloads();
+    let l = d.layout(chrome.page_rect());
+    paint_panel(p, l.panel);
+    let size = lay::TEXT_CHROME;
+    p.text(
+        px_brand::ui::DOWNLOADS,
+        size,
+        l.title.x,
+        l.title,
+        rgb(c.muted, 255),
+    );
+    let under = |p: &mut Painter, r: Rect, part: DownloadPart| {
+        if d.hover() == Some(part) {
+            p.squircle(r, 9, rgb(c.surfaces.hairline, 255));
+        }
+        if d.focus() == Some(part) {
+            p.stroke(r, 9, 2, rgb(c.blue, 255));
+        }
+    };
+    under(p, l.close, DownloadPart::Close);
+    icons::close(p, l.close, rgb(c.text, 255));
+    if l.rows.is_empty() {
+        p.text(
+            px_brand::ui::NO_DOWNLOADS,
+            size,
+            l.empty.x,
+            l.empty,
+            rgb(c.text, 255),
+        );
+    }
+    for r in &l.rows {
+        let Some(row) = d.rows().get(r.index) else {
+            continue;
+        };
+        let name = text::fit_middle(p.shaper, &row.name, size * k, r.name.w * k);
+        p.text(&name, size, r.name.x, r.name, rgb(c.text, 255));
+        let words = text::fit(p.shaper, &row.words, 12 * k, r.words.w * k);
+        let col = match row.state {
+            DownloadState::Failed => c.red,
+            DownloadState::Asking => c.amber,
+            _ => c.muted,
+        };
+        p.text(&words, 12, r.words.x, r.words, rgb(col, 255));
+        if let DownloadState::Running(done) = row.state {
+            p.squircle(r.bar, 1, rgb(c.surfaces.hairline, 255));
+            if let Some(n) = done {
+                let w = r.bar.w * i32::from(n.min(1000)) / 1000;
+                p.squircle(Rect { w, ..r.bar }, 1, rgb(c.blue, 255));
+            }
+        }
+        for (at, act) in &r.acts {
+            let words = match act {
+                DownloadAct::Keep => px_brand::ui::KEEP,
+                DownloadAct::Discard => px_brand::ui::DISCARD,
+                DownloadAct::Stop | DownloadAct::Remove => {
+                    under(p, *at, DownloadPart::Act(row.id, *act));
+                    icons::close(p, *at, rgb(c.muted, 255));
+                    continue;
+                }
+            };
+            p.squircle(*at, 9, rgb(c.surfaces.hairline, 130));
+            under(p, *at, DownloadPart::Act(row.id, *act));
+            let w = p.shaper.shape(words, size * k).width / (AU_PER_PX * k);
+            p.text(words, size, at.x + (at.w - w) / 2, *at, rgb(c.text, 255));
         }
     }
 }

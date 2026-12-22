@@ -22,6 +22,7 @@
 pub mod coding;
 pub mod cookie;
 pub mod data_url;
+pub mod disposition;
 pub mod dns;
 pub mod fetch;
 pub mod hsts;
@@ -31,6 +32,7 @@ pub mod pool;
 pub mod psl;
 pub mod redirect;
 pub mod resolver;
+pub mod save;
 pub mod secure;
 pub mod tls;
 pub mod transport;

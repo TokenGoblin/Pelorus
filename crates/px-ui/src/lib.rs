@@ -16,6 +16,7 @@
 
 pub mod address;
 pub mod chrome;
+pub mod downloads;
 pub mod edit;
 pub mod find;
 pub mod geom;

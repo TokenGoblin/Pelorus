@@ -129,6 +129,33 @@ pub fn wrap(shaper: &dyn TextShaper, text: &str, size_px: i32, max_width_px: i32
     lines
 }
 
+/// `text` cut in its middle so that it fits in `max_width_px`: how a file's name is cut,
+/// whose end says what it is.
+pub fn fit_middle(shaper: &dyn TextShaper, text: &str, size_px: i32, max_width_px: i32) -> String {
+    let max = max_width_px.saturating_mul(AU_PER_PX);
+    if shaper.shape(text, size_px).width <= max {
+        return text.to_string();
+    }
+    let chars: Vec<char> = text.chars().collect();
+    let cut = |keep: usize| -> String {
+        let end = keep.div_ceil(2);
+        let start = keep - end;
+        let head: String = chars.iter().take(start).collect();
+        let tail: String = chars.iter().skip(chars.len() - end).collect();
+        head + px_brand::ui::ELLIPSIS + &tail
+    };
+    let (mut lo, mut hi) = (0usize, chars.len().saturating_sub(1));
+    while lo < hi {
+        let mid = (lo + hi).div_ceil(2);
+        if shaper.shape(&cut(mid), size_px).width <= max {
+            lo = mid;
+        } else {
+            hi = mid - 1;
+        }
+    }
+    cut(lo)
+}
+
 /// Baseline (pixels) that centres the font's ascent+descent box in a band.
 pub fn baseline_in(shaper: &dyn TextShaper, size_px: i32, top: i32, height: i32) -> i32 {
     let m = shaper.metrics(size_px);

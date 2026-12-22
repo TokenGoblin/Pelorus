@@ -41,6 +41,60 @@ pub const SETTINGS_NOT_SAVED: &str = "This could not be saved. Nothing has chang
 pub const SETTINGS_NOT_DELETED: &str = "The file is no longer used but could not be deleted. \
      That is tried again the next time you open a window.";
 
+/// The downloads panel.
+pub const DOWNLOADS: &str = "Downloads";
+pub const NO_DOWNLOADS: &str = "Nothing saved yet";
+pub const KEEP: &str = "Keep";
+pub const DISCARD: &str = "Discard";
+/// Why the reader is asked before a file is kept.
+pub const CAN_RUN: &str = "It can run programs on this computer";
+pub const COULD_BE_CHANGED: &str = "It came unprotected and could be altered";
+/// How a file that is not saved ended.
+pub const SAVE_STOPPED: &str = "Stopped";
+pub const SAVE_CUT_OFF: &str = "The connection ended before all of it came";
+pub const SAVE_REFUSED: &str = "The site did not send it";
+pub const SAVE_DISK_FULL: &str = "There is no room for it on the disk";
+pub const SAVE_NOT_ALLOWED: &str = "The downloads folder cannot be written to";
+pub const SAVE_FAILED: &str = "It could not be written to the disk";
+
+/// Where a file that was saved is.
+#[must_use]
+pub fn saved_in(folder: &str) -> String {
+    format!("Saved in {folder}")
+}
+
+/// How much of a file has come, of how much if that is known.
+#[must_use]
+pub fn so_far(done: u64, of: Option<u64>) -> String {
+    match of {
+        Some(n) => format!("{} of {}", size(done), size(n)),
+        None => size(done),
+    }
+}
+
+/// A size in the units files are sold in, with one digit after the point up to ten.
+#[must_use]
+pub fn size(bytes: u64) -> String {
+    if bytes < 1000 {
+        return format!("{bytes} bytes");
+    }
+    let mut unit = 1000u64;
+    let mut names = ["KB", "MB", "GB", "TB"].iter();
+    let mut name = names.next().unwrap_or(&"");
+    // Up to where the next unit would show as 1.0, and no further than the last.
+    while bytes / unit >= 1000 {
+        let Some(n) = names.next() else { break };
+        unit *= 1000;
+        name = n;
+    }
+    let tenths = bytes / (unit / 10);
+    if tenths < 100 {
+        format!("{}.{} {name}", tenths / 10, tenths % 10)
+    } else {
+        format!("{} {name}", bytes / unit)
+    }
+}
+
 /// Accessible names and tooltips of the controls.
 pub const BACK: &str = "Back";
 pub const FORWARD: &str = "Forward";
@@ -52,3 +106,26 @@ pub const CLOSE_TAB: &str = "Close tab";
 pub const WINDOW_CLOSE: &str = "Close window";
 pub const WINDOW_MINIMIZE: &str = "Minimize window";
 pub const WINDOW_MAXIMIZE: &str = "Maximize window";
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sizes_are_short() {
+        for (n, words) in [
+            (0, "0 bytes"),
+            (999, "999 bytes"),
+            (1000, "1.0 KB"),
+            (9_960, "9.9 KB"),
+            (45_300, "45 KB"),
+            (999_999, "999 KB"),
+            (3_250_000, "3.2 MB"),
+            (12_000_000_000, "12 GB"),
+            (u64::MAX, "18446744 TB"),
+        ] {
+            assert_eq!(size(n), words);
+        }
+        assert_eq!(so_far(5_000_000, Some(40_000_000)), "5.0 MB of 40 MB");
+    }
+}

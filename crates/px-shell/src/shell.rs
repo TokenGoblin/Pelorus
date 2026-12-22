@@ -25,7 +25,7 @@ use px_ui::{Chrome, PlatformConfig};
 
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use px_dom::form::{Send, Submission};
 use px_layout::scroll::{Positions, SpaceId};
@@ -39,6 +39,7 @@ use crate::loads::{Loads, Step};
 use crate::marks::{Finding, Selection};
 use crate::nav::{self, Loaded, Location, Target};
 use crate::page::{self, Laid, Resources, Use, px_of};
+use crate::saving::Saves;
 use crate::web::Net;
 
 /// Pixels per wheel detent, and per arrow-key press.
@@ -46,6 +47,12 @@ const KEY_STEP: i32 = 40;
 
 /// How often the loop looks for finished loads while there are any to wait for.
 const POLL: Duration = Duration::from_millis(15);
+
+/// How often it looks how a file that is being saved is getting on.
+const PROGRESS: Duration = Duration::from_millis(150);
+
+/// How long a window that closes waits for what it was saving to be tidied away.
+const TIDY: Duration = Duration::from_secs(2);
 
 struct Entry {
     at: Target,
@@ -245,6 +252,14 @@ impl TabState {
         let (page, more) = match step {
             Step::Page(p) => (p, true),
             Step::Done(p) => (p, false),
+            // No page: what is there stays.
+            Step::Saving(_) | Step::Saved(_) | Step::Nothing => {
+                // A tab opened for this has nothing there.
+                if self.doc.source.is_empty() {
+                    self.doc.source = nav::note_page("There is no page at this address.");
+                }
+                return;
+            }
         };
         let keeps = !page.failed && !page.no_store;
         match std::mem::replace(&mut loading.goal, Goal::Finish) {
@@ -330,6 +345,7 @@ pub struct Shell {
     /// The network handle (parsed lists, built on the first web load).
     net: Arc<Net>,
     loads: Loads,
+    saves: Saves,
 }
 
 impl Shell {
@@ -365,6 +381,7 @@ impl Shell {
             finding: None,
             zooms: HashMap::new(),
             loads: Loads::new(Arc::clone(&net)),
+            saves: Saves::default(),
             net,
         };
         for at in start {
@@ -382,6 +399,13 @@ impl Shell {
     pub fn close(&mut self) {
         for t in &mut self.tabs {
             t.give_up();
+        }
+        // Half a file is deleted by the thread it is arriving on.
+        self.saves.stop();
+        let since = Instant::now();
+        while self.saves.is_running() && since.elapsed() < TIDY {
+            self.look_at_loads();
+            std::thread::sleep(POLL);
         }
         self.net.finish();
     }
@@ -575,6 +599,7 @@ impl Shell {
                     post: entry.post.clone(),
                     from: t.doc.from.clone().filter(|_| !typed),
                     form: trip.form,
+                    ..Ask::default()
                 };
                 t.loading = Some(Loading {
                     id: self.loads.start(ask, &cancel),
@@ -679,16 +704,10 @@ impl Shell {
     /// when nothing is on its way. Asks `window` for a repaint when a visible
     /// tab changed.
     pub fn poll(&mut self, window: &mut dyn PlatformWindow) -> Option<Duration> {
-        let mut changed = false;
-        for (id, step) in self.loads.finished() {
-            let wanted = |t: &TabState| t.loading.as_ref().is_some_and(|l| l.id == id);
-            // No tab waits for a load that was stopped or replaced.
-            if let Some(t) = self.tabs.iter_mut().find(|t| wanted(t)) {
-                t.arrive(step);
-                changed = true;
-            }
+        if self.tell_downloads() {
+            window.request_redraw();
         }
-        if changed {
+        if self.look_at_loads() {
             self.hover = None;
             self.sync();
             window.request_redraw();
@@ -699,6 +718,57 @@ impl Shell {
             .any(|t| t.loading.is_some())
             .then_some(POLL)
             .or(more)
+            .or(self.saves.is_running().then_some(PROGRESS))
+    }
+
+    /// Take in what the loads have. Returns whether there was anything.
+    fn look_at_loads(&mut self) -> bool {
+        let mut changed = false;
+        for (id, step) in self.loads.finished() {
+            let step = match step {
+                Step::Saved(end) => {
+                    self.saves.end(id, end);
+                    self.tell_downloads();
+                    changed = true;
+                    continue;
+                }
+                other => other,
+            };
+            let wanted = |t: &TabState| t.loading.as_ref().is_some_and(|l| l.id == id);
+            // No tab waits for a load that was stopped or replaced.
+            let Some(t) = self.tabs.iter_mut().find(|t| wanted(t)) else {
+                continue;
+            };
+            let begun = match (&step, &t.loading) {
+                (Step::Saving(what), Some(l)) => {
+                    self.saves.begin(id, Arc::clone(what), l.cancel.clone());
+                    true
+                }
+                _ => false,
+            };
+            t.arrive(step);
+            if begun {
+                self.tell_downloads();
+                self.chrome.show_downloads();
+            }
+            changed = true;
+        }
+        changed
+    }
+
+    /// Have the downloads panel say how things are. Returns whether that is news.
+    fn tell_downloads(&mut self) -> bool {
+        let rows = self.saves.rows();
+        let news = rows != self.chrome.downloads().rows();
+        if news {
+            self.chrome.set_downloads(rows);
+        }
+        news
+    }
+
+    /// The downloads, as the panel lists them.
+    pub fn downloads(&self) -> &[px_ui::downloads::DownloadRow] {
+        self.chrome.downloads().rows()
     }
 
     pub fn apply(&mut self, r: AppRequest) {
@@ -772,6 +842,10 @@ impl Shell {
             AppRequest::FindStep { back } => self.find_step(back),
             AppRequest::FindClosed => self.find_closed(),
             AppRequest::Zoom(step) => self.change_zoom(step),
+            AppRequest::Download { id, act } => {
+                self.saves.act(id, act);
+                self.tell_downloads();
+            }
             AppRequest::OpenSettings => self.show_settings(None),
             AppRequest::Set {
                 setting: Setting::RememberSites,

@@ -31,6 +31,7 @@ pub enum Command {
     ZoomOut,
     ZoomReset,
     Settings,
+    Downloads,
 }
 
 /// The command for `ev`, if it is a chrome shortcut. `primary` is the
@@ -71,6 +72,7 @@ pub fn resolve(ev: KeyEvent, primary: PrimaryModifier) -> Option<Command> {
         Key::Char('+' | '=') if cmd && !m.alt => Some(Command::ZoomIn),
         Key::Char('-' | '_') if cmd && !m.alt => Some(Command::ZoomOut),
         Key::Char(',') if cmd && !m.alt && !m.shift => Some(Command::Settings),
+        Key::Char('j') if cmd && !m.alt && !m.shift => Some(Command::Downloads),
         Key::Char('0') if cmd && !m.alt && !m.shift => Some(Command::ZoomReset),
         _ => None,
     }
@@ -90,6 +92,7 @@ pub fn keys_of(command: Command, primary: PrimaryModifier) -> String {
     let key = match command {
         Command::NewTab => "T",
         Command::Find => "F",
+        Command::Downloads => "J",
         Command::Settings => ",",
         _ => return String::new(),
     };

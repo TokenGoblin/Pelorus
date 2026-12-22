@@ -30,14 +30,13 @@ fuzz_target!(|data: &[u8]| {
             data.len()
         );
 
-        // A declared length must already be bounded. This is the property that
-        // stops four bytes on the wire buying an allocation, and it is checked
-        // here rather than trusted because the check lives in one branch of a
-        // function with several.
+        // A length is what the header says in digits, and nothing a parser that is
+        // more or less strict would read otherwise.
         if let px_net::http1::Framing::Length(length) = head.framing {
+            let said = head.header("content-length").unwrap_or_default();
             assert!(
-                length <= px_net::http1::MAX_BODY_BYTES,
-                "accepted an unbounded content-length: {length}"
+                said.trim_start_matches('0') == length.to_string().trim_start_matches('0'),
+                "read {length} from {said:?}"
             );
         }
     }

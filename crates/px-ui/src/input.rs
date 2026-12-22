@@ -4,6 +4,7 @@
 //! [`Effect`]s and the platform layer (ADR 044, `px-display`) carries them out. That
 //! is the whole seam: events in, effects out, a `Canvas` for the window to show.
 
+use crate::downloads::DownloadAct;
 use crate::geom::{Point, Rect, Size};
 use crate::settings::Setting;
 pub use crate::tabs::TabId;
@@ -261,6 +262,11 @@ pub enum AppRequest {
     Set {
         setting: Setting,
         on: bool,
+    },
+    /// Do this with the file of this number in the downloads panel.
+    Download {
+        id: u64,
+        act: DownloadAct,
     },
 }
 

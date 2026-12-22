@@ -1822,3 +1822,24 @@ translate-only `transform`, `z-index` on flex/grid items. Still open:
   browser does not start without one, and that updates are checked weekly. Neither is so
   yet, and nothing opens the page. It is not to be reachable before both are, or before it
   says what is not.
+
+## Saving files
+
+What an address answers with is saved when the engine cannot show it or its site says so
+(`px_net::save`, `px_shell::saving`, `px_store::downloads`; Ctrl+J). Not done:
+
+- **The broker does not write them.** The build spec has it do so; until the process split
+  (Phase 19) `px-store` writes from the browser process. `Part` is what moves.
+- **On Linux a saved file carries no mark.** The spec asks for the xattr equivalent of
+  Windows' mark. `user.xdg.origin.url` holds the address, which is what the reader was
+  doing and not only where the file is from, and setting any takes a system call that no
+  crate allowed to touch files may make. A new file is not executable. Needs a decision.
+- A file cannot be opened, or its folder shown, from the panel: that starts a program.
+- The list is of this window and is forgotten with it. One that is cut off cannot be
+  taken up again (`Range`). Closing the window gives up on what is still arriving, without
+  asking.
+- `<a download>` is followed like any link, so what can be shown is shown. There is no
+  "save as" for a link, a picture or the page.
+- A body with a `Content-Encoding` is held whole to be decoded, so one over 32 MiB is
+  refused; `px-compress` has no streaming form.
+- What has no `Content-Type` is taken for a page (MIME Sniffing would look at it).

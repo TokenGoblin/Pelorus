@@ -80,6 +80,10 @@ Full specification: `docs/build-spec.md`. Root working agreement:
   is simply absent from the picture.
 - Page-controlled text (titles) reaches the chrome only through `px_ui::tabs::Tab`,
   which sanitises it. The page never draws a pixel of chrome.
+- What is saved and not shown (`src/saving.rs`): `shown_as` says which types the engine
+  shows. A file is `name.part` until all of it is there and, if it can run programs or came
+  over plaintext from a safe page, until the reader keeps it. Its name is the site's word
+  and goes through `px_net::disposition::safe_name`, on screen too.
 - Settings (ADR 055): a default is the private side, `px_brand::ui` says what a switch
   costs in words that do not change with it, and only `AppRequest::Set`, a press of the
   reader's, moves one.

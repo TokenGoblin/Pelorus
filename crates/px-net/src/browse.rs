@@ -34,6 +34,7 @@ use crate::data_url::{self, DataUrl};
 use crate::fetch::FetchError;
 use crate::hsts::PreloadList;
 use crate::psl::PublicSuffixList;
+use crate::save::Taker;
 use crate::secure::{
     Destination, DocumentFacts, FetchContext, FetchOutcome, Keep, SecureFetcher, State,
     ViolationKind,
@@ -171,6 +172,7 @@ impl LoadError {
                     "The site replied in a way this browser does not accept.".to_string()
                 }
                 FetchError::Io(_) => "The connection ended before the page arrived.".to_string(),
+                FetchError::Save(e) => format!("The file could not be saved ({e})."),
                 FetchError::BadRequest(_) => "The address could not be turned into a request."
                     .to_string(),
                 FetchError::Cancelled => "Loading this page was stopped.".to_string(),
@@ -198,6 +200,8 @@ pub struct Document {
     pub no_store: bool,
     /// It is the answer to a form's body, and not a page that answer led on to.
     pub posted: bool,
+    /// The answer went to the [`Ask::taker`], whole.
+    pub taken: bool,
     /// What its links and forms go out with.
     pub source: Arc<Source>,
 }
@@ -208,6 +212,14 @@ pub struct Document {
 pub struct Source {
     url: String,
     facts: Option<DocumentFacts>,
+}
+
+impl Source {
+    /// Whether the page came over a connection that nobody on the way could change.
+    #[must_use]
+    pub fn is_secure(&self) -> bool {
+        self.url.starts_with("https:")
+    }
 }
 
 /// A form's body.
@@ -228,6 +240,9 @@ pub struct Ask {
     pub from: Option<Arc<Source>>,
     /// It is a form being sent, and not a link.
     pub form: bool,
+    /// Who may take the answer to save it. One that is taken comes back with no body and
+    /// [`Document::taken`].
+    pub taker: Option<Arc<dyn Taker>>,
 }
 
 impl Ask {
@@ -391,6 +406,7 @@ impl Loader<'_> {
                 &post.content_type,
             ));
         }
+        ctx.taker.clone_from(&ask.taker);
         let mut out = self.fetcher.fetch(&ctx, url);
         let Some(resp) = out.response.take() else {
             return Err(failure(out));
@@ -420,6 +436,7 @@ impl Loader<'_> {
             body: resp.embedder_body().to_vec(),
             no_store,
             posted: resp.method == "POST",
+            taken: out.taken,
             source,
         })
     }

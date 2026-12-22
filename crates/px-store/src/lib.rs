@@ -21,6 +21,7 @@
 //! * [`Store`] -- the log on disk, quotas, `clear_partition` / `clear_site`.
 //! * [`cookies`] -- persistence of px-net cookie jar entries per partition.
 //! * [`migrate`] -- the config-directory rename migration.
+//! * [`downloads`] -- the files the reader saves, outside the profile.
 //! * [`profile`] -- the directory itself, its lock, and what of the cookies is kept.
 //!
 //! # Caps
@@ -56,6 +57,7 @@
 
 pub mod checksum;
 pub mod cookies;
+pub mod downloads;
 mod engine;
 pub mod error;
 pub mod format;

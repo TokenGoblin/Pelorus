@@ -8,6 +8,7 @@
 //! effects and the same display list.
 
 use crate::address::{AddressBar, UrlDisplay};
+use crate::downloads::{DownloadPart, DownloadRow, Downloads};
 use crate::find::{FindBar, FindPart, Found};
 use crate::geom::{Point, Rect, Size};
 use crate::input::{
@@ -102,6 +103,7 @@ pub struct Chrome {
     find: FindBar,
     menu: Option<Menu>,
     settings: Settings,
+    downloads: Downloads,
     /// What the find bar opens with.
     find_seed: Option<String>,
 }
@@ -125,6 +127,7 @@ impl Chrome {
             find: FindBar::default(),
             menu: None,
             settings: Settings::default(),
+            downloads: Downloads::default(),
             find_seed: None,
         }
     }
@@ -197,8 +200,36 @@ impl Chrome {
         }
         let mut e = self.address.blur();
         e.extend(self.find.close());
+        self.downloads.blur();
         self.focus = None;
         e.push(Effect::App(AppRequest::OpenSettings));
+        e
+    }
+
+    /// What the downloads panel lists.
+    pub fn set_downloads(&mut self, rows: Vec<DownloadRow>) {
+        self.downloads.set_rows(rows);
+    }
+
+    /// Show the downloads panel, because something in it is new.
+    pub fn show_downloads(&mut self) {
+        self.downloads.open(false);
+    }
+
+    #[must_use]
+    pub fn downloads(&self) -> &Downloads {
+        &self.downloads
+    }
+
+    fn toggle_downloads(&mut self) -> Vec<Effect> {
+        if self.downloads.is_open() {
+            self.downloads.close();
+            return Vec::new();
+        }
+        let mut e = self.address.blur();
+        e.extend(self.find.blur());
+        self.focus = None;
+        self.downloads.open(true);
         e
     }
 
@@ -216,6 +247,7 @@ impl Chrome {
     fn is_over_panel(&self, p: Point) -> bool {
         self.menu.as_ref().is_some_and(|m| m.panel().contains(p))
             || self.find.hit(p, self.page_rect()).is_some()
+            || self.downloads.hit(p, self.page_rect()).is_some()
             || self.settings.hit(p).is_some()
     }
 
@@ -303,6 +335,13 @@ impl Chrome {
     }
 
     fn wheel(&mut self, w: WheelEvent) -> Outcome {
+        let page = self.page_rect();
+        if self.menu.is_none() && self.downloads.hit(w.pos, page).is_some() {
+            if w.dy != 0 {
+                self.downloads.wheel(w.dy > 0, page);
+            }
+            return consumed(Vec::new());
+        }
         if self.is_over_panel(w.pos) {
             return consumed(Vec::new());
         }
@@ -393,6 +432,7 @@ impl Chrome {
         self.address.is_editing()
             || self.find.is_focused()
             || self.settings.is_focused()
+            || self.downloads.is_focused()
             || self.menu.is_some()
     }
 
@@ -483,6 +523,10 @@ impl Chrome {
         if self.settings.is_focused() {
             return consumed(self.settings.key(k));
         }
+        if self.downloads.is_focused() {
+            let page = self.page_rect();
+            return consumed(self.downloads.key(k, page));
+        }
         if self.find.is_focused() {
             return consumed(self.find.key(k, self.config.primary));
         }
@@ -521,6 +565,9 @@ impl Chrome {
 
     /// Run a command: the same path for a shortcut and (later) a menu item.
     pub fn run(&mut self, cmd: Command) -> Vec<Effect> {
+        if cmd != Command::Downloads {
+            self.downloads.blur();
+        }
         if cmd != Command::Settings {
             self.settings.close();
         }
@@ -565,6 +612,7 @@ impl Chrome {
             Command::ZoomIn => vec![Effect::App(AppRequest::Zoom(ZoomStep::In))],
             Command::ZoomOut => vec![Effect::App(AppRequest::Zoom(ZoomStep::Out))],
             Command::ZoomReset => vec![Effect::App(AppRequest::Zoom(ZoomStep::Reset))],
+            Command::Downloads => self.toggle_downloads(),
             Command::Settings => self.toggle_settings(),
         }
     }
@@ -604,6 +652,8 @@ impl Chrome {
             .is_some_and(|m| m.panel().contains(ev.pos));
         let on_settings = self.settings.hit(ev.pos).filter(|_| !on_menu);
         let covered = on_menu || on_settings.is_some();
+        let on_downloads = self.downloads.hit(ev.pos, page).filter(|_| !covered);
+        let covered = covered || on_downloads.is_some();
         let on_find = self.find.hit(ev.pos, page).filter(|_| !covered);
         match ev.kind {
             PointerKind::Move => {
@@ -612,6 +662,7 @@ impl Chrome {
                 }
                 self.find.set_hover(on_find);
                 self.settings.set_hover(on_settings);
+                self.downloads.set_hover(on_downloads);
                 if !covered && on_find.is_none() {
                     // An open menu still takes what moves beside it.
                     return self.menu.is_some().then(|| consumed(Vec::new()));
@@ -621,8 +672,11 @@ impl Chrome {
                     Some(FindPart::Previous | FindPart::Next | FindPart::Close) => {
                         CursorShape::Pointer
                     }
-                    _ => match on_settings {
-                        Some(SettingPart::Close | SettingPart::Switch(_)) => CursorShape::Pointer,
+                    _ => match (on_settings, on_downloads) {
+                        (Some(SettingPart::Close | SettingPart::Switch(_)), _)
+                        | (_, Some(DownloadPart::Close | DownloadPart::Act(..))) => {
+                            CursorShape::Pointer
+                        }
                         _ => CursorShape::Default,
                     },
                 };
@@ -631,6 +685,7 @@ impl Chrome {
             PointerKind::Leave => {
                 self.find.set_hover(None);
                 self.settings.set_hover(None);
+                self.downloads.set_hover(None);
                 None
             }
             PointerKind::Down(button) => {
@@ -648,6 +703,7 @@ impl Chrome {
                 if let Some(part) = on_settings {
                     self.capture = Capture::Panel;
                     let mut e = self.address.blur();
+                    self.downloads.blur();
                     self.focus = None;
                     if button == Button::Primary {
                         e.extend(self.settings.press(part));
@@ -656,6 +712,20 @@ impl Chrome {
                 }
                 // A press beside it puts it away, and is a press on what is there.
                 self.settings.close();
+                if let Some(part) = on_downloads {
+                    self.capture = Capture::Panel;
+                    let mut e = self.address.blur();
+                    e.extend(self.find.blur());
+                    self.focus = None;
+                    if button == Button::Primary {
+                        e.extend(self.downloads.press(part));
+                    }
+                    return Some(consumed(e));
+                }
+                self.downloads.blur();
+                if self.downloads.is_over() && page.contains(ev.pos) && on_find.is_none() {
+                    self.downloads.close();
+                }
                 let Some(part) = on_find else {
                     let effects = self.find.blur();
                     // The press goes on to whatever it is on.

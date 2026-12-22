@@ -15,19 +15,23 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use px_css::import::import_urls;
-use px_net::browse::{Ask, LoadError, WebSession};
+use px_net::browse::{Ask, Document, LoadError, WebSession};
+use px_net::disposition::{Disposition, file_name};
+use px_net::save::Taker;
 use px_net::secure::Keep;
 use px_net::transport::Cancel;
 use px_store::profile::{Profile, ProfileError, Settings};
 
 use crate::decode::decode_html;
 use crate::images;
+use crate::loads::{Step, Tell};
 use crate::nav::Loaded;
 use crate::page::{Resources, base_href, font_plan, image_plan, subresource_plan};
+use crate::saving::{Basket, Shown, shown_as, why_not};
 
 /// The most stylesheets fetched for one page, imported ones included.
 const MAX_SHEETS: usize = 32;
@@ -73,6 +77,8 @@ pub struct Net {
     /// The directory the profile is in. Without one nothing is remembered once the
     /// window closes.
     profile_root: Option<PathBuf>,
+    /// The folder that files are saved in. Without one none is.
+    downloads: Option<PathBuf>,
     /// Test-only: send every connection to this address (a local server) while
     /// the URLs keep their site names. Behind the `testing` feature, which no
     /// shipping build enables.
@@ -96,35 +102,31 @@ fn escape(s: &str) -> String {
 impl Net {
     /// Fetch and prepare the page at `url`.
     pub fn load(&self, url: &str) -> Loaded {
-        self.load_in_steps(url, &Cancel::default(), &mut |_| {})
+        let quiet: Tell = Arc::new(|_| {});
+        match self.ask_in_steps(&Ask::for_url(url), &Cancel::default(), &quiet) {
+            Step::Page(page) | Step::Done(page) => page,
+            _ => failed(url, "This is not a page."),
+        }
     }
 
-    /// As [`Net::load`], until `cancel` says to stop. A page that has pictures or
-    /// fonts is given to `early` without them as soon as it can be read, and
-    /// returned with them.
-    pub fn load_in_steps(
-        &self,
-        url: &str,
-        cancel: &Cancel,
-        early: &mut dyn FnMut(Loaded),
-    ) -> Loaded {
-        self.ask_in_steps(&Ask::for_url(url), cancel, early)
-    }
-
-    /// As [`Net::load_in_steps`], for a page a link or a form of another one asks for.
-    pub fn ask_in_steps(
-        &self,
-        ask: &Ask,
-        cancel: &Cancel,
-        early: &mut dyn FnMut(Loaded),
-    ) -> Loaded {
+    /// Fetch and prepare what `ask` asks for, until `cancel` says to stop. A page that
+    /// has pictures or fonts is given to `tell` without them as soon as it can be read,
+    /// and returned with them. What is not a page is saved, if there is somewhere to.
+    pub fn ask_in_steps(&self, ask: &Ask, cancel: &Cancel, tell: &Tell) -> Step {
         let url = ask.url.as_str();
         let Ok(session) = self.session.get_or_init(|| self.begin()) else {
-            return failed(url, &LoadError::Setup.reason());
+            return Step::Done(failed(url, &LoadError::Setup.reason()));
         };
-        let page = self.load_with(session, ask, cancel, early);
+        let end = self.load_with(session, ask, cancel, tell);
         session.save_cookies();
-        page
+        end
+    }
+
+    /// Save files in `folder` from here on.
+    #[must_use]
+    pub fn with_downloads(mut self, folder: Option<PathBuf>) -> Net {
+        self.downloads = folder;
+        self
     }
 
     /// Everything remembered under `root` (see `px_store::profile`) from here on.
@@ -196,13 +198,7 @@ impl Net {
         Ok(session)
     }
 
-    fn load_with(
-        &self,
-        session: &WebSession,
-        ask: &Ask,
-        cancel: &Cancel,
-        early: &mut dyn FnMut(Loaded),
-    ) -> Loaded {
+    fn load_with(&self, session: &WebSession, ask: &Ask, cancel: &Cancel, tell: &Tell) -> Step {
         let url = ask.url.as_str();
         let mut loader = session.loader();
         loader.stop_with(cancel.clone());
@@ -210,41 +206,61 @@ impl Net {
         if let Some(addr) = self.connect_to {
             loader.connect_to(addr);
         }
-        let doc = match loader.navigate_to(ask) {
+        let begun = Arc::new(AtomicBool::new(false));
+        let basket = self.downloads.as_deref().map(|folder| {
+            let from_safe = ask.from.as_ref().is_some_and(|f| f.is_secure());
+            let (tell, begun) = (Arc::clone(tell), Arc::clone(&begun));
+            Arc::new(Basket::new(folder, from_safe, move |saving| {
+                begun.store(true, Ordering::Relaxed);
+                tell(Step::Saving(saving));
+            }))
+        });
+        let ask = Ask {
+            taker: basket.clone().map(|b| b as Arc<dyn Taker>),
+            ..ask.clone()
+        };
+        let doc = loader.navigate_to(&ask);
+        if begun.load(Ordering::Relaxed) {
+            // Whole only if every check after the last byte let it be.
+            let part = basket.and_then(|b| b.part());
+            return Step::Saved(match (doc, part) {
+                (Ok(d), Some(part)) if d.taken => Ok(part),
+                (Err(e), _) => Err(why_not(&e)),
+                _ => Err(px_brand::ui::SAVE_FAILED),
+            });
+        }
+        let doc = match doc {
             Ok(d) => d,
-            Err(e) => return failed(url, &e.reason()),
+            Err(e) => return Step::Done(failed(url, &e.reason())),
         };
         let ct = doc.content_type.clone();
-        let kind = ct.as_deref().map(|c| {
-            c.split(';')
-                .next()
-                .unwrap_or("")
-                .trim()
-                .to_ascii_lowercase()
-        });
-        let source = match kind.as_deref() {
-            None | Some("" | "text/html" | "application/xhtml+xml") => {
-                decode_html(&doc.body, ct.as_deref())
-            }
-            Some("text/plain") => format!(
-                "<!doctype html><body><pre>{}</pre>",
-                escape(&decode_html(&doc.body, ct.as_deref()))
-            ),
-            Some(other) => {
-                return failed(
-                    &doc.url,
-                    &format!("This kind of content ({other}) cannot be shown yet."),
-                );
-            }
+        let Some(kind) = shown_as(ct.as_deref()) else {
+            let other = ct.unwrap_or_default();
+            return Step::Done(failed(
+                &doc.url,
+                &format!("This kind of content ({other}) cannot be shown."),
+            ));
         };
+        if matches!(doc.status, 204 | 205) {
+            return Step::Nothing;
+        }
         if doc.body.is_empty() {
             let reason = if doc.status >= 400 {
                 format!("The site answered with status {} and no page.", doc.status)
             } else {
                 "The site sent an empty page.".to_string()
             };
-            return failed(&doc.url, &reason);
+            return Step::Done(failed(&doc.url, &reason));
         }
+        let source = match kind {
+            Shown::Page => decode_html(&doc.body, ct.as_deref()),
+            Shown::Text => format!(
+                "<!doctype html><title>{}</title><body><pre>{}</pre>",
+                escape(&last_name(&doc.url)),
+                escape(&decode_html(&doc.body, ct.as_deref()))
+            ),
+            Shown::Picture => return Step::Done(picture_page(doc)),
+        };
 
         let (links, styles) = subresource_plan(&source);
         let mut res = Resources {
@@ -306,7 +322,7 @@ impl Net {
             posted: doc.posted,
         };
         if !pictures.is_empty() || !font_plan(&page.source, &page.res).is_empty() {
-            early(page.clone());
+            tell(Step::Page(page.clone()));
         }
         let (source, res) = (&page.source, &mut page.res);
 
@@ -340,6 +356,43 @@ impl Net {
         }
         // Web fonts: `@font-face` sources, CORS-mode fetches, bounded in time.
         crate::fonts::load_web(&loader, source, res);
-        page
+        Step::Done(page)
+    }
+}
+
+/// The last part of an address, which is what a file in a tab is called.
+fn last_name(url: &str) -> String {
+    file_name(&Disposition::default(), url, None)
+}
+
+/// A page with nothing on it but the picture that was asked for.
+fn picture_page(doc: Document) -> Loaded {
+    let Some((image, vector)) = images::decode_with_vector(&doc.body) else {
+        return failed(&doc.url, "This picture could not be read.");
+    };
+    let mut res = Resources {
+        base: Some(doc.url.clone()),
+        ..Resources::default()
+    };
+    if let Some(v) = vector {
+        res.vectors.insert(doc.url.clone(), v);
+    }
+    let (name, w, h) = (last_name(&doc.url), image.width, image.height);
+    res.images.insert(doc.url.clone(), image);
+    let source = format!(
+        "<!doctype html><title>{} ({w} \u{d7} {h})</title>\
+         <body style=\"margin: 0\"><img alt=\"\" style=\"display: block; max-width: 100%; \
+         margin: 0 auto\" src=\"{}\">",
+        escape(&name),
+        escape(&doc.url).replace('"', "&quot;"),
+    );
+    Loaded {
+        source,
+        res,
+        failed: false,
+        final_url: Some(doc.url),
+        from: Some(doc.source),
+        no_store: doc.no_store,
+        posted: doc.posted,
     }
 }

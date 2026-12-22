@@ -92,6 +92,7 @@ use crate::hsts::PreloadList;
 use crate::partition::{Origin as NetOrigin, PartitionKey};
 use crate::psl::PublicSuffixList;
 use crate::redirect::{Chain, RefusedRedirect};
+use crate::save::{Take, Taker};
 use crate::transport::{Cancel, Connections};
 
 /// Maximum bytes of `Referer`-bearing or otherwise caller-supplied header
@@ -295,6 +296,14 @@ pub struct FetchContext {
     /// A navigation that sends a form: the document's `form-action` decides where to,
     /// and its sandbox whether at all.
     pub form: bool,
+    /// For a navigation: who may take the answer to save it.
+    pub taker: Option<Arc<dyn Taker>>,
+}
+
+impl std::fmt::Debug for dyn Taker {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Taker")
+    }
 }
 
 impl FetchContext {
@@ -346,6 +355,7 @@ impl FetchContext {
             iframe_sandbox: None,
             by_user: false,
             form: false,
+            taker: None,
         })
     }
 }
@@ -468,6 +478,8 @@ pub struct FetchOutcome {
     pub preflights_sent: usize,
     /// Preflights skipped because the cache covered the request.
     pub preflight_cache_hits: usize,
+    /// The body went, whole, to what [`FetchContext::taker`] gave for it.
+    pub taken: bool,
     /// For a navigation: what the response establishes for the new document.
     pub document: Option<DocumentFacts>,
     /// A transport failure, if that is why there is no response.
@@ -484,6 +496,7 @@ impl FetchOutcome {
             tainting: None,
             preflights_sent: 0,
             preflight_cache_hits: 0,
+            taken: false,
             document: None,
             error: None,
         }
@@ -704,6 +717,11 @@ pub(crate) fn csp_origin_of(origin: &WOrigin) -> csp::Origin {
 fn net_origin(url: &WUrl) -> Option<NetOrigin> {
     let host = url.host()?.serialize();
     NetOrigin::new(url.scheme(), &host, url.effective_port()?)
+}
+
+/// Whether what is asked of `url` travels where others can change it.
+fn is_exposed(url: &WUrl) -> bool {
+    !mixed::is_url_potentially_trustworthy(url)
 }
 
 fn is_redirect_status(status: u16) -> bool {
@@ -1078,7 +1096,16 @@ impl<'a> SecureFetcher<'a> {
         if !wire.iter().any(|(n, _)| n.eq_ignore_ascii_case("accept")) {
             wire.push(("Accept".to_string(), ctx.destination.accept().to_string()));
         }
-        let spec = self.spec(state, &target, wire);
+        let mut spec = self.spec(state, &target, wire);
+        if let Some(by) = &ctx.taker
+            && ctx.destination == Destination::Navigation
+        {
+            spec.take = Some(Take {
+                url: url.serialize(true),
+                plaintext: out.urls.iter().any(is_exposed),
+                by: Arc::clone(by),
+            });
+        }
         let response = match self.state.connections.request(&key, &spec, self.preload) {
             Ok(r) => r,
             Err(e) => {
@@ -1086,6 +1113,7 @@ impl<'a> SecureFetcher<'a> {
                 return HopResult::Denied;
             }
         };
+        out.taken = response.taken;
         let status = response.head.status;
         let headers: Vec<cors::Header> = response
             .head
@@ -1169,12 +1197,7 @@ impl<'a> SecureFetcher<'a> {
 
         // Response-side checks on the final response, which are about the body
         // the server meant and not the form it travelled in.
-        let codings = response
-            .head
-            .headers
-            .iter()
-            .filter(|h| h.name.eq_ignore_ascii_case("content-encoding"))
-            .map(|h| h.value.as_str());
+        let codings = response.head.codings();
         let body = match coding::decode(codings, response.body, crate::http1::MAX_BODY_BYTES) {
             Ok(b) => b,
             Err(e) => {
@@ -1225,6 +1248,7 @@ impl<'a> SecureFetcher<'a> {
             headers,
             body: state.body.clone(),
             cancel: self.cancel.clone(),
+            take: None,
             #[cfg(feature = "testing")]
             connect_to: self.connect_to,
         }
