@@ -623,3 +623,26 @@ fn layout_inline_inline_flex_and_inline_grid_sit_on_the_line() {
         assert_eq!(box_at.0, 10, "{display}");
     }
 }
+
+#[test]
+fn layout_inline_a_box_around_text_and_boxes_is_as_wide_as_both() {
+    // 10px font. Two boxes and three letters on one line; at its narrowest, the widest
+    // of them, since a line may break beside a box.
+    let inside = "a<b style='display: inline-block; width: 25px'></b>b\
+                  <b style='display: inline-block; width: 15px'></b>c";
+    let widths = |style: &str| {
+        let l = lay(
+            &format!("<div><div style='{style}'>{inside}</div></div>"),
+            "",
+        );
+        let all: Vec<i32> = l
+            .of_kind(|k| k == FragmentKind::Block)
+            .into_iter()
+            .map(|b| l.rect(b).2)
+            .collect();
+        all
+    };
+    assert!(widths("float: left").contains(&70));
+    assert!(widths("width: max-content").contains(&70));
+    assert!(widths("width: min-content").contains(&25));
+}

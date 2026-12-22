@@ -196,6 +196,8 @@ pub struct Document {
     pub body: Vec<u8>,
     /// The site asked for nothing of this page to be kept (`Cache-Control: no-store`).
     pub no_store: bool,
+    /// It is the answer to a form's body, and not a page that answer led on to.
+    pub posted: bool,
     /// What its links and forms go out with.
     pub source: Arc<Source>,
 }
@@ -420,6 +422,7 @@ impl Loader<'_> {
             content_type,
             body: resp.embedder_body().to_vec(),
             no_store,
+            posted: resp.method == "POST",
             source,
         })
     }

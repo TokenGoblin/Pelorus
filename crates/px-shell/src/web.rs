@@ -6,7 +6,7 @@
 //! (partitioned state, HSTS, CSP, mixed content, CORS, referrer policy,
 //! redirect rules). Pictures (see [`crate::images`]) and web fonts (see
 //! [`crate::fonts`]) are fetched too. What the engine cannot use yet (scripts,
-//! frames, forms) is never requested and never run. A failure of any kind becomes
+//! frames) is never requested and never run. A failure of any kind becomes
 //! the built-in error page, in calm words.
 //!
 //! These calls block the thread they are made on; [`crate::loads`] gives each page
@@ -19,7 +19,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock, PoisonError};
 
 use px_css::import::import_urls;
-use px_net::browse::{LoadError, WebSession};
+use px_net::browse::{Ask, LoadError, WebSession};
 use px_net::transport::Cancel;
 use px_store::profile::Profile;
 
@@ -79,10 +79,8 @@ pub struct Net {
 
 pub(crate) fn failed(url: &str, reason: &str) -> Loaded {
     Loaded {
-        source: px_pages::error_page(url, reason),
-        res: Resources::default(),
         failed: true,
-        final_url: None,
+        ..Loaded::plain(px_pages::error_page(url, reason))
     }
 }
 
@@ -107,10 +105,21 @@ impl Net {
         cancel: &Cancel,
         early: &mut dyn FnMut(Loaded),
     ) -> Loaded {
+        self.ask_in_steps(&Ask::for_url(url), cancel, early)
+    }
+
+    /// As [`Net::load_in_steps`], for a page a link or a form of another one asks for.
+    pub fn ask_in_steps(
+        &self,
+        ask: &Ask,
+        cancel: &Cancel,
+        early: &mut dyn FnMut(Loaded),
+    ) -> Loaded {
+        let url = ask.url.as_str();
         let Ok(session) = self.session.get_or_init(|| self.begin()) else {
             return failed(url, &LoadError::Setup.reason());
         };
-        let page = self.load_with(session, url, cancel, early);
+        let page = self.load_with(session, ask, cancel, early);
         session.save_cookies();
         page
     }
@@ -143,17 +152,18 @@ impl Net {
     fn load_with(
         &self,
         session: &WebSession,
-        url: &str,
+        ask: &Ask,
         cancel: &Cancel,
         early: &mut dyn FnMut(Loaded),
     ) -> Loaded {
+        let url = ask.url.as_str();
         let mut loader = session.loader();
         loader.stop_with(cancel.clone());
         #[cfg(feature = "testing")]
         if let Some(addr) = self.connect_to {
             loader.connect_to(addr);
         }
-        let doc = match loader.navigate(url) {
+        let doc = match loader.navigate_to(ask) {
             Ok(d) => d,
             Err(e) => return failed(url, &e.reason()),
         };
@@ -244,6 +254,9 @@ impl Net {
             res,
             failed: false,
             final_url: Some(doc.url),
+            from: Some(doc.source),
+            no_store: doc.no_store,
+            posted: doc.posted,
         };
         if !pictures.is_empty() || !font_plan(&page.source, &page.res).is_empty() {
             early(page.clone());

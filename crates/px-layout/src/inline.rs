@@ -998,10 +998,13 @@ pub(crate) fn run_deco(style: &TextStyle, deco: Deco) -> RunDeco {
 }
 
 /// The preferred minimum and maximum inline sizes of a run (CSS 2.1 §10.3.5):
-/// the text and box edges only. An inline-block counts as zero here; the caller
-/// measures those boxes itself.
+/// the text, the box edges, and the inline-blocks as wide as `width_of` says.
 #[must_use]
-pub(crate) fn run_intrinsic(run: &InlineRunData, style: TextStyle) -> (Au, Au) {
+pub(crate) fn run_intrinsic(
+    run: &InlineRunData,
+    style: TextStyle,
+    width_of: &dyn Fn(NodeId) -> Au,
+) -> (Au, Au) {
     let ranges = ranges_of(Some(run), run.text.len(), style, None);
     let edges = run_edges(run);
     let atomics: Vec<Atomic> = run
@@ -1009,7 +1012,7 @@ pub(crate) fn run_intrinsic(run: &InlineRunData, style: TextStyle) -> (Au, Au) {
         .iter()
         .map(|a| Atomic {
             offset: a.offset,
-            width: Au(0),
+            width: width_of(a.node),
         })
         .collect();
     Prepared::paragraph(&run.text, style, &ranges, &edges, &atomics).intrinsic()

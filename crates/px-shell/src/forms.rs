@@ -1,0 +1,1159 @@
+//! A page being filled in: what has the keyboard, the caret and the selection, the menu
+//! that is open, and what every press and key does to the controls.
+//!
+//! The controls themselves are [`Forms`], which knows HTML's rules and nothing of
+//! pointers or fonts. [`Filling`] adds the reader. It is told of presses and keys in the
+//! coordinates of the page area ([`At`]) and answers with a [`Did`]: what is left for
+//! [`crate::shell`], which owns the window, the clipboard and where the tab goes.
+//!
+//! Typing changes no box, so it answers [`Did::Draw`]; what changes how the page is
+//! styled (a tick, the focus) answers [`Did::Restyle`].
+
+use std::collections::BTreeMap;
+use std::time::{Duration, Instant};
+
+use px_css::controls::Focus;
+use px_dom::NodeId;
+use px_dom::form::{Control, Forms, Kind, Problem, Row, Submission, TextKind, Traits};
+use px_layout::control::{FieldText, is_hidden, masked, unmasked};
+use px_layout::geom::{Au, px};
+use px_layout::scroll::Positions;
+use px_paint::control::{self, Look, ROW, ROW_PAD, Slot};
+use px_paint::{DisplayList, Rect};
+use px_ui::edit::{self, TextEdit};
+use px_ui::input::{Key, KeyEvent, Modifiers, PrimaryModifier};
+
+use crate::page::Laid;
+
+/// How long letters typed at a list go on being one word.
+const TYPING_ON: Duration = Duration::from_millis(900);
+/// How soon a second press is a double one.
+const DOUBLE: Duration = Duration::from_millis(450);
+/// The most rows of a menu shown at once.
+const MOST_ROWS: usize = 14;
+
+/// What is left for the shell to do.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Did {
+    /// It was not for the page's controls.
+    Nothing,
+    /// It was, and nothing shows.
+    Taken,
+    /// Paint the page again.
+    Draw,
+    /// Lay it out again: its style depends on what changed.
+    Restyle,
+    /// Follow this link.
+    Follow(String),
+    /// Send a form.
+    Send(Submission),
+    Copy(String),
+    /// Ask for the clipboard, and hand it to [`Filling::insert`].
+    Paste,
+}
+
+/// Where things are: the page as laid out, how far it is scrolled, and how large the
+/// page area is.
+#[derive(Clone, Copy)]
+pub struct At<'a> {
+    pub laid: &'a Laid,
+    pub scroll: &'a Positions,
+    pub view: (i32, i32),
+}
+
+impl At<'_> {
+    fn slot(&self, node: NodeId) -> Option<Slot> {
+        self.laid.slot(node, self.scroll, self.view)
+    }
+
+    fn node(&self, point: (i32, i32)) -> Option<NodeId> {
+        self.laid.node_at(point, self.scroll, self.view)
+    }
+
+    fn area(&self) -> Rect {
+        Rect {
+            x: Au(0),
+            y: Au(0),
+            width: px(self.view.0),
+            height: px(self.view.1),
+        }
+    }
+}
+
+/// What the pressed button of the pointer holds on to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Held {
+    /// Selecting text.
+    Text(NodeId),
+    Range(NodeId),
+    /// A box, a button or a label: letting go on it is what counts.
+    Press(NodeId),
+}
+
+/// A menu that is open.
+#[derive(Clone, Copy, Debug)]
+struct Menu {
+    node: NodeId,
+    /// The option that Enter would take.
+    at: Option<usize>,
+    /// The first row shown.
+    first: usize,
+}
+
+/// See the module documentation.
+pub struct Filling {
+    forms: Forms,
+    focus: Option<Focus>,
+    /// The text of the field that has the keyboard.
+    edit: TextEdit,
+    /// How far the text or the rows of each control are scrolled.
+    scrolls: BTreeMap<NodeId, (Au, Au)>,
+    menu: Option<Menu>,
+    /// What keeps the form from being sent, said under the control it is about.
+    note: Option<Problem>,
+    held: Option<Held>,
+    /// The last press: where, when, and how many in a row.
+    last: Option<((i32, i32), Instant, u32)>,
+    /// Letters typed at a list, and when the last was.
+    typed: (String, Option<Instant>),
+}
+
+impl Filling {
+    /// A page nobody has touched, with these controls.
+    #[must_use]
+    pub fn new(forms: Forms) -> Filling {
+        Filling {
+            forms,
+            focus: None,
+            edit: TextEdit::default(),
+            scrolls: BTreeMap::new(),
+            menu: None,
+            note: None,
+            held: None,
+            last: None,
+            typed: (String::new(), None),
+        }
+    }
+
+    #[must_use]
+    pub fn forms(&self) -> &Forms {
+        &self.forms
+    }
+
+    #[must_use]
+    pub fn focus(&self) -> Option<Focus> {
+        self.focus
+    }
+
+    fn focused(&self) -> Option<&Control> {
+        self.forms.get(self.focus?.node)
+    }
+
+    /// The field that has the keyboard, if that is one text can be typed in.
+    #[must_use]
+    pub fn field(&self) -> Option<&Control> {
+        self.focused().filter(|c| c.kind.is_text())
+    }
+
+    /// Whether typed letters go somewhere.
+    #[must_use]
+    pub fn is_typing(&self) -> bool {
+        self.field().is_some_and(Control::is_writable)
+    }
+
+    // -- focus --------------------------------------------------------------------
+
+    /// Give `node` the keyboard, or take it from whatever has it.
+    fn focus_on(&mut self, node: Option<NodeId>, by_key: bool) -> bool {
+        self.menu = None;
+        self.typed.0.clear();
+        let text = node
+            .and_then(|n| self.forms.get(n))
+            .filter(|c| c.kind.is_text());
+        let focus = node.map(|node| Focus {
+            node,
+            visible: by_key || text.is_some(),
+        });
+        if focus == self.focus {
+            return false;
+        }
+        if focus.map(|f| f.node) != self.focus.map(|f| f.node) {
+            self.edit = TextEdit::new(text.map_or("", |c| &c.value));
+            if by_key && !matches!(text.map(|c| c.kind), Some(Kind::Area { .. })) {
+                self.edit.select_all();
+            } else if by_key {
+                self.edit.place(0, false);
+            }
+            self.note = None;
+        }
+        self.focus = focus;
+        true
+    }
+
+    /// The control that asks to have the keyboard when the page opens.
+    pub fn take_autofocus(&mut self, laid: &Laid) -> bool {
+        let wants = self
+            .forms
+            .controls()
+            .iter()
+            .find(|c| c.autofocus && !c.disabled && laid.is_stop(c.node))
+            .map(|c| c.node);
+        self.focus.is_none() && wants.is_some() && self.focus_on(wants, true)
+    }
+
+    /// Go to the next place Tab stops at, or the one before; past the last, to none.
+    fn tab(&mut self, back: bool, at: At<'_>) -> Did {
+        let stops: Vec<NodeId> = self
+            .forms
+            .stops()
+            .into_iter()
+            .filter(|n| at.laid.is_stop(*n))
+            .collect();
+        let here = self
+            .focus
+            .and_then(|f| stops.iter().position(|n| *n == f.node));
+        let next = match (here, back) {
+            (Some(i), false) => i.checked_add(1),
+            (Some(i), true) => i.checked_sub(1),
+            (None, false) => Some(0),
+            (None, true) => stops.len().checked_sub(1),
+        };
+        let next = next.and_then(|i| stops.get(i)).copied();
+        if self.focus_on(next, true) {
+            Did::Restyle
+        } else {
+            Did::Taken
+        }
+    }
+
+    // -- changes ------------------------------------------------------------------
+
+    /// Run `f`, which changes what is in `node`, and say what it takes to show it.
+    fn change(&mut self, node: NodeId, at: At<'_>, f: impl FnOnce(&mut Forms)) -> Did {
+        let before = self.traits(node);
+        self.note = None;
+        f(&mut self.forms);
+        if at.laid.reacts && before != self.traits(node) {
+            Did::Restyle
+        } else {
+            Did::Draw
+        }
+    }
+
+    fn traits(&self, node: NodeId) -> Option<Traits> {
+        self.forms.traits(node)
+    }
+
+    /// Take the edited text over into the field, and keep the caret in sight.
+    fn store(&mut self, at: At<'_>) -> Did {
+        let Some(node) = self.field().map(|c| c.node) else {
+            return Did::Nothing;
+        };
+        let text = self.edit.text().to_string();
+        let did = self.change(node, at, |f| {
+            if let Some(c) = f.get_mut(node) {
+                c.value = text;
+                c.touched = true;
+            }
+        });
+        self.keep_caret(at);
+        did
+    }
+
+    /// The text of the field with the keyboard as it shows, laid out.
+    fn laid_text(&self, slot: &Slot) -> Option<(FieldText, usize)> {
+        let c = self.field()?;
+        let (shown, caret) = self.edit.visible_text();
+        let place = if is_hidden(c.kind) {
+            masked(&shown, caret).1
+        } else {
+            caret
+        };
+        Some((slot.text(c, Some(&shown)), place))
+    }
+
+    /// Scroll the field so that its caret is in it.
+    fn keep_caret(&mut self, at: At<'_>) {
+        let Some(node) = self.field().map(|c| c.node) else {
+            return;
+        };
+        let Some(slot) = at.slot(node) else { return };
+        let Some((text, caret)) = self.laid_text(&slot) else {
+            return;
+        };
+        let was = self.scrolls.get(&node).copied().unwrap_or_default();
+        self.scrolls
+            .insert(node, slot.scrolled(&text, Some(caret), was));
+    }
+
+    /// Where the caret is, for an input method to put its window at.
+    #[must_use]
+    pub fn caret_rect(&self, at: At<'_>) -> Option<Rect> {
+        let node = self.field()?.node;
+        let slot = at.slot(node)?;
+        let (text, caret) = self.laid_text(&slot)?;
+        let (x, y) = slot.origin(&text);
+        let (left, line) = text.caret(caret);
+        let scroll = self.scrolls.get(&node).copied().unwrap_or_default();
+        Some(Rect {
+            x: x + left - scroll.0,
+            y: y + text.line_height * i32::try_from(line).unwrap_or(0) - scroll.1,
+            width: px(1),
+            height: text.line_height,
+        })
+    }
+
+    /// Text typed, pasted or composed.
+    pub fn insert(&mut self, text: &str, at: At<'_>) -> Did {
+        if self.menu.is_some() || self.focused().is_some_and(|c| !c.kind.is_text()) {
+            return self.type_ahead(text, at);
+        }
+        let Some(c) = self.field().filter(|c| c.is_writable()) else {
+            return if self.field().is_some() {
+                Did::Taken
+            } else {
+                Did::Nothing
+            };
+        };
+        let many = matches!(c.kind, Kind::Area { .. });
+        let number = c.kind == Kind::Text(TextKind::Number);
+        let clean: String = text
+            .replace("\r\n", "\n")
+            .replace('\r', "\n")
+            .chars()
+            .filter(|c| match c {
+                '\n' | '\t' => many,
+                c if number => c.is_ascii_digit() || matches!(c, '-' | '+' | '.' | 'e' | 'E'),
+                c => !c.is_control(),
+            })
+            .collect();
+        // What is chosen goes, so it makes room.
+        let long = |s: &str| s.encode_utf16().count();
+        let goes = self.edit.selected_text().map_or(0, long);
+        let has = long(self.edit.text()) - goes;
+        let room = c.max_length.unwrap_or(px_dom::form::MAX_TEXT);
+        let mut room = room.saturating_sub(has);
+        let fits: String = clean
+            .chars()
+            .take_while(|c| match room.checked_sub(c.len_utf16()) {
+                Some(left) => {
+                    room = left;
+                    true
+                }
+                None => false,
+            })
+            .collect();
+        self.edit.set_preedit(None);
+        if fits.is_empty() {
+            return Did::Draw;
+        }
+        self.edit.insert(&fits);
+        self.store(at)
+    }
+
+    /// What an input method is composing.
+    pub fn compose(&mut self, text: Option<String>, at: At<'_>) -> Did {
+        if !self.is_typing() {
+            return Did::Nothing;
+        }
+        self.edit.set_preedit(text);
+        self.keep_caret(at);
+        Did::Draw
+    }
+
+    /// Letters typed at a list go to the option that starts with them.
+    fn type_ahead(&mut self, text: &str, at: At<'_>) -> Did {
+        let Some(c) = self
+            .focused()
+            .filter(|c| matches!(c.kind, Kind::Menu | Kind::List { .. }))
+        else {
+            return Did::Nothing;
+        };
+        let (node, chosen) = (c.node, c.chosen());
+        let now = Instant::now();
+        if self.typed.1.is_none_or(|t| now - t > TYPING_ON) {
+            self.typed.0.clear();
+        }
+        let text: String = text.chars().filter(|c| !c.is_control()).collect();
+        // A space alone opens the menu; one after letters is part of the word.
+        if text.is_empty() || (self.typed.0.is_empty() && text.trim().is_empty()) {
+            return Did::Taken;
+        }
+        self.typed.0.push_str(&text);
+        self.typed.1 = Some(now);
+        let from = self.menu.map_or(chosen, |m| m.at);
+        let to = self
+            .forms
+            .get(node)
+            .and_then(|c| c.choice_like(from, &self.typed.0));
+        self.go_to_choice(node, to, at)
+    }
+
+    /// Move to option `to`: the mark in an open menu, and the choice itself otherwise.
+    fn go_to_choice(&mut self, node: NodeId, to: Option<usize>, at: At<'_>) -> Did {
+        let Some(to) = to else { return Did::Taken };
+        if let Some(m) = &mut self.menu {
+            m.at = Some(to);
+            self.show_marked();
+            return Did::Draw;
+        }
+        let did = self.change(node, at, |f| {
+            f.choose(node, to, false);
+        });
+        self.show_row(node, to, at);
+        did
+    }
+
+    // -- menus and lists ------------------------------------------------------------
+
+    fn open_menu(&mut self, node: NodeId) -> Did {
+        let Some(c) = self.forms.get(node).filter(|c| !c.disabled) else {
+            return Did::Taken;
+        };
+        self.note = None;
+        self.menu = Some(Menu {
+            node,
+            at: c.chosen(),
+            first: 0,
+        });
+        self.show_marked();
+        Did::Draw
+    }
+
+    /// The row of option `i`.
+    fn row_of(c: &Control, i: usize) -> usize {
+        c.rows()
+            .iter()
+            .position(|r| matches!(r, Row::Choice(n, _) if *n == i))
+            .unwrap_or(0)
+    }
+
+    /// How many rows of a menu show.
+    fn shown_rows(c: &Control) -> usize {
+        c.rows().len().clamp(1, MOST_ROWS)
+    }
+
+    /// Scroll the open menu so that its marked option shows.
+    fn show_marked(&mut self) {
+        let Some(m) = &mut self.menu else { return };
+        let Some(c) = self.forms.get(m.node) else {
+            return;
+        };
+        let shown = Self::shown_rows(c);
+        if let Some(at) = m.at {
+            let row = Self::row_of(c, at);
+            m.first = m.first.max((row + 1).saturating_sub(shown)).min(row);
+        }
+        m.first = m.first.min(c.rows().len().saturating_sub(shown));
+    }
+
+    /// Where the open menu is: under its control, or over it when there is more room.
+    fn menu_rect(&self, at: At<'_>) -> Option<(Rect, usize)> {
+        let m = self.menu?;
+        let c = self.forms.get(m.node)?;
+        let frame = at.slot(m.node)?.frame;
+        let view = at.area();
+        let gap = px(3);
+        let below = view.height - frame.y - frame.height - gap - gap;
+        let above = frame.y - gap - gap;
+        let wants = px(ROW) * i32::try_from(Self::shown_rows(c)).unwrap_or(1) + px(2 * ROW_PAD);
+        let up = wants > below && above > below;
+        let room = if up { above } else { below }.max(px(ROW + 2 * ROW_PAD));
+        let rows = ((wants.min(room) - px(2 * ROW_PAD)).to_nearest_px() / ROW).max(1);
+        let height = px(ROW) * rows + px(2 * ROW_PAD);
+        // As wide as the control and a little for what our rows have around them.
+        let width = (frame.width + px(24)).min(view.width - px(8)).max(px(60));
+        let x = (frame.x - px(6)).min(view.width - px(4) - width).max(px(4));
+        let y = if up {
+            frame.y - gap - height
+        } else {
+            frame.y + frame.height + gap
+        };
+        Some((
+            Rect {
+                x,
+                y,
+                width,
+                height,
+            },
+            usize::try_from(rows).unwrap_or(1),
+        ))
+    }
+
+    /// The option of the open menu at a point: `None` outside it.
+    fn menu_choice_at(&self, point: (i32, i32), at: At<'_>) -> Option<Option<usize>> {
+        let (rect, rows) = self.menu_rect(at)?;
+        if !inside(rect, point) {
+            return None;
+        }
+        let m = self.menu?;
+        let c = self.forms.get(m.node)?;
+        let down = (px(point.1) - rect.y - px(ROW_PAD)).to_nearest_px();
+        let row = usize::try_from(down.div_euclid(ROW)).ok();
+        let row = row.filter(|r| *r < rows).map(|r| r + m.first);
+        Some(row.and_then(|r| match c.rows().get(r) {
+            Some(Row::Choice(i, o)) if !o.disabled => Some(*i),
+            _ => None,
+        }))
+    }
+
+    fn take_marked(&mut self, at: At<'_>) -> Did {
+        let Some(m) = self.menu.take() else {
+            return Did::Nothing;
+        };
+        match m.at {
+            Some(i) => self.change(m.node, at, |f| {
+                f.choose(m.node, i, false);
+            }),
+            None => Did::Draw,
+        }
+    }
+
+    /// Scroll a list box so that option `i` shows.
+    fn show_row(&mut self, node: NodeId, i: usize, at: At<'_>) {
+        let (Some(c), Some(slot)) = (self.forms.get(node), at.slot(node)) else {
+            return;
+        };
+        if !matches!(c.kind, Kind::List { .. }) {
+            return;
+        }
+        let height = slot.row_height();
+        let top = height * i32::try_from(Self::row_of(c, i)).unwrap_or(0);
+        let now = self.scrolls.entry(node).or_default();
+        now.1 = now.1.max(top + height - slot.content.height).min(top);
+    }
+
+    /// The option of a list box at a point.
+    fn list_choice_at(&self, node: NodeId, point: (i32, i32), at: At<'_>) -> Option<usize> {
+        let (c, slot) = (self.forms.get(node)?, at.slot(node)?);
+        let scroll = self.scrolls.get(&node).copied().unwrap_or_default().1;
+        let down = px(point.1) - slot.content.y + scroll;
+        let row = usize::try_from(down.to_nearest_px() / slot.row_height().to_nearest_px().max(1));
+        match c.rows().get(row.ok()?) {
+            Some(Row::Choice(i, _)) => Some(*i),
+            _ => None,
+        }
+    }
+
+    // -- the pointer ----------------------------------------------------------------
+
+    /// The control that a point is on, or whose label it is on.
+    #[must_use]
+    pub fn control_at(&self, point: (i32, i32), at: At<'_>) -> Option<NodeId> {
+        self.forms.touched_by(at.node(point)?)
+    }
+
+    /// Whether the pointer at `point` is over text that can be selected in a field.
+    #[must_use]
+    pub fn is_over_text(&self, point: (i32, i32), at: At<'_>) -> bool {
+        self.menu.is_none()
+            && at
+                .node(point)
+                .and_then(|n| self.forms.control_of(n))
+                .and_then(|n| self.forms.get(n))
+                .is_some_and(|c| c.kind.is_text() && !c.disabled)
+    }
+
+    /// Whether an open menu is under the pointer, which nothing below it gets then.
+    #[must_use]
+    pub fn covers(&self, point: (i32, i32), at: At<'_>) -> bool {
+        self.menu_rect(at).is_some_and(|(r, _)| inside(r, point))
+    }
+
+    /// The byte of the text of the focused field at a point.
+    fn byte_at(&self, slot: &Slot, point: (i32, i32)) -> usize {
+        let Some(c) = self.field() else { return 0 };
+        let text = slot.text(c, None);
+        let (x, y) = slot.origin(&text);
+        let scroll = self.scrolls.get(&c.node).copied().unwrap_or_default();
+        let at = text.byte_at(px(point.0) - x + scroll.0, px(point.1) - y + scroll.1);
+        if is_hidden(c.kind) {
+            unmasked(&c.value, at)
+        } else {
+            at
+        }
+    }
+
+    /// The primary button went down.
+    pub fn press(&mut self, point: (i32, i32), mods: Modifiers, at: At<'_>) -> Did {
+        self.held = None;
+        if self.menu.is_some() {
+            return match self.menu_choice_at(point, at) {
+                Some(Some(i)) => {
+                    if let Some(m) = &mut self.menu {
+                        m.at = Some(i);
+                    }
+                    self.take_marked(at)
+                }
+                // Between options.
+                Some(None) => Did::Taken,
+                None => {
+                    self.menu = None;
+                    Did::Draw
+                }
+            };
+        }
+        let now = Instant::now();
+        let near = |a: (i32, i32)| (a.0 - point.0).abs() <= 3 && (a.1 - point.1).abs() <= 3;
+        let times = match self.last {
+            Some((p, t, n)) if near(p) && now - t <= DOUBLE => n + 1,
+            _ => 1,
+        };
+        self.last = Some((point, now, times));
+
+        let node = at.node(point);
+        let on = node.and_then(|n| self.forms.control_of(n));
+        let Some(c) = on.and_then(|n| self.forms.get(n)) else {
+            // A label's control is pressed with it, when it is let go.
+            let label = node
+                .filter(|n| at.laid.href(*n).is_none())
+                .and_then(|n| self.forms.touched_by(n));
+            if let Some(to) = label {
+                self.held = Some(Held::Press(to));
+                return Did::Taken;
+            }
+            let had = self.note.take().is_some();
+            // A press on nothing in particular takes the keyboard back to the page.
+            let moved = self.focus_on(None, false);
+            return match (moved, had) {
+                (true, _) => Did::Restyle,
+                (false, true) => Did::Draw,
+                (false, false) => Did::Nothing,
+            };
+        };
+        if c.disabled {
+            return Did::Taken;
+        }
+        let (node, kind) = (c.node, c.kind);
+        let noted = self.note.take().is_some();
+        let moved = self.focus_on(Some(node), false);
+        let did = match kind {
+            Kind::Text(_) | Kind::Area { .. } => {
+                if let Some(slot) = at.slot(node) {
+                    let byte = self.byte_at(&slot, point);
+                    match times {
+                        1 => self.edit.place(byte, mods.shift && !moved),
+                        2 => self.edit.select_word(byte),
+                        _ => self.select_line(&slot, byte),
+                    }
+                    if times == 1 {
+                        self.held = Some(Held::Text(node));
+                    }
+                    self.keep_caret(at);
+                }
+                Did::Draw
+            }
+            Kind::Menu => self.open_menu(node),
+            Kind::List { .. } => match self.list_choice_at(node, point, at) {
+                Some(i) => self.change(node, at, |f| {
+                    f.choose(node, i, mods.ctrl);
+                }),
+                None => Did::Taken,
+            },
+            Kind::Range => {
+                self.held = Some(Held::Range(node));
+                self.slide(node, point, at)
+            }
+            _ => {
+                self.held = Some(Held::Press(node));
+                Did::Taken
+            }
+        };
+        match did {
+            _ if moved => Did::Restyle,
+            Did::Taken if noted => Did::Draw,
+            did => did,
+        }
+    }
+
+    fn slide(&mut self, node: NodeId, point: (i32, i32), at: At<'_>) -> Did {
+        let Some(slot) = at.slot(node) else {
+            return Did::Taken;
+        };
+        let to = control::range_at(&slot, px(point.0));
+        self.change(node, at, |f| {
+            if let Some(c) = f.get_mut(node) {
+                c.slide_to(to);
+            }
+        })
+    }
+
+    /// Select the line on the screen that byte `at` is on.
+    fn select_line(&mut self, slot: &Slot, at: usize) {
+        let Some(c) = self.field() else { return };
+        if !matches!(c.kind, Kind::Area { .. }) {
+            self.edit.select_all();
+            return;
+        }
+        let text = slot.text(c, None);
+        if let Some(l) = text.lines.get(text.line_of(at)) {
+            self.edit.place(l.start, false);
+            self.edit.place(l.end, true);
+        }
+    }
+
+    /// The pointer moved.
+    pub fn drag(&mut self, point: (i32, i32), at: At<'_>) -> Did {
+        if self.menu.is_some() {
+            let to = self.menu_choice_at(point, at).flatten();
+            return match &mut self.menu {
+                Some(m) if to.is_some() && m.at != to => {
+                    m.at = to;
+                    Did::Draw
+                }
+                _ => Did::Taken,
+            };
+        }
+        match self.held {
+            Some(Held::Text(node)) => {
+                let Some(slot) = at.slot(node) else {
+                    return Did::Taken;
+                };
+                let byte = self.byte_at(&slot, point);
+                self.edit.place(byte, true);
+                self.keep_caret(at);
+                Did::Draw
+            }
+            Some(Held::Range(node)) => self.slide(node, point, at),
+            Some(Held::Press(_)) | None => Did::Nothing,
+        }
+    }
+
+    /// The primary button was let go.
+    pub fn release(&mut self, point: (i32, i32), at: At<'_>) -> Did {
+        match self.held.take() {
+            Some(Held::Press(node)) if self.control_at(point, at) == Some(node) => {
+                let direct = at.node(point).and_then(|n| self.forms.control_of(n)) == Some(node);
+                let pressed = at.slot(node).map_or((0, 0), |s| {
+                    (
+                        point.0 - s.content.x.to_nearest_px(),
+                        point.1 - s.content.y.to_nearest_px(),
+                    )
+                });
+                self.activate(node, pressed, direct, at)
+            }
+            Some(_) => Did::Taken,
+            None => Did::Nothing,
+        }
+    }
+
+    /// The wheel over a list or a page of text that scrolls. `None` when there is
+    /// nothing of it left to scroll that way.
+    pub fn wheel(&mut self, point: (i32, i32), by: i32, at: At<'_>) -> Option<Did> {
+        if let Some(m) = &mut self.menu {
+            let c = self.forms.get(m.node)?;
+            let most = c.rows().len().saturating_sub(Self::shown_rows(c));
+            let rows = usize::try_from((by.abs() + ROW - 1) / ROW).unwrap_or(1);
+            m.first = if by > 0 {
+                (m.first + rows).min(most)
+            } else {
+                m.first.saturating_sub(rows)
+            };
+            return Some(Did::Draw);
+        }
+        let node = self.forms.control_of(at.node(point)?)?;
+        let (c, slot) = (self.forms.get(node)?, at.slot(node)?);
+        let whole = match c.kind {
+            Kind::Area { .. } => slot.text(c, None).height(),
+            Kind::List { .. } => {
+                slot.row_height() * i32::try_from(c.rows().len()).unwrap_or(i32::MAX)
+            }
+            _ => return None,
+        };
+        let most = (whole - slot.content.height).max(Au(0));
+        let now = self.scrolls.entry(node).or_default();
+        let to = (now.1 + px(by)).min(most).max(Au(0));
+        if to == now.1 {
+            return None;
+        }
+        now.1 = to;
+        Some(Did::Draw)
+    }
+
+    // -- the keyboard ---------------------------------------------------------------
+
+    /// What pressing the control `node` does.
+    fn activate(&mut self, node: NodeId, at_px: (i32, i32), direct: bool, at: At<'_>) -> Did {
+        let Some(c) = self.forms.get(node).filter(|c| !c.disabled) else {
+            return Did::Taken;
+        };
+        let (kind, form) = (c.kind, c.form);
+        match kind {
+            Kind::Checkbox | Kind::Radio => {
+                let moved = self.focus_on(Some(node), false);
+                match self.change(node, at, |f| {
+                    f.toggle(node);
+                }) {
+                    _ if moved => Did::Restyle,
+                    did => did,
+                }
+            }
+            Kind::Submit | Kind::Image => match form {
+                Some(f) => self.send(f, Some(node), at_px),
+                None => Did::Taken,
+            },
+            Kind::Reset => {
+                if let Some(f) = form {
+                    self.forms.reset(f);
+                    self.scrolls.clear();
+                    self.note = None;
+                }
+                Did::Restyle
+            }
+            // Through its label.
+            _ if !direct => {
+                if self.focus_on(Some(node), kind.is_text()) {
+                    Did::Restyle
+                } else {
+                    Did::Taken
+                }
+            }
+            _ => Did::Taken,
+        }
+    }
+
+    fn send(&mut self, form: NodeId, button: Option<NodeId>, at: (i32, i32)) -> Did {
+        if let Some(problem) = self.forms.problem(form, button) {
+            let node = problem.node;
+            self.focus_on(Some(node), true);
+            self.note = Some(problem);
+            return Did::Restyle;
+        }
+        self.note = None;
+        match self.forms.submission(form, button, at) {
+            Some(s) => Did::Send(s),
+            None => Did::Taken,
+        }
+    }
+
+    /// Enter in a field.
+    fn enter(&mut self, node: NodeId) -> Did {
+        let Some(button) = self.forms.on_enter(node) else {
+            return Did::Taken;
+        };
+        match self.forms.get(node).and_then(|c| c.form) {
+            Some(form) => self.send(form, button, (0, 0)),
+            None => Did::Taken,
+        }
+    }
+
+    pub fn key(&mut self, k: KeyEvent, primary: PrimaryModifier, at: At<'_>) -> Did {
+        let m = k.mods;
+        let plain = !m.ctrl && !m.alt && !m.meta;
+        if self.menu.is_some() {
+            return self.key_in_menu(k, at);
+        }
+        if k.key == Key::Tab && plain {
+            return self.tab(m.shift, at);
+        }
+        let Some(focus) = self.focus else {
+            return Did::Nothing;
+        };
+        let node = focus.node;
+        if k.key == Key::Escape && plain {
+            if self.note.take().is_some() {
+                return Did::Draw;
+            }
+            self.focus_on(None, false);
+            return Did::Restyle;
+        }
+        let Some((kind, disabled)) = self.forms.get(node).map(|c| (c.kind, c.disabled)) else {
+            // A link, or something else that Tab stops at.
+            return match (k.key, at.laid.href(node)) {
+                (Key::Enter, Some(h)) if !m.alt => Did::Follow(h.to_string()),
+                _ => Did::Nothing,
+            };
+        };
+        if disabled {
+            return Did::Nothing;
+        }
+        match kind {
+            Kind::Text(_) | Kind::Area { .. } => self.key_in_text(k, primary, at),
+            _ if m.ctrl || m.meta => Did::Nothing,
+            Kind::Checkbox | Kind::Radio if k.key == Key::Char(' ') => {
+                self.activate(node, (0, 0), true, at)
+            }
+            Kind::Radio if matches!(k.key, Key::Up | Key::Left | Key::Down | Key::Right) => {
+                self.next_radio(node, matches!(k.key, Key::Down | Key::Right), at)
+            }
+            Kind::Checkbox | Kind::Radio | Kind::Range if k.key == Key::Enter => self.enter(node),
+            Kind::Range => {
+                let by = match k.key {
+                    Key::Right | Key::Up => 1,
+                    Key::Left | Key::Down => -1,
+                    Key::PageUp => 10,
+                    Key::PageDown => -10,
+                    Key::Home => i32::MIN / 2,
+                    Key::End => i32::MAX / 2,
+                    _ => return Did::Nothing,
+                };
+                self.change(node, at, |f| {
+                    if let Some(c) = f.get_mut(node) {
+                        c.step_by(by);
+                    }
+                })
+            }
+            Kind::Menu | Kind::List { .. } => self.key_in_choice(k, node, kind, at),
+            Kind::Submit | Kind::Reset | Kind::Button | Kind::Image
+                if matches!(k.key, Key::Enter | Key::Char(' ')) =>
+            {
+                self.activate(node, (0, 0), true, at)
+            }
+            _ => Did::Nothing,
+        }
+    }
+
+    fn next_radio(&mut self, node: NodeId, on: bool, at: At<'_>) -> Did {
+        let group: Vec<NodeId> = self
+            .forms
+            .group_of(node)
+            .into_iter()
+            .filter(|n| self.forms.get(*n).is_some_and(|c| !c.disabled) && at.laid.is_stop(*n))
+            .collect();
+        let Some(here) = group.iter().position(|n| *n == node) else {
+            return Did::Taken;
+        };
+        let step = if on { 1 } else { group.len() - 1 };
+        let Some(to) = group.get((here + step) % group.len()).copied() else {
+            return Did::Taken;
+        };
+        self.forms.toggle(to);
+        self.focus_on(Some(to), true);
+        Did::Restyle
+    }
+
+    /// Keys at a menu that is closed, and at a list.
+    fn key_in_choice(&mut self, k: KeyEvent, node: NodeId, kind: Kind, at: At<'_>) -> Did {
+        let menu = kind == Kind::Menu;
+        let opens = matches!(k.key, Key::Char(' ') | Key::Enter | Key::F(4))
+            || (k.mods.alt && matches!(k.key, Key::Down | Key::Up));
+        if menu && opens {
+            // A space inside a word being typed goes on with the word.
+            if k.key == Key::Char(' ')
+                && !self.typed.0.is_empty()
+                && self.typed.1.is_some_and(|t| t.elapsed() < TYPING_ON)
+            {
+                return Did::Taken;
+            }
+            return self.open_menu(node);
+        }
+        if k.key == Key::Enter {
+            return self.enter(node);
+        }
+        let Some(by) = steps(k.key) else {
+            return Did::Nothing;
+        };
+        let to = self
+            .forms
+            .get(node)
+            .and_then(|c| choice_after(c, c.chosen(), by));
+        self.go_to_choice(node, to, at)
+    }
+
+    fn key_in_menu(&mut self, k: KeyEvent, at: At<'_>) -> Did {
+        let Some(m) = self.menu else {
+            return Did::Nothing;
+        };
+        match k.key {
+            Key::Escape => {
+                self.menu = None;
+                Did::Draw
+            }
+            Key::Enter | Key::Tab => self.take_marked(at),
+            Key::Up | Key::Down if k.mods.alt => self.take_marked(at),
+            Key::Char(' ') if self.typed.0.is_empty() => self.take_marked(at),
+            key => {
+                let Some(by) = steps(key) else {
+                    // Nothing else gets through to the page behind it.
+                    return Did::Taken;
+                };
+                let to = self
+                    .forms
+                    .get(m.node)
+                    .and_then(|c| choice_after(c, m.at, by));
+                self.go_to_choice(m.node, to, at)
+            }
+        }
+    }
+
+    fn key_in_text(&mut self, k: KeyEvent, primary: PrimaryModifier, at: At<'_>) -> Did {
+        let Some(c) = self.field() else {
+            return Did::Nothing;
+        };
+        let (node, kind, writable) = (c.node, c.kind, c.is_writable());
+        let many = matches!(kind, Kind::Area { .. });
+        let m = k.mods;
+        let bare = !m.ctrl && !m.alt && !m.meta;
+        match k.key {
+            Key::Enter if many && bare => return self.insert("\n", at),
+            Key::Enter => return self.enter(node),
+            Key::Up | Key::Down if kind == Kind::Text(TextKind::Number) && bare => {
+                let by = if k.key == Key::Up { 1 } else { -1 };
+                let did = self.change(node, at, |f| {
+                    if let Some(c) = f.get_mut(node) {
+                        c.step_by(by);
+                    }
+                });
+                let value = self.field().map(|c| c.value.clone()).unwrap_or_default();
+                self.edit = TextEdit::new(&value);
+                return did;
+            }
+            Key::Up | Key::Down | Key::PageUp | Key::PageDown | Key::Home | Key::End
+                if many && !m.meta && !(m.ctrl && matches!(k.key, Key::Home | Key::End)) =>
+            {
+                return self.move_by_lines(k, node, at);
+            }
+            Key::PageUp | Key::PageDown => return Did::Nothing,
+            _ => {}
+        }
+        let edits = matches!(k.key, Key::Backspace | Key::Delete)
+            || (m.primary(primary) && matches!(k.key, Key::Char('x' | 'v' | 'z' | 'Z' | 'y')));
+        if edits && !writable {
+            return Did::Taken;
+        }
+        // What is hidden is not handed out either.
+        if is_hidden(kind) && m.primary(primary) && matches!(k.key, Key::Char('c' | 'x')) {
+            return Did::Taken;
+        }
+        match self.edit.key(k, primary) {
+            edit::Did::Moved => {
+                self.keep_caret(at);
+                Did::Draw
+            }
+            edit::Did::Changed => self.store(at),
+            edit::Did::Copy(t) => Did::Copy(t),
+            edit::Did::Cut(t) => {
+                self.store(at);
+                Did::Copy(t)
+            }
+            edit::Did::Paste => Did::Paste,
+            // A letter: it comes again as text. Shortcuts are not ours.
+            edit::Did::Nothing if bare => Did::Taken,
+            edit::Did::Nothing => Did::Nothing,
+        }
+    }
+
+    /// Up, down, and the ends of a line, in text of several lines.
+    fn move_by_lines(&mut self, k: KeyEvent, node: NodeId, at: At<'_>) -> Did {
+        let (Some(c), Some(slot)) = (self.forms.get(node), at.slot(node)) else {
+            return Did::Taken;
+        };
+        let text = slot.text(c, None);
+        let (x, line) = text.caret(self.edit.cursor());
+        let shown = slot.content.height.to_nearest_px() / text.line_height.to_nearest_px().max(1);
+        let page = shown.max(2) - 1;
+        let go = |by: i32| {
+            let to = i32::try_from(line).unwrap_or(0) + by;
+            if to < 0 {
+                return 0;
+            }
+            match usize::try_from(to) {
+                Ok(n) if n < text.lines.len() => {
+                    text.byte_at(x, text.line_height * to + text.line_height / 2)
+                }
+                _ => c.value.len(),
+            }
+        };
+        let to = match k.key {
+            Key::Up => go(-1),
+            Key::Down => go(1),
+            Key::PageUp => go(-page),
+            Key::PageDown => go(page),
+            Key::Home => text.lines.get(line).map_or(0, |l| l.start),
+            _ => text
+                .lines
+                .get(line)
+                .map_or(0, px_layout::control::FieldLine::last),
+        };
+        self.edit.place(to, k.mods.shift);
+        self.keep_caret(at);
+        Did::Draw
+    }
+
+    // -- drawing --------------------------------------------------------------------
+
+    /// Draw the inside of a control.
+    pub fn draw(&self, list: &mut DisplayList, slot: &Slot, active: bool) {
+        let Some(c) = self.forms.get(slot.node) else {
+            return;
+        };
+        let mut look = Look {
+            scroll: self.scrolls.get(&slot.node).copied().unwrap_or_default(),
+            ..Look::default()
+        };
+        if active && self.focus.is_some_and(|f| f.node == slot.node) && c.kind.is_text() {
+            let (shown, caret) = self.edit.visible_text();
+            look.shown = Some(shown);
+            look.composing = self.edit.preedit_range();
+            look.chosen = self.edit.selection().filter(|_| look.composing.is_none());
+            look.caret = (look.chosen.is_none() && c.is_writable()).then_some(caret);
+        }
+        control::draw(list, slot, c, &look);
+    }
+
+    /// Draw what is over the page: an open menu, or what is wrong with a form.
+    pub fn draw_over(
+        &self,
+        list: &mut DisplayList,
+        laid: &Laid,
+        scroll: &Positions,
+        view: (i32, i32),
+    ) {
+        let at = At { laid, scroll, view };
+        if let Some(m) = self.menu
+            && let (Some((rect, _)), Some(slot), Some(c)) =
+                (self.menu_rect(at), at.slot(m.node), self.forms.get(m.node))
+        {
+            control::draw_menu(list, rect, &slot, c, m.first, m.at);
+        }
+        if let Some(p) = &self.note
+            && let Some(slot) = at.slot(p.node)
+        {
+            control::draw_note(list, &slot, at.area(), &p.text);
+        }
+    }
+
+    /// What is said to be wrong with the form, and about which control.
+    #[must_use]
+    pub fn note(&self) -> Option<&Problem> {
+        self.note.as_ref()
+    }
+
+    /// Something outside the page was pressed.
+    pub fn close_menu(&mut self) -> bool {
+        self.menu.take().is_some()
+    }
+
+    /// Whether a menu is open.
+    #[must_use]
+    pub fn has_menu(&self) -> bool {
+        self.menu.is_some()
+    }
+}
+
+fn inside(r: Rect, (x, y): (i32, i32)) -> bool {
+    let (x, y) = (px(x), px(y));
+    x >= r.x && x < r.x + r.width && y >= r.y && y < r.y + r.height
+}
+
+/// How many options a key goes on or back; the ends are the extremes.
+fn steps(key: Key) -> Option<i32> {
+    Some(match key {
+        Key::Down | Key::Right => 1,
+        Key::Up | Key::Left => -1,
+        Key::PageDown => 10,
+        Key::PageUp => -10,
+        Key::End => i32::MIN,
+        Key::Home => i32::MAX,
+        _ => return None,
+    })
+}
+
+/// The option that [`steps`] leads to.
+fn choice_after(c: &Control, from: Option<usize>, by: i32) -> Option<usize> {
+    match by {
+        i32::MAX => c.choice_from(None, 1),
+        i32::MIN => c.choice_from(Some(c.choices.len()), -1),
+        by => c.choice_from(from, by),
+    }
+}

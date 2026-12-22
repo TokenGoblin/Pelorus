@@ -25,14 +25,17 @@ use px_ui::{Chrome, PlatformConfig};
 use std::sync::Arc;
 use std::time::Duration;
 
+use px_dom::form::{Send, Submission};
 use px_layout::scroll::{Positions, SpaceId};
+use px_net::browse::{Ask, Post, Source};
 use px_net::transport::Cancel;
 use px_paint::scene::Bar;
 
 use crate::fonts::{ChromeFont, LayoutFonts};
+use crate::forms::{At, Did, Filling};
 use crate::loads::{Loads, Step};
 use crate::nav::{self, Loaded, Location, Target};
-use crate::page::{self, Laid, Resources};
+use crate::page::{self, Laid, Resources, px_of};
 use crate::web::Net;
 
 /// Pixels per wheel detent, and per arrow-key press.
@@ -47,6 +50,10 @@ struct Entry {
     /// The document this entry shows. Entries that differ only in their fragment
     /// share one, so moving between them scrolls and loads nothing.
     doc: u64,
+    /// The form this page is the answer to.
+    post: Option<Arc<Post>>,
+    /// The reader has been told that loading it again sends the form again.
+    warned: bool,
 }
 
 struct Doc {
@@ -61,6 +68,13 @@ struct Doc {
     title: String,
     /// What the keyboard scrolls: what the reader last clicked in.
     keys: Option<SpaceId>,
+    /// The controls as the reader left them, once the page has been laid out.
+    filling: Option<Filling>,
+    /// For a web page: what its links and forms go out with.
+    from: Option<Arc<Source>>,
+    /// It can be put aside and shown again as it is: all of it is here, and its site
+    /// did not ask for it to be forgotten.
+    keeps: bool,
 }
 
 /// A scrollbar's thumb being dragged.
@@ -75,7 +89,33 @@ struct TabState {
     history: Vec<Entry>,
     pos: usize,
     doc: Doc,
+    /// Pages of the history that were left as they were, the last one last.
+    kept: Vec<Doc>,
     loading: Option<Loading>,
+}
+
+/// How many pages of a tab are put aside as they are.
+const KEPT: usize = 5;
+
+/// Somewhere to go, and what with.
+struct Trip {
+    at: Target,
+    /// The reader asked for it by address, and not through a page.
+    typed: bool,
+    /// It is a form being sent.
+    form: bool,
+    post: Option<Arc<Post>>,
+}
+
+impl Trip {
+    fn new(at: Target, typed: bool) -> Trip {
+        Trip {
+            at,
+            typed,
+            form: false,
+            post: None,
+        }
+    }
 }
 
 /// A web page on its way into a tab.
@@ -136,6 +176,20 @@ impl TabState {
         }
     }
 
+    /// Show `doc`, putting aside what was there if the history can come back to it.
+    fn show_doc(&mut self, doc: Doc) {
+        let old = std::mem::replace(&mut self.doc, doc);
+        let wanted = self.history.iter().any(|e| e.doc == old.id);
+        if old.id != self.doc.id && old.keeps && wanted {
+            self.kept.push(old);
+        }
+        let (now, history) = (self.doc.id, &self.history);
+        self.kept
+            .retain(|d| d.id != now && history.iter().any(|e| e.doc == d.id));
+        let over = self.kept.len().saturating_sub(KEPT);
+        self.kept.drain(..over);
+    }
+
     /// Make `entry` the current history entry, in place of the one that is or after
     /// it, dropping what was ahead.
     fn put(&mut self, entry: Entry, replace: bool) {
@@ -153,14 +207,17 @@ impl TabState {
             let end = Target::web(&u).loc;
             for e in self.history.iter_mut().filter(|e| e.doc == id) {
                 e.at.loc = end.clone();
+                e.post = e.post.take().filter(|_| page.posted);
             }
         }
-        self.doc = Doc {
+        self.show_doc(Doc {
             id,
             source: page.source,
             res: page.res,
+            from: page.from,
+            keeps: !page.failed && !page.no_store,
             ..blank_doc()
-        };
+        });
     }
 
     /// Take in a step of the load this tab is waiting for.
@@ -168,10 +225,13 @@ impl TabState {
         let Some(mut loading) = self.loading.take() else {
             return;
         };
+        // Until the rest of it has come it cannot be put aside.
+        let whole = |t: &mut TabState, more: bool, keeps: bool| t.doc.keeps = keeps && !more;
         let (page, more) = match step {
             Step::Page(p) => (p, true),
             Step::Done(p) => (p, false),
         };
+        let keeps = !page.failed && !page.no_store;
         match std::mem::replace(&mut loading.goal, Goal::Finish) {
             Goal::Go { entry, replace, .. } => {
                 let seek = entry.at.fragment.clone();
@@ -192,6 +252,7 @@ impl TabState {
             }
             Goal::Finish => {}
         }
+        whole(self, more, keeps);
         if more {
             self.loading = Some(loading);
         }
@@ -219,6 +280,9 @@ fn blank_doc() -> Doc {
         laid: None,
         title: String::new(),
         keys: None,
+        filling: None,
+        from: None,
+        keeps: false,
     }
 }
 
@@ -232,6 +296,11 @@ pub struct Shell {
     next_doc: u64,
     /// The link under the pointer, as a document-space href.
     hover: Option<String>,
+    shape: CursorShape,
+    /// Letters typed go into a field of the page.
+    typing: bool,
+    /// Something to tell the reader about the page, until they do anything.
+    words: Option<String>,
     /// The href a primary press started on; a release on the same one follows it.
     pressed: Option<String>,
     drag: Option<Drag>,
@@ -263,6 +332,9 @@ impl Shell {
             next_id: 1,
             next_doc: 1,
             hover: None,
+            shape: CursorShape::Default,
+            typing: false,
+            words: None,
             pressed: None,
             drag: None,
             loads: Loads::new(Arc::clone(&net)),
@@ -346,6 +418,16 @@ impl Shell {
             .collect()
     }
 
+    /// What the reader has filled in of the active page, once it has been drawn.
+    pub fn filling(&self) -> Option<&Filling> {
+        self.tabs.get(self.active)?.doc.filling.as_ref()
+    }
+
+    /// What the reader is being told about the page.
+    pub fn words(&self) -> Option<&str> {
+        self.words.as_deref()
+    }
+
     pub fn set_scroll(&mut self, y: i32) {
         self.scroll_to(y);
     }
@@ -387,6 +469,8 @@ impl Shell {
             at,
             scroll: Positions::default(),
             doc,
+            post: None,
+            warned: false,
         }
     }
 
@@ -399,6 +483,7 @@ impl Shell {
             history: vec![entry],
             pos: 0,
             doc: blank_doc(),
+            kept: Vec::new(),
             loading: None,
         });
         self.active = self.tabs.len() - 1;
@@ -411,15 +496,17 @@ impl Shell {
     /// Go to `at` in the active tab (HTML "navigate"): within the page already
     /// shown when only the fragment differs, by loading it otherwise. Going to
     /// the very address shown replaces its history entry and does not add one.
-    /// `typed` when the reader gave the address, and not a page's link.
-    fn navigate(&mut self, at: Target, typed: bool) {
-        let mut entry = self.new_entry(at);
+    fn navigate(&mut self, trip: Trip) {
+        let typed = trip.typed;
+        let mut entry = self.new_entry(trip.at);
+        entry.post = trip.post;
         let Some(t) = self.tabs.get_mut(self.active) else {
             return;
         };
         let here = t.history.get(t.pos);
         let replace = here.is_some_and(|e| e.at == entry.at);
         let same_document = entry.at.fragment.is_some()
+            && entry.post.is_none()
             && here.is_some_and(|e| e.at.loc == entry.at.loc && e.doc == t.doc.id);
         if same_document {
             // A page on its way back into the history may not find its place there.
@@ -433,15 +520,32 @@ impl Shell {
                 t.give_up();
             }
             entry.doc = t.doc.id;
+            entry.post = t.history.get(t.pos).and_then(|e| e.post.clone());
             entry.scroll = t.scroll();
             t.doc.seek = entry.at.fragment.clone();
             t.put(entry, replace);
         } else {
+            // A second press while a form is on its way does not send it twice.
+            if let Some(Loading {
+                goal: Goal::Go { entry: other, .. },
+                ..
+            }) = &t.loading
+                && entry.post.is_some()
+                && (&other.at, &other.post) == (&entry.at, &entry.post)
+            {
+                return;
+            }
             t.give_up();
             if let Location::Web(url) = &entry.at.loc {
                 let cancel = Cancel::default();
+                let ask = Ask {
+                    url: url.clone(),
+                    post: entry.post.clone(),
+                    from: t.doc.from.clone().filter(|_| !typed),
+                    form: trip.form,
+                };
                 t.loading = Some(Loading {
-                    id: self.loads.start(url, &cancel),
+                    id: self.loads.start(ask, &cancel),
                     cancel,
                     goal: Goal::Go {
                         entry,
@@ -492,15 +596,41 @@ impl Shell {
         };
         t.give_up();
         t.doc.seek = None;
-        let Some(entry) = t.history.get(to) else {
+        let here = t.pos;
+        let Some(entry) = t.history.get_mut(to) else {
             return;
         };
-        if to != t.pos && entry.doc == t.doc.id {
+        let kept = t.kept.iter().position(|d| d.id == entry.doc);
+        if to != here && entry.doc == t.doc.id {
             t.pos = to;
+        } else if let (true, Some(i)) = (to != here, kept) {
+            let doc = t.kept.remove(i);
+            t.pos = to;
+            t.show_doc(doc);
+        } else if entry.post.is_some() && (!entry.warned || to != here) {
+            // Loading it is sending the form again, which only the reader can want.
+            entry.warned = true;
+            let words = "This page is the answer to a form you sent. \
+                         Reload to send the form again.";
+            if to == here && t.doc.id == entry.doc && t.doc.from.is_some() {
+                self.words = Some(words.to_string());
+            } else {
+                let page = Loaded {
+                    failed: true,
+                    ..Loaded::plain(px_pages::error_page(&entry.at.loc.fallback_title(), words))
+                };
+                t.pos = to;
+                t.set_page(page);
+            }
         } else if let Location::Web(url) = &entry.at.loc {
+            entry.warned = false;
             let cancel = Cancel::default();
+            let ask = Ask {
+                post: entry.post.clone(),
+                ..Ask::for_url(url)
+            };
             t.loading = Some(Loading {
-                id: self.loads.start(url, &cancel),
+                id: self.loads.start(ask, &cancel),
                 cancel,
                 goal: Goal::Return { to },
             });
@@ -572,15 +702,15 @@ impl Shell {
                 }
             }
             AppRequest::Navigate(text) => match Target::from_address(&text) {
-                Ok(at) => self.navigate(at, true),
+                Ok(at) => self.navigate(Trip::new(at, true)),
                 Err(msg) => {
                     // Show the reason in this tab, outside its history.
                     if let Some(t) = self.tabs.get_mut(self.active) {
                         t.give_up();
-                        t.doc = Doc {
+                        t.show_doc(Doc {
                             source: nav::error_page(&msg),
                             ..blank_doc()
-                        };
+                        });
                     }
                 }
             },
@@ -699,9 +829,17 @@ impl Shell {
         for r in reqs {
             self.apply(r);
         }
+        if matches!(ev, Event::Key(_) | Event::Pointer(_)) && !self.is_idle_move(&ev) {
+            self.words = None;
+        }
         if page_owns {
             self.page_event(window, &ev);
+        } else if matches!(&ev, Event::Pointer(p) if matches!(p.kind, PointerKind::Down(_)))
+            && self.fill(|f, _| f.close_menu()) == Some(true)
+        {
+            window.request_redraw();
         }
+        self.tell_input_method(window);
         if matches!(ev, Event::Resize(_)) {
             self.scroll_with(|_, _, _| {});
         }
@@ -714,13 +852,163 @@ impl Shell {
         }
     }
 
+    /// The pointer moving with nothing pressed.
+    fn is_idle_move(&self, ev: &Event) -> bool {
+        matches!(ev, Event::Pointer(p) if matches!(p.kind, PointerKind::Move | PointerKind::Leave))
+    }
+
+    /// Run `f` on what the reader has filled in of the active page, once it is laid out.
+    fn fill<R>(&mut self, f: impl FnOnce(&mut Filling, At<'_>) -> R) -> Option<R> {
+        self.ensure_layout();
+        let view = self.view_size();
+        let t = self.tabs.get_mut(self.active)?;
+        let scroll = t.scroll();
+        let (laid, filling) = (t.doc.laid.as_ref()?, t.doc.filling.as_mut()?);
+        let at = At {
+            laid,
+            scroll: &scroll,
+            view,
+        };
+        Some(f(filling, at))
+    }
+
+    /// As [`Shell::fill`], and do what `f` left to do. Returns whether the event was for
+    /// the page's controls.
+    fn fill_in(
+        &mut self,
+        window: &mut dyn PlatformWindow,
+        f: impl FnOnce(&mut Filling, At<'_>) -> Did,
+    ) -> bool {
+        let Some((did, before, after)) = self.fill(|filling, at| {
+            let before = filling.focus();
+            let did = f(filling, at);
+            (did, before, filling.focus())
+        }) else {
+            return false;
+        };
+        match did {
+            Did::Nothing => return false,
+            Did::Taken => {}
+            Did::Draw => window.request_redraw(),
+            Did::Restyle => {
+                if let Some(t) = self.tabs.get_mut(self.active) {
+                    t.doc.laid = None;
+                }
+                window.request_redraw();
+            }
+            Did::Follow(href) => {
+                if let Some(at) = self.link_target(&href) {
+                    self.navigate(Trip::new(at, false));
+                }
+            }
+            Did::Send(s) => self.submit(s),
+            Did::Copy(text) => window.clipboard_write(&text),
+            Did::Paste => window.clipboard_request_read(),
+        }
+        if before != after
+            && let Some(f) = after.filter(|f| f.visible)
+        {
+            self.scroll_with(|laid, at, view| laid.reveal(f.node, at, view));
+        }
+        true
+    }
+
+    /// Go where a form goes (HTML "form submission algorithm", from step 12 on).
+    fn submit(&mut self, s: Submission) {
+        let Some(t) = self.tabs.get(self.active) else {
+            return;
+        };
+        let to = if s.action.is_empty() {
+            t.at().map(|at| Target::from(at.loc.clone()))
+        } else {
+            self.link_target(&s.action)
+        };
+        let Some(mut at) = to else { return };
+        let mut post = None;
+        if let Location::Web(url) = &mut at.loc {
+            match s.send {
+                Send::Get { query } => {
+                    let end = url.find('?').unwrap_or(url.len());
+                    url.truncate(end);
+                    url.push('?');
+                    url.push_str(&query);
+                }
+                Send::Post { content_type, body } => {
+                    post = Some(Arc::new(Post { content_type, body }));
+                }
+            }
+        }
+        self.navigate(Trip {
+            at,
+            typed: false,
+            form: true,
+            post,
+        });
+    }
+
+    /// Whether what the reader types goes to the page.
+    fn is_active(&self) -> bool {
+        self.chrome.window_focused() && !self.chrome.has_keyboard_focus()
+    }
+
+    /// Tell the window whether text is being typed, and where.
+    fn tell_input_method(&mut self, window: &mut dyn PlatformWindow) {
+        let caret = if self.is_active() {
+            self.fill(|f, at| {
+                f.is_typing()
+                    .then(|| f.caret_rect(at))
+                    .flatten()
+                    .map(|r| Rect::new(px_of(r.x), px_of(r.y), 1, px_of(r.height)))
+            })
+            .flatten()
+        } else {
+            None
+        };
+        let typing = caret.is_some();
+        // The address bar speaks for itself while it is the one typed in.
+        if typing != self.typing && (typing || !self.chrome.has_keyboard_focus()) {
+            window.set_ime_allowed(typing);
+        }
+        self.typing = typing;
+        if let Some(c) = caret {
+            let v = self.view();
+            window.set_ime_cursor_area(Rect::new(v.x + c.x, v.y + c.y, c.w, c.h));
+        }
+    }
+
+    /// Text for a field of the page.
+    fn text_event(&mut self, window: &mut dyn PlatformWindow, ev: &Event) {
+        self.fill_in(window, |f, at| match ev {
+            Event::Text(s) | Event::Clipboard(s) => f.insert(s, at),
+            Event::Preedit(p) => f.compose(p.as_ref().map(|p| p.text.clone()), at),
+            _ => Did::Nothing,
+        });
+    }
+
     fn page_event(&mut self, window: &mut dyn PlatformWindow, ev: &Event) {
         let page = self.view();
         let step = (page.h * 9 / 10).max(KEY_STEP);
+        let primary = self.chrome.config().primary;
+        if let Event::Key(k) = ev
+            && self.fill_in(window, |f, at| f.key(*k, primary, at))
+        {
+            return;
+        }
         match ev {
+            Event::Text(_) | Event::Clipboard(_) | Event::Preedit(_) => {
+                self.text_event(window, ev);
+            }
             Event::Wheel(w) => {
                 let v = page;
                 let point = (w.pos.x - v.x, w.pos.y - v.y);
+                if !w.mods.shift
+                    && w.dy != 0
+                    && self.fill_in(window, |f, at| {
+                        f.wheel(point, w.dy, at).unwrap_or(Did::Nothing)
+                    })
+                {
+                    return;
+                }
                 // Shift turns a wheel sideways, unless it already is.
                 let by = if w.mods.shift && w.dx == 0 {
                     (w.dy, 0)
@@ -747,7 +1035,13 @@ impl Shell {
             },
             Event::Pointer(p) => {
                 let inside = self.chrome.is_page_point(p.pos);
-                let bar = if inside { self.bar_at(p.pos) } else { None };
+                let point = (p.pos.x - page.x, p.pos.y - page.y);
+                let covered = inside && self.fill(|f, at| f.covers(point, at)) == Some(true);
+                let bar = if inside && !covered {
+                    self.bar_at(p.pos)
+                } else {
+                    None
+                };
                 if let (Some(bar), PointerKind::Down(Button::Primary)) = (bar, p.kind) {
                     let at = self.positions();
                     let laid = self.tabs.get(self.active).and_then(|t| t.doc.laid.as_ref());
@@ -759,26 +1053,52 @@ impl Shell {
                     self.pressed = None;
                     return;
                 }
-                let over = if inside && bar.is_none() {
-                    self.link_at(p.pos)
-                } else {
-                    None
-                };
+                let (mut over, mut text) = (None, false);
+                if inside && bar.is_none() && !covered {
+                    over = self.link_at(p.pos);
+                    text = self.fill(|f, at| f.is_over_text(point, at)) == Some(true);
+                }
                 let shape = if over.is_some() {
                     CursorShape::Pointer
+                } else if text {
+                    CursorShape::Text
                 } else {
                     CursorShape::Default
                 };
-                if over != self.hover {
+                if shape != self.shape || over != self.hover {
                     window.set_cursor(shape);
-                    self.hover = over;
+                    self.shape = shape;
+                }
+                self.hover = over;
+                match p.kind {
+                    PointerKind::Down(Button::Primary) if inside => {
+                        // A press on a control goes no further. One beside them all may
+                        // still take the keyboard from one, and is then a press on
+                        // whatever is there.
+                        let own = self
+                            .fill(|f, at| f.has_menu() || (f.control_at(point, at).is_some()))
+                            == Some(true);
+                        self.fill_in(window, |f, at| f.press(point, p.mods, at));
+                        if own {
+                            self.pressed = None;
+                            return;
+                        }
+                    }
+                    PointerKind::Move => {
+                        self.fill_in(window, |f, at| f.drag(point, at));
+                    }
+                    PointerKind::Up(Button::Primary) => {
+                        if self.fill_in(window, |f, at| f.release(point, at)) {
+                            return;
+                        }
+                    }
+                    _ => {}
                 }
                 match p.kind {
                     PointerKind::Down(Button::Primary) => {
                         self.pressed = self.hover.clone();
                         let at = self.positions();
                         let view = self.view_size();
-                        let point = (p.pos.x - page.x, p.pos.y - page.y);
                         if inside && let Some(t) = self.tabs.get_mut(self.active) {
                             let laid = t.doc.laid.as_ref();
                             t.doc.keys = laid.map(|l| l.scroller_at(point, &at, view)).filter(
@@ -794,9 +1114,9 @@ impl Shell {
                             && href == down
                             && let Some(at) = self.link_target(&href)
                         {
-                            self.navigate(at, false);
-                            self.hover = None;
-                            window.set_cursor(CursorShape::Default);
+                            self.navigate(Trip::new(at, false));
+                            self.shape = CursorShape::Default;
+                            window.set_cursor(self.shape);
                         }
                     }
                     PointerKind::Leave => {
@@ -848,11 +1168,13 @@ impl Shell {
             t.seek((v.w, v.h));
             return;
         }
-        let laid = match page::layout(&t.doc.source, &t.doc.res, w, h) {
+        let used = t.doc.filling.as_ref().map(|f| (f.forms(), f.focus()));
+        let laid = match page::layout_in_use(&t.doc.source, &t.doc.res, w, h, used) {
             Ok(l) => l,
             Err(e) => {
                 t.doc.source = nav::error_page(&e);
                 t.doc.res = Resources::default();
+                t.doc.filling = None;
                 match page::layout(&t.doc.source, &Resources::default(), w, h) {
                     Ok(l) => l,
                     Err(_) => return,
@@ -860,8 +1182,18 @@ impl Shell {
             }
         };
         t.doc.title = laid.title.clone();
+        if t.doc.filling.is_none() {
+            let mut filling = Filling::new(laid.forms.clone());
+            let again = filling.take_autofocus(&laid);
+            t.doc.filling = Some(filling);
+            if again {
+                // Once more, for how the page shows what has the keyboard.
+                self.ensure_layout();
+                return;
+            }
+            t.doc.keys = None;
+        }
         t.doc.laid = Some(laid);
-        t.doc.keys = None;
         self.drag = None;
         t.seek((v.w, v.h));
         self.scroll_with(|_, _, _| {});
@@ -887,7 +1219,11 @@ impl Shell {
         let mut cv = px_paint::raster::rasterize_with(&list, w, h, &LayoutFonts).ok()?;
         let v = self.view();
         let laid = self.tabs.get(self.active)?.doc.laid.as_ref()?;
-        if let Ok(pg) = laid.render(&self.positions(), v.w as u32, v.h as u32) {
+        let filling = self.tabs.get(self.active)?.doc.filling.as_ref()?;
+        let (w, h) = (v.w as u32, v.h as u32);
+        let words = self.words.as_deref();
+        let page = laid.render_with(&self.positions(), w, h, filling, self.is_active(), words);
+        if let Ok(pg) = page {
             blit(&mut cv, &pg, v.x, v.y, self.chrome.config().window_radius);
         }
         Some(cv)
@@ -1171,7 +1507,7 @@ mod tests {
         // The same address again scrolls back to it and adds no entry.
         s.scroll_to(0);
         let at = s.tabs.first().unwrap().at().unwrap().clone();
-        s.navigate(at, true);
+        s.navigate(Trip::new(at, true));
         s.frame();
         assert_eq!(s.scroll(), two);
         assert_eq!(s.tabs.first().unwrap().history.len(), 2);
@@ -1203,13 +1539,13 @@ mod tests {
     fn opening_an_address_with_a_fragment_starts_there() {
         let p = tmp("parts2.html", PARTS);
         let mut s = shell(&[Location::welcome()]);
-        s.navigate(
+        s.navigate(Trip::new(
             Target {
                 loc: Location::File(p),
                 fragment: Some("one".into()),
             },
             true,
-        );
+        ));
         s.frame();
         assert!(s.scroll() > 900);
         // Reloading keeps the reader's place.
@@ -1341,12 +1677,12 @@ mod tests {
         let mut to = Target::from(Location::File(tmp("app-deep.html", APP)));
         to.fragment = Some("deep".into());
         let mut s = shell(&[Location::welcome()]);
-        s.navigate(to, true);
+        s.navigate(Trip::new(to, true));
         s.frame();
         // In the box, 320 down; and the box starts 60 down the page.
         assert_eq!((boxed(&s), s.scroll()), (320, 60));
         // Going away and back finds everything where it was.
-        s.navigate(Location::welcome().into(), false);
+        s.navigate(Trip::new(Location::welcome().into(), false));
         s.frame();
         assert_eq!((boxed(&s), s.scroll()), (0, 0));
         s.apply(AppRequest::Back);

@@ -11,12 +11,17 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use px_css::controls::Focus;
+use px_dom::form::Forms;
 use px_layout::geom::{Au, LogicalSize, px};
 use px_layout::scroll::{Moves, Positions, SpaceId};
+use px_paint::Rect;
+use px_paint::control::Slot;
 use px_paint::raster::Canvas;
 use px_paint::scene::{Bar, Scene};
 
 use crate::fonts::LayoutFonts;
+use crate::forms::Filling;
 
 const AU_PER_PX: i64 = 60;
 
@@ -95,6 +100,13 @@ pub struct Laid {
     scene: Scene,
     /// Where each node inside an `<a href>` leads.
     hrefs: HashMap<px_dom::NodeId, String>,
+    /// The controls of the page as its markup leaves them.
+    pub forms: Forms,
+    /// What Tab can stop at that is rendered: where it is on the unscrolled page.
+    stops: HashMap<px_dom::NodeId, (Rect, SpaceId)>,
+    /// Whether a stylesheet of the page asks what a control holds (`:checked`,
+    /// `:invalid`, ...), so that a change in one is a change in how the page looks.
+    pub(crate) reacts: bool,
 }
 
 fn attr<'a>(node: &'a px_dom::Node, local: &str) -> Option<&'a str> {
@@ -321,6 +333,12 @@ fn inline_sheet(href: &str) -> Option<String> {
     (d.essence == "text/css").then(|| crate::decode::decode_html(&d.body, None))
 }
 
+/// What an element looks like before the page says anything.
+fn add_ua_sheets(engine: &mut px_css::engine::StyleEngine) {
+    engine.add_user_agent_stylesheet(UA_STYLESHEET, "about:ua");
+    engine.add_user_agent_stylesheet(px_css::controls::SHEET, "about:controls");
+}
+
 fn add_sheets(engine: &mut px_css::engine::StyleEngine, res: &Resources, arena: &px_dom::Arena) {
     for sheet in stylesheets(res, arena) {
         engine.add_author_stylesheet_with_imports(&sheet.css, &sheet.base, &sheet.media, &|u| {
@@ -468,7 +486,7 @@ pub fn base_href(source: &str) -> Option<String> {
     })
 }
 
-fn px_of(a: Au) -> i32 {
+pub(crate) fn px_of(a: Au) -> i32 {
     // Floor for origins, matching the rasterizer's snapping closely enough for
     // a hit box.
     (i64::from(a.0)).div_euclid(AU_PER_PX) as i32
@@ -482,14 +500,93 @@ fn ceil_px(a: Au) -> i32 {
 /// stylesheets); `None` for a built-in page. Never panics: an engine panic is
 /// reported as an error.
 pub fn layout(source: &str, page: &Resources, width: u32, height: u32) -> Result<Laid, String> {
+    layout_in_use(source, page, width, height, None)
+}
+
+/// As [`layout`], for a page somebody is using: with its controls as they left them,
+/// and what has the keyboard.
+pub fn layout_in_use(
+    source: &str,
+    page: &Resources,
+    width: u32,
+    height: u32,
+    used: Option<(&Forms, Option<Focus>)>,
+) -> Result<Laid, String> {
     let fonts = page.fonts.clone();
     catch_unwind(AssertUnwindSafe(|| {
-        px_layout::fontset::with_page_fonts(fonts, || layout_inner(source, page, width, height))
+        px_layout::fontset::with_page_fonts(fonts, || {
+            layout_inner(source, page, width, height, used)
+        })
     }))
     .map_err(|_| "the engine panicked on this page".to_string())?
 }
 
-fn layout_inner(source: &str, page: &Resources, width: u32, height: u32) -> Result<Laid, String> {
+/// Whether any of the page's own style depends on what a control holds. Read from the
+/// text, so it may say yes for a word in a comment, and never no for a selector.
+fn reacts(res: &Resources, arena: &px_dom::Arena) -> bool {
+    const ASKS: [&str; 9] = [
+        ":checked",
+        ":indeterminate",
+        ":placeholder-shown",
+        ":valid",
+        ":invalid",
+        ":user-valid",
+        ":user-invalid",
+        ":in-range",
+        ":out-of-range",
+    ];
+    let asks = |css: &str| {
+        let css = css.to_ascii_lowercase();
+        ASKS.iter().any(|a| css.contains(a))
+    };
+    stylesheets(res, arena).iter().any(|s| asks(&s.css)) || res.fetched.values().any(|s| asks(s))
+}
+
+/// Where the things Tab stops at are: around everything of each that shows.
+fn stops_of(
+    arena: &px_dom::Arena,
+    forms: &Forms,
+    scene: &Scene,
+) -> HashMap<px_dom::NodeId, (Rect, SpaceId)> {
+    let stops: HashSet<px_dom::NodeId> = forms.all_stops().iter().copied().collect();
+    let mut out: HashMap<px_dom::NodeId, (Rect, SpaceId)> = HashMap::new();
+    if stops.is_empty() {
+        return out;
+    }
+    for h in scene.hits() {
+        let own = std::iter::once(h.node).chain(arena.ancestors(h.node));
+        let Some(stop) = own.into_iter().find(|n| stops.contains(n)) else {
+            continue;
+        };
+        out.entry(stop)
+            .and_modify(|(r, s)| {
+                if *s == h.space {
+                    *r = around(*r, h.rect);
+                }
+            })
+            .or_insert((h.rect, h.space));
+    }
+    out
+}
+
+/// The smallest rectangle with both in it.
+fn around(a: Rect, b: Rect) -> Rect {
+    let (x, y) = (a.x.min(b.x), a.y.min(b.y));
+    Rect {
+        x,
+        y,
+        width: (a.x + a.width).max(b.x + b.width) - x,
+        height: (a.y + a.height).max(b.y + b.height) - y,
+    }
+}
+
+fn layout_inner(
+    source: &str,
+    page: &Resources,
+    width: u32,
+    height: u32,
+    used: Option<(&Forms, Option<Focus>)>,
+) -> Result<Laid, String> {
     let width = width.max(1);
     let height = height.max(1);
     let dom = parse_page(source);
@@ -497,21 +594,33 @@ fn layout_inner(source: &str, page: &Resources, width: u32, height: u32) -> Resu
         return Err("parse abandoned".into());
     }
     let quirks = px_css::engine::quirks_mode_of(&dom);
+    let fresh = Forms::read(&dom.arena, &dom.form_owners);
     let mut arena = dom.arena;
     let mut engine = px_css::engine::StyleEngine::new(width as f32, height as f32, quirks);
-    engine.add_user_agent_stylesheet(UA_STYLESHEET, "about:ua");
+    add_ua_sheets(&mut engine);
     add_sheets(&mut engine, page, &arena);
+    let (forms, focus) = used.unwrap_or((&fresh, None));
     let style_root = engine
-        .style_document(&mut arena)
+        .style_document_with(&mut arena, forms, focus)
         .ok_or("style resolve failed")?;
-    let (images, sizes, ratio_only) = image_tables(&arena, &style_root, page, width);
-    let tree = px_layout::replaced::layout_document_with_pictures(
+    let (mut images, sizes, ratio_only) = image_tables(&arena, &style_root, page, width);
+    let mut controls = px_layout::control::naturals(forms);
+    // One that is a picture is laid out and drawn as one.
+    controls.retain(|n, _| !sizes.contains_key(n));
+    images.controls = forms
+        .controls()
+        .iter()
+        .filter(|c| controls.contains_key(&c.node))
+        .map(|c| (c.node, c.kind))
+        .collect();
+    let tree = px_layout::replaced::layout_document_with_controls(
         &arena,
         &style_root,
         px(width as i32),
         Some(px(height as i32)),
         &sizes,
         &ratio_only,
+        controls,
     )
     .ok_or("layout failed")?;
 
@@ -559,6 +668,9 @@ fn layout_inner(source: &str, page: &Resources, width: u32, height: u32) -> Resu
     };
     let anchors = anchors_of(&arena, &style_root, &tops, bottom);
     Ok(Laid {
+        stops: stops_of(&arena, &fresh, &scene),
+        reacts: reacts(page, &arena),
+        forms: fresh,
         anchors,
         width,
         view: (width, height),
@@ -567,6 +679,12 @@ fn layout_inner(source: &str, page: &Resources, width: u32, height: u32) -> Resu
         hrefs: hrefs_of(&arena),
         scene,
     })
+}
+
+/// An element that shows the picture its `src` names: `<img>`, or a button that is one.
+fn is_picture(node: &px_dom::Node) -> bool {
+    node.element_name().is_some_and(|q| &*q.local == "img")
+        || px_dom::form::kind_of(node) == Some(px_dom::form::Kind::Image)
 }
 
 /// The distinct `background-image` URLs the styled document uses, in document
@@ -642,11 +760,7 @@ fn image_tables(
         return (set, sizes, ratio_only);
     }
     for id in arena.descendants(arena.document()) {
-        if arena
-            .get(id)
-            .and_then(|n| n.element_name())
-            .is_none_or(|q| &*q.local != "img")
-        {
+        if arena.get(id).is_none_or(|n| !is_picture(n)) {
             continue;
         }
         let found = crate::images::candidates(arena, id, width)
@@ -694,7 +808,7 @@ pub fn image_plan(source: &str, res: &Resources) -> Vec<String> {
     let arena = dom.arena;
     let mut engine =
         px_css::engine::StyleEngine::new(crate::images::PLAN_WIDTH as f32, 768.0, quirks);
-    engine.add_user_agent_stylesheet(UA_STYLESHEET, "about:ua");
+    add_ua_sheets(&mut engine);
     add_sheets(&mut engine, res, &arena);
     let style_root = engine.style_root_for(&arena);
     if engine.resolve(&arena, &style_root).is_none() {
@@ -702,10 +816,7 @@ pub fn image_plan(source: &str, res: &Resources) -> Vec<String> {
     }
     let mut wanted = crate::images::Wanted::default();
     for id in arena.descendants(arena.document()) {
-        let is_img = arena
-            .get(id)
-            .and_then(|n| n.element_name())
-            .is_some_and(|q| &*q.local == "img");
+        let is_img = arena.get(id).is_some_and(is_picture);
         if is_img
             && let Some(key) = crate::images::candidates(&arena, id, crate::images::PLAN_WIDTH)
                 .into_iter()
@@ -734,7 +845,7 @@ pub fn font_plan(source: &str, res: &Resources) -> Vec<px_css::font_face::FontFa
     let arena = dom.arena;
     let mut engine =
         px_css::engine::StyleEngine::new(crate::images::PLAN_WIDTH as f32, 768.0, quirks);
-    engine.add_user_agent_stylesheet(UA_STYLESHEET, "about:ua");
+    add_ua_sheets(&mut engine);
     add_sheets(&mut engine, res, &arena);
     engine.font_faces()
 }
@@ -766,8 +877,84 @@ impl Laid {
     /// and scrolled to `at`.
     #[must_use]
     pub fn link_at(&self, point: (i32, i32), at: &Positions, view: (i32, i32)) -> Option<&str> {
+        self.href(self.node_at(point, at, view)?)
+    }
+
+    /// The element or text the reader sees at a point.
+    #[must_use]
+    pub fn node_at(
+        &self,
+        point: (i32, i32),
+        at: &Positions,
+        view: (i32, i32),
+    ) -> Option<px_dom::NodeId> {
         let hit = self.scene.hit(point, at, view_size(view.0, view.1))?;
-        self.hrefs.get(&hit.node).map(String::as_str)
+        Some(hit.node)
+    }
+
+    /// Where the link around `node` leads.
+    #[must_use]
+    pub fn href(&self, node: px_dom::NodeId) -> Option<&str> {
+        self.hrefs.get(&node).map(String::as_str)
+    }
+
+    /// Whether Tab can stop at `node`: there is something of it to see.
+    #[must_use]
+    pub fn is_stop(&self, node: px_dom::NodeId) -> bool {
+        self.stops.contains_key(&node)
+    }
+
+    /// The inside of the control `node`, where it is in the page area.
+    #[must_use]
+    pub fn slot(&self, node: px_dom::NodeId, at: &Positions, view: (i32, i32)) -> Option<Slot> {
+        self.scene.control(node, at, view_size(view.0, view.1))
+    }
+
+    /// Scroll no further than it takes to have the stop `node` in sight, with a little
+    /// room around it.
+    pub fn reveal(&self, node: px_dom::NodeId, at: &mut Positions, view: (i32, i32)) {
+        const ROOM: i32 = 12;
+        let Some((rect, space)) = self.stops.get(&node) else {
+            return;
+        };
+        let view = view_size(view.0, view.1);
+        let tree = self.scene.scroll();
+        let (mut x, mut y) = (px_of(rect.x), px_of(rect.y));
+        let (w, h) = (ceil_px(rect.width), ceil_px(rect.height));
+        let nearest = |from: i32, long: i32, now: i32, port: i32| {
+            // The start wins over the end when both do not fit.
+            now.max(from + long + ROOM - port).min(from - ROOM)
+        };
+        let mut next = Some(*space);
+        while let Some(s) = next {
+            let Some(found) = tree.spaces().get(s.index()) else {
+                return;
+            };
+            let limit = tree.limit(s, view);
+            let now = tree.position(s, at, view);
+            match &found.moves {
+                Moves::Scroller(b) => {
+                    let (left, top) = (px_of(b.port.left), px_of(b.port.top));
+                    let (wide, high) = (px_of(b.port.right) - left, px_of(b.port.bottom) - top);
+                    let go = (
+                        nearest(x - left, w, now.0, wide).clamp(0, limit.0),
+                        nearest(y - top, h, now.1, high).clamp(0, limit.1),
+                    );
+                    at.boxes.insert(b.node, go);
+                    x -= go.0;
+                    y -= go.1;
+                }
+                Moves::Document => {
+                    let port = (px_of(view.inline), px_of(view.block));
+                    at.document = (
+                        nearest(x, w, now.0, port.0).clamp(0, limit.0),
+                        nearest(y, h, now.1, port.1).clamp(0, limit.1),
+                    );
+                }
+                Moves::Sticky(_) | Moves::Viewport => {}
+            }
+            next = found.parent;
+        }
     }
 
     /// Where a URL fragment points (HTML "scroll to the fragment"): the first element
@@ -988,7 +1175,43 @@ impl Laid {
 
     /// Rasterize the page area, `width` by `view_h`, scrolled to `at`.
     pub fn render(&self, at: &Positions, width: u32, view_h: u32) -> Result<Canvas, String> {
-        let list = self.scene.at(at, view_size(width as i32, view_h as i32));
+        self.render_with(
+            at,
+            width,
+            view_h,
+            &Filling::new(self.forms.clone()),
+            false,
+            None,
+        )
+    }
+
+    /// The same, of a page being filled in. `active` when what the reader types goes to
+    /// the page.
+    pub fn render_with(
+        &self,
+        at: &Positions,
+        width: u32,
+        view_h: u32,
+        filling: &Filling,
+        active: bool,
+        words: Option<&str>,
+    ) -> Result<Canvas, String> {
+        let view = (width as i32, view_h as i32);
+        let mut list = self
+            .scene
+            .draw(at, view_size(view.0, view.1), &mut |list, slot| {
+                filling.draw(list, slot, active);
+            });
+        filling.draw_over(&mut list, self, at, view);
+        if let Some(words) = words {
+            let area = Rect {
+                x: Au(0),
+                y: Au(0),
+                width: px(view.0),
+                height: px(view.1),
+            };
+            px_paint::control::draw_words(&mut list, area, words);
+        }
         px_paint::raster::rasterize_with(&list, width, view_h, &LayoutFonts)
             .map_err(|e| format!("raster: {e}"))
     }

@@ -405,6 +405,8 @@ pub struct ResponseView {
     pub headers: Vec<cors::Header>,
     /// The tainting the response carries.
     pub tainting: Tainting,
+    /// The method of the request it answers: the last one, after redirects.
+    pub method: String,
     body: Vec<u8>,
 }
 
@@ -1472,6 +1474,7 @@ impl<'a> SecureFetcher<'a> {
             status: filtered.status,
             headers: filtered.headers,
             tainting: taint,
+            method: creq.method.clone(),
             body,
         });
         HopResult::Final

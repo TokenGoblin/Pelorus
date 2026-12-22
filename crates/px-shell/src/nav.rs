@@ -3,7 +3,9 @@
 //! pages fetched through `px-net` (see [`crate::web`]).
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
+use px_net::browse::Source;
 use px_ui::address::UrlDisplay;
 
 use crate::page::{Resources, drive_path, file_url, percent_decode};
@@ -37,6 +39,29 @@ pub struct Loaded {
     pub failed: bool,
     /// For a web page: the URL after redirects, which becomes the tab's address.
     pub final_url: Option<String>,
+    /// For a web page: what its links and forms go out with.
+    pub from: Option<Arc<Source>>,
+    /// Its site asked for it not to be kept.
+    pub no_store: bool,
+    /// It is the answer to the form that was sent, so asking for it again is sending the
+    /// form again.
+    pub posted: bool,
+}
+
+impl Loaded {
+    /// A page of ours, with nothing to fetch.
+    #[must_use]
+    pub fn plain(source: String) -> Loaded {
+        Loaded {
+            source,
+            res: Resources::default(),
+            failed: false,
+            final_url: None,
+            from: None,
+            no_store: false,
+            posted: false,
+        }
+    }
 }
 
 /// Somewhere to go: a location, and the fragment in it to scroll to. The fragment
@@ -342,17 +367,13 @@ impl Location {
                 crate::images::load_local(&source, &mut res);
                 crate::fonts::load_local(&source, &mut res);
                 Loaded {
-                    source,
                     res,
-                    failed: false,
-                    final_url: None,
+                    ..Loaded::plain(source)
                 }
             }
             Err(msg) => Loaded {
-                source: error_page(&msg),
-                res: Resources::default(),
                 failed: true,
-                final_url: None,
+                ..Loaded::plain(error_page(&msg))
             },
         }
     }

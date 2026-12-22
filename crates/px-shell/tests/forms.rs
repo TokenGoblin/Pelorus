@@ -1,0 +1,510 @@
+#![cfg(feature = "testing")]
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
+
+//! Filling in and sending forms in the window, with the pointer and the keyboard, against
+//! a local server.
+
+use std::io::{Read, Write};
+use std::net::TcpListener;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use px_paint::raster::Canvas;
+use px_shell::web::Net;
+use px_shell::{Shell, Target};
+use px_ui::PlatformConfig;
+use px_ui::geom::{Rect, Size};
+use px_ui::input::{
+    AppRequest, Button, CursorShape, Event, Key, KeyEvent, Modifiers, PointerEvent, PointerKind,
+    Preedit,
+};
+use px_ui::platform::{PlatformError, PlatformWindow};
+use px_ui::theme::Theme;
+
+#[derive(Default)]
+struct Mock {
+    cursor: Option<CursorShape>,
+    clipboard: String,
+    asked: bool,
+    ime: Vec<bool>,
+    caret: Option<Rect>,
+}
+
+impl PlatformWindow for Mock {
+    fn config(&self) -> PlatformConfig {
+        PlatformConfig::desktop()
+    }
+    fn size(&self) -> Size {
+        Size::new(900, 600)
+    }
+    fn present(&mut self, _: &Canvas, _: Rect) -> Result<(), PlatformError> {
+        Ok(())
+    }
+    fn set_cursor(&mut self, s: CursorShape) {
+        self.cursor = Some(s);
+    }
+    fn set_ime_allowed(&mut self, on: bool) {
+        self.ime.push(on);
+    }
+    fn set_ime_cursor_area(&mut self, r: Rect) {
+        self.caret = Some(r);
+    }
+    fn clipboard_write(&mut self, t: &str) {
+        self.clipboard = t.to_string();
+    }
+    fn clipboard_request_read(&mut self) {
+        self.asked = true;
+    }
+    fn window_action(&mut self, _: px_ui::input::WindowAction) {}
+    fn request_redraw(&mut self) {}
+}
+
+/// Method, path, `Cookie` header and body of each request.
+type Seen = Arc<Mutex<Vec<(String, String, String, String)>>>;
+
+const STYLE: &str = "<!doctype html><meta charset=utf-8><style>body { margin: 0; font: 16px/20px 'Noto Sans' } \
+     form { margin: 0 } input, select, button, textarea { display: block; position: absolute; \
+       left: 10px; box-sizing: border-box; width: 200px; height: 30px; margin: 0 } \
+     [type=checkbox], [type=radio] { width: 20px; height: 20px }</style>";
+
+/// The pages of the site: a path to its title and the inside of its body.
+fn page(path: &str) -> (&'static str, &'static str) {
+    match path {
+        "/login" => (
+            "login",
+            "<form action=/in method=post><input name=user style='top:10px'>\
+             <input type=password name=pass required style='top:50px'>\
+             <label style='position:absolute;top:90px;left:10px'><input type=checkbox name=stay \
+               style='position:static;display:inline'> stay</label>\
+             <button name=go value=1 style='top:130px'>Sign in</button></form>",
+        ),
+        "/many" => (
+            "many",
+            "<style>:checked { opacity: 0.5 }</style><form action=/got>\
+             <select name=s style='top:10px'><option value=a>Apple<option value=b>Banana\
+               <option value=c disabled>Cherry<option value=d>Damson</select>\
+             <input type=radio name=r value=1 checked style='top:50px'>\
+             <input type=radio name=r value=2 style='top:50px;left:50px'>\
+             <input type=range name=v style='top:90px'>\
+             <textarea name=t style='top:130px;height:80px'></textarea>\
+             <select name=l size=3 style='top:220px;height:80px'><option>x<option>y<option>z</select>\
+             <input type=number name=n value=5 maxlength=1 style='top:310px'>\
+             <button style='top:350px'>Go</button><button type=reset style='top:390px'>Undo</button>\
+             </form>",
+        ),
+        "/order" => (
+            "order",
+            "<form action=/ordered method=post><input name=what style='top:10px'></form>",
+        ),
+        "/focus" => (
+            "focus",
+            "<a href=/x>x</a><input name=q autofocus style='top:40px'>",
+        ),
+        "/home" => ("home", "welcome"),
+        p if p.starts_with("/got") => ("got", "thanks <a href=/home>home</a>"),
+        _ => ("other", "other"),
+    }
+}
+
+fn site() -> (Shell, Mock, Seen) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let seen: Seen = Arc::default();
+    let log = Arc::clone(&seen);
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut s) = stream else { return };
+            let mut got = Vec::new();
+            let mut buf = [0u8; 4096];
+            let (head, body) = loop {
+                let n = s.read(&mut buf).unwrap_or(0);
+                got.extend_from_slice(&buf[..n]);
+                let text = String::from_utf8_lossy(&got).into_owned();
+                if let Some((head, body)) = text.split_once("\r\n\r\n") {
+                    let long = head
+                        .lines()
+                        .find_map(|l| l.strip_prefix("Content-Length: "))
+                        .map_or(0, |v| v.parse::<usize>().unwrap());
+                    if body.len() >= long {
+                        break (head.to_string(), body.to_string());
+                    }
+                }
+                if n == 0 {
+                    break (text, String::new());
+                }
+            };
+            let mut words = head.split(' ');
+            let method = words.next().unwrap_or("").to_string();
+            let path = words.next().unwrap_or("/").to_string();
+            let cookie = head
+                .lines()
+                .find_map(|l| l.strip_prefix("Cookie: "))
+                .unwrap_or("")
+                .to_string();
+            log.lock()
+                .unwrap()
+                .push((method.clone(), path.clone(), cookie, body));
+            let more = if path == "/in" {
+                "303 See Other\r\nLocation: /home\r\nSet-Cookie: sid=7\r\n"
+            } else {
+                "200 OK\r\n"
+            };
+            let (title, inside) = page(&path);
+            let html = format!("{STYLE}<title>{title}</title>{inside}");
+            let _ = s.write_all(
+                format!(
+                    "HTTP/1.1 {more}Content-Type: text/html\r\nContent-Length: {}\r\n\
+                     Connection: close\r\n\r\n{html}",
+                    html.len()
+                )
+                .as_bytes(),
+            );
+        }
+    });
+    let mut net = Net::default();
+    net.connect_to = Some(addr);
+    let shell = Shell::with_net(
+        Size::new(900, 600),
+        PlatformConfig::desktop(),
+        Theme::Light,
+        &[],
+        net,
+    );
+    (shell, Mock::default(), seen)
+}
+
+struct Window {
+    s: Shell,
+    w: Mock,
+    seen: Seen,
+}
+
+fn open(path: &str) -> Window {
+    let (s, w, seen) = site();
+    let mut me = Window { s, w, seen };
+    me.go(path);
+    me
+}
+
+impl Window {
+    fn go(&mut self, path: &str) {
+        self.s
+            .apply(AppRequest::Navigate(format!("http://site.test{path}")));
+        self.settle();
+    }
+
+    fn settle(&mut self) {
+        let until = std::time::Instant::now() + Duration::from_secs(20);
+        while let Some(wait) = self.s.poll(&mut self.w) {
+            assert!(std::time::Instant::now() < until, "a load never ended");
+            std::thread::sleep(wait);
+        }
+        self.s.frame().unwrap();
+    }
+
+    fn pointer(&mut self, x: i32, y: i32, kind: PointerKind) {
+        let v = self.s.view();
+        self.s.handle(
+            &mut self.w,
+            Event::Pointer(PointerEvent::new(v.x + x, v.y + y, kind)),
+        );
+    }
+
+    /// Press and let go at a point of the page.
+    fn click(&mut self, x: i32, y: i32) {
+        self.pointer(x, y, PointerKind::Move);
+        self.pointer(x, y, PointerKind::Down(Button::Primary));
+        self.pointer(x, y, PointerKind::Up(Button::Primary));
+        self.s.frame().unwrap();
+    }
+
+    fn write(&mut self, text: &str) {
+        for c in text.chars() {
+            self.s
+                .handle(&mut self.w, Event::Key(KeyEvent::new(Key::Char(c))));
+            self.s.handle(&mut self.w, Event::Text(c.to_string()));
+        }
+    }
+
+    fn key(&mut self, key: Key, how: &str) {
+        let mods = Modifiers {
+            ctrl: how.contains('c'),
+            shift: how.contains('s'),
+            alt: how.contains('a'),
+            ..Modifiers::default()
+        };
+        self.s
+            .handle(&mut self.w, Event::Key(KeyEvent::with(key, mods)));
+    }
+
+    fn value(&self, name: &str) -> String {
+        let forms = self.s.filling().unwrap().forms();
+        forms
+            .controls()
+            .iter()
+            .filter(|c| c.name == name)
+            .find_map(|c| {
+                Some(match c.chosen() {
+                    Some(i) => c.choices[i].label.clone(),
+                    None if matches!(c.kind, px_dom::form::Kind::Radio) => {
+                        c.checked.then(|| c.value.clone())?
+                    }
+                    None => c.value.clone(),
+                })
+            })
+            .unwrap_or_default()
+    }
+
+    fn title(&self) -> String {
+        self.s.tab_titles()[self.s.active_tab()].clone()
+    }
+
+    fn last(&self) -> (String, String, String, String) {
+        self.seen.lock().unwrap().last().unwrap().clone()
+    }
+
+    fn asked(&self) -> usize {
+        self.seen.lock().unwrap().len()
+    }
+}
+
+#[test]
+fn signing_in_with_the_pointer_and_the_keyboard() {
+    let mut p = open("/login");
+    p.click(20, 25);
+    assert_eq!(p.w.cursor, Some(CursorShape::Text));
+    assert_eq!(p.w.ime.last(), Some(&true));
+    let first = p.w.caret.unwrap();
+    p.write("me too");
+    assert!(p.w.caret.unwrap().x > first.x + 20, "the caret moves along");
+    assert_eq!((p.value("user"), p.s.scroll()), ("me too".into(), 0));
+    p.key(Key::Tab, "");
+    // Sending it now says what is missing, and sends nothing.
+    p.key(Key::Enter, "");
+    p.s.frame().unwrap();
+    let note = p.s.filling().unwrap().note().unwrap().text.clone();
+    assert_eq!((note.as_str(), p.asked()), ("Fill this in.", 1));
+    p.write("s3cret");
+    assert!(p.s.filling().unwrap().note().is_none());
+    // The words of a label tick its box.
+    p.click(45, 100);
+    p.click(60, 145);
+    p.settle();
+    assert_eq!(p.title(), "home");
+    let sent = p.seen.lock().unwrap()[1].clone();
+    assert_eq!((sent.0.as_str(), sent.1.as_str()), ("POST", "/in"));
+    assert_eq!(sent.3, "user=me+too&pass=s3cret&stay=on&go=1");
+    let then = p.last();
+    assert_eq!(
+        (then.0.as_str(), then.1.as_str(), then.2.as_str()),
+        ("GET", "/home", "sid=7")
+    );
+    // Back is the form as it was left, without asking the site.
+    let asked = p.asked();
+    p.s.apply(AppRequest::Back);
+    p.settle();
+    assert_eq!(
+        (p.title(), p.value("user")),
+        ("login".into(), "me too".into())
+    );
+    assert_eq!(p.asked(), asked);
+}
+
+#[test]
+fn a_password_does_not_leave_by_the_clipboard() {
+    let mut p = open("/login");
+    p.click(20, 25);
+    p.write("me");
+    p.key(Key::Char('a'), "c");
+    p.key(Key::Char('c'), "c");
+    assert_eq!(p.w.clipboard, "me");
+    p.click(20, 65);
+    p.write("secret");
+    p.key(Key::Char('a'), "c");
+    p.key(Key::Char('c'), "c");
+    p.key(Key::Char('x'), "c");
+    assert_eq!(p.w.clipboard, "me");
+    assert_eq!(p.value("pass"), "secret");
+    p.key(Key::Char('v'), "c");
+    assert!(p.w.asked);
+    p.s.handle(&mut p.w, Event::Clipboard("pasted\r\n".into()));
+    assert_eq!(p.value("pass"), "pasted");
+}
+
+#[test]
+fn text_is_selected_edited_and_composed() {
+    let mut p = open("/login");
+    p.click(20, 25);
+    p.write("one two");
+    // Over the whole of it with the pointer, and typed over.
+    p.pointer(12, 25, PointerKind::Down(Button::Primary));
+    p.pointer(190, 25, PointerKind::Move);
+    p.pointer(190, 25, PointerKind::Up(Button::Primary));
+    p.write("x");
+    assert_eq!(p.value("user"), "x");
+    p.key(Key::Char('z'), "c");
+    assert_eq!(p.value("user"), "one two");
+    p.key(Key::Home, "");
+    p.key(Key::Delete, "c");
+    assert_eq!(p.value("user"), "two");
+    p.s.handle(
+        &mut p.w,
+        Event::Preedit(Some(Preedit { text: "ni".into() })),
+    );
+    p.s.frame().unwrap();
+    assert_eq!(p.value("user"), "two", "not until it is done");
+    p.s.handle(&mut p.w, Event::Preedit(None));
+    p.s.handle(&mut p.w, Event::Text("\u{4f60}".into()));
+    assert_eq!(p.value("user"), "\u{4f60}two");
+    // Escape gives the keys back to the page, and the address bar takes them.
+    p.key(Key::Escape, "");
+    p.write("zz");
+    assert_eq!(p.value("user"), "\u{4f60}two");
+    assert_eq!(p.w.ime.last(), Some(&false));
+}
+
+#[test]
+fn a_menu_opens_and_closes_and_is_chosen_from() {
+    let mut p = open("/many");
+    let menu = |p: &Window| p.s.filling().unwrap().has_menu();
+    p.click(50, 25);
+    assert!(menu(&p));
+    // Rows start under the control: 3 px on, 6 of padding, 26 each.
+    p.click(50, 40 + 3 + 6 + 26 + 13);
+    assert!(!menu(&p));
+    assert_eq!(p.value("s"), "Banana");
+    p.key(Key::Down, "");
+    assert_eq!(p.value("s"), "Damson", "past the one that is disabled");
+    p.key(Key::Char(' '), "");
+    assert!(menu(&p));
+    p.key(Key::Up, "");
+    p.key(Key::Escape, "");
+    assert_eq!((menu(&p), p.value("s").as_str()), (false, "Damson"));
+    p.write("ap");
+    assert_eq!(p.value("s"), "Apple");
+    p.key(Key::Down, "a");
+    p.click(600, 400);
+    assert!(!menu(&p), "a press beside it closes it");
+    p.click(50, 25);
+    // One on the chrome too.
+    p.pointer(300, -20, PointerKind::Down(Button::Primary));
+    assert!(!menu(&p));
+}
+
+#[test]
+fn every_kind_of_control_is_filled_in_and_sent() {
+    let mut p = open("/many");
+    p.click(60, 60);
+    assert_eq!(p.value("r"), "2");
+    p.key(Key::Left, "");
+    assert_eq!(p.value("r"), "1");
+    p.click(203, 105);
+    assert_eq!(p.value("v"), "100");
+    p.key(Key::Home, "");
+    p.key(Key::Right, "");
+    assert_eq!(p.value("v"), "1");
+    p.click(20, 150);
+    p.write("ab");
+    p.key(Key::Enter, "");
+    p.write("cde");
+    p.key(Key::Up, "");
+    p.write("X");
+    p.key(Key::Down, "");
+    p.key(Key::Home, "");
+    p.write("Y");
+    assert_eq!(p.value("t"), "abX\nYcde");
+    p.click(50, 260);
+    assert_eq!(p.value("l"), "z");
+    p.click(20, 325);
+    p.key(Key::Up, "");
+    p.write("7a");
+    assert_eq!(p.value("n"), "67", "letters are not numbers");
+    let asked = p.asked();
+    p.click(50, 405);
+    assert_eq!(
+        (p.value("n"), p.value("t"), p.value("v")),
+        ("5".into(), String::new(), "50".into()),
+        "undone"
+    );
+    p.click(50, 365);
+    p.settle();
+    assert_eq!(p.asked(), asked + 1);
+    assert_eq!(p.last().1, "/got?s=a&r=1&v=50&t=&n=5");
+    assert_eq!(p.title(), "got");
+}
+
+/// How many times a form was sent.
+fn posts(p: &Window) -> usize {
+    let seen = p.seen.lock().unwrap();
+    seen.iter().filter(|r| r.0 == "POST").count()
+}
+
+fn reload(p: &mut Window) {
+    p.s.apply(AppRequest::Reload);
+    p.settle();
+}
+
+#[test]
+fn the_answer_to_a_form_is_not_asked_for_again_by_itself() {
+    let mut p = open("/order");
+    p.click(20, 25);
+    p.write("tea");
+    p.key(Key::Enter, "");
+    // Again, before the first has been answered.
+    p.key(Key::Enter, "");
+    p.settle();
+    assert_eq!((p.title().as_str(), posts(&p)), ("other", 1));
+    assert_eq!(p.last().3, "what=tea");
+    reload(&mut p);
+    let words = p.s.words().map(str::to_string);
+    assert!(words.is_some_and(|w| w.contains("send the form again")));
+    assert_eq!(posts(&p), 1);
+    reload(&mut p);
+    assert_eq!(posts(&p), 2, "asked twice, it is sent again");
+    // Away and back is the page as it was.
+    p.go("/home");
+    p.s.apply(AppRequest::Back);
+    p.settle();
+    assert_eq!((p.title().as_str(), posts(&p)), ("other", 2));
+    // Too long ago to have been kept, there is only something to say.
+    for i in 0..7 {
+        p.go(&format!("/got{i}"));
+    }
+    for _ in 0..7 {
+        p.s.apply(AppRequest::Back);
+        p.settle();
+    }
+    assert_eq!(posts(&p), 2);
+    let title = p.title();
+    assert_ne!(title, "other");
+    reload(&mut p);
+    assert_eq!((p.title().as_str(), posts(&p)), ("other", 3));
+}
+
+#[test]
+fn a_form_that_leads_on_to_a_page_is_done_with() {
+    let mut p = open("/login");
+    p.click(20, 65);
+    p.write("pw");
+    p.key(Key::Enter, "");
+    p.settle();
+    assert_eq!((p.title().as_str(), posts(&p)), ("home", 1));
+    let asked = p.asked();
+    reload(&mut p);
+    assert_eq!((p.asked(), posts(&p)), (asked + 1, 1));
+}
+
+#[test]
+fn a_page_can_start_with_the_keyboard_in_a_field() {
+    let mut p = open("/focus");
+    p.write("hello");
+    assert_eq!(p.value("q"), "hello");
+    // Tab goes on past the last, and round to the link before it.
+    p.key(Key::Tab, "s");
+    p.key(Key::Enter, "");
+    p.settle();
+    assert_eq!(p.last().1, "/x");
+    p.key(Key::Char('l'), "c");
+    p.write("site");
+    assert_eq!(p.title(), "other");
+}

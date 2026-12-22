@@ -21,7 +21,7 @@ use px_dom::NodeId;
 use px_dom::form::{Forms, Kind, Row, TextKind};
 use px_text::linebreak::{OverflowWrap, WhiteSpace};
 use style::properties::ComputedValues;
-use style::values::computed::Size;
+use style::values::computed::{Appearance, Size};
 
 use crate::geom::px;
 use crate::replaced::Inputs;
@@ -149,7 +149,16 @@ fn natural_size(natural: &Natural, style: &ComputedValues) -> (Au, Au) {
                 .map(|s| Prepared::new(s, t).intrinsic().1)
                 .max()
                 .unwrap_or(Au(0));
-            (widest, t.line_height * i32::try_from(*rows).unwrap_or(1))
+            // Room beside the rows of a list for its scrollbar.
+            let bar = if *rows > 1 && texts.len() > usize::try_from(*rows).unwrap_or(usize::MAX) {
+                px(8)
+            } else {
+                Au(0)
+            };
+            (
+                widest + bar,
+                t.line_height * i32::try_from(*rows).unwrap_or(1),
+            )
         }
         Natural::Fixed { w, h } => (px(*w), px(*h)),
     }
@@ -185,11 +194,13 @@ pub(crate) fn used_size(i: &Inputs<'_>) -> Option<(Au, Au)> {
 }
 
 /// The baseline of a control from the top of its content box, `height` high: that of its
-/// text. `None` for one without any, which sits on the line with its bottom edge.
+/// text, and the bottom of a box to tick. `None` for one the page draws itself, which sits
+/// on the line with its bottom margin edge.
 pub(crate) fn baseline(node: NodeId, style: &ComputedValues, height: Au) -> Option<Au> {
     let rows = match natural(node)? {
         Natural::Field { rows, .. } | Natural::Texts { rows, .. } => rows,
-        Natural::Fixed { .. } => return None,
+        Natural::Fixed { .. } if style.clone_appearance() == Appearance::None => return None,
+        Natural::Fixed { .. } => return Some(height),
     };
     let t = text_style(style, rows > 1);
     let above = if rows > 1 {

@@ -880,6 +880,12 @@ impl Forms {
         self.controls.get_mut(*self.at.get(&node)?)
     }
 
+    /// Everything Tab can ever stop at, in order: every button of a radio group too.
+    #[must_use]
+    pub fn all_stops(&self) -> &[NodeId] {
+        &self.stops
+    }
+
     /// What Tab goes through, in order. Some of it may not be rendered.
     #[must_use]
     pub fn stops(&self) -> Vec<NodeId> {

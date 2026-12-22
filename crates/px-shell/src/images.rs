@@ -379,7 +379,8 @@ pub fn candidates(arena: &Arena, node: NodeId, viewport: u32) -> Vec<String> {
     let Some(img) = arena.get(node) else {
         return Vec::new();
     };
-    if local_name(img) != Some("img") {
+    // An `<input type=image>` has a `src` like any other picture.
+    if !matches!(local_name(img), Some("img" | "input")) {
         return Vec::new();
     }
     let sizes_of = |n: &px_dom::Node| attr(n, "sizes").map(str::to_string);

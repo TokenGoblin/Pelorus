@@ -3078,6 +3078,13 @@ struct IntrinsicFrame {
     /// `min`/`max` (children of a grid do not stack) but kept, to be placed in
     /// tracks when the frame is combined.
     grid: Option<GridFrame>,
+    /// The children whose sizes are still to come, in that order, and whether each is a
+    /// box in the middle of a line.
+    waiting: std::collections::VecDeque<(NodeId, bool)>,
+    /// The sizes of the boxes in the middle of lines, and the lines they are in. How wide
+    /// one can get is what it and the text around it come to together.
+    atoms: std::collections::BTreeMap<NodeId, Intrinsic>,
+    runs: Vec<(crate::inline::InlineRunData, crate::text::TextStyle)>,
 }
 
 /// What a grid container's frame collects while its items are measured.
@@ -3202,6 +3209,10 @@ fn intrinsic_walk(
             Some(frame) => {
                 if let Some(grid) = frame.grid.as_mut() {
                     grid.results.push(value);
+                    return;
+                }
+                if let Some((node, true)) = frame.waiting.pop_front() {
+                    frame.atoms.insert(node, value);
                     return;
                 }
                 frame.add(value.min, value.max);
@@ -3337,6 +3348,9 @@ fn intrinsic_walk(
                             results: Vec::new(),
                             text: text_style,
                         }),
+                        waiting: std::collections::VecDeque::new(),
+                        atoms: std::collections::BTreeMap::new(),
+                        runs: Vec::new(),
                     });
                     stack.push(IntrinsicStep::Combine(node));
                     for child in order.into_iter().rev() {
@@ -3353,8 +3367,10 @@ fn intrinsic_walk(
                     gap,
                     count: 0,
                     grid: None,
+                    waiting: std::collections::VecDeque::new(),
+                    atoms: std::collections::BTreeMap::new(),
+                    runs: Vec::new(),
                 };
-                let mut blocks = Vec::new();
                 let items = own_contents.unwrap_or_else(|| partition_content(dom, arena, node));
                 for item in items {
                     match item {
@@ -3365,26 +3381,29 @@ fn intrinsic_walk(
                         // Both are approximated by the block rule here, which
                         // overstates the preferred width of a container whose only
                         // wide thing is a float.
-                        Content::Block(child)
-                        | Content::Float(child)
-                        | Content::InlineBlock(child) => blocks.push(child),
+                        Content::Block(child) | Content::Float(child) => {
+                            frame.waiting.push_back((child, false));
+                        }
+                        Content::InlineBlock(child) => frame.waiting.push_back((child, true)),
                         // An absolutely positioned box is out of flow and
                         // contributes nothing to its container's intrinsic sizes
                         // (§10.3.7 is solved against the containing block, not
                         // against the content around it).
                         Content::Absolute(_) => {}
-                        Content::InlineRun(run) => {
-                            let (min, max) = crate::inline::run_intrinsic(&run, text_style);
+                        Content::InlineRun(run) if run.atomics.is_empty() => {
+                            let (min, max) =
+                                crate::inline::run_intrinsic(&run, text_style, &|_| Au(0));
                             frame.add(min, max);
                         }
+                        Content::InlineRun(run) => frame.runs.push((run, text_style)),
                     }
                 }
 
-                frames.push(frame);
                 stack.push(IntrinsicStep::Combine(node));
-                for child in blocks.into_iter().rev() {
-                    stack.push(IntrinsicStep::Descend(child));
+                for (child, _) in frame.waiting.iter().rev() {
+                    stack.push(IntrinsicStep::Descend(*child));
                 }
+                frames.push(frame);
             }
 
             IntrinsicStep::Combine(node) => {
@@ -3415,6 +3434,12 @@ fn intrinsic_walk(
                     });
                     frame.min = min;
                     frame.max = max;
+                }
+                for (run, style) in std::mem::take(&mut frame.runs) {
+                    let size = |n| frame.atoms.get(&n).copied().unwrap_or(Intrinsic::ZERO);
+                    let (min, _) = crate::inline::run_intrinsic(&run, style, &|n| size(n).min);
+                    let (_, max) = crate::inline::run_intrinsic(&run, style, &|n| size(n).max);
+                    frame.add(min, max);
                 }
                 let value = Intrinsic {
                     min: frame.min + frame.surround,

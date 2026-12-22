@@ -13,6 +13,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
 
+use px_net::browse::Ask;
 use px_net::transport::Cancel;
 
 use crate::nav::Loaded;
@@ -46,23 +47,24 @@ impl Loads {
         }
     }
 
-    /// Fetch `url` on a thread of its own. The number returned names the load in
+    /// Fetch what `ask` asks for on a thread of its own. The number returned names the load in
     /// [`Loads::finished`], which reports a [`Step::Done`] for every load, however
     /// it ends.
-    pub fn start(&mut self, url: &str, cancel: &Cancel) -> u64 {
+    pub fn start(&mut self, ask: Ask, cancel: &Cancel) -> u64 {
         let id = self.next;
         self.next += 1;
         let (net, out) = (Arc::clone(&self.net), self.out.clone());
-        let (address, stop) = (url.to_string(), cancel.clone());
+        let stop = cancel.clone();
+        let url = ask.url.clone();
         let work = move || {
             // The engine reads the page to find its pictures. A page it panics on is
             // a page that failed, not a load that never ends.
             let page = catch_unwind(AssertUnwindSafe(|| {
-                net.load_in_steps(&address, &stop, &mut |page| {
+                net.ask_in_steps(&ask, &stop, &mut |page| {
                     let _ = out.send((id, Step::Page(page)));
                 })
             }))
-            .unwrap_or_else(|_| crate::web::failed(&address, "This page could not be read."));
+            .unwrap_or_else(|_| crate::web::failed(&ask.url, "This page could not be read."));
             // An error here means that the window is gone.
             let _ = out.send((id, Step::Done(page)));
         };
@@ -72,7 +74,7 @@ impl Loads {
             .stack_size(8 << 20)
             .spawn(work);
         if started.is_err() {
-            let page = crate::web::failed(url, "The computer has no room for another page.");
+            let page = crate::web::failed(&url, "The computer has no room for another page.");
             let _ = self.out.send((id, Step::Done(page)));
         }
         id

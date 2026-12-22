@@ -675,6 +675,27 @@ pub fn draw_menu(
 /// How big the words of a note over the page are, padding included.
 const NOTE_PAD: (i32, i32) = (12, 8);
 
+/// A line or two of words at the bottom of `view`.
+pub fn draw_words(list: &mut DisplayList, view: Rect, words: &str) {
+    let mut style = TextStyle::initial();
+    style.font = px_layout::text::resolve_font(["Noto Sans"]);
+    style.size = px(13);
+    style.line_height = px(18);
+    style.breaking.white_space = px_layout::control::WRAPS;
+    let (dx, dy) = (px(NOTE_PAD.0), px(NOTE_PAD.1));
+    let most = (view.width - px(16) - dx - dx).max(px(40)).min(px(420));
+    let text = FieldText::new(words, style, most);
+    let (width, height) = (text.width + dx + dx, text.height() + dy + dy);
+    let rect = Rect {
+        x: view.x + centred(view.width, width),
+        y: view.y + view.height - height - px(20),
+        width,
+        height,
+    };
+    panel(list, rect, 10);
+    lines(list, &text, &style, (rect.x + dx, rect.y + dy), rect, INK);
+}
+
 /// A line or two of words about a control, in a panel under it that stays within `view`.
 /// Returns where it went.
 pub fn draw_note(list: &mut DisplayList, slot: &Slot, view: Rect, words: &str) -> Rect {

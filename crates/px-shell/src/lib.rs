@@ -9,6 +9,7 @@
 
 pub mod decode;
 pub mod fonts;
+pub mod forms;
 pub mod images;
 pub mod loads;
 pub mod nav;
