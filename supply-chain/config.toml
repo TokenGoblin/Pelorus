@@ -175,6 +175,10 @@ criteria = "safe-to-deploy"
 version = "0.12.7"
 criteria = "safe-to-deploy"
 
+[[exemptions.form_urlencoded]]
+version = "1.2.3"
+criteria = "safe-to-deploy"
+
 [[exemptions.futures-concurrency]]
 version = "7.7.1"
 criteria = "safe-to-deploy"
@@ -336,7 +340,7 @@ version = "1.1.13"
 criteria = "safe-to-deploy"
 
 [[exemptions.pin-project-lite]]
-version = "0.2.17"
+version = "0.2.19"
 criteria = "safe-to-deploy"
 
 [[exemptions.portable-atomic]]
@@ -411,7 +415,7 @@ version = "0.40.0"
 criteria = "safe-to-deploy"
 
 [[exemptions.serde_json]]
-version = "1.0.154"
+version = "1.0.157"
 criteria = "safe-to-deploy"
 
 [[exemptions.servo_arc]]
@@ -523,7 +527,7 @@ version = "3.1.0"
 criteria = "safe-to-deploy"
 
 [[exemptions.url]]
-version = "2.5.8"
+version = "2.5.9"
 criteria = "safe-to-deploy"
 
 [[exemptions.walkdir]]
