@@ -229,11 +229,10 @@ impl Url {
                 .chars()
                 .map(|c| if c == '\\' { '/' } else { c })
                 .collect();
-            if p.is_empty() {
-                "/".to_string()
-            } else {
-                percent_encode(&p, PATH_SET)?
-            }
+            // `file:a/b` has no slash to start its path. Without one it would
+            // serialise as `file://a/b`, where `a` is a host.
+            let slash = if p.starts_with('/') { "" } else { "/" };
+            percent_encode(&format!("{slash}{p}"), PATH_SET)?
         } else if url.host.is_some() {
             percent_encode(after_auth, PATH_SET)?
         } else {
@@ -700,6 +699,9 @@ mod tests {
         let f = Url::parse("file:///etc/passwd").unwrap();
         assert_eq!(f.host(), Some(&Host::Empty));
         assert_eq!(f.serialize(true), "file:///etc/passwd");
+        // A path without a slash does not turn into a host when serialised.
+        let r = Url::parse("file:evil.test/a").unwrap();
+        assert_eq!(r.serialize(true), "file:///evil.test/a");
         let a = Url::parse("about:blank").unwrap();
         assert_eq!(a.path(), "blank");
         let c = Url::parse("custom://Host:81/x").unwrap();
@@ -741,6 +743,8 @@ mod tests {
             "custom://Host:81/x y",
             "data:text/plain,hi there\u{1}",
             "file:///tmp/a b.html",
+            "file:evil.test/a",
+            "file:",
         ] {
             let u = Url::parse(s).unwrap();
             assert_eq!(Url::parse(&u.serialize(false)), Some(u), "{s:?}");
