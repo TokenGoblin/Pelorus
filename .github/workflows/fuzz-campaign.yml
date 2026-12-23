@@ -100,6 +100,7 @@ jobs:
           # servers, and how one of them reads a server.
           - { target: net_vocab, shard: 1 }
           - { target: page_vocab, shard: 1 }
+          - { target: parcel, shard: 1 }
           - { target: net_talk, shard: 1 }
           # XPath from a page on a document from a page.
           - { target: xpath_eval, shard: 1 }

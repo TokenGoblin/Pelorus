@@ -13,7 +13,7 @@ use px_dom::form::Kind;
 use px_dom::{Node, NodeId};
 use px_layout::geom::{LogicalSize, px};
 use px_script::{
-    Boxed, Heartbeat, Held, Holds, Host, HostOptions, Limits, Outside, PageOptions, Sight,
+    Boxed, Heartbeat, Held, Holds, Host, HostOptions, Limits, Outside, PageOptions, Sight, Within,
 };
 use px_websec::names::{LANGUAGE, USER_AGENT};
 
@@ -49,12 +49,21 @@ pub(crate) struct Scripts {
     lent: Lent,
 }
 
+/// Where a page is, as its scripts know it.
+pub struct Place<'a> {
+    pub address: &'a str,
+    /// What its addresses are relative to, when not that.
+    pub base: Option<&'a String>,
+    pub origin: Option<&'a String>,
+    pub within: Option<&'a px_ipc::page::Within>,
+}
+
 impl Scripts {
-    /// A host for the scripts of `live`, which is at `address`. `None` when there is no
+    /// A host for the scripts of `live`, which is at `place`. `None` when there is no
     /// document, or no engine to be had: then the page does without.
     pub fn new(
         live: &mut Live,
-        address: &str,
+        place: &Place<'_>,
         charset: &'static str,
         means: &Means,
     ) -> Option<Scripts> {
@@ -70,7 +79,14 @@ impl Scripts {
         let opened = host.open(PageOptions {
             arena: Rc::clone(&doc.arena),
             outside: Box::new(Around(Rc::clone(&lent), means.entropy)),
-            address: address.to_owned(),
+            address: place.address.to_owned(),
+            origin: place.origin.cloned(),
+            base: place.base.cloned(),
+            within: place.within.map(|w| Within {
+                name: w.name.as_str().to_owned(),
+                depth: w.depth,
+                safe: w.safe,
+            }),
             // No page is told where the reader came from but by the network's rules, and
             // those are for servers.
             referrer: String::new(),
@@ -399,6 +415,11 @@ impl Outside for Around {
         self.page(None, |p| {
             p.lay_out();
             let zoom = p.zoom();
+            let (w, h) = p.sight_size();
+            let within = |n: f64, size: i32| n >= 0.0 && n * zoom < f64::from(size);
+            if !within(x, w) || !within(y, h) {
+                return None;
+            }
             let node = p.node_at(((x * zoom) as i32, (y * zoom) as i32))?;
             p.element_at(node)
         })

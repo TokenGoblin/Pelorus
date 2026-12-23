@@ -9,7 +9,7 @@
 //!   the reader forward again each time they go back;
 //! - it is only ever at an address of its own origin.
 
-use px_ipc::page::{ToPage, UrlText};
+use px_ipc::page::{ToPage, UrlText, Whom};
 use px_websec::origin::{Origin, Url};
 use px_websec::reference::file_url;
 
@@ -70,7 +70,15 @@ impl Shell {
 
     /// Where a page is.
     pub(super) fn place_of(&mut self, page: DocId) -> Option<Target> {
-        let ended = self.docs.get(&page)?.ended.clone();
+        let d = self.docs.get(&page)?;
+        if d.inside.is_some() {
+            // One that is written in the page around it is nowhere else.
+            return d.at.clone().or_else(|| {
+                let from = d.from.as_ref()?;
+                Some(Target::web(d.base.as_deref().unwrap_or(from.url())))
+            });
+        }
+        let ended = d.ended.clone();
         match ended {
             Some((url, _)) => Some(Target::web(&url)),
             None => self.entry_of(page).map(|e| e.at.clone()),
@@ -97,9 +105,75 @@ impl Shell {
             .then_some(tab)
     }
 
-    /// Go somewhere because a page says so.
-    pub(super) fn leave(&mut self, trip: Trip) {
-        let Some(page) = trip.by else { return };
+    /// Have the window that a page means go somewhere, if the page may say so: its own, one
+    /// around it, one in a frame of its own, or a new one.
+    pub(super) fn send(&mut self, into: Whom, trip: Trip) {
+        let Some(by) = trip.by.filter(|p| self.docs.contains_key(p)) else {
+            return;
+        };
+        let inside = |s: &Self, d: DocId| s.docs.get(&d).and_then(|d| d.inside);
+        let to = match into {
+            Whom::Beside => return self.send_beside(by, trip),
+            Whom::Frame(no) => {
+                let d = self.docs.get(&by);
+                if d.is_some_and(|d| d.frames.contains_key(&no)) {
+                    self.send_frame((by, no), by, trip);
+                }
+                return;
+            }
+            other => self.whom(by, other),
+        };
+        let Some(to) = to else { return };
+        if let Some(nest) = inside(self, to) {
+            // A page is moved by itself and by what is around it.
+            if to == by || self.is_in(by, to) && self.may_move(by, !trip.alone) {
+                self.send_frame(nest, by, trip);
+            }
+        } else if to == by || self.may_move(by, !trip.alone) {
+            self.leave(to, trip);
+        }
+    }
+
+    /// The page that another means.
+    pub(super) fn whom(&self, by: DocId, whom: Whom) -> Option<DocId> {
+        let d = self.docs.get(&by)?;
+        match whom {
+            Whom::Own => Some(by),
+            Whom::Around(n) => {
+                let up = |d: &DocId| self.docs.get(d)?.inside.map(|(d, _)| d);
+                std::iter::successors(Some(by), up).nth(usize::from(n))
+            }
+            Whom::Frame(no) => d.frames.get(&no)?.running(),
+            Whom::Known(n) => {
+                let known = d.known.get(usize::try_from(n).ok()?).copied()?;
+                (self.root_of(known) == self.root_of(by)).then_some(known)
+            }
+            Whom::Beside => None,
+        }
+    }
+
+    /// Whether a page may send one that it is in somewhere else.
+    fn may_move(&self, page: DocId, by_reader: bool) -> bool {
+        let from = self.docs.get(&page).and_then(|d| d.from.as_ref());
+        from.is_some_and(|f| f.may_move_the_page(by_reader))
+    }
+
+    /// Open a tab for a page, when the reader has done something that can mean it. The two
+    /// know nothing of each other.
+    fn send_beside(&mut self, by: DocId, trip: Trip) {
+        let from = self.docs.get(&by).and_then(|d| d.from.as_ref());
+        if trip.alone || !from.is_none_or(|f| f.may_open()) {
+            return;
+        }
+        let next = self.active + 1;
+        let tab = self.new_tab(next);
+        self.navigate(tab, trip);
+        self.active = tab;
+        self.sync();
+    }
+
+    /// Go somewhere from the page at the top because a page says so: itself, or one in it.
+    fn leave(&mut self, page: DocId, trip: Trip) {
         let tab = if trip.alone {
             self.may_go(page)
         } else {
@@ -114,18 +188,29 @@ impl Shell {
         self.navigate(tab, trip);
     }
 
-    pub(super) fn go(&mut self, page: DocId, address: &str, replace: bool, alone: bool) {
+    pub(super) fn go(
+        &mut self,
+        page: DocId,
+        whom: Whom,
+        address: &str,
+        replace: bool,
+        alone: bool,
+    ) {
         if let Some(at) = self.link_target(page, address) {
-            self.leave(Trip {
+            let trip = Trip {
                 alone,
                 replace: replace || alone,
                 ..Trip::from_page(at, page)
-            });
+            };
+            self.send(whom, trip);
         }
     }
 
     /// Load a page again because it says so.
     pub(super) fn reload(&mut self, page: DocId) {
+        if let Some(nest) = self.docs.get(&page).and_then(|d| d.inside) {
+            return self.again(nest, page);
+        }
         let Some(tab) = self.may_go(page) else { return };
         // Sending a form again is for the reader to decide.
         if self.entry_of(page).is_none_or(|e| e.post.is_some()) {
@@ -194,6 +279,11 @@ impl Shell {
             },
             Location::About(_) => return,
         };
+        if let Some(d) = self.docs.get_mut(&page).filter(|d| d.inside.is_some()) {
+            // One that is written in another stays without an address.
+            d.at = d.at.take().map(|_| at);
+            return;
+        }
         let Some(tab) = self.tab_of(page) else { return };
         let Some(t) = self.tabs.get_mut(tab) else {
             return;

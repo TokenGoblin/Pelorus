@@ -19,6 +19,7 @@
 //! it can be shown does the history change, so stopping leaves everything as it was. A
 //! tab waits for one page at a time and a new one replaces it.
 
+mod frames;
 mod going;
 mod input;
 mod keeping;
@@ -104,6 +105,8 @@ struct TabState {
     /// Pages of the history that were left as they were, the last one last.
     kept: Vec<DocId>,
     loading: Option<Loading>,
+    /// The page that the reader pressed something in last, if it is in what is shown.
+    focus: Option<DocId>,
 }
 
 /// The longest history of a tab: a page can add to it as often as it likes.
@@ -194,11 +197,9 @@ impl TabState {
     fn shown_address(&self) -> Option<&Target> {
         match &self.loading {
             Some(Loading {
-                goal: Goal::Go {
-                    entry, typed: true, ..
-                },
+                goal: Goal::Go { entry, typed, .. },
                 ..
-            }) => Some(&entry.at),
+            }) if *typed || self.doc.is_none() => Some(&entry.at),
             _ => self.at(),
         }
     }
@@ -242,8 +243,10 @@ pub struct Shell {
     errands: Vec<Errand>,
     /// The page the pointer went down in, until it is let go.
     held: Option<DocId>,
-    /// The pointer is over the page.
-    over: bool,
+    /// The page that the pointer is over.
+    pointed: Option<DocId>,
+    /// Where in the page area the wheel was turned last, and what was held down then.
+    wheel_at: Option<((i32, i32), px_ipc::page::Mods)>,
     shape: CursorShape,
     /// Letters typed go into a field of the page.
     typing: bool,
@@ -288,7 +291,8 @@ impl Shell {
             patience: PATIENCE,
             errands: vec![Errand::Redraw],
             held: None,
-            over: false,
+            pointed: None,
+            wheel_at: None,
             shape: CursorShape::Default,
             typing: false,
             words: None,
@@ -480,19 +484,30 @@ impl Shell {
         }
     }
 
-    pub fn open_tab(&mut self, at: Target) {
+    /// A tab with nothing in it, in this place among the others.
+    fn new_tab(&mut self, at: usize) -> usize {
         let id = TabId(self.next_id);
         self.next_id += 1;
-        let entry = self.new_entry(at);
-        self.tabs.push(TabState {
+        let at = at.min(self.tabs.len());
+        let tab = TabState {
             id,
-            history: vec![entry],
+            history: Vec::new(),
             pos: 0,
             doc: None,
             kept: Vec::new(),
             loading: None,
-        });
-        self.active = self.tabs.len() - 1;
+            focus: None,
+        };
+        self.tabs.insert(at, tab);
+        at
+    }
+
+    pub fn open_tab(&mut self, at: Target) {
+        let entry = self.new_entry(at);
+        self.active = self.new_tab(self.tabs.len());
+        if let Some(t) = self.tabs.get_mut(self.active) {
+            t.history.push(entry);
+        }
         self.show(self.active, 0);
         self.sync();
     }
@@ -693,13 +708,20 @@ impl Shell {
         }
         self.run_errands(window);
         self.tell_input_method(window);
-        let waits = self.active_doc_id().is_some_and(|d| !self.is_settled(d));
-        let loads = self.tabs.iter().any(|t| t.loading.is_some()) || self.loads.is_fetching();
+        let active = self.active_doc_id();
+        let shown = active.map(|d| self.tree_of(d)).unwrap_or_default();
+        let waits = shown.iter().any(|d| !self.is_settled(*d));
+        let loads = self.tabs.iter().any(|t| t.loading.is_some())
+            || self.loads.is_fetching()
+            || self.frames_coming();
         if waits {
             Some(SOON)
         } else if loads || self.held.is_some() {
             Some(POLL)
-        } else if self.active_doc().is_some_and(|d| d.astir) {
+        } else if shown
+            .iter()
+            .any(|d| self.docs.get(d).is_some_and(|d| d.astir))
+        {
             // One that moves is heard in time for its next picture.
             let lively = self.heard.elapsed() < LIVELY;
             Some(if lively { POLL } else { STILL })
@@ -727,6 +749,13 @@ impl Shell {
             let step = match self.hear_of_page(id, step) {
                 Some(other) => other,
                 None => continue,
+            };
+            let step = match self.hear_of_frame(id, step) {
+                Some(other) => other,
+                None => {
+                    changed = true;
+                    continue;
+                }
             };
             // No tab waits for a load that was stopped or replaced.
             let Some(tab) = tab else { continue };
@@ -999,8 +1028,8 @@ impl Shell {
         // Where no page is drawn yet it is as white as an empty one.
         let blank = Canvas::new(v.w as u32, v.h as u32).ok()?;
         blit(&mut cv, &blank, v.x, v.y, radius);
-        if let Some(page) = self.active_doc().and_then(|d| d.canvas.as_ref()) {
-            blit(&mut cv, page, v.x, v.y, radius);
+        if let Some(page) = self.active_doc_id().and_then(|d| self.picture_of(d)) {
+            blit(&mut cv, &page, v.x, v.y, radius);
         }
         let mut over = px_paint::DisplayList::new();
         if let Some(words) = &self.words {

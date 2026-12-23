@@ -44,13 +44,13 @@ impl Shell {
     /// The selected text of the active page, if it is short.
     #[must_use]
     pub fn selected_text(&self) -> Option<&str> {
-        self.active_doc()?.selected.1.as_deref()
+        self.focused()?.selected.1.as_deref()
     }
 
     /// Whether any of the active page's text is selected.
     #[must_use]
     pub fn has_selection(&self) -> bool {
-        self.active_doc().is_some_and(|d| d.selected.0)
+        self.focused().is_some_and(|d| d.selected.0)
     }
 
     /// What the find bar looks for, for tests and the binary.

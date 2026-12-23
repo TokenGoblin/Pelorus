@@ -15,7 +15,7 @@ h5, h6, hgroup, nav, section, dir, dd, dl, dt, menu, ol, ul, details, summary, f
 legend { display: block }
 
 area, base, basefont, datalist, head, link, meta, noembed, noframes, param, rp, script,
-style, template, title, source, track, iframe, frameset { display: none }
+style, template, title, source, track, frameset { display: none }
 slot { display: contents }
 [hidden]:not([hidden=until-found i]) { display: none }
 
@@ -76,6 +76,11 @@ img[align=left i] { float: left }
 img[align=right i] { float: right }
 img:is([align=top i], [align=texttop i]) { vertical-align: top }
 img:is([align=middle i], [align=absmiddle i], [align=center i]) { vertical-align: middle }
+
+iframe { border: 2px inset }
+iframe:is([frameborder=\"0\"], [frameborder=no i]) { border-width: 0 }
+iframe[align=left i] { float: left }
+iframe[align=right i] { float: right }
 
 hr { margin: 0.5em auto; border: 1px inset; color: gray; overflow: hidden }
 

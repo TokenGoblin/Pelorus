@@ -30,7 +30,7 @@ const MOST: usize = 256 << 20;
 type Part = host::BufferSourceOrBlobOrUsvString;
 
 /// A type as it is kept: nothing, when it cannot be one.
-fn tidy_kind(kind: &str) -> String {
+pub(super) fn tidy_kind(kind: &str) -> String {
     if kind.chars().all(|c| (' '..='~').contains(&c)) {
         kind.to_ascii_lowercase()
     } else {

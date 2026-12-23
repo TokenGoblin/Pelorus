@@ -445,7 +445,21 @@ mod hostile {
         s.poll(&mut w);
         assert_eq!((w.clipboard, w.pasted), (None, false));
         assert_eq!(s.history_len(), 1);
+        assert_eq!(s.tab_titles().len(), 1);
         assert!(matches!(s.active_location(), Some(Location::File(_))));
+    }
+
+    /// More frames than there may be, where no picture reaches, and pixels for all.
+    #[test]
+    fn sandbox_pages_frames_that_make_no_sense_are_drawn_nowhere() {
+        if !can_sandbox() {
+            return;
+        }
+        let (mut s, _, mut w) = try_on("frames");
+        settle(&mut s, &mut w);
+        assert!(s.frame().is_some());
+        // A file has nothing in its frames.
+        assert_eq!(s.frame_count(), 0);
     }
 
     /// More pixels than a picture has are not kept, and rows from outside it are not

@@ -376,21 +376,71 @@ fn fill_rounded(cv: &mut Canvas, clip: &Clip, shape: &Shape, color: Color) {
     }
 }
 
-/// The extent of each opacity group's items, by the index of its `PushOpacity`.
-/// One pass, whatever the nesting.
-fn group_bounds(list: &DisplayList) -> BTreeMap<usize, PxRect> {
-    const NOTHING: PxRect = PxRect {
-        x0: i64::MAX,
-        y0: i64::MAX,
-        x1: i64::MIN,
-        y1: i64::MIN,
-    };
-    let union = |a: PxRect, b: PxRect| PxRect {
+const NOTHING: PxRect = PxRect {
+    x0: i64::MAX,
+    y0: i64::MAX,
+    x1: i64::MIN,
+    y1: i64::MIN,
+};
+
+fn union(a: PxRect, b: PxRect) -> PxRect {
+    PxRect {
         x0: a.x0.min(b.x0),
         y0: a.y0.min(b.y0),
         x1: a.x1.max(b.x1),
         y1: a.y1.max(b.y1),
-    };
+    }
+}
+
+/// The pixels that an item can touch, clips aside; `None` for one that draws nothing.
+pub(crate) fn item_extent(list: &DisplayList, item: &Item) -> Option<PxRect> {
+    Some(match item {
+        Item::FillRect { rect, .. }
+        | Item::TextRun { rect, .. }
+        | Item::Border { rect, .. }
+        | Item::Image { rect, .. }
+        | Item::Gradient { rect, .. } => snap_rect(rect),
+        Item::FillRoundedRect { shape, .. } | Item::RoundedBorder { shape, .. } => {
+            snap_rect(&shape.rect)
+        }
+        Item::Shadow {
+            shape,
+            edge,
+            blur,
+            inset,
+            ..
+        } => shadow_extent(shape, edge, *blur, *inset),
+        Item::GlyphRun {
+            size, start, len, ..
+        } => {
+            let em = 4 * i64::from(size.0.max(0));
+            list.run_glyphs(*start, *len)
+                .unwrap_or_default()
+                .iter()
+                .fold(NOTHING, |r, g| {
+                    let (x, y) = (i64::from(g.x.0), i64::from(g.y.0));
+                    union(
+                        r,
+                        PxRect {
+                            x0: snap(x - em),
+                            y0: snap(y - em),
+                            x1: snap(x + em),
+                            y1: snap(y + em),
+                        },
+                    )
+                })
+        }
+        Item::PushClip { .. }
+        | Item::PushRoundedClip { .. }
+        | Item::PopClip
+        | Item::PushOpacity { .. }
+        | Item::PopOpacity => return None,
+    })
+}
+
+/// The extent of each opacity group's items, by the index of its `PushOpacity`.
+/// One pass, whatever the nesting.
+fn group_bounds(list: &DisplayList) -> BTreeMap<usize, PxRect> {
     let mut done = BTreeMap::new();
     let mut open: Vec<(usize, PxRect)> = Vec::new();
     for (i, item) in list.items.iter().enumerate() {
@@ -405,42 +455,10 @@ fn group_bounds(list: &DisplayList) -> BTreeMap<usize, PxRect> {
                 r
             }
             _ if open.is_empty() => continue,
-            Item::FillRect { rect, .. }
-            | Item::TextRun { rect, .. }
-            | Item::Border { rect, .. }
-            | Item::Image { rect, .. }
-            | Item::Gradient { rect, .. } => snap_rect(rect),
-            Item::FillRoundedRect { shape, .. } | Item::RoundedBorder { shape, .. } => {
-                snap_rect(&shape.rect)
-            }
-            Item::Shadow {
-                shape,
-                edge,
-                blur,
-                inset,
-                ..
-            } => shadow_extent(shape, edge, *blur, *inset),
-            Item::GlyphRun {
-                size, start, len, ..
-            } => {
-                let em = 4 * i64::from(size.0.max(0));
-                list.run_glyphs(*start, *len)
-                    .unwrap_or_default()
-                    .iter()
-                    .fold(NOTHING, |r, g| {
-                        let (x, y) = (i64::from(g.x.0), i64::from(g.y.0));
-                        union(
-                            r,
-                            PxRect {
-                                x0: snap(x - em),
-                                y0: snap(y - em),
-                                x1: snap(x + em),
-                                y1: snap(y + em),
-                            },
-                        )
-                    })
-            }
-            Item::PushClip { .. } | Item::PushRoundedClip { .. } | Item::PopClip => continue,
+            other => match item_extent(list, other) {
+                Some(r) => r,
+                None => continue,
+            },
         };
         if let Some((_, u)) = open.last_mut() {
             *u = union(*u, r);

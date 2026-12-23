@@ -6,9 +6,11 @@
 use std::io::{BufReader, BufWriter, stdin, stdout};
 use std::process::ExitCode;
 
+use px_ipc::gpu::Bounded;
 use px_ipc::page::{
-    CookieText, Fetch, FetchCredentials, FetchMode, FetchRedirect, FetchReferrer, FromPage,
-    ItemText, Keep, LongText, Need, NeedId, PageId, Raw, ShortText, Store, ToPage, UrlText,
+    CookieText, Fetch, FetchCredentials, FetchMode, FetchRedirect, FetchReferrer, FrameNo,
+    FrameSaid, FromPage, Inside, ItemText, Keep, LongText, Need, NeedId, PageId, Placed, Raw,
+    ShortText, Store, ToPage, UrlText, Whom,
 };
 use px_ipc::{Channel, FrameId, IpcError, Request, Response};
 
@@ -76,6 +78,7 @@ fn act<R: std::io::Read, W: std::io::Write>(
             c.send(&FromPage::Follow {
                 page,
                 href: url("about:long"),
+                into: Whom::Own,
             })?;
             // Going by itself it may; being called something else it may not.
             c.send(&FromPage::Moved {
@@ -119,6 +122,28 @@ fn act<R: std::io::Read, W: std::io::Write>(
                     value: ItemText::truncated("b".to_string()),
                 },
             })?;
+            // Nor is it in a frame, or has one, or knows of another window.
+            for whom in [Whom::Around(1), Whom::Frame(FrameNo(3)), Whom::Known(0)] {
+                c.send(&FromPage::Post {
+                    page,
+                    whom,
+                    meant_for: ShortText::truncated("*".to_string()),
+                    data: Raw::new(vec![0; 3]).map_err(|_| IpcError::Malformed)?,
+                })?;
+                c.send(&FromPage::Go {
+                    page,
+                    address: url("about:long"),
+                    replace: true,
+                    whom,
+                })?;
+            }
+            c.send(&FromPage::Go {
+                page,
+                address: url("about:long"),
+                replace: false,
+                whom: Whom::Beside,
+            })?;
+            c.send(&FromPage::Unscrolled { page, by: (0, 99) })?;
             c.send(&FromPage::Forget {
                 page,
                 need: NeedId(99),
@@ -138,6 +163,51 @@ fn act<R: std::io::Read, W: std::io::Write>(
                 })?;
             }
             c.send(&FromPage::Drawn { page, size })
+        }
+        // Frames that nobody could have, and pixels for them.
+        "frames" => {
+            c.send(&FromPage::Ready { page })?;
+            let place = |n: u32| Placed {
+                frame: FrameNo(n),
+                area: (i32::MIN, i32::MAX, u16::MAX, u16::MAX),
+                seen: (i32::MAX, i32::MIN, u16::MAX, u16::MAX),
+                alpha: 9,
+                over: true,
+                covers: None,
+            };
+            for n in 0..600 {
+                c.send(&FromPage::Frame {
+                    page,
+                    frame: FrameNo(n),
+                    said: Box::new(FrameSaid {
+                        inside: Inside::Address(url("https://bank.example/")),
+                        sandbox: None,
+                        policy: ShortText::truncated(String::new()),
+                        name: ShortText::truncated("a".to_string()),
+                    }),
+                })?;
+                c.send(&FromPage::Over {
+                    page,
+                    frame: FrameNo(n),
+                    y: u16::MAX,
+                    pixels: Raw::new(vec![7; 70_000]).map_err(|_| IpcError::Malformed)?,
+                })?;
+                c.send(&FromPage::Frames {
+                    page,
+                    places: Bounded::truncated((n..n + 256).map(place).collect()),
+                })?;
+                let size = if n % 2 == 0 {
+                    size
+                } else {
+                    (u16::MAX, u16::MAX)
+                };
+                c.send(&FromPage::Drawn { page, size })?;
+            }
+            c.send(&FromPage::Unframe {
+                page,
+                frame: FrameNo(9999),
+            })?;
+            c.send(&FromPage::Whole { page, pictures: 0 })
         }
         // Neither a message nor silence.
         "garble" => {

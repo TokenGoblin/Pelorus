@@ -27,6 +27,7 @@ use px_layout::scroll::{Positions, ScrollTree, SpaceId};
 
 use crate::control::Slot;
 use crate::display_list::{Color, Corner, CornerShape, DisplayList, Item, Rect, RoundedRect};
+use crate::frame::FrameSlot;
 
 /// How thick a scrollbar's thumb is, and its gap to the edge, in px.
 const BAR: i32 = 6;
@@ -84,6 +85,8 @@ pub struct Bar {
 pub enum Place<'a> {
     /// The inside of a form control, where it is now.
     Control(&'a Slot),
+    /// The page in a frame.
+    Frame(&'a FrameSlot),
     /// Under the text of this line, which is moved by this much.
     Line(FragmentId, (Au, Au)),
 }
@@ -91,6 +94,7 @@ pub enum Place<'a> {
 #[derive(Clone, Copy, Debug)]
 enum Inside {
     Control(Slot),
+    Frame(FrameSlot),
     Line(FragmentId, SpaceId),
 }
 
@@ -138,6 +142,12 @@ impl Scene {
     pub(crate) fn inside(&mut self, slot: Slot) {
         self.insides
             .push((self.list.items.len(), Inside::Control(slot)));
+    }
+
+    /// Leave room for the page in a frame here.
+    pub(crate) fn frame(&mut self, slot: FrameSlot) {
+        self.insides
+            .push((self.list.items.len(), Inside::Frame(slot)));
     }
 
     /// The text of a line starts here.
@@ -229,6 +239,9 @@ impl Scene {
                 Inside::Control(slot) => {
                     inside(out, Place::Control(&slot.shifted(by(slot.space))));
                 }
+                Inside::Frame(slot) => {
+                    inside(out, Place::Frame(&slot.shifted(by(slot.space))));
+                }
                 Inside::Line(line, space) => inside(out, Place::Line(*line, by(*space))),
             }
         };
@@ -281,6 +294,48 @@ impl Scene {
                 })
                 .all(|c| covers(&c.rect, c.space))
         })
+    }
+
+    /// What of the page is in front of the box of `node`, bottom first: where it is in the
+    /// page area, with what is cut off of it left out.
+    #[must_use]
+    pub fn in_front_of(
+        &self,
+        node: NodeId,
+        positions: &Positions,
+        viewport: LogicalSize,
+    ) -> Vec<Rect> {
+        let offsets = self.scroll.offsets(positions, viewport);
+        let placed = |r: &Rect, s: SpaceId| {
+            let d = offsets.get(s.index()).copied().unwrap_or_default();
+            Rect {
+                x: r.x + d.0,
+                y: r.y + d.1,
+                ..*r
+            }
+        };
+        let both = |a: Rect, b: Rect| {
+            let (x, y) = (a.x.max(b.x), a.y.max(b.y));
+            Rect {
+                x,
+                y,
+                width: ((a.x + a.width).min(b.x + b.width) - x).max(Au(0)),
+                height: ((a.y + a.height).min(b.y + b.height) - y).max(Au(0)),
+            }
+        };
+        let Some(at) = self.hits.iter().rposition(|h| h.node == node) else {
+            return Vec::new();
+        };
+        let later = self.hits.iter().skip(at + 1);
+        let all = later.map(|h| {
+            let clip = |c: Option<FragmentId>| c.and_then(|c| self.clips.get(&c));
+            std::iter::successors(clip(h.clip), |c| clip(c.outer))
+                .fold(placed(&h.rect, h.space), |r, c| {
+                    both(r, placed(&c.rect, c.space))
+                })
+        });
+        all.filter(|r| r.width > Au(0) && r.height > Au(0))
+            .collect()
     }
 
     /// Every scrollbar there is to draw at these scroll positions.
@@ -464,5 +519,14 @@ fn shift(item: &mut Item, glyphs: &mut [crate::display_list::PositionedGlyph], (
             }
         }
         Item::PopClip | Item::PushOpacity { .. } | Item::PopOpacity => {}
+    }
+}
+
+impl DisplayList {
+    /// Move everything.
+    pub(crate) fn shift_all(&mut self, d: (Au, Au)) {
+        for item in &mut self.items {
+            shift(item, &mut self.glyphs, d);
+        }
     }
 }

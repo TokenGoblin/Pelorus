@@ -15,7 +15,7 @@ use px_dom::NodeId;
 use px_ipc::gpu::Bounded;
 use px_ipc::page::{
     Cursor, FromPage, Head, Input, LongText, Look, MAX_CHUNK_BYTES, MAX_FIND_BYTES, Mods, NeedId,
-    Opening, PageId, Pointer, Raw, Scrolled, SendAs, ShortText, TitleText, UrlText,
+    Opening, PageId, Pointer, Raw, Scrolled, SendAs, ShortText, TitleText, UrlText, Whom,
 };
 use px_paint::raster::Canvas;
 use px_paint::scene::Bar;
@@ -26,7 +26,7 @@ use crate::forms::{At, Did, Filling};
 use crate::live::{Live, P};
 use crate::load::{Around, Load};
 use crate::marks::{Finding, Marks, Selection};
-use crate::page::{Laid, Resources, px_of};
+use crate::page::{How, Laid, Link, Resources, common_target, px_of};
 use crate::run::{Means, Scripts};
 
 /// Pixels per arrow-key press.
@@ -107,9 +107,9 @@ pub struct View {
     /// What the keyboard scrolls: the box the reader last clicked in.
     keys: Option<NodeId>,
     /// The link under the pointer.
-    hover: Option<String>,
+    hover: Option<Link>,
     /// The one a press started on; letting go on the same one follows it.
-    pressed: Option<String>,
+    pressed: Option<Link>,
     cursor: Cursor,
     drag: Option<Drag>,
     selecting: Option<Selecting>,
@@ -241,7 +241,7 @@ impl View {
     pub fn link_at(&self, point: (i32, i32)) -> Option<String> {
         let laid = self.live.laid.as_ref()?;
         laid.link_at(point, &self.live.scroll, self.live.view())
-            .map(str::to_string)
+            .map(|l| l.href.clone())
     }
 
     /// The page as laid out, if it is.
@@ -311,6 +311,7 @@ impl View {
         if look.is_none() {
             // It is painted whole when it is seen again.
             self.sent = None;
+            self.forget_places();
         }
         let was = self.live.sight();
         self.live.show(look);
@@ -572,7 +573,7 @@ impl View {
                 self.live.fold();
                 self.live.restyle();
             }
-            Did::Follow(href) => self.follow(href),
+            Did::Follow(link) => self.follow(link),
             Did::Send(s) => self.send(s),
             Did::Click(node) => self.click_on(node),
             Did::Submit(form) => self.submit(form, None, (0, 0)),
@@ -603,21 +604,55 @@ impl View {
                 }
             }
         };
+        let common = self.live.doc.as_ref().filter(|_| s.target.is_empty());
+        let target = common.map_or(s.target, |d| common_target(&d.arena.borrow()));
+        let into = self.window_of(&target);
         if let (Ok(action), Some(send)) = (UrlText::new(s.action), send) {
-            self.out.push(FromPage::Submit { page, action, send });
+            self.out.push(FromPage::Submit {
+                page,
+                action,
+                send,
+                into,
+            });
         }
     }
 
-    pub(crate) fn follow(&mut self, href: String) {
-        if crate::load::is_script(&href) {
-            self.run_address(&href);
+    pub(crate) fn follow(&mut self, link: Link) {
+        let into = self.window_of(&link.target);
+        if crate::load::is_script(&link.href) {
+            // One for another page is that page's own to run.
+            if into == Whom::Own {
+                self.run_address(&link.href);
+            }
             return;
         }
-        if let Ok(href) = UrlText::new(href) {
+        if let Ok(href) = UrlText::new(link.href) {
             self.out.push(FromPage::Follow {
                 page: self.id,
                 href,
+                into,
             });
+        }
+    }
+
+    /// The window that goes by a name (HTML, "choosing a navigable"), as far as the page
+    /// can know: one that it does not know is a new one.
+    pub(crate) fn window_of(&self, name: &str) -> Whom {
+        let is = |n: &str| name.eq_ignore_ascii_case(n);
+        let within = self.load.within.as_ref();
+        if name.is_empty() || is("_self") {
+            Whom::Own
+        } else if is("_parent") {
+            within.map_or(Whom::Own, |_| Whom::Around(1))
+        } else if is("_top") {
+            within.map_or(Whom::Own, |w| Whom::Around(w.depth))
+        } else if is("_blank") {
+            Whom::Beside
+        } else if within.is_some_and(|w| w.name.as_str() == name) {
+            Whom::Own
+        } else {
+            let frame = self.live.frames.named(name);
+            frame.map_or(Whom::Beside, Whom::Frame)
         }
     }
 
@@ -736,9 +771,13 @@ impl View {
         } else {
             (dx, dy)
         };
+        let mut moved = false;
         self.scroll_with(|laid, at, view| {
-            laid.scroll_under(point, by, at, view);
+            moved = laid.scroll_under(point, by, at, view);
         });
+        if self.load.within.is_some() && !moved {
+            self.out.push(FromPage::Unscrolled { page: self.id, by });
+        }
     }
 
     fn pointer(&mut self, kind: Pointer, point: P, mods: Modifiers) {
@@ -778,7 +817,7 @@ impl View {
                 .laid
                 .as_ref()
                 .and_then(|l| l.link_at(point, &self.live.scroll, view))
-                .map(str::to_string);
+                .cloned();
             text = self.fill(|f, at| {
                 f.is_over_text(point, at)
                     || (at.is_on_text(point) && f.summary_at(point, at).is_none())
@@ -805,10 +844,10 @@ impl View {
                 let pressed = self.pressed.take();
                 // With scripts, the click is told first, and does this.
                 if self.scripts.is_none()
-                    && let (Some(href), Some(down)) = (self.hover.clone(), pressed)
-                    && href == down
+                    && let (Some(link), Some(down)) = (self.hover.clone(), pressed)
+                    && link == down
                 {
-                    self.follow(href);
+                    self.follow(link);
                 }
             }
             Pointer::Leave => self.pressed = None,
@@ -991,6 +1030,10 @@ impl View {
             let scripts = self.scripts.as_ref();
             scripts.is_some_and(|s| s.host().wants_frame())
         };
+        if self.live.ready && self.live.frames_old && !self.asleep {
+            self.see_to_frames();
+            self.loading(Load::go_on);
+        }
         if self.live.ready && (at_once || wants || now >= self.next) {
             if self.live.look.is_some() && !self.asleep {
                 self.tell_of_scrolling();
@@ -1045,8 +1088,13 @@ impl View {
             finding: self.finding.as_ref(),
         };
         let (w, h) = (u32::from(look.size.0.max(1)), u32::from(look.size.1.max(1)));
-        let drawn = laid.render_with(&self.live.scroll, w, h, filling, look.active, marks);
-        let Ok(canvas) = drawn else { return };
+        let how = How {
+            active: look.active,
+            clear: self.load.within.is_some(),
+        };
+        let drawn = laid.render_with(&self.live.scroll, (w, h), filling, how, marks);
+        let Ok((canvas, frames)) = drawn else { return };
+        self.place_frames(frames, self.live.view());
         let page = self.id;
         let row = canvas.width as usize * 4;
         let old = self

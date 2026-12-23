@@ -451,6 +451,8 @@ one, and ADR 009 was not needed for it. What follows is how it was seen before.
 
 - **Found in:** phase 4, ADR 017
 - **Belongs to:** phase 14 (out-of-process iframes)
+- **Settled 2026-12-23** (ADR 065): documents of different origins or tabs never share a
+  process. Those of one origin under one page still do, by design.
 - **What:** `string_cache`, reached through `html5ever`, keeps a
   **process-global** dynamic atom set behind sharded locks. Interning a string
   that is already present is measurably cheaper than interning a new one, so
@@ -1761,7 +1763,8 @@ translate-only `transform`, `z-index` on flex/grid items. Still open:
   no engine for one outside `px-content`. The site checks it again in any case.
 - `<legend>` is a line inside its box and not in the border.
 - A form is sent in UTF-8 whatever the page's encoding and `accept-charset` say.
-- `target` is ignored: everything opens in the same tab, `_blank` too.
+- A link is opened in a new tab only when it says so itself (`target`): there is no key or
+  button for it yet.
 - `:hover` and `:active` never match. They need a style pass for each move of the pointer
   over something that asks, which is worth doing once a pass is cheaper than the page.
 - The caret moves by character and not by what the reader sees as one (an accent on its
@@ -1810,7 +1813,6 @@ translate-only `transform`, `z-index` on flex/grid items. Still open:
   the first page in a new script waits for its font to be read.
 - Text in the window's own frame (tab titles, the address) finds characters in other fonts
   and is not shaped: Arabic there is not joined, and nothing runs right to left.
-- `<iframe>` shows nothing at all, not even a frame. Phase 14.
 - A word that is in a closed `<details>` is not found by the find bar.
 - `-webkit-line-clamp`, `::first-letter`, `text-decoration-thickness` and
   `text-underline-offset` do nothing: the first two are not in stylo's Servo half, the
@@ -1818,8 +1820,7 @@ translate-only `transform`, `z-index` on flex/grid items. Still open:
   does not turn or scale it.
 - `<pre>` and `<code>` are 16px where other browsers make a font that is only
   `monospace` 13px.
-- `<body vlink alink>`, `<table background>` and the sizes of `<iframe>` and `<video>` say
-  nothing.
+- `<body vlink alink>`, `<table background>` and the size of `<video>` say nothing.
 
 ## Said before it is so (ADR 055)
 
@@ -1883,9 +1884,33 @@ Ctrl+Shift+O, Ctrl+H; ADR 056). Not done:
   page that is being laid out again does not scroll until that is done.
 - The number of processes is limited and not weighed: a hidden tab keeps its process
   until the tab goes. Memory pressure is not looked at.
-- The other sites in a page are not apart from it: there are no frames yet (step 14).
 - `px-page` is not in the fuzz targets as a whole; the parsers it calls are. A target that
   speaks `ToPage` to a `Host` would find what falls between them.
+
+## Frames (ADR 065)
+
+`px_page::frames`, `px_shell::shell::frames`, `px_script::dom::framed`. Not done, the ones
+that sites miss most first:
+
+- **A window that a script opened.** `window.open` returns null and the new page has no
+  `opener`. Signing in through a small window of another site waits for a message from it.
+- **`contentDocument` and `parent.document`.** Pages of one origin cannot reach into each
+  other. Scripts that write into an empty frame (rich text editors, some widgets) write
+  nowhere. It takes a second realm in one engine, and a page that can lend two documents.
+- A `MessagePort` cannot be sent to a page in another process.
+- Going back does not go back in a frame, and `history.back()` there does nothing.
+- A file saved from a link in a frame is not saved. It could be when the reader pressed it.
+- `Tab` goes round in the page that was pressed last and never out of it or into a frame.
+- The find bar looks in the page at the top only.
+- Round corners of a frame, or around it, do not cut off what is in it.
+- `transform` and filters of a frame's own do not reach what is in it.
+- `<frameset>`, `<object>` and `<embed>` have no page in them, and `srcdoc` and frames do
+  nothing in a page that is a file. `data:` and `javascript:` addresses leave a frame empty.
+- `loading=lazy` looks at how far a frame is from the page area only when a picture is made.
+- Everything of a frame is drawn, also what is not in sight, up to 16 384 pixels high.
+- `length` of another page's window is always 0, and its frames cannot be reached.
+- `frame-ancestors` and `X-Frame-Options` show our page in the frame, and `load` is told,
+  so a script cannot tell which it was; neither can the reader open the page beside.
 
 ## Trackers (ADR 058)
 
@@ -1948,7 +1973,7 @@ ones that sites miss most first:
 - **The whole page is laid out and styled again** whenever anything asks after a change.
   Step 13.
 - **There is no switch for scripts,** for one site or for all.
-- `window.open`, `getSelection`, `setTimeout` with text, form validity
+- `getSelection`, `setTimeout` with text, form validity
   (`checkValidity`), `beforeinput` and `:hover` do nothing or are not there. `alert`,
   `confirm` and `prompt` show nothing.
 - `MutationObserver` is not told of what the parser adds, and has no transient observers.

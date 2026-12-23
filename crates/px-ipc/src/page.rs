@@ -259,6 +259,91 @@ pub struct Opening {
     pub base: Base,
     /// What it is called if it does not say.
     pub name: TitleText,
+    /// The origin of its scripts; `None` when that is nobody's but its own.
+    pub scripts_of: Option<UrlText>,
+    /// When it is in a frame of another page: what its scripts may know of that.
+    pub within: Option<Within>,
+}
+
+/// The most frames of one page that have a page in them.
+pub const MAX_FRAMES: usize = 256;
+/// The most places in front of a frame that are told one by one.
+pub const MAX_COVERS: usize = 64;
+
+/// What a page in a frame is told of the page around it: nearly nothing.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct Within {
+    /// The name of the frame (`window.name`).
+    pub name: ShortText,
+    /// How many pages there are around it.
+    pub depth: u8,
+    /// All of them came over a connection that nobody on the way could change.
+    pub safe: bool,
+    /// Its text was in the page around it, so it has no address.
+    pub written: bool,
+}
+
+/// A frame of a page, by the number its process gave it.
+#[derive(Serialize, Deserialize, Copy, Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct FrameNo(pub u32);
+
+/// One of the windows a page can reach, as the page sees it.
+#[derive(Serialize, Deserialize, Copy, Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Whom {
+    /// Its own.
+    Own,
+    /// So many around it: the first is the one it is in.
+    Around(u8),
+    /// One in it.
+    Frame(FrameNo),
+    /// One that has sent it a message ([`ToPage::Posted`]).
+    Known(u32),
+    /// A new one, for the reader.
+    Beside,
+}
+
+/// What a frame is to have in it.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub enum Inside {
+    /// Nothing.
+    Nothing,
+    /// The page at this address, which is whole.
+    Address(UrlText),
+    /// This page, relative to what the page around it is (`srcdoc`).
+    Written(LongText),
+}
+
+/// A frame, as the markup has it.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct FrameSaid {
+    /// What is in it.
+    pub inside: Inside,
+    /// `sandbox`.
+    pub sandbox: Option<ShortText>,
+    /// `referrerpolicy`.
+    pub policy: ShortText,
+    /// `name`.
+    pub name: ShortText,
+}
+
+/// Whole pixels of a page area: x, y, width and height.
+pub type Pixels = (i32, i32, u16, u16);
+
+/// Where a frame is in the picture of its page.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct Placed {
+    /// Which.
+    pub frame: FrameNo,
+    /// All of it.
+    pub area: Pixels,
+    /// The part that shows.
+    pub seen: Pixels,
+    /// How solid it is.
+    pub alpha: u8,
+    /// Something is drawn over it: [`FromPage::Over`].
+    pub over: bool,
+    /// What the pointer meets in front of it, or that it goes through all of it.
+    pub covers: Option<Bounded<Pixels, MAX_COVERS>>,
 }
 
 /// How far everything in a page is scrolled: the page, and each box in it by the number
@@ -438,6 +523,25 @@ pub enum ToPage {
         page: PageId,
         /// What it asked for.
         need: NeedId,
+    },
+    /// The page in one of its frames is there, or there will be none.
+    Framed {
+        /// The page.
+        page: PageId,
+        /// The frame.
+        frame: FrameNo,
+    },
+    /// A script of another page has sent it a message.
+    Posted {
+        /// The page.
+        page: PageId,
+        /// How to answer.
+        reply_to: Whom,
+        /// The origin of the other page, which the window knows; empty for one that has
+        /// none.
+        of: UrlText,
+        /// The message (`px_script`'s copy of a value).
+        data: Raw<MAX_BODY_BYTES>,
     },
     /// Make do with what is here: the reader stopped it.
     Stop {
@@ -847,6 +951,8 @@ pub enum FromPage {
         page: PageId,
         /// The link as it is written.
         href: UrlText,
+        /// The window it is for.
+        into: Whom,
     },
     /// The reader sent a form.
     Submit {
@@ -856,6 +962,8 @@ pub enum FromPage {
         action: UrlText,
         /// What.
         send: SendAs,
+        /// The window the answer is for.
+        into: Whom,
     },
     /// A script of the page goes somewhere else. The reader may have done nothing.
     Go {
@@ -865,6 +973,63 @@ pub enum FromPage {
         address: UrlText,
         /// In place of this page in the history, and not after it.
         replace: bool,
+        /// Which window goes there.
+        whom: Whom,
+    },
+    /// A frame is there, or is to have something else in it.
+    Frame {
+        /// The page.
+        page: PageId,
+        /// The frame.
+        frame: FrameNo,
+        /// What the markup says of it.
+        said: Box<FrameSaid>,
+    },
+    /// A frame is gone, and what was in it.
+    Unframe {
+        /// The page.
+        page: PageId,
+        /// The frame.
+        frame: FrameNo,
+    },
+    /// Where the frames are in the next picture, bottom first. Those that are not among
+    /// them are not to be seen.
+    Frames {
+        /// The page.
+        page: PageId,
+        /// Where.
+        places: Bounded<Placed, MAX_FRAMES>,
+    },
+    /// Rows of what the page draws over a frame, from the first that shows: four bytes a
+    /// pixel, the colours times the last. They are of the next picture.
+    Over {
+        /// The page.
+        page: PageId,
+        /// The frame.
+        frame: FrameNo,
+        /// The first row.
+        y: u16,
+        /// The pixels, whole rows of [`Placed::seen`]'s width.
+        pixels: Chunk,
+    },
+    /// The wheel was turned over a page in a frame, which cannot be scrolled further: this
+    /// much is left of it.
+    Unscrolled {
+        /// The page.
+        page: PageId,
+        /// How far.
+        by: (i32, i32),
+    },
+    /// A script sends another window a message.
+    Post {
+        /// The page.
+        page: PageId,
+        /// Which.
+        whom: Whom,
+        /// The origin it is meant for, `*` for any, `/` for the page's own.
+        meant_for: ShortText,
+        /// The message.
+        data: Raw<MAX_BODY_BYTES>,
     },
     /// A script would have the page loaded again.
     Reload {
@@ -952,6 +1117,12 @@ impl FromPage {
             | Self::Follow { page, .. }
             | Self::Submit { page, .. }
             | Self::Go { page, .. }
+            | Self::Frame { page, .. }
+            | Self::Unframe { page, .. }
+            | Self::Frames { page, .. }
+            | Self::Over { page, .. }
+            | Self::Unscrolled { page, .. }
+            | Self::Post { page, .. }
             | Self::Reload { page }
             | Self::Travel { page, .. }
             | Self::Moved { page, .. }
@@ -1019,6 +1190,8 @@ impl ToPage {
             | Self::Part { page, .. }
             | Self::Head { page, .. }
             | Self::Missing { page, .. }
+            | Self::Framed { page, .. }
+            | Self::Posted { page, .. }
             | Self::Stop { page }
             | Self::Show { page, .. }
             | Self::Place { page, .. }
@@ -1075,6 +1248,7 @@ mod tests {
                 content_type: ShortText::new("t".repeat(MAX_FIND_BYTES)).unwrap(),
                 bytes: Raw::new(vec![1; MAX_BODY_BYTES]).unwrap(),
             },
+            into: Whom::Frame(FrameNo(u32::MAX)),
         };
         let frame = encode_frame(&form).unwrap();
         assert_eq!(decode_frame::<FromPage>(&frame).unwrap(), form);

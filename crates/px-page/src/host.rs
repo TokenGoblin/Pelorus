@@ -123,6 +123,15 @@ impl Host {
             } => on(page, &mut |v| v.part(need, bytes.as_slice(), last)),
             ToPage::Head { page, need, head } => on(page, &mut |v| v.head(need, *head.clone())),
             ToPage::Missing { page, need } => on(page, &mut |v| v.missing(need)),
+            ToPage::Framed { page, frame } => on(page, &mut |v| v.frame_came(frame)),
+            ToPage::Posted {
+                page,
+                reply_to,
+                of,
+                data,
+            } => on(page, &mut |v| {
+                v.posted(reply_to, of.as_str(), data.as_slice());
+            }),
             ToPage::Stop { page } => on(page, &mut View::stop),
             ToPage::Show { page, look } => on(page, &mut |v| v.show(look)),
             ToPage::Place {

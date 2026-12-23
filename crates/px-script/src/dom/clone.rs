@@ -287,6 +287,46 @@ fn maker(ctx: &Context, kind: TypedArrayKind) -> Option<JsObject> {
     Some(of.constructor())
 }
 
+pub(super) fn name_of(kind: TypedArrayKind) -> Option<&'static str> {
+    use TypedArrayKind as K;
+    Some(match kind {
+        K::Int8 => "Int8Array",
+        K::Uint8 => "Uint8Array",
+        K::Uint8Clamped => "Uint8ClampedArray",
+        K::Int16 => "Int16Array",
+        K::Uint16 => "Uint16Array",
+        K::Int32 => "Int32Array",
+        K::Uint32 => "Uint32Array",
+        K::BigInt64 => "BigInt64Array",
+        K::BigUint64 => "BigUint64Array",
+        K::Float32 => "Float32Array",
+        K::Float64 => "Float64Array",
+        #[allow(unreachable_patterns)]
+        _ => return None,
+    })
+}
+
+/// The constructor of the views that go by this name.
+pub(super) fn maker_called(ctx: &Context, name: &str) -> Option<JsObject> {
+    use TypedArrayKind as K;
+    let kind = match name {
+        "DataView" => return Some(ctx.intrinsics().constructors().data_view().constructor()),
+        "Int8Array" => K::Int8,
+        "Uint8Array" => K::Uint8,
+        "Uint8ClampedArray" => K::Uint8Clamped,
+        "Int16Array" => K::Int16,
+        "Uint16Array" => K::Uint16,
+        "Int32Array" => K::Int32,
+        "Uint32Array" => K::Uint32,
+        "BigInt64Array" => K::BigInt64,
+        "BigUint64Array" => K::BigUint64,
+        "Float32Array" => K::Float32,
+        "Float64Array" => K::Float64,
+        _ => return None,
+    };
+    maker(ctx, kind)
+}
+
 /// One of ours: those that are only what they hold.
 fn platform(ctx: &mut Context, page: &Rc<RefCell<Page>>, v: &JsValue) -> JsResult<JsValue> {
     if let Some(at) = boa::handle_of::<Page>(ctx, v, "Blob")? {
@@ -323,7 +363,11 @@ fn error(ctx: &mut Context, o: &JsObject) -> JsResult<JsValue> {
         Some(m) => Some(m.to_string(ctx)?.to_std_string_lossy()),
         None => None,
     };
-    let new = match name.as_str() {
+    Ok(error_called(ctx, &name, message))
+}
+
+pub(super) fn error_called(ctx: &mut Context, name: &str, message: Option<String>) -> JsValue {
+    let new = match name {
         "EvalError" => JsNativeError::eval(),
         "RangeError" => JsNativeError::range(),
         "ReferenceError" => JsNativeError::reference(),
@@ -336,5 +380,5 @@ fn error(ctx: &mut Context, o: &JsObject) -> JsResult<JsValue> {
         Some(m) => new.with_message(m),
         None => new,
     };
-    Ok(new.into_opaque(ctx).into())
+    new.into_opaque(ctx).into()
 }

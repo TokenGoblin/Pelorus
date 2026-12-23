@@ -8,7 +8,7 @@ use boa_engine::{Context, JsResult, JsValue};
 use px_dom::NodeId;
 use px_websec::storage::Store;
 
-use super::host::{self, Location, Navigator, Window, rt};
+use super::host::{self, Location, Navigator, Window, WindowOrFramedWindow, rt};
 use super::things::Thing;
 use super::{Ask, H, Kind, Page, R, boa, dom, from_key, key, on};
 
@@ -42,7 +42,11 @@ impl Page {
         }
         // A page that goes elsewhere before it is there itself is not one to come back to.
         let replace = replace || self.ready != host::DocumentReadyState::Complete;
-        self.ask(Ask::Go { address, replace });
+        self.ask(Ask::Go {
+            address,
+            replace,
+            to: super::Whom::Own,
+        });
     }
 
     fn go(&mut self, address: &str, replace: bool) -> R<()> {
@@ -68,8 +72,7 @@ impl Page {
     }
 
     pub(super) fn origin_text(&self) -> String {
-        url::Url::parse(&self.address)
-            .map_or_else(|_| "null".to_owned(), |u| url::quirks::origin(&u))
+        self.origin.clone().unwrap_or_else(|| "null".to_owned())
     }
 
     /// `pushState` and `replaceState`.
@@ -164,7 +167,12 @@ impl host::WindowHost for Page {
     }
 
     fn length(&mut self, _: H<Window>) -> R<u32> {
-        Ok(0)
+        Ok(u32::try_from(self.frame_elements().len()).unwrap_or(u32::MAX))
+    }
+
+    // The page around this one is not this one's to look at.
+    fn frame_element(&mut self, _: H<Window>) -> R<Option<H<host::Element>>> {
+        Ok(None)
     }
 
     fn frames(&mut self, this: H<Window>) -> R<H<Window>> {
@@ -175,7 +183,7 @@ impl host::WindowHost for Page {
         &mut self,
         _: H<Window>,
         name: String,
-    ) -> R<Option<host::ElementOrHTMLCollection>> {
+    ) -> R<Option<host::FramedWindowOrElementOrHTMLCollection>> {
         self.named_on_window(&name)
     }
 
@@ -187,17 +195,22 @@ impl host::WindowHost for Page {
         Ok(())
     }
 
-    // A page does not open windows: a person does, by a link.
-    fn open(&mut self, _: H<Window>, _: String, _: String, _: String) -> R<Option<H<Window>>> {
-        Ok(None)
+    fn open(
+        &mut self,
+        _: H<Window>,
+        address: String,
+        name: String,
+        _: String,
+    ) -> R<Option<WindowOrFramedWindow>> {
+        self.open_window(&address, &name)
     }
 
-    fn top(&mut self, this: H<Window>) -> R<Option<H<Window>>> {
-        Ok(Some(this))
+    fn top(&mut self, _: H<Window>) -> R<Option<WindowOrFramedWindow>> {
+        Ok(Some(self.window_at_top()))
     }
 
-    fn parent(&mut self, this: H<Window>) -> R<Option<H<Window>>> {
-        Ok(Some(this))
+    fn parent(&mut self, _: H<Window>) -> R<Option<WindowOrFramedWindow>> {
+        Ok(Some(self.window_around(1)))
     }
 
     fn navigator(&mut self, _: H<Window>) -> R<H<Navigator>> {
@@ -271,7 +284,11 @@ impl host::WindowHost for Page {
     }
 
     fn is_secure_context(&mut self, _: H<Window>) -> R<bool> {
-        let Ok(u) = url::Url::parse(&self.address) else {
+        if self.within.as_ref().is_some_and(|w| !w.safe) {
+            return Ok(false);
+        }
+        let own = self.fallback.as_ref().unwrap_or(&self.address);
+        let Ok(u) = url::Url::parse(own) else {
             return Ok(false);
         };
         let local = match u.host() {

@@ -187,6 +187,30 @@ pub(super) fn post(
     Ok(())
 }
 
+/// Whom a message to a window is for, and what goes with it: `*` for anybody, `/` for the
+/// origin of the page that sends it, or an origin.
+pub(super) fn meant_for(
+    ctx: &mut Context,
+    options: host::WindowPostMessageOptionsOrUsvString,
+    transfer: Vec<rt::ObjectHandle>,
+) -> JsResult<(String, Vec<rt::ObjectHandle>)> {
+    type Options = host::WindowPostMessageOptionsOrUsvString;
+    let (to, transfer) = match options {
+        Options::UsvString(s) => (s, transfer),
+        Options::WindowPostMessageOptions(o) => (o.target_origin, o.parent.transfer),
+    };
+    if matches!(to.as_str(), "*" | "/") {
+        return Ok((to, transfer));
+    }
+    match url::Url::parse(&to) {
+        Ok(u) => Ok((url::quirks::origin(&u), transfer)),
+        Err(_) => {
+            let said = format!("'{to}' is not an address");
+            Err(boa::dom_exception(ctx, "SyntaxError", &said))
+        }
+    }
+}
+
 /// `window.postMessage`.
 pub(super) fn to_the_window(
     ctx: &mut Context,
@@ -195,21 +219,8 @@ pub(super) fn to_the_window(
     options: host::WindowPostMessageOptionsOrUsvString,
     transfer: Vec<rt::ObjectHandle>,
 ) -> JsResult<()> {
-    type Options = host::WindowPostMessageOptionsOrUsvString;
-    let (to, transfer) = match options {
-        Options::UsvString(s) => (s, transfer),
-        Options::WindowPostMessageOptions(o) => (o.target_origin, o.parent.transfer),
-    };
-    let here = match to.as_str() {
-        "*" | "/" => true,
-        other => match url::Url::parse(other) {
-            Ok(u) => url::quirks::origin(&u) == page.borrow().origin_text(),
-            Err(_) => {
-                let said = format!("'{other}' is not an address");
-                return Err(boa::dom_exception(ctx, "SyntaxError", &said));
-            }
-        },
-    };
+    let (to, transfer) = meant_for(ctx, options, transfer)?;
+    let here = matches!(to.as_str(), "*" | "/") || to == page.borrow().origin_text();
     let transfer = clone::kept_all(ctx, &transfer)?;
     let message = Message::new(ctx, page, value, &transfer)?;
     if here {

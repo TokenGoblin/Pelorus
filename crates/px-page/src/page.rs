@@ -31,10 +31,12 @@ use px_paint::scene::{Bar, Place, Scene};
 
 use crate::boxes::Kept;
 use crate::forms::Filling;
+use crate::frames::Framed;
 use crate::marks::Marks;
 use crate::policy::Rules;
 use crate::sheets::Sheets;
 use px_paint::fonts::LayoutFonts;
+use px_paint::frame::Area;
 use px_websec::reference::{drive_path, file_url, percent_decode};
 
 const AU_PER_PX: i64 = 60;
@@ -135,7 +137,7 @@ pub struct Laid {
     anchors: Vec<Anchor>,
     scene: Scene,
     /// Where each node inside an `<a href>` leads.
-    hrefs: HashMap<px_dom::NodeId, String>,
+    links: HashMap<px_dom::NodeId, Rc<Link>>,
     /// The controls of the page as its markup leaves them, where nobody had them already.
     pub forms: Forms,
     /// What Tab can stop at that is rendered: where it is on the unscrolled page.
@@ -169,6 +171,15 @@ pub(crate) struct Engine {
     reacts: bool,
     /// The same, for its shadow trees.
     reacts_inside: bool,
+}
+
+/// How a page is drawn.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct How {
+    /// What the reader types goes to it.
+    pub active: bool,
+    /// What is under it shows through where it draws nothing: it is in a frame.
+    pub clear: bool,
 }
 
 /// How a page somebody is using is laid out.
@@ -472,19 +483,43 @@ pub(crate) fn title_of(arena: &px_dom::Arena) -> String {
     String::new()
 }
 
+/// Where a link leads, as it is written.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Link {
+    pub href: String,
+    /// The window it is for; empty for the page's own.
+    pub target: String,
+}
+
+/// The window that everything on a page is for which does not say itself.
+pub(crate) fn common_target(arena: &px_dom::Arena) -> String {
+    let bases = arena.descendants(arena.document());
+    let mut targets = bases.filter_map(|n| {
+        let node = arena.get(n).filter(|n| n.is_html("base"))?;
+        node.attribute("target").map(str::to_owned)
+    });
+    targets.next().unwrap_or_default()
+}
+
 /// Where every node at or under an `<a href>` leads: the nearest one's `href`.
-fn hrefs_of(arena: &px_dom::Arena) -> HashMap<px_dom::NodeId, String> {
-    let mut out: HashMap<px_dom::NodeId, String> = HashMap::new();
+fn links_of(arena: &px_dom::Arena) -> HashMap<px_dom::NodeId, Rc<Link>> {
+    let common = common_target(arena);
+    let mut out: HashMap<px_dom::NodeId, Rc<Link>> = HashMap::new();
     for id in arena.descendants(arena.document()) {
         let Some(node) = arena.get(id) else { continue };
         let own = node
             .element_name()
             .filter(|q| &*q.local == "a")
             .and_then(|_| attr(node, "href"))
-            .map(str::to_string);
-        let href = own.or_else(|| out.get(&node.parent()?).cloned());
-        if let Some(h) = href {
-            out.insert(id, h);
+            .map(|href| {
+                Rc::new(Link {
+                    href: href.to_owned(),
+                    target: attr(node, "target").unwrap_or(&common).to_owned(),
+                })
+            });
+        let link = own.or_else(|| out.get(&node.parent()?).cloned());
+        if let Some(l) = link {
+            out.insert(id, l);
         }
     }
     out
@@ -683,14 +718,17 @@ fn layout_inner(
         .filter(|c| controls.contains_key(&c.node))
         .map(|c| (c.node, c.kind))
         .collect();
-    let tree = px_layout::replaced::layout_document_with_controls(
+    images.frames = arena
+        .descendants(arena.document())
+        .filter(|n| arena.get(*n).is_some_and(|n| n.is_html("iframe")))
+        .collect();
+    let tree = px_layout::replaced::layout_document_with_frames(
         &arena,
         &style_root,
-        px(width as i32),
-        Some(px(height as i32)),
-        &sizes,
-        &ratio_only,
+        (px(width as i32), Some(px(height as i32))),
+        (&sizes, &ratio_only),
         controls,
+        images.frames.clone(),
     )
     .ok_or("layout failed")?;
 
@@ -746,7 +784,7 @@ fn layout_inner(
         view: (width, height),
         height: doc_h,
         title: title_of(&arena),
-        hrefs: hrefs_of(&arena),
+        links: links_of(&arena),
         text: PageText::read(&arena, &tree),
         parents: arena
             .descendants(arena.document())
@@ -951,7 +989,7 @@ impl Laid {
                 y,
                 w: ceil_px(Au(h.rect.x.0.saturating_add(h.rect.width.0))) - x,
                 h: ceil_px(Au(h.rect.y.0.saturating_add(h.rect.height.0))) - y,
-                href: self.hrefs.get(&h.node)?.clone(),
+                href: self.link(h.node)?.href.clone(),
             })
         })
         .collect()
@@ -960,8 +998,8 @@ impl Laid {
     /// The link the reader sees at a point of the page area, which is `view` px large
     /// and scrolled to `at`.
     #[must_use]
-    pub fn link_at(&self, point: (i32, i32), at: &Positions, view: (i32, i32)) -> Option<&str> {
-        self.href(self.node_at(point, at, view)?)
+    pub fn link_at(&self, point: (i32, i32), at: &Positions, view: (i32, i32)) -> Option<&Link> {
+        self.link(self.node_at(point, at, view)?)
     }
 
     /// The element or text the reader sees at a point.
@@ -986,8 +1024,8 @@ impl Laid {
 
     /// Where the link around `node` leads.
     #[must_use]
-    pub fn href(&self, node: px_dom::NodeId) -> Option<&str> {
-        self.hrefs.get(&node).map(String::as_str)
+    pub fn link(&self, node: px_dom::NodeId) -> Option<&Link> {
+        self.links.get(&node).map(Rc::as_ref)
     }
 
     /// Whether Tab can stop at `node`: there is something of it to see.
@@ -1398,39 +1436,101 @@ impl Laid {
 
     /// Rasterize the page area, `width` by `view_h`, scrolled to `at`.
     pub fn render(&self, at: &Positions, width: u32, view_h: u32) -> Result<Canvas, String> {
-        self.render_with(
-            at,
-            width,
-            view_h,
-            &Filling::new(self.forms.clone()),
-            false,
-            Marks::default(),
-        )
+        let filling = Filling::new(self.forms.clone());
+        let how = How::default();
+        self.render_with(at, (width, view_h), &filling, how, Marks::default())
+            .map(|(canvas, _)| canvas)
     }
 
-    /// The same, of a page being filled in. `active` when what the reader types goes to
-    /// the page.
+    /// The same, of a page being filled in, and its frames as they are in that picture.
     pub fn render_with(
         &self,
         at: &Positions,
-        width: u32,
-        view_h: u32,
+        (width, view_h): (u32, u32),
         filling: &Filling,
-        active: bool,
+        how: How,
         marks: Marks<'_>,
-    ) -> Result<Canvas, String> {
+    ) -> Result<(Canvas, Vec<Framed>), String> {
         let view = (width as i32, view_h as i32);
+        let mut frames = Vec::new();
         let mut list = self.scene.draw(
             at,
             view_size(view.0, view.1),
             &mut |list, place| match place {
-                Place::Control(slot) => filling.draw(list, slot, active),
+                Place::Control(slot) => filling.draw(list, slot, how.active),
+                Place::Frame(slot) => {
+                    frames.push(px_paint::frame::shown(list, slot, (width, view_h)));
+                }
                 Place::Line(line, d) => marks.draw(list, &self.text, line, d),
             },
         );
         filling.draw_over(&mut list, self, at, view);
-        px_paint::raster::rasterize_with(&list, width, view_h, &LayoutFonts)
-            .map_err(|e| format!("raster: {e}"))
+        let fault = |e| format!("raster: {e}");
+        let frames = frames
+            .into_iter()
+            .map(|shown| {
+                Ok(Framed {
+                    over: px_paint::frame::over(&list, &shown, &LayoutFonts).map_err(fault)?,
+                    covers: self.covers(shown.node, at, view, filling.has_menu()),
+                    shown,
+                })
+            })
+            .collect::<Result<Vec<_>, String>>()?;
+        if how.clear && !list.items.is_empty() {
+            // The white that every page is on.
+            list.items.remove(0);
+            if !px_paint::frame::is_solid(&list, (width, view_h)) {
+                let l = px_paint::frame::layer(&list, (width, view_h), &LayoutFonts);
+                let l = l.map_err(fault)?;
+                let canvas = Canvas {
+                    width: l.width,
+                    height: l.height,
+                    pixels: l.pixels,
+                };
+                return Ok((canvas, frames));
+            }
+        }
+        let canvas = px_paint::raster::rasterize_with(&list, width, view_h, &LayoutFonts);
+        Ok((canvas.map_err(fault)?, frames))
+    }
+
+    /// What the pointer meets before the frame of `node`: what is in front of it, the
+    /// scrollbars, and everything while a menu hangs open.
+    fn covers(
+        &self,
+        node: px_dom::NodeId,
+        at: &Positions,
+        (w, h): (i32, i32),
+        menu: bool,
+    ) -> Vec<Area> {
+        if menu {
+            return vec![Area { x: 0, y: 0, w, h }];
+        }
+        let size = view_size(w, h);
+        let area = |r: &Rect| {
+            let (x, y) = (px_of(r.x), px_of(r.y));
+            Area {
+                x,
+                y,
+                w: ceil_px(r.x + r.width) - x,
+                h: ceil_px(r.y + r.height) - y,
+            }
+        };
+        let front = self.scene.in_front_of(node, at, size);
+        let bars = self.scene.bars(at, size);
+        // As far as one can be taken hold of.
+        let bars = bars.iter().map(|b| {
+            let mut a = area(&b.thumb);
+            if b.vertical {
+                a.x -= 6;
+                a.w += 8;
+            } else {
+                a.y -= 6;
+                a.h += 8;
+            }
+            a
+        });
+        front.iter().map(area).chain(bars).collect()
     }
 }
 
@@ -1450,7 +1550,10 @@ mod tests {
         assert_eq!(l.width, 400);
         assert_eq!(
             l.link_at((5, 5), &Positions::default(), (400, 300)),
-            Some("next.html")
+            Some(&Link {
+                href: "next.html".into(),
+                target: String::new()
+            })
         );
         assert_eq!(l.link_at((300, 5), &Positions::default(), (400, 300)), None);
         assert_eq!(l.link_at((5, 299), &Positions::default(), (400, 300)), None);

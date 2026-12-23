@@ -26,6 +26,8 @@
 use std::sync::Arc;
 
 use px_websec::cors::{CredentialsMode, RequestMode, Tainting};
+use px_websec::csp::SandboxAllow;
+use px_websec::mixed::ContextNode;
 use px_websec::origin::{Origin as WOrigin, Url as WUrl};
 use px_websec::referrer::ReferrerPolicy;
 
@@ -228,9 +230,17 @@ pub struct Document {
 pub struct Source {
     url: String,
     facts: Option<DocumentFacts>,
+    /// The documents it is in, when it is in a frame, nearest first.
+    within: Vec<Arc<Source>>,
 }
 
 impl Source {
+    /// The address of the page, or of the one that it is written in.
+    #[must_use]
+    pub fn url(&self) -> &str {
+        &self.url
+    }
+
     /// Whether the page came over a connection that nobody on the way could change.
     #[must_use]
     pub fn is_secure(&self) -> bool {
@@ -244,6 +254,67 @@ impl Source {
         let origin = &self.facts.as_ref()?.origin;
         (!origin.is_opaque()).then(|| origin.serialize())
     }
+
+    /// Whether a sandbox leaves it this.
+    fn allows(&self, what: SandboxAllow) -> bool {
+        let sandbox = self.facts.as_ref().and_then(|f| f.sandbox);
+        sandbox.is_none_or(|s| s.allows(what))
+    }
+
+    /// Whether it may send the page it is in somewhere else. `by_reader` when the reader
+    /// has just done something in it that can mean that.
+    ///
+    /// Without a sandbox it may only then, which is stricter than HTML and what other
+    /// browsers do to frames of other sites: an advertisement does not take the page away.
+    #[must_use]
+    pub fn may_move_the_page(&self, by_reader: bool) -> bool {
+        let sandbox = self.facts.as_ref().and_then(|f| f.sandbox);
+        let own = self.within.last().is_some_and(|top| {
+            let origin = self.origin();
+            origin.is_some() && origin == top.origin()
+        });
+        match sandbox {
+            None => by_reader || own,
+            Some(s) if s.allows(SandboxAllow::TopNavigation) => by_reader || own,
+            Some(s) => by_reader && s.allows(SandboxAllow::TopNavigationByUserActivation),
+        }
+    }
+
+    /// Whether it may open pages beside the one it is in.
+    #[must_use]
+    pub fn may_open(&self) -> bool {
+        self.allows(SandboxAllow::Popups)
+    }
+
+    /// The address of the page at the top.
+    fn top(&self) -> &str {
+        self.within.last().map_or(&self.url, |t| &t.url)
+    }
+
+    fn node(&self) -> Option<ContextNode> {
+        let url = WUrl::parse(&self.url)?;
+        let origin = self.facts.as_ref().map(|f| f.origin.clone());
+        Some(ContextNode {
+            origin: origin.unwrap_or_else(|| WOrigin::from_url(&url)),
+            url,
+        })
+    }
+
+    /// A request that this document makes, by what it is and what it is in.
+    fn context(&self, destination: Destination) -> Option<FetchContext> {
+        let mut ctx = FetchContext::top_level_document(&self.url, destination)?;
+        let nodes: Option<Vec<ContextNode>> = self.within.iter().map(|s| s.node()).collect();
+        ctx = ctx.inside(nodes?);
+        ctx.document.document = self.node()?;
+        if let Some(f) = &self.facts {
+            ctx.initiator = f.origin.clone();
+            ctx.csp = f.csp.clone();
+            ctx.embedder_policy = f.embedder_policy.value;
+            ctx.place = f.place;
+            ctx.document_referrer_policy = f.referrer_policy;
+        }
+        Some(ctx)
+    }
 }
 
 /// A form's body.
@@ -251,6 +322,49 @@ impl Source {
 pub struct Post {
     pub content_type: String,
     pub body: Vec<u8>,
+}
+
+/// A place in a document for another one.
+#[derive(Debug, Clone)]
+pub struct Frame {
+    /// The document it is in.
+    pub of: Arc<Source>,
+    /// Its `sandbox` attribute.
+    pub sandbox: Option<String>,
+    /// Its `referrerpolicy` attribute.
+    pub referrer_policy: Option<ReferrerPolicy>,
+}
+
+impl Frame {
+    /// How many documents there are around it.
+    #[must_use]
+    pub fn depth(&self) -> usize {
+        self.of.within.len() + 1
+    }
+
+    fn within(&self) -> Vec<Arc<Source>> {
+        let around = self.of.within.iter().cloned();
+        std::iter::once(Arc::clone(&self.of))
+            .chain(around)
+            .collect()
+    }
+
+    /// The document that is written in the frame itself (`srcdoc`), or that is empty. It is
+    /// of the origin of the document it is in and has its rules, but for the sandbox.
+    #[must_use]
+    pub fn written(&self) -> Arc<Source> {
+        let mut facts = self.of.facts.clone();
+        if let Some(f) = &mut facts {
+            crate::secure::confine(&mut f.csp, self.sandbox.as_deref(), None);
+            f.sandbox = f.csp.sandbox_flags();
+            f.origin = px_websec::frame::sandboxed_origin(f.sandbox, &f.origin);
+        }
+        Arc::new(Source {
+            url: self.of.url.clone(),
+            facts,
+            within: self.within(),
+        })
+    }
 }
 
 /// A page being asked for.
@@ -264,6 +378,8 @@ pub struct Ask {
     pub from: Option<Arc<Source>>,
     /// It is a form being sent, and not a link.
     pub form: bool,
+    /// The frame it is for, if it is for one.
+    pub frame: Option<Frame>,
     /// Who may take the answer to save it. One that is taken comes back with no body and
     /// [`Document::taken`].
     pub taker: Option<Arc<dyn Taker>>,
@@ -548,16 +664,29 @@ impl Loader<'_> {
         let of = ask.from.as_ref().map_or(url, |f| f.url.as_str());
         let mut ctx = FetchContext::top_level_document(of, Destination::Navigation)
             .ok_or(LoadError::BadAddress)?;
+        if let Some(from) = &ask.from {
+            ctx = from
+                .context(Destination::Navigation)
+                .ok_or(LoadError::BadAddress)?;
+            // What it asks of what is in it, it asks of nothing that takes its place.
+            ctx.embedder_policy = px_websec::coop::Coep::UnsafeNone;
+        }
+        if let Some(frame) = &ask.frame {
+            // Whoever sends it somewhere, what may be in it is for the document it is in to
+            // say, and for those around that.
+            let around = frame.of.context(Destination::Iframe);
+            let around = around.ok_or(LoadError::BadAddress)?;
+            ctx.destination = Destination::Iframe;
+            ctx.top_level = around.top_level;
+            ctx.document = around.document;
+            ctx.embedder_policy = around.embedder_policy;
+            ctx.frame_csp = Some(around.csp);
+            ctx.iframe_sandbox.clone_from(&frame.sandbox);
+            ctx.outer_sandbox = frame.of.facts.as_ref().and_then(|f| f.sandbox);
+            ctx.request_referrer_policy = frame.referrer_policy;
+        }
         match &ask.from {
-            Some(from) => {
-                if let Some(facts) = &from.facts {
-                    ctx.initiator = facts.origin.clone();
-                    ctx.csp = facts.csp.clone();
-                    ctx.document_referrer_policy = facts.referrer_policy;
-                    ctx.place = facts.place;
-                }
-                ctx.form = ask.form;
-            }
+            Some(_) => ctx.form = ask.form,
             None => {
                 ctx.by_user = true;
                 ctx.document_referrer_policy = Some(ReferrerPolicy::NoReferrer);
@@ -587,6 +716,7 @@ impl Loader<'_> {
         let source = Arc::new(Source {
             url: final_url.clone(),
             facts: out.document.take(),
+            within: ask.frame.as_ref().map(Frame::within).unwrap_or_default(),
         });
         self.document = Some(Arc::clone(&source));
         let no_store = resp.headers.iter().any(|h| {
@@ -608,6 +738,12 @@ impl Loader<'_> {
         })
     }
 
+    /// Go on as the document `source`, which was not fetched by itself
+    /// ([`Frame::written`]).
+    pub fn stand_in(&mut self, source: &Arc<Source>) {
+        self.document = Some(Arc::clone(source));
+    }
+
     /// The document's Content-Security-Policy, one enforced policy to a line, for what
     /// the document has in itself and no request is made for. `None` when there is no
     /// document whose policy that could be.
@@ -625,28 +761,30 @@ impl Loader<'_> {
         )
     }
 
-    /// The address of the document, when it has cookies: one in a sandbox that takes its
-    /// origin away has none.
-    fn cookie_url(&self) -> Option<WUrl> {
+    /// The addresses of the page and of the document, when that has cookies: one in a
+    /// sandbox that takes its origin away has none.
+    fn cookie_url(&self) -> Option<(WUrl, WUrl)> {
         let doc = self.document.as_ref()?;
         let sandbox = doc.facts.as_ref()?.sandbox;
         if sandbox.is_some_and(|s| s.forces_opaque_origin()) {
             return None;
         }
-        WUrl::parse(&doc.url)
+        Some((WUrl::parse(doc.top())?, WUrl::parse(&doc.url)?))
     }
 
     /// The cookies a script of the document may see.
     #[must_use]
     pub fn script_cookies(&self) -> String {
         let url = self.cookie_url();
-        url.map_or_else(String::new, |u| self.fetcher.script_cookies(&u))
+        url.map_or_else(String::new, |(top, own)| {
+            self.fetcher.script_cookies(&top, &own)
+        })
     }
 
     /// Set a cookie as a script of the document does.
     pub fn set_script_cookie(&self, text: &str) {
-        if let Some(url) = self.cookie_url() {
-            self.fetcher.set_script_cookie(&url, text);
+        if let Some((top, own)) = self.cookie_url() {
+            self.fetcher.set_script_cookie(&top, &own, text);
         }
     }
 
@@ -664,13 +802,7 @@ impl Loader<'_> {
             ScriptAs::Json => Destination::Fetch,
             _ => Destination::Script,
         };
-        let mut ctx =
-            FetchContext::top_level_document(&doc.url, destination).ok_or(LoadError::BadAddress)?;
-        if let Some(f) = &doc.facts {
-            ctx.csp = f.csp.clone();
-            ctx.document_referrer_policy = f.referrer_policy;
-            ctx.place = f.place;
-        }
+        let mut ctx = doc.context(destination).ok_or(LoadError::BadAddress)?;
         ctx.nonce = ask.nonce.map(str::to_string);
         ctx.parser_inserted = ask.parsed;
         ctx.integrity = (!ask.integrity.is_empty()).then(|| ask.integrity.to_string());
@@ -716,15 +848,9 @@ impl Loader<'_> {
     /// site does not share is not handed over, not even its length.
     pub fn fetch(&self, ask: &ScriptFetch<'_>, cancel: &Cancel) -> Result<Fetched, LoadError> {
         let doc = self.document.as_ref().ok_or(LoadError::BadAddress)?;
-        let facts = doc.facts.as_ref().ok_or(LoadError::BadAddress)?;
-        let mut ctx = FetchContext::top_level_document(&doc.url, Destination::Fetch)
-            .ok_or(LoadError::BadAddress)?;
         // One in a sandbox is of no site, and asks everybody as a stranger.
-        ctx.initiator = facts.origin.clone();
-        ctx.csp = facts.csp.clone();
-        ctx.embedder_policy = facts.embedder_policy.value;
-        ctx.place = facts.place;
-        ctx.document_referrer_policy = facts.referrer_policy;
+        let ctx = doc.facts.is_some().then(|| doc.context(Destination::Fetch));
+        let mut ctx = ctx.flatten().ok_or(LoadError::BadAddress)?;
         ctx.request_referrer_policy = ask.referrer_policy;
         match &ask.referrer {
             Referrer::Document => {}
@@ -809,11 +935,7 @@ impl Loader<'_> {
         max_body: usize,
     ) -> Result<DataUrl, LoadError> {
         let doc = self.document.as_ref().ok_or(LoadError::BadAddress)?;
-        let mut ctx =
-            FetchContext::top_level_document(&doc.url, destination).ok_or(LoadError::BadAddress)?;
-        if let Some(f) = &doc.facts {
-            ctx.csp = f.csp.clone();
-        }
+        let ctx = doc.context(destination).ok_or(LoadError::BadAddress)?;
         if let Some(directive) = self.fetcher.data_url_blocked_by(&ctx) {
             return Err(LoadError::Blocked {
                 point: directive.to_string(),
@@ -844,13 +966,9 @@ impl Loader<'_> {
         }
         let doc = self.document.as_ref().ok_or(LoadError::BadAddress)?;
         let target = resolve(&doc.url, href).ok_or(LoadError::BadAddress)?;
-        let mut ctx = FetchContext::top_level_document(&doc.url, Destination::Style)
+        let ctx = doc
+            .context(Destination::Style)
             .ok_or(LoadError::BadAddress)?;
-        if let Some(f) = &doc.facts {
-            ctx.csp = f.csp.clone();
-            ctx.document_referrer_policy = f.referrer_policy;
-            ctx.place = f.place;
-        }
         let mut out = self.fetcher.fetch(&ctx, &target);
         let Some(resp) = out.response.take() else {
             return Err(failure(out));
@@ -900,15 +1018,11 @@ impl Loader<'_> {
         }
         let doc = self.document.as_ref().ok_or(LoadError::BadAddress)?;
         let target = resolve(&doc.url, src).ok_or(LoadError::BadAddress)?;
-        let mut ctx = FetchContext::top_level_document(&doc.url, Destination::Font)
+        let mut ctx = doc
+            .context(Destination::Font)
             .ok_or(LoadError::BadAddress)?;
         ctx.mode = RequestMode::Cors;
         ctx.credentials = CredentialsMode::SameOrigin;
-        if let Some(f) = &doc.facts {
-            ctx.csp = f.csp.clone();
-            ctx.document_referrer_policy = f.referrer_policy;
-            ctx.place = f.place;
-        }
         let mut out = self.fetcher.fetch(&ctx, &target);
         let Some(resp) = out.response.take() else {
             return Err(failure(out));
@@ -950,13 +1064,9 @@ impl Loader<'_> {
         }
         let doc = self.document.as_ref().ok_or(LoadError::BadAddress)?;
         let target = resolve(&doc.url, src).ok_or(LoadError::BadAddress)?;
-        let mut ctx = FetchContext::top_level_document(&doc.url, Destination::Image)
+        let ctx = doc
+            .context(Destination::Image)
             .ok_or(LoadError::BadAddress)?;
-        if let Some(f) = &doc.facts {
-            ctx.csp = f.csp.clone();
-            ctx.document_referrer_policy = f.referrer_policy;
-            ctx.place = f.place;
-        }
         let mut out = self.fetcher.fetch(&ctx, &target);
         let Some(resp) = out.response.take() else {
             return Err(failure(out));

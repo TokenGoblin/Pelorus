@@ -32,6 +32,8 @@ pub struct Arrived {
     /// It is the answer to the form that was sent, so asking for it again is sending the
     /// form again.
     pub posted: bool,
+    /// It is written in the page around it (`srcdoc`), so it has no address.
+    pub written: bool,
 }
 
 impl Arrived {
@@ -42,6 +44,8 @@ impl Arrived {
                 content_type: None,
                 base,
                 name: TitleText::truncated(String::new()),
+                scripts_of: None,
+                within: None,
             },
             body,
             site,
@@ -50,6 +54,7 @@ impl Arrived {
             from: None,
             no_store: false,
             posted: false,
+            written: false,
         }
     }
 
@@ -91,12 +96,29 @@ impl Arrived {
                     .and_then(|t| px_ipc::page::ShortText::new(t).ok()),
                 base,
                 name: TitleText::truncated(sanitize(name)),
+                scripts_of: origin_of(&doc.source),
+                within: None,
             },
             final_url: Some(doc.url.clone()),
             from: Some(doc.source),
             no_store: doc.no_store,
             posted: doc.posted,
             ..Arrived::new(site_of(&doc.url), Base::None, doc.body)
+        }
+    }
+
+    /// A page that is written in a frame of another one, whose references are relative to
+    /// `base`, or to what the source says.
+    #[must_use]
+    pub fn written(source: Arc<Source>, base: Option<String>, text: &str) -> Arrived {
+        let url = base.unwrap_or_else(|| source.url().to_owned());
+        let base = UrlText::new(url).map_or(Base::None, Base::Web);
+        let mut page = Arrived::new("written".to_owned(), base, text.as_bytes().to_vec());
+        page.opening.scripts_of = origin_of(&source);
+        Arrived {
+            from: Some(source),
+            written: true,
+            ..page
         }
     }
 
@@ -108,6 +130,10 @@ impl Arrived {
             site: self.site.clone(),
         }
     }
+}
+
+fn origin_of(source: &Source) -> Option<UrlText> {
+    UrlText::new(source.origin()?).ok()
 }
 
 /// What pages share a process: those of one origin. (ADR 045 keys processes by the

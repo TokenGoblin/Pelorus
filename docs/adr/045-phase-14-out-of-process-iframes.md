@@ -1,7 +1,7 @@
 # 045 — Phase 14 out-of-process iframes: the broker routes, the partition key is the process key
 
-- **Status:** proposed. No code written. Waits for the user on the decisions at the
-  end; units that do not depend on them (the plan's units 0 to 2) can start.
+- **Status:** superseded by ADR 065, which takes the answers recommended at the end and
+  puts the pictures and the clicks together in the window
 - **Date:** 2026-11-04
 - **Phase:** 14
 - **Invariants touched:** 1 (no ambient authority: no process-to-process channel),

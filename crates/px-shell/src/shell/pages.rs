@@ -5,12 +5,13 @@
 //! just done something in that page that can mean it ([`Grants`]); where it goes by itself
 //! is in `going`. What it draws goes into its own area and nowhere else.
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use px_ipc::page::{
-    Base, Chunk, Cursor, FromPage, LongText, Look, MAX_CHUNK_BYTES, Need, NeedId, News, PageId,
-    Raw, Scrolled, SendAs, ToPage, UrlText,
+    Base, Chunk, Cursor, FrameNo, FromPage, LongText, Look, MAX_CHUNK_BYTES, Need, NeedId, News,
+    PageId, Raw, Scrolled, SendAs, ToPage, UrlText, Whom,
 };
 use px_net::browse::{Post, Source};
 use px_paint::raster::Canvas;
@@ -20,6 +21,7 @@ use px_ui::platform::PlatformWindow;
 use px_ui::tabs::TabId;
 use px_ui::text::sanitize;
 
+use super::frames::{Nest, Next, put_rows};
 use super::keeping::Keeper;
 use super::{Goal, KEPT, KEPT_IN_ALL, Shell, Trip};
 use crate::arrive::{Arrived, beside};
@@ -58,6 +60,25 @@ pub(super) struct Grants {
 /// What is known of a page.
 pub(super) struct Doc {
     pub title: String,
+    /// The page it is in, and by which frame, if it is in one.
+    pub(super) inside: Option<(DocId, FrameNo)>,
+    /// Which process it is in, but for the tab.
+    pub(super) site: String,
+    /// Where it is, if it is in a frame: the history of the tab knows only the page at the
+    /// top.
+    pub(super) at: Option<Target>,
+    /// Its frames, and those that show, the lowest first.
+    pub(super) frames: BTreeMap<FrameNo, Nest>,
+    pub(super) order: Vec<FrameNo>,
+    /// What it has said of them that is for its next picture.
+    pub(super) next: Next,
+    /// The pages that have sent it a message and that it could reach in no other way.
+    pub(super) known: Vec<DocId>,
+    /// How many bytes of messages it has been given and may not have read.
+    pub(super) unread: usize,
+    /// How far the reader has turned the wheel over it, as far as it has not said what
+    /// came of that.
+    pub(super) turned: (i32, i32),
     /// The tab it was opened in.
     pub(super) tab: TabId,
     /// By what its scripts keep things, once it has been given what they have.
@@ -86,6 +107,8 @@ pub(super) struct Doc {
     pub(super) astir: bool,
     /// How it was last told to be drawn.
     look: Option<Look>,
+    /// The most bytes that a picture of it has been told to have.
+    largest: usize,
     /// Rows for the next picture of it, and how many bytes they are.
     rows: (Vec<(u16, Vec<u8>)>, usize),
     pub canvas: Option<Canvas>,
@@ -114,7 +137,10 @@ impl Shell {
         let found = self.docs.iter_mut().find(|(_, d)| d.load == Some(load));
         match (step, found) {
             (Step::Base(url), Some((_, d))) => d.base = Some(url),
-            (Step::Tracker, Some((_, d))) => d.trackers = d.trackers.saturating_add(1),
+            (Step::Tracker, Some((id, _))) => {
+                let id = *id;
+                self.count_tracker(id);
+            }
             (Step::Got { need, head, bytes }, Some((id, _))) => {
                 let id = *id;
                 if let Some(head) = head {
@@ -128,7 +154,7 @@ impl Shell {
                 cookies: LongText::truncated(all),
             }),
             // It is gone.
-            (Step::Base(_) | Step::Tracker | Step::Got { .. } | Step::Cookies(_), None) => {}
+            (Step::Base(_) | Step::Got { .. } | Step::Cookies(_), None) => {}
             (other, _) => return Some(other),
         }
         None
@@ -149,7 +175,7 @@ impl Shell {
             Some((id, d)) => {
                 let wants = d.look.map(|l| (u32::from(l.size.0), u32::from(l.size.1)));
                 let has = d.canvas.as_ref().map(|c| (c.width, c.height));
-                wants != has || !self.is_settled(id) || ours
+                wants != has || !self.is_settled(id) || ours || self.has_frames_behind(id)
             }
         }
     }
@@ -174,6 +200,7 @@ impl Shell {
             d.load = None;
             self.pages.tell(ToPage::Stop { page: doc.page() });
         }
+        self.stop_frames(doc);
     }
 
     pub(super) fn drop_doc(&mut self, doc: DocId) {
@@ -182,10 +209,10 @@ impl Shell {
             if let Some(load) = d.load {
                 self.loads.end(load);
             }
+            self.drop_frames(d.frames);
         }
-        if self.held == Some(doc) {
-            self.held = None;
-        }
+        self.held.take_if(|d| *d == doc);
+        self.pointed.take_if(|d| *d == doc);
     }
 
     /// Give a page what it asked for, or say that it cannot have it.
@@ -234,10 +261,21 @@ impl Shell {
                 coming.into_iter().chain(shown).map(look).collect()
             })
             .unwrap_or_default();
+        let focused = self.focused_id();
+        let mut looks: BTreeMap<DocId, Look> = zooms.iter().copied().collect();
+        for (top, look) in zooms {
+            for (doc, size) in self.sizes_in(top) {
+                looks.insert(doc, Look { size, ..look });
+            }
+        }
         for (id, d) in &mut self.docs {
-            let look = zooms.iter().rev().find(|(z, _)| z == id).map(|(_, l)| *l);
+            let look = looks.get(id).map(|l| Look {
+                active: l.active && focused == Some(*id),
+                ..*l
+            });
             if look != d.look {
                 d.look = look;
+                d.largest = d.largest.max(look.map_or(0, |l| area(l.size)));
                 if look.is_none() {
                     // Whole again when it is next looked at.
                     d.canvas = None;
@@ -282,46 +320,25 @@ impl Shell {
             }
             Goal::Aside | Goal::Finish => (None, None),
         };
-        let file = match &page.opening.base {
-            Base::File(p) => Some(PathBuf::from(p.as_str())),
-            _ => None,
-        };
-        let doc = Doc {
-            title: String::new(),
-            tab: of,
-            keeper: None,
-            from: page.from,
-            base: None,
-            load,
-            file,
-            own: page.site.is_empty(),
-            keeps: false,
-            may_keep: !page.failed && !page.no_store,
-            ended: page.final_url.map(|u| (u, page.posted)),
-            failed: page.failed,
-            trackers: 0,
-            pictures: 0,
-            astir: false,
-            look: None,
-            rows: Default::default(),
-            canvas: None,
-            cursor: Cursor::Default,
-            typing: None,
-            selected: (false, None),
-            grants: Grants::default(),
-            awaits_paste: false,
-        };
-        self.docs.insert(id, doc);
-        self.pages.open(id.page(), &home, page.opening);
+        let (opening, body) = (page.opening.clone(), page.body.clone());
+        self.docs.insert(id, Doc::new(of, page, load));
+        self.pages.open(id.page(), &home, opening);
         self.place(id, at, fragment);
-        for (bytes, last) in pieces(&page.body) {
-            let page = id.page();
+        self.send_body(id, &body);
+    }
+
+    pub(super) fn send_body(&mut self, doc: DocId, body: &[u8]) {
+        for (bytes, last) in pieces(body) {
+            let page = doc.page();
             self.pages.tell(ToPage::Body { page, bytes, last });
         }
     }
 
     /// A page can be shown: put it where it belongs.
     pub(super) fn commit(&mut self, doc: DocId) {
+        if self.commit_in(doc) {
+            return;
+        }
         let waits = |t: &super::TabState| {
             let l = t.loading.as_ref();
             l.is_some_and(|l| l.doc == Some(doc) && !matches!(l.goal, Goal::Finish))
@@ -375,6 +392,7 @@ impl Shell {
             d.pictures = pictures;
             d.keeps = d.may_keep;
         }
+        self.complete_in(doc);
         for t in &mut self.tabs {
             t.loading.take_if(|l| l.doc == Some(doc));
         }
@@ -387,20 +405,17 @@ impl Shell {
             return;
         };
         let old = t.doc.replace(doc).filter(|d| *d != doc);
+        // Who is to wake, and who to sleep.
+        let mut change = Vec::new();
         if t.kept.contains(&doc) {
             t.kept.retain(|d| *d != doc);
-            let page = doc.page();
-            self.pages.tell(ToPage::Sleep {
-                page,
-                asleep: false,
-            });
+            change.push((doc, false));
         }
         let mut gone = Vec::new();
         if let Some(old) = old {
             if self.docs.get(&old).is_some_and(|d| d.keeps) {
                 t.kept.push(old);
-                let page = old.page();
-                self.pages.tell(ToPage::Sleep { page, asleep: true });
+                change.push((old, true));
             } else {
                 gone.push(old);
             }
@@ -426,6 +441,12 @@ impl Shell {
             }
             gone.push(oldest);
         }
+        for (doc, asleep) in change {
+            for d in self.tree_of(doc) {
+                let page = d.page();
+                self.pages.tell(ToPage::Sleep { page, asleep });
+            }
+        }
         for doc in gone {
             self.drop_doc(doc);
         }
@@ -436,11 +457,15 @@ impl Shell {
         let Some(d) = self.docs.remove(&doc) else {
             return;
         };
-        if self.held == Some(doc) {
-            self.held = None;
-        }
+        self.held.take_if(|d| *d == doc);
+        self.pointed.take_if(|d| *d == doc);
         if let Some(load) = d.load {
             self.loads.end(load);
+        }
+        self.drop_frames(d.frames);
+        if let Some((page, frame)) = d.inside {
+            self.lost_in(page, frame, doc, d.own);
+            return;
         }
         for t in &mut self.tabs {
             t.kept.retain(|k| *k != doc);
@@ -514,7 +539,8 @@ impl Shell {
         let Some(id) = said.page().map(|p| DocId(p.0)) else {
             return;
         };
-        let is_active = self.active_doc_id() == Some(id);
+        let is_active = self.is_in_active(id);
+        let is_pointed = self.pointed == Some(id);
         let Some(d) = self.docs.get_mut(&id) else {
             // It has been closed.
             return;
@@ -561,7 +587,7 @@ impl Shell {
             }
             FromPage::Cursor { cursor, .. } => {
                 d.cursor = cursor;
-                if is_active && self.over {
+                if is_active && is_pointed {
                     self.point(cursor);
                 }
             }
@@ -581,21 +607,42 @@ impl Shell {
                     self.errands.push(Errand::Paste);
                 }
             }
-            FromPage::Follow { href, .. } => {
+            FromPage::Follow { href, into, .. } => {
                 if std::mem::take(&mut d.grants.go) && is_active {
-                    self.follow(id, href.as_str());
+                    self.follow(id, into, href.as_str());
                 }
             }
-            FromPage::Submit { action, send, .. } => {
-                let alone = !(std::mem::take(&mut d.grants.go) && is_active);
-                self.submit(id, action.as_str(), send, alone);
-            }
-            FromPage::Go {
-                address, replace, ..
+            FromPage::Submit {
+                action, send, into, ..
             } => {
                 let alone = !(std::mem::take(&mut d.grants.go) && is_active);
-                self.go(id, address.as_str(), replace, alone);
+                self.submit(id, into, action.as_str(), send, alone);
             }
+            FromPage::Go {
+                address,
+                replace,
+                whom,
+                ..
+            } => {
+                let alone = !(std::mem::take(&mut d.grants.go) && is_active);
+                self.go(id, whom, address.as_str(), replace, alone);
+            }
+            FromPage::Frame { frame, said, .. } => self.frame_said(id, frame, *said),
+            FromPage::Unframe { frame, .. } => self.unframe(id, frame),
+            FromPage::Frames { places, .. } => d.next.place(places),
+            FromPage::Over {
+                frame, y, pixels, ..
+            } => {
+                let most = d.look.map_or(0, |l| area(l.size).saturating_mul(8));
+                d.next.over(frame, y, pixels.into_vec(), most);
+            }
+            FromPage::Unscrolled { by, .. } => self.unscrolled(id, by),
+            FromPage::Post {
+                whom,
+                meant_for,
+                data,
+                ..
+            } => self.post(id, whom, meant_for.as_str(), data),
             FromPage::Reload { .. } => self.reload(id),
             FromPage::Travel { by, .. } => self.go_by(id, by),
             FromPage::Moved {
@@ -632,15 +679,15 @@ impl Shell {
         }
     }
 
-    fn follow(&mut self, page: DocId, href: &str) {
+    fn follow(&mut self, page: DocId, into: Whom, href: &str) {
         if let Some(at) = self.link_target(page, href) {
-            self.navigate(self.active, Trip::from_page(at, page));
+            self.send(into, Trip::from_page(at, page));
             self.point(Cursor::Default);
         }
     }
 
     /// Go where a form goes (HTML "form submission algorithm", from step 12 on).
-    fn submit(&mut self, page: DocId, action: &str, send: SendAs, alone: bool) {
+    fn submit(&mut self, page: DocId, into: Whom, action: &str, send: SendAs, alone: bool) {
         let to = if action.is_empty() {
             self.place_of(page).map(|at| Target::from(at.loc))
         } else {
@@ -672,13 +719,14 @@ impl Shell {
                 }
             }
         }
-        self.leave(Trip {
+        let trip = Trip {
             form: true,
             post,
             alone,
             replace: alone,
             ..Trip::from_page(at, page)
-        });
+        };
+        self.send(into, trip);
     }
 
     // -- the window ---------------------------------------------------------------
@@ -698,7 +746,8 @@ impl Shell {
 
     /// As the page under it has it.
     pub(super) fn point_as_page(&mut self) {
-        if let Some(cursor) = self.active_doc().map(|d| d.cursor) {
+        let over = self.pointed.or(self.active_doc_id());
+        if let Some(cursor) = over.and_then(|d| self.docs.get(&d)).map(|d| d.cursor) {
             self.point(cursor);
         }
     }
@@ -725,8 +774,10 @@ impl Shell {
 
     /// Tell the window whether text is being typed, and where.
     pub(super) fn tell_input_method(&mut self, window: &mut dyn PlatformWindow) {
-        let doc = self.active_doc().filter(|_| self.is_active());
-        let caret = doc.and_then(|d| d.typing);
+        let doc = self.focused_id().filter(|_| self.is_active());
+        let caret = doc.and_then(|id| Some((self.docs.get(&id)?.typing?, self.corner_of(id))));
+        let caret =
+            caret.map(|((x, y, h), at)| (at.0.saturating_add(x), at.1.saturating_add(y), h));
         let typing = caret.is_some();
         // The address bar speaks for itself while it is the one typed in.
         if typing != self.typing && (typing || !self.chrome.has_keyboard_focus()) {
@@ -743,9 +794,57 @@ impl Shell {
 }
 
 impl Doc {
+    /// A page that has just come, which the load `load` answers for.
+    pub(super) fn new(tab: TabId, page: Arrived, load: Option<u64>) -> Doc {
+        Doc {
+            inside: None,
+            at: None,
+            frames: BTreeMap::new(),
+            order: Vec::new(),
+            next: Next::default(),
+            known: Vec::new(),
+            unread: 0,
+            turned: (0, 0),
+            title: String::new(),
+            tab,
+            keeper: None,
+            from: page.from,
+            base: match &page.opening.base {
+                Base::Web(url) if page.written => Some(url.as_str().to_owned()),
+                _ => None,
+            },
+            load,
+            file: match &page.opening.base {
+                Base::File(p) => Some(PathBuf::from(p.as_str())),
+                _ => None,
+            },
+            own: page.site.is_empty(),
+            site: page.site,
+            keeps: false,
+            may_keep: !page.failed && !page.no_store,
+            ended: page.final_url.map(|u| (u, page.posted)),
+            failed: page.failed,
+            trackers: 0,
+            pictures: 0,
+            astir: false,
+            look: None,
+            largest: 0,
+            rows: Default::default(),
+            canvas: None,
+            cursor: Cursor::Default,
+            typing: None,
+            selected: (false, None),
+            grants: Grants::default(),
+            awaits_paste: false,
+        }
+    }
+
     /// Put the rows that came together as a picture of this size.
     fn draw(&mut self, size: (u16, u16)) {
         let (rows, _) = std::mem::take(&mut self.rows);
+        // One larger than any it was told to draw is not its own idea of an old one.
+        let known = area(size) <= self.largest;
+        self.place_frames(if known { size } else { (0, 0) });
         // One of a size it is not shown at any more is not worth showing.
         if self.look.map(|l| l.size) != Some(size) {
             return;
@@ -758,14 +857,13 @@ impl Doc {
         {
             self.canvas = Canvas::new(w, h).ok();
         }
+        let framed = self.inside.is_some();
         let Some(canvas) = &mut self.canvas else {
             return;
         };
-        for (y, bytes) in rows {
-            let from = usize::from(y) * w as usize * 4;
-            if let Some(to) = canvas.pixels.get_mut(from..from + bytes.len()) {
-                to.copy_from_slice(&bytes);
-            }
+        put_rows(canvas, &rows);
+        if framed {
+            return;
         }
         // What is under a page is white, whatever it says of itself.
         for a in canvas.pixels.iter_mut().skip(3).step_by(4) {
@@ -780,7 +878,7 @@ fn area(size: (u16, u16)) -> usize {
 }
 
 /// Bytes in pieces that fit in a message, and which is the last. Nothing is one piece.
-fn pieces(bytes: &[u8]) -> Vec<(Chunk, bool)> {
+pub(super) fn pieces(bytes: &[u8]) -> Vec<(Chunk, bool)> {
     if bytes.is_empty() {
         return Raw::new(Vec::new())
             .map(|c| (c, true))

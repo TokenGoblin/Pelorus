@@ -1075,6 +1075,9 @@ impl<'a> BoaGen<'a> {
                 "    ctx.global_object().set_prototype(Some({var}.clone()));"
             );
         }
+        if i.hidden {
+            return;
+        }
         let global = if ns { &var } else { &holder };
         let _ = writeln!(
             self.install,

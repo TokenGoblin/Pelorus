@@ -11,7 +11,7 @@ use px_websec::storage::{Change, Store};
 use super::events::{self, Fired, Member};
 use super::host::{self, EventTarget, rt};
 use super::things::Thing;
-use super::{Ask, Key, Kind, Page, PageOptions, boa, html, key, modules};
+use super::{Ask, Key, Kind, Page, PageOptions, Whom, boa, html, key, modules};
 use crate::{Host, HostError, Outcome};
 
 /// What a `<script>` holds (HTML, "prepare the script element").
@@ -447,21 +447,36 @@ impl Host {
                 let Some(message) = p.messages.pop_front() else {
                     return Ok(());
                 };
-                let mut members = message.members();
-                let origin = url::Url::parse(&p.address)
-                    .map(|u| url::quirks::origin(&u))
-                    .unwrap_or_default();
-                let window = key::<host::Window>(Kind::Window.only());
-                let source = rt::ScriptValue::Platform(window.0, window.1, "Window");
-                members.push(("origin", rt::ScriptValue::String(origin)));
-                members.push(("source", source));
-                let kind = "message".to_owned();
-                let mut e = events::Event::new("MessageEvent", kind, members, (p.now_ms)());
-                e.trusted = true;
-                p.things.add(Thing::Event(Box::new(e)))
+                let origin = p.origin_text();
+                p.new_message(message.members(), origin, Whom::Own)
             };
-            let at = key::<EventTarget>(Kind::Window.only());
-            events::dispatch(ctx, page, at, event, false).map(|_| ())
+            tell_window(ctx, page, event)
+        });
+    }
+
+    /// Give the page a message from another, whose origin is `origin`.
+    pub fn posted(&mut self, by: Whom, origin: &str, data: &[u8]) {
+        let origin = origin.to_owned();
+        let items = px_websec::parcel::from_bytes(data);
+        self.task((), move |ctx, page| {
+            let value = match &items {
+                Some(items) => super::parcel::unwrap(ctx, page, items),
+                None => Ok(JsValue::undefined()),
+            };
+            let (kind, value) = match value {
+                Ok(v) if items.is_some() => ("message", v),
+                _ => ("messageerror", JsValue::null()),
+            };
+            let data = super::boa::conv_any(ctx, &value)?;
+            let event = {
+                let mut p = page.borrow_mut();
+                let event = p.new_message(vec![("data", data)], origin, by);
+                if let Some(Thing::Event(e)) = p.things.get_mut(event) {
+                    e.kind = kind.to_owned();
+                }
+                event
+            };
+            tell_window(ctx, page, event)
         });
     }
 
@@ -540,4 +555,25 @@ impl Host {
         self.page()
             .is_some_and(|p| p.borrow().heard(Page::target_of(at), event))
     }
+}
+
+impl Page {
+    fn new_message(
+        &mut self,
+        mut members: Vec<(&'static str, rt::ScriptValue)>,
+        origin: String,
+        by: Whom,
+    ) -> Key {
+        members.push(("origin", rt::ScriptValue::String(origin)));
+        members.push(("source", self.sender(by)));
+        let kind = "message".to_owned();
+        let mut e = events::Event::new("MessageEvent", kind, members, (self.now_ms)());
+        e.trusted = true;
+        self.things.add(Thing::Event(Box::new(e)))
+    }
+}
+
+fn tell_window(ctx: &mut Context, page: &Rc<RefCell<Page>>, event: Key) -> JsResult<()> {
+    let at = key::<EventTarget>(Kind::Window.only());
+    events::dispatch(ctx, page, at, event, false).map(|_| ())
 }

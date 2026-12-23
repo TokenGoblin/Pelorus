@@ -1,0 +1,228 @@
+//! ADR 065: a page in a frame of another origin is in a process of its own. The window and
+//! the processes are the real ones, and so are the sites, which are ports of this computer:
+//! each is an origin.
+
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
+
+use std::io::{Read, Write};
+use std::net::TcpListener;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
+
+use px_broker::page::NoFaces;
+use px_ipc::page::{Home, News, Opening, PageId, Pages, ToPage};
+use px_paint::raster::Canvas;
+use px_shell::remote::Remote;
+use px_shell::web::Net;
+use px_shell::{Shell, Target};
+use px_ui::PlatformConfig;
+use px_ui::geom::{Rect, Size};
+use px_ui::input::{CursorShape, WindowAction};
+use px_ui::platform::{PlatformError, PlatformWindow};
+use px_ui::theme::Theme;
+
+/// A machine that runs many things at once.
+const PATIENT: Duration = Duration::from_secs(30);
+
+struct Nobody;
+
+impl PlatformWindow for Nobody {
+    fn config(&self) -> PlatformConfig {
+        PlatformConfig::desktop()
+    }
+    fn size(&self) -> Size {
+        Size::new(900, 600)
+    }
+    fn present(&mut self, _: &Canvas, _: Rect) -> Result<(), PlatformError> {
+        Ok(())
+    }
+    fn set_cursor(&mut self, _: CursorShape) {}
+    fn set_ime_allowed(&mut self, _: bool) {}
+    fn set_ime_cursor_area(&mut self, _: Rect) {}
+    fn clipboard_write(&mut self, _: &str) {}
+    fn clipboard_request_read(&mut self) {}
+    fn window_action(&mut self, _: WindowAction) {}
+    fn request_redraw(&mut self) {}
+}
+
+/// The pages, and the test that watches them.
+#[derive(Clone)]
+struct Watched(Arc<Mutex<Remote>>);
+
+impl Watched {
+    fn get(&self) -> MutexGuard<'_, Remote> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+impl Pages for Watched {
+    fn open(&mut self, page: PageId, home: &Home, opening: Opening) {
+        self.get().open(page, home, opening);
+    }
+    fn tell(&mut self, message: ToPage) {
+        self.get().tell(message);
+    }
+    fn flush(&mut self) {
+        self.get().flush();
+    }
+    fn news(&mut self) -> Vec<News> {
+        self.get().news()
+    }
+    fn is_settled(&self, page: PageId) -> bool {
+        self.get().is_settled(page)
+    }
+    fn wait(&mut self, at_most: Duration) {
+        self.get().wait(at_most);
+    }
+    fn trouble(&self) -> Option<String> {
+        self.get().trouble()
+    }
+}
+
+/// See `tests/pages.rs`.
+fn can_sandbox() -> bool {
+    if px_sandbox::detect().clears_floor() {
+        return true;
+    }
+    assert!(
+        std::env::var_os("PX_REQUIRE_SANDBOX").is_none(),
+        "this machine does not clear the sandbox floor"
+    );
+    false
+}
+
+/// A site that answers everything with what `page` says of its own address and the path.
+fn site(page: impl Fn(&str) -> String + Send + 'static) -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let at = format!("http://{}", listener.local_addr().unwrap());
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut s) = stream else { return };
+            let mut buf = vec![0u8; 8192];
+            let n = s.read(&mut buf).unwrap_or(0);
+            let req = String::from_utf8_lossy(&buf[..n]).into_owned();
+            let body = page(req.split(' ').nth(1).unwrap_or("/"));
+            let _ = write!(
+                s,
+                "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\n\
+                 Connection: close\r\n\r\n{body}",
+                body.len()
+            );
+        }
+    });
+    at
+}
+
+fn open(url: &str) -> (Shell, Watched) {
+    let program = PathBuf::from(env!("CARGO_BIN_EXE_px-content"));
+    let pages = Watched(Arc::new(Mutex::new(Remote::of(program, Arc::new(NoFaces)))));
+    let mut s = Shell::new(
+        Size::new(900, 600),
+        PlatformConfig::desktop(),
+        Theme::Light,
+        &[Target::web(url)],
+        Net::default(),
+        Box::new(pages.clone()),
+    );
+    s.set_patience(PATIENT);
+    (s, pages)
+}
+
+fn until(s: &mut Shell, what: &str, done: impl Fn(&Shell) -> bool) {
+    let since = Instant::now();
+    while !done(s) {
+        assert!(
+            since.elapsed() < PATIENT,
+            "{what}: {:?} with {} frames",
+            s.tab_titles(),
+            s.frame_count()
+        );
+        std::thread::sleep(Duration::from_millis(2));
+        s.poll(&mut Nobody);
+    }
+}
+
+fn colour(s: &mut Shell, x: i32, y: i32) -> [u8; 3] {
+    let v = s.view();
+    let c = s.frame().unwrap();
+    let p = c.pixel((v.x + x) as u32, (v.y + y) as u32).unwrap();
+    [p[0], p[1], p[2]]
+}
+
+const FRAME: &str = "width=100 height=100 style='border:0;display:block'";
+
+/// Those of one origin share a process, and one in a sandbox has its own. They know of each
+/// other what they say, and all are in one picture.
+#[test]
+fn sandbox_framed_each_origin_has_its_process_and_they_are_one_page() {
+    if !can_sandbox() {
+        return;
+    }
+    let other = site(|path| {
+        format!(
+            "<!doctype html><body style='background:{}'>\
+             <script>parent.postMessage(origin === 'null' ? 'nobody' : 'somebody', '*')</script>",
+            if path == "/red" { "red" } else { "blue" }
+        )
+    });
+    let to = other.clone();
+    let own = site(move |path| match path {
+        "/" => format!(
+            "<!doctype html><style>body {{ margin: 0 }}</style><script>var s = []; \
+             onmessage = e => {{ s.push(e.data); s.sort(); document.title = s }}</script>\
+             <iframe {FRAME} src={to}/red></iframe><iframe {FRAME} src=/own></iframe>\
+             <iframe {FRAME} src={to}/blue></iframe>\
+             <iframe {FRAME} sandbox=allow-scripts src={to}/red></iframe>"
+        ),
+        _ => "<!doctype html><body style='background:lime'>".into(),
+    });
+    let (mut s, pages) = open(&format!("{own}/"));
+    until(&mut s, "they speak", |s| {
+        s.tab_titles() == ["nobody,somebody,somebody"] && !s.is_loading()
+    });
+    let seen = [50, 150, 250, 350].map(|y| colour(&mut s, 50, y));
+    let (red, lime, blue) = ([255, 0, 0], [0, 255, 0], [0, 0, 255]);
+    assert_eq!(seen, [red, lime, blue, red]);
+    assert_eq!(s.frame_count(), 4);
+    assert_eq!(pages.get().process_ids().len(), 3);
+    s.apply(px_ui::input::AppRequest::NewTab);
+    let first = s.tab_ids()[0];
+    s.apply(px_ui::input::AppRequest::CloseTab(first));
+    s.frame();
+    assert_eq!(pages.get().process_ids().len(), 1, "they go with the page");
+}
+
+/// One that never ends takes nothing with it but itself.
+#[test]
+fn sandbox_framed_a_page_outlives_what_is_in_its_frame() {
+    if !can_sandbox() {
+        return;
+    }
+    let other = site(|_| {
+        "<!doctype html><script>onmessage = () => { while (true); };\
+         parent.postMessage(1, '*')</script>"
+            .into()
+    });
+    let own = site(move |_| {
+        format!(
+            "<!doctype html><style>body {{ margin: 0; background: lime }}</style><script>\
+             onmessage = e => {{ document.title = 'told'; e.source.postMessage(1, '*'); \
+             setTimeout(() => {{ document.title = 'goes on' }}, 50) }}</script>\
+             <iframe {FRAME} src={other}></iframe>"
+        )
+    });
+    let (mut s, pages) = open(&own);
+    s.set_patience(Duration::from_millis(100));
+    until(&mut s, "it goes on", |s| s.tab_titles() == ["goes on"]);
+    let hung = pages.get().process_ids();
+    assert_eq!(hung.len(), 2);
+    until(&mut s, "it is ended", |_| {
+        let now = pages.get().process_ids();
+        now.first() == hung.first() && now.get(1) != hung.get(1)
+    });
+    assert_eq!(s.words(), None);
+    s.set_patience(PATIENT);
+    assert_eq!(colour(&mut s, 200, 200), [0, 255, 0]);
+    assert_eq!(s.frame_count(), 1, "it says what became of the other");
+}

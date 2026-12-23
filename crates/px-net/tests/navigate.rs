@@ -7,7 +7,7 @@ use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpListener};
 use std::sync::{Arc, Mutex};
 
-use px_net::browse::{Ask, Document, LoadError, Post, WebSession};
+use px_net::browse::{Ask, Document, Frame, LoadError, Post, Source, WebSession};
 
 /// A request: method, host and path, header lines, body.
 #[derive(Clone, Debug)]
@@ -130,6 +130,7 @@ impl Site {
 
 fn form(from: &Document, url: &str, body: &str) -> Ask {
     Ask {
+        frame: None,
         url: url.to_string(),
         post: Some(Arc::new(Post {
             content_type: "application/x-www-form-urlencoded".into(),
@@ -143,6 +144,7 @@ fn form(from: &Document, url: &str, body: &str) -> Ask {
 
 fn link(from: &Document, url: &str) -> Ask {
     Ask {
+        frame: None,
         url: url.to_string(),
         from: Some(Arc::clone(&from.source)),
         ..Ask::default()
@@ -272,4 +274,171 @@ fn a_page_can_say_where_its_forms_may_go() {
     s.go(&form(&quiet, "http://b.test/other", "x")).unwrap();
     assert_eq!(s.last().header("origin"), Some("null"));
     assert_eq!(s.last().header("referer"), None);
+}
+
+// -- frames --------------------------------------------------------------------
+
+fn frame_in(of: &Arc<Source>, sandbox: Option<&str>) -> Frame {
+    Frame {
+        of: Arc::clone(of),
+        sandbox: sandbox.map(str::to_string),
+        referrer_policy: None,
+    }
+}
+
+/// `url` in a frame of `of`.
+fn framed(of: &Arc<Source>, url: &str) -> Ask {
+    Ask {
+        url: url.to_string(),
+        from: Some(Arc::clone(of)),
+        frame: Some(frame_in(of, None)),
+        ..Ask::default()
+    }
+}
+
+#[test]
+fn a_frame_has_cookies_of_its_own_in_each_page() {
+    let s = site(&[("ads.test/", "200 OK\r\nSet-Cookie: id=1\r\n")]);
+    let of = |source: &Arc<Source>| {
+        let mut l = s.session.loader();
+        l.stand_in(source);
+        l.script_cookies()
+    };
+    let (one, two) = (s.typed("http://one.test/"), s.typed("http://two.test/"));
+    let first = s.go(&framed(&one.source, "http://ads.test/")).unwrap();
+    assert_eq!(s.last().header("Referer"), Some("http://one.test/"));
+    assert_eq!(of(&first.source), "id=1");
+    let other = s.go(&framed(&two.source, "http://ads.test/x")).unwrap();
+    assert_eq!(
+        of(&other.source),
+        "",
+        "it is not what it is in the other page"
+    );
+    let own = s.typed("http://ads.test/x");
+    assert_eq!(s.last().header("Cookie"), None);
+    assert_eq!(of(&own.source), "", "nor in a page of its own");
+}
+
+#[test]
+fn a_page_in_a_frame_of_another_site_does_not_act_for_the_reader() {
+    let s = site(&[(
+        "bank.test/",
+        "200 OK\r\nSet-Cookie: strict=1; SameSite=Strict\r\nSet-Cookie: all=1\r\n",
+    )]);
+    let bank = s.typed("http://bank.test/");
+    // Its own frame is.
+    s.go(&framed(&bank.source, "http://bank.test/pay")).unwrap();
+    assert!(s.last().header("Cookie").unwrap().contains("strict=1"));
+    // One of somebody else's in it is not, nor is what that has in it or asks for.
+    let evil = s.go(&framed(&bank.source, "http://evil.test/")).unwrap();
+    s.go(&framed(&evil.source, "http://bank.test/pay")).unwrap();
+    assert!(!s.last().header("Cookie").unwrap_or("").contains("strict"));
+    let sent = Ask {
+        from: Some(Arc::clone(&evil.source)),
+        ..framed(&bank.source, "http://bank.test/pay")
+    };
+    s.go(&sent).unwrap();
+    assert!(!s.last().header("Cookie").unwrap_or("").contains("strict"));
+    let mut l = s.session.loader();
+    l.connect_to(s.addr);
+    l.stand_in(&evil.source);
+    let _ = l.stylesheet("http://bank.test/pay");
+    assert_eq!(s.last().at, "bank.test/pay");
+    assert!(!s.last().header("Cookie").unwrap_or("").contains("strict"));
+}
+
+#[test]
+fn a_site_says_whose_pages_it_may_be_in() {
+    let s = site(&[
+        ("a.test/deny", "200 OK\r\nX-Frame-Options: DENY\r\n"),
+        ("a.test/same", "200 OK\r\nX-Frame-Options: SAMEORIGIN\r\n"),
+        (
+            "a.test/b-only",
+            "200 OK\r\nContent-Security-Policy: frame-ancestors http://b.test\r\n",
+        ),
+        ("a.test/any", "200 OK\r\n"),
+    ]);
+    let (a, b) = (s.typed("http://a.test/"), s.typed("http://b.test/"));
+    let may =
+        |of: &Arc<Source>, path: &str| s.go(&framed(of, &format!("http://a.test/{path}"))).is_ok();
+    assert_eq!(
+        ["deny", "same", "b-only", "any"].map(|p| (may(&a.source, p), may(&b.source, p))),
+        [(false, false), (true, false), (false, true), (true, true)]
+    );
+    // Everyone around it counts, not only the nearest.
+    let inner = s.go(&framed(&b.source, "http://a.test/any")).unwrap();
+    assert!(!may(&inner.source, "same"));
+    // And a page of its own is not in anything.
+    assert!(s.go(&Ask::for_url("http://a.test/deny")).is_ok());
+}
+
+#[test]
+fn a_page_says_what_may_be_in_its_frames_whoever_sends_them() {
+    let s = site(&[(
+        "page.test/",
+        "200 OK\r\nContent-Security-Policy: frame-src 'self' http://good.test\r\n",
+    )]);
+    let page = s.typed("http://page.test/");
+    assert!(s.go(&framed(&page.source, "http://page.test/x")).is_ok());
+    assert!(s.go(&framed(&page.source, "http://bad.test/")).is_err());
+    let good = s.go(&framed(&page.source, "http://good.test/")).unwrap();
+    let on = |url: &str| Ask {
+        from: Some(Arc::clone(&good.source)),
+        ..framed(&page.source, url)
+    };
+    assert!(s.go(&on("http://good.test/2")).is_ok());
+    assert!(s.go(&on("http://bad.test/")).is_err());
+}
+
+#[test]
+fn a_sandbox_takes_away_what_it_does_not_give_back() {
+    let s = site(&[]);
+    let page = s.typed("http://a.test/");
+    let boxed = |of: &Arc<Source>, sandbox| Ask {
+        frame: Some(frame_in(of, sandbox)),
+        ..framed(of, "http://a.test/in")
+    };
+    let free = s.go(&boxed(&page.source, None)).unwrap();
+    assert_eq!(free.source.origin().as_deref(), Some("http://a.test"));
+    assert!(
+        free.source.may_move_the_page(false),
+        "it is of the same origin"
+    );
+
+    let shut = s.go(&boxed(&page.source, Some("allow-scripts"))).unwrap();
+    assert_eq!(shut.source.origin(), None);
+    assert!(!shut.source.may_move_the_page(true) && !shut.source.may_open());
+    assert!(s.go(&form(&shut, "http://a.test/send", "x=1")).is_err());
+    let mut l = s.session.loader();
+    l.stand_in(&shut.source);
+    assert_eq!(l.policy().as_deref(), Some("sandbox allow-scripts"));
+    assert_eq!(l.script_cookies(), "");
+
+    // What it is in holds for what is in it.
+    let inner = s.go(&boxed(&shut.source, None)).unwrap();
+    assert_eq!(inner.source.origin(), None);
+    let words = "allow-same-origin allow-forms allow-popups allow-top-navigation";
+    let some = s.go(&boxed(&page.source, Some(words))).unwrap();
+    assert_eq!(some.source.origin().as_deref(), Some("http://a.test"));
+    assert!(s.go(&form(&some, "http://a.test/send", "x=1")).is_ok());
+    assert!(some.source.may_open());
+}
+
+#[test]
+fn what_is_written_in_a_frame_is_the_pages_own_and_has_its_rules() {
+    let s = site(&[(
+        "a.test/",
+        "200 OK\r\nSet-Cookie: c=1\r\nContent-Security-Policy: style-src 'none'\r\n",
+    )]);
+    let page = s.typed("http://a.test/");
+    let own = frame_in(&page.source, None).written();
+    assert_eq!(own.origin().as_deref(), Some("http://a.test"));
+    let mut l = s.session.loader();
+    l.connect_to(s.addr);
+    l.stand_in(&own);
+    assert_eq!(l.script_cookies(), "c=1");
+    assert!(l.stylesheet("x.css").is_err());
+    let boxed = frame_in(&page.source, Some("")).written();
+    assert_eq!(boxed.origin(), None);
+    assert_eq!(frame_in(&own, None).depth(), 2);
 }

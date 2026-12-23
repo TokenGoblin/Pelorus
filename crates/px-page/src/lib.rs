@@ -14,6 +14,7 @@ mod acts;
 mod boxes;
 pub mod decode;
 pub mod forms;
+mod frames;
 mod host;
 pub mod images;
 mod live;
@@ -25,5 +26,7 @@ mod run;
 mod sheets;
 mod ua;
 pub mod view;
+
+const _: () = assert!(px_websec::parcel::MOST_BYTES <= px_ipc::page::MAX_BODY_BYTES);
 
 pub use host::{Broken, Host, Local};

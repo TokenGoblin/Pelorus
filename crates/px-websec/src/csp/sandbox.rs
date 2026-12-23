@@ -129,6 +129,17 @@ impl SandboxFlags {
     pub fn intersect(self, other: SandboxFlags) -> SandboxFlags {
         SandboxFlags(self.0 & other.0)
     }
+
+    /// The `sandbox` directive that says the same.
+    #[must_use]
+    pub fn directive(self) -> String {
+        let all = TABLE.iter().filter(|(_, a)| self.allows(*a));
+        all.fold("sandbox".to_owned(), |mut out, (name, _)| {
+            out.push(' ');
+            out.push_str(name);
+            out
+        })
+    }
 }
 
 #[cfg(test)]
@@ -162,6 +173,17 @@ mod tests {
         assert!(f.allows_scripts());
         assert!(!f.forces_opaque_origin());
         assert!(!f.allows(SandboxAllow::Forms));
+    }
+
+    #[test]
+    fn the_directive_says_the_same() {
+        let some = SandboxFlags::from_tokens(&["allow-scripts", "allow-popups"]);
+        for f in [some, SandboxFlags::default()] {
+            let text = f.directive();
+            let mut words = text.split(' ');
+            assert_eq!(words.next(), Some("sandbox"));
+            assert_eq!(SandboxFlags::from_tokens(&words.collect::<Vec<_>>()), f);
+        }
     }
 
     #[test]
