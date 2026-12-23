@@ -20,6 +20,11 @@ fn workspace_root() -> PathBuf {
 /// `cargo tree -p <package> -e all --all-features --prefix none`, deduplicated.
 #[cfg(test)]
 fn tree(package: &str) -> Vec<String> {
+    tree_of(package, "all")
+}
+
+#[cfg(test)]
+fn tree_of(package: &str, edges: &str) -> Vec<String> {
     let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".to_string());
     let out = Command::new(cargo)
         .current_dir(workspace_root())
@@ -30,7 +35,7 @@ fn tree(package: &str) -> Vec<String> {
             "-p",
             package,
             "-e",
-            "all",
+            edges,
             "--all-features",
             "--prefix",
             "none",
@@ -84,18 +89,20 @@ fn script_confinement_the_positive_control_finds_boa_under_the_content_process()
 
 #[test]
 fn script_confinement_no_other_process_binary_links_the_engine() {
-    for package in [
-        "px-ipc",
-        "px-sandbox",
-        "px-gpu",
-        "px-net",
-        "px-store",
-        "px-shell",
-    ] {
+    for package in ["px-ipc", "px-sandbox", "px-gpu", "px-net", "px-store"] {
         let names = tree(package);
         let found = engine_crates(&names);
         assert!(found.is_empty(), "{package} links the engine: {found:?}");
     }
+}
+
+/// The window's tests have pages in their own process. The window itself never does.
+#[test]
+fn script_confinement_the_window_links_no_engine() {
+    let names = tree_of("px-shell", "normal,build");
+    assert!(names.iter().any(|n| n == "px-net"), "{names:?}");
+    let found = engine_crates(&names);
+    assert!(found.is_empty(), "px-shell links the engine: {found:?}");
 }
 
 /// The graph query is the property; this is the declaration it follows from:
