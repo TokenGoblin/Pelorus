@@ -1700,9 +1700,10 @@ translate-only `transform`, `z-index` on flex/grid items. Still open:
 
 ## Navigation (px-shell)
 
-- **A `<meta http-equiv=Content-Security-Policy>` is not applied.** `px-websec` parses the
-  meta subset; nothing hands it the page's elements, so only the header counts. Found while
-  adding `<base href>`, which `base-uri` governs. It matters most before scripts run.
+- **A `<meta http-equiv=Content-Security-Policy>` is applied by the page's process only**
+  (ADR 059), before it asks for anything. The network does not know of it, so a process
+  that a site has taken over is held by the header's policy alone. One that a script adds
+  is not applied.
 - A redirect whose `Location` has its own `#fragment` loses it (`Loader::navigate`
   serializes without one); the fragment asked for is kept, as Fetch says when the redirect
   has none.
@@ -1717,9 +1718,9 @@ translate-only `transform`, `z-index` on flex/grid items. Still open:
   reached. A page wider than the window starts at its left likewise.
 - `position: sticky` on an inline box does nothing, and an inline box is no containing
   block for an absolute one.
-- `overflow-y: hidden` on the root or `<body>` does not stop the page from scrolling:
-  with no script to take it back, a page that starts so could not be read. Revisit when
-  scripts run.
+- `overflow-y: hidden` on the root or `<body>` does not stop the page from scrolling. That
+  was so that a page that starts so could be read without scripts. They run now, and a page
+  still uses it to keep the reader from what is behind a demand; decide with ADR 055.
 - `scrollbar-width`, `scrollbar-gutter`, `scrollbar-color`, `overscroll-behavior`,
   `scroll-behavior`, `scroll-snap-*`, `scroll-margin-*` and `scroll-padding-*` are not in
   stylo's servo build, so nothing honours them. Bars take no room, which is what
@@ -1890,3 +1891,37 @@ Ctrl+Shift+O, Ctrl+H; ADR 056). Not done:
   The tracker has its cookies only for itself, but it does see the visit.
 - The Settings panel does not scroll. Three switches fit in a window 560 high; a fourth
   will not.
+
+## Scripts (ADR 059)
+
+`px_script::dom`, `px_page::{live,run,load,acts}`, `px_shell::shell::going`. Not done, the
+ones that sites miss most first:
+
+- **`fetch`, `XMLHttpRequest`, storage, `MessageChannel`, custom elements and shadow DOM,
+  `IntersectionObserver`, `ResizeObserver`, the stylesheet objects, `<canvas>`**: step 12.
+  Module scripts are not run, and `nomodule` ones are.
+- **The whole page is laid out and styled again** whenever anything asks after a change.
+  Step 13.
+- **There is no switch for scripts,** for one site or for all.
+- `window.open`, `getSelection`, `setTimeout` with text, form validity
+  (`checkValidity`), `beforeinput` and `:hover` do nothing or are not there. `alert`,
+  `confirm` and `prompt` show nothing.
+- `postMessage` and `history.pushState` keep the value itself and not a copy of it.
+- `MutationObserver` is not told of what the parser adds, and has no transient observers.
+- A cookie that another tab, or the answer to another request, sets is seen by a page's
+  scripts only once something of the page's own is answered.
+- After Stop a page gets nothing more from the network, whatever its scripts ask.
+- `document.write` once a page has loaded begins a new page in the same place, with a new
+  global object.
+- A `style` attribute is not checked against the page's policy (`style-src-attr`).
+- `<link rel=preload>` and the style sheets for print are said to have loaded and are not
+  fetched.
+- Nodes that scripts take out and forget are not freed until the page goes.
+- A form control that the parser ties to a form elsewhere (`<table><form>`) is tied by
+  where it is. `labels` gives a new list each time.
+- The engine drops an error now and then: `'' + o`, where turning `o` into text never ends,
+  is `0`.
+- The window looks for what a page has to say ten times a second while anything goes on in
+  it, and more often while it changes. Waking the window from outside would cost nothing
+  while nothing is said; `px-display` has no way to.
+- Windows tells of a key that is let go; neither side tells of modifier keys alone.

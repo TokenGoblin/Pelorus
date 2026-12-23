@@ -54,7 +54,16 @@ where
     // Real pages name families the bundled set does not have; they are drawn in the
     // bundled Noto Sans rather than in the conformance fallback.
     px_layout::text::set_web_fallback(true);
-    hold(&inbox, &out, Fonts::new(Arc::clone(&out), answers))
+    let pages = move || hold(&inbox, &out, Fonts::new(Arc::clone(&out), answers));
+    // Scripts may go deeper than the stack a program begins with.
+    std::thread::Builder::new()
+        .name("pages".into())
+        .stack_size(px_script::Limits::PAGE_STACK_BYTES)
+        .spawn(pages)
+        .map_err(IpcError::Io)?
+        .join()
+        // A panic ends the process, as it would have in `main`.
+        .unwrap_or_else(|_| std::process::abort())
 }
 
 fn hold<W: Write + Send + 'static>(

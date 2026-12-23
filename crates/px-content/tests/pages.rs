@@ -302,6 +302,34 @@ fn sandbox_pages_a_process_that_dies_takes_only_its_own_page_with_it() {
     assert!(before.pixels == s.frame().unwrap().pixels);
 }
 
+/// Scripts run in the page's process and not here: they go on by themselves, and one that
+/// does not end is ended with its page, while the window and the others go on.
+#[test]
+fn sandbox_pages_a_script_that_never_ends_takes_only_its_own_page_with_it() {
+    if !can_sandbox() {
+        return;
+    }
+    let lives = "<title>0</title><script>let n = 0;\
+        setInterval(() => document.title = ++n, 20)</script>";
+    let ticks = |s: &Shell| s.tab_titles()[0].parse::<u32>().unwrap_or(0);
+    let hangs = "<title>hangs</title><script>setTimeout(() =>\
+        /^(a+)+$/.test('a'.repeat(64) + '!'), 100)</script>";
+    let (mut s, pages) = over(content(), &[page("ticks", lives)]);
+    let mut w = Mock::default();
+    until(&mut s, &mut w, "it does not go on", |s| ticks(s) > 8);
+    s.open_tab(page("hangs", hangs).into());
+    until(&mut s, &mut w, "it is not shown", |s| {
+        s.tab_titles()[1] == "hangs"
+    });
+    assert_eq!(pages.ids().len(), 2);
+    s.set_patience(Duration::from_millis(10));
+    until(&mut s, &mut w, "it never ends", Shell::has_failed);
+    let before = ticks(&s);
+    until(&mut s, &mut w, "the other stopped", |s| {
+        ticks(s) > before + 1
+    });
+}
+
 /// Without the program that reads pages the window opens none, and says so.
 #[test]
 fn sandbox_pages_no_page_is_read_when_there_is_nothing_to_read_it() {

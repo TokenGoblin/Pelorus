@@ -6,7 +6,7 @@
 use std::io::{BufReader, BufWriter, stdin, stdout};
 use std::process::ExitCode;
 
-use px_ipc::page::{FromPage, LongText, PageId, Raw, SendAs, ToPage, UrlText};
+use px_ipc::page::{CookieText, FromPage, LongText, PageId, Raw, ToPage, UrlText};
 use px_ipc::{Channel, FrameId, IpcError, Request, Response};
 
 fn main() -> ExitCode {
@@ -74,10 +74,16 @@ fn act<R: std::io::Read, W: std::io::Write>(
                 page,
                 href: url("about:long"),
             })?;
-            c.send(&FromPage::Submit {
+            // Going by itself it may; being called something else it may not.
+            c.send(&FromPage::Moved {
                 page,
-                action: url("about:long"),
-                send: SendAs::Query(LongText::truncated("a=b".to_string())),
+                address: url("https://bank.example/"),
+                replace: true,
+                mark: 0,
+            })?;
+            c.send(&FromPage::SetCookie {
+                page,
+                cookie: CookieText::truncated("a=b; domain=bank.example".to_string()),
             })?;
             c.send(&FromPage::Whole { page, pictures: 0 })
         }

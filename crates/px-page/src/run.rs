@@ -12,10 +12,16 @@ use px_css::script::Declarations;
 use px_dom::form::Kind;
 use px_dom::{Node, NodeId};
 use px_layout::geom::{LogicalSize, px};
-use px_script::{Boxed, Heartbeat, Held, Holds, Host, HostOptions, Outside, PageOptions, Sight};
+use px_script::{
+    Boxed, Heartbeat, Held, Holds, Host, HostOptions, Limits, Outside, PageOptions, Sight,
+};
 use px_websec::names::{LANGUAGE, USER_AGENT};
 
 use crate::live::Live;
+
+/// How many scripts of a page may go on for too long before no more are run. One that does
+/// is often a mistake that has nothing to do with the rest of the page.
+const SPARES: u32 = 3;
 
 type Lent = Rc<RefCell<Option<Live>>>;
 
@@ -50,6 +56,8 @@ impl Scripts {
         options.wall_epoch_ms = means.now_ms;
         options.compiles_text = live.res.rules.allows_eval();
         options.heartbeat = Arc::clone(&means.heartbeat);
+        options.limits = Limits::of_a_page();
+        options.spares = SPARES;
         let mut host = Host::with_options(options).ok()?;
         let lent = Lent::default();
         let opened = host.open(PageOptions {

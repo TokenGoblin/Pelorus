@@ -77,6 +77,8 @@ pub(crate) struct Shared {
     pub heartbeat: Arc<Heartbeat>,
     uncaught: RefCell<Vec<String>>,
     uncaught_count: Cell<u64>,
+    /// How many scripts may still run into a limit.
+    spares: Cell<u32>,
     /// Jobs Boa queued that this host does not run (async and timeout jobs).
     dropped_jobs: Cell<u64>,
     /// Testing only: what `performance.now` returned to script, in nanoseconds.
@@ -94,6 +96,7 @@ impl Shared {
             heartbeat,
             uncaught: RefCell::new(Vec::new()),
             uncaught_count: Cell::new(0),
+            spares: Cell::new(0),
             dropped_jobs: Cell::new(0),
             #[cfg(feature = "testing")]
             clock_log: RefCell::new(Vec::new()),
@@ -123,17 +126,27 @@ impl Shared {
         self.clock_log.borrow().clone()
     }
 
+    /// See [`crate::HostOptions::spares`].
+    pub fn set_spares(&self, spares: u32) {
+        self.spares.set(spares);
+    }
+
     /// Look at an error that crossed the native boundary. An engine error (a
     /// runtime limit, or the engine's own panic) is not script's to handle: it
     /// stops script for good here, whatever the script does next. Boa 0.22.0
     /// makes these uncatchable inside the VM already; this does not rely on
     /// that. What it cannot see is an error the engine itself discards before
-    /// it reaches a caller (see the limits tests). Returns whether the error
-    /// was terminal.
+    /// it reaches a caller (see the limits tests). One script that runs into a limit may
+    /// be spared, and ends alone. Returns whether the error was terminal.
     pub fn note_error(&self, error: &JsError) -> bool {
         let Some(engine) = error.as_engine() else {
             return false;
         };
+        let spares = self.spares.get();
+        if spares > 0 && matches!(engine, EngineError::RuntimeLimit(_)) {
+            self.spares.set(spares - 1);
+            return false;
+        }
         let reason = match engine {
             EngineError::RuntimeLimit(_) => TerminateReason::RuntimeLimit,
             _ => TerminateReason::EnginePanic,

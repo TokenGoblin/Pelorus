@@ -104,6 +104,24 @@ pub struct Limits {
     pub max_buffer_bytes: u64,
 }
 
+impl Limits {
+    /// Those of a page (ADR 059). Programs that the web is made of run into the others
+    /// while nothing is wrong. A thread that runs script under them needs
+    /// [`Limits::PAGE_STACK_BYTES`] of stack.
+    #[must_use]
+    pub fn of_a_page() -> Self {
+        Self {
+            loop_iterations: 100_000_000,
+            recursion: 1024,
+            stack_size: 256 * 1024,
+            ..Self::default()
+        }
+    }
+
+    /// What recursion through the engine's own functions takes at its deepest, with room.
+    pub const PAGE_STACK_BYTES: usize = 64 << 20;
+}
+
 impl Default for Limits {
     fn default() -> Self {
         Self {
@@ -160,6 +178,9 @@ pub struct HostOptions {
     pub wall_epoch_ms: i64,
     /// Whether `eval` and `new Function` work: a page's policy may forbid it.
     pub compiles_text: bool,
+    /// How many scripts may run into a limit before no other is run. ADR 040: none, and
+    /// that is what `new` gives.
+    pub spares: u32,
     /// Where to say that it is alive. Several hosts of one thread share one.
     pub heartbeat: Arc<Heartbeat>,
 }
@@ -175,6 +196,7 @@ impl HostOptions {
             seed,
             wall_epoch_ms: 0,
             compiles_text: true,
+            spares: 0,
             heartbeat: Arc::default(),
         }
     }
@@ -225,6 +247,7 @@ impl Host {
     /// A host with these bounds, this clock and this seed.
     pub fn with_options(options: HostOptions) -> Result<Self, HostError> {
         let shared = Shared::new(options.caps, options.clock, options.seed, options.heartbeat);
+        shared.set_spares(options.spares);
         let shared = Rc::new(shared);
         let id = runtime::register(Rc::clone(&shared));
         let built = Context::builder()
