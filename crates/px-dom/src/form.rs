@@ -183,6 +183,9 @@ pub struct Control {
     pub choices: Vec<Choice>,
     /// The reader has changed it.
     pub touched: bool,
+    /// It holds what the reader or a script gave it, whatever its markup says now
+    /// (HTML's "dirty" flags).
+    pub given: bool,
     first_value: String,
     first_checked: bool,
     /// Inside a `<datalist>`, which holds suggestions and sends nothing.
@@ -342,6 +345,20 @@ impl Control {
         }
         settle(self.kind, &mut self.choices);
         self.touched = false;
+        self.given = false;
+    }
+
+    /// Hold what it held before its document changed.
+    fn carry(&mut self, old: &Control) {
+        self.touched = old.touched;
+        self.given = old.given;
+        if !(old.given || old.touched)
+            || core::mem::discriminant(&old.kind) != core::mem::discriminant(&self.kind)
+        {
+            return;
+        }
+        self.value.clone_from(&old.value);
+        self.checked = old.checked;
     }
 }
 
@@ -922,6 +939,45 @@ impl Forms {
         out
     }
 
+    /// Have the controls that `old` has too hold what they held there: the document has
+    /// changed under the reader, not been read anew.
+    pub fn carry(&mut self, old: &Forms) {
+        for c in &mut self.controls {
+            if let Some(was) = old.get(c.node) {
+                c.carry(was);
+            }
+        }
+        // An option is told by its element: others may have come before it.
+        for (option, (select, i)) in &self.options {
+            let was = old.options.get(option).and_then(|(select, i)| {
+                let c = old.get(*select).filter(|c| c.given || c.touched)?;
+                Some(c.choices.get(*i)?.selected)
+            });
+            let c = self.at.get(select).and_then(|i| self.controls.get_mut(*i));
+            if let (Some(was), Some(c)) = (was, c)
+                && let Some(o) = c.choices.get_mut(*i)
+            {
+                o.selected = was;
+            }
+        }
+        for c in &mut self.controls {
+            settle(c.kind, &mut c.choices);
+        }
+        // A radio button that is on because its markup says so gave way to one that the
+        // reader turned on, unless it is new.
+        let mut new = Vec::new();
+        for c in self.controls.iter_mut().filter(|c| c.kind == Kind::Radio) {
+            match old.get(c.node) {
+                Some(was) => c.checked &= was.checked || c.given || c.touched,
+                None if c.checked => new.push(c.node),
+                None => {}
+            }
+        }
+        for node in new {
+            self.switch_on(node);
+        }
+    }
+
     fn read_option(&mut self, arena: &Arena, id: NodeId, node: &Node, select: NodeId) {
         let Some(c) = self
             .at
@@ -1481,6 +1537,7 @@ fn new_control(
         checked,
         choices: Vec::new(),
         touched: false,
+        given: false,
         first_value: String::new(),
         first_checked: checked,
         aside: up.aside,

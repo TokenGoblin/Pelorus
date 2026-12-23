@@ -754,6 +754,12 @@ impl Reader {
         }
     }
 
+    /// The mode of the document as far as it has been read.
+    #[must_use]
+    pub fn quirks_mode(&self) -> QuirksMode {
+        *self.parser.tokenizer.sink.sink.quirks_mode.borrow()
+    }
+
     /// What script wrote: it is read before the rest is (`document.write`).
     pub fn write(&mut self, html: &str) {
         self.parser.input_buffer.push_front(StrTendril::from(html));
