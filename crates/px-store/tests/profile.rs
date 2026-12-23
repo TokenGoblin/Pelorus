@@ -39,7 +39,7 @@ mod profile {
 
     /// The names of what a fresh window finds for `k`'s partition.
     fn found(p: &Profile, k: &PartitionKey) -> Vec<String> {
-        let mut jar = Jar::by_site();
+        let mut jar = Jar::new();
         p.load(&psl(), k, &mut jar);
         let mut names: Vec<String> = jar.partition(k).iter().map(|c| c.name.clone()).collect();
         names.sort_unstable();
@@ -47,7 +47,7 @@ mod profile {
     }
 
     fn cookies(set: &[(&PartitionKey, &str)]) -> Vec<Cookie> {
-        let mut jar = Jar::by_site();
+        let mut jar = Jar::new();
         for (k, line) in set {
             jar.store(&psl(), k, line).unwrap();
         }
@@ -78,7 +78,7 @@ mod profile {
         let p = Profile::open(d.path()).unwrap();
         // Not the session cookie, and not the third party's.
         assert_eq!(found(&p, &login), ["sid", "theme"]);
-        let mut jar = Jar::by_site();
+        let mut jar = Jar::new();
         p.load(&psl(), &www, &mut jar);
         let to = |k| -> Vec<&str> {
             let sent = jar.cookies_for(k, "/", false);

@@ -593,9 +593,8 @@ impl State {
     }
 
     /// Have cookies kept by `keep` from one session to the next, those that are here
-    /// already included, and shared among the origins of the site that set them
-    /// (ADR 054). With `None` it is as if neither had ever been so: nothing is kept from
-    /// here on and every cookie is forgotten now.
+    /// already included (ADR 054). With `None` nothing is kept from here on and every
+    /// cookie is forgotten now.
     pub fn set_keep(&self, psl: &PublicSuffixList, keep: Option<Arc<dyn Keep>>) {
         // Whoever is writing finishes first, and nobody begins until this is done.
         let _turn = held(&self.saving);
@@ -603,7 +602,6 @@ impl State {
         let mut kept = held(&self.kept);
         *kept = Kept::default();
         if keep.is_some() {
-            jar.share_by_site();
             for site in jar.sites() {
                 let home = NetOrigin::new("https", site, 443)
                     .and_then(|o| PartitionKey::new(psl, site, o));
