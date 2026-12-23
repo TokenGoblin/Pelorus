@@ -99,27 +99,33 @@ fn signing_in_on_one_host_lasts_on_the_next_and_in_the_next_window() {
 }
 
 #[test]
-fn until_it_is_turned_on_every_host_has_its_own_and_nothing_is_written() {
+fn until_it_is_turned_on_nothing_outlives_the_window_and_nothing_is_written() {
     let (addr, seen) = serve();
     let dir = temp_dir("off");
     let last = || seen.lock().unwrap().last().unwrap().1.clone();
     let net = window(addr, Some(&dir));
     assert!(!net.settings().unwrap().remember_sites);
-    // Signing in on one host is not seen by the next, but each remembers its own while
-    // the window is open.
+    // Signing in on one of a site's hosts holds on the next while the window is open, and
+    // nobody else hears of it.
     let _ = net.load("http://login.site.test/in");
-    assert_eq!(last(), "");
-    let _ = net.load("http://www.site.test/again");
-    assert_eq!(last(), "seen=1");
-    let _ = net.load("http://login.site.test/again");
     assert_eq!(last(), "sid=1; tmp=1");
+    let _ = net.load("http://www.site.test/again");
+    assert_eq!(last(), "sid=1; tmp=1; seen=1");
+    let _ = net.load("http://www.other.test/");
+    assert_eq!(last(), "");
+    net.finish();
+    drop(net);
+    let net = window(addr, Some(&dir));
+    let _ = net.load("http://www.site.test/forgotten");
+    assert_eq!(last(), "", "with the window it is all gone");
+    let _ = net.load("http://login.site.test/in");
     net.finish();
     assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
 
-    // On: what is here is remembered too, and a site's hosts share.
+    // On: what is here is remembered too.
     net.set_remember_sites(true).unwrap();
     let _ = net.load("http://www.site.test/shared");
-    assert_eq!(last(), "sid=1; tmp=1; seen=1");
+    assert_eq!(last(), "seen=1; sid=1; tmp=1");
     drop(net);
     let net = window(addr, Some(&dir));
     let _ = net.load("http://www.site.test/kept");
@@ -154,11 +160,12 @@ fn a_machine_on_the_network_opens_by_its_address() {
         );
         let _ = net.load(&format!("http://{host}/"));
         let _ = net.load(&format!("http://{host}/"));
-        // Its own cookie, and none of the others', nor another port's.
+        // Its own cookie, on every port (RFC 6265bis 8.5), and none of the others'.
         let said = |n: usize| seen.lock().unwrap()[3 * i + n].1.clone();
+        assert_eq!(said(0), "", "{host}");
         assert_eq!(
             (said(1), said(2)),
-            (String::new(), "seen=1".into()),
+            ("seen=1".into(), "seen=1".into()),
             "{host}"
         );
     }

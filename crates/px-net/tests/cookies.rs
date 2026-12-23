@@ -212,7 +212,7 @@ fn cookies_with_an_unparseable_attribute_are_refused() {
 fn cookies_do_not_match_across_a_label_boundary() {
     let psl = psl().expect("list");
     let parent = key(&psl, "example.com", "example.com").expect("key");
-    let mut jar = Jar::by_site();
+    let mut jar = Jar::new();
     jar.store(&psl, &parent, "id=1; Domain=example.com")
         .expect("stored");
 

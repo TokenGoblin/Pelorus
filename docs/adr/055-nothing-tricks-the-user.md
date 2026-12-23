@@ -55,8 +55,8 @@ somebody who would like it.
 ## Consequences
 
 Some things will work less well out of the box than elsewhere, and the product says so
-instead of asking for more. The first is signing in at sites that spread over several
-hosts (ADR 054).
+instead of asking for more. The first is having to sign in again
+after closing the window (ADR 054).
 
 ## Verification
 

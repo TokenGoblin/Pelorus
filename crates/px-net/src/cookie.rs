@@ -14,11 +14,9 @@
 //! That is invariant 2, and without it a third party embedded on two sites can
 //! join them — which is the entire mechanism of third-party tracking.
 //!
-//! *Inside* a site there are two ways (ADR 054). As a jar starts out, every origin has
-//! its own cookies and no other sees them, whatever `Domain` they ask for: the letter
-//! of invariant 2. When the reader has said that sites may remember them, a cookie goes
-//! where its own `Domain`, `Path`, `Secure` and `SameSite` say, over every host of the
-//! site ([`Jar::share_by_site`]).
+//! *Inside* a site a cookie goes where its own `Domain`, `Path`, `Secure` and
+//! `SameSite` say, over every host of the site (ADR 054). One that asks for no `Domain`
+//! stays with the host that set it.
 //!
 //! # Everything here fails closed
 //!
@@ -199,16 +197,10 @@ impl From<bool> for Asker {
     }
 }
 
-/// The top-level site, and the origin in it whose cookies these are; `None` once the
-/// origins of a site share them.
-type Shelf = (String, Option<String>);
-
-/// Cookies, partitioned by the [`PartitionKey`] they come with.
+/// Cookies, partitioned by the top-level site of the [`PartitionKey`] they come with.
 #[derive(Debug, Default)]
 pub struct Jar {
-    shelves: BTreeMap<Shelf, Vec<Cookie>>,
-    /// The origins of one site share a shelf.
-    shared: bool,
+    shelves: BTreeMap<String, Vec<Cookie>>,
 }
 
 /// Put `cookie`, which came from a secure origin or not, on a shelf.
@@ -244,57 +236,14 @@ fn admit(shelf: &mut Vec<Cookie>, cookie: Cookie, secure: bool) -> Result<(), Re
 }
 
 impl Jar {
-    /// An empty jar, in which no origin sees another's cookies.
+    /// An empty jar.
     pub fn new() -> Self {
         Self::default()
     }
 
-    /// An empty jar whose sites share theirs among their own origins.
-    pub fn by_site() -> Self {
-        Self {
-            shared: true,
-            ..Self::default()
-        }
-    }
-
-    /// Have the origins of each site share their cookies from here on, those that are
-    /// here already included. There is no way back but an empty jar: what is shared does
-    /// not say which origin it came from.
-    pub fn share_by_site(&mut self) {
-        if std::mem::replace(&mut self.shared, true) {
-            return;
-        }
-        let secure =
-            |origin: &Option<String>| origin.as_ref().is_some_and(|o| o.starts_with("https:"));
-        let mut old: Vec<(Shelf, Vec<Cookie>)> =
-            std::mem::take(&mut self.shelves).into_iter().collect();
-        // What came over plaintext gives way to what did not.
-        old.sort_by_key(|((_, origin), _)| !secure(origin));
-        for ((site, origin), cookies) in old {
-            let shelf = self.shelves.entry((site, None)).or_default();
-            for cookie in cookies {
-                let there = shelf.iter().any(|c| {
-                    c.name == cookie.name && c.domain == cookie.domain && c.path == cookie.path
-                });
-                if !there {
-                    // One that is refused is dropped, as when a site sends it.
-                    let _ = admit(shelf, cookie, secure(&origin));
-                }
-            }
-        }
-    }
-
-    fn shelf(&self, key: &PartitionKey) -> Shelf {
-        let origin = (!self.shared).then(|| {
-            let o = key.origin();
-            format!("{}://{}:{}", o.scheme(), o.host(), o.port())
-        });
-        (key.top_level_site().to_owned(), origin)
-    }
-
     /// The top-level sites that have cookies here.
     pub fn sites(&self) -> impl Iterator<Item = &str> {
-        self.shelves.keys().map(|(site, _)| site.as_str())
+        self.shelves.keys().map(String::as_str)
     }
 
     /// Store a `Set-Cookie` received from `key`'s origin.
@@ -310,7 +259,7 @@ impl Jar {
     ) -> Result<(), Rejected> {
         let cookie = parse(psl, key.origin(), header)?;
 
-        let shelf = self.shelf(key);
+        let shelf = key.top_level_site().to_owned();
         let shelf = self.shelves.entry(shelf).or_default();
         admit(shelf, cookie, key.origin().is_secure())
     }
@@ -329,7 +278,7 @@ impl Jar {
         let from = from.into();
         let now = Instant::now();
         let origin = key.origin();
-        let Some(jar) = self.shelves.get(&self.shelf(key)) else {
+        let Some(jar) = self.shelves.get(key.top_level_site()) else {
             return Vec::new();
         };
 
@@ -357,14 +306,13 @@ impl Jar {
     /// Every cookie that `key` shares a shelf with, for whoever keeps them.
     pub fn partition(&self, key: &PartitionKey) -> &[Cookie] {
         self.shelves
-            .get(&self.shelf(key))
+            .get(key.top_level_site())
             .map_or(&[], Vec::as_slice)
     }
 
     /// Drop everything stored for the partition `key` is in.
     pub fn forget(&mut self, key: &PartitionKey) {
-        let shelf = self.shelf(key);
-        self.shelves.remove(&shelf);
+        self.shelves.remove(key.top_level_site());
     }
 
     /// How many cookies are stored in total.

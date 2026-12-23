@@ -344,8 +344,7 @@ fn delete(dir: &Path) -> io::Result<()> {
 /// default.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Settings {
-    /// Sites' cookies are kept when the window closes, and shared among a site's own
-    /// hosts (ADR 054).
+    /// Sites' cookies are kept when the window closes (ADR 054).
     pub remember_sites: bool,
     /// Where the reader has been is kept when the window closes (ADR 056).
     pub keep_history: bool,
