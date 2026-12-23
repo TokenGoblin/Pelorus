@@ -704,6 +704,7 @@ impl Shell {
             }
             FromPage::Astir { astir, .. } => d.astir = astir,
             FromPage::Keep { store, change, .. } => self.keep(id, store, change),
+            FromPage::Broadcast { name, data, .. } => self.broadcast(id, &name, &data),
             FromPage::SetCookie { cookie, .. } => {
                 if let Some(load) = d.load {
                     self.loads.set_cookie(load, cookie.into_string());

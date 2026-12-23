@@ -90,6 +90,8 @@ pub(crate) enum Thing {
     Xhr(Box<super::xhr::Xhr>),
     Feed(Box<super::feed::Feed>),
     Socket(Box<super::socket::Socket>),
+    /// A `BroadcastChannel`, by its name.
+    Broadcast(String),
     /// The other side of one, which is there for as long as it is.
     Upload,
     Reader(Box<super::blob::Reader>),
@@ -138,6 +140,7 @@ impl Thing {
             Thing::Range(_) => "Range",
             Thing::Feed(_) => "EventSource",
             Thing::Socket(_) => "WebSocket",
+            Thing::Broadcast(_) => "BroadcastChannel",
             Thing::Effect(_) => "KeyframeEffect",
             Thing::Timed(t) => t.interface(),
             Thing::Attr { .. } => "Attr",

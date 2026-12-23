@@ -146,6 +146,11 @@ fn act<R: std::io::Read, W: std::io::Write>(
                 whom: Whom::Beside,
             })?;
             c.send(&FromPage::Unscrolled { page, by: (0, 99) })?;
+            c.send(&FromPage::Broadcast {
+                page,
+                name: ShortText::truncated("a".to_string()),
+                data: Raw::new(vec![0; 3]).map_err(|_| IpcError::Malformed)?,
+            })?;
             // It talks with nobody, and says so.
             c.send(&FromPage::Needs {
                 page,

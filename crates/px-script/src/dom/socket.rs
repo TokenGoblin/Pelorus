@@ -96,8 +96,11 @@ impl Heard {
     }
 }
 
-/// The first piece of what came, if it is whole: its first byte, what is in it, and its size.
-fn piece(raw: &[u8]) -> Result<Option<(u8, &[u8], usize)>, u16> {
+/// One piece: its first byte, what is in it, and its size.
+type Piece<'a> = (u8, &'a [u8], usize);
+
+/// The first piece of what came, if it is whole.
+fn piece(raw: &[u8]) -> Result<Option<Piece<'_>>, u16> {
     let [head, len, rest @ ..] = raw else {
         return Ok(None);
     };

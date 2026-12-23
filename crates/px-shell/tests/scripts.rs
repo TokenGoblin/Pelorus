@@ -848,6 +848,34 @@ const KEEPS: &str = "<!doctype html><title></title><body><script>\
      width:99px;height:30px'>";
 
 #[test]
+fn pages_of_a_site_tell_each_other() {
+    const PAGE: &str = "<body style='height:100px'><script>\
+        var log = [], a = new BroadcastChannel('cart'), b = new BroadcastChannel('cart');\
+        var show = function (x) { log.push(x); document.title = log.join(' ') };\
+        a.onmessage = function (e) { show('a' + e.data.n + e.origin.slice(-9)) };\
+        b.addEventListener('message', function (e) { show('b' + e.data.n) });\
+        new BroadcastChannel('other').onmessage = function () { show('wrong') };\
+        onclick = function () { a.postMessage({ n: 1 }); b.close(); b.close();\
+          try { b.postMessage(1) } catch (e) { show(e.name) }\
+          a.postMessage({ n: 2 }) };\
+        show(a.name)</script>";
+    let mut w = open(&[("/", "", PAGE), ("/2", "", PAGE)], "/");
+    w.turn(AppRequest::NewTab);
+    w.turn(AppRequest::Navigate("http://other.test/".into()));
+    w.turn(AppRequest::NewTab);
+    w.go("/2");
+    w.click(10, 10);
+    assert_eq!(
+        w.s.tab_titles(),
+        [
+            "cart a1site.test b1 a2site.test b2",
+            "cart",
+            "cart InvalidStateError"
+        ]
+    );
+}
+
+#[test]
 fn a_site_keeps_things_until_the_window_closes() {
     let mut w = open(
         &[

@@ -137,6 +137,14 @@ fn said_of(change: storage::Change) -> Option<Keep> {
 }
 
 impl View {
+    /// Another page of the site says something on a channel. One that is put aside does not
+    /// hear it, now or later.
+    pub(crate) fn broadcast(&mut self, name: &str, data: &[u8]) {
+        if !self.is_asleep() {
+            self.with_scripts(|h| h.broadcast(name, data));
+        }
+    }
+
     /// Another page of the site changed what is kept.
     pub(crate) fn kept(&mut self, store: Store, change: Keep, by: &str) {
         let store = store_from(store);
@@ -314,6 +322,11 @@ impl View {
                         store,
                         change,
                     });
+                }
+            }
+            Ask::Broadcast { name, data } => {
+                if let (Ok(name), Ok(data)) = (ShortText::new(name), Raw::new(data)) {
+                    self.out.push(FromPage::Broadcast { page, name, data });
                 }
             }
             Ask::Rewrite => {

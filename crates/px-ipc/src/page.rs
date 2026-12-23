@@ -600,6 +600,15 @@ pub enum ToPage {
         /// The address of the other.
         by: UrlText,
     },
+    /// Another page of the site said this on a channel.
+    Broadcast {
+        /// The page.
+        page: PageId,
+        /// The channel.
+        name: ShortText,
+        /// What.
+        data: Raw<MAX_BODY_BYTES>,
+    },
     /// The page's oldest [`FromPage::Keep`] for this place has had its turn. What it heard
     /// of others before was done before.
     HadItsTurn {
@@ -1135,6 +1144,16 @@ pub enum FromPage {
         /// What.
         change: Keep,
     },
+    /// Tell the other open pages of the site this, on a channel. The window knows which
+    /// those are.
+    Broadcast {
+        /// The page.
+        page: PageId,
+        /// The channel.
+        name: ShortText,
+        /// What.
+        data: Raw<MAX_BODY_BYTES>,
+    },
     /// The answer to [`ToPage::Tick`].
     Tock(u32),
     /// Which face has this character? The process waits for [`ToPage::Face`].
@@ -1183,6 +1202,7 @@ impl FromPage {
             | Self::Travel { page, .. }
             | Self::Moved { page, .. }
             | Self::Astir { page, .. }
+            | Self::Broadcast { page, .. }
             | Self::Keep { page, .. }
             | Self::SetCookie { page, .. } => Some(*page),
             Self::Tock(_) | Self::FindFace { .. } | Self::ReadFace(_) => None,
@@ -1253,6 +1273,7 @@ impl ToPage {
             | Self::Place { page, .. }
             | Self::Travel { page, .. }
             | Self::Cookies { page, .. }
+            | Self::Broadcast { page, .. }
             | Self::Kept { page, .. }
             | Self::HadItsTurn { page, .. }
             | Self::Sleep { page, .. }

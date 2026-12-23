@@ -215,11 +215,13 @@ fn sha1(message: &[u8]) -> [u8; 20] {
         0x1032_5476,
         0xc3d2_e1f0,
     ];
-    for block in all.chunks_exact(64) {
+    for block in all.as_chunks::<64>().0 {
         // The last sixteen words, and the next one from them.
         let mut words: VecDeque<u32> = block
-            .chunks_exact(4)
-            .map(|w| w.iter().fold(0, |all, b| all << 8 | u32::from(*b)))
+            .as_chunks()
+            .0
+            .iter()
+            .map(|w| u32::from_be_bytes(*w))
             .collect();
         let [mut a, mut b, mut c, mut d, mut e] = h;
         for i in 0..80 {

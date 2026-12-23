@@ -22,6 +22,7 @@
 #[rustfmt::skip]
 pub(crate) mod boa;
 mod blob;
+mod broadcast;
 mod canvas;
 mod character;
 mod clone;
@@ -548,6 +549,11 @@ pub enum Ask {
     },
     /// Get something for a script, which waits for [`crate::Host::answered`].
     Fetch(Box<Asked>),
+    /// Tell the other pages of the site ([`crate::Host::broadcast`]).
+    Broadcast {
+        name: String,
+        data: Vec<u8>,
+    },
     /// It does not any more.
     Forget {
         id: u32,
@@ -747,6 +753,10 @@ pub(crate) struct Page {
     pub json: (u64, u64),
     /// The objects of what has something to tell script, by it.
     busy: HashMap<Key, u64>,
+    /// The open `BroadcastChannel`s, oldest first.
+    channels: Vec<Key>,
+    /// What has been said on them and was not told yet, and to which.
+    broadcast: std::collections::VecDeque<(Key, Rc<[u8]>)>,
     /// Those that had, oldest first.
     rested: std::collections::VecDeque<Key>,
     pub now_ms: Rc<dyn Fn() -> f64>,
@@ -856,6 +866,8 @@ impl Page {
             next_fetch: 0,
             json: (0, 0),
             busy: HashMap::new(),
+            channels: Vec::new(),
+            broadcast: std::collections::VecDeque::new(),
             rested: std::collections::VecDeque::new(),
             now_ms,
             shared: Rc::downgrade(shared),
@@ -1039,9 +1051,13 @@ impl ScriptHost for Page {
                 self.events.forget(x.upload);
                 self.things.remove(x.upload);
             }
-            Some(Thing::Reader(_) | Thing::Playing(_) | Thing::Feed(_) | Thing::Socket(_)) => {
-                self.events.forget((index, g))
-            }
+            Some(
+                Thing::Reader(_)
+                | Thing::Playing(_)
+                | Thing::Feed(_)
+                | Thing::Socket(_)
+                | Thing::Broadcast(_),
+            ) => self.events.forget((index, g)),
             Some(Thing::Css(part)) => self.let_go_of_part(part),
             _ => {}
         }
@@ -3128,6 +3144,23 @@ impl ScriptHost for Page {
         init: host::EventSourceInit,
     ) -> JsResult<H<host::EventSource>> {
         feed::construct(ctx, page, &address, &init)
+    }
+
+    fn broadcastchannel_construct(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        name: String,
+    ) -> JsResult<H<host::BroadcastChannel>> {
+        broadcast::construct(ctx, page, name)
+    }
+
+    fn broadcastchannel_postmessage(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::BroadcastChannel>,
+        message: JsValue,
+    ) -> JsResult<()> {
+        broadcast::post(ctx, page, this, &message)
     }
 
     fn websocket_construct(

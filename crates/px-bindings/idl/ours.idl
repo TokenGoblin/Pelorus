@@ -1447,3 +1447,14 @@ dictionary CloseEventInit : EventInit {
   unsigned short code = 0;
   USVString reason = "";
 };
+
+// HTML, "Broadcasting to other browsing contexts".
+[Exposed=Window]
+interface BroadcastChannel : EventTarget {
+  [PxEngine] constructor(DOMString name);
+  readonly attribute DOMString name;
+  [PxEngine] undefined postMessage(any message);
+  undefined close();
+  attribute EventHandler onmessage;
+  attribute EventHandler onmessageerror;
+};

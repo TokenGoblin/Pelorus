@@ -2005,6 +2005,8 @@ ones that sites miss most first:
 - **What sites keep by script is gone when the window closes** (ADR 062), also where the
   reader has cookies kept. For the owner: should the one switch cover both? Its wording
   speaks of cookies only.
+- A `BroadcastChannel` reaches the open pages that share what the site keeps; one that is
+  put aside does not hear it later. There are no workers.
 - `indexedDB`, `navigator.storage` and the Cache API are not there. A lone surrogate in a
   name or a value becomes U+FFFD.
 - **`Intl` is in English only** (ADR 066), has no `Segmenter` and no `DurationFormat`, and

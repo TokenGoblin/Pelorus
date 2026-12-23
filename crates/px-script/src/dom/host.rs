@@ -9703,6 +9703,23 @@ pub trait CloseEventHost: EventHost {
 }
 impl<T: EventHost> CloseEventHost for T {}
 
+/// Interface `BroadcastChannel`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum BroadcastChannel {}
+impl BroadcastChannel {
+    pub const NAME: &'static str = "BroadcastChannel";
+}
+impl rt::Upcast<EventTarget> for BroadcastChannel {}
+
+/// What the host implements for `BroadcastChannel`.
+#[allow(non_camel_case_types)]
+pub trait BroadcastChannelHost: EventTargetHost {
+    /// Getter for `name`.
+    fn name(&mut self, this: rt::Handle<BroadcastChannel>) -> rt::HostResult<DOMString>;
+    /// Operation.
+    fn close(&mut self, this: rt::Handle<BroadcastChannel>) -> rt::HostResult<()>;
+}
+
 /// Interface `PointerEvent`, exposed in Window.
 #[allow(non_camel_case_types)]
 pub enum PointerEvent {}

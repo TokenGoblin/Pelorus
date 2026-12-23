@@ -569,6 +569,14 @@ impl Host {
         });
     }
 
+    /// Another page of the site says something on the channels of this name.
+    pub fn broadcast(&mut self, name: &str, data: &[u8]) {
+        self.task((), |ctx, page| {
+            super::broadcast::came(ctx, page, name, data, None);
+            Ok(())
+        });
+    }
+
     /// The page is at the next step of being read, and says so.
     pub fn read_so_far(&mut self, whole: bool) {
         if let Some(p) = self.page() {

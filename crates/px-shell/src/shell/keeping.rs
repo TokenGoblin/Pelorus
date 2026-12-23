@@ -7,7 +7,7 @@
 
 use std::collections::HashMap;
 
-use px_ipc::page::{Keep, NeedId, Store, ToPage, UrlText};
+use px_ipc::page::{Keep, MAX_BODY_BYTES, NeedId, Raw, ShortText, Store, ToPage, UrlText};
 use px_ui::tabs::TabId;
 use px_websec::storage::{Area, Change};
 
@@ -162,6 +162,28 @@ impl Shell {
                     by: by.clone(),
                 });
             }
+        }
+    }
+
+    /// Tell every other open page of the site this. They are those that share what the site
+    /// keeps, so a page in two sites is told apart here too.
+    pub(super) fn broadcast(&mut self, doc: DocId, name: &ShortText, data: &Raw<MAX_BODY_BYTES>) {
+        let place_of = |d: &DocId| {
+            let keeper = self.docs.get(d)?.keeper.as_ref();
+            keeper.map(|k| place(Store::Site, k))
+        };
+        let Some(here) = place_of(&doc) else { return };
+        let others = self.docs.keys().filter(|d| **d != doc);
+        let others: Vec<DocId> = others
+            .filter(|d| place_of(d).is_some_and(|p| p == here))
+            .copied()
+            .collect();
+        for id in others {
+            self.pages.tell(ToPage::Broadcast {
+                page: id.page(),
+                name: name.clone(),
+                data: data.clone(),
+            });
         }
     }
 
