@@ -978,6 +978,16 @@ impl OrdinaryObject {
                 let from = source
                     .to_object(context)
                     .js_expect("this ToObject call must not fail")?;
+                if to.become_like(&from) {
+                    continue;
+                }
+                // As long as nobody is asked, nothing of it can change. When somebody has to
+                // be, it starts over: what is written by then is written again.
+                if let Some(entries) = from.plain_entries(true)
+                    && entries.iter().all(|(key, value)| to.set_plainly(key, value))
+                {
+                    continue;
+                }
                 // 3.a.ii. Let keys be ? from.[[OwnPropertyKeys]]().
                 let keys =
                     from.__own_property_keys__(&mut InternalMethodPropertyContext::new(context))?;

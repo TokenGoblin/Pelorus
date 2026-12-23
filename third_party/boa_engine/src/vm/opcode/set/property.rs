@@ -255,6 +255,14 @@ impl SetPropertyByValue {
             }
         }
 
+        // A name that is made while the program runs, as when it fills a table.
+        let itself = receiver
+            .as_object()
+            .is_some_and(|r| JsObject::equals(&r, &object));
+        if itself && object.set_plainly(&key, &value) {
+            return Ok(());
+        }
+
         // Slow path:
         let succeeded = object.__set__(
             key.clone(),

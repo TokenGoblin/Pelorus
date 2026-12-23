@@ -247,6 +247,13 @@ impl UniqueShape {
         self.property_table().borrow().keys()
     }
 
+    /// Goes through its properties, in insertion order.
+    pub(crate) fn each(&self, mut each: impl FnMut(&PropertyKey, Slot)) {
+        for (key, slot) in &self.property_table().borrow().keys {
+            each(key, *slot);
+        }
+    }
+
     /// How many properties were added to this shape in place.
     pub(crate) fn generation(&self) -> u32 {
         self.inner.generation.get()

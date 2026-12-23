@@ -455,6 +455,14 @@ impl SharedShape {
         property_table.keys_cloned_n(self.property_count())
     }
 
+    /// Goes through its properties, in insertion order.
+    pub(crate) fn each(&self, mut each: impl FnMut(&PropertyKey, Slot)) {
+        let table = self.property_table().inner().borrow();
+        for (key, slot) in table.keys.iter().take(self.property_count() as usize) {
+            each(key, *slot);
+        }
+    }
+
     /// Returns a new [`UniqueShape`] with the properties of the [`SharedShape`].
     pub(crate) fn to_unique(&self) -> UniqueShape {
         UniqueShape::new(

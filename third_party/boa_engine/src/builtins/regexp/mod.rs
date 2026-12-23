@@ -26,11 +26,13 @@ use boa_gc::{Finalize, Trace};
 use boa_macros::{js_str, utf16};
 use boa_parser::lexer::regex::RegExpFlags;
 use regress::{Flags, Range, Regex};
-use std::str::FromStr;
+use std::{rc::Rc, str::FromStr};
 
 use super::{BuiltInBuilder, BuiltInConstructor, IntrinsicObject};
 
+mod known;
 mod regexp_string_iterator;
+pub(crate) use known::KnownPatterns;
 pub(crate) use regexp_string_iterator::RegExpStringIterator;
 #[cfg(test)]
 mod tests;
@@ -41,7 +43,7 @@ mod tests;
 #[boa_gc(unsafe_empty_trace)]
 pub struct RegExp {
     /// Regex matcher.
-    matcher: Regex,
+    matcher: Rc<Regex>,
     flags: RegExpFlags,
     original_source: JsString,
     original_flags: JsString,
@@ -340,6 +342,20 @@ impl RegExp {
             flags.to_string(context)?
         };
 
+        // A pattern in a function is read again at every call, and says the same each time.
+        let written = (p, f);
+        if let Some((matcher, flags)) = context.known_patterns().get(&written) {
+            let (matcher, flags) = (matcher.clone(), *flags);
+            let (original_source, original_flags) = written;
+            return Ok(RegExp {
+                matcher,
+                flags,
+                original_source,
+                original_flags,
+            });
+        }
+        let (p, f) = written;
+
         // 5. If F contains any code unit other than "g", "i", "m", "s", "u", "v", or "y"
         //    or if it contains the same code unit more than once, throw a SyntaxError exception.
         // TODO: Should directly parse the JsString instead of converting to String
@@ -393,6 +409,10 @@ impl RegExp {
         //     [[CapturingGroupsCount]]: capturingGroupsCount }.
         // 20. Set obj.[[RegExpRecord]] to rer.
         // 21. Set obj.[[RegExpMatcher]] to CompilePattern of parseResult with argument rer.
+        let matcher = Rc::new(matcher);
+        context
+            .known_patterns()
+            .put((p.clone(), f.clone()), (matcher.clone(), flags));
         Ok(RegExp {
             matcher,
             flags,
@@ -1158,12 +1178,20 @@ impl RegExp {
         // 13.b. Let inputIndex be the index into input of the character that was obtained from element lastIndex of S.
         // 13.c. Let r be matcher(input, inputIndex).
         let r: Option<regress::Match> = match (full_unicode, input.as_str().variant()) {
-            (true | false, JsStrVariant::Latin1(_)) => {
-                // TODO: Currently regress does not support latin1 encoding.
-                let input = input.to_vec();
+            (_, JsStrVariant::Latin1(letters)) => {
+                // Text of nothing but ASCII is as long in UTF-8, so what is found is at the
+                // same place, and nothing has to be copied to look through it.
+                if letters.is_ascii()
+                    && let Ok(text) = std::str::from_utf8(letters)
+                {
+                    matcher.find_from(text, last_index as usize).next()
+                } else {
+                    // TODO: Currently regress does not support latin1 encoding.
+                    let input = input.to_vec();
 
-                // NOTE: We can use the faster ucs2 variant since there will never be two byte unicode.
-                matcher.find_from_ucs2(&input, last_index as usize).next()
+                    // NOTE: We can use the faster ucs2 variant since there will never be two byte unicode.
+                    matcher.find_from_ucs2(&input, last_index as usize).next()
+                }
             }
             (true, JsStrVariant::Utf16(input)) => {
                 matcher.find_from_utf16(input, last_index as usize).next()

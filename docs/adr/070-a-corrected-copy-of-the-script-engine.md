@@ -35,9 +35,13 @@ Nothing on our side of the engine can put these right.
    published, so everything we changed is one `git diff` (`third_party/README.md`).
 2. What may be changed is what a page gets wrong or gets far too slowly. Everything that
    changes what a program does has a test in `crates/px-script/tests/engine.rs`. What was
-   made faster: names in large scopes, `var` declarations, putting something after the last
-   element of an array, iterators of arrays, maps and sets, chains of operators in the
-   parser, what a place remembers of properties, and how often the collector runs. No feature is added, and no `unsafe`.
+   made faster: names in large scopes, `var` declarations, putting something after the
+   last element of an array, iterators of arrays, maps and sets, going through and copying
+   the properties of plain objects, writing a property by a name that is made as the
+   program runs, patterns that are written in a function and made ready again at each
+   call, looking through text with them, chains of operators in the parser, what a place
+   remembers of properties, what a call asks memory for, and how often the collector runs
+   and how much of the heap it goes over twice. No feature is added, and no `unsafe`.
 3. **Security updates.** Advisories go by the name and version of a published crate, and the
    tools say nothing about a crate in a folder (tried with `cargo deny` and a crate that has
    an advisory). So `third_party/published/` names the same crates as they were published,

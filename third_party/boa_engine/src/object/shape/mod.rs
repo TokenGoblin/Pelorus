@@ -202,6 +202,14 @@ impl Shape {
         }
     }
 
+    /// Goes through its properties, in insertion order.
+    pub(crate) fn each(&self, each: impl FnMut(&PropertyKey, Slot)) {
+        match &self.inner {
+            Inner::Shared(shape) => shape.each(each),
+            Inner::Unique(shape) => shape.each(each),
+        }
+    }
+
     /// Return location in memory of the [`Shape`].
     #[inline]
     #[must_use]

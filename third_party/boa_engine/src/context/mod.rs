@@ -20,7 +20,8 @@ use crate::js_error;
 use crate::module::DynModuleLoader;
 use crate::vm::{CodeBlock, RuntimeLimits, create_function_object_fast};
 use crate::{
-    HostDefined, JsNativeError, JsResult, JsString, JsValue, Source, builtins,
+    HostDefined, JsNativeError, JsResult, JsString, JsValue, Source,
+    builtins::{self, regexp::KnownPatterns},
     class::{Class, ClassBuilder},
     job::{JobExecutor, SimpleJobExecutor},
     js_string,
@@ -126,6 +127,9 @@ pub struct Context {
 
     optimizer_options: OptimizerOptions,
     root_shape: RootShape,
+
+    /// The patterns that were made ready for looking.
+    known_patterns: KnownPatterns,
 
     /// Unique identifier for each parser instance used during the context lifetime.
     parser_identifier: u32,
@@ -545,6 +549,11 @@ impl Context {
     #[must_use]
     pub const fn root_shape(&self) -> &RootShape {
         &self.root_shape
+    }
+
+    /// The patterns that were made ready for looking.
+    pub(crate) const fn known_patterns(&mut self) -> &mut KnownPatterns {
+        &mut self.known_patterns
     }
 
     /// Gets the host hooks.
@@ -1256,6 +1265,7 @@ impl ContextBuilder {
             clock,
             job_executor,
             module_loader,
+            known_patterns: KnownPatterns::default(),
             optimizer_options: OptimizerOptions::OPTIMIZE_ALL,
             root_shape,
             parser_identifier: 0,
