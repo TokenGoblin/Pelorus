@@ -214,8 +214,9 @@ impl Kept {
             }
             (None, None) => ((0, 0), client),
         };
-        // Text on a line has no box that could have an inside.
-        let inline = engine.computed(&self.arena, &self.root, node, "display") == "inline";
+        // Text on a line has no box that could have an inside; a picture there has one.
+        let inline =
+            p.of.is_none() && engine.computed(&self.arena, &self.root, node, "display") == "inline";
         if inline {
             client = (Au(0), Au(0));
         }

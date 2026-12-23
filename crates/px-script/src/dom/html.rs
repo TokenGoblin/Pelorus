@@ -1034,10 +1034,31 @@ impl host::HTMLElementHost for Page {
     }
 }
 
+/// There is no such thing to ask yet.
+impl host::TextTrackHost for Page {
+    fn label(&mut self, _: H<host::TextTrack>) -> R<String> {
+        Err(host::rt::HostError::Stale)
+    }
+
+    fn language(&mut self, _: H<host::TextTrack>) -> R<String> {
+        Err(host::rt::HostError::Stale)
+    }
+
+    fn id(&mut self, _: H<host::TextTrack>) -> R<String> {
+        Err(host::rt::HostError::Stale)
+    }
+
+    fn in_band_metadata_track_dispatch_type(&mut self, _: H<host::TextTrack>) -> R<String> {
+        Err(host::rt::HostError::Stale)
+    }
+}
+
 /// Those members again, for the elements of other languages.
 macro_rules! foreign {
-    ($host:ident, $t:ident) => {
+    ($host:ident, $t:ident, { $($more:item)* }) => {
         impl host::$host for Page {
+            $($more)*
+
             fn style(&mut self, this: H<host::$t>) -> R<H<host::CSSStyleDeclaration>> {
                 Ok(Kind::Style.on(self.node(this)?))
             }
@@ -1060,8 +1081,19 @@ macro_rules! foreign {
         }
     };
 }
-foreign!(SVGElementHost, SVGElement);
-foreign!(MathMLElementHost, MathMLElement);
+foreign!(SVGElementHost, SVGElement, {
+    fn owner_svg_element(
+        &mut self,
+        this: H<host::SVGElement>,
+    ) -> R<Option<H<host::SVGSVGElement>>> {
+        self.owner_svg(this)
+    }
+
+    fn viewport_element(&mut self, this: H<host::SVGElement>) -> R<Option<H<host::SVGElement>>> {
+        self.owner_svg(this)
+    }
+});
+foreign!(MathMLElementHost, MathMLElement, {});
 
 /// A step of a walk for `innerText`.
 enum Say {

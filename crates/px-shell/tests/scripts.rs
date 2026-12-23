@@ -1454,3 +1454,57 @@ fn canvases_and_videos_have_boxes() {
     );
     assert_eq!(w.title(), "80x40 120x60 60x30 0x0 160x90 400x200 200x50");
 }
+
+/// Maps, charts and icons ask their shapes how large they are, and where.
+#[test]
+fn shapes_say_how_large_they_are() {
+    let w = open(
+        &[(
+            "/",
+            "",
+            "<!doctype html><title></title><style>body { margin: 0 }</style>\
+             <svg id=s width=200 height=100 viewBox='0 0 100 100' style='margin: 10px; \
+             display: block; border: 1px solid'><g id=g transform='translate(5 5)'>\
+             <rect id=r x=1 y=2 width=30 height=40 /><circle id=c cx=50 cy=50 r=10 \
+             transform='scale(.5)' /></g><path id=p d='M0 0L30 0L30 40' />\
+             <path id=q d='M0 0C0 40 40 40 40 0' /><defs id=d><rect width=900 height=900 /></defs>\
+             <text id=t x=10 y=50>words</text></svg><script>\
+             let b = e => { let b = e.getBBox(); return [b.x, b.y, b.width, b.height].join() };\
+             let out = [r, c, g, p, q, d].map(b); let words = t.getBBox();\
+             out.push(words.width > 10 && words.x == 10 && words.y < 50);\
+             out.push(p.getTotalLength(), p.getPointAtLength(40).y);\
+             let m = r.getScreenCTM(); out.push([m.a, m.e, m.f].join());\
+             let at = s.createSVGPoint(); at.x = 66; at.y = 16; at = at.matrixTransform(m.inverse());\
+             out.push([at.x, at.y].join(), r.getCTM().e, s.getScreenCTM().e);\
+             out.push('createSVGRect' in s, r.ownerSVGElement == s, s.ownerSVGElement === null);\
+             out.push(r instanceof SVGGraphicsElement, r.constructor.name);\
+             document.title = out.join(' ')</script>",
+        )],
+        "/",
+    );
+    assert_eq!(
+        w.title(),
+        "1,2,30,40 40,40,20,20 1,2,30,40 0,0,30,40 0,0,40,30 0,0,0,0 true 70 10 1,66,16 0,0 55 61 \
+         true true true true SVGRectElement"
+    );
+}
+
+/// A picture on a line has an inside, which the magnifiers of shops go by; text has none.
+#[test]
+fn pictures_on_a_line_say_how_large_they_are_inside() {
+    let w = open(
+        &[(
+            "/",
+            "",
+            "<!doctype html><title></title><img id=i width=40 height=30 style='padding: 5px; \
+             border: 2px solid'><canvas id=c width=20 height=10></canvas>\
+             <svg id=v width=9 height=8></svg><span id=s style='padding: 3px'>words</span><script>\
+             document.title = [i, c, v, s].map(e => [e.clientWidth, e.clientHeight, e.clientLeft,\
+             e.offsetWidth, e.scrollWidth].join()).join(' ')</script>",
+        )],
+        "/",
+    );
+    let title = w.title();
+    let title = title.rsplit_once(' ').unwrap().0;
+    assert_eq!(title, "50,40,2,54,50 20,10,0,20,20 9,8,0,,9");
+}

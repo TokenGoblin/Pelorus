@@ -59,6 +59,7 @@ mod sight;
 mod storage;
 mod style;
 mod subtle;
+mod svg;
 mod things;
 mod timing;
 mod url;
@@ -891,7 +892,7 @@ impl Page {
             NodeData::ProcessingInstruction { .. } => "ProcessingInstruction",
             NodeData::Element { name, .. } => match &*name.ns {
                 HTML => html::interface_of(&name.local),
-                SVG => "SVGElement",
+                SVG => svg::interface_of(&name.local),
                 MATHML => "MathMLElement",
                 _ => "Element",
             },

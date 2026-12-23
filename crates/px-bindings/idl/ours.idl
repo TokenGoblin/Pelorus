@@ -118,10 +118,74 @@ interface DOMRectList {
 
 // SVG 2 and MathML Core, as far as an element of theirs is told from others.
 [Exposed=Window]
-interface SVGElement : Element {};
+interface SVGElement : Element {
+  readonly attribute SVGSVGElement? ownerSVGElement;
+  readonly attribute SVGElement? viewportElement;
+};
 SVGElement includes GlobalEventHandlers;
 SVGElement includes ElementCSSInlineStyle;
 SVGElement includes HTMLOrSVGOrMathMLElement;
+
+// SVG 2, as far as pages ask their pictures how large they are. The geometry interfaces
+// stand for SVGPoint, SVGRect and SVGMatrix, as that standard has it.
+[Exposed=Window]
+interface SVGGraphicsElement : SVGElement {
+  DOMRect getBBox();
+  DOMMatrix? getCTM();
+  DOMMatrix? getScreenCTM();
+};
+
+[Exposed=Window]
+interface SVGGeometryElement : SVGGraphicsElement {
+  unrestricted double getTotalLength();
+  DOMPoint getPointAtLength(unrestricted double distance);
+};
+
+[Exposed=Window]
+interface SVGSVGElement : SVGGraphicsElement {
+  DOMPoint createSVGPoint();
+  DOMMatrix createSVGMatrix();
+  DOMRect createSVGRect();
+};
+
+[Exposed=Window]
+interface SVGPathElement : SVGGeometryElement {};
+
+[Exposed=Window]
+interface SVGRectElement : SVGGeometryElement {};
+
+[Exposed=Window]
+interface SVGCircleElement : SVGGeometryElement {};
+
+[Exposed=Window]
+interface SVGEllipseElement : SVGGeometryElement {};
+
+[Exposed=Window]
+interface SVGLineElement : SVGGeometryElement {};
+
+[Exposed=Window]
+interface SVGPolylineElement : SVGGeometryElement {};
+
+[Exposed=Window]
+interface SVGPolygonElement : SVGGeometryElement {};
+
+[Exposed=Window]
+interface SVGGElement : SVGGraphicsElement {};
+
+[Exposed=Window]
+interface SVGDefsElement : SVGGraphicsElement {};
+
+[Exposed=Window]
+interface SVGUseElement : SVGGraphicsElement {};
+
+[Exposed=Window]
+interface SVGImageElement : SVGGraphicsElement {};
+
+[Exposed=Window]
+interface SVGTextElement : SVGGraphicsElement {};
+
+[Exposed=Window]
+interface SVGTSpanElement : SVGGraphicsElement {};
 
 [Exposed=Window]
 interface MathMLElement : Element {};
@@ -144,6 +208,10 @@ interface Option {
 interface Audio {
   constructor(optional DOMString src);
 };
+
+// There are none until videos play, and media elements have no "textTracks" either, which
+// is how players find out. The name is here because they ask whether things are one.
+partial interface TextTrack {};
 
 // Simpler than HTML's: "until-found" is not known here.
 partial interface HTMLElement {
