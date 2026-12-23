@@ -205,7 +205,13 @@ impl Live {
         if self.is_over() {
             return Err(Lost::Ended);
         }
-        px_ipc::write_frame(&mut *lock(&self.to), &frame).map_err(|_| Lost::Ended)
+        let told = px_ipc::write_frame(&mut *lock(&self.to), &frame);
+        told.map_err(|_| {
+            // Whoever listens hears of it too, but later, and the next line would be
+            // opened with it until then.
+            self.end();
+            Lost::Ended
+        })
     }
 
     fn line(self: &Arc<Self>) -> Result<NetLine, Lost> {
@@ -336,6 +342,19 @@ mod tests {
         assert_eq!(live.owed.load(Ordering::Relaxed), 0);
         drop(them);
         assert_eq!(b.hear(SOON), Err(Lost::Ended));
+        assert_eq!(live.line().err(), Some(Lost::Ended));
+    }
+
+    /// It may be seen that nobody reads before it is seen that nobody writes.
+    #[test]
+    fn one_that_cannot_be_told_anything_is_over() {
+        let (live, them) = stand_in();
+        let a = live.line().unwrap();
+        let (theirs, _to) = them.into_parts();
+        drop(theirs);
+        let said = a.tell(&ToNet::Ended { line: a.id() });
+        assert_eq!(said, Err(Lost::Ended));
+        assert!(live.is_over());
         assert_eq!(live.line().err(), Some(Lost::Ended));
     }
 
