@@ -92,7 +92,7 @@ impl ImageSet {
     pub(crate) fn natural(&self, img: &ImageData) -> (i64, i64) {
         let zoom = i64::from(if self.zoom == 0 { 100 } else { self.zoom });
         let at = |v: u32| (i64::from(v) * zoom / 100).max(1);
-        (at(img.width), at(img.height))
+        (at(img.natural.0), at(img.natural.1))
     }
 }
 
@@ -149,6 +149,7 @@ impl VectorCache {
                 let data = ImageData {
                     width: img.width,
                     height: img.height,
+                    natural: (img.width, img.height),
                     rgba: img.rgba,
                 };
                 data.is_well_formed().then(|| Arc::new(data))

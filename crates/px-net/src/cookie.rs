@@ -38,8 +38,9 @@ use crate::psl::PublicSuffixList;
 /// Longest `Set-Cookie` header accepted, in bytes.
 const MAX_COOKIE_BYTES: usize = 4096;
 
-/// Most cookies stored for one domain in one partition.
-const MAX_PER_DOMAIN: usize = 50;
+/// Most cookies stored for one domain in one partition. Large sites have more than the 50
+/// that RFC 6265bis asks for at least.
+const MAX_PER_DOMAIN: usize = 180;
 
 /// Most cookies stored in one partition.
 ///

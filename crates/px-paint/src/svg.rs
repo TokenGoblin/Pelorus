@@ -27,7 +27,7 @@ use crate::display_list::ImageData;
 use crate::imgpaint::Vector;
 
 /// Most inline SVG elements drawn per page.
-pub const MAX_INLINE: usize = 256;
+pub const MAX_INLINE: usize = 4096;
 /// Most pixel bytes of inline SVG per page.
 pub const MAX_INLINE_BYTES: usize = 64 << 20;
 
@@ -152,6 +152,7 @@ pub fn inline_images(
         let data = ImageData {
             width: img.width,
             height: img.height,
+            natural: (img.width, img.height),
             rgba: img.rgba,
         };
         if data.is_well_formed() {

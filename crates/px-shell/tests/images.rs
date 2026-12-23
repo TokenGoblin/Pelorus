@@ -160,7 +160,7 @@ fn only_a_bounded_number_of_images_is_requested() {
     let dir = temp_dir("many");
     std::fs::write(dir.join("a.png"), png_rb()).unwrap();
     let mut html = String::new();
-    for i in 0..(px_page::images::MAX_IMAGES + 20) {
+    for i in 0..(px_page::images::MAX_IMAGES + 3) {
         // Distinct URLs for one file (a query string is ignored locally, so
         // use distinct files instead).
         std::fs::write(dir.join(format!("i{i}.png")), png_rb()).unwrap();

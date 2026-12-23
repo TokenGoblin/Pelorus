@@ -534,6 +534,28 @@ impl View {
     }
 
     /// See what the pointer is on, for the rules that ask (`:hover`, `:active`).
+    /// Have the pictures come that waited until they are nearly in sight: no more than the
+    /// height of the window away from it.
+    pub(crate) fn fetch_what_is_near(&mut self) {
+        let Some(laid) = self.live.laid.as_ref().filter(|l| !l.lazy.is_empty()) else {
+            return;
+        };
+        let high = f64::from(self.live.view().1) / self.live.zoom();
+        let near = |node: NodeId| {
+            let at = self.live.stands_at(node);
+            at.is_some_and(|(top, bottom)| top < high * 2.0 && bottom > -high)
+        };
+        let (now, later) = laid.lazy.iter().cloned().partition(|(node, _)| near(*node));
+        let now: Vec<(NodeId, String)> = now;
+        if let Some(laid) = self.live.laid.as_mut() {
+            laid.lazy = later;
+        }
+        if !now.is_empty() {
+            let keys = now.into_iter().map(|(_, key)| key).collect();
+            self.loading(|l, cx| l.fetch_near(keys, cx));
+        }
+    }
+
     pub(crate) fn see_pointer(&mut self, kind: Pointer, point: P) {
         self.at = (kind != Pointer::Leave).then_some(point);
         let over = self.at.and_then(|at| self.under(at));

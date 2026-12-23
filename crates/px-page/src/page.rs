@@ -153,6 +153,8 @@ pub struct Laid {
     pub zoom: u32,
     /// The pictures it would show and does not have, as keys ([`Resources::key`]).
     pub(crate) wants: Vec<String>,
+    /// Those that can wait until they are nearly in sight, with their elements.
+    pub(crate) lazy: Vec<(px_dom::NodeId, String)>,
     /// The fonts its stylesheets declare.
     pub(crate) faces: Vec<FontFaceDecl>,
     /// Elements that are in the layout and not in the document.
@@ -711,12 +713,21 @@ fn layout_inner(
         let all = arena.descendants(arena.document());
         made.extend(all.filter(|n| !live.contains(*n)));
     }
+    // In a page without scripts all come at once (HTML, "lazy loading attributes"), or a
+    // server would know from them how far a reader has read.
     let Pictures {
         set: mut images,
         mut sizes,
         ratio_only,
         wants,
-    } = image_tables(&arena, &style_root, (page, &doc.sheets), width * 100 / zoom);
+        lazy,
+    } = image_tables(
+        &arena,
+        &style_root,
+        (page, &doc.sheets),
+        width * 100 / zoom,
+        doc.scripting,
+    );
     images.zoom = zoom;
     if zoom != 100 {
         for s in sizes.values_mut() {
@@ -809,7 +820,8 @@ fn layout_inner(
         wants,
         faces: engine.style.font_faces(),
         made,
-        kept: used.asked.then(|| Kept::new(style_root, arena, tree)),
+        kept: (used.asked || !lazy.is_empty()).then(|| Kept::new(style_root, arena, tree)),
+        lazy,
         engine,
     })
 }
@@ -850,6 +862,8 @@ struct Pictures {
     ratio_only: BTreeSet<px_dom::NodeId>,
     /// What there is none of, by key.
     wants: Vec<String>,
+    /// What there is none of yet, and need not be before it is nearly in sight.
+    lazy: Vec<(px_dom::NodeId, String)>,
 }
 
 fn image_tables(
@@ -857,8 +871,9 @@ fn image_tables(
     root: &StyleRoot,
     (res, sheets): (&Resources, &Sheets),
     width: u32,
+    may_wait: bool,
 ) -> Pictures {
-    let mut wants = Vec::new();
+    let (mut wants, mut lazy) = (Vec::new(), Vec::new());
     let mut set = px_paint::ImageSet::default();
     let mut sizes = BTreeMap::new();
     let mut ratio_only = BTreeSet::new();
@@ -905,13 +920,17 @@ fn image_tables(
             .filter_map(|raw| res.key(&raw))
             .collect();
         if let Some(best) = keys.first().filter(|k| !res.images.contains_key(*k)) {
-            wants.push(best.clone());
+            if may_wait && crate::images::is_lazy(arena, id) {
+                lazy.push((id, best.clone()));
+            } else {
+                wants.push(best.clone());
+            }
         }
         let found = keys
             .iter()
             .find_map(|k| Some((res.images.get(k)?, res.vectors.get(k))));
         if let Some((img, doc)) = found {
-            sizes.insert(id, (img.width, img.height));
+            sizes.insert(id, img.natural);
             set.elements.insert(id, img.clone());
             if let Some(doc) = doc {
                 if doc.is_ratio_only() {
@@ -941,6 +960,7 @@ fn image_tables(
         sizes,
         ratio_only,
         wants,
+        lazy,
     }
 }
 
@@ -971,6 +991,7 @@ pub(crate) fn plan_of(doc: &Document, res: &Resources) -> (Vec<String>, Vec<Font
     for id in arena.descendants(arena.document()) {
         let is_img = arena.get(id).is_some_and(is_picture);
         if is_img
+            && !(doc.scripting && crate::images::is_lazy(arena, id))
             && let Some(key) = crate::images::candidates(arena, id, crate::images::PLAN_WIDTH)
                 .into_iter()
                 .find_map(|raw| res.key(&raw))

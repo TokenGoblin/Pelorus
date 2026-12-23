@@ -195,6 +195,7 @@ mod tests {
         ImageData {
             width: w,
             height: h,
+            natural: (w, h),
             rgba,
         }
     }
@@ -296,6 +297,7 @@ mod tests {
         let bad = ImageData {
             width: 4,
             height: 4,
+            natural: (4, 4),
             rgba: vec![0; 3],
         };
         assert!(scale(&bad, 2, 2, (0, 2), (0, 2), ImageFilter::Smooth).is_empty());

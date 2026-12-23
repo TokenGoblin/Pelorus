@@ -145,6 +145,7 @@ fn picture_with_vector(
         std::sync::Arc::new(px_paint::ImageData {
             width: img.width,
             height: img.height,
+            natural: (img.width, img.height),
             rgba: img.rgba,
         }),
         vector,

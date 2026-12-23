@@ -27,7 +27,8 @@
 //! [`MAX_INLINE_IMAGES`] more are decoded from `data:` URLs, each at most
 //! [`crate::load::MAX_PICTURE_BYTES`] compressed, decoded under [`limits`] (a
 //! pixel cap, so a decompression bomb is refused before it allocates), and at
-//! most [`MAX_TOTAL_BYTES`] of decoded pixels are kept in all. Anything that
+//! most [`MAX_TOTAL_BYTES`] of decoded pixels are kept in all. Large ones are kept
+//! smaller than they are ([`fit`]). Anything that
 //! fails (refused by policy, a bad status, an unknown or unsupported format, a
 //! corrupt body, a limit) simply produces no picture, and the layout shows the
 //! `alt` text.
@@ -48,27 +49,100 @@ use px_dom::{Arena, NodeId};
 use px_paint::ImageData;
 
 /// Most distinct images requested for one page.
-pub const MAX_IMAGES: usize = 64;
+pub const MAX_IMAGES: usize = 1024;
 
 /// Most distinct `data:` pictures decoded for one page. They cost no request, and
 /// a page of small inline icons has many, so they do not use up
 /// [`MAX_IMAGES`]; the decoded-bytes budget is shared.
-pub const MAX_INLINE_IMAGES: usize = 256;
+pub const MAX_INLINE_IMAGES: usize = 1024;
 
 /// Most decoded pixel bytes kept for one page.
-pub const MAX_TOTAL_BYTES: usize = 192 << 20;
+pub const MAX_TOTAL_BYTES: usize = 512 << 20;
+
+/// Most pixels kept of one picture. A larger one is kept at a half of its size, or a
+/// quarter: more than this is hardly ever shown.
+pub const MAX_KEPT_PIXELS: u64 = 4 << 20;
 
 /// The viewport width assumed when planning fetches (the window may change
 /// width later; layout then falls back on what was fetched).
 pub const PLAN_WIDTH: u32 = 1024;
 
-/// The decoder's caps for one image: 8 Mpx (32 MiB of RGBA), 64 frames.
+/// The decoder's caps for one image: 32 Mpx (128 MiB of RGBA), 64 frames.
 #[must_use]
 pub fn limits() -> px_image::Limits {
     px_image::Limits {
-        max_pixels: 1 << 23,
+        max_pixels: 1 << 25,
         max_frames: 64,
-        max_total_bytes: 96 << 20,
+        max_total_bytes: 256 << 20,
+    }
+}
+
+/// Whether a picture may come when it is nearly in sight (`loading=lazy`).
+#[must_use]
+pub fn is_lazy(arena: &Arena, node: NodeId) -> bool {
+    let says = arena.attribute(node, "loading");
+    says.is_some_and(|l| l.eq_ignore_ascii_case("lazy"))
+}
+
+/// The most pixels that the next picture of a page may keep, when so many bytes of its
+/// others are kept already. The fuller it is, the smaller they are kept, so that a page
+/// of many large ones has them all.
+#[must_use]
+pub fn room_for(kept: usize) -> u64 {
+    match kept {
+        0..=0x0FFF_FFFF => MAX_KEPT_PIXELS,
+        0x1000_0000..=0x17FF_FFFF => 1 << 20,
+        _ => 1 << 18,
+    }
+}
+
+/// The picture with at most `most` pixels: every second row and column goes into the one
+/// before it for as long as there are more. It keeps its size in a page.
+#[must_use]
+pub fn fit(image: Arc<ImageData>, most: u64) -> Arc<ImageData> {
+    let mut image = image;
+    while u64::from(image.width) * u64::from(image.height) > most.max(1) {
+        image = Arc::new(halved(&image));
+    }
+    image
+}
+
+fn halved(image: &ImageData) -> ImageData {
+    let (w, h) = (image.width as usize, image.height as usize);
+    let (wide, high) = (w.div_ceil(2), h.div_ceil(2));
+    let mut rgba = Vec::with_capacity(wide * high * 4);
+    let row = |y: usize| {
+        image
+            .rgba
+            .get(y * w * 4..(y + 1) * w * 4)
+            .unwrap_or_default()
+    };
+    for y in 0..high {
+        let (a, b) = (row(2 * y), row((2 * y + 1).min(h - 1)));
+        for (a, b) in a.chunks(8).zip(b.chunks(8)) {
+            let four = [a.get(..4), a.get(4..8), b.get(..4), b.get(4..8)];
+            let mut sum = [0u32; 4];
+            let mut count = 0;
+            for p in four.into_iter().flatten() {
+                let [r, g, b, a] = [0, 1, 2, 3].map(|i| p.get(i).copied().map_or(0, u32::from));
+                // A colour counts for as much as can be seen of it.
+                let part = [r * a, g * a, b * a, a];
+                for (s, v) in sum.iter_mut().zip(part) {
+                    *s += v;
+                }
+                count += 1;
+            }
+            let [r, g, b, a] = sum;
+            let of = |c: u32| u8::try_from((c + a / 2) / a.max(1)).unwrap_or(255);
+            let alpha = u8::try_from((a + count / 2) / count.max(1)).unwrap_or(255);
+            rgba.extend([of(r), of(g), of(b), alpha]);
+        }
+    }
+    ImageData {
+        width: wide as u32,
+        height: high as u32,
+        natural: image.natural,
+        rgba,
     }
 }
 
@@ -81,6 +155,7 @@ pub fn decode(bytes: &[u8]) -> Option<Arc<ImageData>> {
     let data = ImageData {
         width: img.width,
         height: img.height,
+        natural: (img.width, img.height),
         rgba: img.rgba.clone(),
     };
     data.is_well_formed().then(|| Arc::new(data))
@@ -104,6 +179,7 @@ pub fn decode_with_vector(
     let data = ImageData {
         width: img.width,
         height: img.height,
+        natural: (img.width, img.height),
         rgba: img.rgba,
     };
     data.is_well_formed()
@@ -638,5 +714,32 @@ mod tests {
             ["a.svg"],
             "an SVG source is no longer skipped"
         );
+    }
+
+    #[test]
+    fn large_pictures_are_kept_smaller_and_keep_their_size() {
+        let of = |width: u32, height: u32, rgba: Vec<u8>| {
+            Arc::new(ImageData {
+                width,
+                height,
+                natural: (width, height),
+                rgba,
+            })
+        };
+        // Two reds and two blues, one of them clear; and an odd column at the end.
+        let (red, blue) = ([200, 0, 0, 255], [0, 0, 100, 255]);
+        let clear = [9, 9, 9, 0];
+        let rows = [red, blue, red, red, clear, red].concat();
+        let small = fit(of(3, 2, rows), 5);
+        assert_eq!((small.width, small.height, small.natural), (2, 1, (3, 2)));
+        assert_eq!(small.rgba, [133, 0, 33, 191, 200, 0, 0, 255]);
+        assert!(small.is_well_formed());
+        // What fits is what it was, and what does not is halved until it does.
+        let one = of(2, 2, vec![7; 16]);
+        assert!(Arc::ptr_eq(&fit(one.clone(), 4), &one));
+        let long = fit(of(1000, 1, vec![255; 4000]), 100);
+        assert_eq!((long.width, long.height), (63, 1));
+        assert_eq!(long.natural, (1000, 1));
+        assert!(room_for(0) > room_for(300 << 20) && room_for(300 << 20) > room_for(500 << 20));
     }
 }

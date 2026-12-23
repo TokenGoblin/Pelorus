@@ -1120,3 +1120,43 @@ fn keyframes_and_fonts_are_rules_too() {
         "2|100%|@keyframes n { 100% { top: 2px; } 50% { top: 5px; } }|F|url(\"f.woff\")|a|&:hover|c { & d { left: 0px; } &:hover { top: 0px; } }"
     );
 }
+
+#[test]
+fn a_picture_that_can_wait_comes_when_it_is_nearly_in_sight() {
+    const PIC: &str = "<svg xmlns='http://www.w3.org/2000/svg' width='7' height='7'/>";
+    const KIND: &str = "Content-Type: image/svg+xml\r\n";
+    const ROUTES: &[Route] = &[
+        (
+            "/",
+            "",
+            "<!doctype html><title></title><body style='margin: 0'>\
+             <img loading=lazy src=near.svg><img src=far-but-now.svg style='top: 2900px; \
+             position: absolute'><div id=d style='height: 3000px'></div><script>\
+             const log = x => document.title += ' ' + x; onload = () => log('load');\
+             const i = new Image(); i.loading = 'lazy'; i.src = 'far.svg'; i.width = 7;\
+             i.onload = () => log('far ' + i.naturalWidth); document.body.append(i);\
+             const j = new Image(); j.loading = 'lazy'; j.src = 'never.svg';\
+             </script>",
+        ),
+        (
+            "/still",
+            "Content-Security-Policy: sandbox\r\n",
+            "<!doctype html><title>still</title><div style='height: 3000px'></div>\
+             <img loading=lazy src=far.svg>",
+        ),
+        ("/near.svg", KIND, PIC),
+        ("/far.svg", KIND, PIC),
+        ("/far-but-now.svg", KIND, PIC),
+    ];
+    let mut w = open(ROUTES, "/");
+    let mut asked = w.asked();
+    asked.sort_unstable();
+    assert_eq!(asked, ["/", "/far-but-now.svg", "/near.svg"]);
+    assert_eq!(w.title(), "load");
+    w.key(Key::End);
+    assert_eq!((w.title(), w.asked().len()), ("load far 7".to_string(), 4));
+    assert_eq!(w.asked().last().map(String::as_str), Some("/far.svg"));
+    // A page without scripts does not let its server know how far it has been read.
+    let w = open(ROUTES, "/still");
+    assert_eq!(w.asked(), ["/still", "/far.svg"]);
+}
