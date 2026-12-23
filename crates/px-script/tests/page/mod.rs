@@ -8,7 +8,10 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use px_dom::{Arena, NodeId};
-use px_script::{Boxed, Held, Holds, Host, HostOptions, Outcome, Outside, PageOptions, Sight};
+use px_script::{
+    Boxed, Edit, Held, Holds, Host, HostOptions, Outcome, Outside, PageOptions, SheetOf, SheetText,
+    Sight,
+};
 
 pub struct Around {
     arena: Rc<RefCell<Arena>>,
@@ -70,6 +73,23 @@ impl Outside for Around {
         all.retain(|d| d.0 != property);
         all.iter().map(|d| format!("{}: {};", d.0, d.1)).collect()
     }
+    fn descriptors(&mut self, text: &str) -> Vec<(String, String, bool)> {
+        self.style(text)
+    }
+    fn rules(&mut self, _: &str, _: &str) -> Vec<px_dom::rule::Rule> {
+        Vec::new()
+    }
+    fn media_queries(&mut self, _: &str) -> Vec<String> {
+        Vec::new()
+    }
+    fn sheet(&mut self, _: NodeId) -> Option<SheetText> {
+        None
+    }
+    fn sheets_in(&mut self, _: NodeId) -> Vec<NodeId> {
+        Vec::new()
+    }
+    fn edit_sheet(&mut self, _: SheetOf, _: Edit) {}
+    fn adopt(&mut self, _: NodeId, _: Vec<u32>) {}
     fn properties(&mut self) -> Vec<String> {
         vec!["color".to_owned(), "background-color".to_owned()]
     }

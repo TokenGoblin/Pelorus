@@ -220,3 +220,62 @@ callback IdleRequestCallback = undefined (IdleDeadline deadline);
 enum ReferrerPolicy {
   "", "no-referrer", "no-referrer-when-downgrade", "same-origin", "origin", "strict-origin", "origin-when-cross-origin", "strict-origin-when-cross-origin", "unsafe-url"
 };
+
+// Rules of sheets that other parts of CSS than CSSOM describe: conditions (css-conditional),
+// layers (css-cascade), keyframes (css-animations), fonts (css-fonts), what stands between
+// nested rules (css-nesting).
+[Exposed=Window] interface CSSConditionRule : CSSGroupingRule {
+  readonly attribute DOMString conditionText;
+};
+
+[Exposed=Window] interface CSSMediaRule : CSSConditionRule {
+  [SameObject, PutForwards=mediaText] readonly attribute MediaList media;
+};
+
+[Exposed=Window] interface CSSSupportsRule : CSSConditionRule {
+};
+
+[Exposed=Window] interface CSSContainerRule : CSSConditionRule {
+};
+
+[Exposed=Window] interface CSSLayerBlockRule : CSSGroupingRule {
+  readonly attribute DOMString name;
+};
+
+[Exposed=Window] interface CSSStartingStyleRule : CSSGroupingRule {
+};
+
+[Exposed=Window] interface CSSFontFaceRule : CSSRule {
+  [SameObject] readonly attribute CSSStyleDeclaration style;
+};
+
+[Exposed=Window] interface CSSNestedDeclarations : CSSRule {
+  [SameObject] readonly attribute CSSStyleDeclaration style;
+};
+
+[Exposed=Window] interface CSSKeyframesRule : CSSRule {
+  attribute DOMString name;
+  [SameObject] readonly attribute CSSRuleList cssRules;
+  readonly attribute unsigned long length;
+  getter CSSRule? (unsigned long index);
+  undefined appendRule(DOMString rule);
+  undefined deleteRule(DOMString select);
+  CSSRule? findRule(DOMString select);
+};
+
+[Exposed=Window] interface CSSKeyframeRule : CSSRule {
+  attribute DOMString keyText;
+  [SameObject] readonly attribute CSSStyleDeclaration style;
+};
+
+partial interface CSSRule {
+  const unsigned short KEYFRAMES_RULE = 7;
+  const unsigned short KEYFRAME_RULE = 8;
+  const unsigned short COUNTER_STYLE_RULE = 11;
+  const unsigned short SUPPORTS_RULE = 12;
+};
+
+// An ObservableArray, which the engine layer makes.
+partial interface mixin DocumentOrShadowRoot {
+  [PxEngine] attribute any adoptedStyleSheets;
+};

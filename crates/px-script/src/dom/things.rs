@@ -72,6 +72,8 @@ pub(crate) enum Thing {
     Rect([f64; 4]),
     Rects(Vec<[f64; 4]>),
     Media(String),
+    /// A stylesheet or a part of one.
+    Css(super::sheets::Part),
     /// `getComputedStyle`.
     Computed(NodeId),
     Headers(super::headers::Shared),

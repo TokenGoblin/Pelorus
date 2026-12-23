@@ -1582,6 +1582,8 @@ pub static INTERFACES: &[Interface] = &[
     Interface { name: "AbstractRange", chain: &["AbstractRange"] },
     Interface { name: "Blob", chain: &["Blob"] },
     Interface { name: "CSS", chain: &["CSS"] },
+    Interface { name: "CSSRule", chain: &["CSSRule"] },
+    Interface { name: "CSSRuleList", chain: &["CSSRuleList"] },
     Interface { name: "CSSStyleDeclaration", chain: &["CSSStyleDeclaration"] },
     Interface { name: "Crypto", chain: &["Crypto"] },
     Interface { name: "CustomElementRegistry", chain: &["CustomElementRegistry"] },
@@ -1601,6 +1603,7 @@ pub static INTERFACES: &[Interface] = &[
     Interface { name: "IntersectionObserver", chain: &["IntersectionObserver"] },
     Interface { name: "IntersectionObserverEntry", chain: &["IntersectionObserverEntry"] },
     Interface { name: "Location", chain: &["Location"] },
+    Interface { name: "MediaList", chain: &["MediaList"] },
     Interface { name: "MessageChannel", chain: &["MessageChannel"] },
     Interface { name: "MutationObserver", chain: &["MutationObserver"] },
     Interface { name: "MutationRecord", chain: &["MutationRecord"] },
@@ -1615,6 +1618,8 @@ pub static INTERFACES: &[Interface] = &[
     Interface { name: "Response", chain: &["Response"] },
     Interface { name: "Screen", chain: &["Screen"] },
     Interface { name: "Storage", chain: &["Storage"] },
+    Interface { name: "StyleSheet", chain: &["StyleSheet"] },
+    Interface { name: "StyleSheetList", chain: &["StyleSheetList"] },
     Interface { name: "TextDecoder", chain: &["TextDecoder"] },
     Interface { name: "TextEncoder", chain: &["TextEncoder"] },
     Interface { name: "TreeWalker", chain: &["TreeWalker"] },
@@ -1623,6 +1628,14 @@ pub static INTERFACES: &[Interface] = &[
     Interface { name: "XMLSerializer", chain: &["XMLSerializer"] },
     Interface { name: "AbortSignal", chain: &["AbortSignal", "EventTarget"] },
     Interface { name: "BeforeUnloadEvent", chain: &["BeforeUnloadEvent", "Event"] },
+    Interface { name: "CSSFontFaceRule", chain: &["CSSFontFaceRule", "CSSRule"] },
+    Interface { name: "CSSGroupingRule", chain: &["CSSGroupingRule", "CSSRule"] },
+    Interface { name: "CSSImportRule", chain: &["CSSImportRule", "CSSRule"] },
+    Interface { name: "CSSKeyframeRule", chain: &["CSSKeyframeRule", "CSSRule"] },
+    Interface { name: "CSSKeyframesRule", chain: &["CSSKeyframesRule", "CSSRule"] },
+    Interface { name: "CSSNamespaceRule", chain: &["CSSNamespaceRule", "CSSRule"] },
+    Interface { name: "CSSNestedDeclarations", chain: &["CSSNestedDeclarations", "CSSRule"] },
+    Interface { name: "CSSStyleSheet", chain: &["CSSStyleSheet", "StyleSheet"] },
     Interface { name: "CustomEvent", chain: &["CustomEvent", "Event"] },
     Interface { name: "DOMRect", chain: &["DOMRect", "DOMRectReadOnly"] },
     Interface { name: "ErrorEvent", chain: &["ErrorEvent", "Event"] },
@@ -1648,6 +1661,10 @@ pub static INTERFACES: &[Interface] = &[
     Interface { name: "Window", chain: &["Window", "EventTarget"] },
     Interface { name: "XMLHttpRequestEventTarget", chain: &["XMLHttpRequestEventTarget", "EventTarget"] },
     Interface { name: "Attr", chain: &["Attr", "Node", "EventTarget"] },
+    Interface { name: "CSSConditionRule", chain: &["CSSConditionRule", "CSSGroupingRule", "CSSRule"] },
+    Interface { name: "CSSLayerBlockRule", chain: &["CSSLayerBlockRule", "CSSGroupingRule", "CSSRule"] },
+    Interface { name: "CSSStartingStyleRule", chain: &["CSSStartingStyleRule", "CSSGroupingRule", "CSSRule"] },
+    Interface { name: "CSSStyleRule", chain: &["CSSStyleRule", "CSSGroupingRule", "CSSRule"] },
     Interface { name: "CharacterData", chain: &["CharacterData", "Node", "EventTarget"] },
     Interface { name: "CompositionEvent", chain: &["CompositionEvent", "UIEvent", "Event"] },
     Interface { name: "Document", chain: &["Document", "Node", "EventTarget"] },
@@ -1661,6 +1678,9 @@ pub static INTERFACES: &[Interface] = &[
     Interface { name: "Range", chain: &["Range", "NodeRange", "AbstractRange"] },
     Interface { name: "XMLHttpRequest", chain: &["XMLHttpRequest", "XMLHttpRequestEventTarget", "EventTarget"] },
     Interface { name: "XMLHttpRequestUpload", chain: &["XMLHttpRequestUpload", "XMLHttpRequestEventTarget", "EventTarget"] },
+    Interface { name: "CSSContainerRule", chain: &["CSSContainerRule", "CSSConditionRule", "CSSGroupingRule", "CSSRule"] },
+    Interface { name: "CSSMediaRule", chain: &["CSSMediaRule", "CSSConditionRule", "CSSGroupingRule", "CSSRule"] },
+    Interface { name: "CSSSupportsRule", chain: &["CSSSupportsRule", "CSSConditionRule", "CSSGroupingRule", "CSSRule"] },
     Interface { name: "Comment", chain: &["Comment", "CharacterData", "Node", "EventTarget"] },
     Interface { name: "HTMLElement", chain: &["HTMLElement", "Element", "Node", "EventTarget"] },
     Interface { name: "MathMLElement", chain: &["MathMLElement", "Element", "Node", "EventTarget"] },
@@ -1749,7 +1769,7 @@ pub static UNSUPPORTED: &[&str] = &[
 
 /// Everything the glue needs from the embedder: all the host traits, what
 /// runs script, and the questions a handle cannot answer for itself.
-pub trait ScriptHost: AbortControllerHost + AbstractRangeHost + BlobHost + CSSHost + CSSStyleDeclarationHost + CryptoHost + CustomElementRegistryHost + DOMImplementationHost + DOMParserHost + DOMRectListHost + DOMRectReadOnlyHost + DOMStringMapHost + DOMTokenListHost + EventHost + EventTargetHost + FormDataHost + HTMLCollectionHost + HeadersHost + HistoryHost + IdleDeadlineHost + IntersectionObserverHost + IntersectionObserverEntryHost + LocationHost + MessageChannelHost + MutationObserverHost + MutationRecordHost + NamedNodeMapHost + NavigatorHost + NodeIteratorHost + NodeListHost + RequestHost + ResizeObserverHost + ResizeObserverEntryHost + ResizeObserverSizeHost + ResponseHost + ScreenHost + StorageHost + TextDecoderHost + TextEncoderHost + TreeWalkerHost + URLHost + URLSearchParamsHost + XMLSerializerHost + AbortSignalHost + BeforeUnloadEventHost + CustomEventHost + DOMRectHost + ErrorEventHost + FileHost + FileReaderHost + HTMLFormControlsCollectionHost + HTMLOptionsCollectionHost + HashChangeEventHost + MediaQueryListHost + MediaQueryListEventHost + MessageEventHost + MessagePortHost + NodeHost + NodeRangeHost + PageTransitionEventHost + PopStateEventHost + ProgressEventHost + PromiseRejectionEventHost + RadioNodeListHost + StorageEventHost + SubmitEventHost + UIEventHost + WindowHost + XMLHttpRequestEventTargetHost + AttrHost + CharacterDataHost + CompositionEventHost + DocumentHost + DocumentFragmentHost + DocumentTypeHost + ElementHost + FocusEventHost + InputEventHost + KeyboardEventHost + MouseEventHost + RangeHost + XMLHttpRequestHost + XMLHttpRequestUploadHost + CommentHost + HTMLElementHost + MathMLElementHost + PointerEventHost + ProcessingInstructionHost + SVGElementHost + ShadowRootHost + TextHost + WheelEventHost + XMLDocumentHost + CDATASectionHost + HTMLAnchorElementHost + HTMLAreaElementHost + HTMLBRElementHost + HTMLBaseElementHost + HTMLBodyElementHost + HTMLButtonElementHost + HTMLCanvasElementHost + HTMLDListElementHost + HTMLDataElementHost + HTMLDataListElementHost + HTMLDetailsElementHost + HTMLDialogElementHost + HTMLDirectoryElementHost + HTMLDivElementHost + HTMLEmbedElementHost + HTMLFieldSetElementHost + HTMLFontElementHost + HTMLFormElementHost + HTMLHRElementHost + HTMLHeadElementHost + HTMLHeadingElementHost + HTMLHtmlElementHost + HTMLIFrameElementHost + HTMLImageElementHost + HTMLInputElementHost + HTMLLIElementHost + HTMLLabelElementHost + HTMLLegendElementHost + HTMLLinkElementHost + HTMLMapElementHost + HTMLMediaElementHost + HTMLMenuElementHost + HTMLMetaElementHost + HTMLMeterElementHost + HTMLModElementHost + HTMLOListElementHost + HTMLObjectElementHost + HTMLOptGroupElementHost + HTMLOptionElementHost + HTMLOutputElementHost + HTMLParagraphElementHost + HTMLParamElementHost + HTMLPictureElementHost + HTMLPreElementHost + HTMLProgressElementHost + HTMLQuoteElementHost + HTMLScriptElementHost + HTMLSelectElementHost + HTMLSlotElementHost + HTMLSourceElementHost + HTMLSpanElementHost + HTMLStyleElementHost + HTMLTableCaptionElementHost + HTMLTableCellElementHost + HTMLTableColElementHost + HTMLTableElementHost + HTMLTableRowElementHost + HTMLTableSectionElementHost + HTMLTemplateElementHost + HTMLTextAreaElementHost + HTMLTimeElementHost + HTMLTitleElementHost + HTMLUListElementHost + HTMLUnknownElementHost + HTMLAudioElementHost + HTMLVideoElementHost + AudioHost + ImageHost + OptionHost + Sized + 'static {
+pub trait ScriptHost: AbortControllerHost + AbstractRangeHost + BlobHost + CSSHost + CSSRuleHost + CSSRuleListHost + CSSStyleDeclarationHost + CryptoHost + CustomElementRegistryHost + DOMImplementationHost + DOMParserHost + DOMRectListHost + DOMRectReadOnlyHost + DOMStringMapHost + DOMTokenListHost + EventHost + EventTargetHost + FormDataHost + HTMLCollectionHost + HeadersHost + HistoryHost + IdleDeadlineHost + IntersectionObserverHost + IntersectionObserverEntryHost + LocationHost + MediaListHost + MessageChannelHost + MutationObserverHost + MutationRecordHost + NamedNodeMapHost + NavigatorHost + NodeIteratorHost + NodeListHost + RequestHost + ResizeObserverHost + ResizeObserverEntryHost + ResizeObserverSizeHost + ResponseHost + ScreenHost + StorageHost + StyleSheetHost + StyleSheetListHost + TextDecoderHost + TextEncoderHost + TreeWalkerHost + URLHost + URLSearchParamsHost + XMLSerializerHost + AbortSignalHost + BeforeUnloadEventHost + CSSFontFaceRuleHost + CSSGroupingRuleHost + CSSImportRuleHost + CSSKeyframeRuleHost + CSSKeyframesRuleHost + CSSNamespaceRuleHost + CSSNestedDeclarationsHost + CSSStyleSheetHost + CustomEventHost + DOMRectHost + ErrorEventHost + FileHost + FileReaderHost + HTMLFormControlsCollectionHost + HTMLOptionsCollectionHost + HashChangeEventHost + MediaQueryListHost + MediaQueryListEventHost + MessageEventHost + MessagePortHost + NodeHost + NodeRangeHost + PageTransitionEventHost + PopStateEventHost + ProgressEventHost + PromiseRejectionEventHost + RadioNodeListHost + StorageEventHost + SubmitEventHost + UIEventHost + WindowHost + XMLHttpRequestEventTargetHost + AttrHost + CSSConditionRuleHost + CSSLayerBlockRuleHost + CSSStartingStyleRuleHost + CSSStyleRuleHost + CharacterDataHost + CompositionEventHost + DocumentHost + DocumentFragmentHost + DocumentTypeHost + ElementHost + FocusEventHost + InputEventHost + KeyboardEventHost + MouseEventHost + RangeHost + XMLHttpRequestHost + XMLHttpRequestUploadHost + CSSContainerRuleHost + CSSMediaRuleHost + CSSSupportsRuleHost + CommentHost + HTMLElementHost + MathMLElementHost + PointerEventHost + ProcessingInstructionHost + SVGElementHost + ShadowRootHost + TextHost + WheelEventHost + XMLDocumentHost + CDATASectionHost + HTMLAnchorElementHost + HTMLAreaElementHost + HTMLBRElementHost + HTMLBaseElementHost + HTMLBodyElementHost + HTMLButtonElementHost + HTMLCanvasElementHost + HTMLDListElementHost + HTMLDataElementHost + HTMLDataListElementHost + HTMLDetailsElementHost + HTMLDialogElementHost + HTMLDirectoryElementHost + HTMLDivElementHost + HTMLEmbedElementHost + HTMLFieldSetElementHost + HTMLFontElementHost + HTMLFormElementHost + HTMLHRElementHost + HTMLHeadElementHost + HTMLHeadingElementHost + HTMLHtmlElementHost + HTMLIFrameElementHost + HTMLImageElementHost + HTMLInputElementHost + HTMLLIElementHost + HTMLLabelElementHost + HTMLLegendElementHost + HTMLLinkElementHost + HTMLMapElementHost + HTMLMediaElementHost + HTMLMenuElementHost + HTMLMetaElementHost + HTMLMeterElementHost + HTMLModElementHost + HTMLOListElementHost + HTMLObjectElementHost + HTMLOptGroupElementHost + HTMLOptionElementHost + HTMLOutputElementHost + HTMLParagraphElementHost + HTMLParamElementHost + HTMLPictureElementHost + HTMLPreElementHost + HTMLProgressElementHost + HTMLQuoteElementHost + HTMLScriptElementHost + HTMLSelectElementHost + HTMLSlotElementHost + HTMLSourceElementHost + HTMLSpanElementHost + HTMLStyleElementHost + HTMLTableCaptionElementHost + HTMLTableCellElementHost + HTMLTableColElementHost + HTMLTableElementHost + HTMLTableRowElementHost + HTMLTableSectionElementHost + HTMLTemplateElementHost + HTMLTextAreaElementHost + HTMLTimeElementHost + HTMLTitleElementHost + HTMLUListElementHost + HTMLUnknownElementHost + HTMLAudioElementHost + HTMLVideoElementHost + AudioHost + ImageHost + OptionHost + Sized + 'static {
     /// The most derived interface of the object `index`/`generation`, when it
     /// is more specific than the static type of the place it was returned
     /// from (a `Node` that is an `Element`). It must name `static_interface`
@@ -1856,6 +1876,7 @@ pub trait ScriptHost: AbortControllerHost + AbstractRangeHost + BlobHost + CSSHo
     fn abortsignal_abort(ctx: &mut Context, host: &Rc<RefCell<Self>>, reason: JsValue) -> JsResult<rt::Handle<AbortSignal>>;
     fn abortsignal_timeout(ctx: &mut Context, host: &Rc<RefCell<Self>>, milliseconds: u64) -> JsResult<rt::Handle<AbortSignal>>;
     fn abortsignal_throwifaborted(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<AbortSignal>) -> JsResult<()>;
+    fn cssstylesheet_replace(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<CSSStyleSheet>, text: USVString) -> JsResult<JsValue>;
     fn filereader_get_result(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<FileReader>) -> JsResult<::std::option::Option<DomStringOrArrayBuffer>>;
     fn filereader_get_error(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<FileReader>) -> JsResult<JsValue>;
     fn filereader_readasarraybuffer(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<FileReader>, blob: rt::Handle<Blob>) -> JsResult<()>;
@@ -1874,6 +1895,8 @@ pub trait ScriptHost: AbortControllerHost + AbstractRangeHost + BlobHost + CSSHo
     fn window_reporterror(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<Window>, e: JsValue) -> JsResult<()>;
     fn window_structuredclone(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<Window>, value: JsValue, options: StructuredSerializeOptions) -> JsResult<JsValue>;
     fn window_fetch(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<Window>, input: RequestOrUsvString, init: RequestInit) -> JsResult<JsValue>;
+    fn document_get_adoptedstylesheets(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<Document>) -> JsResult<JsValue>;
+    fn document_set_adoptedstylesheets(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<Document>, value: JsValue) -> JsResult<()>;
     fn xmlhttprequest_get_response(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<XMLHttpRequest>) -> JsResult<JsValue>;
     fn xmlhttprequest_open(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<XMLHttpRequest>, method: ByteString, url: USVString) -> JsResult<()>;
     fn xmlhttprequest_open_1(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<XMLHttpRequest>, method: ByteString, url: USVString, r#async: bool, username: ::std::option::Option<USVString>, password: ::std::option::Option<USVString>) -> JsResult<()>;
@@ -1886,6 +1909,8 @@ pub trait ScriptHost: AbortControllerHost + AbstractRangeHost + BlobHost + CSSHo
     fn mathmlelement_blur(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<MathMLElement>) -> JsResult<()>;
     fn svgelement_focus(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<SVGElement>, options: FocusOptions) -> JsResult<()>;
     fn svgelement_blur(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<SVGElement>) -> JsResult<()>;
+    fn shadowroot_get_adoptedstylesheets(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<ShadowRoot>) -> JsResult<JsValue>;
+    fn shadowroot_set_adoptedstylesheets(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<ShadowRoot>, value: JsValue) -> JsResult<()>;
     fn htmlcanvaselement_getcontext(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<HTMLCanvasElement>, context_id: DOMString, options: JsValue) -> JsResult<JsValue>;
     /// The supported property names of a `HTMLFormElement`.
     fn htmlformelement_supported_names(&mut self, this: rt::Handle<HTMLFormElement>) -> rt::HostResult<::std::vec::Vec<DOMString>>;
@@ -1900,6 +1925,9 @@ pub trait ScriptHost: AbortControllerHost + AbstractRangeHost + BlobHost + CSSHo
 fn exotic_of<H: ScriptHost>(at: u32) -> Option<Exotic> {
     let name = INTERFACES.get(usize::try_from(at).ok()?)?.name;
     Some(match name {
+        "MediaList" => Exotic { length: Some(medialist_get_length::<H>), item: Some(medialist_item_getter::<H>), set_item: None, named: None, set_named: None, delete_named: None, names: None, overrides: false, unlisted: false },
+        "StyleSheetList" => Exotic { length: Some(stylesheetlist_get_length::<H>), item: Some(stylesheetlist_item_getter::<H>), set_item: None, named: None, set_named: None, delete_named: None, names: None, overrides: false, unlisted: false },
+        "CSSRuleList" => Exotic { length: Some(cssrulelist_get_length::<H>), item: Some(cssrulelist_item_getter::<H>), set_item: None, named: None, set_named: None, delete_named: None, names: None, overrides: false, unlisted: false },
         "CSSStyleDeclaration" => Exotic { length: Some(cssstyledeclaration_get_length::<H>), item: Some(cssstyledeclaration_item_getter::<H>), set_item: None, named: Some(cssstyledeclaration_named_getter::<H>), set_named: Some(cssstyledeclaration_named_setter::<H>), delete_named: None, names: Some(cssstyledeclaration_names::<H>), overrides: false, unlisted: false },
         "NodeList" => Exotic { length: Some(nodelist_get_length::<H>), item: Some(nodelist_item_getter::<H>), set_item: None, named: None, set_named: None, delete_named: None, names: None, overrides: false, unlisted: false },
         "HTMLCollection" => Exotic { length: Some(htmlcollection_get_length::<H>), item: Some(htmlcollection_item_getter::<H>), set_item: None, named: Some(htmlcollection_nameditem_getter::<H>), set_named: None, delete_named: None, names: Some(htmlcollection_names::<H>), overrides: false, unlisted: true },
@@ -1914,6 +1942,7 @@ fn exotic_of<H: ScriptHost>(at: u32) -> Option<Exotic> {
         "Window" => Exotic { length: Some(window_get_length::<H>), item: None, set_item: None, named: Some(window_named_getter::<H>), set_named: None, delete_named: None, names: Some(window_names::<H>), overrides: false, unlisted: true },
         "Storage" => Exotic { length: Some(storage_get_length::<H>), item: None, set_item: None, named: Some(storage_getitem_getter::<H>), set_named: Some(storage_setitem_setter::<H>), delete_named: Some(storage_removeitem_deleter::<H>), names: Some(storage_names::<H>), overrides: false, unlisted: false },
         "DOMRectList" => Exotic { length: Some(domrectlist_get_length::<H>), item: Some(domrectlist_item_getter::<H>), set_item: None, named: None, set_named: None, delete_named: None, names: None, overrides: false, unlisted: false },
+        "CSSKeyframesRule" => Exotic { length: Some(csskeyframesrule_get_length::<H>), item: Some(csskeyframesrule_indexed_getter::<H>), set_item: None, named: None, set_named: None, delete_named: None, names: None, overrides: false, unlisted: false },
         _ => return None,
     })
 }
@@ -2014,6 +2043,18 @@ fn dict_checkvisibilityoptions<H: ScriptHost>(ctx: &mut Context, v: &JsValue) ->
         content_visibility_auto: m2,
         opacity_property: m3,
         visibility_property: m4,
+    })
+}
+#[allow(dead_code)]
+fn dict_cssstylesheetinit<H: ScriptHost>(ctx: &mut Context, v: &JsValue) -> JsResult<CSSStyleSheetInit> {
+    must_be_dictionary(v)?;
+    let m0 = { let m = member(ctx, v, "baseURL")?; if m.is_undefined() { ::std::option::Option::None } else { if (&m).is_null_or_undefined() { None } else { Some(conv_string((&m), ctx, false)?) } } };
+    let m2 = { let m = member(ctx, v, "disabled")?; if m.is_undefined() { false } else { (&m).to_boolean() } };
+    let m1 = { let m = member(ctx, v, "media")?; if m.is_undefined() { MediaListOrDomString::DomString(::std::string::String::from("")) } else { union_medialistordomstring::<H>(ctx, (&m))? } };
+    Ok(CSSStyleSheetInit {
+        base_url: m0,
+        media: m1,
+        disabled: m2,
     })
 }
 #[allow(dead_code)]
@@ -2781,6 +2822,12 @@ fn union_htmloptionelementorhtmloptgroupelement<H: ScriptHost>(ctx: &mut Context
     Err(type_error("the value has none of the types asked for"))
 }
 #[allow(dead_code, unreachable_code)]
+fn union_medialistordomstring<H: ScriptHost>(ctx: &mut Context, v: &JsValue) -> JsResult<MediaListOrDomString> {
+    let _ = &ctx;
+    if handle_of::<H>(ctx, v, MediaList::NAME)?.is_some() { return Ok(MediaListOrDomString::MediaList(arg_handle::<H, MediaList>(ctx, v, MediaList::NAME)?)); }
+    Ok(MediaListOrDomString::DomString(conv_string(v, ctx, false)?))
+}
+#[allow(dead_code, unreachable_code)]
 fn union_nodeordomstring<H: ScriptHost>(ctx: &mut Context, v: &JsValue) -> JsResult<NodeOrDomString> {
     let _ = &ctx;
     if handle_of::<H>(ctx, v, Node::NAME)?.is_some() { return Ok(NodeOrDomString::Node(arg_handle::<H, Node>(ctx, v, Node::NAME)?)); }
@@ -2936,6 +2983,59 @@ fn css_escape<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context
     let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_string(v, ctx, false)? };
     let r = with_host::<H, _>(ctx, |h| <H as CSSHost>::escape(h, a0))?;
     let r = JsValue::from(JsString::from(r.as_str()));
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn cssrule_get_csstext<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, CSSRule>(ctx, this, CSSRule::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as CSSRuleHost>::css_text(h, this))?;
+    let r = JsValue::from(JsString::from(r.as_str()));
+    Ok(r)
+}
+fn cssrule_set_csstext<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, CSSRule>(ctx, this, CSSRule::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_string(v, ctx, false)? };
+    let r = with_host::<H, _>(ctx, |h| <H as CSSRuleHost>::set_css_text(h, this, a0))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn cssrule_get_parentrule<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, CSSRule>(ctx, this, CSSRule::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as CSSRuleHost>::parent_rule(h, this))?;
+    let r = match r { None => JsValue::null(), Some(x0) => wrap::<H, _>(ctx, CSSRule::NAME, x0)? };
+    Ok(r)
+}
+fn cssrule_get_parentstylesheet<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, CSSRule>(ctx, this, CSSRule::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as CSSRuleHost>::parent_style_sheet(h, this))?;
+    let r = match r { None => JsValue::null(), Some(x0) => wrap::<H, _>(ctx, CSSStyleSheet::NAME, x0)? };
+    Ok(r)
+}
+fn cssrule_get_type<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, CSSRule>(ctx, this, CSSRule::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as CSSRuleHost>::r#type(h, this))?;
+    let r = JsValue::from(r as f64);
+    Ok(r)
+}
+fn cssrulelist_get_length<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, CSSRuleList>(ctx, this, CSSRuleList::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as CSSRuleListHost>::length(h, this))?;
+    let r = JsValue::from(r as f64);
+    Ok(r)
+}
+fn cssrulelist_item_getter<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, CSSRuleList>(ctx, this, CSSRuleList::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_int(v, ctx, 32, false, ConvMode::Wrap)? as u32 };
+    let r = with_host::<H, _>(ctx, |h| <H as CSSRuleListHost>::item(h, this, a0))?;
+    let r = match r { None => JsValue::null(), Some(x0) => wrap::<H, _>(ctx, CSSRule::NAME, x0)? };
     settle::<H>(ctx)?;
     Ok(r)
 }
@@ -4126,6 +4226,56 @@ fn location_reload<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Co
     settle::<H>(ctx)?;
     Ok(r)
 }
+fn medialist_get_mediatext<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, MediaList>(ctx, this, MediaList::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as MediaListHost>::media_text(h, this))?;
+    let r = JsValue::from(JsString::from(r.as_str()));
+    Ok(r)
+}
+fn medialist_set_mediatext<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, MediaList>(ctx, this, MediaList::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_string(v, ctx, true)? };
+    let r = with_host::<H, _>(ctx, |h| <H as MediaListHost>::set_media_text(h, this, a0))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn medialist_get_length<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, MediaList>(ctx, this, MediaList::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as MediaListHost>::length(h, this))?;
+    let r = JsValue::from(r as f64);
+    Ok(r)
+}
+fn medialist_item_getter<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, MediaList>(ctx, this, MediaList::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_int(v, ctx, 32, false, ConvMode::Wrap)? as u32 };
+    let r = with_host::<H, _>(ctx, |h| <H as MediaListHost>::item(h, this, a0))?;
+    let r = match r { None => JsValue::null(), Some(x0) => JsValue::from(JsString::from(x0.as_str())) };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn medialist_appendmedium<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, MediaList>(ctx, this, MediaList::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_string(v, ctx, false)? };
+    let r = with_host::<H, _>(ctx, |h| <H as MediaListHost>::append_medium(h, this, a0))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn medialist_deletemedium<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, MediaList>(ctx, this, MediaList::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_string(v, ctx, false)? };
+    let r = with_host::<H, _>(ctx, |h| <H as MediaListHost>::delete_medium(h, this, a0))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
 fn messagechannel_construct<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     let _ = args;
     must_be_new(this)?;
@@ -5068,6 +5218,80 @@ fn storage_clear<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Cont
     settle::<H>(ctx)?;
     Ok(r)
 }
+fn stylesheet_get_type<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, StyleSheet>(ctx, this, StyleSheet::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as StyleSheetHost>::r#type(h, this))?;
+    let r = JsValue::from(JsString::from(r.as_str()));
+    Ok(r)
+}
+fn stylesheet_get_href<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, StyleSheet>(ctx, this, StyleSheet::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as StyleSheetHost>::href(h, this))?;
+    let r = match r { None => JsValue::null(), Some(x0) => JsValue::from(JsString::from(x0.as_str())) };
+    Ok(r)
+}
+fn stylesheet_get_ownernode<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, StyleSheet>(ctx, this, StyleSheet::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as StyleSheetHost>::owner_node(h, this))?;
+    let r = match r { None => JsValue::null(), Some(x0) => wrap::<H, _>(ctx, Element::NAME, x0)? };
+    Ok(r)
+}
+fn stylesheet_get_parentstylesheet<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, StyleSheet>(ctx, this, StyleSheet::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as StyleSheetHost>::parent_style_sheet(h, this))?;
+    let r = match r { None => JsValue::null(), Some(x0) => wrap::<H, _>(ctx, CSSStyleSheet::NAME, x0)? };
+    Ok(r)
+}
+fn stylesheet_get_title<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, StyleSheet>(ctx, this, StyleSheet::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as StyleSheetHost>::title(h, this))?;
+    let r = match r { None => JsValue::null(), Some(x0) => JsValue::from(JsString::from(x0.as_str())) };
+    Ok(r)
+}
+fn stylesheet_get_media<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, StyleSheet>(ctx, this, StyleSheet::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as StyleSheetHost>::media(h, this))?;
+    let r = wrap::<H, _>(ctx, MediaList::NAME, r)?;
+    Ok(r)
+}
+fn stylesheet_get_disabled<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, StyleSheet>(ctx, this, StyleSheet::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as StyleSheetHost>::disabled(h, this))?;
+    let r = JsValue::from(r);
+    Ok(r)
+}
+fn stylesheet_set_disabled<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, StyleSheet>(ctx, this, StyleSheet::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; v.to_boolean() };
+    let r = with_host::<H, _>(ctx, |h| <H as StyleSheetHost>::set_disabled(h, this, a0))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn stylesheetlist_get_length<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, StyleSheetList>(ctx, this, StyleSheetList::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as StyleSheetListHost>::length(h, this))?;
+    let r = JsValue::from(r as f64);
+    Ok(r)
+}
+fn stylesheetlist_item_getter<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, StyleSheetList>(ctx, this, StyleSheetList::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_int(v, ctx, 32, false, ConvMode::Wrap)? as u32 };
+    let r = with_host::<H, _>(ctx, |h| <H as StyleSheetListHost>::item(h, this, a0))?;
+    let r = match r { None => JsValue::null(), Some(x0) => wrap::<H, _>(ctx, CSSStyleSheet::NAME, x0)? };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
 fn textdecoder_construct<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     must_be_new(this)?;
     let a0 = match args.get(0) { Some(v) if !v.is_undefined() => conv_string(v, ctx, false)?, _ => ::std::string::String::from("utf-8") };
@@ -5640,6 +5864,266 @@ fn beforeunloadevent_set_returnvalue<H: ScriptHost>(this: &JsValue, args: &[JsVa
     let this = this_handle::<H, BeforeUnloadEvent>(ctx, this, BeforeUnloadEvent::NAME)?;
     let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_string(v, ctx, false)? };
     let r = with_host::<H, _>(ctx, |h| <H as BeforeUnloadEventHost>::set_return_value(h, this, a0))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn cssfontfacerule_get_style<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, CSSFontFaceRule>(ctx, this, CSSFontFaceRule::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as CSSFontFaceRuleHost>::style(h, this))?;
+    let r = wrap::<H, _>(ctx, CSSStyleDeclaration::NAME, r)?;
+    Ok(r)
+}
+fn cssgroupingrule_get_cssrules<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, CSSGroupingRule>(ctx, this, CSSGroupingRule::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as CSSGroupingRuleHost>::css_rules(h, this))?;
+    let r = wrap::<H, _>(ctx, CSSRuleList::NAME, r)?;
+    Ok(r)
+}
+fn cssgroupingrule_insertrule<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, CSSGroupingRule>(ctx, this, CSSGroupingRule::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_string(v, ctx, false)? };
+    let a1 = match args.get(1) { Some(v) if !v.is_undefined() => conv_int(v, ctx, 32, false, ConvMode::Wrap)? as u32, _ => 0 };
+    let r = with_host::<H, _>(ctx, |h| <H as CSSGroupingRuleHost>::insert_rule(h, this, a0, a1))?;
+    let r = JsValue::from(r as f64);
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn cssgroupingrule_deleterule<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, CSSGroupingRule>(ctx, this, CSSGroupingRule::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_int(v, ctx, 32, false, ConvMode::Wrap)? as u32 };
+    let r = with_host::<H, _>(ctx, |h| <H as CSSGroupingRuleHost>::delete_rule(h, this, a0))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn cssimportrule_get_href<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, CSSImportRule>(ctx, this, CSSImportRule::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as CSSImportRuleHost>::href(h, this))?;
+    let r = JsValue::from(JsString::from(r.as_str()));
+    Ok(r)
+}
+fn cssimportrule_get_media<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, CSSImportRule>(ctx, this, CSSImportRule::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as CSSImportRuleHost>::media(h, this))?;
+    let r = wrap::<H, _>(ctx, MediaList::NAME, r)?;
+    Ok(r)
+}
+fn cssimportrule_get_layername<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, CSSImportRule>(ctx, this, CSSImportRule::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as CSSImportRuleHost>::layer_name(h, this))?;
+    let r = match r { None => JsValue::null(), Some(x0) => JsValue::from(JsString::from(x0.as_str())) };
+    Ok(r)
+}
+fn cssimportrule_get_supportstext<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, CSSImportRule>(ctx, this, CSSImportRule::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as CSSImportRuleHost>::supports_text(h, this))?;
+    let r = match r { None => JsValue::null(), Some(x0) => JsValue::from(JsString::from(x0.as_str())) };
+    Ok(r)
+}
+fn csskeyframerule_get_keytext<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, CSSKeyframeRule>(ctx, this, CSSKeyframeRule::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as CSSKeyframeRuleHost>::key_text(h, this))?;
+    let r = JsValue::from(JsString::from(r.as_str()));
+    Ok(r)
+}
+fn csskeyframerule_set_keytext<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, CSSKeyframeRule>(ctx, this, CSSKeyframeRule::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_string(v, ctx, false)? };
+    let r = with_host::<H, _>(ctx, |h| <H as CSSKeyframeRuleHost>::set_key_text(h, this, a0))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn csskeyframerule_get_style<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, CSSKeyframeRule>(ctx, this, CSSKeyframeRule::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as CSSKeyframeRuleHost>::style(h, this))?;
+    let r = wrap::<H, _>(ctx, CSSStyleDeclaration::NAME, r)?;
+    Ok(r)
+}
+fn csskeyframesrule_get_name<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, CSSKeyframesRule>(ctx, this, CSSKeyframesRule::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as CSSKeyframesRuleHost>::name(h, this))?;
+    let r = JsValue::from(JsString::from(r.as_str()));
+    Ok(r)
+}
+fn csskeyframesrule_set_name<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, CSSKeyframesRule>(ctx, this, CSSKeyframesRule::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_string(v, ctx, false)? };
+    let r = with_host::<H, _>(ctx, |h| <H as CSSKeyframesRuleHost>::set_name(h, this, a0))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn csskeyframesrule_get_cssrules<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, CSSKeyframesRule>(ctx, this, CSSKeyframesRule::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as CSSKeyframesRuleHost>::css_rules(h, this))?;
+    let r = wrap::<H, _>(ctx, CSSRuleList::NAME, r)?;
+    Ok(r)
+}
+fn csskeyframesrule_get_length<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, CSSKeyframesRule>(ctx, this, CSSKeyframesRule::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as CSSKeyframesRuleHost>::length(h, this))?;
+    let r = JsValue::from(r as f64);
+    Ok(r)
+}
+fn csskeyframesrule_indexed_getter<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, CSSKeyframesRule>(ctx, this, CSSKeyframesRule::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_int(v, ctx, 32, false, ConvMode::Wrap)? as u32 };
+    let r = with_host::<H, _>(ctx, |h| <H as CSSKeyframesRuleHost>::anonymous_getter(h, this, a0))?;
+    let r = match r { None => JsValue::null(), Some(x0) => wrap::<H, _>(ctx, CSSRule::NAME, x0)? };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn csskeyframesrule_appendrule<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, CSSKeyframesRule>(ctx, this, CSSKeyframesRule::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_string(v, ctx, false)? };
+    let r = with_host::<H, _>(ctx, |h| <H as CSSKeyframesRuleHost>::append_rule(h, this, a0))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn csskeyframesrule_deleterule<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, CSSKeyframesRule>(ctx, this, CSSKeyframesRule::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_string(v, ctx, false)? };
+    let r = with_host::<H, _>(ctx, |h| <H as CSSKeyframesRuleHost>::delete_rule(h, this, a0))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn csskeyframesrule_findrule<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, CSSKeyframesRule>(ctx, this, CSSKeyframesRule::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_string(v, ctx, false)? };
+    let r = with_host::<H, _>(ctx, |h| <H as CSSKeyframesRuleHost>::find_rule(h, this, a0))?;
+    let r = match r { None => JsValue::null(), Some(x0) => wrap::<H, _>(ctx, CSSRule::NAME, x0)? };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn cssnamespacerule_get_namespaceuri<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, CSSNamespaceRule>(ctx, this, CSSNamespaceRule::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as CSSNamespaceRuleHost>::namespace_uri(h, this))?;
+    let r = JsValue::from(JsString::from(r.as_str()));
+    Ok(r)
+}
+fn cssnamespacerule_get_prefix<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, CSSNamespaceRule>(ctx, this, CSSNamespaceRule::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as CSSNamespaceRuleHost>::prefix(h, this))?;
+    let r = JsValue::from(JsString::from(r.as_str()));
+    Ok(r)
+}
+fn cssnesteddeclarations_get_style<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, CSSNestedDeclarations>(ctx, this, CSSNestedDeclarations::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as CSSNestedDeclarationsHost>::style(h, this))?;
+    let r = wrap::<H, _>(ctx, CSSStyleDeclaration::NAME, r)?;
+    Ok(r)
+}
+fn cssstylesheet_construct<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    must_be_new(this)?;
+    let a0 = match args.get(0) { Some(v) if !v.is_undefined() => dict_cssstylesheetinit::<H>(ctx, v)?, _ => ::std::default::Default::default() };
+    let r = with_host::<H, _>(ctx, |h| <H as CSSStyleSheetHost>::construct(h, a0))?;
+    let r = wrap::<H, _>(ctx, CSSStyleSheet::NAME, r)?;
+    subclass(ctx, this, &r)?;
+    Ok(r)
+}
+fn cssstylesheet_get_ownerrule<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, CSSStyleSheet>(ctx, this, CSSStyleSheet::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as CSSStyleSheetHost>::owner_rule(h, this))?;
+    let r = match r { None => JsValue::null(), Some(x0) => wrap::<H, _>(ctx, CSSRule::NAME, x0)? };
+    Ok(r)
+}
+fn cssstylesheet_get_cssrules<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, CSSStyleSheet>(ctx, this, CSSStyleSheet::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as CSSStyleSheetHost>::css_rules(h, this))?;
+    let r = wrap::<H, _>(ctx, CSSRuleList::NAME, r)?;
+    Ok(r)
+}
+fn cssstylesheet_get_rules<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, CSSStyleSheet>(ctx, this, CSSStyleSheet::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as CSSStyleSheetHost>::rules(h, this))?;
+    let r = wrap::<H, _>(ctx, CSSRuleList::NAME, r)?;
+    Ok(r)
+}
+fn cssstylesheet_insertrule<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, CSSStyleSheet>(ctx, this, CSSStyleSheet::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_string(v, ctx, false)? };
+    let a1 = match args.get(1) { Some(v) if !v.is_undefined() => conv_int(v, ctx, 32, false, ConvMode::Wrap)? as u32, _ => 0 };
+    let r = with_host::<H, _>(ctx, |h| <H as CSSStyleSheetHost>::insert_rule(h, this, a0, a1))?;
+    let r = JsValue::from(r as f64);
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn cssstylesheet_deleterule<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, CSSStyleSheet>(ctx, this, CSSStyleSheet::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_int(v, ctx, 32, false, ConvMode::Wrap)? as u32 };
+    let r = with_host::<H, _>(ctx, |h| <H as CSSStyleSheetHost>::delete_rule(h, this, a0))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn cssstylesheet_replace_begin<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, CSSStyleSheet>(ctx, this, CSSStyleSheet::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_string(v, ctx, false)? };
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::cssstylesheet_replace(ctx, &host, this, a0)?;
+    let r = r;
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn cssstylesheet_replace<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let done = cssstylesheet_replace_begin::<H>(this, args, ctx);
+    or_reject(ctx, done)
+}
+fn cssstylesheet_replacesync<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, CSSStyleSheet>(ctx, this, CSSStyleSheet::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_string(v, ctx, false)? };
+    let r = with_host::<H, _>(ctx, |h| <H as CSSStyleSheetHost>::replace_sync(h, this, a0))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn cssstylesheet_addrule<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let this = this_handle::<H, CSSStyleSheet>(ctx, this, CSSStyleSheet::NAME)?;
+    let a0 = match args.get(0) { Some(v) if !v.is_undefined() => conv_string(v, ctx, false)?, _ => ::std::string::String::from("undefined") };
+    let a1 = match args.get(1) { Some(v) if !v.is_undefined() => conv_string(v, ctx, false)?, _ => ::std::string::String::from("undefined") };
+    let a2 = match args.get(2) { Some(v) if !v.is_undefined() => Some(conv_int(v, ctx, 32, false, ConvMode::Wrap)? as u32), _ => None };
+    let r = with_host::<H, _>(ctx, |h| <H as CSSStyleSheetHost>::add_rule(h, this, a0, a1, a2))?;
+    let r = JsValue::from(r as f64);
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn cssstylesheet_removerule<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let this = this_handle::<H, CSSStyleSheet>(ctx, this, CSSStyleSheet::NAME)?;
+    let a0 = match args.get(0) { Some(v) if !v.is_undefined() => conv_int(v, ctx, 32, false, ConvMode::Wrap)? as u32, _ => 0 };
+    let r = with_host::<H, _>(ctx, |h| <H as CSSStyleSheetHost>::remove_rule(h, this, a0))?;
     let r = { let () = r; JsValue::undefined() };
     settle::<H>(ctx)?;
     Ok(r)
@@ -7060,6 +7544,43 @@ fn attr_get_specified<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut
     let r = JsValue::from(r);
     Ok(r)
 }
+fn cssconditionrule_get_conditiontext<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, CSSConditionRule>(ctx, this, CSSConditionRule::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as CSSConditionRuleHost>::condition_text(h, this))?;
+    let r = JsValue::from(JsString::from(r.as_str()));
+    Ok(r)
+}
+fn csslayerblockrule_get_name<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, CSSLayerBlockRule>(ctx, this, CSSLayerBlockRule::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as CSSLayerBlockRuleHost>::name(h, this))?;
+    let r = JsValue::from(JsString::from(r.as_str()));
+    Ok(r)
+}
+fn cssstylerule_get_selectortext<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, CSSStyleRule>(ctx, this, CSSStyleRule::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as CSSStyleRuleHost>::selector_text(h, this))?;
+    let r = JsValue::from(JsString::from(r.as_str()));
+    Ok(r)
+}
+fn cssstylerule_set_selectortext<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, CSSStyleRule>(ctx, this, CSSStyleRule::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_string(v, ctx, false)? };
+    let r = with_host::<H, _>(ctx, |h| <H as CSSStyleRuleHost>::set_selector_text(h, this, a0))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn cssstylerule_get_style<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, CSSStyleRule>(ctx, this, CSSStyleRule::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as CSSStyleRuleHost>::style(h, this))?;
+    let r = wrap::<H, _>(ctx, CSSStyleDeclaration::NAME, r)?;
+    Ok(r)
+}
 fn characterdata_get_data<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     let _ = args;
     let this = this_handle::<H, CharacterData>(ctx, this, CharacterData::NAME)?;
@@ -7439,11 +7960,36 @@ fn document_get_visibilitystate<H: ScriptHost>(this: &JsValue, args: &[JsValue],
     let r = JsValue::from(JsString::from(r.as_idl_str()));
     Ok(r)
 }
+fn document_get_stylesheets<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, Document>(ctx, this, Document::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as DocumentHost>::style_sheets(h, this))?;
+    let r = wrap::<H, _>(ctx, StyleSheetList::NAME, r)?;
+    Ok(r)
+}
 fn document_get_activeelement<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     let _ = args;
     let this = this_handle::<H, Document>(ctx, this, Document::NAME)?;
     let r = with_host::<H, _>(ctx, |h| <H as DocumentHost>::active_element(h, this))?;
     let r = match r { None => JsValue::null(), Some(x0) => wrap::<H, _>(ctx, Element::NAME, x0)? };
+    Ok(r)
+}
+fn document_get_adoptedstylesheets<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, Document>(ctx, this, Document::NAME)?;
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::document_get_adoptedstylesheets(ctx, &host, this)?;
+    let r = r;
+    Ok(r)
+}
+fn document_set_adoptedstylesheets<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, Document>(ctx, this, Document::NAME)?;
+    let a0 = args.get(0).cloned().unwrap_or_default();
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::document_set_adoptedstylesheets(ctx, &host, this, a0)?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
     Ok(r)
 }
 fn document_get_children<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
@@ -9267,6 +9813,13 @@ fn xmlhttprequest_overridemimetype<H: ScriptHost>(this: &JsValue, args: &[JsValu
     settle::<H>(ctx)?;
     Ok(r)
 }
+fn cssmediarule_get_media<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, CSSMediaRule>(ctx, this, CSSMediaRule::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as CSSMediaRuleHost>::media(h, this))?;
+    let r = wrap::<H, _>(ctx, MediaList::NAME, r)?;
+    Ok(r)
+}
 fn comment_construct<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     must_be_new(this)?;
     let a0 = match args.get(0) { Some(v) if !v.is_undefined() => conv_string(v, ctx, false)?, _ => ::std::string::String::from("") };
@@ -9622,6 +10175,13 @@ fn processinginstruction_get_target<H: ScriptHost>(this: &JsValue, args: &[JsVal
     let r = JsValue::from(JsString::from(r.as_str()));
     Ok(r)
 }
+fn processinginstruction_get_sheet<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, ProcessingInstruction>(ctx, this, ProcessingInstruction::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as ProcessingInstructionHost>::sheet(h, this))?;
+    let r = match r { None => JsValue::null(), Some(x0) => wrap::<H, _>(ctx, CSSStyleSheet::NAME, x0)? };
+    Ok(r)
+}
 fn svgelement_get_style<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     let _ = args;
     let this = this_handle::<H, SVGElement>(ctx, this, SVGElement::NAME)?;
@@ -9714,11 +10274,36 @@ fn shadowroot_set_innerhtml<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx
     settle::<H>(ctx)?;
     Ok(r)
 }
+fn shadowroot_get_stylesheets<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, ShadowRoot>(ctx, this, ShadowRoot::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as ShadowRootHost>::style_sheets(h, this))?;
+    let r = wrap::<H, _>(ctx, StyleSheetList::NAME, r)?;
+    Ok(r)
+}
 fn shadowroot_get_activeelement<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     let _ = args;
     let this = this_handle::<H, ShadowRoot>(ctx, this, ShadowRoot::NAME)?;
     let r = with_host::<H, _>(ctx, |h| <H as ShadowRootHost>::active_element(h, this))?;
     let r = match r { None => JsValue::null(), Some(x0) => wrap::<H, _>(ctx, Element::NAME, x0)? };
+    Ok(r)
+}
+fn shadowroot_get_adoptedstylesheets<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, ShadowRoot>(ctx, this, ShadowRoot::NAME)?;
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::shadowroot_get_adoptedstylesheets(ctx, &host, this)?;
+    let r = r;
+    Ok(r)
+}
+fn shadowroot_set_adoptedstylesheets<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, ShadowRoot>(ctx, this, ShadowRoot::NAME)?;
+    let a0 = args.get(0).cloned().unwrap_or_default();
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::shadowroot_set_adoptedstylesheets(ctx, &host, this, a0)?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
     Ok(r)
 }
 fn shadowroot_elementfrompoint<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
@@ -10937,6 +11522,13 @@ fn htmllinkelement_construct<H: ScriptHost>(this: &JsValue, _args: &[JsValue], c
     let host = host_of::<H>(ctx)?;
     H::html_constructor(ctx, &host, this, HTMLLinkElement::NAME)
 }
+fn htmllinkelement_get_sheet<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, HTMLLinkElement>(ctx, this, HTMLLinkElement::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as HTMLLinkElementHost>::sheet(h, this))?;
+    let r = match r { None => JsValue::null(), Some(x0) => wrap::<H, _>(ctx, CSSStyleSheet::NAME, x0)? };
+    Ok(r)
+}
 fn htmlmapelement_construct<H: ScriptHost>(this: &JsValue, _args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     must_be_new(this)?;
     let host = host_of::<H>(ctx)?;
@@ -11527,6 +12119,29 @@ fn htmlstyleelement_construct<H: ScriptHost>(this: &JsValue, _args: &[JsValue], 
     let host = host_of::<H>(ctx)?;
     H::html_constructor(ctx, &host, this, HTMLStyleElement::NAME)
 }
+fn htmlstyleelement_get_disabled<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, HTMLStyleElement>(ctx, this, HTMLStyleElement::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as HTMLStyleElementHost>::disabled(h, this))?;
+    let r = JsValue::from(r);
+    Ok(r)
+}
+fn htmlstyleelement_set_disabled<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, HTMLStyleElement>(ctx, this, HTMLStyleElement::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; v.to_boolean() };
+    let r = with_host::<H, _>(ctx, |h| <H as HTMLStyleElementHost>::set_disabled(h, this, a0))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn htmlstyleelement_get_sheet<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, HTMLStyleElement>(ctx, this, HTMLStyleElement::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as HTMLStyleElementHost>::sheet(h, this))?;
+    let r = match r { None => JsValue::null(), Some(x0) => wrap::<H, _>(ctx, CSSStyleSheet::NAME, x0)? };
+    Ok(r)
+}
 fn htmltablecaptionelement_construct<H: ScriptHost>(this: &JsValue, _args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     must_be_new(this)?;
     let host = host_of::<H>(ctx)?;
@@ -12051,6 +12666,49 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     let o_css = ObjectInitializer::new(ctx).build();
     def_method(ctx, &o_css, "escape", css_escape::<H>, 1)?;
     ctx.register_global_property(js_string!("CSS"), o_css.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
+    // CSSRule
+    let o_cssrule = make_proto(ctx, "CSSRule", None)?;
+    let o_cssrule_ctor = make_constructor(ctx, "CSSRule", illegal_constructor, 0, &o_cssrule, None)?;
+    protos.insert(CSSRule::NAME, o_cssrule.clone());
+    ctors.insert(CSSRule::NAME, o_cssrule_ctor.clone());
+    def_const(ctx, &o_cssrule_ctor, "STYLE_RULE", JsValue::from(1_f64))?;
+    def_const(ctx, &o_cssrule, "STYLE_RULE", JsValue::from(1_f64))?;
+    def_const(ctx, &o_cssrule_ctor, "CHARSET_RULE", JsValue::from(2_f64))?;
+    def_const(ctx, &o_cssrule, "CHARSET_RULE", JsValue::from(2_f64))?;
+    def_const(ctx, &o_cssrule_ctor, "IMPORT_RULE", JsValue::from(3_f64))?;
+    def_const(ctx, &o_cssrule, "IMPORT_RULE", JsValue::from(3_f64))?;
+    def_const(ctx, &o_cssrule_ctor, "MEDIA_RULE", JsValue::from(4_f64))?;
+    def_const(ctx, &o_cssrule, "MEDIA_RULE", JsValue::from(4_f64))?;
+    def_const(ctx, &o_cssrule_ctor, "FONT_FACE_RULE", JsValue::from(5_f64))?;
+    def_const(ctx, &o_cssrule, "FONT_FACE_RULE", JsValue::from(5_f64))?;
+    def_const(ctx, &o_cssrule_ctor, "PAGE_RULE", JsValue::from(6_f64))?;
+    def_const(ctx, &o_cssrule, "PAGE_RULE", JsValue::from(6_f64))?;
+    def_const(ctx, &o_cssrule_ctor, "MARGIN_RULE", JsValue::from(9_f64))?;
+    def_const(ctx, &o_cssrule, "MARGIN_RULE", JsValue::from(9_f64))?;
+    def_const(ctx, &o_cssrule_ctor, "NAMESPACE_RULE", JsValue::from(10_f64))?;
+    def_const(ctx, &o_cssrule, "NAMESPACE_RULE", JsValue::from(10_f64))?;
+    def_const(ctx, &o_cssrule_ctor, "KEYFRAMES_RULE", JsValue::from(7_f64))?;
+    def_const(ctx, &o_cssrule, "KEYFRAMES_RULE", JsValue::from(7_f64))?;
+    def_const(ctx, &o_cssrule_ctor, "KEYFRAME_RULE", JsValue::from(8_f64))?;
+    def_const(ctx, &o_cssrule, "KEYFRAME_RULE", JsValue::from(8_f64))?;
+    def_const(ctx, &o_cssrule_ctor, "COUNTER_STYLE_RULE", JsValue::from(11_f64))?;
+    def_const(ctx, &o_cssrule, "COUNTER_STYLE_RULE", JsValue::from(11_f64))?;
+    def_const(ctx, &o_cssrule_ctor, "SUPPORTS_RULE", JsValue::from(12_f64))?;
+    def_const(ctx, &o_cssrule, "SUPPORTS_RULE", JsValue::from(12_f64))?;
+    def_accessor(ctx, &o_cssrule, "cssText", Some(native(cssrule_get_csstext::<H>)), Some(native(cssrule_set_csstext::<H>)))?;
+    def_accessor(ctx, &o_cssrule, "parentRule", Some(native(cssrule_get_parentrule::<H>)), None)?;
+    def_accessor(ctx, &o_cssrule, "parentStyleSheet", Some(native(cssrule_get_parentstylesheet::<H>)), None)?;
+    def_accessor(ctx, &o_cssrule, "type", Some(native(cssrule_get_type::<H>)), None)?;
+    ctx.register_global_property(js_string!("CSSRule"), o_cssrule_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
+    // CSSRuleList
+    let o_cssrulelist = make_proto(ctx, "CSSRuleList", None)?;
+    let o_cssrulelist_ctor = make_constructor(ctx, "CSSRuleList", illegal_constructor, 0, &o_cssrulelist, None)?;
+    protos.insert(CSSRuleList::NAME, o_cssrulelist.clone());
+    ctors.insert(CSSRuleList::NAME, o_cssrulelist_ctor.clone());
+    def_accessor(ctx, &o_cssrulelist, "length", Some(native(cssrulelist_get_length::<H>)), None)?;
+    def_method(ctx, &o_cssrulelist, "item", cssrulelist_item_getter::<H>, 1)?;
+    def_array_methods(ctx, &o_cssrulelist, &["@@iterator"])?;
+    ctx.register_global_property(js_string!("CSSRuleList"), o_cssrulelist_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
     // CSSStyleDeclaration
     let o_cssstyledeclaration = make_proto(ctx, "CSSStyleDeclaration", None)?;
     let o_cssstyledeclaration_ctor = make_constructor(ctx, "CSSStyleDeclaration", illegal_constructor, 0, &o_cssstyledeclaration, None)?;
@@ -12300,6 +12958,19 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     def_method(ctx, &o_location, "replace", location_replace::<H>, 1)?;
     def_method(ctx, &o_location, "reload", location_reload::<H>, 0)?;
     ctx.register_global_property(js_string!("Location"), o_location_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
+    // MediaList
+    let o_medialist = make_proto(ctx, "MediaList", None)?;
+    let o_medialist_ctor = make_constructor(ctx, "MediaList", illegal_constructor, 0, &o_medialist, None)?;
+    protos.insert(MediaList::NAME, o_medialist.clone());
+    ctors.insert(MediaList::NAME, o_medialist_ctor.clone());
+    def_accessor(ctx, &o_medialist, "mediaText", Some(native(medialist_get_mediatext::<H>)), Some(native(medialist_set_mediatext::<H>)))?;
+    def_method(ctx, &o_medialist, "toString", medialist_get_mediatext::<H>, 0)?;
+    def_accessor(ctx, &o_medialist, "length", Some(native(medialist_get_length::<H>)), None)?;
+    def_method(ctx, &o_medialist, "item", medialist_item_getter::<H>, 1)?;
+    def_method(ctx, &o_medialist, "appendMedium", medialist_appendmedium::<H>, 1)?;
+    def_method(ctx, &o_medialist, "deleteMedium", medialist_deletemedium::<H>, 1)?;
+    def_array_methods(ctx, &o_medialist, &["@@iterator"])?;
+    ctx.register_global_property(js_string!("MediaList"), o_medialist_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
     // MessageChannel
     let o_messagechannel = make_proto(ctx, "MessageChannel", None)?;
     let o_messagechannel_ctor = make_constructor(ctx, "MessageChannel", messagechannel_construct::<H>, 0, &o_messagechannel, None)?;
@@ -12496,6 +13167,29 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     def_method(ctx, &o_storage, "removeItem", storage_removeitem_deleter::<H>, 1)?;
     def_method(ctx, &o_storage, "clear", storage_clear::<H>, 0)?;
     ctx.register_global_property(js_string!("Storage"), o_storage_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
+    // StyleSheet
+    let o_stylesheet = make_proto(ctx, "StyleSheet", None)?;
+    let o_stylesheet_ctor = make_constructor(ctx, "StyleSheet", illegal_constructor, 0, &o_stylesheet, None)?;
+    protos.insert(StyleSheet::NAME, o_stylesheet.clone());
+    ctors.insert(StyleSheet::NAME, o_stylesheet_ctor.clone());
+    def_accessor(ctx, &o_stylesheet, "type", Some(native(stylesheet_get_type::<H>)), None)?;
+    def_accessor(ctx, &o_stylesheet, "href", Some(native(stylesheet_get_href::<H>)), None)?;
+    def_accessor(ctx, &o_stylesheet, "ownerNode", Some(native(stylesheet_get_ownernode::<H>)), None)?;
+    def_accessor(ctx, &o_stylesheet, "parentStyleSheet", Some(native(stylesheet_get_parentstylesheet::<H>)), None)?;
+    def_accessor(ctx, &o_stylesheet, "title", Some(native(stylesheet_get_title::<H>)), None)?;
+    def_accessor(ctx, &o_stylesheet, "media", Some(native(stylesheet_get_media::<H>)), None)?;
+    def_forward(ctx, &o_stylesheet, "media", "mediaText")?;
+    def_accessor(ctx, &o_stylesheet, "disabled", Some(native(stylesheet_get_disabled::<H>)), Some(native(stylesheet_set_disabled::<H>)))?;
+    ctx.register_global_property(js_string!("StyleSheet"), o_stylesheet_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
+    // StyleSheetList
+    let o_stylesheetlist = make_proto(ctx, "StyleSheetList", None)?;
+    let o_stylesheetlist_ctor = make_constructor(ctx, "StyleSheetList", illegal_constructor, 0, &o_stylesheetlist, None)?;
+    protos.insert(StyleSheetList::NAME, o_stylesheetlist.clone());
+    ctors.insert(StyleSheetList::NAME, o_stylesheetlist_ctor.clone());
+    def_accessor(ctx, &o_stylesheetlist, "length", Some(native(stylesheetlist_get_length::<H>)), None)?;
+    def_method(ctx, &o_stylesheetlist, "item", stylesheetlist_item_getter::<H>, 1)?;
+    def_array_methods(ctx, &o_stylesheetlist, &["@@iterator"])?;
+    ctx.register_global_property(js_string!("StyleSheetList"), o_stylesheetlist_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
     // TextDecoder
     let o_textdecoder = make_proto(ctx, "TextDecoder", None)?;
     let o_textdecoder_ctor = make_constructor(ctx, "TextDecoder", textdecoder_construct::<H>, 0, &o_textdecoder, None)?;
@@ -12601,6 +13295,84 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     ctors.insert(BeforeUnloadEvent::NAME, o_beforeunloadevent_ctor.clone());
     def_accessor(ctx, &o_beforeunloadevent, "returnValue", Some(native(beforeunloadevent_get_returnvalue::<H>)), Some(native(beforeunloadevent_set_returnvalue::<H>)))?;
     ctx.register_global_property(js_string!("BeforeUnloadEvent"), o_beforeunloadevent_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
+    // CSSFontFaceRule
+    let o_cssfontfacerule = make_proto(ctx, "CSSFontFaceRule", protos.get("CSSRule").cloned())?;
+    let o_cssfontfacerule_ctor = make_constructor(ctx, "CSSFontFaceRule", illegal_constructor, 0, &o_cssfontfacerule, ctors.get("CSSRule").cloned())?;
+    protos.insert(CSSFontFaceRule::NAME, o_cssfontfacerule.clone());
+    ctors.insert(CSSFontFaceRule::NAME, o_cssfontfacerule_ctor.clone());
+    def_accessor(ctx, &o_cssfontfacerule, "style", Some(native(cssfontfacerule_get_style::<H>)), None)?;
+    ctx.register_global_property(js_string!("CSSFontFaceRule"), o_cssfontfacerule_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
+    // CSSGroupingRule
+    let o_cssgroupingrule = make_proto(ctx, "CSSGroupingRule", protos.get("CSSRule").cloned())?;
+    let o_cssgroupingrule_ctor = make_constructor(ctx, "CSSGroupingRule", illegal_constructor, 0, &o_cssgroupingrule, ctors.get("CSSRule").cloned())?;
+    protos.insert(CSSGroupingRule::NAME, o_cssgroupingrule.clone());
+    ctors.insert(CSSGroupingRule::NAME, o_cssgroupingrule_ctor.clone());
+    def_accessor(ctx, &o_cssgroupingrule, "cssRules", Some(native(cssgroupingrule_get_cssrules::<H>)), None)?;
+    def_method(ctx, &o_cssgroupingrule, "insertRule", cssgroupingrule_insertrule::<H>, 1)?;
+    def_method(ctx, &o_cssgroupingrule, "deleteRule", cssgroupingrule_deleterule::<H>, 1)?;
+    ctx.register_global_property(js_string!("CSSGroupingRule"), o_cssgroupingrule_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
+    // CSSImportRule
+    let o_cssimportrule = make_proto(ctx, "CSSImportRule", protos.get("CSSRule").cloned())?;
+    let o_cssimportrule_ctor = make_constructor(ctx, "CSSImportRule", illegal_constructor, 0, &o_cssimportrule, ctors.get("CSSRule").cloned())?;
+    protos.insert(CSSImportRule::NAME, o_cssimportrule.clone());
+    ctors.insert(CSSImportRule::NAME, o_cssimportrule_ctor.clone());
+    def_accessor(ctx, &o_cssimportrule, "href", Some(native(cssimportrule_get_href::<H>)), None)?;
+    def_accessor(ctx, &o_cssimportrule, "media", Some(native(cssimportrule_get_media::<H>)), None)?;
+    def_forward(ctx, &o_cssimportrule, "media", "mediaText")?;
+    def_accessor(ctx, &o_cssimportrule, "layerName", Some(native(cssimportrule_get_layername::<H>)), None)?;
+    def_accessor(ctx, &o_cssimportrule, "supportsText", Some(native(cssimportrule_get_supportstext::<H>)), None)?;
+    ctx.register_global_property(js_string!("CSSImportRule"), o_cssimportrule_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
+    // CSSKeyframeRule
+    let o_csskeyframerule = make_proto(ctx, "CSSKeyframeRule", protos.get("CSSRule").cloned())?;
+    let o_csskeyframerule_ctor = make_constructor(ctx, "CSSKeyframeRule", illegal_constructor, 0, &o_csskeyframerule, ctors.get("CSSRule").cloned())?;
+    protos.insert(CSSKeyframeRule::NAME, o_csskeyframerule.clone());
+    ctors.insert(CSSKeyframeRule::NAME, o_csskeyframerule_ctor.clone());
+    def_accessor(ctx, &o_csskeyframerule, "keyText", Some(native(csskeyframerule_get_keytext::<H>)), Some(native(csskeyframerule_set_keytext::<H>)))?;
+    def_accessor(ctx, &o_csskeyframerule, "style", Some(native(csskeyframerule_get_style::<H>)), None)?;
+    ctx.register_global_property(js_string!("CSSKeyframeRule"), o_csskeyframerule_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
+    // CSSKeyframesRule
+    let o_csskeyframesrule = make_proto(ctx, "CSSKeyframesRule", protos.get("CSSRule").cloned())?;
+    let o_csskeyframesrule_ctor = make_constructor(ctx, "CSSKeyframesRule", illegal_constructor, 0, &o_csskeyframesrule, ctors.get("CSSRule").cloned())?;
+    protos.insert(CSSKeyframesRule::NAME, o_csskeyframesrule.clone());
+    ctors.insert(CSSKeyframesRule::NAME, o_csskeyframesrule_ctor.clone());
+    def_accessor(ctx, &o_csskeyframesrule, "name", Some(native(csskeyframesrule_get_name::<H>)), Some(native(csskeyframesrule_set_name::<H>)))?;
+    def_accessor(ctx, &o_csskeyframesrule, "cssRules", Some(native(csskeyframesrule_get_cssrules::<H>)), None)?;
+    def_accessor(ctx, &o_csskeyframesrule, "length", Some(native(csskeyframesrule_get_length::<H>)), None)?;
+    def_method(ctx, &o_csskeyframesrule, "appendRule", csskeyframesrule_appendrule::<H>, 1)?;
+    def_method(ctx, &o_csskeyframesrule, "deleteRule", csskeyframesrule_deleterule::<H>, 1)?;
+    def_method(ctx, &o_csskeyframesrule, "findRule", csskeyframesrule_findrule::<H>, 1)?;
+    def_array_methods(ctx, &o_csskeyframesrule, &["@@iterator"])?;
+    ctx.register_global_property(js_string!("CSSKeyframesRule"), o_csskeyframesrule_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
+    // CSSNamespaceRule
+    let o_cssnamespacerule = make_proto(ctx, "CSSNamespaceRule", protos.get("CSSRule").cloned())?;
+    let o_cssnamespacerule_ctor = make_constructor(ctx, "CSSNamespaceRule", illegal_constructor, 0, &o_cssnamespacerule, ctors.get("CSSRule").cloned())?;
+    protos.insert(CSSNamespaceRule::NAME, o_cssnamespacerule.clone());
+    ctors.insert(CSSNamespaceRule::NAME, o_cssnamespacerule_ctor.clone());
+    def_accessor(ctx, &o_cssnamespacerule, "namespaceURI", Some(native(cssnamespacerule_get_namespaceuri::<H>)), None)?;
+    def_accessor(ctx, &o_cssnamespacerule, "prefix", Some(native(cssnamespacerule_get_prefix::<H>)), None)?;
+    ctx.register_global_property(js_string!("CSSNamespaceRule"), o_cssnamespacerule_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
+    // CSSNestedDeclarations
+    let o_cssnesteddeclarations = make_proto(ctx, "CSSNestedDeclarations", protos.get("CSSRule").cloned())?;
+    let o_cssnesteddeclarations_ctor = make_constructor(ctx, "CSSNestedDeclarations", illegal_constructor, 0, &o_cssnesteddeclarations, ctors.get("CSSRule").cloned())?;
+    protos.insert(CSSNestedDeclarations::NAME, o_cssnesteddeclarations.clone());
+    ctors.insert(CSSNestedDeclarations::NAME, o_cssnesteddeclarations_ctor.clone());
+    def_accessor(ctx, &o_cssnesteddeclarations, "style", Some(native(cssnesteddeclarations_get_style::<H>)), None)?;
+    ctx.register_global_property(js_string!("CSSNestedDeclarations"), o_cssnesteddeclarations_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
+    // CSSStyleSheet
+    let o_cssstylesheet = make_proto(ctx, "CSSStyleSheet", protos.get("StyleSheet").cloned())?;
+    let o_cssstylesheet_ctor = make_constructor(ctx, "CSSStyleSheet", cssstylesheet_construct::<H>, 0, &o_cssstylesheet, ctors.get("StyleSheet").cloned())?;
+    protos.insert(CSSStyleSheet::NAME, o_cssstylesheet.clone());
+    ctors.insert(CSSStyleSheet::NAME, o_cssstylesheet_ctor.clone());
+    def_accessor(ctx, &o_cssstylesheet, "ownerRule", Some(native(cssstylesheet_get_ownerrule::<H>)), None)?;
+    def_accessor(ctx, &o_cssstylesheet, "cssRules", Some(native(cssstylesheet_get_cssrules::<H>)), None)?;
+    def_accessor(ctx, &o_cssstylesheet, "rules", Some(native(cssstylesheet_get_rules::<H>)), None)?;
+    def_method(ctx, &o_cssstylesheet, "insertRule", cssstylesheet_insertrule::<H>, 1)?;
+    def_method(ctx, &o_cssstylesheet, "deleteRule", cssstylesheet_deleterule::<H>, 1)?;
+    def_method(ctx, &o_cssstylesheet, "replace", cssstylesheet_replace::<H>, 1)?;
+    def_method(ctx, &o_cssstylesheet, "replaceSync", cssstylesheet_replacesync::<H>, 1)?;
+    def_method(ctx, &o_cssstylesheet, "addRule", cssstylesheet_addrule::<H>, 0)?;
+    def_method(ctx, &o_cssstylesheet, "removeRule", cssstylesheet_removerule::<H>, 0)?;
+    ctx.register_global_property(js_string!("CSSStyleSheet"), o_cssstylesheet_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
     // CustomEvent
     let o_customevent = make_proto(ctx, "CustomEvent", protos.get("Event").cloned())?;
     let o_customevent_ctor = make_constructor(ctx, "CustomEvent", customevent_construct::<H>, 1, &o_customevent, ctors.get("Event").cloned())?;
@@ -13086,6 +13858,35 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     def_accessor(ctx, &o_attr, "ownerElement", Some(native(attr_get_ownerelement::<H>)), None)?;
     def_accessor(ctx, &o_attr, "specified", Some(native(attr_get_specified::<H>)), None)?;
     ctx.register_global_property(js_string!("Attr"), o_attr_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
+    // CSSConditionRule
+    let o_cssconditionrule = make_proto(ctx, "CSSConditionRule", protos.get("CSSGroupingRule").cloned())?;
+    let o_cssconditionrule_ctor = make_constructor(ctx, "CSSConditionRule", illegal_constructor, 0, &o_cssconditionrule, ctors.get("CSSGroupingRule").cloned())?;
+    protos.insert(CSSConditionRule::NAME, o_cssconditionrule.clone());
+    ctors.insert(CSSConditionRule::NAME, o_cssconditionrule_ctor.clone());
+    def_accessor(ctx, &o_cssconditionrule, "conditionText", Some(native(cssconditionrule_get_conditiontext::<H>)), None)?;
+    ctx.register_global_property(js_string!("CSSConditionRule"), o_cssconditionrule_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
+    // CSSLayerBlockRule
+    let o_csslayerblockrule = make_proto(ctx, "CSSLayerBlockRule", protos.get("CSSGroupingRule").cloned())?;
+    let o_csslayerblockrule_ctor = make_constructor(ctx, "CSSLayerBlockRule", illegal_constructor, 0, &o_csslayerblockrule, ctors.get("CSSGroupingRule").cloned())?;
+    protos.insert(CSSLayerBlockRule::NAME, o_csslayerblockrule.clone());
+    ctors.insert(CSSLayerBlockRule::NAME, o_csslayerblockrule_ctor.clone());
+    def_accessor(ctx, &o_csslayerblockrule, "name", Some(native(csslayerblockrule_get_name::<H>)), None)?;
+    ctx.register_global_property(js_string!("CSSLayerBlockRule"), o_csslayerblockrule_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
+    // CSSStartingStyleRule
+    let o_cssstartingstylerule = make_proto(ctx, "CSSStartingStyleRule", protos.get("CSSGroupingRule").cloned())?;
+    let o_cssstartingstylerule_ctor = make_constructor(ctx, "CSSStartingStyleRule", illegal_constructor, 0, &o_cssstartingstylerule, ctors.get("CSSGroupingRule").cloned())?;
+    protos.insert(CSSStartingStyleRule::NAME, o_cssstartingstylerule.clone());
+    ctors.insert(CSSStartingStyleRule::NAME, o_cssstartingstylerule_ctor.clone());
+    ctx.register_global_property(js_string!("CSSStartingStyleRule"), o_cssstartingstylerule_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
+    // CSSStyleRule
+    let o_cssstylerule = make_proto(ctx, "CSSStyleRule", protos.get("CSSGroupingRule").cloned())?;
+    let o_cssstylerule_ctor = make_constructor(ctx, "CSSStyleRule", illegal_constructor, 0, &o_cssstylerule, ctors.get("CSSGroupingRule").cloned())?;
+    protos.insert(CSSStyleRule::NAME, o_cssstylerule.clone());
+    ctors.insert(CSSStyleRule::NAME, o_cssstylerule_ctor.clone());
+    def_accessor(ctx, &o_cssstylerule, "selectorText", Some(native(cssstylerule_get_selectortext::<H>)), Some(native(cssstylerule_set_selectortext::<H>)))?;
+    def_accessor(ctx, &o_cssstylerule, "style", Some(native(cssstylerule_get_style::<H>)), None)?;
+    def_forward(ctx, &o_cssstylerule, "style", "cssText")?;
+    ctx.register_global_property(js_string!("CSSStyleRule"), o_cssstylerule_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
     // CharacterData
     let o_characterdata = make_proto(ctx, "CharacterData", protos.get("Node").cloned())?;
     let o_characterdata_ctor = make_constructor(ctx, "CharacterData", illegal_constructor, 0, &o_characterdata, ctors.get("Node").cloned())?;
@@ -13149,7 +13950,9 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     def_accessor(ctx, &o_document, "visibilityState", Some(native(document_get_visibilitystate::<H>)), None)?;
     def_handler::<H>(ctx, &o_document, Document::NAME, "onreadystatechange", "readystatechange")?;
     def_handler::<H>(ctx, &o_document, Document::NAME, "onvisibilitychange", "visibilitychange")?;
+    def_accessor(ctx, &o_document, "styleSheets", Some(native(document_get_stylesheets::<H>)), None)?;
     def_accessor(ctx, &o_document, "activeElement", Some(native(document_get_activeelement::<H>)), None)?;
+    def_accessor(ctx, &o_document, "adoptedStyleSheets", Some(native(document_get_adoptedstylesheets::<H>)), Some(native(document_set_adoptedstylesheets::<H>)))?;
     def_accessor(ctx, &o_document, "children", Some(native(document_get_children::<H>)), None)?;
     def_accessor(ctx, &o_document, "firstElementChild", Some(native(document_get_firstelementchild::<H>)), None)?;
     def_accessor(ctx, &o_document, "lastElementChild", Some(native(document_get_lastelementchild::<H>)), None)?;
@@ -13531,6 +14334,26 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     protos.insert(XMLHttpRequestUpload::NAME, o_xmlhttprequestupload.clone());
     ctors.insert(XMLHttpRequestUpload::NAME, o_xmlhttprequestupload_ctor.clone());
     ctx.register_global_property(js_string!("XMLHttpRequestUpload"), o_xmlhttprequestupload_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
+    // CSSContainerRule
+    let o_csscontainerrule = make_proto(ctx, "CSSContainerRule", protos.get("CSSConditionRule").cloned())?;
+    let o_csscontainerrule_ctor = make_constructor(ctx, "CSSContainerRule", illegal_constructor, 0, &o_csscontainerrule, ctors.get("CSSConditionRule").cloned())?;
+    protos.insert(CSSContainerRule::NAME, o_csscontainerrule.clone());
+    ctors.insert(CSSContainerRule::NAME, o_csscontainerrule_ctor.clone());
+    ctx.register_global_property(js_string!("CSSContainerRule"), o_csscontainerrule_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
+    // CSSMediaRule
+    let o_cssmediarule = make_proto(ctx, "CSSMediaRule", protos.get("CSSConditionRule").cloned())?;
+    let o_cssmediarule_ctor = make_constructor(ctx, "CSSMediaRule", illegal_constructor, 0, &o_cssmediarule, ctors.get("CSSConditionRule").cloned())?;
+    protos.insert(CSSMediaRule::NAME, o_cssmediarule.clone());
+    ctors.insert(CSSMediaRule::NAME, o_cssmediarule_ctor.clone());
+    def_accessor(ctx, &o_cssmediarule, "media", Some(native(cssmediarule_get_media::<H>)), None)?;
+    def_forward(ctx, &o_cssmediarule, "media", "mediaText")?;
+    ctx.register_global_property(js_string!("CSSMediaRule"), o_cssmediarule_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
+    // CSSSupportsRule
+    let o_csssupportsrule = make_proto(ctx, "CSSSupportsRule", protos.get("CSSConditionRule").cloned())?;
+    let o_csssupportsrule_ctor = make_constructor(ctx, "CSSSupportsRule", illegal_constructor, 0, &o_csssupportsrule, ctors.get("CSSConditionRule").cloned())?;
+    protos.insert(CSSSupportsRule::NAME, o_csssupportsrule.clone());
+    ctors.insert(CSSSupportsRule::NAME, o_csssupportsrule_ctor.clone());
+    ctx.register_global_property(js_string!("CSSSupportsRule"), o_csssupportsrule_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
     // Comment
     let o_comment = make_proto(ctx, "Comment", protos.get("CharacterData").cloned())?;
     let o_comment_ctor = make_constructor(ctx, "Comment", comment_construct::<H>, 0, &o_comment, ctors.get("CharacterData").cloned())?;
@@ -13780,6 +14603,7 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     protos.insert(ProcessingInstruction::NAME, o_processinginstruction.clone());
     ctors.insert(ProcessingInstruction::NAME, o_processinginstruction_ctor.clone());
     def_accessor(ctx, &o_processinginstruction, "target", Some(native(processinginstruction_get_target::<H>)), None)?;
+    def_accessor(ctx, &o_processinginstruction, "sheet", Some(native(processinginstruction_get_sheet::<H>)), None)?;
     ctx.register_global_property(js_string!("ProcessingInstruction"), o_processinginstruction_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
     // SVGElement
     let o_svgelement = make_proto(ctx, "SVGElement", protos.get("Element").cloned())?;
@@ -13892,7 +14716,9 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     def_accessor(ctx, &o_shadowroot, "host", Some(native(shadowroot_get_host::<H>)), None)?;
     def_handler::<H>(ctx, &o_shadowroot, ShadowRoot::NAME, "onslotchange", "slotchange")?;
     def_accessor(ctx, &o_shadowroot, "innerHTML", Some(native(shadowroot_get_innerhtml::<H>)), Some(native(shadowroot_set_innerhtml::<H>)))?;
+    def_accessor(ctx, &o_shadowroot, "styleSheets", Some(native(shadowroot_get_stylesheets::<H>)), None)?;
     def_accessor(ctx, &o_shadowroot, "activeElement", Some(native(shadowroot_get_activeelement::<H>)), None)?;
+    def_accessor(ctx, &o_shadowroot, "adoptedStyleSheets", Some(native(shadowroot_get_adoptedstylesheets::<H>)), Some(native(shadowroot_set_adoptedstylesheets::<H>)))?;
     def_method(ctx, &o_shadowroot, "elementFromPoint", shadowroot_elementfrompoint::<H>, 2)?;
     ctx.register_global_property(js_string!("ShadowRoot"), o_shadowroot_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
     // Text
@@ -14357,6 +15183,7 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     def_mirror::<H>(ctx, &o_htmllinkelement, HTMLLinkElement::NAME, "charset", "charset", Mirror::Text { null_to_empty: false }, true)?;
     def_mirror::<H>(ctx, &o_htmllinkelement, HTMLLinkElement::NAME, "rev", "rev", Mirror::Text { null_to_empty: false }, true)?;
     def_mirror::<H>(ctx, &o_htmllinkelement, HTMLLinkElement::NAME, "target", "target", Mirror::Text { null_to_empty: false }, true)?;
+    def_accessor(ctx, &o_htmllinkelement, "sheet", Some(native(htmllinkelement_get_sheet::<H>)), None)?;
     ctx.register_global_property(js_string!("HTMLLinkElement"), o_htmllinkelement_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
     // HTMLMapElement
     let o_htmlmapelement = make_proto(ctx, "HTMLMapElement", protos.get("HTMLElement").cloned())?;
@@ -14628,8 +15455,10 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     let o_htmlstyleelement_ctor = make_constructor(ctx, "HTMLStyleElement", htmlstyleelement_construct::<H>, 0, &o_htmlstyleelement, ctors.get("HTMLElement").cloned())?;
     protos.insert(HTMLStyleElement::NAME, o_htmlstyleelement.clone());
     ctors.insert(HTMLStyleElement::NAME, o_htmlstyleelement_ctor.clone());
+    def_accessor(ctx, &o_htmlstyleelement, "disabled", Some(native(htmlstyleelement_get_disabled::<H>)), Some(native(htmlstyleelement_set_disabled::<H>)))?;
     def_mirror::<H>(ctx, &o_htmlstyleelement, HTMLStyleElement::NAME, "media", "media", Mirror::Text { null_to_empty: false }, true)?;
     def_mirror::<H>(ctx, &o_htmlstyleelement, HTMLStyleElement::NAME, "type", "type", Mirror::Text { null_to_empty: false }, true)?;
+    def_accessor(ctx, &o_htmlstyleelement, "sheet", Some(native(htmlstyleelement_get_sheet::<H>)), None)?;
     ctx.register_global_property(js_string!("HTMLStyleElement"), o_htmlstyleelement_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
     // HTMLTableCaptionElement
     let o_htmltablecaptionelement = make_proto(ctx, "HTMLTableCaptionElement", protos.get("HTMLElement").cloned())?;

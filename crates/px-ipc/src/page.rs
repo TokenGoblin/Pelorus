@@ -662,7 +662,8 @@ pub enum ReadAs {
 /// loaded it answers.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 pub enum Need {
-    /// The stylesheet at this address.
+    /// The stylesheet at this address. Answered with a [`ToPage::Head`] first, that says
+    /// where it was in the end and whether the page's scripts may read it.
     Sheet(UrlText),
     /// The picture.
     Picture(UrlText),

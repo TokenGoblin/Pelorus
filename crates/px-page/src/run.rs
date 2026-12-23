@@ -18,6 +18,7 @@ use px_script::{
 use px_websec::names::{LANGUAGE, USER_AGENT};
 
 use crate::live::Live;
+use crate::sheets;
 
 /// How many scripts of a page may go on for too long before no more are run. One that does
 /// is often a mistake that has nothing to do with the rest of the page.
@@ -303,6 +304,51 @@ impl Outside for Around {
                 (n, value, important)
             })
             .collect()
+    }
+
+    fn descriptors(&mut self, text: &str) -> Vec<(String, String, bool)> {
+        let all = px_css::rules::descriptors(text).into_iter();
+        all.map(|(name, value)| (name, value, false)).collect()
+    }
+
+    fn rules(&mut self, css: &str, base: &str) -> Vec<px_dom::rule::Rule> {
+        px_css::rules::rules_of(css, base)
+    }
+
+    fn media_queries(&mut self, text: &str) -> Vec<String> {
+        px_css::rules::media_of(text)
+    }
+
+    fn sheet(&mut self, node: NodeId) -> Option<px_script::SheetText> {
+        self.page(None, |p| {
+            let arena = p.doc.as_ref()?.arena.borrow();
+            sheets::sheet_of(&p.res, &arena, node)
+        })
+    }
+
+    fn sheets_in(&mut self, root: NodeId) -> Vec<NodeId> {
+        self.page(Vec::new(), |p| {
+            let doc = p.doc.as_ref().map(|d| d.arena.borrow());
+            doc.map_or_else(Vec::new, |d| sheets::sheets_in(&p.res, &d, root))
+        })
+    }
+
+    fn edit_sheet(&mut self, of: px_script::SheetOf, edit: px_script::Edit) {
+        self.page((), |p| {
+            if let Some(doc) = &mut p.doc {
+                doc.sheets.edit(&p.res, &doc.arena.borrow(), of, edit);
+                p.restyle();
+            }
+        });
+    }
+
+    fn adopt(&mut self, root: NodeId, sheets: Vec<u32>) {
+        self.page((), |p| {
+            if let Some(doc) = &mut p.doc {
+                doc.sheets.adopt(root, sheets);
+                p.restyle();
+            }
+        });
     }
 
     fn style_value(&mut self, text: &str, property: &str) -> (String, bool) {

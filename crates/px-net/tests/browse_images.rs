@@ -266,7 +266,7 @@ fn data_urls_are_decoded_without_a_request() {
     assert!(loader.image("data:text/html,<p>hi").is_err());
     assert!(loader.image("data:image/gif;base64,***").is_err());
 
-    assert_eq!(loader.stylesheet("data:text/css,p{}").unwrap(), b"p{}");
+    assert_eq!(loader.stylesheet("data:text/css,p{}").unwrap().body, b"p{}");
     assert!(loader.stylesheet("data:text/plain,p{}").is_err());
     assert_eq!(
         loader.font("data:font/ttf;base64,aGk=").unwrap().body,

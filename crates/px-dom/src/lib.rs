@@ -38,6 +38,7 @@ mod iter;
 mod make;
 mod node;
 mod range;
+pub mod rule;
 pub mod shadow;
 mod sink;
 mod snapshot;

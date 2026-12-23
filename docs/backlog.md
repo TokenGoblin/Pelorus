@@ -1897,7 +1897,12 @@ Ctrl+Shift+O, Ctrl+H; ADR 056). Not done:
 `px_script::dom`, `px_page::{live,run,load,acts}`, `px_shell::shell::going`. Not done, the
 ones that sites miss most first:
 
-- **The stylesheet objects, `<canvas>`**: step 12.
+- **`<canvas>`**: step 12.
+- Stylesheet objects (`px_script::dom::sheets`): the sheet behind an `@import` cannot be had
+  (`CSSImportRule.styleSheet`), `@page`, `@counter-style`, `@property` and the rest are plain
+  `CSSRule`s with a text, and fonts are only read. A property put into an array of adopted
+  sheets with `defineProperty` is not seen. A sheet that a script made stays for as long as
+  the page. A sheet of a file is never readable, as nobody says whose it is.
 - Custom elements (`px_script::dom::custom`): none that extend a built-in one (`is`), no
   `attachInternals`, and `adoptedCallback` is never called.
 - Shadow trees (`px_dom::shadow`): slots are filled by name only (no `slotAssignment`), a

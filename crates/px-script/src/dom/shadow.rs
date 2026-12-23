@@ -341,6 +341,11 @@ impl host::ShadowRootHost for Page {
         })
     }
 
+    fn style_sheets(&mut self, this: H<ShadowRoot>) -> R<H<host::StyleSheetList>> {
+        let id = self.node(this)?;
+        Ok(self.sheets_in(id))
+    }
+
     fn delegates_focus(&mut self, this: H<ShadowRoot>) -> R<bool> {
         Ok(self.shadow(this)?.1.delegates_focus)
     }

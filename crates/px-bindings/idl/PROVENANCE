@@ -41,7 +41,9 @@ Web Cryptography (w3c/webcrypto, 9c45cc567f6fc0f3c7f6c130b244015879926837) witho
 its ciphers, ReferrerPolicy of Referrer Policy (w3c/webappsec-referrer-policy,
 cc435b05ca4a94f7f1a139be5074b168d20014db), IdleDeadline and
 requestIdleCallback (w3c/requestidlecallback,
-728668f50210017872869e559dd59c8a75ef0122), and the
+728668f50210017872869e559dd59c8a75ef0122), the rules of sheets that CSS
+Conditional, Cascade, Animations, Fonts and Nesting describe, without what has no
+meaning here, and the
 members listed under "Chosen" below that stand in for ones cut elsewhere.
 
 The grammar the parser implements was checked against the WebIDL source,
@@ -96,6 +98,9 @@ Changed:
   * CSSStyleDeclaration has a named getter and setter in the place of an attribute
     for each CSS property.
   * Window's named getter answers with an element or a collection.
+  * `adoptedStyleSheets` is `any`: the engine layer makes the observable array.
+  * `CSSStyleProperties` is CSSStyleDeclaration, and CSSImportRule has no
+    `styleSheet`.
   * `BodyInit` has no stream in it, and `RequestInit` neither `window` nor
     `priority`.
   * FormData's `append` and `set` take a file or text by its type, where the

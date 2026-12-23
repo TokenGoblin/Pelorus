@@ -4,6 +4,7 @@ use px_dom::NodeId;
 
 use super::host::{self, CSSStyleDeclaration, MediaQueryList, rt};
 use super::node::length;
+use super::sheets::Part;
 use super::things::Thing;
 use super::{H, Kind, Page, R, dom, from_key, key};
 
@@ -12,6 +13,8 @@ use super::{H, Kind, Page, R, dom, from_key, key};
 enum From {
     /// The `style` attribute.
     Attribute(NodeId),
+    /// A rule of a stylesheet.
+    Rule(u32),
     Computed(NodeId),
 }
 
@@ -74,27 +77,42 @@ impl Page {
             Some(Kind::Style) => Ok(From::Attribute(self.node(this)?)),
             _ => match self.things.get(key(this)) {
                 Some(Thing::Computed(id)) => Ok(From::Computed(*id)),
+                Some(Thing::Css(Part::Style(id))) => Ok(From::Rule(*id)),
                 _ => Err(rt::HostError::Stale),
             },
         }
     }
 
-    fn style_text(&self, id: NodeId) -> String {
-        self.attribute_of(id, "style").unwrap_or_default()
-    }
-
-    fn style_attribute(&mut self, this: H<CSSStyleDeclaration>) -> R<NodeId> {
-        match self.style_from(this)? {
-            From::Attribute(id) => Ok(id),
-            From::Computed(_) => dom(
-                "NoModificationAllowedError",
-                "a computed style cannot be changed",
-            ),
+    /// The text of the declarations, for those that are written somewhere.
+    fn style_text(&self, from: From) -> String {
+        match from {
+            From::Attribute(id) => self.attribute_of(id, "style").unwrap_or_default(),
+            From::Rule(id) => self.rule_style(id).0,
+            From::Computed(_) => String::new(),
         }
     }
 
-    fn put_style(&mut self, id: NodeId, text: &str) -> R<()> {
-        self.put_attribute(id, px_dom::name_of("", None, "style"), text)
+    fn put_style(&mut self, from: From, text: &str) -> R<()> {
+        match from {
+            From::Attribute(id) => {
+                self.put_attribute(id, px_dom::name_of("", None, "style"), text)?;
+            }
+            From::Rule(id) => self.put_rule_style(id, text),
+            From::Computed(_) => {
+                let says = "a computed style cannot be changed";
+                return dom("NoModificationAllowedError", says);
+            }
+        }
+        Ok(())
+    }
+
+    /// The declarations that are written there: name, value, whether it is important.
+    fn declarations(&mut self, from: From) -> Vec<(String, String, bool)> {
+        let text = self.style_text(from);
+        match from {
+            From::Rule(id) if !self.rule_style(id).1 => self.outside.descriptors(&text),
+            _ => self.outside.style(&text),
+        }
     }
 
     fn style_set(
@@ -104,11 +122,18 @@ impl Page {
         value: &str,
         important: bool,
     ) -> R<()> {
-        let id = self.style_attribute(this)?;
+        let id = self.style_from(this)?;
+        if matches!(id, From::Computed(_)) {
+            return self.put_style(id, "");
+        }
         let text = self.style_text(id);
         if value.is_empty() {
             let without = self.outside.style_without(&text, property);
-            if self.attribute_of(id, "style").is_some() {
+            let is_there = match id {
+                From::Attribute(id) => self.attribute_of(id, "style").is_some(),
+                _ => without != text,
+            };
+            if is_there {
                 self.put_style(id, &without)?;
             }
             return Ok(());
@@ -122,8 +147,13 @@ impl Page {
 
     fn style_get(&mut self, this: H<CSSStyleDeclaration>, property: &str) -> R<(String, bool)> {
         Ok(match self.style_from(this)? {
-            From::Attribute(id) => {
-                let text = self.style_text(id);
+            From::Rule(id) if !self.rule_style(id).1 => {
+                let all = self.declarations(From::Rule(id)).into_iter();
+                let mut all = all.filter(|d| d.0.eq_ignore_ascii_case(property));
+                all.next().map(|d| (d.1, d.2)).unwrap_or_default()
+            }
+            from @ (From::Attribute(_) | From::Rule(_)) => {
+                let text = self.style_text(from);
                 self.outside.style_value(&text, property)
             }
             From::Computed(id) if self.is_shown(id) => (self.outside.computed(id, property), false),
@@ -147,12 +177,9 @@ fn known(property: String) -> String {
 
 impl host::CSSStyleDeclarationHost for Page {
     fn css_text(&mut self, this: H<CSSStyleDeclaration>) -> R<String> {
-        let From::Attribute(id) = self.style_from(this)? else {
-            return Ok(String::new());
-        };
-        let text = self.style_text(id);
+        let from = self.style_from(this)?;
         let mut out = Vec::new();
-        for (name, value, important) in self.outside.style(&text) {
+        for (name, value, important) in self.declarations(from) {
             let end = if important { " !important" } else { "" };
             out.push(format!("{name}: {value}{end};"));
         }
@@ -160,7 +187,7 @@ impl host::CSSStyleDeclarationHost for Page {
     }
 
     fn set_css_text(&mut self, this: H<CSSStyleDeclaration>, value: String) -> R<()> {
-        let id = self.style_attribute(this)?;
+        let id = self.style_from(this)?;
         self.put_style(id, &value)?;
         let tidy = self.css_text(this)?;
         self.put_style(id, &tidy)
@@ -168,22 +195,16 @@ impl host::CSSStyleDeclarationHost for Page {
 
     fn length(&mut self, this: H<CSSStyleDeclaration>) -> R<u32> {
         Ok(length(match self.style_from(this)? {
-            From::Attribute(id) => {
-                let text = self.style_text(id);
-                self.outside.style(&text).len()
-            }
             From::Computed(_) => self.outside.properties().len(),
+            from => self.declarations(from).len(),
         }))
     }
 
     fn item(&mut self, this: H<CSSStyleDeclaration>, index: u32) -> R<String> {
         let at = index as usize;
         let name = match self.style_from(this)? {
-            From::Attribute(id) => {
-                let text = self.style_text(id);
-                self.outside.style(&text).into_iter().nth(at).map(|d| d.0)
-            }
             From::Computed(_) => self.outside.properties().into_iter().nth(at),
+            from => self.declarations(from).into_iter().nth(at).map(|d| d.0),
         };
         Ok(name.unwrap_or_default())
     }
