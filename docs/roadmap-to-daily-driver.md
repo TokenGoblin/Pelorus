@@ -15,8 +15,9 @@ sent. Scripts run, change the page (ADR 059) and fetch data for it (ADR 060).
 
 In the shell today:
 
-- **Every change lays the whole page out again** (step 13), so pages that change a lot are
-  slow.
+- **Every change styles, lays out and draws the whole page again** (step 13). What text
+  measures is remembered, so a page of ten thousand elements takes about a tenth of a second;
+  one that changes many times a second is still slow.
 - **Cookies and history are remembered only if that is turned on.** Bookmarks are kept
   when they are made.
 - **The network has the user's full rights.** Pages are read and drawn in sandboxed

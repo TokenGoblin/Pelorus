@@ -65,7 +65,7 @@ use icu_segmenter::options::{LineBreakOptions, LineBreakStrictness, LineBreakWor
 use icu_segmenter::{GraphemeClusterSegmenter, LineSegmenter};
 
 /// CSS `line-break`.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum LineBreak {
     /// `auto`: this engine uses the `normal` rules.
     #[default]
@@ -81,7 +81,7 @@ pub enum LineBreak {
 }
 
 /// CSS `word-break`.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum WordBreak {
     /// `normal`.
     #[default]
@@ -95,7 +95,7 @@ pub enum WordBreak {
 }
 
 /// CSS `overflow-wrap` (and its `word-wrap` alias).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum OverflowWrap {
     /// `normal`: never break inside an unbreakable run.
     #[default]
@@ -107,7 +107,7 @@ pub enum OverflowWrap {
 }
 
 /// CSS `white-space` (the longhand-collapsed values).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum WhiteSpace {
     /// Collapse spaces and newlines, wrap.
     #[default]
@@ -125,7 +125,7 @@ pub enum WhiteSpace {
 }
 
 /// CSS `hyphens`.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Hyphens {
     /// Soft hyphens (U+00AD) are ignored.
     None,
@@ -136,7 +136,7 @@ pub enum Hyphens {
 }
 
 /// Everything that tailors line breaking.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Options {
     /// `line-break`.
     pub line_break: LineBreak,

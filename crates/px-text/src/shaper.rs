@@ -51,10 +51,11 @@
     clippy::panic
 )]
 
+use std::collections::HashMap;
 use std::fmt;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
-use harfrust::{Buffer, Language, ShapeOptions, ShaperFont, Tag};
+use harfrust::{Buffer, Language, ShapeOptions, ShapePlan, ShaperFont, Tag};
 
 /// Longest text run, in UTF-8 bytes, that [`Shaper::shape`] accepts.
 ///
@@ -68,6 +69,16 @@ pub const MAX_FEATURES: usize = 256;
 
 /// Largest font file [`HarfrustShaper::new`] accepts, in bytes.
 pub const MAX_FONT_BYTES: usize = 64 * 1024 * 1024;
+
+/// How much a font remembers of what it shaped, in bytes, for each script and direction.
+/// Twice that at most is held: what was not asked for since the last time it was full goes.
+const MAX_REMEMBERED: usize = 6 << 20;
+
+/// The longest text that is remembered, in bytes. A longer one is seldom asked for twice.
+const MAX_REMEMBERED_TEXT: usize = 4096;
+
+/// How many scripts and directions a font remembers something for.
+const MAX_KINDS: usize = 32;
 
 /// Why shaping did not produce a run.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -246,15 +257,51 @@ pub trait Shaper {
     ///
     /// Returns `Err` for runs and feature lists over the limits, and when the
     /// library gives up. Never panics, whatever the text or font bytes.
-    fn shape(&self, input: &ShapeInput<'_>) -> Result<ShapedRun, ShapeError>;
+    fn shape(&self, input: &ShapeInput<'_>) -> Result<Arc<ShapedRun>, ShapeError>;
 }
 
 /// [`Shaper`] over `harfrust`.
 ///
 /// Holds one parsed font. Cheap to clone (the font data is shared).
+///
+/// A page is laid out again and again with nearly the same words in it, so what was shaped
+/// without a language or features is remembered, up to a limit, and so is the plan for each
+/// script, which costs more than shaping a word.
 #[derive(Clone)]
 pub struct HarfrustShaper {
     font: skrifa::Font,
+    remembered: Arc<Mutex<Vec<Kind>>>,
+}
+
+/// What is remembered for one script and direction.
+struct Kind {
+    script: Script,
+    direction: Direction,
+    plan: Arc<ShapePlan>,
+    /// What was asked for since `old` was put aside, and how large that is.
+    new: HashMap<Box<str>, Arc<ShapedRun>>,
+    size: usize,
+    old: HashMap<Box<str>, Arc<ShapedRun>>,
+}
+
+impl Kind {
+    fn get(&mut self, text: &str) -> Option<Arc<ShapedRun>> {
+        if let Some(run) = self.new.get(text) {
+            return Some(Arc::clone(run));
+        }
+        let (text, run) = self.old.remove_entry(text)?;
+        self.put(text, Arc::clone(&run));
+        Some(run)
+    }
+
+    fn put(&mut self, text: Box<str>, run: Arc<ShapedRun>) {
+        self.size += text.len() + size_of_val(run.glyphs.as_slice()) + 128;
+        self.new.insert(text, run);
+        if self.size > MAX_REMEMBERED {
+            self.old = std::mem::take(&mut self.new);
+            self.size = 0;
+        }
+    }
 }
 
 impl fmt::Debug for HarfrustShaper {
@@ -282,7 +329,10 @@ impl HarfrustShaper {
         if font.units_per_em() == 0 {
             return Err(ShapeError::InvalidFont);
         }
-        Ok(HarfrustShaper { font })
+        Ok(HarfrustShaper {
+            font,
+            remembered: Arc::default(),
+        })
     }
 }
 
@@ -291,7 +341,74 @@ impl Shaper for HarfrustShaper {
         self.font.units_per_em()
     }
 
-    fn shape(&self, input: &ShapeInput<'_>) -> Result<ShapedRun, ShapeError> {
+    fn shape(&self, input: &ShapeInput<'_>) -> Result<Arc<ShapedRun>, ShapeError> {
+        if input.language.is_some() || !input.features.is_empty() {
+            return self.shape_with(input, None).map(Arc::new);
+        }
+        let is = |k: &Kind| (k.script, k.direction) == (input.script, input.direction);
+        let known = {
+            let mut all = self
+                .remembered
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            let kind = all.iter_mut().find(|k| is(k));
+            match kind {
+                Some(kind) => match kind.get(input.text) {
+                    Some(run) => return Ok(run),
+                    None => Some(Arc::clone(&kind.plan)),
+                },
+                None => None,
+            }
+        };
+        let plan = known.unwrap_or_else(|| {
+            Arc::new(ShapePlan::new(
+                &self.font,
+                input.direction.into(),
+                harfrust::Script::from_iso15924_tag(Tag::new(&input.script.0)),
+                None,
+                &[],
+            ))
+        });
+        let run = Arc::new(self.shape_with(input, Some(&plan))?);
+        let mut all = self
+            .remembered
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if !all.iter().any(is) && all.len() < MAX_KINDS {
+            all.push(Kind {
+                script: input.script,
+                direction: input.direction,
+                plan,
+                new: HashMap::new(),
+                size: 0,
+                old: HashMap::new(),
+            });
+        }
+        if input.text.len() <= MAX_REMEMBERED_TEXT
+            && let Some(kind) = all.iter_mut().find(|k| is(k))
+        {
+            kind.put(input.text.into(), Arc::clone(&run));
+        }
+        Ok(run)
+    }
+}
+
+impl From<Direction> for harfrust::Direction {
+    fn from(d: Direction) -> harfrust::Direction {
+        match d {
+            Direction::LeftToRight => harfrust::Direction::LeftToRight,
+            Direction::RightToLeft => harfrust::Direction::RightToLeft,
+        }
+    }
+}
+
+impl HarfrustShaper {
+    /// Shape a run, with the plan for it if that is known.
+    fn shape_with(
+        &self,
+        input: &ShapeInput<'_>,
+        plan: Option<&ShapePlan>,
+    ) -> Result<ShapedRun, ShapeError> {
         if input.text.len() > MAX_RUN_BYTES {
             return Err(ShapeError::RunTooLarge);
         }
@@ -310,10 +427,7 @@ impl Shaper for HarfrustShaper {
 
         let mut buffer = Buffer::new();
         buffer.push_str(input.text);
-        buffer.set_direction(match direction {
-            Direction::LeftToRight => harfrust::Direction::LeftToRight,
-            Direction::RightToLeft => harfrust::Direction::RightToLeft,
-        });
+        buffer.set_direction(direction.into());
         buffer.set_script(harfrust::Script::from_iso15924_tag(Tag::new(
             &input.script.0,
         )));
@@ -334,7 +448,7 @@ impl Shaper for HarfrustShaper {
         harfrust::shape(
             &shaper_font,
             &mut buffer,
-            ShapeOptions::new().features(&features),
+            ShapeOptions::new().features(&features).plan(plan),
         )
         .map_err(|_| ShapeError::Rejected)?;
         if !buffer.allocation_successful() {

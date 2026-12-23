@@ -49,7 +49,7 @@ fn face(bytes: &'static [u8]) -> Face {
 }
 
 impl Face {
-    fn shape(&self, text: &str, script: Script, dir: Direction) -> ShapedRun {
+    fn shape(&self, text: &str, script: Script, dir: Direction) -> std::sync::Arc<ShapedRun> {
         self.shaper
             .shape(&ShapeInput {
                 text,

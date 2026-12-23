@@ -37,6 +37,7 @@
 
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 
 pub use px_css::font_face::FaceStyle;
@@ -190,6 +191,18 @@ struct Generics {
     asked: [bool; 6],
 }
 
+/// Goes up when a character may be in another face than before.
+static CHANGES: AtomicU64 = AtomicU64::new(0);
+
+/// A number that is another one once this machine's fonts are others.
+pub(crate) fn changes() -> u64 {
+    CHANGES.load(Ordering::Relaxed)
+}
+
+fn changed() {
+    CHANGES.fetch_add(1, Ordering::Relaxed);
+}
+
 fn system_generics() -> &'static RwLock<Generics> {
     static G: std::sync::OnceLock<RwLock<Generics>> = std::sync::OnceLock::new();
     G.get_or_init(RwLock::default)
@@ -198,6 +211,7 @@ fn system_generics() -> &'static RwLock<Generics> {
 /// Have the faces of a generic family brought by `source` when a page first uses it, for
 /// a process that has to ask another for them.
 pub fn set_system_source(source: Option<Box<GenericSource>>) {
+    changed();
     if let Ok(mut g) = system_generics().write() {
         *g = Generics {
             source,
@@ -209,6 +223,7 @@ pub fn set_system_source(source: Option<Box<GenericSource>>) {
 /// Make `family` resolve to these faces for every page (the family found on this
 /// machine, chosen by the browser binary at startup). None at all removes it.
 pub fn set_system_family(family: GenericFamily, faces: Vec<GenericFace>) {
+    changed();
     if let Ok(mut g) = system_generics().write()
         && let Some(slot) = g.faces.get_mut(generic_index(family))
     {
@@ -293,6 +308,7 @@ fn others() -> &'static Mutex<Others> {
 /// ones have: the other fonts of this machine, for the browser binary. With none set,
 /// which is how every test and the render corpus run, there is nowhere.
 pub fn set_fallback(find: Option<Box<Fallback>>) {
+    changed();
     if let Ok(mut o) = others().lock() {
         *o = Others {
             find,
