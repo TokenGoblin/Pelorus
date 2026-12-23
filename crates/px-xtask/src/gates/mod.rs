@@ -24,6 +24,7 @@ pub mod sandbox;
 pub mod sanitizers;
 pub mod script;
 pub mod setup_build_python;
+pub mod start;
 pub mod structure;
 pub mod style;
 pub mod suites;
@@ -170,6 +171,11 @@ pub static GATES: &[GateSpec] = &[
         name: "setup-build-python",
         about: "TOOL: build the pinned Python venv stylo's build.rs needs; prints the interpreter path (ADR 023)",
         run: setup_build_python::run,
+    },
+    GateSpec {
+        name: "start",
+        about: "TOOL: build the browser and open its window: start [--private] [address ...]",
+        run: start::run,
     },
     GateSpec {
         name: "structure",

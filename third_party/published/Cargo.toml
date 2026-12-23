@@ -1,0 +1,20 @@
+# The crates that we keep a copy of, as their makers publish them. Nobody builds this. It is
+# here because a crate in a folder is known to no list of security problems: `cargo xtask
+# supply-chain` asks about these in place of the copies (ADR 070). The versions have to be
+# those of the copies.
+[package]
+name = "px-published"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[lib]
+path = "lib.rs"
+
+[dependencies]
+boa_ast = "=0.22.0"
+boa_engine = { version = "=0.22.0", default-features = false, features = ["annex-b"] }
+boa_gc = "=0.22.0"
+boa_parser = "=0.22.0"
+
+[workspace]

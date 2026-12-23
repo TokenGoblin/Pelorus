@@ -5,6 +5,7 @@
 //! cargo deny       licence and advisory policy
 //! cargo vet        audit coverage, importing Mozilla's and Google's sets
 //! cargo auditable  SBOM embedded in the shipped artifact, asserted present
+//! copies           what `third_party` holds is asked about as it was published
 //! unsafe audit     dependency-tree unsafe count against a committed baseline
 //! ```
 //!
@@ -73,6 +74,40 @@ pub fn locate_binary(dir: &Path, stem: &str) -> Option<PathBuf> {
         .find(|p| p.is_file())
 }
 
+/// Where our copies of other people's crates are, and the manifest that names them as their
+/// makers publish them (ADR 070).
+const COPIES: &str = "third_party";
+const PUBLISHED: &str = "third_party/published";
+
+/// The value of the first `key = "value"` line of a manifest or a lock file's entry.
+fn value<'a>(text: &'a str, key: &str) -> Option<&'a str> {
+    text.lines().find_map(|l| {
+        let (k, v) = l.split_once('=')?;
+        (k.trim() == key).then(|| v.trim().trim_matches('"'))
+    })
+}
+
+/// Each copy has to be there as published, in the same version: advisories are asked for by
+/// that name and version, and never for a crate in a folder.
+pub fn check_copies(manifests: &[(String, String)], published_lock: &str) -> Vec<String> {
+    let known: Vec<&str> = published_lock.split("[[package]]").skip(1).collect();
+    let is_known = |name: &str, version: &str| {
+        known.iter().any(|p| {
+            value(p, "name") == Some(name)
+                && value(p, "version") == Some(version)
+                && value(p, "source").is_some_and(|s| s.starts_with("registry+"))
+        })
+    };
+    manifests
+        .iter()
+        .filter_map(|(dir, text)| {
+            let (name, version) = (value(text, "name")?, value(text, "version")?);
+            (!is_known(name, version))
+                .then(|| format!("{dir} is {name} {version}, which {PUBLISHED} does not name"))
+        })
+        .collect()
+}
+
 // ---------------------------------------------------------------------------
 // Steps that run tools
 
@@ -99,6 +134,51 @@ fn cargo_ok(root: &Path, args: &[&str], target_dir: Option<&str>) -> bool {
         c.env("CARGO_TARGET_DIR", t);
     }
     c.status().map(|s| s.success()).unwrap_or(false)
+}
+
+/// The manifests of the copies, by the folder that each is in.
+fn copies(root: &Path) -> std::io::Result<Vec<(String, String)>> {
+    let mut all = Vec::new();
+    for entry in std::fs::read_dir(root.join(COPIES))? {
+        let dir = entry?.path();
+        let manifest = dir.join("Cargo.toml");
+        if manifest.is_file() && dir != root.join(PUBLISHED) {
+            let text = std::fs::read_to_string(manifest)?;
+            all.push((dir.to_string_lossy().into_owned(), text));
+        }
+    }
+    all.sort();
+    Ok(all)
+}
+
+/// Ask about the copies as they were published.
+fn copies_step(g: &mut Gate, root: &Path) {
+    let lock = std::fs::read_to_string(root.join(PUBLISHED).join("Cargo.lock"));
+    match (copies(root), lock) {
+        (Ok(all), Ok(lock)) if !all.is_empty() => {
+            check_copies(&all, &lock)
+                .into_iter()
+                .for_each(|f| g.fail(f));
+        }
+        _ => g.fail(format!(
+            "{COPIES} or the lock file of {PUBLISHED} cannot be read"
+        )),
+    }
+    g.info("cargo deny check advisories, for what our copies are copies of");
+    let manifest = format!("{PUBLISHED}/Cargo.toml");
+    let args = [
+        "deny",
+        "--manifest-path",
+        &manifest,
+        "--config",
+        "deny.toml",
+        "--locked",
+        "check",
+        "advisories",
+    ];
+    if !cargo_ok(root, &args, None) {
+        g.fail("something is known of a crate that we have a copy of");
+    }
 }
 
 fn sbom_step(g: &mut Gate, root: &Path) {
@@ -164,6 +244,7 @@ pub fn run(g: &mut Gate, root: &Path, _args: &[String]) {
         if !cargo_ok(root, &["deny", "check"], None) {
             g.fail("cargo deny found policy violations");
         }
+        copies_step(g, root);
     }
 
     if need(g, "cargo-vet", "cargo install --locked cargo-vet") {
@@ -195,6 +276,22 @@ mod tests {
         assert!(!has_sbom(b"\x7fELF no section here"));
         assert!(!has_sbom(b""));
         assert!(!has_sbom(b"dep-v"));
+    }
+
+    #[test]
+    fn a_copy_is_asked_about_as_it_was_published() {
+        let lock = "version = 4\n\n[[package]]\nname = \"a\"\nversion = \"1.2.3\"\n\
+                    source = \"registry+https://example\"\n\n[[package]]\nname = \"b\"\n\
+                    version = \"1.0.0\"\n";
+        let copy = |name: &str, version: &str| {
+            let text = format!("[package]\nname = \"{name}\"\nversion = \"{version}\"\n");
+            check_copies(&[("d".to_owned(), text)], lock).len()
+        };
+        assert_eq!(copy("a", "1.2.3"), 0);
+        // Another version, one that is in a folder there too, and one that is not there.
+        assert_eq!(copy("a", "1.2.4"), 1);
+        assert_eq!(copy("b", "1.0.0"), 1);
+        assert_eq!(copy("c", "1.0.0"), 1);
     }
 
     #[test]

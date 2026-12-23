@@ -52,11 +52,27 @@ Estimates by the maintainers, not measurements; a phase is only closed when its 
 ## Status
 
 **What is left before it is an everyday browser, in order:
-[`docs/roadmap-to-daily-driver.md`](docs/roadmap-to-daily-driver.md).** The shell
-(`cargo run --release -p px-shell -- https://example.com`) opens real pages and draws
-HTML and CSS, runs the pages' scripts, and fills in and sends forms. Each site is read in a
-sandboxed process of its own; the network is not in one yet. Cookies are forgotten when the window closes unless the switch in Settings
-is turned on, and the file they are then kept in is not encrypted yet.
+[`docs/roadmap-to-daily-driver.md`](docs/roadmap-to-daily-driver.md).** It opens real pages,
+draws them, runs their scripts, and fills in and sends forms. Each site is read in a
+sandboxed process of its own, and the network in another. Cookies are forgotten when the
+window closes unless the switch in Settings is turned on, and the file they are then kept in
+is not encrypted yet.
+
+### Trying it
+
+There is nothing to download before Phase 20: it is built from this source. It takes
+[Git](https://git-scm.com), [Rust](https://rustup.rs) (on Windows with the C++ build tools
+that its installer offers) and [Python](https://www.python.org) 3.11 or newer, which only the
+build uses.
+
+```
+git clone https://github.com/TokenGoblin/Pelorus.git
+cd Pelorus
+cargo xtask start https://example.com
+```
+
+The first time takes a while. After `git pull`, the last line builds what is new and opens
+the window again. `--private` before the address keeps no cookies, history or settings on the computer.
 
 The rest of this section was written at Phase 6 and describes that point.
 
