@@ -9,6 +9,7 @@ use std::rc::Rc;
 
 use px_dom::form::Flaw;
 use px_dom::{Arena, NodeId};
+use px_script::canvas::{Bits, Drawing, Easel, Ink, Measured, Outline, Step, What, Words};
 use px_script::{
     Boxed, Edit, Held, Holds, Host, HostOptions, Outcome, Outside, PageOptions, SheetOf, SheetText,
     Sight,
@@ -18,6 +19,9 @@ pub struct Around {
     arena: Rc<RefCell<Arena>>,
     focused: Option<NodeId>,
     held: HashMap<(NodeId, Holds), Held>,
+    /// The canvases: how large each is, and what is drawn on it.
+    boards: HashMap<NodeId, (u32, u32)>,
+    drawn: Rc<RefCell<Vec<String>>>,
 }
 
 fn simple(arena: &Arena, id: NodeId, one: &str) -> bool {
@@ -37,6 +41,120 @@ fn simple(arena: &Arena, id: NodeId, one: &str) -> bool {
         return class.split(' ').any(|x| x == c);
     }
     one == "*" || node.element_name().is_some_and(|n| *n.local == *one)
+}
+
+/// Canvases with nothing to be seen on them: what is drawn is written down.
+impl Easel for Around {
+    fn new_board(&mut self, node: NodeId, size: (u32, u32), opaque: bool) {
+        self.boards.insert(node, size);
+        let line = format!(
+            "new {}x{}{}",
+            size.0,
+            size.1,
+            if opaque { " solid" } else { "" }
+        );
+        self.drawn.borrow_mut().push(line);
+    }
+    fn drop_board(&mut self, node: NodeId) {
+        self.boards.remove(&node);
+    }
+    fn draw(&mut self, _: NodeId, d: &Drawing) {
+        let what = match &d.what {
+            What::Shape(o) => {
+                let pen = o.pen.as_ref().map(|p| format!(" pen {}", p.width));
+                format!("{}{}", steps(o), pen.unwrap_or_default())
+            }
+            What::Clear(o) => format!("clear {}", steps(o)),
+            What::Words { words, at, .. } => {
+                format!(
+                    "words {:?} in {} at {},{}",
+                    words.text, words.font, at.0, at.1
+                )
+            }
+            What::Picture { from, to, .. } => format!("picture {from:?} {to:?}"),
+        };
+        let ink = match &d.ink {
+            Ink::Color(c) => format!("{c:?}"),
+            Ink::Tile { .. } => "tile".to_owned(),
+            other => format!("{other:?}"),
+        };
+        let how = format!("{what} with {ink} {} {}", d.alpha, d.op);
+        self.drawn.borrow_mut().push(how);
+    }
+    fn redrawn(&mut self) {}
+    fn read_board(&mut self, _: NodeId, _: (i32, i32), size: (u32, u32)) -> Option<Vec<u8>> {
+        Some(vec![7; size.0 as usize * size.1 as usize * 4])
+    }
+    fn write_board(
+        &mut self,
+        _: NodeId,
+        at: (i32, i32),
+        width: u32,
+        pixels: &[u8],
+        part: [u32; 4],
+    ) {
+        let n = pixels.len();
+        let line = format!("put {n} bytes at {at:?} in rows of {width}, {part:?}");
+        self.drawn.borrow_mut().push(line);
+    }
+    fn board_file(&mut self, _: NodeId, size: (u32, u32)) -> Option<Vec<u8>> {
+        (size.0 * size.1 > 0).then(|| b"PNG".to_vec())
+    }
+    /// A picture is of another site when its address says so.
+    fn bits(&mut self, node: NodeId) -> Option<Bits> {
+        let arena = self.arena.borrow();
+        let clean = arena
+            .attribute(node, "src")
+            .is_none_or(|s| !s.contains("//"));
+        Some(Bits {
+            size: self.boards.get(&node).copied().unwrap_or((40, 20)),
+            clean,
+            of: Rc::new(()),
+        })
+    }
+    fn holds(&mut self, o: &Outline, at: (f64, f64)) -> bool {
+        o.steps.contains(&Step::Move(at))
+    }
+    fn measure(&mut self, words: &Words) -> Measured {
+        let width = words.text.chars().count() as f64 * 10.;
+        Measured {
+            width,
+            ascent: 8.,
+            descent: 2.,
+            ink: [-1., 7., width - 1., 1.],
+            size: 10.,
+        }
+    }
+    fn color(&mut self, text: &str) -> Option<[u8; 4]> {
+        Some(match text {
+            "red" => [255, 0, 0, 255],
+            "#00f" => [0, 0, 255, 255],
+            "thin" => [0, 0, 0, 51],
+            _ => return None,
+        })
+    }
+    fn svg_path(&mut self, text: &str) -> Vec<Step> {
+        if text == "M1 2" {
+            return vec![Step::Move((1., 2.))];
+        }
+        Vec::new()
+    }
+}
+
+fn steps(o: &Outline) -> String {
+    let [a, b, c, d, e, f] = o.matrix;
+    let to = |(x, y): (f64, f64)| {
+        let at = (a * x + c * y + e, b * x + d * y + f);
+        format!("{},{}", at.0.round(), at.1.round())
+    };
+    let one = |s: &Step| match *s {
+        Step::Move(p) => format!("M{}", to(p)),
+        Step::Line(p) => format!("L{}", to(p)),
+        Step::Curve(_, _, p) => format!("C{}", to(p)),
+        Step::Close => "Z".to_owned(),
+    };
+    let all: Vec<String> = o.steps.iter().map(one).collect();
+    all.join(" ")
 }
 
 impl Outside for Around {
@@ -196,17 +314,21 @@ impl Outside for Around {
 pub struct Page {
     pub host: Host,
     pub arena: Rc<RefCell<Arena>>,
+    pub drawn: Rc<RefCell<Vec<String>>>,
 }
 
 #[cfg(test)]
 impl Page {
     pub fn new(html: &str) -> Page {
         let arena = Rc::new(RefCell::new(px_dom::parse(html).arena));
+        let drawn = Rc::default();
         let mut host = Host::with_options(HostOptions::new(1)).expect("a host");
         let outside = Around {
             arena: Rc::clone(&arena),
             focused: None,
             held: HashMap::new(),
+            boards: HashMap::new(),
+            drawn: Rc::clone(&drawn),
         };
         host.open(PageOptions {
             arena: Rc::clone(&arena),
@@ -221,7 +343,7 @@ impl Page {
             stores: Some(px_script::Stores::default()),
         })
         .expect("a page");
-        Page { host, arena }
+        Page { host, arena, drawn }
     }
 
     pub fn run(&mut self, js: &str) -> String {

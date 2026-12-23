@@ -13,10 +13,10 @@ pub fn p(x: Q, y: Q) -> P {
 }
 
 impl P {
-    pub fn add(self, o: P) -> P {
+    pub(crate) fn add(self, o: P) -> P {
         p(self.x + o.x, self.y + o.y)
     }
-    pub fn sub(self, o: P) -> P {
+    pub(crate) fn sub(self, o: P) -> P {
         p(self.x - o.x, self.y - o.y)
     }
     pub fn scale(self, k: Q) -> P {

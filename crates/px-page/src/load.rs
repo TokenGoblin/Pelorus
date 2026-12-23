@@ -120,7 +120,8 @@ enum What {
     /// A stylesheet, and where it was in the end and whether script may read it.
     Sheet(String, Option<(String, bool)>),
     Script(Wanted),
-    Picture(String),
+    /// A picture, and whether script may read it.
+    Picture(String, bool),
     Font(String),
     /// What a script asked for, by its number, and what is known of the answer.
     Data(u32, Option<Head>),
@@ -135,7 +136,7 @@ impl What {
             What::Kept => 2 * MAX_ENCODED,
             What::Sheet(..) => MAX_SHEET_BYTES,
             What::Script(_) | What::Module(..) => MAX_SCRIPT_BYTES,
-            What::Picture(_) => MAX_PICTURE_BYTES,
+            What::Picture(..) => MAX_PICTURE_BYTES,
             What::Font(_) => MAX_FONT_BYTES,
             What::Data(..) => MAX_DATA_BYTES,
         }
@@ -575,7 +576,7 @@ impl Load {
             What::Base | What::Policy | What::Cookies | What::Kept => (None, None, true),
             What::Sheet(..) => (Some(RequestKind::Style), None, true),
             What::Script(w) => (Some(RequestKind::Script), w.nonce.as_deref(), w.parsed),
-            What::Picture(_) => (Some(RequestKind::Image), None, true),
+            What::Picture(..) => (Some(RequestKind::Image), None, true),
             What::Font(_) => (Some(RequestKind::Font), None, true),
             What::Data(..) => (Some(RequestKind::Fetch), None, false),
             What::Module(i, _) if i.json => (Some(RequestKind::Fetch), None, false),
@@ -724,8 +725,11 @@ impl Load {
                 let said = said.map(|b| Rc::from(decode_html(&b, None)));
                 self.files.insert(w, Some(said));
             }
-            (What::Picture(key), said) => {
+            (What::Picture(key, own), said) => {
                 let picture = said.and_then(|b| images::decode_with_vector(&b));
+                if own {
+                    live.res.own_pictures.insert(key.clone());
+                }
                 self.keep(key, picture, live);
                 if self.stage == Stage::Whole || cx.scripts.is_some() {
                     cx.live.restyle();
@@ -779,6 +783,7 @@ impl Load {
             self.pixels <= images::MAX_TOTAL_BYTES
         });
         let Some((image, vector)) = picture else {
+            live.res.lost_pictures.insert(key.clone());
             self.lost.insert(key);
             return;
         };
@@ -838,7 +843,7 @@ impl Load {
                     // What scripts wait for is nothing the page waits for.
                     let waits = self.is_waiting(|w| match w {
                         What::Data(..) | What::Module(..) => false,
-                        What::Picture(key) => !self.unhurried.contains(key),
+                        What::Picture(key, _) => !self.unhurried.contains(key),
                         _ => true,
                     });
                     let frames = cx.live.frames_old || cx.live.frames.are_awaited();
@@ -1075,6 +1080,10 @@ impl Load {
             && let What::Sheet(_, from) = &mut w.what
         {
             *from = Some((head.url.into_string(), head.seen == Seen::Own));
+        } else if let Some(w) = self.waiting.get_mut(&need)
+            && let What::Picture(_, own) = &mut w.what
+        {
+            *own = head.seen == Seen::Own;
         }
     }
 
@@ -1392,9 +1401,13 @@ impl Load {
             return;
         }
         let url = UrlText::new(key.clone()).ok();
-        let what = What::Picture(key.clone());
+        let what = What::Picture(key.clone(), false);
         if !url.is_some_and(|u| self.need(what, Need::Picture(u), cx)) {
+            cx.live.res.lost_pictures.insert(key.clone());
             self.lost.insert(key);
+            if self.stage == Stage::Whole {
+                cx.live.restyle();
+            }
         }
     }
 

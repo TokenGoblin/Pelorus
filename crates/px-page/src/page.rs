@@ -163,6 +163,8 @@ pub struct Laid {
     made: HashSet<px_dom::NodeId>,
     /// All of it, for a page whose scripts may ask.
     pub(crate) kept: Option<Kept>,
+    /// What its canvases show.
+    boards: HashMap<px_dom::NodeId, Arc<px_paint::ImageData>>,
     /// What its style was worked out with, for the next time.
     pub(crate) engine: Engine,
 }
@@ -199,6 +201,8 @@ pub struct Use<'a> {
     pub now: Option<f64>,
     /// What its scripts play on its elements.
     pub played: &'a [px_css::scripted::Scripted],
+    /// What its canvases show.
+    pub boards: &'a [(px_dom::NodeId, Arc<px_paint::ImageData>)],
 }
 
 pub(crate) fn attr<'a>(node: &'a px_dom::Node, local: &str) -> Option<&'a str> {
@@ -227,6 +231,10 @@ pub struct Resources {
     /// Decoded pictures by key (see [`Resources::key`]): what the image loader
     /// fetched and `px-image` decoded. A picture that failed is simply absent.
     pub images: HashMap<String, Arc<px_paint::ImageData>>,
+    /// The keys of those that will not come.
+    pub lost_pictures: HashSet<String>,
+    /// The keys of those that the page's scripts may read.
+    pub own_pictures: HashSet<String>,
     /// For a key in `images` that is an SVG: its document, which paint renders
     /// again at the size the picture is drawn (ADR 051).
     pub vectors: HashMap<String, Arc<px_image::svg::Document>>,
@@ -297,6 +305,12 @@ impl Resources {
     /// Whether the scripts of the page may read the stylesheet that goes by `key`.
     pub(crate) fn is_own(&self, key: &str) -> bool {
         self.came_from.get(key).is_some_and(|c| c.1)
+    }
+
+    /// Whether the scripts of the page may read the pixels of the picture that goes by
+    /// `key`. One that is written into its address is the page's own.
+    pub(crate) fn is_own_picture(&self, key: &str) -> bool {
+        px_websec::data_url::is_data_url(key) || self.own_pictures.contains(key)
     }
 
     /// The text of a stylesheet that another one imports from this address.
@@ -738,6 +752,7 @@ fn layout_inner(
             lazy,
         } = image_tables(&arena, &style_root, page, width * 100 / zoom, doc.scripting);
         images.zoom = zoom;
+        images.elements.extend(used.boards.iter().cloned());
         if zoom != 100 {
             for s in sizes.values_mut() {
                 let at = |v: u32| (u64::from(v) * u64::from(zoom) / 100).max(1);
@@ -843,6 +858,7 @@ fn layout_inner(
         made,
         kept: (used.asked || !lazy.is_empty()).then(|| Kept::new(style_root, arena, tree)),
         lazy,
+        boards: used.boards.iter().cloned().collect(),
         engine,
     })
 }
@@ -851,6 +867,32 @@ fn layout_inner(
 pub(crate) fn is_picture(node: &px_dom::Node) -> bool {
     node.element_name().is_some_and(|q| &*q.local == "img")
         || px_dom::form::kind_of(node) == Some(px_dom::form::Kind::Image)
+}
+
+/// An element that shows a picture: also a video, whose poster it is.
+fn shows_picture(node: &px_dom::Node) -> bool {
+    is_picture(node) || node.is_html("video")
+}
+
+/// The size a canvas or a video is laid out by when there is no picture to go by: what
+/// its attributes say (HTML, "attributes for embedded content and images"), else 300 by
+/// 150.
+fn stated_size(arena: &px_dom::Arena, id: px_dom::NodeId) -> (u32, u32) {
+    let stated = |name: &str| {
+        let text = arena.attribute(id, name)?.trim_start();
+        let digits = text.strip_prefix('+').unwrap_or(text);
+        let end = digits.find(|c: char| !c.is_ascii_digit());
+        digits.get(..end.unwrap_or(digits.len()))?.parse().ok()
+    };
+    let (w, h): (Option<u32>, Option<u32>) = (stated("width"), stated("height"));
+    match (w, h) {
+        (Some(w), Some(h)) => (w, h),
+        // Of a canvas each counts alone; a video has a shape only with both.
+        (w, h) if arena.get(id).is_some_and(|n| n.is_html("canvas")) => {
+            (w.unwrap_or(300), h.unwrap_or(150))
+        }
+        _ => (300, 150),
+    }
 }
 
 /// The distinct `background-image` and `mask-image` URLs the styled document uses, in document
@@ -916,13 +958,22 @@ fn image_tables(
         set.elements.insert(item.node, item.image);
     }
     for id in arena.descendants(arena.document()) {
-        if arena.get(id).is_none_or(|n| !is_picture(n)) {
+        let Some(node) = arena.get(id) else { continue };
+        if node.is_html("canvas") || node.is_html("video") {
+            sizes.insert(id, stated_size(arena, id));
+        }
+        if !shows_picture(node) {
             continue;
         }
         let keys: Vec<String> = crate::images::candidates(arena, id, width)
             .into_iter()
             .filter_map(|raw| res.key(&raw))
             .collect();
+        // One that is on its way has its room already, and one that nothing is said in the
+        // place of has a box all the same (HTML section 15.4.2).
+        if node.is_html("img") && !is_told_in_words(node, &keys, res) {
+            sizes.insert(id, (0, 0));
+        }
         if let Some(best) = keys.first().filter(|k| !res.images.contains_key(*k)) {
             if may_wait && crate::images::is_lazy(arena, id) {
                 lazy.push((id, best.clone()));
@@ -968,6 +1019,11 @@ fn image_tables(
     }
 }
 
+/// Whether an `<img>` shows what is written in its place.
+fn is_told_in_words(img: &px_dom::Node, keys: &[String], res: &Resources) -> bool {
+    img.attribute("alt").is_some() && keys.first().is_none_or(|k| res.lost_pictures.contains(k))
+}
+
 /// The images a page asks for, as keys (see [`Resources::key`]) in request
 /// order: each `<img>`'s preferred candidate, then each `background-image`
 /// URL, de-duplicated and capped (see [`crate::images::Wanted`]). Needs the
@@ -994,7 +1050,7 @@ pub(crate) fn plan_of(doc: &Document, res: &Resources) -> (Vec<String>, Vec<Font
     }
     let mut wanted = crate::images::Wanted::default();
     for id in arena.descendants(arena.document()) {
-        let is_img = arena.get(id).is_some_and(is_picture);
+        let is_img = arena.get(id).is_some_and(shows_picture);
         if is_img
             && !(doc.scripting && crate::images::is_lazy(arena, id))
             && let Some(key) = crate::images::candidates(arena, id, crate::images::PLAN_WIDTH)
@@ -1031,6 +1087,28 @@ fn view_size(w: i32, h: i32) -> LogicalSize {
 }
 
 impl Laid {
+    /// Show something else on a canvas. Whether that could be done: not when it is another
+    /// size than it was, or showed nothing.
+    pub(crate) fn show_board(
+        &mut self,
+        node: px_dom::NodeId,
+        now: &Arc<px_paint::ImageData>,
+    ) -> bool {
+        let Some(had) = self.boards.get_mut(&node) else {
+            return !self.parents.contains_key(&node);
+        };
+        if (had.width, had.height) != (now.width, now.height) {
+            return false;
+        }
+        for shown in &mut self.scene.list.images {
+            if Arc::ptr_eq(shown, had) {
+                *shown = Arc::clone(now);
+            }
+        }
+        *had = Arc::clone(now);
+        true
+    }
+
     /// Where the page's links are, bottom first.
     #[must_use]
     pub fn links(&self) -> Vec<LinkBox> {

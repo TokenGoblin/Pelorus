@@ -425,3 +425,55 @@ fn whoever_has_a_character_is_asked_in_order() {
     assert_eq!(names(700), want(700));
     assert!(sys.having('\u{2606}', 400, false).is_empty());
 }
+
+/// Counts what a scan reads of files that are mostly outlines.
+struct Counting<'a>(&'a FakeFs, std::rc::Rc<std::cell::Cell<u64>>);
+
+struct CountingFile(Box<dyn FontFile>, std::rc::Rc<std::cell::Cell<u64>>);
+
+impl DirReader for Counting<'_> {
+    fn list_dir(&self, dir: &Path) -> io::Result<Vec<String>> {
+        self.0.list_dir(dir)
+    }
+    fn metadata(&self, path: &Path) -> io::Result<Meta> {
+        self.0.metadata(path)
+    }
+    fn read_bytes(&self, _: &Path, _: u64) -> io::Result<Vec<u8>> {
+        panic!("a scan reads no whole file")
+    }
+    fn open(&self, path: &Path) -> io::Result<Box<dyn FontFile>> {
+        Ok(Box::new(CountingFile(self.0.open(path)?, self.1.clone())))
+    }
+}
+
+impl FontFile for CountingFile {
+    fn read_at(&mut self, offset: u64, len: usize) -> io::Result<Vec<u8>> {
+        let got = self.0.read_at(offset, len)?;
+        self.1.set(self.1.get() + got.len() as u64);
+        Ok(got)
+    }
+}
+
+#[test]
+fn a_scan_reads_the_tables_it_needs_and_not_the_outlines() {
+    let whole = crate::registry::NOTO_SANS_BYTES;
+    let mut fs = FakeFs::new();
+    fs.file("/fonts/a.ttf", whole.to_vec());
+    let read = std::rc::Rc::new(std::cell::Cell::new(0));
+    let roots = [PathBuf::from("/fonts")];
+    let s = SystemFonts::scan(&Counting(&fs, read.clone()), &roots, &ScanLimits::default());
+    let face = s.lookup("Noto Sans", 400, false).unwrap();
+    // The same as the whole file says.
+    let (_, info) = parse_faces(whole).remove(0);
+    assert_eq!((&face.family, face.weight), (&info.family, info.weight));
+    assert!(face.covers == info.covers && face.covers.has('\u{e9}'));
+    let len = whole.len() as u64;
+    assert!(read.get() * 4 < len, "read {} of {len}", read.get());
+
+    // What is left to read bounds it.
+    let limits = ScanLimits {
+        max_total_bytes: 3000,
+        ..ScanLimits::default()
+    };
+    assert!(SystemFonts::scan(&fs, &roots, &limits).is_empty());
+}

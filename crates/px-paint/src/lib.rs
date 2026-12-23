@@ -7,6 +7,7 @@
 //! software rasterizer and the PNG encoder are separate modules added in their own
 //! commits; see docs/build-spec.md section 9 and this crate's CLAUDE.md.
 
+pub mod board;
 mod border;
 pub mod build;
 pub mod control;

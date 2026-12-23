@@ -768,7 +768,7 @@ fn lay_out(
                     // A replaced element with a picture (an `<img>`): its size
                     // comes from the picture and its attributes, not from the
                     // containing block (§10.3.2, §10.6.2; crate::replaced).
-                    let replaced_size = arena.get(node).and_then(|n| {
+                    let replaced_size = arena.get(node).and_then(|_| {
                         let wb = inline_bounds(
                             &style,
                             containing,
@@ -781,7 +781,6 @@ fn lay_out(
                         );
                         crate::replaced::used_size(&crate::replaced::Inputs {
                             node_id: node,
-                            node: n,
                             style: &style,
                             containing,
                             unsized_container: false,
@@ -3683,7 +3682,7 @@ fn intrinsic_walk(
                 // is (not) inside it. A width that is a percentage of the box being
                 // measured says nothing about how wide it would like to be, and that it
                 // can shrink to nothing (CSS Sizing 3, sections 5.2.1 and 5.2.2).
-                if let Some(arena_node) = arena.get(node) {
+                if arena.get(node).is_some() {
                     let around = (
                         edges.border.inline_sum() + edges.padding.inline_sum(),
                         edges.border.block_sum() + edges.padding.block_sum(),
@@ -3696,7 +3695,6 @@ fn intrinsic_walk(
                         let tall = block_bounds(&style, None, around.1);
                         crate::replaced::used_size(&crate::replaced::Inputs {
                             node_id: node,
-                            node: arena_node,
                             style: &style,
                             containing: Au(0),
                             unsized_container,

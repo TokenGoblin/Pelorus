@@ -1607,12 +1607,17 @@ pub static INTERFACES: &[Interface] = &[
     Interface { name: "CSSRule", chain: &["CSSRule"] },
     Interface { name: "CSSRuleList", chain: &["CSSRuleList"] },
     Interface { name: "CSSStyleDeclaration", chain: &["CSSStyleDeclaration"] },
+    Interface { name: "CanvasGradient", chain: &["CanvasGradient"] },
+    Interface { name: "CanvasPattern", chain: &["CanvasPattern"] },
+    Interface { name: "CanvasRenderingContext2D", chain: &["CanvasRenderingContext2D"] },
     Interface { name: "CountQueuingStrategy", chain: &["CountQueuingStrategy"] },
     Interface { name: "Crypto", chain: &["Crypto"] },
     Interface { name: "CryptoKey", chain: &["CryptoKey"] },
     Interface { name: "CustomElementRegistry", chain: &["CustomElementRegistry"] },
     Interface { name: "DOMImplementation", chain: &["DOMImplementation"] },
+    Interface { name: "DOMMatrixReadOnly", chain: &["DOMMatrixReadOnly"] },
     Interface { name: "DOMParser", chain: &["DOMParser"] },
+    Interface { name: "DOMPointReadOnly", chain: &["DOMPointReadOnly"] },
     Interface { name: "DOMRectList", chain: &["DOMRectList"] },
     Interface { name: "DOMRectReadOnly", chain: &["DOMRectReadOnly"] },
     Interface { name: "DOMStringMap", chain: &["DOMStringMap"] },
@@ -1627,6 +1632,7 @@ pub static INTERFACES: &[Interface] = &[
     Interface { name: "Headers", chain: &["Headers"] },
     Interface { name: "History", chain: &["History"] },
     Interface { name: "IdleDeadline", chain: &["IdleDeadline"] },
+    Interface { name: "ImageData", chain: &["ImageData"] },
     Interface { name: "IntersectionObserver", chain: &["IntersectionObserver"] },
     Interface { name: "IntersectionObserverEntry", chain: &["IntersectionObserverEntry"] },
     Interface { name: "Location", chain: &["Location"] },
@@ -1640,6 +1646,7 @@ pub static INTERFACES: &[Interface] = &[
     Interface { name: "Navigator", chain: &["Navigator"] },
     Interface { name: "NodeIterator", chain: &["NodeIterator"] },
     Interface { name: "NodeList", chain: &["NodeList"] },
+    Interface { name: "Path2D", chain: &["Path2D"] },
     Interface { name: "PerformanceEntry", chain: &["PerformanceEntry"] },
     Interface { name: "PerformanceNavigation", chain: &["PerformanceNavigation"] },
     Interface { name: "PerformanceObserver", chain: &["PerformanceObserver"] },
@@ -1666,6 +1673,7 @@ pub static INTERFACES: &[Interface] = &[
     Interface { name: "TextDecoderStream", chain: &["TextDecoderStream"] },
     Interface { name: "TextEncoder", chain: &["TextEncoder"] },
     Interface { name: "TextEncoderStream", chain: &["TextEncoderStream"] },
+    Interface { name: "TextMetrics", chain: &["TextMetrics"] },
     Interface { name: "TransformStream", chain: &["TransformStream"] },
     Interface { name: "TransformStreamDefaultController", chain: &["TransformStreamDefaultController"] },
     Interface { name: "TreeWalker", chain: &["TreeWalker"] },
@@ -1695,6 +1703,8 @@ pub static INTERFACES: &[Interface] = &[
     Interface { name: "CSSStyleSheet", chain: &["CSSStyleSheet", "StyleSheet"] },
     Interface { name: "CommandEvent", chain: &["CommandEvent", "Event"] },
     Interface { name: "CustomEvent", chain: &["CustomEvent", "Event"] },
+    Interface { name: "DOMMatrix", chain: &["DOMMatrix", "DOMMatrixReadOnly"] },
+    Interface { name: "DOMPoint", chain: &["DOMPoint", "DOMPointReadOnly"] },
     Interface { name: "DOMRect", chain: &["DOMRect", "DOMRectReadOnly"] },
     Interface { name: "DocumentTimeline", chain: &["DocumentTimeline", "AnimationTimeline"] },
     Interface { name: "ErrorEvent", chain: &["ErrorEvent", "Event"] },
@@ -1837,7 +1847,7 @@ pub static UNSUPPORTED: &[&str] = &[
 
 /// Everything the glue needs from the embedder: all the host traits, what
 /// runs script, and the questions a handle cannot answer for itself.
-pub trait ScriptHost: AbortControllerHost + AbstractRangeHost + AnimationEffectHost + AnimationTimelineHost + BarPropHost + BlobHost + ByteLengthQueuingStrategyHost + CSSHost + CSSRuleHost + CSSRuleListHost + CSSStyleDeclarationHost + CountQueuingStrategyHost + CryptoHost + CryptoKeyHost + CustomElementRegistryHost + DOMImplementationHost + DOMParserHost + DOMRectListHost + DOMRectReadOnlyHost + DOMStringMapHost + DOMTokenListHost + EventHost + EventTargetHost + FontFaceHost + FormDataHost + FramedLocationHost + FramedWindowHost + HTMLCollectionHost + HeadersHost + HistoryHost + IdleDeadlineHost + IntersectionObserverHost + IntersectionObserverEntryHost + LocationHost + MediaListHost + MessageChannelHost + MimeTypeHost + MimeTypeArrayHost + MutationObserverHost + MutationRecordHost + NamedNodeMapHost + NavigatorHost + NodeIteratorHost + NodeListHost + PerformanceEntryHost + PerformanceNavigationHost + PerformanceObserverHost + PerformanceObserverEntryListHost + PerformanceTimingHost + PluginHost + PluginArrayHost + ReadableByteStreamControllerHost + ReadableStreamHost + ReadableStreamDefaultControllerHost + ReadableStreamDefaultReaderHost + RequestHost + ResizeObserverHost + ResizeObserverEntryHost + ResizeObserverSizeHost + ResponseHost + ScreenHost + SelectionHost + StorageHost + StyleSheetHost + StyleSheetListHost + SubtleCryptoHost + TextDecoderHost + TextDecoderStreamHost + TextEncoderHost + TextEncoderStreamHost + TransformStreamHost + TransformStreamDefaultControllerHost + TreeWalkerHost + URLHost + URLSearchParamsHost + ValidityStateHost + WritableStreamHost + WritableStreamDefaultControllerHost + WritableStreamDefaultWriterHost + XMLSerializerHost + XPathEvaluatorHost + XPathExpressionHost + XPathResultHost + ConsoleHost + AbortSignalHost + AnimationHost + AnimationEventHost + AnimationPlaybackEventHost + BeforeUnloadEventHost + CSSFontFaceRuleHost + CSSGroupingRuleHost + CSSImportRuleHost + CSSKeyframeRuleHost + CSSKeyframesRuleHost + CSSNamespaceRuleHost + CSSNestedDeclarationsHost + CSSStyleSheetHost + CommandEventHost + CustomEventHost + DOMRectHost + DocumentTimelineHost + ErrorEventHost + FileHost + FileReaderHost + FontFaceSetHost + HTMLFormControlsCollectionHost + HTMLOptionsCollectionHost + HashChangeEventHost + KeyframeEffectHost + MediaQueryListHost + MediaQueryListEventHost + MessageEventHost + MessagePortHost + NodeHost + NodeRangeHost + PageTransitionEventHost + PerformanceHost + PerformanceMarkHost + PerformanceMeasureHost + PerformanceNavigationTimingHost + PopStateEventHost + ProgressEventHost + PromiseRejectionEventHost + RadioNodeListHost + StorageEventHost + SubmitEventHost + ToggleEventHost + TransitionEventHost + UIEventHost + VisualViewportHost + WindowHost + XMLHttpRequestEventTargetHost + AttrHost + CSSConditionRuleHost + CSSLayerBlockRuleHost + CSSStartingStyleRuleHost + CSSStyleRuleHost + CharacterDataHost + CompositionEventHost + DocumentHost + DocumentFragmentHost + DocumentTypeHost + ElementHost + FocusEventHost + InputEventHost + KeyboardEventHost + MouseEventHost + RangeHost + XMLHttpRequestHost + XMLHttpRequestUploadHost + CSSContainerRuleHost + CSSMediaRuleHost + CSSSupportsRuleHost + CommentHost + HTMLElementHost + MathMLElementHost + PointerEventHost + ProcessingInstructionHost + SVGElementHost + ShadowRootHost + TextHost + WheelEventHost + XMLDocumentHost + CDATASectionHost + HTMLAnchorElementHost + HTMLAreaElementHost + HTMLBRElementHost + HTMLBaseElementHost + HTMLBodyElementHost + HTMLButtonElementHost + HTMLCanvasElementHost + HTMLDListElementHost + HTMLDataElementHost + HTMLDataListElementHost + HTMLDetailsElementHost + HTMLDialogElementHost + HTMLDirectoryElementHost + HTMLDivElementHost + HTMLEmbedElementHost + HTMLFieldSetElementHost + HTMLFontElementHost + HTMLFormElementHost + HTMLHRElementHost + HTMLHeadElementHost + HTMLHeadingElementHost + HTMLHtmlElementHost + HTMLIFrameElementHost + HTMLImageElementHost + HTMLInputElementHost + HTMLLIElementHost + HTMLLabelElementHost + HTMLLegendElementHost + HTMLLinkElementHost + HTMLMapElementHost + HTMLMediaElementHost + HTMLMenuElementHost + HTMLMetaElementHost + HTMLMeterElementHost + HTMLModElementHost + HTMLOListElementHost + HTMLObjectElementHost + HTMLOptGroupElementHost + HTMLOptionElementHost + HTMLOutputElementHost + HTMLParagraphElementHost + HTMLParamElementHost + HTMLPictureElementHost + HTMLPreElementHost + HTMLProgressElementHost + HTMLQuoteElementHost + HTMLScriptElementHost + HTMLSelectElementHost + HTMLSlotElementHost + HTMLSourceElementHost + HTMLSpanElementHost + HTMLStyleElementHost + HTMLTableCaptionElementHost + HTMLTableCellElementHost + HTMLTableColElementHost + HTMLTableElementHost + HTMLTableRowElementHost + HTMLTableSectionElementHost + HTMLTemplateElementHost + HTMLTextAreaElementHost + HTMLTimeElementHost + HTMLTitleElementHost + HTMLUListElementHost + HTMLUnknownElementHost + HTMLAudioElementHost + HTMLVideoElementHost + AudioHost + ImageHost + OptionHost + Sized + 'static {
+pub trait ScriptHost: AbortControllerHost + AbstractRangeHost + AnimationEffectHost + AnimationTimelineHost + BarPropHost + BlobHost + ByteLengthQueuingStrategyHost + CSSHost + CSSRuleHost + CSSRuleListHost + CSSStyleDeclarationHost + CanvasGradientHost + CanvasPatternHost + CanvasRenderingContext2DHost + CountQueuingStrategyHost + CryptoHost + CryptoKeyHost + CustomElementRegistryHost + DOMImplementationHost + DOMMatrixReadOnlyHost + DOMParserHost + DOMPointReadOnlyHost + DOMRectListHost + DOMRectReadOnlyHost + DOMStringMapHost + DOMTokenListHost + EventHost + EventTargetHost + FontFaceHost + FormDataHost + FramedLocationHost + FramedWindowHost + HTMLCollectionHost + HeadersHost + HistoryHost + IdleDeadlineHost + ImageDataHost + IntersectionObserverHost + IntersectionObserverEntryHost + LocationHost + MediaListHost + MessageChannelHost + MimeTypeHost + MimeTypeArrayHost + MutationObserverHost + MutationRecordHost + NamedNodeMapHost + NavigatorHost + NodeIteratorHost + NodeListHost + Path2DHost + PerformanceEntryHost + PerformanceNavigationHost + PerformanceObserverHost + PerformanceObserverEntryListHost + PerformanceTimingHost + PluginHost + PluginArrayHost + ReadableByteStreamControllerHost + ReadableStreamHost + ReadableStreamDefaultControllerHost + ReadableStreamDefaultReaderHost + RequestHost + ResizeObserverHost + ResizeObserverEntryHost + ResizeObserverSizeHost + ResponseHost + ScreenHost + SelectionHost + StorageHost + StyleSheetHost + StyleSheetListHost + SubtleCryptoHost + TextDecoderHost + TextDecoderStreamHost + TextEncoderHost + TextEncoderStreamHost + TextMetricsHost + TransformStreamHost + TransformStreamDefaultControllerHost + TreeWalkerHost + URLHost + URLSearchParamsHost + ValidityStateHost + WritableStreamHost + WritableStreamDefaultControllerHost + WritableStreamDefaultWriterHost + XMLSerializerHost + XPathEvaluatorHost + XPathExpressionHost + XPathResultHost + ConsoleHost + AbortSignalHost + AnimationHost + AnimationEventHost + AnimationPlaybackEventHost + BeforeUnloadEventHost + CSSFontFaceRuleHost + CSSGroupingRuleHost + CSSImportRuleHost + CSSKeyframeRuleHost + CSSKeyframesRuleHost + CSSNamespaceRuleHost + CSSNestedDeclarationsHost + CSSStyleSheetHost + CommandEventHost + CustomEventHost + DOMMatrixHost + DOMPointHost + DOMRectHost + DocumentTimelineHost + ErrorEventHost + FileHost + FileReaderHost + FontFaceSetHost + HTMLFormControlsCollectionHost + HTMLOptionsCollectionHost + HashChangeEventHost + KeyframeEffectHost + MediaQueryListHost + MediaQueryListEventHost + MessageEventHost + MessagePortHost + NodeHost + NodeRangeHost + PageTransitionEventHost + PerformanceHost + PerformanceMarkHost + PerformanceMeasureHost + PerformanceNavigationTimingHost + PopStateEventHost + ProgressEventHost + PromiseRejectionEventHost + RadioNodeListHost + StorageEventHost + SubmitEventHost + ToggleEventHost + TransitionEventHost + UIEventHost + VisualViewportHost + WindowHost + XMLHttpRequestEventTargetHost + AttrHost + CSSConditionRuleHost + CSSLayerBlockRuleHost + CSSStartingStyleRuleHost + CSSStyleRuleHost + CharacterDataHost + CompositionEventHost + DocumentHost + DocumentFragmentHost + DocumentTypeHost + ElementHost + FocusEventHost + InputEventHost + KeyboardEventHost + MouseEventHost + RangeHost + XMLHttpRequestHost + XMLHttpRequestUploadHost + CSSContainerRuleHost + CSSMediaRuleHost + CSSSupportsRuleHost + CommentHost + HTMLElementHost + MathMLElementHost + PointerEventHost + ProcessingInstructionHost + SVGElementHost + ShadowRootHost + TextHost + WheelEventHost + XMLDocumentHost + CDATASectionHost + HTMLAnchorElementHost + HTMLAreaElementHost + HTMLBRElementHost + HTMLBaseElementHost + HTMLBodyElementHost + HTMLButtonElementHost + HTMLCanvasElementHost + HTMLDListElementHost + HTMLDataElementHost + HTMLDataListElementHost + HTMLDetailsElementHost + HTMLDialogElementHost + HTMLDirectoryElementHost + HTMLDivElementHost + HTMLEmbedElementHost + HTMLFieldSetElementHost + HTMLFontElementHost + HTMLFormElementHost + HTMLHRElementHost + HTMLHeadElementHost + HTMLHeadingElementHost + HTMLHtmlElementHost + HTMLIFrameElementHost + HTMLImageElementHost + HTMLInputElementHost + HTMLLIElementHost + HTMLLabelElementHost + HTMLLegendElementHost + HTMLLinkElementHost + HTMLMapElementHost + HTMLMediaElementHost + HTMLMenuElementHost + HTMLMetaElementHost + HTMLMeterElementHost + HTMLModElementHost + HTMLOListElementHost + HTMLObjectElementHost + HTMLOptGroupElementHost + HTMLOptionElementHost + HTMLOutputElementHost + HTMLParagraphElementHost + HTMLParamElementHost + HTMLPictureElementHost + HTMLPreElementHost + HTMLProgressElementHost + HTMLQuoteElementHost + HTMLScriptElementHost + HTMLSelectElementHost + HTMLSlotElementHost + HTMLSourceElementHost + HTMLSpanElementHost + HTMLStyleElementHost + HTMLTableCaptionElementHost + HTMLTableCellElementHost + HTMLTableColElementHost + HTMLTableElementHost + HTMLTableRowElementHost + HTMLTableSectionElementHost + HTMLTemplateElementHost + HTMLTextAreaElementHost + HTMLTimeElementHost + HTMLTitleElementHost + HTMLUListElementHost + HTMLUnknownElementHost + HTMLAudioElementHost + HTMLVideoElementHost + AudioHost + ImageHost + OptionHost + Sized + 'static {
     /// The most derived interface of the object `index`/`generation`, when it
     /// is more specific than the static type of the place it was returned
     /// from (a `Node` that is an `Element`). It must name `static_interface`
@@ -1907,6 +1917,24 @@ pub trait ScriptHost: AbortControllerHost + AbstractRangeHost + AnimationEffectH
     fn bytelengthqueuingstrategy_get_size(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<ByteLengthQueuingStrategy>) -> JsResult<JsValue>;
     /// The supported property names of a `CSSStyleDeclaration`, which also say what it has.
     fn cssstyledeclaration_supported_names(&mut self, this: rt::Handle<CSSStyleDeclaration>) -> rt::HostResult<::std::vec::Vec<DOMString>>;
+    fn canvaspattern_settransform(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<CanvasPattern>, transform: JsValue) -> JsResult<()>;
+    fn canvasrenderingcontext2d_get_strokestyle(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<CanvasRenderingContext2D>) -> JsResult<JsValue>;
+    fn canvasrenderingcontext2d_set_strokestyle(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<CanvasRenderingContext2D>, value: JsValue) -> JsResult<()>;
+    fn canvasrenderingcontext2d_get_fillstyle(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<CanvasRenderingContext2D>) -> JsResult<JsValue>;
+    fn canvasrenderingcontext2d_set_fillstyle(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<CanvasRenderingContext2D>, value: JsValue) -> JsResult<()>;
+    fn canvasrenderingcontext2d_getcontextattributes(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<CanvasRenderingContext2D>) -> JsResult<JsValue>;
+    fn canvasrenderingcontext2d_settransform(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<CanvasRenderingContext2D>, matrix: ::std::vec::Vec<JsValue>) -> JsResult<()>;
+    fn canvasrenderingcontext2d_createpattern(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<CanvasRenderingContext2D>, image: JsValue, repetition: DOMString) -> JsResult<JsValue>;
+    fn canvasrenderingcontext2d_fill(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<CanvasRenderingContext2D>, path: JsValue, fill_rule: JsValue) -> JsResult<()>;
+    fn canvasrenderingcontext2d_stroke(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<CanvasRenderingContext2D>, path: JsValue) -> JsResult<()>;
+    fn canvasrenderingcontext2d_clip(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<CanvasRenderingContext2D>, path: JsValue, fill_rule: JsValue) -> JsResult<()>;
+    fn canvasrenderingcontext2d_ispointinpath(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<CanvasRenderingContext2D>, data: ::std::vec::Vec<JsValue>) -> JsResult<bool>;
+    fn canvasrenderingcontext2d_ispointinstroke(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<CanvasRenderingContext2D>, data: ::std::vec::Vec<JsValue>) -> JsResult<bool>;
+    fn canvasrenderingcontext2d_drawimage(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<CanvasRenderingContext2D>, image: JsValue, at: ::std::vec::Vec<f64>) -> JsResult<()>;
+    fn canvasrenderingcontext2d_createimagedata(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<CanvasRenderingContext2D>, sw: JsValue, sh: JsValue) -> JsResult<JsValue>;
+    fn canvasrenderingcontext2d_getimagedata(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<CanvasRenderingContext2D>, sx: i32, sy: i32, sw: i32, sh: i32, settings: JsValue) -> JsResult<JsValue>;
+    fn canvasrenderingcontext2d_putimagedata(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<CanvasRenderingContext2D>, image_data: rt::Handle<ImageData>, at: ::std::vec::Vec<i32>) -> JsResult<()>;
+    fn canvasrenderingcontext2d_roundrect(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<CanvasRenderingContext2D>, x: f64, y: f64, w: f64, h: f64, radii: JsValue) -> JsResult<()>;
     fn countqueuingstrategy_get_size(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<CountQueuingStrategy>) -> JsResult<JsValue>;
     fn crypto_get_subtle(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<Crypto>) -> JsResult<JsValue>;
     fn crypto_getrandomvalues(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<Crypto>, array: JsValue) -> JsResult<JsValue>;
@@ -1916,6 +1944,14 @@ pub trait ScriptHost: AbortControllerHost + AbstractRangeHost + AnimationEffectH
     fn customelementregistry_get(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<CustomElementRegistry>, name: DOMString) -> JsResult<JsValue>;
     fn customelementregistry_getname(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<CustomElementRegistry>, constructor: JsValue) -> JsResult<::std::option::Option<DOMString>>;
     fn customelementregistry_whendefined(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<CustomElementRegistry>, name: DOMString) -> JsResult<JsValue>;
+    fn dommatrixreadonly_construct(ctx: &mut Context, host: &Rc<RefCell<Self>>, init: JsValue) -> JsResult<rt::Handle<DOMMatrixReadOnly>>;
+    fn dommatrixreadonly_frommatrix(ctx: &mut Context, host: &Rc<RefCell<Self>>, other: JsValue) -> JsResult<JsValue>;
+    fn dommatrixreadonly_multiply(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<DOMMatrixReadOnly>, other: JsValue) -> JsResult<JsValue>;
+    fn dommatrixreadonly_transformpoint(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<DOMMatrixReadOnly>, point: JsValue) -> JsResult<JsValue>;
+    fn dommatrixreadonly_tofloat32array(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<DOMMatrixReadOnly>) -> JsResult<JsValue>;
+    fn dommatrixreadonly_tofloat64array(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<DOMMatrixReadOnly>) -> JsResult<JsValue>;
+    fn dompointreadonly_frompoint(ctx: &mut Context, host: &Rc<RefCell<Self>>, other: JsValue) -> JsResult<JsValue>;
+    fn dompointreadonly_matrixtransform(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<DOMPointReadOnly>, matrix: JsValue) -> JsResult<JsValue>;
     /// The supported property names of a `DOMStringMap`, which also say what it has.
     fn domstringmap_supported_names(&mut self, this: rt::Handle<DOMStringMap>) -> rt::HostResult<::std::vec::Vec<DOMString>>;
     fn eventtarget_dispatchevent(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<EventTarget>, event: rt::Handle<Event>) -> JsResult<bool>;
@@ -1926,12 +1962,17 @@ pub trait ScriptHost: AbortControllerHost + AbstractRangeHost + AnimationEffectH
     fn htmlcollection_supported_names(&mut self, this: rt::Handle<HTMLCollection>) -> rt::HostResult<::std::vec::Vec<DOMString>>;
     fn history_pushstate(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<History>, data: JsValue, unused: DOMString, url: ::std::option::Option<USVString>) -> JsResult<()>;
     fn history_replacestate(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<History>, data: JsValue, unused: DOMString, url: ::std::option::Option<USVString>) -> JsResult<()>;
+    fn imagedata_construct(ctx: &mut Context, host: &Rc<RefCell<Self>>, data: ::std::vec::Vec<JsValue>) -> JsResult<rt::Handle<ImageData>>;
+    fn imagedata_get_data(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<ImageData>) -> JsResult<JsValue>;
     /// The supported property names of a `MimeTypeArray`.
     fn mimetypearray_supported_names(&mut self, this: rt::Handle<MimeTypeArray>) -> rt::HostResult<::std::vec::Vec<DOMString>>;
     /// The supported property names of a `NamedNodeMap`.
     fn namednodemap_supported_names(&mut self, this: rt::Handle<NamedNodeMap>) -> rt::HostResult<::std::vec::Vec<DOMString>>;
     fn nodeiterator_nextnode(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<NodeIterator>) -> JsResult<::std::option::Option<rt::Handle<Node>>>;
     fn nodeiterator_previousnode(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<NodeIterator>) -> JsResult<::std::option::Option<rt::Handle<Node>>>;
+    fn path2d_construct(ctx: &mut Context, host: &Rc<RefCell<Self>>, path: JsValue) -> JsResult<rt::Handle<Path2D>>;
+    fn path2d_addpath(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<Path2D>, path: rt::Handle<Path2D>, transform: JsValue) -> JsResult<()>;
+    fn path2d_roundrect(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<Path2D>, x: f64, y: f64, w: f64, h: f64, radii: JsValue) -> JsResult<()>;
     fn performanceentry_tojson(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<PerformanceEntry>) -> JsResult<JsValue>;
     /// The supported property names of a `Plugin`.
     fn plugin_supported_names(&mut self, this: rt::Handle<Plugin>) -> rt::HostResult<::std::vec::Vec<DOMString>>;
@@ -2061,6 +2102,11 @@ pub trait ScriptHost: AbortControllerHost + AbstractRangeHost + AnimationEffectH
     fn animation_updateplaybackrate(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<Animation>, playback_rate: f64) -> JsResult<()>;
     fn animation_reverse(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<Animation>) -> JsResult<()>;
     fn cssstylesheet_replace(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<CSSStyleSheet>, text: USVString) -> JsResult<JsValue>;
+    fn dommatrix_construct(ctx: &mut Context, host: &Rc<RefCell<Self>>, init: JsValue) -> JsResult<rt::Handle<DOMMatrix>>;
+    fn dommatrix_frommatrix(ctx: &mut Context, host: &Rc<RefCell<Self>>, other: JsValue) -> JsResult<JsValue>;
+    fn dommatrix_multiplyself(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<DOMMatrix>, other: JsValue) -> JsResult<JsValue>;
+    fn dommatrix_premultiplyself(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<DOMMatrix>, other: JsValue) -> JsResult<JsValue>;
+    fn dompoint_frompoint(ctx: &mut Context, host: &Rc<RefCell<Self>>, other: JsValue) -> JsResult<JsValue>;
     fn filereader_get_result(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<FileReader>) -> JsResult<::std::option::Option<DomStringOrArrayBuffer>>;
     fn filereader_get_error(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<FileReader>) -> JsResult<JsValue>;
     fn filereader_readasarraybuffer(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<FileReader>, blob: rt::Handle<Blob>) -> JsResult<()>;
@@ -2110,6 +2156,8 @@ pub trait ScriptHost: AbortControllerHost + AbstractRangeHost + AnimationEffectH
     fn htmlbuttonelement_checkvalidity(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<HTMLButtonElement>) -> JsResult<bool>;
     fn htmlbuttonelement_reportvalidity(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<HTMLButtonElement>) -> JsResult<bool>;
     fn htmlcanvaselement_getcontext(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<HTMLCanvasElement>, context_id: DOMString, options: JsValue) -> JsResult<JsValue>;
+    fn htmlcanvaselement_todataurl(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<HTMLCanvasElement>, r#type: DOMString, quality: JsValue) -> JsResult<DOMString>;
+    fn htmlcanvaselement_toblob(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<HTMLCanvasElement>, callback: rt::Callback<BlobCallback>, r#type: DOMString, quality: JsValue) -> JsResult<()>;
     fn htmldialogelement_show(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<HTMLDialogElement>) -> JsResult<()>;
     fn htmldialogelement_showmodal(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<HTMLDialogElement>) -> JsResult<()>;
     fn htmldialogelement_close(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<HTMLDialogElement>, return_value: ::std::option::Option<DOMString>) -> JsResult<()>;
@@ -3650,6 +3698,851 @@ fn cssstyledeclaration_named_setter<H: ScriptHost>(this: &JsValue, args: &[JsVal
     settle::<H>(ctx)?;
     Ok(r)
 }
+fn canvasgradient_addcolorstop<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 2 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, CanvasGradient>(ctx, this, CanvasGradient::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, true, false)? };
+    let a1 = { let v = args.get(1).cloned().unwrap_or_default(); let v = &v; conv_string(v, ctx, false)? };
+    let r = with_host::<H, _>(ctx, |h| <H as CanvasGradientHost>::add_color_stop(h, this, a0, a1))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn canvaspattern_settransform<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let this = this_handle::<H, CanvasPattern>(ctx, this, CanvasPattern::NAME)?;
+    let a0 = args.get(0).cloned().unwrap_or_default();
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::canvaspattern_settransform(ctx, &host, this, a0)?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn canvasrenderingcontext2d_get_canvas<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, CanvasRenderingContext2D>(ctx, this, CanvasRenderingContext2D::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as CanvasRenderingContext2DHost>::canvas(h, this))?;
+    let r = wrap::<H, _>(ctx, HTMLCanvasElement::NAME, r)?;
+    Ok(r)
+}
+fn canvasrenderingcontext2d_get_globalalpha<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, CanvasRenderingContext2D>(ctx, this, CanvasRenderingContext2D::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as CanvasRenderingContext2DHost>::global_alpha(h, this))?;
+    let r = JsValue::from(r as f64);
+    Ok(r)
+}
+fn canvasrenderingcontext2d_set_globalalpha<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, CanvasRenderingContext2D>(ctx, this, CanvasRenderingContext2D::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, true, true)? };
+    let r = with_host::<H, _>(ctx, |h| <H as CanvasRenderingContext2DHost>::set_global_alpha(h, this, a0))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn canvasrenderingcontext2d_get_globalcompositeoperation<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, CanvasRenderingContext2D>(ctx, this, CanvasRenderingContext2D::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as CanvasRenderingContext2DHost>::global_composite_operation(h, this))?;
+    let r = JsValue::from(JsString::from(r.as_str()));
+    Ok(r)
+}
+fn canvasrenderingcontext2d_set_globalcompositeoperation<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, CanvasRenderingContext2D>(ctx, this, CanvasRenderingContext2D::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_string(v, ctx, false)? };
+    let r = with_host::<H, _>(ctx, |h| <H as CanvasRenderingContext2DHost>::set_global_composite_operation(h, this, a0))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn canvasrenderingcontext2d_get_imagesmoothingenabled<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, CanvasRenderingContext2D>(ctx, this, CanvasRenderingContext2D::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as CanvasRenderingContext2DHost>::image_smoothing_enabled(h, this))?;
+    let r = JsValue::from(r);
+    Ok(r)
+}
+fn canvasrenderingcontext2d_set_imagesmoothingenabled<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, CanvasRenderingContext2D>(ctx, this, CanvasRenderingContext2D::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; v.to_boolean() };
+    let r = with_host::<H, _>(ctx, |h| <H as CanvasRenderingContext2DHost>::set_image_smoothing_enabled(h, this, a0))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn canvasrenderingcontext2d_get_imagesmoothingquality<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, CanvasRenderingContext2D>(ctx, this, CanvasRenderingContext2D::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as CanvasRenderingContext2DHost>::image_smoothing_quality(h, this))?;
+    let r = JsValue::from(JsString::from(r.as_idl_str()));
+    Ok(r)
+}
+fn canvasrenderingcontext2d_set_imagesmoothingquality<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, CanvasRenderingContext2D>(ctx, this, CanvasRenderingContext2D::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; match ImageSmoothingQuality::from_idl_str(&conv_string(v, ctx, false)?) { Some(v) => v, None => return Ok(JsValue::undefined()) } };
+    let r = with_host::<H, _>(ctx, |h| <H as CanvasRenderingContext2DHost>::set_image_smoothing_quality(h, this, a0))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn canvasrenderingcontext2d_get_strokestyle<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, CanvasRenderingContext2D>(ctx, this, CanvasRenderingContext2D::NAME)?;
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::canvasrenderingcontext2d_get_strokestyle(ctx, &host, this)?;
+    let r = r;
+    Ok(r)
+}
+fn canvasrenderingcontext2d_set_strokestyle<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, CanvasRenderingContext2D>(ctx, this, CanvasRenderingContext2D::NAME)?;
+    let a0 = args.get(0).cloned().unwrap_or_default();
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::canvasrenderingcontext2d_set_strokestyle(ctx, &host, this, a0)?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn canvasrenderingcontext2d_get_fillstyle<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, CanvasRenderingContext2D>(ctx, this, CanvasRenderingContext2D::NAME)?;
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::canvasrenderingcontext2d_get_fillstyle(ctx, &host, this)?;
+    let r = r;
+    Ok(r)
+}
+fn canvasrenderingcontext2d_set_fillstyle<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, CanvasRenderingContext2D>(ctx, this, CanvasRenderingContext2D::NAME)?;
+    let a0 = args.get(0).cloned().unwrap_or_default();
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::canvasrenderingcontext2d_set_fillstyle(ctx, &host, this, a0)?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn canvasrenderingcontext2d_get_shadowoffsetx<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, CanvasRenderingContext2D>(ctx, this, CanvasRenderingContext2D::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as CanvasRenderingContext2DHost>::shadow_offset_x(h, this))?;
+    let r = JsValue::from(r as f64);
+    Ok(r)
+}
+fn canvasrenderingcontext2d_set_shadowoffsetx<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, CanvasRenderingContext2D>(ctx, this, CanvasRenderingContext2D::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, true, true)? };
+    let r = with_host::<H, _>(ctx, |h| <H as CanvasRenderingContext2DHost>::set_shadow_offset_x(h, this, a0))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn canvasrenderingcontext2d_get_shadowoffsety<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, CanvasRenderingContext2D>(ctx, this, CanvasRenderingContext2D::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as CanvasRenderingContext2DHost>::shadow_offset_y(h, this))?;
+    let r = JsValue::from(r as f64);
+    Ok(r)
+}
+fn canvasrenderingcontext2d_set_shadowoffsety<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, CanvasRenderingContext2D>(ctx, this, CanvasRenderingContext2D::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, true, true)? };
+    let r = with_host::<H, _>(ctx, |h| <H as CanvasRenderingContext2DHost>::set_shadow_offset_y(h, this, a0))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn canvasrenderingcontext2d_get_shadowblur<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, CanvasRenderingContext2D>(ctx, this, CanvasRenderingContext2D::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as CanvasRenderingContext2DHost>::shadow_blur(h, this))?;
+    let r = JsValue::from(r as f64);
+    Ok(r)
+}
+fn canvasrenderingcontext2d_set_shadowblur<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, CanvasRenderingContext2D>(ctx, this, CanvasRenderingContext2D::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, true, true)? };
+    let r = with_host::<H, _>(ctx, |h| <H as CanvasRenderingContext2DHost>::set_shadow_blur(h, this, a0))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn canvasrenderingcontext2d_get_shadowcolor<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, CanvasRenderingContext2D>(ctx, this, CanvasRenderingContext2D::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as CanvasRenderingContext2DHost>::shadow_color(h, this))?;
+    let r = JsValue::from(JsString::from(r.as_str()));
+    Ok(r)
+}
+fn canvasrenderingcontext2d_set_shadowcolor<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, CanvasRenderingContext2D>(ctx, this, CanvasRenderingContext2D::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_string(v, ctx, false)? };
+    let r = with_host::<H, _>(ctx, |h| <H as CanvasRenderingContext2DHost>::set_shadow_color(h, this, a0))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn canvasrenderingcontext2d_get_filter<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, CanvasRenderingContext2D>(ctx, this, CanvasRenderingContext2D::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as CanvasRenderingContext2DHost>::filter(h, this))?;
+    let r = JsValue::from(JsString::from(r.as_str()));
+    Ok(r)
+}
+fn canvasrenderingcontext2d_set_filter<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, CanvasRenderingContext2D>(ctx, this, CanvasRenderingContext2D::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_string(v, ctx, false)? };
+    let r = with_host::<H, _>(ctx, |h| <H as CanvasRenderingContext2DHost>::set_filter(h, this, a0))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn canvasrenderingcontext2d_get_linewidth<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, CanvasRenderingContext2D>(ctx, this, CanvasRenderingContext2D::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as CanvasRenderingContext2DHost>::line_width(h, this))?;
+    let r = JsValue::from(r as f64);
+    Ok(r)
+}
+fn canvasrenderingcontext2d_set_linewidth<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, CanvasRenderingContext2D>(ctx, this, CanvasRenderingContext2D::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, true, true)? };
+    let r = with_host::<H, _>(ctx, |h| <H as CanvasRenderingContext2DHost>::set_line_width(h, this, a0))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn canvasrenderingcontext2d_get_linecap<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, CanvasRenderingContext2D>(ctx, this, CanvasRenderingContext2D::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as CanvasRenderingContext2DHost>::line_cap(h, this))?;
+    let r = JsValue::from(JsString::from(r.as_idl_str()));
+    Ok(r)
+}
+fn canvasrenderingcontext2d_set_linecap<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, CanvasRenderingContext2D>(ctx, this, CanvasRenderingContext2D::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; match CanvasLineCap::from_idl_str(&conv_string(v, ctx, false)?) { Some(v) => v, None => return Ok(JsValue::undefined()) } };
+    let r = with_host::<H, _>(ctx, |h| <H as CanvasRenderingContext2DHost>::set_line_cap(h, this, a0))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn canvasrenderingcontext2d_get_linejoin<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, CanvasRenderingContext2D>(ctx, this, CanvasRenderingContext2D::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as CanvasRenderingContext2DHost>::line_join(h, this))?;
+    let r = JsValue::from(JsString::from(r.as_idl_str()));
+    Ok(r)
+}
+fn canvasrenderingcontext2d_set_linejoin<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, CanvasRenderingContext2D>(ctx, this, CanvasRenderingContext2D::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; match CanvasLineJoin::from_idl_str(&conv_string(v, ctx, false)?) { Some(v) => v, None => return Ok(JsValue::undefined()) } };
+    let r = with_host::<H, _>(ctx, |h| <H as CanvasRenderingContext2DHost>::set_line_join(h, this, a0))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn canvasrenderingcontext2d_get_miterlimit<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, CanvasRenderingContext2D>(ctx, this, CanvasRenderingContext2D::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as CanvasRenderingContext2DHost>::miter_limit(h, this))?;
+    let r = JsValue::from(r as f64);
+    Ok(r)
+}
+fn canvasrenderingcontext2d_set_miterlimit<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, CanvasRenderingContext2D>(ctx, this, CanvasRenderingContext2D::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, true, true)? };
+    let r = with_host::<H, _>(ctx, |h| <H as CanvasRenderingContext2DHost>::set_miter_limit(h, this, a0))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn canvasrenderingcontext2d_get_linedashoffset<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, CanvasRenderingContext2D>(ctx, this, CanvasRenderingContext2D::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as CanvasRenderingContext2DHost>::line_dash_offset(h, this))?;
+    let r = JsValue::from(r as f64);
+    Ok(r)
+}
+fn canvasrenderingcontext2d_set_linedashoffset<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, CanvasRenderingContext2D>(ctx, this, CanvasRenderingContext2D::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, true, true)? };
+    let r = with_host::<H, _>(ctx, |h| <H as CanvasRenderingContext2DHost>::set_line_dash_offset(h, this, a0))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn canvasrenderingcontext2d_get_font<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, CanvasRenderingContext2D>(ctx, this, CanvasRenderingContext2D::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as CanvasRenderingContext2DHost>::font(h, this))?;
+    let r = JsValue::from(JsString::from(r.as_str()));
+    Ok(r)
+}
+fn canvasrenderingcontext2d_set_font<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, CanvasRenderingContext2D>(ctx, this, CanvasRenderingContext2D::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_string(v, ctx, false)? };
+    let r = with_host::<H, _>(ctx, |h| <H as CanvasRenderingContext2DHost>::set_font(h, this, a0))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn canvasrenderingcontext2d_get_textalign<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, CanvasRenderingContext2D>(ctx, this, CanvasRenderingContext2D::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as CanvasRenderingContext2DHost>::text_align(h, this))?;
+    let r = JsValue::from(JsString::from(r.as_idl_str()));
+    Ok(r)
+}
+fn canvasrenderingcontext2d_set_textalign<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, CanvasRenderingContext2D>(ctx, this, CanvasRenderingContext2D::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; match CanvasTextAlign::from_idl_str(&conv_string(v, ctx, false)?) { Some(v) => v, None => return Ok(JsValue::undefined()) } };
+    let r = with_host::<H, _>(ctx, |h| <H as CanvasRenderingContext2DHost>::set_text_align(h, this, a0))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn canvasrenderingcontext2d_get_textbaseline<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, CanvasRenderingContext2D>(ctx, this, CanvasRenderingContext2D::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as CanvasRenderingContext2DHost>::text_baseline(h, this))?;
+    let r = JsValue::from(JsString::from(r.as_idl_str()));
+    Ok(r)
+}
+fn canvasrenderingcontext2d_set_textbaseline<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, CanvasRenderingContext2D>(ctx, this, CanvasRenderingContext2D::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; match CanvasTextBaseline::from_idl_str(&conv_string(v, ctx, false)?) { Some(v) => v, None => return Ok(JsValue::undefined()) } };
+    let r = with_host::<H, _>(ctx, |h| <H as CanvasRenderingContext2DHost>::set_text_baseline(h, this, a0))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn canvasrenderingcontext2d_get_direction<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, CanvasRenderingContext2D>(ctx, this, CanvasRenderingContext2D::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as CanvasRenderingContext2DHost>::direction(h, this))?;
+    let r = JsValue::from(JsString::from(r.as_idl_str()));
+    Ok(r)
+}
+fn canvasrenderingcontext2d_set_direction<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, CanvasRenderingContext2D>(ctx, this, CanvasRenderingContext2D::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; match CanvasDirection::from_idl_str(&conv_string(v, ctx, false)?) { Some(v) => v, None => return Ok(JsValue::undefined()) } };
+    let r = with_host::<H, _>(ctx, |h| <H as CanvasRenderingContext2DHost>::set_direction(h, this, a0))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn canvasrenderingcontext2d_get_letterspacing<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, CanvasRenderingContext2D>(ctx, this, CanvasRenderingContext2D::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as CanvasRenderingContext2DHost>::letter_spacing(h, this))?;
+    let r = JsValue::from(JsString::from(r.as_str()));
+    Ok(r)
+}
+fn canvasrenderingcontext2d_set_letterspacing<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, CanvasRenderingContext2D>(ctx, this, CanvasRenderingContext2D::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_string(v, ctx, false)? };
+    let r = with_host::<H, _>(ctx, |h| <H as CanvasRenderingContext2DHost>::set_letter_spacing(h, this, a0))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn canvasrenderingcontext2d_getcontextattributes<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, CanvasRenderingContext2D>(ctx, this, CanvasRenderingContext2D::NAME)?;
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::canvasrenderingcontext2d_getcontextattributes(ctx, &host, this)?;
+    let r = r;
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn canvasrenderingcontext2d_save<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, CanvasRenderingContext2D>(ctx, this, CanvasRenderingContext2D::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as CanvasRenderingContext2DHost>::save(h, this))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn canvasrenderingcontext2d_restore<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, CanvasRenderingContext2D>(ctx, this, CanvasRenderingContext2D::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as CanvasRenderingContext2DHost>::restore(h, this))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn canvasrenderingcontext2d_reset<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, CanvasRenderingContext2D>(ctx, this, CanvasRenderingContext2D::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as CanvasRenderingContext2DHost>::reset(h, this))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn canvasrenderingcontext2d_iscontextlost<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, CanvasRenderingContext2D>(ctx, this, CanvasRenderingContext2D::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as CanvasRenderingContext2DHost>::is_context_lost(h, this))?;
+    let r = JsValue::from(r);
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn canvasrenderingcontext2d_scale<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 2 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, CanvasRenderingContext2D>(ctx, this, CanvasRenderingContext2D::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, true, true)? };
+    let a1 = { let v = args.get(1).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, true, true)? };
+    let r = with_host::<H, _>(ctx, |h| <H as CanvasRenderingContext2DHost>::scale(h, this, a0, a1))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn canvasrenderingcontext2d_rotate<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, CanvasRenderingContext2D>(ctx, this, CanvasRenderingContext2D::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, true, true)? };
+    let r = with_host::<H, _>(ctx, |h| <H as CanvasRenderingContext2DHost>::rotate(h, this, a0))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn canvasrenderingcontext2d_translate<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 2 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, CanvasRenderingContext2D>(ctx, this, CanvasRenderingContext2D::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, true, true)? };
+    let a1 = { let v = args.get(1).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, true, true)? };
+    let r = with_host::<H, _>(ctx, |h| <H as CanvasRenderingContext2DHost>::translate(h, this, a0, a1))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn canvasrenderingcontext2d_transform<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 6 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, CanvasRenderingContext2D>(ctx, this, CanvasRenderingContext2D::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, true, true)? };
+    let a1 = { let v = args.get(1).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, true, true)? };
+    let a2 = { let v = args.get(2).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, true, true)? };
+    let a3 = { let v = args.get(3).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, true, true)? };
+    let a4 = { let v = args.get(4).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, true, true)? };
+    let a5 = { let v = args.get(5).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, true, true)? };
+    let r = with_host::<H, _>(ctx, |h| <H as CanvasRenderingContext2DHost>::transform(h, this, a0, a1, a2, a3, a4, a5))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn canvasrenderingcontext2d_gettransform<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, CanvasRenderingContext2D>(ctx, this, CanvasRenderingContext2D::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as CanvasRenderingContext2DHost>::get_transform(h, this))?;
+    let r = wrap::<H, _>(ctx, DOMMatrix::NAME, r)?;
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn canvasrenderingcontext2d_settransform<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let this = this_handle::<H, CanvasRenderingContext2D>(ctx, this, CanvasRenderingContext2D::NAME)?;
+    let a0: ::std::vec::Vec<JsValue> = args.iter().skip(0).cloned().collect();
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::canvasrenderingcontext2d_settransform(ctx, &host, this, a0)?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn canvasrenderingcontext2d_resettransform<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, CanvasRenderingContext2D>(ctx, this, CanvasRenderingContext2D::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as CanvasRenderingContext2DHost>::reset_transform(h, this))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn canvasrenderingcontext2d_createlineargradient<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 4 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, CanvasRenderingContext2D>(ctx, this, CanvasRenderingContext2D::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, true, false)? };
+    let a1 = { let v = args.get(1).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, true, false)? };
+    let a2 = { let v = args.get(2).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, true, false)? };
+    let a3 = { let v = args.get(3).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, true, false)? };
+    let r = with_host::<H, _>(ctx, |h| <H as CanvasRenderingContext2DHost>::create_linear_gradient(h, this, a0, a1, a2, a3))?;
+    let r = wrap::<H, _>(ctx, CanvasGradient::NAME, r)?;
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn canvasrenderingcontext2d_createradialgradient<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 6 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, CanvasRenderingContext2D>(ctx, this, CanvasRenderingContext2D::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, true, false)? };
+    let a1 = { let v = args.get(1).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, true, false)? };
+    let a2 = { let v = args.get(2).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, true, false)? };
+    let a3 = { let v = args.get(3).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, true, false)? };
+    let a4 = { let v = args.get(4).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, true, false)? };
+    let a5 = { let v = args.get(5).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, true, false)? };
+    let r = with_host::<H, _>(ctx, |h| <H as CanvasRenderingContext2DHost>::create_radial_gradient(h, this, a0, a1, a2, a3, a4, a5))?;
+    let r = wrap::<H, _>(ctx, CanvasGradient::NAME, r)?;
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn canvasrenderingcontext2d_createconicgradient<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 3 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, CanvasRenderingContext2D>(ctx, this, CanvasRenderingContext2D::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, true, false)? };
+    let a1 = { let v = args.get(1).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, true, false)? };
+    let a2 = { let v = args.get(2).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, true, false)? };
+    let r = with_host::<H, _>(ctx, |h| <H as CanvasRenderingContext2DHost>::create_conic_gradient(h, this, a0, a1, a2))?;
+    let r = wrap::<H, _>(ctx, CanvasGradient::NAME, r)?;
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn canvasrenderingcontext2d_createpattern<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 2 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, CanvasRenderingContext2D>(ctx, this, CanvasRenderingContext2D::NAME)?;
+    let a0 = args.get(0).cloned().unwrap_or_default();
+    let a1 = { let v = args.get(1).cloned().unwrap_or_default(); let v = &v; conv_string(v, ctx, true)? };
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::canvasrenderingcontext2d_createpattern(ctx, &host, this, a0, a1)?;
+    let r = r;
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn canvasrenderingcontext2d_clearrect<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 4 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, CanvasRenderingContext2D>(ctx, this, CanvasRenderingContext2D::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, true, true)? };
+    let a1 = { let v = args.get(1).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, true, true)? };
+    let a2 = { let v = args.get(2).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, true, true)? };
+    let a3 = { let v = args.get(3).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, true, true)? };
+    let r = with_host::<H, _>(ctx, |h| <H as CanvasRenderingContext2DHost>::clear_rect(h, this, a0, a1, a2, a3))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn canvasrenderingcontext2d_fillrect<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 4 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, CanvasRenderingContext2D>(ctx, this, CanvasRenderingContext2D::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, true, true)? };
+    let a1 = { let v = args.get(1).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, true, true)? };
+    let a2 = { let v = args.get(2).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, true, true)? };
+    let a3 = { let v = args.get(3).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, true, true)? };
+    let r = with_host::<H, _>(ctx, |h| <H as CanvasRenderingContext2DHost>::fill_rect(h, this, a0, a1, a2, a3))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn canvasrenderingcontext2d_strokerect<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 4 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, CanvasRenderingContext2D>(ctx, this, CanvasRenderingContext2D::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, true, true)? };
+    let a1 = { let v = args.get(1).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, true, true)? };
+    let a2 = { let v = args.get(2).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, true, true)? };
+    let a3 = { let v = args.get(3).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, true, true)? };
+    let r = with_host::<H, _>(ctx, |h| <H as CanvasRenderingContext2DHost>::stroke_rect(h, this, a0, a1, a2, a3))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn canvasrenderingcontext2d_beginpath<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, CanvasRenderingContext2D>(ctx, this, CanvasRenderingContext2D::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as CanvasRenderingContext2DHost>::begin_path(h, this))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn canvasrenderingcontext2d_fill<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let this = this_handle::<H, CanvasRenderingContext2D>(ctx, this, CanvasRenderingContext2D::NAME)?;
+    let a0 = args.get(0).cloned().unwrap_or_default();
+    let a1 = args.get(1).cloned().unwrap_or_default();
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::canvasrenderingcontext2d_fill(ctx, &host, this, a0, a1)?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn canvasrenderingcontext2d_stroke<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let this = this_handle::<H, CanvasRenderingContext2D>(ctx, this, CanvasRenderingContext2D::NAME)?;
+    let a0 = args.get(0).cloned().unwrap_or_default();
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::canvasrenderingcontext2d_stroke(ctx, &host, this, a0)?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn canvasrenderingcontext2d_clip<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let this = this_handle::<H, CanvasRenderingContext2D>(ctx, this, CanvasRenderingContext2D::NAME)?;
+    let a0 = args.get(0).cloned().unwrap_or_default();
+    let a1 = args.get(1).cloned().unwrap_or_default();
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::canvasrenderingcontext2d_clip(ctx, &host, this, a0, a1)?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn canvasrenderingcontext2d_ispointinpath<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let this = this_handle::<H, CanvasRenderingContext2D>(ctx, this, CanvasRenderingContext2D::NAME)?;
+    let a0: ::std::vec::Vec<JsValue> = args.iter().skip(0).cloned().collect();
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::canvasrenderingcontext2d_ispointinpath(ctx, &host, this, a0)?;
+    let r = JsValue::from(r);
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn canvasrenderingcontext2d_ispointinstroke<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let this = this_handle::<H, CanvasRenderingContext2D>(ctx, this, CanvasRenderingContext2D::NAME)?;
+    let a0: ::std::vec::Vec<JsValue> = args.iter().skip(0).cloned().collect();
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::canvasrenderingcontext2d_ispointinstroke(ctx, &host, this, a0)?;
+    let r = JsValue::from(r);
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn canvasrenderingcontext2d_drawfocusifneeded<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, CanvasRenderingContext2D>(ctx, this, CanvasRenderingContext2D::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; arg_handle::<H, Element>(ctx, v, Element::NAME)? };
+    let r = with_host::<H, _>(ctx, |h| <H as CanvasRenderingContext2DHost>::draw_focus_if_needed(h, this, a0))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn canvasrenderingcontext2d_filltext<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 3 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, CanvasRenderingContext2D>(ctx, this, CanvasRenderingContext2D::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_string(v, ctx, false)? };
+    let a1 = { let v = args.get(1).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, true, true)? };
+    let a2 = { let v = args.get(2).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, true, true)? };
+    let a3 = match args.get(3) { Some(v) if !v.is_undefined() => Some(conv_float(v, ctx, true, true)?), _ => None };
+    let r = with_host::<H, _>(ctx, |h| <H as CanvasRenderingContext2DHost>::fill_text(h, this, a0, a1, a2, a3))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn canvasrenderingcontext2d_stroketext<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 3 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, CanvasRenderingContext2D>(ctx, this, CanvasRenderingContext2D::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_string(v, ctx, false)? };
+    let a1 = { let v = args.get(1).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, true, true)? };
+    let a2 = { let v = args.get(2).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, true, true)? };
+    let a3 = match args.get(3) { Some(v) if !v.is_undefined() => Some(conv_float(v, ctx, true, true)?), _ => None };
+    let r = with_host::<H, _>(ctx, |h| <H as CanvasRenderingContext2DHost>::stroke_text(h, this, a0, a1, a2, a3))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn canvasrenderingcontext2d_measuretext<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, CanvasRenderingContext2D>(ctx, this, CanvasRenderingContext2D::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_string(v, ctx, false)? };
+    let r = with_host::<H, _>(ctx, |h| <H as CanvasRenderingContext2DHost>::measure_text(h, this, a0))?;
+    let r = wrap::<H, _>(ctx, TextMetrics::NAME, r)?;
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn canvasrenderingcontext2d_drawimage<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, CanvasRenderingContext2D>(ctx, this, CanvasRenderingContext2D::NAME)?;
+    let a0 = args.get(0).cloned().unwrap_or_default();
+    let mut a1 = ::std::vec::Vec::new();
+    for v in args.iter().skip(1) { a1.push(conv_float(v, ctx, true, true)?); }
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::canvasrenderingcontext2d_drawimage(ctx, &host, this, a0, a1)?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn canvasrenderingcontext2d_createimagedata<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, CanvasRenderingContext2D>(ctx, this, CanvasRenderingContext2D::NAME)?;
+    let a0 = args.get(0).cloned().unwrap_or_default();
+    let a1 = args.get(1).cloned().unwrap_or_default();
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::canvasrenderingcontext2d_createimagedata(ctx, &host, this, a0, a1)?;
+    let r = r;
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn canvasrenderingcontext2d_getimagedata<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 4 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, CanvasRenderingContext2D>(ctx, this, CanvasRenderingContext2D::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_int(v, ctx, 32, true, ConvMode::EnforceRange)? as i32 };
+    let a1 = { let v = args.get(1).cloned().unwrap_or_default(); let v = &v; conv_int(v, ctx, 32, true, ConvMode::EnforceRange)? as i32 };
+    let a2 = { let v = args.get(2).cloned().unwrap_or_default(); let v = &v; conv_int(v, ctx, 32, true, ConvMode::EnforceRange)? as i32 };
+    let a3 = { let v = args.get(3).cloned().unwrap_or_default(); let v = &v; conv_int(v, ctx, 32, true, ConvMode::EnforceRange)? as i32 };
+    let a4 = args.get(4).cloned().unwrap_or_default();
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::canvasrenderingcontext2d_getimagedata(ctx, &host, this, a0, a1, a2, a3, a4)?;
+    let r = r;
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn canvasrenderingcontext2d_putimagedata<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, CanvasRenderingContext2D>(ctx, this, CanvasRenderingContext2D::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; arg_handle::<H, ImageData>(ctx, v, ImageData::NAME)? };
+    let mut a1 = ::std::vec::Vec::new();
+    for v in args.iter().skip(1) { a1.push(conv_int(v, ctx, 32, true, ConvMode::EnforceRange)? as i32); }
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::canvasrenderingcontext2d_putimagedata(ctx, &host, this, a0, a1)?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn canvasrenderingcontext2d_setlinedash<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, CanvasRenderingContext2D>(ctx, this, CanvasRenderingContext2D::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; { let mut out = ::std::vec::Vec::new(); for item in iterate(ctx, v)? { out.push(conv_float((&item), ctx, true, true)?); } out } };
+    let r = with_host::<H, _>(ctx, |h| <H as CanvasRenderingContext2DHost>::set_line_dash(h, this, a0))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn canvasrenderingcontext2d_getlinedash<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, CanvasRenderingContext2D>(ctx, this, CanvasRenderingContext2D::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as CanvasRenderingContext2DHost>::get_line_dash(h, this))?;
+    let r = { let mut items = ::std::vec::Vec::new(); for x0 in r { items.push(JsValue::from(x0 as f64)); } JsValue::from(JsArray::from_iter(items, ctx)) };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn canvasrenderingcontext2d_closepath<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, CanvasRenderingContext2D>(ctx, this, CanvasRenderingContext2D::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as CanvasRenderingContext2DHost>::close_path(h, this))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn canvasrenderingcontext2d_moveto<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 2 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, CanvasRenderingContext2D>(ctx, this, CanvasRenderingContext2D::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, true, true)? };
+    let a1 = { let v = args.get(1).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, true, true)? };
+    let r = with_host::<H, _>(ctx, |h| <H as CanvasRenderingContext2DHost>::move_to(h, this, a0, a1))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn canvasrenderingcontext2d_lineto<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 2 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, CanvasRenderingContext2D>(ctx, this, CanvasRenderingContext2D::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, true, true)? };
+    let a1 = { let v = args.get(1).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, true, true)? };
+    let r = with_host::<H, _>(ctx, |h| <H as CanvasRenderingContext2DHost>::line_to(h, this, a0, a1))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn canvasrenderingcontext2d_quadraticcurveto<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 4 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, CanvasRenderingContext2D>(ctx, this, CanvasRenderingContext2D::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, true, true)? };
+    let a1 = { let v = args.get(1).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, true, true)? };
+    let a2 = { let v = args.get(2).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, true, true)? };
+    let a3 = { let v = args.get(3).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, true, true)? };
+    let r = with_host::<H, _>(ctx, |h| <H as CanvasRenderingContext2DHost>::quadratic_curve_to(h, this, a0, a1, a2, a3))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn canvasrenderingcontext2d_beziercurveto<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 6 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, CanvasRenderingContext2D>(ctx, this, CanvasRenderingContext2D::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, true, true)? };
+    let a1 = { let v = args.get(1).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, true, true)? };
+    let a2 = { let v = args.get(2).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, true, true)? };
+    let a3 = { let v = args.get(3).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, true, true)? };
+    let a4 = { let v = args.get(4).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, true, true)? };
+    let a5 = { let v = args.get(5).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, true, true)? };
+    let r = with_host::<H, _>(ctx, |h| <H as CanvasRenderingContext2DHost>::bezier_curve_to(h, this, a0, a1, a2, a3, a4, a5))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn canvasrenderingcontext2d_arcto<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 5 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, CanvasRenderingContext2D>(ctx, this, CanvasRenderingContext2D::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, true, true)? };
+    let a1 = { let v = args.get(1).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, true, true)? };
+    let a2 = { let v = args.get(2).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, true, true)? };
+    let a3 = { let v = args.get(3).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, true, true)? };
+    let a4 = { let v = args.get(4).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, true, true)? };
+    let r = with_host::<H, _>(ctx, |h| <H as CanvasRenderingContext2DHost>::arc_to(h, this, a0, a1, a2, a3, a4))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn canvasrenderingcontext2d_rect<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 4 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, CanvasRenderingContext2D>(ctx, this, CanvasRenderingContext2D::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, true, true)? };
+    let a1 = { let v = args.get(1).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, true, true)? };
+    let a2 = { let v = args.get(2).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, true, true)? };
+    let a3 = { let v = args.get(3).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, true, true)? };
+    let r = with_host::<H, _>(ctx, |h| <H as CanvasRenderingContext2DHost>::rect(h, this, a0, a1, a2, a3))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn canvasrenderingcontext2d_roundrect<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 4 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, CanvasRenderingContext2D>(ctx, this, CanvasRenderingContext2D::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, true, true)? };
+    let a1 = { let v = args.get(1).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, true, true)? };
+    let a2 = { let v = args.get(2).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, true, true)? };
+    let a3 = { let v = args.get(3).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, true, true)? };
+    let a4 = args.get(4).cloned().unwrap_or_default();
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::canvasrenderingcontext2d_roundrect(ctx, &host, this, a0, a1, a2, a3, a4)?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn canvasrenderingcontext2d_arc<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 5 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, CanvasRenderingContext2D>(ctx, this, CanvasRenderingContext2D::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, true, true)? };
+    let a1 = { let v = args.get(1).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, true, true)? };
+    let a2 = { let v = args.get(2).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, true, true)? };
+    let a3 = { let v = args.get(3).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, true, true)? };
+    let a4 = { let v = args.get(4).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, true, true)? };
+    let a5 = match args.get(5) { Some(v) if !v.is_undefined() => v.to_boolean(), _ => false };
+    let r = with_host::<H, _>(ctx, |h| <H as CanvasRenderingContext2DHost>::arc(h, this, a0, a1, a2, a3, a4, a5))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn canvasrenderingcontext2d_ellipse<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 7 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, CanvasRenderingContext2D>(ctx, this, CanvasRenderingContext2D::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, true, true)? };
+    let a1 = { let v = args.get(1).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, true, true)? };
+    let a2 = { let v = args.get(2).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, true, true)? };
+    let a3 = { let v = args.get(3).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, true, true)? };
+    let a4 = { let v = args.get(4).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, true, true)? };
+    let a5 = { let v = args.get(5).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, true, true)? };
+    let a6 = { let v = args.get(6).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, true, true)? };
+    let a7 = match args.get(7) { Some(v) if !v.is_undefined() => v.to_boolean(), _ => false };
+    let r = with_host::<H, _>(ctx, |h| <H as CanvasRenderingContext2DHost>::ellipse(h, this, a0, a1, a2, a3, a4, a5, a6, a7))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
 fn countqueuingstrategy_construct<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     must_be_new(this)?;
     if args.len() < 1 { return Err(type_error("not enough arguments")); }
@@ -3819,6 +4712,349 @@ fn domimplementation_hasfeature<H: ScriptHost>(this: &JsValue, args: &[JsValue],
     settle::<H>(ctx)?;
     Ok(r)
 }
+fn dommatrixreadonly_construct<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    must_be_new(this)?;
+    let a0 = args.get(0).cloned().unwrap_or_default();
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::dommatrixreadonly_construct(ctx, &host, a0)?;
+    let r = wrap::<H, _>(ctx, DOMMatrixReadOnly::NAME, r)?;
+    subclass(ctx, this, &r)?;
+    Ok(r)
+}
+fn dommatrixreadonly_get_a<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, DOMMatrixReadOnly>(ctx, this, DOMMatrixReadOnly::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as DOMMatrixReadOnlyHost>::a(h, this))?;
+    let r = JsValue::from(r as f64);
+    Ok(r)
+}
+fn dommatrixreadonly_get_b<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, DOMMatrixReadOnly>(ctx, this, DOMMatrixReadOnly::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as DOMMatrixReadOnlyHost>::b(h, this))?;
+    let r = JsValue::from(r as f64);
+    Ok(r)
+}
+fn dommatrixreadonly_get_c<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, DOMMatrixReadOnly>(ctx, this, DOMMatrixReadOnly::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as DOMMatrixReadOnlyHost>::c(h, this))?;
+    let r = JsValue::from(r as f64);
+    Ok(r)
+}
+fn dommatrixreadonly_get_d<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, DOMMatrixReadOnly>(ctx, this, DOMMatrixReadOnly::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as DOMMatrixReadOnlyHost>::d(h, this))?;
+    let r = JsValue::from(r as f64);
+    Ok(r)
+}
+fn dommatrixreadonly_get_e<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, DOMMatrixReadOnly>(ctx, this, DOMMatrixReadOnly::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as DOMMatrixReadOnlyHost>::e(h, this))?;
+    let r = JsValue::from(r as f64);
+    Ok(r)
+}
+fn dommatrixreadonly_get_f<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, DOMMatrixReadOnly>(ctx, this, DOMMatrixReadOnly::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as DOMMatrixReadOnlyHost>::f(h, this))?;
+    let r = JsValue::from(r as f64);
+    Ok(r)
+}
+fn dommatrixreadonly_get_m11<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, DOMMatrixReadOnly>(ctx, this, DOMMatrixReadOnly::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as DOMMatrixReadOnlyHost>::m11(h, this))?;
+    let r = JsValue::from(r as f64);
+    Ok(r)
+}
+fn dommatrixreadonly_get_m12<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, DOMMatrixReadOnly>(ctx, this, DOMMatrixReadOnly::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as DOMMatrixReadOnlyHost>::m12(h, this))?;
+    let r = JsValue::from(r as f64);
+    Ok(r)
+}
+fn dommatrixreadonly_get_m13<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, DOMMatrixReadOnly>(ctx, this, DOMMatrixReadOnly::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as DOMMatrixReadOnlyHost>::m13(h, this))?;
+    let r = JsValue::from(r as f64);
+    Ok(r)
+}
+fn dommatrixreadonly_get_m14<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, DOMMatrixReadOnly>(ctx, this, DOMMatrixReadOnly::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as DOMMatrixReadOnlyHost>::m14(h, this))?;
+    let r = JsValue::from(r as f64);
+    Ok(r)
+}
+fn dommatrixreadonly_get_m21<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, DOMMatrixReadOnly>(ctx, this, DOMMatrixReadOnly::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as DOMMatrixReadOnlyHost>::m21(h, this))?;
+    let r = JsValue::from(r as f64);
+    Ok(r)
+}
+fn dommatrixreadonly_get_m22<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, DOMMatrixReadOnly>(ctx, this, DOMMatrixReadOnly::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as DOMMatrixReadOnlyHost>::m22(h, this))?;
+    let r = JsValue::from(r as f64);
+    Ok(r)
+}
+fn dommatrixreadonly_get_m23<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, DOMMatrixReadOnly>(ctx, this, DOMMatrixReadOnly::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as DOMMatrixReadOnlyHost>::m23(h, this))?;
+    let r = JsValue::from(r as f64);
+    Ok(r)
+}
+fn dommatrixreadonly_get_m24<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, DOMMatrixReadOnly>(ctx, this, DOMMatrixReadOnly::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as DOMMatrixReadOnlyHost>::m24(h, this))?;
+    let r = JsValue::from(r as f64);
+    Ok(r)
+}
+fn dommatrixreadonly_get_m31<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, DOMMatrixReadOnly>(ctx, this, DOMMatrixReadOnly::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as DOMMatrixReadOnlyHost>::m31(h, this))?;
+    let r = JsValue::from(r as f64);
+    Ok(r)
+}
+fn dommatrixreadonly_get_m32<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, DOMMatrixReadOnly>(ctx, this, DOMMatrixReadOnly::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as DOMMatrixReadOnlyHost>::m32(h, this))?;
+    let r = JsValue::from(r as f64);
+    Ok(r)
+}
+fn dommatrixreadonly_get_m33<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, DOMMatrixReadOnly>(ctx, this, DOMMatrixReadOnly::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as DOMMatrixReadOnlyHost>::m33(h, this))?;
+    let r = JsValue::from(r as f64);
+    Ok(r)
+}
+fn dommatrixreadonly_get_m34<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, DOMMatrixReadOnly>(ctx, this, DOMMatrixReadOnly::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as DOMMatrixReadOnlyHost>::m34(h, this))?;
+    let r = JsValue::from(r as f64);
+    Ok(r)
+}
+fn dommatrixreadonly_get_m41<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, DOMMatrixReadOnly>(ctx, this, DOMMatrixReadOnly::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as DOMMatrixReadOnlyHost>::m41(h, this))?;
+    let r = JsValue::from(r as f64);
+    Ok(r)
+}
+fn dommatrixreadonly_get_m42<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, DOMMatrixReadOnly>(ctx, this, DOMMatrixReadOnly::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as DOMMatrixReadOnlyHost>::m42(h, this))?;
+    let r = JsValue::from(r as f64);
+    Ok(r)
+}
+fn dommatrixreadonly_get_m43<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, DOMMatrixReadOnly>(ctx, this, DOMMatrixReadOnly::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as DOMMatrixReadOnlyHost>::m43(h, this))?;
+    let r = JsValue::from(r as f64);
+    Ok(r)
+}
+fn dommatrixreadonly_get_m44<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, DOMMatrixReadOnly>(ctx, this, DOMMatrixReadOnly::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as DOMMatrixReadOnlyHost>::m44(h, this))?;
+    let r = JsValue::from(r as f64);
+    Ok(r)
+}
+fn dommatrixreadonly_get_is2d<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, DOMMatrixReadOnly>(ctx, this, DOMMatrixReadOnly::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as DOMMatrixReadOnlyHost>::is2_d(h, this))?;
+    let r = JsValue::from(r);
+    Ok(r)
+}
+fn dommatrixreadonly_get_isidentity<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, DOMMatrixReadOnly>(ctx, this, DOMMatrixReadOnly::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as DOMMatrixReadOnlyHost>::is_identity(h, this))?;
+    let r = JsValue::from(r);
+    Ok(r)
+}
+fn dommatrixreadonly_frommatrix<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = this;
+    let a0 = args.get(0).cloned().unwrap_or_default();
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::dommatrixreadonly_frommatrix(ctx, &host, a0)?;
+    let r = r;
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn dommatrixreadonly_translate<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let this = this_handle::<H, DOMMatrixReadOnly>(ctx, this, DOMMatrixReadOnly::NAME)?;
+    let a0 = match args.get(0) { Some(v) if !v.is_undefined() => conv_float(v, ctx, true, true)?, _ => 0.0 };
+    let a1 = match args.get(1) { Some(v) if !v.is_undefined() => conv_float(v, ctx, true, true)?, _ => 0.0 };
+    let a2 = match args.get(2) { Some(v) if !v.is_undefined() => conv_float(v, ctx, true, true)?, _ => 0.0 };
+    let r = with_host::<H, _>(ctx, |h| <H as DOMMatrixReadOnlyHost>::translate(h, this, a0, a1, a2))?;
+    let r = wrap::<H, _>(ctx, DOMMatrix::NAME, r)?;
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn dommatrixreadonly_scale<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let this = this_handle::<H, DOMMatrixReadOnly>(ctx, this, DOMMatrixReadOnly::NAME)?;
+    let a0 = match args.get(0) { Some(v) if !v.is_undefined() => conv_float(v, ctx, true, true)?, _ => 1.0 };
+    let a1 = match args.get(1) { Some(v) if !v.is_undefined() => Some(conv_float(v, ctx, true, true)?), _ => None };
+    let a2 = match args.get(2) { Some(v) if !v.is_undefined() => conv_float(v, ctx, true, true)?, _ => 1.0 };
+    let a3 = match args.get(3) { Some(v) if !v.is_undefined() => conv_float(v, ctx, true, true)?, _ => 0.0 };
+    let a4 = match args.get(4) { Some(v) if !v.is_undefined() => conv_float(v, ctx, true, true)?, _ => 0.0 };
+    let a5 = match args.get(5) { Some(v) if !v.is_undefined() => conv_float(v, ctx, true, true)?, _ => 0.0 };
+    let r = with_host::<H, _>(ctx, |h| <H as DOMMatrixReadOnlyHost>::scale(h, this, a0, a1, a2, a3, a4, a5))?;
+    let r = wrap::<H, _>(ctx, DOMMatrix::NAME, r)?;
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn dommatrixreadonly_scalenonuniform<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let this = this_handle::<H, DOMMatrixReadOnly>(ctx, this, DOMMatrixReadOnly::NAME)?;
+    let a0 = match args.get(0) { Some(v) if !v.is_undefined() => conv_float(v, ctx, true, true)?, _ => 1.0 };
+    let a1 = match args.get(1) { Some(v) if !v.is_undefined() => conv_float(v, ctx, true, true)?, _ => 1.0 };
+    let r = with_host::<H, _>(ctx, |h| <H as DOMMatrixReadOnlyHost>::scale_non_uniform(h, this, a0, a1))?;
+    let r = wrap::<H, _>(ctx, DOMMatrix::NAME, r)?;
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn dommatrixreadonly_scale3d<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let this = this_handle::<H, DOMMatrixReadOnly>(ctx, this, DOMMatrixReadOnly::NAME)?;
+    let a0 = match args.get(0) { Some(v) if !v.is_undefined() => conv_float(v, ctx, true, true)?, _ => 1.0 };
+    let a1 = match args.get(1) { Some(v) if !v.is_undefined() => conv_float(v, ctx, true, true)?, _ => 0.0 };
+    let a2 = match args.get(2) { Some(v) if !v.is_undefined() => conv_float(v, ctx, true, true)?, _ => 0.0 };
+    let a3 = match args.get(3) { Some(v) if !v.is_undefined() => conv_float(v, ctx, true, true)?, _ => 0.0 };
+    let r = with_host::<H, _>(ctx, |h| <H as DOMMatrixReadOnlyHost>::scale3d(h, this, a0, a1, a2, a3))?;
+    let r = wrap::<H, _>(ctx, DOMMatrix::NAME, r)?;
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn dommatrixreadonly_rotate<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let this = this_handle::<H, DOMMatrixReadOnly>(ctx, this, DOMMatrixReadOnly::NAME)?;
+    let a0 = match args.get(0) { Some(v) if !v.is_undefined() => conv_float(v, ctx, true, true)?, _ => 0.0 };
+    let a1 = match args.get(1) { Some(v) if !v.is_undefined() => Some(conv_float(v, ctx, true, true)?), _ => None };
+    let a2 = match args.get(2) { Some(v) if !v.is_undefined() => Some(conv_float(v, ctx, true, true)?), _ => None };
+    let r = with_host::<H, _>(ctx, |h| <H as DOMMatrixReadOnlyHost>::rotate(h, this, a0, a1, a2))?;
+    let r = wrap::<H, _>(ctx, DOMMatrix::NAME, r)?;
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn dommatrixreadonly_rotatefromvector<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let this = this_handle::<H, DOMMatrixReadOnly>(ctx, this, DOMMatrixReadOnly::NAME)?;
+    let a0 = match args.get(0) { Some(v) if !v.is_undefined() => conv_float(v, ctx, true, true)?, _ => 0.0 };
+    let a1 = match args.get(1) { Some(v) if !v.is_undefined() => conv_float(v, ctx, true, true)?, _ => 0.0 };
+    let r = with_host::<H, _>(ctx, |h| <H as DOMMatrixReadOnlyHost>::rotate_from_vector(h, this, a0, a1))?;
+    let r = wrap::<H, _>(ctx, DOMMatrix::NAME, r)?;
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn dommatrixreadonly_rotateaxisangle<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let this = this_handle::<H, DOMMatrixReadOnly>(ctx, this, DOMMatrixReadOnly::NAME)?;
+    let a0 = match args.get(0) { Some(v) if !v.is_undefined() => conv_float(v, ctx, true, true)?, _ => 0.0 };
+    let a1 = match args.get(1) { Some(v) if !v.is_undefined() => conv_float(v, ctx, true, true)?, _ => 0.0 };
+    let a2 = match args.get(2) { Some(v) if !v.is_undefined() => conv_float(v, ctx, true, true)?, _ => 0.0 };
+    let a3 = match args.get(3) { Some(v) if !v.is_undefined() => conv_float(v, ctx, true, true)?, _ => 0.0 };
+    let r = with_host::<H, _>(ctx, |h| <H as DOMMatrixReadOnlyHost>::rotate_axis_angle(h, this, a0, a1, a2, a3))?;
+    let r = wrap::<H, _>(ctx, DOMMatrix::NAME, r)?;
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn dommatrixreadonly_skewx<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let this = this_handle::<H, DOMMatrixReadOnly>(ctx, this, DOMMatrixReadOnly::NAME)?;
+    let a0 = match args.get(0) { Some(v) if !v.is_undefined() => conv_float(v, ctx, true, true)?, _ => 0.0 };
+    let r = with_host::<H, _>(ctx, |h| <H as DOMMatrixReadOnlyHost>::skew_x(h, this, a0))?;
+    let r = wrap::<H, _>(ctx, DOMMatrix::NAME, r)?;
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn dommatrixreadonly_skewy<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let this = this_handle::<H, DOMMatrixReadOnly>(ctx, this, DOMMatrixReadOnly::NAME)?;
+    let a0 = match args.get(0) { Some(v) if !v.is_undefined() => conv_float(v, ctx, true, true)?, _ => 0.0 };
+    let r = with_host::<H, _>(ctx, |h| <H as DOMMatrixReadOnlyHost>::skew_y(h, this, a0))?;
+    let r = wrap::<H, _>(ctx, DOMMatrix::NAME, r)?;
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn dommatrixreadonly_multiply<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let this = this_handle::<H, DOMMatrixReadOnly>(ctx, this, DOMMatrixReadOnly::NAME)?;
+    let a0 = args.get(0).cloned().unwrap_or_default();
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::dommatrixreadonly_multiply(ctx, &host, this, a0)?;
+    let r = r;
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn dommatrixreadonly_flipx<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, DOMMatrixReadOnly>(ctx, this, DOMMatrixReadOnly::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as DOMMatrixReadOnlyHost>::flip_x(h, this))?;
+    let r = wrap::<H, _>(ctx, DOMMatrix::NAME, r)?;
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn dommatrixreadonly_flipy<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, DOMMatrixReadOnly>(ctx, this, DOMMatrixReadOnly::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as DOMMatrixReadOnlyHost>::flip_y(h, this))?;
+    let r = wrap::<H, _>(ctx, DOMMatrix::NAME, r)?;
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn dommatrixreadonly_inverse<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, DOMMatrixReadOnly>(ctx, this, DOMMatrixReadOnly::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as DOMMatrixReadOnlyHost>::inverse(h, this))?;
+    let r = wrap::<H, _>(ctx, DOMMatrix::NAME, r)?;
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn dommatrixreadonly_transformpoint<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let this = this_handle::<H, DOMMatrixReadOnly>(ctx, this, DOMMatrixReadOnly::NAME)?;
+    let a0 = args.get(0).cloned().unwrap_or_default();
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::dommatrixreadonly_transformpoint(ctx, &host, this, a0)?;
+    let r = r;
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn dommatrixreadonly_tofloat32array<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, DOMMatrixReadOnly>(ctx, this, DOMMatrixReadOnly::NAME)?;
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::dommatrixreadonly_tofloat32array(ctx, &host, this)?;
+    let r = r;
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn dommatrixreadonly_tofloat64array<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, DOMMatrixReadOnly>(ctx, this, DOMMatrixReadOnly::NAME)?;
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::dommatrixreadonly_tofloat64array(ctx, &host, this)?;
+    let r = r;
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn dommatrixreadonly_tostring<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, DOMMatrixReadOnly>(ctx, this, DOMMatrixReadOnly::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as DOMMatrixReadOnlyHost>::to_string(h, this))?;
+    let r = JsValue::from(JsString::from(r.as_str()));
+    settle::<H>(ctx)?;
+    Ok(r)
+}
 fn domparser_construct<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     let _ = args;
     must_be_new(this)?;
@@ -3834,6 +5070,63 @@ fn domparser_parsefromstring<H: ScriptHost>(this: &JsValue, args: &[JsValue], ct
     let a1 = { let v = args.get(1).cloned().unwrap_or_default(); let v = &v; DOMParserSupportedType::from_idl_str(&conv_string(v, ctx, false)?).ok_or_else(|| type_error("not a valid DOMParserSupportedType value"))? };
     let r = with_host::<H, _>(ctx, |h| <H as DOMParserHost>::parse_from_string(h, this, a0, a1))?;
     let r = wrap::<H, _>(ctx, Document::NAME, r)?;
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn dompointreadonly_construct<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    must_be_new(this)?;
+    let a0 = match args.get(0) { Some(v) if !v.is_undefined() => conv_float(v, ctx, true, true)?, _ => 0.0 };
+    let a1 = match args.get(1) { Some(v) if !v.is_undefined() => conv_float(v, ctx, true, true)?, _ => 0.0 };
+    let a2 = match args.get(2) { Some(v) if !v.is_undefined() => conv_float(v, ctx, true, true)?, _ => 0.0 };
+    let a3 = match args.get(3) { Some(v) if !v.is_undefined() => conv_float(v, ctx, true, true)?, _ => 1.0 };
+    let r = with_host::<H, _>(ctx, |h| <H as DOMPointReadOnlyHost>::construct(h, a0, a1, a2, a3))?;
+    let r = wrap::<H, _>(ctx, DOMPointReadOnly::NAME, r)?;
+    subclass(ctx, this, &r)?;
+    Ok(r)
+}
+fn dompointreadonly_get_x<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, DOMPointReadOnly>(ctx, this, DOMPointReadOnly::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as DOMPointReadOnlyHost>::x(h, this))?;
+    let r = JsValue::from(r as f64);
+    Ok(r)
+}
+fn dompointreadonly_get_y<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, DOMPointReadOnly>(ctx, this, DOMPointReadOnly::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as DOMPointReadOnlyHost>::y(h, this))?;
+    let r = JsValue::from(r as f64);
+    Ok(r)
+}
+fn dompointreadonly_get_z<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, DOMPointReadOnly>(ctx, this, DOMPointReadOnly::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as DOMPointReadOnlyHost>::z(h, this))?;
+    let r = JsValue::from(r as f64);
+    Ok(r)
+}
+fn dompointreadonly_get_w<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, DOMPointReadOnly>(ctx, this, DOMPointReadOnly::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as DOMPointReadOnlyHost>::w(h, this))?;
+    let r = JsValue::from(r as f64);
+    Ok(r)
+}
+fn dompointreadonly_frompoint<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = this;
+    let a0 = args.get(0).cloned().unwrap_or_default();
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::dompointreadonly_frompoint(ctx, &host, a0)?;
+    let r = r;
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn dompointreadonly_matrixtransform<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let this = this_handle::<H, DOMPointReadOnly>(ctx, this, DOMPointReadOnly::NAME)?;
+    let a0 = args.get(0).cloned().unwrap_or_default();
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::dompointreadonly_matrixtransform(ctx, &host, this, a0)?;
+    let r = r;
     settle::<H>(ctx)?;
     Ok(r)
 }
@@ -4774,6 +6067,44 @@ fn idledeadline_timeremaining<H: ScriptHost>(this: &JsValue, args: &[JsValue], c
     settle::<H>(ctx)?;
     Ok(r)
 }
+fn imagedata_construct<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    must_be_new(this)?;
+    let a0: ::std::vec::Vec<JsValue> = args.iter().skip(0).cloned().collect();
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::imagedata_construct(ctx, &host, a0)?;
+    let r = wrap::<H, _>(ctx, ImageData::NAME, r)?;
+    subclass(ctx, this, &r)?;
+    Ok(r)
+}
+fn imagedata_get_width<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, ImageData>(ctx, this, ImageData::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as ImageDataHost>::width(h, this))?;
+    let r = JsValue::from(r as f64);
+    Ok(r)
+}
+fn imagedata_get_height<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, ImageData>(ctx, this, ImageData::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as ImageDataHost>::height(h, this))?;
+    let r = JsValue::from(r as f64);
+    Ok(r)
+}
+fn imagedata_get_data<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, ImageData>(ctx, this, ImageData::NAME)?;
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::imagedata_get_data(ctx, &host, this)?;
+    let r = r;
+    Ok(r)
+}
+fn imagedata_get_colorspace<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, ImageData>(ctx, this, ImageData::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as ImageDataHost>::color_space(h, this))?;
+    let r = JsValue::from(JsString::from(r.as_str()));
+    Ok(r)
+}
 fn intersectionobserver_construct<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     must_be_new(this)?;
     if args.len() < 1 { return Err(type_error("not enough arguments")); }
@@ -5576,6 +6907,149 @@ fn nodelist_item_getter<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &m
     let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_int(v, ctx, 32, false, ConvMode::Wrap)? as u32 };
     let r = with_host::<H, _>(ctx, |h| <H as NodeListHost>::item(h, this, a0))?;
     let r = match r { None => JsValue::null(), Some(x0) => wrap::<H, _>(ctx, Node::NAME, x0)? };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn path2d_construct<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    must_be_new(this)?;
+    let a0 = args.get(0).cloned().unwrap_or_default();
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::path2d_construct(ctx, &host, a0)?;
+    let r = wrap::<H, _>(ctx, Path2D::NAME, r)?;
+    subclass(ctx, this, &r)?;
+    Ok(r)
+}
+fn path2d_addpath<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, Path2D>(ctx, this, Path2D::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; arg_handle::<H, Path2D>(ctx, v, Path2D::NAME)? };
+    let a1 = args.get(1).cloned().unwrap_or_default();
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::path2d_addpath(ctx, &host, this, a0, a1)?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn path2d_closepath<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, Path2D>(ctx, this, Path2D::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as Path2DHost>::close_path(h, this))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn path2d_moveto<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 2 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, Path2D>(ctx, this, Path2D::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, true, true)? };
+    let a1 = { let v = args.get(1).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, true, true)? };
+    let r = with_host::<H, _>(ctx, |h| <H as Path2DHost>::move_to(h, this, a0, a1))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn path2d_lineto<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 2 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, Path2D>(ctx, this, Path2D::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, true, true)? };
+    let a1 = { let v = args.get(1).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, true, true)? };
+    let r = with_host::<H, _>(ctx, |h| <H as Path2DHost>::line_to(h, this, a0, a1))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn path2d_quadraticcurveto<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 4 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, Path2D>(ctx, this, Path2D::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, true, true)? };
+    let a1 = { let v = args.get(1).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, true, true)? };
+    let a2 = { let v = args.get(2).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, true, true)? };
+    let a3 = { let v = args.get(3).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, true, true)? };
+    let r = with_host::<H, _>(ctx, |h| <H as Path2DHost>::quadratic_curve_to(h, this, a0, a1, a2, a3))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn path2d_beziercurveto<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 6 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, Path2D>(ctx, this, Path2D::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, true, true)? };
+    let a1 = { let v = args.get(1).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, true, true)? };
+    let a2 = { let v = args.get(2).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, true, true)? };
+    let a3 = { let v = args.get(3).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, true, true)? };
+    let a4 = { let v = args.get(4).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, true, true)? };
+    let a5 = { let v = args.get(5).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, true, true)? };
+    let r = with_host::<H, _>(ctx, |h| <H as Path2DHost>::bezier_curve_to(h, this, a0, a1, a2, a3, a4, a5))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn path2d_arcto<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 5 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, Path2D>(ctx, this, Path2D::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, true, true)? };
+    let a1 = { let v = args.get(1).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, true, true)? };
+    let a2 = { let v = args.get(2).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, true, true)? };
+    let a3 = { let v = args.get(3).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, true, true)? };
+    let a4 = { let v = args.get(4).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, true, true)? };
+    let r = with_host::<H, _>(ctx, |h| <H as Path2DHost>::arc_to(h, this, a0, a1, a2, a3, a4))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn path2d_rect<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 4 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, Path2D>(ctx, this, Path2D::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, true, true)? };
+    let a1 = { let v = args.get(1).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, true, true)? };
+    let a2 = { let v = args.get(2).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, true, true)? };
+    let a3 = { let v = args.get(3).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, true, true)? };
+    let r = with_host::<H, _>(ctx, |h| <H as Path2DHost>::rect(h, this, a0, a1, a2, a3))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn path2d_roundrect<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 4 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, Path2D>(ctx, this, Path2D::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, true, true)? };
+    let a1 = { let v = args.get(1).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, true, true)? };
+    let a2 = { let v = args.get(2).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, true, true)? };
+    let a3 = { let v = args.get(3).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, true, true)? };
+    let a4 = args.get(4).cloned().unwrap_or_default();
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::path2d_roundrect(ctx, &host, this, a0, a1, a2, a3, a4)?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn path2d_arc<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 5 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, Path2D>(ctx, this, Path2D::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, true, true)? };
+    let a1 = { let v = args.get(1).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, true, true)? };
+    let a2 = { let v = args.get(2).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, true, true)? };
+    let a3 = { let v = args.get(3).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, true, true)? };
+    let a4 = { let v = args.get(4).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, true, true)? };
+    let a5 = match args.get(5) { Some(v) if !v.is_undefined() => v.to_boolean(), _ => false };
+    let r = with_host::<H, _>(ctx, |h| <H as Path2DHost>::arc(h, this, a0, a1, a2, a3, a4, a5))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn path2d_ellipse<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 7 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, Path2D>(ctx, this, Path2D::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, true, true)? };
+    let a1 = { let v = args.get(1).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, true, true)? };
+    let a2 = { let v = args.get(2).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, true, true)? };
+    let a3 = { let v = args.get(3).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, true, true)? };
+    let a4 = { let v = args.get(4).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, true, true)? };
+    let a5 = { let v = args.get(5).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, true, true)? };
+    let a6 = { let v = args.get(6).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, true, true)? };
+    let a7 = match args.get(7) { Some(v) if !v.is_undefined() => v.to_boolean(), _ => false };
+    let r = with_host::<H, _>(ctx, |h| <H as Path2DHost>::ellipse(h, this, a0, a1, a2, a3, a4, a5, a6, a7))?;
+    let r = { let () = r; JsValue::undefined() };
     settle::<H>(ctx)?;
     Ok(r)
 }
@@ -7337,6 +8811,90 @@ fn textencoderstream_get_writable<H: ScriptHost>(this: &JsValue, args: &[JsValue
     let r = r;
     Ok(r)
 }
+fn textmetrics_get_width<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, TextMetrics>(ctx, this, TextMetrics::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as TextMetricsHost>::width(h, this))?;
+    let r = JsValue::from(r as f64);
+    Ok(r)
+}
+fn textmetrics_get_actualboundingboxleft<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, TextMetrics>(ctx, this, TextMetrics::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as TextMetricsHost>::actual_bounding_box_left(h, this))?;
+    let r = JsValue::from(r as f64);
+    Ok(r)
+}
+fn textmetrics_get_actualboundingboxright<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, TextMetrics>(ctx, this, TextMetrics::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as TextMetricsHost>::actual_bounding_box_right(h, this))?;
+    let r = JsValue::from(r as f64);
+    Ok(r)
+}
+fn textmetrics_get_fontboundingboxascent<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, TextMetrics>(ctx, this, TextMetrics::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as TextMetricsHost>::font_bounding_box_ascent(h, this))?;
+    let r = JsValue::from(r as f64);
+    Ok(r)
+}
+fn textmetrics_get_fontboundingboxdescent<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, TextMetrics>(ctx, this, TextMetrics::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as TextMetricsHost>::font_bounding_box_descent(h, this))?;
+    let r = JsValue::from(r as f64);
+    Ok(r)
+}
+fn textmetrics_get_actualboundingboxascent<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, TextMetrics>(ctx, this, TextMetrics::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as TextMetricsHost>::actual_bounding_box_ascent(h, this))?;
+    let r = JsValue::from(r as f64);
+    Ok(r)
+}
+fn textmetrics_get_actualboundingboxdescent<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, TextMetrics>(ctx, this, TextMetrics::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as TextMetricsHost>::actual_bounding_box_descent(h, this))?;
+    let r = JsValue::from(r as f64);
+    Ok(r)
+}
+fn textmetrics_get_emheightascent<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, TextMetrics>(ctx, this, TextMetrics::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as TextMetricsHost>::em_height_ascent(h, this))?;
+    let r = JsValue::from(r as f64);
+    Ok(r)
+}
+fn textmetrics_get_emheightdescent<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, TextMetrics>(ctx, this, TextMetrics::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as TextMetricsHost>::em_height_descent(h, this))?;
+    let r = JsValue::from(r as f64);
+    Ok(r)
+}
+fn textmetrics_get_hangingbaseline<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, TextMetrics>(ctx, this, TextMetrics::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as TextMetricsHost>::hanging_baseline(h, this))?;
+    let r = JsValue::from(r as f64);
+    Ok(r)
+}
+fn textmetrics_get_alphabeticbaseline<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, TextMetrics>(ctx, this, TextMetrics::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as TextMetricsHost>::alphabetic_baseline(h, this))?;
+    let r = JsValue::from(r as f64);
+    Ok(r)
+}
+fn textmetrics_get_ideographicbaseline<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, TextMetrics>(ctx, this, TextMetrics::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as TextMetricsHost>::ideographic_baseline(h, this))?;
+    let r = JsValue::from(r as f64);
+    Ok(r)
+}
 fn transformstream_construct<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     must_be_new(this)?;
     let a0 = args.get(0).cloned().unwrap_or_default();
@@ -8982,6 +10540,575 @@ fn customevent_initcustomevent<H: ScriptHost>(this: &JsValue, args: &[JsValue], 
     let a3 = match args.get(3) { Some(v) if !v.is_undefined() => conv_any(ctx, v)?, _ => rt::ScriptValue::Null };
     let r = with_host::<H, _>(ctx, |h| <H as CustomEventHost>::init_custom_event(h, this, a0, a1, a2, a3))?;
     let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn dommatrix_construct<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    must_be_new(this)?;
+    let a0 = args.get(0).cloned().unwrap_or_default();
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::dommatrix_construct(ctx, &host, a0)?;
+    let r = wrap::<H, _>(ctx, DOMMatrix::NAME, r)?;
+    subclass(ctx, this, &r)?;
+    Ok(r)
+}
+fn dommatrix_get_a<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, DOMMatrix>(ctx, this, DOMMatrix::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as DOMMatrixHost>::a(h, this))?;
+    let r = JsValue::from(r as f64);
+    Ok(r)
+}
+fn dommatrix_set_a<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, DOMMatrix>(ctx, this, DOMMatrix::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, true, true)? };
+    let r = with_host::<H, _>(ctx, |h| <H as DOMMatrixHost>::set_a(h, this, a0))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn dommatrix_get_b<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, DOMMatrix>(ctx, this, DOMMatrix::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as DOMMatrixHost>::b(h, this))?;
+    let r = JsValue::from(r as f64);
+    Ok(r)
+}
+fn dommatrix_set_b<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, DOMMatrix>(ctx, this, DOMMatrix::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, true, true)? };
+    let r = with_host::<H, _>(ctx, |h| <H as DOMMatrixHost>::set_b(h, this, a0))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn dommatrix_get_c<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, DOMMatrix>(ctx, this, DOMMatrix::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as DOMMatrixHost>::c(h, this))?;
+    let r = JsValue::from(r as f64);
+    Ok(r)
+}
+fn dommatrix_set_c<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, DOMMatrix>(ctx, this, DOMMatrix::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, true, true)? };
+    let r = with_host::<H, _>(ctx, |h| <H as DOMMatrixHost>::set_c(h, this, a0))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn dommatrix_get_d<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, DOMMatrix>(ctx, this, DOMMatrix::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as DOMMatrixHost>::d(h, this))?;
+    let r = JsValue::from(r as f64);
+    Ok(r)
+}
+fn dommatrix_set_d<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, DOMMatrix>(ctx, this, DOMMatrix::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, true, true)? };
+    let r = with_host::<H, _>(ctx, |h| <H as DOMMatrixHost>::set_d(h, this, a0))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn dommatrix_get_e<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, DOMMatrix>(ctx, this, DOMMatrix::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as DOMMatrixHost>::e(h, this))?;
+    let r = JsValue::from(r as f64);
+    Ok(r)
+}
+fn dommatrix_set_e<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, DOMMatrix>(ctx, this, DOMMatrix::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, true, true)? };
+    let r = with_host::<H, _>(ctx, |h| <H as DOMMatrixHost>::set_e(h, this, a0))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn dommatrix_get_f<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, DOMMatrix>(ctx, this, DOMMatrix::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as DOMMatrixHost>::f(h, this))?;
+    let r = JsValue::from(r as f64);
+    Ok(r)
+}
+fn dommatrix_set_f<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, DOMMatrix>(ctx, this, DOMMatrix::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, true, true)? };
+    let r = with_host::<H, _>(ctx, |h| <H as DOMMatrixHost>::set_f(h, this, a0))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn dommatrix_get_m11<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, DOMMatrix>(ctx, this, DOMMatrix::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as DOMMatrixHost>::m11(h, this))?;
+    let r = JsValue::from(r as f64);
+    Ok(r)
+}
+fn dommatrix_set_m11<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, DOMMatrix>(ctx, this, DOMMatrix::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, true, true)? };
+    let r = with_host::<H, _>(ctx, |h| <H as DOMMatrixHost>::set_m11(h, this, a0))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn dommatrix_get_m12<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, DOMMatrix>(ctx, this, DOMMatrix::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as DOMMatrixHost>::m12(h, this))?;
+    let r = JsValue::from(r as f64);
+    Ok(r)
+}
+fn dommatrix_set_m12<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, DOMMatrix>(ctx, this, DOMMatrix::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, true, true)? };
+    let r = with_host::<H, _>(ctx, |h| <H as DOMMatrixHost>::set_m12(h, this, a0))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn dommatrix_get_m13<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, DOMMatrix>(ctx, this, DOMMatrix::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as DOMMatrixHost>::m13(h, this))?;
+    let r = JsValue::from(r as f64);
+    Ok(r)
+}
+fn dommatrix_set_m13<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, DOMMatrix>(ctx, this, DOMMatrix::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, true, true)? };
+    let r = with_host::<H, _>(ctx, |h| <H as DOMMatrixHost>::set_m13(h, this, a0))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn dommatrix_get_m14<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, DOMMatrix>(ctx, this, DOMMatrix::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as DOMMatrixHost>::m14(h, this))?;
+    let r = JsValue::from(r as f64);
+    Ok(r)
+}
+fn dommatrix_set_m14<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, DOMMatrix>(ctx, this, DOMMatrix::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, true, true)? };
+    let r = with_host::<H, _>(ctx, |h| <H as DOMMatrixHost>::set_m14(h, this, a0))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn dommatrix_get_m21<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, DOMMatrix>(ctx, this, DOMMatrix::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as DOMMatrixHost>::m21(h, this))?;
+    let r = JsValue::from(r as f64);
+    Ok(r)
+}
+fn dommatrix_set_m21<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, DOMMatrix>(ctx, this, DOMMatrix::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, true, true)? };
+    let r = with_host::<H, _>(ctx, |h| <H as DOMMatrixHost>::set_m21(h, this, a0))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn dommatrix_get_m22<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, DOMMatrix>(ctx, this, DOMMatrix::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as DOMMatrixHost>::m22(h, this))?;
+    let r = JsValue::from(r as f64);
+    Ok(r)
+}
+fn dommatrix_set_m22<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, DOMMatrix>(ctx, this, DOMMatrix::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, true, true)? };
+    let r = with_host::<H, _>(ctx, |h| <H as DOMMatrixHost>::set_m22(h, this, a0))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn dommatrix_get_m23<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, DOMMatrix>(ctx, this, DOMMatrix::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as DOMMatrixHost>::m23(h, this))?;
+    let r = JsValue::from(r as f64);
+    Ok(r)
+}
+fn dommatrix_set_m23<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, DOMMatrix>(ctx, this, DOMMatrix::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, true, true)? };
+    let r = with_host::<H, _>(ctx, |h| <H as DOMMatrixHost>::set_m23(h, this, a0))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn dommatrix_get_m24<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, DOMMatrix>(ctx, this, DOMMatrix::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as DOMMatrixHost>::m24(h, this))?;
+    let r = JsValue::from(r as f64);
+    Ok(r)
+}
+fn dommatrix_set_m24<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, DOMMatrix>(ctx, this, DOMMatrix::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, true, true)? };
+    let r = with_host::<H, _>(ctx, |h| <H as DOMMatrixHost>::set_m24(h, this, a0))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn dommatrix_get_m31<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, DOMMatrix>(ctx, this, DOMMatrix::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as DOMMatrixHost>::m31(h, this))?;
+    let r = JsValue::from(r as f64);
+    Ok(r)
+}
+fn dommatrix_set_m31<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, DOMMatrix>(ctx, this, DOMMatrix::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, true, true)? };
+    let r = with_host::<H, _>(ctx, |h| <H as DOMMatrixHost>::set_m31(h, this, a0))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn dommatrix_get_m32<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, DOMMatrix>(ctx, this, DOMMatrix::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as DOMMatrixHost>::m32(h, this))?;
+    let r = JsValue::from(r as f64);
+    Ok(r)
+}
+fn dommatrix_set_m32<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, DOMMatrix>(ctx, this, DOMMatrix::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, true, true)? };
+    let r = with_host::<H, _>(ctx, |h| <H as DOMMatrixHost>::set_m32(h, this, a0))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn dommatrix_get_m33<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, DOMMatrix>(ctx, this, DOMMatrix::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as DOMMatrixHost>::m33(h, this))?;
+    let r = JsValue::from(r as f64);
+    Ok(r)
+}
+fn dommatrix_set_m33<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, DOMMatrix>(ctx, this, DOMMatrix::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, true, true)? };
+    let r = with_host::<H, _>(ctx, |h| <H as DOMMatrixHost>::set_m33(h, this, a0))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn dommatrix_get_m34<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, DOMMatrix>(ctx, this, DOMMatrix::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as DOMMatrixHost>::m34(h, this))?;
+    let r = JsValue::from(r as f64);
+    Ok(r)
+}
+fn dommatrix_set_m34<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, DOMMatrix>(ctx, this, DOMMatrix::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, true, true)? };
+    let r = with_host::<H, _>(ctx, |h| <H as DOMMatrixHost>::set_m34(h, this, a0))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn dommatrix_get_m41<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, DOMMatrix>(ctx, this, DOMMatrix::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as DOMMatrixHost>::m41(h, this))?;
+    let r = JsValue::from(r as f64);
+    Ok(r)
+}
+fn dommatrix_set_m41<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, DOMMatrix>(ctx, this, DOMMatrix::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, true, true)? };
+    let r = with_host::<H, _>(ctx, |h| <H as DOMMatrixHost>::set_m41(h, this, a0))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn dommatrix_get_m42<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, DOMMatrix>(ctx, this, DOMMatrix::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as DOMMatrixHost>::m42(h, this))?;
+    let r = JsValue::from(r as f64);
+    Ok(r)
+}
+fn dommatrix_set_m42<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, DOMMatrix>(ctx, this, DOMMatrix::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, true, true)? };
+    let r = with_host::<H, _>(ctx, |h| <H as DOMMatrixHost>::set_m42(h, this, a0))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn dommatrix_get_m43<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, DOMMatrix>(ctx, this, DOMMatrix::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as DOMMatrixHost>::m43(h, this))?;
+    let r = JsValue::from(r as f64);
+    Ok(r)
+}
+fn dommatrix_set_m43<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, DOMMatrix>(ctx, this, DOMMatrix::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, true, true)? };
+    let r = with_host::<H, _>(ctx, |h| <H as DOMMatrixHost>::set_m43(h, this, a0))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn dommatrix_get_m44<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, DOMMatrix>(ctx, this, DOMMatrix::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as DOMMatrixHost>::m44(h, this))?;
+    let r = JsValue::from(r as f64);
+    Ok(r)
+}
+fn dommatrix_set_m44<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, DOMMatrix>(ctx, this, DOMMatrix::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, true, true)? };
+    let r = with_host::<H, _>(ctx, |h| <H as DOMMatrixHost>::set_m44(h, this, a0))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn dommatrix_frommatrix<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = this;
+    let a0 = args.get(0).cloned().unwrap_or_default();
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::dommatrix_frommatrix(ctx, &host, a0)?;
+    let r = r;
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn dommatrix_multiplyself<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let this = this_handle::<H, DOMMatrix>(ctx, this, DOMMatrix::NAME)?;
+    let a0 = args.get(0).cloned().unwrap_or_default();
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::dommatrix_multiplyself(ctx, &host, this, a0)?;
+    let r = r;
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn dommatrix_premultiplyself<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let this = this_handle::<H, DOMMatrix>(ctx, this, DOMMatrix::NAME)?;
+    let a0 = args.get(0).cloned().unwrap_or_default();
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::dommatrix_premultiplyself(ctx, &host, this, a0)?;
+    let r = r;
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn dommatrix_translateself<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let this = this_handle::<H, DOMMatrix>(ctx, this, DOMMatrix::NAME)?;
+    let a0 = match args.get(0) { Some(v) if !v.is_undefined() => conv_float(v, ctx, true, true)?, _ => 0.0 };
+    let a1 = match args.get(1) { Some(v) if !v.is_undefined() => conv_float(v, ctx, true, true)?, _ => 0.0 };
+    let a2 = match args.get(2) { Some(v) if !v.is_undefined() => conv_float(v, ctx, true, true)?, _ => 0.0 };
+    let r = with_host::<H, _>(ctx, |h| <H as DOMMatrixHost>::translate_self(h, this, a0, a1, a2))?;
+    let r = wrap::<H, _>(ctx, DOMMatrix::NAME, r)?;
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn dommatrix_scaleself<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let this = this_handle::<H, DOMMatrix>(ctx, this, DOMMatrix::NAME)?;
+    let a0 = match args.get(0) { Some(v) if !v.is_undefined() => conv_float(v, ctx, true, true)?, _ => 1.0 };
+    let a1 = match args.get(1) { Some(v) if !v.is_undefined() => Some(conv_float(v, ctx, true, true)?), _ => None };
+    let a2 = match args.get(2) { Some(v) if !v.is_undefined() => conv_float(v, ctx, true, true)?, _ => 1.0 };
+    let a3 = match args.get(3) { Some(v) if !v.is_undefined() => conv_float(v, ctx, true, true)?, _ => 0.0 };
+    let a4 = match args.get(4) { Some(v) if !v.is_undefined() => conv_float(v, ctx, true, true)?, _ => 0.0 };
+    let a5 = match args.get(5) { Some(v) if !v.is_undefined() => conv_float(v, ctx, true, true)?, _ => 0.0 };
+    let r = with_host::<H, _>(ctx, |h| <H as DOMMatrixHost>::scale_self(h, this, a0, a1, a2, a3, a4, a5))?;
+    let r = wrap::<H, _>(ctx, DOMMatrix::NAME, r)?;
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn dommatrix_scale3dself<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let this = this_handle::<H, DOMMatrix>(ctx, this, DOMMatrix::NAME)?;
+    let a0 = match args.get(0) { Some(v) if !v.is_undefined() => conv_float(v, ctx, true, true)?, _ => 1.0 };
+    let a1 = match args.get(1) { Some(v) if !v.is_undefined() => conv_float(v, ctx, true, true)?, _ => 0.0 };
+    let a2 = match args.get(2) { Some(v) if !v.is_undefined() => conv_float(v, ctx, true, true)?, _ => 0.0 };
+    let a3 = match args.get(3) { Some(v) if !v.is_undefined() => conv_float(v, ctx, true, true)?, _ => 0.0 };
+    let r = with_host::<H, _>(ctx, |h| <H as DOMMatrixHost>::scale3d_self(h, this, a0, a1, a2, a3))?;
+    let r = wrap::<H, _>(ctx, DOMMatrix::NAME, r)?;
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn dommatrix_rotateself<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let this = this_handle::<H, DOMMatrix>(ctx, this, DOMMatrix::NAME)?;
+    let a0 = match args.get(0) { Some(v) if !v.is_undefined() => conv_float(v, ctx, true, true)?, _ => 0.0 };
+    let a1 = match args.get(1) { Some(v) if !v.is_undefined() => Some(conv_float(v, ctx, true, true)?), _ => None };
+    let a2 = match args.get(2) { Some(v) if !v.is_undefined() => Some(conv_float(v, ctx, true, true)?), _ => None };
+    let r = with_host::<H, _>(ctx, |h| <H as DOMMatrixHost>::rotate_self(h, this, a0, a1, a2))?;
+    let r = wrap::<H, _>(ctx, DOMMatrix::NAME, r)?;
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn dommatrix_rotatefromvectorself<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let this = this_handle::<H, DOMMatrix>(ctx, this, DOMMatrix::NAME)?;
+    let a0 = match args.get(0) { Some(v) if !v.is_undefined() => conv_float(v, ctx, true, true)?, _ => 0.0 };
+    let a1 = match args.get(1) { Some(v) if !v.is_undefined() => conv_float(v, ctx, true, true)?, _ => 0.0 };
+    let r = with_host::<H, _>(ctx, |h| <H as DOMMatrixHost>::rotate_from_vector_self(h, this, a0, a1))?;
+    let r = wrap::<H, _>(ctx, DOMMatrix::NAME, r)?;
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn dommatrix_rotateaxisangleself<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let this = this_handle::<H, DOMMatrix>(ctx, this, DOMMatrix::NAME)?;
+    let a0 = match args.get(0) { Some(v) if !v.is_undefined() => conv_float(v, ctx, true, true)?, _ => 0.0 };
+    let a1 = match args.get(1) { Some(v) if !v.is_undefined() => conv_float(v, ctx, true, true)?, _ => 0.0 };
+    let a2 = match args.get(2) { Some(v) if !v.is_undefined() => conv_float(v, ctx, true, true)?, _ => 0.0 };
+    let a3 = match args.get(3) { Some(v) if !v.is_undefined() => conv_float(v, ctx, true, true)?, _ => 0.0 };
+    let r = with_host::<H, _>(ctx, |h| <H as DOMMatrixHost>::rotate_axis_angle_self(h, this, a0, a1, a2, a3))?;
+    let r = wrap::<H, _>(ctx, DOMMatrix::NAME, r)?;
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn dommatrix_skewxself<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let this = this_handle::<H, DOMMatrix>(ctx, this, DOMMatrix::NAME)?;
+    let a0 = match args.get(0) { Some(v) if !v.is_undefined() => conv_float(v, ctx, true, true)?, _ => 0.0 };
+    let r = with_host::<H, _>(ctx, |h| <H as DOMMatrixHost>::skew_x_self(h, this, a0))?;
+    let r = wrap::<H, _>(ctx, DOMMatrix::NAME, r)?;
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn dommatrix_skewyself<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let this = this_handle::<H, DOMMatrix>(ctx, this, DOMMatrix::NAME)?;
+    let a0 = match args.get(0) { Some(v) if !v.is_undefined() => conv_float(v, ctx, true, true)?, _ => 0.0 };
+    let r = with_host::<H, _>(ctx, |h| <H as DOMMatrixHost>::skew_y_self(h, this, a0))?;
+    let r = wrap::<H, _>(ctx, DOMMatrix::NAME, r)?;
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn dommatrix_invertself<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, DOMMatrix>(ctx, this, DOMMatrix::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as DOMMatrixHost>::invert_self(h, this))?;
+    let r = wrap::<H, _>(ctx, DOMMatrix::NAME, r)?;
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn dommatrix_setmatrixvalue<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, DOMMatrix>(ctx, this, DOMMatrix::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_string(v, ctx, false)? };
+    let r = with_host::<H, _>(ctx, |h| <H as DOMMatrixHost>::set_matrix_value(h, this, a0))?;
+    let r = wrap::<H, _>(ctx, DOMMatrix::NAME, r)?;
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn dompoint_construct<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    must_be_new(this)?;
+    let a0 = match args.get(0) { Some(v) if !v.is_undefined() => conv_float(v, ctx, true, true)?, _ => 0.0 };
+    let a1 = match args.get(1) { Some(v) if !v.is_undefined() => conv_float(v, ctx, true, true)?, _ => 0.0 };
+    let a2 = match args.get(2) { Some(v) if !v.is_undefined() => conv_float(v, ctx, true, true)?, _ => 0.0 };
+    let a3 = match args.get(3) { Some(v) if !v.is_undefined() => conv_float(v, ctx, true, true)?, _ => 1.0 };
+    let r = with_host::<H, _>(ctx, |h| <H as DOMPointHost>::construct(h, a0, a1, a2, a3))?;
+    let r = wrap::<H, _>(ctx, DOMPoint::NAME, r)?;
+    subclass(ctx, this, &r)?;
+    Ok(r)
+}
+fn dompoint_get_x<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, DOMPoint>(ctx, this, DOMPoint::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as DOMPointHost>::x(h, this))?;
+    let r = JsValue::from(r as f64);
+    Ok(r)
+}
+fn dompoint_set_x<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, DOMPoint>(ctx, this, DOMPoint::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, true, true)? };
+    let r = with_host::<H, _>(ctx, |h| <H as DOMPointHost>::set_x(h, this, a0))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn dompoint_get_y<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, DOMPoint>(ctx, this, DOMPoint::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as DOMPointHost>::y(h, this))?;
+    let r = JsValue::from(r as f64);
+    Ok(r)
+}
+fn dompoint_set_y<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, DOMPoint>(ctx, this, DOMPoint::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, true, true)? };
+    let r = with_host::<H, _>(ctx, |h| <H as DOMPointHost>::set_y(h, this, a0))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn dompoint_get_z<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, DOMPoint>(ctx, this, DOMPoint::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as DOMPointHost>::z(h, this))?;
+    let r = JsValue::from(r as f64);
+    Ok(r)
+}
+fn dompoint_set_z<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, DOMPoint>(ctx, this, DOMPoint::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, true, true)? };
+    let r = with_host::<H, _>(ctx, |h| <H as DOMPointHost>::set_z(h, this, a0))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn dompoint_get_w<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, DOMPoint>(ctx, this, DOMPoint::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as DOMPointHost>::w(h, this))?;
+    let r = JsValue::from(r as f64);
+    Ok(r)
+}
+fn dompoint_set_w<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, DOMPoint>(ctx, this, DOMPoint::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, true, true)? };
+    let r = with_host::<H, _>(ctx, |h| <H as DOMPointHost>::set_w(h, this, a0))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn dompoint_frompoint<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = this;
+    let a0 = args.get(0).cloned().unwrap_or_default();
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::dompoint_frompoint(ctx, &host, a0)?;
+    let r = r;
     settle::<H>(ctx)?;
     Ok(r)
 }
@@ -14831,6 +16958,28 @@ fn htmlcanvaselement_getcontext<H: ScriptHost>(this: &JsValue, args: &[JsValue],
     settle::<H>(ctx)?;
     Ok(r)
 }
+fn htmlcanvaselement_todataurl<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let this = this_handle::<H, HTMLCanvasElement>(ctx, this, HTMLCanvasElement::NAME)?;
+    let a0 = match args.get(0) { Some(v) if !v.is_undefined() => conv_string(v, ctx, false)?, _ => ::std::string::String::from("image/png") };
+    let a1 = args.get(1).cloned().unwrap_or_default();
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::htmlcanvaselement_todataurl(ctx, &host, this, a0, a1)?;
+    let r = JsValue::from(JsString::from(r.as_str()));
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn htmlcanvaselement_toblob<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, HTMLCanvasElement>(ctx, this, HTMLCanvasElement::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; rt::Callback::new(keep_callback(ctx, v, true)?) };
+    let a1 = match args.get(1) { Some(v) if !v.is_undefined() => conv_string(v, ctx, false)?, _ => ::std::string::String::from("image/png") };
+    let a2 = args.get(2).cloned().unwrap_or_default();
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::htmlcanvaselement_toblob(ctx, &host, this, a0, a1, a2)?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
 fn htmldlistelement_construct<H: ScriptHost>(this: &JsValue, _args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     must_be_new(this)?;
     let host = host_of::<H>(ctx)?;
@@ -17578,6 +19727,93 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     def_method(ctx, &o_cssstyledeclaration, "removeProperty", cssstyledeclaration_removeproperty::<H>, 1)?;
     def_array_methods(ctx, &o_cssstyledeclaration, &["@@iterator"])?;
     ctx.register_global_property(js_string!("CSSStyleDeclaration"), o_cssstyledeclaration_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
+    // CanvasGradient
+    let o_canvasgradient = make_proto(ctx, "CanvasGradient", None)?;
+    let o_canvasgradient_ctor = make_constructor(ctx, "CanvasGradient", illegal_constructor, 0, &o_canvasgradient, None)?;
+    protos.insert(CanvasGradient::NAME, o_canvasgradient.clone());
+    ctors.insert(CanvasGradient::NAME, o_canvasgradient_ctor.clone());
+    def_method(ctx, &o_canvasgradient, "addColorStop", canvasgradient_addcolorstop::<H>, 2)?;
+    ctx.register_global_property(js_string!("CanvasGradient"), o_canvasgradient_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
+    // CanvasPattern
+    let o_canvaspattern = make_proto(ctx, "CanvasPattern", None)?;
+    let o_canvaspattern_ctor = make_constructor(ctx, "CanvasPattern", illegal_constructor, 0, &o_canvaspattern, None)?;
+    protos.insert(CanvasPattern::NAME, o_canvaspattern.clone());
+    ctors.insert(CanvasPattern::NAME, o_canvaspattern_ctor.clone());
+    def_method(ctx, &o_canvaspattern, "setTransform", canvaspattern_settransform::<H>, 0)?;
+    ctx.register_global_property(js_string!("CanvasPattern"), o_canvaspattern_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
+    // CanvasRenderingContext2D
+    let o_canvasrenderingcontext2d = make_proto(ctx, "CanvasRenderingContext2D", None)?;
+    let o_canvasrenderingcontext2d_ctor = make_constructor(ctx, "CanvasRenderingContext2D", illegal_constructor, 0, &o_canvasrenderingcontext2d, None)?;
+    protos.insert(CanvasRenderingContext2D::NAME, o_canvasrenderingcontext2d.clone());
+    ctors.insert(CanvasRenderingContext2D::NAME, o_canvasrenderingcontext2d_ctor.clone());
+    def_accessor(ctx, &o_canvasrenderingcontext2d, "canvas", Some(native(canvasrenderingcontext2d_get_canvas::<H>)), None)?;
+    def_accessor(ctx, &o_canvasrenderingcontext2d, "globalAlpha", Some(native(canvasrenderingcontext2d_get_globalalpha::<H>)), Some(native(canvasrenderingcontext2d_set_globalalpha::<H>)))?;
+    def_accessor(ctx, &o_canvasrenderingcontext2d, "globalCompositeOperation", Some(native(canvasrenderingcontext2d_get_globalcompositeoperation::<H>)), Some(native(canvasrenderingcontext2d_set_globalcompositeoperation::<H>)))?;
+    def_accessor(ctx, &o_canvasrenderingcontext2d, "imageSmoothingEnabled", Some(native(canvasrenderingcontext2d_get_imagesmoothingenabled::<H>)), Some(native(canvasrenderingcontext2d_set_imagesmoothingenabled::<H>)))?;
+    def_accessor(ctx, &o_canvasrenderingcontext2d, "imageSmoothingQuality", Some(native(canvasrenderingcontext2d_get_imagesmoothingquality::<H>)), Some(native(canvasrenderingcontext2d_set_imagesmoothingquality::<H>)))?;
+    def_accessor(ctx, &o_canvasrenderingcontext2d, "strokeStyle", Some(native(canvasrenderingcontext2d_get_strokestyle::<H>)), Some(native(canvasrenderingcontext2d_set_strokestyle::<H>)))?;
+    def_accessor(ctx, &o_canvasrenderingcontext2d, "fillStyle", Some(native(canvasrenderingcontext2d_get_fillstyle::<H>)), Some(native(canvasrenderingcontext2d_set_fillstyle::<H>)))?;
+    def_accessor(ctx, &o_canvasrenderingcontext2d, "shadowOffsetX", Some(native(canvasrenderingcontext2d_get_shadowoffsetx::<H>)), Some(native(canvasrenderingcontext2d_set_shadowoffsetx::<H>)))?;
+    def_accessor(ctx, &o_canvasrenderingcontext2d, "shadowOffsetY", Some(native(canvasrenderingcontext2d_get_shadowoffsety::<H>)), Some(native(canvasrenderingcontext2d_set_shadowoffsety::<H>)))?;
+    def_accessor(ctx, &o_canvasrenderingcontext2d, "shadowBlur", Some(native(canvasrenderingcontext2d_get_shadowblur::<H>)), Some(native(canvasrenderingcontext2d_set_shadowblur::<H>)))?;
+    def_accessor(ctx, &o_canvasrenderingcontext2d, "shadowColor", Some(native(canvasrenderingcontext2d_get_shadowcolor::<H>)), Some(native(canvasrenderingcontext2d_set_shadowcolor::<H>)))?;
+    def_accessor(ctx, &o_canvasrenderingcontext2d, "filter", Some(native(canvasrenderingcontext2d_get_filter::<H>)), Some(native(canvasrenderingcontext2d_set_filter::<H>)))?;
+    def_accessor(ctx, &o_canvasrenderingcontext2d, "lineWidth", Some(native(canvasrenderingcontext2d_get_linewidth::<H>)), Some(native(canvasrenderingcontext2d_set_linewidth::<H>)))?;
+    def_accessor(ctx, &o_canvasrenderingcontext2d, "lineCap", Some(native(canvasrenderingcontext2d_get_linecap::<H>)), Some(native(canvasrenderingcontext2d_set_linecap::<H>)))?;
+    def_accessor(ctx, &o_canvasrenderingcontext2d, "lineJoin", Some(native(canvasrenderingcontext2d_get_linejoin::<H>)), Some(native(canvasrenderingcontext2d_set_linejoin::<H>)))?;
+    def_accessor(ctx, &o_canvasrenderingcontext2d, "miterLimit", Some(native(canvasrenderingcontext2d_get_miterlimit::<H>)), Some(native(canvasrenderingcontext2d_set_miterlimit::<H>)))?;
+    def_accessor(ctx, &o_canvasrenderingcontext2d, "lineDashOffset", Some(native(canvasrenderingcontext2d_get_linedashoffset::<H>)), Some(native(canvasrenderingcontext2d_set_linedashoffset::<H>)))?;
+    def_accessor(ctx, &o_canvasrenderingcontext2d, "font", Some(native(canvasrenderingcontext2d_get_font::<H>)), Some(native(canvasrenderingcontext2d_set_font::<H>)))?;
+    def_accessor(ctx, &o_canvasrenderingcontext2d, "textAlign", Some(native(canvasrenderingcontext2d_get_textalign::<H>)), Some(native(canvasrenderingcontext2d_set_textalign::<H>)))?;
+    def_accessor(ctx, &o_canvasrenderingcontext2d, "textBaseline", Some(native(canvasrenderingcontext2d_get_textbaseline::<H>)), Some(native(canvasrenderingcontext2d_set_textbaseline::<H>)))?;
+    def_accessor(ctx, &o_canvasrenderingcontext2d, "direction", Some(native(canvasrenderingcontext2d_get_direction::<H>)), Some(native(canvasrenderingcontext2d_set_direction::<H>)))?;
+    def_accessor(ctx, &o_canvasrenderingcontext2d, "letterSpacing", Some(native(canvasrenderingcontext2d_get_letterspacing::<H>)), Some(native(canvasrenderingcontext2d_set_letterspacing::<H>)))?;
+    def_method(ctx, &o_canvasrenderingcontext2d, "getContextAttributes", canvasrenderingcontext2d_getcontextattributes::<H>, 0)?;
+    def_method(ctx, &o_canvasrenderingcontext2d, "save", canvasrenderingcontext2d_save::<H>, 0)?;
+    def_method(ctx, &o_canvasrenderingcontext2d, "restore", canvasrenderingcontext2d_restore::<H>, 0)?;
+    def_method(ctx, &o_canvasrenderingcontext2d, "reset", canvasrenderingcontext2d_reset::<H>, 0)?;
+    def_method(ctx, &o_canvasrenderingcontext2d, "isContextLost", canvasrenderingcontext2d_iscontextlost::<H>, 0)?;
+    def_method(ctx, &o_canvasrenderingcontext2d, "scale", canvasrenderingcontext2d_scale::<H>, 2)?;
+    def_method(ctx, &o_canvasrenderingcontext2d, "rotate", canvasrenderingcontext2d_rotate::<H>, 1)?;
+    def_method(ctx, &o_canvasrenderingcontext2d, "translate", canvasrenderingcontext2d_translate::<H>, 2)?;
+    def_method(ctx, &o_canvasrenderingcontext2d, "transform", canvasrenderingcontext2d_transform::<H>, 6)?;
+    def_method(ctx, &o_canvasrenderingcontext2d, "getTransform", canvasrenderingcontext2d_gettransform::<H>, 0)?;
+    def_method(ctx, &o_canvasrenderingcontext2d, "setTransform", canvasrenderingcontext2d_settransform::<H>, 0)?;
+    def_method(ctx, &o_canvasrenderingcontext2d, "resetTransform", canvasrenderingcontext2d_resettransform::<H>, 0)?;
+    def_method(ctx, &o_canvasrenderingcontext2d, "createLinearGradient", canvasrenderingcontext2d_createlineargradient::<H>, 4)?;
+    def_method(ctx, &o_canvasrenderingcontext2d, "createRadialGradient", canvasrenderingcontext2d_createradialgradient::<H>, 6)?;
+    def_method(ctx, &o_canvasrenderingcontext2d, "createConicGradient", canvasrenderingcontext2d_createconicgradient::<H>, 3)?;
+    def_method(ctx, &o_canvasrenderingcontext2d, "createPattern", canvasrenderingcontext2d_createpattern::<H>, 2)?;
+    def_method(ctx, &o_canvasrenderingcontext2d, "clearRect", canvasrenderingcontext2d_clearrect::<H>, 4)?;
+    def_method(ctx, &o_canvasrenderingcontext2d, "fillRect", canvasrenderingcontext2d_fillrect::<H>, 4)?;
+    def_method(ctx, &o_canvasrenderingcontext2d, "strokeRect", canvasrenderingcontext2d_strokerect::<H>, 4)?;
+    def_method(ctx, &o_canvasrenderingcontext2d, "beginPath", canvasrenderingcontext2d_beginpath::<H>, 0)?;
+    def_method(ctx, &o_canvasrenderingcontext2d, "fill", canvasrenderingcontext2d_fill::<H>, 0)?;
+    def_method(ctx, &o_canvasrenderingcontext2d, "stroke", canvasrenderingcontext2d_stroke::<H>, 0)?;
+    def_method(ctx, &o_canvasrenderingcontext2d, "clip", canvasrenderingcontext2d_clip::<H>, 0)?;
+    def_method(ctx, &o_canvasrenderingcontext2d, "isPointInPath", canvasrenderingcontext2d_ispointinpath::<H>, 0)?;
+    def_method(ctx, &o_canvasrenderingcontext2d, "isPointInStroke", canvasrenderingcontext2d_ispointinstroke::<H>, 0)?;
+    def_method(ctx, &o_canvasrenderingcontext2d, "drawFocusIfNeeded", canvasrenderingcontext2d_drawfocusifneeded::<H>, 1)?;
+    def_method(ctx, &o_canvasrenderingcontext2d, "fillText", canvasrenderingcontext2d_filltext::<H>, 3)?;
+    def_method(ctx, &o_canvasrenderingcontext2d, "strokeText", canvasrenderingcontext2d_stroketext::<H>, 3)?;
+    def_method(ctx, &o_canvasrenderingcontext2d, "measureText", canvasrenderingcontext2d_measuretext::<H>, 1)?;
+    def_method(ctx, &o_canvasrenderingcontext2d, "drawImage", canvasrenderingcontext2d_drawimage::<H>, 1)?;
+    def_method(ctx, &o_canvasrenderingcontext2d, "createImageData", canvasrenderingcontext2d_createimagedata::<H>, 1)?;
+    def_method(ctx, &o_canvasrenderingcontext2d, "getImageData", canvasrenderingcontext2d_getimagedata::<H>, 4)?;
+    def_method(ctx, &o_canvasrenderingcontext2d, "putImageData", canvasrenderingcontext2d_putimagedata::<H>, 1)?;
+    def_method(ctx, &o_canvasrenderingcontext2d, "setLineDash", canvasrenderingcontext2d_setlinedash::<H>, 1)?;
+    def_method(ctx, &o_canvasrenderingcontext2d, "getLineDash", canvasrenderingcontext2d_getlinedash::<H>, 0)?;
+    def_method(ctx, &o_canvasrenderingcontext2d, "closePath", canvasrenderingcontext2d_closepath::<H>, 0)?;
+    def_method(ctx, &o_canvasrenderingcontext2d, "moveTo", canvasrenderingcontext2d_moveto::<H>, 2)?;
+    def_method(ctx, &o_canvasrenderingcontext2d, "lineTo", canvasrenderingcontext2d_lineto::<H>, 2)?;
+    def_method(ctx, &o_canvasrenderingcontext2d, "quadraticCurveTo", canvasrenderingcontext2d_quadraticcurveto::<H>, 4)?;
+    def_method(ctx, &o_canvasrenderingcontext2d, "bezierCurveTo", canvasrenderingcontext2d_beziercurveto::<H>, 6)?;
+    def_method(ctx, &o_canvasrenderingcontext2d, "arcTo", canvasrenderingcontext2d_arcto::<H>, 5)?;
+    def_method(ctx, &o_canvasrenderingcontext2d, "rect", canvasrenderingcontext2d_rect::<H>, 4)?;
+    def_method(ctx, &o_canvasrenderingcontext2d, "roundRect", canvasrenderingcontext2d_roundrect::<H>, 4)?;
+    def_method(ctx, &o_canvasrenderingcontext2d, "arc", canvasrenderingcontext2d_arc::<H>, 5)?;
+    def_method(ctx, &o_canvasrenderingcontext2d, "ellipse", canvasrenderingcontext2d_ellipse::<H>, 7)?;
+    ctx.register_global_property(js_string!("CanvasRenderingContext2D"), o_canvasrenderingcontext2d_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
     // CountQueuingStrategy
     let o_countqueuingstrategy = make_proto(ctx, "CountQueuingStrategy", None)?;
     let o_countqueuingstrategy_ctor = make_constructor(ctx, "CountQueuingStrategy", countqueuingstrategy_construct::<H>, 1, &o_countqueuingstrategy, None)?;
@@ -17626,6 +19862,56 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     def_method(ctx, &o_domimplementation, "createHTMLDocument", domimplementation_createhtmldocument::<H>, 0)?;
     def_method(ctx, &o_domimplementation, "hasFeature", domimplementation_hasfeature::<H>, 0)?;
     ctx.register_global_property(js_string!("DOMImplementation"), o_domimplementation_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
+    // DOMMatrixReadOnly
+    let o_dommatrixreadonly = make_proto(ctx, "DOMMatrixReadOnly", None)?;
+    let o_dommatrixreadonly_ctor = make_constructor(ctx, "DOMMatrixReadOnly", dommatrixreadonly_construct::<H>, 0, &o_dommatrixreadonly, None)?;
+    protos.insert(DOMMatrixReadOnly::NAME, o_dommatrixreadonly.clone());
+    ctors.insert(DOMMatrixReadOnly::NAME, o_dommatrixreadonly_ctor.clone());
+    def_accessor(ctx, &o_dommatrixreadonly, "a", Some(native(dommatrixreadonly_get_a::<H>)), None)?;
+    def_accessor(ctx, &o_dommatrixreadonly, "b", Some(native(dommatrixreadonly_get_b::<H>)), None)?;
+    def_accessor(ctx, &o_dommatrixreadonly, "c", Some(native(dommatrixreadonly_get_c::<H>)), None)?;
+    def_accessor(ctx, &o_dommatrixreadonly, "d", Some(native(dommatrixreadonly_get_d::<H>)), None)?;
+    def_accessor(ctx, &o_dommatrixreadonly, "e", Some(native(dommatrixreadonly_get_e::<H>)), None)?;
+    def_accessor(ctx, &o_dommatrixreadonly, "f", Some(native(dommatrixreadonly_get_f::<H>)), None)?;
+    def_accessor(ctx, &o_dommatrixreadonly, "m11", Some(native(dommatrixreadonly_get_m11::<H>)), None)?;
+    def_accessor(ctx, &o_dommatrixreadonly, "m12", Some(native(dommatrixreadonly_get_m12::<H>)), None)?;
+    def_accessor(ctx, &o_dommatrixreadonly, "m13", Some(native(dommatrixreadonly_get_m13::<H>)), None)?;
+    def_accessor(ctx, &o_dommatrixreadonly, "m14", Some(native(dommatrixreadonly_get_m14::<H>)), None)?;
+    def_accessor(ctx, &o_dommatrixreadonly, "m21", Some(native(dommatrixreadonly_get_m21::<H>)), None)?;
+    def_accessor(ctx, &o_dommatrixreadonly, "m22", Some(native(dommatrixreadonly_get_m22::<H>)), None)?;
+    def_accessor(ctx, &o_dommatrixreadonly, "m23", Some(native(dommatrixreadonly_get_m23::<H>)), None)?;
+    def_accessor(ctx, &o_dommatrixreadonly, "m24", Some(native(dommatrixreadonly_get_m24::<H>)), None)?;
+    def_accessor(ctx, &o_dommatrixreadonly, "m31", Some(native(dommatrixreadonly_get_m31::<H>)), None)?;
+    def_accessor(ctx, &o_dommatrixreadonly, "m32", Some(native(dommatrixreadonly_get_m32::<H>)), None)?;
+    def_accessor(ctx, &o_dommatrixreadonly, "m33", Some(native(dommatrixreadonly_get_m33::<H>)), None)?;
+    def_accessor(ctx, &o_dommatrixreadonly, "m34", Some(native(dommatrixreadonly_get_m34::<H>)), None)?;
+    def_accessor(ctx, &o_dommatrixreadonly, "m41", Some(native(dommatrixreadonly_get_m41::<H>)), None)?;
+    def_accessor(ctx, &o_dommatrixreadonly, "m42", Some(native(dommatrixreadonly_get_m42::<H>)), None)?;
+    def_accessor(ctx, &o_dommatrixreadonly, "m43", Some(native(dommatrixreadonly_get_m43::<H>)), None)?;
+    def_accessor(ctx, &o_dommatrixreadonly, "m44", Some(native(dommatrixreadonly_get_m44::<H>)), None)?;
+    def_accessor(ctx, &o_dommatrixreadonly, "is2D", Some(native(dommatrixreadonly_get_is2d::<H>)), None)?;
+    def_accessor(ctx, &o_dommatrixreadonly, "isIdentity", Some(native(dommatrixreadonly_get_isidentity::<H>)), None)?;
+    def_method(ctx, &o_dommatrixreadonly_ctor, "fromMatrix", dommatrixreadonly_frommatrix::<H>, 0)?;
+    def_method(ctx, &o_dommatrixreadonly, "translate", dommatrixreadonly_translate::<H>, 0)?;
+    def_method(ctx, &o_dommatrixreadonly, "scale", dommatrixreadonly_scale::<H>, 0)?;
+    def_method(ctx, &o_dommatrixreadonly, "scaleNonUniform", dommatrixreadonly_scalenonuniform::<H>, 0)?;
+    def_method(ctx, &o_dommatrixreadonly, "scale3d", dommatrixreadonly_scale3d::<H>, 0)?;
+    def_method(ctx, &o_dommatrixreadonly, "rotate", dommatrixreadonly_rotate::<H>, 0)?;
+    def_method(ctx, &o_dommatrixreadonly, "rotateFromVector", dommatrixreadonly_rotatefromvector::<H>, 0)?;
+    def_method(ctx, &o_dommatrixreadonly, "rotateAxisAngle", dommatrixreadonly_rotateaxisangle::<H>, 0)?;
+    def_method(ctx, &o_dommatrixreadonly, "skewX", dommatrixreadonly_skewx::<H>, 0)?;
+    def_method(ctx, &o_dommatrixreadonly, "skewY", dommatrixreadonly_skewy::<H>, 0)?;
+    def_method(ctx, &o_dommatrixreadonly, "multiply", dommatrixreadonly_multiply::<H>, 0)?;
+    def_method(ctx, &o_dommatrixreadonly, "flipX", dommatrixreadonly_flipx::<H>, 0)?;
+    def_method(ctx, &o_dommatrixreadonly, "flipY", dommatrixreadonly_flipy::<H>, 0)?;
+    def_method(ctx, &o_dommatrixreadonly, "inverse", dommatrixreadonly_inverse::<H>, 0)?;
+    def_method(ctx, &o_dommatrixreadonly, "transformPoint", dommatrixreadonly_transformpoint::<H>, 0)?;
+    def_method(ctx, &o_dommatrixreadonly, "toFloat32Array", dommatrixreadonly_tofloat32array::<H>, 0)?;
+    def_method(ctx, &o_dommatrixreadonly, "toFloat64Array", dommatrixreadonly_tofloat64array::<H>, 0)?;
+    def_method(ctx, &o_dommatrixreadonly, "toString", dommatrixreadonly_tostring::<H>, 0)?;
+    def_method(ctx, &o_dommatrixreadonly, "toString", dommatrixreadonly_tostring::<H>, 0)?;
+    def_json(ctx, &o_dommatrixreadonly, &["a", "b", "c", "d", "e", "f", "m11", "m12", "m13", "m14", "m21", "m22", "m23", "m24", "m31", "m32", "m33", "m34", "m41", "m42", "m43", "m44", "is2D", "isIdentity"])?;
+    ctx.register_global_property(js_string!("DOMMatrixReadOnly"), o_dommatrixreadonly_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
     // DOMParser
     let o_domparser = make_proto(ctx, "DOMParser", None)?;
     let o_domparser_ctor = make_constructor(ctx, "DOMParser", domparser_construct::<H>, 0, &o_domparser, None)?;
@@ -17633,6 +19919,19 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     ctors.insert(DOMParser::NAME, o_domparser_ctor.clone());
     def_method(ctx, &o_domparser, "parseFromString", domparser_parsefromstring::<H>, 2)?;
     ctx.register_global_property(js_string!("DOMParser"), o_domparser_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
+    // DOMPointReadOnly
+    let o_dompointreadonly = make_proto(ctx, "DOMPointReadOnly", None)?;
+    let o_dompointreadonly_ctor = make_constructor(ctx, "DOMPointReadOnly", dompointreadonly_construct::<H>, 0, &o_dompointreadonly, None)?;
+    protos.insert(DOMPointReadOnly::NAME, o_dompointreadonly.clone());
+    ctors.insert(DOMPointReadOnly::NAME, o_dompointreadonly_ctor.clone());
+    def_accessor(ctx, &o_dompointreadonly, "x", Some(native(dompointreadonly_get_x::<H>)), None)?;
+    def_accessor(ctx, &o_dompointreadonly, "y", Some(native(dompointreadonly_get_y::<H>)), None)?;
+    def_accessor(ctx, &o_dompointreadonly, "z", Some(native(dompointreadonly_get_z::<H>)), None)?;
+    def_accessor(ctx, &o_dompointreadonly, "w", Some(native(dompointreadonly_get_w::<H>)), None)?;
+    def_method(ctx, &o_dompointreadonly_ctor, "fromPoint", dompointreadonly_frompoint::<H>, 0)?;
+    def_method(ctx, &o_dompointreadonly, "matrixTransform", dompointreadonly_matrixtransform::<H>, 0)?;
+    def_json(ctx, &o_dompointreadonly, &["x", "y", "z", "w"])?;
+    ctx.register_global_property(js_string!("DOMPointReadOnly"), o_dompointreadonly_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
     // DOMRectList
     let o_domrectlist = make_proto(ctx, "DOMRectList", None)?;
     let o_domrectlist_ctor = make_constructor(ctx, "DOMRectList", illegal_constructor, 0, &o_domrectlist, None)?;
@@ -17827,6 +20126,16 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     def_accessor(ctx, &o_idledeadline, "didTimeout", Some(native(idledeadline_get_didtimeout::<H>)), None)?;
     def_method(ctx, &o_idledeadline, "timeRemaining", idledeadline_timeremaining::<H>, 0)?;
     ctx.register_global_property(js_string!("IdleDeadline"), o_idledeadline_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
+    // ImageData
+    let o_imagedata = make_proto(ctx, "ImageData", None)?;
+    let o_imagedata_ctor = make_constructor(ctx, "ImageData", imagedata_construct::<H>, 0, &o_imagedata, None)?;
+    protos.insert(ImageData::NAME, o_imagedata.clone());
+    ctors.insert(ImageData::NAME, o_imagedata_ctor.clone());
+    def_accessor(ctx, &o_imagedata, "width", Some(native(imagedata_get_width::<H>)), None)?;
+    def_accessor(ctx, &o_imagedata, "height", Some(native(imagedata_get_height::<H>)), None)?;
+    def_accessor(ctx, &o_imagedata, "data", Some(native(imagedata_get_data::<H>)), None)?;
+    def_accessor(ctx, &o_imagedata, "colorSpace", Some(native(imagedata_get_colorspace::<H>)), None)?;
+    ctx.register_global_property(js_string!("ImageData"), o_imagedata_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
     // IntersectionObserver
     let o_intersectionobserver = make_proto(ctx, "IntersectionObserver", None)?;
     let o_intersectionobserver_ctor = make_constructor(ctx, "IntersectionObserver", intersectionobserver_construct::<H>, 1, &o_intersectionobserver, None)?;
@@ -18003,6 +20312,23 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     def_method(ctx, &o_nodelist, "item", nodelist_item_getter::<H>, 1)?;
     def_array_methods(ctx, &o_nodelist, &["@@iterator", "entries", "keys", "values", "forEach"])?;
     ctx.register_global_property(js_string!("NodeList"), o_nodelist_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
+    // Path2D
+    let o_path2d = make_proto(ctx, "Path2D", None)?;
+    let o_path2d_ctor = make_constructor(ctx, "Path2D", path2d_construct::<H>, 0, &o_path2d, None)?;
+    protos.insert(Path2D::NAME, o_path2d.clone());
+    ctors.insert(Path2D::NAME, o_path2d_ctor.clone());
+    def_method(ctx, &o_path2d, "addPath", path2d_addpath::<H>, 1)?;
+    def_method(ctx, &o_path2d, "closePath", path2d_closepath::<H>, 0)?;
+    def_method(ctx, &o_path2d, "moveTo", path2d_moveto::<H>, 2)?;
+    def_method(ctx, &o_path2d, "lineTo", path2d_lineto::<H>, 2)?;
+    def_method(ctx, &o_path2d, "quadraticCurveTo", path2d_quadraticcurveto::<H>, 4)?;
+    def_method(ctx, &o_path2d, "bezierCurveTo", path2d_beziercurveto::<H>, 6)?;
+    def_method(ctx, &o_path2d, "arcTo", path2d_arcto::<H>, 5)?;
+    def_method(ctx, &o_path2d, "rect", path2d_rect::<H>, 4)?;
+    def_method(ctx, &o_path2d, "roundRect", path2d_roundrect::<H>, 4)?;
+    def_method(ctx, &o_path2d, "arc", path2d_arc::<H>, 5)?;
+    def_method(ctx, &o_path2d, "ellipse", path2d_ellipse::<H>, 7)?;
+    ctx.register_global_property(js_string!("Path2D"), o_path2d_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
     // PerformanceEntry
     let o_performanceentry = make_proto(ctx, "PerformanceEntry", None)?;
     let o_performanceentry_ctor = make_constructor(ctx, "PerformanceEntry", illegal_constructor, 0, &o_performanceentry, None)?;
@@ -18363,6 +20689,24 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     def_accessor(ctx, &o_textencoderstream, "readable", Some(native(textencoderstream_get_readable::<H>)), None)?;
     def_accessor(ctx, &o_textencoderstream, "writable", Some(native(textencoderstream_get_writable::<H>)), None)?;
     ctx.register_global_property(js_string!("TextEncoderStream"), o_textencoderstream_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
+    // TextMetrics
+    let o_textmetrics = make_proto(ctx, "TextMetrics", None)?;
+    let o_textmetrics_ctor = make_constructor(ctx, "TextMetrics", illegal_constructor, 0, &o_textmetrics, None)?;
+    protos.insert(TextMetrics::NAME, o_textmetrics.clone());
+    ctors.insert(TextMetrics::NAME, o_textmetrics_ctor.clone());
+    def_accessor(ctx, &o_textmetrics, "width", Some(native(textmetrics_get_width::<H>)), None)?;
+    def_accessor(ctx, &o_textmetrics, "actualBoundingBoxLeft", Some(native(textmetrics_get_actualboundingboxleft::<H>)), None)?;
+    def_accessor(ctx, &o_textmetrics, "actualBoundingBoxRight", Some(native(textmetrics_get_actualboundingboxright::<H>)), None)?;
+    def_accessor(ctx, &o_textmetrics, "fontBoundingBoxAscent", Some(native(textmetrics_get_fontboundingboxascent::<H>)), None)?;
+    def_accessor(ctx, &o_textmetrics, "fontBoundingBoxDescent", Some(native(textmetrics_get_fontboundingboxdescent::<H>)), None)?;
+    def_accessor(ctx, &o_textmetrics, "actualBoundingBoxAscent", Some(native(textmetrics_get_actualboundingboxascent::<H>)), None)?;
+    def_accessor(ctx, &o_textmetrics, "actualBoundingBoxDescent", Some(native(textmetrics_get_actualboundingboxdescent::<H>)), None)?;
+    def_accessor(ctx, &o_textmetrics, "emHeightAscent", Some(native(textmetrics_get_emheightascent::<H>)), None)?;
+    def_accessor(ctx, &o_textmetrics, "emHeightDescent", Some(native(textmetrics_get_emheightdescent::<H>)), None)?;
+    def_accessor(ctx, &o_textmetrics, "hangingBaseline", Some(native(textmetrics_get_hangingbaseline::<H>)), None)?;
+    def_accessor(ctx, &o_textmetrics, "alphabeticBaseline", Some(native(textmetrics_get_alphabeticbaseline::<H>)), None)?;
+    def_accessor(ctx, &o_textmetrics, "ideographicBaseline", Some(native(textmetrics_get_ideographicbaseline::<H>)), None)?;
+    ctx.register_global_property(js_string!("TextMetrics"), o_textmetrics_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
     // TransformStream
     let o_transformstream = make_proto(ctx, "TransformStream", None)?;
     let o_transformstream_ctor = make_constructor(ctx, "TransformStream", transformstream_construct::<H>, 0, &o_transformstream, None)?;
@@ -18728,6 +21072,60 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     def_accessor(ctx, &o_customevent, "detail", Some(native(customevent_get_detail::<H>)), None)?;
     def_method(ctx, &o_customevent, "initCustomEvent", customevent_initcustomevent::<H>, 1)?;
     ctx.register_global_property(js_string!("CustomEvent"), o_customevent_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
+    // DOMMatrix
+    let o_dommatrix = make_proto(ctx, "DOMMatrix", protos.get("DOMMatrixReadOnly").cloned())?;
+    let o_dommatrix_ctor = make_constructor(ctx, "DOMMatrix", dommatrix_construct::<H>, 0, &o_dommatrix, ctors.get("DOMMatrixReadOnly").cloned())?;
+    protos.insert(DOMMatrix::NAME, o_dommatrix.clone());
+    ctors.insert(DOMMatrix::NAME, o_dommatrix_ctor.clone());
+    def_accessor(ctx, &o_dommatrix, "a", Some(native(dommatrix_get_a::<H>)), Some(native(dommatrix_set_a::<H>)))?;
+    def_accessor(ctx, &o_dommatrix, "b", Some(native(dommatrix_get_b::<H>)), Some(native(dommatrix_set_b::<H>)))?;
+    def_accessor(ctx, &o_dommatrix, "c", Some(native(dommatrix_get_c::<H>)), Some(native(dommatrix_set_c::<H>)))?;
+    def_accessor(ctx, &o_dommatrix, "d", Some(native(dommatrix_get_d::<H>)), Some(native(dommatrix_set_d::<H>)))?;
+    def_accessor(ctx, &o_dommatrix, "e", Some(native(dommatrix_get_e::<H>)), Some(native(dommatrix_set_e::<H>)))?;
+    def_accessor(ctx, &o_dommatrix, "f", Some(native(dommatrix_get_f::<H>)), Some(native(dommatrix_set_f::<H>)))?;
+    def_accessor(ctx, &o_dommatrix, "m11", Some(native(dommatrix_get_m11::<H>)), Some(native(dommatrix_set_m11::<H>)))?;
+    def_accessor(ctx, &o_dommatrix, "m12", Some(native(dommatrix_get_m12::<H>)), Some(native(dommatrix_set_m12::<H>)))?;
+    def_accessor(ctx, &o_dommatrix, "m13", Some(native(dommatrix_get_m13::<H>)), Some(native(dommatrix_set_m13::<H>)))?;
+    def_accessor(ctx, &o_dommatrix, "m14", Some(native(dommatrix_get_m14::<H>)), Some(native(dommatrix_set_m14::<H>)))?;
+    def_accessor(ctx, &o_dommatrix, "m21", Some(native(dommatrix_get_m21::<H>)), Some(native(dommatrix_set_m21::<H>)))?;
+    def_accessor(ctx, &o_dommatrix, "m22", Some(native(dommatrix_get_m22::<H>)), Some(native(dommatrix_set_m22::<H>)))?;
+    def_accessor(ctx, &o_dommatrix, "m23", Some(native(dommatrix_get_m23::<H>)), Some(native(dommatrix_set_m23::<H>)))?;
+    def_accessor(ctx, &o_dommatrix, "m24", Some(native(dommatrix_get_m24::<H>)), Some(native(dommatrix_set_m24::<H>)))?;
+    def_accessor(ctx, &o_dommatrix, "m31", Some(native(dommatrix_get_m31::<H>)), Some(native(dommatrix_set_m31::<H>)))?;
+    def_accessor(ctx, &o_dommatrix, "m32", Some(native(dommatrix_get_m32::<H>)), Some(native(dommatrix_set_m32::<H>)))?;
+    def_accessor(ctx, &o_dommatrix, "m33", Some(native(dommatrix_get_m33::<H>)), Some(native(dommatrix_set_m33::<H>)))?;
+    def_accessor(ctx, &o_dommatrix, "m34", Some(native(dommatrix_get_m34::<H>)), Some(native(dommatrix_set_m34::<H>)))?;
+    def_accessor(ctx, &o_dommatrix, "m41", Some(native(dommatrix_get_m41::<H>)), Some(native(dommatrix_set_m41::<H>)))?;
+    def_accessor(ctx, &o_dommatrix, "m42", Some(native(dommatrix_get_m42::<H>)), Some(native(dommatrix_set_m42::<H>)))?;
+    def_accessor(ctx, &o_dommatrix, "m43", Some(native(dommatrix_get_m43::<H>)), Some(native(dommatrix_set_m43::<H>)))?;
+    def_accessor(ctx, &o_dommatrix, "m44", Some(native(dommatrix_get_m44::<H>)), Some(native(dommatrix_set_m44::<H>)))?;
+    def_method(ctx, &o_dommatrix_ctor, "fromMatrix", dommatrix_frommatrix::<H>, 0)?;
+    def_method(ctx, &o_dommatrix, "multiplySelf", dommatrix_multiplyself::<H>, 0)?;
+    def_method(ctx, &o_dommatrix, "preMultiplySelf", dommatrix_premultiplyself::<H>, 0)?;
+    def_method(ctx, &o_dommatrix, "translateSelf", dommatrix_translateself::<H>, 0)?;
+    def_method(ctx, &o_dommatrix, "scaleSelf", dommatrix_scaleself::<H>, 0)?;
+    def_method(ctx, &o_dommatrix, "scale3dSelf", dommatrix_scale3dself::<H>, 0)?;
+    def_method(ctx, &o_dommatrix, "rotateSelf", dommatrix_rotateself::<H>, 0)?;
+    def_method(ctx, &o_dommatrix, "rotateFromVectorSelf", dommatrix_rotatefromvectorself::<H>, 0)?;
+    def_method(ctx, &o_dommatrix, "rotateAxisAngleSelf", dommatrix_rotateaxisangleself::<H>, 0)?;
+    def_method(ctx, &o_dommatrix, "skewXSelf", dommatrix_skewxself::<H>, 0)?;
+    def_method(ctx, &o_dommatrix, "skewYSelf", dommatrix_skewyself::<H>, 0)?;
+    def_method(ctx, &o_dommatrix, "invertSelf", dommatrix_invertself::<H>, 0)?;
+    def_method(ctx, &o_dommatrix, "setMatrixValue", dommatrix_setmatrixvalue::<H>, 1)?;
+    ctx.register_global_property(js_string!("DOMMatrix"), o_dommatrix_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
+    ctx.register_global_property(js_string!("SVGMatrix"), o_dommatrix_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
+    ctx.register_global_property(js_string!("WebKitCSSMatrix"), o_dommatrix_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
+    // DOMPoint
+    let o_dompoint = make_proto(ctx, "DOMPoint", protos.get("DOMPointReadOnly").cloned())?;
+    let o_dompoint_ctor = make_constructor(ctx, "DOMPoint", dompoint_construct::<H>, 0, &o_dompoint, ctors.get("DOMPointReadOnly").cloned())?;
+    protos.insert(DOMPoint::NAME, o_dompoint.clone());
+    ctors.insert(DOMPoint::NAME, o_dompoint_ctor.clone());
+    def_accessor(ctx, &o_dompoint, "x", Some(native(dompoint_get_x::<H>)), Some(native(dompoint_set_x::<H>)))?;
+    def_accessor(ctx, &o_dompoint, "y", Some(native(dompoint_get_y::<H>)), Some(native(dompoint_set_y::<H>)))?;
+    def_accessor(ctx, &o_dompoint, "z", Some(native(dompoint_get_z::<H>)), Some(native(dompoint_set_z::<H>)))?;
+    def_accessor(ctx, &o_dompoint, "w", Some(native(dompoint_get_w::<H>)), Some(native(dompoint_set_w::<H>)))?;
+    def_method(ctx, &o_dompoint_ctor, "fromPoint", dompoint_frompoint::<H>, 0)?;
+    ctx.register_global_property(js_string!("DOMPoint"), o_dompoint_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
     // DOMRect
     let o_domrect = make_proto(ctx, "DOMRect", protos.get("DOMRectReadOnly").cloned())?;
     let o_domrect_ctor = make_constructor(ctx, "DOMRect", domrect_construct::<H>, 0, &o_domrect, ctors.get("DOMRectReadOnly").cloned())?;
@@ -20514,6 +22912,8 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     def_accessor(ctx, &o_htmlcanvaselement, "width", Some(native(htmlcanvaselement_get_width::<H>)), Some(native(htmlcanvaselement_set_width::<H>)))?;
     def_accessor(ctx, &o_htmlcanvaselement, "height", Some(native(htmlcanvaselement_get_height::<H>)), Some(native(htmlcanvaselement_set_height::<H>)))?;
     def_method(ctx, &o_htmlcanvaselement, "getContext", htmlcanvaselement_getcontext::<H>, 1)?;
+    def_method(ctx, &o_htmlcanvaselement, "toDataURL", htmlcanvaselement_todataurl::<H>, 0)?;
+    def_method(ctx, &o_htmlcanvaselement, "toBlob", htmlcanvaselement_toblob::<H>, 1)?;
     ctx.register_global_property(js_string!("HTMLCanvasElement"), o_htmlcanvaselement_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
     // HTMLDListElement
     let o_htmldlistelement = make_proto(ctx, "HTMLDListElement", protos.get("HTMLElement").cloned())?;

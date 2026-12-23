@@ -58,6 +58,14 @@ fn a_frame_is_as_large_as_it_says_or_300_by_150() {
     // It has no shape that one side would follow from the other by.
     assert_eq!(size("<iframe width=100></iframe>"), (100, 150));
     assert_eq!(size("<iframe style='height:20px'></iframe>"), (300, 20));
+    // But one that the style gives.
+    let video = "<iframe width=560 height=315 style='width:100%;height:auto;aspect-ratio:2'>";
+    assert_eq!(
+        size(&format!("<body style='margin:0'>{video}</iframe>")),
+        (400, 200)
+    );
+    let high = "<iframe style='height:50px;aspect-ratio:auto 3/1'></iframe>";
+    assert_eq!(size(high), (150, 50));
     assert_eq!(size("<iframe width='50%' height=10></iframe>"), (200, 10));
     assert_eq!(
         size("<iframe width=999 style='max-width:100%'></iframe>"),

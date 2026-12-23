@@ -48,6 +48,18 @@ mod style;
 mod values;
 mod xml;
 
+/// Paths, what is in them and along them, for whoever draws pixels of its own: see the
+/// board of `px-paint`.
+pub mod vector {
+    pub use super::fixed::{Q, TWO_PI, atan2};
+    pub use super::geom::{Mat, P, p};
+    pub use super::paint::{Gradient, Kind, Spread, div255};
+    pub use super::path::{Arc, Poly, Seg, flatten, parse_path};
+    pub use super::raster::{Edges, fill};
+    pub use super::stroke::{Cap, Join, StrokeStyle, dash, stroke};
+    pub use super::values::parse_color;
+}
+
 pub use doc::{Builder, MAX_DEPTH, MAX_ELEMENTS};
 
 use crate::limits::Budget;

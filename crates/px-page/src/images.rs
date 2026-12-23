@@ -107,7 +107,8 @@ pub fn fit(image: Arc<ImageData>, most: u64) -> Arc<ImageData> {
     image
 }
 
-fn halved(image: &ImageData) -> ImageData {
+/// A half of it: every second row and column goes into the one before it.
+pub(crate) fn halved(image: &ImageData) -> ImageData {
     let (w, h) = (image.width as usize, image.height as usize);
     let (wide, high) = (w.div_ceil(2), h.div_ceil(2));
     let mut rgba = Vec::with_capacity(wide * high * 4);
@@ -455,6 +456,12 @@ pub fn candidates(arena: &Arena, node: NodeId, viewport: u32) -> Vec<String> {
     let Some(img) = arena.get(node) else {
         return Vec::new();
     };
+    // Of a video that is not playing its poster is shown.
+    if local_name(img) == Some("video") {
+        let poster = attr(img, "poster").map(str::trim);
+        let poster = poster.filter(|s| !s.is_empty());
+        return poster.map(str::to_string).into_iter().collect();
+    }
     // An `<input type=image>` has a `src` like any other picture.
     if !matches!(local_name(img), Some("img" | "input")) {
         return Vec::new();

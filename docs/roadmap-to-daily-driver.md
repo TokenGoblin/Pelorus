@@ -55,7 +55,7 @@ owns the window and the user's files is the one thing not to do on the way.
 | 12 | `window`, timers, `fetch`, storage, history, observers, modules, custom elements, shadow trees, stylesheet objects, XPath, the HTML element interfaces (done, ADR 059 to 062; what is left is in `docs/backlog.md`) | XL |
 | 13 | Relayout of what changed instead of the whole page; script speed work in Boa | XL |
 | 14 | ~~Frames, each other site in its own process~~ (done, ADR 065) | L |
-| 15 | WebP (done, ADR 063), then canvas; AVIF and video by decision | L |
+| 15 | WebP (done, ADR 063) and canvas (done, ADR 069); AVIF and video by decision | L |
 
 ### D. A product
 

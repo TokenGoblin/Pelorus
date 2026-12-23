@@ -38,6 +38,7 @@ pub mod jpeg;
 pub mod limits;
 pub mod png;
 pub mod svg;
+pub use svg::vector;
 pub mod webp;
 
 pub use limits::Limits;

@@ -245,6 +245,12 @@ impl View {
             .unwrap_or_default()
     }
 
+    /// How often it has been laid out.
+    #[must_use]
+    pub fn times_laid_out(&self) -> u64 {
+        self.live.times
+    }
+
     /// What its scripts wrote to `console`, the last of it.
     #[must_use]
     pub fn console(&self) -> Vec<String> {

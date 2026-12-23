@@ -1353,3 +1353,104 @@ fn what_a_script_plays_is_seen() {
     w.settle();
     assert_eq!(w.title(), "250px 100px 150px 1150px 40 32px 32px end0.5");
 }
+
+const CANVASES: &[Route] = &[
+    (
+        "/",
+        "",
+        "<!doctype html><title></title><body style='margin: 0'>\
+         <canvas id=c width=200 height=100 style='display: block'></canvas>\
+         <script>\
+         let x = c.getContext('2d'); x.fillStyle = '#ff0000'; x.fillRect(10, 10, 50, 50);\
+         x.globalCompositeOperation = 'destination-over'; x.fillStyle = '#0000ff';\
+         x.fillRect(0, 0, 100, 100);\
+         let at = (x0, y0) => [...x.getImageData(x0, y0, 1, 1).data].join();\
+         let png = c.toDataURL();\
+         let i = new Image(); i.onload = () => {\
+             let y = document.createElement('canvas').getContext('2d'); y.drawImage(i, 0, 0);\
+             document.title = [at(20, 20), at(5, 5), at(150, 5), i.width,\
+                 [...y.getImageData(20, 20, 1, 1).data].join()].join(' ')\
+         }; i.src = png;\
+         onclick = () => { x.globalCompositeOperation = 'copy'; x.fillStyle = '#00ff00';\
+             x.fillRect(0, 0, 200, 100) }</script>",
+    ),
+    (
+        "/spy",
+        "",
+        "<!doctype html><title></title><script>\
+         let out = {};\
+         function look(name, src) {\
+             let i = new Image();\
+             i.onerror = () => { out[name] = 'none'; tell() };\
+             i.onload = () => {\
+                 let x = document.createElement('canvas').getContext('2d');\
+                 x.drawImage(i, 0, 0);\
+                 try { out[name] = x.getImageData(1, 1, 1, 1).data[1] }\
+                 catch (e) { out[name] = e.name }\
+                 tell()\
+             };\
+             i.src = src\
+         }\
+         let tell = () => document.title = ['own', 'away', 'led'].map(n => out[n]).join(' ');\
+         look('own', '/p.svg'); look('away', 'http://other.test/p.svg'); look('led', '/led')\
+         </script>",
+    ),
+    (
+        "/p.svg",
+        "Content-Type: image/svg+xml\r\n",
+        "<svg xmlns='http://www.w3.org/2000/svg' width='9' height='9'>\
+         <rect width='9' height='9' fill='#00ff00'/></svg>",
+    ),
+    ("/led", "Location: http://other.test/p.svg\r\n", ""),
+];
+
+#[test]
+fn a_canvas_shows_what_is_drawn_on_it() {
+    let mut w = open(CANVASES, "/");
+    assert_eq!(w.title(), "255,0,0,255 0,0,255,255 0,0,0,0 200 255,0,0,255");
+    let v = w.s.view();
+    let seen = |w: &mut Window, x: i32, y: i32| {
+        let shot = w.s.frame().unwrap();
+        shot.pixel((v.x + x) as u32, (v.y + y) as u32).unwrap()
+    };
+    assert_eq!(seen(&mut w, 20, 20), [255, 0, 0, 255]);
+    assert_eq!(seen(&mut w, 80, 80), [0, 0, 255, 255]);
+    assert_eq!(seen(&mut w, 150, 50), [255, 255, 255, 255]);
+    let laid = w.look(px_page::view::View::times_laid_out);
+    w.click(20, 20);
+    assert_eq!(seen(&mut w, 20, 20), [0, 255, 0, 255]);
+    assert_eq!(seen(&mut w, 150, 50), [0, 255, 0, 255]);
+    // Drawing on it is not a reason to lay the page out again.
+    assert_eq!(w.look(px_page::view::View::times_laid_out), laid);
+}
+
+/// Another site's picture can be shown, also where this one's address leads to it, and what
+/// is in it is not for the page.
+#[test]
+fn a_canvas_does_not_give_away_another_sites_pictures() {
+    let w = open(CANVASES, "/spy");
+    assert_eq!(w.title(), "255 SecurityError SecurityError");
+}
+
+/// They have a box before there is anything in them, and what is written in them for other
+/// browsers does not show.
+#[test]
+fn canvases_and_videos_have_boxes() {
+    let w = open(
+        &[(
+            "/",
+            "",
+            "<!doctype html><title></title><style>body { margin: 0; width: 400px }</style>\
+             <canvas width=80 height=40></canvas><canvas width=80 height=40 style='width: 120px'>\
+             </canvas><canvas style='height: 30px'></canvas><canvas width=0 height=0></canvas>\
+             <video width=160 height=90>words</video><video style='width: 100%'>words</video>\
+             <div style='width: 200px'><canvas width=400 height=100 style='max-width: 100%'>\
+             </canvas></div><script>\
+             let size = e => { let b = e.getBoundingClientRect(); return b.width + 'x' + b.height };\
+             document.title = [...document.querySelectorAll('canvas, video')].map(size).join(' ')\
+             </script>",
+        )],
+        "/",
+    );
+    assert_eq!(w.title(), "80x40 120x60 60x30 0x0 160x90 400x200 200x50");
+}

@@ -155,6 +155,29 @@ fn shorthand(style: &ComputedValues, id: ShorthandId) -> String {
     out
 }
 
+/// The colour that a text says, where there is no element for `currentcolor` to be of.
+#[must_use]
+pub fn color(text: &str) -> Option<crate::paint::Rgba> {
+    crate::engine::enable_the_css_this_engine_claims_to_support();
+    let url = nowhere();
+    let context = ParserContext::new(
+        Origin::Author,
+        &url,
+        Some(CssRuleType::Style),
+        ParsingMode::DEFAULT,
+        QuirksMode::NoQuirks,
+        Default::default(),
+        None,
+        None,
+        Default::default(),
+    );
+    let mut input = cssparser::ParserInput::new(text);
+    let mut input = cssparser::Parser::new(&mut input);
+    let read = style::values::specified::Color::parse_and_compute(&context, &mut input, None);
+    let black = style::color::AbsoluteColor::BLACK;
+    Some(crate::paint::rgba(read.ok()?.resolve_to_absolute(&black)))
+}
+
 /// Whether this engine has what `@supports` with this condition asks for, a bare
 /// `property: value` included (CSS Conditional Rules, `CSS.supports()`).
 #[must_use]

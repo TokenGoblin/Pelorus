@@ -18,7 +18,7 @@
 //! # What is read
 //!
 //! `.ttf`, `.otf`, `.ttc` (and `.otc`; extension matched ASCII case-insensitively).
-//! From each face: the `name` table (family, subfamily, typographic family and
+//! Of each file only what is asked for: its directory, and of each face the `name` table (family, subfamily, typographic family and
 //! subfamily, full name), `OS/2.usWeightClass` and `fsSelection`, `head.macStyle`.
 //! Every read goes through bounds-checked helpers; hostile bytes give a skipped
 //! face. Faces are not validated beyond that: a system face is never handed to
@@ -30,6 +30,8 @@
 //! are not interpreted. [`SystemFonts::resolve_generic`] returns the first
 //! preference that is installed.
 
+use std::borrow::Cow;
+use std::collections::BTreeMap;
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -61,6 +63,14 @@ pub trait DirReader {
     /// At most `max_len` bytes of the file; `Err` if it is longer (so a reader
     /// never allocates more than the cap).
     fn read_bytes(&self, path: &Path, max_len: u64) -> io::Result<Vec<u8>>;
+    /// The file, to read parts of it.
+    fn open(&self, path: &Path) -> io::Result<Box<dyn FontFile>>;
+}
+
+/// An open font file, read in parts: a scan needs little of what a computer's fonts hold.
+pub trait FontFile {
+    /// The `len` bytes from `offset`, or as many as there are.
+    fn read_at(&mut self, offset: u64, len: usize) -> io::Result<Vec<u8>>;
 }
 
 /// Caps on one scan.
@@ -97,6 +107,8 @@ impl Default for ScanLimits {
 pub const MAX_NAME_CHARS: usize = 128;
 /// Most stretches of characters remembered of one face.
 pub const MAX_RANGES: usize = 16_384;
+/// Largest table read by a scan, in bytes.
+pub const MAX_TABLE_BYTES: usize = 8 * 1024 * 1024;
 /// Most faces read from one collection.
 pub const MAX_FACES_PER_FILE: u32 = 64;
 
@@ -492,16 +504,21 @@ impl Scan<'_> {
     }
 
     fn read_font(&mut self, path: &Path, len: u64) {
-        if len > self.limits.max_file_bytes
-            || self.bytes.saturating_add(len) > self.limits.max_total_bytes
-        {
+        if len > self.limits.max_file_bytes {
             return;
         }
-        let Ok(data) = self.reader.read_bytes(path, self.limits.max_file_bytes) else {
+        let Ok(file) = self.reader.open(path) else {
             return;
         };
-        self.bytes = self.bytes.saturating_add(data.len() as u64);
-        for (index, face) in parse_faces(&data) {
+        let mut parts = Parts {
+            file,
+            head: Vec::new(),
+            read: 0,
+            left: self.limits.max_total_bytes.saturating_sub(self.bytes),
+        };
+        let faces = faces_of(&mut parts);
+        self.bytes = self.bytes.saturating_add(parts.read);
+        for (index, face) in faces {
             if self.faces.len() >= self.limits.max_faces {
                 break;
             }
@@ -539,42 +556,108 @@ pub struct FaceInfo {
     pub covers: Coverage,
 }
 
+/// Where the bytes of a font come from.
+trait Source {
+    /// The `len` bytes from `offset`; `None` if the font is shorter.
+    fn get(&mut self, offset: usize, len: usize) -> Option<Cow<'_, [u8]>>;
+}
+
+impl Source for &[u8] {
+    fn get(&mut self, offset: usize, len: usize) -> Option<Cow<'_, [u8]>> {
+        let part = <[u8]>::get(self, offset..offset.checked_add(len)?)?;
+        Some(Cow::Borrowed(part))
+    }
+}
+
+/// A file read in parts: its start once, since the directories are there, and every table
+/// asked for.
+struct Parts {
+    file: Box<dyn FontFile>,
+    head: Vec<u8>,
+    read: u64,
+    /// How many more bytes the scan may read.
+    left: u64,
+}
+
+/// How much of a file is read at first: the directory of any font has fewer tables.
+const HEAD_BYTES: usize = 2048;
+
+impl Parts {
+    fn fetch(&mut self, offset: usize, len: usize) -> Option<Vec<u8>> {
+        if len > MAX_TABLE_BYTES || len as u64 > self.left {
+            return None;
+        }
+        let got = self.file.read_at(offset as u64, len).ok()?;
+        self.read = self.read.saturating_add(got.len() as u64);
+        self.left = self.left.saturating_sub(got.len() as u64);
+        Some(got)
+    }
+}
+
+impl Source for Parts {
+    fn get(&mut self, offset: usize, len: usize) -> Option<Cow<'_, [u8]>> {
+        if self.head.is_empty() {
+            self.head = self.fetch(0, HEAD_BYTES)?;
+        }
+        let end = offset.checked_add(len)?;
+        if end <= self.head.len() {
+            return self.head.get(offset..end).map(Cow::Borrowed);
+        }
+        let got = self.fetch(offset, len)?;
+        (got.len() == len).then_some(Cow::Owned(got))
+    }
+}
+
 /// The faces of a font file: one for `ttf`/`otf`, up to
 /// [`MAX_FACES_PER_FILE`] for a collection. Faces without a usable family name
 /// are skipped. Never panics.
+#[must_use]
 pub fn parse_faces(data: &[u8]) -> Vec<(u32, FaceInfo)> {
+    let mut data = data;
+    faces_of(&mut data)
+}
+
+fn faces_of(source: &mut dyn Source) -> Vec<(u32, FaceInfo)> {
     let mut out = Vec::new();
-    if data.get(..4) == Some(b"ttcf") {
-        let count = u32_at(data, 8).unwrap_or(0).min(MAX_FACES_PER_FILE);
+    // The faces of a collection mostly share the table that says what they have.
+    let mut seen = Seen::new();
+    if source.get(0, 4).as_deref() == Some(b"ttcf") {
+        let count = number(source, 8).unwrap_or(0).min(MAX_FACES_PER_FILE);
         for i in 0..count {
-            let off = u32_at(data, 12 + (i as usize) * 4).map(|o| o as usize);
-            if let Some(info) = off.and_then(|o| parse_face_at(data, o)) {
+            let off = number(source, 12 + (i as usize) * 4).map(|o| o as usize);
+            if let Some(info) = off.and_then(|o| parse_face_at(source, o, &mut seen)) {
                 out.push((i, info));
             }
         }
-    } else if let Some(info) = parse_face_at(data, 0) {
+    } else if let Some(info) = parse_face_at(source, 0, &mut seen) {
         out.push((0, info));
     }
     out
 }
 
-/// Find a table of the font whose offset table starts at `base`.
-fn table<'d>(data: &'d [u8], base: usize, tag: &[u8; 4]) -> Option<&'d [u8]> {
-    let count = usize::from(u16_at(data, base.checked_add(4)?)?);
-    for i in 0..count {
-        let rec = base.checked_add(12)?.checked_add(i.checked_mul(16)?)?;
-        if data.get(rec..rec.checked_add(4)?)? == tag {
-            let off = u32_at(data, rec.checked_add(8)?)? as usize;
-            let len = u32_at(data, rec.checked_add(12)?)? as usize;
-            return data.get(off..off.checked_add(len)?);
-        }
-    }
-    None
+/// The characters of the `cmap`s read so far, by where each is.
+type Seen = BTreeMap<(usize, usize), Coverage>;
+
+fn number(source: &mut dyn Source, at: usize) -> Option<u32> {
+    u32_at(&source.get(at, 4)?, 0)
 }
 
-/// What the `cmap` of the face at `base` has.
-fn coverage(data: &[u8], base: usize) -> Option<Coverage> {
-    let t = table(data, base, b"cmap")?;
+/// Where the tables of the font are whose directory starts at `base`.
+fn directory(source: &mut dyn Source, base: usize) -> Option<Vec<([u8; 4], usize, usize)>> {
+    let count = usize::from(u16_at(&source.get(base, 12)?, 4)?);
+    let records = source.get(base.checked_add(12)?, count.checked_mul(16)?)?;
+    let (records, _) = records.as_chunks::<16>();
+    records
+        .iter()
+        .map(|r| {
+            let tag = *r.first_chunk::<4>()?;
+            Some((tag, u32_at(r, 8)? as usize, u32_at(r, 12)? as usize))
+        })
+        .collect()
+}
+
+/// What a `cmap` has.
+fn coverage(t: &[u8]) -> Option<Coverage> {
     let span = Span {
         offset: 0,
         len: t.len(),
@@ -583,24 +666,34 @@ fn coverage(data: &[u8], base: usize) -> Option<Coverage> {
     Some(Coverage(map.ranges(t, MAX_RANGES).into()))
 }
 
-fn parse_face_at(data: &[u8], base: usize) -> Option<FaceInfo> {
+fn parse_face_at(source: &mut dyn Source, base: usize, seen: &mut Seen) -> Option<FaceInfo> {
     // Version: TrueType, `true`, `OTTO`.
-    match u32_at(data, base)? {
+    match number(source, base)? {
         0x0001_0000 | 0x7472_7565 | 0x4F54_544F => {}
         _ => return None,
     }
-    let name = table(data, base, b"name")?;
-    let family16 = name_string(name, 16);
-    let family1 = name_string(name, 1);
+    let tables = directory(source, base)?;
+    let find = |tag: &[u8; 4]| {
+        let found = tables.iter().find(|(t, _, _)| t == tag);
+        found.map(|(_, offset, len)| (*offset, *len))
+    };
+    let (offset, len) = find(b"name")?;
+    let (family1, family16, style) = {
+        let name = source.get(offset, len)?;
+        let style = name_string(&name, 17).or_else(|| name_string(&name, 2));
+        (
+            name_string(&name, 1),
+            name_string(&name, 16),
+            style.unwrap_or_default(),
+        )
+    };
     let legacy_family = family1.clone().or_else(|| family16.clone())?;
     let family = family16.or(family1)?;
-    let style = name_string(name, 17)
-        .or_else(|| name_string(name, 2))
-        .unwrap_or_default();
 
-    let os2 = table(data, base, b"OS/2");
+    let os2 = find(b"OS/2").and_then(|(o, l)| source.get(o, l).map(Cow::into_owned));
+    let os2 = os2.as_deref();
     let fs_selection = os2.and_then(|t| u16_at(t, 62));
-    let mac_style = table(data, base, b"head").and_then(|t| u16_at(t, 44));
+    let mac_style = find(b"head").and_then(|(o, l)| u16_at(&source.get(o, l)?, 44));
     let weight = os2
         .and_then(|t| u16_at(t, 4))
         .filter(|w| (1..=1000).contains(w))
@@ -613,13 +706,22 @@ fn parse_face_at(data: &[u8], base: usize) -> Option<FaceInfo> {
         Some(fs) => fs & 1 != 0 || fs & (1 << 9) != 0,
         None => mac_style.is_some_and(|m| m & 2 != 0),
     };
+    let covers = find(b"cmap").map(|at| {
+        if let Some(c) = seen.get(&at) {
+            return c.clone();
+        }
+        let table = source.get(at.0, at.1);
+        let c = table.and_then(|t| coverage(&t)).unwrap_or_default();
+        seen.insert(at, c.clone());
+        c
+    });
     Some(FaceInfo {
         family,
         legacy_family,
         style,
         weight,
         italic,
-        covers: coverage(data, base).unwrap_or_default(),
+        covers: covers.unwrap_or_default(),
     })
 }
 
@@ -683,7 +785,7 @@ fn clean(s: &str) -> String {
 /// An in-memory [`DirReader`] for tests: paths map to directories or files.
 #[derive(Clone, Debug, Default)]
 pub struct FakeFs {
-    entries: std::collections::BTreeMap<PathBuf, FakeEntry>,
+    entries: BTreeMap<PathBuf, FakeEntry>,
 }
 
 #[derive(Clone, Debug)]
@@ -766,6 +868,22 @@ impl DirReader for FakeFs {
             Some(FakeEntry::File(_)) => Err(io::Error::from(io::ErrorKind::InvalidData)),
             _ => Err(io::Error::from(io::ErrorKind::NotFound)),
         }
+    }
+
+    fn open(&self, path: &Path) -> io::Result<Box<dyn FontFile>> {
+        Ok(Box::new(FakeFile(self.read_bytes(path, u64::MAX)?)))
+    }
+}
+
+struct FakeFile(Vec<u8>);
+
+impl FontFile for FakeFile {
+    fn read_at(&mut self, offset: u64, len: usize) -> io::Result<Vec<u8>> {
+        let rest = self
+            .0
+            .iter()
+            .skip(usize::try_from(offset).unwrap_or(usize::MAX));
+        Ok(rest.take(len).copied().collect())
     }
 }
 

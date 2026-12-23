@@ -150,7 +150,6 @@ partial interface HTMLElement {
   [CEReactions, Reflect] attribute boolean hidden;
 };
 
-// No page is in a frame here yet, and no canvas is drawn on.
 partial interface HTMLCanvasElement {
   [PxEngine] any getContext(DOMString contextId, optional any options = null);
 };
@@ -951,4 +950,248 @@ partial interface Document {
 
 partial interface Element {
   [SameObject, PutForwards=value, Reflect] readonly attribute DOMTokenList part;
+};
+
+// HTML, "the canvas element" (ADR 069). What takes one of several kinds of object takes
+// any here, and is told apart by the code.
+callback BlobCallback = undefined (Blob? blob);
+enum CanvasFillRule { "nonzero", "evenodd" };
+enum ImageSmoothingQuality { "low", "medium", "high" };
+enum CanvasLineCap { "butt", "round", "square" };
+enum CanvasLineJoin { "round", "bevel", "miter" };
+enum CanvasTextAlign { "start", "end", "left", "right", "center" };
+enum CanvasTextBaseline { "top", "hanging", "middle", "alphabetic", "ideographic", "bottom" };
+enum CanvasDirection { "ltr", "rtl", "inherit" };
+
+partial interface HTMLCanvasElement {
+  [PxEngine] DOMString toDataURL(optional DOMString type = "image/png", optional any quality);
+  [PxEngine] undefined toBlob(BlobCallback _callback, optional DOMString type = "image/png", optional any quality);
+};
+
+interface mixin CanvasPath {
+  undefined closePath();
+  undefined moveTo(unrestricted double x, unrestricted double y);
+  undefined lineTo(unrestricted double x, unrestricted double y);
+  undefined quadraticCurveTo(unrestricted double cpx, unrestricted double cpy, unrestricted double x, unrestricted double y);
+  undefined bezierCurveTo(unrestricted double cp1x, unrestricted double cp1y, unrestricted double cp2x, unrestricted double cp2y, unrestricted double x, unrestricted double y);
+  undefined arcTo(unrestricted double x1, unrestricted double y1, unrestricted double x2, unrestricted double y2, unrestricted double radius);
+  undefined rect(unrestricted double x, unrestricted double y, unrestricted double w, unrestricted double h);
+  [PxEngine] undefined roundRect(unrestricted double x, unrestricted double y, unrestricted double w, unrestricted double h, optional any radii);
+  undefined arc(unrestricted double x, unrestricted double y, unrestricted double radius, unrestricted double startAngle, unrestricted double endAngle, optional boolean counterclockwise = false);
+  undefined ellipse(unrestricted double x, unrestricted double y, unrestricted double radiusX, unrestricted double radiusY, unrestricted double rotation, unrestricted double startAngle, unrestricted double endAngle, optional boolean counterclockwise = false);
+};
+
+[Exposed=Window]
+interface CanvasRenderingContext2D {
+  readonly attribute HTMLCanvasElement canvas;
+  [PxEngine] any getContextAttributes();
+  undefined save();
+  undefined restore();
+  undefined reset();
+  boolean isContextLost();
+  undefined scale(unrestricted double x, unrestricted double y);
+  undefined rotate(unrestricted double angle);
+  undefined translate(unrestricted double x, unrestricted double y);
+  undefined transform(unrestricted double a, unrestricted double b, unrestricted double c, unrestricted double d, unrestricted double e, unrestricted double f);
+  [NewObject] DOMMatrix getTransform();
+  [PxEngine] undefined setTransform(any... matrix);
+  undefined resetTransform();
+  attribute unrestricted double globalAlpha;
+  attribute DOMString globalCompositeOperation;
+  attribute boolean imageSmoothingEnabled;
+  attribute ImageSmoothingQuality imageSmoothingQuality;
+  [PxEngine] attribute any strokeStyle;
+  [PxEngine] attribute any fillStyle;
+  CanvasGradient createLinearGradient(double x0, double y0, double x1, double y1);
+  CanvasGradient createRadialGradient(double x0, double y0, double r0, double x1, double y1, double r1);
+  CanvasGradient createConicGradient(double startAngle, double x, double y);
+  [PxEngine] any createPattern(any image, [LegacyNullToEmptyString] DOMString repetition);
+  attribute unrestricted double shadowOffsetX;
+  attribute unrestricted double shadowOffsetY;
+  attribute unrestricted double shadowBlur;
+  attribute DOMString shadowColor;
+  attribute DOMString filter;
+  undefined clearRect(unrestricted double x, unrestricted double y, unrestricted double w, unrestricted double h);
+  undefined fillRect(unrestricted double x, unrestricted double y, unrestricted double w, unrestricted double h);
+  undefined strokeRect(unrestricted double x, unrestricted double y, unrestricted double w, unrestricted double h);
+  undefined beginPath();
+  [PxEngine] undefined fill(optional any path, optional any fillRule);
+  [PxEngine] undefined stroke(optional any path);
+  [PxEngine] undefined clip(optional any path, optional any fillRule);
+  [PxEngine] boolean isPointInPath(any... data);
+  [PxEngine] boolean isPointInStroke(any... data);
+  undefined drawFocusIfNeeded(Element element);
+  undefined fillText(DOMString text, unrestricted double x, unrestricted double y, optional unrestricted double maxWidth);
+  undefined strokeText(DOMString text, unrestricted double x, unrestricted double y, optional unrestricted double maxWidth);
+  TextMetrics measureText(DOMString text);
+  [PxEngine] undefined drawImage(any image, unrestricted double... at);
+  [PxEngine] any createImageData(any sw, optional any sh);
+  [PxEngine] any getImageData([EnforceRange] long sx, [EnforceRange] long sy, [EnforceRange] long sw, [EnforceRange] long sh, optional any settings);
+  [PxEngine] undefined putImageData(ImageData imageData, [EnforceRange] long... at);
+  attribute unrestricted double lineWidth;
+  attribute CanvasLineCap lineCap;
+  attribute CanvasLineJoin lineJoin;
+  attribute unrestricted double miterLimit;
+  undefined setLineDash(sequence<unrestricted double> segments);
+  sequence<unrestricted double> getLineDash();
+  attribute unrestricted double lineDashOffset;
+  attribute DOMString font;
+  attribute CanvasTextAlign textAlign;
+  attribute CanvasTextBaseline textBaseline;
+  attribute CanvasDirection direction;
+  attribute DOMString letterSpacing;
+};
+CanvasRenderingContext2D includes CanvasPath;
+
+[Exposed=Window]
+interface CanvasGradient {
+  undefined addColorStop(double offset, DOMString color);
+};
+
+[Exposed=Window]
+interface CanvasPattern {
+  [PxEngine] undefined setTransform(optional any transform);
+};
+
+[Exposed=Window]
+interface TextMetrics {
+  readonly attribute double width;
+  readonly attribute double actualBoundingBoxLeft;
+  readonly attribute double actualBoundingBoxRight;
+  readonly attribute double fontBoundingBoxAscent;
+  readonly attribute double fontBoundingBoxDescent;
+  readonly attribute double actualBoundingBoxAscent;
+  readonly attribute double actualBoundingBoxDescent;
+  readonly attribute double emHeightAscent;
+  readonly attribute double emHeightDescent;
+  readonly attribute double hangingBaseline;
+  readonly attribute double alphabeticBaseline;
+  readonly attribute double ideographicBaseline;
+};
+
+[Exposed=Window]
+interface Path2D {
+  [PxEngine] constructor(optional any path);
+  [PxEngine] undefined addPath(Path2D path, optional any transform);
+};
+Path2D includes CanvasPath;
+
+[Exposed=Window]
+interface ImageData {
+  [PxEngine] constructor(any... data);
+  readonly attribute unsigned long width;
+  readonly attribute unsigned long height;
+  [PxEngine] readonly attribute any data;
+  readonly attribute DOMString colorSpace;
+};
+
+// Geometry Interfaces. No use is made of one that is not flat, but its numbers are kept.
+[Exposed=Window]
+interface DOMPointReadOnly {
+  constructor(optional unrestricted double x = 0, optional unrestricted double y = 0, optional unrestricted double z = 0, optional unrestricted double w = 1);
+  [PxEngine] static any fromPoint(optional any other);
+  readonly attribute unrestricted double x;
+  readonly attribute unrestricted double y;
+  readonly attribute unrestricted double z;
+  readonly attribute unrestricted double w;
+  [PxEngine] any matrixTransform(optional any matrix);
+  [Default] object toJSON();
+};
+
+[Exposed=Window]
+interface DOMPoint : DOMPointReadOnly {
+  constructor(optional unrestricted double x = 0, optional unrestricted double y = 0, optional unrestricted double z = 0, optional unrestricted double w = 1);
+  [PxEngine] static any fromPoint(optional any other);
+  attribute unrestricted double x;
+  attribute unrestricted double y;
+  attribute unrestricted double z;
+  attribute unrestricted double w;
+};
+
+[Exposed=Window]
+interface DOMMatrixReadOnly {
+  [PxEngine] constructor(optional any init);
+  [PxEngine] static any fromMatrix(optional any other);
+  readonly attribute unrestricted double a;
+  readonly attribute unrestricted double b;
+  readonly attribute unrestricted double c;
+  readonly attribute unrestricted double d;
+  readonly attribute unrestricted double e;
+  readonly attribute unrestricted double f;
+  readonly attribute unrestricted double m11;
+  readonly attribute unrestricted double m12;
+  readonly attribute unrestricted double m13;
+  readonly attribute unrestricted double m14;
+  readonly attribute unrestricted double m21;
+  readonly attribute unrestricted double m22;
+  readonly attribute unrestricted double m23;
+  readonly attribute unrestricted double m24;
+  readonly attribute unrestricted double m31;
+  readonly attribute unrestricted double m32;
+  readonly attribute unrestricted double m33;
+  readonly attribute unrestricted double m34;
+  readonly attribute unrestricted double m41;
+  readonly attribute unrestricted double m42;
+  readonly attribute unrestricted double m43;
+  readonly attribute unrestricted double m44;
+  readonly attribute boolean is2D;
+  readonly attribute boolean isIdentity;
+  DOMMatrix translate(optional unrestricted double tx = 0, optional unrestricted double ty = 0, optional unrestricted double tz = 0);
+  DOMMatrix scale(optional unrestricted double scaleX = 1, optional unrestricted double scaleY, optional unrestricted double scaleZ = 1, optional unrestricted double originX = 0, optional unrestricted double originY = 0, optional unrestricted double originZ = 0);
+  DOMMatrix scaleNonUniform(optional unrestricted double scaleX = 1, optional unrestricted double scaleY = 1);
+  DOMMatrix scale3d(optional unrestricted double scale = 1, optional unrestricted double originX = 0, optional unrestricted double originY = 0, optional unrestricted double originZ = 0);
+  DOMMatrix rotate(optional unrestricted double rotX = 0, optional unrestricted double rotY, optional unrestricted double rotZ);
+  DOMMatrix rotateFromVector(optional unrestricted double x = 0, optional unrestricted double y = 0);
+  DOMMatrix rotateAxisAngle(optional unrestricted double x = 0, optional unrestricted double y = 0, optional unrestricted double z = 0, optional unrestricted double angle = 0);
+  DOMMatrix skewX(optional unrestricted double sx = 0);
+  DOMMatrix skewY(optional unrestricted double sy = 0);
+  [PxEngine] any multiply(optional any other);
+  DOMMatrix flipX();
+  DOMMatrix flipY();
+  DOMMatrix inverse();
+  [PxEngine] any transformPoint(optional any point);
+  [PxEngine] any toFloat32Array();
+  [PxEngine] any toFloat64Array();
+  stringifier DOMString toString();
+  [Default] object toJSON();
+};
+
+[Exposed=Window, LegacyWindowAlias=(SVGMatrix,WebKitCSSMatrix)]
+interface DOMMatrix : DOMMatrixReadOnly {
+  [PxEngine] constructor(optional any init);
+  [PxEngine] static any fromMatrix(optional any other);
+  attribute unrestricted double a;
+  attribute unrestricted double b;
+  attribute unrestricted double c;
+  attribute unrestricted double d;
+  attribute unrestricted double e;
+  attribute unrestricted double f;
+  attribute unrestricted double m11;
+  attribute unrestricted double m12;
+  attribute unrestricted double m13;
+  attribute unrestricted double m14;
+  attribute unrestricted double m21;
+  attribute unrestricted double m22;
+  attribute unrestricted double m23;
+  attribute unrestricted double m24;
+  attribute unrestricted double m31;
+  attribute unrestricted double m32;
+  attribute unrestricted double m33;
+  attribute unrestricted double m34;
+  attribute unrestricted double m41;
+  attribute unrestricted double m42;
+  attribute unrestricted double m43;
+  attribute unrestricted double m44;
+  [PxEngine] any multiplySelf(optional any other);
+  [PxEngine] any preMultiplySelf(optional any other);
+  DOMMatrix translateSelf(optional unrestricted double tx = 0, optional unrestricted double ty = 0, optional unrestricted double tz = 0);
+  DOMMatrix scaleSelf(optional unrestricted double scaleX = 1, optional unrestricted double scaleY, optional unrestricted double scaleZ = 1, optional unrestricted double originX = 0, optional unrestricted double originY = 0, optional unrestricted double originZ = 0);
+  DOMMatrix scale3dSelf(optional unrestricted double scale = 1, optional unrestricted double originX = 0, optional unrestricted double originY = 0, optional unrestricted double originZ = 0);
+  DOMMatrix rotateSelf(optional unrestricted double rotX = 0, optional unrestricted double rotY, optional unrestricted double rotZ);
+  DOMMatrix rotateFromVectorSelf(optional unrestricted double x = 0, optional unrestricted double y = 0);
+  DOMMatrix rotateAxisAngleSelf(optional unrestricted double x = 0, optional unrestricted double y = 0, optional unrestricted double z = 0, optional unrestricted double angle = 0);
+  DOMMatrix skewXSelf(optional unrestricted double sx = 0);
+  DOMMatrix skewYSelf(optional unrestricted double sy = 0);
+  DOMMatrix invertSelf();
+  DOMMatrix setMatrixValue(DOMString transformList);
 };

@@ -11,6 +11,7 @@
 //! its process.
 
 mod acts;
+mod boards;
 mod boxes;
 pub mod decode;
 pub mod forms;
