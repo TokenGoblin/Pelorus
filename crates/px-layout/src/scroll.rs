@@ -127,6 +127,8 @@ pub struct Scroller {
     /// Whether the reader can scroll it along the inline and the block axis:
     /// `overflow: hidden` can be scrolled, but not by hand.
     pub by_hand: (bool, bool),
+    /// Whether no scrollbars are shown for it.
+    pub bare: bool,
 }
 
 /// A `position: sticky` box.
@@ -536,6 +538,9 @@ pub(crate) fn build(tree: &FragmentTree, inputs: &Inputs<'_, '_>) -> ScrollTree 
                         bottom.max(port.bottom) - port.top,
                     ),
                     by_hand,
+                    bare: fact
+                        .style(tree, inputs, f)
+                        .is_some_and(|s| px_css::lacking::hides_bars(&s)),
                 };
                 place.content = out.add(&mut ports, own, Moves::Scroller(scroller));
             }

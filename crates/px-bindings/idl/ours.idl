@@ -673,3 +673,252 @@ partial interface mixin Body {
 partial interface Blob {
   [PxEngine] any stream();
 };
+
+// WAI-ARIA (https://w3c.github.io/aria/): what an element is to somebody who does not see it.
+interface mixin ARIAMixin {
+  [CEReactions, Reflect] attribute DOMString? role;
+  [CEReactions, Reflect="aria-atomic"] attribute DOMString? ariaAtomic;
+  [CEReactions, Reflect="aria-autocomplete"] attribute DOMString? ariaAutoComplete;
+  [CEReactions, Reflect="aria-braillelabel"] attribute DOMString? ariaBrailleLabel;
+  [CEReactions, Reflect="aria-brailleroledescription"] attribute DOMString? ariaBrailleRoleDescription;
+  [CEReactions, Reflect="aria-busy"] attribute DOMString? ariaBusy;
+  [CEReactions, Reflect="aria-checked"] attribute DOMString? ariaChecked;
+  [CEReactions, Reflect="aria-colcount"] attribute DOMString? ariaColCount;
+  [CEReactions, Reflect="aria-colindex"] attribute DOMString? ariaColIndex;
+  [CEReactions, Reflect="aria-colindextext"] attribute DOMString? ariaColIndexText;
+  [CEReactions, Reflect="aria-colspan"] attribute DOMString? ariaColSpan;
+  [CEReactions, Reflect="aria-current"] attribute DOMString? ariaCurrent;
+  [CEReactions, Reflect="aria-description"] attribute DOMString? ariaDescription;
+  [CEReactions, Reflect="aria-disabled"] attribute DOMString? ariaDisabled;
+  [CEReactions, Reflect="aria-expanded"] attribute DOMString? ariaExpanded;
+  [CEReactions, Reflect="aria-haspopup"] attribute DOMString? ariaHasPopup;
+  [CEReactions, Reflect="aria-hidden"] attribute DOMString? ariaHidden;
+  [CEReactions, Reflect="aria-invalid"] attribute DOMString? ariaInvalid;
+  [CEReactions, Reflect="aria-keyshortcuts"] attribute DOMString? ariaKeyShortcuts;
+  [CEReactions, Reflect="aria-label"] attribute DOMString? ariaLabel;
+  [CEReactions, Reflect="aria-level"] attribute DOMString? ariaLevel;
+  [CEReactions, Reflect="aria-live"] attribute DOMString? ariaLive;
+  [CEReactions, Reflect="aria-modal"] attribute DOMString? ariaModal;
+  [CEReactions, Reflect="aria-multiline"] attribute DOMString? ariaMultiLine;
+  [CEReactions, Reflect="aria-multiselectable"] attribute DOMString? ariaMultiSelectable;
+  [CEReactions, Reflect="aria-orientation"] attribute DOMString? ariaOrientation;
+  [CEReactions, Reflect="aria-placeholder"] attribute DOMString? ariaPlaceholder;
+  [CEReactions, Reflect="aria-posinset"] attribute DOMString? ariaPosInSet;
+  [CEReactions, Reflect="aria-pressed"] attribute DOMString? ariaPressed;
+  [CEReactions, Reflect="aria-readonly"] attribute DOMString? ariaReadOnly;
+  [CEReactions, Reflect="aria-relevant"] attribute DOMString? ariaRelevant;
+  [CEReactions, Reflect="aria-required"] attribute DOMString? ariaRequired;
+  [CEReactions, Reflect="aria-roledescription"] attribute DOMString? ariaRoleDescription;
+  [CEReactions, Reflect="aria-rowcount"] attribute DOMString? ariaRowCount;
+  [CEReactions, Reflect="aria-rowindex"] attribute DOMString? ariaRowIndex;
+  [CEReactions, Reflect="aria-rowindextext"] attribute DOMString? ariaRowIndexText;
+  [CEReactions, Reflect="aria-rowspan"] attribute DOMString? ariaRowSpan;
+  [CEReactions, Reflect="aria-selected"] attribute DOMString? ariaSelected;
+  [CEReactions, Reflect="aria-setsize"] attribute DOMString? ariaSetSize;
+  [CEReactions, Reflect="aria-sort"] attribute DOMString? ariaSort;
+  [CEReactions, Reflect="aria-valuemax"] attribute DOMString? ariaValueMax;
+  [CEReactions, Reflect="aria-valuemin"] attribute DOMString? ariaValueMin;
+  [CEReactions, Reflect="aria-valuenow"] attribute DOMString? ariaValueNow;
+  [CEReactions, Reflect="aria-valuetext"] attribute DOMString? ariaValueText;
+};
+Element includes ARIAMixin;
+
+// Dialogs and popovers (HTML, "the dialog element" and "the popover attribute"). They tell
+// the page before they change, so they are the engine's.
+partial interface HTMLElement {
+  [CEReactions] attribute DOMString? popover;
+  [PxEngine] undefined showPopover(optional any options);
+  [PxEngine] undefined hidePopover();
+  [PxEngine] boolean togglePopover(optional any options);
+  [CEReactions] attribute DOMString enterKeyHint;
+  readonly attribute boolean isContentEditable;
+  [CEReactions] attribute [LegacyNullToEmptyString] DOMString outerText;
+};
+
+partial interface HTMLDialogElement {
+  [PxEngine] undefined requestClose(optional any returnValue);
+  [CEReactions] attribute DOMString closedBy;
+};
+
+partial interface HTMLButtonElement {
+  [CEReactions] attribute DOMString command;
+  [CEReactions] attribute Element? commandForElement;
+};
+
+// The Selection API (https://w3c.github.io/selection-api/).
+[Exposed=Window]
+interface Selection {
+  readonly attribute Node? anchorNode;
+  readonly attribute unsigned long anchorOffset;
+  readonly attribute Node? focusNode;
+  readonly attribute unsigned long focusOffset;
+  readonly attribute boolean isCollapsed;
+  readonly attribute unsigned long rangeCount;
+  readonly attribute DOMString type;
+  readonly attribute DOMString direction;
+  Range getRangeAt(unsigned long index);
+  undefined addRange(Range range);
+  undefined removeRange(Range range);
+  undefined removeAllRanges();
+  undefined empty();
+  undefined collapse(Node? node, optional unsigned long offset = 0);
+  undefined setPosition(Node? node, optional unsigned long offset = 0);
+  undefined collapseToStart();
+  undefined collapseToEnd();
+  undefined extend(Node node, optional unsigned long offset = 0);
+  undefined setBaseAndExtent(Node anchorNode, unsigned long anchorOffset, Node focusNode, unsigned long focusOffset);
+  undefined selectAllChildren(Node node);
+  undefined modify(optional DOMString alter, optional DOMString direction, optional DOMString granularity);
+  [CEReactions] undefined deleteFromDocument();
+  boolean containsNode(Node node, optional boolean allowPartialContainment = false);
+  stringifier;
+};
+
+partial interface Document {
+  Selection? getSelection();
+  sequence<Element> elementsFromPoint(double x, double y);
+  attribute USVString domain;
+  attribute DOMString designMode;
+  readonly attribute boolean fullscreenEnabled;
+  readonly attribute Element? fullscreenElement;
+};
+
+partial interface Window {
+  Selection? getSelection();
+  [Replaceable] readonly attribute any event;
+  attribute any opener;
+  attribute DOMString status;
+  readonly attribute boolean originAgentCluster;
+  [Replaceable] readonly attribute BarProp locationbar;
+  [Replaceable] readonly attribute BarProp menubar;
+  [Replaceable] readonly attribute BarProp personalbar;
+  [Replaceable] readonly attribute BarProp scrollbars;
+  [Replaceable] readonly attribute BarProp statusbar;
+  [Replaceable] readonly attribute BarProp toolbar;
+  undefined moveTo(long x, long y);
+  undefined moveBy(long x, long y);
+  undefined resizeTo(long width, long height);
+  undefined resizeBy(long x, long y);
+};
+
+partial interface HTMLProgressElement {
+  [CEReactions] attribute double value;
+  [CEReactions] attribute double max;
+  readonly attribute double position;
+};
+
+partial interface HTMLMeterElement {
+  [CEReactions] attribute double value;
+  [CEReactions] attribute double min;
+  [CEReactions] attribute double max;
+  [CEReactions] attribute double low;
+  [CEReactions] attribute double high;
+  [CEReactions] attribute double optimum;
+};
+
+partial interface Navigator {
+  [SameObject] readonly attribute PluginArray plugins;
+  [SameObject] readonly attribute MimeTypeArray mimeTypes;
+};
+
+partial interface MouseEvent {
+  readonly attribute long layerX;
+  readonly attribute long layerY;
+  undefined initMouseEvent(DOMString typeArg, optional boolean bubblesArg = false, optional boolean cancelableArg = false, optional Window? viewArg = null, optional long detailArg = 0, optional long screenXArg = 0, optional long screenYArg = 0, optional long clientXArg = 0, optional long clientYArg = 0, optional boolean ctrlKeyArg = false, optional boolean altKeyArg = false, optional boolean shiftKeyArg = false, optional boolean metaKeyArg = false, optional short buttonArg = 0, optional EventTarget? relatedTargetArg = null);
+};
+
+partial interface UIEvent {
+  undefined initUIEvent(DOMString typeArg, optional boolean bubblesArg = false, optional boolean cancelableArg = false, optional Window? viewArg = null, optional long detailArg = 0);
+};
+
+partial interface PointerEvent {
+  sequence<PointerEvent> getCoalescedEvents();
+  sequence<PointerEvent> getPredictedEvents();
+};
+
+partial interface Element {
+  DOMString getHTML(optional any options);
+  [CEReactions] undefined setHTMLUnsafe(DOMString html);
+};
+
+// Web Animations (https://drafts.csswg.org/web-animations-1/): animations that a script
+// plays on an element. Those of its style are not among them.
+enum AnimationPlayState { "idle", "running", "paused", "finished" };
+enum AnimationReplaceState { "active", "removed", "persisted" };
+enum CompositeOperation { "replace", "add", "accumulate" };
+
+[Exposed=Window]
+interface AnimationTimeline {
+  readonly attribute double? currentTime;
+};
+
+[Exposed=Window]
+interface DocumentTimeline : AnimationTimeline {
+  constructor(optional any options);
+};
+
+[Exposed=Window]
+interface AnimationEffect {
+  [PxEngine] any getTiming();
+  [PxEngine] any getComputedTiming();
+  [PxEngine] undefined updateTiming(optional any timing);
+};
+
+[Exposed=Window]
+interface KeyframeEffect : AnimationEffect {
+  [PxEngine] constructor(any target, optional any keyframes, optional any options);
+  attribute Element? target;
+  attribute DOMString? pseudoElement;
+  attribute CompositeOperation composite;
+  [PxEngine] any getKeyframes();
+  [PxEngine] undefined setKeyframes(any keyframes);
+};
+
+[Exposed=Window]
+interface Animation : EventTarget {
+  constructor(optional KeyframeEffect? effect = null, optional AnimationTimeline? timeline = null);
+  attribute DOMString id;
+  attribute KeyframeEffect? effect;
+  attribute AnimationTimeline? timeline;
+  [PxEngine] attribute double? startTime;
+  [PxEngine] attribute double? currentTime;
+  [PxEngine] attribute double playbackRate;
+  readonly attribute AnimationPlayState playState;
+  readonly attribute AnimationReplaceState replaceState;
+  readonly attribute boolean pending;
+  [PxEngine] readonly attribute any ready;
+  [PxEngine] readonly attribute any finished;
+  attribute EventHandler onfinish;
+  attribute EventHandler oncancel;
+  attribute EventHandler onremove;
+  [PxEngine] undefined cancel();
+  [PxEngine] undefined finish();
+  [PxEngine] undefined play();
+  [PxEngine] undefined pause();
+  [PxEngine] undefined updatePlaybackRate(double playbackRate);
+  [PxEngine] undefined reverse();
+  undefined persist();
+  undefined commitStyles();
+};
+
+[Exposed=Window]
+interface AnimationPlaybackEvent : Event {
+  constructor(DOMString type, optional AnimationPlaybackEventInit eventInitDict = {});
+  readonly attribute double? currentTime;
+  readonly attribute double? timelineTime;
+};
+
+dictionary AnimationPlaybackEventInit : EventInit {
+  double? currentTime = null;
+  double? timelineTime = null;
+};
+
+partial interface Element {
+  [PxEngine] Animation animate(any keyframes, optional any options);
+  sequence<Animation> getAnimations(optional any options);
+};
+
+partial interface Document {
+  readonly attribute DocumentTimeline timeline;
+  sequence<Animation> getAnimations();
+};

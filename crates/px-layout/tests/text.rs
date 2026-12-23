@@ -612,3 +612,46 @@ fn layout_text_overflow_cuts_through_elements_and_drops_inline_blocks() {
     );
     assert!(narrow_blocks(&tree).iter().all(|w| *w != px(30)));
 }
+
+#[test]
+fn layout_a_clamped_block_ends_after_its_lines_with_an_ellipsis() {
+    let clamp = "width: 55px; overflow: hidden; display: -webkit-box; \
+                 -webkit-box-orient: vertical; -webkit-line-clamp: 2";
+    let of = |html: &str| {
+        let tree = lay(html, "div.x { display: block !important }");
+        (run_boxes(&tree), rects(&tree))
+    };
+    // Five letters to a line. `ab cd` and `ef gh`, of which the end makes room.
+    let (runs, rects) = of(&format!("<div style='{clamp}'>ab cd ef gh ij kl</div>"));
+    assert_eq!(runs.len(), 2, "two lines");
+    assert_eq!(runs[0], vec![(px(0), px(50), 5)], "the first is whole");
+    let last = runs[1].last().expect("the ellipsis");
+    assert_eq!(last.2, 1);
+    assert!(last.0 + last.1 <= px(55), "{last:?}");
+    assert_eq!(rects[1].1, px(10));
+    // What fits has no mark.
+    let (runs, _) = of(&format!("<div style='{clamp}'>ab cd ef gh</div>"));
+    assert_eq!(runs[1], vec![(px(0), px(50), 5)]);
+    // Where there is room it stands after the last word.
+    let (runs, _) = of(&format!("<div style='{clamp}'>ab cd ef xxxxx</div>"));
+    assert_eq!(runs[1][0], (px(0), px(20), 2));
+    assert_eq!(runs[1][1].0, px(20), "{runs:?}");
+    // A box around the text that has nothing else in it.
+    let (runs, _) = of(&format!(
+        "<div style='{clamp}'> <div><b>ab cd ef gh ij kl</b></div> </div>"
+    ));
+    assert_eq!(runs.len(), 2);
+    // All of it, once the page says so.
+    let (runs, _) = of(&format!(
+        "<div class=x style='{clamp}'>ab cd ef gh ij kl</div>"
+    ));
+    assert_eq!(runs.len(), 3);
+    for css in [
+        "width: 55px; display: -webkit-box; -webkit-line-clamp: 2",
+        "width: 55px; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: none",
+        "width: 55px; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 0",
+    ] {
+        let (runs, _) = of(&format!("<div style='{css}'>ab cd ef gh ij kl</div>"));
+        assert_eq!(runs.len(), 3, "{css}");
+    }
+}

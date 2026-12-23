@@ -18,7 +18,11 @@ impl Page {
         self.range_between(p, p)
     }
 
-    fn range_between(&mut self, start: BoundaryPoint, end: BoundaryPoint) -> R<H<Range>> {
+    pub(super) fn range_between(
+        &mut self,
+        start: BoundaryPoint,
+        end: BoundaryPoint,
+    ) -> R<H<Range>> {
         let id = self.arena.borrow_mut().new_range(start, end);
         Ok(from_key(
             self.things.add(Thing::Range(id.map_err(refused)?)),
@@ -32,7 +36,7 @@ impl Page {
         }
     }
 
-    fn ends<T>(&self, h: H<T>) -> R<(BoundaryPoint, BoundaryPoint)> {
+    pub(super) fn ends<T>(&self, h: H<T>) -> R<(BoundaryPoint, BoundaryPoint)> {
         let id = self.range_id(h)?;
         let r = self.arena.borrow().range(id);
         r.map(|r| (r.start, r.end)).ok_or(rt::HostError::Stale)
@@ -48,7 +52,7 @@ impl Page {
     }
 
     /// The point script means.
-    fn point(&self, node: H<host::Node>, offset: u32) -> R<BoundaryPoint> {
+    pub(super) fn point(&self, node: H<host::Node>, offset: u32) -> R<BoundaryPoint> {
         let id = self.node(node)?;
         let offset = offset as usize;
         let doctype = |n: &Node| matches!(n.data(), NodeData::Doctype { .. });
@@ -67,7 +71,7 @@ impl Page {
     }
 
     /// A point's offset as script counts it.
-    fn told(&self, p: BoundaryPoint) -> R<u32> {
+    pub(super) fn told(&self, p: BoundaryPoint) -> R<u32> {
         self.look(p.node(), |n| {
             length(match n.characters() {
                 Some(t) => units(t, p.offset()),
@@ -601,7 +605,7 @@ impl Page {
         Ok(elements
             .into_iter()
             .filter_map(|e| self.boxed(e))
-            .map(|b| b.border)
+            .map(|b| b.placed)
             .collect())
     }
 }

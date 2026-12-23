@@ -11,7 +11,7 @@ use px_websec::storage::{Change, Store};
 use super::events::{self, Fired, Member};
 use super::host::{self, EventTarget, rt};
 use super::things::Thing;
-use super::{Ask, Key, Kind, Page, PageOptions, Whom, boa, html, key, modules};
+use super::{Ask, Key, Kind, Page, PageOptions, Whom, boa, html, key, modules, over};
 use crate::{Host, HostError, Outcome};
 
 /// What a `<script>` holds (HTML, "prepare the script element").
@@ -342,6 +342,42 @@ impl Host {
         })
     }
 
+    /// Do what a button that was clicked says of a dialog or a popover. Returns whether it
+    /// says anything.
+    pub fn command(&mut self, button: NodeId) -> bool {
+        self.task(false, |ctx, page| over::act(ctx, page, button))
+    }
+
+    /// The reader pressed something, or nothing: a popover that it is not in goes.
+    pub fn touched(&mut self, at: Option<NodeId>, point: (f64, f64)) {
+        self.task((), |ctx, page| over::touched(ctx, page, at, point));
+    }
+
+    /// The reader pressed Escape. Returns whether that was for a dialog or a popover.
+    pub fn escape(&mut self) -> bool {
+        self.task(false, over::escape)
+    }
+
+    /// Close the dialog that a form is in, with what the button says that sent it. Returns
+    /// whether it is in one.
+    pub fn answer_dialog(&mut self, form: NodeId, by: Option<NodeId>) -> bool {
+        self.task(false, |ctx, page| {
+            let (dialog, value) = {
+                let p = page.borrow();
+                let arena = p.arena.borrow();
+                let mut up = arena.ancestors(form);
+                let open =
+                    |n: &NodeId| p.is_html(*n, "dialog") && p.attribute_of(*n, "open").is_some();
+                (up.find(open), by.and_then(|b| p.attribute_of(b, "value")))
+            };
+            let Some(dialog) = dialog else {
+                return Ok(false);
+            };
+            over::close_dialog(ctx, page, dialog, value)?;
+            Ok(true)
+        })
+    }
+
     /// The page is at another address without having been left: at the place in the history
     /// that had this mark, which the reader came back to, or at a new one with none. It is
     /// told as HTML has it: `popstate`, and `hashchange` where only what is after the `#`
@@ -399,12 +435,15 @@ impl Host {
     pub fn wants_frame(&self) -> bool {
         self.page().is_some_and(|p| {
             let p = p.borrow();
-            !p.frames.is_empty() || p.sights.wants_look()
+            !p.frames.is_empty() || p.is_playing() || p.sights.wants_look()
         })
     }
 
     /// Run what waits for the next picture.
     pub fn frame(&mut self) {
+        // Those who wait for one to be finished go on before the events are told.
+        self.task((), super::play::go_on);
+        self.task((), super::play::tell);
         let waiting = match self.page() {
             Some(p) => std::mem::take(&mut p.borrow_mut().frames),
             None => return,

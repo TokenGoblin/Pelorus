@@ -531,13 +531,22 @@ pub(crate) struct InlineContext<'a> {
     /// The text that stands for what does not fit on a line (`text-overflow`),
     /// when the container clips and asks for it.
     pub mark: Option<&'a str>,
+    /// After how many lines the text ends, with an ellipsis if there is more of it.
+    pub clamp: Option<usize>,
 }
 
 /// Cut a line that is wider than `room` and end it with `mark`: css-ui-4 section
-/// 8.1. Whole characters and atomic inlines go, from the first that would not
+/// 8.1. One that has room for the mark is not cut and has it after `end`, where its content
+/// ends, if that is given. Whole characters and atomic inlines go, from the first that would not
 /// leave room for the mark, except that the first thing on a line always stays.
 /// Returns where the cut is, for the atomic inlines.
-fn cut_line(content: &mut text::LineContent, mark: &str, style: TextStyle, room: Au) -> Option<Au> {
+fn cut_line(
+    content: &mut text::LineContent,
+    mark: &str,
+    style: TextStyle,
+    room: Au,
+    end: Option<Au>,
+) -> Option<Au> {
     let plain = TextStyle {
         letter_spacing: Au(0),
         word_spacing: Au(0),
@@ -552,7 +561,8 @@ fn cut_line(content: &mut text::LineContent, mark: &str, style: TextStyle, room:
         .iter()
         .filter(|s| s.x1 > limit)
         .map(|s| if s.x0 == first { s.x1 } else { s.x0 })
-        .min()?;
+        .min()
+        .or(end)?;
     let mut kept = Vec::new();
     for mut run in std::mem::take(&mut content.runs) {
         let fits = |g: &crate::fragment::GlyphPos| run.inline_offset + g.x < cut;
@@ -573,6 +583,22 @@ fn cut_line(content: &mut text::LineContent, mark: &str, style: TextStyle, room:
     }
     content.runs = kept;
     Some(cut)
+}
+
+/// What ends a text that `-webkit-line-clamp` cuts.
+const ELLIPSIS: &str = "\u{2026}";
+
+/// How wide a mark is at the end of a line.
+fn mark_width(mark: &str, style: TextStyle) -> Au {
+    let plain = TextStyle {
+        letter_spacing: Au(0),
+        word_spacing: Au(0),
+        ..style
+    };
+    let shaped = Prepared::new(mark, plain);
+    shaped
+        .next_line(0, px(1_000_000))
+        .map_or(Au(0), |l| l.width)
 }
 
 /// The style index of a run that [`cut_line`] added: it is the block container's
@@ -721,7 +747,19 @@ pub(crate) fn layout_lines(
         // The indent takes room on the start side of the first line only.
         let line_indent = std::mem::replace(&mut indent, Au(0));
         let indent_left = if style.rtl { Au(0) } else { line_indent };
-        let slack = (room - line_indent - line.width).max(Au(0));
+        // The last line that is shown of more: its mark is part of it.
+        let ends = context.clamp == Some(lines.len() + 1) && !prepared.is_done(from);
+        let more = if ends {
+            mark_width(ELLIPSIS, style)
+        } else {
+            Au(0)
+        };
+        let line_width = if ends {
+            (line.width + more).min((room - line_indent).max(line.width))
+        } else {
+            line.width
+        };
+        let slack = (room - line_indent - line_width).max(Au(0));
         let spaces = context
             .text
             .get(line.start..line.content_end)
@@ -743,18 +781,25 @@ pub(crate) fn layout_lines(
         };
         let shift = shift + indent_left;
         let width = if justify {
-            line.width + slack
+            line_width + slack
         } else {
-            line.width
+            line_width
         };
 
         let mut content = prepared.line_runs(&line, extra_space, remainder);
         // Only the end edge is marked, and only left to right: an overflowing
         // right-to-left line sticks out to the left of its box.
-        let cut = context
-            .mark
-            .filter(|_| line.width > room - line_indent && !style.rtl)
-            .and_then(|mark| cut_line(&mut content, mark, style, room - line_indent));
+        let room = room - line_indent;
+        let cut = if ends && !style.rtl {
+            let end = content.slots.iter().map(|s| s.x1).max();
+            let end = end.map(|e| e.min(line.width));
+            cut_line(&mut content, ELLIPSIS, style, room, end)
+        } else {
+            context
+                .mark
+                .filter(|_| line.width > room && !style.rtl)
+                .and_then(|mark| cut_line(&mut content, mark, style, room, None))
+        };
 
         // The inline boxes that reach this line. Boxes are in open order, so
         // those starting before the line's end are exactly a prefix; a box that
@@ -987,6 +1032,9 @@ pub(crate) fn layout_lines(
 
         lines.push(fragment);
         block_cursor += line_height;
+        if ends {
+            break;
+        }
     }
 
     (lines, block_cursor - context.block_origin)
@@ -1205,6 +1253,7 @@ mod tests {
             content: None,
             indent: Au(0),
             mark: None,
+            clamp: None,
         }
     }
 

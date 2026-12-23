@@ -876,9 +876,13 @@ fn modules_run_when_all_is_there_and_in_their_order() {
         ],
         "/",
     );
+    // What a module asks for as it runs is waited for by nothing: it can come before the
+    // window is told that all is loaded, and after.
+    let title = w.title();
+    assert_eq!(title.matches(" later").count(), 1, "{title}");
     assert_eq!(
-        w.title(),
-        "classic lib a17 load:a b1 error:c error:d n http://cdn.test/v2/m.js read load:window later"
+        title.replace(" later", ""),
+        "classic lib a17 load:a b1 error:c error:d n http://cdn.test/v2/m.js read load:window"
     );
 }
 
@@ -1159,4 +1163,193 @@ fn a_picture_that_can_wait_comes_when_it_is_nearly_in_sight() {
     // A page without scripts does not let its server know how far it has been read.
     let w = open(ROUTES, "/still");
     assert_eq!(w.asked(), ["/still", "/far.svg"]);
+}
+
+macro_rules! over {
+    ($body:literal) => {
+        concat!(
+            "<!doctype html><title></title><style>* {margin: 0} body {font: 16px/20px 'Noto Sans'}\
+             button {position: absolute; left: 0; width: 100px; height: 30px} \
+             dialog, [popover] {inset: auto; left: 200px; top: 200px; width: 200px; height: 100px; \
+             padding: 0; border: 0}</style>",
+            $body
+        )
+    };
+}
+
+#[test]
+fn a_dialog_is_over_the_page_until_it_is_answered() {
+    let mut w = open(
+        &[(
+            "/",
+            "",
+            over!(
+                "<button id=a style='top: 0'>under</button>\
+             <button id=b style='top: 40px'>show</button>\
+             <dialog id=d><form method=dialog><button value=yes style='top: 0'>Yes</button></form>\
+             <button id=no style='top: 40px'>No</button></dialog><script>\
+             const log = x => document.title += ' ' + x;\
+             a.onclick = () => log('a'); b.onclick = () => d.showModal();\
+             no.onclick = () => d.close('no');\
+             d.oncancel = e => log(e.type); d.onclose = () => log(d.returnValue + d.open);\
+             </script>"
+            ),
+        )],
+        "/",
+    );
+    w.click(10, 10);
+    w.click(10, 50);
+    assert_eq!(w.title(), "a");
+    // What is under it is not to be had, by the pointer or the keyboard.
+    w.click(10, 10);
+    for _ in 0..3 {
+        w.key(Key::Tab);
+    }
+    w.key(Key::Enter);
+    assert_eq!(w.title(), "a yesfalse");
+    w.click(10, 10);
+    w.click(10, 50);
+    w.click(210, 250);
+    assert_eq!(w.title(), "a yesfalse a nofalse");
+    w.click(10, 50);
+    w.key(Key::Escape);
+    assert_eq!(w.title(), "a yesfalse a nofalse cancel nofalse");
+    w.click(10, 10);
+    assert_eq!(w.title(), "a yesfalse a nofalse cancel nofalse a");
+}
+
+#[test]
+fn a_dialog_closes_for_a_press_beside_it_if_it_says_so() {
+    let mut w = open(
+        &[(
+            "/",
+            "",
+            over!(
+                "<button command=show-modal commandfor=d>show</button>\
+                 <dialog id=d closedby=any>text</dialog><script>\
+                 d.onclose = () => document.title += 'closed';\
+                 d.addEventListener('command', e => document.title = e.command + e.source.tagName);\
+                 </script>"
+            ),
+        )],
+        "/",
+    );
+    w.click(10, 10);
+    assert_eq!(w.title(), "show-modalBUTTON");
+    w.click(300, 280);
+    assert_eq!(w.title(), "show-modalBUTTON");
+    w.click(100, 280);
+    assert_eq!(w.title(), "show-modalBUTTONclosed");
+}
+
+#[test]
+fn a_popover_goes_when_something_else_is_pressed() {
+    let mut w = open(
+        &[(
+            "/",
+            "",
+            over!(
+                "<button popovertarget=p>menu</button>\
+                 <div id=p popover><b>in</b></div><p id=q popover=manual>q</p><script>\
+                 const log = x => document.title += ' ' + x;\
+                 p.ontoggle = e => log(e.newState + (e.source ? 1 : 0));\
+                 p.onbeforetoggle = e => log(e.type + p.matches(':popover-open'));\
+                 window.keep = e => e.preventDefault();\
+                 </script>"
+            ),
+        )],
+        "/",
+    );
+    w.click(10, 10);
+    let shown = "beforetogglefalse open1";
+    assert_eq!(w.title(), shown);
+    // In it is not beside it.
+    w.click(210, 210);
+    assert_eq!(w.title(), shown);
+    // Its own button puts it away, and does not show it again.
+    w.click(10, 10);
+    let away = "beforetogglefalse open1 beforetoggletrue closed1";
+    assert_eq!(w.title(), away);
+    w.click(10, 10);
+    w.click(10, 400);
+    let twice = format!("{away} {shown} beforetoggletrue closed0");
+    assert_eq!(w.title(), twice);
+    w.click(10, 10);
+    w.key(Key::Escape);
+    assert_eq!(
+        w.title(),
+        format!("{twice} {shown} beforetoggletrue closed0")
+    );
+}
+
+#[test]
+fn a_dialog_needs_no_script_of_the_pages() {
+    let page = over!("<button command=show-modal commandfor=d>show</button><dialog id=d>text");
+    let routes: &[Route] = Box::leak(Box::new([("/", "", page)]));
+    let mut w = open(routes, "/");
+    let is_open = |w: &Window| w.look(|v| v.markup().contains(" open=\"\""));
+    assert!(!is_open(&w));
+    w.click(10, 10);
+    assert!(is_open(&w));
+    w.key(Key::Escape);
+    assert!(!is_open(&w));
+}
+
+#[test]
+fn a_turned_box_is_clicked_where_it_is_seen() {
+    let mut w = open(
+        &[(
+            "/",
+            "",
+            over!(
+                "<button id=a style='top: 100px; left: 100px; transform: rotate(90deg)'>a</button>\
+                 <button id=b style='top: 200px; scale: 2; transform-origin: 0 0'>b</button>\
+                 <div id=c style='position: absolute; left: 300px; width: 50px; height: 50px; \
+                 transform: scale(0)'></div><script>\
+                 const log = x => document.title += ' ' + x;\
+                 a.onclick = b.onclick = c.onclick = e => log(e.target.id);\
+                 const r = e => { const {x, y, width, height} = e.getBoundingClientRect(); \
+                   return [x, y, width, height, e.offsetWidth].map(Math.round).join() };\
+                 log(r(a)); log(r(b)); log(r(c));</script>"
+            ),
+        )],
+        "/",
+    );
+    let at = "135,65,30,100,100 0,200,200,60,100 325,25,0,0,50";
+    assert_eq!(w.title(), at);
+    // Where the first was, and where it is.
+    w.click(105, 115);
+    w.click(150, 70);
+    w.click(150, 250);
+    w.click(320, 20);
+    assert_eq!(w.title(), format!("{at} a b"));
+}
+
+#[test]
+fn what_a_script_plays_is_seen() {
+    let mut w = open(
+        &[(
+            "/",
+            "",
+            over!(
+                "<div id=a style='width: 100px; opacity: .5; transform: translate(10px); \
+                 transition: width 9s'></div><script>\
+                 const log = x => document.title += ' ' + x; const s = getComputedStyle(a);\
+                 const at = (frames, o, t) => { const p = a.animate(frames, {duration: 100, ...o});\
+                   p.pause(); p.currentTime = t; return p };\
+                 let p = at({width: ['200px', '300px']}, {}, 50); log(s.width); p.cancel(); log(s.width);\
+                 p = at({width: '200px'}, {}, 50); log(s.width);\
+                 let q = at([{opacity: 0, easing: 'steps(2, start)'}, {opacity: 1}], {}, 60);\
+                 log(s.opacity + s.width); q.cancel(); p.cancel();\
+                 p = at({transform: ['none', 'translate(20px, 40px)']}, {easing: 'steps(1, start)'}, 1);\
+                 log(a.getBoundingClientRect().y); p.cancel();\
+                 p = at({marginLeft: ['1em', '2em']}, {composite: 'add', fill: 'forwards'}, 100);\
+                 log(s.marginLeft); p.commitStyles(); p.cancel(); log(a.style.marginLeft);\
+                 a.animate({opacity: [0, 1]}, 30).finished.then(() => log('end' + s.opacity));</script>"
+            ),
+        )],
+        "/",
+    );
+    w.settle();
+    assert_eq!(w.title(), "250px 100px 150px 1150px 40 32px 32px end0.5");
 }

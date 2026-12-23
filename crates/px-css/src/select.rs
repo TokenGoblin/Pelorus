@@ -335,7 +335,11 @@ impl Selectors {
             }
             crate::engine::enable_the_css_this_engine_claims_to_support();
             let base = crate::script::nowhere();
-            let list = SelectorParser::parse_author_origin_no_namespace(text, &base).ok();
+            let list = SelectorParser::parse_author_origin_no_namespace(
+                &crate::lacking::selectors(text),
+                &base,
+            )
+            .ok();
             self.known.insert(text.to_string(), list);
         }
         self.known.get(text)?.as_ref()

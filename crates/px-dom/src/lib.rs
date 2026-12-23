@@ -43,6 +43,7 @@ pub mod shadow;
 mod sink;
 mod snapshot;
 mod text;
+pub mod top;
 mod write;
 pub mod xpath;
 

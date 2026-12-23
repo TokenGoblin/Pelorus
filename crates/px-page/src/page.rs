@@ -147,6 +147,8 @@ pub struct Laid {
     pub(crate) reacts: bool,
     /// Its text, for selecting, copying and finding.
     pub text: PageText,
+    /// The dialog that has to be answered before anything else.
+    modal: Option<px_dom::NodeId>,
     /// The element around each.
     parents: HashMap<px_dom::NodeId, px_dom::NodeId>,
     /// How large it is shown, in percent.
@@ -186,7 +188,7 @@ pub struct How {
 
 /// How a page somebody is using is laid out.
 #[derive(Clone, Copy, Default)]
-pub struct Use {
+pub struct Use<'a> {
     /// What has the keyboard.
     pub on: Attention,
     /// How large it is shown, in percent of its own size. 0 is 100.
@@ -195,6 +197,8 @@ pub struct Use {
     pub asked: bool,
     /// What time it is on its clock, in seconds. Without one nothing in it moves.
     pub now: Option<f64>,
+    /// What its scripts play on its elements.
+    pub played: &'a [px_css::scripted::Scripted],
 }
 
 pub(crate) fn attr<'a>(node: &'a px_dom::Node, local: &str) -> Option<&'a str> {
@@ -607,7 +611,7 @@ pub(crate) fn lay_out(
     forms: &Forms,
     page: &Resources,
     size: (u32, u32),
-    used: Use,
+    used: Use<'_>,
     had: Option<Engine>,
 ) -> Result<Laid, String> {
     let fonts = page.fonts.clone();
@@ -678,13 +682,16 @@ fn around(a: Rect, b: Rect) -> Rect {
     }
 }
 
+/// How often a page is laid out for one picture of it, for `@container`.
+const MAX_ROUNDS: u32 = 6;
+
 fn layout_inner(
     doc: &Document,
     copy: Copied,
     forms: &Forms,
     page: &Resources,
     (width, height): (u32, u32),
-    used: Use,
+    used: Use<'_>,
     had: Option<Engine>,
 ) -> Result<Laid, String> {
     let width = width.max(1);
@@ -700,56 +707,71 @@ fn layout_inner(
     if let Some(now) = used.now {
         engine.style.motion.set_now(now);
     }
+    engine.style.motion.play(used.played.to_vec());
     let shadows = engine.shadows(doc, page, flat);
     // After the stylesheets: a closed section hides what is in it, not what it says.
     forms.folds.apply(&mut arena);
-    let before = arena.len();
-    let style_root = engine
-        .style
-        .style_flat_document(&mut arena, forms, used.on, shadows)
-        .ok_or("style resolve failed")?;
-    if arena.len() != before {
-        let live = doc.arena.borrow();
-        let all = arena.descendants(arena.document());
-        made.extend(all.filter(|n| !live.contains(*n)));
-    }
-    // In a page without scripts all come at once (HTML, "lazy loading attributes"), or a
-    // server would know from them how far a reader has read.
-    let Pictures {
-        set: mut images,
-        mut sizes,
-        ratio_only,
-        wants,
-        lazy,
-    } = image_tables(&arena, &style_root, page, width * 100 / zoom, doc.scripting);
-    images.zoom = zoom;
-    if zoom != 100 {
-        for s in sizes.values_mut() {
-            let at = |v: u32| (u64::from(v) * u64::from(zoom) / 100).max(1);
-            *s = (at(s.0) as u32, at(s.1) as u32);
+    // What `@container` asks is how large a box is, which is known once it is laid out. One
+    // more round for each container in another whose style depends on it, and a page that is
+    // drawn again starts with what the last time came to.
+    let mut round = 0;
+    let (style_root, images, wants, lazy, tree) = loop {
+        round += 1;
+        let before = arena.len();
+        let mut new = Vec::new();
+        let style_root = engine
+            .style
+            .style_flat_document(&mut arena, forms, used.on, shadows.clone())
+            .ok_or("style resolve failed")?;
+        if arena.len() != before {
+            let live = doc.arena.borrow();
+            let all = arena.descendants(arena.document());
+            new.extend(all.filter(|n| !live.contains(*n)));
         }
-    }
-    let mut controls = px_layout::control::naturals(forms);
-    // One that is a picture is laid out and drawn as one.
-    controls.retain(|n, _| !sizes.contains_key(n));
-    images.controls = forms
-        .drawn()
-        .filter(|c| controls.contains_key(&c.node))
-        .map(|c| (c.node, c.kind))
-        .collect();
-    images.frames = arena
-        .descendants(arena.document())
-        .filter(|n| arena.get(*n).is_some_and(|n| n.is_html("iframe")))
-        .collect();
-    let tree = px_layout::replaced::layout_document_with_frames(
-        &arena,
-        &style_root,
-        (px(width as i32), Some(px(height as i32))),
-        (&sizes, &ratio_only),
-        controls,
-        images.frames.clone(),
-    )
-    .ok_or("layout failed")?;
+        // In a page without scripts all come at once (HTML, "lazy loading attributes"), or a
+        // server would know from them how far a reader has read.
+        let Pictures {
+            set: mut images,
+            mut sizes,
+            ratio_only,
+            wants,
+            lazy,
+        } = image_tables(&arena, &style_root, page, width * 100 / zoom, doc.scripting);
+        images.zoom = zoom;
+        if zoom != 100 {
+            for s in sizes.values_mut() {
+                let at = |v: u32| (u64::from(v) * u64::from(zoom) / 100).max(1);
+                *s = (at(s.0) as u32, at(s.1) as u32);
+            }
+        }
+        let mut controls = px_layout::control::naturals(forms);
+        // One that is a picture is laid out and drawn as one.
+        controls.retain(|n, _| !sizes.contains_key(n));
+        images.controls = forms
+            .drawn()
+            .filter(|c| controls.contains_key(&c.node))
+            .map(|c| (c.node, c.kind))
+            .collect();
+        images.frames = arena
+            .descendants(arena.document())
+            .filter(|n| arena.get(*n).is_some_and(|n| n.is_html("iframe")))
+            .collect();
+        let tree = px_layout::replaced::layout_document_with_frames(
+            &arena,
+            &style_root,
+            (px(width as i32), Some(px(height as i32))),
+            (&sizes, &ratio_only),
+            controls,
+            images.frames.clone(),
+        )
+        .ok_or("layout failed")?;
+        let sizes = px_layout::block::containers(&arena, &style_root, &tree, zoom);
+        if engine.style.set_containers(sizes.into()) && round < MAX_ROUNDS {
+            continue;
+        }
+        made.extend(new);
+        break (style_root, images, wants, lazy, tree);
+    };
 
     let mut tops: HashMap<px_dom::NodeId, Start> = HashMap::new();
     let mut starts = |node: Option<px_dom::NodeId>, at: Start| {
@@ -809,6 +831,11 @@ fn layout_inner(
             .descendants(arena.document())
             .filter_map(|n| Some((n, arena.get(n)?.parent()?)))
             .collect(),
+        modal: arena
+            .top_layer()
+            .filter(|t| t.1 == px_dom::top::Top::Modal)
+            .last()
+            .map(|t| t.0),
         zoom,
         scene,
         wants,
@@ -1032,6 +1059,25 @@ impl Laid {
     pub(crate) fn live(&self, node: px_dom::NodeId) -> Option<px_dom::NodeId> {
         let up = |n: &px_dom::NodeId| self.parents.get(n).copied();
         std::iter::successors(Some(node), up).find(|n| !self.made.contains(n))
+    }
+
+    #[must_use]
+    pub(crate) fn scene(&self) -> &Scene {
+        &self.scene
+    }
+
+    /// Whether a dialog is shown that has to be answered first.
+    #[must_use]
+    pub fn has_modal(&self) -> bool {
+        self.modal.is_some()
+    }
+
+    /// Whether a dialog that has to be answered first leaves `node` to the reader.
+    #[must_use]
+    pub fn is_within_modal(&self, node: px_dom::NodeId) -> bool {
+        let up = |n: &px_dom::NodeId| self.parents.get(n).copied();
+        let mut around = std::iter::successors(Some(node), up);
+        self.modal.is_none_or(|m| around.any(|n| n == m))
     }
 
     /// Where the link around `node` leads.

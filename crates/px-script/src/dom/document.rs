@@ -177,6 +177,64 @@ pub(crate) fn words_of(text: &str) -> String {
 }
 
 impl host::DocumentHost for Page {
+    fn timeline(&mut self, _: H<Document>) -> R<H<host::DocumentTimeline>> {
+        Ok(Kind::Timeline.only())
+    }
+
+    fn get_animations(&mut self, _: H<Document>) -> R<Vec<H<host::Animation>>> {
+        Ok(self.animations_of(None, true))
+    }
+
+    fn domain(&mut self, _: H<Document>) -> R<String> {
+        let address = url::Url::parse(&self.address).ok();
+        Ok(address
+            .and_then(|a| a.host_str().map(str::to_owned))
+            .unwrap_or_default())
+    }
+
+    // Pages of other origins do not get to each other, whatever they call themselves.
+    fn set_domain(&mut self, _: H<Document>, _: String) -> R<()> {
+        Ok(())
+    }
+
+    fn design_mode(&mut self, _: H<Document>) -> R<String> {
+        Ok("off".to_owned())
+    }
+
+    fn set_design_mode(&mut self, _: H<Document>, _: String) -> R<()> {
+        Ok(())
+    }
+
+    fn fullscreen_enabled(&mut self, _: H<Document>) -> R<bool> {
+        Ok(false)
+    }
+
+    fn fullscreen_element(&mut self, _: H<Document>) -> R<Option<H<host::Element>>> {
+        Ok(None)
+    }
+
+    fn get_selection(&mut self, this: H<Document>) -> R<Option<H<host::Selection>>> {
+        let own = self.node(this)? == self.document_node();
+        Ok(own.then(|| Kind::Selection.only()))
+    }
+
+    // What is on top, and what it is in: boxes that it only covers are not told of.
+    fn elements_from_point(
+        &mut self,
+        this: H<Document>,
+        x: f64,
+        y: f64,
+    ) -> R<Vec<H<host::Element>>> {
+        let Some(first) = self.element_from_point(this, x, y)? else {
+            return Ok(Vec::new());
+        };
+        let first = self.node(first)?;
+        let arena = self.arena.borrow();
+        let around = std::iter::once(first).chain(arena.ancestors(first));
+        let element = |n: &NodeId| arena.get(*n).is_some_and(|n| n.element_name().is_some());
+        Ok(around.filter(element).map(on).collect())
+    }
+
     fn construct(&mut self) -> R<H<Document>> {
         Ok(on(self.new_document(false)?))
     }

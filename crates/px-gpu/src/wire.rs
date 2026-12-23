@@ -208,15 +208,17 @@ pub fn item_to_wire(item: &Item) -> WireItem {
             rect: rect_to_wire(&edge.rect),
             color: color_to_wire(Color::TRANSPARENT),
         },
-        Item::PushOpacity { .. } | Item::PopOpacity => WireItem::FillRect {
-            rect: rect_to_wire(&Rect {
-                x: Au(0),
-                y: Au(0),
-                width: Au(0),
-                height: Au(0),
-            }),
-            color: color_to_wire(Color::TRANSPARENT),
-        },
+        Item::PushOpacity { .. } | Item::PopOpacity | Item::PushTurn { .. } | Item::PopTurn => {
+            WireItem::FillRect {
+                rect: rect_to_wire(&Rect {
+                    x: Au(0),
+                    y: Au(0),
+                    width: Au(0),
+                    height: Au(0),
+                }),
+                color: color_to_wire(Color::TRANSPARENT),
+            }
+        }
         Item::GlyphRun {
             font,
             size,

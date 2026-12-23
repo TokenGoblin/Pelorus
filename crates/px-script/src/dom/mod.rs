@@ -44,10 +44,13 @@ mod intl;
 mod modules;
 mod node;
 mod observe;
+mod over;
 mod parcel;
+mod play;
 mod ports;
 mod range;
 mod scripts;
+mod selection;
 mod shadow;
 mod sheets;
 mod sight;
@@ -84,6 +87,7 @@ pub use framed::Whom;
 pub use modules::{How, Import};
 pub(crate) use modules::{Loader, Modules};
 pub(crate) use observe::notify;
+pub use play::{Animated, Keyframe};
 pub(crate) use scripts::close;
 pub use scripts::{ScriptKind, Target, kind_of_script};
 pub use sheets::{Edit, SheetOf, SheetText};
@@ -155,6 +159,12 @@ pub(crate) enum Kind {
     Viewport,
     /// What is wrong with a control.
     Validity,
+    Selection,
+    Bar,
+    Plugins,
+    Mimes,
+    /// The timeline of animations.
+    Timeline,
 }
 
 const KINDS: &[Kind] = &[
@@ -206,6 +216,11 @@ const KINDS: &[Kind] = &[
     Kind::Fonts,
     Kind::Viewport,
     Kind::Validity,
+    Kind::Selection,
+    Kind::Bar,
+    Kind::Plugins,
+    Kind::Mimes,
+    Kind::Timeline,
 ];
 
 /// The attributes that are lists of words, and the kinds of their lists.
@@ -270,6 +285,16 @@ pub(crate) fn dom<T>(name: &str, message: &str) -> R<T> {
     })
 }
 
+/// The `source` member of an options object: an element of the page.
+fn source_of(ctx: &mut Context, options: &JsValue) -> JsResult<Option<NodeId>> {
+    let Some(o) = options.as_object() else {
+        return Ok(None);
+    };
+    let v = o.get(boa_engine::js_string!("source"), ctx)?;
+    let at = boa::handle_of::<Page>(ctx, &v, "Element")?;
+    Ok(at.and_then(|(index, generation)| node_id(index, generation)))
+}
+
 fn refused(e: TreeError) -> rt::HostError {
     let (name, message) = match e {
         TreeError::NoSuchNode => return rt::HostError::Stale,
@@ -290,6 +315,8 @@ fn refused(e: TreeError) -> rt::HostError {
 pub struct Boxed {
     /// From the top left of what is seen of the page: x, y, width, height.
     pub border: [f64; 4],
+    /// The same once the boxes that it is in are turned (`transform`): what is around it.
+    pub placed: [f64; 4],
     /// From the top left of the border box to that of the padding box, and its size.
     pub client: [f64; 4],
     /// How far its contents are scrolled, and how much there is of them.
@@ -380,6 +407,9 @@ pub trait Outside {
     /// Scroll a box, or the page.
     fn scroll(&mut self, node: Option<NodeId>, x: f64, y: f64);
     fn scroll_to_show(&mut self, node: NodeId);
+    /// These animations of scripts show now, in the place of those before. The later ones
+    /// count for more.
+    fn play(&mut self, all: Vec<Animated>);
     /// Whether what `@supports` asks for is there.
     fn supports(&mut self, condition: &str) -> bool;
     /// Whether a media query matches.
@@ -482,6 +512,11 @@ pub enum Ask {
     Fire {
         node: NodeId,
         event: &'static str,
+    },
+    /// Fire this one.
+    Tell {
+        node: NodeId,
+        event: Box<Fired>,
     },
     /// Give the page the first message it has sent itself.
     Message,
@@ -594,6 +629,8 @@ pub(crate) struct Page {
     pub sights: sight::Sights,
     pub timeline: timing::Timeline,
     pub fonts: fonts::Fonts,
+    /// What its scripts play.
+    pub(crate) stage: play::Stage,
     pub intl: intl::Intl,
     /// What the objects of its classes have in common.
     pub intl_protos: HashMap<&'static str, u64>,
@@ -618,6 +655,16 @@ pub(crate) struct Page {
     pub undecided: HashSet<NodeId>,
     /// What dialogs were closed with.
     pub answers: HashMap<NodeId, String>,
+    /// What had the keyboard before a dialog or a popover was opened.
+    pub before: HashMap<NodeId, NodeId>,
+    /// The elements that script gave to attributes that name one.
+    pub targets: HashMap<(NodeId, &'static str), NodeId>,
+    /// What script has selected of the text, and what it reads of it.
+    pub selected: Option<selection::Selected>,
+    /// The event that is being told of now, for `window.event`.
+    pub telling: Option<Key>,
+    pub opener: Option<rt::ScriptValue>,
+    pub status: String,
     /// Scripts made by script, which do not wait for one another.
     pub eager: HashSet<NodeId>,
     pub media: HashMap<NodeId, html::Media>,
@@ -704,6 +751,7 @@ impl Page {
             sights: sight::Sights::default(),
             timeline: timing::Timeline::default(),
             fonts: fonts::Fonts::default(),
+            stage: play::Stage::default(),
             intl: intl::Intl::default(),
             intl_protos: HashMap::new(),
             keeps_scroll: host::ScrollRestoration::Auto,
@@ -721,6 +769,12 @@ impl Page {
             lives: HashMap::new(),
             undecided: HashSet::new(),
             answers: HashMap::new(),
+            before: HashMap::new(),
+            targets: HashMap::new(),
+            selected: None,
+            telling: None,
+            opener: None,
+            status: String::new(),
             eager: HashSet::new(),
             media: HashMap::new(),
             fetches: std::collections::BTreeMap::new(),
@@ -863,6 +917,7 @@ impl ScriptHost for Page {
             Kind::Performance => Some("Performance"),
             Kind::Fonts => Some("FontFaceSet"),
             Kind::Viewport => Some("VisualViewport"),
+            Kind::Timeline => Some("DocumentTimeline"),
             Kind::Elements if interface == "HTMLCollection" => Some("HTMLFormControlsCollection"),
             Kind::Options if interface == "HTMLCollection" => Some("HTMLOptionsCollection"),
             _ => None,
@@ -909,7 +964,7 @@ impl ScriptHost for Page {
                 self.events.forget(x.upload);
                 self.things.remove(x.upload);
             }
-            Some(Thing::Reader(_)) => self.events.forget((index, g)),
+            Some(Thing::Reader(_) | Thing::Playing(_)) => self.events.forget((index, g)),
             Some(Thing::Css(part)) => self.let_go_of_part(part),
             _ => {}
         }
@@ -1166,6 +1221,94 @@ impl ScriptHost for Page {
         this: H<host::HTMLElement>,
     ) -> JsResult<()> {
         html::focus(ctx, page, key(this), false)
+    }
+
+    fn htmlelement_showpopover(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::HTMLElement>,
+        options: JsValue,
+    ) -> JsResult<()> {
+        let id = page.borrow().node(this);
+        let id = id.map_err(|e| boa::host_error(ctx, e))?;
+        let by = source_of(ctx, &options)?;
+        over::show(ctx, page, id, by)
+    }
+
+    fn htmlelement_hidepopover(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::HTMLElement>,
+    ) -> JsResult<()> {
+        over::turn(ctx, page, this, Some(false)).map(|_| ())
+    }
+
+    fn htmlelement_togglepopover(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::HTMLElement>,
+        options: JsValue,
+    ) -> JsResult<bool> {
+        let force = match options.as_object() {
+            Some(o) => o.get(boa_engine::js_string!("force"), ctx)?,
+            None => options,
+        };
+        let force = (!force.is_undefined()).then(|| force.to_boolean());
+        over::turn(ctx, page, this, force)
+    }
+
+    fn htmldialogelement_show(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::HTMLDialogElement>,
+    ) -> JsResult<()> {
+        over::show_dialog(ctx, page, this, false)
+    }
+
+    fn htmldialogelement_showmodal(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::HTMLDialogElement>,
+    ) -> JsResult<()> {
+        over::show_dialog(ctx, page, this, true)
+    }
+
+    fn htmldialogelement_close(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::HTMLDialogElement>,
+        value: Option<String>,
+    ) -> JsResult<()> {
+        let id = page.borrow().node(this);
+        let id = id.map_err(|e| boa::host_error(ctx, e))?;
+        over::close_dialog(ctx, page, id, value)
+    }
+
+    fn htmldialogelement_requestclose(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::HTMLDialogElement>,
+        value: JsValue,
+    ) -> JsResult<()> {
+        let id = page.borrow().node(this);
+        let id = id.map_err(|e| boa::host_error(ctx, e))?;
+        let value = match value.is_undefined() {
+            true => None,
+            false => Some(value.to_string(ctx)?.to_std_string_lossy()),
+        };
+        over::request_close(ctx, page, id, value)
+    }
+
+    fn pluginarray_supported_names(&mut self, _: H<host::PluginArray>) -> R<Vec<String>> {
+        Ok(Vec::new())
+    }
+
+    fn plugin_supported_names(&mut self, _: H<host::Plugin>) -> R<Vec<String>> {
+        Ok(Vec::new())
+    }
+
+    fn mimetypearray_supported_names(&mut self, _: H<host::MimeTypeArray>) -> R<Vec<String>> {
+        Ok(Vec::new())
     }
 
     fn svgelement_focus(
@@ -1577,6 +1720,184 @@ impl ScriptHost for Page {
     ) -> JsResult<()> {
         let root = root_of(ctx, page, this)?;
         sheets::set_adopted(ctx, page, root, &value)
+    }
+
+    fn animationeffect_gettiming(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::AnimationEffect>,
+    ) -> JsResult<JsValue> {
+        play::timing(ctx, page, this)
+    }
+
+    fn animationeffect_getcomputedtiming(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::AnimationEffect>,
+    ) -> JsResult<JsValue> {
+        play::computed_timing(ctx, page, this)
+    }
+
+    fn animationeffect_updatetiming(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::AnimationEffect>,
+        timing: JsValue,
+    ) -> JsResult<()> {
+        play::update_timing(ctx, page, this, &timing)
+    }
+
+    fn animation_get_starttime(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::Animation>,
+    ) -> JsResult<Option<f64>> {
+        play::start(ctx, page, this)
+    }
+
+    fn animation_set_starttime(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::Animation>,
+        value: Option<f64>,
+    ) -> JsResult<()> {
+        play::set_start(ctx, page, this, value)
+    }
+
+    fn animation_get_currenttime(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::Animation>,
+    ) -> JsResult<Option<f64>> {
+        play::time(ctx, page, this)
+    }
+
+    fn animation_set_currenttime(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::Animation>,
+        value: Option<f64>,
+    ) -> JsResult<()> {
+        play::set_time(ctx, page, this, value)
+    }
+
+    fn animation_get_playbackrate(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::Animation>,
+    ) -> JsResult<f64> {
+        play::rate(ctx, page, this)
+    }
+
+    fn animation_set_playbackrate(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::Animation>,
+        value: f64,
+    ) -> JsResult<()> {
+        play::set_rate(ctx, page, this, value)
+    }
+
+    fn animation_get_ready(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::Animation>,
+    ) -> JsResult<JsValue> {
+        play::ready(ctx, page, this)
+    }
+
+    fn animation_get_finished(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::Animation>,
+    ) -> JsResult<JsValue> {
+        play::finished(ctx, page, this)
+    }
+
+    fn animation_cancel(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::Animation>,
+    ) -> JsResult<()> {
+        play::cancel(ctx, page, this)
+    }
+
+    fn animation_finish(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::Animation>,
+    ) -> JsResult<()> {
+        play::finish(ctx, page, this)
+    }
+
+    fn animation_play(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::Animation>,
+    ) -> JsResult<()> {
+        play::play(ctx, page, this, true)
+    }
+
+    fn animation_pause(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::Animation>,
+    ) -> JsResult<()> {
+        play::pause(ctx, page, this)
+    }
+
+    fn animation_updateplaybackrate(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::Animation>,
+        rate: f64,
+    ) -> JsResult<()> {
+        play::set_rate(ctx, page, this, rate)
+    }
+
+    fn animation_reverse(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::Animation>,
+    ) -> JsResult<()> {
+        play::reverse(ctx, page, this)
+    }
+
+    fn keyframeeffect_construct(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        target: JsValue,
+        keyframes: JsValue,
+        options: JsValue,
+    ) -> JsResult<H<host::KeyframeEffect>> {
+        play::construct_effect(ctx, page, &target, &keyframes, &options)
+    }
+
+    fn keyframeeffect_getkeyframes(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::KeyframeEffect>,
+    ) -> JsResult<JsValue> {
+        play::keyframes(ctx, page, this)
+    }
+
+    fn keyframeeffect_setkeyframes(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::KeyframeEffect>,
+        keyframes: JsValue,
+    ) -> JsResult<()> {
+        play::set_keyframes(ctx, page, this, &keyframes)
+    }
+
+    fn element_animate(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::Element>,
+        keyframes: JsValue,
+        options: JsValue,
+    ) -> JsResult<H<host::Animation>> {
+        play::animate(ctx, page, this, &keyframes, &options)
     }
 
     fn xpathevaluator_createexpression(

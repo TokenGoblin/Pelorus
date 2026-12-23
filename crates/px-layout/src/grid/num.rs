@@ -40,6 +40,7 @@ pub(crate) const FUEL: u64 = 40_000_000;
 /// stops early and the algorithm carries on with what it has. The result is wrong
 /// for such a page and identical on every run, which is the trade a hostile input
 /// is owed.
+#[derive(Clone)]
 pub(crate) struct Fuel {
     left: u64,
 }

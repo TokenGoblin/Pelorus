@@ -176,6 +176,9 @@ impl Page {
             if matches!(&*name.local, "src" | "srcset") && self.is_html(id, "img") {
                 self.ask(super::Ask::Picture { node: id });
             }
+            if &*name.local == "popover" {
+                self.popover_kind_changed(id, old.as_deref());
+            }
         }
         self.tell_of_attribute(id, name, old.as_ref());
         self.slot_attribute_changed(id, name);
@@ -367,6 +370,24 @@ fn whole(n: f64) -> i32 {
 }
 
 impl host::ElementHost for Page {
+    fn get_animations(
+        &mut self,
+        this: H<Element>,
+        options: Option<rt::ScriptValue>,
+    ) -> R<Vec<H<host::Animation>>> {
+        let id = self.node(this)?;
+        // `{subtree: true}` is the only thing that they can say.
+        Ok(self.animations_of(Some(id), options.is_some()))
+    }
+
+    fn get_html(&mut self, this: H<Element>, _: Option<rt::ScriptValue>) -> R<String> {
+        self.inner_html(this)
+    }
+
+    fn set_html_unsafe(&mut self, this: H<Element>, html: String) -> R<()> {
+        self.set_inner_html(this, html)
+    }
+
     fn attach_shadow(
         &mut self,
         this: H<Element>,
@@ -784,14 +805,14 @@ impl host::ElementHost for Page {
 
     fn get_client_rects(&mut self, this: H<Element>) -> R<H<host::DOMRectList>> {
         let id = self.node(this)?;
-        let rects = self.boxed(id).map(|b| b.border).into_iter().collect();
+        let rects = self.boxed(id).map(|b| b.placed).into_iter().collect();
         let (i, g) = self.things.add(Thing::Rects(rects));
         Ok(rt::Handle::new(i, g))
     }
 
     fn get_bounding_client_rect(&mut self, this: H<Element>) -> R<H<host::DOMRect>> {
         let id = self.node(this)?;
-        let r = self.boxed(id).unwrap_or_default().border;
+        let r = self.boxed(id).unwrap_or_default().placed;
         Ok(self.rect(r))
     }
 

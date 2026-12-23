@@ -22,7 +22,7 @@ pub struct Sheet {
 pub(crate) type Authored = HashMap<Vec<Sheet>, Arc<CascadeData>>;
 
 /// The shadow trees of a document and their rules. See [`crate::engine::StyleEngine::style_shadows`].
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Shadows {
     pub(crate) flat: Flat,
     pub(crate) styles: HashMap<NodeId, Arc<CascadeData>>,

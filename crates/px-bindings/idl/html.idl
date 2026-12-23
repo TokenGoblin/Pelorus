@@ -553,6 +553,8 @@ HTMLAreaElement includes HTMLHyperlinkElementUtils;
   undefined setSelectionRange(unsigned long start, unsigned long end, optional DOMString direction);
 };
 
+HTMLInputElement includes PopoverTargetAttributes;
+
 [Exposed=Window] interface HTMLButtonElement : HTMLElement {
   [HTMLConstructor] constructor();
   [CEReactions, Reflect] attribute boolean disabled;
@@ -573,6 +575,8 @@ HTMLAreaElement includes HTMLHyperlinkElementUtils;
   undefined setCustomValidity(DOMString error);
   readonly attribute NodeList labels;
 };
+
+HTMLButtonElement includes PopoverTargetAttributes;
 
 [Exposed=Window] interface HTMLSelectElement : HTMLElement {
   [HTMLConstructor] constructor();
@@ -747,9 +751,9 @@ dictionary SubmitEventInit : EventInit {
   [HTMLConstructor] constructor();
   [CEReactions, Reflect] attribute boolean open;
   attribute DOMString returnValue;
-  [CEReactions] undefined show();
-  [CEReactions] undefined showModal();
-  [CEReactions] undefined close(optional DOMString returnValue);
+  [PxEngine, CEReactions] undefined show();
+  [PxEngine, CEReactions] undefined showModal();
+  [PxEngine, CEReactions] undefined close(optional DOMString returnValue);
 };
 
 [Exposed=Window] interface HTMLScriptElement : HTMLElement {
@@ -794,6 +798,30 @@ dictionary AssignedNodesOptions {
   [CEReactions] undefined upgrade(Node root);
 };
 
+[Exposed=Window] interface ToggleEvent : Event {
+  constructor(DOMString type, optional ToggleEventInit eventInitDict = {});
+  readonly attribute DOMString oldState;
+  readonly attribute DOMString newState;
+  readonly attribute Element? source;
+};
+
+dictionary ToggleEventInit : EventInit {
+  DOMString oldState = "";
+  DOMString newState = "";
+  Element? source = null;
+};
+
+[Exposed=Window] interface CommandEvent : Event {
+  constructor(DOMString type, optional CommandEventInit eventInitDict = {});
+  readonly attribute Element? source;
+  readonly attribute DOMString command;
+};
+
+dictionary CommandEventInit : EventInit {
+  Element? source = null;
+  DOMString command = "";
+};
+
 dictionary FocusOptions {
   boolean preventScroll = false;
   boolean focusVisible;
@@ -802,6 +830,11 @@ dictionary FocusOptions {
 interface mixin ElementContentEditable {
   [CEReactions] attribute DOMString contentEditable;
   [CEReactions] attribute DOMString inputMode;
+};
+
+interface mixin PopoverTargetAttributes {
+  [CEReactions] attribute Element? popoverTargetElement;
+  [CEReactions] attribute DOMString popoverTargetAction;
 };
 
 [Global=Window, Exposed=Window, LegacyUnenumerableNamedProperties] interface Window : EventTarget {
@@ -838,6 +871,10 @@ Window includes WindowEventHandlers;
 
 dictionary WindowPostMessageOptions : StructuredSerializeOptions {
   USVString targetOrigin = "/";
+};
+
+[Exposed=Window] interface BarProp {
+  readonly attribute boolean visible;
 };
 
 [Exposed=Window] interface Location {
@@ -1131,6 +1168,35 @@ interface mixin NavigatorCookies {
 interface mixin NavigatorPlugins {
   boolean javaEnabled();
   readonly attribute boolean pdfViewerEnabled;
+};
+
+[Exposed=Window, LegacyUnenumerableNamedProperties] interface PluginArray {
+  undefined refresh();
+  readonly attribute unsigned long length;
+  getter Plugin? item(unsigned long index);
+  getter Plugin? namedItem(DOMString name);
+};
+
+[Exposed=Window, LegacyUnenumerableNamedProperties] interface MimeTypeArray {
+  readonly attribute unsigned long length;
+  getter MimeType? item(unsigned long index);
+  getter MimeType? namedItem(DOMString name);
+};
+
+[Exposed=Window, LegacyUnenumerableNamedProperties] interface Plugin {
+  readonly attribute DOMString name;
+  readonly attribute DOMString description;
+  readonly attribute DOMString filename;
+  readonly attribute unsigned long length;
+  getter MimeType? item(unsigned long index);
+  getter MimeType? namedItem(DOMString name);
+};
+
+[Exposed=Window] interface MimeType {
+  readonly attribute DOMString type;
+  readonly attribute DOMString description;
+  readonly attribute DOMString suffixes;
+  readonly attribute Plugin enabledPlugin;
 };
 
 callback FrameRequestCallback = undefined (DOMHighResTimeStamp time);

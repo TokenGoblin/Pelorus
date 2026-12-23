@@ -46,6 +46,8 @@ pub struct Motion {
     /// they would begin again.
     done: RefCell<HashSet<(AnimationSetKey, String)>>,
     told: RefCell<Vec<Told>>,
+    /// What the page's scripts play.
+    pub(crate) played: crate::scripted::Played,
 }
 
 /// Most iterations of an animation that a page is told of at once.
@@ -74,6 +76,12 @@ impl Motion {
         self.now.set(Some(now));
     }
 
+    /// What the page's scripts play now, in the place of what they did. The styles are to be
+    /// worked out again.
+    pub fn play(&mut self, all: Vec<crate::scripted::Scripted>) {
+        self.played.set(all);
+    }
+
     /// The rules are others now, and what elements had belongs to those before.
     pub fn forget_styles(&mut self) {
         self.before.get_mut().clear();
@@ -84,7 +92,10 @@ impl Motion {
         if self.now.get().is_none() {
             return;
         }
-        for (id, styles) in self.before.borrow_mut().drain() {
+        for (id, mut styles) in self.before.borrow_mut().drain() {
+            if let Some(own) = self.played.without(id) {
+                styles.primary = Some(own);
+            }
             if let Some(mut data) = root.data().ensure(id) {
                 data.styles = styles;
                 data.hint = RestyleHint::restyle_subtree();

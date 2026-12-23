@@ -103,11 +103,24 @@ impl<'a> style::dom::TElement for StyleElement<'a> {
             style::shared_lock::Locked<style::properties::PropertyDeclarationBlock>,
         >,
     > {
-        context.animations.get_animation_declarations(
+        let root = self.as_node().dom().root();
+        let own = context.animations.get_animation_declarations(
             &self.moved(None),
             context.current_time_for_animations,
-            self.as_node().dom().root().shared_lock(),
-        )
+            root.shared_lock(),
+        );
+        // What a script plays is over what the style does.
+        let Some(played) = root.played(self.node().id()) else {
+            return own;
+        };
+        let Some(own) = own else {
+            return Some(played.clone());
+        };
+        let mut all = own.read_with(context.guards.author).clone();
+        for d in played.read_with(context.guards.author).declarations() {
+            all.push(d.clone(), style::properties::Importance::Normal);
+        }
+        Some(style::servo_arc::Arc::new(root.shared_lock().wrap(all)))
     }
 
     fn transition_rule(
@@ -408,14 +421,14 @@ impl<'a> style::dom::TElement for StyleElement<'a> {
 
     /// The containing block size for container queries.
     ///
-    /// Unknown in both axes, which is what `None` means. Container queries need
-    /// layout to have run and layout is Phase 6 — a size invented here would be a
-    /// wrong answer rather than a missing one.
+    /// What the last layout made of it; unknown, which is what `None` means, before the
+    /// first (see `StyleEngine::set_containers`).
     fn query_container_size(
         &self,
         _: &style::values::computed::Display,
     ) -> euclid::Size2D<Option<app_units::Au>, euclid::UnknownUnit> {
-        euclid::Size2D::new(None, None)
+        let known = self.node().dom().root().container(self.node().id());
+        euclid::Size2D::new(known.map(|k| k.0), known.and_then(|k| k.1))
     }
 
     fn has_selector_flags(&self, flags: selectors::matching::ElementSelectorFlags) -> bool {

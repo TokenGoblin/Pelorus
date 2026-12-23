@@ -1,0 +1,711 @@
+//! Properties that every browser has and stylo's Servo half does not parse, and how the
+//! cascade carries them all the same: as custom properties under a name no page has.
+//!
+//! `-webkit-line-clamp: 2` in a sheet, a `style` attribute or a condition is read as
+//! `--\u{F8FF}-webkit-line-clamp: 2`. So it takes part in the cascade as every declaration
+//! does, with its layer, its importance and its `var()`s, and nothing of stylo is changed.
+//! What script is told has the names that the page wrote ([`written`]).
+//!
+//! `@container` is gone about in the same way: see [`readable`].
+//!
+//! A custom property takes any value, so one that cannot be read counts as the initial one
+//! and does not leave the declaration before it in place.
+
+use std::borrow::Cow;
+
+use app_units::Au;
+use style::properties::ComputedValues;
+use style::values::computed::Color;
+use style::values::specified::box_::DisplayInside;
+use style_traits::ToCss;
+
+/// Before the name of a property that is ours: a character of the private use area.
+const MARK: &str = "--\u{F8FF}";
+
+/// A property that stylo lacks.
+struct Lacking {
+    name: &'static str,
+    inherits: bool,
+    initial: &'static str,
+}
+
+const BOX_ORIENT: &str = "-webkit-box-orient";
+const LINE_CLAMP: &str = "-webkit-line-clamp";
+const TEXT_FILL: &str = "-webkit-text-fill-color";
+const BARS: &str = "scrollbar-width";
+
+const ALL: [Lacking; 4] = [
+    Lacking {
+        name: BOX_ORIENT,
+        inherits: false,
+        initial: "horizontal",
+    },
+    Lacking {
+        name: LINE_CLAMP,
+        inherits: false,
+        initial: "none",
+    },
+    Lacking {
+        name: TEXT_FILL,
+        inherits: true,
+        initial: "currentcolor",
+    },
+    Lacking {
+        name: BARS,
+        inherits: false,
+        initial: "auto",
+    },
+];
+
+/// Values that stylo does not know, and what they come to where they are used today: a
+/// `-webkit-box` is a block whose lines are counted, `break-word` breaks as `anywhere`
+/// does (CSS Text 3, section 5.2), and `sticky` once had a prefix.
+const VALUES: [(&str, &str, &str); 4] = [
+    ("display", "-webkit-box", "display:flow-root"),
+    ("display", "-webkit-inline-box", "display:inline-block"),
+    ("position", "-webkit-sticky", "position:sticky"),
+    ("word-break", "break-word", "overflow-wrap:anywhere"),
+];
+
+/// Say to stylo which of them are not inherited.
+pub(crate) fn registrations() -> String {
+    let one = |p: &Lacking| {
+        format!(
+            "@property {MARK}{}{{syntax:\"*\";inherits:{}}}",
+            p.name, p.inherits
+        )
+    };
+    ALL.iter().map(one).collect()
+}
+
+/// The name under which the cascade has a property.
+pub(crate) fn name_of(name: &str) -> Cow<'_, str> {
+    match ALL.iter().find(|p| p.name.eq_ignore_ascii_case(name)) {
+        Some(p) => Cow::Owned(format!("{MARK}{}", p.name)),
+        None => Cow::Borrowed(name),
+    }
+}
+
+/// The names of all.
+pub(crate) fn names() -> impl Iterator<Item = &'static str> {
+    ALL.iter().map(|p| p.name)
+}
+
+/// Text that stylo wrote, with the names and the units that a page knows.
+pub(crate) fn written(mut text: String) -> String {
+    let unit = format!("var({MARK}cq");
+    while let Some(at) = text.find(&unit) {
+        // `calc(10 * var(--?cqw,1vw))`, as `readable` wrote it.
+        let start = text.get(..at).and_then(|t| t.rfind("calc("));
+        let end = text.get(at..).and_then(|t| t.find("))")).map(|n| at + n);
+        let (Some(start), Some(end)) = (start, end) else {
+            break;
+        };
+        let number = text.get(start + 5..at).unwrap_or_default();
+        let number = number.trim_end_matches([' ', '*']).to_owned();
+        let name = text.get(at + 4 + MARK.len()..end).unwrap_or_default();
+        let name = name.split(',').next().unwrap_or_default().to_owned();
+        text.replace_range(start..end + 2, &(number + &name));
+    }
+    if text.contains(MARK) {
+        text.replace(MARK, "")
+    } else {
+        text
+    }
+}
+
+fn is_name(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || b == b'-' || b == b'_' || b == b'\\' || b >= 0x80
+}
+
+/// Past the comment, the string or the address that starts here, if one does.
+fn past(css: &[u8], at: usize) -> Option<usize> {
+    let rest = css.get(at..)?;
+    let end_of = |from: usize, with: &[u8]| {
+        let inside = rest.get(from..).unwrap_or_default();
+        let found = inside.windows(with.len()).position(|w| w == with);
+        found.map_or(css.len(), |n| at + from + n + with.len())
+    };
+    if rest.starts_with(b"/*") {
+        return Some(end_of(2, b"*/"));
+    }
+    let quote = *rest.first()?;
+    if quote == b'"' || quote == b'\'' {
+        let mut i = 1;
+        while let Some(b) = rest.get(i) {
+            match *b {
+                b'\\' => i += 1,
+                b'\n' => break,
+                b if b == quote => return Some(at + i + 1),
+                _ => {}
+            }
+            i += 1;
+        }
+        return Some((at + i).min(css.len()));
+    }
+    let head = rest.get(..4)?;
+    let after = rest.get(4..)?.iter().find(|b| !b.is_ascii_whitespace());
+    let quoted = after.is_some_and(|b| matches!(b, b'"' | b'\''));
+    (head.eq_ignore_ascii_case(b"url(") && !quoted).then(|| end_of(4, b")"))
+}
+
+/// What a block that is open is.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Block {
+    /// Rules, as in `@media`, and how many of the conditions around it hold for them.
+    Rules(usize),
+    /// Declarations, and rules nested in them.
+    Style,
+    /// Something that has no elements, like `@keyframes`.
+    Other,
+}
+
+/// The units that are parts of a container's box, and what they are where there is none.
+const UNITS: [(&str, &str); 6] = [
+    ("cqw", "1vw"),
+    ("cqh", "1vh"),
+    ("cqi", "1vw"),
+    ("cqb", "1vh"),
+    ("cqmin", "1vmin"),
+    ("cqmax", "1vmax"),
+];
+
+/// The declarations that say how long those units are inside a box this large. Its height
+/// is `None` where only its width may be asked about.
+pub(crate) fn units_in((wide, high): (Au, Option<Au>)) -> String {
+    let part = |v: Au| f64::from(v.0) / 6000.0;
+    let mut out = String::new();
+    let mut say = |name: &str, v: f64| out.push_str(&format!("{MARK}{name}:{v}px;"));
+    let w = part(wide);
+    say("cqw", w);
+    say("cqi", w);
+    if let Some(h) = high.map(part) {
+        say("cqh", h);
+        say("cqb", h);
+        say("cqmin", w.min(h));
+        say("cqmax", w.max(h));
+    }
+    out
+}
+
+/// The state that an element has when a `@container` with this prelude goes for it.
+fn state_of(prelude: &str) -> String {
+    let mut out = String::from("\u{F8FF}");
+    for b in prelude.trim().bytes() {
+        out.push_str(&format!("{b:02x}"));
+    }
+    out
+}
+
+/// The prelude that such a state stands for.
+pub(crate) fn asked_by(state: &str) -> Option<String> {
+    let hex = state.strip_prefix('\u{F8FF}')?.as_bytes();
+    let digit = |b: &u8| char::from(*b).to_digit(16);
+    let byte = |p: &[u8; 2]| {
+        let [high, low] = p;
+        u8::try_from(digit(high)? * 16 + digit(low)?).ok()
+    };
+    let (pairs, []) = hex.as_chunks::<2>() else {
+        return None;
+    };
+    String::from_utf8(pairs.iter().map(byte).collect::<Option<_>>()?).ok()
+}
+
+/// Selectors that go only for elements with these states: `a, b::before` is
+/// `a:where(…), b:where(…)::before`.
+fn only_in(selectors: &str, states: &[String]) -> String {
+    let which: String = states
+        .iter()
+        .map(|s| format!(":where(:state({s}))"))
+        .collect();
+    let bytes = selectors.as_bytes();
+    let mut out = String::new();
+    let (mut at, mut copied, mut depth) = (0, 0, 0_usize);
+    // Where the pseudo-element of the selector starts, or where its last name ends.
+    let mut pseudo = None;
+    let mut last = 0;
+    loop {
+        let b = bytes.get(at).copied();
+        if b.is_none() || (b == Some(b',') && depth == 0) {
+            let put = pseudo.take().unwrap_or(last);
+            out.push_str(selectors.get(copied..put).unwrap_or_default());
+            out.push_str(&which);
+            copied = put;
+        }
+        let Some(b) = b else { break };
+        if let Some(next) = past(bytes, at) {
+            if b != b'/' {
+                last = next;
+            }
+            at = next;
+            continue;
+        }
+        match b {
+            b'\\' => at += 1,
+            b'(' | b'[' => depth += 1,
+            b')' | b']' => depth = depth.saturating_sub(1),
+            b':' if depth == 0 && pseudo.is_none() => {
+                let rest = bytes.get(at + 1..).unwrap_or_default();
+                let old = [
+                    b"before".as_slice(),
+                    b"after",
+                    b"first-line",
+                    b"first-letter",
+                ];
+                let starts = |n: &&[u8]| {
+                    let head = rest.get(..n.len());
+                    head.is_some_and(|h| h.eq_ignore_ascii_case(n))
+                        && !rest.get(n.len()).is_some_and(|b| is_name(*b))
+                };
+                if rest.first() == Some(&b':') || old.iter().any(starts) {
+                    pseudo = Some(at);
+                }
+            }
+            _ => {}
+        }
+        at += 1;
+        if !b.is_ascii_whitespace() && b != b',' {
+            last = at;
+        }
+    }
+    out.push_str(selectors.get(copied..).unwrap_or_default());
+    out
+}
+
+/// Names of pseudo-classes and pseudo-elements that other browsers have or had, and what
+/// they are called here.
+const NAMES: [(&str, &str); 9] = [
+    (":-webkit-any-link", ":any-link"),
+    (":-webkit-autofill", ":autofill"),
+    (":-webkit-any", ":is"),
+    (":-moz-any", ":is"),
+    (":-webkit-full-screen", ":fullscreen"),
+    (
+        ":in-range",
+        ":not(:out-of-range):where(input):where([min],[max])",
+    ),
+    ("::-webkit-input-placeholder", "::placeholder"),
+    ("::-webkit-file-upload-button", "::file-selector-button"),
+    (":host-context", ":not(*):is"),
+];
+
+/// What a selector may ask for that nothing here is, so that it matches nothing. A selector
+/// that cannot be read would take all the others of its rule with it.
+const NEVER: [&str; 26] = [
+    ":first-line",
+    "::first-line",
+    ":picture-in-picture",
+    ":playing",
+    ":paused",
+    ":seeking",
+    ":buffering",
+    ":stalled",
+    ":muted",
+    ":volume-locked",
+    ":target-within",
+    ":active-view-transition",
+    "::cue",
+    "::cue-region",
+    "::view-transition",
+    "::highlight",
+    "::target-text",
+    "::spelling-error",
+    "::grammar-error",
+    "::search-text",
+    "::picker",
+    "::picker-icon",
+    "::checkmark",
+    "::column",
+    "::scroll-marker",
+    "::scroll-button",
+];
+
+/// Right to left is what says so, and what is in it.
+const RTL: &str = ":is([dir=rtl i],[dir=rtl i] *)";
+
+/// Past what is in the parentheses that open at `at`.
+fn past_group(css: &[u8], mut at: usize) -> usize {
+    let mut depth = 0_usize;
+    while let Some(b) = css.get(at) {
+        if let Some(next) = past(css, at) {
+            at = next;
+            continue;
+        }
+        at += 1;
+        match b {
+            b'(' => depth += 1,
+            b')' => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+        if depth == 0 {
+            break;
+        }
+    }
+    at
+}
+
+/// Selectors as stylo can read them, with what other browsers call by another name, and
+/// with something that matches nothing for what is not to be had.
+pub(crate) fn selectors(text: &str) -> Cow<'_, str> {
+    let bytes = text.as_bytes();
+    let mut to = Reader {
+        css: text,
+        out: String::new(),
+        copied: 0,
+    };
+    let mut at = 0;
+    while let Some(b) = bytes.get(at) {
+        if let Some(next) = past(bytes, at) {
+            at = next;
+            continue;
+        }
+        if *b != b':' {
+            // A name may have any character in it after one of these.
+            at += if *b == b'\\' { 2 } else { 1 };
+            continue;
+        }
+        let rest = bytes.get(at..).unwrap_or_default();
+        let colons = rest.iter().take_while(|b| **b == b':').count();
+        let name = rest.iter().skip(colons).take_while(|b| is_name(**b));
+        let end = at + colons + name.count();
+        let name = text.get(at..end).unwrap_or_default().to_ascii_lowercase();
+        if name == ":dir" && bytes.get(end) == Some(&b'(') {
+            let end = past_group(bytes, end);
+            let is_rtl = text.get(at..end).is_some_and(|t| {
+                let t = t.to_ascii_lowercase();
+                t.contains("rtl")
+            });
+            let now = if is_rtl {
+                RTL.to_owned()
+            } else {
+                format!(":not({RTL})")
+            };
+            to.put(at, end, &now);
+            at = end;
+            continue;
+        }
+        if let Some((_, now)) = NAMES.iter().find(|n| n.0 == name) {
+            to.put(at, end, now);
+        } else if name.starts_with("::-webkit-")
+            || name.starts_with("::view-transition-")
+            || NEVER.contains(&&*name)
+        {
+            // And all that is said of it.
+            let mut last = end;
+            while let Some(b) = bytes.get(last) {
+                last = match b {
+                    b'(' | b'[' => past_group(bytes, last).max(last + 1),
+                    b if is_name(*b) || matches!(b, b':' | b'.' | b'#') => last + 1,
+                    _ => break,
+                };
+            }
+            to.put(at, last, ":not(*)");
+            at = last;
+            continue;
+        }
+        at = end;
+    }
+    to.done()
+}
+
+/// A rule that takes the scrollbars from a box in the way of another browser
+/// (`::-webkit-scrollbar { display: none }`): the selectors of the boxes, whose
+/// `scrollbar-width` that is, and where the rule ends.
+fn without_bars(css: &str, prelude: &str, open: usize) -> Option<(String, usize)> {
+    const BAR: &str = "::-webkit-scrollbar";
+    let end = css.get(open..)?.find('}')? + open + 1;
+    let body = css.get(open + 1..end - 1)?;
+    let all = prelude.split(',').map(str::trim);
+    let all: Option<Vec<&str>> = all.map(|s| s.strip_suffix(BAR)).collect();
+    let gone = body.split(';').filter_map(|d| d.split_once(':')).any(|d| {
+        let value = d.1.trim().trim_end_matches("!important").trim();
+        match d.0.trim() {
+            "display" => value == "none",
+            "width" | "height" => matches!(value, "0" | "0px"),
+            _ => false,
+        }
+    });
+    let all = all.filter(|_| gone && !body.contains(['{', '/']))?;
+    let any = |s: &str| s.is_empty() || s.ends_with([' ', '>', '+', '~']);
+    let all = all.into_iter();
+    let all: Vec<String> = all
+        .map(|s| s.to_owned() + if any(s) { "*" } else { "" })
+        .collect();
+    Some((all.join(","), end))
+}
+
+/// Reads a text once, and writes only what is different.
+struct Reader<'a> {
+    css: &'a str,
+    out: String,
+    /// What is in `out` already.
+    copied: usize,
+}
+
+impl<'a> Reader<'a> {
+    /// Put this in place of what is from `from` to `to`.
+    fn put(&mut self, from: usize, to: usize, text: &str) {
+        self.out
+            .push_str(self.css.get(self.copied..from).unwrap_or_default());
+        self.out.push_str(text);
+        self.copied = to;
+    }
+
+    fn done(mut self) -> Cow<'a, str> {
+        if self.copied == 0 && self.out.is_empty() {
+            return Cow::Borrowed(self.css);
+        }
+        self.put(self.css.len(), self.css.len(), "");
+        Cow::Owned(self.out)
+    }
+}
+
+/// A stylesheet, the text of a `style` attribute or a condition as stylo can read it.
+pub(crate) fn readable(css: &str) -> Cow<'_, str> {
+    let bytes = css.as_bytes();
+    let mut to = Reader {
+        css,
+        out: String::new(),
+        copied: 0,
+    };
+    let mut at = 0;
+    // Whether a declaration may start here.
+    let mut may_start = true;
+    // Where what may be the prelude of a block starts.
+    let mut head = 0;
+    let mut open: Vec<Block> = Vec::new();
+    let mut states: Vec<String> = Vec::new();
+    while let Some(b) = bytes.get(at) {
+        if let Some(next) = past(bytes, at) {
+            may_start &= *b == b'/';
+            at = next;
+            continue;
+        }
+        if !is_name(*b) {
+            may_start =
+                matches!(b, b'{' | b'}' | b';' | b'(') || may_start && b.is_ascii_whitespace();
+            if *b == b'{' {
+                let around = open.last().copied().unwrap_or(Block::Rules(0));
+                let prelude = css.get(head..at).unwrap_or_default();
+                // Not in one that has been changed already.
+                let whole = to.copied <= head;
+                if whole && let Some((text, end)) = without_bars(css, prelude, at) {
+                    let all = if states.is_empty() {
+                        text
+                    } else {
+                        only_in(&text, &states)
+                    };
+                    to.put(head, end, &format!("{all}{{{MARK}{BARS}:none}}"));
+                    head = end;
+                    at = end;
+                    may_start = true;
+                    continue;
+                }
+                let block = opened(prelude, around, &mut states, |text| {
+                    if whole {
+                        to.put(head, at, text);
+                    }
+                });
+                open.push(block);
+            } else if *b == b'}' {
+                open.pop();
+                if let Some(Block::Rules(n)) = open.last() {
+                    states.truncate(*n);
+                } else if open.is_empty() {
+                    states.clear();
+                }
+            }
+            at += 1;
+            if matches!(b, b'{' | b'}' | b';') {
+                head = at;
+            }
+            continue;
+        }
+        let len = bytes.get(at..).unwrap_or_default();
+        let len = len.iter().take_while(|b| is_name(**b)).count();
+        let end = at + len;
+        let name = css.get(at..end).unwrap_or_default();
+        let space = bytes.get(end..).unwrap_or_default().iter();
+        let colon = end + space.take_while(|b| b.is_ascii_whitespace()).count();
+        if std::mem::replace(&mut may_start, false) && bytes.get(colon) == Some(&b':') {
+            if ALL.iter().any(|p| p.name.eq_ignore_ascii_case(name)) {
+                let name = format!("{MARK}{}", name.to_ascii_lowercase());
+                to.put(at, end, &name);
+            } else if let Some((now, until)) = value_at(css, name, colon + 1) {
+                to.put(at, until, &now);
+                at = until;
+                continue;
+            }
+        } else if b.is_ascii_digit()
+            && !matches!(open.last(), Some(Block::Rules(_)))
+            && let Some((unit, or)) = UNITS.iter().find(|u| {
+                let digits = name.trim_end_matches(|c: char| c.is_ascii_alphabetic());
+                name.get(digits.len()..)
+                    .is_some_and(|n| n.eq_ignore_ascii_case(u.0))
+            })
+        {
+            // `-1.5` is not a name.
+            let before = css.get(..at).unwrap_or_default();
+            let whole = before.trim_end_matches(|c: char| c == '.' || c.is_ascii_digit());
+            let sign = whole.ends_with(['-', '+']);
+            let from = whole.len() - usize::from(sign);
+            let number = css.get(from..end - unit.len()).unwrap_or_default();
+            if from >= to.copied {
+                let text = format!("calc({number} * var({MARK}{unit},{or}))");
+                to.put(from, end, &text);
+            }
+        }
+        at = end;
+    }
+    to.done()
+}
+
+/// The kind of the block after this prelude, which `put` may write in another way:
+/// stylo's Servo half has no `@container`. Its rules go for elements with a state of ours,
+/// and whether an element has that is for the condition to say (see
+/// [`crate::view::StyleRoot`]).
+fn opened(
+    prelude: &str,
+    around: Block,
+    states: &mut Vec<String>,
+    mut put: impl FnMut(&str),
+) -> Block {
+    let mut text = prelude.trim_start();
+    while let Some(rest) = text.strip_prefix("/*") {
+        text = rest.split_once("*/").map_or("", |(_, t)| t).trim_start();
+    }
+    if let Some(at_rule) = text.strip_prefix('@') {
+        let len = at_rule.bytes().take_while(|b| is_name(*b)).count();
+        let (name, rest) = at_rule.split_at_checked(len).unwrap_or((at_rule, ""));
+        let name = name.to_ascii_lowercase();
+        if name == "container" {
+            let state = state_of(rest);
+            return if let Block::Rules(_) = around {
+                states.push(state);
+                put("@media all");
+                Block::Rules(states.len())
+            } else {
+                put(&format!("&:where(:state({state}))"));
+                Block::Style
+            };
+        }
+        let group = matches!(
+            &*name,
+            "media" | "supports" | "layer" | "scope" | "starting-style"
+        );
+        if name == "supports"
+            && let Cow::Owned(known) = selectors(prelude)
+        {
+            put(&known);
+        }
+        return match around {
+            _ if !group => Block::Other,
+            Block::Rules(_) => Block::Rules(states.len()),
+            other => other,
+        };
+    }
+    let known = selectors(prelude);
+    if around == Block::Rules(states.len()) && !states.is_empty() {
+        put(&only_in(&known, states));
+    } else if let Cow::Owned(known) = known
+        && around != Block::Other
+    {
+        put(&known);
+    }
+    if around == Block::Other {
+        Block::Other
+    } else {
+        Block::Style
+    }
+}
+
+/// What stands for the declaration of `name` whose value starts at `at`, and where it ends,
+/// when the value is one that stylo does not know.
+fn value_at(css: &str, name: &str, at: usize) -> Option<(Cow<'static, str>, usize)> {
+    let mut of = VALUES
+        .iter()
+        .filter(|v| v.0.eq_ignore_ascii_case(name))
+        .peekable();
+    let both = name.eq_ignore_ascii_case("container");
+    if of.peek().is_none() && !both {
+        return None;
+    }
+    let rest = css.get(at..)?;
+    let end = rest.find([';', '}', ')', '!', '{']).unwrap_or(rest.len());
+    let value = rest.get(..end)?.trim();
+    if both {
+        // A shorthand that is left out with the rule it is for.
+        let (name, kind) = value.split_once('/').unwrap_or((value, "normal"));
+        let long = format!("container-name:{};container-type:{kind}", name.trim());
+        return Some((long.into(), at + end));
+    }
+    let known = of.find(|v| v.1.eq_ignore_ascii_case(value))?;
+    Some((known.2.into(), at + end))
+}
+
+/// What the cascade gives a property that is ours, as text.
+fn value(style: &ComputedValues, name: &str) -> Option<String> {
+    let p = ALL.iter().find(|p| p.name == name)?;
+    let all = style.custom_properties();
+    let map = if p.inherits {
+        &all.inherited
+    } else {
+        &all.non_inherited
+    };
+    if map.is_empty() {
+        return None;
+    }
+    let key = style::custom_properties::Name::from(format!("\u{F8FF}{name}"));
+    let text = map.get(&key)?.to_css_string();
+    Some(text.trim().to_owned()).filter(|t| !t.is_empty())
+}
+
+/// The computed value of a property that is ours, for script.
+pub(crate) fn computed(style: &ComputedValues, name: &str) -> Option<String> {
+    let p = ALL.iter().find(|p| p.name.eq_ignore_ascii_case(name))?;
+    if p.name == TEXT_FILL {
+        let c = text_fill(style).unwrap_or_else(|| style.get_inherited_text().clone_color());
+        return Some(c.to_css_string());
+    }
+    Some(value(style, p.name).unwrap_or_else(|| p.initial.to_owned()))
+}
+
+/// `-webkit-line-clamp`: after how many lines a block ends, with an ellipsis where there
+/// would be more (CSS Overflow 4). It is for a vertical `-webkit-box` only, so a page that
+/// shows all of a text by making it `display: block` does so here.
+#[must_use]
+pub fn line_clamp(style: &ComputedValues) -> Option<usize> {
+    let lines = value(style, LINE_CLAMP)?.parse().ok()?;
+    let boxed = style.clone_display().inside() == DisplayInside::FlowRoot;
+    let vertical = value(style, BOX_ORIENT)?.eq_ignore_ascii_case("vertical");
+    (lines > 0 && boxed && vertical).then_some(lines)
+}
+
+/// `-webkit-text-fill-color` where it is another than `color` (Compatibility Standard).
+#[must_use]
+pub fn text_fill(style: &ComputedValues) -> Option<style::color::AbsoluteColor> {
+    let text = value(style, TEXT_FILL)?;
+    let url = crate::script::nowhere();
+    let context = style::parser::ParserContext::new(
+        style::stylesheets::Origin::Author,
+        &url,
+        None,
+        style_traits::ParsingMode::DEFAULT,
+        style::context::QuirksMode::NoQuirks,
+        Default::default(),
+        None,
+        None,
+        Default::default(),
+    );
+    let mut input = cssparser::ParserInput::new(&text);
+    let mut input = cssparser::Parser::new(&mut input);
+    let color = style::values::specified::Color::parse_and_compute(&context, &mut input, None);
+    let color: Color = color.ok()?;
+    Some(color.resolve_to_absolute(&style.get_inherited_text().clone_color()))
+}
+
+/// Whether a box that scrolls is to show no scrollbars (`scrollbar-width: none`).
+#[must_use]
+pub fn hides_bars(style: &ComputedValues) -> bool {
+    computed(style, BARS).is_some_and(|v| v.eq_ignore_ascii_case("none"))
+}

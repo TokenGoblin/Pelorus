@@ -628,11 +628,11 @@ impl<'a> selectors::Element for StyleElement<'a> {
 
     fn has_custom_state(
         &self,
-        _name: &<Self::Impl as selectors::parser::SelectorImpl>::Identifier,
+        name: &<Self::Impl as selectors::parser::SelectorImpl>::Identifier,
     ) -> bool {
-        // Custom states belong to custom elements, which arrive with the
-        // element-definition machinery well after style.
-        false
+        // Custom states belong to custom elements, which have none yet. Ours stand for
+        // `@container`.
+        self.node().dom().root().has_state(*self, name)
     }
 
     /// The name inside of what a rule outside calls `name` (`exportparts`).
@@ -705,6 +705,9 @@ impl<'a> selectors::Element for StyleElement<'a> {
         pc: &<Self::Impl as selectors::parser::SelectorImpl>::NonTSPseudoClass,
         _context: &mut selectors::context::MatchingContext<'_, Self::Impl>,
     ) -> bool {
+        if let style::selector_parser::NonTSPseudoClass::CustomState(name) = pc {
+            return selectors::Element::has_custom_state(self, &name.0);
+        }
         facts::pseudo_class(self.arena_node(), style::dom::TElement::state(self), pc)
     }
 

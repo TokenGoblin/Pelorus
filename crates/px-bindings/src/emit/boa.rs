@@ -320,7 +320,7 @@ impl<'a> BoaGen<'a> {
             Conv::Interface(n) if self.iface_known(n) => {
                 format!("wrap::<H, _>(ctx, {}::NAME, {r})?", type_ident(n))
             }
-            Conv::Any => format!("script_value(ctx, {r})?"),
+            Conv::Any => format!("platform_value::<H>(ctx, {r})?"),
             Conv::Buffer { ty, .. }
                 if matches!(ty, BufferType::ArrayBuffer | BufferType::Uint8Array) =>
             {
@@ -1745,6 +1745,9 @@ fn mirror(r: &Reflect, c: &Conv) -> Expr {
         (Conv::String { .. }, ReflectRule::Url) => "Mirror::Address".to_owned(),
         (Conv::String { null_to_empty, .. }, _) => {
             format!("Mirror::Text {{ null_to_empty: {null_to_empty} }}")
+        }
+        (Conv::Nullable(inner), ReflectRule::Plain) if matches!(**inner, Conv::String { .. }) => {
+            "Mirror::Nullable".to_owned()
         }
         (Conv::Integer { signed: true, .. }, ReflectRule::NonNegative) => {
             format!("Mirror::Long {{ or: {}, least: 0 }}", or(-1.0))

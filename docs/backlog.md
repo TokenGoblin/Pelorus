@@ -1748,7 +1748,6 @@ translate-only `transform`, `z-index` on flex/grid items. Still open:
 - `text-overflow` marks only the end edge of left-to-right lines. An overflowing
   right-to-left line is clipped without a mark, and a first value (`ellipsis clip`) is
   ignored. The background of an inline box that is cut still reaches as far as it did.
-- `-webkit-line-clamp` does nothing: the block shows every line.
 
 ## Forms (px-dom `form`, px-layout and px-paint `control`, px-shell `forms`)
 
@@ -1771,8 +1770,7 @@ translate-only `transform`, `z-index` on flex/grid items. Still open:
   never matches. The pointer looks the way `cursor` says only over links and text.
 - What moves (`px_css::motion`) is styled and laid out as a whole page for every picture of
   it, even an `opacity` alone; a page that takes long to lay out has fewer pictures and
-  never waits for them. `Element.animate`, `getAnimations`, scroll-driven animations and
-  `@starting-style` are not there. A hidden page's clock goes on. The reader's wish for
+  never waits for them. Scroll-driven animations and `@starting-style` are not there. A hidden page's clock goes on. The reader's wish for
   less movement (`prefers-reduced-motion`) is not asked of the system yet.
 - The caret moves by character and not by what the reader sees as one (an accent on its
   own, most emoji sequences). `px-text` has no grapheme segmentation yet.
@@ -1821,10 +1819,9 @@ translate-only `transform`, `z-index` on flex/grid items. Still open:
 - Text in the window's own frame (tab titles, the address) finds characters in other fonts
   and is not shaped: Arabic there is not joined, and nothing runs right to left.
 - A word that is in a closed `<details>` is not found by the find bar.
-- `-webkit-line-clamp`, `::first-letter`, `text-decoration-thickness` and
-  `text-underline-offset` do nothing: the first two are not in stylo's Servo half, the
-  others are behind a preference that turns on much else. `transform` moves a box and
-  does not turn or scale it.
+- `::first-letter`, `text-decoration-thickness` and `text-underline-offset` do nothing: the
+  first is not in stylo's Servo half, the others are behind a preference that turns on much
+  else.
 - `<pre>` and `<code>` are 16px where other browsers make a font that is only
   `monospace` 13px.
 - `<body vlink alink>`, `<table background>` and the size of `<video>` say nothing.
@@ -1930,6 +1927,46 @@ that sites miss most first:
   The tracker has its cookies only for itself, but it does see the visit.
 - The Settings panel does not scroll. Three switches fit in a window 560 high; a fourth
   will not.
+
+## What stylo's Servo half lacks (px-css `lacking`, `container`)
+
+- `@container` is rewritten into rules for elements with a state of ours, so
+  `CSSContainerRule` is a `CSSMediaRule` to script, and one nested in a style rule that has
+  rules of its own goes by the element of the outer rule, not by theirs. `style()` and
+  `scroll-state()` queries are never so.
+- `:dir()` goes by the nearest `dir=rtl` around, whatever says `ltr` in between.
+  `::first-line`, `:paused` and the like match nothing (`selectors`), and `selectorText`
+  shows what they were rewritten to.
+- `scrollbar-width` says `thin` is `auto`, and that the page itself has no scrollbar is not
+  heeded: the reader would not know that there is more.
+- `scroll-snap-*`, `scroll-margin`, `scroll-padding`, `columns`, `background-clip: text`,
+  `text-wrap: balance`, `accent-color`, `subgrid` and anchors are not read.
+
+## Turned boxes (px-layout `turn`, px-paint `turned`)
+
+- Everything is flat: `perspective` does nothing, `preserve-3d` neither, and a box that shows
+  its back (`backface-visibility: hidden`) is drawn mirrored and not left out.
+- A control in a turned box is drawn there and pressed where it was. A frame in one is put
+  where its box goes and is not turned itself. So is the bar of a box that scrolls.
+- What a turned box covers past the page's end cannot be scrolled to.
+- More than four boxes in each other that are turned otherwise than by a size are not drawn.
+
+## What scripts play (px-script `dom::play`, px-css `scripted`)
+
+- `getAnimations()` has the animations of scripts, not those of the style, so a page that
+  waits for a transition by it does not wait. `pseudoElement` is kept and plays nothing.
+- `accumulate` is `add`. There is one timeline: `scroll()` and `view()` are not read, and
+  `animation.timeline` cannot be changed.
+- What an element has without what is played on it is what it had when that began.
+
+## Over the page (px-dom `top`, px-script `dom::over`)
+
+- What is under a modal dialog is not `inert`: the pointer and Tab do not get to it, but a
+  script that puts the focus there does. `inert` itself does nothing.
+- `::backdrop` is a color over the whole window: no picture, filter or transition.
+- A page whose policy forbids scripts has dialogs and popovers that never open.
+- `getSelection()` is what the page selected. What the reader selects is not told to it, and
+  what it selects is not shown.
 
 ## Scripts (ADR 059)
 

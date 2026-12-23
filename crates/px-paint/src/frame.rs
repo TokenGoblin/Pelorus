@@ -11,6 +11,7 @@
 use px_dom::NodeId;
 use px_layout::geom::{Au, px};
 use px_layout::scroll::SpaceId;
+use px_layout::turn::Turn;
 
 use crate::display_list::{Color, DisplayList, Item, Rect};
 use crate::raster::{Canvas, GlyphSource, PxRect, RasterError, item_extent, rasterize_over};
@@ -88,24 +89,38 @@ pub struct Shown {
 /// size.
 #[must_use]
 pub fn shown(list: &DisplayList, slot: &FrameSlot, view: (u32, u32)) -> Shown {
-    let area = crate::raster::snap_rect(&slot.content);
-    let mut seen = area.intersect(PxRect {
+    let mut seen = PxRect {
         x0: 0,
         y0: 0,
         x1: i64::from(view.0),
         y1: i64::from(view.1),
-    });
+    };
     let mut alpha = 255u32;
+    // A frame in a box that is turned is where that puts it, and as it is.
+    let mut turns: Vec<Turn> = Vec::new();
+    let placed = |turns: &[Turn], r: &Rect| {
+        let corners = [r.x, r.y, r.x + r.width, r.y + r.height];
+        let [left, top, right, bottom] = turns.iter().rev().fold(corners, |r, t| t.around(r));
+        crate::raster::snap_rect(&Rect {
+            x: left,
+            y: top,
+            width: right - left,
+            height: bottom - top,
+        })
+    };
     for item in open_at(list, list.items.len()) {
         match item {
-            Item::PushClip { rect } => seen = seen.intersect(crate::raster::snap_rect(&rect)),
+            Item::PushClip { rect } => seen = seen.intersect(placed(&turns, &rect)),
             Item::PushRoundedClip { shape } => {
-                seen = seen.intersect(crate::raster::snap_rect(&shape.rect));
+                seen = seen.intersect(placed(&turns, &shape.rect));
             }
+            Item::PushTurn { turn } => turns.push(turn),
             Item::PushOpacity { alpha: a } => alpha = (alpha * u32::from(a) + 127) / 255,
             _ => {}
         }
     }
+    let area = placed(&turns, &slot.content);
+    seen = seen.intersect(area);
     Shown {
         node: slot.node,
         area: Area::of(area),
@@ -121,10 +136,13 @@ fn open_at(list: &DisplayList, at: usize) -> Vec<Item> {
     let mut open = Vec::new();
     for item in list.items.iter().take(at) {
         match item {
-            Item::PushClip { .. } | Item::PushRoundedClip { .. } | Item::PushOpacity { .. } => {
+            Item::PushClip { .. }
+            | Item::PushRoundedClip { .. }
+            | Item::PushOpacity { .. }
+            | Item::PushTurn { .. } => {
                 open.push(*item);
             }
-            Item::PopClip | Item::PopOpacity => {
+            Item::PopClip | Item::PopOpacity | Item::PopTurn => {
                 open.pop();
             }
             _ => {}
@@ -158,11 +176,19 @@ pub fn over(
     let seen = frame.seen.rect();
     let later = list.items.get(frame.at..).unwrap_or_default();
     let mut any = false;
+    let mut turned = 0_usize;
     let kept: Vec<Item> = open_at(list, frame.at)
         .into_iter()
         .chain(later.iter().copied())
         .filter(|item| {
-            let there = item_extent(list, item).is_none_or(|r| !r.intersect(seen).is_empty());
+            match item {
+                Item::PushTurn { .. } => turned += 1,
+                Item::PopTurn => turned = turned.saturating_sub(1),
+                _ => {}
+            }
+            // Where things in a turned box are is not known here.
+            let there =
+                turned > 0 || item_extent(list, item).is_none_or(|r| !r.intersect(seen).is_empty());
             any |= there && item_extent(list, item).is_some();
             there
         })
@@ -189,13 +215,21 @@ pub fn layer(
     (width, height): (u32, u32),
     source: &dyn GlyphSource,
 ) -> Result<Layer, RasterError> {
+    on_nothing((width, height), |cv| rasterize_over(cv, list, source))
+}
+
+/// What `draw` draws, on nothing. It is called twice, with a white canvas and a black one.
+pub(crate) fn on_nothing(
+    (width, height): (u32, u32),
+    mut draw: impl FnMut(&mut Canvas) -> Result<(), RasterError>,
+) -> Result<Layer, RasterError> {
     let mut white = Canvas::new(width, height)?;
     let mut black = white.clone();
     for p in black.pixels.as_chunks_mut::<4>().0 {
         *p = [0, 0, 0, 255];
     }
-    rasterize_over(&mut white, list, source)?;
-    rasterize_over(&mut black, list, source)?;
+    draw(&mut white)?;
+    draw(&mut black)?;
     let mut pixels = black.pixels;
     let on_white = white.pixels.as_chunks::<4>().0;
     for (p, w) in pixels.as_chunks_mut::<4>().0.iter_mut().zip(on_white) {
@@ -213,6 +247,38 @@ pub fn layer(
 }
 
 impl Layer {
+    fn at(&self, x: i64, y: i64) -> [u8; 4] {
+        let (Ok(x), Ok(y)) = (u32::try_from(x), u32::try_from(y)) else {
+            return [0; 4];
+        };
+        if x >= self.width || y >= self.height {
+            return [0; 4];
+        }
+        let i = (y as usize * self.width as usize + x as usize) * 4;
+        let px = self.pixels.get(i..i + 4);
+        px.and_then(|p| p.try_into().ok()).unwrap_or([0; 4])
+    }
+
+    /// The colour at a point, in 1/65536 px, from the four pixels around it.
+    pub(crate) fn near(&self, u: i64, v: i64) -> [u8; 4] {
+        let (x, y) = (u >> 16, v >> 16);
+        if x < -1 || y < -1 || x >= i64::from(self.width) || y >= i64::from(self.height) {
+            return [0; 4];
+        }
+        let (fu, fv) = (((u >> 8) & 255) as u32, ((v >> 8) & 255) as u32);
+        if fu == 0 && fv == 0 {
+            return self.at(x, y);
+        }
+        let (a, b) = (self.at(x, y), self.at(x + 1, y));
+        let (c, d) = (self.at(x, y + 1), self.at(x + 1, y + 1));
+        std::array::from_fn(|i| {
+            let [a, b, c, d] = [a, b, c, d].map(|p| u32::from(p[i]));
+            let top = a * (256 - fu) + b * fu;
+            let bottom = c * (256 - fu) + d * fu;
+            ((top * (256 - fv) + bottom * fv + (1 << 15)) >> 16) as u8
+        })
+    }
+
     /// Whether there is nothing in it.
     #[must_use]
     pub fn is_clear(&self) -> bool {

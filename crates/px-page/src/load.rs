@@ -298,7 +298,9 @@ impl Plan {
             let Some(attrs) = node.attrs() else { continue };
             out.runs |= attrs.iter().any(|a| {
                 let name = &*a.name.local;
-                name.starts_with("on")
+                // What these say to do is done as if by a script of the page.
+                matches!(name, "popovertarget" | "commandfor")
+                    || name.starts_with("on")
                     || matches!(name, "href" | "action" | "formaction") && is_script(&a.value)
             });
             if node.is_html("base") && out.base.is_none() {

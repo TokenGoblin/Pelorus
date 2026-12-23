@@ -9,6 +9,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use px_css::script::Declarations;
+use px_css::scripted::{Keyframe, Scripted};
 use px_dom::form::{Flaw, Kind};
 use px_dom::{Node, NodeId};
 use px_layout::geom::{LogicalSize, px};
@@ -217,9 +218,14 @@ impl Live {
         let laid = self.laid.as_ref()?;
         let (w, h) = self.sight_size();
         let view = LogicalSize::new(px(w), px(h));
-        laid.kept
-            .as_ref()?
-            .boxed(&laid.engine.style, node, &self.scroll, view, laid.zoom)
+        laid.kept.as_ref()?.boxed(
+            &laid.engine.style,
+            laid.scene(),
+            node,
+            &self.scroll,
+            view,
+            laid.zoom,
+        )
     }
 
     /// From where to where an element is, down from the top of what is seen of the page.
@@ -233,7 +239,7 @@ impl Live {
             if up { n.parent() } else { n.prev_sibling() }
         };
         let place = |n: NodeId| {
-            let [_, y, _, high] = self.boxed(n)?.border;
+            let [_, y, _, high] = self.boxed(n)?.placed;
             Some((y, y + high))
         };
         for (i, n) in std::iter::successors(Some(node), |n| link(*n, true)).enumerate() {
@@ -540,6 +546,28 @@ impl Outside for Around {
                 f.complain(node);
             }
             p.restyle();
+        });
+    }
+
+    fn play(&mut self, all: Vec<px_script::Animated>) {
+        let frame = |f: &px_script::Keyframe| Keyframe {
+            offset: f.offset,
+            easing: f.easing.clone(),
+            style: f.style.clone(),
+            adds: f.adds,
+        };
+        let all = all.into_iter().map(|a| Scripted {
+            node: a.node,
+            frames: Arc::new(a.frames.iter().map(frame).collect()),
+            easing: a.easing,
+            at: a.at,
+        });
+        let all: Vec<Scripted> = all.collect();
+        self.page((), |p| {
+            if p.played != all {
+                p.played = all;
+                p.restyle();
+            }
         });
     }
 

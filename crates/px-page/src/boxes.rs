@@ -13,6 +13,8 @@ use px_dom::{Arena, NodeId};
 use px_layout::fragment::{FragmentId, FragmentKind, FragmentTree};
 use px_layout::geom::{Au, LogicalSize};
 use px_layout::scroll::{Area, Moves, Positions, SpaceId};
+use px_paint::display_list::Rect;
+use px_paint::scene::Scene;
 use px_script::Boxed;
 
 /// One of the places an element is at: a box, or the piece of one on a line.
@@ -170,6 +172,7 @@ impl Kept {
     pub fn boxed(
         &self,
         engine: &StyleEngine,
+        scene: &Scene,
         node: NodeId,
         at: &Positions,
         view: LogicalSize,
@@ -227,13 +230,18 @@ impl Kept {
             Some((p.area.left + left, p.area.top + top))
         });
         let origin = origin.unwrap_or_default();
+        let border = Rect {
+            x: p.area.left + dx,
+            y: p.area.top + dy,
+            width: wide,
+            height: high,
+        };
+        let around = std::iter::once(node).chain(self.arena.ancestors(node));
+        let placed = scene.turned_around(around, border, &offsets);
+        let out = |r: Rect| [r.x, r.y, r.width, r.height].map(own);
         Some(Boxed {
-            border: [
-                own(p.area.left + dx),
-                own(p.area.top + dy),
-                own(wide),
-                own(high),
-            ],
+            border: out(border),
+            placed: out(placed),
             client: [own(left), own(top), own(client.0), own(client.1)],
             scrolled: (whole(scrolled.0), whole(scrolled.1)),
             contents: (own(contents.0), own(contents.1)),

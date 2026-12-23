@@ -191,6 +191,81 @@ impl host::WindowHost for Page {
         Ok(())
     }
 
+    fn event(&mut self, _: H<Window>) -> R<rt::ScriptValue> {
+        Ok(match self.telling {
+            Some((i, g)) => rt::ScriptValue::Platform(i, g, "Event"),
+            None => rt::ScriptValue::Undefined,
+        })
+    }
+
+    // The page that opened this one is not told of, and there is no reaching it.
+    fn opener(&mut self, _: H<Window>) -> R<rt::ScriptValue> {
+        Ok(self.opener.clone().unwrap_or(rt::ScriptValue::Null))
+    }
+
+    fn set_opener(&mut self, _: H<Window>, value: rt::ScriptValue) -> R<()> {
+        self.opener = Some(value);
+        Ok(())
+    }
+
+    fn status(&mut self, _: H<Window>) -> R<String> {
+        Ok(self.status.clone())
+    }
+
+    fn set_status(&mut self, _: H<Window>, value: String) -> R<()> {
+        self.status = value;
+        Ok(())
+    }
+
+    fn origin_agent_cluster(&mut self, _: H<Window>) -> R<bool> {
+        Ok(true)
+    }
+
+    fn locationbar(&mut self, _: H<Window>) -> R<H<host::BarProp>> {
+        Ok(Kind::Bar.only())
+    }
+
+    fn menubar(&mut self, _: H<Window>) -> R<H<host::BarProp>> {
+        Ok(Kind::Bar.only())
+    }
+
+    fn personalbar(&mut self, _: H<Window>) -> R<H<host::BarProp>> {
+        Ok(Kind::Bar.only())
+    }
+
+    fn scrollbars(&mut self, _: H<Window>) -> R<H<host::BarProp>> {
+        Ok(Kind::Bar.only())
+    }
+
+    fn statusbar(&mut self, _: H<Window>) -> R<H<host::BarProp>> {
+        Ok(Kind::Bar.only())
+    }
+
+    fn toolbar(&mut self, _: H<Window>) -> R<H<host::BarProp>> {
+        Ok(Kind::Bar.only())
+    }
+
+    fn get_selection(&mut self, _: H<Window>) -> R<Option<H<host::Selection>>> {
+        Ok(Some(Kind::Selection.only()))
+    }
+
+    // A page does not move the reader's window.
+    fn move_to(&mut self, _: H<Window>, _: i32, _: i32) -> R<()> {
+        Ok(())
+    }
+
+    fn move_by(&mut self, _: H<Window>, _: i32, _: i32) -> R<()> {
+        Ok(())
+    }
+
+    fn resize_to(&mut self, _: H<Window>, _: i32, _: i32) -> R<()> {
+        Ok(())
+    }
+
+    fn resize_by(&mut self, _: H<Window>, _: i32, _: i32) -> R<()> {
+        Ok(())
+    }
+
     fn print(&mut self, _: H<Window>) -> R<()> {
         Ok(())
     }
@@ -617,6 +692,14 @@ impl host::HistoryHost for Page {
 /// What a page is told of the machine: what the standard fixes, and what is the same for
 /// everyone.
 impl host::NavigatorHost for Page {
+    fn plugins(&mut self, _: H<Navigator>) -> R<H<host::PluginArray>> {
+        Ok(Kind::Plugins.only())
+    }
+
+    fn mime_types(&mut self, _: H<Navigator>) -> R<H<host::MimeTypeArray>> {
+        Ok(Kind::Mimes.only())
+    }
+
     fn webdriver(&mut self, _: H<Navigator>) -> R<bool> {
         Ok(false)
     }
@@ -790,7 +873,51 @@ impl Page {
     }
 }
 
+impl Page {
+    fn put_member(&mut self, this: super::Key, name: &'static str, value: rt::ScriptValue) {
+        if let Some(super::things::Thing::Event(e)) = self.things.get_mut(this) {
+            e.members.retain(|m| m.0 != name);
+            e.members.push((name, value));
+        }
+    }
+}
+
+impl host::PointerEventHost for Page {
+    fn get_coalesced_events(
+        &mut self,
+        this: H<host::PointerEvent>,
+    ) -> R<Vec<H<host::PointerEvent>>> {
+        Ok(vec![this])
+    }
+
+    fn get_predicted_events(&mut self, _: H<host::PointerEvent>) -> R<Vec<H<host::PointerEvent>>> {
+        Ok(Vec::new())
+    }
+}
+
 impl host::UIEventHost for Page {
+    fn init_ui_event(
+        &mut self,
+        this: H<host::UIEvent>,
+        kind: String,
+        bubbles: bool,
+        cancelable: bool,
+        view: Option<H<Window>>,
+        detail: i32,
+    ) -> R<()> {
+        if self.event(this)?.dispatching {
+            return Ok(());
+        }
+        host::EventHost::init_event(self, super::cast(this), kind, bubbles, cancelable)?;
+        let view = view.map_or(rt::ScriptValue::Null, |w| {
+            rt::ScriptValue::Platform(w.index(), w.generation(), "Window")
+        });
+        self.put_member(key(this), "view", view);
+        let detail = rt::ScriptValue::Number(f64::from(detail));
+        self.put_member(key(this), "detail", detail);
+        Ok(())
+    }
+
     fn which(&mut self, this: H<host::UIEvent>) -> R<u32> {
         if self.event(this)?.interface == "KeyboardEvent" {
             let code = self.event_number(this, "keyCode")?;
@@ -819,6 +946,71 @@ impl host::KeyboardEventHost for Page {
 }
 
 impl host::MouseEventHost for Page {
+    // From the padding edge of what it is over, which is what most of its uses are for.
+    fn layer_x(&mut self, this: H<host::MouseEvent>) -> R<i32> {
+        Ok(self.offset_x(this)? as i32)
+    }
+
+    fn layer_y(&mut self, this: H<host::MouseEvent>) -> R<i32> {
+        Ok(self.offset_y(this)? as i32)
+    }
+
+    fn init_mouse_event(
+        &mut self,
+        this: H<host::MouseEvent>,
+        kind: String,
+        bubbles: bool,
+        cancelable: bool,
+        view: Option<H<Window>>,
+        detail: i32,
+        screen_x: i32,
+        screen_y: i32,
+        client_x: i32,
+        client_y: i32,
+        ctrl: bool,
+        alt: bool,
+        shift: bool,
+        meta: bool,
+        button: i16,
+        related: Option<H<host::EventTarget>>,
+    ) -> R<()> {
+        if self.event(this)?.dispatching {
+            return Ok(());
+        }
+        host::UIEventHost::init_ui_event(
+            self,
+            super::cast(this),
+            kind,
+            bubbles,
+            cancelable,
+            view,
+            detail,
+        )?;
+        let at = key(this);
+        for (name, n) in [
+            ("screenX", screen_x),
+            ("screenY", screen_y),
+            ("clientX", client_x),
+            ("clientY", client_y),
+            ("button", i32::from(button)),
+        ] {
+            self.put_member(at, name, rt::ScriptValue::Number(f64::from(n)));
+        }
+        for (name, on) in [
+            ("ctrlKey", ctrl),
+            ("altKey", alt),
+            ("shiftKey", shift),
+            ("metaKey", meta),
+        ] {
+            self.put_member(at, name, rt::ScriptValue::Boolean(on));
+        }
+        let related = related.map_or(rt::ScriptValue::Null, |r| {
+            rt::ScriptValue::Platform(r.index(), r.generation(), "EventTarget")
+        });
+        self.put_member(at, "relatedTarget", related);
+        Ok(())
+    }
+
     fn page_x(&mut self, this: H<host::MouseEvent>) -> R<f64> {
         Ok(self.event_number(this, "clientX")? + self.outside.sight().scrolled.0)
     }

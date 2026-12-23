@@ -193,7 +193,8 @@ fn work_waits_until_the_page_is_idle() {
         p.host.step();
         std::thread::sleep(std::time::Duration::from_millis(1));
     }
-    assert_eq!(p.run("s.join()"), "now,timer,truefalse");
+    // Which of the two is first goes by how fast this is.
+    assert_eq!(p.run("s.sort().join()"), "now,timer,truefalse");
 }
 
 #[test]

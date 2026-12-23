@@ -21,6 +21,11 @@ pub struct Around {
 }
 
 fn simple(arena: &Arena, id: NodeId, one: &str) -> bool {
+    match one {
+        ":modal" => return arena.raised(id) == Some(px_dom::top::Top::Modal),
+        ":popover-open" => return arena.raised(id) == Some(px_dom::top::Top::Popover),
+        _ => {}
+    }
     let Some(node) = arena.get(id).filter(|n| n.is_element()) else {
         return false;
     };
@@ -100,6 +105,7 @@ impl Outside for Around {
     fn boxed(&mut self, _: NodeId) -> Option<Boxed> {
         Some(Boxed {
             border: [10.0, 20.0, 300.0, 40.0],
+            placed: [10.0, 20.0, 300.0, 40.0],
             ..Boxed::default()
         })
     }
@@ -148,8 +154,9 @@ impl Outside for Around {
         Vec::new()
     }
     fn complain(&mut self, _: NodeId) {}
+    fn play(&mut self, _: Vec<px_script::Animated>) {}
     fn supports(&mut self, condition: &str) -> bool {
-        condition == "(display: grid)"
+        condition == "(display: grid)" || condition.contains("cubic-bezier(")
     }
     fn reset(&mut self, _: NodeId) {}
     fn focused(&mut self) -> Option<NodeId> {

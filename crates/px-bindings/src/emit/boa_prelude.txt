@@ -964,6 +964,8 @@ enum Mirror {
     Text {
         null_to_empty: bool,
     },
+    /// `null` for no attribute.
+    Nullable,
     Address,
     Long {
         or: i32,
@@ -1006,6 +1008,7 @@ impl Mirror {
             Mirror::Text { .. } | Mirror::Address => {
                 JsValue::from(JsString::from(v.unwrap_or_default()))
             }
+            Mirror::Nullable => v.map_or(JsValue::null(), |v| JsValue::from(JsString::from(v))),
             Mirror::Long { or, least } => {
                 let n = long.and_then(|n| i32::try_from(n).ok());
                 JsValue::from(n.filter(|n| *n >= least).unwrap_or(or))
@@ -1041,7 +1044,8 @@ impl Mirror {
         Ok(Some(match self {
             Mirror::Flag => return Ok(v.to_boolean().then(String::new)),
             Mirror::Text { null_to_empty } => conv_string(v, ctx, null_to_empty)?,
-            Mirror::Address => conv_string(v, ctx, false)?,
+            Mirror::Nullable if v.is_null_or_undefined() => return Ok(None),
+            Mirror::Address | Mirror::Nullable => conv_string(v, ctx, false)?,
             Mirror::Long { least, .. } => {
                 let n = conv_int(v, ctx, 32, true, ConvMode::Wrap)?;
                 if n < i128::from(least) {

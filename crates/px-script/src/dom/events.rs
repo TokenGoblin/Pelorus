@@ -90,7 +90,7 @@ impl Event {
 }
 
 /// An event the browser makes.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Fired {
     pub interface: &'static str,
     pub kind: String,
@@ -643,6 +643,13 @@ fn invoke(
                 e.passive = l.passive.unwrap_or(false);
             }
         }
+        // Not in a shadow tree, which is nobody's business outside.
+        let before = {
+            let mut p = page.borrow_mut();
+            let hidden = p.is_under_shadow(here);
+            let now = (!hidden).then(|| key(event));
+            std::mem::replace(&mut p.telling, now)
+        };
         let result = match l.callee {
             Callee::Callback(id) => {
                 let f = boa::kept_value(ctx, id)?;
@@ -650,6 +657,7 @@ fn invoke(
             }
             Callee::Handler => call_handler(ctx, page, here, &l.kind, event, &this, object),
         };
+        page.borrow_mut().telling = before;
         if let Err(error) = result {
             crate::runtime::caught(ctx, page, error);
         }
