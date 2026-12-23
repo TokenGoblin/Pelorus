@@ -34,10 +34,12 @@ mod headers;
 #[rustfmt::skip]
 pub(crate) mod host;
 mod html;
+mod modules;
 mod node;
 mod observe;
 mod range;
 mod scripts;
+mod storage;
 mod style;
 mod things;
 mod url;
@@ -52,6 +54,7 @@ use std::rc::{Rc, Weak};
 
 use boa_engine::{Context, JsResult, JsValue};
 use px_dom::{Arena, HTML, MATHML, Node, NodeData, NodeId, SVG, TreeError};
+use px_websec::storage::{Change, Store};
 
 use boa::ScriptHost;
 
@@ -61,9 +64,12 @@ use things::{Thing, Things};
 
 pub use events::{Fired, Member};
 pub use fetch::{Answer, AnswerKind, Asked, Redirect, Referrer};
+pub use modules::{How, Import};
+pub(crate) use modules::{Loader, Modules};
 pub(crate) use observe::notify;
 pub(crate) use scripts::close;
 pub use scripts::{ScriptKind, Target, kind_of_script};
+pub use storage::Stores;
 
 /// What a member answers.
 pub(crate) type R<T> = rt::HostResult<T>;
@@ -89,6 +95,8 @@ pub(crate) enum Kind {
     Screen,
     Implementation,
     Crypto,
+    TabStore,
+    SiteStore,
     // What belongs to a node.
     ChildNodes,
     Children,
@@ -126,6 +134,8 @@ const KINDS: &[Kind] = &[
     Kind::Screen,
     Kind::Implementation,
     Kind::Crypto,
+    Kind::TabStore,
+    Kind::SiteStore,
     Kind::ChildNodes,
     Kind::Children,
     Kind::Attributes,
@@ -345,6 +355,15 @@ pub enum Ask {
         address: String,
         ordered: bool,
     },
+    /// Run a module script that was put into the page, once all is here that it needs
+    /// ([`crate::Host::is_module_here`]).
+    ModuleScript {
+        node: NodeId,
+        id: u32,
+        ordered: bool,
+    },
+    /// Get a module, for [`crate::Host::module_came`].
+    Module(Box<Import>),
     /// A picture has another address, wherever it is.
     Picture {
         node: NodeId,
@@ -371,6 +390,12 @@ pub enum Ask {
     /// It does not any more.
     Forget {
         id: u32,
+    },
+    /// Keep this where all pages of the site have it, and say when it has had its turn
+    /// ([`crate::Host::had_its_turn`]).
+    Keep {
+        store: Store,
+        change: Change,
     },
     /// Fire a plain event.
     Fire {
@@ -447,6 +472,7 @@ pub(crate) struct Page {
     pub referrer: String,
     pub charset: &'static str,
     pub quirks: bool,
+    pub stores: Option<Stores>,
     pub ready: host::DocumentReadyState,
     /// Somebody can see it.
     pub seen: bool,
@@ -505,6 +531,8 @@ pub struct PageOptions {
     pub referrer: String,
     pub charset: &'static str,
     pub quirks: bool,
+    /// What the site's scripts have kept; `None` for a page of no site.
+    pub stores: Option<Stores>,
 }
 
 impl Page {
@@ -521,6 +549,7 @@ impl Page {
             referrer: o.referrer,
             charset: o.charset,
             quirks: o.quirks,
+            stores: o.stores,
             ready: host::DocumentReadyState::Loading,
             seen: true,
             script: None,
@@ -905,6 +934,10 @@ impl ScriptHost for Page {
         _: H<host::CSSStyleDeclaration>,
     ) -> R<Vec<String>> {
         Ok(style::names(self))
+    }
+
+    fn storage_supported_names(&mut self, this: H<host::Storage>) -> R<Vec<String>> {
+        storage::names(self, this)
     }
 
     fn domstringmap_supported_names(&mut self, this: H<host::DOMStringMap>) -> R<Vec<String>> {

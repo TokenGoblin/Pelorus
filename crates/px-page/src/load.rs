@@ -28,16 +28,18 @@ use px_css::import::import_urls;
 use px_dom::{Arena, Node, NodeId, Pause, Reader};
 use px_ipc::page::{
     Base, Fetch, FetchCredentials, FetchMode, FetchRedirect, FetchReferrer, FromPage, Head,
-    HeaderLines, Need, NeedId, Opening, PageId, Raw, Seen, ShortText, Shown, UrlText,
+    HeaderLines, Need, NeedId, Opening, PageId, Raw, ReadAs, Seen, ShortText, Shown, UrlText,
 };
 use px_layout::fontset::build_page_fonts;
 use px_script::{
-    Answer, AnswerKind, Asked, Fired, Host, Redirect, Referrer, ScriptKind, Target, kind_of_script,
+    Answer, AnswerKind, Asked, Fired, Host, Import, Redirect, Referrer, ScriptKind, Target,
+    kind_of_script,
 };
 use px_websec::cors::{CredentialsMode, RequestMode};
 use px_websec::csp::RequestKind;
 use px_websec::data_url::{decode, is_data_url};
 use px_websec::reference::file_url;
+use px_websec::storage::{Area, MAX_ENCODED};
 
 use crate::decode::decode_html;
 use crate::images;
@@ -89,8 +91,23 @@ struct Wanted {
 #[derive(Clone, Debug)]
 struct Due {
     node: NodeId,
-    /// `None` for one with an address that leads nowhere.
-    of: Option<Wanted>,
+    of: Runs,
+}
+
+#[derive(Clone, Debug)]
+enum Runs {
+    /// One with an address that leads nowhere.
+    Nothing,
+    Script(Wanted),
+    /// By the number that the host gave it. It is told of what became of it only when it
+    /// came from an address.
+    Module(u32),
+}
+
+impl From<Option<Wanted>> for Runs {
+    fn from(of: Option<Wanted>) -> Runs {
+        of.map_or(Runs::Nothing, Runs::Script)
+    }
 }
 
 /// Something that was asked for.
@@ -98,20 +115,24 @@ enum What {
     Base,
     Policy,
     Cookies,
+    Kept,
     Sheet(String),
     Script(Wanted),
     Picture(String),
     Font(String),
     /// What a script asked for, by its number, and what is known of the answer.
     Data(u32, Option<Head>),
+    /// A module, and where it was in the end.
+    Module(Import, Option<String>),
 }
 
 impl What {
     fn limit(&self) -> usize {
         match self {
             What::Base | What::Policy | What::Cookies => px_ipc::page::MAX_URL_BYTES,
+            What::Kept => 2 * MAX_ENCODED,
             What::Sheet(_) => MAX_SHEET_BYTES,
-            What::Script(_) => MAX_SCRIPT_BYTES,
+            What::Script(_) | What::Module(..) => MAX_SCRIPT_BYTES,
             What::Picture(_) => MAX_PICTURE_BYTES,
             What::Font(_) => MAX_FONT_BYTES,
             What::Data(..) => MAX_DATA_BYTES,
@@ -119,7 +140,7 @@ impl What {
     }
 
     fn is_rule(&self) -> bool {
-        matches!(self, What::Base | What::Policy | What::Cookies)
+        matches!(self, What::Base | What::Policy | What::Cookies | What::Kept)
     }
 }
 
@@ -275,10 +296,12 @@ impl Plan {
             if node.is_html("base") && out.base.is_none() {
                 out.base = attr(node, "href").map(str::to_owned);
             } else if node.is_html("script") {
-                if kind_of_script(arena, id) != ScriptKind::Classic {
+                let kind = kind_of_script(arena, id);
+                out.runs |= kind != ScriptKind::Other;
+                // The old one of two, for browsers that know no modules.
+                if kind != ScriptKind::Classic || attr(node, "nomodule").is_some() {
                     continue;
                 }
-                out.runs = true;
                 if let Some(src) = attr(node, "src").filter(|s| !s.trim().is_empty()) {
                     out.scripts.push(wanted(arena, id, src.to_owned(), true));
                 }
@@ -292,6 +315,12 @@ impl Plan {
         }
         out
     }
+}
+
+/// What the scripts have kept, as the window says it.
+fn stores_of(mut said: &[u8]) -> Option<px_script::Stores> {
+    let (tab, site) = (Area::from_bytes(&mut said)?, Area::from_bytes(&mut said)?);
+    Some(px_script::Stores::new(tab, site))
 }
 
 /// Whether an address is a script to run (`javascript:`).
@@ -522,12 +551,18 @@ impl Load {
     /// Ask for something. Returns whether it was: it is not when the page may not have it.
     fn need(&mut self, what: What, need: Need, cx: &mut Around<'_>) -> bool {
         let (kind, nonce, parsed) = match &what {
-            What::Base | What::Policy | What::Cookies => (None, None, true),
+            What::Base | What::Policy | What::Cookies | What::Kept => (None, None, true),
             What::Sheet(_) => (Some(RequestKind::Style), None, true),
             What::Script(w) => (Some(RequestKind::Script), w.nonce.as_deref(), w.parsed),
             What::Picture(_) => (Some(RequestKind::Image), None, true),
             What::Font(_) => (Some(RequestKind::Font), None, true),
             What::Data(..) => (Some(RequestKind::Fetch), None, false),
+            What::Module(i, _) if i.json => (Some(RequestKind::Fetch), None, false),
+            What::Module(i, _) => (
+                Some(RequestKind::Script),
+                i.how.nonce.as_deref(),
+                i.how.parsed,
+            ),
         };
         let url = match &need {
             Need::Sheet(u) | Need::Picture(u) | Need::Font(u) | Need::Script { url: u, .. } => {
@@ -596,6 +631,7 @@ impl Load {
             }
             if self.scripting && self.plan.runs {
                 self.need(What::Cookies, Need::Cookies, cx);
+                self.need(What::Kept, Need::Kept, cx);
             }
         }
         self.advance(cx);
@@ -646,6 +682,7 @@ impl Load {
                 live.res.rules = said.map_or_else(Rules::none_known, |t| Rules::read(&t));
             }
             (What::Cookies, said) => live.cookies = said.and_then(text).unwrap_or_default(),
+            (What::Kept, said) => live.kept = said.and_then(|b| stores_of(&b)),
             (What::Sheet(key), said) => {
                 // A server that answers a stylesheet request with a page is not sending
                 // a stylesheet.
@@ -676,6 +713,15 @@ impl Load {
                 self.fonts.insert(url, body.filter(|_| !late));
             }
             (What::Base, None) => {}
+            (What::Module(import, at), body) => {
+                let text = body.map(|b| {
+                    let text = b.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&b);
+                    String::from_utf8_lossy(text).into_owned()
+                });
+                let at = at.unwrap_or_else(|| import.address.clone());
+                let said = text.as_deref().map(|t| (t, at.as_str()));
+                cx.script(|h| h.module_came(&import.address, import.json, said));
+            }
             (What::Data(id, head), body) => {
                 let answer = head.zip(body).map(|(head, body)| answer_of(head, body));
                 cx.script(|h| h.answered(id, answer));
@@ -755,7 +801,8 @@ impl Load {
                     self.ask_for_sheets(cx);
                     let due = !self.whenever.is_empty() || !self.ordered.is_empty();
                     // What scripts wait for is nothing the page waits for.
-                    let waits = self.is_waiting(|w| !matches!(w, What::Data(..)));
+                    let waits =
+                        self.is_waiting(|w| !matches!(w, What::Data(..) | What::Module(..)));
                     if due || waits || self.ask_for_fonts(cx) {
                         self.tell_of_pictures(cx);
                         return;
@@ -867,6 +914,7 @@ impl Load {
                 integrity: ShortText::new(w.integrity.clone()).ok()?,
                 cors: w.cors,
                 parsed: w.parsed,
+                read_as: ReadAs::Script,
             })
         })();
         let room = self.files.len() < MAX_SCRIPTS;
@@ -877,19 +925,39 @@ impl Load {
     }
 
     /// Whether a script is here, or will never be.
-    fn is_here(&self, due: &Due) -> bool {
-        due.of
-            .as_ref()
-            .is_none_or(|w| self.files.get(w).is_none_or(Option::is_some))
+    fn is_here(&self, due: &Due, cx: &mut Around<'_>) -> bool {
+        match &due.of {
+            Runs::Nothing => true,
+            Runs::Script(w) => self.files.get(w).is_none_or(Option::is_some),
+            Runs::Module(id) => cx.script(|h| h.is_module_here(*id)).unwrap_or(true),
+        }
     }
 
     /// Run a script that was fetched, and tell its element how that went. What it writes
     /// is returned.
     fn run(&mut self, due: &Due, cx: &mut Around<'_>) -> String {
-        let text = due.of.as_ref().and_then(|w| self.files.get(w)?.clone()?);
+        let w = match &due.of {
+            Runs::Nothing => None,
+            Runs::Script(w) => Some(w),
+            Runs::Module(id) => {
+                let had = cx.script(|h| h.run_module(*id)).unwrap_or(false);
+                let doc = cx.live.doc.as_ref();
+                let src = doc.is_some_and(|d| {
+                    let arena = d.arena.borrow();
+                    arena.attribute(due.node, "src").is_some()
+                });
+                match (had, src) {
+                    (true, false) => {}
+                    (true, true) => cx.tell(due.node, "load"),
+                    (false, _) => cx.tell(due.node, "error"),
+                }
+                return String::new();
+            }
+        };
+        let text = w.and_then(|w| self.files.get(w)?.clone()?);
         let written = text.as_ref().and_then(|t| {
             cx.script(|h| {
-                h.run_script(due.node, t);
+                h.run_script(due.node, t, w.map(|w| w.key.as_str()));
                 h.take_written()
             })
         });
@@ -900,8 +968,8 @@ impl Load {
     /// Run the scripts that wait for nothing but themselves.
     fn run_what_is_here(&mut self, cx: &mut Around<'_>) {
         loop {
-            let first = self.ordered.front().is_some_and(|d| self.is_here(d));
-            let next = match self.whenever.iter().position(|d| self.is_here(d)) {
+            let first = self.ordered.front().is_some_and(|d| self.is_here(d, cx));
+            let next = match self.whenever.iter().position(|d| self.is_here(d, cx)) {
                 Some(i) => Some(self.whenever.remove(i)),
                 None if first => self.ordered.pop_front(),
                 None => None,
@@ -960,6 +1028,10 @@ impl Load {
             && let What::Data(_, here) = &mut w.what
         {
             *here = Some(head);
+        } else if let Some(w) = self.waiting.get_mut(&need)
+            && let What::Module(_, at) = &mut w.what
+        {
+            *at = Some(head.url.into_string());
         }
     }
 
@@ -981,7 +1053,67 @@ impl Load {
         if let Some(w) = &of {
             self.fetch_script(w.clone(), cx);
         }
-        let due = Due { node, of };
+        self.is_due(
+            Due {
+                node,
+                of: of.into(),
+            },
+            ordered,
+        );
+    }
+
+    /// A module script that a script put into the page.
+    pub(crate) fn add_module_script(
+        &mut self,
+        node: NodeId,
+        id: u32,
+        ordered: bool,
+        cx: &mut Around<'_>,
+    ) {
+        if !self.stopped {
+            let of = Runs::Module(id);
+            self.is_due(Due { node, of }, ordered);
+            self.advance(cx);
+        }
+    }
+
+    /// Get a module.
+    pub(crate) fn fetch_module(&mut self, import: Import, cx: &mut Around<'_>) {
+        if is_data_url(&import.address) {
+            let allowed = cx.live.res.rules.allows_data(RequestKind::Script);
+            let found = allowed.then(|| decode(&import.address, MAX_SCRIPT_BYTES));
+            let body = found.flatten().map(|d| d.body);
+            self.take(What::Module(import, None), body, Instant::now(), cx);
+            self.advance(cx);
+            return;
+        }
+        let need = (|| {
+            Some(Need::Script {
+                url: UrlText::new(import.address.clone()).ok()?,
+                nonce: import
+                    .how
+                    .nonce
+                    .clone()
+                    .and_then(|n| ShortText::new(n).ok()),
+                integrity: ShortText::new(import.integrity.clone()).ok()?,
+                cors: Some(import.how.cookies),
+                parsed: import.how.parsed,
+                read_as: if import.json {
+                    ReadAs::Json
+                } else {
+                    ReadAs::Module
+                },
+            })
+        })();
+        let what = What::Module(import.clone(), None);
+        if !need.is_some_and(|n| self.need(what, n, cx)) {
+            self.take(What::Module(import, None), None, Instant::now(), cx);
+            self.advance(cx);
+        }
+    }
+
+    /// A script that another put into the page is to run once it is here.
+    fn is_due(&mut self, due: Due, ordered: bool) {
         if ordered {
             self.ordered.push_back(due);
         } else {
@@ -1017,7 +1149,7 @@ impl Load {
         self.whenever.clear();
         // Those who asked for these are gone.
         self.waiting
-            .retain(|_, w| !matches!(w.what, What::Data(..)));
+            .retain(|_, w| !matches!(w.what, What::Data(..) | What::Module(..)));
         self.start_reading(cx);
         self.stage = Stage::Reading;
         self.advance(cx);
@@ -1029,7 +1161,7 @@ impl Load {
         loop {
             self.run_what_is_here(cx);
             if let Some(due) = &self.blocks {
-                if !self.is_here(due) {
+                if !self.is_here(&due.clone(), cx) {
                     self.show_so_far(cx);
                     return false;
                 }
@@ -1067,7 +1199,7 @@ impl Load {
             }
         }
         while let Some(due) = self.deferred.front() {
-            if !self.is_here(due) {
+            if !self.is_here(&due.clone(), cx) {
                 self.show_so_far(cx);
                 return false;
             }
@@ -1106,10 +1238,14 @@ impl Load {
         };
         let arena = doc.arena.borrow();
         let top = arena.ancestors(node).last();
-        if kind_of_script(&arena, node) != ScriptKind::Classic || top != Some(arena.document()) {
+        let kind = kind_of_script(&arena, node);
+        if kind == ScriptKind::Other || top != Some(arena.document()) {
             return;
         }
         let has = |n: &str| arena.attribute(node, n).is_some();
+        if kind == ScriptKind::Classic && has("nomodule") {
+            return;
+        }
         let (eager, later) = (has("async"), has("defer"));
         let text = px_dom::text_of(&arena, node);
         let src = arena.attribute(node, "src").map(str::to_owned);
@@ -1123,10 +1259,32 @@ impl Load {
         });
         drop(arena);
         doc.arena.borrow_mut().start_script(node);
+        match kind {
+            ScriptKind::Module => {
+                if let Some(id) = cx.script(|h| h.begin_module(node)).flatten() {
+                    let of = Runs::Module(id);
+                    if eager {
+                        self.whenever.push(Due { node, of });
+                    } else {
+                        self.deferred.push_back(Due { node, of });
+                    }
+                }
+                return;
+            }
+            ScriptKind::ImportMap => {
+                if src.is_some() {
+                    cx.tell(node, "error");
+                } else if cx.live.res.rules.allows_script(&text, nonce.as_deref()) {
+                    cx.script(|h| h.add_import_map(&text));
+                }
+                return;
+            }
+            ScriptKind::Classic | ScriptKind::Other => {}
+        }
         if src.is_none() {
             if cx.live.res.rules.allows_script(&text, nonce.as_deref()) {
                 let written = cx.script(|h| {
-                    h.run_script(node, &text);
+                    h.run_script(node, &text, None);
                     h.take_written()
                 });
                 if let Some(r) = &mut self.reader {
@@ -1138,7 +1296,10 @@ impl Load {
         if let Some(w) = &of {
             self.fetch_script(w.clone(), cx);
         }
-        let due = Due { node, of };
+        let due = Due {
+            node,
+            of: of.into(),
+        };
         if eager {
             self.whenever.push(due);
         } else if later {

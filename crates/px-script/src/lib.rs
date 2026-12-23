@@ -6,7 +6,8 @@
 //! engine is an interpreter only (invariant 6), runs on the one thread that
 //! created it (the `Context` is `!Send`), and has no handle it was not given:
 //! nothing in this crate opens a file or a socket, and the engine's default
-//! filesystem module loader is replaced by one that refuses everything.
+//! filesystem module loader is replaced by one that has only what the page's
+//! process gives it.
 //!
 //! Phase 10 scripts touch no DOM. The only globals are the ES builtins plus
 //! what this crate defines. `Intl`, `Temporal`, `WebAssembly` and
@@ -31,7 +32,6 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use boa_engine::context::HostHooks;
-use boa_engine::module::IdleModuleLoader;
 use boa_engine::realm::Realm;
 use boa_engine::{Context, JsError, JsNativeError, JsResult, JsString, JsValue, Source, js_string};
 
@@ -40,8 +40,8 @@ use queue::{Caps, Task};
 use runtime::Shared;
 
 pub use dom::{
-    Answer, AnswerKind, Ask, Asked, Boxed, Fired, Held, Holds, Member, Outside, PageOptions,
-    Redirect, Referrer, ScriptKind, Sight, Target, kind_of_script,
+    Answer, AnswerKind, Ask, Asked, Boxed, Fired, Held, Holds, How, Import, Member, Outside,
+    PageOptions, Redirect, Referrer, ScriptKind, Sight, Stores, Target, kind_of_script,
 };
 pub use queue::TerminateReason;
 #[cfg(feature = "testing")]
@@ -234,6 +234,7 @@ impl Drop for Host {
             dom::close(&mut self.context);
         }
         self.shared.core.borrow_mut().discard();
+        self.shared.modules.discard();
         runtime::unregister(self.id);
     }
 }
@@ -265,7 +266,7 @@ impl Host {
                 wall_epoch_ms: options.wall_epoch_ms,
             }))
             // The default loader reads modules from the working directory.
-            .module_loader(Rc::new(IdleModuleLoader))
+            .module_loader(Rc::new(dom::Loader { host: id }))
             .build();
         let context = match built {
             Ok(context) => context,

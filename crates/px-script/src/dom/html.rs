@@ -2519,7 +2519,7 @@ impl host::HTMLScriptElementHost for Page {
     }
 
     fn supports(&mut self, kind: String) -> R<bool> {
-        Ok(kind == "classic")
+        Ok(matches!(kind.as_str(), "classic" | "module" | "importmap"))
     }
 }
 

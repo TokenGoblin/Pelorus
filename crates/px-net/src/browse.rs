@@ -234,6 +234,14 @@ impl Source {
     pub fn is_secure(&self) -> bool {
         self.url.starts_with("https:")
     }
+
+    /// The origin its scripts are of; `None` when that is nobody's but the page's own, as
+    /// it is in a sandbox.
+    #[must_use]
+    pub fn origin(&self) -> Option<String> {
+        let origin = &self.facts.as_ref()?.origin;
+        (!origin.is_opaque()).then(|| origin.serialize())
+    }
 }
 
 /// A form's body.
@@ -270,6 +278,24 @@ impl Ask {
     }
 }
 
+/// What a script is to be.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ScriptAs {
+    #[default]
+    Classic,
+    Module,
+    /// A module of data.
+    Json,
+}
+
+/// A script that passed the loader's checks.
+#[derive(Debug)]
+pub struct FetchedScript {
+    /// Where it was in the end.
+    pub url: String,
+    pub body: Vec<u8>,
+}
+
 /// A script that a page asks for, with what its element says about it.
 #[derive(Debug, Clone, Default)]
 pub struct ScriptAsk<'a> {
@@ -280,6 +306,7 @@ pub struct ScriptAsk<'a> {
     pub cors: Option<bool>,
     /// It was in the markup.
     pub parsed: bool,
+    pub read_as: ScriptAs,
 }
 
 /// An image body that passed the loader's checks.
@@ -606,17 +633,22 @@ impl Loader<'_> {
         }
     }
 
-    /// Fetch a classic script for the current document (HTML, "fetch a classic script").
+    /// Fetch a script for the current document (HTML, "fetch a classic script" and "fetch
+    /// a single module script").
     ///
     /// It runs the path of every subresource, `script-src` with the element's nonce and
     /// `integrity` included. A script of another origin may be run and not read, but it is
     /// read by the process that runs it, so what is plainly no script (a page, some data)
-    /// is not handed to it.
-    pub fn script(&self, ask: &ScriptAsk<'_>) -> Result<Vec<u8>, LoadError> {
+    /// is not handed to it. A module of another origin has to be shared by it.
+    pub fn script(&self, ask: &ScriptAsk<'_>) -> Result<FetchedScript, LoadError> {
         let doc = self.document.as_ref().ok_or(LoadError::BadAddress)?;
         let target = resolve(&doc.url, ask.src).ok_or(LoadError::BadAddress)?;
-        let mut ctx = FetchContext::top_level_document(&doc.url, Destination::Script)
-            .ok_or(LoadError::BadAddress)?;
+        let destination = match ask.read_as {
+            ScriptAs::Json => Destination::Fetch,
+            _ => Destination::Script,
+        };
+        let mut ctx =
+            FetchContext::top_level_document(&doc.url, destination).ok_or(LoadError::BadAddress)?;
         if let Some(f) = &doc.facts {
             ctx.csp = f.csp.clone();
             ctx.document_referrer_policy = f.referrer_policy;
@@ -625,7 +657,8 @@ impl Loader<'_> {
         ctx.nonce = ask.nonce.map(str::to_string);
         ctx.parser_inserted = ask.parsed;
         ctx.integrity = (!ask.integrity.is_empty()).then(|| ask.integrity.to_string());
-        if let Some(with_cookies) = ask.cors {
+        let module = ask.read_as != ScriptAs::Classic;
+        if let Some(with_cookies) = ask.cors.or(module.then_some(false)) {
             ctx.mode = RequestMode::Cors;
             ctx.credentials = if with_cookies {
                 CredentialsMode::Include
@@ -643,12 +676,19 @@ impl Loader<'_> {
         let same = WUrl::parse(&doc.url)
             .is_some_and(|d| WOrigin::from_url(&d) == WOrigin::from_url(&resp.url));
         let body = resp.embedder_body();
-        if body.len() > MAX_SCRIPT_BYTES
-            || !may_be_script(resp.embedder_headers(), body, same || ask.cors.is_some())
-        {
+        let headers = resp.embedder_headers();
+        let fits = match ask.read_as {
+            ScriptAs::Classic => may_be_script(headers, body, same || ask.cors.is_some()),
+            ScriptAs::Module => is_script_type(&type_of(headers)),
+            ScriptAs::Json => is_json_type(&type_of(headers)),
+        };
+        if body.len() > MAX_SCRIPT_BYTES || !fits {
             return Err(LoadError::NoResponse);
         }
-        Ok(body.to_vec())
+        Ok(FetchedScript {
+            url: resp.url.serialize(true),
+            body: body.to_vec(),
+        })
     }
 
     /// Fetch what a script of the document asks for (Fetch, `fetch()` and
@@ -958,6 +998,28 @@ fn checked_inline_image(d: DataUrl) -> Option<FetchedImage> {
     })
 }
 
+/// What an answer calls itself, without what comes after a `;`.
+fn type_of(headers: &[px_websec::cors::Header]) -> String {
+    let found = headers
+        .iter()
+        .find(|h| h.name.eq_ignore_ascii_case("content-type"));
+    let said = found.map(|h| String::from_utf8_lossy(&h.value).to_ascii_lowercase());
+    let said = said.unwrap_or_default();
+    said.split(';').next().unwrap_or("").trim().to_owned()
+}
+
+fn is_script_type(kind: &str) -> bool {
+    kind.ends_with("javascript")
+        || kind.ends_with("ecmascript")
+        || kind.ends_with("jscript")
+        || kind.ends_with("livescript")
+        || kind.starts_with("text/javascript1.")
+}
+
+fn is_json_type(kind: &str) -> bool {
+    kind.ends_with("+json") || matches!(kind, "application/json" | "text/json")
+}
+
 /// Whether an answer may be run: never a picture, a sound, a film or a table (Fetch,
 /// "should response to request be blocked due to its MIME type"), nothing but a script
 /// where the server says to take it at its word (`nosniff`), and from another site
@@ -971,17 +1033,13 @@ fn may_be_script(headers: &[px_websec::cors::Header], body: &[u8], open: bool) -
                 .to_ascii_lowercase()
         })
     };
-    let kind = said("content-type").unwrap_or_default();
-    let kind = kind.split(';').next().unwrap_or("").trim();
+    let kind = type_of(headers);
+    let kind = kind.as_str();
     let family = kind.split('/').next().unwrap_or("");
     if matches!(family, "image" | "audio" | "video") || kind == "text/csv" {
         return false;
     }
-    let is_script = kind.ends_with("javascript")
-        || kind.ends_with("ecmascript")
-        || kind.ends_with("jscript")
-        || kind.ends_with("livescript")
-        || kind.starts_with("text/javascript1.");
+    let is_script = is_script_type(kind);
     if said("x-content-type-options").is_some_and(|v| v.starts_with("nosniff")) && !is_script {
         return false;
     }
@@ -995,11 +1053,7 @@ fn may_be_script(headers: &[px_websec::cors::Header], body: &[u8], open: bool) -
 
 /// Whether an answer calls itself a stylesheet, or nothing at all.
 fn says_css(headers: &[px_websec::cors::Header]) -> bool {
-    let said = headers
-        .iter()
-        .find(|h| h.name.eq_ignore_ascii_case("content-type"))
-        .map(|h| String::from_utf8_lossy(&h.value).to_ascii_lowercase());
-    said.is_none_or(|t| t.split(';').next().unwrap_or("").trim() == "text/css")
+    matches!(type_of(headers).as_str(), "" | "text/css")
 }
 
 // -- typed addresses ---------------------------------------------------------

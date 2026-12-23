@@ -2,6 +2,7 @@
 //! names the browser goes.
 
 use px_dom::NodeId;
+use px_websec::storage::Store;
 
 use super::host::{self, Location, Navigator, Window, rt};
 use super::things::Thing;
@@ -349,6 +350,14 @@ impl host::WindowHost for Page {
     ) -> R<H<host::CSSStyleDeclaration>> {
         let id = self.node(element)?;
         Ok(self.computed_style(id))
+    }
+
+    fn session_storage(&mut self, _: H<Window>) -> R<H<host::Storage>> {
+        self.storage(Store::Tab)
+    }
+
+    fn local_storage(&mut self, _: H<Window>) -> R<H<host::Storage>> {
+        self.storage(Store::Site)
     }
 
     fn crypto(&mut self, _: H<Window>) -> R<H<host::Crypto>> {

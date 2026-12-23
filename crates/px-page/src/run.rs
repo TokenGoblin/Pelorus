@@ -52,7 +52,7 @@ impl Scripts {
     /// A host for the scripts of `live`, which is at `address`. `None` when there is no
     /// document, or no engine to be had: then the page does without.
     pub fn new(
-        live: &Live,
+        live: &mut Live,
         address: &str,
         charset: &'static str,
         means: &Means,
@@ -75,6 +75,7 @@ impl Scripts {
             referrer: String::new(),
             charset,
             quirks: doc.quirks == px_css::engine::QuirksMode::Quirks,
+            stores: live.kept.take(),
         });
         opened.ok()?;
         Some(Scripts { host, lent })

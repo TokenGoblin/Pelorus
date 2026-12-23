@@ -382,6 +382,10 @@ impl View {
         }
     }
 
+    pub(crate) fn is_asleep(&self) -> bool {
+        self.asleep
+    }
+
     pub(crate) fn set_cookies(&mut self, cookies: String) {
         self.live.cookies = cookies;
     }

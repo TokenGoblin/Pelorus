@@ -77,6 +77,11 @@ impl Shell {
         }
     }
 
+    /// The address of a page, as its scripts know it.
+    pub(super) fn address_of(&mut self, page: DocId) -> Option<String> {
+        address_of(&self.place_of(page)?)
+    }
+
     /// Where a link on a page goes.
     pub(super) fn link_target(&mut self, page: DocId, href: &str) -> Option<Target> {
         let at = self.place_of(page)?;

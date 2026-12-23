@@ -19,6 +19,7 @@ const EVENT_INTERFACES: &[(&str, &str)] = &[
     ("events", "Event"),
     ("focusevent", "FocusEvent"),
     ("hashchangeevent", "HashChangeEvent"),
+    ("storageevent", "StorageEvent"),
     ("htmlevents", "Event"),
     ("keyboardevent", "KeyboardEvent"),
     ("messageevent", "MessageEvent"),

@@ -1897,8 +1897,13 @@ Ctrl+Shift+O, Ctrl+H; ADR 056). Not done:
 `px_script::dom`, `px_page::{live,run,load,acts}`, `px_shell::shell::going`. Not done, the
 ones that sites miss most first:
 
-- **Storage, `MessageChannel`, custom elements and shadow DOM, `IntersectionObserver`,
+- **`MessageChannel`, custom elements and shadow DOM, `IntersectionObserver`,
   `ResizeObserver`, the stylesheet objects, `<canvas>`**: step 12.
+- **What sites keep by script is gone when the window closes** (ADR 062), also where the
+  reader has cookies kept. For the owner: should the one switch cover both? Its wording
+  speaks of cookies only.
+- `indexedDB`, `navigator.storage` and the Cache API are not there. A lone surrogate in a
+  name or a value becomes U+FFFD.
 - **Answers are not read while they arrive** (ADR 060): no `ReadableStream`, no
   `EventSource`, no `WebSocket`, and progress is told once. `URL.createObjectURL` is not
   there, nor is `sendBeacon`; `keepalive` ends with its page.
@@ -1912,7 +1917,10 @@ ones that sites miss most first:
   (`px_dom::encoding`), and `TextDecoder` knows no others.
 - An `XMLHttpRequest` that has its answer, and 256 others after it, is told nothing any
   more unless it is used again: what listens to it would keep it for as long as the page.
-  Module scripts are not run, and `nomodule` ones are.
+- Modules (`px_script::dom::modules`): `import()` in a script with a nonce does not carry
+  that nonce, so a policy with a nonce and without `strict-dynamic` refuses it. There are
+  no modules of CSS, and `<link rel=modulepreload>` asks for nothing.
+- `XPathEvaluator` and `document.evaluate` are not there. htmx needs them to start.
 - **The whole page is laid out and styled again** whenever anything asks after a change.
   Step 13.
 - **There is no switch for scripts,** for one site or for all.

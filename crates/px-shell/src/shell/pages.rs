@@ -17,8 +17,10 @@ use px_paint::raster::Canvas;
 use px_ui::geom::Rect;
 use px_ui::input::CursorShape;
 use px_ui::platform::PlatformWindow;
+use px_ui::tabs::TabId;
 use px_ui::text::sanitize;
 
+use super::keeping::Keeper;
 use super::{Goal, KEPT, KEPT_IN_ALL, Shell, Trip};
 use crate::arrive::{Arrived, beside};
 use crate::loads::Step;
@@ -56,6 +58,10 @@ pub(super) struct Grants {
 /// What is known of a page.
 pub(super) struct Doc {
     pub title: String,
+    /// The tab it was opened in.
+    pub(super) tab: TabId,
+    /// By what its scripts keep things, once it has been given what they have.
+    pub(super) keeper: Option<Keeper>,
     /// What its links and forms go out with, if it is from the web.
     pub from: Option<Arc<Source>>,
     /// What its links are relative to, when that is not its address.
@@ -254,6 +260,7 @@ impl Shell {
             return;
         };
         let home = page.home(t.id.0);
+        let of = t.id;
         let Some(loading) = &mut t.loading else {
             return;
         };
@@ -281,6 +288,8 @@ impl Shell {
         };
         let doc = Doc {
             title: String::new(),
+            tab: of,
+            keeper: None,
             from: page.from,
             base: None,
             load,
@@ -515,7 +524,10 @@ impl Shell {
                 id: need,
                 need: what,
                 ..
-            } => self.fetch(id, need, what),
+            } => match what {
+                Need::Kept => self.give_kept(id, need),
+                what => self.fetch(id, need, what),
+            },
             FromPage::Forget { need, .. } => {
                 if let Some(load) = d.load {
                     self.loads.forget(load, need);
@@ -596,6 +608,7 @@ impl Shell {
                 self.moved(id, address.as_str(), replace, mark, alone);
             }
             FromPage::Astir { astir, .. } => d.astir = astir,
+            FromPage::Keep { store, change, .. } => self.keep(id, store, change),
             FromPage::SetCookie { cookie, .. } => {
                 if let Some(load) = d.load {
                     self.loads.set_cookie(load, cookie.into_string());

@@ -8,7 +8,7 @@ use std::process::ExitCode;
 
 use px_ipc::page::{
     CookieText, Fetch, FetchCredentials, FetchMode, FetchRedirect, FetchReferrer, FromPage,
-    LongText, Need, NeedId, PageId, Raw, ShortText, ToPage, UrlText,
+    ItemText, Keep, LongText, Need, NeedId, PageId, Raw, ShortText, Store, ToPage, UrlText,
 };
 use px_ipc::{Channel, FrameId, IpcError, Request, Response};
 
@@ -105,6 +105,19 @@ fn act<R: std::io::Read, W: std::io::Write>(
                     integrity: ShortText::truncated(String::new()),
                     watched: false,
                 })),
+            })?;
+            c.send(&FromPage::Keep {
+                page,
+                store: Store::Site,
+                change: Keep::Clear,
+            })?;
+            c.send(&FromPage::Keep {
+                page,
+                store: Store::Site,
+                change: Keep::Set {
+                    name: ItemText::truncated("a".to_string()),
+                    value: ItemText::truncated("b".to_string()),
+                },
             })?;
             c.send(&FromPage::Forget {
                 page,

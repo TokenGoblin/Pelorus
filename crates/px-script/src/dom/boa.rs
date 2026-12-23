@@ -1600,6 +1600,7 @@ pub static INTERFACES: &[Interface] = &[
     Interface { name: "Request", chain: &["Request"] },
     Interface { name: "Response", chain: &["Response"] },
     Interface { name: "Screen", chain: &["Screen"] },
+    Interface { name: "Storage", chain: &["Storage"] },
     Interface { name: "TextDecoder", chain: &["TextDecoder"] },
     Interface { name: "TextEncoder", chain: &["TextEncoder"] },
     Interface { name: "TreeWalker", chain: &["TreeWalker"] },
@@ -1626,6 +1627,7 @@ pub static INTERFACES: &[Interface] = &[
     Interface { name: "ProgressEvent", chain: &["ProgressEvent", "Event"] },
     Interface { name: "PromiseRejectionEvent", chain: &["PromiseRejectionEvent", "Event"] },
     Interface { name: "RadioNodeList", chain: &["RadioNodeList", "NodeList"] },
+    Interface { name: "StorageEvent", chain: &["StorageEvent", "Event"] },
     Interface { name: "SubmitEvent", chain: &["SubmitEvent", "Event"] },
     Interface { name: "UIEvent", chain: &["UIEvent", "Event"] },
     Interface { name: "Window", chain: &["Window", "EventTarget"] },
@@ -1730,7 +1732,7 @@ pub static UNSUPPORTED: &[&str] = &[
 
 /// Everything the glue needs from the embedder: all the host traits, what
 /// runs script, and the questions a handle cannot answer for itself.
-pub trait ScriptHost: AbortControllerHost + AbstractRangeHost + BlobHost + CSSHost + CSSStyleDeclarationHost + CryptoHost + DOMImplementationHost + DOMParserHost + DOMRectListHost + DOMRectReadOnlyHost + DOMStringMapHost + DOMTokenListHost + EventHost + EventTargetHost + FormDataHost + HTMLCollectionHost + HeadersHost + HistoryHost + LocationHost + MutationObserverHost + MutationRecordHost + NamedNodeMapHost + NavigatorHost + NodeIteratorHost + NodeListHost + RequestHost + ResponseHost + ScreenHost + TextDecoderHost + TextEncoderHost + TreeWalkerHost + URLHost + URLSearchParamsHost + XMLSerializerHost + AbortSignalHost + BeforeUnloadEventHost + CustomEventHost + DOMRectHost + ErrorEventHost + FileHost + FileReaderHost + HTMLFormControlsCollectionHost + HTMLOptionsCollectionHost + HashChangeEventHost + MediaQueryListHost + MediaQueryListEventHost + MessageEventHost + NodeHost + NodeRangeHost + PageTransitionEventHost + PopStateEventHost + ProgressEventHost + PromiseRejectionEventHost + RadioNodeListHost + SubmitEventHost + UIEventHost + WindowHost + XMLHttpRequestEventTargetHost + AttrHost + CharacterDataHost + CompositionEventHost + DocumentHost + DocumentFragmentHost + DocumentTypeHost + ElementHost + FocusEventHost + InputEventHost + KeyboardEventHost + MouseEventHost + RangeHost + XMLHttpRequestHost + XMLHttpRequestUploadHost + CommentHost + HTMLElementHost + MathMLElementHost + PointerEventHost + ProcessingInstructionHost + SVGElementHost + TextHost + WheelEventHost + XMLDocumentHost + CDATASectionHost + HTMLAnchorElementHost + HTMLAreaElementHost + HTMLBRElementHost + HTMLBaseElementHost + HTMLBodyElementHost + HTMLButtonElementHost + HTMLCanvasElementHost + HTMLDListElementHost + HTMLDataElementHost + HTMLDataListElementHost + HTMLDetailsElementHost + HTMLDialogElementHost + HTMLDirectoryElementHost + HTMLDivElementHost + HTMLEmbedElementHost + HTMLFieldSetElementHost + HTMLFontElementHost + HTMLFormElementHost + HTMLHRElementHost + HTMLHeadElementHost + HTMLHeadingElementHost + HTMLHtmlElementHost + HTMLIFrameElementHost + HTMLImageElementHost + HTMLInputElementHost + HTMLLIElementHost + HTMLLabelElementHost + HTMLLegendElementHost + HTMLLinkElementHost + HTMLMapElementHost + HTMLMediaElementHost + HTMLMenuElementHost + HTMLMetaElementHost + HTMLMeterElementHost + HTMLModElementHost + HTMLOListElementHost + HTMLObjectElementHost + HTMLOptGroupElementHost + HTMLOptionElementHost + HTMLOutputElementHost + HTMLParagraphElementHost + HTMLParamElementHost + HTMLPictureElementHost + HTMLPreElementHost + HTMLProgressElementHost + HTMLQuoteElementHost + HTMLScriptElementHost + HTMLSelectElementHost + HTMLSourceElementHost + HTMLSpanElementHost + HTMLStyleElementHost + HTMLTableCaptionElementHost + HTMLTableCellElementHost + HTMLTableColElementHost + HTMLTableElementHost + HTMLTableRowElementHost + HTMLTableSectionElementHost + HTMLTemplateElementHost + HTMLTextAreaElementHost + HTMLTimeElementHost + HTMLTitleElementHost + HTMLUListElementHost + HTMLUnknownElementHost + HTMLAudioElementHost + HTMLVideoElementHost + AudioHost + ImageHost + OptionHost + Sized + 'static {
+pub trait ScriptHost: AbortControllerHost + AbstractRangeHost + BlobHost + CSSHost + CSSStyleDeclarationHost + CryptoHost + DOMImplementationHost + DOMParserHost + DOMRectListHost + DOMRectReadOnlyHost + DOMStringMapHost + DOMTokenListHost + EventHost + EventTargetHost + FormDataHost + HTMLCollectionHost + HeadersHost + HistoryHost + LocationHost + MutationObserverHost + MutationRecordHost + NamedNodeMapHost + NavigatorHost + NodeIteratorHost + NodeListHost + RequestHost + ResponseHost + ScreenHost + StorageHost + TextDecoderHost + TextEncoderHost + TreeWalkerHost + URLHost + URLSearchParamsHost + XMLSerializerHost + AbortSignalHost + BeforeUnloadEventHost + CustomEventHost + DOMRectHost + ErrorEventHost + FileHost + FileReaderHost + HTMLFormControlsCollectionHost + HTMLOptionsCollectionHost + HashChangeEventHost + MediaQueryListHost + MediaQueryListEventHost + MessageEventHost + NodeHost + NodeRangeHost + PageTransitionEventHost + PopStateEventHost + ProgressEventHost + PromiseRejectionEventHost + RadioNodeListHost + StorageEventHost + SubmitEventHost + UIEventHost + WindowHost + XMLHttpRequestEventTargetHost + AttrHost + CharacterDataHost + CompositionEventHost + DocumentHost + DocumentFragmentHost + DocumentTypeHost + ElementHost + FocusEventHost + InputEventHost + KeyboardEventHost + MouseEventHost + RangeHost + XMLHttpRequestHost + XMLHttpRequestUploadHost + CommentHost + HTMLElementHost + MathMLElementHost + PointerEventHost + ProcessingInstructionHost + SVGElementHost + TextHost + WheelEventHost + XMLDocumentHost + CDATASectionHost + HTMLAnchorElementHost + HTMLAreaElementHost + HTMLBRElementHost + HTMLBaseElementHost + HTMLBodyElementHost + HTMLButtonElementHost + HTMLCanvasElementHost + HTMLDListElementHost + HTMLDataElementHost + HTMLDataListElementHost + HTMLDetailsElementHost + HTMLDialogElementHost + HTMLDirectoryElementHost + HTMLDivElementHost + HTMLEmbedElementHost + HTMLFieldSetElementHost + HTMLFontElementHost + HTMLFormElementHost + HTMLHRElementHost + HTMLHeadElementHost + HTMLHeadingElementHost + HTMLHtmlElementHost + HTMLIFrameElementHost + HTMLImageElementHost + HTMLInputElementHost + HTMLLIElementHost + HTMLLabelElementHost + HTMLLegendElementHost + HTMLLinkElementHost + HTMLMapElementHost + HTMLMediaElementHost + HTMLMenuElementHost + HTMLMetaElementHost + HTMLMeterElementHost + HTMLModElementHost + HTMLOListElementHost + HTMLObjectElementHost + HTMLOptGroupElementHost + HTMLOptionElementHost + HTMLOutputElementHost + HTMLParagraphElementHost + HTMLParamElementHost + HTMLPictureElementHost + HTMLPreElementHost + HTMLProgressElementHost + HTMLQuoteElementHost + HTMLScriptElementHost + HTMLSelectElementHost + HTMLSourceElementHost + HTMLSpanElementHost + HTMLStyleElementHost + HTMLTableCaptionElementHost + HTMLTableCellElementHost + HTMLTableColElementHost + HTMLTableElementHost + HTMLTableRowElementHost + HTMLTableSectionElementHost + HTMLTemplateElementHost + HTMLTextAreaElementHost + HTMLTimeElementHost + HTMLTitleElementHost + HTMLUListElementHost + HTMLUnknownElementHost + HTMLAudioElementHost + HTMLVideoElementHost + AudioHost + ImageHost + OptionHost + Sized + 'static {
     /// The most derived interface of the object `index`/`generation`, when it
     /// is more specific than the static type of the place it was returned
     /// from (a `Node` that is an `Element`). It must name `static_interface`
@@ -1818,6 +1820,8 @@ pub trait ScriptHost: AbortControllerHost + AbstractRangeHost + BlobHost + CSSHo
     fn response_formdata(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<Response>) -> JsResult<JsValue>;
     fn response_json(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<Response>) -> JsResult<JsValue>;
     fn response_text(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<Response>) -> JsResult<JsValue>;
+    /// The supported property names of a `Storage`.
+    fn storage_supported_names(&mut self, this: rt::Handle<Storage>) -> rt::HostResult<::std::vec::Vec<DOMString>>;
     fn textencoder_encodeinto(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<TextEncoder>, source: USVString, destination: JsValue) -> JsResult<JsValue>;
     fn treewalker_parentnode(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<TreeWalker>) -> JsResult<::std::option::Option<rt::Handle<Node>>>;
     fn treewalker_firstchild(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<TreeWalker>) -> JsResult<::std::option::Option<rt::Handle<Node>>>;
@@ -1880,6 +1884,7 @@ fn exotic_of<H: ScriptHost>(at: u32) -> Option<Exotic> {
         "HTMLFormElement" => Exotic { length: Some(htmlformelement_get_length::<H>), item: Some(htmlformelement_indexed_getter::<H>), set_item: None, named: Some(htmlformelement_named_getter::<H>), set_named: None, delete_named: None, names: Some(htmlformelement_names::<H>), overrides: true, unlisted: true },
         "HTMLSelectElement" => Exotic { length: Some(htmlselectelement_get_length::<H>), item: Some(htmlselectelement_item_getter::<H>), set_item: Some(htmlselectelement_indexed_setter::<H>), named: None, set_named: None, delete_named: None, names: None, overrides: false, unlisted: false },
         "Window" => Exotic { length: Some(window_get_length::<H>), item: None, set_item: None, named: Some(window_named_getter::<H>), set_named: None, delete_named: None, names: Some(window_names::<H>), overrides: false, unlisted: true },
+        "Storage" => Exotic { length: Some(storage_get_length::<H>), item: None, set_item: None, named: Some(storage_getitem_getter::<H>), set_named: Some(storage_setitem_setter::<H>), delete_named: Some(storage_removeitem_deleter::<H>), names: Some(storage_names::<H>), overrides: false, unlisted: false },
         "DOMRectList" => Exotic { length: Some(domrectlist_get_length::<H>), item: Some(domrectlist_item_getter::<H>), set_item: None, named: None, set_named: None, delete_named: None, names: None, overrides: false, unlisted: false },
         _ => return None,
     })
@@ -1907,6 +1912,10 @@ fn htmlformelement_names<H: ScriptHost>(ctx: &mut Context, this: &JsValue) -> Js
 fn namednodemap_names<H: ScriptHost>(ctx: &mut Context, this: &JsValue) -> JsResult<::std::vec::Vec<DOMString>> {
     let this = this_handle::<H, NamedNodeMap>(ctx, this, NamedNodeMap::NAME)?;
     with_host::<H, _>(ctx, |h| h.namednodemap_supported_names(this))
+}
+fn storage_names<H: ScriptHost>(ctx: &mut Context, this: &JsValue) -> JsResult<::std::vec::Vec<DOMString>> {
+    let this = this_handle::<H, Storage>(ctx, this, Storage::NAME)?;
+    with_host::<H, _>(ctx, |h| h.storage_supported_names(this))
 }
 fn window_names<H: ScriptHost>(ctx: &mut Context, this: &JsValue) -> JsResult<::std::vec::Vec<DOMString>> {
     let this = this_handle::<H, Window>(ctx, this, Window::NAME)?;
@@ -2321,6 +2330,33 @@ fn dict_structuredserializeoptions<H: ScriptHost>(ctx: &mut Context, v: &JsValue
     Ok(StructuredSerializeOptions {
         transfer: m0,
     })
+}
+#[allow(dead_code)]
+fn dict_storageeventinit<H: ScriptHost>(ctx: &mut Context, v: &JsValue) -> JsResult<StorageEventInit> {
+    must_be_dictionary(v)?;
+    let p_parent = dict_eventinit::<H>(ctx, v)?;
+    let m0 = { let m = member(ctx, v, "key")?; if m.is_undefined() { ::std::option::Option::None } else { if (&m).is_null_or_undefined() { None } else { Some(conv_string((&m), ctx, false)?) } } };
+    let m2 = { let m = member(ctx, v, "newValue")?; if m.is_undefined() { ::std::option::Option::None } else { if (&m).is_null_or_undefined() { None } else { Some(conv_string((&m), ctx, false)?) } } };
+    let m1 = { let m = member(ctx, v, "oldValue")?; if m.is_undefined() { ::std::option::Option::None } else { if (&m).is_null_or_undefined() { None } else { Some(conv_string((&m), ctx, false)?) } } };
+    let m4 = { let m = member(ctx, v, "storageArea")?; if m.is_undefined() { ::std::option::Option::None } else { if (&m).is_null_or_undefined() { None } else { Some(arg_handle::<H, Storage>(ctx, (&m), Storage::NAME)?) } } };
+    let m3 = { let m = member(ctx, v, "url")?; if m.is_undefined() { ::std::string::String::from("") } else { conv_string((&m), ctx, false)? } };
+    Ok(StorageEventInit {
+        parent: p_parent,
+        key: m0,
+        old_value: m1,
+        new_value: m2,
+        url: m3,
+        storage_area: m4,
+    })
+}
+#[allow(dead_code)]
+fn members_storageeventinit(d: StorageEventInit, out: &mut ::std::vec::Vec<(&'static str, rt::ScriptValue)>) {
+    members_eventinit(d.parent, out);
+    let x = d.key; out.push(("key", match x { None => rt::ScriptValue::Null, Some(y) => rt::ScriptValue::String(y) }));
+    let x = d.old_value; out.push(("oldValue", match x { None => rt::ScriptValue::Null, Some(y) => rt::ScriptValue::String(y) }));
+    let x = d.new_value; out.push(("newValue", match x { None => rt::ScriptValue::Null, Some(y) => rt::ScriptValue::String(y) }));
+    let x = d.url; out.push(("url", rt::ScriptValue::String(x)));
+    let x = d.storage_area; out.push(("storageArea", match x { None => rt::ScriptValue::Null, Some(y) => rt::ScriptValue::Platform(y.index(), y.generation(), Storage::NAME) }));
 }
 #[allow(dead_code)]
 fn dict_uieventinit<H: ScriptHost>(ctx: &mut Context, v: &JsValue) -> JsResult<UIEventInit> {
@@ -4591,6 +4627,58 @@ fn screen_get_pixeldepth<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &
     let r = JsValue::from(r as f64);
     Ok(r)
 }
+fn storage_get_length<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, Storage>(ctx, this, Storage::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as StorageHost>::length(h, this))?;
+    let r = JsValue::from(r as f64);
+    Ok(r)
+}
+fn storage_key<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, Storage>(ctx, this, Storage::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_int(v, ctx, 32, false, ConvMode::Wrap)? as u32 };
+    let r = with_host::<H, _>(ctx, |h| <H as StorageHost>::key(h, this, a0))?;
+    let r = match r { None => JsValue::null(), Some(x0) => JsValue::from(JsString::from(x0.as_str())) };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn storage_getitem_getter<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, Storage>(ctx, this, Storage::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_string(v, ctx, false)? };
+    let r = with_host::<H, _>(ctx, |h| <H as StorageHost>::get_item(h, this, a0))?;
+    let r = match r { None => JsValue::null(), Some(x0) => JsValue::from(JsString::from(x0.as_str())) };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn storage_setitem_setter<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 2 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, Storage>(ctx, this, Storage::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_string(v, ctx, false)? };
+    let a1 = { let v = args.get(1).cloned().unwrap_or_default(); let v = &v; conv_string(v, ctx, false)? };
+    let r = with_host::<H, _>(ctx, |h| <H as StorageHost>::set_item(h, this, a0, a1))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn storage_removeitem_deleter<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, Storage>(ctx, this, Storage::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_string(v, ctx, false)? };
+    let r = with_host::<H, _>(ctx, |h| <H as StorageHost>::remove_item(h, this, a0))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn storage_clear<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, Storage>(ctx, this, Storage::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as StorageHost>::clear(h, this))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
 fn textdecoder_construct<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     must_be_new(this)?;
     let a0 = match args.get(0) { Some(v) if !v.is_undefined() => conv_string(v, ctx, false)?, _ => ::std::string::String::from("utf-8") };
@@ -5874,6 +5962,43 @@ fn radionodelist_set_value<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx:
     settle::<H>(ctx)?;
     Ok(r)
 }
+fn storageevent_construct<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    must_be_new(this)?;
+    let Some(kind) = args.first() else { return Err(type_error("not enough arguments")); };
+    let kind = conv_string(kind, ctx, false)?;
+    let init = dict_storageeventinit::<H>(ctx, &args.get(1).cloned().unwrap_or_default())?;
+    let mut members = ::std::vec::Vec::new();
+    members_storageeventinit(init, &mut members);
+    let (index, generation) = with_host::<H, _>(ctx, |h| h.new_event(StorageEvent::NAME, kind, members))?;
+    let made = wrap::<H, StorageEvent>(ctx, StorageEvent::NAME, rt::Handle::new(index, generation))?;
+    subclass(ctx, this, &made)?;
+    Ok(made)
+}
+fn storageevent_get_key<H: ScriptHost>(this: &JsValue, _: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let this = this_handle::<H, Event>(ctx, this, StorageEvent::NAME)?;
+    let v = with_host::<H, _>(ctx, |h| h.event_member(this, "key"))?;
+    platform_value::<H>(ctx, v.unwrap_or_else(|| rt::ScriptValue::Null))
+}
+fn storageevent_get_oldvalue<H: ScriptHost>(this: &JsValue, _: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let this = this_handle::<H, Event>(ctx, this, StorageEvent::NAME)?;
+    let v = with_host::<H, _>(ctx, |h| h.event_member(this, "oldValue"))?;
+    platform_value::<H>(ctx, v.unwrap_or_else(|| rt::ScriptValue::Null))
+}
+fn storageevent_get_newvalue<H: ScriptHost>(this: &JsValue, _: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let this = this_handle::<H, Event>(ctx, this, StorageEvent::NAME)?;
+    let v = with_host::<H, _>(ctx, |h| h.event_member(this, "newValue"))?;
+    platform_value::<H>(ctx, v.unwrap_or_else(|| rt::ScriptValue::Null))
+}
+fn storageevent_get_url<H: ScriptHost>(this: &JsValue, _: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let this = this_handle::<H, Event>(ctx, this, StorageEvent::NAME)?;
+    let v = with_host::<H, _>(ctx, |h| h.event_member(this, "url"))?;
+    platform_value::<H>(ctx, v.unwrap_or_else(|| rt::ScriptValue::String(::std::string::String::from(""))))
+}
+fn storageevent_get_storagearea<H: ScriptHost>(this: &JsValue, _: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let this = this_handle::<H, Event>(ctx, this, StorageEvent::NAME)?;
+    let v = with_host::<H, _>(ctx, |h| h.event_member(this, "storageArea"))?;
+    platform_value::<H>(ctx, v.unwrap_or_else(|| rt::ScriptValue::Null))
+}
 fn submitevent_construct<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     must_be_new(this)?;
     let Some(kind) = args.first() else { return Err(type_error("not enough arguments")); };
@@ -6144,6 +6269,20 @@ fn window_get_crossoriginisolated<H: ScriptHost>(this: &JsValue, args: &[JsValue
     let this = this_handle::<H, Window>(ctx, this, Window::NAME)?;
     let r = with_host::<H, _>(ctx, |h| <H as WindowHost>::cross_origin_isolated(h, this))?;
     let r = JsValue::from(r);
+    Ok(r)
+}
+fn window_get_sessionstorage<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, Window>(ctx, this, Window::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as WindowHost>::session_storage(h, this))?;
+    let r = wrap::<H, _>(ctx, Storage::NAME, r)?;
+    Ok(r)
+}
+fn window_get_localstorage<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, Window>(ctx, this, Window::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as WindowHost>::local_storage(h, this))?;
+    let r = wrap::<H, _>(ctx, Storage::NAME, r)?;
     Ok(r)
 }
 fn window_close<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
@@ -11695,6 +11834,18 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     def_accessor(ctx, &o_screen, "colorDepth", Some(native(screen_get_colordepth::<H>)), None)?;
     def_accessor(ctx, &o_screen, "pixelDepth", Some(native(screen_get_pixeldepth::<H>)), None)?;
     ctx.register_global_property(js_string!("Screen"), o_screen_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
+    // Storage
+    let o_storage = make_proto(ctx, "Storage", None)?;
+    let o_storage_ctor = make_constructor(ctx, "Storage", illegal_constructor, 0, &o_storage, None)?;
+    protos.insert(Storage::NAME, o_storage.clone());
+    ctors.insert(Storage::NAME, o_storage_ctor.clone());
+    def_accessor(ctx, &o_storage, "length", Some(native(storage_get_length::<H>)), None)?;
+    def_method(ctx, &o_storage, "key", storage_key::<H>, 1)?;
+    def_method(ctx, &o_storage, "getItem", storage_getitem_getter::<H>, 1)?;
+    def_method(ctx, &o_storage, "setItem", storage_setitem_setter::<H>, 2)?;
+    def_method(ctx, &o_storage, "removeItem", storage_removeitem_deleter::<H>, 1)?;
+    def_method(ctx, &o_storage, "clear", storage_clear::<H>, 0)?;
+    ctx.register_global_property(js_string!("Storage"), o_storage_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
     // TextDecoder
     let o_textdecoder = make_proto(ctx, "TextDecoder", None)?;
     let o_textdecoder_ctor = make_constructor(ctx, "TextDecoder", textdecoder_construct::<H>, 0, &o_textdecoder, None)?;
@@ -12029,6 +12180,17 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     ctors.insert(RadioNodeList::NAME, o_radionodelist_ctor.clone());
     def_accessor(ctx, &o_radionodelist, "value", Some(native(radionodelist_get_value::<H>)), Some(native(radionodelist_set_value::<H>)))?;
     ctx.register_global_property(js_string!("RadioNodeList"), o_radionodelist_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
+    // StorageEvent
+    let o_storageevent = make_proto(ctx, "StorageEvent", protos.get("Event").cloned())?;
+    let o_storageevent_ctor = make_constructor(ctx, "StorageEvent", storageevent_construct::<H>, 1, &o_storageevent, ctors.get("Event").cloned())?;
+    protos.insert(StorageEvent::NAME, o_storageevent.clone());
+    ctors.insert(StorageEvent::NAME, o_storageevent_ctor.clone());
+    def_accessor(ctx, &o_storageevent, "key", Some(native(storageevent_get_key::<H>)), None)?;
+    def_accessor(ctx, &o_storageevent, "oldValue", Some(native(storageevent_get_oldvalue::<H>)), None)?;
+    def_accessor(ctx, &o_storageevent, "newValue", Some(native(storageevent_get_newvalue::<H>)), None)?;
+    def_accessor(ctx, &o_storageevent, "url", Some(native(storageevent_get_url::<H>)), None)?;
+    def_accessor(ctx, &o_storageevent, "storageArea", Some(native(storageevent_get_storagearea::<H>)), None)?;
+    ctx.register_global_property(js_string!("StorageEvent"), o_storageevent_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
     // SubmitEvent
     let o_submitevent = make_proto(ctx, "SubmitEvent", protos.get("Event").cloned())?;
     let o_submitevent_ctor = make_constructor(ctx, "SubmitEvent", submitevent_construct::<H>, 1, &o_submitevent, ctors.get("Event").cloned())?;
@@ -12206,6 +12368,8 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     def_replaceable(ctx, &o_window, "origin")?;
     def_accessor(ctx, &o_window, "isSecureContext", Some(native(window_get_issecurecontext::<H>)), None)?;
     def_accessor(ctx, &o_window, "crossOriginIsolated", Some(native(window_get_crossoriginisolated::<H>)), None)?;
+    def_accessor(ctx, &o_window, "sessionStorage", Some(native(window_get_sessionstorage::<H>)), None)?;
+    def_accessor(ctx, &o_window, "localStorage", Some(native(window_get_localstorage::<H>)), None)?;
     def_method(ctx, &o_window, "close", window_close::<H>, 0)?;
     def_method(ctx, &o_window, "focus", window_focus::<H>, 0)?;
     def_method(ctx, &o_window, "blur", window_blur::<H>, 0)?;

@@ -1563,6 +1563,37 @@ impl ::std::default::Default for StructuredSerializeOptions {
     }
 }
 
+/// IDL dictionary `StorageEventInit`.
+/// Script-object conversion order: EventInit.bubbles, EventInit.cancelable, EventInit.composed, StorageEventInit.key, StorageEventInit.newValue, StorageEventInit.oldValue, StorageEventInit.storageArea, StorageEventInit.url.
+#[allow(non_camel_case_types)]
+#[derive(Debug, Clone, PartialEq)]
+pub struct StorageEventInit {
+    /// Members inherited from `EventInit`.
+    pub parent: EventInit,
+    /// `key`
+    pub key: ::std::option::Option<DOMString>,
+    /// `oldValue`
+    pub old_value: ::std::option::Option<DOMString>,
+    /// `newValue`
+    pub new_value: ::std::option::Option<DOMString>,
+    /// `url`
+    pub url: USVString,
+    /// `storageArea`
+    pub storage_area: ::std::option::Option<rt::Handle<Storage>>,
+}
+impl ::std::default::Default for StorageEventInit {
+    fn default() -> Self {
+        StorageEventInit {
+            parent: ::std::default::Default::default(),
+            key: ::std::option::Option::None,
+            old_value: ::std::option::Option::None,
+            new_value: ::std::option::Option::None,
+            url: ::std::string::String::from(""),
+            storage_area: ::std::option::Option::None,
+        }
+    }
+}
+
 /// IDL dictionary `UIEventInit`.
 /// Script-object conversion order: EventInit.bubbles, EventInit.cancelable, EventInit.composed, UIEventInit.detail, UIEventInit.view.
 #[allow(non_camel_case_types)]
@@ -5018,6 +5049,10 @@ pub trait WindowHost: EventTargetHost {
     fn is_secure_context(&mut self, this: rt::Handle<Window>) -> rt::HostResult<bool>;
     /// Getter for `crossOriginIsolated`.
     fn cross_origin_isolated(&mut self, this: rt::Handle<Window>) -> rt::HostResult<bool>;
+    /// Getter for `sessionStorage`.
+    fn session_storage(&mut self, this: rt::Handle<Window>) -> rt::HostResult<rt::Handle<Storage>>;
+    /// Getter for `localStorage`.
+    fn local_storage(&mut self, this: rt::Handle<Window>) -> rt::HostResult<rt::Handle<Storage>>;
     /// Operation.
     fn close(&mut self, this: rt::Handle<Window>) -> rt::HostResult<()>;
     /// Operation.
@@ -5322,6 +5357,44 @@ impl rt::Upcast<Event> for MessageEvent {}
 pub trait MessageEventHost: EventHost {
 }
 impl<T: EventHost> MessageEventHost for T {}
+
+/// Interface `Storage`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum Storage {}
+impl Storage {
+    pub const NAME: &'static str = "Storage";
+}
+
+/// What the host implements for `Storage`.
+#[allow(non_camel_case_types)]
+pub trait StorageHost {
+    /// Getter for `length`.
+    fn length(&mut self, this: rt::Handle<Storage>) -> rt::HostResult<u32>;
+    /// Operation.
+    fn key(&mut self, this: rt::Handle<Storage>, index: u32) -> rt::HostResult<::std::option::Option<DOMString>>;
+    /// Special operation: getter.
+    fn get_item(&mut self, this: rt::Handle<Storage>, key: DOMString) -> rt::HostResult<::std::option::Option<DOMString>>;
+    /// Special operation: setter.
+    fn set_item(&mut self, this: rt::Handle<Storage>, key: DOMString, value: DOMString) -> rt::HostResult<()>;
+    /// Special operation: deleter.
+    fn remove_item(&mut self, this: rt::Handle<Storage>, key: DOMString) -> rt::HostResult<()>;
+    /// Operation.
+    fn clear(&mut self, this: rt::Handle<Storage>) -> rt::HostResult<()>;
+}
+
+/// Interface `StorageEvent`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum StorageEvent {}
+impl StorageEvent {
+    pub const NAME: &'static str = "StorageEvent";
+}
+impl rt::Upcast<Event> for StorageEvent {}
+
+/// What the host implements for `StorageEvent`.
+#[allow(non_camel_case_types)]
+pub trait StorageEventHost: EventHost {
+}
+impl<T: EventHost> StorageEventHost for T {}
 
 /// Interface `HTMLDirectoryElement`, exposed in Window.
 #[allow(non_camel_case_types)]
