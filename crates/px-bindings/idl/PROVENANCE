@@ -1,6 +1,6 @@
 Source
 ------
-Every *.idl file here except pelorus.idl is cut from the IDL blocks
+Every *.idl file here except ours.idl is cut from the IDL blocks
 (<pre class=idl>, <xmp class=idl>, <pre class=webidl>) of a specification's
 source, all retrieved 2026-12-23. HEAD of each repository (git ls-remote) on
 that day:
@@ -21,7 +21,7 @@ The files were read from raw.githubusercontent.com and the commits a little
 later: if a repository moved in between, diff against that commit before
 trusting its line.
 
-pelorus.idl is this project's own text. It writes down the interfaces that UI
+ours.idl is this project's own text. It writes down the interfaces that UI
 Events (w3c/uievents, 8c1b80982c16b10f28a210e4541ac799dbe39a51) describes in
 tables rather than in IDL blocks, the typedef DOMHighResTimeStamp of High
 Resolution Time, DOMRect of Geometry Interfaces without its matrices, and the
