@@ -62,7 +62,8 @@ mod squircle {
         };
         let sock = format!("/tmp/.X11-unix/X{number}");
         let t = Instant::now();
-        while !Path::new(&sock).exists() {
+        // Its socket is there a moment before it listens.
+        while UnixStream::connect(&sock).is_err() {
             if t.elapsed() > Duration::from_secs(10) {
                 return None;
             }
