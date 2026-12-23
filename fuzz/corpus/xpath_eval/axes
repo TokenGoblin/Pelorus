@@ -1,0 +1,2 @@
+ancestor::*[2]/following::x:g[position() < last()]
+<svg><g><g></g></g><g/></svg>

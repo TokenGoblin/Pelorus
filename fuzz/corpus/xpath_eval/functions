@@ -1,0 +1,1 @@
+concat(name(//*[last()]), substring("abc", 1, 2), 5 mod 3)

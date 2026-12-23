@@ -1,0 +1,2 @@
+sum(//li) = 3 or not(//li > 2) and -1 != .5
+<ul><li>1<li>2</ul>
