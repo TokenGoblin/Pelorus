@@ -161,17 +161,23 @@ fn list_type(local: &str, value: &str) -> Option<&'static str> {
 /// SVG 2, "presentation attributes": a number is a length in pixels.
 fn svg_css_for(arena: &Arena, id: NodeId) -> Option<String> {
     let mut css = String::new();
-    let attrs = arena.get(id)?.attrs()?.iter();
+    let node = arena.get(id)?;
+    let is_svg = node.element_name().is_some_and(|n| &*n.local == "svg");
+    let attrs = node.attrs()?.iter();
     for a in attrs.filter(|a| a.name.ns == html5ever::ns!()) {
         let name = &*a.name.local;
         let value = a.value.trim();
         // One value, and nothing after it that would be another declaration.
         let one = !value.is_empty() && !value.contains([';', '{', '}', '!']);
-        if !one || !(name == "display" || crate::svg_style::HINTS.contains(&name)) {
+        let known = matches!(name, "width" | "height") && is_svg
+            || name == "display"
+            || crate::svg_style::HINTS.contains(&name);
+        if !one || !known {
             continue;
         }
         let number = value.bytes().all(|b| b.is_ascii_digit() || b == b'.');
-        let unit = if number && matches!(name, "stroke-width" | "stroke-dashoffset") {
+        let lengths = ["stroke-width", "stroke-dashoffset", "width", "height"];
+        let unit = if number && lengths.contains(&name) {
             "px"
         } else {
             ""

@@ -450,3 +450,18 @@ fn the_style_gives_a_picture_another_shape() {
     // As wide as it is high with its padding.
     assert_eq!(l.size("e"), (100, 100));
 }
+
+/// Icons are written like this: as large as the words beside them.
+#[test]
+fn an_inline_svg_is_as_large_as_its_attributes_say_in_any_unit() {
+    let l = lay(
+        "<div style='width:200px;font-size:20px'><svg id=a width='1em' height='1em'></svg>\
+         <svg id=b width='50%' height=30></svg><svg id=c width=40 height=40 style='width:10px'>\
+         </svg></div>",
+        "svg { display: block }",
+        &[("a", 16, 16), ("b", 300, 30), ("c", 40, 40)],
+    );
+    assert_eq!(l.size("a"), (20, 20));
+    assert_eq!(l.size("b"), (100, 30));
+    assert_eq!(l.size("c"), (10, 40));
+}
