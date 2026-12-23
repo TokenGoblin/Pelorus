@@ -44,7 +44,7 @@ impl Arrived {
                 content_type: None,
                 base,
                 name: TitleText::truncated(String::new()),
-                origin: None,
+                scripts_of: None,
                 within: None,
             },
             body,
@@ -96,7 +96,7 @@ impl Arrived {
                     .and_then(|t| px_ipc::page::ShortText::new(t).ok()),
                 base,
                 name: TitleText::truncated(sanitize(name)),
-                origin: origin_of(&doc.source),
+                scripts_of: origin_of(&doc.source),
                 within: None,
             },
             final_url: Some(doc.url.clone()),
@@ -114,7 +114,7 @@ impl Arrived {
         let url = base.unwrap_or_else(|| source.url().to_owned());
         let base = UrlText::new(url).map_or(Base::None, Base::Web);
         let mut page = Arrived::new("written".to_owned(), base, text.as_bytes().to_vec());
-        page.opening.origin = origin_of(&source);
+        page.opening.scripts_of = origin_of(&source);
         Arrived {
             from: Some(source),
             written: true,

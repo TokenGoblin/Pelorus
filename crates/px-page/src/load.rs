@@ -433,7 +433,7 @@ impl Load {
             policy,
             scripting,
             address,
-            origin: opening.origin.map(|o| o.into_string()),
+            origin: opening.scripts_of.map(|o| o.into_string()),
             within: opening.within,
             body: Vec::new(),
             stage: Stage::Body,

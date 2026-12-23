@@ -260,7 +260,7 @@ pub struct Opening {
     /// What it is called if it does not say.
     pub name: TitleText,
     /// The origin of its scripts; `None` when that is nobody's but its own.
-    pub origin: Option<UrlText>,
+    pub scripts_of: Option<UrlText>,
     /// When it is in a frame of another page: what its scripts may know of that.
     pub within: Option<Within>,
 }
