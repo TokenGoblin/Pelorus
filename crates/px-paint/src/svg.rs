@@ -22,6 +22,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 use std::sync::Arc;
 
+use px_css::svg_style::Place;
 use px_dom::{Arena, NodeId};
 use px_image::svg::{Builder, Document};
 
@@ -42,8 +43,8 @@ fn is_svg(arena: &Arena, id: NodeId) -> bool {
         .is_some_and(|q| &*q.ns == SVG_NS && &*q.local == "svg")
 }
 
-/// The style of an element inside, and whether it is the outermost.
-type StyleOf<'a> = dyn Fn(NodeId, bool) -> Option<px_css::svg_style::Declarations> + 'a;
+/// The style of an element inside, and where it is drawn.
+type StyleOf<'a> = dyn Fn(NodeId, Place) -> Option<px_css::svg_style::Declarations> + 'a;
 
 /// The ids that an attribute's value names in this document.
 fn names_in<'a>(name: &str, value: &'a str) -> Option<&'a str> {
@@ -83,14 +84,15 @@ fn build(
     key: &mut String,
 ) -> Option<Builder> {
     enum Step {
-        Enter(NodeId),
+        /// An element, for this `<use>`.
+        Enter(NodeId, Option<NodeId>),
         /// The rest of the root: what it names and does not have.
         Named,
         Exit,
     }
     let mut b = Builder::new();
-    let mut stack = vec![Step::Exit, Step::Named, Step::Enter(root)];
-    let mut wanted: Vec<&str> = Vec::new();
+    let mut stack = vec![Step::Exit, Step::Named, Step::Enter(root, None)];
+    let mut wanted: Vec<(&str, Option<NodeId>)> = Vec::new();
     let mut had: BTreeSet<NodeId> = BTreeSet::new();
     let mut copied = 0;
     while let Some(step) = stack.pop() {
@@ -100,7 +102,7 @@ fn build(
                 b.close();
             }
             Step::Named => {
-                while let Some(id) = wanted.pop() {
+                while let Some((id, user)) = wanted.pop() {
                     let Some(node) = all.get(id).filter(|n| !had.contains(n)) else {
                         continue;
                     };
@@ -109,19 +111,21 @@ fn build(
                         return None;
                     }
                     // Again after it, for what is named in it.
-                    stack.extend([Step::Named, Step::Exit, Step::Enter(*node)]);
+                    stack.extend([Step::Named, Step::Exit, Step::Enter(*node, user)]);
                     b.open("defs", false, Vec::new()).ok()?;
                     key.push_str("<defs");
                     break;
                 }
             }
-            Step::Enter(id) => {
+            Step::Enter(id, user) => {
                 let node = arena.get(id)?;
                 if let Some(q) = node.element_name() {
                     had.insert(id);
                     let attrs = node.attrs().unwrap_or_default().iter();
                     let attrs = attrs.map(|a| (&*a.name.local, &*a.value));
-                    wanted.extend(attrs.clone().filter_map(|(n, v)| names_in(n, v)));
+                    let by = (&*q.local == "use").then(|| user.unwrap_or(id));
+                    let names = attrs.clone().filter_map(|(n, v)| names_in(n, v));
+                    wanted.extend(names.map(|name| (name, by)));
                     let foreign = &*q.ns != SVG_NS;
                     let _ = write!(key, "<{foreign} {:?}", q.local);
                     for (n, v) in attrs.clone() {
@@ -132,7 +136,12 @@ fn build(
                     }
                     let owned = attrs.map(|(n, v)| (n.to_owned(), v.to_owned())).collect();
                     b.open(&q.local, foreign, owned).ok()?;
-                    if let Some(style) = style_of(id, id == root) {
+                    let place = match user {
+                        _ if id == root => Place::Outermost,
+                        Some(user) => Place::For(user),
+                        None => Place::Here,
+                    };
+                    if let Some(style) = style_of(id, place) {
                         let _ = write!(key, "{style:?}");
                         b.cascaded(style);
                     }
@@ -140,7 +149,7 @@ fn build(
                     if id != root {
                         stack.push(Step::Exit);
                     }
-                    stack.extend(kids.into_iter().rev().map(Step::Enter));
+                    stack.extend(kids.into_iter().rev().map(|kid| Step::Enter(kid, user)));
                 } else if let Some(t) = node.text()
                     && let Some(up) = node.parent().and_then(|p| arena.get(p))
                     && up.element_name().is_some_and(|q| &*q.local == "style")
@@ -211,6 +220,7 @@ pub fn inline_images(
             vector: Vector {
                 doc: Arc::clone(doc),
                 color: color_of(id).unwrap_or([0, 0, 0, 255]),
+                inline: true,
             },
             ratio_only: doc.is_ratio_only(),
         });

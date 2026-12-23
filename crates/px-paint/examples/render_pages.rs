@@ -184,6 +184,7 @@ fn pictures(
                     px_paint::Vector {
                         doc,
                         color: [0, 0, 0, 255],
+                        inline: false,
                     },
                 );
             }
@@ -193,7 +194,7 @@ fn pictures(
         for item in px_paint::svg::inline_images(
             arena,
             &|n| px_css::image_style::text_color(dom, n),
-            &|n, outermost| px_css::svg_style::declarations(dom, n, outermost),
+            &|n, place| px_css::svg_style::declarations(dom, n, place),
         ) {
             sizes.insert(item.node, item.image.natural);
             if item.ratio_only {

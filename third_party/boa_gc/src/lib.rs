@@ -48,10 +48,11 @@ thread_local!(static BOA_GC: RefCell<BoaGc> = RefCell::new( BoaGc {
     strongs: Vec::default(),
     weaks: Vec::default(),
     weak_maps: Vec::default(),
+    dead: [const { Vec::new() }; 2],
 }));
 
 /// The least there is to be allocated before anything is collected.
-const MIN_THRESHOLD: usize = 8 * 1_048_576;
+const MIN_THRESHOLD: usize = 16 * 1_048_576;
 
 #[derive(Debug, Clone, Copy)]
 struct GcConfig {
@@ -88,6 +89,8 @@ struct BoaGc {
     strongs: Vec<GcErasedPointer>,
     weaks: Vec<EphemeronPointer>,
     weak_maps: Vec<ErasedWeakMapBoxPointer>,
+    /// Room for the nodes that a collection finds dead, kept for the next one.
+    dead: [Vec<GcErasedPointer>; 2],
 }
 
 impl Drop for BoaGc {
@@ -196,10 +199,20 @@ impl Allocator {
             // Every collection walks the whole heap, so the next one is due once as much
             // has been allocated as this one left: what collecting costs stays in
             // proportion to what is allocated.
+            let left = gc.runtime.bytes_allocated;
             gc.config.threshold =
-                (gc.runtime.bytes_allocated / gc.config.used_space_percentage * 100)
-                    .max(MIN_THRESHOLD);
+                (left / gc.config.used_space_percentage * 100).max(left + MIN_THRESHOLD);
         }
+    }
+}
+
+/// Gives back most of the room of a list that has come to use little of it.
+///
+/// A list that is cut down to what it holds has to be moved as soon as something is added,
+/// which is right after every collection.
+fn give_back<T>(list: &mut Vec<T>) {
+    if list.capacity() / 4 > list.len() {
+        list.shrink_to(list.len() * 2);
     }
 }
 
@@ -231,7 +244,9 @@ impl Collector {
 
         let mut tracer = Tracer::new();
 
-        let unreachables = Self::mark_heap(&mut tracer, &gc.strongs, &gc.weaks, &gc.weak_maps);
+        let [room, room_again] = mem::take(&mut gc.dead);
+        let mut unreachables =
+            Self::mark_heap(&mut tracer, &gc.strongs, &gc.weaks, &gc.weak_maps, room);
 
         assert!(tracer.is_empty(), "The queue should be empty");
 
@@ -239,11 +254,20 @@ impl Collector {
         if !unreachables.strong.is_empty() || !unreachables.weak.is_empty() {
             // Finalize all the unreachable nodes.
             // SAFETY: All passed pointers are valid, since we won't deallocate until `Self::sweep`.
-            unsafe { Self::finalize(unreachables) };
+            unsafe { Self::finalize(&unreachables) };
 
-            // Reuse the tracer's already allocated capacity.
-            let _final_unreachables =
-                Self::mark_heap(&mut tracer, &gc.strongs, &gc.weaks, &gc.weak_maps);
+            // Reuse the tracer's already allocated capacity. All the others are marked, so only
+            // those that were dead can have come back.
+            let mut again = Self::mark_heap(
+                &mut tracer,
+                &unreachables.strong,
+                &gc.weaks,
+                &gc.weak_maps,
+                room_again,
+            );
+            again.strong.clear();
+            unreachables.strong.clear();
+            gc.dead = [unreachables.strong, again.strong];
         }
 
         // SAFETY: The head of our linked list is always valid per the invariants of our GC.
@@ -274,9 +298,14 @@ impl Collector {
             }
         });
 
-        gc.strongs.shrink_to(gc.strongs.len() >> 2);
-        gc.weaks.shrink_to(gc.weaks.len() >> 2);
-        gc.weak_maps.shrink_to(gc.weak_maps.len() >> 2);
+        give_back(&mut gc.strongs);
+        give_back(&mut gc.weaks);
+        give_back(&mut gc.weak_maps);
+        for room in &mut gc.dead {
+            if room.capacity() > gc.strongs.capacity() {
+                room.shrink_to(0);
+            }
+        }
     }
 
     fn trace_non_roots(gc: &BoaGc) {
@@ -305,9 +334,9 @@ impl Collector {
         strongs: &[GcErasedPointer],
         weaks: &[EphemeronPointer],
         weak_maps: &[ErasedWeakMapBoxPointer],
+        mut strong_dead: Vec<GcErasedPointer>,
     ) -> Unreachables {
         // Walk the list, tracing and marking the nodes
-        let mut strong_dead = Vec::new();
         let mut pending_ephemerons = Vec::new();
 
         // === Preliminary mark phase ===
@@ -421,18 +450,18 @@ impl Collector {
     /// # Safety
     ///
     /// Passing a `strong` or a `weak` vec with invalid pointers will result in Undefined Behaviour.
-    unsafe fn finalize(unreachables: Unreachables) {
-        for node in unreachables.strong {
+    unsafe fn finalize(unreachables: &Unreachables) {
+        for node in &unreachables.strong {
             // SAFETY: The caller must ensure all pointers inside `unreachables.strong` are valid.
             let node_ref = unsafe { node.as_ref() };
             let run_finalizer_fn = node_ref.run_finalizer_fn();
 
             // SAFETY: The function pointer is appropriate for this node type because we extract it from it's VTable.
             unsafe {
-                run_finalizer_fn(node);
+                run_finalizer_fn(*node);
             }
         }
-        for node in unreachables.weak {
+        for node in &unreachables.weak {
             // SAFETY: The caller must ensure all pointers inside `unreachables.weak` are valid.
             let node = unsafe { node.as_ref() };
             node.finalize_and_clear();

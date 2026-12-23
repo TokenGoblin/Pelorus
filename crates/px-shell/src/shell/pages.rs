@@ -8,6 +8,7 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use px_ipc::page::{
     Base, Chunk, Cursor, FrameNo, FromPage, LongText, Look, MAX_CHUNK_BYTES, Need, NeedId, News,
@@ -27,6 +28,9 @@ use super::{Goal, KEPT, KEPT_IN_ALL, Shell, Trip};
 use crate::arrive::{Arrived, beside};
 use crate::loads::Step;
 use crate::nav::{Location, Target};
+
+/// How long the window hears pages out before it sees to everything else.
+const TURN: Duration = Duration::from_millis(300);
 
 /// The number of a page. It is never used twice.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -550,6 +554,7 @@ impl Shell {
     pub(super) fn turn(&mut self) -> bool {
         let mut any = false;
         // A page that never stops talking has the rest heard the next time.
+        let since = Instant::now();
         for _ in 0..64 {
             self.tell_looks();
             self.tell_what_is_sought();
@@ -564,6 +569,9 @@ impl Shell {
                     News::Said(m) => self.hear(m),
                     News::Gone(page) => self.lost(DocId(page.0)),
                 }
+            }
+            if since.elapsed() > TURN {
+                break;
             }
         }
         if any {

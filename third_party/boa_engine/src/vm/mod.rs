@@ -15,6 +15,7 @@ use crate::{
     vm::opcode::{OPCODE_HANDLERS, OPCODE_HANDLERS_BUDGET},
     vm::shadow_stack::ErrorStack,
 };
+use arrayvec::ArrayVec;
 use boa_gc::{Finalize, Gc, Trace, custom_trace};
 use shadow_stack::ShadowStack;
 use std::{future::Future, ops::ControlFlow, path::Path, pin::Pin, task};
@@ -125,6 +126,26 @@ pub(crate) struct Stack {
     stack: Vec<JsValue>,
 }
 
+/// As many arguments as are kept without asking for memory.
+const FEW: usize = 6;
+
+/// The arguments of a function that gives them back when it returns.
+pub(crate) enum Lent {
+    Few(ArrayVec<JsValue, FEW>),
+    Many(Vec<JsValue>),
+}
+
+impl std::ops::Deref for Lent {
+    type Target = [JsValue];
+
+    fn deref(&self) -> &[JsValue] {
+        match self {
+            Self::Few(few) => few,
+            Self::Many(many) => many,
+        }
+    }
+}
+
 impl Stack {
     /// Creates a new stack with the given capacity.
     fn new(capacity: usize) -> Self {
@@ -228,6 +249,16 @@ impl Stack {
     ) -> Vec<JsValue> {
         let index = self.stack.len() - argument_count;
         self.stack.split_off(index)
+    }
+
+    /// Like [`Self::calling_convention_pop_arguments`], for a function that is only lent them.
+    pub(crate) fn lend_arguments(&mut self, argument_count: usize) -> Lent {
+        let index = self.stack.len() - argument_count;
+        if argument_count <= FEW {
+            Lent::Few(self.stack.drain(index..).collect())
+        } else {
+            Lent::Many(self.stack.split_off(index))
+        }
     }
 
     /// Push the function arguments according to the calling convention.

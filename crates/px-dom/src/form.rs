@@ -472,6 +472,10 @@ pub struct Forms {
     forms: BTreeMap<NodeId, FormFacts>,
     touch: BTreeMap<NodeId, Touch>,
     stops: Vec<NodeId>,
+    /// Everything that can have the keyboard, in the order of the document.
+    reached: Vec<NodeId>,
+    /// What has it after a press on each node.
+    near: BTreeMap<NodeId, NodeId>,
     disabled_sets: BTreeSet<NodeId>,
     sets: BTreeSet<NodeId>,
     options: BTreeMap<NodeId, (NodeId, usize)>,
@@ -789,6 +793,8 @@ struct Above {
     aside: bool,
     /// In a link or a button, which a click belongs to and not to a label outside it.
     taken: bool,
+    /// The nearest that can have the keyboard, itself included.
+    near: Option<NodeId>,
 }
 
 impl Forms {
@@ -847,6 +853,9 @@ impl Forms {
                 in_label.push((id, label));
             }
             let Some(name) = html(node) else {
+                if let Some(near) = up.near {
+                    out.near.insert(id, near);
+                }
                 if node.element_name().is_some() {
                     above.insert(id, here);
                 }
@@ -935,6 +944,9 @@ impl Forms {
                     first_in_label.entry(label).or_insert(id);
                 }
                 out.at.insert(id, out.controls.len());
+                if !control.disabled && kind != Kind::Hidden {
+                    here.near = Some(id);
+                }
                 let owner = up.form.or_else(|| owners.get(&id).copied());
                 if !control.disabled && kind != Kind::Hidden && tab_index.unwrap_or(0) >= 0 {
                     stops.push((tab_index.unwrap_or(0), id));
@@ -945,13 +957,21 @@ impl Forms {
                     ..control
                 });
             } else if let Some(t) = tab_index {
+                here.near = Some(id);
                 if t >= 0 {
                     stops.push((t, id));
                 }
             } else if matches!(name, "a" | "area") && attr(node, "href").is_some()
                 || out.folds.is_summary(id)
             {
+                here.near = Some(id);
                 stops.push((0, id));
+            }
+            if let Some(near) = here.near {
+                out.near.insert(id, near);
+                if near == id {
+                    out.reached.push(id);
+                }
             }
             above.insert(id, here);
         }
@@ -1088,6 +1108,32 @@ impl Forms {
     #[must_use]
     pub fn all_stops(&self) -> &[NodeId] {
         &self.stops
+    }
+
+    /// Whether something can have the keyboard, if only when a script or a press gives it.
+    #[must_use]
+    pub fn takes_focus(&self, node: NodeId) -> bool {
+        self.near.get(&node) == Some(&node)
+    }
+
+    /// What has the keyboard after a press on `node`: the nearest that can.
+    #[must_use]
+    pub fn focus_near(&self, node: NodeId) -> Option<NodeId> {
+        self.near.get(&node).copied()
+    }
+
+    /// Those of `stops` that come before and after something Tab does not stop at, but that
+    /// can have the keyboard.
+    #[must_use]
+    pub fn stops_around(&self, node: NodeId, stops: &[NodeId]) -> (Option<NodeId>, Option<NodeId>) {
+        let mut before = None;
+        let mut all = self.reached.iter();
+        for n in all.by_ref().take_while(|n| **n != node) {
+            if stops.contains(n) {
+                before = Some(*n);
+            }
+        }
+        (before, all.find(|n| stops.contains(n)).copied())
     }
 
     /// What Tab goes through, in order. Some of it may not be rendered.

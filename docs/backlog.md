@@ -2092,3 +2092,21 @@ ones that sites miss most first:
   into the attribute.
 - No interface for `<animate>` and the filters, because neither is drawn. No
   `preserveAspectRatio`, `getSubStringLength`, `isPointInFill`.
+
+## A text that a script makes longer bit by bit is copied each time
+
+- **What:** `s += "a"` copies `s`. A million of them take 21 s, and other engines take
+  milliseconds: they remember the two parts and put them together when somebody reads it.
+- **Where:** `boa_string`, which is not one of the crates we have a copy of (ADR 070). Doing
+  it there needs new `unsafe`, and ADR 070 allows none.
+- **Until then:** programs that put a page's markup together do a few hundred, of short
+  texts, and do not notice.
+- **When:** when its makers have it, or when a page is found that is slow for it.
+
+## What waits for a page that is busy (ADR 076)
+
+- The keyboard and dragging a scrollbar scroll only once the page answers. The wheel does not
+  wait.
+- A page with a frame in sight, or in a frame itself, is not scrolled ahead.
+- An `onwheel` attribute that was in the markup is not seen as a listener that may want the
+  wheel, so such a page is scrolled ahead, and goes back if it answered for it.

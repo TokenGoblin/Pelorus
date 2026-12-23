@@ -204,6 +204,9 @@ const OF_THE_READER: &[&str] = &[
     "WheelEvent",
 ];
 
+/// What the reader does to scroll.
+const SCROLLING: &[&str] = &["touchstart", "touchmove", "wheel", "mousewheel"];
+
 /// Event handlers of `<body>` that are the window's (HTML, "`body` element").
 const OF_THE_WINDOW: &[&str] = &[
     "blur",
@@ -341,6 +344,36 @@ impl Page {
             all.insert(0, Listener::handler(kind));
         }
         all
+    }
+
+    /// Whether a listener cannot answer for its event (DOM, "default passive value"). Pages
+    /// that listen to how the reader scrolls on the whole page mostly only want to know.
+    fn is_passive(&self, at: Key, l: &Listener) -> bool {
+        l.passive.unwrap_or_else(|| {
+            SCROLLING.contains(&l.kind.as_str())
+                && match Kind::of(at.0) {
+                    Some(Kind::Window) => true,
+                    _ => self
+                        .node::<EventTarget>(rt::Handle::new(at.0, at.1))
+                        .is_ok_and(|id| self.is_the_page(id)),
+                }
+        })
+    }
+
+    /// The document, or the elements that stand for all of it.
+    fn is_the_page(&self, id: NodeId) -> bool {
+        let arena = self.arena.borrow();
+        let top = arena.get(id).and_then(px_dom::Node::parent);
+        id == arena.document()
+            || top == Some(arena.document()) && arena.get(id).is_some_and(|n| n.is_html("html"))
+            || self.body_element() == Some(id)
+    }
+
+    /// Whether some listener may answer for an event of this kind, wherever it is.
+    pub fn may_stop(&self, kind: &str) -> bool {
+        let all = self.events.by.iter();
+        let mut all = all.flat_map(|(at, l)| l.iter().map(move |l| (at, l)));
+        all.any(|(at, l)| l.kind == kind && !self.is_passive(*at, l))
     }
 
     /// Whether anybody would hear an event.
@@ -639,6 +672,7 @@ fn invoke(
     for l in listeners {
         {
             let mut p = page.borrow_mut();
+            let passive = p.is_passive(here, &l);
             // One before it may have taken it away. A handler is asked for as it is.
             if l.id != 0 {
                 let all = p.events.by.get_mut(&here);
@@ -650,7 +684,7 @@ fn invoke(
                 }
             }
             if let Ok(e) = p.event(event) {
-                e.passive = l.passive.unwrap_or(false);
+                e.passive = passive;
             }
         }
         // Not in a shadow tree, which is nobody's business outside.

@@ -2,7 +2,9 @@
 
 use crate::{
     Context, JsResult, JsValue,
-    builtins::{BuiltInBuilder, IntrinsicObject},
+    builtins::{
+        BuiltInBuilder, IntrinsicObject, object::for_in_iterator::ForInIterator,
+    },
     context::intrinsics::Intrinsics,
     error::JsNativeError,
     js_string,
@@ -418,6 +420,7 @@ enum Known {
     Array,
     Map,
     Set,
+    ForIn,
 }
 
 impl Known {
@@ -428,6 +431,8 @@ impl Known {
             Self::Map
         } else if iterator.is::<SetIterator>() {
             Self::Set
+        } else if iterator.is::<ForInIterator>() {
+            return Self::ForIn;
         } else {
             return Self::Nothing;
         };
@@ -600,6 +605,7 @@ impl IteratorRecord {
             Known::Array => Some(ArrayIterator::advance(&self.iterator, context)),
             Known::Map => Some(Ok(MapIterator::advance(&self.iterator, context))),
             Known::Set => Some(Ok(SetIterator::advance(&self.iterator, context))),
+            Known::ForIn => Some(ForInIterator::advance(&self.iterator, context)),
             Known::New | Known::Nothing => None,
         };
         if let Some(next) = next {

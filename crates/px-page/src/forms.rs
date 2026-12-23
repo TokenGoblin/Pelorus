@@ -134,6 +134,7 @@ pub struct Problem {
 }
 
 /// See the module documentation.
+#[derive(Clone)]
 pub struct Filling {
     forms: Forms,
     focus: Option<Focus>,
@@ -183,8 +184,7 @@ impl Filling {
         forms.carry(&self.forms);
         self.forms = forms;
         let there = |n: NodeId| self.forms.get(n).is_some_and(|c| !c.disabled);
-        let stop = |n: NodeId| self.forms.all_stops().contains(&n);
-        if self.focus.is_some_and(|f| !there(f.node) && !stop(f.node)) {
+        if self.focus.is_some_and(|f| !self.forms.takes_focus(f.node)) {
             self.focus = None;
         }
         if self.menu.is_some_and(|m| !there(m.node)) {
@@ -247,10 +247,10 @@ impl Filling {
         }
     }
 
-    /// Whether the keyboard can stop at something of its own accord.
+    /// Whether something can have the keyboard.
     #[must_use]
     pub fn takes_focus(&self, n: NodeId) -> bool {
-        self.forms.get(n).is_some_and(|c| !c.disabled) || self.forms.all_stops().contains(&n)
+        self.forms.takes_focus(n)
     }
 
     /// Give something the keyboard, or nothing. Returns whether that is another thing
@@ -361,6 +361,11 @@ impl Filling {
             (None, true) => stops.len().checked_sub(1),
         };
         let mut next = next.and_then(|i| stops.get(i)).copied();
+        // From something that a script gave the keyboard it goes on from there.
+        if let (None, Some(f)) = (here, self.focus) {
+            let (before, after) = self.forms.stops_around(f.node, &stops);
+            next = if back { before } else { after };
+        }
         // Out of a dialog that has to be answered there is only the way around in it.
         if at.laid.has_modal() {
             let end = if back { stops.last() } else { stops.first() };
@@ -797,8 +802,10 @@ impl Filling {
                 };
             }
             let had = self.note.take().is_some();
-            // A press on nothing in particular takes the keyboard back to the page.
-            let moved = self.focus_on(None, false);
+            // What is pressed has the keyboard, or whatever around it can. A press on nothing
+            // in particular takes it back to the page.
+            let near = node.and_then(|n| self.forms.focus_near(n));
+            let moved = self.focus_on(near, false);
             return match (moved, had) {
                 (true, _) => Did::Restyle,
                 (false, true) => Did::Draw,
@@ -1394,6 +1401,19 @@ impl Filling {
     #[must_use]
     pub fn has_menu(&self) -> bool {
         self.menu.is_some()
+    }
+
+    /// Whether anything is drawn over the page ([`Filling::draw_over`]).
+    #[must_use]
+    pub fn has_something_over(&self) -> bool {
+        self.menu.is_some() || self.note.is_some()
+    }
+
+    /// Whether what is at a node may scroll inside a control ([`Filling::wheel`]).
+    #[must_use]
+    pub fn scrolls_inside(&self, node: NodeId) -> bool {
+        let control = self.forms.control_of(node).and_then(|n| self.forms.get(n));
+        control.is_some_and(|c| matches!(c.kind, Kind::Area { .. } | Kind::List { .. }))
     }
 }
 

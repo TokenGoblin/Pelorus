@@ -35,11 +35,12 @@ const BOX_ORIENT: &str = "-webkit-box-orient";
 const LINE_CLAMP: &str = "-webkit-line-clamp";
 const TEXT_FILL: &str = "-webkit-text-fill-color";
 const BARS: &str = "scrollbar-width";
+const BAR_COLOR: &str = "scrollbar-color";
 const ACCENT: &str = "accent-color";
 
 const INSIDE: &str = "break-inside";
 
-const ALL: [Lacking; 18] = [
+const ALL: [Lacking; 19] = [
     any(INSIDE, false, "auto"),
     any("break-before", false, "auto"),
     any("break-after", false, "auto"),
@@ -47,6 +48,7 @@ const ALL: [Lacking; 18] = [
     any(LINE_CLAMP, false, "none"),
     any(TEXT_FILL, true, "currentcolor"),
     any(BARS, false, "auto"),
+    any(BAR_COLOR, true, "auto"),
     any(ACCENT, true, "auto"),
     any("scroll-snap-type", false, "none"),
     any("scroll-snap-align", false, "none"),
@@ -86,7 +88,7 @@ const ON_TEXT: Lacking = any("background-on-text", false, "no");
 /// Values that stylo does not know, and what they come to where they are used today: a
 /// `-webkit-box` is a block whose lines are counted, `break-word` breaks as `anywhere`
 /// does (CSS Text 3, section 5.2), and `sticky` once had a prefix.
-const VALUES: [(&str, &str, &str); 14] = [
+const VALUES: [(&str, &str, &str); 23] = [
     ("display", "-webkit-box", "display:flow-root"),
     ("display", "-webkit-inline-box", "display:inline-block"),
     ("position", "-webkit-sticky", "position:sticky"),
@@ -111,6 +113,16 @@ const VALUES: [(&str, &str, &str); 14] = [
     ("text-wrap", "pretty", "text-wrap-mode:wrap"),
     ("text-wrap", "initial", "text-wrap-mode:initial"),
     ("text-wrap", "inherit", "text-wrap-mode:inherit"),
+    // Which part of a drawing takes the pointer. Anything else has only one that does.
+    ("pointer-events", "all", "pointer-events:auto"),
+    ("pointer-events", "fill", "pointer-events:auto"),
+    ("pointer-events", "stroke", "pointer-events:auto"),
+    ("pointer-events", "visible", "pointer-events:auto"),
+    ("pointer-events", "visiblefill", "pointer-events:auto"),
+    ("pointer-events", "visiblestroke", "pointer-events:auto"),
+    ("pointer-events", "visiblepainted", "pointer-events:auto"),
+    ("pointer-events", "painted", "pointer-events:auto"),
+    ("pointer-events", "bounding-box", "pointer-events:auto"),
 ];
 
 /// Names from before a property had one of its own.
@@ -219,6 +231,10 @@ enum Block {
     /// Something that has no elements, like `@keyframes`.
     Other,
 }
+
+/// Units of the height of a line, which stylo takes for nothing when the line has the
+/// height that its font wants (`line-height: normal`), and about what fonts want then.
+const LINES: [(&str, &str); 2] = [("lh", "1.15em"), ("rlh", "1.15rem")];
 
 /// The units that are parts of a container's box, and what they are where there is none.
 const UNITS: [(&str, &str); 6] = [
@@ -604,11 +620,12 @@ pub(crate) fn readable(css: &str) -> Cow<'_, str> {
             }
         } else if b.is_ascii_digit()
             && !matches!(open.last(), Some(Block::Rules(_)))
-            && let Some((unit, or)) = UNITS.iter().find(|u| {
-                let digits = name.trim_end_matches(|c: char| c.is_ascii_alphabetic());
-                name.get(digits.len()..)
-                    .is_some_and(|n| n.eq_ignore_ascii_case(u.0))
-            })
+            && let digits = name.trim_end_matches(|c: char| c.is_ascii_alphabetic())
+            && let unit = name.get(digits.len()..).unwrap_or_default()
+            && let Some((unit, or)) = UNITS
+                .iter()
+                .chain(&LINES)
+                .find(|u| u.0.eq_ignore_ascii_case(unit))
         {
             // `-1.5` is not a name.
             let before = css.get(..at).unwrap_or_default();
@@ -617,7 +634,13 @@ pub(crate) fn readable(css: &str) -> Cow<'_, str> {
             let from = whole.len() - usize::from(sign);
             let number = css.get(from..end - unit.len()).unwrap_or_default();
             if from >= to.copied {
-                let text = format!("calc({number} * var({MARK}{unit},{or}))");
+                let text = if LINES.iter().any(|l| l.0 == *unit) {
+                    // Nothing of a line's height, but when that is nothing.
+                    let or = format!("clamp(0px,{or} - 1000{unit},{or})");
+                    format!("calc({number}{unit} + {number} * {or})")
+                } else {
+                    format!("calc({number} * var({MARK}{unit},{or}))")
+                };
                 to.put(from, end, &text);
             }
         }
@@ -888,7 +911,14 @@ pub fn accent(style: &ComputedValues) -> Option<style::color::AbsoluteColor> {
 }
 
 fn color(style: &ComputedValues, name: &str) -> Option<style::color::AbsoluteColor> {
-    let text = value(style, name)?;
+    let mut text = value(style, name)?;
+    // The first, where there are two.
+    let mut deep = 0;
+    let end = text.find(|c: char| {
+        deep += i32::from(c == '(') - i32::from(c == ')');
+        deep == 0 && c.is_whitespace()
+    });
+    text.truncate(end.unwrap_or(text.len()));
     let url = crate::script::nowhere();
     let context = style::parser::ParserContext::new(
         style::stylesheets::Origin::Author,
@@ -912,6 +942,13 @@ fn color(style: &ComputedValues, name: &str) -> Option<style::color::AbsoluteCol
 #[must_use]
 pub(crate) fn on_text(style: &ComputedValues) -> bool {
     value(style, ON_TEXT.name).is_some()
+}
+
+/// `scrollbar-color`: what the scrollbars of a box are drawn in. The second colour, that of
+/// what they run in, is for bars that have such a thing.
+#[must_use]
+pub fn bar_color(style: &ComputedValues) -> Option<style::color::AbsoluteColor> {
+    color(style, BAR_COLOR)
 }
 
 /// Whether a box that scrolls is to show no scrollbars (`scrollbar-width: none`).

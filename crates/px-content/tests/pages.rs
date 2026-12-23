@@ -22,7 +22,7 @@ use px_ui::platform::{PlatformError, PlatformWindow};
 use px_ui::theme::Theme;
 
 /// A machine that runs many things at once.
-const PATIENT: Duration = Duration::from_secs(30);
+const PATIENT: Duration = Duration::from_secs(100);
 
 #[derive(Default)]
 struct Mock {

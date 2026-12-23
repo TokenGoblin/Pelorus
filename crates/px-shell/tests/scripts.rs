@@ -243,6 +243,12 @@ impl Window {
         self.settle();
     }
 
+    fn press_and_let_go(&mut self, key: Key) {
+        self.s.handle(&mut Mock, Event::Key(KeyEvent::new(key)));
+        self.s.handle(&mut Mock, Event::KeyUp(KeyEvent::new(key)));
+        self.settle();
+    }
+
     fn key(&mut self, key: Key) {
         self.s.handle(&mut Mock, Event::Key(KeyEvent::new(key)));
         self.settle();
@@ -1994,4 +2000,43 @@ fn a_page_has_work_done_beside_it() {
          [object DedicatedWorkerGlobalScope],/w.js Array12 Uint8Array18 last 42 depdatafunction \
          Uncaught TypeError: oh Event SecurityError"
     );
+}
+
+/// A pop-up that a script gives the keyboard keeps it while the page changes around it, Tab
+/// goes on from there, and a press gives it to whatever is around that can have it.
+#[test]
+fn what_tab_does_not_stop_at_can_have_the_keyboard() {
+    let mut w = open(
+        &[(
+            "/",
+            "",
+            "<!doctype html><style>body{margin:0;font-size:0} body *{display:block;width:200px;height:30px;box-sizing:border-box;margin:0} section{height:auto!important}</style>\
+             <button id=a>a</button><b id=go>go</b>\
+             <section id=pop tabindex=-1><i id=i><u id=u>text</u></i><button id=c>c</button><a href=#c id=l>x</a></section><button id=d>d</button>\
+             <script>var said = [], n = 0;\
+             for (const t of ['focusin', 'focusout']) document.addEventListener(t, e => said.push(t.slice(5) + ' ' + e.target.id));\
+             go.onclick = () => { pop.focus(); document.body.append(document.createElement('input')); requestAnimationFrame(() => setTimeout(tell)) };\
+             tell = () => document.title = said.splice(0) + '|' + document.activeElement.id;\
+             onkeyup = tell; onclick = e => e.target.id == 'go' || tell();\
+             u.onpointerdown = e => { said.push('down'); n++ || e.preventDefault() };\
+             for (const t of ['mousedown', 'mouseup', 'pointerup']) u.addEventListener(t, () => said.push(t))\
+             </script>",
+        )],
+        "/",
+    );
+    w.click(20, 45);
+    assert_eq!(w.title(), "in pop|pop");
+    w.press_and_let_go(Key::Tab);
+    assert_eq!(w.title(), "out pop,in c|c");
+    // The mouse is not heard of where the pointer was taken, but it is as it was otherwise.
+    w.click(20, 75);
+    assert_eq!(w.title(), "down,out c,in pop,pointerup|pop");
+    w.click(20, 75);
+    assert_eq!(w.title(), "down,mousedown,pointerup,mouseup|pop");
+    w.press_and_let_go(Key::Tab);
+    assert_eq!(w.title(), "out pop,in c|c");
+    w.click(20, 135);
+    assert_eq!(w.title(), "out c,in l|l", "a link too");
+    w.click(20, 300);
+    assert_eq!(w.title(), "out l|");
 }

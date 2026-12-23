@@ -6,19 +6,19 @@
 //! [spec]: https://tc39.es/ecma262/#sec-for-in-iterator-objects
 
 use crate::{
-    Context, JsData, JsResult, JsString, JsValue, NativeFunction,
-    builtins::iterable::create_iter_result_object,
-    error::JsNativeError,
-    js_string,
-    object::{FunctionObjectBuilder, JsObject, internal_methods::InternalMethodPropertyContext},
+    Context, JsData, JsExpect, JsResult, JsString, JsValue,
+    object::{
+        JsObject, internal_methods::InternalMethodPropertyContext, shape::slot::SlotAttributes,
+    },
     property::PropertyKey,
 };
 use boa_gc::{Finalize, Trace};
 use rustc_hash::FxHashSet;
-use std::collections::VecDeque;
 
 /// The `ForInIterator` object represents an iteration over some specific object.
-/// It implements the iterator protocol.
+///
+/// No program ever sees it, so it has no `next` method: what goes through a loop calls
+/// [`ForInIterator::advance`].
 ///
 /// More information:
 ///  - [ECMAScript reference][spec]
@@ -26,113 +26,152 @@ use std::collections::VecDeque;
 /// [spec]: https://tc39.es/ecma262/#sec-for-in-iterator-objects
 #[derive(Debug, Clone, Finalize, Trace, JsData)]
 pub(crate) struct ForInIterator {
-    object: JsValue,
-    visited_keys: FxHashSet<JsString>,
-    remaining_keys: VecDeque<JsString>,
+    /// The object whose keys these are: the one that was asked for, or one above it.
+    object: JsObject,
+    /// Its keys, without those that were gone when it was their turn.
+    keys: Vec<Key>,
+    at: usize,
+    /// Where the shape of the object was when they were read, if every change of its keys
+    /// gives it another one.
+    shape: Option<usize>,
     object_was_visited: bool,
+    /// The keys of the objects below, once there is an object above that has any to compare.
+    visited: FxHashSet<JsString>,
+    /// Those of the objects below that are not in there yet.
+    below: Vec<Key>,
 }
 
-impl ForInIterator {
-    fn new(object: JsValue) -> Self {
-        Self {
-            object,
-            visited_keys: FxHashSet::default(),
-            remaining_keys: VecDeque::default(),
-            object_was_visited: false,
-        }
-    }
+/// The name of one, and whether it is enumerable where the object was one that says that
+/// beforehand.
+type Key = (JsString, Option<bool>);
 
+impl ForInIterator {
     /// `CreateForInIterator( object )`
     ///
     /// Creates a new iterator over the given object.
-    ///
-    /// Returns the iterator object and its `next` method as a pair,
-    /// avoiding the need to look up `next` through the prototype chain.
     ///
     /// More information:
     ///  - [ECMA reference][spec]
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-createforiniterator
-    pub(crate) fn create_for_in_iterator(
-        object: JsValue,
-        context: &Context,
-    ) -> (JsObject, JsValue) {
-        let iterator = JsObject::from_proto_and_data_with_shared_shape(
+    pub(crate) fn create_for_in_iterator(object: JsObject, context: &Context) -> JsObject {
+        JsObject::from_proto_and_data_with_shared_shape(
             context.root_shape(),
             context.intrinsics().constructors().iterator().prototype(),
-            Self::new(object),
+            Self {
+                object,
+                keys: Vec::new(),
+                at: 0,
+                shape: None,
+                object_was_visited: false,
+                visited: FxHashSet::default(),
+                below: Vec::new(),
+            },
         )
-        .upcast();
-
-        let next_method =
-            FunctionObjectBuilder::new(context.realm(), NativeFunction::from_fn_ptr(Self::next))
-                .name(js_string!("next"))
-                .length(0)
-                .build();
-
-        (iterator, next_method.into())
+        .upcast()
     }
 
-    /// %ForInIteratorPrototype%.next( )
-    ///
-    /// Gets the next result in the object.
+    /// Reads the keys of the object.
+    fn read_keys(&mut self, context: &mut Context) -> JsResult<()> {
+        self.object_was_visited = true;
+        let keys = &mut self.keys;
+        let mut named = true;
+        // One that is not enumerable hides those above.
+        let last = self.object.prototype().is_none();
+        let plain = self.object.each_own(false, |key, attributes, _| {
+            let enumerable = attributes.contains(SlotAttributes::ENUMERABLE);
+            if last && !enumerable {
+                return;
+            }
+            let name = match key {
+                PropertyKey::String(name) => name.clone(),
+                PropertyKey::Index(i) => {
+                    named = false;
+                    JsString::from(i.get())
+                }
+                PropertyKey::Symbol(_) => return,
+            };
+            keys.push((name, Some(enumerable)));
+        });
+        if plain {
+            let object = self.object.borrow();
+            let shape = &object.properties().shape;
+            self.shape = (named && shape.is_shared()).then(|| shape.to_addr_usize());
+            return Ok(());
+        }
+        self.shape = None;
+        let all = self
+            .object
+            .__own_property_keys__(&mut InternalMethodPropertyContext::new(context))?;
+        self.keys.extend(all.into_iter().filter_map(|key| {
+            let name = match key {
+                PropertyKey::String(name) => name,
+                PropertyKey::Index(i) => i.get().into(),
+                PropertyKey::Symbol(_) => return None,
+            };
+            Some((name, None))
+        }));
+        Ok(())
+    }
+
+    /// The next key, or `None` after the last.
     ///
     /// More information:
     ///  - [ECMA reference][spec]
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-%foriniteratorprototype%.next
-    pub(crate) fn next(this: &JsValue, _: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
-        let object = this.as_object();
-        let mut iterator = object
-            .as_ref()
-            .and_then(|o| o.downcast_mut::<Self>())
-            .ok_or_else(|| JsNativeError::typ().with_message("`this` is not a ForInIterator"))?;
-        let mut object = iterator.object.to_object(context)?;
+    pub(crate) fn advance(
+        iterator: &JsObject,
+        context: &mut Context,
+    ) -> JsResult<Option<JsValue>> {
+        let mut iterator = iterator
+            .downcast_mut::<Self>()
+            .js_expect("this is known to be one")?;
+        let this = &mut *iterator;
         loop {
-            if !iterator.object_was_visited {
-                let keys = object
-                    .__own_property_keys__(&mut InternalMethodPropertyContext::new(context))?;
-                for k in keys {
-                    match k {
-                        PropertyKey::String(ref k) => {
-                            iterator.remaining_keys.push_back(k.clone());
-                        }
-                        PropertyKey::Index(i) => {
-                            iterator.remaining_keys.push_back(i.get().into());
-                        }
-                        PropertyKey::Symbol(_) => {}
-                    }
+            if !this.object_was_visited {
+                this.read_keys(context)?;
+                // The keys below hide those that are here, if there are any.
+                let any = this.keys.iter().any(|k| k.1 != Some(false));
+                if any && !this.below.is_empty() {
+                    this.visited
+                        .extend(std::mem::take(&mut this.below).into_iter().map(|k| k.0));
                 }
-                iterator.object_was_visited = true;
             }
-            while let Some(r) = iterator.remaining_keys.pop_front() {
-                if !iterator.visited_keys.contains(&r)
-                    && let Some(desc) = object.__get_own_property__(
-                        &PropertyKey::from(r.clone()),
+            // Nothing was taken away as long as the shape is the same.
+            let same = this
+                .shape
+                .is_some_and(|s| s == this.object.borrow().properties().shape.to_addr_usize());
+            while let Some((name, enumerable)) = this.keys.get(this.at) {
+                let enumerable = if this.visited.contains(name) {
+                    this.at += 1;
+                    continue;
+                } else if same && let Some(enumerable) = *enumerable {
+                    enumerable
+                } else {
+                    let own = this.object.__get_own_property__(
+                        &PropertyKey::from(name.clone()),
                         &mut InternalMethodPropertyContext::new(context),
-                    )?
-                {
-                    iterator.visited_keys.insert(r.clone());
-                    if desc.expect_enumerable() {
-                        return Ok(create_iter_result_object(JsValue::new(r), false, context));
-                    }
+                    )?;
+                    let Some(own) = own else {
+                        this.keys.remove(this.at);
+                        continue;
+                    };
+                    own.expect_enumerable()
+                };
+                let name = enumerable.then(|| name.clone());
+                this.at += 1;
+                if let Some(name) = name {
+                    return Ok(Some(name.into()));
                 }
             }
-            let proto = object.prototype().clone();
-            match proto {
-                Some(o) => {
-                    object = o;
-                }
-                _ => {
-                    return Ok(create_iter_result_object(
-                        JsValue::undefined(),
-                        true,
-                        context,
-                    ));
-                }
-            }
-            iterator.object = JsValue::new(object.clone());
-            iterator.object_was_visited = false;
+            let Some(up) = this.object.prototype() else {
+                return Ok(None);
+            };
+            this.object = up;
+            this.object_was_visited = false;
+            this.below.append(&mut this.keys);
+            this.at = 0;
         }
     }
 }

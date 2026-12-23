@@ -13,13 +13,13 @@
 use super::css::Rule;
 use super::doc::{Doc, El};
 use super::fixed::Q;
-use super::geom::{Mat, p};
+use super::geom::{Mat, P, p};
 use super::paint::{Gradient, Kind, Layer, Spread};
 use super::path::{Poly, Seg, ellipse_segs, flatten, parse_path, rect_segs};
 use super::raster::{Edges, fill};
 use super::stroke::{StrokeStyle, dash, stroke};
-use super::style::{self, Paint, Style, numbers};
-use super::values::{Color, number_list, parse_fraction, parse_length, parse_transform};
+use super::style::{self, Clip, Paint, Style, numbers};
+use super::values::{Color, Len, number_list, parse_fraction, parse_length, parse_transform};
 use crate::DecodeError;
 use crate::limits::Budget;
 
@@ -294,7 +294,7 @@ impl<'a> Renderer<'a> {
         let drawn = self.draw(id, el, &inner, &mut sub);
         self.layers -= 1;
         let result = drawn.and_then(|()| {
-            if let Some(mask) = self.clip_mask(&style, &inner)? {
+            if let Some(mask) = self.clip_mask(el, &style, &inner)? {
                 sub.mask(&mask);
                 self.budget.release(mask.len());
             }
@@ -625,19 +625,88 @@ impl<'a> Renderer<'a> {
         })))
     }
 
+    /// The coverage mask of a `polygon()` on a shape. One on a group is not looked at.
+    fn polygon_mask(
+        &mut self,
+        el: &El,
+        (even_odd, points): (bool, &[[Len; 2]]),
+        env: &Env,
+    ) -> Result<Option<Vec<u8>>, DecodeError> {
+        let scale = env.ctm.max_scale();
+        let of = flatten(&geometry(&el.name, el, env.vp), scale, MAX_SHAPE_POINTS)?;
+        let Some((x, y, w, h)) = bbox(&of) else {
+            return Ok(None);
+        };
+        // The reference box is the one around the stroke (CSS Masking 1 section 5.1).
+        let st = &env.style;
+        let wide = match st.stroke {
+            Paint::None => Q::ZERO,
+            _ => st.stroke_width.resolve(diag(env.vp)),
+        };
+        let (x, y, w, h) = (x - wide.half(), y - wide.half(), w + wide, h + wide);
+        let corner = |[a, b]: &[Len; 2]| P {
+            x: x + a.resolve(w),
+            y: y + b.resolve(h),
+        };
+        let corners: Vec<P> = points.iter().map(corner).collect();
+        let mut edges = Edges::new(MAX_EDGES);
+        edges.add_poly(&corners, &env.ctm, false)?;
+        let mut mask = self.budget.zeroed(self.w * self.h)?;
+        let r = self.cover(&mut edges, even_odd, &mut mask);
+        if let Err(e) = r {
+            self.budget.release(mask.len());
+            return Err(e);
+        }
+        Ok(Some(mask))
+    }
+
+    /// Add what `edges` cover to a mask.
+    fn cover(
+        &mut self,
+        edges: &mut Edges,
+        even_odd: bool,
+        mask: &mut [u8],
+    ) -> Result<(), DecodeError> {
+        let w = self.w;
+        let add = |y: usize, x0: usize, cov: &[u8]| {
+            let start = (y * w) + x0;
+            if let Some(row) = mask.get_mut(start..start + cov.len()) {
+                for (d, c) in row.iter_mut().zip(cov) {
+                    let (a, b) = (u32::from(*d), u32::from(*c));
+                    *d = (a + b - super::paint::div255(a * b)).min(255) as u8;
+                }
+            }
+        };
+        fill(
+            edges,
+            even_odd,
+            self.w,
+            self.h,
+            &mut self.work,
+            MAX_WORK,
+            add,
+        )
+    }
+
     /// The coverage mask of the element's `clip-path`, if it names a usable
     /// `<clipPath>` in user-space units.
-    fn clip_mask(&mut self, st: &Style, env: &Env) -> Result<Option<Vec<u8>>, DecodeError> {
+    fn clip_mask(
+        &mut self,
+        el: &El,
+        st: &Style,
+        env: &Env,
+    ) -> Result<Option<Vec<u8>>, DecodeError> {
         let doc = self.doc;
-        let Some(cp) = st
-            .clip_path
-            .as_deref()
-            .and_then(|i| doc.by_id(i))
-            .and_then(|i| doc.get(i))
-            .filter(|e| {
-                e.name == "clipPath" && e.attr("clipPathUnits") != Some("objectBoundingBox")
-            })
-        else {
+        let named = match &st.clip_path {
+            Some(Clip::Named(id)) => id,
+            Some(Clip::Polygon { even_odd, points }) => {
+                return self.polygon_mask(el, (*even_odd, points), env);
+            }
+            None => return Ok(None),
+        };
+        let Some(cp) = doc.by_id(named).and_then(|i| doc.get(i)).filter(|e| {
+            e.name == "clipPath" && e.attr("clipPathUnits") != Some("objectBoundingBox")
+        }) else {
             return Ok(None);
         };
         let mut mask = self.budget.zeroed(self.w * self.h)?;
@@ -645,7 +714,6 @@ impl<'a> Renderer<'a> {
         if let Some(t) = cp.attr("transform").and_then(parse_transform) {
             base = base.mul(&t);
         }
-        let w = self.w;
         for &k in &cp.kids {
             let Some(kel) = doc.get(k).filter(|e| is_shape(&e.name)) else {
                 continue;
@@ -669,23 +737,7 @@ impl<'a> Renderer<'a> {
             for poly in &polys {
                 edges.add_poly(&poly.pts, &m, false)?;
             }
-            let r = fill(
-                &mut edges,
-                ks.clip_even_odd,
-                self.w,
-                self.h,
-                &mut self.work,
-                MAX_WORK,
-                |y, x0, cov| {
-                    let start = (y * w) + x0;
-                    if let Some(row) = mask.get_mut(start..start + cov.len()) {
-                        for (d, c) in row.iter_mut().zip(cov) {
-                            let (a, b) = (u32::from(*d), u32::from(*c));
-                            *d = (a + b - super::paint::div255(a * b)).min(255) as u8;
-                        }
-                    }
-                },
-            );
+            let r = self.cover(&mut edges, ks.clip_even_odd, &mut mask);
             if let Err(e) = r {
                 self.budget.release(mask.len());
                 return Err(e);

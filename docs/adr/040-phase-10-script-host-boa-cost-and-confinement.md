@@ -210,7 +210,8 @@ cannot be interrupted at all. So three layers, each needed:
    `terminated`.
 2. **Deadline, out of the engine.** A watchdog thread in the content process
    compares a heartbeat the JS thread bumps at every task and microtask boundary
-   with the clock. If no boundary passes for **10 seconds** (starting value) it
+   with the clock. If no boundary passes for **10 seconds** (starting value; a
+   minute since ADR 076) it
    calls `std::process::abort()`. A dead content process is routine to the broker
    (§4.3), and the tab shows "page unresponsive". The broker keeps its own
    per-request deadline as the backstop (already in `px-broker`). This is the

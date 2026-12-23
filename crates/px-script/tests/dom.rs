@@ -242,6 +242,22 @@ fn lists_are_live_or_not() {
     );
 }
 
+/// Whoever listens to scrolling on the whole page only wants to know, unless it says so.
+#[test]
+fn some_listeners_cannot_answer_unless_they_say_so() {
+    check(
+        "<div id=a></div>",
+        "(() => { let r = [], go = (t, kind, o) => { t.addEventListener(kind, e => e.preventDefault(), o); let e = new Event(kind, {cancelable: true}); r.push(t.dispatchEvent(e)); }; \
+         for (let t of [window, document, document.documentElement, document.body]) for (let k of ['wheel', 'touchstart', 'touchmove', 'mousewheel']) go(t, k); \
+         r.push('|'); go(a, 'wheel'); go(a, 'touchmove'); go(window, 'click'); go(document.createElement('body'), 'wheel'); r.push('|'); \
+         go(window, 'wheel', {passive: false}); go(document.createElement('p'), 'wheel', {passive: true}); return r.join(); })()",
+        &format!(
+            "{}|,false,false,false,false,|,false,true",
+            "true,".repeat(16)
+        ),
+    );
+}
+
 #[test]
 fn events_go_down_and_up() {
     let html = "<div id=a><p id=b>t</p></div>";

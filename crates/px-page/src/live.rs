@@ -15,6 +15,7 @@ use px_ipc::page::{CookieText, FromPage, Look, PageId, Scrolled};
 use px_layout::scroll::Positions;
 use px_websec::reference::percent_decode;
 
+use crate::ahead::Ahead;
 use crate::boards::Boards;
 use crate::forms::{At, Filling};
 use crate::frames::Frames;
@@ -91,6 +92,9 @@ pub(crate) struct Live {
     pub played: Vec<px_css::scripted::Scripted>,
     /// What they draw on its canvases.
     pub boards: Boards,
+    /// Who may be drawing it meanwhile, and which page that knows it as.
+    pub ahead: Ahead,
+    pub page: Option<PageId>,
 }
 
 /// Seconds on the clock of a page that was first shown then, or is now.

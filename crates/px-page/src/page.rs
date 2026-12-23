@@ -31,6 +31,7 @@ use px_paint::raster::Canvas;
 use px_paint::scene::{Bar, Place, Scene};
 use px_script::Stand;
 
+use crate::ahead::Glance;
 use crate::boxes::Kept;
 use crate::forms::Filling;
 use crate::frames::Framed;
@@ -159,7 +160,7 @@ pub struct Laid {
     pub(crate) kept: Kept,
     /// What it takes to show it, once it is asked for: a script may have a page laid out
     /// many times before anybody sees it.
-    drawn: OnceCell<Drawn>,
+    drawn: OnceCell<Arc<Drawn>>,
     images: px_paint::ImageSet,
     /// What Tab can stop at, if it is rendered.
     can_stop: Vec<px_dom::NodeId>,
@@ -170,12 +171,12 @@ pub struct Laid {
 }
 
 /// What a laid-out document looks like, and what is found in it by looking.
-#[derive(Default)]
-struct Drawn {
+#[derive(Clone, Default)]
+pub(crate) struct Drawn {
     scene: Scene,
     anchors: Vec<Anchor>,
     /// Where each node inside an `<a href>` leads.
-    links: HashMap<px_dom::NodeId, Rc<Link>>,
+    links: HashMap<px_dom::NodeId, Arc<Link>>,
     /// Where each thing Tab can stop at is on the unscrolled page.
     stops: HashMap<px_dom::NodeId, (Rect, SpaceId)>,
     /// Its text, for selecting, copying and finding.
@@ -575,9 +576,9 @@ pub(crate) fn common_target(arena: &px_dom::Arena) -> String {
 }
 
 /// Where every node at or under an `<a href>` leads: the nearest one's `href`.
-fn links_of(arena: &px_dom::Arena) -> HashMap<px_dom::NodeId, Rc<Link>> {
+fn links_of(arena: &px_dom::Arena) -> HashMap<px_dom::NodeId, Arc<Link>> {
     let common = common_target(arena);
-    let mut out: HashMap<px_dom::NodeId, Rc<Link>> = HashMap::new();
+    let mut out: HashMap<px_dom::NodeId, Arc<Link>> = HashMap::new();
     for id in arena.descendants(arena.document()) {
         let Some(node) = arena.get(id) else { continue };
         let own = node
@@ -585,7 +586,7 @@ fn links_of(arena: &px_dom::Arena) -> HashMap<px_dom::NodeId, Rc<Link>> {
             .filter(|q| &*q.local == "a")
             .and_then(|_| attr(node, "href"))
             .map(|href| {
-                Rc::new(Link {
+                Arc::new(Link {
                     href: href.to_owned(),
                     target: attr(node, "target").unwrap_or(&common).to_owned(),
                 })
@@ -977,7 +978,7 @@ fn image_tables(
         px_paint::svg::inline_images(
             arena,
             &|n| px_css::image_style::text_color(dom, n),
-            &|n, outermost| px_css::svg_style::declarations(dom, n, outermost),
+            &|n, place| px_css::svg_style::declarations(dom, n, place),
         )
     })
     .unwrap_or_default();
@@ -1028,6 +1029,7 @@ fn image_tables(
                     px_paint::Vector {
                         doc: doc.clone(),
                         color: [0, 0, 0, 255],
+                        inline: false,
                     },
                 );
             }
@@ -1114,6 +1116,15 @@ fn faces_of(
 }
 
 /// The size of the window's page area as layout measures it.
+/// Put a scrolling space at a position.
+fn put(tree: &px_layout::scroll::ScrollTree, space: SpaceId, to: (i32, i32), at: &mut Positions) {
+    if space == SpaceId::DOCUMENT {
+        at.document = to;
+    } else if let Some(b) = tree.scroller(space) {
+        at.boxes.insert(b.node, to);
+    }
+}
+
 fn view_size(w: i32, h: i32) -> LogicalSize {
     LogicalSize::new(px(w), px(h))
 }
@@ -1189,7 +1200,132 @@ impl Drawn {
     }
 }
 
+impl Drawn {
+    /// What is at a point of the page area.
+    pub(crate) fn node_at(
+        &self,
+        point: (i32, i32),
+        at: &Positions,
+        view: (i32, i32),
+    ) -> Option<px_dom::NodeId> {
+        Some(self.scene.hit(point, at, view_size(view.0, view.1))?.node)
+    }
+
+    /// Scroll by `(dx, dy)` px what is under a point: the innermost box there that the
+    /// reader can scroll further that way, and otherwise the page. Returns whether
+    /// anything moved.
+    pub(crate) fn scroll_under(
+        &self,
+        point: (i32, i32),
+        by: (i32, i32),
+        at: &mut Positions,
+        view: (i32, i32),
+    ) -> bool {
+        self.scroll_from(self.scroller_at(point, at, view), by, at, view)
+    }
+
+    /// The innermost thing that scrolls under a point: a box's content or the page.
+    #[must_use]
+    pub(crate) fn scroller_at(
+        &self,
+        point: (i32, i32),
+        at: &Positions,
+        view: (i32, i32),
+    ) -> SpaceId {
+        let tree = self.scene.scroll();
+        self.scene
+            .hit(point, at, view_size(view.0, view.1))
+            .and_then(|h| {
+                // On the box itself (its border, its background) counts as in it.
+                let own = (0..tree.spaces().len()).find_map(|i| match tree.nth(i) {
+                    Some((id, Moves::Scroller(b))) if b.node == h.node => Some(id),
+                    _ => None,
+                });
+                own.or_else(|| tree.scrolls_with(h.space))
+            })
+            .unwrap_or(SpaceId::DOCUMENT)
+    }
+
+    /// As [`Laid::scroll_under`], starting from a scrolling space and going outwards.
+    pub(crate) fn scroll_from(
+        &self,
+        from: SpaceId,
+        (dx, dy): (i32, i32),
+        at: &mut Positions,
+        view: (i32, i32),
+    ) -> bool {
+        let size = view_size(view.0, view.1);
+        let tree = self.scene.scroll();
+        let mut next = Some(from);
+        // Something fixed has nothing outside it that scrolls: the page does.
+        let mut page = from == SpaceId::DOCUMENT;
+        loop {
+            let space = match next {
+                Some(s) => s,
+                None if !page => SpaceId::DOCUMENT,
+                None => return false,
+            };
+            page |= space == SpaceId::DOCUMENT;
+            let hand = tree.by_hand(space);
+            let limit = tree.limit(space, size);
+            let now = tree.position(space, at, size);
+            let go = (
+                if hand.0 {
+                    now.0.saturating_add(dx).clamp(0, limit.0)
+                } else {
+                    now.0
+                },
+                if hand.1 {
+                    now.1.saturating_add(dy).clamp(0, limit.1)
+                } else {
+                    now.1
+                },
+            );
+            if go != now {
+                put(tree, space, go, at);
+                return true;
+            }
+            next = tree.outside(space);
+        }
+    }
+}
+
+impl Glance {
+    /// The page as it was last painted, scrolled to `at`. `None` when a frame comes into
+    /// sight, where there is another page.
+    pub(crate) fn picture(&self, at: &Positions) -> Option<Canvas> {
+        let size = (
+            u32::from(self.look.size.0.max(1)),
+            u32::from(self.look.size.1.max(1)),
+        );
+        let marks = Marks {
+            chosen: self.chosen,
+            finding: None,
+        };
+        let mut framed = false;
+        let list = self.drawn.scene.draw(
+            at,
+            view_size(size.0 as i32, size.1 as i32),
+            &mut |list, place| match place {
+                Place::Control(slot) => self.filling.draw(list, slot, self.look.active),
+                Place::Frame(slot) => {
+                    framed |= !px_paint::frame::shown(list, slot, size).seen.is_empty();
+                }
+                Place::Line(line, d) => marks.draw(list, &self.drawn.text, line, d),
+            },
+        );
+        let canvas = px_paint::raster::rasterize_with(&list, size.0, size.1, &LayoutFonts);
+        canvas.ok().filter(|_| !framed)
+    }
+}
+
 impl Laid {
+    /// What it looks like, for whoever draws it while a script runs.
+    pub(crate) fn shared(&self) -> Arc<Drawn> {
+        self.drawn();
+        self.drawn.get().map(Arc::clone).unwrap_or_default()
+    }
+
     fn drawn(&self) -> &Drawn {
         self.drawn.get_or_init(|| {
             let fonts = self.kept.fonts.clone();
@@ -1198,6 +1334,7 @@ impl Laid {
             }))
             // A page that cannot be drawn shows nothing.
             .unwrap_or_default()
+            .into()
         })
     }
 
@@ -1231,7 +1368,8 @@ impl Laid {
             return false;
         }
         let elements = self.images.elements.values_mut();
-        let drawn = self.drawn.get_mut().map(|d| &mut d.scene.list.images);
+        let drawn = self.drawn.get_mut();
+        let drawn = drawn.map(|d| &mut Arc::make_mut(d).scene.list.images);
         for shown in elements.chain(drawn.into_iter().flatten()) {
             if Arc::ptr_eq(shown, had) {
                 *shown = Arc::clone(now);
@@ -1310,7 +1448,7 @@ impl Laid {
     /// Where the link around `node` leads.
     #[must_use]
     pub fn link(&self, node: px_dom::NodeId) -> Option<&Link> {
-        self.drawn().links.get(&node).map(Rc::as_ref)
+        self.drawn().links.get(&node).map(Arc::as_ref)
     }
 
     /// Whether Tab can stop at `node`: there is something of it to see.
@@ -1584,68 +1722,24 @@ impl Laid {
         at: &mut Positions,
         view: (i32, i32),
     ) -> bool {
-        self.scroll_from(self.scroller_at(point, at, view), by, at, view)
+        self.drawn().scroll_under(point, by, at, view)
     }
 
     /// The innermost thing that scrolls under a point: a box's content or the page.
     #[must_use]
     pub fn scroller_at(&self, point: (i32, i32), at: &Positions, view: (i32, i32)) -> SpaceId {
-        let tree = self.moves();
-        self.drawn()
-            .scene
-            .hit(point, at, view_size(view.0, view.1))
-            .and_then(|h| {
-                // On the box itself (its border, its background) counts as in it.
-                let own = (0..tree.spaces().len()).find_map(|i| match tree.nth(i) {
-                    Some((id, Moves::Scroller(b))) if b.node == h.node => Some(id),
-                    _ => None,
-                });
-                own.or_else(|| tree.scrolls_with(h.space))
-            })
-            .unwrap_or(SpaceId::DOCUMENT)
+        self.drawn().scroller_at(point, at, view)
     }
 
     /// As [`Laid::scroll_under`], starting from a scrolling space and going outwards.
     pub fn scroll_from(
         &self,
         from: SpaceId,
-        (dx, dy): (i32, i32),
+        by: (i32, i32),
         at: &mut Positions,
         view: (i32, i32),
     ) -> bool {
-        let size = view_size(view.0, view.1);
-        let tree = self.moves();
-        let mut next = Some(from);
-        // Something fixed has nothing outside it that scrolls: the page does.
-        let mut page = from == SpaceId::DOCUMENT;
-        loop {
-            let space = match next {
-                Some(s) => s,
-                None if !page => SpaceId::DOCUMENT,
-                None => return false,
-            };
-            page |= space == SpaceId::DOCUMENT;
-            let hand = tree.by_hand(space);
-            let limit = tree.limit(space, size);
-            let now = tree.position(space, at, size);
-            let go = (
-                if hand.0 {
-                    now.0.saturating_add(dx).clamp(0, limit.0)
-                } else {
-                    now.0
-                },
-                if hand.1 {
-                    now.1.saturating_add(dy).clamp(0, limit.1)
-                } else {
-                    now.1
-                },
-            );
-            if go != now {
-                self.put(space, go, at);
-                return true;
-            }
-            next = tree.outside(space);
-        }
+        self.drawn().scroll_from(from, by, at, view)
     }
 
     /// The box whose content a scrolling space is; none for the page.
@@ -1787,11 +1881,7 @@ impl Laid {
 
     /// Put a scrolling space at a position.
     pub fn put(&self, space: SpaceId, to: (i32, i32), at: &mut Positions) {
-        if space == SpaceId::DOCUMENT {
-            at.document = to;
-        } else if let Some(b) = self.moves().scroller(space) {
-            at.boxes.insert(b.node, to);
-        }
+        put(self.moves(), space, to, at);
     }
 
     /// The scroll position of a scrolling space.

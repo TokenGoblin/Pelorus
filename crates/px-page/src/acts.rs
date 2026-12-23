@@ -40,6 +40,8 @@ pub(crate) struct Acts {
     last: Option<(P, Instant, u32)>,
     /// A script answered for the last key, so the text that comes of it goes nowhere.
     quiet: bool,
+    /// The page took the press as the pointer's, and is told of no mouse until it is over.
+    muted: bool,
     /// Where the page was last told that the pointer is.
     told_at: Option<(f64, f64)>,
     scroll: Positions,
@@ -661,6 +663,11 @@ impl View {
         let Some(node) = now else { return true };
         let mut left = true;
         for interface in ["PointerEvent", "MouseEvent"] {
+            // A page that took a press as the pointer's hears nothing of it as a mouse's.
+            if interface == "MouseEvent" && self.acts.muted {
+                left = true;
+                continue;
+            }
             let name = if interface == "PointerEvent" {
                 "pointer"
             } else {
@@ -679,6 +686,12 @@ impl View {
             }
             // Only the mouse event's answer counts.
             left = self.with_scripts(|h| h.fire(Target::Node(node), &e)) != Some(false);
+            if kind == Pointer::Down && interface == "PointerEvent" {
+                self.acts.muted = !left;
+            }
+        }
+        if kind == Pointer::Up {
+            self.acts.muted = false;
         }
         self.acts.told_at = Some(self.in_page(point));
         left || kind != Pointer::Down

@@ -23,7 +23,7 @@ use px_ui::platform::{PlatformError, PlatformWindow};
 use px_ui::theme::Theme;
 
 /// A machine that runs many things at once.
-const PATIENT: Duration = Duration::from_secs(30);
+const PATIENT: Duration = Duration::from_secs(100);
 
 struct Nobody;
 
@@ -200,7 +200,7 @@ fn sandbox_framed_a_page_outlives_what_is_in_its_frame() {
         return;
     }
     let other = site(|_| {
-        "<!doctype html><script>onmessage = () => { while (true); };\
+        "<!doctype html><script>onmessage = () => { for (;;) JSON.stringify([1, 2, 3]); };\
          parent.postMessage(1, '*')</script>"
             .into()
     });

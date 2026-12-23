@@ -644,6 +644,17 @@ pub enum ToPage {
         /// What.
         input: Input,
     },
+    /// The reader turned the wheel by so many pixels across and down, at a point, while the
+    /// page keeps the window waiting. It is said again as [`Input::Wheel`] in its turn: this
+    /// is so that the page can be shown further down while its script goes on.
+    Ahead {
+        /// The page.
+        page: PageId,
+        /// Where the pointer is.
+        point: (i32, i32),
+        /// How far.
+        by: (i32, i32),
+    },
     /// Look for this in it.
     Find {
         /// The page.
@@ -1300,6 +1311,7 @@ impl ToPage {
             | Self::HadItsTurn { page, .. }
             | Self::Sleep { page, .. }
             | Self::Input { page, .. }
+            | Self::Ahead { page, .. }
             | Self::Find { page, .. }
             | Self::FindStep { page, .. }
             | Self::FindEnd { page, .. }

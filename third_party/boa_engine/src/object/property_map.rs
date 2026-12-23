@@ -741,6 +741,16 @@ impl PropertyMap {
         }
     }
 
+    /// How many elements there are, when they are one after the other from the first.
+    pub(crate) fn dense_len(&self) -> Option<usize> {
+        match &self.indexed_properties {
+            IndexedProperties::DenseI32(p) => Some(p.len()),
+            IndexedProperties::DenseF64(p) => Some(p.len()),
+            IndexedProperties::DenseElement(p) => Some(p.len()),
+            IndexedProperties::SparseProperty(_) | IndexedProperties::SparseElement(_) => None,
+        }
+    }
+
     pub(crate) fn set_dense_property(&mut self, index: u32, value: &JsValue) -> bool {
         let index = index as usize;
 

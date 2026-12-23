@@ -112,3 +112,28 @@ fn computed_color_comes_from_the_author_stylesheet() {
         );
     }
 }
+
+/// `lh` is the height of a line, also when that is for the font to say, which stylo takes for
+/// nothing.
+#[test]
+fn a_line_has_a_height_when_its_font_says_it() {
+    let height = |css: &str| {
+        let (arena, engine, root, _) = style("<html><body><p>a", css);
+        let p = arena
+            .descendants(arena.document())
+            .find(|n| arena.get(*n).is_some_and(|n| n.is_html("p")))
+            .expect("a paragraph");
+        engine.computed(&arena, &root, p, "height")
+    };
+    assert_eq!(
+        height("p{line-height:30px;height:2lh}"),
+        height("p{height:60px}")
+    );
+    assert_eq!(
+        height("p{line-height:1;height:1lh}"),
+        height("p{height:16px}")
+    );
+    assert_eq!(height("p{height:1lh}"), height("p{height:1.15em}"));
+    assert_eq!(height("p{height:-1.5lh}"), height("p{height:0}"));
+    assert_eq!(height("p{height:1rlh}"), height("p{height:1.15rem}"));
+}

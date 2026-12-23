@@ -36,7 +36,7 @@ pub struct Style {
     // Not inherited.
     pub opacity: Q,
     pub display: bool,
-    pub clip_path: Option<String>,
+    pub clip_path: Option<Clip>,
     pub stop_color: Color,
     pub stop_opacity: Q,
 }
@@ -134,6 +134,41 @@ fn parse_paint(v: &str) -> Option<Paint> {
         };
     }
     parse_color(t).map(Paint::Color)
+}
+
+/// What a `clip-path` says.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Clip {
+    /// The `<clipPath>` with this id.
+    Named(String),
+    /// `polygon()`, in the box around the shape and its stroke.
+    Polygon {
+        even_odd: bool,
+        points: Vec<[Len; 2]>,
+    },
+}
+
+/// The most corners of a `polygon()`.
+const MAX_CORNERS: usize = 1024;
+
+/// `polygon([evenodd | nonzero,]? <x> <y>, ...)`.
+fn polygon(v: &str) -> Option<Clip> {
+    let inner = v.trim().strip_prefix("polygon(")?;
+    let mut all = inner.get(..inner.find(')')?)?.split(',').peekable();
+    let rule = all.next_if(|t| matches!(t.trim(), "evenodd" | "nonzero"));
+    let point = |t: &str| {
+        let mut parts = t.split_whitespace().map(parse_length);
+        let point = [parts.next()??, parts.next()??];
+        parts.next().is_none().then_some(point)
+    };
+    let points = all
+        .map(point)
+        .take(MAX_CORNERS)
+        .collect::<Option<Vec<_>>>()?;
+    Some(Clip::Polygon {
+        even_odd: rule.is_some_and(|r| r.trim() == "evenodd"),
+        points,
+    })
 }
 
 fn clip_ref(v: &str) -> Option<String> {
@@ -237,7 +272,7 @@ pub fn apply(s: &mut Style, name: &str, value: &str) {
         }
         "visibility" => s.visible = v == "visible" || v == "inherit",
         "display" => s.display = v != "none",
-        "clip-path" => s.clip_path = clip_ref(v),
+        "clip-path" => s.clip_path = clip_ref(v).map(Clip::Named).or_else(|| polygon(v)),
         "stop-color" => {
             if let Some(c) = parse_color(v) {
                 s.stop_color = c;
@@ -352,6 +387,18 @@ mod tests {
         );
         assert_eq!(parse_paint("garbage"), None);
         assert_eq!(clip_ref("url(#c)"), Some("c".into()));
+        assert!(matches!(
+            polygon("polygon(evenodd, 0 0, 50% 0px, 50% 100%)"),
+            Some(Clip::Polygon { even_odd: true, points }) if points.len() == 3
+        ));
+        for bad in [
+            "polygon(0)",
+            "polygon(0 0 0, 1 1 1)",
+            "polygon(0 0",
+            "circle(1px)",
+        ] {
+            assert_eq!(polygon(bad), None, "{bad}");
+        }
         assert_eq!(clip_ref("url(file:///etc/passwd)"), None);
     }
 }

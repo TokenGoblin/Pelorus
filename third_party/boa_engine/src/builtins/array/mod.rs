@@ -863,6 +863,12 @@ impl Array {
     ) -> JsResult<JsValue> {
         // 1. Let O be ? ToObject(this value).
         let o = this.to_object(context)?;
+        // An ordinary array with nothing about it that `Set` could trip over.
+        if let [element] = args
+            && let Some(len) = append_to_dense(&o, None, element, context)
+        {
+            return Ok(len.into());
+        }
         // 2. Let len be ? LengthOfArrayLike(O).
         let mut len = o.length_of_array_like(context)?;
         // 3. Let argCount be the number of elements in items.
@@ -3434,6 +3440,60 @@ pub(crate) fn find_via_predicate(
 
     // 5. Return the Record { [[Index]]: -1𝔽, [[Value]]: undefined }
     Ok((JsValue::new(-1), JsValue::undefined()))
+}
+
+/// Puts `value` after the last element of an array that is as `[]` makes it, the way
+/// `Set(array, length, value)` does. Returns the new length, or nothing, with nothing done,
+/// when that is not as simple as it seems: when the array is not dense, has properties of its
+/// own or another prototype, may not grow, or when somebody gave a prototype elements. With
+/// `at` it is also nothing unless that is where the value goes.
+pub(crate) fn append_to_dense(
+    array: &JsObject,
+    at: Option<u32>,
+    value: &JsValue,
+    context: &Context,
+) -> Option<u32> {
+    if !array.is_array() {
+        return None;
+    }
+    let intrinsics = context.intrinsics();
+    let mut own = array.borrow_mut();
+    let template = intrinsics.templates().array().shape().to_addr_usize();
+    if !own.extensible || own.properties().shape.to_addr_usize() != template {
+        return None;
+    }
+    let old = u32::try_from(own.properties().storage[0].as_i32()?).ok()?;
+    let len = old.checked_add(1).filter(|len| i32::try_from(*len).is_ok())?;
+    if at.is_some_and(|at| at != old) || own.properties().dense_len() != Some(old as usize) {
+        return None;
+    }
+    // What comes of a write to an element that is not there is for the prototypes to say.
+    let constructors = intrinsics.constructors();
+    let (first, second) = (
+        constructors.array().prototype(),
+        constructors.object().prototype(),
+    );
+    if JsObject::equals(array, &first) {
+        return None;
+    }
+    let plain = |o: &JsObject, next: Option<&JsObject>| {
+        let o = o.borrow();
+        let same = match (o.prototype(), next) {
+            (Some(p), Some(next)) => JsObject::equals(&p, next),
+            (None, None) => true,
+            _ => false,
+        };
+        same && o.properties().dense_len() == Some(0)
+    };
+    if !plain(&first, Some(&second)) || !plain(&second, None) {
+        return None;
+    }
+    let properties = own.properties_mut();
+    if !properties.indexed_properties.push_dense(value) {
+        return None;
+    }
+    properties.storage[0] = JsValue::new(len);
+    Some(len)
 }
 
 /// Define an own property for an array exotic object.

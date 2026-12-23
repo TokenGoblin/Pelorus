@@ -25,7 +25,7 @@ fn pictures(html: &str) -> Vec<Inline> {
         inline_images(
             &arena,
             &|n| px_css::image_style::text_color(dom, n),
-            &|n, outermost| px_css::svg_style::declarations(dom, n, outermost),
+            &|n, place| px_css::svg_style::declarations(dom, n, place),
         )
     })
     .expect("a tree")
@@ -146,4 +146,72 @@ fn an_attribute_is_one_declaration() {
     assert_eq!(middle(&page("", odd)), [0, 0, 0, 255]);
     let text = "<rect fill='red}*{fill:red' width=10 height=10 />";
     assert_eq!(middle(&page("", text)), [0, 0, 0, 255]);
+}
+
+/// The colours at these places of the first picture, drawn 10 by 10.
+fn at(html: &str, places: &[(usize, usize)]) -> Vec<[u8; 4]> {
+    let all = pictures(html);
+    let v = &all.first().expect("a picture").vector;
+    let limits = px_image::Limits::DEFAULT;
+    let img = v
+        .doc
+        .render_on_page(10, 10, 100, v.color, &limits)
+        .expect("drawn");
+    let one = |&(x, y): &(usize, usize)| {
+        let i = (y * 10 + x) * 4;
+        img.rgba[i..i + 4].try_into().expect("four")
+    };
+    places.iter().map(one).collect()
+}
+
+/// Shops have one drawing of a star and colour it where it is used.
+#[test]
+fn a_symbol_has_the_variables_of_the_place_where_it_is_used() {
+    let one = |css: &str, say: &str| {
+        let html = format!(
+            "<style>{css}</style><svg class=i viewBox='0 0 10 10'><use href='#s' class=u /></svg>\
+             <svg><symbol id=s viewBox='0 0 10 10'><path {say} d='M0 0H10V10H0Z'/></symbol></svg>"
+        );
+        at(&html, &[(5, 5)])[0]
+    };
+    let fill = "fill='var(--c, red)'";
+    assert_eq!(one("", fill), RED);
+    assert_eq!(one(".i{--c:green}", fill), GREEN);
+    assert_eq!(one(".u{--c:green}", fill), GREEN);
+    assert_eq!(one(".i{--c:var(--d);--d:green}", fill), GREEN);
+    assert_eq!(one(".i{--c:green}", "style='x:y;fill:var(--c)'"), GREEN);
+    assert_eq!(
+        one(".i{--d:green}", "fill='var(--c, var(--d, red))'"),
+        GREEN
+    );
+    assert_eq!(one(".i{--c:green}path{fill:red}", "fill=blue"), RED);
+}
+
+/// Without a `viewBox` nothing is stretched: a percentage is one of the box it has.
+#[test]
+fn one_without_a_view_box_is_as_large_as_its_box() {
+    let all = [(1, 1), (8, 1), (1, 8), (8, 8)];
+    let html = "<svg><rect fill=red width=5 height='50%' /></svg>";
+    assert_eq!(at(html, &all), [RED, NONE, NONE, NONE]);
+    let html = "<svg><use href='#s'/></svg><svg><symbol id=s viewBox='0 0 2 2'>\
+                <path fill=red d='M0 0H1V1H2V2H1V1H0Z'/></symbol></svg>";
+    assert_eq!(at(html, &all), [RED, NONE, NONE, RED]);
+}
+
+#[test]
+fn a_shape_can_be_cut_by_a_polygon() {
+    let all = [(1, 5), (8, 5)];
+    let cut = |clip: &str| {
+        let html = format!(
+            "<svg viewBox='0 0 10 10'><path fill=red clip-path='{clip}' d='M0 0H10V10H0Z'/></svg>"
+        );
+        at(&html, &all)
+    };
+    assert_eq!(cut("none"), [RED, RED]);
+    let half = "polygon(0 0, 50% 0, 50% 100%, 0 100%)";
+    assert_eq!(cut(half), [RED, NONE]);
+    assert_eq!(
+        cut("polygon(5px 0, 10px 0, 10px 10px, 5px 10px)"),
+        [NONE, RED]
+    );
 }

@@ -166,6 +166,25 @@ impl Pages for Remote {
                 return;
             }
         }
+        // One that does not answer yet can be shown scrolled all the same.
+        if let ToPage::Input {
+            page,
+            input: Input::Wheel(point, by, mods),
+        } = &message
+            && let Some(p) = self.processes.get_mut(i)
+            && p.ticks.0 != p.ticks.1
+        {
+            let by = if mods.shift && by.0 == 0 {
+                (by.1, 0)
+            } else {
+                *by
+            };
+            p.process.tell(&ToPage::Ahead {
+                page: *page,
+                point: *point,
+                by,
+            });
+        }
         if let Some(p) = self.processes.get_mut(i)
             && !p.outbox.back_mut().is_some_and(|last| join(last, &message))
         {

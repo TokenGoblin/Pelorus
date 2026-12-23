@@ -601,6 +601,7 @@ fn svg_page(svg: &str, css: &str, w: u32, h: u32) -> (DisplayList, Canvas) {
         px_paint::Vector {
             doc: Arc::new(doc),
             color: [0, 0, 0, 255],
+            inline: false,
         },
     );
     let sizes = BTreeMap::from([(n, (iw, ih))]);

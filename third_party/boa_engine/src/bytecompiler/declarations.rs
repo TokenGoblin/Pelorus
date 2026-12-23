@@ -1043,6 +1043,17 @@ impl ByteCompiler<'_> {
         // 26. Else,
         //    a. Perform ? IteratorBindingInitialization of formals with arguments iteratorRecord and env.
         for (i, parameter) in formals.as_ref().iter().enumerate() {
+            // One with nothing special about it goes to its place at once.
+            if !parameter.is_rest_param()
+                && parameter.variable().init().is_none()
+                && let Binding::Identifier(ident) = parameter.variable().binding()
+            {
+                let name = ident.to_js_string(self.interner());
+                if let Some(place) = self.own_register(name) {
+                    self.bytecode.emit_get_argument((i as u32).into(), place);
+                    continue;
+                }
+            }
             let value = self.register_allocator.alloc();
             if parameter.is_rest_param() {
                 self.bytecode.emit_rest_parameter_init(value.variable());

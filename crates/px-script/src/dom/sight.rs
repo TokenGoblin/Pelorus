@@ -501,6 +501,12 @@ fn tell(
 }
 
 impl Host {
+    /// Whether a script may answer for an event of this kind, so that what it would do
+    /// waits for it.
+    pub fn may_stop(&self, kind: &str) -> bool {
+        self.page().is_some_and(|p| p.borrow().may_stop(kind))
+    }
+
     /// Whether the page watches where any box is.
     pub fn watches_boxes(&self) -> bool {
         self.page()

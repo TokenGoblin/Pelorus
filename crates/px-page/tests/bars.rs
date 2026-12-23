@@ -32,3 +32,25 @@ fn a_box_can_do_without_its_scrollbars() {
     let css = ".a::-webkit-scrollbar{display:none}.a{scrollbar-width:thin}";
     assert_eq!(bars(css), 1);
 }
+
+#[test]
+fn a_page_says_what_they_are_drawn_in() {
+    let color = |css: &str| {
+        let page = format!(
+            "<!doctype html><style>body{{margin:0}}div{{overflow:auto;width:100px;height:100px}}\
+             p{{width:900px}}{css}</style><div class=a><p>text</div>"
+        );
+        let laid = layout(&page, &Resources::default(), 400, 400).expect("laid out");
+        let none = px_layout::scroll::Positions::default();
+        let bar = laid.bar_at((5, 96), &none, (400, 400)).expect("a bar");
+        let c = bar.color;
+        [c.r, c.g, c.b, c.a]
+    };
+    let ours = color("");
+    assert_eq!(color(".a{scrollbar-color:auto}"), ours);
+    assert_eq!(color(".a{scrollbar-color:red blue}"), [255, 0, 0, 255]);
+    assert_eq!(color("body{scrollbar-color:red blue}"), [255, 0, 0, 255]);
+    // One that is not seen can still be taken hold of.
+    let clear = "body{--t:rgba(0, 0, 0, 0)}.a{scrollbar-color:var(--t) var(--t)}";
+    assert_eq!(color(clear), [0; 4]);
+}

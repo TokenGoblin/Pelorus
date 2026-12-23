@@ -336,7 +336,7 @@ pub(crate) fn native_function_call(
     let args = context
         .vm
         .stack
-        .calling_convention_pop_arguments(argument_count);
+        .lend_arguments(argument_count);
     let _func = context.vm.stack.pop();
     let this = context.vm.stack.pop();
 

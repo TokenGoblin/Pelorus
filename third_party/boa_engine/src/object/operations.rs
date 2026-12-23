@@ -1,7 +1,9 @@
 use super::internal_methods::InternalMethodPropertyContext;
 use crate::js_error;
 use crate::value::JsVariant;
+use crate::object::shape::slot::SlotAttributes;
 use crate::{
+    JsString,
     Context, JsExpect, JsResult, JsSymbol, JsValue,
     builtins::{
         Array, Proxy,
@@ -394,6 +396,9 @@ impl JsObject {
         K: Into<PropertyKey>,
     {
         let key = key.into();
+        if let Some(has) = self.has_own_plainly(&key) {
+            return Ok(has);
+        }
         // 1. Assert: Type(O) is Object.
         // 2. Assert: IsPropertyKey(P) is true.
         // 3. Let desc be ? O.[[GetOwnProperty]](P).
@@ -733,6 +738,31 @@ impl JsObject {
         kind: PropertyNameKind,
         context: &mut Context,
     ) -> JsResult<Vec<JsValue>> {
+        let name = |key: &PropertyKey| match key {
+            PropertyKey::String(s) => JsValue::from(s.clone()),
+            PropertyKey::Index(i) => JsString::from(i.get().to_string()).into(),
+            PropertyKey::Symbol(s) => s.clone().into(),
+        };
+        if matches!(kind, PropertyNameKind::Key) {
+            let mut names = Vec::new();
+            let plain = self.each_own(false, |key, attributes, _| {
+                if attributes.contains(SlotAttributes::ENUMERABLE) {
+                    names.push(name(key));
+                }
+            });
+            if plain {
+                return Ok(names);
+            }
+        } else if let Some(entries) = self.plain_entries(false) {
+            let each = entries.into_iter().map(|(key, value)| match kind {
+                PropertyNameKind::KeyAndValue => {
+                    Array::create_array_from_list([name(&key), value], context).into()
+                }
+                _ => value,
+            });
+            return Ok(each.collect());
+        }
+
         // 1. Assert: Type(O) is Object.
         // 2. Let ownKeys be ? O.[[OwnPropertyKeys]]().
         let own_keys =
@@ -911,6 +941,18 @@ impl JsObject {
         // 5. Let keys be ? from.[[OwnPropertyKeys]]().
         // 6. For each element nextKey of keys, do
         let excluded_keys: Vec<PropertyKey> = excluded_keys.into_iter().map(Into::into).collect();
+        if excluded_keys.is_empty() && self.become_like(&from) {
+            return Ok(());
+        }
+        if let Some(entries) = from.plain_entries(true) {
+            for (key, value) in entries {
+                if !excluded_keys.contains(&key) && !self.create_plainly(&key, &value) {
+                    self.create_data_property_or_throw(key, value, context)
+                        .expect("CreateDataPropertyOrThrow should never complete abruptly here");
+                }
+            }
+            return Ok(());
+        }
         for key in from.__own_property_keys__(context)? {
             // a. Let excluded be false.
             let mut excluded = false;

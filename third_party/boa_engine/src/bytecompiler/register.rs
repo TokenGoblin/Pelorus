@@ -149,3 +149,9 @@ impl RegisterAllocator {
         self.registers.len() as u32
     }
 }
+
+impl From<&Register> for RegisterOperand {
+    fn from(register: &Register) -> Self {
+        register.variable()
+    }
+}

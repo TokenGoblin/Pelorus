@@ -637,6 +637,33 @@ impl Context {
         }
     }
 
+    /// The value of a binding that is where it was when the program was compiled, which is
+    /// nearly every one.
+    ///
+    /// `None` says nothing about the binding: ask [`Self::find_runtime_binding`] for its place.
+    #[inline]
+    pub(crate) fn binding_in_place(&self, index: usize) -> Option<JsValue> {
+        let frame = self.vm.frame();
+        let locator = &frame.code_block.bindings[index];
+        let global = frame.realm.environment();
+        let current = frame.environments.current_declarative_ref(global)?;
+        if current.with() || current.poisoned() {
+            return None;
+        }
+        match locator.scope() {
+            BindingLocatorScope::GlobalObject => None,
+            BindingLocatorScope::GlobalDeclarative => global.get(locator.binding_index()),
+            BindingLocatorScope::Stack(at) => match self.environment_expect(at) {
+                Environment::Declarative(env)
+                    if !env.is_deleted_binding(locator.binding_index()) =>
+                {
+                    env.get(locator.binding_index())
+                }
+                _ => None,
+            },
+        }
+    }
+
     /// Get the value of a binding.
     ///
     /// # Panics

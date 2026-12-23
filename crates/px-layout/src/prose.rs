@@ -13,9 +13,9 @@
 //! [`Piece`]s are what can be shown of it: the part of one line that is one stretch of
 //! the string, with the place of each character on it.
 
-use std::cell::OnceCell;
 use std::collections::BTreeMap;
 use std::ops::Range;
+use std::sync::OnceLock;
 
 use px_dom::{Arena, NodeId};
 
@@ -168,7 +168,7 @@ pub struct PageText {
     text: String,
     pieces: Vec<Piece>,
     lines: BTreeMap<FragmentId, Vec<usize>>,
-    folded: OnceCell<Folded>,
+    folded: OnceLock<Folded>,
 }
 
 /// The text as it is searched: lower case, any white space one space. With the byte of
