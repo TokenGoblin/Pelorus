@@ -1417,6 +1417,9 @@ fn lay_out(
 
                     // The child margins hoisted out of this box and into its own.
                     let mut hoisted_top = Au(0);
+                    // Whether the margin that is waiting is one of an empty box that
+                    // was moved down past floats.
+                    let mut cleared = false;
 
                     for slot in 0..=slots.len() {
                         // This container's own inline content, at its position in
@@ -1600,6 +1603,30 @@ fn lay_out(
                                 let before = collapse(pending_margin, kid_top);
                                 (before, collapse(before, kid_bottom))
                             };
+                            // §9.5.2 again, for the box every clearfix is made of: an
+                            // empty one that clears stands below the floats, and holds
+                            // its parent open to there. Its margin is no longer
+                            // adjoining what came before it, only what comes after.
+                            let clears = tables
+                                .clear_sides
+                                .get(kid.index())
+                                .copied()
+                                .flatten()
+                                .map(|side| floats.clearance(side))
+                                .filter(|line| *line > cursor + position);
+                            let (position, carried) = match clears {
+                                Some(line) => {
+                                    cursor = line;
+                                    hoisted_top = if first_in_flow && top_adjoining {
+                                        Au(0)
+                                    } else {
+                                        hoisted_top
+                                    };
+                                    cleared = true;
+                                    (Au(0), kid_bottom - kid_margin.block_start)
+                                }
+                                None => (position, carried),
+                            };
                             first_in_flow = false;
                             if let Some(kid_fragment) = tree.get_mut(kid) {
                                 kid_fragment.block_offset = content_block_start + cursor + position;
@@ -1653,12 +1680,16 @@ fn lay_out(
                             cursor += kid_fragment.size.block;
                         }
                         pending_margin = kid_bottom;
+                        cleared = false;
                         kids.push(kid);
                     }
                     // The last in-flow child's bottom margin, which is either
                     // inside this box's content height or adjoining this box's own
                     // bottom margin and therefore outside it.
-                    let mut hoisted_bottom = if bottom_adjoining {
+                    //
+                    // §8.3.1: a margin that collapsed with one that has clearance
+                    // stays inside.
+                    let mut hoisted_bottom = if bottom_adjoining && !cleared {
                         pending_margin
                     } else {
                         cursor += pending_margin;
@@ -4945,6 +4976,45 @@ mod tests {
             "the cleared block starts below the float's bottom edge: {:?}",
             rects_of(&tree, FragmentKind::Block)
         );
+    }
+
+    /// The clearfix: an empty block that clears holds its parent open to below the
+    /// floats, though it has no height of its own and both margins are nothing.
+    #[test]
+    fn block_an_empty_block_that_clears_contains_the_floats() {
+        let sheet = "html, body, div { display: block; margin: 0; padding: 0 } \
+             #f { float: left; width: 50px; height: 40px } #e { clear: both } \
+             #n { height: 10px } #m { height: 5px; margin-top: 7px }";
+        for (inside, parent, next) in [
+            ("<div id=f></div><div id=e></div>", 40, 40),
+            // What comes after it in the same box is under the floats too.
+            ("<div id=f></div><div id=e></div><div id=m></div>", 52, 52),
+            // One that is under the floats already is where it was.
+            (
+                "<div id=f></div><div style='height:60px'></div><div id=e></div>",
+                60,
+                60,
+            ),
+            // Its own margin ends inside, and does not come out of the parent.
+            (
+                "<div id=f></div><div id=e style='margin-bottom:9px'></div>",
+                49,
+                49,
+            ),
+            // With nothing to clear it is an empty block like any.
+            ("<div id=e></div>", 0, 0),
+        ] {
+            let (tree, _) = layout(
+                &format!("<html><body><div>{inside}</div><div id=n></div></body></html>"),
+                sheet,
+            );
+            let got = rects_of(&tree, FragmentKind::Block);
+            assert!(
+                got.contains(&(px(0), px(next), px(800), px(10)))
+                    && got.contains(&(px(0), px(0), px(800), px(parent))),
+                "{inside}: {got:?}"
+            );
+        }
     }
 
     /// `clear` on the other side does not move the box.
