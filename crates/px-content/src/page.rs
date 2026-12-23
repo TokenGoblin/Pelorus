@@ -13,7 +13,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use px_ipc::page::{FaceId, FromPage, ToPage};
 use px_ipc::{Channel, IpcError};
 use px_layout::fontset::{self, FaceStyle, GenericFace};
-use px_page::Host;
+use px_page::{Ahead, Host};
 use px_text::FontId;
 use px_text::sysfonts::GenericFamily;
 
@@ -36,11 +36,17 @@ where
 {
     let (to_host, inbox) = channel();
     let (to_fonts, answers) = channel();
+    let ahead = Ahead::default();
+    let (wheel, turned) = channel();
+    let heard = ahead.clone();
     std::thread::spawn(move || {
         let mut inbound = Channel::new(BufReader::new(reader), std::io::sink());
         loop {
             let message = inbound.recv::<ToPage>();
             let finished = message.is_err();
+            if message.as_ref().is_ok_and(|m| heard.hear(m)) && wheel.send(()).is_err() {
+                return;
+            }
             let to = match &message {
                 Ok(ToPage::Face(_) | ToPage::FaceBytes { .. }) => &to_fonts,
                 _ => &to_host,
@@ -54,7 +60,12 @@ where
     // Real pages name families the bundled set does not have; they are drawn in the
     // bundled Noto Sans rather than in the conformance fallback.
     px_layout::text::set_web_fallback(true);
-    let pages = move || hold(&inbox, &out, Fonts::new(Arc::clone(&out), answers));
+    let (seen, shown) = (ahead.clone(), Arc::clone(&out));
+    std::thread::Builder::new()
+        .name("ahead".into())
+        .spawn(move || look_ahead(&turned, &seen, &shown))
+        .map_err(IpcError::Io)?;
+    let pages = move || hold(&inbox, &out, ahead, Fonts::new(Arc::clone(&out), answers));
     // Scripts may go deeper than the stack a program begins with.
     std::thread::Builder::new()
         .name("pages".into())
@@ -66,12 +77,27 @@ where
         .unwrap_or_else(|_| std::process::abort())
 }
 
+/// Show pages that are busy where the reader scrolls them to.
+fn look_ahead<W: Write>(turned: &Receiver<()>, ahead: &Ahead, out: &Out<W>) {
+    while turned.recv().is_ok() {
+        loop {
+            match ahead.look(|m| say(out, m)) {
+                Ok(Some(wait)) => std::thread::sleep(wait),
+                Ok(None) => break,
+                // The window is gone, which the thread that has the pages sees too.
+                Err(_) => return,
+            }
+        }
+    }
+}
+
 fn hold<W: Write + Send + 'static>(
     inbox: &Receiver<Result<ToPage, IpcError>>,
     out: &Out<W>,
+    ahead: Ahead,
     fonts: Fonts<W>,
 ) -> Result<(), IpcError> {
-    let mut host = Host::default();
+    let mut host = Host::with(ahead.clone());
     host.draw_from(|bytes| getrandom::fill(bytes).is_ok());
     // A script that does not end takes this process with it, and the window says so.
     crate::watchdog::spawn(host.heartbeat(), crate::watchdog::default_limit())
@@ -102,6 +128,7 @@ fn hold<W: Write + Send + 'static>(
         for message in said.drain(..) {
             say(out, &message)?;
         }
+        ahead.said();
     }
 }
 

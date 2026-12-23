@@ -14,15 +14,16 @@ use std::time::{Duration, Instant};
 use px_dom::NodeId;
 use px_ipc::gpu::Bounded;
 use px_ipc::page::{
-    Cursor, FromPage, Head, Input, LongText, Look, MAX_CHUNK_BYTES, MAX_FIND_BYTES, Mods, NeedId,
-    Opening, PageId, Pointer, Raw, Scrolled, SendAs, ShortText, TitleText, UrlText, Whom,
+    Cursor, FromPage, Head, Input, LongText, Look, MAX_FIND_BYTES, Mods, NeedId, Opening, PageId,
+    Pointer, Raw, Scrolled, SendAs, ShortText, TitleText, UrlText, Whom,
 };
-use px_paint::raster::Canvas;
+use px_layout::scroll::Positions;
 use px_paint::scene::Bar;
 use px_script::{Fired, Member, Target};
 use px_ui::input::{Key, KeyEvent, Modifiers, PrimaryModifier};
 
 use crate::acts::Acts;
+use crate::ahead::Glance;
 use crate::forms::{At, Did, Filling};
 use crate::live::{Live, P};
 use crate::load::{Around, Load};
@@ -115,7 +116,6 @@ pub struct View {
     drag: Option<Drag>,
     selecting: Option<Selecting>,
     last_press: Option<Press>,
-    sent: Option<Canvas>,
     /// When it may be drawn again without having been asked to.
     next: Instant,
     /// When what moves is next gone on with.
@@ -139,6 +139,11 @@ pub struct View {
     /// What the scripts asked for is being done.
     pub(crate) obeying: bool,
     pub(crate) out: Vec<FromPage>,
+}
+
+/// How far a wheel goes: Shift turns it sideways, unless it already is.
+pub(crate) fn turned((dx, dy): P, shift: bool) -> P {
+    if shift && dx == 0 { (dy, 0) } else { (dx, dy) }
 }
 
 pub(crate) fn mods_of(m: Mods) -> Modifiers {
@@ -180,6 +185,8 @@ impl View {
         means: Means,
     ) -> View {
         let mut live = Live::default();
+        live.ahead = means.ahead.clone();
+        live.page = Some(id);
         View {
             id,
             load: Load::new(id, opening, &mut live),
@@ -197,7 +204,6 @@ impl View {
             drag: None,
             selecting: None,
             last_press: None,
-            sent: None,
             next: Instant::now(),
             glide: Instant::now(),
             at: None,
@@ -332,7 +338,7 @@ impl View {
         }
         if look.is_none() {
             // It is painted whole when it is seen again.
-            self.sent = None;
+            self.means.ahead.hide(self.id);
             self.forget_places();
         }
         let was = self.live.sight();
@@ -718,6 +724,7 @@ impl View {
                 self.fill_in(|f, at| f.compose(t.map(|t| t.into_string()), at));
             }
             Input::Wheel(point, by, mods) => {
+                self.means.ahead.take(self.id);
                 if self.tell_wheel(point, by, mods) {
                     self.wheel(point, by, mods_of(mods));
                 }
@@ -807,12 +814,7 @@ impl View {
         {
             return;
         }
-        // Shift turns a wheel sideways, unless it already is.
-        let by = if mods.shift && dx == 0 {
-            (dy, 0)
-        } else {
-            (dx, dy)
-        };
+        let by = turned((dx, dy), mods.shift);
         let mut moved = false;
         self.scroll_with(|laid, at, view| {
             moved = laid.scroll_under(point, by, at, view);
@@ -1156,10 +1158,20 @@ impl View {
         }
     }
 
+    /// Whether a script may want the wheel for itself.
+    fn listens_to_wheel(&self) -> bool {
+        self.scripts
+            .as_ref()
+            .is_some_and(|s| s.host().may_stop("wheel"))
+    }
+
     fn paint(&mut self) {
-        let Some(look) = self.live.look.filter(|_| self.live.dirty) else {
+        let Some(look) = self.live.look else {
             return;
         };
+        if !self.means.ahead.is_off(self.id) && !self.live.dirty {
+            return;
+        }
         self.live.dirty = false;
         let (Some(laid), Some(filling)) = (&self.live.laid, &self.live.filling) else {
             return;
@@ -1173,53 +1185,35 @@ impl View {
             active: look.active,
             clear: self.load.within.is_some(),
         };
-        let drawn = laid.render_with(&self.live.scroll, (w, h), filling, how, marks);
+        let mut at = self.live.scroll.clone();
+        let view = self.view();
+        let on = |point, by, at: &mut Positions| {
+            laid.scroll_under(point, by, at, view);
+        };
+        self.means.ahead.go_on(self.id, on, &mut at);
+        let drawn = laid.render_with(&at, (w, h), filling, how, marks);
         let Ok((canvas, frames)) = drawn else { return };
+        let (marks_chosen, filling_hangs) = (marks.chosen, filling.has_something_over());
+        let framed = frames.iter().any(|f| !f.shown.seen.is_empty());
         self.place_frames(frames, self.live.view());
         self.fetch_what_is_near();
         let page = self.id;
-        let row = canvas.width as usize * 4;
-        let old = self
-            .sent
-            .as_ref()
-            .filter(|c| (c.width, c.height) == (canvas.width, canvas.height));
-        let most = (MAX_CHUNK_BYTES / row.max(1)).max(1);
-        // Runs of rows that are not as they were.
-        let mut run: Option<usize> = None;
-        let rows = canvas.pixels.chunks_exact(row.max(1));
-        let count = rows.len();
-        let changed = |y: usize, now: &[u8]| {
-            old.is_none_or(|o| o.pixels.get(y * row..(y + 1) * row) != Some(now))
-        };
-        let send = |from: usize, to: usize, out: &mut Vec<FromPage>| {
-            let bytes = canvas.pixels.get(from * row..to * row);
-            let bytes = bytes.unwrap_or_default().to_vec();
-            if let (Ok(y), Ok(pixels)) = (u16::try_from(from), Raw::new(bytes)) {
-                out.push(FromPage::Rows { page, y, pixels });
-            }
-        };
-        for (y, now) in rows.enumerate() {
-            match (run, changed(y, now)) {
-                (None, true) => run = Some(y),
-                (Some(from), true) if y - from >= most => {
-                    send(from, y, &mut self.out);
-                    run = Some(y);
-                }
-                (Some(from), false) => {
-                    send(from, y, &mut self.out);
-                    run = None;
-                }
-                _ => {}
-            }
-        }
-        if let Some(from) = run {
-            send(from, count, &mut self.out);
-        }
-        self.out.push(FromPage::Drawn {
-            page,
-            size: (look.size.0.max(1), look.size.1.max(1)),
-        });
-        self.sent = Some(canvas);
+        // Not while something hangs over it that stays where it is, nor in a frame, which
+        // may be see-through.
+        let still = filling_hangs || how.clear || framed || self.listens_to_wheel();
+        let glance = (!still)
+            .then(|| {
+                let (laid, filling) = (self.live.laid.as_ref()?, self.live.filling.as_ref()?);
+                Some(Glance {
+                    drawn: laid.shared(),
+                    filling: filling.clone(),
+                    at: self.live.scroll.clone(),
+                    look,
+                    chosen: marks_chosen,
+                })
+            })
+            .flatten();
+        self.means.ahead.put(page, canvas, glance, &mut self.out);
     }
 
     fn tell(&mut self) {

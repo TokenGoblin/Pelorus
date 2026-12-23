@@ -31,6 +31,9 @@ Full specification: `docs/build-spec.md`. Root working agreement:
   the pointer is asked of the scene (`Laid::link_at`), which knows what covers what; never
   look a link up by its place on the unscrolled page. The page is laid out again when the
   window's height changes too: fixed boxes and `vh` depend on it.
+- While the page's own thread is busy another one draws what was painted last further down
+  (`ahead.rs`, ADR 076). It changes nothing of the page. Whatever is drawn that only that
+  thread has must keep the page from being shared (`View::paint`), or it vanishes.
 - Pictures: 64 for a page, 8 MiB each compressed, 8 Mpx and 192 MiB of pixels decoded
   (`images.rs`, with the `srcset` rule). One that fails is skipped and its `alt` shows. SVG
   loads nothing (ADR 049). Fonts: 32 rules, 8 MiB each; `local()` is never read (ADR 050).

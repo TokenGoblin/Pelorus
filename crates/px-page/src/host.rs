@@ -10,6 +10,7 @@ use px_ipc::page::{FromPage, Home, News, Opening, PageId, Pages, ToPage};
 use px_script::Heartbeat;
 use px_ui::input::PrimaryModifier;
 
+use crate::ahead::Ahead;
 use crate::run::{Entropy, Means};
 use crate::view::View;
 
@@ -27,6 +28,7 @@ pub struct Host {
     begun: Option<(u64, i64, Instant)>,
     heartbeat: Arc<Heartbeat>,
     entropy: Option<Entropy>,
+    ahead: Ahead,
 }
 
 /// The next number drawn from a seed, which moves on.
@@ -52,11 +54,21 @@ impl Host {
         self.entropy = Some(entropy);
     }
 
+    /// Pages that `ahead` shows further down while they are busy.
+    #[must_use]
+    pub fn with(ahead: Ahead) -> Host {
+        Host {
+            ahead,
+            ..Host::default()
+        }
+    }
+
     /// What a new page gets.
     fn means(&mut self) -> Means {
         let mut means = Means {
             heartbeat: Arc::clone(&self.heartbeat),
             entropy: self.entropy,
+            ahead: self.ahead.clone(),
             ..Means::default()
         };
         if let Some((seed, then, at)) = &mut self.begun {
@@ -94,6 +106,7 @@ impl Host {
         }
         let primary = self.primary.ok_or(Broken)?;
         if let ToPage::Open { page, opening } = message {
+            self.ahead.open(page);
             let means = self.means();
             let view = View::new(page, opening, primary, means);
             return match self.pages.insert(page, view) {
@@ -162,6 +175,8 @@ impl Host {
             ToPage::HadItsTurn { page, store } => on(page, &mut |v| v.had_its_turn(store)),
             ToPage::Sleep { page, asleep } => on(page, &mut |v| v.sleep(asleep)),
             ToPage::Input { page, input } => on(page, &mut |v| v.input(input.clone())),
+            // Whoever scrolls ahead has seen to it.
+            ToPage::Ahead { .. } => {}
             ToPage::Find { page, what } => {
                 on(page, &mut |v| v.find(what.as_str().to_string()));
             }
@@ -169,6 +184,7 @@ impl Host {
             ToPage::FindEnd { page, select } => on(page, &mut |v| v.find_end(select)),
             ToPage::Close { page } => {
                 self.pages.remove(&page);
+                self.ahead.close(page);
             }
             ToPage::Tick(n) => {
                 self.settle(true, out);
@@ -212,6 +228,11 @@ struct Inner {
 }
 
 impl Local {
+    /// Have the pages draw what is random from here.
+    pub fn draw_from(&self, entropy: Entropy) {
+        self.0.borrow_mut().host.draw_from(entropy);
+    }
+
     /// Look at a page.
     ///
     /// # Panics
@@ -239,6 +260,7 @@ impl Local {
     fn say(&self, message: ToPage) {
         let Inner { host, out } = &mut *self.0.borrow_mut();
         host.primary.get_or_insert(PrimaryModifier::Ctrl);
+        let _ = host.ahead.hear(&message);
         let done = host.take(message, out);
         assert_eq!(done, Ok(()), "the window spoke out of order");
     }
@@ -262,6 +284,7 @@ impl Pages for Local {
         if host.wakes() == Some(Duration::ZERO) {
             host.on_time(out);
         }
+        host.ahead.said();
         let said = out.drain(..);
         said.filter(|m| m.page().is_some())
             .map(News::Said)

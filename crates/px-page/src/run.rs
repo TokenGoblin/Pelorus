@@ -20,6 +20,7 @@ use px_script::{
 use px_websec::csp::RequestKind;
 use px_websec::names::{LANGUAGE, USER_AGENT};
 
+use crate::ahead::Ahead;
 use crate::live::Live;
 use crate::sheets;
 
@@ -44,6 +45,8 @@ pub(crate) struct Means {
     pub entropy: Option<Entropy>,
     /// Watched by whoever ends a script that does not.
     pub heartbeat: Arc<Heartbeat>,
+    /// Shows a page further down than it says it is while it is busy.
+    pub ahead: Ahead,
 }
 
 /// See the module documentation.

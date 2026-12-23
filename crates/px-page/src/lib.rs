@@ -11,6 +11,7 @@
 //! its process.
 
 mod acts;
+mod ahead;
 mod boards;
 mod boxes;
 pub mod decode;
@@ -30,4 +31,5 @@ pub mod view;
 
 const _: () = assert!(px_websec::parcel::MOST_BYTES <= px_ipc::page::MAX_BODY_BYTES);
 
+pub use ahead::Ahead;
 pub use host::{Broken, Host, Local};

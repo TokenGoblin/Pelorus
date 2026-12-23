@@ -2102,3 +2102,11 @@ ones that sites miss most first:
 - **Until then:** programs that put a page's markup together do a few hundred, of short
   texts, and do not notice.
 - **When:** when its makers have it, or when a page is found that is slow for it.
+
+## What waits for a page that is busy (ADR 076)
+
+- The keyboard and dragging a scrollbar scroll only once the page answers. The wheel does not
+  wait.
+- A page with a frame in sight, or in a frame itself, is not scrolled ahead.
+- An `onwheel` attribute that was in the markup is not seen as a listener that may want the
+  wheel, so such a page is scrolled ahead, and goes back if it answered for it.

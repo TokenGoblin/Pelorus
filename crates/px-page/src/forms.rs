@@ -134,6 +134,7 @@ pub struct Problem {
 }
 
 /// See the module documentation.
+#[derive(Clone)]
 pub struct Filling {
     forms: Forms,
     focus: Option<Focus>,
@@ -1394,6 +1395,19 @@ impl Filling {
     #[must_use]
     pub fn has_menu(&self) -> bool {
         self.menu.is_some()
+    }
+
+    /// Whether anything is drawn over the page ([`Filling::draw_over`]).
+    #[must_use]
+    pub fn has_something_over(&self) -> bool {
+        self.menu.is_some() || self.note.is_some()
+    }
+
+    /// Whether what is at a node may scroll inside a control ([`Filling::wheel`]).
+    #[must_use]
+    pub fn scrolls_inside(&self, node: NodeId) -> bool {
+        let control = self.forms.control_of(node).and_then(|n| self.forms.get(n));
+        control.is_some_and(|c| matches!(c.kind, Kind::Area { .. } | Kind::List { .. }))
     }
 }
 

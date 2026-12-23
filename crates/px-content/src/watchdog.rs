@@ -31,18 +31,19 @@ use px_script::watch::Beat;
 /// How long script may run without passing a task or microtask boundary before
 /// the process aborts itself.
 ///
-/// ADR 040's starting value, "to be tuned by measurement". It is deliberately
-/// generous: a boundary is passed after every microtask and every timer
+/// ADR 040 began with ten seconds, "to be tuned by measurement". A shop's page of products
+/// that builds all of itself in one go takes as long as that on an ordinary computer, and
+/// the reader can scroll it meanwhile (ADR 076). It is deliberately generous: a boundary is passed after every microtask and every timer
 /// callback, so a page that is merely slow passes many; only a single
 /// uninterruptible call (or a call tree the loop limit cannot see) lasts this
 /// long. Tests do not wait this long: a `testing` build lets the peer shorten
 /// it (`ScriptRequest::WatchdogMillis`), and a release build has no such knob.
-pub const WATCHDOG_LIMIT: Duration = Duration::from_secs(10);
+pub const WATCHDOG_LIMIT: Duration = Duration::from_secs(60);
 
 /// How many times as long a worker may take. It has a process of its own, and a page goes on
 /// without it. But one that never ends is not to take a processor for as long as its page
 /// is open.
-const PATIENCE: u32 = 12;
+const PATIENCE: u32 = 2;
 
 /// The limit in force, shared between the thread that reads it and the testing
 /// knob that may change it. Milliseconds.
@@ -173,9 +174,9 @@ mod tests {
     }
 
     #[test]
-    fn script_limits_watchdog_default_is_ten_seconds() {
-        assert_eq!(WATCHDOG_LIMIT, Duration::from_secs(10));
-        assert_eq!(default_limit().load(Ordering::SeqCst), 10_000);
+    fn script_limits_watchdog_default_is_a_minute() {
+        assert_eq!(WATCHDOG_LIMIT, Duration::from_secs(60));
+        assert_eq!(default_limit().load(Ordering::SeqCst), 60_000);
     }
 
     #[test]
@@ -208,8 +209,8 @@ mod tests {
             ..running(1)
         };
         assert_eq!(t.observe(ms(0), at_work, LIMIT), Verdict::Fine);
-        assert_eq!(t.observe(ms(1199), at_work, LIMIT), Verdict::Fine);
-        assert_eq!(t.observe(ms(1200), at_work, LIMIT), Verdict::Stalled);
+        assert_eq!(t.observe(ms(199), at_work, LIMIT), Verdict::Fine);
+        assert_eq!(t.observe(ms(200), at_work, LIMIT), Verdict::Stalled);
     }
 
     #[test]

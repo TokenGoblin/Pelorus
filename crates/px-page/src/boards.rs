@@ -601,6 +601,9 @@ impl Live {
             return;
         }
         let Some(laid) = &mut self.laid else { return };
+        if let Some(page) = self.page {
+            self.ahead.forget(page);
+        }
         let mut all = true;
         for (node, now) in self.boards.shown() {
             all &= laid.show_board(node, &now);
