@@ -138,7 +138,7 @@ impl StyleEngine {
             style::servo::media_features::PointerCapabilities::FINE,
         );
 
-        Self {
+        let mut engine = Self {
             stylist: Stylist::new(device, quirks_mode),
             shared_lock: style::shared_lock::SharedRwLock::new(),
             url_data: style::stylesheets::UrlExtraData(style::servo_arc::Arc::new(
@@ -148,7 +148,9 @@ impl StyleEngine {
             painters: NoPainters,
             authored: Default::default(),
             motion: crate::motion::Motion::default(),
-        }
+        };
+        engine.add_user_agent_stylesheet(&crate::lacking::registrations(), "about:lacking");
+        engine
     }
 
     /// The lock guarding this engine's stylesheet contents.

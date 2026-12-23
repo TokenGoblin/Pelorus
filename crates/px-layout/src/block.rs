@@ -320,6 +320,37 @@ fn overflow_mark(style: &ComputedValues) -> Option<String> {
     }
 }
 
+/// After how many lines the text of `node` ends: as its own style says, or that of a box
+/// around it that has nothing else in it.
+fn clamp_of(
+    dom: px_css::view::Dom<'_>,
+    arena: &Arena,
+    node: NodeId,
+    style: &ComputedValues,
+) -> Option<usize> {
+    let own = px_css::lacking::line_clamp(style);
+    let mut at = node;
+    for _ in 0..3 {
+        if own.is_some() {
+            break;
+        }
+        let up = arena.get(at)?.parent()?;
+        let blank = |n: &px_dom::Node| n.text().is_none_or(|t| t.trim().is_empty());
+        let other = |id: &NodeId| {
+            let node = arena.get(*id);
+            *id != at && node.is_some_and(|n| n.element_name().is_some() || !blank(n))
+        };
+        if arena.child_ids(up).any(|c| other(&c)) {
+            return None;
+        }
+        if let Some(n) = px_css::lacking::line_clamp(&*computed_style(dom, up)?) {
+            return Some(n);
+        }
+        at = up;
+    }
+    own
+}
+
 /// Inline content recorded on the way down and laid out on the way up.
 ///
 /// # Why the deferral
@@ -347,6 +378,8 @@ struct PendingRun {
     indent: Au,
     /// What `text-overflow` puts in place of text that does not fit.
     mark: Option<String>,
+    /// After how many lines the text ends (`-webkit-line-clamp`).
+    clamp: Option<usize>,
     /// Where this run sits among its container's content items.
     ///
     /// Only meaningful for a run held directly by a block container — one wrapped
@@ -1101,6 +1134,8 @@ fn lay_out(
                         }
                     };
 
+                    let clamp = style.as_ref().filter(|_| !has_block);
+                    let clamp = clamp.and_then(|s| clamp_of(dom, arena, node, s));
                     for (slot, item) in items.into_iter().enumerate() {
                         match item {
                             Content::Block(child)
@@ -1144,6 +1179,7 @@ fn lay_out(
                                     node: Some(node),
                                     indent: indent_of(slot),
                                     mark: style.as_deref().and_then(overflow_mark),
+                                    clamp,
                                     slot,
                                 });
                             }
@@ -1167,6 +1203,7 @@ fn lay_out(
                                     node: Some(node),
                                     indent: indent_of(slot),
                                     mark: style.as_deref().and_then(overflow_mark),
+                                    clamp: None,
                                     slot,
                                 });
                                 // No `Children` step, because an anonymous block
@@ -2239,6 +2276,7 @@ fn place_run(
         content,
         indent: run.indent,
         mark: run.mark.as_deref(),
+        clamp: run.clamp,
     };
     let (lines, height) = crate::inline::layout_lines(tree, &context);
 

@@ -59,7 +59,7 @@ impl Loader<'_> {
     ) -> Stylesheet {
         self.open.borrow_mut().push(url.to_string());
         let sheet = Stylesheet::from_str(
-            css,
+            &crate::lacking::readable(css),
             base_of(url),
             self.origin,
             media,

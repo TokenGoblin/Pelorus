@@ -24,7 +24,20 @@ pub fn rules_of(css: &str, url: &str) -> Vec<Rule> {
     });
     let guard = lock.read();
     let rules = sheet.contents(&guard).rules.read_with(&guard);
-    read(rules, &guard)
+    let mut rules = read(rules, &guard);
+    names_as_written(&mut rules);
+    rules
+}
+
+/// With the names of the properties that stylo lacks as the page has them.
+fn names_as_written(rules: &mut [Rule]) {
+    // As deep as stylo lets rules nest, which is bounded.
+    for r in rules {
+        for text in [&mut r.head, &mut r.style, &mut r.text] {
+            *text = crate::lacking::written(std::mem::take(text));
+        }
+        names_as_written(&mut r.rules);
+    }
 }
 
 fn read(rules: &CssRules, guard: &SharedRwLockReadGuard<'_>) -> Vec<Rule> {

@@ -138,6 +138,8 @@ pub struct PaintStyle {
     pub touchable: bool,
     /// The computed `color`: the text colour.
     pub color: Rgba,
+    /// What letters are filled with instead, if the page says so.
+    pub text_fill: Option<Rgba>,
     /// `text-decoration-color`, `currentcolor` resolved: what an underline,
     /// overline or line-through this element declares is drawn in.
     pub decoration_color: Rgba,
@@ -526,6 +528,7 @@ pub fn paint_style_of(style: &ComputedValues) -> PaintStyle {
             != style::values::specified::ui::PointerEvents::None,
         visible: style.get_inherited_box().clone_visibility() == Visibility::Visible,
         color: rgba(style.get_inherited_text().clone_color()),
+        text_fill: crate::lacking::text_fill(style).map(rgba),
         decoration_color: rgba(
             style.resolve_color(&style.get_text().clone_text_decoration_color()),
         ),

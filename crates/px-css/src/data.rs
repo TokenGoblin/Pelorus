@@ -507,7 +507,7 @@ impl<'a> StyleAttributeParser<'a> {
     /// a neighbour using a property this engine has not implemented.
     pub fn parse(&self, value: &str) -> style::servo_arc::Arc<Locked<PropertyDeclarationBlock>> {
         let block = style::properties::declaration_block::parse_style_attribute(
-            value,
+            &crate::lacking::readable(value),
             self.url_data,
             // No error reporter: parse errors in a page's markup are the page's
             // business, and a browser that logged every one would be unusable on

@@ -18,6 +18,7 @@ use style::stylesheets::{CssRuleType, CustomMediaEvaluator, Origin, UrlExtraData
 use style_traits::ParsingMode;
 
 use crate::engine::StyleEngine;
+use crate::lacking;
 use crate::view::StyleRoot;
 
 /// What references are relative to where nothing is: they stay as they are written.
@@ -32,7 +33,7 @@ pub struct Declarations(PropertyDeclarationBlock);
 
 /// A property by its name in CSS, if this engine has it.
 fn property(name: &str) -> Option<PropertyId> {
-    PropertyId::parse_enabled_for_all_content(name).ok()
+    PropertyId::parse_enabled_for_all_content(&lacking::name_of(name)).ok()
 }
 
 /// Every property, in the order of their names. A shorthand is one too.
@@ -42,6 +43,7 @@ pub fn properties() -> Vec<String> {
     let mut all: Vec<String> = NonCustomPropertyId::iter()
         .filter(|p| p.to_property_id().enabled_for_all_content())
         .map(|p| p.name().to_string())
+        .chain(lacking::names().map(str::to_owned))
         .collect();
     all.sort_unstable();
     all
@@ -53,7 +55,7 @@ impl Declarations {
     pub fn parse(text: &str) -> Declarations {
         crate::engine::enable_the_css_this_engine_claims_to_support();
         Declarations(declaration_block::parse_style_attribute(
-            text,
+            &lacking::readable(text),
             &nowhere(),
             None,
             style::context::QuirksMode::NoQuirks,
@@ -67,14 +69,15 @@ impl Declarations {
         let mut out = String::new();
         // Writing to a string does not fail.
         let _ = self.0.to_css(&mut out);
-        out
+        lacking::written(out)
     }
 
     /// The names of the properties they set, longhands only.
     #[must_use]
     pub fn names(&self) -> Vec<String> {
         let all = self.0.declarations().iter();
-        all.map(|d| d.id().name().into_owned()).collect()
+        all.map(|d| lacking::written(d.id().name().into_owned()))
+            .collect()
     }
 
     /// The value of a property, and whether it is important. Empty when they do not set it.
@@ -90,6 +93,11 @@ impl Declarations {
 
     /// Set a property. Returns whether there is such a one and it can have this value.
     pub fn set(&mut self, name: &str, value: &str, important: bool) -> bool {
+        let text = format!("{name}:{value}");
+        let text = lacking::readable(&text);
+        let Some((name, value)) = text.split_once(':') else {
+            return false;
+        };
         let Some(id) = property(name) else {
             return false;
         };
@@ -149,6 +157,7 @@ fn shorthand(style: &ComputedValues, id: ShorthandId) -> String {
 #[must_use]
 pub fn supports(condition: &str) -> bool {
     crate::engine::enable_the_css_this_engine_claims_to_support();
+    let condition = lacking::readable(condition);
     let url = nowhere();
     let context = ParserContext::new(
         Origin::Author,
@@ -161,7 +170,7 @@ pub fn supports(condition: &str) -> bool {
         None,
         Default::default(),
     );
-    let mut input = cssparser::ParserInput::new(condition);
+    let mut input = cssparser::ParserInput::new(&condition);
     let mut input = cssparser::Parser::new(&mut input);
     let read = input.parse_entirely(parse_condition_or_declaration);
     read.is_ok_and(|c| c.eval(&context))
@@ -183,6 +192,9 @@ impl StyleEngine {
         let Some(style) = own.or_else(|| self.undisplayed(arena, root, id)) else {
             return String::new();
         };
+        if let Some(own) = lacking::computed(&style, name) {
+            return own;
+        }
         match property.as_shorthand() {
             Ok(s) => shorthand(&style, s),
             Err(longhand) => style.computed_value_to_string(longhand),

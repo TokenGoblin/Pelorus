@@ -221,7 +221,7 @@ fn gather(
             && let Some(s) = style
         {
             out = Inherited {
-                color: s.color,
+                color: s.text_fill.unwrap_or(s.color),
                 visible: s.visible,
             };
         }
@@ -1208,7 +1208,7 @@ fn emit_line(
     let mut glyphs = Vec::new();
     for run in tree.text_runs(line) {
         let (rgba, visible) = match run.node.and_then(|n| styles.get(n)) {
-            Some(s) => (s.color, s.visible),
+            Some(s) => (s.text_fill.unwrap_or(s.color), s.visible),
             None => (inherited.color, inherited.visible),
         };
         let alpha = run.node.map_or(255, |n| styles.inline_alpha(n));
