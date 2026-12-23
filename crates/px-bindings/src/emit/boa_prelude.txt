@@ -1314,7 +1314,7 @@ fn is_bytes(v: &JsValue, kind: &str) -> bool {
 
 /// A copy of what it holds.
 #[allow(dead_code)]
-fn conv_bytes(ctx: &mut Context, v: &JsValue, kind: &str) -> JsResult<rt::Bytes> {
+pub fn conv_bytes(ctx: &mut Context, v: &JsValue, kind: &str) -> JsResult<rt::Bytes> {
     let Some(o) = v.as_object().filter(|_| is_bytes(v, kind)) else {
         return Err(type_error("not a buffer"));
     };
@@ -1464,6 +1464,18 @@ fn def_array_methods(ctx: &mut Context, target: &JsObject, names: &[&'static str
     Ok(())
 }
 
+/// A value that is found by its name and not when going over them all.
+#[allow(dead_code)]
+fn def_hidden(ctx: &mut Context, target: &JsObject, name: &'static str, v: JsValue) -> JsResult<()> {
+    let own = PropertyDescriptor::builder()
+        .value(v)
+        .writable(true)
+        .enumerable(false)
+        .configurable(true);
+    target.define_property_or_throw(key_named(name), own, ctx)?;
+    Ok(())
+}
+
 #[allow(dead_code)]
 fn def_unscopables(ctx: &mut Context, target: &JsObject, names: &[&'static str]) -> JsResult<()> {
     let list = JsObject::with_null_proto();
@@ -1483,6 +1495,8 @@ fn def_unscopables(ctx: &mut Context, target: &JsObject, names: &[&'static str])
 fn key_named(name: &'static str) -> PropertyKey {
     if name == "@@iterator" {
         JsSymbol::iterator().into()
+    } else if name == "@@asyncIterator" {
+        JsSymbol::async_iterator().into()
     } else {
         JsString::from(name).into()
     }
@@ -1511,7 +1525,7 @@ fn def_method(
         PropertyDescriptor::builder()
             .value(func)
             .writable(true)
-            .enumerable(name != "@@iterator")
+            .enumerable(!name.starts_with("@@"))
             .configurable(true),
         ctx,
     )?;

@@ -8,6 +8,8 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
+use boa_engine::NativeFunction;
+use boa_engine::object::FunctionObjectBuilder;
 use boa_engine::object::builtins::JsPromise;
 use boa_engine::{Context, JsError, JsNativeError, JsResult, JsString, JsValue};
 use px_dom::encoding::utf8;
@@ -22,7 +24,7 @@ use super::form_data::{multipart, read_multipart, read_urlencoded};
 use super::headers::{self, Guard, Header, HeaderList, token};
 use super::host::{self, rt};
 use super::things::Thing;
-use super::{Ask, H, Key, Page, R, boa, cast, from_key, key};
+use super::{Ask, H, Key, Page, R, boa, from_key, key, streams};
 
 /// Whose address a request says it comes from.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -98,6 +100,8 @@ pub(crate) enum By {
     /// The two functions of a promise.
     Promise(u64, u64),
     Xhr(Key),
+    /// Whether it came is nobody's business.
+    Nobody,
 }
 
 impl Fetching {
@@ -114,6 +118,8 @@ pub(crate) struct Body {
     /// `None` is no body, which cannot be used up.
     pub bytes: Option<Rc<[u8]>>,
     pub used: bool,
+    /// The same as a `ReadableStream`, once a script has asked for that.
+    pub stream: Option<u64>,
 }
 
 /// A `Headers` of its own that a request or an answer has.
@@ -139,7 +145,7 @@ pub(crate) struct Request {
     method: String,
     url: Url,
     headers: Own,
-    body: Body,
+    pub body: Body,
     mode: host::RequestMode,
     credentials: host::RequestCredentials,
     cache: host::RequestCache,
@@ -159,10 +165,35 @@ pub(crate) struct Response {
     status: u16,
     status_text: Vec<u8>,
     headers: Own,
-    body: Body,
+    pub body: Body,
 }
 
 pub(crate) type BodyInit = host::BlobOrBufferSourceOrFormDataOrURLSearchParamsOrUsvString;
+/// The same or a stream.
+pub(crate) type AnyBody =
+    host::ReadableStreamOrBlobOrBufferSourceOrFormDataOrURLSearchParamsOrUsvString;
+
+fn any(init: BodyInit) -> AnyBody {
+    match init {
+        BodyInit::Blob(b) => AnyBody::Blob(b),
+        BodyInit::BufferSource(b) => AnyBody::BufferSource(b),
+        BodyInit::FormData(f) => AnyBody::FormData(f),
+        BodyInit::URLSearchParams(p) => AnyBody::URLSearchParams(p),
+        BodyInit::UsvString(t) => AnyBody::UsvString(t),
+    }
+}
+
+/// What is no stream.
+fn whole(init: AnyBody) -> R<BodyInit> {
+    Ok(match init {
+        AnyBody::ReadableStream(_) => return wrong("nothing is sent piece by piece from here"),
+        AnyBody::Blob(b) => BodyInit::Blob(b),
+        AnyBody::BufferSource(b) => BodyInit::BufferSource(b),
+        AnyBody::FormData(f) => BodyInit::FormData(f),
+        AnyBody::URLSearchParams(p) => BodyInit::URLSearchParams(p),
+        AnyBody::UsvString(t) => BodyInit::UsvString(t),
+    })
+}
 
 fn wrong<T>(why: &str) -> R<T> {
     Err(rt::HostError::Type(why.to_owned()))
@@ -321,7 +352,7 @@ impl Page {
             return wrong("GET and HEAD have no body");
         }
         if let Some(body) = body {
-            let (bytes, kind) = self.body_from(body)?;
+            let (bytes, kind) = self.body_from(whole(body)?)?;
             r.body.bytes = Some(bytes);
             say_kind(&r.headers.list, kind)?;
         }
@@ -401,9 +432,41 @@ impl Page {
             body: Body {
                 bytes: (!hidden && !empty).then(|| answer.body.into()),
                 used: false,
+                stream: None,
             },
         };
         from_key(self.things.add(Thing::Response(Box::new(r))))
+    }
+}
+
+impl Page {
+    /// Another request or answer like this one, but for a body that is a stream.
+    fn copy(&mut self, of: Key) -> R<Key> {
+        let (body, _) = self.body_and_headers(of)?;
+        if body.used {
+            return wrong("the body has been read already");
+        }
+        let new = match self.things.get_mut(of) {
+            Some(Thing::Request(r)) => {
+                let copy = r.copied(true);
+                r.body.used = false;
+                Thing::Request(Box::new(copy))
+            }
+            Some(Thing::Response(r)) => Thing::Response(Box::new(Response {
+                kind: r.kind,
+                address: r.address.clone(),
+                redirected: r.redirected,
+                status: r.status,
+                status_text: r.status_text.clone(),
+                headers: r.headers.copied(),
+                body: Body {
+                    stream: None,
+                    ..r.body.clone()
+                },
+            })),
+            _ => return Err(rt::HostError::Stale),
+        };
+        Ok(self.things.add(new))
     }
 }
 
@@ -413,6 +476,7 @@ impl Request {
         let body = Body {
             bytes: self.body.bytes.clone().filter(|_| takes_body),
             used: false,
+            stream: None,
         };
         self.body.used |= body.bytes.is_some();
         Request {
@@ -467,6 +531,50 @@ impl Request {
     }
 }
 
+impl Page {
+    /// Beacon, `navigator.sendBeacon`: say something and hear nothing back. It is asked
+    /// for like anything else, so what stops a tracker stops it.
+    pub(super) fn beacon(&mut self, address: String, data: Option<BodyInit>) -> R<bool> {
+        let web = |u: &::url::Url| matches!(u.scheme(), "http" | "https");
+        if !self.resolve_url(&address).is_some_and(|u| web(&u)) {
+            return wrong("that is not an address of the web");
+        }
+        // A kind that a form could not send is another site's to allow.
+        let plain = match &data {
+            Some(BodyInit::Blob(b)) => {
+                let kind = &self.blob(*b)?.kind;
+                kind.is_empty()
+                    || px_websec::cors::is_safelisted_request_header(
+                        "content-type",
+                        kind.as_bytes(),
+                    )
+            }
+            _ => true,
+        };
+        let init = host::RequestInit {
+            method: Some(b"POST".to_vec()),
+            body: Some(data.map(any)),
+            mode: Some(if plain {
+                host::RequestMode::NoCors
+            } else {
+                host::RequestMode::Cors
+            }),
+            credentials: Some(host::RequestCredentials::Include),
+            ..host::RequestInit::default()
+        };
+        let request = self.make_request(host::RequestOrUsvString::UsvString(address), init)?;
+        let asked = request.asked();
+        if asked.body.len() > MOST_SAID {
+            return Ok(false);
+        }
+        self.send(None, By::Nobody, asked);
+        Ok(true)
+    }
+}
+
+/// Most that can be said at once by a beacon.
+const MOST_SAID: usize = 64 << 10;
+
 /// `fetch(input, init)`.
 pub(crate) fn begin(
     ctx: &mut Context,
@@ -509,6 +617,7 @@ pub(crate) fn answered(
     };
     match (fetching.by, answer) {
         (By::Xhr(at), answer) => super::xhr::answered(ctx, page, at, id, answer),
+        (By::Nobody, _) => Ok(()),
         (By::Promise(resolve, _), Some(answer)) => {
             let response = page.borrow_mut().new_response(answer);
             let response = boa::wrap::<Page, host::Response>(ctx, "Response", response)?;
@@ -541,7 +650,7 @@ pub(crate) fn aborted(
         let gone: Vec<(u32, u64)> = all
             .filter_map(|(id, f)| match f.by {
                 By::Promise(_, reject) => Some((*id, reject)),
-                By::Xhr(_) => None,
+                By::Xhr(_) | By::Nobody => None,
             })
             .collect();
         gone.iter().for_each(|(id, _)| p.forget(*id));
@@ -571,18 +680,189 @@ pub(crate) fn consume(
     of: Key,
     what: As,
 ) -> JsResult<JsValue> {
+    let streamed = page.borrow_mut().body_and_headers(of).map(|b| b.0.stream);
+    if let Some(stream) = streamed.map_err(|e| boa::host_error(ctx, e))? {
+        return consume_stream(ctx, page, of, what, stream);
+    }
     let taken = {
         let mut p = page.borrow_mut();
-        p.body_and_headers(of).and_then(|(body, headers)| {
+        p.body_and_headers(of).and_then(|(body, _)| {
             if body.used {
                 return wrong("the body has been read already");
             }
             body.used = body.bytes.is_some();
-            let bytes = body.bytes.take().unwrap_or_else(|| Rc::from([]));
-            Ok((bytes, headers.list.borrow().get("content-type")))
+            Ok(body.bytes.take().unwrap_or_else(|| Rc::from([])))
         })
     };
-    let (bytes, kind) = taken.map_err(|e| boa::host_error(ctx, e))?;
+    let bytes = taken.map_err(|e| boa::host_error(ctx, e))?;
+    let value = made_of(ctx, page, of, what, bytes)?;
+    Ok(JsPromise::resolve(value, ctx)?.into())
+}
+
+/// The same once somebody has asked for the body as a stream.
+fn consume_stream(
+    ctx: &mut Context,
+    page: &Rc<RefCell<Page>>,
+    of: Key,
+    what: As,
+    stream: u64,
+) -> JsResult<JsValue> {
+    let stream = boa::kept_value(ctx, stream)?;
+    let (disturbed, locked) = streams::is_taken(ctx, &stream)?;
+    let used = {
+        let mut p = page.borrow_mut();
+        let body = p.body_and_headers(of).map(|b| b.0);
+        body.is_ok_and(|b| std::mem::replace(&mut b.used, true))
+    };
+    if disturbed || locked || used {
+        let e = JsNativeError::typ().with_message("the body has been read already");
+        return Err(e.into());
+    }
+    let pieces = streams::all_of(ctx, &stream)?;
+    let f = NativeFunction::from_copy_closure(move |_, args, ctx: &mut Context| {
+        let page = boa::host_of::<Page>(ctx)?;
+        let mut bytes = Vec::new();
+        for piece in boa::iterate(ctx, &args.first().cloned().unwrap_or_default())? {
+            bytes.extend_from_slice(&boa::conv_bytes(ctx, &piece, "BufferSource")?.0);
+        }
+        made_of(ctx, &page, of, what, bytes.into())
+    });
+    let f = FunctionObjectBuilder::new(ctx.realm(), f).build();
+    Ok(pieces.then(Some(f), None, ctx)?.into())
+}
+
+/// `bodyUsed`.
+pub(crate) fn is_used(ctx: &mut Context, page: &Rc<RefCell<Page>>, of: Key) -> JsResult<bool> {
+    let body = page
+        .borrow_mut()
+        .body_and_headers(of)
+        .map(|b| (b.0.used, b.0.stream));
+    Ok(match body.map_err(|e| boa::host_error(ctx, e))? {
+        (false, Some(stream)) => {
+            let stream = boa::kept_value(ctx, stream)?;
+            streams::is_taken(ctx, &stream)?.0
+        }
+        (used, _) => used,
+    })
+}
+
+/// `body`: a stream of it, which is what it is from then on.
+pub(crate) fn body(ctx: &mut Context, page: &Rc<RefCell<Page>>, of: Key) -> JsResult<JsValue> {
+    let taken = {
+        let mut p = page.borrow_mut();
+        let body = p.body_and_headers(of).map(|b| b.0);
+        body.map(|b| match b.stream {
+            Some(stream) => Ok(stream),
+            None => Err((b.bytes.take(), b.used)),
+        })
+    };
+    let (bytes, used) = match taken.map_err(|e| boa::host_error(ctx, e))? {
+        Ok(stream) => return boa::kept_value(ctx, stream),
+        Err((None, false)) => return Ok(JsValue::null()),
+        Err(taken) => taken,
+    };
+    let stream = streams::of_bytes(ctx, bytes.map(|b| b.to_vec()).unwrap_or_default())?;
+    if used {
+        // Its bytes went to somebody, who is still seen to have it.
+        streams::take(ctx, &stream)?;
+    }
+    put_stream(ctx, page, of, &stream)?;
+    Ok(stream)
+}
+
+fn put_stream(
+    ctx: &mut Context,
+    page: &Rc<RefCell<Page>>,
+    of: Key,
+    stream: &JsValue,
+) -> JsResult<()> {
+    let kept = boa::keep(ctx, stream)?;
+    if let Ok((body, _)) = page.borrow_mut().body_and_headers(of) {
+        body.stream = Some(kept);
+    }
+    Ok(())
+}
+
+/// `new Response(body, init)`.
+pub(crate) fn new_response(
+    ctx: &mut Context,
+    page: &Rc<RefCell<Page>>,
+    body: Option<AnyBody>,
+    init: host::ResponseInit,
+) -> JsResult<H<host::Response>> {
+    let stream = match &body {
+        Some(AnyBody::ReadableStream(s)) => {
+            let shown = boa::wrap::<Page, host::ReadableStream>(ctx, "ReadableStream", *s)?;
+            let (disturbed, locked) = streams::is_taken(ctx, &shown)?;
+            if disturbed || locked {
+                let e = JsNativeError::typ().with_message("somebody has that stream already");
+                return Err(e.into());
+            }
+            Some(shown)
+        }
+        _ => None,
+    };
+    let made = {
+        let mut p = page.borrow_mut();
+        let body = match body {
+            _ if stream.is_some() => Ok(Some((Rc::from([]), String::new()))),
+            Some(b) => whole(b)
+                .and_then(|b| p.body_from(b))
+                .map(|(b, k)| Some((b, k.unwrap_or_default()))),
+            None => Ok(None),
+        };
+        body.and_then(|body| p.make_response(body, init))
+    };
+    let made = made.map_err(|e| boa::host_error(ctx, e))?;
+    if let Some(stream) = stream {
+        if let Ok((body, _)) = page.borrow_mut().body_and_headers(key(made)) {
+            body.bytes = None;
+        }
+        put_stream(ctx, page, key(made), &stream)?;
+    }
+    Ok(made)
+}
+
+/// `clone()` of a request or an answer.
+pub(crate) fn cloned<T>(ctx: &mut Context, page: &Rc<RefCell<Page>>, this: H<T>) -> JsResult<H<T>> {
+    let of = key(this);
+    let split = match page.borrow_mut().body_and_headers(of) {
+        Ok((body, _)) => body.stream,
+        Err(e) => return Err(boa::host_error(ctx, e)),
+    };
+    let mut second = None;
+    if let Some(stream) = split {
+        let stream = boa::kept_value(ctx, stream)?;
+        let (disturbed, locked) = streams::is_taken(ctx, &stream)?;
+        if disturbed || locked {
+            let e = JsNativeError::typ().with_message("the body has been read already");
+            return Err(e.into());
+        }
+        let [a, b] = streams::tee_shown(ctx, &stream)?;
+        put_stream(ctx, page, of, &a)?;
+        second = Some(b);
+    }
+    let copy = page.borrow_mut().copy(of);
+    let copy = copy.map_err(|e| boa::host_error(ctx, e))?;
+    if let Some(b) = second {
+        put_stream(ctx, page, copy, &b)?;
+    }
+    Ok(from_key(copy))
+}
+
+/// The bytes of a body as what was asked for.
+fn made_of(
+    ctx: &mut Context,
+    page: &Rc<RefCell<Page>>,
+    of: Key,
+    what: As,
+    bytes: Rc<[u8]>,
+) -> JsResult<JsValue> {
+    let kind = {
+        let mut p = page.borrow_mut();
+        let own = p.body_and_headers(of).map(|b| b.1.list.clone());
+        own.ok().and_then(|list| list.borrow().get("content-type"))
+    };
     let value = match what {
         As::Buffer => boa::bytes_out(ctx, rt::Bytes(bytes.to_vec()), "ArrayBuffer")?,
         As::Bytes => boa::bytes_out(ctx, rt::Bytes(bytes.to_vec()), "Uint8Array")?,
@@ -620,7 +900,7 @@ pub(crate) fn consume(
             boa::wrap::<Page, host::FormData>(ctx, "FormData", form)?
         }
     };
-    Ok(JsPromise::resolve(value, ctx)?.into())
+    Ok(value)
 }
 
 /// The value that a text of JSON is of.
@@ -692,13 +972,13 @@ impl Page {
             status: init.status,
             status_text: init.status_text,
             headers: Own::new(list),
-            body: Body { bytes, used: false },
+            body: Body {
+                bytes,
+                used: false,
+                stream: None,
+            },
         };
         Ok(from_key(self.things.add(Thing::Response(Box::new(r)))))
-    }
-
-    fn is_used(&mut self, of: Key) -> R<bool> {
-        Ok(self.body_and_headers(of)?.0.used)
     }
 }
 
@@ -776,38 +1056,9 @@ impl host::RequestHost for Page {
     fn duplex(&mut self, _: H<host::Request>) -> R<host::RequestDuplex> {
         Ok(host::RequestDuplex::Half)
     }
-
-    fn body_used(&mut self, this: H<host::Request>) -> R<bool> {
-        self.is_used(key(this))
-    }
-
-    fn clone(&mut self, this: H<host::Request>) -> R<H<host::Request>> {
-        let r = self.request(this)?;
-        if r.body.used {
-            return wrong("the body has been used");
-        }
-        let copy = r.copied(true);
-        r.body.used = false;
-        Ok(from_key(self.things.add(Thing::Request(Box::new(copy)))))
-    }
 }
 
 impl host::ResponseHost for Page {
-    fn construct(
-        &mut self,
-        body: Option<BodyInit>,
-        init: host::ResponseInit,
-    ) -> R<H<host::Response>> {
-        let body = match body {
-            Some(b) => {
-                let (bytes, kind) = self.body_from(b)?;
-                Some((bytes, kind.unwrap_or_default()))
-            }
-            None => None,
-        };
-        self.make_response(body, init)
-    }
-
     fn r#type(&mut self, this: H<host::Response>) -> R<host::ResponseType> {
         Ok(self.response(this)?.kind)
     }
@@ -834,10 +1085,6 @@ impl host::ResponseHost for Page {
 
     fn headers(&mut self, this: H<host::Response>) -> R<H<host::Headers>> {
         self.headers_of(key(this))
-    }
-
-    fn body_used(&mut self, this: H<host::Response>) -> R<bool> {
-        self.is_used(key(this))
     }
 
     fn error(&mut self) -> R<H<host::Response>> {
@@ -871,23 +1118,5 @@ impl host::ResponseHost for Page {
             body: Body::default(),
         };
         Ok(from_key(self.things.add(Thing::Response(Box::new(r)))))
-    }
-
-    fn clone(&mut self, this: H<host::Response>) -> R<H<host::Response>> {
-        let r = self.response(this)?;
-        if r.body.used {
-            return wrong("the body has been read already");
-        }
-        let copy = Response {
-            kind: r.kind,
-            address: r.address.clone(),
-            redirected: r.redirected,
-            status: r.status,
-            status_text: r.status_text.clone(),
-            headers: r.headers.copied(),
-            body: r.body.clone(),
-        };
-        let k: Key = self.things.add(Thing::Response(Box::new(copy)));
-        Ok(cast(from_key::<host::Response>(k)))
     }
 }

@@ -412,12 +412,16 @@ impl View {
     /// lets it.
     pub(crate) fn submit(&mut self, form: NodeId, by: Option<NodeId>, at: P) {
         self.live.controls();
-        let ready = self
-            .live
-            .filling
-            .as_mut()
-            .is_none_or(|f| f.is_ready(form, by));
-        if !ready {
+        let unready = self.live.filling.as_ref();
+        let unready = unready.map(|f| f.forms().unready(form, by));
+        if let Some(wrong) = unready.filter(|w| !w.is_empty()) {
+            // The page may say in its own way what is wrong.
+            let all = wrong.clone();
+            let left = self.with_scripts(|h| h.are_wrong(all)).unwrap_or(wrong);
+            self.live.controls();
+            if let (Some(first), Some(f)) = (left.first(), self.live.filling.as_mut()) {
+                f.complain(*first);
+            }
             self.live.restyle();
             return;
         }
@@ -527,6 +531,26 @@ impl View {
                 .with("isPrimary", Member::Flag(true));
         }
         e
+    }
+
+    /// See what the pointer is on, for the rules that ask (`:hover`, `:active`).
+    pub(crate) fn see_pointer(&mut self, kind: Pointer, point: P) {
+        self.at = (kind != Pointer::Leave).then_some(point);
+        let over = self.at.and_then(|at| self.under(at));
+        self.held = match kind {
+            Pointer::Down => over,
+            Pointer::Move => self.held,
+            Pointer::Up | Pointer::Leave => None,
+        };
+        self.live.point(over, self.held);
+    }
+
+    /// The page has moved under the pointer, or been laid out anew.
+    pub(crate) fn see_pointer_again(&mut self) {
+        if let Some(at) = self.at {
+            let over = self.under(at);
+            self.live.point(over, self.held);
+        }
     }
 
     /// Tell the page of the pointer. Returns whether it leaves what comes of it to us.

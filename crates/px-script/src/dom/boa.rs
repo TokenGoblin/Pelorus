@@ -1319,7 +1319,7 @@ fn is_bytes(v: &JsValue, kind: &str) -> bool {
 
 /// A copy of what it holds.
 #[allow(dead_code)]
-fn conv_bytes(ctx: &mut Context, v: &JsValue, kind: &str) -> JsResult<rt::Bytes> {
+pub fn conv_bytes(ctx: &mut Context, v: &JsValue, kind: &str) -> JsResult<rt::Bytes> {
     let Some(o) = v.as_object().filter(|_| is_bytes(v, kind)) else {
         return Err(type_error("not a buffer"));
     };
@@ -1469,6 +1469,18 @@ fn def_array_methods(ctx: &mut Context, target: &JsObject, names: &[&'static str
     Ok(())
 }
 
+/// A value that is found by its name and not when going over them all.
+#[allow(dead_code)]
+fn def_hidden(ctx: &mut Context, target: &JsObject, name: &'static str, v: JsValue) -> JsResult<()> {
+    let own = PropertyDescriptor::builder()
+        .value(v)
+        .writable(true)
+        .enumerable(false)
+        .configurable(true);
+    target.define_property_or_throw(key_named(name), own, ctx)?;
+    Ok(())
+}
+
 #[allow(dead_code)]
 fn def_unscopables(ctx: &mut Context, target: &JsObject, names: &[&'static str]) -> JsResult<()> {
     let list = JsObject::with_null_proto();
@@ -1488,6 +1500,8 @@ fn def_unscopables(ctx: &mut Context, target: &JsObject, names: &[&'static str])
 fn key_named(name: &'static str) -> PropertyKey {
     if name == "@@iterator" {
         JsSymbol::iterator().into()
+    } else if name == "@@asyncIterator" {
+        JsSymbol::async_iterator().into()
     } else {
         JsString::from(name).into()
     }
@@ -1516,7 +1530,7 @@ fn def_method(
         PropertyDescriptor::builder()
             .value(func)
             .writable(true)
-            .enumerable(name != "@@iterator")
+            .enumerable(!name.starts_with("@@"))
             .configurable(true),
         ctx,
     )?;
@@ -1581,10 +1595,12 @@ pub static INTERFACES: &[Interface] = &[
     Interface { name: "AbortController", chain: &["AbortController"] },
     Interface { name: "AbstractRange", chain: &["AbstractRange"] },
     Interface { name: "Blob", chain: &["Blob"] },
+    Interface { name: "ByteLengthQueuingStrategy", chain: &["ByteLengthQueuingStrategy"] },
     Interface { name: "CSS", chain: &["CSS"] },
     Interface { name: "CSSRule", chain: &["CSSRule"] },
     Interface { name: "CSSRuleList", chain: &["CSSRuleList"] },
     Interface { name: "CSSStyleDeclaration", chain: &["CSSStyleDeclaration"] },
+    Interface { name: "CountQueuingStrategy", chain: &["CountQueuingStrategy"] },
     Interface { name: "Crypto", chain: &["Crypto"] },
     Interface { name: "CustomElementRegistry", chain: &["CustomElementRegistry"] },
     Interface { name: "DOMImplementation", chain: &["DOMImplementation"] },
@@ -1595,6 +1611,7 @@ pub static INTERFACES: &[Interface] = &[
     Interface { name: "DOMTokenList", chain: &["DOMTokenList"] },
     Interface { name: "Event", chain: &["Event"] },
     Interface { name: "EventTarget", chain: &["EventTarget"] },
+    Interface { name: "FontFace", chain: &["FontFace"] },
     Interface { name: "FormData", chain: &["FormData"] },
     Interface { name: "FramedLocation", chain: &["FramedLocation"] },
     Interface { name: "FramedWindow", chain: &["FramedWindow"] },
@@ -1613,6 +1630,15 @@ pub static INTERFACES: &[Interface] = &[
     Interface { name: "Navigator", chain: &["Navigator"] },
     Interface { name: "NodeIterator", chain: &["NodeIterator"] },
     Interface { name: "NodeList", chain: &["NodeList"] },
+    Interface { name: "PerformanceEntry", chain: &["PerformanceEntry"] },
+    Interface { name: "PerformanceNavigation", chain: &["PerformanceNavigation"] },
+    Interface { name: "PerformanceObserver", chain: &["PerformanceObserver"] },
+    Interface { name: "PerformanceObserverEntryList", chain: &["PerformanceObserverEntryList"] },
+    Interface { name: "PerformanceTiming", chain: &["PerformanceTiming"] },
+    Interface { name: "ReadableByteStreamController", chain: &["ReadableByteStreamController"] },
+    Interface { name: "ReadableStream", chain: &["ReadableStream"] },
+    Interface { name: "ReadableStreamDefaultController", chain: &["ReadableStreamDefaultController"] },
+    Interface { name: "ReadableStreamDefaultReader", chain: &["ReadableStreamDefaultReader"] },
     Interface { name: "Request", chain: &["Request"] },
     Interface { name: "ResizeObserver", chain: &["ResizeObserver"] },
     Interface { name: "ResizeObserverEntry", chain: &["ResizeObserverEntry"] },
@@ -1623,15 +1649,25 @@ pub static INTERFACES: &[Interface] = &[
     Interface { name: "StyleSheet", chain: &["StyleSheet"] },
     Interface { name: "StyleSheetList", chain: &["StyleSheetList"] },
     Interface { name: "TextDecoder", chain: &["TextDecoder"] },
+    Interface { name: "TextDecoderStream", chain: &["TextDecoderStream"] },
     Interface { name: "TextEncoder", chain: &["TextEncoder"] },
+    Interface { name: "TextEncoderStream", chain: &["TextEncoderStream"] },
+    Interface { name: "TransformStream", chain: &["TransformStream"] },
+    Interface { name: "TransformStreamDefaultController", chain: &["TransformStreamDefaultController"] },
     Interface { name: "TreeWalker", chain: &["TreeWalker"] },
     Interface { name: "URL", chain: &["URL"] },
     Interface { name: "URLSearchParams", chain: &["URLSearchParams"] },
+    Interface { name: "ValidityState", chain: &["ValidityState"] },
+    Interface { name: "WritableStream", chain: &["WritableStream"] },
+    Interface { name: "WritableStreamDefaultController", chain: &["WritableStreamDefaultController"] },
+    Interface { name: "WritableStreamDefaultWriter", chain: &["WritableStreamDefaultWriter"] },
     Interface { name: "XMLSerializer", chain: &["XMLSerializer"] },
     Interface { name: "XPathEvaluator", chain: &["XPathEvaluator"] },
     Interface { name: "XPathExpression", chain: &["XPathExpression"] },
     Interface { name: "XPathResult", chain: &["XPathResult"] },
+    Interface { name: "console", chain: &["console"] },
     Interface { name: "AbortSignal", chain: &["AbortSignal", "EventTarget"] },
+    Interface { name: "AnimationEvent", chain: &["AnimationEvent", "Event"] },
     Interface { name: "BeforeUnloadEvent", chain: &["BeforeUnloadEvent", "Event"] },
     Interface { name: "CSSFontFaceRule", chain: &["CSSFontFaceRule", "CSSRule"] },
     Interface { name: "CSSGroupingRule", chain: &["CSSGroupingRule", "CSSRule"] },
@@ -1646,6 +1682,7 @@ pub static INTERFACES: &[Interface] = &[
     Interface { name: "ErrorEvent", chain: &["ErrorEvent", "Event"] },
     Interface { name: "File", chain: &["File", "Blob"] },
     Interface { name: "FileReader", chain: &["FileReader", "EventTarget"] },
+    Interface { name: "FontFaceSet", chain: &["FontFaceSet", "EventTarget"] },
     Interface { name: "HTMLFormControlsCollection", chain: &["HTMLFormControlsCollection", "HTMLCollection"] },
     Interface { name: "HTMLOptionsCollection", chain: &["HTMLOptionsCollection", "HTMLCollection"] },
     Interface { name: "HashChangeEvent", chain: &["HashChangeEvent", "Event"] },
@@ -1656,13 +1693,19 @@ pub static INTERFACES: &[Interface] = &[
     Interface { name: "Node", chain: &["Node", "EventTarget"] },
     Interface { name: "NodeRange", chain: &["NodeRange", "AbstractRange"] },
     Interface { name: "PageTransitionEvent", chain: &["PageTransitionEvent", "Event"] },
+    Interface { name: "Performance", chain: &["Performance", "EventTarget"] },
+    Interface { name: "PerformanceMark", chain: &["PerformanceMark", "PerformanceEntry"] },
+    Interface { name: "PerformanceMeasure", chain: &["PerformanceMeasure", "PerformanceEntry"] },
+    Interface { name: "PerformanceNavigationTiming", chain: &["PerformanceNavigationTiming", "PerformanceEntry"] },
     Interface { name: "PopStateEvent", chain: &["PopStateEvent", "Event"] },
     Interface { name: "ProgressEvent", chain: &["ProgressEvent", "Event"] },
     Interface { name: "PromiseRejectionEvent", chain: &["PromiseRejectionEvent", "Event"] },
     Interface { name: "RadioNodeList", chain: &["RadioNodeList", "NodeList"] },
     Interface { name: "StorageEvent", chain: &["StorageEvent", "Event"] },
     Interface { name: "SubmitEvent", chain: &["SubmitEvent", "Event"] },
+    Interface { name: "TransitionEvent", chain: &["TransitionEvent", "Event"] },
     Interface { name: "UIEvent", chain: &["UIEvent", "Event"] },
+    Interface { name: "VisualViewport", chain: &["VisualViewport", "EventTarget"] },
     Interface { name: "Window", chain: &["Window", "EventTarget"] },
     Interface { name: "XMLHttpRequestEventTarget", chain: &["XMLHttpRequestEventTarget", "EventTarget"] },
     Interface { name: "Attr", chain: &["Attr", "Node", "EventTarget"] },
@@ -1774,7 +1817,7 @@ pub static UNSUPPORTED: &[&str] = &[
 
 /// Everything the glue needs from the embedder: all the host traits, what
 /// runs script, and the questions a handle cannot answer for itself.
-pub trait ScriptHost: AbortControllerHost + AbstractRangeHost + BlobHost + CSSHost + CSSRuleHost + CSSRuleListHost + CSSStyleDeclarationHost + CryptoHost + CustomElementRegistryHost + DOMImplementationHost + DOMParserHost + DOMRectListHost + DOMRectReadOnlyHost + DOMStringMapHost + DOMTokenListHost + EventHost + EventTargetHost + FormDataHost + FramedLocationHost + FramedWindowHost + HTMLCollectionHost + HeadersHost + HistoryHost + IdleDeadlineHost + IntersectionObserverHost + IntersectionObserverEntryHost + LocationHost + MediaListHost + MessageChannelHost + MutationObserverHost + MutationRecordHost + NamedNodeMapHost + NavigatorHost + NodeIteratorHost + NodeListHost + RequestHost + ResizeObserverHost + ResizeObserverEntryHost + ResizeObserverSizeHost + ResponseHost + ScreenHost + StorageHost + StyleSheetHost + StyleSheetListHost + TextDecoderHost + TextEncoderHost + TreeWalkerHost + URLHost + URLSearchParamsHost + XMLSerializerHost + XPathEvaluatorHost + XPathExpressionHost + XPathResultHost + AbortSignalHost + BeforeUnloadEventHost + CSSFontFaceRuleHost + CSSGroupingRuleHost + CSSImportRuleHost + CSSKeyframeRuleHost + CSSKeyframesRuleHost + CSSNamespaceRuleHost + CSSNestedDeclarationsHost + CSSStyleSheetHost + CustomEventHost + DOMRectHost + ErrorEventHost + FileHost + FileReaderHost + HTMLFormControlsCollectionHost + HTMLOptionsCollectionHost + HashChangeEventHost + MediaQueryListHost + MediaQueryListEventHost + MessageEventHost + MessagePortHost + NodeHost + NodeRangeHost + PageTransitionEventHost + PopStateEventHost + ProgressEventHost + PromiseRejectionEventHost + RadioNodeListHost + StorageEventHost + SubmitEventHost + UIEventHost + WindowHost + XMLHttpRequestEventTargetHost + AttrHost + CSSConditionRuleHost + CSSLayerBlockRuleHost + CSSStartingStyleRuleHost + CSSStyleRuleHost + CharacterDataHost + CompositionEventHost + DocumentHost + DocumentFragmentHost + DocumentTypeHost + ElementHost + FocusEventHost + InputEventHost + KeyboardEventHost + MouseEventHost + RangeHost + XMLHttpRequestHost + XMLHttpRequestUploadHost + CSSContainerRuleHost + CSSMediaRuleHost + CSSSupportsRuleHost + CommentHost + HTMLElementHost + MathMLElementHost + PointerEventHost + ProcessingInstructionHost + SVGElementHost + ShadowRootHost + TextHost + WheelEventHost + XMLDocumentHost + CDATASectionHost + HTMLAnchorElementHost + HTMLAreaElementHost + HTMLBRElementHost + HTMLBaseElementHost + HTMLBodyElementHost + HTMLButtonElementHost + HTMLCanvasElementHost + HTMLDListElementHost + HTMLDataElementHost + HTMLDataListElementHost + HTMLDetailsElementHost + HTMLDialogElementHost + HTMLDirectoryElementHost + HTMLDivElementHost + HTMLEmbedElementHost + HTMLFieldSetElementHost + HTMLFontElementHost + HTMLFormElementHost + HTMLHRElementHost + HTMLHeadElementHost + HTMLHeadingElementHost + HTMLHtmlElementHost + HTMLIFrameElementHost + HTMLImageElementHost + HTMLInputElementHost + HTMLLIElementHost + HTMLLabelElementHost + HTMLLegendElementHost + HTMLLinkElementHost + HTMLMapElementHost + HTMLMediaElementHost + HTMLMenuElementHost + HTMLMetaElementHost + HTMLMeterElementHost + HTMLModElementHost + HTMLOListElementHost + HTMLObjectElementHost + HTMLOptGroupElementHost + HTMLOptionElementHost + HTMLOutputElementHost + HTMLParagraphElementHost + HTMLParamElementHost + HTMLPictureElementHost + HTMLPreElementHost + HTMLProgressElementHost + HTMLQuoteElementHost + HTMLScriptElementHost + HTMLSelectElementHost + HTMLSlotElementHost + HTMLSourceElementHost + HTMLSpanElementHost + HTMLStyleElementHost + HTMLTableCaptionElementHost + HTMLTableCellElementHost + HTMLTableColElementHost + HTMLTableElementHost + HTMLTableRowElementHost + HTMLTableSectionElementHost + HTMLTemplateElementHost + HTMLTextAreaElementHost + HTMLTimeElementHost + HTMLTitleElementHost + HTMLUListElementHost + HTMLUnknownElementHost + HTMLAudioElementHost + HTMLVideoElementHost + AudioHost + ImageHost + OptionHost + Sized + 'static {
+pub trait ScriptHost: AbortControllerHost + AbstractRangeHost + BlobHost + ByteLengthQueuingStrategyHost + CSSHost + CSSRuleHost + CSSRuleListHost + CSSStyleDeclarationHost + CountQueuingStrategyHost + CryptoHost + CustomElementRegistryHost + DOMImplementationHost + DOMParserHost + DOMRectListHost + DOMRectReadOnlyHost + DOMStringMapHost + DOMTokenListHost + EventHost + EventTargetHost + FontFaceHost + FormDataHost + FramedLocationHost + FramedWindowHost + HTMLCollectionHost + HeadersHost + HistoryHost + IdleDeadlineHost + IntersectionObserverHost + IntersectionObserverEntryHost + LocationHost + MediaListHost + MessageChannelHost + MutationObserverHost + MutationRecordHost + NamedNodeMapHost + NavigatorHost + NodeIteratorHost + NodeListHost + PerformanceEntryHost + PerformanceNavigationHost + PerformanceObserverHost + PerformanceObserverEntryListHost + PerformanceTimingHost + ReadableByteStreamControllerHost + ReadableStreamHost + ReadableStreamDefaultControllerHost + ReadableStreamDefaultReaderHost + RequestHost + ResizeObserverHost + ResizeObserverEntryHost + ResizeObserverSizeHost + ResponseHost + ScreenHost + StorageHost + StyleSheetHost + StyleSheetListHost + TextDecoderHost + TextDecoderStreamHost + TextEncoderHost + TextEncoderStreamHost + TransformStreamHost + TransformStreamDefaultControllerHost + TreeWalkerHost + URLHost + URLSearchParamsHost + ValidityStateHost + WritableStreamHost + WritableStreamDefaultControllerHost + WritableStreamDefaultWriterHost + XMLSerializerHost + XPathEvaluatorHost + XPathExpressionHost + XPathResultHost + ConsoleHost + AbortSignalHost + AnimationEventHost + BeforeUnloadEventHost + CSSFontFaceRuleHost + CSSGroupingRuleHost + CSSImportRuleHost + CSSKeyframeRuleHost + CSSKeyframesRuleHost + CSSNamespaceRuleHost + CSSNestedDeclarationsHost + CSSStyleSheetHost + CustomEventHost + DOMRectHost + ErrorEventHost + FileHost + FileReaderHost + FontFaceSetHost + HTMLFormControlsCollectionHost + HTMLOptionsCollectionHost + HashChangeEventHost + MediaQueryListHost + MediaQueryListEventHost + MessageEventHost + MessagePortHost + NodeHost + NodeRangeHost + PageTransitionEventHost + PerformanceHost + PerformanceMarkHost + PerformanceMeasureHost + PerformanceNavigationTimingHost + PopStateEventHost + ProgressEventHost + PromiseRejectionEventHost + RadioNodeListHost + StorageEventHost + SubmitEventHost + TransitionEventHost + UIEventHost + VisualViewportHost + WindowHost + XMLHttpRequestEventTargetHost + AttrHost + CSSConditionRuleHost + CSSLayerBlockRuleHost + CSSStartingStyleRuleHost + CSSStyleRuleHost + CharacterDataHost + CompositionEventHost + DocumentHost + DocumentFragmentHost + DocumentTypeHost + ElementHost + FocusEventHost + InputEventHost + KeyboardEventHost + MouseEventHost + RangeHost + XMLHttpRequestHost + XMLHttpRequestUploadHost + CSSContainerRuleHost + CSSMediaRuleHost + CSSSupportsRuleHost + CommentHost + HTMLElementHost + MathMLElementHost + PointerEventHost + ProcessingInstructionHost + SVGElementHost + ShadowRootHost + TextHost + WheelEventHost + XMLDocumentHost + CDATASectionHost + HTMLAnchorElementHost + HTMLAreaElementHost + HTMLBRElementHost + HTMLBaseElementHost + HTMLBodyElementHost + HTMLButtonElementHost + HTMLCanvasElementHost + HTMLDListElementHost + HTMLDataElementHost + HTMLDataListElementHost + HTMLDetailsElementHost + HTMLDialogElementHost + HTMLDirectoryElementHost + HTMLDivElementHost + HTMLEmbedElementHost + HTMLFieldSetElementHost + HTMLFontElementHost + HTMLFormElementHost + HTMLHRElementHost + HTMLHeadElementHost + HTMLHeadingElementHost + HTMLHtmlElementHost + HTMLIFrameElementHost + HTMLImageElementHost + HTMLInputElementHost + HTMLLIElementHost + HTMLLabelElementHost + HTMLLegendElementHost + HTMLLinkElementHost + HTMLMapElementHost + HTMLMediaElementHost + HTMLMenuElementHost + HTMLMetaElementHost + HTMLMeterElementHost + HTMLModElementHost + HTMLOListElementHost + HTMLObjectElementHost + HTMLOptGroupElementHost + HTMLOptionElementHost + HTMLOutputElementHost + HTMLParagraphElementHost + HTMLParamElementHost + HTMLPictureElementHost + HTMLPreElementHost + HTMLProgressElementHost + HTMLQuoteElementHost + HTMLScriptElementHost + HTMLSelectElementHost + HTMLSlotElementHost + HTMLSourceElementHost + HTMLSpanElementHost + HTMLStyleElementHost + HTMLTableCaptionElementHost + HTMLTableCellElementHost + HTMLTableColElementHost + HTMLTableElementHost + HTMLTableRowElementHost + HTMLTableSectionElementHost + HTMLTemplateElementHost + HTMLTextAreaElementHost + HTMLTimeElementHost + HTMLTitleElementHost + HTMLUListElementHost + HTMLUnknownElementHost + HTMLAudioElementHost + HTMLVideoElementHost + AudioHost + ImageHost + OptionHost + Sized + 'static {
     /// The most derived interface of the object `index`/`generation`, when it
     /// is more specific than the static type of the place it was returned
     /// from (a `Node` that is an `Element`). It must name `static_interface`
@@ -1837,8 +1880,11 @@ pub trait ScriptHost: AbortControllerHost + AbstractRangeHost + BlobHost + CSSHo
     fn blob_text(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<Blob>) -> JsResult<JsValue>;
     fn blob_arraybuffer(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<Blob>) -> JsResult<JsValue>;
     fn blob_bytes(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<Blob>) -> JsResult<JsValue>;
+    fn blob_stream(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<Blob>) -> JsResult<JsValue>;
+    fn bytelengthqueuingstrategy_get_size(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<ByteLengthQueuingStrategy>) -> JsResult<JsValue>;
     /// The supported property names of a `CSSStyleDeclaration`, which also say what it has.
     fn cssstyledeclaration_supported_names(&mut self, this: rt::Handle<CSSStyleDeclaration>) -> rt::HostResult<::std::vec::Vec<DOMString>>;
+    fn countqueuingstrategy_get_size(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<CountQueuingStrategy>) -> JsResult<JsValue>;
     fn crypto_getrandomvalues(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<Crypto>, array: JsValue) -> JsResult<JsValue>;
     fn customelementregistry_define(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<CustomElementRegistry>, name: DOMString, constructor: JsValue, options: JsValue) -> JsResult<()>;
     fn customelementregistry_get(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<CustomElementRegistry>, name: DOMString) -> JsResult<JsValue>;
@@ -1847,6 +1893,8 @@ pub trait ScriptHost: AbortControllerHost + AbstractRangeHost + BlobHost + CSSHo
     /// The supported property names of a `DOMStringMap`, which also say what it has.
     fn domstringmap_supported_names(&mut self, this: rt::Handle<DOMStringMap>) -> rt::HostResult<::std::vec::Vec<DOMString>>;
     fn eventtarget_dispatchevent(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<EventTarget>, event: rt::Handle<Event>) -> JsResult<bool>;
+    fn fontface_get_loaded(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<FontFace>) -> JsResult<JsValue>;
+    fn fontface_load(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<FontFace>) -> JsResult<JsValue>;
     fn framedwindow_postmessage(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<FramedWindow>, message: JsValue, options: WindowPostMessageOptionsOrUsvString, transfer: ::std::vec::Vec<rt::ObjectHandle>) -> JsResult<()>;
     /// The supported property names of a `HTMLCollection`.
     fn htmlcollection_supported_names(&mut self, this: rt::Handle<HTMLCollection>) -> rt::HostResult<::std::vec::Vec<DOMString>>;
@@ -1856,13 +1904,45 @@ pub trait ScriptHost: AbortControllerHost + AbstractRangeHost + BlobHost + CSSHo
     fn namednodemap_supported_names(&mut self, this: rt::Handle<NamedNodeMap>) -> rt::HostResult<::std::vec::Vec<DOMString>>;
     fn nodeiterator_nextnode(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<NodeIterator>) -> JsResult<::std::option::Option<rt::Handle<Node>>>;
     fn nodeiterator_previousnode(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<NodeIterator>) -> JsResult<::std::option::Option<rt::Handle<Node>>>;
+    fn performanceentry_tojson(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<PerformanceEntry>) -> JsResult<JsValue>;
+    fn readablebytestreamcontroller_get_byobrequest(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<ReadableByteStreamController>) -> JsResult<JsValue>;
+    fn readablebytestreamcontroller_get_desiredsize(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<ReadableByteStreamController>) -> JsResult<JsValue>;
+    fn readablebytestreamcontroller_close(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<ReadableByteStreamController>) -> JsResult<()>;
+    fn readablebytestreamcontroller_enqueue(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<ReadableByteStreamController>, chunk: JsValue) -> JsResult<()>;
+    fn readablebytestreamcontroller_error(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<ReadableByteStreamController>, e: JsValue) -> JsResult<()>;
+    fn readablestream_construct(ctx: &mut Context, host: &Rc<RefCell<Self>>, underlying_source: JsValue, strategy: JsValue) -> JsResult<rt::Handle<ReadableStream>>;
+    fn readablestream_get_locked(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<ReadableStream>) -> JsResult<bool>;
+    fn readablestream_from(ctx: &mut Context, host: &Rc<RefCell<Self>>, async_iterable: JsValue) -> JsResult<JsValue>;
+    fn readablestream_cancel(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<ReadableStream>, reason: JsValue) -> JsResult<JsValue>;
+    fn readablestream_getreader(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<ReadableStream>, options: JsValue) -> JsResult<JsValue>;
+    fn readablestream_pipethrough(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<ReadableStream>, transform: JsValue, options: JsValue) -> JsResult<JsValue>;
+    fn readablestream_pipeto(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<ReadableStream>, destination: JsValue, options: JsValue) -> JsResult<JsValue>;
+    fn readablestream_tee(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<ReadableStream>) -> JsResult<JsValue>;
+    /// The asynchronous iterator over one, with the options given for it.
+    fn readablestream_iterate(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<ReadableStream>, options: JsValue) -> JsResult<JsValue>;
+    fn readablestreamdefaultcontroller_get_desiredsize(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<ReadableStreamDefaultController>) -> JsResult<JsValue>;
+    fn readablestreamdefaultcontroller_close(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<ReadableStreamDefaultController>) -> JsResult<()>;
+    fn readablestreamdefaultcontroller_enqueue(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<ReadableStreamDefaultController>, chunk: JsValue) -> JsResult<()>;
+    fn readablestreamdefaultcontroller_error(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<ReadableStreamDefaultController>, e: JsValue) -> JsResult<()>;
+    fn readablestreamdefaultreader_construct(ctx: &mut Context, host: &Rc<RefCell<Self>>, stream: JsValue) -> JsResult<rt::Handle<ReadableStreamDefaultReader>>;
+    fn readablestreamdefaultreader_get_closed(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<ReadableStreamDefaultReader>) -> JsResult<JsValue>;
+    fn readablestreamdefaultreader_cancel(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<ReadableStreamDefaultReader>, reason: JsValue) -> JsResult<JsValue>;
+    fn readablestreamdefaultreader_read(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<ReadableStreamDefaultReader>) -> JsResult<JsValue>;
+    fn readablestreamdefaultreader_releaselock(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<ReadableStreamDefaultReader>) -> JsResult<()>;
+    fn request_get_bodyused(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<Request>) -> JsResult<bool>;
+    fn request_get_body(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<Request>) -> JsResult<JsValue>;
+    fn request_clone(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<Request>) -> JsResult<rt::Handle<Request>>;
     fn request_arraybuffer(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<Request>) -> JsResult<JsValue>;
     fn request_blob(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<Request>) -> JsResult<JsValue>;
     fn request_bytes(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<Request>) -> JsResult<JsValue>;
     fn request_formdata(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<Request>) -> JsResult<JsValue>;
     fn request_json(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<Request>) -> JsResult<JsValue>;
     fn request_text(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<Request>) -> JsResult<JsValue>;
+    fn response_construct(ctx: &mut Context, host: &Rc<RefCell<Self>>, body: ::std::option::Option<ReadableStreamOrBlobOrBufferSourceOrFormDataOrURLSearchParamsOrUsvString>, init: ResponseInit) -> JsResult<rt::Handle<Response>>;
+    fn response_get_bodyused(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<Response>) -> JsResult<bool>;
+    fn response_get_body(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<Response>) -> JsResult<JsValue>;
     fn response_static_json(ctx: &mut Context, host: &Rc<RefCell<Self>>, data: JsValue, init: ResponseInit) -> JsResult<rt::Handle<Response>>;
+    fn response_clone(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<Response>) -> JsResult<rt::Handle<Response>>;
     fn response_arraybuffer(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<Response>) -> JsResult<JsValue>;
     fn response_blob(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<Response>) -> JsResult<JsValue>;
     fn response_bytes(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<Response>) -> JsResult<JsValue>;
@@ -1871,7 +1951,20 @@ pub trait ScriptHost: AbortControllerHost + AbstractRangeHost + BlobHost + CSSHo
     fn response_text(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<Response>) -> JsResult<JsValue>;
     /// The supported property names of a `Storage`.
     fn storage_supported_names(&mut self, this: rt::Handle<Storage>) -> rt::HostResult<::std::vec::Vec<DOMString>>;
+    fn textdecoderstream_construct(ctx: &mut Context, host: &Rc<RefCell<Self>>, label: DOMString, options: TextDecoderOptions) -> JsResult<rt::Handle<TextDecoderStream>>;
+    fn textdecoderstream_get_readable(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<TextDecoderStream>) -> JsResult<JsValue>;
+    fn textdecoderstream_get_writable(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<TextDecoderStream>) -> JsResult<JsValue>;
     fn textencoder_encodeinto(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<TextEncoder>, source: USVString, destination: JsValue) -> JsResult<JsValue>;
+    fn textencoderstream_construct(ctx: &mut Context, host: &Rc<RefCell<Self>>) -> JsResult<rt::Handle<TextEncoderStream>>;
+    fn textencoderstream_get_readable(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<TextEncoderStream>) -> JsResult<JsValue>;
+    fn textencoderstream_get_writable(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<TextEncoderStream>) -> JsResult<JsValue>;
+    fn transformstream_construct(ctx: &mut Context, host: &Rc<RefCell<Self>>, transformer: JsValue, writable_strategy: JsValue, readable_strategy: JsValue) -> JsResult<rt::Handle<TransformStream>>;
+    fn transformstream_get_readable(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<TransformStream>) -> JsResult<JsValue>;
+    fn transformstream_get_writable(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<TransformStream>) -> JsResult<JsValue>;
+    fn transformstreamdefaultcontroller_get_desiredsize(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<TransformStreamDefaultController>) -> JsResult<JsValue>;
+    fn transformstreamdefaultcontroller_enqueue(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<TransformStreamDefaultController>, chunk: JsValue) -> JsResult<()>;
+    fn transformstreamdefaultcontroller_error(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<TransformStreamDefaultController>, reason: JsValue) -> JsResult<()>;
+    fn transformstreamdefaultcontroller_terminate(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<TransformStreamDefaultController>) -> JsResult<()>;
     fn treewalker_parentnode(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<TreeWalker>) -> JsResult<::std::option::Option<rt::Handle<Node>>>;
     fn treewalker_firstchild(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<TreeWalker>) -> JsResult<::std::option::Option<rt::Handle<Node>>>;
     fn treewalker_lastchild(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<TreeWalker>) -> JsResult<::std::option::Option<rt::Handle<Node>>>;
@@ -1879,8 +1972,33 @@ pub trait ScriptHost: AbortControllerHost + AbstractRangeHost + BlobHost + CSSHo
     fn treewalker_nextsibling(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<TreeWalker>) -> JsResult<::std::option::Option<rt::Handle<Node>>>;
     fn treewalker_previousnode(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<TreeWalker>) -> JsResult<::std::option::Option<rt::Handle<Node>>>;
     fn treewalker_nextnode(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<TreeWalker>) -> JsResult<::std::option::Option<rt::Handle<Node>>>;
+    fn writablestream_construct(ctx: &mut Context, host: &Rc<RefCell<Self>>, underlying_sink: JsValue, strategy: JsValue) -> JsResult<rt::Handle<WritableStream>>;
+    fn writablestream_get_locked(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<WritableStream>) -> JsResult<bool>;
+    fn writablestream_abort(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<WritableStream>, reason: JsValue) -> JsResult<JsValue>;
+    fn writablestream_close(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<WritableStream>) -> JsResult<JsValue>;
+    fn writablestream_getwriter(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<WritableStream>) -> JsResult<JsValue>;
+    fn writablestreamdefaultcontroller_get_signal(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<WritableStreamDefaultController>) -> JsResult<JsValue>;
+    fn writablestreamdefaultcontroller_error(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<WritableStreamDefaultController>, e: JsValue) -> JsResult<()>;
+    fn writablestreamdefaultwriter_construct(ctx: &mut Context, host: &Rc<RefCell<Self>>, stream: JsValue) -> JsResult<rt::Handle<WritableStreamDefaultWriter>>;
+    fn writablestreamdefaultwriter_get_closed(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<WritableStreamDefaultWriter>) -> JsResult<JsValue>;
+    fn writablestreamdefaultwriter_get_desiredsize(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<WritableStreamDefaultWriter>) -> JsResult<JsValue>;
+    fn writablestreamdefaultwriter_get_ready(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<WritableStreamDefaultWriter>) -> JsResult<JsValue>;
+    fn writablestreamdefaultwriter_abort(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<WritableStreamDefaultWriter>, reason: JsValue) -> JsResult<JsValue>;
+    fn writablestreamdefaultwriter_close(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<WritableStreamDefaultWriter>) -> JsResult<JsValue>;
+    fn writablestreamdefaultwriter_releaselock(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<WritableStreamDefaultWriter>) -> JsResult<()>;
+    fn writablestreamdefaultwriter_write(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<WritableStreamDefaultWriter>, chunk: JsValue) -> JsResult<JsValue>;
     fn xpathevaluator_createexpression(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<XPathEvaluator>, expression: DOMString, resolver: JsValue) -> JsResult<rt::Handle<XPathExpression>>;
     fn xpathevaluator_evaluate(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<XPathEvaluator>, expression: DOMString, context_node: rt::Handle<Node>, resolver: JsValue, r#type: u16, result: JsValue) -> JsResult<rt::Handle<XPathResult>>;
+    fn console_assert(ctx: &mut Context, host: &Rc<RefCell<Self>>, condition: bool, data: ::std::vec::Vec<JsValue>) -> JsResult<()>;
+    fn console_debug(ctx: &mut Context, host: &Rc<RefCell<Self>>, data: ::std::vec::Vec<JsValue>) -> JsResult<()>;
+    fn console_error(ctx: &mut Context, host: &Rc<RefCell<Self>>, data: ::std::vec::Vec<JsValue>) -> JsResult<()>;
+    fn console_info(ctx: &mut Context, host: &Rc<RefCell<Self>>, data: ::std::vec::Vec<JsValue>) -> JsResult<()>;
+    fn console_log(ctx: &mut Context, host: &Rc<RefCell<Self>>, data: ::std::vec::Vec<JsValue>) -> JsResult<()>;
+    fn console_trace(ctx: &mut Context, host: &Rc<RefCell<Self>>, data: ::std::vec::Vec<JsValue>) -> JsResult<()>;
+    fn console_warn(ctx: &mut Context, host: &Rc<RefCell<Self>>, data: ::std::vec::Vec<JsValue>) -> JsResult<()>;
+    fn console_dirxml(ctx: &mut Context, host: &Rc<RefCell<Self>>, data: ::std::vec::Vec<JsValue>) -> JsResult<()>;
+    fn console_group(ctx: &mut Context, host: &Rc<RefCell<Self>>, data: ::std::vec::Vec<JsValue>) -> JsResult<()>;
+    fn console_groupcollapsed(ctx: &mut Context, host: &Rc<RefCell<Self>>, data: ::std::vec::Vec<JsValue>) -> JsResult<()>;
     fn abortsignal_abort(ctx: &mut Context, host: &Rc<RefCell<Self>>, reason: JsValue) -> JsResult<rt::Handle<AbortSignal>>;
     fn abortsignal_timeout(ctx: &mut Context, host: &Rc<RefCell<Self>>, milliseconds: u64) -> JsResult<rt::Handle<AbortSignal>>;
     fn abortsignal_throwifaborted(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<AbortSignal>) -> JsResult<()>;
@@ -1892,6 +2010,9 @@ pub trait ScriptHost: AbortControllerHost + AbstractRangeHost + BlobHost + CSSHo
     fn filereader_readastext(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<FileReader>, blob: rt::Handle<Blob>, encoding: ::std::option::Option<DOMString>) -> JsResult<()>;
     fn filereader_readasdataurl(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<FileReader>, blob: rt::Handle<Blob>) -> JsResult<()>;
     fn filereader_abort(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<FileReader>) -> JsResult<()>;
+    fn fontfaceset_get_ready(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<FontFaceSet>) -> JsResult<JsValue>;
+    fn fontfaceset_load(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<FontFaceSet>, font: DOMString, text: DOMString) -> JsResult<JsValue>;
+    fn fontfaceset_foreach(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<FontFaceSet>, callback: JsValue, this_arg: JsValue) -> JsResult<()>;
     /// The supported property names of a `HTMLFormControlsCollection`.
     fn htmlformcontrolscollection_supported_names(&mut self, this: rt::Handle<HTMLFormControlsCollection>) -> rt::HostResult<::std::vec::Vec<DOMString>>;
     fn messageevent_get_ports(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<MessageEvent>) -> JsResult<JsValue>;
@@ -1921,13 +2042,29 @@ pub trait ScriptHost: AbortControllerHost + AbstractRangeHost + BlobHost + CSSHo
     fn svgelement_blur(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<SVGElement>) -> JsResult<()>;
     fn shadowroot_get_adoptedstylesheets(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<ShadowRoot>) -> JsResult<JsValue>;
     fn shadowroot_set_adoptedstylesheets(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<ShadowRoot>, value: JsValue) -> JsResult<()>;
+    fn htmlbuttonelement_checkvalidity(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<HTMLButtonElement>) -> JsResult<bool>;
+    fn htmlbuttonelement_reportvalidity(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<HTMLButtonElement>) -> JsResult<bool>;
     fn htmlcanvaselement_getcontext(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<HTMLCanvasElement>, context_id: DOMString, options: JsValue) -> JsResult<JsValue>;
+    fn htmlfieldsetelement_checkvalidity(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<HTMLFieldSetElement>) -> JsResult<bool>;
+    fn htmlfieldsetelement_reportvalidity(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<HTMLFieldSetElement>) -> JsResult<bool>;
     /// The supported property names of a `HTMLFormElement`.
     fn htmlformelement_supported_names(&mut self, this: rt::Handle<HTMLFormElement>) -> rt::HostResult<::std::vec::Vec<DOMString>>;
     fn htmlformelement_requestsubmit(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<HTMLFormElement>, submitter: ::std::option::Option<rt::Handle<HTMLElement>>) -> JsResult<()>;
     fn htmlformelement_reset(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<HTMLFormElement>) -> JsResult<()>;
+    fn htmlformelement_checkvalidity(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<HTMLFormElement>) -> JsResult<bool>;
+    fn htmlformelement_reportvalidity(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<HTMLFormElement>) -> JsResult<bool>;
     fn htmlimageelement_decode(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<HTMLImageElement>) -> JsResult<JsValue>;
+    fn htmlinputelement_checkvalidity(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<HTMLInputElement>) -> JsResult<bool>;
+    fn htmlinputelement_reportvalidity(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<HTMLInputElement>) -> JsResult<bool>;
     fn htmlmediaelement_play(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<HTMLMediaElement>) -> JsResult<JsValue>;
+    fn htmlobjectelement_checkvalidity(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<HTMLObjectElement>) -> JsResult<bool>;
+    fn htmlobjectelement_reportvalidity(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<HTMLObjectElement>) -> JsResult<bool>;
+    fn htmloutputelement_checkvalidity(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<HTMLOutputElement>) -> JsResult<bool>;
+    fn htmloutputelement_reportvalidity(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<HTMLOutputElement>) -> JsResult<bool>;
+    fn htmlselectelement_checkvalidity(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<HTMLSelectElement>) -> JsResult<bool>;
+    fn htmlselectelement_reportvalidity(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<HTMLSelectElement>) -> JsResult<bool>;
+    fn htmltextareaelement_checkvalidity(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<HTMLTextAreaElement>) -> JsResult<bool>;
+    fn htmltextareaelement_reportvalidity(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<HTMLTextAreaElement>) -> JsResult<bool>;
 }
 
 /// The indexed and named properties of the interface at `at` in `INTERFACES`.
@@ -2199,7 +2336,7 @@ fn dict_textencoderencodeintoresult<H: ScriptHost>(ctx: &mut Context, v: &JsValu
 #[allow(dead_code)]
 fn dict_requestinit<H: ScriptHost>(ctx: &mut Context, v: &JsValue) -> JsResult<RequestInit> {
     must_be_dictionary(v)?;
-    let m2 = { let m = member(ctx, v, "body")?; if m.is_undefined() { None } else { Some(if (&m).is_null_or_undefined() { None } else { Some(union_bloborbuffersourceorformdataorurlsearchparamsorusvstring::<H>(ctx, (&m))?) }) } };
+    let m2 = { let m = member(ctx, v, "body")?; if m.is_undefined() { None } else { Some(if (&m).is_null_or_undefined() { None } else { Some(union_readablestreamorbloborbuffersourceorformdataorurlsearchparamsorusvstring::<H>(ctx, (&m))?) }) } };
     let m7 = { let m = member(ctx, v, "cache")?; if m.is_undefined() { None } else { Some(RequestCache::from_idl_str(&conv_string((&m), ctx, false)?).ok_or_else(|| type_error("not a valid RequestCache value"))?) } };
     let m6 = { let m = member(ctx, v, "credentials")?; if m.is_undefined() { None } else { Some(RequestCredentials::from_idl_str(&conv_string((&m), ctx, false)?).ok_or_else(|| type_error("not a valid RequestCredentials value"))?) } };
     let m12 = { let m = member(ctx, v, "duplex")?; if m.is_undefined() { None } else { Some(RequestDuplex::from_idl_str(&conv_string((&m), ctx, false)?).ok_or_else(|| type_error("not a valid RequestDuplex value"))?) } };
@@ -2607,6 +2744,120 @@ fn dict_idlerequestoptions<H: ScriptHost>(ctx: &mut Context, v: &JsValue) -> JsR
     })
 }
 #[allow(dead_code)]
+fn dict_performancemarkoptions<H: ScriptHost>(ctx: &mut Context, v: &JsValue) -> JsResult<PerformanceMarkOptions> {
+    must_be_dictionary(v)?;
+    let m0 = { let m = member(ctx, v, "detail")?; if m.is_undefined() { None } else { Some(conv_any(ctx, (&m))?) } };
+    let m1 = { let m = member(ctx, v, "startTime")?; if m.is_undefined() { None } else { Some(conv_float((&m), ctx, true, false)?) } };
+    Ok(PerformanceMarkOptions {
+        detail: m0,
+        start_time: m1,
+    })
+}
+#[allow(dead_code)]
+fn dict_performancemeasureoptions<H: ScriptHost>(ctx: &mut Context, v: &JsValue) -> JsResult<PerformanceMeasureOptions> {
+    must_be_dictionary(v)?;
+    let m0 = { let m = member(ctx, v, "detail")?; if m.is_undefined() { None } else { Some(conv_any(ctx, (&m))?) } };
+    let m2 = { let m = member(ctx, v, "duration")?; if m.is_undefined() { None } else { Some(conv_float((&m), ctx, true, false)?) } };
+    let m3 = { let m = member(ctx, v, "end")?; if m.is_undefined() { None } else { Some(union_domstringordouble::<H>(ctx, (&m))?) } };
+    let m1 = { let m = member(ctx, v, "start")?; if m.is_undefined() { None } else { Some(union_domstringordouble::<H>(ctx, (&m))?) } };
+    Ok(PerformanceMeasureOptions {
+        detail: m0,
+        start: m1,
+        duration: m2,
+        end: m3,
+    })
+}
+#[allow(dead_code)]
+fn dict_performanceobserverinit<H: ScriptHost>(ctx: &mut Context, v: &JsValue) -> JsResult<PerformanceObserverInit> {
+    must_be_dictionary(v)?;
+    let m2 = { let m = member(ctx, v, "buffered")?; if m.is_undefined() { None } else { Some((&m).to_boolean()) } };
+    let m3 = { let m = member(ctx, v, "durationThreshold")?; if m.is_undefined() { None } else { Some(conv_float((&m), ctx, true, false)?) } };
+    let m0 = { let m = member(ctx, v, "entryTypes")?; if m.is_undefined() { None } else { Some({ let mut out = ::std::vec::Vec::new(); for item in iterate(ctx, (&m))? { out.push(conv_string((&item), ctx, false)?); } out }) } };
+    let m1 = { let m = member(ctx, v, "type")?; if m.is_undefined() { None } else { Some(conv_string((&m), ctx, false)?) } };
+    Ok(PerformanceObserverInit {
+        entry_types: m0,
+        r#type: m1,
+        buffered: m2,
+        duration_threshold: m3,
+    })
+}
+#[allow(dead_code)]
+fn dict_fontfacedescriptors<H: ScriptHost>(ctx: &mut Context, v: &JsValue) -> JsResult<FontFaceDescriptors> {
+    must_be_dictionary(v)?;
+    let m7 = { let m = member(ctx, v, "ascentOverride")?; if m.is_undefined() { ::std::string::String::from("normal") } else { conv_string((&m), ctx, false)? } };
+    let m8 = { let m = member(ctx, v, "descentOverride")?; if m.is_undefined() { ::std::string::String::from("normal") } else { conv_string((&m), ctx, false)? } };
+    let m6 = { let m = member(ctx, v, "display")?; if m.is_undefined() { ::std::string::String::from("auto") } else { conv_string((&m), ctx, false)? } };
+    let m4 = { let m = member(ctx, v, "featureSettings")?; if m.is_undefined() { ::std::string::String::from("normal") } else { conv_string((&m), ctx, false)? } };
+    let m9 = { let m = member(ctx, v, "lineGapOverride")?; if m.is_undefined() { ::std::string::String::from("normal") } else { conv_string((&m), ctx, false)? } };
+    let m2 = { let m = member(ctx, v, "stretch")?; if m.is_undefined() { ::std::string::String::from("normal") } else { conv_string((&m), ctx, false)? } };
+    let m0 = { let m = member(ctx, v, "style")?; if m.is_undefined() { ::std::string::String::from("normal") } else { conv_string((&m), ctx, false)? } };
+    let m3 = { let m = member(ctx, v, "unicodeRange")?; if m.is_undefined() { ::std::string::String::from("U+0-10FFFF") } else { conv_string((&m), ctx, false)? } };
+    let m5 = { let m = member(ctx, v, "variationSettings")?; if m.is_undefined() { ::std::string::String::from("normal") } else { conv_string((&m), ctx, false)? } };
+    let m1 = { let m = member(ctx, v, "weight")?; if m.is_undefined() { ::std::string::String::from("normal") } else { conv_string((&m), ctx, false)? } };
+    Ok(FontFaceDescriptors {
+        style: m0,
+        weight: m1,
+        stretch: m2,
+        unicode_range: m3,
+        feature_settings: m4,
+        variation_settings: m5,
+        display: m6,
+        ascent_override: m7,
+        descent_override: m8,
+        line_gap_override: m9,
+    })
+}
+#[allow(dead_code)]
+fn dict_animationeventinit<H: ScriptHost>(ctx: &mut Context, v: &JsValue) -> JsResult<AnimationEventInit> {
+    must_be_dictionary(v)?;
+    let p_parent = dict_eventinit::<H>(ctx, v)?;
+    let m0 = { let m = member(ctx, v, "animationName")?; if m.is_undefined() { ::std::string::String::from("") } else { conv_string((&m), ctx, false)? } };
+    let m1 = { let m = member(ctx, v, "elapsedTime")?; if m.is_undefined() { 0.0 } else { conv_float((&m), ctx, true, false)? } };
+    let m2 = { let m = member(ctx, v, "pseudoElement")?; if m.is_undefined() { ::std::string::String::from("") } else { conv_string((&m), ctx, false)? } };
+    Ok(AnimationEventInit {
+        parent: p_parent,
+        animation_name: m0,
+        elapsed_time: m1,
+        pseudo_element: m2,
+    })
+}
+#[allow(dead_code)]
+fn members_animationeventinit(d: AnimationEventInit, out: &mut ::std::vec::Vec<(&'static str, rt::ScriptValue)>) {
+    members_eventinit(d.parent, out);
+    let x = d.animation_name; out.push(("animationName", rt::ScriptValue::String(x)));
+    let x = d.elapsed_time; out.push(("elapsedTime", rt::ScriptValue::Number(x as f64)));
+    let x = d.pseudo_element; out.push(("pseudoElement", rt::ScriptValue::String(x)));
+}
+#[allow(dead_code)]
+fn dict_transitioneventinit<H: ScriptHost>(ctx: &mut Context, v: &JsValue) -> JsResult<TransitionEventInit> {
+    must_be_dictionary(v)?;
+    let p_parent = dict_eventinit::<H>(ctx, v)?;
+    let m1 = { let m = member(ctx, v, "elapsedTime")?; if m.is_undefined() { 0.0 } else { conv_float((&m), ctx, true, false)? } };
+    let m0 = { let m = member(ctx, v, "propertyName")?; if m.is_undefined() { ::std::string::String::from("") } else { conv_string((&m), ctx, false)? } };
+    let m2 = { let m = member(ctx, v, "pseudoElement")?; if m.is_undefined() { ::std::string::String::from("") } else { conv_string((&m), ctx, false)? } };
+    Ok(TransitionEventInit {
+        parent: p_parent,
+        property_name: m0,
+        elapsed_time: m1,
+        pseudo_element: m2,
+    })
+}
+#[allow(dead_code)]
+fn members_transitioneventinit(d: TransitionEventInit, out: &mut ::std::vec::Vec<(&'static str, rt::ScriptValue)>) {
+    members_eventinit(d.parent, out);
+    let x = d.property_name; out.push(("propertyName", rt::ScriptValue::String(x)));
+    let x = d.elapsed_time; out.push(("elapsedTime", rt::ScriptValue::Number(x as f64)));
+    let x = d.pseudo_element; out.push(("pseudoElement", rt::ScriptValue::String(x)));
+}
+#[allow(dead_code)]
+fn dict_queuingstrategyinit<H: ScriptHost>(ctx: &mut Context, v: &JsValue) -> JsResult<QueuingStrategyInit> {
+    must_be_dictionary(v)?;
+    let m0 = { let m = member(ctx, v, "highWaterMark")?; if m.is_undefined() { return Err(type_error("QueuingStrategyInit.highWaterMark is required")) } else { conv_float((&m), ctx, true, true)? } };
+    Ok(QueuingStrategyInit {
+        high_water_mark: m0,
+    })
+}
+#[allow(dead_code)]
 fn dict_pointereventinit<H: ScriptHost>(ctx: &mut Context, v: &JsValue) -> JsResult<PointerEventInit> {
     must_be_dictionary(v)?;
     let p_parent = dict_mouseeventinit::<H>(ctx, v)?;
@@ -2789,11 +3040,30 @@ fn union_domstringorarraybuffer<H: ScriptHost>(ctx: &mut Context, v: &JsValue) -
     Ok(DomStringOrArrayBuffer::DomString(conv_string(v, ctx, false)?))
 }
 #[allow(dead_code, unreachable_code)]
+fn union_domstringorbuffersource<H: ScriptHost>(ctx: &mut Context, v: &JsValue) -> JsResult<DomStringOrBufferSource> {
+    let _ = &ctx;
+    if is_bytes(v, "BufferSource") { return Ok(DomStringOrBufferSource::BufferSource(conv_bytes(ctx, v, "BufferSource")?)); }
+    Ok(DomStringOrBufferSource::DomString(conv_string(v, ctx, false)?))
+}
+#[allow(dead_code, unreachable_code)]
+fn union_domstringordouble<H: ScriptHost>(ctx: &mut Context, v: &JsValue) -> JsResult<DomStringOrDouble> {
+    let _ = &ctx;
+    if v.is_number() { return Ok(DomStringOrDouble::Double(conv_float(v, ctx, true, false)?)); }
+    Ok(DomStringOrDouble::DomString(conv_string(v, ctx, false)?))
+}
+#[allow(dead_code, unreachable_code)]
 fn union_domstringorelementcreationoptions<H: ScriptHost>(ctx: &mut Context, v: &JsValue) -> JsResult<DomStringOrElementCreationOptions> {
     let _ = &ctx;
     if v.is_null_or_undefined() { return Ok(DomStringOrElementCreationOptions::ElementCreationOptions(dict_elementcreationoptions::<H>(ctx, v)?)); }
     if v.is_object() { return Ok(DomStringOrElementCreationOptions::ElementCreationOptions(dict_elementcreationoptions::<H>(ctx, v)?)); }
     Ok(DomStringOrElementCreationOptions::DomString(conv_string(v, ctx, false)?))
+}
+#[allow(dead_code, unreachable_code)]
+fn union_domstringorperformancemeasureoptions<H: ScriptHost>(ctx: &mut Context, v: &JsValue) -> JsResult<DomStringOrPerformanceMeasureOptions> {
+    let _ = &ctx;
+    if v.is_null_or_undefined() { return Ok(DomStringOrPerformanceMeasureOptions::PerformanceMeasureOptions(dict_performancemeasureoptions::<H>(ctx, v)?)); }
+    if v.is_object() { return Ok(DomStringOrPerformanceMeasureOptions::PerformanceMeasureOptions(dict_performancemeasureoptions::<H>(ctx, v)?)); }
+    Ok(DomStringOrPerformanceMeasureOptions::DomString(conv_string(v, ctx, false)?))
 }
 #[allow(dead_code, unreachable_code)]
 fn union_doubleorsequenceofdouble<H: ScriptHost>(ctx: &mut Context, v: &JsValue) -> JsResult<DoubleOrSequenceOfDouble> {
@@ -2842,6 +3112,16 @@ fn union_nodeordomstring<H: ScriptHost>(ctx: &mut Context, v: &JsValue) -> JsRes
     let _ = &ctx;
     if handle_of::<H>(ctx, v, Node::NAME)?.is_some() { return Ok(NodeOrDomString::Node(arg_handle::<H, Node>(ctx, v, Node::NAME)?)); }
     Ok(NodeOrDomString::DomString(conv_string(v, ctx, false)?))
+}
+#[allow(dead_code, unreachable_code)]
+fn union_readablestreamorbloborbuffersourceorformdataorurlsearchparamsorusvstring<H: ScriptHost>(ctx: &mut Context, v: &JsValue) -> JsResult<ReadableStreamOrBlobOrBufferSourceOrFormDataOrURLSearchParamsOrUsvString> {
+    let _ = &ctx;
+    if handle_of::<H>(ctx, v, ReadableStream::NAME)?.is_some() { return Ok(ReadableStreamOrBlobOrBufferSourceOrFormDataOrURLSearchParamsOrUsvString::ReadableStream(arg_handle::<H, ReadableStream>(ctx, v, ReadableStream::NAME)?)); }
+    if handle_of::<H>(ctx, v, Blob::NAME)?.is_some() { return Ok(ReadableStreamOrBlobOrBufferSourceOrFormDataOrURLSearchParamsOrUsvString::Blob(arg_handle::<H, Blob>(ctx, v, Blob::NAME)?)); }
+    if handle_of::<H>(ctx, v, FormData::NAME)?.is_some() { return Ok(ReadableStreamOrBlobOrBufferSourceOrFormDataOrURLSearchParamsOrUsvString::FormData(arg_handle::<H, FormData>(ctx, v, FormData::NAME)?)); }
+    if handle_of::<H>(ctx, v, URLSearchParams::NAME)?.is_some() { return Ok(ReadableStreamOrBlobOrBufferSourceOrFormDataOrURLSearchParamsOrUsvString::URLSearchParams(arg_handle::<H, URLSearchParams>(ctx, v, URLSearchParams::NAME)?)); }
+    if is_bytes(v, "BufferSource") { return Ok(ReadableStreamOrBlobOrBufferSourceOrFormDataOrURLSearchParamsOrUsvString::BufferSource(conv_bytes(ctx, v, "BufferSource")?)); }
+    Ok(ReadableStreamOrBlobOrBufferSourceOrFormDataOrURLSearchParamsOrUsvString::UsvString(conv_string(v, ctx, false)?))
 }
 #[allow(dead_code, unreachable_code)]
 fn union_requestorusvstring<H: ScriptHost>(ctx: &mut Context, v: &JsValue) -> JsResult<RequestOrUsvString> {
@@ -2994,12 +3274,55 @@ fn blob_bytes<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context
     let done = blob_bytes_begin::<H>(this, args, ctx);
     or_reject(ctx, done)
 }
+fn blob_stream<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, Blob>(ctx, this, Blob::NAME)?;
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::blob_stream(ctx, &host, this)?;
+    let r = r;
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn bytelengthqueuingstrategy_construct<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    must_be_new(this)?;
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; dict_queuingstrategyinit::<H>(ctx, v)? };
+    let r = with_host::<H, _>(ctx, |h| <H as ByteLengthQueuingStrategyHost>::construct(h, a0))?;
+    let r = wrap::<H, _>(ctx, ByteLengthQueuingStrategy::NAME, r)?;
+    subclass(ctx, this, &r)?;
+    Ok(r)
+}
+fn bytelengthqueuingstrategy_get_highwatermark<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, ByteLengthQueuingStrategy>(ctx, this, ByteLengthQueuingStrategy::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as ByteLengthQueuingStrategyHost>::high_water_mark(h, this))?;
+    let r = JsValue::from(r as f64);
+    Ok(r)
+}
+fn bytelengthqueuingstrategy_get_size<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, ByteLengthQueuingStrategy>(ctx, this, ByteLengthQueuingStrategy::NAME)?;
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::bytelengthqueuingstrategy_get_size(ctx, &host, this)?;
+    let r = r;
+    Ok(r)
+}
 fn css_escape<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     if args.len() < 1 { return Err(type_error("not enough arguments")); }
     let _ = this;
     let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_string(v, ctx, false)? };
     let r = with_host::<H, _>(ctx, |h| <H as CSSHost>::escape(h, a0))?;
     let r = JsValue::from(JsString::from(r.as_str()));
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn css_supports<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let _ = this;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_string(v, ctx, false)? };
+    let a1 = match args.get(1) { Some(v) if !v.is_undefined() => Some(conv_string(v, ctx, false)?), _ => None };
+    let r = with_host::<H, _>(ctx, |h| <H as CSSHost>::supports(h, a0, a1))?;
+    let r = JsValue::from(r);
     settle::<H>(ctx)?;
     Ok(r)
 }
@@ -3143,6 +3466,30 @@ fn cssstyledeclaration_named_setter<H: ScriptHost>(this: &JsValue, args: &[JsVal
     let r = with_host::<H, _>(ctx, |h| <H as CSSStyleDeclarationHost>::anonymous_setter(h, this, a0, a1))?;
     let r = { let () = r; JsValue::undefined() };
     settle::<H>(ctx)?;
+    Ok(r)
+}
+fn countqueuingstrategy_construct<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    must_be_new(this)?;
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; dict_queuingstrategyinit::<H>(ctx, v)? };
+    let r = with_host::<H, _>(ctx, |h| <H as CountQueuingStrategyHost>::construct(h, a0))?;
+    let r = wrap::<H, _>(ctx, CountQueuingStrategy::NAME, r)?;
+    subclass(ctx, this, &r)?;
+    Ok(r)
+}
+fn countqueuingstrategy_get_highwatermark<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, CountQueuingStrategy>(ctx, this, CountQueuingStrategy::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as CountQueuingStrategyHost>::high_water_mark(h, this))?;
+    let r = JsValue::from(r as f64);
+    Ok(r)
+}
+fn countqueuingstrategy_get_size<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, CountQueuingStrategy>(ctx, this, CountQueuingStrategy::NAME)?;
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::countqueuingstrategy_get_size(ctx, &host, this)?;
+    let r = r;
     Ok(r)
 }
 fn crypto_getrandomvalues<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
@@ -3673,6 +4020,105 @@ fn eventtarget_dispatchevent<H: ScriptHost>(this: &JsValue, args: &[JsValue], ct
     settle::<H>(ctx)?;
     Ok(r)
 }
+fn fontface_construct<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    must_be_new(this)?;
+    if args.len() < 2 { return Err(type_error("not enough arguments")); }
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_string(v, ctx, false)? };
+    let a1 = { let v = args.get(1).cloned().unwrap_or_default(); let v = &v; union_domstringorbuffersource::<H>(ctx, v)? };
+    let a2 = match args.get(2) { Some(v) if !v.is_undefined() => dict_fontfacedescriptors::<H>(ctx, v)?, _ => ::std::default::Default::default() };
+    let r = with_host::<H, _>(ctx, |h| <H as FontFaceHost>::construct(h, a0, a1, a2))?;
+    let r = wrap::<H, _>(ctx, FontFace::NAME, r)?;
+    subclass(ctx, this, &r)?;
+    Ok(r)
+}
+fn fontface_get_family<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, FontFace>(ctx, this, FontFace::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as FontFaceHost>::family(h, this))?;
+    let r = JsValue::from(JsString::from(r.as_str()));
+    Ok(r)
+}
+fn fontface_set_family<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, FontFace>(ctx, this, FontFace::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_string(v, ctx, false)? };
+    let r = with_host::<H, _>(ctx, |h| <H as FontFaceHost>::set_family(h, this, a0))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn fontface_get_style<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, FontFace>(ctx, this, FontFace::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as FontFaceHost>::style(h, this))?;
+    let r = JsValue::from(JsString::from(r.as_str()));
+    Ok(r)
+}
+fn fontface_set_style<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, FontFace>(ctx, this, FontFace::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_string(v, ctx, false)? };
+    let r = with_host::<H, _>(ctx, |h| <H as FontFaceHost>::set_style(h, this, a0))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn fontface_get_weight<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, FontFace>(ctx, this, FontFace::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as FontFaceHost>::weight(h, this))?;
+    let r = JsValue::from(JsString::from(r.as_str()));
+    Ok(r)
+}
+fn fontface_set_weight<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, FontFace>(ctx, this, FontFace::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_string(v, ctx, false)? };
+    let r = with_host::<H, _>(ctx, |h| <H as FontFaceHost>::set_weight(h, this, a0))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn fontface_get_display<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, FontFace>(ctx, this, FontFace::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as FontFaceHost>::display(h, this))?;
+    let r = JsValue::from(JsString::from(r.as_str()));
+    Ok(r)
+}
+fn fontface_set_display<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, FontFace>(ctx, this, FontFace::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_string(v, ctx, false)? };
+    let r = with_host::<H, _>(ctx, |h| <H as FontFaceHost>::set_display(h, this, a0))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn fontface_get_status<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, FontFace>(ctx, this, FontFace::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as FontFaceHost>::status(h, this))?;
+    let r = JsValue::from(JsString::from(r.as_str()));
+    Ok(r)
+}
+fn fontface_get_loaded<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, FontFace>(ctx, this, FontFace::NAME)?;
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::fontface_get_loaded(ctx, &host, this)?;
+    let r = r;
+    Ok(r)
+}
+fn fontface_load<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, FontFace>(ctx, this, FontFace::NAME)?;
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::fontface_load(ctx, &host, this)?;
+    let r = r;
+    settle::<H>(ctx)?;
+    Ok(r)
+}
 fn formdata_construct<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     must_be_new(this)?;
     let a0 = match args.get(0) { Some(v) if !v.is_undefined() => Some(arg_handle::<H, HTMLFormElement>(ctx, v, HTMLFormElement::NAME)?), _ => None };
@@ -4020,6 +4466,22 @@ fn history_get_length<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut
     let this = this_handle::<H, History>(ctx, this, History::NAME)?;
     let r = with_host::<H, _>(ctx, |h| <H as HistoryHost>::length(h, this))?;
     let r = JsValue::from(r as f64);
+    Ok(r)
+}
+fn history_get_scrollrestoration<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, History>(ctx, this, History::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as HistoryHost>::scroll_restoration(h, this))?;
+    let r = JsValue::from(JsString::from(r.as_idl_str()));
+    Ok(r)
+}
+fn history_set_scrollrestoration<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, History>(ctx, this, History::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; match ScrollRestoration::from_idl_str(&conv_string(v, ctx, false)?) { Some(v) => v, None => return Ok(JsValue::undefined()) } };
+    let r = with_host::<H, _>(ctx, |h| <H as HistoryHost>::set_scroll_restoration(h, this, a0))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
     Ok(r)
 }
 fn history_get_state<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
@@ -4616,6 +5078,20 @@ fn namednodemap_removenameditemns<H: ScriptHost>(this: &JsValue, args: &[JsValue
     settle::<H>(ctx)?;
     Ok(r)
 }
+fn navigator_get_webdriver<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, Navigator>(ctx, this, Navigator::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as NavigatorHost>::webdriver(h, this))?;
+    let r = JsValue::from(r);
+    Ok(r)
+}
+fn navigator_get_maxtouchpoints<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, Navigator>(ctx, this, Navigator::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as NavigatorHost>::max_touch_points(h, this))?;
+    let r = JsValue::from(r as f64);
+    Ok(r)
+}
 fn navigator_get_appcodename<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     let _ = args;
     let this = this_handle::<H, Navigator>(ctx, this, Navigator::NAME)?;
@@ -4721,6 +5197,16 @@ fn navigator_get_hardwareconcurrency<H: ScriptHost>(this: &JsValue, args: &[JsVa
     let r = JsValue::from(r as f64);
     Ok(r)
 }
+fn navigator_sendbeacon<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, Navigator>(ctx, this, Navigator::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_string(v, ctx, false)? };
+    let a1 = match args.get(1) { Some(v) if !v.is_undefined() => if v.is_null_or_undefined() { None } else { Some(union_bloborbuffersourceorformdataorurlsearchparamsorusvstring::<H>(ctx, v)?) }, _ => ::std::option::Option::None };
+    let r = with_host::<H, _>(ctx, |h| <H as NavigatorHost>::send_beacon(h, this, a0, a1))?;
+    let r = JsValue::from(r);
+    settle::<H>(ctx)?;
+    Ok(r)
+}
 fn navigator_javaenabled<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     let _ = args;
     let this = this_handle::<H, Navigator>(ctx, this, Navigator::NAME)?;
@@ -4803,6 +5289,477 @@ fn nodelist_item_getter<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &m
     let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_int(v, ctx, 32, false, ConvMode::Wrap)? as u32 };
     let r = with_host::<H, _>(ctx, |h| <H as NodeListHost>::item(h, this, a0))?;
     let r = match r { None => JsValue::null(), Some(x0) => wrap::<H, _>(ctx, Node::NAME, x0)? };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn performanceentry_get_name<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, PerformanceEntry>(ctx, this, PerformanceEntry::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as PerformanceEntryHost>::name(h, this))?;
+    let r = JsValue::from(JsString::from(r.as_str()));
+    Ok(r)
+}
+fn performanceentry_get_entrytype<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, PerformanceEntry>(ctx, this, PerformanceEntry::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as PerformanceEntryHost>::entry_type(h, this))?;
+    let r = JsValue::from(JsString::from(r.as_str()));
+    Ok(r)
+}
+fn performanceentry_get_starttime<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, PerformanceEntry>(ctx, this, PerformanceEntry::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as PerformanceEntryHost>::start_time(h, this))?;
+    let r = JsValue::from(r as f64);
+    Ok(r)
+}
+fn performanceentry_get_duration<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, PerformanceEntry>(ctx, this, PerformanceEntry::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as PerformanceEntryHost>::duration(h, this))?;
+    let r = JsValue::from(r as f64);
+    Ok(r)
+}
+fn performanceentry_tojson<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, PerformanceEntry>(ctx, this, PerformanceEntry::NAME)?;
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::performanceentry_tojson(ctx, &host, this)?;
+    let r = r;
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn performancenavigation_get_type<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, PerformanceNavigation>(ctx, this, PerformanceNavigation::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as PerformanceNavigationHost>::r#type(h, this))?;
+    let r = JsValue::from(r as f64);
+    Ok(r)
+}
+fn performancenavigation_get_redirectcount<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, PerformanceNavigation>(ctx, this, PerformanceNavigation::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as PerformanceNavigationHost>::redirect_count(h, this))?;
+    let r = JsValue::from(r as f64);
+    Ok(r)
+}
+fn performanceobserver_construct<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    must_be_new(this)?;
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; rt::Callback::new(keep_callback(ctx, v, true)?) };
+    let r = with_host::<H, _>(ctx, |h| <H as PerformanceObserverHost>::construct(h, a0))?;
+    let r = wrap::<H, _>(ctx, PerformanceObserver::NAME, r)?;
+    subclass(ctx, this, &r)?;
+    Ok(r)
+}
+fn performanceobserver_get_supportedentrytypes<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let _ = this;
+    let r = with_host::<H, _>(ctx, |h| <H as PerformanceObserverHost>::supported_entry_types(h))?;
+    let r = { let mut items = ::std::vec::Vec::new(); for x0 in r { items.push(JsValue::from(JsString::from(x0.as_str()))); } JsValue::from(JsArray::from_iter(items, ctx)) };
+    Ok(r)
+}
+fn performanceobserver_observe<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let this = this_handle::<H, PerformanceObserver>(ctx, this, PerformanceObserver::NAME)?;
+    let a0 = match args.get(0) { Some(v) if !v.is_undefined() => dict_performanceobserverinit::<H>(ctx, v)?, _ => ::std::default::Default::default() };
+    let r = with_host::<H, _>(ctx, |h| <H as PerformanceObserverHost>::observe(h, this, a0))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn performanceobserver_disconnect<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, PerformanceObserver>(ctx, this, PerformanceObserver::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as PerformanceObserverHost>::disconnect(h, this))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn performanceobserver_takerecords<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, PerformanceObserver>(ctx, this, PerformanceObserver::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as PerformanceObserverHost>::take_records(h, this))?;
+    let r = { let mut items = ::std::vec::Vec::new(); for x0 in r { items.push(wrap::<H, _>(ctx, PerformanceEntry::NAME, x0)?); } JsValue::from(JsArray::from_iter(items, ctx)) };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn performanceobserverentrylist_getentries<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, PerformanceObserverEntryList>(ctx, this, PerformanceObserverEntryList::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as PerformanceObserverEntryListHost>::get_entries(h, this))?;
+    let r = { let mut items = ::std::vec::Vec::new(); for x0 in r { items.push(wrap::<H, _>(ctx, PerformanceEntry::NAME, x0)?); } JsValue::from(JsArray::from_iter(items, ctx)) };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn performanceobserverentrylist_getentriesbytype<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, PerformanceObserverEntryList>(ctx, this, PerformanceObserverEntryList::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_string(v, ctx, false)? };
+    let r = with_host::<H, _>(ctx, |h| <H as PerformanceObserverEntryListHost>::get_entries_by_type(h, this, a0))?;
+    let r = { let mut items = ::std::vec::Vec::new(); for x0 in r { items.push(wrap::<H, _>(ctx, PerformanceEntry::NAME, x0)?); } JsValue::from(JsArray::from_iter(items, ctx)) };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn performanceobserverentrylist_getentriesbyname<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, PerformanceObserverEntryList>(ctx, this, PerformanceObserverEntryList::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_string(v, ctx, false)? };
+    let a1 = match args.get(1) { Some(v) if !v.is_undefined() => Some(conv_string(v, ctx, false)?), _ => None };
+    let r = with_host::<H, _>(ctx, |h| <H as PerformanceObserverEntryListHost>::get_entries_by_name(h, this, a0, a1))?;
+    let r = { let mut items = ::std::vec::Vec::new(); for x0 in r { items.push(wrap::<H, _>(ctx, PerformanceEntry::NAME, x0)?); } JsValue::from(JsArray::from_iter(items, ctx)) };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn performancetiming_get_navigationstart<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, PerformanceTiming>(ctx, this, PerformanceTiming::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as PerformanceTimingHost>::navigation_start(h, this))?;
+    let r = JsValue::from(r as f64);
+    Ok(r)
+}
+fn performancetiming_get_unloadeventstart<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, PerformanceTiming>(ctx, this, PerformanceTiming::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as PerformanceTimingHost>::unload_event_start(h, this))?;
+    let r = JsValue::from(r as f64);
+    Ok(r)
+}
+fn performancetiming_get_unloadeventend<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, PerformanceTiming>(ctx, this, PerformanceTiming::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as PerformanceTimingHost>::unload_event_end(h, this))?;
+    let r = JsValue::from(r as f64);
+    Ok(r)
+}
+fn performancetiming_get_redirectstart<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, PerformanceTiming>(ctx, this, PerformanceTiming::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as PerformanceTimingHost>::redirect_start(h, this))?;
+    let r = JsValue::from(r as f64);
+    Ok(r)
+}
+fn performancetiming_get_redirectend<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, PerformanceTiming>(ctx, this, PerformanceTiming::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as PerformanceTimingHost>::redirect_end(h, this))?;
+    let r = JsValue::from(r as f64);
+    Ok(r)
+}
+fn performancetiming_get_fetchstart<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, PerformanceTiming>(ctx, this, PerformanceTiming::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as PerformanceTimingHost>::fetch_start(h, this))?;
+    let r = JsValue::from(r as f64);
+    Ok(r)
+}
+fn performancetiming_get_domainlookupstart<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, PerformanceTiming>(ctx, this, PerformanceTiming::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as PerformanceTimingHost>::domain_lookup_start(h, this))?;
+    let r = JsValue::from(r as f64);
+    Ok(r)
+}
+fn performancetiming_get_domainlookupend<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, PerformanceTiming>(ctx, this, PerformanceTiming::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as PerformanceTimingHost>::domain_lookup_end(h, this))?;
+    let r = JsValue::from(r as f64);
+    Ok(r)
+}
+fn performancetiming_get_connectstart<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, PerformanceTiming>(ctx, this, PerformanceTiming::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as PerformanceTimingHost>::connect_start(h, this))?;
+    let r = JsValue::from(r as f64);
+    Ok(r)
+}
+fn performancetiming_get_connectend<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, PerformanceTiming>(ctx, this, PerformanceTiming::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as PerformanceTimingHost>::connect_end(h, this))?;
+    let r = JsValue::from(r as f64);
+    Ok(r)
+}
+fn performancetiming_get_secureconnectionstart<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, PerformanceTiming>(ctx, this, PerformanceTiming::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as PerformanceTimingHost>::secure_connection_start(h, this))?;
+    let r = JsValue::from(r as f64);
+    Ok(r)
+}
+fn performancetiming_get_requeststart<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, PerformanceTiming>(ctx, this, PerformanceTiming::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as PerformanceTimingHost>::request_start(h, this))?;
+    let r = JsValue::from(r as f64);
+    Ok(r)
+}
+fn performancetiming_get_responsestart<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, PerformanceTiming>(ctx, this, PerformanceTiming::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as PerformanceTimingHost>::response_start(h, this))?;
+    let r = JsValue::from(r as f64);
+    Ok(r)
+}
+fn performancetiming_get_responseend<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, PerformanceTiming>(ctx, this, PerformanceTiming::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as PerformanceTimingHost>::response_end(h, this))?;
+    let r = JsValue::from(r as f64);
+    Ok(r)
+}
+fn performancetiming_get_domloading<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, PerformanceTiming>(ctx, this, PerformanceTiming::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as PerformanceTimingHost>::dom_loading(h, this))?;
+    let r = JsValue::from(r as f64);
+    Ok(r)
+}
+fn performancetiming_get_dominteractive<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, PerformanceTiming>(ctx, this, PerformanceTiming::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as PerformanceTimingHost>::dom_interactive(h, this))?;
+    let r = JsValue::from(r as f64);
+    Ok(r)
+}
+fn performancetiming_get_domcontentloadedeventstart<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, PerformanceTiming>(ctx, this, PerformanceTiming::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as PerformanceTimingHost>::dom_content_loaded_event_start(h, this))?;
+    let r = JsValue::from(r as f64);
+    Ok(r)
+}
+fn performancetiming_get_domcontentloadedeventend<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, PerformanceTiming>(ctx, this, PerformanceTiming::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as PerformanceTimingHost>::dom_content_loaded_event_end(h, this))?;
+    let r = JsValue::from(r as f64);
+    Ok(r)
+}
+fn performancetiming_get_domcomplete<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, PerformanceTiming>(ctx, this, PerformanceTiming::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as PerformanceTimingHost>::dom_complete(h, this))?;
+    let r = JsValue::from(r as f64);
+    Ok(r)
+}
+fn performancetiming_get_loadeventstart<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, PerformanceTiming>(ctx, this, PerformanceTiming::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as PerformanceTimingHost>::load_event_start(h, this))?;
+    let r = JsValue::from(r as f64);
+    Ok(r)
+}
+fn performancetiming_get_loadeventend<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, PerformanceTiming>(ctx, this, PerformanceTiming::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as PerformanceTimingHost>::load_event_end(h, this))?;
+    let r = JsValue::from(r as f64);
+    Ok(r)
+}
+fn readablebytestreamcontroller_get_byobrequest<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, ReadableByteStreamController>(ctx, this, ReadableByteStreamController::NAME)?;
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::readablebytestreamcontroller_get_byobrequest(ctx, &host, this)?;
+    let r = r;
+    Ok(r)
+}
+fn readablebytestreamcontroller_get_desiredsize<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, ReadableByteStreamController>(ctx, this, ReadableByteStreamController::NAME)?;
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::readablebytestreamcontroller_get_desiredsize(ctx, &host, this)?;
+    let r = r;
+    Ok(r)
+}
+fn readablebytestreamcontroller_close<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, ReadableByteStreamController>(ctx, this, ReadableByteStreamController::NAME)?;
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::readablebytestreamcontroller_close(ctx, &host, this)?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn readablebytestreamcontroller_enqueue<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, ReadableByteStreamController>(ctx, this, ReadableByteStreamController::NAME)?;
+    let a0 = args.get(0).cloned().unwrap_or_default();
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::readablebytestreamcontroller_enqueue(ctx, &host, this, a0)?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn readablebytestreamcontroller_error<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let this = this_handle::<H, ReadableByteStreamController>(ctx, this, ReadableByteStreamController::NAME)?;
+    let a0 = args.get(0).cloned().unwrap_or_default();
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::readablebytestreamcontroller_error(ctx, &host, this, a0)?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn readablestream_construct<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    must_be_new(this)?;
+    let a0 = args.get(0).cloned().unwrap_or_default();
+    let a1 = args.get(1).cloned().unwrap_or_default();
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::readablestream_construct(ctx, &host, a0, a1)?;
+    let r = wrap::<H, _>(ctx, ReadableStream::NAME, r)?;
+    subclass(ctx, this, &r)?;
+    Ok(r)
+}
+fn readablestream_get_locked<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, ReadableStream>(ctx, this, ReadableStream::NAME)?;
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::readablestream_get_locked(ctx, &host, this)?;
+    let r = JsValue::from(r);
+    Ok(r)
+}
+fn readablestream_from<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let _ = this;
+    let a0 = args.get(0).cloned().unwrap_or_default();
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::readablestream_from(ctx, &host, a0)?;
+    let r = r;
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn readablestream_cancel<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let this = this_handle::<H, ReadableStream>(ctx, this, ReadableStream::NAME)?;
+    let a0 = args.get(0).cloned().unwrap_or_default();
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::readablestream_cancel(ctx, &host, this, a0)?;
+    let r = r;
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn readablestream_getreader<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let this = this_handle::<H, ReadableStream>(ctx, this, ReadableStream::NAME)?;
+    let a0 = args.get(0).cloned().unwrap_or_default();
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::readablestream_getreader(ctx, &host, this, a0)?;
+    let r = r;
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn readablestream_pipethrough<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, ReadableStream>(ctx, this, ReadableStream::NAME)?;
+    let a0 = args.get(0).cloned().unwrap_or_default();
+    let a1 = args.get(1).cloned().unwrap_or_default();
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::readablestream_pipethrough(ctx, &host, this, a0, a1)?;
+    let r = r;
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn readablestream_pipeto<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, ReadableStream>(ctx, this, ReadableStream::NAME)?;
+    let a0 = args.get(0).cloned().unwrap_or_default();
+    let a1 = args.get(1).cloned().unwrap_or_default();
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::readablestream_pipeto(ctx, &host, this, a0, a1)?;
+    let r = r;
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn readablestream_tee<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, ReadableStream>(ctx, this, ReadableStream::NAME)?;
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::readablestream_tee(ctx, &host, this)?;
+    let r = r;
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn readablestream_iterate<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let this = this_handle::<H, ReadableStream>(ctx, this, ReadableStream::NAME)?;
+    let host = host_of::<H>(ctx)?;
+    <H as ScriptHost>::readablestream_iterate(ctx, &host, this, args.first().cloned().unwrap_or_default())
+}
+fn readablestreamdefaultcontroller_get_desiredsize<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, ReadableStreamDefaultController>(ctx, this, ReadableStreamDefaultController::NAME)?;
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::readablestreamdefaultcontroller_get_desiredsize(ctx, &host, this)?;
+    let r = r;
+    Ok(r)
+}
+fn readablestreamdefaultcontroller_close<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, ReadableStreamDefaultController>(ctx, this, ReadableStreamDefaultController::NAME)?;
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::readablestreamdefaultcontroller_close(ctx, &host, this)?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn readablestreamdefaultcontroller_enqueue<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let this = this_handle::<H, ReadableStreamDefaultController>(ctx, this, ReadableStreamDefaultController::NAME)?;
+    let a0 = args.get(0).cloned().unwrap_or_default();
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::readablestreamdefaultcontroller_enqueue(ctx, &host, this, a0)?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn readablestreamdefaultcontroller_error<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let this = this_handle::<H, ReadableStreamDefaultController>(ctx, this, ReadableStreamDefaultController::NAME)?;
+    let a0 = args.get(0).cloned().unwrap_or_default();
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::readablestreamdefaultcontroller_error(ctx, &host, this, a0)?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn readablestreamdefaultreader_construct<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    must_be_new(this)?;
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let a0 = args.get(0).cloned().unwrap_or_default();
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::readablestreamdefaultreader_construct(ctx, &host, a0)?;
+    let r = wrap::<H, _>(ctx, ReadableStreamDefaultReader::NAME, r)?;
+    subclass(ctx, this, &r)?;
+    Ok(r)
+}
+fn readablestreamdefaultreader_get_closed<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, ReadableStreamDefaultReader>(ctx, this, ReadableStreamDefaultReader::NAME)?;
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::readablestreamdefaultreader_get_closed(ctx, &host, this)?;
+    let r = r;
+    Ok(r)
+}
+fn readablestreamdefaultreader_cancel<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let this = this_handle::<H, ReadableStreamDefaultReader>(ctx, this, ReadableStreamDefaultReader::NAME)?;
+    let a0 = args.get(0).cloned().unwrap_or_default();
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::readablestreamdefaultreader_cancel(ctx, &host, this, a0)?;
+    let r = r;
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn readablestreamdefaultreader_read<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, ReadableStreamDefaultReader>(ctx, this, ReadableStreamDefaultReader::NAME)?;
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::readablestreamdefaultreader_read(ctx, &host, this)?;
+    let r = r;
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn readablestreamdefaultreader_releaselock<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, ReadableStreamDefaultReader>(ctx, this, ReadableStreamDefaultReader::NAME)?;
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::readablestreamdefaultreader_releaselock(ctx, &host, this)?;
+    let r = { let () = r; JsValue::undefined() };
     settle::<H>(ctx)?;
     Ok(r)
 }
@@ -4917,14 +5874,24 @@ fn request_get_duplex<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut
 fn request_get_bodyused<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     let _ = args;
     let this = this_handle::<H, Request>(ctx, this, Request::NAME)?;
-    let r = with_host::<H, _>(ctx, |h| <H as RequestHost>::body_used(h, this))?;
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::request_get_bodyused(ctx, &host, this)?;
     let r = JsValue::from(r);
+    Ok(r)
+}
+fn request_get_body<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, Request>(ctx, this, Request::NAME)?;
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::request_get_body(ctx, &host, this)?;
+    let r = r;
     Ok(r)
 }
 fn request_clone<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     let _ = args;
     let this = this_handle::<H, Request>(ctx, this, Request::NAME)?;
-    let r = with_host::<H, _>(ctx, |h| <H as RequestHost>::clone(h, this))?;
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::request_clone(ctx, &host, this)?;
     let r = wrap::<H, _>(ctx, Request::NAME, r)?;
     settle::<H>(ctx)?;
     Ok(r)
@@ -5094,9 +6061,10 @@ fn resizeobserversize_get_blocksize<H: ScriptHost>(this: &JsValue, args: &[JsVal
 }
 fn response_construct<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     must_be_new(this)?;
-    let a0 = match args.get(0) { Some(v) if !v.is_undefined() => if v.is_null_or_undefined() { None } else { Some(union_bloborbuffersourceorformdataorurlsearchparamsorusvstring::<H>(ctx, v)?) }, _ => ::std::option::Option::None };
+    let a0 = match args.get(0) { Some(v) if !v.is_undefined() => if v.is_null_or_undefined() { None } else { Some(union_readablestreamorbloborbuffersourceorformdataorurlsearchparamsorusvstring::<H>(ctx, v)?) }, _ => ::std::option::Option::None };
     let a1 = match args.get(1) { Some(v) if !v.is_undefined() => dict_responseinit::<H>(ctx, v)?, _ => ::std::default::Default::default() };
-    let r = with_host::<H, _>(ctx, |h| <H as ResponseHost>::construct(h, a0, a1))?;
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::response_construct(ctx, &host, a0, a1)?;
     let r = wrap::<H, _>(ctx, Response::NAME, r)?;
     subclass(ctx, this, &r)?;
     Ok(r)
@@ -5153,8 +6121,17 @@ fn response_get_headers<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &m
 fn response_get_bodyused<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     let _ = args;
     let this = this_handle::<H, Response>(ctx, this, Response::NAME)?;
-    let r = with_host::<H, _>(ctx, |h| <H as ResponseHost>::body_used(h, this))?;
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::response_get_bodyused(ctx, &host, this)?;
     let r = JsValue::from(r);
+    Ok(r)
+}
+fn response_get_body<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, Response>(ctx, this, Response::NAME)?;
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::response_get_body(ctx, &host, this)?;
+    let r = r;
     Ok(r)
 }
 fn response_error<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
@@ -5189,7 +6166,8 @@ fn response_static_json<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &m
 fn response_clone<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     let _ = args;
     let this = this_handle::<H, Response>(ctx, this, Response::NAME)?;
-    let r = with_host::<H, _>(ctx, |h| <H as ResponseHost>::clone(h, this))?;
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::response_clone(ctx, &host, this)?;
     let r = wrap::<H, _>(ctx, Response::NAME, r)?;
     settle::<H>(ctx)?;
     Ok(r)
@@ -5479,6 +6457,53 @@ fn textdecoder_decode<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut
     settle::<H>(ctx)?;
     Ok(r)
 }
+fn textdecoderstream_construct<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    must_be_new(this)?;
+    let a0 = match args.get(0) { Some(v) if !v.is_undefined() => conv_string(v, ctx, false)?, _ => ::std::string::String::from("utf-8") };
+    let a1 = match args.get(1) { Some(v) if !v.is_undefined() => dict_textdecoderoptions::<H>(ctx, v)?, _ => ::std::default::Default::default() };
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::textdecoderstream_construct(ctx, &host, a0, a1)?;
+    let r = wrap::<H, _>(ctx, TextDecoderStream::NAME, r)?;
+    subclass(ctx, this, &r)?;
+    Ok(r)
+}
+fn textdecoderstream_get_encoding<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, TextDecoderStream>(ctx, this, TextDecoderStream::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as TextDecoderStreamHost>::encoding(h, this))?;
+    let r = JsValue::from(JsString::from(r.as_str()));
+    Ok(r)
+}
+fn textdecoderstream_get_fatal<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, TextDecoderStream>(ctx, this, TextDecoderStream::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as TextDecoderStreamHost>::fatal(h, this))?;
+    let r = JsValue::from(r);
+    Ok(r)
+}
+fn textdecoderstream_get_ignorebom<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, TextDecoderStream>(ctx, this, TextDecoderStream::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as TextDecoderStreamHost>::ignore_bom(h, this))?;
+    let r = JsValue::from(r);
+    Ok(r)
+}
+fn textdecoderstream_get_readable<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, TextDecoderStream>(ctx, this, TextDecoderStream::NAME)?;
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::textdecoderstream_get_readable(ctx, &host, this)?;
+    let r = r;
+    Ok(r)
+}
+fn textdecoderstream_get_writable<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, TextDecoderStream>(ctx, this, TextDecoderStream::NAME)?;
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::textdecoderstream_get_writable(ctx, &host, this)?;
+    let r = r;
+    Ok(r)
+}
 fn textencoder_construct<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     let _ = args;
     must_be_new(this)?;
@@ -5510,6 +6535,100 @@ fn textencoder_encodeinto<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: 
     let host = host_of::<H>(ctx)?;
     let r = <H as ScriptHost>::textencoder_encodeinto(ctx, &host, this, a0, a1)?;
     let r = r;
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn textencoderstream_construct<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    must_be_new(this)?;
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::textencoderstream_construct(ctx, &host)?;
+    let r = wrap::<H, _>(ctx, TextEncoderStream::NAME, r)?;
+    subclass(ctx, this, &r)?;
+    Ok(r)
+}
+fn textencoderstream_get_encoding<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, TextEncoderStream>(ctx, this, TextEncoderStream::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as TextEncoderStreamHost>::encoding(h, this))?;
+    let r = JsValue::from(JsString::from(r.as_str()));
+    Ok(r)
+}
+fn textencoderstream_get_readable<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, TextEncoderStream>(ctx, this, TextEncoderStream::NAME)?;
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::textencoderstream_get_readable(ctx, &host, this)?;
+    let r = r;
+    Ok(r)
+}
+fn textencoderstream_get_writable<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, TextEncoderStream>(ctx, this, TextEncoderStream::NAME)?;
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::textencoderstream_get_writable(ctx, &host, this)?;
+    let r = r;
+    Ok(r)
+}
+fn transformstream_construct<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    must_be_new(this)?;
+    let a0 = args.get(0).cloned().unwrap_or_default();
+    let a1 = args.get(1).cloned().unwrap_or_default();
+    let a2 = args.get(2).cloned().unwrap_or_default();
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::transformstream_construct(ctx, &host, a0, a1, a2)?;
+    let r = wrap::<H, _>(ctx, TransformStream::NAME, r)?;
+    subclass(ctx, this, &r)?;
+    Ok(r)
+}
+fn transformstream_get_readable<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, TransformStream>(ctx, this, TransformStream::NAME)?;
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::transformstream_get_readable(ctx, &host, this)?;
+    let r = r;
+    Ok(r)
+}
+fn transformstream_get_writable<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, TransformStream>(ctx, this, TransformStream::NAME)?;
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::transformstream_get_writable(ctx, &host, this)?;
+    let r = r;
+    Ok(r)
+}
+fn transformstreamdefaultcontroller_get_desiredsize<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, TransformStreamDefaultController>(ctx, this, TransformStreamDefaultController::NAME)?;
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::transformstreamdefaultcontroller_get_desiredsize(ctx, &host, this)?;
+    let r = r;
+    Ok(r)
+}
+fn transformstreamdefaultcontroller_enqueue<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let this = this_handle::<H, TransformStreamDefaultController>(ctx, this, TransformStreamDefaultController::NAME)?;
+    let a0 = args.get(0).cloned().unwrap_or_default();
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::transformstreamdefaultcontroller_enqueue(ctx, &host, this, a0)?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn transformstreamdefaultcontroller_error<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let this = this_handle::<H, TransformStreamDefaultController>(ctx, this, TransformStreamDefaultController::NAME)?;
+    let a0 = args.get(0).cloned().unwrap_or_default();
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::transformstreamdefaultcontroller_error(ctx, &host, this, a0)?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn transformstreamdefaultcontroller_terminate<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, TransformStreamDefaultController>(ctx, this, TransformStreamDefaultController::NAME)?;
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::transformstreamdefaultcontroller_terminate(ctx, &host, this)?;
+    let r = { let () = r; JsValue::undefined() };
     settle::<H>(ctx)?;
     Ok(r)
 }
@@ -5941,6 +7060,215 @@ fn urlsearchparams_for_each<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx
     let pairs = urlsearchparams_pairs::<H>(this, args, ctx)?;
     for_each_pair(ctx, this, &pairs, args)
 }
+fn validitystate_get_valuemissing<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, ValidityState>(ctx, this, ValidityState::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as ValidityStateHost>::value_missing(h, this))?;
+    let r = JsValue::from(r);
+    Ok(r)
+}
+fn validitystate_get_typemismatch<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, ValidityState>(ctx, this, ValidityState::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as ValidityStateHost>::type_mismatch(h, this))?;
+    let r = JsValue::from(r);
+    Ok(r)
+}
+fn validitystate_get_patternmismatch<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, ValidityState>(ctx, this, ValidityState::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as ValidityStateHost>::pattern_mismatch(h, this))?;
+    let r = JsValue::from(r);
+    Ok(r)
+}
+fn validitystate_get_toolong<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, ValidityState>(ctx, this, ValidityState::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as ValidityStateHost>::too_long(h, this))?;
+    let r = JsValue::from(r);
+    Ok(r)
+}
+fn validitystate_get_tooshort<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, ValidityState>(ctx, this, ValidityState::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as ValidityStateHost>::too_short(h, this))?;
+    let r = JsValue::from(r);
+    Ok(r)
+}
+fn validitystate_get_rangeunderflow<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, ValidityState>(ctx, this, ValidityState::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as ValidityStateHost>::range_underflow(h, this))?;
+    let r = JsValue::from(r);
+    Ok(r)
+}
+fn validitystate_get_rangeoverflow<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, ValidityState>(ctx, this, ValidityState::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as ValidityStateHost>::range_overflow(h, this))?;
+    let r = JsValue::from(r);
+    Ok(r)
+}
+fn validitystate_get_stepmismatch<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, ValidityState>(ctx, this, ValidityState::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as ValidityStateHost>::step_mismatch(h, this))?;
+    let r = JsValue::from(r);
+    Ok(r)
+}
+fn validitystate_get_badinput<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, ValidityState>(ctx, this, ValidityState::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as ValidityStateHost>::bad_input(h, this))?;
+    let r = JsValue::from(r);
+    Ok(r)
+}
+fn validitystate_get_customerror<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, ValidityState>(ctx, this, ValidityState::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as ValidityStateHost>::custom_error(h, this))?;
+    let r = JsValue::from(r);
+    Ok(r)
+}
+fn validitystate_get_valid<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, ValidityState>(ctx, this, ValidityState::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as ValidityStateHost>::valid(h, this))?;
+    let r = JsValue::from(r);
+    Ok(r)
+}
+fn writablestream_construct<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    must_be_new(this)?;
+    let a0 = args.get(0).cloned().unwrap_or_default();
+    let a1 = args.get(1).cloned().unwrap_or_default();
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::writablestream_construct(ctx, &host, a0, a1)?;
+    let r = wrap::<H, _>(ctx, WritableStream::NAME, r)?;
+    subclass(ctx, this, &r)?;
+    Ok(r)
+}
+fn writablestream_get_locked<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, WritableStream>(ctx, this, WritableStream::NAME)?;
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::writablestream_get_locked(ctx, &host, this)?;
+    let r = JsValue::from(r);
+    Ok(r)
+}
+fn writablestream_abort<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let this = this_handle::<H, WritableStream>(ctx, this, WritableStream::NAME)?;
+    let a0 = args.get(0).cloned().unwrap_or_default();
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::writablestream_abort(ctx, &host, this, a0)?;
+    let r = r;
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn writablestream_close<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, WritableStream>(ctx, this, WritableStream::NAME)?;
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::writablestream_close(ctx, &host, this)?;
+    let r = r;
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn writablestream_getwriter<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, WritableStream>(ctx, this, WritableStream::NAME)?;
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::writablestream_getwriter(ctx, &host, this)?;
+    let r = r;
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn writablestreamdefaultcontroller_get_signal<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, WritableStreamDefaultController>(ctx, this, WritableStreamDefaultController::NAME)?;
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::writablestreamdefaultcontroller_get_signal(ctx, &host, this)?;
+    let r = r;
+    Ok(r)
+}
+fn writablestreamdefaultcontroller_error<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let this = this_handle::<H, WritableStreamDefaultController>(ctx, this, WritableStreamDefaultController::NAME)?;
+    let a0 = args.get(0).cloned().unwrap_or_default();
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::writablestreamdefaultcontroller_error(ctx, &host, this, a0)?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn writablestreamdefaultwriter_construct<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    must_be_new(this)?;
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let a0 = args.get(0).cloned().unwrap_or_default();
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::writablestreamdefaultwriter_construct(ctx, &host, a0)?;
+    let r = wrap::<H, _>(ctx, WritableStreamDefaultWriter::NAME, r)?;
+    subclass(ctx, this, &r)?;
+    Ok(r)
+}
+fn writablestreamdefaultwriter_get_closed<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, WritableStreamDefaultWriter>(ctx, this, WritableStreamDefaultWriter::NAME)?;
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::writablestreamdefaultwriter_get_closed(ctx, &host, this)?;
+    let r = r;
+    Ok(r)
+}
+fn writablestreamdefaultwriter_get_desiredsize<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, WritableStreamDefaultWriter>(ctx, this, WritableStreamDefaultWriter::NAME)?;
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::writablestreamdefaultwriter_get_desiredsize(ctx, &host, this)?;
+    let r = r;
+    Ok(r)
+}
+fn writablestreamdefaultwriter_get_ready<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, WritableStreamDefaultWriter>(ctx, this, WritableStreamDefaultWriter::NAME)?;
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::writablestreamdefaultwriter_get_ready(ctx, &host, this)?;
+    let r = r;
+    Ok(r)
+}
+fn writablestreamdefaultwriter_abort<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let this = this_handle::<H, WritableStreamDefaultWriter>(ctx, this, WritableStreamDefaultWriter::NAME)?;
+    let a0 = args.get(0).cloned().unwrap_or_default();
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::writablestreamdefaultwriter_abort(ctx, &host, this, a0)?;
+    let r = r;
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn writablestreamdefaultwriter_close<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, WritableStreamDefaultWriter>(ctx, this, WritableStreamDefaultWriter::NAME)?;
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::writablestreamdefaultwriter_close(ctx, &host, this)?;
+    let r = r;
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn writablestreamdefaultwriter_releaselock<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, WritableStreamDefaultWriter>(ctx, this, WritableStreamDefaultWriter::NAME)?;
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::writablestreamdefaultwriter_releaselock(ctx, &host, this)?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn writablestreamdefaultwriter_write<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let this = this_handle::<H, WritableStreamDefaultWriter>(ctx, this, WritableStreamDefaultWriter::NAME)?;
+    let a0 = args.get(0).cloned().unwrap_or_default();
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::writablestreamdefaultwriter_write(ctx, &host, this, a0)?;
+    let r = r;
+    settle::<H>(ctx)?;
+    Ok(r)
+}
 fn xmlserializer_construct<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     let _ = args;
     must_be_new(this)?;
@@ -6077,6 +7405,173 @@ fn xpathresult_snapshotitem<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx
     settle::<H>(ctx)?;
     Ok(r)
 }
+fn console_assert<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = this;
+    let a0 = match args.get(0) { Some(v) if !v.is_undefined() => v.to_boolean(), _ => false };
+    let a1: ::std::vec::Vec<JsValue> = args.iter().skip(1).cloned().collect();
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::console_assert(ctx, &host, a0, a1)?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn console_clear<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let _ = this;
+    let r = with_host::<H, _>(ctx, |h| <H as ConsoleHost>::clear(h))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn console_debug<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = this;
+    let a0: ::std::vec::Vec<JsValue> = args.iter().skip(0).cloned().collect();
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::console_debug(ctx, &host, a0)?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn console_error<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = this;
+    let a0: ::std::vec::Vec<JsValue> = args.iter().skip(0).cloned().collect();
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::console_error(ctx, &host, a0)?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn console_info<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = this;
+    let a0: ::std::vec::Vec<JsValue> = args.iter().skip(0).cloned().collect();
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::console_info(ctx, &host, a0)?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn console_log<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = this;
+    let a0: ::std::vec::Vec<JsValue> = args.iter().skip(0).cloned().collect();
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::console_log(ctx, &host, a0)?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn console_table<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = this;
+    let a0 = match args.get(0) { Some(v) if !v.is_undefined() => Some(conv_any(ctx, v)?), _ => None };
+    let a1 = match args.get(1) { Some(v) if !v.is_undefined() => Some({ let mut out = ::std::vec::Vec::new(); for item in iterate(ctx, v)? { out.push(conv_string((&item), ctx, false)?); } out }), _ => None };
+    let r = with_host::<H, _>(ctx, |h| <H as ConsoleHost>::table(h, a0, a1))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn console_trace<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = this;
+    let a0: ::std::vec::Vec<JsValue> = args.iter().skip(0).cloned().collect();
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::console_trace(ctx, &host, a0)?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn console_warn<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = this;
+    let a0: ::std::vec::Vec<JsValue> = args.iter().skip(0).cloned().collect();
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::console_warn(ctx, &host, a0)?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn console_dir<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = this;
+    let a0 = match args.get(0) { Some(v) if !v.is_undefined() => Some(conv_any(ctx, v)?), _ => None };
+    let a1 = match args.get(1) { Some(v) if !v.is_undefined() => Some(if v.is_null_or_undefined() { None } else { Some(rt::ObjectHandle(keep_object(ctx, v)?)) }), _ => None };
+    let r = with_host::<H, _>(ctx, |h| <H as ConsoleHost>::dir(h, a0, a1))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn console_dirxml<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = this;
+    let a0: ::std::vec::Vec<JsValue> = args.iter().skip(0).cloned().collect();
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::console_dirxml(ctx, &host, a0)?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn console_count<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = this;
+    let a0 = match args.get(0) { Some(v) if !v.is_undefined() => conv_string(v, ctx, false)?, _ => ::std::string::String::from("default") };
+    let r = with_host::<H, _>(ctx, |h| <H as ConsoleHost>::count(h, a0))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn console_countreset<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = this;
+    let a0 = match args.get(0) { Some(v) if !v.is_undefined() => conv_string(v, ctx, false)?, _ => ::std::string::String::from("default") };
+    let r = with_host::<H, _>(ctx, |h| <H as ConsoleHost>::count_reset(h, a0))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn console_group<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = this;
+    let a0: ::std::vec::Vec<JsValue> = args.iter().skip(0).cloned().collect();
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::console_group(ctx, &host, a0)?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn console_groupcollapsed<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = this;
+    let a0: ::std::vec::Vec<JsValue> = args.iter().skip(0).cloned().collect();
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::console_groupcollapsed(ctx, &host, a0)?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn console_groupend<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let _ = this;
+    let r = with_host::<H, _>(ctx, |h| <H as ConsoleHost>::group_end(h))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn console_time<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = this;
+    let a0 = match args.get(0) { Some(v) if !v.is_undefined() => conv_string(v, ctx, false)?, _ => ::std::string::String::from("default") };
+    let r = with_host::<H, _>(ctx, |h| <H as ConsoleHost>::time(h, a0))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn console_timelog<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = this;
+    let a0 = match args.get(0) { Some(v) if !v.is_undefined() => conv_string(v, ctx, false)?, _ => ::std::string::String::from("default") };
+    let mut a1 = ::std::vec::Vec::new();
+    for v in args.iter().skip(1) { a1.push(conv_any(ctx, v)?); }
+    let r = with_host::<H, _>(ctx, |h| <H as ConsoleHost>::time_log(h, a0, a1))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn console_timeend<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = this;
+    let a0 = match args.get(0) { Some(v) if !v.is_undefined() => conv_string(v, ctx, false)?, _ => ::std::string::String::from("default") };
+    let r = with_host::<H, _>(ctx, |h| <H as ConsoleHost>::time_end(h, a0))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
 fn abortsignal_get_aborted<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     let _ = args;
     let this = this_handle::<H, AbortSignal>(ctx, this, AbortSignal::NAME)?;
@@ -6110,6 +7605,15 @@ fn abortsignal_timeout<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mu
     settle::<H>(ctx)?;
     Ok(r)
 }
+fn abortsignal_any<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let _ = this;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; { let mut out = ::std::vec::Vec::new(); for item in iterate(ctx, v)? { out.push(arg_handle::<H, AbortSignal>(ctx, (&item), AbortSignal::NAME)?); } out } };
+    let r = with_host::<H, _>(ctx, |h| <H as AbortSignalHost>::any(h, a0))?;
+    let r = wrap::<H, _>(ctx, AbortSignal::NAME, r)?;
+    settle::<H>(ctx)?;
+    Ok(r)
+}
 fn abortsignal_throwifaborted<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     let _ = args;
     let this = this_handle::<H, AbortSignal>(ctx, this, AbortSignal::NAME)?;
@@ -6118,6 +7622,33 @@ fn abortsignal_throwifaborted<H: ScriptHost>(this: &JsValue, args: &[JsValue], c
     let r = { let () = r; JsValue::undefined() };
     settle::<H>(ctx)?;
     Ok(r)
+}
+fn animationevent_construct<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    must_be_new(this)?;
+    let Some(kind) = args.first() else { return Err(type_error("not enough arguments")); };
+    let kind = conv_string(kind, ctx, false)?;
+    let init = dict_animationeventinit::<H>(ctx, &args.get(1).cloned().unwrap_or_default())?;
+    let mut members = ::std::vec::Vec::new();
+    members_animationeventinit(init, &mut members);
+    let (index, generation) = with_host::<H, _>(ctx, |h| h.new_event(AnimationEvent::NAME, kind, members))?;
+    let made = wrap::<H, AnimationEvent>(ctx, AnimationEvent::NAME, rt::Handle::new(index, generation))?;
+    subclass(ctx, this, &made)?;
+    Ok(made)
+}
+fn animationevent_get_animationname<H: ScriptHost>(this: &JsValue, _: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let this = this_handle::<H, Event>(ctx, this, AnimationEvent::NAME)?;
+    let v = with_host::<H, _>(ctx, |h| h.event_member(this, "animationName"))?;
+    platform_value::<H>(ctx, v.unwrap_or_else(|| rt::ScriptValue::String(::std::string::String::from(""))))
+}
+fn animationevent_get_elapsedtime<H: ScriptHost>(this: &JsValue, _: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let this = this_handle::<H, Event>(ctx, this, AnimationEvent::NAME)?;
+    let v = with_host::<H, _>(ctx, |h| h.event_member(this, "elapsedTime"))?;
+    platform_value::<H>(ctx, v.unwrap_or_else(|| rt::ScriptValue::Number(0.0)))
+}
+fn animationevent_get_pseudoelement<H: ScriptHost>(this: &JsValue, _: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let this = this_handle::<H, Event>(ctx, this, AnimationEvent::NAME)?;
+    let v = with_host::<H, _>(ctx, |h| h.event_member(this, "pseudoElement"))?;
+    platform_value::<H>(ctx, v.unwrap_or_else(|| rt::ScriptValue::String(::std::string::String::from(""))))
 }
 fn beforeunloadevent_get_returnvalue<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     let _ = args;
@@ -6574,6 +8105,95 @@ fn filereader_abort<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut C
     let this = this_handle::<H, FileReader>(ctx, this, FileReader::NAME)?;
     let host = host_of::<H>(ctx)?;
     let r = <H as ScriptHost>::filereader_abort(ctx, &host, this)?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn fontfaceset_get_ready<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, FontFaceSet>(ctx, this, FontFaceSet::NAME)?;
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::fontfaceset_get_ready(ctx, &host, this)?;
+    let r = r;
+    Ok(r)
+}
+fn fontfaceset_get_status<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, FontFaceSet>(ctx, this, FontFaceSet::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as FontFaceSetHost>::status(h, this))?;
+    let r = JsValue::from(JsString::from(r.as_str()));
+    Ok(r)
+}
+fn fontfaceset_get_size<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, FontFaceSet>(ctx, this, FontFaceSet::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as FontFaceSetHost>::size(h, this))?;
+    let r = JsValue::from(r as f64);
+    Ok(r)
+}
+fn fontfaceset_load<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, FontFaceSet>(ctx, this, FontFaceSet::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_string(v, ctx, false)? };
+    let a1 = match args.get(1) { Some(v) if !v.is_undefined() => conv_string(v, ctx, false)?, _ => ::std::string::String::from(" ") };
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::fontfaceset_load(ctx, &host, this, a0, a1)?;
+    let r = r;
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn fontfaceset_check<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, FontFaceSet>(ctx, this, FontFaceSet::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_string(v, ctx, false)? };
+    let a1 = match args.get(1) { Some(v) if !v.is_undefined() => conv_string(v, ctx, false)?, _ => ::std::string::String::from(" ") };
+    let r = with_host::<H, _>(ctx, |h| <H as FontFaceSetHost>::check(h, this, a0, a1))?;
+    let r = JsValue::from(r);
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn fontfaceset_add<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, FontFaceSet>(ctx, this, FontFaceSet::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; arg_handle::<H, FontFace>(ctx, v, FontFace::NAME)? };
+    let r = with_host::<H, _>(ctx, |h| <H as FontFaceSetHost>::add(h, this, a0))?;
+    let r = wrap::<H, _>(ctx, FontFaceSet::NAME, r)?;
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn fontfaceset_delete<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, FontFaceSet>(ctx, this, FontFaceSet::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; arg_handle::<H, FontFace>(ctx, v, FontFace::NAME)? };
+    let r = with_host::<H, _>(ctx, |h| <H as FontFaceSetHost>::delete(h, this, a0))?;
+    let r = JsValue::from(r);
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn fontfaceset_has<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, FontFaceSet>(ctx, this, FontFaceSet::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; arg_handle::<H, FontFace>(ctx, v, FontFace::NAME)? };
+    let r = with_host::<H, _>(ctx, |h| <H as FontFaceSetHost>::has(h, this, a0))?;
+    let r = JsValue::from(r);
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn fontfaceset_clear<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, FontFaceSet>(ctx, this, FontFaceSet::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as FontFaceSetHost>::clear(h, this))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn fontfaceset_foreach<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, FontFaceSet>(ctx, this, FontFaceSet::NAME)?;
+    let a0 = args.get(0).cloned().unwrap_or_default();
+    let a1 = args.get(1).cloned().unwrap_or_default();
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::fontfaceset_foreach(ctx, &host, this, a0, a1)?;
     let r = { let () = r; JsValue::undefined() };
     settle::<H>(ctx)?;
     Ok(r)
@@ -7055,6 +8675,224 @@ fn pagetransitionevent_get_persisted<H: ScriptHost>(this: &JsValue, _: &[JsValue
     let v = with_host::<H, _>(ctx, |h| h.event_member(this, "persisted"))?;
     platform_value::<H>(ctx, v.unwrap_or_else(|| rt::ScriptValue::Boolean(false)))
 }
+fn performance_get_timeorigin<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, Performance>(ctx, this, Performance::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as PerformanceHost>::time_origin(h, this))?;
+    let r = JsValue::from(r as f64);
+    Ok(r)
+}
+fn performance_get_timing<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, Performance>(ctx, this, Performance::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as PerformanceHost>::timing(h, this))?;
+    let r = wrap::<H, _>(ctx, PerformanceTiming::NAME, r)?;
+    Ok(r)
+}
+fn performance_get_navigation<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, Performance>(ctx, this, Performance::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as PerformanceHost>::navigation(h, this))?;
+    let r = wrap::<H, _>(ctx, PerformanceNavigation::NAME, r)?;
+    Ok(r)
+}
+fn performance_now<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, Performance>(ctx, this, Performance::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as PerformanceHost>::now(h, this))?;
+    let r = JsValue::from(r as f64);
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn performance_getentries<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, Performance>(ctx, this, Performance::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as PerformanceHost>::get_entries(h, this))?;
+    let r = { let mut items = ::std::vec::Vec::new(); for x0 in r { items.push(wrap::<H, _>(ctx, PerformanceEntry::NAME, x0)?); } JsValue::from(JsArray::from_iter(items, ctx)) };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn performance_getentriesbytype<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, Performance>(ctx, this, Performance::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_string(v, ctx, false)? };
+    let r = with_host::<H, _>(ctx, |h| <H as PerformanceHost>::get_entries_by_type(h, this, a0))?;
+    let r = { let mut items = ::std::vec::Vec::new(); for x0 in r { items.push(wrap::<H, _>(ctx, PerformanceEntry::NAME, x0)?); } JsValue::from(JsArray::from_iter(items, ctx)) };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn performance_getentriesbyname<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, Performance>(ctx, this, Performance::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_string(v, ctx, false)? };
+    let a1 = match args.get(1) { Some(v) if !v.is_undefined() => Some(conv_string(v, ctx, false)?), _ => None };
+    let r = with_host::<H, _>(ctx, |h| <H as PerformanceHost>::get_entries_by_name(h, this, a0, a1))?;
+    let r = { let mut items = ::std::vec::Vec::new(); for x0 in r { items.push(wrap::<H, _>(ctx, PerformanceEntry::NAME, x0)?); } JsValue::from(JsArray::from_iter(items, ctx)) };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn performance_mark<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, Performance>(ctx, this, Performance::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_string(v, ctx, false)? };
+    let a1 = match args.get(1) { Some(v) if !v.is_undefined() => dict_performancemarkoptions::<H>(ctx, v)?, _ => ::std::default::Default::default() };
+    let r = with_host::<H, _>(ctx, |h| <H as PerformanceHost>::mark(h, this, a0, a1))?;
+    let r = wrap::<H, _>(ctx, PerformanceMark::NAME, r)?;
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn performance_clearmarks<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let this = this_handle::<H, Performance>(ctx, this, Performance::NAME)?;
+    let a0 = match args.get(0) { Some(v) if !v.is_undefined() => Some(conv_string(v, ctx, false)?), _ => None };
+    let r = with_host::<H, _>(ctx, |h| <H as PerformanceHost>::clear_marks(h, this, a0))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn performance_measure<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, Performance>(ctx, this, Performance::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_string(v, ctx, false)? };
+    let a1 = match args.get(1) { Some(v) if !v.is_undefined() => union_domstringorperformancemeasureoptions::<H>(ctx, v)?, _ => DomStringOrPerformanceMeasureOptions::PerformanceMeasureOptions(::std::default::Default::default()) };
+    let a2 = match args.get(2) { Some(v) if !v.is_undefined() => Some(conv_string(v, ctx, false)?), _ => None };
+    let r = with_host::<H, _>(ctx, |h| <H as PerformanceHost>::measure(h, this, a0, a1, a2))?;
+    let r = wrap::<H, _>(ctx, PerformanceMeasure::NAME, r)?;
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn performance_clearmeasures<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let this = this_handle::<H, Performance>(ctx, this, Performance::NAME)?;
+    let a0 = match args.get(0) { Some(v) if !v.is_undefined() => Some(conv_string(v, ctx, false)?), _ => None };
+    let r = with_host::<H, _>(ctx, |h| <H as PerformanceHost>::clear_measures(h, this, a0))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn performance_clearresourcetimings<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, Performance>(ctx, this, Performance::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as PerformanceHost>::clear_resource_timings(h, this))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn performance_setresourcetimingbuffersize<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, Performance>(ctx, this, Performance::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_int(v, ctx, 32, false, ConvMode::Wrap)? as u32 };
+    let r = with_host::<H, _>(ctx, |h| <H as PerformanceHost>::set_resource_timing_buffer_size(h, this, a0))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn performancemark_construct<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    must_be_new(this)?;
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_string(v, ctx, false)? };
+    let a1 = match args.get(1) { Some(v) if !v.is_undefined() => dict_performancemarkoptions::<H>(ctx, v)?, _ => ::std::default::Default::default() };
+    let r = with_host::<H, _>(ctx, |h| <H as PerformanceMarkHost>::construct(h, a0, a1))?;
+    let r = wrap::<H, _>(ctx, PerformanceMark::NAME, r)?;
+    subclass(ctx, this, &r)?;
+    Ok(r)
+}
+fn performancemark_get_detail<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, PerformanceMark>(ctx, this, PerformanceMark::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as PerformanceMarkHost>::detail(h, this))?;
+    let r = script_value(ctx, r)?;
+    Ok(r)
+}
+fn performancemeasure_get_detail<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, PerformanceMeasure>(ctx, this, PerformanceMeasure::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as PerformanceMeasureHost>::detail(h, this))?;
+    let r = script_value(ctx, r)?;
+    Ok(r)
+}
+fn performancenavigationtiming_get_fetchstart<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, PerformanceNavigationTiming>(ctx, this, PerformanceNavigationTiming::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as PerformanceNavigationTimingHost>::fetch_start(h, this))?;
+    let r = JsValue::from(r as f64);
+    Ok(r)
+}
+fn performancenavigationtiming_get_requeststart<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, PerformanceNavigationTiming>(ctx, this, PerformanceNavigationTiming::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as PerformanceNavigationTimingHost>::request_start(h, this))?;
+    let r = JsValue::from(r as f64);
+    Ok(r)
+}
+fn performancenavigationtiming_get_responsestart<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, PerformanceNavigationTiming>(ctx, this, PerformanceNavigationTiming::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as PerformanceNavigationTimingHost>::response_start(h, this))?;
+    let r = JsValue::from(r as f64);
+    Ok(r)
+}
+fn performancenavigationtiming_get_responseend<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, PerformanceNavigationTiming>(ctx, this, PerformanceNavigationTiming::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as PerformanceNavigationTimingHost>::response_end(h, this))?;
+    let r = JsValue::from(r as f64);
+    Ok(r)
+}
+fn performancenavigationtiming_get_dominteractive<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, PerformanceNavigationTiming>(ctx, this, PerformanceNavigationTiming::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as PerformanceNavigationTimingHost>::dom_interactive(h, this))?;
+    let r = JsValue::from(r as f64);
+    Ok(r)
+}
+fn performancenavigationtiming_get_domcontentloadedeventstart<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, PerformanceNavigationTiming>(ctx, this, PerformanceNavigationTiming::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as PerformanceNavigationTimingHost>::dom_content_loaded_event_start(h, this))?;
+    let r = JsValue::from(r as f64);
+    Ok(r)
+}
+fn performancenavigationtiming_get_domcontentloadedeventend<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, PerformanceNavigationTiming>(ctx, this, PerformanceNavigationTiming::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as PerformanceNavigationTimingHost>::dom_content_loaded_event_end(h, this))?;
+    let r = JsValue::from(r as f64);
+    Ok(r)
+}
+fn performancenavigationtiming_get_domcomplete<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, PerformanceNavigationTiming>(ctx, this, PerformanceNavigationTiming::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as PerformanceNavigationTimingHost>::dom_complete(h, this))?;
+    let r = JsValue::from(r as f64);
+    Ok(r)
+}
+fn performancenavigationtiming_get_loadeventstart<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, PerformanceNavigationTiming>(ctx, this, PerformanceNavigationTiming::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as PerformanceNavigationTimingHost>::load_event_start(h, this))?;
+    let r = JsValue::from(r as f64);
+    Ok(r)
+}
+fn performancenavigationtiming_get_loadeventend<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, PerformanceNavigationTiming>(ctx, this, PerformanceNavigationTiming::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as PerformanceNavigationTimingHost>::load_event_end(h, this))?;
+    let r = JsValue::from(r as f64);
+    Ok(r)
+}
+fn performancenavigationtiming_get_type<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, PerformanceNavigationTiming>(ctx, this, PerformanceNavigationTiming::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as PerformanceNavigationTimingHost>::r#type(h, this))?;
+    let r = JsValue::from(JsString::from(r.as_str()));
+    Ok(r)
+}
+fn performancenavigationtiming_get_redirectcount<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, PerformanceNavigationTiming>(ctx, this, PerformanceNavigationTiming::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as PerformanceNavigationTimingHost>::redirect_count(h, this))?;
+    let r = JsValue::from(r as f64);
+    Ok(r)
+}
 fn popstateevent_construct<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     must_be_new(this)?;
     let Some(kind) = args.first() else { return Err(type_error("not enough arguments")); };
@@ -7191,6 +9029,33 @@ fn submitevent_get_submitter<H: ScriptHost>(this: &JsValue, _: &[JsValue], ctx: 
     let v = with_host::<H, _>(ctx, |h| h.event_member(this, "submitter"))?;
     platform_value::<H>(ctx, v.unwrap_or_else(|| rt::ScriptValue::Null))
 }
+fn transitionevent_construct<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    must_be_new(this)?;
+    let Some(kind) = args.first() else { return Err(type_error("not enough arguments")); };
+    let kind = conv_string(kind, ctx, false)?;
+    let init = dict_transitioneventinit::<H>(ctx, &args.get(1).cloned().unwrap_or_default())?;
+    let mut members = ::std::vec::Vec::new();
+    members_transitioneventinit(init, &mut members);
+    let (index, generation) = with_host::<H, _>(ctx, |h| h.new_event(TransitionEvent::NAME, kind, members))?;
+    let made = wrap::<H, TransitionEvent>(ctx, TransitionEvent::NAME, rt::Handle::new(index, generation))?;
+    subclass(ctx, this, &made)?;
+    Ok(made)
+}
+fn transitionevent_get_propertyname<H: ScriptHost>(this: &JsValue, _: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let this = this_handle::<H, Event>(ctx, this, TransitionEvent::NAME)?;
+    let v = with_host::<H, _>(ctx, |h| h.event_member(this, "propertyName"))?;
+    platform_value::<H>(ctx, v.unwrap_or_else(|| rt::ScriptValue::String(::std::string::String::from(""))))
+}
+fn transitionevent_get_elapsedtime<H: ScriptHost>(this: &JsValue, _: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let this = this_handle::<H, Event>(ctx, this, TransitionEvent::NAME)?;
+    let v = with_host::<H, _>(ctx, |h| h.event_member(this, "elapsedTime"))?;
+    platform_value::<H>(ctx, v.unwrap_or_else(|| rt::ScriptValue::Number(0.0)))
+}
+fn transitionevent_get_pseudoelement<H: ScriptHost>(this: &JsValue, _: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let this = this_handle::<H, Event>(ctx, this, TransitionEvent::NAME)?;
+    let v = with_host::<H, _>(ctx, |h| h.event_member(this, "pseudoElement"))?;
+    platform_value::<H>(ctx, v.unwrap_or_else(|| rt::ScriptValue::String(::std::string::String::from(""))))
+}
 fn uievent_construct<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     must_be_new(this)?;
     let Some(kind) = args.first() else { return Err(type_error("not enough arguments")); };
@@ -7217,6 +9082,55 @@ fn uievent_get_which<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut 
     let _ = args;
     let this = this_handle::<H, UIEvent>(ctx, this, UIEvent::NAME)?;
     let r = with_host::<H, _>(ctx, |h| <H as UIEventHost>::which(h, this))?;
+    let r = JsValue::from(r as f64);
+    Ok(r)
+}
+fn visualviewport_get_offsetleft<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, VisualViewport>(ctx, this, VisualViewport::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as VisualViewportHost>::offset_left(h, this))?;
+    let r = JsValue::from(r as f64);
+    Ok(r)
+}
+fn visualviewport_get_offsettop<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, VisualViewport>(ctx, this, VisualViewport::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as VisualViewportHost>::offset_top(h, this))?;
+    let r = JsValue::from(r as f64);
+    Ok(r)
+}
+fn visualviewport_get_pageleft<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, VisualViewport>(ctx, this, VisualViewport::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as VisualViewportHost>::page_left(h, this))?;
+    let r = JsValue::from(r as f64);
+    Ok(r)
+}
+fn visualviewport_get_pagetop<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, VisualViewport>(ctx, this, VisualViewport::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as VisualViewportHost>::page_top(h, this))?;
+    let r = JsValue::from(r as f64);
+    Ok(r)
+}
+fn visualviewport_get_width<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, VisualViewport>(ctx, this, VisualViewport::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as VisualViewportHost>::width(h, this))?;
+    let r = JsValue::from(r as f64);
+    Ok(r)
+}
+fn visualviewport_get_height<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, VisualViewport>(ctx, this, VisualViewport::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as VisualViewportHost>::height(h, this))?;
+    let r = JsValue::from(r as f64);
+    Ok(r)
+}
+fn visualviewport_get_scale<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, VisualViewport>(ctx, this, VisualViewport::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as VisualViewportHost>::scale(h, this))?;
     let r = JsValue::from(r as f64);
     Ok(r)
 }
@@ -7334,6 +9248,13 @@ fn window_get_screen<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut 
     let r = wrap::<H, _>(ctx, Screen::NAME, r)?;
     Ok(r)
 }
+fn window_get_visualviewport<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, Window>(ctx, this, Window::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as WindowHost>::visual_viewport(h, this))?;
+    let r = match r { None => JsValue::null(), Some(x0) => wrap::<H, _>(ctx, VisualViewport::NAME, x0)? };
+    Ok(r)
+}
 fn window_get_innerwidth<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     let _ = args;
     let this = this_handle::<H, Window>(ctx, this, Window::NAME)?;
@@ -7437,6 +9358,13 @@ fn window_get_customelements<H: ScriptHost>(this: &JsValue, args: &[JsValue], ct
     let this = this_handle::<H, Window>(ctx, this, Window::NAME)?;
     let r = with_host::<H, _>(ctx, |h| <H as WindowHost>::custom_elements(h, this))?;
     let r = wrap::<H, _>(ctx, CustomElementRegistry::NAME, r)?;
+    Ok(r)
+}
+fn window_get_performance<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, Window>(ctx, this, Window::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as WindowHost>::performance(h, this))?;
+    let r = wrap::<H, _>(ctx, Performance::NAME, r)?;
     Ok(r)
 }
 fn window_get_origin<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
@@ -8109,6 +10037,13 @@ fn document_set_cookie<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mu
     settle::<H>(ctx)?;
     Ok(r)
 }
+fn document_get_lastmodified<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, Document>(ctx, this, Document::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as DocumentHost>::last_modified(h, this))?;
+    let r = JsValue::from(JsString::from(r.as_str()));
+    Ok(r)
+}
 fn document_get_readystate<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     let _ = args;
     let this = this_handle::<H, Document>(ctx, this, Document::NAME)?;
@@ -8232,6 +10167,13 @@ fn document_get_visibilitystate<H: ScriptHost>(this: &JsValue, args: &[JsValue],
     let this = this_handle::<H, Document>(ctx, this, Document::NAME)?;
     let r = with_host::<H, _>(ctx, |h| <H as DocumentHost>::visibility_state(h, this))?;
     let r = JsValue::from(JsString::from(r.as_idl_str()));
+    Ok(r)
+}
+fn document_get_fonts<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, Document>(ctx, this, Document::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as DocumentHost>::fonts(h, this))?;
+    let r = wrap::<H, _>(ctx, FontFaceSet::NAME, r)?;
     Ok(r)
 }
 fn document_get_stylesheets<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
@@ -8513,6 +10455,44 @@ fn document_hasfocus<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut 
     let _ = args;
     let this = this_handle::<H, Document>(ctx, this, Document::NAME)?;
     let r = with_host::<H, _>(ctx, |h| <H as DocumentHost>::has_focus(h, this))?;
+    let r = JsValue::from(r);
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn document_execcommand<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, Document>(ctx, this, Document::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_string(v, ctx, false)? };
+    let a1 = match args.get(1) { Some(v) if !v.is_undefined() => v.to_boolean(), _ => false };
+    let a2 = match args.get(2) { Some(v) if !v.is_undefined() => conv_string(v, ctx, false)?, _ => ::std::string::String::from("") };
+    let r = with_host::<H, _>(ctx, |h| <H as DocumentHost>::exec_command(h, this, a0, a1, a2))?;
+    let r = JsValue::from(r);
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn document_querycommandenabled<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, Document>(ctx, this, Document::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_string(v, ctx, false)? };
+    let r = with_host::<H, _>(ctx, |h| <H as DocumentHost>::query_command_enabled(h, this, a0))?;
+    let r = JsValue::from(r);
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn document_querycommandstate<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, Document>(ctx, this, Document::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_string(v, ctx, false)? };
+    let r = with_host::<H, _>(ctx, |h| <H as DocumentHost>::query_command_state(h, this, a0))?;
+    let r = JsValue::from(r);
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn document_querycommandsupported<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, Document>(ctx, this, Document::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_string(v, ctx, false)? };
+    let r = with_host::<H, _>(ctx, |h| <H as DocumentHost>::query_command_supported(h, this, a0))?;
     let r = JsValue::from(r);
     settle::<H>(ctx)?;
     Ok(r)
@@ -10011,7 +11991,7 @@ fn xmlhttprequest_get_responsetype<H: ScriptHost>(this: &JsValue, args: &[JsValu
 fn xmlhttprequest_set_responsetype<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     if args.len() < 1 { return Err(type_error("not enough arguments")); }
     let this = this_handle::<H, XMLHttpRequest>(ctx, this, XMLHttpRequest::NAME)?;
-    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; XMLHttpRequestResponseType::from_idl_str(&conv_string(v, ctx, false)?).ok_or_else(|| type_error("not a valid XMLHttpRequestResponseType value"))? };
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; match XMLHttpRequestResponseType::from_idl_str(&conv_string(v, ctx, false)?) { Some(v) => v, None => return Ok(JsValue::undefined()) } };
     let r = with_host::<H, _>(ctx, |h| <H as XMLHttpRequestHost>::set_response_type(h, this, a0))?;
     let r = { let () = r; JsValue::undefined() };
     settle::<H>(ctx)?;
@@ -10708,6 +12688,22 @@ fn htmlanchorelement_set_text<H: ScriptHost>(this: &JsValue, args: &[JsValue], c
     settle::<H>(ctx)?;
     Ok(r)
 }
+fn htmlanchorelement_get_referrerpolicy<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, HTMLAnchorElement>(ctx, this, HTMLAnchorElement::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as HTMLAnchorElementHost>::referrer_policy(h, this))?;
+    let r = JsValue::from(JsString::from(r.as_str()));
+    Ok(r)
+}
+fn htmlanchorelement_set_referrerpolicy<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, HTMLAnchorElement>(ctx, this, HTMLAnchorElement::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_string(v, ctx, false)? };
+    let r = with_host::<H, _>(ctx, |h| <H as HTMLAnchorElementHost>::set_referrer_policy(h, this, a0))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
 fn htmlanchorelement_get_origin<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     let _ = args;
     let this = this_handle::<H, HTMLAnchorElement>(ctx, this, HTMLAnchorElement::NAME)?;
@@ -10870,6 +12866,22 @@ fn htmlareaelement_construct<H: ScriptHost>(this: &JsValue, _args: &[JsValue], c
     must_be_new(this)?;
     let host = host_of::<H>(ctx)?;
     H::html_constructor(ctx, &host, this, HTMLAreaElement::NAME)
+}
+fn htmlareaelement_get_referrerpolicy<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, HTMLAreaElement>(ctx, this, HTMLAreaElement::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as HTMLAreaElementHost>::referrer_policy(h, this))?;
+    let r = JsValue::from(JsString::from(r.as_str()));
+    Ok(r)
+}
+fn htmlareaelement_set_referrerpolicy<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, HTMLAreaElement>(ctx, this, HTMLAreaElement::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_string(v, ctx, false)? };
+    let r = with_host::<H, _>(ctx, |h| <H as HTMLAreaElementHost>::set_referrer_policy(h, this, a0))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
 }
 fn htmlareaelement_get_origin<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     let _ = args;
@@ -11109,11 +13121,59 @@ fn htmlbuttonelement_get_type<H: ScriptHost>(this: &JsValue, args: &[JsValue], c
     let r = JsValue::from(JsString::from(r.as_str()));
     Ok(r)
 }
+fn htmlbuttonelement_get_willvalidate<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, HTMLButtonElement>(ctx, this, HTMLButtonElement::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as HTMLButtonElementHost>::will_validate(h, this))?;
+    let r = JsValue::from(r);
+    Ok(r)
+}
+fn htmlbuttonelement_get_validity<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, HTMLButtonElement>(ctx, this, HTMLButtonElement::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as HTMLButtonElementHost>::validity(h, this))?;
+    let r = wrap::<H, _>(ctx, ValidityState::NAME, r)?;
+    Ok(r)
+}
+fn htmlbuttonelement_get_validationmessage<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, HTMLButtonElement>(ctx, this, HTMLButtonElement::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as HTMLButtonElementHost>::validation_message(h, this))?;
+    let r = JsValue::from(JsString::from(r.as_str()));
+    Ok(r)
+}
 fn htmlbuttonelement_get_labels<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     let _ = args;
     let this = this_handle::<H, HTMLButtonElement>(ctx, this, HTMLButtonElement::NAME)?;
     let r = with_host::<H, _>(ctx, |h| <H as HTMLButtonElementHost>::labels(h, this))?;
     let r = wrap::<H, _>(ctx, NodeList::NAME, r)?;
+    Ok(r)
+}
+fn htmlbuttonelement_checkvalidity<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, HTMLButtonElement>(ctx, this, HTMLButtonElement::NAME)?;
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::htmlbuttonelement_checkvalidity(ctx, &host, this)?;
+    let r = JsValue::from(r);
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn htmlbuttonelement_reportvalidity<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, HTMLButtonElement>(ctx, this, HTMLButtonElement::NAME)?;
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::htmlbuttonelement_reportvalidity(ctx, &host, this)?;
+    let r = JsValue::from(r);
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn htmlbuttonelement_setcustomvalidity<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, HTMLButtonElement>(ctx, this, HTMLButtonElement::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_string(v, ctx, false)? };
+    let r = with_host::<H, _>(ctx, |h| <H as HTMLButtonElementHost>::set_custom_validity(h, this, a0))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
     Ok(r)
 }
 fn htmlcanvaselement_construct<H: ScriptHost>(this: &JsValue, _args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
@@ -11277,6 +13337,54 @@ fn htmlfieldsetelement_get_elements<H: ScriptHost>(this: &JsValue, args: &[JsVal
     let r = wrap::<H, _>(ctx, HTMLCollection::NAME, r)?;
     Ok(r)
 }
+fn htmlfieldsetelement_get_willvalidate<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, HTMLFieldSetElement>(ctx, this, HTMLFieldSetElement::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as HTMLFieldSetElementHost>::will_validate(h, this))?;
+    let r = JsValue::from(r);
+    Ok(r)
+}
+fn htmlfieldsetelement_get_validity<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, HTMLFieldSetElement>(ctx, this, HTMLFieldSetElement::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as HTMLFieldSetElementHost>::validity(h, this))?;
+    let r = wrap::<H, _>(ctx, ValidityState::NAME, r)?;
+    Ok(r)
+}
+fn htmlfieldsetelement_get_validationmessage<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, HTMLFieldSetElement>(ctx, this, HTMLFieldSetElement::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as HTMLFieldSetElementHost>::validation_message(h, this))?;
+    let r = JsValue::from(JsString::from(r.as_str()));
+    Ok(r)
+}
+fn htmlfieldsetelement_checkvalidity<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, HTMLFieldSetElement>(ctx, this, HTMLFieldSetElement::NAME)?;
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::htmlfieldsetelement_checkvalidity(ctx, &host, this)?;
+    let r = JsValue::from(r);
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn htmlfieldsetelement_reportvalidity<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, HTMLFieldSetElement>(ctx, this, HTMLFieldSetElement::NAME)?;
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::htmlfieldsetelement_reportvalidity(ctx, &host, this)?;
+    let r = JsValue::from(r);
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn htmlfieldsetelement_setcustomvalidity<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, HTMLFieldSetElement>(ctx, this, HTMLFieldSetElement::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_string(v, ctx, false)? };
+    let r = with_host::<H, _>(ctx, |h| <H as HTMLFieldSetElementHost>::set_custom_validity(h, this, a0))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
 fn htmlfontelement_construct<H: ScriptHost>(this: &JsValue, _args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     must_be_new(this)?;
     let host = host_of::<H>(ctx)?;
@@ -11416,6 +13524,24 @@ fn htmlformelement_reset<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &
     settle::<H>(ctx)?;
     Ok(r)
 }
+fn htmlformelement_checkvalidity<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, HTMLFormElement>(ctx, this, HTMLFormElement::NAME)?;
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::htmlformelement_checkvalidity(ctx, &host, this)?;
+    let r = JsValue::from(r);
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn htmlformelement_reportvalidity<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, HTMLFormElement>(ctx, this, HTMLFormElement::NAME)?;
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::htmlformelement_reportvalidity(ctx, &host, this)?;
+    let r = JsValue::from(r);
+    settle::<H>(ctx)?;
+    Ok(r)
+}
 fn htmlhrelement_construct<H: ScriptHost>(this: &JsValue, _args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     must_be_new(this)?;
     let host = host_of::<H>(ctx)?;
@@ -11492,6 +13618,22 @@ fn htmlimageelement_construct<H: ScriptHost>(this: &JsValue, _args: &[JsValue], 
     let host = host_of::<H>(ctx)?;
     H::html_constructor(ctx, &host, this, HTMLImageElement::NAME)
 }
+fn htmlimageelement_get_crossorigin<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, HTMLImageElement>(ctx, this, HTMLImageElement::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as HTMLImageElementHost>::cross_origin(h, this))?;
+    let r = match r { None => JsValue::null(), Some(x0) => JsValue::from(JsString::from(x0.as_str())) };
+    Ok(r)
+}
+fn htmlimageelement_set_crossorigin<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, HTMLImageElement>(ctx, this, HTMLImageElement::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; if v.is_null_or_undefined() { None } else { Some(conv_string(v, ctx, false)?) } };
+    let r = with_host::<H, _>(ctx, |h| <H as HTMLImageElementHost>::set_cross_origin(h, this, a0))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
 fn htmlimageelement_get_width<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     let _ = args;
     let this = this_handle::<H, HTMLImageElement>(ctx, this, HTMLImageElement::NAME)?;
@@ -11534,6 +13676,38 @@ fn htmlimageelement_get_currentsrc<H: ScriptHost>(this: &JsValue, args: &[JsValu
     let r = JsValue::from(JsString::from(r.as_str()));
     Ok(r)
 }
+fn htmlimageelement_get_referrerpolicy<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, HTMLImageElement>(ctx, this, HTMLImageElement::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as HTMLImageElementHost>::referrer_policy(h, this))?;
+    let r = JsValue::from(JsString::from(r.as_str()));
+    Ok(r)
+}
+fn htmlimageelement_set_referrerpolicy<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, HTMLImageElement>(ctx, this, HTMLImageElement::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_string(v, ctx, false)? };
+    let r = with_host::<H, _>(ctx, |h| <H as HTMLImageElementHost>::set_referrer_policy(h, this, a0))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn htmlimageelement_get_decoding<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, HTMLImageElement>(ctx, this, HTMLImageElement::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as HTMLImageElementHost>::decoding(h, this))?;
+    let r = JsValue::from(JsString::from(r.as_str()));
+    Ok(r)
+}
+fn htmlimageelement_set_decoding<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, HTMLImageElement>(ctx, this, HTMLImageElement::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_string(v, ctx, false)? };
+    let r = with_host::<H, _>(ctx, |h| <H as HTMLImageElementHost>::set_decoding(h, this, a0))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
 fn htmlimageelement_get_loading<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     let _ = args;
     let this = this_handle::<H, HTMLImageElement>(ctx, this, HTMLImageElement::NAME)?;
@@ -11546,6 +13720,22 @@ fn htmlimageelement_set_loading<H: ScriptHost>(this: &JsValue, args: &[JsValue],
     let this = this_handle::<H, HTMLImageElement>(ctx, this, HTMLImageElement::NAME)?;
     let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_string(v, ctx, false)? };
     let r = with_host::<H, _>(ctx, |h| <H as HTMLImageElementHost>::set_loading(h, this, a0))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn htmlimageelement_get_fetchpriority<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, HTMLImageElement>(ctx, this, HTMLImageElement::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as HTMLImageElementHost>::fetch_priority(h, this))?;
+    let r = JsValue::from(JsString::from(r.as_str()));
+    Ok(r)
+}
+fn htmlimageelement_set_fetchpriority<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, HTMLImageElement>(ctx, this, HTMLImageElement::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_string(v, ctx, false)? };
+    let r = with_host::<H, _>(ctx, |h| <H as HTMLImageElementHost>::set_fetch_priority(h, this, a0))?;
     let r = { let () = r; JsValue::undefined() };
     settle::<H>(ctx)?;
     Ok(r)
@@ -11674,6 +13864,13 @@ fn htmlinputelement_set_indeterminate<H: ScriptHost>(this: &JsValue, args: &[JsV
     settle::<H>(ctx)?;
     Ok(r)
 }
+fn htmlinputelement_get_list<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, HTMLInputElement>(ctx, this, HTMLInputElement::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as HTMLInputElementHost>::list(h, this))?;
+    let r = match r { None => JsValue::null(), Some(x0) => wrap::<H, _>(ctx, HTMLDataListElement::NAME, x0)? };
+    Ok(r)
+}
 fn htmlinputelement_get_type<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     let _ = args;
     let this = this_handle::<H, HTMLInputElement>(ctx, this, HTMLInputElement::NAME)?;
@@ -11727,6 +13924,27 @@ fn htmlinputelement_get_width<H: ScriptHost>(this: &JsValue, args: &[JsValue], c
     let this = this_handle::<H, HTMLInputElement>(ctx, this, HTMLInputElement::NAME)?;
     let r = with_host::<H, _>(ctx, |h| <H as HTMLInputElementHost>::width(h, this))?;
     let r = JsValue::from(r as f64);
+    Ok(r)
+}
+fn htmlinputelement_get_willvalidate<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, HTMLInputElement>(ctx, this, HTMLInputElement::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as HTMLInputElementHost>::will_validate(h, this))?;
+    let r = JsValue::from(r);
+    Ok(r)
+}
+fn htmlinputelement_get_validity<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, HTMLInputElement>(ctx, this, HTMLInputElement::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as HTMLInputElementHost>::validity(h, this))?;
+    let r = wrap::<H, _>(ctx, ValidityState::NAME, r)?;
+    Ok(r)
+}
+fn htmlinputelement_get_validationmessage<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, HTMLInputElement>(ctx, this, HTMLInputElement::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as HTMLInputElementHost>::validation_message(h, this))?;
+    let r = JsValue::from(JsString::from(r.as_str()));
     Ok(r)
 }
 fn htmlinputelement_get_labels<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
@@ -11800,6 +14018,33 @@ fn htmlinputelement_stepdown<H: ScriptHost>(this: &JsValue, args: &[JsValue], ct
     settle::<H>(ctx)?;
     Ok(r)
 }
+fn htmlinputelement_checkvalidity<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, HTMLInputElement>(ctx, this, HTMLInputElement::NAME)?;
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::htmlinputelement_checkvalidity(ctx, &host, this)?;
+    let r = JsValue::from(r);
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn htmlinputelement_reportvalidity<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, HTMLInputElement>(ctx, this, HTMLInputElement::NAME)?;
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::htmlinputelement_reportvalidity(ctx, &host, this)?;
+    let r = JsValue::from(r);
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn htmlinputelement_setcustomvalidity<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, HTMLInputElement>(ctx, this, HTMLInputElement::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_string(v, ctx, false)? };
+    let r = with_host::<H, _>(ctx, |h| <H as HTMLInputElementHost>::set_custom_validity(h, this, a0))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
 fn htmlinputelement_select<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     let _ = args;
     let this = this_handle::<H, HTMLInputElement>(ctx, this, HTMLInputElement::NAME)?;
@@ -11807,6 +14052,30 @@ fn htmlinputelement_select<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx:
     let r = { let () = r; JsValue::undefined() };
     settle::<H>(ctx)?;
     Ok(r)
+}
+fn htmlinputelement_setrangetext_o1<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let this = this_handle::<H, HTMLInputElement>(ctx, this, HTMLInputElement::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_string(v, ctx, false)? };
+    let a1 = { let v = args.get(1).cloned().unwrap_or_default(); let v = &v; conv_int(v, ctx, 32, false, ConvMode::Wrap)? as u32 };
+    let a2 = { let v = args.get(2).cloned().unwrap_or_default(); let v = &v; conv_int(v, ctx, 32, false, ConvMode::Wrap)? as u32 };
+    let a3 = match args.get(3) { Some(v) if !v.is_undefined() => SelectionMode::from_idl_str(&conv_string(v, ctx, false)?).ok_or_else(|| type_error("not a valid SelectionMode value"))?, _ => SelectionMode::Preserve };
+    let r = with_host::<H, _>(ctx, |h| <H as HTMLInputElementHost>::set_range_text_1(h, this, a0, a1, a2, a3))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn htmlinputelement_setrangetext_o0<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let this = this_handle::<H, HTMLInputElement>(ctx, this, HTMLInputElement::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_string(v, ctx, false)? };
+    let r = with_host::<H, _>(ctx, |h| <H as HTMLInputElementHost>::set_range_text(h, this, a0))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn htmlinputelement_setrangetext<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() >= 3 { return htmlinputelement_setrangetext_o1::<H>(this, args, ctx); }
+    if args.len() >= 1 { return htmlinputelement_setrangetext_o0::<H>(this, args, ctx); }
+    Err(type_error("not enough arguments"))
 }
 fn htmlinputelement_setselectionrange<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     if args.len() < 2 { return Err(type_error("not enough arguments")); }
@@ -11860,6 +14129,70 @@ fn htmllinkelement_construct<H: ScriptHost>(this: &JsValue, _args: &[JsValue], c
     let host = host_of::<H>(ctx)?;
     H::html_constructor(ctx, &host, this, HTMLLinkElement::NAME)
 }
+fn htmllinkelement_get_crossorigin<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, HTMLLinkElement>(ctx, this, HTMLLinkElement::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as HTMLLinkElementHost>::cross_origin(h, this))?;
+    let r = match r { None => JsValue::null(), Some(x0) => JsValue::from(JsString::from(x0.as_str())) };
+    Ok(r)
+}
+fn htmllinkelement_set_crossorigin<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, HTMLLinkElement>(ctx, this, HTMLLinkElement::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; if v.is_null_or_undefined() { None } else { Some(conv_string(v, ctx, false)?) } };
+    let r = with_host::<H, _>(ctx, |h| <H as HTMLLinkElementHost>::set_cross_origin(h, this, a0))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn htmllinkelement_get_as<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, HTMLLinkElement>(ctx, this, HTMLLinkElement::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as HTMLLinkElementHost>::r#as(h, this))?;
+    let r = JsValue::from(JsString::from(r.as_str()));
+    Ok(r)
+}
+fn htmllinkelement_set_as<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, HTMLLinkElement>(ctx, this, HTMLLinkElement::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_string(v, ctx, false)? };
+    let r = with_host::<H, _>(ctx, |h| <H as HTMLLinkElementHost>::set_as(h, this, a0))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn htmllinkelement_get_referrerpolicy<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, HTMLLinkElement>(ctx, this, HTMLLinkElement::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as HTMLLinkElementHost>::referrer_policy(h, this))?;
+    let r = JsValue::from(JsString::from(r.as_str()));
+    Ok(r)
+}
+fn htmllinkelement_set_referrerpolicy<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, HTMLLinkElement>(ctx, this, HTMLLinkElement::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_string(v, ctx, false)? };
+    let r = with_host::<H, _>(ctx, |h| <H as HTMLLinkElementHost>::set_referrer_policy(h, this, a0))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn htmllinkelement_get_fetchpriority<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, HTMLLinkElement>(ctx, this, HTMLLinkElement::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as HTMLLinkElementHost>::fetch_priority(h, this))?;
+    let r = JsValue::from(JsString::from(r.as_str()));
+    Ok(r)
+}
+fn htmllinkelement_set_fetchpriority<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, HTMLLinkElement>(ctx, this, HTMLLinkElement::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_string(v, ctx, false)? };
+    let r = with_host::<H, _>(ctx, |h| <H as HTMLLinkElementHost>::set_fetch_priority(h, this, a0))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
 fn htmllinkelement_get_sheet<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     let _ = args;
     let this = this_handle::<H, HTMLLinkElement>(ctx, this, HTMLLinkElement::NAME)?;
@@ -11879,11 +14212,64 @@ fn htmlmapelement_get_areas<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx
     let r = wrap::<H, _>(ctx, HTMLCollection::NAME, r)?;
     Ok(r)
 }
+fn htmlmediaelement_get_currentsrc<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, HTMLMediaElement>(ctx, this, HTMLMediaElement::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as HTMLMediaElementHost>::current_src(h, this))?;
+    let r = JsValue::from(JsString::from(r.as_str()));
+    Ok(r)
+}
+fn htmlmediaelement_get_crossorigin<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, HTMLMediaElement>(ctx, this, HTMLMediaElement::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as HTMLMediaElementHost>::cross_origin(h, this))?;
+    let r = match r { None => JsValue::null(), Some(x0) => JsValue::from(JsString::from(x0.as_str())) };
+    Ok(r)
+}
+fn htmlmediaelement_set_crossorigin<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, HTMLMediaElement>(ctx, this, HTMLMediaElement::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; if v.is_null_or_undefined() { None } else { Some(conv_string(v, ctx, false)?) } };
+    let r = with_host::<H, _>(ctx, |h| <H as HTMLMediaElementHost>::set_cross_origin(h, this, a0))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn htmlmediaelement_get_networkstate<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, HTMLMediaElement>(ctx, this, HTMLMediaElement::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as HTMLMediaElementHost>::network_state(h, this))?;
+    let r = JsValue::from(r as f64);
+    Ok(r)
+}
+fn htmlmediaelement_get_preload<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, HTMLMediaElement>(ctx, this, HTMLMediaElement::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as HTMLMediaElementHost>::preload(h, this))?;
+    let r = JsValue::from(JsString::from(r.as_str()));
+    Ok(r)
+}
+fn htmlmediaelement_set_preload<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, HTMLMediaElement>(ctx, this, HTMLMediaElement::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_string(v, ctx, false)? };
+    let r = with_host::<H, _>(ctx, |h| <H as HTMLMediaElementHost>::set_preload(h, this, a0))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
 fn htmlmediaelement_get_readystate<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     let _ = args;
     let this = this_handle::<H, HTMLMediaElement>(ctx, this, HTMLMediaElement::NAME)?;
     let r = with_host::<H, _>(ctx, |h| <H as HTMLMediaElementHost>::ready_state(h, this))?;
     let r = JsValue::from(r as f64);
+    Ok(r)
+}
+fn htmlmediaelement_get_seeking<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, HTMLMediaElement>(ctx, this, HTMLMediaElement::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as HTMLMediaElementHost>::seeking(h, this))?;
+    let r = JsValue::from(r);
     Ok(r)
 }
 fn htmlmediaelement_get_currenttime<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
@@ -11914,6 +14300,22 @@ fn htmlmediaelement_get_paused<H: ScriptHost>(this: &JsValue, args: &[JsValue], 
     let this = this_handle::<H, HTMLMediaElement>(ctx, this, HTMLMediaElement::NAME)?;
     let r = with_host::<H, _>(ctx, |h| <H as HTMLMediaElementHost>::paused(h, this))?;
     let r = JsValue::from(r);
+    Ok(r)
+}
+fn htmlmediaelement_get_defaultplaybackrate<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, HTMLMediaElement>(ctx, this, HTMLMediaElement::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as HTMLMediaElementHost>::default_playback_rate(h, this))?;
+    let r = JsValue::from(r as f64);
+    Ok(r)
+}
+fn htmlmediaelement_set_defaultplaybackrate<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, HTMLMediaElement>(ctx, this, HTMLMediaElement::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, true, false)? };
+    let r = with_host::<H, _>(ctx, |h| <H as HTMLMediaElementHost>::set_default_playback_rate(h, this, a0))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
     Ok(r)
 }
 fn htmlmediaelement_get_playbackrate<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
@@ -11967,6 +14369,22 @@ fn htmlmediaelement_set_muted<H: ScriptHost>(this: &JsValue, args: &[JsValue], c
     let this = this_handle::<H, HTMLMediaElement>(ctx, this, HTMLMediaElement::NAME)?;
     let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; v.to_boolean() };
     let r = with_host::<H, _>(ctx, |h| <H as HTMLMediaElementHost>::set_muted(h, this, a0))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn htmlmediaelement_get_loading<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, HTMLMediaElement>(ctx, this, HTMLMediaElement::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as HTMLMediaElementHost>::loading(h, this))?;
+    let r = JsValue::from(JsString::from(r.as_str()));
+    Ok(r)
+}
+fn htmlmediaelement_set_loading<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, HTMLMediaElement>(ctx, this, HTMLMediaElement::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_string(v, ctx, false)? };
+    let r = with_host::<H, _>(ctx, |h| <H as HTMLMediaElementHost>::set_loading(h, this, a0))?;
     let r = { let () = r; JsValue::undefined() };
     settle::<H>(ctx)?;
     Ok(r)
@@ -12051,6 +14469,54 @@ fn htmlobjectelement_get_form<H: ScriptHost>(this: &JsValue, args: &[JsValue], c
     let this = this_handle::<H, HTMLObjectElement>(ctx, this, HTMLObjectElement::NAME)?;
     let r = with_host::<H, _>(ctx, |h| <H as HTMLObjectElementHost>::form(h, this))?;
     let r = match r { None => JsValue::null(), Some(x0) => wrap::<H, _>(ctx, HTMLFormElement::NAME, x0)? };
+    Ok(r)
+}
+fn htmlobjectelement_get_willvalidate<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, HTMLObjectElement>(ctx, this, HTMLObjectElement::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as HTMLObjectElementHost>::will_validate(h, this))?;
+    let r = JsValue::from(r);
+    Ok(r)
+}
+fn htmlobjectelement_get_validity<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, HTMLObjectElement>(ctx, this, HTMLObjectElement::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as HTMLObjectElementHost>::validity(h, this))?;
+    let r = wrap::<H, _>(ctx, ValidityState::NAME, r)?;
+    Ok(r)
+}
+fn htmlobjectelement_get_validationmessage<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, HTMLObjectElement>(ctx, this, HTMLObjectElement::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as HTMLObjectElementHost>::validation_message(h, this))?;
+    let r = JsValue::from(JsString::from(r.as_str()));
+    Ok(r)
+}
+fn htmlobjectelement_checkvalidity<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, HTMLObjectElement>(ctx, this, HTMLObjectElement::NAME)?;
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::htmlobjectelement_checkvalidity(ctx, &host, this)?;
+    let r = JsValue::from(r);
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn htmlobjectelement_reportvalidity<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, HTMLObjectElement>(ctx, this, HTMLObjectElement::NAME)?;
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::htmlobjectelement_reportvalidity(ctx, &host, this)?;
+    let r = JsValue::from(r);
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn htmlobjectelement_setcustomvalidity<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, HTMLObjectElement>(ctx, this, HTMLObjectElement::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_string(v, ctx, false)? };
+    let r = with_host::<H, _>(ctx, |h| <H as HTMLObjectElementHost>::set_custom_validity(h, this, a0))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
     Ok(r)
 }
 fn htmloptgroupelement_construct<H: ScriptHost>(this: &JsValue, _args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
@@ -12174,11 +14640,59 @@ fn htmloutputelement_set_value<H: ScriptHost>(this: &JsValue, args: &[JsValue], 
     settle::<H>(ctx)?;
     Ok(r)
 }
+fn htmloutputelement_get_willvalidate<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, HTMLOutputElement>(ctx, this, HTMLOutputElement::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as HTMLOutputElementHost>::will_validate(h, this))?;
+    let r = JsValue::from(r);
+    Ok(r)
+}
+fn htmloutputelement_get_validity<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, HTMLOutputElement>(ctx, this, HTMLOutputElement::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as HTMLOutputElementHost>::validity(h, this))?;
+    let r = wrap::<H, _>(ctx, ValidityState::NAME, r)?;
+    Ok(r)
+}
+fn htmloutputelement_get_validationmessage<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, HTMLOutputElement>(ctx, this, HTMLOutputElement::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as HTMLOutputElementHost>::validation_message(h, this))?;
+    let r = JsValue::from(JsString::from(r.as_str()));
+    Ok(r)
+}
 fn htmloutputelement_get_labels<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     let _ = args;
     let this = this_handle::<H, HTMLOutputElement>(ctx, this, HTMLOutputElement::NAME)?;
     let r = with_host::<H, _>(ctx, |h| <H as HTMLOutputElementHost>::labels(h, this))?;
     let r = wrap::<H, _>(ctx, NodeList::NAME, r)?;
+    Ok(r)
+}
+fn htmloutputelement_checkvalidity<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, HTMLOutputElement>(ctx, this, HTMLOutputElement::NAME)?;
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::htmloutputelement_checkvalidity(ctx, &host, this)?;
+    let r = JsValue::from(r);
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn htmloutputelement_reportvalidity<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, HTMLOutputElement>(ctx, this, HTMLOutputElement::NAME)?;
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::htmloutputelement_reportvalidity(ctx, &host, this)?;
+    let r = JsValue::from(r);
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn htmloutputelement_setcustomvalidity<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, HTMLOutputElement>(ctx, this, HTMLOutputElement::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_string(v, ctx, false)? };
+    let r = with_host::<H, _>(ctx, |h| <H as HTMLOutputElementHost>::set_custom_validity(h, this, a0))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
     Ok(r)
 }
 fn htmlparagraphelement_construct<H: ScriptHost>(this: &JsValue, _args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
@@ -12251,6 +14765,54 @@ fn htmlscriptelement_set_async<H: ScriptHost>(this: &JsValue, args: &[JsValue], 
     let this = this_handle::<H, HTMLScriptElement>(ctx, this, HTMLScriptElement::NAME)?;
     let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; v.to_boolean() };
     let r = with_host::<H, _>(ctx, |h| <H as HTMLScriptElementHost>::set_async(h, this, a0))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn htmlscriptelement_get_crossorigin<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, HTMLScriptElement>(ctx, this, HTMLScriptElement::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as HTMLScriptElementHost>::cross_origin(h, this))?;
+    let r = match r { None => JsValue::null(), Some(x0) => JsValue::from(JsString::from(x0.as_str())) };
+    Ok(r)
+}
+fn htmlscriptelement_set_crossorigin<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, HTMLScriptElement>(ctx, this, HTMLScriptElement::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; if v.is_null_or_undefined() { None } else { Some(conv_string(v, ctx, false)?) } };
+    let r = with_host::<H, _>(ctx, |h| <H as HTMLScriptElementHost>::set_cross_origin(h, this, a0))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn htmlscriptelement_get_referrerpolicy<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, HTMLScriptElement>(ctx, this, HTMLScriptElement::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as HTMLScriptElementHost>::referrer_policy(h, this))?;
+    let r = JsValue::from(JsString::from(r.as_str()));
+    Ok(r)
+}
+fn htmlscriptelement_set_referrerpolicy<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, HTMLScriptElement>(ctx, this, HTMLScriptElement::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_string(v, ctx, false)? };
+    let r = with_host::<H, _>(ctx, |h| <H as HTMLScriptElementHost>::set_referrer_policy(h, this, a0))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn htmlscriptelement_get_fetchpriority<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, HTMLScriptElement>(ctx, this, HTMLScriptElement::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as HTMLScriptElementHost>::fetch_priority(h, this))?;
+    let r = JsValue::from(JsString::from(r.as_str()));
+    Ok(r)
+}
+fn htmlscriptelement_set_fetchpriority<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, HTMLScriptElement>(ctx, this, HTMLScriptElement::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_string(v, ctx, false)? };
+    let r = with_host::<H, _>(ctx, |h| <H as HTMLScriptElementHost>::set_fetch_priority(h, this, a0))?;
     let r = { let () = r; JsValue::undefined() };
     settle::<H>(ctx)?;
     Ok(r)
@@ -12368,6 +14930,27 @@ fn htmlselectelement_set_value<H: ScriptHost>(this: &JsValue, args: &[JsValue], 
     settle::<H>(ctx)?;
     Ok(r)
 }
+fn htmlselectelement_get_willvalidate<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, HTMLSelectElement>(ctx, this, HTMLSelectElement::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as HTMLSelectElementHost>::will_validate(h, this))?;
+    let r = JsValue::from(r);
+    Ok(r)
+}
+fn htmlselectelement_get_validity<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, HTMLSelectElement>(ctx, this, HTMLSelectElement::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as HTMLSelectElementHost>::validity(h, this))?;
+    let r = wrap::<H, _>(ctx, ValidityState::NAME, r)?;
+    Ok(r)
+}
+fn htmlselectelement_get_validationmessage<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, HTMLSelectElement>(ctx, this, HTMLSelectElement::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as HTMLSelectElementHost>::validation_message(h, this))?;
+    let r = JsValue::from(JsString::from(r.as_str()));
+    Ok(r)
+}
 fn htmlselectelement_get_labels<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     let _ = args;
     let this = this_handle::<H, HTMLSelectElement>(ctx, this, HTMLSelectElement::NAME)?;
@@ -12409,6 +14992,33 @@ fn htmlselectelement_indexed_setter<H: ScriptHost>(this: &JsValue, args: &[JsVal
     let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_int(v, ctx, 32, false, ConvMode::Wrap)? as u32 };
     let a1 = { let v = args.get(1).cloned().unwrap_or_default(); let v = &v; if v.is_null_or_undefined() { None } else { Some(arg_handle::<H, HTMLOptionElement>(ctx, v, HTMLOptionElement::NAME)?) } };
     let r = with_host::<H, _>(ctx, |h| <H as HTMLSelectElementHost>::anonymous_setter(h, this, a0, a1))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn htmlselectelement_checkvalidity<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, HTMLSelectElement>(ctx, this, HTMLSelectElement::NAME)?;
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::htmlselectelement_checkvalidity(ctx, &host, this)?;
+    let r = JsValue::from(r);
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn htmlselectelement_reportvalidity<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, HTMLSelectElement>(ctx, this, HTMLSelectElement::NAME)?;
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::htmlselectelement_reportvalidity(ctx, &host, this)?;
+    let r = JsValue::from(r);
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn htmlselectelement_setcustomvalidity<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, HTMLSelectElement>(ctx, this, HTMLSelectElement::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_string(v, ctx, false)? };
+    let r = with_host::<H, _>(ctx, |h| <H as HTMLSelectElementHost>::set_custom_validity(h, this, a0))?;
     let r = { let () = r; JsValue::undefined() };
     settle::<H>(ctx)?;
     Ok(r)
@@ -12807,6 +15417,27 @@ fn htmltextareaelement_get_textlength<H: ScriptHost>(this: &JsValue, args: &[JsV
     let r = JsValue::from(r as f64);
     Ok(r)
 }
+fn htmltextareaelement_get_willvalidate<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, HTMLTextAreaElement>(ctx, this, HTMLTextAreaElement::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as HTMLTextAreaElementHost>::will_validate(h, this))?;
+    let r = JsValue::from(r);
+    Ok(r)
+}
+fn htmltextareaelement_get_validity<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, HTMLTextAreaElement>(ctx, this, HTMLTextAreaElement::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as HTMLTextAreaElementHost>::validity(h, this))?;
+    let r = wrap::<H, _>(ctx, ValidityState::NAME, r)?;
+    Ok(r)
+}
+fn htmltextareaelement_get_validationmessage<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, HTMLTextAreaElement>(ctx, this, HTMLTextAreaElement::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as HTMLTextAreaElementHost>::validation_message(h, this))?;
+    let r = JsValue::from(JsString::from(r.as_str()));
+    Ok(r)
+}
 fn htmltextareaelement_get_labels<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     let _ = args;
     let this = this_handle::<H, HTMLTextAreaElement>(ctx, this, HTMLTextAreaElement::NAME)?;
@@ -12862,6 +15493,33 @@ fn htmltextareaelement_set_selectiondirection<H: ScriptHost>(this: &JsValue, arg
     settle::<H>(ctx)?;
     Ok(r)
 }
+fn htmltextareaelement_checkvalidity<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, HTMLTextAreaElement>(ctx, this, HTMLTextAreaElement::NAME)?;
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::htmltextareaelement_checkvalidity(ctx, &host, this)?;
+    let r = JsValue::from(r);
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn htmltextareaelement_reportvalidity<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, HTMLTextAreaElement>(ctx, this, HTMLTextAreaElement::NAME)?;
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::htmltextareaelement_reportvalidity(ctx, &host, this)?;
+    let r = JsValue::from(r);
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn htmltextareaelement_setcustomvalidity<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, HTMLTextAreaElement>(ctx, this, HTMLTextAreaElement::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_string(v, ctx, false)? };
+    let r = with_host::<H, _>(ctx, |h| <H as HTMLTextAreaElementHost>::set_custom_validity(h, this, a0))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
 fn htmltextareaelement_select<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     let _ = args;
     let this = this_handle::<H, HTMLTextAreaElement>(ctx, this, HTMLTextAreaElement::NAME)?;
@@ -12869,6 +15527,30 @@ fn htmltextareaelement_select<H: ScriptHost>(this: &JsValue, args: &[JsValue], c
     let r = { let () = r; JsValue::undefined() };
     settle::<H>(ctx)?;
     Ok(r)
+}
+fn htmltextareaelement_setrangetext_o1<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let this = this_handle::<H, HTMLTextAreaElement>(ctx, this, HTMLTextAreaElement::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_string(v, ctx, false)? };
+    let a1 = { let v = args.get(1).cloned().unwrap_or_default(); let v = &v; conv_int(v, ctx, 32, false, ConvMode::Wrap)? as u32 };
+    let a2 = { let v = args.get(2).cloned().unwrap_or_default(); let v = &v; conv_int(v, ctx, 32, false, ConvMode::Wrap)? as u32 };
+    let a3 = match args.get(3) { Some(v) if !v.is_undefined() => SelectionMode::from_idl_str(&conv_string(v, ctx, false)?).ok_or_else(|| type_error("not a valid SelectionMode value"))?, _ => SelectionMode::Preserve };
+    let r = with_host::<H, _>(ctx, |h| <H as HTMLTextAreaElementHost>::set_range_text_1(h, this, a0, a1, a2, a3))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn htmltextareaelement_setrangetext_o0<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let this = this_handle::<H, HTMLTextAreaElement>(ctx, this, HTMLTextAreaElement::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_string(v, ctx, false)? };
+    let r = with_host::<H, _>(ctx, |h| <H as HTMLTextAreaElementHost>::set_range_text(h, this, a0))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn htmltextareaelement_setrangetext<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() >= 3 { return htmltextareaelement_setrangetext_o1::<H>(this, args, ctx); }
+    if args.len() >= 1 { return htmltextareaelement_setrangetext_o0::<H>(this, args, ctx); }
+    Err(type_error("not enough arguments"))
 }
 fn htmltextareaelement_setselectionrange<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     if args.len() < 2 { return Err(type_error("not enough arguments")); }
@@ -12999,10 +15681,20 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     def_method(ctx, &o_blob, "text", blob_text::<H>, 0)?;
     def_method(ctx, &o_blob, "arrayBuffer", blob_arraybuffer::<H>, 0)?;
     def_method(ctx, &o_blob, "bytes", blob_bytes::<H>, 0)?;
+    def_method(ctx, &o_blob, "stream", blob_stream::<H>, 0)?;
     ctx.register_global_property(js_string!("Blob"), o_blob_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
+    // ByteLengthQueuingStrategy
+    let o_bytelengthqueuingstrategy = make_proto(ctx, "ByteLengthQueuingStrategy", None)?;
+    let o_bytelengthqueuingstrategy_ctor = make_constructor(ctx, "ByteLengthQueuingStrategy", bytelengthqueuingstrategy_construct::<H>, 1, &o_bytelengthqueuingstrategy, None)?;
+    protos.insert(ByteLengthQueuingStrategy::NAME, o_bytelengthqueuingstrategy.clone());
+    ctors.insert(ByteLengthQueuingStrategy::NAME, o_bytelengthqueuingstrategy_ctor.clone());
+    def_accessor(ctx, &o_bytelengthqueuingstrategy, "highWaterMark", Some(native(bytelengthqueuingstrategy_get_highwatermark::<H>)), None)?;
+    def_accessor(ctx, &o_bytelengthqueuingstrategy, "size", Some(native(bytelengthqueuingstrategy_get_size::<H>)), None)?;
+    ctx.register_global_property(js_string!("ByteLengthQueuingStrategy"), o_bytelengthqueuingstrategy_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
     // CSS
     let o_css = ObjectInitializer::new(ctx).build();
     def_method(ctx, &o_css, "escape", css_escape::<H>, 1)?;
+    def_method(ctx, &o_css, "supports", css_supports::<H>, 1)?;
     ctx.register_global_property(js_string!("CSS"), o_css.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
     // CSSRule
     let o_cssrule = make_proto(ctx, "CSSRule", None)?;
@@ -13061,6 +15753,14 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     def_method(ctx, &o_cssstyledeclaration, "removeProperty", cssstyledeclaration_removeproperty::<H>, 1)?;
     def_array_methods(ctx, &o_cssstyledeclaration, &["@@iterator"])?;
     ctx.register_global_property(js_string!("CSSStyleDeclaration"), o_cssstyledeclaration_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
+    // CountQueuingStrategy
+    let o_countqueuingstrategy = make_proto(ctx, "CountQueuingStrategy", None)?;
+    let o_countqueuingstrategy_ctor = make_constructor(ctx, "CountQueuingStrategy", countqueuingstrategy_construct::<H>, 1, &o_countqueuingstrategy, None)?;
+    protos.insert(CountQueuingStrategy::NAME, o_countqueuingstrategy.clone());
+    ctors.insert(CountQueuingStrategy::NAME, o_countqueuingstrategy_ctor.clone());
+    def_accessor(ctx, &o_countqueuingstrategy, "highWaterMark", Some(native(countqueuingstrategy_get_highwatermark::<H>)), None)?;
+    def_accessor(ctx, &o_countqueuingstrategy, "size", Some(native(countqueuingstrategy_get_size::<H>)), None)?;
+    ctx.register_global_property(js_string!("CountQueuingStrategy"), o_countqueuingstrategy_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
     // Crypto
     let o_crypto = make_proto(ctx, "Crypto", None)?;
     let o_crypto_ctor = make_constructor(ctx, "Crypto", illegal_constructor, 0, &o_crypto, None)?;
@@ -13185,6 +15885,19 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     def_method(ctx, &o_eventtarget, "removeEventListener", eventtarget_removeeventlistener::<H>, 2)?;
     def_method(ctx, &o_eventtarget, "dispatchEvent", eventtarget_dispatchevent::<H>, 1)?;
     ctx.register_global_property(js_string!("EventTarget"), o_eventtarget_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
+    // FontFace
+    let o_fontface = make_proto(ctx, "FontFace", None)?;
+    let o_fontface_ctor = make_constructor(ctx, "FontFace", fontface_construct::<H>, 2, &o_fontface, None)?;
+    protos.insert(FontFace::NAME, o_fontface.clone());
+    ctors.insert(FontFace::NAME, o_fontface_ctor.clone());
+    def_accessor(ctx, &o_fontface, "family", Some(native(fontface_get_family::<H>)), Some(native(fontface_set_family::<H>)))?;
+    def_accessor(ctx, &o_fontface, "style", Some(native(fontface_get_style::<H>)), Some(native(fontface_set_style::<H>)))?;
+    def_accessor(ctx, &o_fontface, "weight", Some(native(fontface_get_weight::<H>)), Some(native(fontface_set_weight::<H>)))?;
+    def_accessor(ctx, &o_fontface, "display", Some(native(fontface_get_display::<H>)), Some(native(fontface_set_display::<H>)))?;
+    def_accessor(ctx, &o_fontface, "status", Some(native(fontface_get_status::<H>)), None)?;
+    def_accessor(ctx, &o_fontface, "loaded", Some(native(fontface_get_loaded::<H>)), None)?;
+    def_method(ctx, &o_fontface, "load", fontface_load::<H>, 0)?;
+    ctx.register_global_property(js_string!("FontFace"), o_fontface_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
     // FormData
     let o_formdata = make_proto(ctx, "FormData", None)?;
     let o_formdata_ctor = make_constructor(ctx, "FormData", formdata_construct::<H>, 0, &o_formdata, None)?;
@@ -13262,6 +15975,7 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     protos.insert(History::NAME, o_history.clone());
     ctors.insert(History::NAME, o_history_ctor.clone());
     def_accessor(ctx, &o_history, "length", Some(native(history_get_length::<H>)), None)?;
+    def_accessor(ctx, &o_history, "scrollRestoration", Some(native(history_get_scrollrestoration::<H>)), Some(native(history_set_scrollrestoration::<H>)))?;
     def_accessor(ctx, &o_history, "state", Some(native(history_get_state::<H>)), None)?;
     def_method(ctx, &o_history, "go", history_go::<H>, 0)?;
     def_method(ctx, &o_history, "back", history_back::<H>, 0)?;
@@ -13388,6 +16102,8 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     let o_navigator_ctor = make_constructor(ctx, "Navigator", illegal_constructor, 0, &o_navigator, None)?;
     protos.insert(Navigator::NAME, o_navigator.clone());
     ctors.insert(Navigator::NAME, o_navigator_ctor.clone());
+    def_accessor(ctx, &o_navigator, "webdriver", Some(native(navigator_get_webdriver::<H>)), None)?;
+    def_accessor(ctx, &o_navigator, "maxTouchPoints", Some(native(navigator_get_maxtouchpoints::<H>)), None)?;
     def_accessor(ctx, &o_navigator, "appCodeName", Some(native(navigator_get_appcodename::<H>)), None)?;
     def_accessor(ctx, &o_navigator, "appName", Some(native(navigator_get_appname::<H>)), None)?;
     def_accessor(ctx, &o_navigator, "appVersion", Some(native(navigator_get_appversion::<H>)), None)?;
@@ -13403,6 +16119,7 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     def_accessor(ctx, &o_navigator, "cookieEnabled", Some(native(navigator_get_cookieenabled::<H>)), None)?;
     def_accessor(ctx, &o_navigator, "pdfViewerEnabled", Some(native(navigator_get_pdfviewerenabled::<H>)), None)?;
     def_accessor(ctx, &o_navigator, "hardwareConcurrency", Some(native(navigator_get_hardwareconcurrency::<H>)), None)?;
+    def_method(ctx, &o_navigator, "sendBeacon", navigator_sendbeacon::<H>, 1)?;
     def_method(ctx, &o_navigator, "javaEnabled", navigator_javaenabled::<H>, 0)?;
     ctx.register_global_property(js_string!("Navigator"), o_navigator_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
     // NodeIterator
@@ -13428,6 +16145,126 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     def_method(ctx, &o_nodelist, "item", nodelist_item_getter::<H>, 1)?;
     def_array_methods(ctx, &o_nodelist, &["@@iterator", "entries", "keys", "values", "forEach"])?;
     ctx.register_global_property(js_string!("NodeList"), o_nodelist_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
+    // PerformanceEntry
+    let o_performanceentry = make_proto(ctx, "PerformanceEntry", None)?;
+    let o_performanceentry_ctor = make_constructor(ctx, "PerformanceEntry", illegal_constructor, 0, &o_performanceentry, None)?;
+    protos.insert(PerformanceEntry::NAME, o_performanceentry.clone());
+    ctors.insert(PerformanceEntry::NAME, o_performanceentry_ctor.clone());
+    def_accessor(ctx, &o_performanceentry, "name", Some(native(performanceentry_get_name::<H>)), None)?;
+    def_accessor(ctx, &o_performanceentry, "entryType", Some(native(performanceentry_get_entrytype::<H>)), None)?;
+    def_accessor(ctx, &o_performanceentry, "startTime", Some(native(performanceentry_get_starttime::<H>)), None)?;
+    def_accessor(ctx, &o_performanceentry, "duration", Some(native(performanceentry_get_duration::<H>)), None)?;
+    def_method(ctx, &o_performanceentry, "toJSON", performanceentry_tojson::<H>, 0)?;
+    ctx.register_global_property(js_string!("PerformanceEntry"), o_performanceentry_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
+    // PerformanceNavigation
+    let o_performancenavigation = make_proto(ctx, "PerformanceNavigation", None)?;
+    let o_performancenavigation_ctor = make_constructor(ctx, "PerformanceNavigation", illegal_constructor, 0, &o_performancenavigation, None)?;
+    protos.insert(PerformanceNavigation::NAME, o_performancenavigation.clone());
+    ctors.insert(PerformanceNavigation::NAME, o_performancenavigation_ctor.clone());
+    def_const(ctx, &o_performancenavigation_ctor, "TYPE_NAVIGATE", JsValue::from(0_f64))?;
+    def_const(ctx, &o_performancenavigation, "TYPE_NAVIGATE", JsValue::from(0_f64))?;
+    def_const(ctx, &o_performancenavigation_ctor, "TYPE_RELOAD", JsValue::from(1_f64))?;
+    def_const(ctx, &o_performancenavigation, "TYPE_RELOAD", JsValue::from(1_f64))?;
+    def_const(ctx, &o_performancenavigation_ctor, "TYPE_BACK_FORWARD", JsValue::from(2_f64))?;
+    def_const(ctx, &o_performancenavigation, "TYPE_BACK_FORWARD", JsValue::from(2_f64))?;
+    def_const(ctx, &o_performancenavigation_ctor, "TYPE_RESERVED", JsValue::from(255_f64))?;
+    def_const(ctx, &o_performancenavigation, "TYPE_RESERVED", JsValue::from(255_f64))?;
+    def_accessor(ctx, &o_performancenavigation, "type", Some(native(performancenavigation_get_type::<H>)), None)?;
+    def_accessor(ctx, &o_performancenavigation, "redirectCount", Some(native(performancenavigation_get_redirectcount::<H>)), None)?;
+    ctx.register_global_property(js_string!("PerformanceNavigation"), o_performancenavigation_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
+    // PerformanceObserver
+    let o_performanceobserver = make_proto(ctx, "PerformanceObserver", None)?;
+    let o_performanceobserver_ctor = make_constructor(ctx, "PerformanceObserver", performanceobserver_construct::<H>, 1, &o_performanceobserver, None)?;
+    protos.insert(PerformanceObserver::NAME, o_performanceobserver.clone());
+    ctors.insert(PerformanceObserver::NAME, o_performanceobserver_ctor.clone());
+    def_accessor(ctx, &o_performanceobserver_ctor, "supportedEntryTypes", Some(native(performanceobserver_get_supportedentrytypes::<H>)), None)?;
+    def_method(ctx, &o_performanceobserver, "observe", performanceobserver_observe::<H>, 0)?;
+    def_method(ctx, &o_performanceobserver, "disconnect", performanceobserver_disconnect::<H>, 0)?;
+    def_method(ctx, &o_performanceobserver, "takeRecords", performanceobserver_takerecords::<H>, 0)?;
+    ctx.register_global_property(js_string!("PerformanceObserver"), o_performanceobserver_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
+    // PerformanceObserverEntryList
+    let o_performanceobserverentrylist = make_proto(ctx, "PerformanceObserverEntryList", None)?;
+    let o_performanceobserverentrylist_ctor = make_constructor(ctx, "PerformanceObserverEntryList", illegal_constructor, 0, &o_performanceobserverentrylist, None)?;
+    protos.insert(PerformanceObserverEntryList::NAME, o_performanceobserverentrylist.clone());
+    ctors.insert(PerformanceObserverEntryList::NAME, o_performanceobserverentrylist_ctor.clone());
+    def_method(ctx, &o_performanceobserverentrylist, "getEntries", performanceobserverentrylist_getentries::<H>, 0)?;
+    def_method(ctx, &o_performanceobserverentrylist, "getEntriesByType", performanceobserverentrylist_getentriesbytype::<H>, 1)?;
+    def_method(ctx, &o_performanceobserverentrylist, "getEntriesByName", performanceobserverentrylist_getentriesbyname::<H>, 1)?;
+    ctx.register_global_property(js_string!("PerformanceObserverEntryList"), o_performanceobserverentrylist_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
+    // PerformanceTiming
+    let o_performancetiming = make_proto(ctx, "PerformanceTiming", None)?;
+    let o_performancetiming_ctor = make_constructor(ctx, "PerformanceTiming", illegal_constructor, 0, &o_performancetiming, None)?;
+    protos.insert(PerformanceTiming::NAME, o_performancetiming.clone());
+    ctors.insert(PerformanceTiming::NAME, o_performancetiming_ctor.clone());
+    def_accessor(ctx, &o_performancetiming, "navigationStart", Some(native(performancetiming_get_navigationstart::<H>)), None)?;
+    def_accessor(ctx, &o_performancetiming, "unloadEventStart", Some(native(performancetiming_get_unloadeventstart::<H>)), None)?;
+    def_accessor(ctx, &o_performancetiming, "unloadEventEnd", Some(native(performancetiming_get_unloadeventend::<H>)), None)?;
+    def_accessor(ctx, &o_performancetiming, "redirectStart", Some(native(performancetiming_get_redirectstart::<H>)), None)?;
+    def_accessor(ctx, &o_performancetiming, "redirectEnd", Some(native(performancetiming_get_redirectend::<H>)), None)?;
+    def_accessor(ctx, &o_performancetiming, "fetchStart", Some(native(performancetiming_get_fetchstart::<H>)), None)?;
+    def_accessor(ctx, &o_performancetiming, "domainLookupStart", Some(native(performancetiming_get_domainlookupstart::<H>)), None)?;
+    def_accessor(ctx, &o_performancetiming, "domainLookupEnd", Some(native(performancetiming_get_domainlookupend::<H>)), None)?;
+    def_accessor(ctx, &o_performancetiming, "connectStart", Some(native(performancetiming_get_connectstart::<H>)), None)?;
+    def_accessor(ctx, &o_performancetiming, "connectEnd", Some(native(performancetiming_get_connectend::<H>)), None)?;
+    def_accessor(ctx, &o_performancetiming, "secureConnectionStart", Some(native(performancetiming_get_secureconnectionstart::<H>)), None)?;
+    def_accessor(ctx, &o_performancetiming, "requestStart", Some(native(performancetiming_get_requeststart::<H>)), None)?;
+    def_accessor(ctx, &o_performancetiming, "responseStart", Some(native(performancetiming_get_responsestart::<H>)), None)?;
+    def_accessor(ctx, &o_performancetiming, "responseEnd", Some(native(performancetiming_get_responseend::<H>)), None)?;
+    def_accessor(ctx, &o_performancetiming, "domLoading", Some(native(performancetiming_get_domloading::<H>)), None)?;
+    def_accessor(ctx, &o_performancetiming, "domInteractive", Some(native(performancetiming_get_dominteractive::<H>)), None)?;
+    def_accessor(ctx, &o_performancetiming, "domContentLoadedEventStart", Some(native(performancetiming_get_domcontentloadedeventstart::<H>)), None)?;
+    def_accessor(ctx, &o_performancetiming, "domContentLoadedEventEnd", Some(native(performancetiming_get_domcontentloadedeventend::<H>)), None)?;
+    def_accessor(ctx, &o_performancetiming, "domComplete", Some(native(performancetiming_get_domcomplete::<H>)), None)?;
+    def_accessor(ctx, &o_performancetiming, "loadEventStart", Some(native(performancetiming_get_loadeventstart::<H>)), None)?;
+    def_accessor(ctx, &o_performancetiming, "loadEventEnd", Some(native(performancetiming_get_loadeventend::<H>)), None)?;
+    ctx.register_global_property(js_string!("PerformanceTiming"), o_performancetiming_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
+    // ReadableByteStreamController
+    let o_readablebytestreamcontroller = make_proto(ctx, "ReadableByteStreamController", None)?;
+    let o_readablebytestreamcontroller_ctor = make_constructor(ctx, "ReadableByteStreamController", illegal_constructor, 0, &o_readablebytestreamcontroller, None)?;
+    protos.insert(ReadableByteStreamController::NAME, o_readablebytestreamcontroller.clone());
+    ctors.insert(ReadableByteStreamController::NAME, o_readablebytestreamcontroller_ctor.clone());
+    def_accessor(ctx, &o_readablebytestreamcontroller, "byobRequest", Some(native(readablebytestreamcontroller_get_byobrequest::<H>)), None)?;
+    def_accessor(ctx, &o_readablebytestreamcontroller, "desiredSize", Some(native(readablebytestreamcontroller_get_desiredsize::<H>)), None)?;
+    def_method(ctx, &o_readablebytestreamcontroller, "close", readablebytestreamcontroller_close::<H>, 0)?;
+    def_method(ctx, &o_readablebytestreamcontroller, "enqueue", readablebytestreamcontroller_enqueue::<H>, 1)?;
+    def_method(ctx, &o_readablebytestreamcontroller, "error", readablebytestreamcontroller_error::<H>, 0)?;
+    ctx.register_global_property(js_string!("ReadableByteStreamController"), o_readablebytestreamcontroller_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
+    // ReadableStream
+    let o_readablestream = make_proto(ctx, "ReadableStream", None)?;
+    let o_readablestream_ctor = make_constructor(ctx, "ReadableStream", readablestream_construct::<H>, 0, &o_readablestream, None)?;
+    protos.insert(ReadableStream::NAME, o_readablestream.clone());
+    ctors.insert(ReadableStream::NAME, o_readablestream_ctor.clone());
+    def_accessor(ctx, &o_readablestream, "locked", Some(native(readablestream_get_locked::<H>)), None)?;
+    def_method(ctx, &o_readablestream_ctor, "from", readablestream_from::<H>, 1)?;
+    def_method(ctx, &o_readablestream, "cancel", readablestream_cancel::<H>, 0)?;
+    def_method(ctx, &o_readablestream, "getReader", readablestream_getreader::<H>, 0)?;
+    def_method(ctx, &o_readablestream, "pipeThrough", readablestream_pipethrough::<H>, 1)?;
+    def_method(ctx, &o_readablestream, "pipeTo", readablestream_pipeto::<H>, 1)?;
+    def_method(ctx, &o_readablestream, "tee", readablestream_tee::<H>, 0)?;
+    def_method(ctx, &o_readablestream, "values", readablestream_iterate::<H>, 0)?;
+    let values = o_readablestream.get(JsString::from("values"), ctx)?;
+    def_hidden(ctx, &o_readablestream, "@@asyncIterator", values)?;
+    ctx.register_global_property(js_string!("ReadableStream"), o_readablestream_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
+    // ReadableStreamDefaultController
+    let o_readablestreamdefaultcontroller = make_proto(ctx, "ReadableStreamDefaultController", None)?;
+    let o_readablestreamdefaultcontroller_ctor = make_constructor(ctx, "ReadableStreamDefaultController", illegal_constructor, 0, &o_readablestreamdefaultcontroller, None)?;
+    protos.insert(ReadableStreamDefaultController::NAME, o_readablestreamdefaultcontroller.clone());
+    ctors.insert(ReadableStreamDefaultController::NAME, o_readablestreamdefaultcontroller_ctor.clone());
+    def_accessor(ctx, &o_readablestreamdefaultcontroller, "desiredSize", Some(native(readablestreamdefaultcontroller_get_desiredsize::<H>)), None)?;
+    def_method(ctx, &o_readablestreamdefaultcontroller, "close", readablestreamdefaultcontroller_close::<H>, 0)?;
+    def_method(ctx, &o_readablestreamdefaultcontroller, "enqueue", readablestreamdefaultcontroller_enqueue::<H>, 0)?;
+    def_method(ctx, &o_readablestreamdefaultcontroller, "error", readablestreamdefaultcontroller_error::<H>, 0)?;
+    ctx.register_global_property(js_string!("ReadableStreamDefaultController"), o_readablestreamdefaultcontroller_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
+    // ReadableStreamDefaultReader
+    let o_readablestreamdefaultreader = make_proto(ctx, "ReadableStreamDefaultReader", None)?;
+    let o_readablestreamdefaultreader_ctor = make_constructor(ctx, "ReadableStreamDefaultReader", readablestreamdefaultreader_construct::<H>, 1, &o_readablestreamdefaultreader, None)?;
+    protos.insert(ReadableStreamDefaultReader::NAME, o_readablestreamdefaultreader.clone());
+    ctors.insert(ReadableStreamDefaultReader::NAME, o_readablestreamdefaultreader_ctor.clone());
+    def_accessor(ctx, &o_readablestreamdefaultreader, "closed", Some(native(readablestreamdefaultreader_get_closed::<H>)), None)?;
+    def_method(ctx, &o_readablestreamdefaultreader, "cancel", readablestreamdefaultreader_cancel::<H>, 0)?;
+    def_method(ctx, &o_readablestreamdefaultreader, "read", readablestreamdefaultreader_read::<H>, 0)?;
+    def_method(ctx, &o_readablestreamdefaultreader, "releaseLock", readablestreamdefaultreader_releaselock::<H>, 0)?;
+    ctx.register_global_property(js_string!("ReadableStreamDefaultReader"), o_readablestreamdefaultreader_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
     // Request
     let o_request = make_proto(ctx, "Request", None)?;
     let o_request_ctor = make_constructor(ctx, "Request", request_construct::<H>, 1, &o_request, None)?;
@@ -13448,6 +16285,7 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     def_accessor(ctx, &o_request, "signal", Some(native(request_get_signal::<H>)), None)?;
     def_accessor(ctx, &o_request, "duplex", Some(native(request_get_duplex::<H>)), None)?;
     def_accessor(ctx, &o_request, "bodyUsed", Some(native(request_get_bodyused::<H>)), None)?;
+    def_accessor(ctx, &o_request, "body", Some(native(request_get_body::<H>)), None)?;
     def_method(ctx, &o_request, "clone", request_clone::<H>, 0)?;
     def_method(ctx, &o_request, "arrayBuffer", request_arraybuffer::<H>, 0)?;
     def_method(ctx, &o_request, "blob", request_blob::<H>, 0)?;
@@ -13497,6 +16335,7 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     def_accessor(ctx, &o_response, "statusText", Some(native(response_get_statustext::<H>)), None)?;
     def_accessor(ctx, &o_response, "headers", Some(native(response_get_headers::<H>)), None)?;
     def_accessor(ctx, &o_response, "bodyUsed", Some(native(response_get_bodyused::<H>)), None)?;
+    def_accessor(ctx, &o_response, "body", Some(native(response_get_body::<H>)), None)?;
     def_method(ctx, &o_response_ctor, "error", response_error::<H>, 0)?;
     def_method(ctx, &o_response_ctor, "redirect", response_redirect::<H>, 1)?;
     def_method(ctx, &o_response_ctor, "json", response_static_json::<H>, 1)?;
@@ -13565,6 +16404,17 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     def_accessor(ctx, &o_textdecoder, "ignoreBOM", Some(native(textdecoder_get_ignorebom::<H>)), None)?;
     def_method(ctx, &o_textdecoder, "decode", textdecoder_decode::<H>, 0)?;
     ctx.register_global_property(js_string!("TextDecoder"), o_textdecoder_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
+    // TextDecoderStream
+    let o_textdecoderstream = make_proto(ctx, "TextDecoderStream", None)?;
+    let o_textdecoderstream_ctor = make_constructor(ctx, "TextDecoderStream", textdecoderstream_construct::<H>, 0, &o_textdecoderstream, None)?;
+    protos.insert(TextDecoderStream::NAME, o_textdecoderstream.clone());
+    ctors.insert(TextDecoderStream::NAME, o_textdecoderstream_ctor.clone());
+    def_accessor(ctx, &o_textdecoderstream, "encoding", Some(native(textdecoderstream_get_encoding::<H>)), None)?;
+    def_accessor(ctx, &o_textdecoderstream, "fatal", Some(native(textdecoderstream_get_fatal::<H>)), None)?;
+    def_accessor(ctx, &o_textdecoderstream, "ignoreBOM", Some(native(textdecoderstream_get_ignorebom::<H>)), None)?;
+    def_accessor(ctx, &o_textdecoderstream, "readable", Some(native(textdecoderstream_get_readable::<H>)), None)?;
+    def_accessor(ctx, &o_textdecoderstream, "writable", Some(native(textdecoderstream_get_writable::<H>)), None)?;
+    ctx.register_global_property(js_string!("TextDecoderStream"), o_textdecoderstream_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
     // TextEncoder
     let o_textencoder = make_proto(ctx, "TextEncoder", None)?;
     let o_textencoder_ctor = make_constructor(ctx, "TextEncoder", textencoder_construct::<H>, 0, &o_textencoder, None)?;
@@ -13574,6 +16424,33 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     def_method(ctx, &o_textencoder, "encode", textencoder_encode::<H>, 0)?;
     def_method(ctx, &o_textencoder, "encodeInto", textencoder_encodeinto::<H>, 2)?;
     ctx.register_global_property(js_string!("TextEncoder"), o_textencoder_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
+    // TextEncoderStream
+    let o_textencoderstream = make_proto(ctx, "TextEncoderStream", None)?;
+    let o_textencoderstream_ctor = make_constructor(ctx, "TextEncoderStream", textencoderstream_construct::<H>, 0, &o_textencoderstream, None)?;
+    protos.insert(TextEncoderStream::NAME, o_textencoderstream.clone());
+    ctors.insert(TextEncoderStream::NAME, o_textencoderstream_ctor.clone());
+    def_accessor(ctx, &o_textencoderstream, "encoding", Some(native(textencoderstream_get_encoding::<H>)), None)?;
+    def_accessor(ctx, &o_textencoderstream, "readable", Some(native(textencoderstream_get_readable::<H>)), None)?;
+    def_accessor(ctx, &o_textencoderstream, "writable", Some(native(textencoderstream_get_writable::<H>)), None)?;
+    ctx.register_global_property(js_string!("TextEncoderStream"), o_textencoderstream_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
+    // TransformStream
+    let o_transformstream = make_proto(ctx, "TransformStream", None)?;
+    let o_transformstream_ctor = make_constructor(ctx, "TransformStream", transformstream_construct::<H>, 0, &o_transformstream, None)?;
+    protos.insert(TransformStream::NAME, o_transformstream.clone());
+    ctors.insert(TransformStream::NAME, o_transformstream_ctor.clone());
+    def_accessor(ctx, &o_transformstream, "readable", Some(native(transformstream_get_readable::<H>)), None)?;
+    def_accessor(ctx, &o_transformstream, "writable", Some(native(transformstream_get_writable::<H>)), None)?;
+    ctx.register_global_property(js_string!("TransformStream"), o_transformstream_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
+    // TransformStreamDefaultController
+    let o_transformstreamdefaultcontroller = make_proto(ctx, "TransformStreamDefaultController", None)?;
+    let o_transformstreamdefaultcontroller_ctor = make_constructor(ctx, "TransformStreamDefaultController", illegal_constructor, 0, &o_transformstreamdefaultcontroller, None)?;
+    protos.insert(TransformStreamDefaultController::NAME, o_transformstreamdefaultcontroller.clone());
+    ctors.insert(TransformStreamDefaultController::NAME, o_transformstreamdefaultcontroller_ctor.clone());
+    def_accessor(ctx, &o_transformstreamdefaultcontroller, "desiredSize", Some(native(transformstreamdefaultcontroller_get_desiredsize::<H>)), None)?;
+    def_method(ctx, &o_transformstreamdefaultcontroller, "enqueue", transformstreamdefaultcontroller_enqueue::<H>, 0)?;
+    def_method(ctx, &o_transformstreamdefaultcontroller, "error", transformstreamdefaultcontroller_error::<H>, 0)?;
+    def_method(ctx, &o_transformstreamdefaultcontroller, "terminate", transformstreamdefaultcontroller_terminate::<H>, 0)?;
+    ctx.register_global_property(js_string!("TransformStreamDefaultController"), o_transformstreamdefaultcontroller_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
     // TreeWalker
     let o_treewalker = make_proto(ctx, "TreeWalker", None)?;
     let o_treewalker_ctor = make_constructor(ctx, "TreeWalker", illegal_constructor, 0, &o_treewalker, None)?;
@@ -13634,6 +16511,54 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     def_method(ctx, &o_urlsearchparams, "values", urlsearchparams_values::<H>, 0)?;
     def_method(ctx, &o_urlsearchparams, "forEach", urlsearchparams_for_each::<H>, 1)?;
     ctx.register_global_property(js_string!("URLSearchParams"), o_urlsearchparams_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
+    // ValidityState
+    let o_validitystate = make_proto(ctx, "ValidityState", None)?;
+    let o_validitystate_ctor = make_constructor(ctx, "ValidityState", illegal_constructor, 0, &o_validitystate, None)?;
+    protos.insert(ValidityState::NAME, o_validitystate.clone());
+    ctors.insert(ValidityState::NAME, o_validitystate_ctor.clone());
+    def_accessor(ctx, &o_validitystate, "valueMissing", Some(native(validitystate_get_valuemissing::<H>)), None)?;
+    def_accessor(ctx, &o_validitystate, "typeMismatch", Some(native(validitystate_get_typemismatch::<H>)), None)?;
+    def_accessor(ctx, &o_validitystate, "patternMismatch", Some(native(validitystate_get_patternmismatch::<H>)), None)?;
+    def_accessor(ctx, &o_validitystate, "tooLong", Some(native(validitystate_get_toolong::<H>)), None)?;
+    def_accessor(ctx, &o_validitystate, "tooShort", Some(native(validitystate_get_tooshort::<H>)), None)?;
+    def_accessor(ctx, &o_validitystate, "rangeUnderflow", Some(native(validitystate_get_rangeunderflow::<H>)), None)?;
+    def_accessor(ctx, &o_validitystate, "rangeOverflow", Some(native(validitystate_get_rangeoverflow::<H>)), None)?;
+    def_accessor(ctx, &o_validitystate, "stepMismatch", Some(native(validitystate_get_stepmismatch::<H>)), None)?;
+    def_accessor(ctx, &o_validitystate, "badInput", Some(native(validitystate_get_badinput::<H>)), None)?;
+    def_accessor(ctx, &o_validitystate, "customError", Some(native(validitystate_get_customerror::<H>)), None)?;
+    def_accessor(ctx, &o_validitystate, "valid", Some(native(validitystate_get_valid::<H>)), None)?;
+    ctx.register_global_property(js_string!("ValidityState"), o_validitystate_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
+    // WritableStream
+    let o_writablestream = make_proto(ctx, "WritableStream", None)?;
+    let o_writablestream_ctor = make_constructor(ctx, "WritableStream", writablestream_construct::<H>, 0, &o_writablestream, None)?;
+    protos.insert(WritableStream::NAME, o_writablestream.clone());
+    ctors.insert(WritableStream::NAME, o_writablestream_ctor.clone());
+    def_accessor(ctx, &o_writablestream, "locked", Some(native(writablestream_get_locked::<H>)), None)?;
+    def_method(ctx, &o_writablestream, "abort", writablestream_abort::<H>, 0)?;
+    def_method(ctx, &o_writablestream, "close", writablestream_close::<H>, 0)?;
+    def_method(ctx, &o_writablestream, "getWriter", writablestream_getwriter::<H>, 0)?;
+    ctx.register_global_property(js_string!("WritableStream"), o_writablestream_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
+    // WritableStreamDefaultController
+    let o_writablestreamdefaultcontroller = make_proto(ctx, "WritableStreamDefaultController", None)?;
+    let o_writablestreamdefaultcontroller_ctor = make_constructor(ctx, "WritableStreamDefaultController", illegal_constructor, 0, &o_writablestreamdefaultcontroller, None)?;
+    protos.insert(WritableStreamDefaultController::NAME, o_writablestreamdefaultcontroller.clone());
+    ctors.insert(WritableStreamDefaultController::NAME, o_writablestreamdefaultcontroller_ctor.clone());
+    def_accessor(ctx, &o_writablestreamdefaultcontroller, "signal", Some(native(writablestreamdefaultcontroller_get_signal::<H>)), None)?;
+    def_method(ctx, &o_writablestreamdefaultcontroller, "error", writablestreamdefaultcontroller_error::<H>, 0)?;
+    ctx.register_global_property(js_string!("WritableStreamDefaultController"), o_writablestreamdefaultcontroller_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
+    // WritableStreamDefaultWriter
+    let o_writablestreamdefaultwriter = make_proto(ctx, "WritableStreamDefaultWriter", None)?;
+    let o_writablestreamdefaultwriter_ctor = make_constructor(ctx, "WritableStreamDefaultWriter", writablestreamdefaultwriter_construct::<H>, 1, &o_writablestreamdefaultwriter, None)?;
+    protos.insert(WritableStreamDefaultWriter::NAME, o_writablestreamdefaultwriter.clone());
+    ctors.insert(WritableStreamDefaultWriter::NAME, o_writablestreamdefaultwriter_ctor.clone());
+    def_accessor(ctx, &o_writablestreamdefaultwriter, "closed", Some(native(writablestreamdefaultwriter_get_closed::<H>)), None)?;
+    def_accessor(ctx, &o_writablestreamdefaultwriter, "desiredSize", Some(native(writablestreamdefaultwriter_get_desiredsize::<H>)), None)?;
+    def_accessor(ctx, &o_writablestreamdefaultwriter, "ready", Some(native(writablestreamdefaultwriter_get_ready::<H>)), None)?;
+    def_method(ctx, &o_writablestreamdefaultwriter, "abort", writablestreamdefaultwriter_abort::<H>, 0)?;
+    def_method(ctx, &o_writablestreamdefaultwriter, "close", writablestreamdefaultwriter_close::<H>, 0)?;
+    def_method(ctx, &o_writablestreamdefaultwriter, "releaseLock", writablestreamdefaultwriter_releaselock::<H>, 0)?;
+    def_method(ctx, &o_writablestreamdefaultwriter, "write", writablestreamdefaultwriter_write::<H>, 0)?;
+    ctx.register_global_property(js_string!("WritableStreamDefaultWriter"), o_writablestreamdefaultwriter_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
     // XMLSerializer
     let o_xmlserializer = make_proto(ctx, "XMLSerializer", None)?;
     let o_xmlserializer_ctor = make_constructor(ctx, "XMLSerializer", xmlserializer_construct::<H>, 0, &o_xmlserializer, None)?;
@@ -13692,6 +16617,28 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     def_method(ctx, &o_xpathresult, "iterateNext", xpathresult_iteratenext::<H>, 0)?;
     def_method(ctx, &o_xpathresult, "snapshotItem", xpathresult_snapshotitem::<H>, 1)?;
     ctx.register_global_property(js_string!("XPathResult"), o_xpathresult_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
+    // console
+    let o_console = ObjectInitializer::new(ctx).build();
+    def_method(ctx, &o_console, "assert", console_assert::<H>, 0)?;
+    def_method(ctx, &o_console, "clear", console_clear::<H>, 0)?;
+    def_method(ctx, &o_console, "debug", console_debug::<H>, 0)?;
+    def_method(ctx, &o_console, "error", console_error::<H>, 0)?;
+    def_method(ctx, &o_console, "info", console_info::<H>, 0)?;
+    def_method(ctx, &o_console, "log", console_log::<H>, 0)?;
+    def_method(ctx, &o_console, "table", console_table::<H>, 0)?;
+    def_method(ctx, &o_console, "trace", console_trace::<H>, 0)?;
+    def_method(ctx, &o_console, "warn", console_warn::<H>, 0)?;
+    def_method(ctx, &o_console, "dir", console_dir::<H>, 0)?;
+    def_method(ctx, &o_console, "dirxml", console_dirxml::<H>, 0)?;
+    def_method(ctx, &o_console, "count", console_count::<H>, 0)?;
+    def_method(ctx, &o_console, "countReset", console_countreset::<H>, 0)?;
+    def_method(ctx, &o_console, "group", console_group::<H>, 0)?;
+    def_method(ctx, &o_console, "groupCollapsed", console_groupcollapsed::<H>, 0)?;
+    def_method(ctx, &o_console, "groupEnd", console_groupend::<H>, 0)?;
+    def_method(ctx, &o_console, "time", console_time::<H>, 0)?;
+    def_method(ctx, &o_console, "timeLog", console_timelog::<H>, 0)?;
+    def_method(ctx, &o_console, "timeEnd", console_timeend::<H>, 0)?;
+    ctx.register_global_property(js_string!("console"), o_console.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
     // AbortSignal
     let o_abortsignal = make_proto(ctx, "AbortSignal", protos.get("EventTarget").cloned())?;
     let o_abortsignal_ctor = make_constructor(ctx, "AbortSignal", illegal_constructor, 0, &o_abortsignal, ctors.get("EventTarget").cloned())?;
@@ -13702,8 +16649,18 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     def_handler::<H>(ctx, &o_abortsignal, AbortSignal::NAME, "onabort", "abort")?;
     def_method(ctx, &o_abortsignal_ctor, "abort", abortsignal_abort::<H>, 0)?;
     def_method(ctx, &o_abortsignal_ctor, "timeout", abortsignal_timeout::<H>, 1)?;
+    def_method(ctx, &o_abortsignal_ctor, "any", abortsignal_any::<H>, 1)?;
     def_method(ctx, &o_abortsignal, "throwIfAborted", abortsignal_throwifaborted::<H>, 0)?;
     ctx.register_global_property(js_string!("AbortSignal"), o_abortsignal_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
+    // AnimationEvent
+    let o_animationevent = make_proto(ctx, "AnimationEvent", protos.get("Event").cloned())?;
+    let o_animationevent_ctor = make_constructor(ctx, "AnimationEvent", animationevent_construct::<H>, 1, &o_animationevent, ctors.get("Event").cloned())?;
+    protos.insert(AnimationEvent::NAME, o_animationevent.clone());
+    ctors.insert(AnimationEvent::NAME, o_animationevent_ctor.clone());
+    def_accessor(ctx, &o_animationevent, "animationName", Some(native(animationevent_get_animationname::<H>)), None)?;
+    def_accessor(ctx, &o_animationevent, "elapsedTime", Some(native(animationevent_get_elapsedtime::<H>)), None)?;
+    def_accessor(ctx, &o_animationevent, "pseudoElement", Some(native(animationevent_get_pseudoelement::<H>)), None)?;
+    ctx.register_global_property(js_string!("AnimationEvent"), o_animationevent_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
     // BeforeUnloadEvent
     let o_beforeunloadevent = make_proto(ctx, "BeforeUnloadEvent", protos.get("Event").cloned())?;
     let o_beforeunloadevent_ctor = make_constructor(ctx, "BeforeUnloadEvent", illegal_constructor, 0, &o_beforeunloadevent, ctors.get("Event").cloned())?;
@@ -13848,6 +16805,22 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     def_method(ctx, &o_filereader, "readAsDataURL", filereader_readasdataurl::<H>, 1)?;
     def_method(ctx, &o_filereader, "abort", filereader_abort::<H>, 0)?;
     ctx.register_global_property(js_string!("FileReader"), o_filereader_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
+    // FontFaceSet
+    let o_fontfaceset = make_proto(ctx, "FontFaceSet", protos.get("EventTarget").cloned())?;
+    let o_fontfaceset_ctor = make_constructor(ctx, "FontFaceSet", illegal_constructor, 0, &o_fontfaceset, ctors.get("EventTarget").cloned())?;
+    protos.insert(FontFaceSet::NAME, o_fontfaceset.clone());
+    ctors.insert(FontFaceSet::NAME, o_fontfaceset_ctor.clone());
+    def_accessor(ctx, &o_fontfaceset, "ready", Some(native(fontfaceset_get_ready::<H>)), None)?;
+    def_accessor(ctx, &o_fontfaceset, "status", Some(native(fontfaceset_get_status::<H>)), None)?;
+    def_accessor(ctx, &o_fontfaceset, "size", Some(native(fontfaceset_get_size::<H>)), None)?;
+    def_method(ctx, &o_fontfaceset, "load", fontfaceset_load::<H>, 1)?;
+    def_method(ctx, &o_fontfaceset, "check", fontfaceset_check::<H>, 1)?;
+    def_method(ctx, &o_fontfaceset, "add", fontfaceset_add::<H>, 1)?;
+    def_method(ctx, &o_fontfaceset, "delete", fontfaceset_delete::<H>, 1)?;
+    def_method(ctx, &o_fontfaceset, "has", fontfaceset_has::<H>, 1)?;
+    def_method(ctx, &o_fontfaceset, "clear", fontfaceset_clear::<H>, 0)?;
+    def_method(ctx, &o_fontfaceset, "forEach", fontfaceset_foreach::<H>, 1)?;
+    ctx.register_global_property(js_string!("FontFaceSet"), o_fontfaceset_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
     // HTMLFormControlsCollection
     let o_htmlformcontrolscollection = make_proto(ctx, "HTMLFormControlsCollection", protos.get("HTMLCollection").cloned())?;
     let o_htmlformcontrolscollection_ctor = make_constructor(ctx, "HTMLFormControlsCollection", illegal_constructor, 0, &o_htmlformcontrolscollection, ctors.get("HTMLCollection").cloned())?;
@@ -13999,6 +16972,57 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     ctors.insert(PageTransitionEvent::NAME, o_pagetransitionevent_ctor.clone());
     def_accessor(ctx, &o_pagetransitionevent, "persisted", Some(native(pagetransitionevent_get_persisted::<H>)), None)?;
     ctx.register_global_property(js_string!("PageTransitionEvent"), o_pagetransitionevent_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
+    // Performance
+    let o_performance = make_proto(ctx, "Performance", protos.get("EventTarget").cloned())?;
+    let o_performance_ctor = make_constructor(ctx, "Performance", illegal_constructor, 0, &o_performance, ctors.get("EventTarget").cloned())?;
+    protos.insert(Performance::NAME, o_performance.clone());
+    ctors.insert(Performance::NAME, o_performance_ctor.clone());
+    def_accessor(ctx, &o_performance, "timeOrigin", Some(native(performance_get_timeorigin::<H>)), None)?;
+    def_accessor(ctx, &o_performance, "timing", Some(native(performance_get_timing::<H>)), None)?;
+    def_accessor(ctx, &o_performance, "navigation", Some(native(performance_get_navigation::<H>)), None)?;
+    def_method(ctx, &o_performance, "now", performance_now::<H>, 0)?;
+    def_method(ctx, &o_performance, "getEntries", performance_getentries::<H>, 0)?;
+    def_method(ctx, &o_performance, "getEntriesByType", performance_getentriesbytype::<H>, 1)?;
+    def_method(ctx, &o_performance, "getEntriesByName", performance_getentriesbyname::<H>, 1)?;
+    def_method(ctx, &o_performance, "mark", performance_mark::<H>, 1)?;
+    def_method(ctx, &o_performance, "clearMarks", performance_clearmarks::<H>, 0)?;
+    def_method(ctx, &o_performance, "measure", performance_measure::<H>, 1)?;
+    def_method(ctx, &o_performance, "clearMeasures", performance_clearmeasures::<H>, 0)?;
+    def_method(ctx, &o_performance, "clearResourceTimings", performance_clearresourcetimings::<H>, 0)?;
+    def_method(ctx, &o_performance, "setResourceTimingBufferSize", performance_setresourcetimingbuffersize::<H>, 1)?;
+    ctx.register_global_property(js_string!("Performance"), o_performance_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
+    // PerformanceMark
+    let o_performancemark = make_proto(ctx, "PerformanceMark", protos.get("PerformanceEntry").cloned())?;
+    let o_performancemark_ctor = make_constructor(ctx, "PerformanceMark", performancemark_construct::<H>, 1, &o_performancemark, ctors.get("PerformanceEntry").cloned())?;
+    protos.insert(PerformanceMark::NAME, o_performancemark.clone());
+    ctors.insert(PerformanceMark::NAME, o_performancemark_ctor.clone());
+    def_accessor(ctx, &o_performancemark, "detail", Some(native(performancemark_get_detail::<H>)), None)?;
+    ctx.register_global_property(js_string!("PerformanceMark"), o_performancemark_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
+    // PerformanceMeasure
+    let o_performancemeasure = make_proto(ctx, "PerformanceMeasure", protos.get("PerformanceEntry").cloned())?;
+    let o_performancemeasure_ctor = make_constructor(ctx, "PerformanceMeasure", illegal_constructor, 0, &o_performancemeasure, ctors.get("PerformanceEntry").cloned())?;
+    protos.insert(PerformanceMeasure::NAME, o_performancemeasure.clone());
+    ctors.insert(PerformanceMeasure::NAME, o_performancemeasure_ctor.clone());
+    def_accessor(ctx, &o_performancemeasure, "detail", Some(native(performancemeasure_get_detail::<H>)), None)?;
+    ctx.register_global_property(js_string!("PerformanceMeasure"), o_performancemeasure_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
+    // PerformanceNavigationTiming
+    let o_performancenavigationtiming = make_proto(ctx, "PerformanceNavigationTiming", protos.get("PerformanceEntry").cloned())?;
+    let o_performancenavigationtiming_ctor = make_constructor(ctx, "PerformanceNavigationTiming", illegal_constructor, 0, &o_performancenavigationtiming, ctors.get("PerformanceEntry").cloned())?;
+    protos.insert(PerformanceNavigationTiming::NAME, o_performancenavigationtiming.clone());
+    ctors.insert(PerformanceNavigationTiming::NAME, o_performancenavigationtiming_ctor.clone());
+    def_accessor(ctx, &o_performancenavigationtiming, "fetchStart", Some(native(performancenavigationtiming_get_fetchstart::<H>)), None)?;
+    def_accessor(ctx, &o_performancenavigationtiming, "requestStart", Some(native(performancenavigationtiming_get_requeststart::<H>)), None)?;
+    def_accessor(ctx, &o_performancenavigationtiming, "responseStart", Some(native(performancenavigationtiming_get_responsestart::<H>)), None)?;
+    def_accessor(ctx, &o_performancenavigationtiming, "responseEnd", Some(native(performancenavigationtiming_get_responseend::<H>)), None)?;
+    def_accessor(ctx, &o_performancenavigationtiming, "domInteractive", Some(native(performancenavigationtiming_get_dominteractive::<H>)), None)?;
+    def_accessor(ctx, &o_performancenavigationtiming, "domContentLoadedEventStart", Some(native(performancenavigationtiming_get_domcontentloadedeventstart::<H>)), None)?;
+    def_accessor(ctx, &o_performancenavigationtiming, "domContentLoadedEventEnd", Some(native(performancenavigationtiming_get_domcontentloadedeventend::<H>)), None)?;
+    def_accessor(ctx, &o_performancenavigationtiming, "domComplete", Some(native(performancenavigationtiming_get_domcomplete::<H>)), None)?;
+    def_accessor(ctx, &o_performancenavigationtiming, "loadEventStart", Some(native(performancenavigationtiming_get_loadeventstart::<H>)), None)?;
+    def_accessor(ctx, &o_performancenavigationtiming, "loadEventEnd", Some(native(performancenavigationtiming_get_loadeventend::<H>)), None)?;
+    def_accessor(ctx, &o_performancenavigationtiming, "type", Some(native(performancenavigationtiming_get_type::<H>)), None)?;
+    def_accessor(ctx, &o_performancenavigationtiming, "redirectCount", Some(native(performancenavigationtiming_get_redirectcount::<H>)), None)?;
+    ctx.register_global_property(js_string!("PerformanceNavigationTiming"), o_performancenavigationtiming_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
     // PopStateEvent
     let o_popstateevent = make_proto(ctx, "PopStateEvent", protos.get("Event").cloned())?;
     let o_popstateevent_ctor = make_constructor(ctx, "PopStateEvent", popstateevent_construct::<H>, 1, &o_popstateevent, ctors.get("Event").cloned())?;
@@ -14048,6 +17072,15 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     ctors.insert(SubmitEvent::NAME, o_submitevent_ctor.clone());
     def_accessor(ctx, &o_submitevent, "submitter", Some(native(submitevent_get_submitter::<H>)), None)?;
     ctx.register_global_property(js_string!("SubmitEvent"), o_submitevent_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
+    // TransitionEvent
+    let o_transitionevent = make_proto(ctx, "TransitionEvent", protos.get("Event").cloned())?;
+    let o_transitionevent_ctor = make_constructor(ctx, "TransitionEvent", transitionevent_construct::<H>, 1, &o_transitionevent, ctors.get("Event").cloned())?;
+    protos.insert(TransitionEvent::NAME, o_transitionevent.clone());
+    ctors.insert(TransitionEvent::NAME, o_transitionevent_ctor.clone());
+    def_accessor(ctx, &o_transitionevent, "propertyName", Some(native(transitionevent_get_propertyname::<H>)), None)?;
+    def_accessor(ctx, &o_transitionevent, "elapsedTime", Some(native(transitionevent_get_elapsedtime::<H>)), None)?;
+    def_accessor(ctx, &o_transitionevent, "pseudoElement", Some(native(transitionevent_get_pseudoelement::<H>)), None)?;
+    ctx.register_global_property(js_string!("TransitionEvent"), o_transitionevent_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
     // UIEvent
     let o_uievent = make_proto(ctx, "UIEvent", protos.get("Event").cloned())?;
     let o_uievent_ctor = make_constructor(ctx, "UIEvent", uievent_construct::<H>, 1, &o_uievent, ctors.get("Event").cloned())?;
@@ -14057,6 +17090,22 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     def_accessor(ctx, &o_uievent, "detail", Some(native(uievent_get_detail::<H>)), None)?;
     def_accessor(ctx, &o_uievent, "which", Some(native(uievent_get_which::<H>)), None)?;
     ctx.register_global_property(js_string!("UIEvent"), o_uievent_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
+    // VisualViewport
+    let o_visualviewport = make_proto(ctx, "VisualViewport", protos.get("EventTarget").cloned())?;
+    let o_visualviewport_ctor = make_constructor(ctx, "VisualViewport", illegal_constructor, 0, &o_visualviewport, ctors.get("EventTarget").cloned())?;
+    protos.insert(VisualViewport::NAME, o_visualviewport.clone());
+    ctors.insert(VisualViewport::NAME, o_visualviewport_ctor.clone());
+    def_accessor(ctx, &o_visualviewport, "offsetLeft", Some(native(visualviewport_get_offsetleft::<H>)), None)?;
+    def_accessor(ctx, &o_visualviewport, "offsetTop", Some(native(visualviewport_get_offsettop::<H>)), None)?;
+    def_accessor(ctx, &o_visualviewport, "pageLeft", Some(native(visualviewport_get_pageleft::<H>)), None)?;
+    def_accessor(ctx, &o_visualviewport, "pageTop", Some(native(visualviewport_get_pagetop::<H>)), None)?;
+    def_accessor(ctx, &o_visualviewport, "width", Some(native(visualviewport_get_width::<H>)), None)?;
+    def_accessor(ctx, &o_visualviewport, "height", Some(native(visualviewport_get_height::<H>)), None)?;
+    def_accessor(ctx, &o_visualviewport, "scale", Some(native(visualviewport_get_scale::<H>)), None)?;
+    def_handler::<H>(ctx, &o_visualviewport, VisualViewport::NAME, "onresize", "resize")?;
+    def_handler::<H>(ctx, &o_visualviewport, VisualViewport::NAME, "onscroll", "scroll")?;
+    def_handler::<H>(ctx, &o_visualviewport, VisualViewport::NAME, "onscrollend", "scrollend")?;
+    ctx.register_global_property(js_string!("VisualViewport"), o_visualviewport_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
     // Window
     let o_window = make_proto(ctx, "Window", protos.get("EventTarget").cloned())?;
     let o_window_ctor = make_constructor(ctx, "Window", illegal_constructor, 0, &o_window, ctors.get("EventTarget").cloned())?;
@@ -14083,6 +17132,8 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     def_accessor(ctx, &o_window, "frames", Some(native(window_get_frames::<H>)), None)?;
     def_accessor(ctx, &o_window, "screen", Some(native(window_get_screen::<H>)), None)?;
     def_replaceable(ctx, &o_window, "screen")?;
+    def_accessor(ctx, &o_window, "visualViewport", Some(native(window_get_visualviewport::<H>)), None)?;
+    def_replaceable(ctx, &o_window, "visualViewport")?;
     def_accessor(ctx, &o_window, "innerWidth", Some(native(window_get_innerwidth::<H>)), None)?;
     def_replaceable(ctx, &o_window, "innerWidth")?;
     def_accessor(ctx, &o_window, "innerHeight", Some(native(window_get_innerheight::<H>)), None)?;
@@ -14111,6 +17162,8 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     def_replaceable(ctx, &o_window, "devicePixelRatio")?;
     def_accessor(ctx, &o_window, "crypto", Some(native(window_get_crypto::<H>)), None)?;
     def_accessor(ctx, &o_window, "customElements", Some(native(window_get_customelements::<H>)), None)?;
+    def_accessor(ctx, &o_window, "performance", Some(native(window_get_performance::<H>)), None)?;
+    def_replaceable(ctx, &o_window, "performance")?;
     def_handler::<H>(ctx, &o_window, Window::NAME, "onabort", "abort")?;
     def_handler::<H>(ctx, &o_window, Window::NAME, "onauxclick", "auxclick")?;
     def_handler::<H>(ctx, &o_window, Window::NAME, "onbeforeinput", "beforeinput")?;
@@ -14187,6 +17240,14 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     def_handler::<H>(ctx, &o_window, Window::NAME, "onwebkitanimationstart", "webkitanimationstart")?;
     def_handler::<H>(ctx, &o_window, Window::NAME, "onwebkittransitionend", "webkittransitionend")?;
     def_handler::<H>(ctx, &o_window, Window::NAME, "onwheel", "wheel")?;
+    def_handler::<H>(ctx, &o_window, Window::NAME, "onanimationstart", "animationstart")?;
+    def_handler::<H>(ctx, &o_window, Window::NAME, "onanimationiteration", "animationiteration")?;
+    def_handler::<H>(ctx, &o_window, Window::NAME, "onanimationend", "animationend")?;
+    def_handler::<H>(ctx, &o_window, Window::NAME, "onanimationcancel", "animationcancel")?;
+    def_handler::<H>(ctx, &o_window, Window::NAME, "ontransitionrun", "transitionrun")?;
+    def_handler::<H>(ctx, &o_window, Window::NAME, "ontransitionstart", "transitionstart")?;
+    def_handler::<H>(ctx, &o_window, Window::NAME, "ontransitionend", "transitionend")?;
+    def_handler::<H>(ctx, &o_window, Window::NAME, "ontransitioncancel", "transitioncancel")?;
     def_handler::<H>(ctx, &o_window, Window::NAME, "onpointerover", "pointerover")?;
     def_handler::<H>(ctx, &o_window, Window::NAME, "onpointerenter", "pointerenter")?;
     def_handler::<H>(ctx, &o_window, Window::NAME, "onpointerdown", "pointerdown")?;
@@ -14351,6 +17412,7 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     def_forward(ctx, &o_document, "location", "href")?;
     def_accessor(ctx, &o_document, "referrer", Some(native(document_get_referrer::<H>)), None)?;
     def_accessor(ctx, &o_document, "cookie", Some(native(document_get_cookie::<H>)), Some(native(document_set_cookie::<H>)))?;
+    def_accessor(ctx, &o_document, "lastModified", Some(native(document_get_lastmodified::<H>)), None)?;
     def_accessor(ctx, &o_document, "readyState", Some(native(document_get_readystate::<H>)), None)?;
     def_accessor(ctx, &o_document, "title", Some(native(document_get_title::<H>)), Some(native(document_set_title::<H>)))?;
     def_accessor(ctx, &o_document, "dir", Some(native(document_get_dir::<H>)), Some(native(document_set_dir::<H>)))?;
@@ -14367,6 +17429,7 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     def_accessor(ctx, &o_document, "visibilityState", Some(native(document_get_visibilitystate::<H>)), None)?;
     def_handler::<H>(ctx, &o_document, Document::NAME, "onreadystatechange", "readystatechange")?;
     def_handler::<H>(ctx, &o_document, Document::NAME, "onvisibilitychange", "visibilitychange")?;
+    def_accessor(ctx, &o_document, "fonts", Some(native(document_get_fonts::<H>)), None)?;
     def_accessor(ctx, &o_document, "styleSheets", Some(native(document_get_stylesheets::<H>)), None)?;
     def_accessor(ctx, &o_document, "activeElement", Some(native(document_get_activeelement::<H>)), None)?;
     def_accessor(ctx, &o_document, "adoptedStyleSheets", Some(native(document_get_adoptedstylesheets::<H>)), Some(native(document_set_adoptedstylesheets::<H>)))?;
@@ -14450,6 +17513,14 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     def_handler::<H>(ctx, &o_document, Document::NAME, "onwebkitanimationstart", "webkitanimationstart")?;
     def_handler::<H>(ctx, &o_document, Document::NAME, "onwebkittransitionend", "webkittransitionend")?;
     def_handler::<H>(ctx, &o_document, Document::NAME, "onwheel", "wheel")?;
+    def_handler::<H>(ctx, &o_document, Document::NAME, "onanimationstart", "animationstart")?;
+    def_handler::<H>(ctx, &o_document, Document::NAME, "onanimationiteration", "animationiteration")?;
+    def_handler::<H>(ctx, &o_document, Document::NAME, "onanimationend", "animationend")?;
+    def_handler::<H>(ctx, &o_document, Document::NAME, "onanimationcancel", "animationcancel")?;
+    def_handler::<H>(ctx, &o_document, Document::NAME, "ontransitionrun", "transitionrun")?;
+    def_handler::<H>(ctx, &o_document, Document::NAME, "ontransitionstart", "transitionstart")?;
+    def_handler::<H>(ctx, &o_document, Document::NAME, "ontransitionend", "transitionend")?;
+    def_handler::<H>(ctx, &o_document, Document::NAME, "ontransitioncancel", "transitioncancel")?;
     def_handler::<H>(ctx, &o_document, Document::NAME, "onpointerover", "pointerover")?;
     def_handler::<H>(ctx, &o_document, Document::NAME, "onpointerenter", "pointerenter")?;
     def_handler::<H>(ctx, &o_document, Document::NAME, "onpointerdown", "pointerdown")?;
@@ -14485,6 +17556,10 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     def_method(ctx, &o_document, "write", document_write::<H>, 0)?;
     def_method(ctx, &o_document, "writeln", document_writeln::<H>, 0)?;
     def_method(ctx, &o_document, "hasFocus", document_hasfocus::<H>, 0)?;
+    def_method(ctx, &o_document, "execCommand", document_execcommand::<H>, 1)?;
+    def_method(ctx, &o_document, "queryCommandEnabled", document_querycommandenabled::<H>, 1)?;
+    def_method(ctx, &o_document, "queryCommandState", document_querycommandstate::<H>, 1)?;
+    def_method(ctx, &o_document, "queryCommandSupported", document_querycommandsupported::<H>, 1)?;
     def_method(ctx, &o_document, "importNode", document_importnode::<H>, 1)?;
     def_method(ctx, &o_document, "getElementById", document_getelementbyid::<H>, 1)?;
     def_method(ctx, &o_document, "prepend", document_prepend::<H>, 0)?;
@@ -14879,6 +17954,14 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     def_handler::<H>(ctx, &o_htmlelement, HTMLElement::NAME, "onwebkitanimationstart", "webkitanimationstart")?;
     def_handler::<H>(ctx, &o_htmlelement, HTMLElement::NAME, "onwebkittransitionend", "webkittransitionend")?;
     def_handler::<H>(ctx, &o_htmlelement, HTMLElement::NAME, "onwheel", "wheel")?;
+    def_handler::<H>(ctx, &o_htmlelement, HTMLElement::NAME, "onanimationstart", "animationstart")?;
+    def_handler::<H>(ctx, &o_htmlelement, HTMLElement::NAME, "onanimationiteration", "animationiteration")?;
+    def_handler::<H>(ctx, &o_htmlelement, HTMLElement::NAME, "onanimationend", "animationend")?;
+    def_handler::<H>(ctx, &o_htmlelement, HTMLElement::NAME, "onanimationcancel", "animationcancel")?;
+    def_handler::<H>(ctx, &o_htmlelement, HTMLElement::NAME, "ontransitionrun", "transitionrun")?;
+    def_handler::<H>(ctx, &o_htmlelement, HTMLElement::NAME, "ontransitionstart", "transitionstart")?;
+    def_handler::<H>(ctx, &o_htmlelement, HTMLElement::NAME, "ontransitionend", "transitionend")?;
+    def_handler::<H>(ctx, &o_htmlelement, HTMLElement::NAME, "ontransitioncancel", "transitioncancel")?;
     def_handler::<H>(ctx, &o_htmlelement, HTMLElement::NAME, "onpointerover", "pointerover")?;
     def_handler::<H>(ctx, &o_htmlelement, HTMLElement::NAME, "onpointerenter", "pointerenter")?;
     def_handler::<H>(ctx, &o_htmlelement, HTMLElement::NAME, "onpointerdown", "pointerdown")?;
@@ -14983,6 +18066,14 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     def_handler::<H>(ctx, &o_mathmlelement, MathMLElement::NAME, "onwebkitanimationstart", "webkitanimationstart")?;
     def_handler::<H>(ctx, &o_mathmlelement, MathMLElement::NAME, "onwebkittransitionend", "webkittransitionend")?;
     def_handler::<H>(ctx, &o_mathmlelement, MathMLElement::NAME, "onwheel", "wheel")?;
+    def_handler::<H>(ctx, &o_mathmlelement, MathMLElement::NAME, "onanimationstart", "animationstart")?;
+    def_handler::<H>(ctx, &o_mathmlelement, MathMLElement::NAME, "onanimationiteration", "animationiteration")?;
+    def_handler::<H>(ctx, &o_mathmlelement, MathMLElement::NAME, "onanimationend", "animationend")?;
+    def_handler::<H>(ctx, &o_mathmlelement, MathMLElement::NAME, "onanimationcancel", "animationcancel")?;
+    def_handler::<H>(ctx, &o_mathmlelement, MathMLElement::NAME, "ontransitionrun", "transitionrun")?;
+    def_handler::<H>(ctx, &o_mathmlelement, MathMLElement::NAME, "ontransitionstart", "transitionstart")?;
+    def_handler::<H>(ctx, &o_mathmlelement, MathMLElement::NAME, "ontransitionend", "transitionend")?;
+    def_handler::<H>(ctx, &o_mathmlelement, MathMLElement::NAME, "ontransitioncancel", "transitioncancel")?;
     def_handler::<H>(ctx, &o_mathmlelement, MathMLElement::NAME, "onpointerover", "pointerover")?;
     def_handler::<H>(ctx, &o_mathmlelement, MathMLElement::NAME, "onpointerenter", "pointerenter")?;
     def_handler::<H>(ctx, &o_mathmlelement, MathMLElement::NAME, "onpointerdown", "pointerdown")?;
@@ -15108,6 +18199,14 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     def_handler::<H>(ctx, &o_svgelement, SVGElement::NAME, "onwebkitanimationstart", "webkitanimationstart")?;
     def_handler::<H>(ctx, &o_svgelement, SVGElement::NAME, "onwebkittransitionend", "webkittransitionend")?;
     def_handler::<H>(ctx, &o_svgelement, SVGElement::NAME, "onwheel", "wheel")?;
+    def_handler::<H>(ctx, &o_svgelement, SVGElement::NAME, "onanimationstart", "animationstart")?;
+    def_handler::<H>(ctx, &o_svgelement, SVGElement::NAME, "onanimationiteration", "animationiteration")?;
+    def_handler::<H>(ctx, &o_svgelement, SVGElement::NAME, "onanimationend", "animationend")?;
+    def_handler::<H>(ctx, &o_svgelement, SVGElement::NAME, "onanimationcancel", "animationcancel")?;
+    def_handler::<H>(ctx, &o_svgelement, SVGElement::NAME, "ontransitionrun", "transitionrun")?;
+    def_handler::<H>(ctx, &o_svgelement, SVGElement::NAME, "ontransitionstart", "transitionstart")?;
+    def_handler::<H>(ctx, &o_svgelement, SVGElement::NAME, "ontransitionend", "transitionend")?;
+    def_handler::<H>(ctx, &o_svgelement, SVGElement::NAME, "ontransitioncancel", "transitioncancel")?;
     def_handler::<H>(ctx, &o_svgelement, SVGElement::NAME, "onpointerover", "pointerover")?;
     def_handler::<H>(ctx, &o_svgelement, SVGElement::NAME, "onpointerenter", "pointerenter")?;
     def_handler::<H>(ctx, &o_svgelement, SVGElement::NAME, "onpointerdown", "pointerdown")?;
@@ -15189,6 +18288,7 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     def_mirror::<H>(ctx, &o_htmlanchorelement, HTMLAnchorElement::NAME, "relList", "rel", Mirror::Tokens, false)?;
     def_forward(ctx, &o_htmlanchorelement, "relList", "value")?;
     def_accessor(ctx, &o_htmlanchorelement, "text", Some(native(htmlanchorelement_get_text::<H>)), Some(native(htmlanchorelement_set_text::<H>)))?;
+    def_accessor(ctx, &o_htmlanchorelement, "referrerPolicy", Some(native(htmlanchorelement_get_referrerpolicy::<H>)), Some(native(htmlanchorelement_set_referrerpolicy::<H>)))?;
     def_mirror::<H>(ctx, &o_htmlanchorelement, HTMLAnchorElement::NAME, "coords", "coords", Mirror::Text { null_to_empty: false }, true)?;
     def_mirror::<H>(ctx, &o_htmlanchorelement, HTMLAnchorElement::NAME, "charset", "charset", Mirror::Text { null_to_empty: false }, true)?;
     def_mirror::<H>(ctx, &o_htmlanchorelement, HTMLAnchorElement::NAME, "name", "name", Mirror::Text { null_to_empty: false }, true)?;
@@ -15223,6 +18323,7 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     def_mirror::<H>(ctx, &o_htmlareaelement, HTMLAreaElement::NAME, "rel", "rel", Mirror::Text { null_to_empty: false }, true)?;
     def_mirror::<H>(ctx, &o_htmlareaelement, HTMLAreaElement::NAME, "relList", "rel", Mirror::Tokens, false)?;
     def_forward(ctx, &o_htmlareaelement, "relList", "value")?;
+    def_accessor(ctx, &o_htmlareaelement, "referrerPolicy", Some(native(htmlareaelement_get_referrerpolicy::<H>)), Some(native(htmlareaelement_set_referrerpolicy::<H>)))?;
     def_mirror::<H>(ctx, &o_htmlareaelement, HTMLAreaElement::NAME, "noHref", "nohref", Mirror::Flag, true)?;
     def_accessor(ctx, &o_htmlareaelement, "origin", Some(native(htmlareaelement_get_origin::<H>)), None)?;
     def_accessor(ctx, &o_htmlareaelement, "protocol", Some(native(htmlareaelement_get_protocol::<H>)), Some(native(htmlareaelement_set_protocol::<H>)))?;
@@ -15300,7 +18401,13 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     def_mirror::<H>(ctx, &o_htmlbuttonelement, HTMLButtonElement::NAME, "name", "name", Mirror::Text { null_to_empty: false }, true)?;
     def_accessor(ctx, &o_htmlbuttonelement, "type", Some(native(htmlbuttonelement_get_type::<H>)), Some(mirror_setter::<H>(HTMLButtonElement::NAME, "type", Mirror::Text { null_to_empty: false })))?;
     def_mirror::<H>(ctx, &o_htmlbuttonelement, HTMLButtonElement::NAME, "value", "value", Mirror::Text { null_to_empty: false }, true)?;
+    def_accessor(ctx, &o_htmlbuttonelement, "willValidate", Some(native(htmlbuttonelement_get_willvalidate::<H>)), None)?;
+    def_accessor(ctx, &o_htmlbuttonelement, "validity", Some(native(htmlbuttonelement_get_validity::<H>)), None)?;
+    def_accessor(ctx, &o_htmlbuttonelement, "validationMessage", Some(native(htmlbuttonelement_get_validationmessage::<H>)), None)?;
     def_accessor(ctx, &o_htmlbuttonelement, "labels", Some(native(htmlbuttonelement_get_labels::<H>)), None)?;
+    def_method(ctx, &o_htmlbuttonelement, "checkValidity", htmlbuttonelement_checkvalidity::<H>, 0)?;
+    def_method(ctx, &o_htmlbuttonelement, "reportValidity", htmlbuttonelement_reportvalidity::<H>, 0)?;
+    def_method(ctx, &o_htmlbuttonelement, "setCustomValidity", htmlbuttonelement_setcustomvalidity::<H>, 1)?;
     ctx.register_global_property(js_string!("HTMLButtonElement"), o_htmlbuttonelement_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
     // HTMLCanvasElement
     let o_htmlcanvaselement = make_proto(ctx, "HTMLCanvasElement", protos.get("HTMLElement").cloned())?;
@@ -15389,6 +18496,12 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     def_mirror::<H>(ctx, &o_htmlfieldsetelement, HTMLFieldSetElement::NAME, "name", "name", Mirror::Text { null_to_empty: false }, true)?;
     def_accessor(ctx, &o_htmlfieldsetelement, "type", Some(native(htmlfieldsetelement_get_type::<H>)), None)?;
     def_accessor(ctx, &o_htmlfieldsetelement, "elements", Some(native(htmlfieldsetelement_get_elements::<H>)), None)?;
+    def_accessor(ctx, &o_htmlfieldsetelement, "willValidate", Some(native(htmlfieldsetelement_get_willvalidate::<H>)), None)?;
+    def_accessor(ctx, &o_htmlfieldsetelement, "validity", Some(native(htmlfieldsetelement_get_validity::<H>)), None)?;
+    def_accessor(ctx, &o_htmlfieldsetelement, "validationMessage", Some(native(htmlfieldsetelement_get_validationmessage::<H>)), None)?;
+    def_method(ctx, &o_htmlfieldsetelement, "checkValidity", htmlfieldsetelement_checkvalidity::<H>, 0)?;
+    def_method(ctx, &o_htmlfieldsetelement, "reportValidity", htmlfieldsetelement_reportvalidity::<H>, 0)?;
+    def_method(ctx, &o_htmlfieldsetelement, "setCustomValidity", htmlfieldsetelement_setcustomvalidity::<H>, 1)?;
     ctx.register_global_property(js_string!("HTMLFieldSetElement"), o_htmlfieldsetelement_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
     // HTMLFontElement
     let o_htmlfontelement = make_proto(ctx, "HTMLFontElement", protos.get("HTMLElement").cloned())?;
@@ -15421,6 +18534,8 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     def_method(ctx, &o_htmlformelement, "submit", htmlformelement_submit::<H>, 0)?;
     def_method(ctx, &o_htmlformelement, "requestSubmit", htmlformelement_requestsubmit::<H>, 0)?;
     def_method(ctx, &o_htmlformelement, "reset", htmlformelement_reset::<H>, 0)?;
+    def_method(ctx, &o_htmlformelement, "checkValidity", htmlformelement_checkvalidity::<H>, 0)?;
+    def_method(ctx, &o_htmlformelement, "reportValidity", htmlformelement_reportvalidity::<H>, 0)?;
     def_array_methods(ctx, &o_htmlformelement, &["@@iterator"])?;
     ctx.register_global_property(js_string!("HTMLFormElement"), o_htmlformelement_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
     // HTMLHRElement
@@ -15488,6 +18603,7 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     def_mirror::<H>(ctx, &o_htmlimageelement, HTMLImageElement::NAME, "src", "src", Mirror::Address, true)?;
     def_mirror::<H>(ctx, &o_htmlimageelement, HTMLImageElement::NAME, "srcset", "srcset", Mirror::Text { null_to_empty: false }, true)?;
     def_mirror::<H>(ctx, &o_htmlimageelement, HTMLImageElement::NAME, "sizes", "sizes", Mirror::Text { null_to_empty: false }, true)?;
+    def_accessor(ctx, &o_htmlimageelement, "crossOrigin", Some(native(htmlimageelement_get_crossorigin::<H>)), Some(native(htmlimageelement_set_crossorigin::<H>)))?;
     def_mirror::<H>(ctx, &o_htmlimageelement, HTMLImageElement::NAME, "useMap", "usemap", Mirror::Text { null_to_empty: false }, true)?;
     def_mirror::<H>(ctx, &o_htmlimageelement, HTMLImageElement::NAME, "isMap", "ismap", Mirror::Flag, true)?;
     def_mirror::<H>(ctx, &o_htmlimageelement, HTMLImageElement::NAME, "controls", "controls", Mirror::Flag, true)?;
@@ -15497,7 +18613,10 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     def_accessor(ctx, &o_htmlimageelement, "naturalHeight", Some(native(htmlimageelement_get_naturalheight::<H>)), None)?;
     def_accessor(ctx, &o_htmlimageelement, "complete", Some(native(htmlimageelement_get_complete::<H>)), None)?;
     def_accessor(ctx, &o_htmlimageelement, "currentSrc", Some(native(htmlimageelement_get_currentsrc::<H>)), None)?;
+    def_accessor(ctx, &o_htmlimageelement, "referrerPolicy", Some(native(htmlimageelement_get_referrerpolicy::<H>)), Some(native(htmlimageelement_set_referrerpolicy::<H>)))?;
+    def_accessor(ctx, &o_htmlimageelement, "decoding", Some(native(htmlimageelement_get_decoding::<H>)), Some(native(htmlimageelement_set_decoding::<H>)))?;
     def_accessor(ctx, &o_htmlimageelement, "loading", Some(native(htmlimageelement_get_loading::<H>)), Some(native(htmlimageelement_set_loading::<H>)))?;
+    def_accessor(ctx, &o_htmlimageelement, "fetchPriority", Some(native(htmlimageelement_get_fetchpriority::<H>)), Some(native(htmlimageelement_set_fetchpriority::<H>)))?;
     def_accessor(ctx, &o_htmlimageelement, "x", Some(native(htmlimageelement_get_x::<H>)), None)?;
     def_accessor(ctx, &o_htmlimageelement, "y", Some(native(htmlimageelement_get_y::<H>)), None)?;
     def_mirror::<H>(ctx, &o_htmlimageelement, HTMLImageElement::NAME, "name", "name", Mirror::Text { null_to_empty: false }, true)?;
@@ -15530,6 +18649,7 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     def_mirror::<H>(ctx, &o_htmlinputelement, HTMLInputElement::NAME, "formTarget", "formtarget", Mirror::Text { null_to_empty: false }, true)?;
     def_accessor(ctx, &o_htmlinputelement, "height", Some(native(htmlinputelement_get_height::<H>)), Some(mirror_setter::<H>(HTMLInputElement::NAME, "height", Mirror::Ulong { or: 0, positive: false, fall_back: false, range: (0, 0) })))?;
     def_accessor(ctx, &o_htmlinputelement, "indeterminate", Some(native(htmlinputelement_get_indeterminate::<H>)), Some(native(htmlinputelement_set_indeterminate::<H>)))?;
+    def_accessor(ctx, &o_htmlinputelement, "list", Some(native(htmlinputelement_get_list::<H>)), None)?;
     def_mirror::<H>(ctx, &o_htmlinputelement, HTMLInputElement::NAME, "max", "max", Mirror::Text { null_to_empty: false }, true)?;
     def_mirror::<H>(ctx, &o_htmlinputelement, HTMLInputElement::NAME, "maxLength", "maxlength", Mirror::Long { or: -1, least: 0 }, true)?;
     def_mirror::<H>(ctx, &o_htmlinputelement, HTMLInputElement::NAME, "min", "min", Mirror::Text { null_to_empty: false }, true)?;
@@ -15548,6 +18668,9 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     def_accessor(ctx, &o_htmlinputelement, "value", Some(native(htmlinputelement_get_value::<H>)), Some(native(htmlinputelement_set_value::<H>)))?;
     def_accessor(ctx, &o_htmlinputelement, "valueAsNumber", Some(native(htmlinputelement_get_valueasnumber::<H>)), Some(native(htmlinputelement_set_valueasnumber::<H>)))?;
     def_accessor(ctx, &o_htmlinputelement, "width", Some(native(htmlinputelement_get_width::<H>)), Some(mirror_setter::<H>(HTMLInputElement::NAME, "width", Mirror::Ulong { or: 0, positive: false, fall_back: false, range: (0, 0) })))?;
+    def_accessor(ctx, &o_htmlinputelement, "willValidate", Some(native(htmlinputelement_get_willvalidate::<H>)), None)?;
+    def_accessor(ctx, &o_htmlinputelement, "validity", Some(native(htmlinputelement_get_validity::<H>)), None)?;
+    def_accessor(ctx, &o_htmlinputelement, "validationMessage", Some(native(htmlinputelement_get_validationmessage::<H>)), None)?;
     def_accessor(ctx, &o_htmlinputelement, "labels", Some(native(htmlinputelement_get_labels::<H>)), None)?;
     def_accessor(ctx, &o_htmlinputelement, "selectionStart", Some(native(htmlinputelement_get_selectionstart::<H>)), Some(native(htmlinputelement_set_selectionstart::<H>)))?;
     def_accessor(ctx, &o_htmlinputelement, "selectionEnd", Some(native(htmlinputelement_get_selectionend::<H>)), Some(native(htmlinputelement_set_selectionend::<H>)))?;
@@ -15558,7 +18681,11 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     def_mirror::<H>(ctx, &o_htmlinputelement, HTMLInputElement::NAME, "vspace", "vspace", Mirror::Ulong { or: 0, positive: false, fall_back: false, range: (0, 0) }, true)?;
     def_method(ctx, &o_htmlinputelement, "stepUp", htmlinputelement_stepup::<H>, 0)?;
     def_method(ctx, &o_htmlinputelement, "stepDown", htmlinputelement_stepdown::<H>, 0)?;
+    def_method(ctx, &o_htmlinputelement, "checkValidity", htmlinputelement_checkvalidity::<H>, 0)?;
+    def_method(ctx, &o_htmlinputelement, "reportValidity", htmlinputelement_reportvalidity::<H>, 0)?;
+    def_method(ctx, &o_htmlinputelement, "setCustomValidity", htmlinputelement_setcustomvalidity::<H>, 1)?;
     def_method(ctx, &o_htmlinputelement, "select", htmlinputelement_select::<H>, 0)?;
+    def_method(ctx, &o_htmlinputelement, "setRangeText", htmlinputelement_setrangetext::<H>, 1)?;
     def_method(ctx, &o_htmlinputelement, "setSelectionRange", htmlinputelement_setselectionrange::<H>, 2)?;
     ctx.register_global_property(js_string!("HTMLInputElement"), o_htmlinputelement_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
     // HTMLLIElement
@@ -15592,7 +18719,9 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     protos.insert(HTMLLinkElement::NAME, o_htmllinkelement.clone());
     ctors.insert(HTMLLinkElement::NAME, o_htmllinkelement_ctor.clone());
     def_mirror::<H>(ctx, &o_htmllinkelement, HTMLLinkElement::NAME, "href", "href", Mirror::Address, true)?;
+    def_accessor(ctx, &o_htmllinkelement, "crossOrigin", Some(native(htmllinkelement_get_crossorigin::<H>)), Some(native(htmllinkelement_set_crossorigin::<H>)))?;
     def_mirror::<H>(ctx, &o_htmllinkelement, HTMLLinkElement::NAME, "rel", "rel", Mirror::Text { null_to_empty: false }, true)?;
+    def_accessor(ctx, &o_htmllinkelement, "as", Some(native(htmllinkelement_get_as::<H>)), Some(native(htmllinkelement_set_as::<H>)))?;
     def_mirror::<H>(ctx, &o_htmllinkelement, HTMLLinkElement::NAME, "relList", "rel", Mirror::Tokens, false)?;
     def_forward(ctx, &o_htmllinkelement, "relList", "value")?;
     def_mirror::<H>(ctx, &o_htmllinkelement, HTMLLinkElement::NAME, "media", "media", Mirror::Text { null_to_empty: false }, true)?;
@@ -15603,7 +18732,9 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     def_forward(ctx, &o_htmllinkelement, "sizes", "value")?;
     def_mirror::<H>(ctx, &o_htmllinkelement, HTMLLinkElement::NAME, "imageSrcset", "imagesrcset", Mirror::Text { null_to_empty: false }, true)?;
     def_mirror::<H>(ctx, &o_htmllinkelement, HTMLLinkElement::NAME, "imageSizes", "imagesizes", Mirror::Text { null_to_empty: false }, true)?;
+    def_accessor(ctx, &o_htmllinkelement, "referrerPolicy", Some(native(htmllinkelement_get_referrerpolicy::<H>)), Some(native(htmllinkelement_set_referrerpolicy::<H>)))?;
     def_mirror::<H>(ctx, &o_htmllinkelement, HTMLLinkElement::NAME, "disabled", "disabled", Mirror::Flag, true)?;
+    def_accessor(ctx, &o_htmllinkelement, "fetchPriority", Some(native(htmllinkelement_get_fetchpriority::<H>)), Some(native(htmllinkelement_set_fetchpriority::<H>)))?;
     def_mirror::<H>(ctx, &o_htmllinkelement, HTMLLinkElement::NAME, "charset", "charset", Mirror::Text { null_to_empty: false }, true)?;
     def_mirror::<H>(ctx, &o_htmllinkelement, HTMLLinkElement::NAME, "rev", "rev", Mirror::Text { null_to_empty: false }, true)?;
     def_mirror::<H>(ctx, &o_htmllinkelement, HTMLLinkElement::NAME, "target", "target", Mirror::Text { null_to_empty: false }, true)?;
@@ -15641,10 +18772,16 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     def_const(ctx, &o_htmlmediaelement_ctor, "HAVE_ENOUGH_DATA", JsValue::from(4_f64))?;
     def_const(ctx, &o_htmlmediaelement, "HAVE_ENOUGH_DATA", JsValue::from(4_f64))?;
     def_mirror::<H>(ctx, &o_htmlmediaelement, HTMLMediaElement::NAME, "src", "src", Mirror::Address, true)?;
+    def_accessor(ctx, &o_htmlmediaelement, "currentSrc", Some(native(htmlmediaelement_get_currentsrc::<H>)), None)?;
+    def_accessor(ctx, &o_htmlmediaelement, "crossOrigin", Some(native(htmlmediaelement_get_crossorigin::<H>)), Some(native(htmlmediaelement_set_crossorigin::<H>)))?;
+    def_accessor(ctx, &o_htmlmediaelement, "networkState", Some(native(htmlmediaelement_get_networkstate::<H>)), None)?;
+    def_accessor(ctx, &o_htmlmediaelement, "preload", Some(native(htmlmediaelement_get_preload::<H>)), Some(native(htmlmediaelement_set_preload::<H>)))?;
     def_accessor(ctx, &o_htmlmediaelement, "readyState", Some(native(htmlmediaelement_get_readystate::<H>)), None)?;
+    def_accessor(ctx, &o_htmlmediaelement, "seeking", Some(native(htmlmediaelement_get_seeking::<H>)), None)?;
     def_accessor(ctx, &o_htmlmediaelement, "currentTime", Some(native(htmlmediaelement_get_currenttime::<H>)), Some(native(htmlmediaelement_set_currenttime::<H>)))?;
     def_accessor(ctx, &o_htmlmediaelement, "duration", Some(native(htmlmediaelement_get_duration::<H>)), None)?;
     def_accessor(ctx, &o_htmlmediaelement, "paused", Some(native(htmlmediaelement_get_paused::<H>)), None)?;
+    def_accessor(ctx, &o_htmlmediaelement, "defaultPlaybackRate", Some(native(htmlmediaelement_get_defaultplaybackrate::<H>)), Some(native(htmlmediaelement_set_defaultplaybackrate::<H>)))?;
     def_accessor(ctx, &o_htmlmediaelement, "playbackRate", Some(native(htmlmediaelement_get_playbackrate::<H>)), Some(native(htmlmediaelement_set_playbackrate::<H>)))?;
     def_accessor(ctx, &o_htmlmediaelement, "ended", Some(native(htmlmediaelement_get_ended::<H>)), None)?;
     def_mirror::<H>(ctx, &o_htmlmediaelement, HTMLMediaElement::NAME, "autoplay", "autoplay", Mirror::Flag, true)?;
@@ -15653,6 +18790,7 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     def_accessor(ctx, &o_htmlmediaelement, "volume", Some(native(htmlmediaelement_get_volume::<H>)), Some(native(htmlmediaelement_set_volume::<H>)))?;
     def_accessor(ctx, &o_htmlmediaelement, "muted", Some(native(htmlmediaelement_get_muted::<H>)), Some(native(htmlmediaelement_set_muted::<H>)))?;
     def_mirror::<H>(ctx, &o_htmlmediaelement, HTMLMediaElement::NAME, "defaultMuted", "muted", Mirror::Flag, true)?;
+    def_accessor(ctx, &o_htmlmediaelement, "loading", Some(native(htmlmediaelement_get_loading::<H>)), Some(native(htmlmediaelement_set_loading::<H>)))?;
     def_method(ctx, &o_htmlmediaelement, "load", htmlmediaelement_load::<H>, 0)?;
     def_method(ctx, &o_htmlmediaelement, "canPlayType", htmlmediaelement_canplaytype::<H>, 1)?;
     def_method(ctx, &o_htmlmediaelement, "play", htmlmediaelement_play::<H>, 0)?;
@@ -15712,6 +18850,9 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     def_accessor(ctx, &o_htmlobjectelement, "form", Some(native(htmlobjectelement_get_form::<H>)), None)?;
     def_mirror::<H>(ctx, &o_htmlobjectelement, HTMLObjectElement::NAME, "width", "width", Mirror::Text { null_to_empty: false }, true)?;
     def_mirror::<H>(ctx, &o_htmlobjectelement, HTMLObjectElement::NAME, "height", "height", Mirror::Text { null_to_empty: false }, true)?;
+    def_accessor(ctx, &o_htmlobjectelement, "willValidate", Some(native(htmlobjectelement_get_willvalidate::<H>)), None)?;
+    def_accessor(ctx, &o_htmlobjectelement, "validity", Some(native(htmlobjectelement_get_validity::<H>)), None)?;
+    def_accessor(ctx, &o_htmlobjectelement, "validationMessage", Some(native(htmlobjectelement_get_validationmessage::<H>)), None)?;
     def_mirror::<H>(ctx, &o_htmlobjectelement, HTMLObjectElement::NAME, "align", "align", Mirror::Text { null_to_empty: false }, true)?;
     def_mirror::<H>(ctx, &o_htmlobjectelement, HTMLObjectElement::NAME, "archive", "archive", Mirror::Text { null_to_empty: false }, true)?;
     def_mirror::<H>(ctx, &o_htmlobjectelement, HTMLObjectElement::NAME, "code", "code", Mirror::Text { null_to_empty: false }, true)?;
@@ -15723,6 +18864,9 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     def_mirror::<H>(ctx, &o_htmlobjectelement, HTMLObjectElement::NAME, "codeType", "codetype", Mirror::Text { null_to_empty: false }, true)?;
     def_mirror::<H>(ctx, &o_htmlobjectelement, HTMLObjectElement::NAME, "useMap", "usemap", Mirror::Text { null_to_empty: false }, true)?;
     def_mirror::<H>(ctx, &o_htmlobjectelement, HTMLObjectElement::NAME, "border", "border", Mirror::Text { null_to_empty: true }, true)?;
+    def_method(ctx, &o_htmlobjectelement, "checkValidity", htmlobjectelement_checkvalidity::<H>, 0)?;
+    def_method(ctx, &o_htmlobjectelement, "reportValidity", htmlobjectelement_reportvalidity::<H>, 0)?;
+    def_method(ctx, &o_htmlobjectelement, "setCustomValidity", htmlobjectelement_setcustomvalidity::<H>, 1)?;
     ctx.register_global_property(js_string!("HTMLObjectElement"), o_htmlobjectelement_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
     // HTMLOptGroupElement
     let o_htmloptgroupelement = make_proto(ctx, "HTMLOptGroupElement", protos.get("HTMLElement").cloned())?;
@@ -15758,7 +18902,13 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     def_accessor(ctx, &o_htmloutputelement, "type", Some(native(htmloutputelement_get_type::<H>)), None)?;
     def_accessor(ctx, &o_htmloutputelement, "defaultValue", Some(native(htmloutputelement_get_defaultvalue::<H>)), Some(native(htmloutputelement_set_defaultvalue::<H>)))?;
     def_accessor(ctx, &o_htmloutputelement, "value", Some(native(htmloutputelement_get_value::<H>)), Some(native(htmloutputelement_set_value::<H>)))?;
+    def_accessor(ctx, &o_htmloutputelement, "willValidate", Some(native(htmloutputelement_get_willvalidate::<H>)), None)?;
+    def_accessor(ctx, &o_htmloutputelement, "validity", Some(native(htmloutputelement_get_validity::<H>)), None)?;
+    def_accessor(ctx, &o_htmloutputelement, "validationMessage", Some(native(htmloutputelement_get_validationmessage::<H>)), None)?;
     def_accessor(ctx, &o_htmloutputelement, "labels", Some(native(htmloutputelement_get_labels::<H>)), None)?;
+    def_method(ctx, &o_htmloutputelement, "checkValidity", htmloutputelement_checkvalidity::<H>, 0)?;
+    def_method(ctx, &o_htmloutputelement, "reportValidity", htmloutputelement_reportvalidity::<H>, 0)?;
+    def_method(ctx, &o_htmloutputelement, "setCustomValidity", htmloutputelement_setcustomvalidity::<H>, 1)?;
     ctx.register_global_property(js_string!("HTMLOutputElement"), o_htmloutputelement_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
     // HTMLParagraphElement
     let o_htmlparagraphelement = make_proto(ctx, "HTMLParagraphElement", protos.get("HTMLElement").cloned())?;
@@ -15814,7 +18964,10 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     def_mirror::<H>(ctx, &o_htmlscriptelement, HTMLScriptElement::NAME, "noModule", "nomodule", Mirror::Flag, true)?;
     def_accessor(ctx, &o_htmlscriptelement, "async", Some(native(htmlscriptelement_get_async::<H>)), Some(native(htmlscriptelement_set_async::<H>)))?;
     def_mirror::<H>(ctx, &o_htmlscriptelement, HTMLScriptElement::NAME, "defer", "defer", Mirror::Flag, true)?;
+    def_accessor(ctx, &o_htmlscriptelement, "crossOrigin", Some(native(htmlscriptelement_get_crossorigin::<H>)), Some(native(htmlscriptelement_set_crossorigin::<H>)))?;
+    def_accessor(ctx, &o_htmlscriptelement, "referrerPolicy", Some(native(htmlscriptelement_get_referrerpolicy::<H>)), Some(native(htmlscriptelement_set_referrerpolicy::<H>)))?;
     def_mirror::<H>(ctx, &o_htmlscriptelement, HTMLScriptElement::NAME, "integrity", "integrity", Mirror::Text { null_to_empty: false }, true)?;
+    def_accessor(ctx, &o_htmlscriptelement, "fetchPriority", Some(native(htmlscriptelement_get_fetchpriority::<H>)), Some(native(htmlscriptelement_set_fetchpriority::<H>)))?;
     def_accessor(ctx, &o_htmlscriptelement, "text", Some(native(htmlscriptelement_get_text::<H>)), Some(native(htmlscriptelement_set_text::<H>)))?;
     def_mirror::<H>(ctx, &o_htmlscriptelement, HTMLScriptElement::NAME, "charset", "charset", Mirror::Text { null_to_empty: false }, true)?;
     def_mirror::<H>(ctx, &o_htmlscriptelement, HTMLScriptElement::NAME, "event", "event", Mirror::Text { null_to_empty: false }, true)?;
@@ -15839,10 +18992,16 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     def_accessor(ctx, &o_htmlselectelement, "selectedOptions", Some(native(htmlselectelement_get_selectedoptions::<H>)), None)?;
     def_accessor(ctx, &o_htmlselectelement, "selectedIndex", Some(native(htmlselectelement_get_selectedindex::<H>)), Some(native(htmlselectelement_set_selectedindex::<H>)))?;
     def_accessor(ctx, &o_htmlselectelement, "value", Some(native(htmlselectelement_get_value::<H>)), Some(native(htmlselectelement_set_value::<H>)))?;
+    def_accessor(ctx, &o_htmlselectelement, "willValidate", Some(native(htmlselectelement_get_willvalidate::<H>)), None)?;
+    def_accessor(ctx, &o_htmlselectelement, "validity", Some(native(htmlselectelement_get_validity::<H>)), None)?;
+    def_accessor(ctx, &o_htmlselectelement, "validationMessage", Some(native(htmlselectelement_get_validationmessage::<H>)), None)?;
     def_accessor(ctx, &o_htmlselectelement, "labels", Some(native(htmlselectelement_get_labels::<H>)), None)?;
     def_method(ctx, &o_htmlselectelement, "item", htmlselectelement_item_getter::<H>, 1)?;
     def_method(ctx, &o_htmlselectelement, "namedItem", htmlselectelement_nameditem::<H>, 1)?;
     def_method(ctx, &o_htmlselectelement, "add", htmlselectelement_add::<H>, 1)?;
+    def_method(ctx, &o_htmlselectelement, "checkValidity", htmlselectelement_checkvalidity::<H>, 0)?;
+    def_method(ctx, &o_htmlselectelement, "reportValidity", htmlselectelement_reportvalidity::<H>, 0)?;
+    def_method(ctx, &o_htmlselectelement, "setCustomValidity", htmlselectelement_setcustomvalidity::<H>, 1)?;
     def_method(ctx, &o_htmlselectelement, "remove", htmlselectelement_remove::<H>, 0)?;
     def_array_methods(ctx, &o_htmlselectelement, &["@@iterator"])?;
     ctx.register_global_property(js_string!("HTMLSelectElement"), o_htmlselectelement_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
@@ -16012,11 +19171,18 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     def_accessor(ctx, &o_htmltextareaelement, "defaultValue", Some(native(htmltextareaelement_get_defaultvalue::<H>)), Some(native(htmltextareaelement_set_defaultvalue::<H>)))?;
     def_accessor(ctx, &o_htmltextareaelement, "value", Some(native(htmltextareaelement_get_value::<H>)), Some(native(htmltextareaelement_set_value::<H>)))?;
     def_accessor(ctx, &o_htmltextareaelement, "textLength", Some(native(htmltextareaelement_get_textlength::<H>)), None)?;
+    def_accessor(ctx, &o_htmltextareaelement, "willValidate", Some(native(htmltextareaelement_get_willvalidate::<H>)), None)?;
+    def_accessor(ctx, &o_htmltextareaelement, "validity", Some(native(htmltextareaelement_get_validity::<H>)), None)?;
+    def_accessor(ctx, &o_htmltextareaelement, "validationMessage", Some(native(htmltextareaelement_get_validationmessage::<H>)), None)?;
     def_accessor(ctx, &o_htmltextareaelement, "labels", Some(native(htmltextareaelement_get_labels::<H>)), None)?;
     def_accessor(ctx, &o_htmltextareaelement, "selectionStart", Some(native(htmltextareaelement_get_selectionstart::<H>)), Some(native(htmltextareaelement_set_selectionstart::<H>)))?;
     def_accessor(ctx, &o_htmltextareaelement, "selectionEnd", Some(native(htmltextareaelement_get_selectionend::<H>)), Some(native(htmltextareaelement_set_selectionend::<H>)))?;
     def_accessor(ctx, &o_htmltextareaelement, "selectionDirection", Some(native(htmltextareaelement_get_selectiondirection::<H>)), Some(native(htmltextareaelement_set_selectiondirection::<H>)))?;
+    def_method(ctx, &o_htmltextareaelement, "checkValidity", htmltextareaelement_checkvalidity::<H>, 0)?;
+    def_method(ctx, &o_htmltextareaelement, "reportValidity", htmltextareaelement_reportvalidity::<H>, 0)?;
+    def_method(ctx, &o_htmltextareaelement, "setCustomValidity", htmltextareaelement_setcustomvalidity::<H>, 1)?;
     def_method(ctx, &o_htmltextareaelement, "select", htmltextareaelement_select::<H>, 0)?;
+    def_method(ctx, &o_htmltextareaelement, "setRangeText", htmltextareaelement_setrangetext::<H>, 1)?;
     def_method(ctx, &o_htmltextareaelement, "setSelectionRange", htmltextareaelement_setselectionrange::<H>, 2)?;
     ctx.register_global_property(js_string!("HTMLTextAreaElement"), o_htmltextareaelement_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
     // HTMLTimeElement

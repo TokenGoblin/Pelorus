@@ -94,6 +94,16 @@ pub(crate) enum Thing {
     Writing,
     Parser,
     Serializer,
+    /// An entry of `performance`, one that waits for them, and what it is told.
+    Timed(std::rc::Rc<super::timing::Timed>),
+    Watcher(Box<super::timing::Watcher>),
+    Told(Vec<std::rc::Rc<super::timing::Timed>>),
+    /// A part of a stream, by its interface: what it is made of is in [`super::streams`].
+    Flow(&'static str),
+    /// How much a queuing strategy says there is to be.
+    Strategy(f64),
+    /// A `FontFace`.
+    Face(Box<super::fonts::Face>),
 }
 
 impl Thing {
@@ -104,7 +114,9 @@ impl Thing {
             Thing::Signal { .. } => "AbortSignal",
             Thing::Media(_) => "MediaQueryList",
             Thing::Range(_) => "Range",
+            Thing::Timed(t) => t.interface(),
             Thing::Attr { .. } => "Attr",
+            Thing::Flow(name) => name,
             Thing::Blob(b) if b.file.is_some() => "File",
             _ => return None,
         })
@@ -123,6 +135,8 @@ impl Thing {
                 | Thing::Sizing(_)
                 | Thing::Port(_)
                 | Thing::Media(_)
+                | Thing::Watcher(_)
+                | Thing::Face(_)
         )
     }
 }
@@ -207,6 +221,11 @@ impl Things {
                 Thing::Crossing(c) => held(c.callback),
                 Thing::Sizing(s) => held(s.callback),
                 Thing::Port(p) => p.held(held),
+                Thing::Request(r) => r.body.stream.iter().for_each(|id| held(*id)),
+                Thing::Response(r) => r.body.stream.iter().for_each(|id| held(*id)),
+                Thing::Timed(t) => t.held(held),
+                Thing::Watcher(w) => w.held(held),
+                Thing::Told(all) => all.iter().for_each(|t| t.held(held)),
                 Thing::Xhr(x) => x.shown.iter().for_each(|id| held(*id)),
                 _ => {}
             }

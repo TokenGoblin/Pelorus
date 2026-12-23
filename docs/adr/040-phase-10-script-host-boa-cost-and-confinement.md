@@ -252,6 +252,7 @@ statement. The decision is reopened by its own ADR with a measured crate.
 - **`intl_bundled`** (+31 crates, baked locale data of size not measured): gives
   `Intl`. Rejected for now, at a cost: `Intl` is `undefined` and `toLocaleString`
   is unlocalised, which real sites will hit. Revisit with compat-gate data.
+  *(2026-12-23: ADR 066 writes what pages use of it here, without a crate.)*
 - **`temporal`** (default-on, +10 crates): no site needs it yet.
 - **Boa's `SimpleJobExecutor` and `boa_runtime`:** unbounded queues, and a
   runtime that brings `fetch`/`futures`. Both would hide the thing the gate tests.

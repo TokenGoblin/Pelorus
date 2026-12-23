@@ -116,7 +116,7 @@ pub(crate) struct Sheets {
 }
 
 impl Sheets {
-    fn number(&mut self) -> u32 {
+    pub fn number(&mut self) -> u32 {
         self.next = self.next.wrapping_add(1);
         self.next
     }
@@ -610,7 +610,47 @@ impl host::HTMLLinkElementHost for Page {
     fn sheet(&mut self, this: H<host::HTMLLinkElement>) -> R<Option<H<CSSStyleSheet>>> {
         self.sheet_of_element(this)
     }
+
+    super::html::cross_origin!(host::HTMLLinkElement);
+    super::html::said!(
+        host::HTMLLinkElement,
+        r#as,
+        set_as,
+        "as",
+        DESTINATIONS,
+        "",
+        ""
+    );
+    super::html::referrer_policy!(host::HTMLLinkElement);
+    super::html::fetch_priority!(host::HTMLLinkElement);
 }
+
+/// What a link can be asked for as.
+const DESTINATIONS: &[&str] = &[
+    "fetch",
+    "audio",
+    "audioworklet",
+    "document",
+    "embed",
+    "font",
+    "frame",
+    "iframe",
+    "image",
+    "json",
+    "manifest",
+    "object",
+    "paintworklet",
+    "report",
+    "script",
+    "serviceworker",
+    "sharedworker",
+    "style",
+    "track",
+    "video",
+    "webidentity",
+    "worker",
+    "xslt",
+];
 
 impl host::HTMLStyleElementHost for Page {
     fn disabled(&mut self, this: H<host::HTMLStyleElement>) -> R<bool> {
@@ -1168,8 +1208,25 @@ fn adopt(page: &Rc<RefCell<Page>>, root: NodeId, sheets: Vec<u32>) {
     let had = p.sheets.adopted.entry(root).or_default();
     if had.sheets != sheets {
         had.sheets.clone_from(&sheets);
-        p.outside.adopt(root, sheets);
+        p.adopt_all(root, sheets);
         p.version = p.version.wrapping_add(1);
+    }
+}
+
+impl Page {
+    /// Have the page take these, and the sheet with the fonts of script after them.
+    fn adopt_all(&mut self, root: NodeId, mut sheets: Vec<u32>) {
+        if root == self.document_node() {
+            sheets.extend(self.fonts.sheet);
+        }
+        self.outside.adopt(root, sheets);
+    }
+
+    /// There is a sheet with fonts now.
+    pub(super) fn adopt_again(&mut self) {
+        let root = self.document_node();
+        let had = self.sheets.adopted.get(&root).map(|a| a.sheets.clone());
+        self.adopt_all(root, had.unwrap_or_default());
     }
 }
 

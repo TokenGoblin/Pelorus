@@ -377,7 +377,7 @@ pub(crate) struct Reading {
 }
 
 impl Page {
-    fn reading(&mut self, this: H<host::TextDecoder>) -> R<&mut Reading> {
+    fn reading<T>(&mut self, this: H<T>) -> R<&mut Reading> {
         match self.things.get_mut(key(this)) {
             Some(Thing::Reading(r)) => Ok(r),
             _ => Err(rt::HostError::Stale),
@@ -387,17 +387,7 @@ impl Page {
 
 impl host::TextDecoderHost for Page {
     fn construct(&mut self, label: String, o: host::TextDecoderOptions) -> R<H<host::TextDecoder>> {
-        let Some(encoding) = Encoding::of_label(&label) else {
-            return Err(rt::HostError::Range(format!("'{label}' is not read here")));
-        };
-        let new = Reading {
-            encoding,
-            fatal: o.fatal,
-            keep_mark: o.ignore_bom,
-            decoder: Decoder::new(encoding),
-            fresh: true,
-        };
-        Ok(from_key(self.things.add(Thing::Reading(Box::new(new)))))
+        self.new_reading(&label, &o)
     }
 
     fn encoding(&mut self, this: H<host::TextDecoder>) -> R<String> {
@@ -418,16 +408,58 @@ impl host::TextDecoderHost for Page {
         input: Option<rt::Bytes>,
         o: host::TextDecodeOptions,
     ) -> R<String> {
-        let r = self.reading(this)?;
+        self.read_text(key(this), input, o.stream)
+    }
+}
+
+impl host::TextDecoderStreamHost for Page {
+    fn encoding(&mut self, this: H<host::TextDecoderStream>) -> R<String> {
+        Ok(self.reading(this)?.encoding.name().to_owned())
+    }
+
+    fn fatal(&mut self, this: H<host::TextDecoderStream>) -> R<bool> {
+        Ok(self.reading(this)?.fatal)
+    }
+
+    fn ignore_bom(&mut self, this: H<host::TextDecoderStream>) -> R<bool> {
+        Ok(self.reading(this)?.keep_mark)
+    }
+}
+
+impl host::TextEncoderStreamHost for Page {
+    fn encoding(&mut self, _: H<host::TextEncoderStream>) -> R<String> {
+        Ok("utf-8".to_owned())
+    }
+}
+
+impl Page {
+    /// What decodes text, for the two interfaces that do.
+    pub(super) fn new_reading<T>(&mut self, label: &str, o: &host::TextDecoderOptions) -> R<H<T>> {
+        let Some(encoding) = Encoding::of_label(label) else {
+            return Err(rt::HostError::Range(format!("'{label}' is not read here")));
+        };
+        let new = Reading {
+            encoding,
+            fatal: o.fatal,
+            keep_mark: o.ignore_bom,
+            decoder: Decoder::new(encoding),
+            fresh: true,
+        };
+        Ok(from_key(self.things.add(Thing::Reading(Box::new(new)))))
+    }
+
+    /// The text of these bytes, of which there are more to come or not.
+    pub(super) fn read_text(&mut self, of: Key, input: Option<rt::Bytes>, more: bool) -> R<String> {
+        let r = self.reading(from_key::<host::TextDecoder>(of))?;
         let bytes = input.map(|b| b.0).unwrap_or_default();
-        let (mut text, good) = r.decoder.decode(&bytes, !o.stream);
+        let (mut text, good) = r.decoder.decode(&bytes, !more);
         if r.fresh && !text.is_empty() {
             r.fresh = false;
             if !r.keep_mark && text.starts_with('\u{feff}') {
                 text.remove(0);
             }
         }
-        if !o.stream {
+        if !more {
             r.fresh = true;
         }
         if r.fatal && !good {

@@ -286,7 +286,7 @@ fn render(root: &Path, path: &Path, dark: bool) -> Result<px_paint::Canvas, Stri
         Default::default()
     }));
     let style_root = engine
-        .style_document_with(&mut arena, &forms, None)
+        .style_document_with(&mut arena, &forms, px_css::controls::Attention::default())
         .ok_or("style resolve failed")?;
     // Only the corpus' own pages get pictures. A vendored WPT page that names an
     // image (`grid-abspos-staticpos-align-self-img-001`) tests the layout mode

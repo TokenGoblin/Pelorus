@@ -70,6 +70,7 @@ dictionary AddEventListenerOptions : EventListenerOptions {
 [Exposed=*] interface AbortSignal : EventTarget {
   [PxEngine, NewObject] static AbortSignal abort(optional any reason);
   [PxEngine, Exposed=(Window,Worker), NewObject] static AbortSignal timeout([EnforceRange] unsigned long long milliseconds);
+  [NewObject] static AbortSignal _any(sequence<AbortSignal> signals);
   readonly attribute boolean aborted;
   readonly attribute any reason;
   [PxEngine] undefined throwIfAborted();

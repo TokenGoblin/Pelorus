@@ -33,13 +33,14 @@
 //! specification's rendering section does with its user-agent rules.
 
 use std::collections::BTreeMap;
+use style::invalidation::element::restyle_hints::RestyleHint;
 
 use px_dom::form::Forms;
 use px_dom::{Arena, NodeData, NodeId};
 use style::properties::ComputedValues;
 use style::servo_arc::Arc;
 
-use crate::controls::{Focus, States};
+use crate::controls::{Attention, States};
 use crate::dom::StyleElement;
 use crate::engine::StyleEngine;
 use crate::shadow::Shadows;
@@ -114,7 +115,7 @@ impl StyleEngine {
     pub fn style_document(&self, arena: &mut Arena) -> Option<StyleRoot> {
         strip_generated(arena);
         let forms = Forms::read(arena, &[]);
-        self.style_document_with(arena, &forms, None)
+        self.style_document_with(arena, &forms, Attention::default())
     }
 
     /// [`Self::style_document`], with these controls and this focus.
@@ -122,9 +123,9 @@ impl StyleEngine {
         &self,
         arena: &mut Arena,
         forms: &Forms,
-        focus: Option<Focus>,
+        on: Attention,
     ) -> Option<StyleRoot> {
-        self.style_flat_document(arena, forms, focus, Shadows::default())
+        self.style_flat_document(arena, forms, on, Shadows::default())
     }
 
     /// [`Self::style_document_with`], for the flat tree of a document that has shadow trees.
@@ -132,14 +133,25 @@ impl StyleEngine {
         &self,
         arena: &mut Arena,
         forms: &Forms,
-        focus: Option<Focus>,
+        on: Attention,
         shadows: Shadows,
     ) -> Option<StyleRoot> {
         strip_generated(arena);
-        let states = States::of(arena, forms, focus);
+        let states = States::of(arena, forms, on);
         let root = self.style_root_for(arena).with_states(states);
         let mut root = root.with_shadows(shadows);
+        self.motion.seed(&root);
         self.resolve(arena, &root)?;
+        if self.motion.end_canceled() {
+            for id in arena.descendants(arena.document()) {
+                if let Some(mut data) = root.data().mutate(id) {
+                    data.hint = RestyleHint::restyle_subtree();
+                }
+            }
+            self.resolve(arena, &root)?;
+        }
+        self.motion
+            .learn(&root, arena.descendants(arena.document()));
         let placeholders = self.placeholders(arena, &root, forms);
         root.set_placeholders(placeholders);
 

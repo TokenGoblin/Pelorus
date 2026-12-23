@@ -277,6 +277,39 @@ impl host::DocumentHost for Page {
         Ok(())
     }
 
+    fn fonts(&mut self, _: H<Document>) -> R<H<host::FontFaceSet>> {
+        Ok(Kind::Fonts.only())
+    }
+
+    /// When the page was got, which is as much as is known.
+    fn last_modified(&mut self, _: H<Document>) -> R<String> {
+        let secs = self.time_now().div_euclid(1000);
+        let ((y, m, d), t) = (
+            super::intl::civil(secs.div_euclid(86_400)),
+            secs.rem_euclid(86_400),
+        );
+        let (h, min, s) = (t / 3600, t / 60 % 60, t % 60);
+        Ok(format!("{m:02}/{d:02}/{y:04} {h:02}:{min:02}:{s:02}"))
+    }
+
+    // Nothing in a page is edited but text in its fields, by typing.
+
+    fn exec_command(&mut self, _: H<Document>, _: String, _: bool, _: String) -> R<bool> {
+        Ok(false)
+    }
+
+    fn query_command_enabled(&mut self, _: H<Document>, _: String) -> R<bool> {
+        Ok(false)
+    }
+
+    fn query_command_state(&mut self, _: H<Document>, _: String) -> R<bool> {
+        Ok(false)
+    }
+
+    fn query_command_supported(&mut self, _: H<Document>, _: String) -> R<bool> {
+        Ok(false)
+    }
+
     fn ready_state(&mut self, this: H<Document>) -> R<host::DocumentReadyState> {
         let own = self.node(this)? == self.document_node();
         Ok(if own {

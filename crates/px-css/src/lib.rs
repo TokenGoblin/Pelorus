@@ -43,6 +43,7 @@ pub mod gradient;
 pub mod hints;
 pub mod image_style;
 pub mod import;
+pub mod motion;
 pub mod paint;
 pub mod rules;
 pub mod script;

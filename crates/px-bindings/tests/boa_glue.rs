@@ -225,6 +225,22 @@ fn a_member_that_runs_script_is_left_to_the_engine() {
 }
 
 #[test]
+fn what_runs_script_to_make_one_or_to_go_over_it_is_left_to_the_engine() {
+    let (host, boa) = one(
+        "interface I { [PxEngine] constructor(any v); [PxEngine] undefined f(any... all); async_iterable<any>(optional any o); };",
+    );
+    assert!(!host.contains("fn construct("));
+    for part in [
+        "fn i_construct(ctx: &mut Context, host: &Rc<RefCell<Self>>, v: JsValue) -> JsResult<rt::Handle<I>>",
+        "fn i_f(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<I>, all: ::std::vec::Vec<JsValue>)",
+        "fn i_iterate(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<I>, options: JsValue) -> JsResult<JsValue>",
+        "def_hidden(ctx, &o_i, \"@@asyncIterator\", values)",
+    ] {
+        assert!(boa.contains(part), "{part}");
+    }
+}
+
+#[test]
 fn a_default_to_json_is_made_of_the_attributes() {
     let (host, boa) = one(
         "interface I { readonly attribute long a; readonly attribute long b; [Default] object toJSON(); };",

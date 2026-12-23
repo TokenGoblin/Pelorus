@@ -352,6 +352,16 @@ impl<'a> StyleNode<'a> {
 }
 
 impl<'a> StyleElement<'a> {
+    /// What its transitions and animations, or those of one of its pseudo-elements, are
+    /// kept by.
+    pub(crate) fn moved(
+        &self,
+        pseudo: Option<style::selector_parser::PseudoElement>,
+    ) -> style::animation::AnimationSetKey {
+        use style::dom::TNode as _;
+        style::animation::AnimationSetKey::new(self.node.opaque(), pseudo)
+    }
+
     /// This element's qualified name.
     ///
     /// Internally fallible, externally not. `StyleElement::new` already

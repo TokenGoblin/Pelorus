@@ -215,10 +215,10 @@ impl<'a> BoaGen<'a> {
                 let t = type_ident(n);
                 format!("arg_handle::<H, {t}>(ctx, {v}, {t}::NAME)?")
             }
-            Conv::Enum(n) => format!(
-                "{t}::from_idl_str(&conv_string({v}, ctx, false)?).ok_or_else(|| type_error(\"not a valid {n} value\"))?",
-                t = type_ident(n)
-            ),
+            Conv::Enum(n) => {
+                let [before, after] = enum_or_error(n);
+                format!("{before}&conv_string({v}, ctx, false)?{after}")
+            }
             Conv::Any => format!("conv_any(ctx, {v})?"),
             Conv::Buffer { ty, .. } => format!("conv_bytes(ctx, {v}, {:?})?", ty.name()),
             Conv::Object => format!("rt::ObjectHandle(keep_object(ctx, {v})?)"),
@@ -375,7 +375,12 @@ impl<'a> BoaGen<'a> {
         let mut names = Vec::new();
         for (k, a) in o.args.iter().enumerate() {
             let name = format!("a{k}");
-            if reach == Reach::Engine && Self::is_raw(&a.conv) {
+            if reach == Reach::Engine && Self::is_raw(&a.conv) && a.variadic {
+                let _ = writeln!(
+                    pre,
+                    "    let {name}: ::std::vec::Vec<JsValue> = args.iter().skip({k}).cloned().collect();"
+                );
+            } else if reach == Reach::Engine && Self::is_raw(&a.conv) {
                 let _ = writeln!(
                     pre,
                     "    let {name} = args.get({k}).cloned().unwrap_or_default();"
@@ -594,12 +599,10 @@ impl<'a> BoaGen<'a> {
             } else {
                 types.rust_type(&a.conv)
             };
-            if !Self::is_raw(&a.conv) {
-                if a.variadic {
-                    ty = format!("::std::vec::Vec<{ty}>");
-                } else if a.optional && a.default.is_none() {
-                    ty = format!("::std::option::Option<{ty}>");
-                }
+            if a.variadic {
+                ty = format!("::std::vec::Vec<{ty}>");
+            } else if a.optional && a.default.is_none() && !Self::is_raw(&a.conv) {
+                ty = format!("::std::option::Option<{ty}>");
             }
             let ident = value_ident(&snake_case(&a.name));
             let ident = if matches!(ident.as_str(), "ctx" | "host" | "this") {
@@ -757,7 +760,7 @@ impl<'a> BoaGen<'a> {
             };
             match self.overload_fn(&setter, &so, this, &scall, shape) {
                 Ok(t) => {
-                    text.push_str(&t);
+                    text.push_str(&forgive(t, &a.conv));
                     set = Some(format!("native({setter}::<H>)"));
                 }
                 Err(e) => self.skip(&i.name, &a.name, &format!("setter: {e}")),
@@ -834,14 +837,26 @@ impl<'a> BoaGen<'a> {
             );
             return (format!("{fname}::<H>"), 1);
         }
-        let calls: Vec<String> = names
-            .ctors
-            .iter()
-            .map(|n| format!("<H as {ty}Host>::{n}(h{{args}})"))
-            .collect();
-        let shape = Shape {
+        let mut shape = Shape {
             makes: true,
             ..Shape::of(Reach::Host)
+        };
+        let calls: Vec<String> = if i.engine_constructor {
+            shape.reach = Reach::Engine;
+            let all = i.constructors.iter().enumerate();
+            all.map(|(k, o)| {
+                let n = if k == 0 {
+                    fname.clone()
+                } else {
+                    format!("{fname}_{k}")
+                };
+                self.engine_method(&n, None, o)
+            })
+            .collect()
+        } else {
+            let all = names.ctors.iter();
+            all.map(|n| format!("<H as {ty}Host>::{n}(h{{args}})"))
+                .collect()
         };
         match self.overload_set(&fname, &i.constructors, None, &calls, shape) {
             Ok((t, len)) => {
@@ -1156,10 +1171,32 @@ impl<'a> BoaGen<'a> {
             }
             return;
         };
+        if c.kind == CollectionKind::AsyncIterable {
+            // Whatever goes over it runs script, so the engine layer hands it all on.
+            let ty = type_ident(&i.name);
+            let _ = writeln!(
+                self.host_methods,
+                "    /// The asynchronous iterator over one, with the options given for it.\n    fn {prefix}_iterate(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<{ty}>, options: JsValue) -> JsResult<JsValue>;"
+            );
+            let _ = writeln!(
+                fns,
+                "fn {prefix}_iterate<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {{
+    let this = this_handle::<H, {ty}>(ctx, this, {ty}::NAME)?;
+    let host = host_of::<H>(ctx)?;
+    <H as ScriptHost>::{prefix}_iterate(ctx, &host, this, args.first().cloned().unwrap_or_default())
+}}"
+            );
+            // One function by two names.
+            let _ = writeln!(
+                self.install,
+                "    def_method(ctx, &{var}, \"values\", {prefix}_iterate::<H>, 0)?;\n    let values = {var}.get(JsString::from(\"values\"), ctx)?;\n    def_hidden(ctx, &{var}, \"@@asyncIterator\", values)?;"
+            );
+            return;
+        }
         if c.kind != CollectionKind::Iterable {
             self.skip(
                 &i.name,
-                "maplike/setlike/async_iterable",
+                "maplike/setlike",
                 "collection bindings are not emitted",
             );
             return;
@@ -1782,6 +1819,30 @@ fn aliases(i: &InterfaceBinding) -> Vec<String> {
         Some(V::IdentList(l)) => l.clone(),
         _ => Vec::new(),
     }
+}
+
+/// What reads one of the words of an enumeration, before and after the string.
+fn enum_or_error(name: &str) -> [String; 2] {
+    [
+        format!("{}::from_idl_str(", type_ident(name)),
+        format!(").ok_or_else(|| type_error(\"not a valid {name} value\"))?"),
+    ]
+}
+
+/// An attribute that is set to a word its enumeration does not have stays as it is
+/// (WebIDL, "attribute setter").
+fn forgive(setter: String, conv: &Conv) -> String {
+    let Conv::Enum(name) = conv else {
+        return setter;
+    };
+    let [before, after] = enum_or_error(name);
+    setter
+        .replacen(&before, &format!("match {before}"), 1)
+        .replacen(
+            &after,
+            ") { Some(v) => v, None => return Ok(JsValue::undefined()) }",
+            1,
+        )
 }
 
 fn dict_fn(n: &str) -> String {

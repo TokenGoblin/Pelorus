@@ -5,6 +5,7 @@
 //! attribute, so there is no second copy of it to keep in step.
 
 use px_dom::{Arena, NodeId};
+use style::context::QuirksMode;
 use style::media_queries::MediaList;
 use style::parser::ParserContext;
 use style::properties::{
@@ -12,6 +13,7 @@ use style::properties::{
     ShorthandId, SourcePropertyDeclaration, declaration_block,
 };
 use style::servo_arc::Arc;
+use style::stylesheets::supports_rule::parse_condition_or_declaration;
 use style::stylesheets::{CssRuleType, CustomMediaEvaluator, Origin, UrlExtraData};
 use style_traits::ParsingMode;
 
@@ -140,6 +142,29 @@ fn shorthand(style: &ComputedValues, id: ShorthandId) -> String {
     let mut out = String::new();
     let _ = all.shorthand_to_css(id, &mut out);
     out
+}
+
+/// Whether this engine has what `@supports` with this condition asks for, a bare
+/// `property: value` included (CSS Conditional Rules, `CSS.supports()`).
+#[must_use]
+pub fn supports(condition: &str) -> bool {
+    crate::engine::enable_the_css_this_engine_claims_to_support();
+    let url = nowhere();
+    let context = ParserContext::new(
+        Origin::Author,
+        &url,
+        Some(CssRuleType::Style),
+        ParsingMode::DEFAULT,
+        QuirksMode::NoQuirks,
+        Default::default(),
+        None,
+        None,
+        Default::default(),
+    );
+    let mut input = cssparser::ParserInput::new(condition);
+    let mut input = cssparser::Parser::new(&mut input);
+    let read = input.parse_entirely(parse_condition_or_declaration);
+    read.is_ok_and(|c| c.eval(&context))
 }
 
 impl StyleEngine {

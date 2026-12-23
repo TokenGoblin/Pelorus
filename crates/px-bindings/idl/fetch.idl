@@ -13,10 +13,10 @@ typedef (sequence<sequence<ByteString>> or record<ByteString, ByteString>) Heade
 
 typedef (Blob or BufferSource or FormData or URLSearchParams or USVString) XMLHttpRequestBodyInit;
 
-typedef XMLHttpRequestBodyInit BodyInit;
+typedef (ReadableStream or XMLHttpRequestBodyInit) BodyInit;
 
 interface mixin Body {
-  readonly attribute boolean bodyUsed;
+  [PxEngine] readonly attribute boolean bodyUsed;
   [PxEngine, NewObject] Promise<ArrayBuffer> arrayBuffer();
   [PxEngine, NewObject] Promise<Blob> blob();
   [PxEngine, NewObject] Promise<Uint8Array> bytes();
@@ -43,7 +43,7 @@ typedef (Request or USVString) RequestInfo;
   readonly attribute boolean keepalive;
   readonly attribute AbortSignal signal;
   readonly attribute RequestDuplex duplex;
-  [NewObject] Request clone();
+  [PxEngine, NewObject] Request clone();
 };
 
 Request includes Body;
@@ -79,7 +79,7 @@ enum RequestDuplex { "half" };
 enum RequestPriority { "high", "low", "auto" };
 
 [Exposed=(Window,Worker)] interface Response {
-  constructor(optional BodyInit? body = null, optional ResponseInit init = {});
+  [PxEngine] constructor(optional BodyInit? body = null, optional ResponseInit init = {});
   [NewObject] static Response error();
   [NewObject] static Response redirect(USVString url, optional unsigned short status = 302);
   [PxEngine, NewObject] static Response json(any data, optional ResponseInit init = {});
@@ -90,7 +90,7 @@ enum RequestPriority { "high", "low", "auto" };
   readonly attribute boolean ok;
   readonly attribute ByteString statusText;
   [SameObject] readonly attribute Headers headers;
-  [NewObject] Response clone();
+  [PxEngine, NewObject] Response clone();
 };
 
 Response includes Body;

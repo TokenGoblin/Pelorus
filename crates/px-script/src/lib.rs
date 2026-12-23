@@ -20,6 +20,7 @@
 
 pub mod clock;
 mod dom;
+mod intl;
 pub mod queue;
 mod runtime;
 pub mod watch;
@@ -141,6 +142,11 @@ struct Hooks {
 }
 
 impl HostHooks for Hooks {
+    /// UTC for everybody: where the reader is would tell them from others (ADR 066).
+    fn local_timezone_offset_seconds(&self, _: i64) -> i32 {
+        0
+    }
+
     fn max_buffer_size(&self, _context: &mut Context) -> u64 {
         self.max_buffer_bytes
     }
@@ -442,6 +448,13 @@ impl Host {
     /// [`runtime::MAX_RECORDED_ERRORS`]).
     pub fn uncaught_errors(&self) -> Vec<String> {
         self.shared.uncaught()
+    }
+
+    /// The last lines that scripts wrote to `console`.
+    pub fn console(&self) -> Vec<String> {
+        let page = self.shared.page.borrow().clone();
+        page.and_then(|p| Some(p.try_borrow().ok()?.said.iter().cloned().collect()))
+            .unwrap_or_default()
     }
 
     /// Jobs the engine queued that this host never runs (async, timeout and

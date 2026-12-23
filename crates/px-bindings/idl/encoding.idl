@@ -36,3 +36,19 @@ dictionary TextEncoderEncodeIntoResult {
 };
 
 TextEncoder includes TextEncoderCommon;
+
+[Exposed=*] interface TextDecoderStream {
+  [PxEngine] constructor(optional DOMString label = "utf-8", optional TextDecoderOptions options = {});
+};
+
+TextDecoderStream includes TextDecoderCommon;
+
+TextDecoderStream includes GenericTransformStream;
+
+[Exposed=*] interface TextEncoderStream {
+  [PxEngine] constructor();
+};
+
+TextEncoderStream includes TextEncoderCommon;
+
+TextEncoderStream includes GenericTransformStream;

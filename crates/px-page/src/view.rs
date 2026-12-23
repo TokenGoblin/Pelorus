@@ -19,6 +19,7 @@ use px_ipc::page::{
 };
 use px_paint::raster::Canvas;
 use px_paint::scene::Bar;
+use px_script::{Fired, Member, Target};
 use px_ui::input::{Key, KeyEvent, Modifiers, PrimaryModifier};
 
 use crate::acts::Acts;
@@ -117,6 +118,11 @@ pub struct View {
     sent: Option<Canvas>,
     /// When it may be drawn again without having been asked to.
     next: Instant,
+    /// When what moves is next gone on with.
+    glide: Instant,
+    /// Where the pointer is, when it is on the page, and what it is pressed on.
+    pub(crate) at: Option<P>,
+    pub(crate) held: Option<NodeId>,
     /// Which of the places it made in the history it is at.
     pub(crate) mark: Option<u32>,
     /// When its scripts may do what they do for each picture.
@@ -193,6 +199,9 @@ impl View {
             last_press: None,
             sent: None,
             next: Instant::now(),
+            glide: Instant::now(),
+            at: None,
+            held: None,
             mark: None,
             beat: Instant::now(),
             asleep: false,
@@ -234,6 +243,13 @@ impl View {
         let host = self.scripts.as_ref().map(Scripts::host);
         host.map(px_script::Host::uncaught_errors)
             .unwrap_or_default()
+    }
+
+    /// What its scripts wrote to `console`, the last of it.
+    #[must_use]
+    pub fn console(&self) -> Vec<String> {
+        let host = self.scripts.as_ref().map(Scripts::host);
+        host.map(px_script::Host::console).unwrap_or_default()
     }
 
     /// Where the link leads that the reader sees at a point.
@@ -418,7 +434,15 @@ impl View {
         }
         let drawn = self.live.dirty && self.live.ready && self.live.look.is_some();
         let drawn = drawn.then(|| self.next.saturating_duration_since(Instant::now()));
-        [on, self.load.wakes(), self.scripts_wake(), drawn]
+        let moved = self.live.next_move().filter(|_| self.live.ready).map(|d| {
+            let glide = self.glide.saturating_duration_since(Instant::now());
+            if self.live.moves() {
+                glide
+            } else {
+                d.max(glide)
+            }
+        });
+        [on, self.load.wakes(), self.scripts_wake(), drawn, moved]
             .into_iter()
             .flatten()
             .min()
@@ -694,6 +718,9 @@ impl View {
             Input::Pointer(kind, point, mods) => {
                 // One that moves or lets go of what is held is not the page's.
                 let ours = self.drag.is_some();
+                if !ours {
+                    self.see_pointer(kind, point);
+                }
                 let dragged = self.selecting.as_ref().is_some_and(|s| s.begun);
                 if ours || self.tell_pointer(kind, point, mods) {
                     self.pointer(kind, point, mods_of(mods));
@@ -1034,7 +1061,17 @@ impl View {
             self.see_to_frames();
             self.loading(Load::go_on);
         }
-        if self.live.ready && (at_once || wants || now >= self.next) {
+        let moves = self.live.look.is_some()
+            && !self.asleep
+            && now >= self.glide
+            && self
+                .live
+                .next_move()
+                .is_some_and(|d| d.is_zero() || self.live.moves());
+        if self.live.ready && (at_once || wants || moves || now >= self.next) {
+            if moves {
+                self.move_on();
+            }
             if self.live.look.is_some() && !self.asleep {
                 self.tell_of_scrolling();
             }
@@ -1047,12 +1084,19 @@ impl View {
                 self.ensure_layout();
             }
             self.tell_of_boxes();
+            let anew = self.live.dirty;
             self.paint();
+            if anew && self.live.has_moved_under() {
+                self.see_pointer_again();
+            }
             self.tell();
             // A page that takes long to draw leaves as much time for everything else.
             self.next = now + (now.elapsed() * 2).max(FRAME);
             if wants {
                 self.beat = self.next;
+            }
+            if moves {
+                self.glide = self.next;
             }
         }
         self.live.tell_cookies(self.id, &mut self.out);
@@ -1062,6 +1106,28 @@ impl View {
             self.out.push(FromPage::Astir { page, astir });
         }
         out.append(&mut self.out);
+    }
+
+    /// Go on with what moves in the page, and tell its scripts.
+    fn move_on(&mut self) {
+        for t in self.live.go_on() {
+            let moves = t.event.starts_with("transition");
+            let (interface, name) = if moves {
+                ("TransitionEvent", "propertyName")
+            } else {
+                ("AnimationEvent", "animationName")
+            };
+            let event = Fired {
+                interface,
+                bubbles: true,
+                cancelable: t.event.ends_with("end"),
+                ..Fired::plain(t.event)
+            }
+            .with(name, Member::Text(t.name))
+            .with("elapsedTime", Member::Number(t.elapsed))
+            .with("pseudoElement", Member::Text(t.pseudo.to_owned()));
+            self.with_scripts(|h| h.fire(Target::Node(t.node), &event));
+        }
     }
 
     /// Tell the page where the boxes are that it watches, once something is another than when

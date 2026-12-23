@@ -95,30 +95,34 @@ impl<'a> style::dom::TElement for StyleElement<'a> {
         self.data().style_attribute_of(self.node().id())
     }
 
-    /// No animations before there is a timeline.
-    ///
-    /// §9 puts animation well after style and there is no event loop until Phase
-    /// 13, so this is not a stub standing in for something that exists.
     fn animation_rule(
         &self,
-        _: &style::context::SharedStyleContext<'_>,
+        context: &style::context::SharedStyleContext<'_>,
     ) -> Option<
         style::servo_arc::Arc<
             style::shared_lock::Locked<style::properties::PropertyDeclarationBlock>,
         >,
     > {
-        None
+        context.animations.get_animation_declarations(
+            &self.moved(None),
+            context.current_time_for_animations,
+            self.as_node().dom().root().shared_lock(),
+        )
     }
 
     fn transition_rule(
         &self,
-        _: &style::context::SharedStyleContext<'_>,
+        context: &style::context::SharedStyleContext<'_>,
     ) -> Option<
         style::servo_arc::Arc<
             style::shared_lock::Locked<style::properties::PropertyDeclarationBlock>,
         >,
     > {
-        None
+        context.animations.get_transition_declarations(
+            &self.moved(None),
+            context.current_time_for_animations,
+            self.as_node().dom().root().shared_lock(),
+        )
     }
 
     /// The state behind `:focus`, `:checked` and friends: what the style root was given
@@ -274,27 +278,31 @@ impl<'a> style::dom::TElement for StyleElement<'a> {
     }
 
     fn may_have_animations(&self) -> bool {
-        false
+        true
     }
 
-    fn has_animations(&self, _: &style::context::SharedStyleContext<'_>) -> bool {
-        false
+    fn has_animations(&self, context: &style::context::SharedStyleContext<'_>) -> bool {
+        self.has_css_animations(context, None) || self.has_css_transitions(context, None)
     }
 
     fn has_css_animations(
         &self,
-        _: &style::context::SharedStyleContext<'_>,
-        _: Option<style::selector_parser::PseudoElement>,
+        context: &style::context::SharedStyleContext<'_>,
+        pseudo: Option<style::selector_parser::PseudoElement>,
     ) -> bool {
-        false
+        context
+            .animations
+            .has_active_animations(&self.moved(pseudo))
     }
 
     fn has_css_transitions(
         &self,
-        _: &style::context::SharedStyleContext<'_>,
-        _: Option<style::selector_parser::PseudoElement>,
+        context: &style::context::SharedStyleContext<'_>,
+        pseudo: Option<style::selector_parser::PseudoElement>,
     ) -> bool {
-        false
+        context
+            .animations
+            .has_active_transitions(&self.moved(pseudo))
     }
 
     fn shadow_root(&self) -> Option<StyleShadowRoot<'a>> {

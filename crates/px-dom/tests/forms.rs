@@ -3,7 +3,7 @@
 //! Forms as data: owners, defaults, what the reader's actions change, and what is sent.
 
 use px_dom::NodeId;
-use px_dom::form::{Forms, Kind, Send, TextKind};
+use px_dom::form::{Flaw, Forms, Kind, Send, TextKind};
 
 struct Page {
     dom: px_dom::Dom,
@@ -249,9 +249,10 @@ fn what_is_not_right_is_said() {
         let p = page(&format!(
             "<form id=f>{html}<button formnovalidate id=n></form>"
         ));
-        let got = p.forms.problem(p.id("f"), None).map(|p| p.text);
+        let got = p.forms.unready(p.id("f"), None).first().copied();
+        let got = got.and_then(|n| p.forms.flaws(n)).map(|f| f.1);
         assert_eq!(got.as_deref(), Some(says), "{html}");
-        assert_eq!(p.forms.problem(p.id("f"), Some(p.id("n"))), None);
+        assert_eq!(p.forms.unready(p.id("f"), Some(p.id("n"))), []);
     }
     for fine in [
         "<input>",
@@ -265,15 +266,17 @@ fn what_is_not_right_is_said() {
         "<input minlength=5 value=abc>",
     ] {
         let p = page(&format!("<form id=f>{fine}</form>"));
-        assert_eq!(p.forms.problem(p.id("f"), None), None, "{fine}");
+        assert_eq!(p.forms.unready(p.id("f"), None), [], "{fine}");
     }
     let mut p = page("<form id=f><input type=date id=d placeholder></form>");
     let d = p.id("d");
     p.forms.get_mut(d).unwrap().set_text("3/4/2027");
-    assert_eq!(
-        p.forms.problem(p.id("f"), None).unwrap().text,
-        "Write this as yyyy-mm-dd."
-    );
+    let says = "Write this as yyyy-mm-dd.".to_string();
+    assert_eq!(p.forms.flaws(d), Some((vec![Flaw::Unread], says.clone())));
+    p.forms.get_mut(d).unwrap().wrong = "Not then.".to_string();
+    let both = vec![Flaw::Said, Flaw::Unread];
+    assert_eq!(p.forms.flaws(d), Some((both, "Not then.".to_string())));
+    assert_eq!(p.forms.unready(p.id("f"), None), [d]);
 }
 
 #[test]

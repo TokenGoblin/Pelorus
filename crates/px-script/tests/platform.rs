@@ -1,0 +1,176 @@
+//! What a page finds on the window besides its document: `performance`, its fonts, and
+//! what it asks a browser whether it has.
+
+mod page;
+
+use page::Page;
+use px_script::{Fired, Step, Target};
+
+/// Run a script on an empty page, and expect what it comes to.
+#[track_caller]
+fn check(js: &str, expected: &str) {
+    assert_eq!(Page::new("<p id=x>").run(js), expected, "{js}");
+}
+
+fn finish(p: &mut Page) {
+    while p.host.step() != Step::Idle {}
+}
+
+#[test]
+fn a_page_times_itself() {
+    check(
+        "performance.mark('a', {startTime: 5, detail: {n: 1}}); performance.mark('b', {startTime: 9}); \
+         let m = performance.measure('m', 'a', 'b'); [m.duration, m.startTime, m.entryType, m instanceof PerformanceEntry, \
+         performance.getEntriesByName('a')[0].detail.n, performance.getEntriesByType('mark').length].join()",
+        "4,5,measure,true,1,2",
+    );
+    check(
+        "performance.mark('a', {startTime: 5}); performance.clearMarks('a'); performance.measure('all', {start: 1, duration: 2}); \
+         performance.getEntriesByType('mark').length + ' ' + JSON.stringify(performance.getEntriesByType('measure')[0])",
+        r#"0 {"name":"all","entryType":"measure","startTime":1,"duration":2,"detail":null}"#,
+    );
+    check(
+        "try { performance.measure('m', 'no') } catch (e) { e.name }",
+        "SyntaxError",
+    );
+    check(
+        "let t = performance; let was = t.now(); [t instanceof Performance, typeof t.timeOrigin, was <= t.now(), \
+         Math.abs(t.timeOrigin + t.now() - Date.now()) < 1000, Math.abs(t.timing.navigationStart - t.timeOrigin) < 2, t.timing.loadEventEnd, \
+         t.navigation.type, t.getEntriesByType('resource').length].join()",
+        "true,number,true,true,true,0,0,0",
+    );
+}
+
+#[test]
+fn what_is_timed_is_told_later_and_once() {
+    let mut p = Page::new("<p id=x>");
+    let js = "var said = []; let o = new PerformanceObserver((l, me) => said.push(l.getEntries().map(e => e.name).join('+'), me === o)); \
+              performance.mark('before', {startTime: 1}); o.observe({type: 'mark', buffered: true}); performance.mark('after', {startTime: 2}); \
+              said.length + PerformanceObserver.supportedEntryTypes.join()";
+    assert_eq!(p.run(js), "0mark,measure,navigation");
+    finish(&mut p);
+    assert_eq!(p.run("said.join()"), "before+after,true");
+    assert_eq!(p.run("o.disconnect(); performance.mark('x'); ''"), "");
+    finish(&mut p);
+    assert_eq!(p.run("said.length"), "2");
+    assert_eq!(
+        p.run("try { o.observe({}) } catch (e) { e.name }"),
+        "TypeError"
+    );
+}
+
+#[test]
+fn a_page_knows_when_it_was_whole() {
+    let mut p = Page::new("<p id=x>");
+    let js = "var said = ''; document.fonts.ready.then(f => said += (f === document.fonts) + f.status); \
+              new PerformanceObserver(l => said += l.getEntries()[0].name).observe({type: 'navigation'}); document.fonts.status";
+    assert_eq!(p.run(js), "loading");
+    finish(&mut p);
+    assert_eq!(p.run("said"), "");
+    p.host.read_so_far(true);
+    p.host.fire(Target::Window, &Fired::plain("load"));
+    finish(&mut p);
+    assert_eq!(
+        p.run("said"),
+        "trueloadedhttps://example.com/dir/page?q=1#top"
+    );
+    let js = "let t = performance.timing; [t.domComplete >= t.navigationStart, t.loadEventEnd >= t.loadEventStart].join()";
+    assert_eq!(p.run(js), "true,true");
+}
+
+#[test]
+fn script_brings_fonts() {
+    check(
+        "let f = new FontFace('Big \"One\"', 'url(a.woff2)', {weight: '700'}); let was = f.status; document.fonts.add(f); \
+         [was, f.weight, f.display, document.fonts.size, document.fonts.has(f), document.fonts.delete(f), document.fonts.delete(f)].join()",
+        "unloaded,700,auto,1,true,true,false",
+    );
+    let mut p = Page::new("<p id=x>");
+    p.run("var said = ''; let f = new FontFace('Own', 'url(a.woff2)'); document.fonts.add(f); f.load().then(g => said += (f === g) + f.status); \
+           document.fonts.load('12px Own').then(all => said += all.length); document.fonts.load('12px Other').then(all => said += all.length); \
+           document.fonts.forEach((a, b, set) => said += `${a === b}${set.size}`)");
+    finish(&mut p);
+    assert_eq!(p.run("said"), "true1trueloaded10");
+}
+
+#[test]
+fn a_page_asks_what_there_is() {
+    check(
+        "[CSS.supports('--own', 'x'), CSS.supports('(display: grid)'), CSS.supports('(display: nothing)')].join()",
+        "true,true,false",
+    );
+    check(
+        "[document.queryCommandSupported('copy'), document.execCommand('copy'), navigator.maxTouchPoints, navigator.webdriver, \
+         visualViewport.width === innerWidth, visualViewport.scale, visualViewport instanceof EventTarget].join()",
+        "false,false,0,false,true,1,true",
+    );
+    check(
+        "history.scrollRestoration = 'manual'; let was = history.scrollRestoration; history.scrollRestoration = 'no'; was + history.scrollRestoration",
+        "manualmanual",
+    );
+    check(
+        "/^\\d\\d\\/\\d\\d\\/\\d{4} \\d\\d:\\d\\d:\\d\\d$/.test(document.lastModified)",
+        "true",
+    );
+}
+
+#[test]
+fn a_signal_follows_others() {
+    check(
+        "let a = new AbortController, b = new AbortController; let s = AbortSignal.any([a.signal, b.signal]); let said = ''; \
+         s.onabort = () => said += s.reason; b.abort('b'); a.abort('a'); said + s.aborted + AbortSignal.any([a.signal]).reason",
+        "btruea",
+    );
+}
+
+#[test]
+fn elements_say_how_they_are_asked_for() {
+    check(
+        "let i = new Image; let l = document.createElement('link'); let s = document.createElement('script'); i.crossOrigin = 'x'; \
+         i.fetchPriority = 'HIGH'; l.as = 'Script'; s.referrerPolicy = 'no-referrer'; \
+         [i.crossOrigin, i.fetchPriority, i.decoding, l.as, l.crossOrigin, s.referrerPolicy, s.getAttribute('referrerpolicy')].join()",
+        "anonymous,high,auto,script,,no-referrer,no-referrer",
+    );
+}
+
+#[test]
+fn a_page_checks_what_is_filled_in() {
+    let mut p = Page::new("<form id=f><input id=i list=d><datalist id=d></datalist></form>");
+    let js = "var said = ''; i.oninvalid = e => said += 'i' + e.cancelable; let was = f.checkValidity() + ' ' + i.validity.valid; \
+              i.setCustomValidity('No.'); [was, f.checkValidity(), i.reportValidity(), i.validity.customError, i.validationMessage, \
+              i.willValidate, i.list.id, said].join()";
+    assert_eq!(
+        p.run(js),
+        "true true,false,false,true,No.,true,d,itrueitrue"
+    );
+    assert_eq!(p.run("i.setCustomValidity(''); f.checkValidity()"), "true");
+    // Before it is in the page.
+    let js = "let n = document.createElement('input'); n.required = true; let r = [n.checkValidity(), n.validity.valueMissing]; \
+              n.value = 'x'; r.push(n.checkValidity()); r.join()";
+    assert_eq!(p.run(js), "false,true,true");
+}
+
+#[test]
+fn text_is_put_in_the_place_of_other_text() {
+    check(
+        "let a = document.createElement('textarea'); x.append(a); a.value = 'one two'; a.setRangeText('1', 0, 3); let r = a.value; \
+         a.setRangeText('three', 2, 5, 'select'); r + '|' + a.value + '|' + a.selectionStart + a.selectionEnd",
+        "1 two|1 three|27",
+    );
+}
+
+#[test]
+fn a_page_writes_to_the_console_and_nobody_minds() {
+    let mut p = Page::new("<p id=x>");
+    let js = "let {log, error} = console; log('a', 1, null, [1], {b: 2}, () => 1); error(new TypeError('no')); \
+              console.assert(true, 'x'); console.assert(false, 'y'); console.group(); console.time(); console.table([{a: 1}]); \
+              console.count('c'); console.dir(document); typeof console.groupEnd()";
+    assert_eq!(p.run(js), "undefined");
+    let said = p.host.console();
+    assert_eq!(said[0], "log: a 1 null […] {…} function");
+    assert!(said[1].starts_with("error: TypeError: no"), "{}", said[1]);
+    assert_eq!(said[2..], ["assert: y", "group:"]);
+    p.run("for (let i = 0; i < 300; i++) console.log('x'.repeat(5000)); ''");
+    let said = p.host.console();
+    assert_eq!((said.len(), said[0].len()), (100, 500));
+}
