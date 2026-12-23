@@ -38,6 +38,7 @@ mod headers;
 #[rustfmt::skip]
 pub(crate) mod host;
 mod html;
+mod intl;
 mod modules;
 mod node;
 mod observe;
@@ -585,6 +586,9 @@ pub(crate) struct Page {
     pub sights: sight::Sights,
     pub timeline: timing::Timeline,
     pub fonts: fonts::Fonts,
+    pub intl: intl::Intl,
+    /// What the objects of its classes have in common.
+    pub intl_protos: HashMap<&'static str, u64>,
     /// `history.scrollRestoration`.
     pub keeps_scroll: host::ScrollRestoration,
     pub custom: custom::Registry,
@@ -689,6 +693,8 @@ impl Page {
             sights: sight::Sights::default(),
             timeline: timing::Timeline::default(),
             fonts: fonts::Fonts::default(),
+            intl: intl::Intl::default(),
+            intl_protos: HashMap::new(),
             keeps_scroll: host::ScrollRestoration::Auto,
             followers: HashMap::new(),
             custom: custom::Registry::default(),
@@ -908,6 +914,7 @@ impl ScriptHost for Page {
         self.sheets.held(held);
         self.timeline.held(held);
         self.fonts.held(held);
+        self.intl_protos.values().for_each(|id| held(*id));
         things::value_held(&self.history_state, held);
         self.states.iter().for_each(|s| things::value_held(s, held));
         self.fetches.values().for_each(|f| f.held(held));

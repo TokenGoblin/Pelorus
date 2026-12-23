@@ -206,6 +206,7 @@ impl Host {
         let gone = global.delete_property_or_throw(bare, &mut self.context);
         gone.map_err(to_error)?;
         boa::install(&mut self.context, Rc::clone(&page)).map_err(to_error)?;
+        super::intl::install(&mut self.context, &page).map_err(to_error)?;
         // Before a script can put others in their place.
         let ctx = &mut self.context;
         let json = ctx.intrinsics().objects().json();

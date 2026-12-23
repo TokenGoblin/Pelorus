@@ -1953,9 +1953,15 @@ ones that sites miss most first:
   speaks of cookies only.
 - `indexedDB`, `navigator.storage` and the Cache API are not there. A lone surrogate in a
   name or a value becomes U+FFFD.
+- **`Intl` is in English only** (ADR 066), has no `Segmenter` and no `DurationFormat`, and
+  a page's clock is UTC. For the owner: a switch for the time zone, and more languages.
+- Form validity (`px_script::dom::validity`): `pattern` is not looked at, and a control
+  that is not in the page is only asked whether it is empty.
+- `performance` says nothing of what was fetched, nor when anything was drawn. A
+  `FontFace` that script makes says it has loaded before it is here.
 - **Answers are not read while they arrive** (ADR 060): no `ReadableStream`, no
   `EventSource`, no `WebSocket`, and progress is told once. `URL.createObjectURL` is not
-  there, nor is `sendBeacon`; `keepalive` ends with its page.
+  there; `keepalive`, and what `sendBeacon` says, ends with its page.
 - A site cannot be let into the reader's own network (ADR 061); a switch for one site
   belongs with those for trackers and scripts.
 - Nothing is kept from one request to the next (there is no HTTP cache), so `cache` only
@@ -1973,8 +1979,7 @@ ones that sites miss most first:
 - **The whole page is laid out and styled again** whenever anything asks after a change.
   Step 13.
 - **There is no switch for scripts,** for one site or for all.
-- `getSelection`, `setTimeout` with text, form validity
-  (`checkValidity`), `beforeinput` and `:hover` do nothing or are not there. `alert`,
+- `getSelection`, `setTimeout` with text, `beforeinput` and `:hover` do nothing or are not there. `alert`,
   `confirm` and `prompt` show nothing.
 - `MutationObserver` is not told of what the parser adds, and has no transient observers.
 - A cookie that another tab, or the answer to another request, sets is seen by a page's

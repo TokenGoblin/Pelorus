@@ -20,6 +20,7 @@
 
 pub mod clock;
 mod dom;
+mod intl;
 pub mod queue;
 mod runtime;
 pub mod watch;
@@ -141,6 +142,11 @@ struct Hooks {
 }
 
 impl HostHooks for Hooks {
+    /// UTC for everybody: where the reader is would tell them from others (ADR 066).
+    fn local_timezone_offset_seconds(&self, _: i64) -> i32 {
+        0
+    }
+
     fn max_buffer_size(&self, _context: &mut Context) -> u64 {
         self.max_buffer_bytes
     }
