@@ -8,9 +8,9 @@ use std::process::ExitCode;
 
 use px_ipc::gpu::Bounded;
 use px_ipc::page::{
-    CookieText, Fetch, FetchCredentials, FetchMode, FetchRedirect, FetchReferrer, FrameNo,
-    FrameSaid, FromPage, Inside, ItemText, Keep, LongText, Need, NeedId, PageId, Placed, Raw,
-    ShortText, Store, ToPage, UrlText, Whom,
+    CookieText, Fetch, FetchCache, FetchCredentials, FetchMode, FetchRedirect, FetchReferrer,
+    FrameNo, FrameSaid, FromPage, Inside, ItemText, Keep, LongText, Need, NeedId, PageId, Placed,
+    Raw, ShortText, Store, ToPage, UrlText, Whom,
 };
 use px_ipc::{Channel, FrameId, IpcError, Request, Response};
 
@@ -107,6 +107,7 @@ fn act<R: std::io::Read, W: std::io::Write>(
                     policy: ShortText::truncated("unsafe-url".to_string()),
                     integrity: ShortText::truncated(String::new()),
                     watched: false,
+                    cache: FetchCache::OnlyIfCached,
                 })),
             })?;
             c.send(&FromPage::Keep {

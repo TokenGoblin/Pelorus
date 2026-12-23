@@ -79,7 +79,7 @@ use host::{DOMTokenList, Element, Event, EventTarget, rt};
 use things::{Thing, Things};
 
 pub use events::{Fired, Member};
-pub use fetch::{Answer, AnswerKind, Asked, Redirect, Referrer};
+pub use fetch::{Answer, AnswerKind, Asked, Cached, Redirect, Referrer};
 pub use framed::Whom;
 pub use modules::{How, Import};
 pub(crate) use modules::{Loader, Modules};

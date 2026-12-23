@@ -27,13 +27,13 @@ use px_css::font_face::{FontDisplay, FontFaceDecl, FontSource};
 use px_css::import::import_urls;
 use px_dom::{Arena, Node, NodeId, Pause, Reader};
 use px_ipc::page::{
-    Base, Fetch, FetchCredentials, FetchMode, FetchRedirect, FetchReferrer, FromPage, Head,
-    HeaderLines, Need, NeedId, Opening, PageId, Raw, ReadAs, Seen, ShortText, Shown, UrlText,
+    Base, Fetch, FetchCache, FetchCredentials, FetchMode, FetchRedirect, FetchReferrer, FromPage,
+    Head, HeaderLines, Need, NeedId, Opening, PageId, Raw, ReadAs, Seen, ShortText, Shown, UrlText,
     Within,
 };
 use px_layout::fontset::build_page_fonts;
 use px_script::{
-    Answer, AnswerKind, Asked, Fired, Host, Import, Redirect, Referrer, ScriptKind, Target,
+    Answer, AnswerKind, Asked, Cached, Fired, Host, Import, Redirect, Referrer, ScriptKind, Target,
     kind_of_script,
 };
 use px_websec::cors::{CredentialsMode, RequestMode};
@@ -386,6 +386,14 @@ fn need_of(asked: Asked) -> Option<Fetch> {
         policy: ShortText::truncated(asked.policy.map_or("", |p| p.as_str()).to_owned()),
         integrity: ShortText::new(asked.integrity).ok()?,
         watched: asked.watched,
+        cache: match asked.cache {
+            Cached::Default => FetchCache::Default,
+            Cached::NoStore => FetchCache::NoStore,
+            Cached::Reload => FetchCache::Reload,
+            Cached::NoCache => FetchCache::NoCache,
+            Cached::ForceCache => FetchCache::ForceCache,
+            Cached::OnlyIfCached => FetchCache::OnlyIfCached,
+        },
     })
 }
 

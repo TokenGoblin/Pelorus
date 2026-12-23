@@ -88,9 +88,10 @@ use px_websec::origin::{self as wsorigin, Origin as WOrigin, Url as WUrl};
 use px_websec::referrer::{self, ReferrerPolicy};
 use px_websec::{coop, frame, mixed, sri};
 
+use crate::cache::{Cache, CacheMode, Found, Manner};
 use crate::coding;
 use crate::cookie::{Asker, Cookie, Jar};
-use crate::fetch::{FetchError, RequestSpec};
+use crate::fetch::{FetchError, RequestSpec, Response};
 use crate::hsts::PreloadList;
 use crate::partition::{Origin as NetOrigin, PartitionKey};
 use crate::place::Place;
@@ -343,6 +344,8 @@ pub struct FetchContext {
     pub cancel: Option<Cancel>,
     /// For a navigation: who may take the answer to save it.
     pub taker: Option<Arc<dyn Taker>>,
+    /// Whether what the site was answered before will do.
+    pub cache: CacheMode,
 }
 
 impl std::fmt::Debug for dyn Taker {
@@ -437,6 +440,7 @@ impl FetchContext {
             referrer: None,
             cancel: None,
             taker: None,
+            cache: CacheMode::Default,
         })
     }
 }
@@ -642,6 +646,8 @@ impl FetchOutcome {
 pub struct State {
     preflight_cache: Mutex<cors::PreflightCache>,
     jar: Mutex<Jar>,
+    /// What was fetched before.
+    cache: Mutex<Cache>,
     keep: Mutex<Option<Arc<dyn Keep>>>,
     /// Taken only by who holds the jar.
     kept: Mutex<Kept>,
@@ -696,6 +702,7 @@ impl State {
         Self {
             preflight_cache: Mutex::new(cors::PreflightCache::new()),
             jar: Mutex::new(Jar::new()),
+            cache: Mutex::default(),
             keep: Mutex::default(),
             kept: Mutex::default(),
             saving: Mutex::default(),
@@ -733,6 +740,13 @@ impl State {
         (!b.spared.contains(site)).then(|| Arc::clone(known))
     }
 
+    /// How many answers are put away, and how many bytes they take.
+    #[must_use]
+    pub fn cached(&self) -> (usize, usize) {
+        let c = held(&self.cache);
+        (c.len(), c.bytes())
+    }
+
     /// Have cookies kept by `keep` from one session to the next, those that are here
     /// already included (ADR 054). With `None` nothing is kept from here on and every
     /// cookie is forgotten now.
@@ -752,6 +766,8 @@ impl State {
             }
         } else {
             *jar = Jar::new();
+            // A validator tells a server who it is as well as a cookie does.
+            held(&self.cache).clear();
         }
         *held(&self.keep) = keep;
     }
@@ -1315,7 +1331,11 @@ impl<'a> SecureFetcher<'a> {
                 by: Arc::clone(by),
             });
         }
-        let response = match self.state.connections.request(&key, &spec, self.preload) {
+        let manner = Manner {
+            shared: taint == Tainting::Cors,
+            known: send_credentials,
+        };
+        let response = match self.answer(ctx, &key, &spec, manner) {
             Ok(r) => r,
             Err(e) => {
                 out.error = Some(e);
@@ -1424,6 +1444,55 @@ impl<'a> SecureFetcher<'a> {
         // Response-side checks on the final response, which are about the body
         // the server meant and not the form it travelled in.
         self.finish(ctx, &creq, taint, cresp, response.body, out)
+    }
+
+    /// The answer to `spec`: one that is here already, if it will do, or else the
+    /// server's.
+    fn answer(
+        &self,
+        ctx: &FetchContext,
+        key: &PartitionKey,
+        spec: &RequestSpec,
+        manner: Manner,
+    ) -> Result<Response, FetchError> {
+        let ask = |s: &RequestSpec| self.state.connections.request(key, s, self.preload);
+        let page = ctx.destination.is_navigation();
+        // Bound here so that the cache is free again before the request goes out.
+        let found = held(&self.state.cache).find(key, spec, manner, ctx.cache, page);
+        let question = match found {
+            Found::Good(r) => return Ok(r),
+            _ if ctx.cache == CacheMode::OnlyIfCached => return Err(FetchError::NotHere),
+            Found::Nothing => None,
+            Found::Ask(q) => Some(q),
+        };
+        let response = if let Some(question) = question {
+            let mut asking = spec.clone();
+            asking.headers.extend(question);
+            let answer = ask(&asking)?;
+            if answer.head.status == 304 {
+                let old = held(&self.state.cache).still(key, spec, manner, &answer.head);
+                if let Some(mut old) = old {
+                    // What it says to the reader's browser it says now.
+                    let said = answer.head.headers.into_iter();
+                    let said = said.filter(|h| h.name == "set-cookie");
+                    old.head.headers.extend(said);
+                    return Ok(old);
+                }
+                ask(spec)?
+            } else {
+                answer
+            }
+        } else {
+            ask(spec)?
+        };
+        let mut cache = held(&self.state.cache);
+        if matches!(spec.method.as_str(), "GET" | "HEAD" | "OPTIONS") {
+            cache.put(key, spec, manner, ctx.cache, &response);
+        } else if (200..400).contains(&response.head.status) {
+            cache.changed(key, spec);
+        }
+        drop(cache);
+        Ok(response)
     }
 
     /// Where a request comes from, as the cookies of the site it goes to see it.

@@ -139,6 +139,7 @@ fn form(from: &Document, url: &str, body: &str) -> Ask {
         from: Some(Arc::clone(&from.source)),
         form: true,
         taker: None,
+        anew: false,
     }
 }
 

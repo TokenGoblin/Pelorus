@@ -17,7 +17,7 @@ use url::Url;
 
 use super::blob::{Blob, progress};
 use super::events::{self, Fired};
-use super::fetch::{Answer, Asked, By, Redirect, Referrer};
+use super::fetch::{Answer, Asked, By, Cached, Redirect, Referrer};
 use super::headers::{Guard, Header, HeaderList, kind_and_charset, token, trimmed};
 use super::host::{self, XMLHttpRequestResponseType as Kind, rt};
 use super::things::Thing;
@@ -218,6 +218,7 @@ fn prepare(p: &mut Page, this: H<host::XMLHttpRequest>, body: Option<XhrBody>) -
         policy: None,
         integrity: String::new(),
         watched,
+        cache: Cached::Default,
     })
 }
 

@@ -18,11 +18,11 @@ use std::sync::mpsc::{Receiver, Sender};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use px_ipc::page::{
-    Fetch, FetchCredentials, FetchMode, FetchRedirect, FetchReferrer, Head, HeaderLines, Need,
-    NeedId, ReadAs, Seen, Shown, UrlText,
+    Fetch, FetchCache, FetchCredentials, FetchMode, FetchRedirect, FetchReferrer, Head,
+    HeaderLines, Need, NeedId, ReadAs, Seen, Shown, UrlText,
 };
 use px_net::browse::{
-    self, Ask, Fetched, LoadError, Loader, RedirectMode, Referrer, ScriptAs, ScriptAsk,
+    self, Ask, CacheMode, Fetched, LoadError, Loader, RedirectMode, Referrer, ScriptAs, ScriptAsk,
     ScriptFetch, Source, WebSession,
 };
 use px_net::disposition::{Disposition, file_name};
@@ -571,6 +571,14 @@ fn asked(f: &Fetch) -> ScriptFetch<'_> {
         referrer_policy: ReferrerPolicy::from_token(f.policy.as_str()),
         integrity: f.integrity.as_str(),
         watched: f.watched,
+        cache: match f.cache {
+            FetchCache::Default => CacheMode::Default,
+            FetchCache::NoStore => CacheMode::NoStore,
+            FetchCache::Reload => CacheMode::Reload,
+            FetchCache::NoCache => CacheMode::NoCache,
+            FetchCache::ForceCache => CacheMode::ForceCache,
+            FetchCache::OnlyIfCached => CacheMode::OnlyIfCached,
+        },
     }
 }
 

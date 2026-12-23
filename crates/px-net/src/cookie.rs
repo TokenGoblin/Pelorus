@@ -541,7 +541,7 @@ fn unix_now() -> i64 {
 /// A cookie date (RFC 6265 5.1.1), in seconds since 1970: the one algorithm that reads
 /// every form servers send, by looking for a time, a day, a month and a year among
 /// the words and ignoring the rest, time zone included.
-fn parse_date(text: &str) -> Option<i64> {
+pub(crate) fn parse_date(text: &str) -> Option<i64> {
     let delimiter =
         |b: u8| matches!(b, 0x09 | 0x20..=0x2F | 0x3B..=0x40 | 0x5B..=0x60 | 0x7B..=0x7E);
     let (mut time, mut day, mut month, mut year) = (None, None, None, None);

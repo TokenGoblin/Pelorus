@@ -56,6 +56,8 @@ pub enum FetchError {
     Save(std::io::Error),
     /// It is nearer to the reader than the page that asks for it may reach (ADR 061).
     TooNear,
+    /// It was to come from what is here already, and is not here.
+    NotHere,
     /// The load was stopped before the answer was complete.
     Cancelled,
     /// The host is on the HSTS preload list and the origin is plaintext.
@@ -79,6 +81,7 @@ impl std::fmt::Display for FetchError {
             Self::Reader(why) => write!(f, "{why}"),
             Self::BadRequest(detail) => write!(f, "cannot build the request: {detail}"),
             Self::TooNear => write!(f, "nearer to the reader than this page may reach"),
+            Self::NotHere => write!(f, "not here"),
             Self::Cancelled => write!(f, "stopped"),
             Self::PlaintextToPreloadedHost => write!(
                 f,
