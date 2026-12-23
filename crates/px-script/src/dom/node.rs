@@ -546,7 +546,8 @@ impl Page {
 
     /// The address that addresses in this document are from.
     pub fn base(&self) -> Option<url::Url> {
-        let own = url::Url::parse(&self.address).ok()?;
+        let own = self.fallback.as_ref().unwrap_or(&self.address);
+        let own = url::Url::parse(own).ok()?;
         let base = {
             let arena = self.arena.borrow();
             arena

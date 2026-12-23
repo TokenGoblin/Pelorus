@@ -79,11 +79,11 @@ impl Shell {
             }
             self.sync();
         }
-        let Some(doc) = self.active_doc_id() else {
+        let (Some(top), Some(doc)) = (self.active_doc_id(), self.focused_id()) else {
             return;
         };
         if is_page {
-            self.page_input(doc, ev);
+            self.page_input(top, doc, ev);
         } else if matches!(ev, Event::Pointer(p) if matches!(p.kind, PointerKind::Down(_))) {
             self.tell_input(doc, Input::Elsewhere);
         }
@@ -96,19 +96,21 @@ impl Shell {
         }
     }
 
-    fn tell_input(&mut self, doc: DocId, input: Input) {
+    pub(super) fn tell_input(&mut self, doc: DocId, input: Input) {
         let page = doc.page();
         self.pages.tell(ToPage::Input { page, input });
     }
 
-    fn tell_pointer(&mut self, doc: DocId, kind: Pointer, at: Point, mods: Modifiers) {
+    pub(super) fn tell_pointer(&mut self, doc: DocId, kind: Pointer, at: Point, mods: Modifiers) {
         let v = self.view();
-        let at = (at.x - v.x, at.y - v.y);
+        let corner = self.corner_of(doc);
+        let at = (at.x - v.x - corner.0, at.y - v.y - corner.1);
         self.tell_input(doc, Input::Pointer(kind, at, mods_of(mods)));
     }
 
-    /// An event that is the page's.
-    fn page_input(&mut self, doc: DocId, ev: &Event) {
+    /// An event that is a page's: what is typed goes to `doc`, and what the pointer does to
+    /// what it is over in `top`.
+    fn page_input(&mut self, top: DocId, doc: DocId, ev: &Event) {
         match ev {
             Event::Key(k) => {
                 let k = *k;
@@ -148,26 +150,27 @@ impl Shell {
                     return;
                 }
                 let at = (w.pos.x - v.x, w.pos.y - v.y);
-                self.tell_input(doc, Input::Wheel(at, (w.dx, w.dy), mods_of(w.mods)));
+                let mods = mods_of(w.mods);
+                self.wheel_at = Some((at, mods));
+                let (doc, at) = self.page_at(top, at);
+                self.turn_wheel(doc, at, (w.dx, w.dy), mods);
             }
             Event::Pointer(p) => {
                 let inside = p.kind != PointerKind::Leave && self.chrome.is_page_point(p.pos);
                 if !inside {
-                    if std::mem::take(&mut self.over) {
-                        self.tell_pointer(doc, Pointer::Leave, p.pos, p.mods);
-                        self.point_as_page();
-                    }
+                    self.is_over(None, p.pos);
                     return;
                 }
-                if !std::mem::replace(&mut self.over, true) {
-                    self.point_as_page();
-                }
+                let v = self.view();
+                let (doc, _) = self.page_at(top, (p.pos.x - v.x, p.pos.y - v.y));
+                self.is_over(Some(doc), p.pos);
                 match p.kind {
                     PointerKind::Move => {
                         self.tell_pointer(doc, Pointer::Move, p.pos, p.mods);
                     }
                     PointerKind::Down(Button::Primary) => {
                         self.held = Some(doc);
+                        self.focus_on(doc);
                         self.tell_pointer(doc, Pointer::Down, p.pos, p.mods);
                     }
                     _ => {}

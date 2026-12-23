@@ -16,13 +16,13 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::Duration;
 
 use px_ipc::page::{Head, Need, NeedId};
-use px_net::browse::Ask;
+use px_net::browse::{Ask, Source};
 use px_net::transport::Cancel;
 use px_store::downloads::Part;
 
 use crate::arrive::Arrived;
 use crate::saving::Saving;
-use crate::web::{Net, Want};
+use crate::web::{Net, Want, Wants};
 
 /// Something a load has to say.
 pub enum Step {
@@ -96,6 +96,27 @@ impl Loads {
     /// Fetch what `ask` asks for on a thread of its own. The number returned names the
     /// load in [`Loads::finished`].
     pub fn start(&mut self, ask: Ask, cancel: &Cancel) -> u64 {
+        let url = ask.url.clone();
+        let work = move |net: &Net, stop: &Cancel, tell: &Tell, asked: &Wants| {
+            net.serve(&ask, stop, tell, asked);
+        };
+        self.begin(&url, cancel, work)
+    }
+
+    /// Answer for the document `source`, whose page is here already.
+    pub fn stand_in(&mut self, source: Arc<Source>, cancel: &Cancel) -> u64 {
+        let work = move |net: &Net, stop: &Cancel, tell: &Tell, asked: &Wants| {
+            net.stand_in(&source, stop, tell, asked);
+        };
+        self.begin("", cancel, work)
+    }
+
+    fn begin(
+        &mut self,
+        url: &str,
+        cancel: &Cancel,
+        work: impl FnOnce(&Net, &Cancel, &Tell, &Wants) + Send + 'static,
+    ) -> u64 {
         // A page that sets a cookie and then goes somewhere goes there with it.
         for id in self.setting.clone() {
             self.finish_setting(id);
@@ -111,19 +132,18 @@ impl Loads {
         self.open.insert(id, open);
         let (net, out) = (Arc::clone(&self.net), self.out.clone());
         let stop = cancel.clone();
-        let url = ask.url.clone();
         let work = move || {
             let tell: Tell = Arc::new(move |step| {
                 // An error here means that the window is gone.
                 let _ = out.send((id, step));
             });
-            net.serve(&ask, &stop, &tell, &asked);
+            work(&net, &stop, &tell, &asked);
         };
         let started = std::thread::Builder::new()
             .name("load".to_string())
             .spawn(work);
         if started.is_err() {
-            let page = crate::web::failed(&url, "The computer has no room for another page.");
+            let page = crate::web::failed(url, "The computer has no room for another page.");
             let _ = self.out.send((id, Step::Page(page)));
         }
         id

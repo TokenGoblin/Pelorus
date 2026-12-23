@@ -19,6 +19,7 @@ pub mod frame;
 pub mod mixed;
 pub mod names;
 pub mod origin;
+pub mod parcel;
 pub mod reference;
 pub mod referrer;
 pub mod sri;

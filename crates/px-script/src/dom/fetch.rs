@@ -335,7 +335,10 @@ impl Page {
         let Some(url) = self.resolve_url(says) else {
             return wrong("that referrer is not an address");
         };
-        let own = Url::parse(&self.address).is_ok_and(|a| a.origin() == url.origin());
+        let own = self
+            .origin
+            .as_ref()
+            .is_some_and(|o| *o == url::quirks::origin(&url));
         if url.scheme() == "about" && url.path() == "client" || !own {
             return Ok(Referrer::Page);
         }

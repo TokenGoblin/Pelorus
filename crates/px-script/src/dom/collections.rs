@@ -12,6 +12,9 @@ use super::node::length;
 use super::things::{Thing, Which};
 use super::{H, Key, Kind, Page, R, dom, from_key, key, on};
 
+/// What a name on a window can be of.
+type Named = host::FramedWindowOrElementOrHTMLCollection;
+
 impl Which {
     pub fn classes(names: &str) -> Which {
         Which::Class(words(names))
@@ -236,15 +239,20 @@ impl Page {
 
     /// What a name is for that nothing else on the window has: an element with that `id`,
     /// or one of some kinds with that `name` (HTML, "named access on the Window object").
-    pub fn named_on_window(&mut self, name: &str) -> R<Option<host::ElementOrHTMLCollection>> {
+    pub fn named_on_window(&mut self, name: &str) -> R<Option<Named>> {
         if self.names.as_ref().is_none_or(|n| n.0 != self.version) {
             let mut names: HashMap<String, Vec<NodeId>> = HashMap::new();
             let arena = self.arena.borrow();
+            let mut frames = 0usize;
             for id in arena.descendants(arena.document()) {
                 let Some(n) = arena.get(id) else {
                     continue;
                 };
-                let by_name = is(n, &["embed", "form", "img", "object"]);
+                let by_name = is(n, &["embed", "form", "iframe", "img", "object"]);
+                if n.is_html("iframe") {
+                    names.entry(frames.to_string()).or_default().push(id);
+                    frames += 1;
+                }
                 let own = n.attribute("id");
                 let given = n.attribute("name").filter(|g| by_name && Some(*g) != own);
                 for w in [own, given].into_iter().flatten().filter(|w| !w.is_empty()) {
@@ -255,13 +263,25 @@ impl Page {
             self.names = Some((self.version, names));
         }
         let found = self.names.as_ref().and_then(|n| n.1.get(name));
+        let framed = |n: &&NodeId| {
+            self.arena
+                .borrow()
+                .get(**n)
+                .is_some_and(|n| n.is_html("iframe"))
+        };
+        let by_id = |n: &NodeId| self.arena.borrow().attribute(*n, "id") == Some(name);
+        // A frame that has the name comes before anything else, by its window.
+        let frame = found.and_then(|f| f.iter().filter(framed).find(|n| !by_id(n)).copied());
+        if let Some(w) = frame.and_then(|f| self.window_in(f)) {
+            return Ok(Some(Named::FramedWindow(w)));
+        }
         Ok(match found.map(Vec::as_slice) {
             None | Some([]) => None,
-            Some([one]) => Some(host::ElementOrHTMLCollection::Element(on(*one))),
+            Some([one]) => Some(Named::Element(on(*one))),
             Some(_) => {
                 let which = Which::OnWindow(name.to_owned());
                 let list = self.live(self.document_node(), which, false);
-                Some(host::ElementOrHTMLCollection::HTMLCollection(list))
+                Some(Named::HTMLCollection(list))
             }
         })
     }

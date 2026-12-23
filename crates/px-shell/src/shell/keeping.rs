@@ -21,8 +21,8 @@ const MOST: usize = 64 << 20;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Keeper {
     tab: TabId,
-    /// The origin of the page at the top of the tab. There are no frames, so it is the
-    /// page's own.
+    /// The origin of the page at the top of the tab, which is its own unless it is in a
+    /// frame.
     top: String,
     origin: String,
 }
@@ -118,13 +118,15 @@ impl Kept {
 impl Shell {
     /// Give a page what its scripts have kept.
     pub(super) fn give_kept(&mut self, doc: DocId, need: NeedId) {
+        let of = |d: DocId| self.docs.get(&d)?.from.as_ref()?.origin();
+        let (top, origin) = (of(self.root_of(doc)), of(doc));
         let Some(d) = self.docs.get_mut(&doc) else {
             return;
         };
-        let origin = d.from.as_ref().and_then(|s| s.origin());
-        d.keeper = origin.map(|origin| Keeper {
+        // One in a sandbox keeps nothing, and neither does what is in it.
+        d.keeper = top.zip(origin).map(|(top, origin)| Keeper {
             tab: d.tab,
-            top: origin.clone(),
+            top,
             origin,
         });
         let all = d.keeper.as_ref().map(|who| self.kept.of(who));

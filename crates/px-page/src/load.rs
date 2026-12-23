@@ -29,6 +29,7 @@ use px_dom::{Arena, Node, NodeId, Pause, Reader};
 use px_ipc::page::{
     Base, Fetch, FetchCredentials, FetchMode, FetchRedirect, FetchReferrer, FromPage, Head,
     HeaderLines, Need, NeedId, Opening, PageId, Raw, ReadAs, Seen, ShortText, Shown, UrlText,
+    Within,
 };
 use px_layout::fontset::build_page_fonts;
 use px_script::{
@@ -46,7 +47,7 @@ use crate::images;
 use crate::live::Live;
 use crate::page::{self, Document, inline_sheet, sheets_of, stylesheet_href, title_of};
 use crate::policy::Rules;
-use crate::run::{Means, Scripts};
+use crate::run::{Means, Place, Scripts};
 
 /// The longest stylesheet.
 pub const MAX_SHEET_BYTES: usize = 2 << 20;
@@ -208,6 +209,10 @@ pub struct Load {
     scripting: bool,
     /// Where it is.
     pub(crate) address: String,
+    /// The origin of its scripts.
+    origin: Option<String>,
+    /// What it is told of the page around it, when it is in a frame.
+    pub(crate) within: Option<Within>,
     body: Vec<u8>,
     stage: Stage,
     /// The reader wants no more of it.
@@ -428,6 +433,8 @@ impl Load {
             policy,
             scripting,
             address,
+            origin: opening.origin.map(|o| o.into_string()),
+            within: opening.within,
             body: Vec::new(),
             stage: Stage::Body,
             stopped: false,
@@ -766,6 +773,13 @@ impl Load {
         live.res.images.insert(key, image);
     }
 
+    /// See whether it is whole now.
+    pub(crate) fn go_on(&mut self, cx: &mut Around<'_>) {
+        if self.stage >= Stage::Rest {
+            self.advance(cx);
+        }
+    }
+
     /// Go on as far as that is possible without what is still on its way.
     fn advance(&mut self, cx: &mut Around<'_>) {
         loop {
@@ -809,7 +823,8 @@ impl Load {
                     // What scripts wait for is nothing the page waits for.
                     let waits =
                         self.is_waiting(|w| !matches!(w, What::Data(..) | What::Module(..)));
-                    if due || waits || self.ask_for_fonts(cx) {
+                    let frames = cx.live.frames_old || cx.live.frames.are_awaited();
+                    if due || waits || self.ask_for_fonts(cx) || frames && !self.stopped {
                         self.tell_of_pictures(cx);
                         return;
                     }
@@ -1146,7 +1161,19 @@ impl Load {
 
     fn begin_scripts(&mut self, cx: &mut Around<'_>) {
         if cx.scripts.is_none() && !self.stopped {
-            *cx.scripts = Scripts::new(cx.live, &self.address, "UTF-8", cx.means);
+            let written = self.within.as_ref().is_some_and(|w| w.written);
+            let place = Place {
+                // One that is written in another has only what that is relative to.
+                address: if written {
+                    "about:srcdoc"
+                } else {
+                    &self.address
+                },
+                base: written.then_some(&self.address),
+                origin: self.origin.as_ref(),
+                within: self.within.as_ref(),
+            };
+            *cx.scripts = Scripts::new(cx.live, &place, "UTF-8", cx.means);
             cx.live.asked = cx.scripts.is_some();
         }
     }

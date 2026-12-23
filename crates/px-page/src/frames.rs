@@ -1,0 +1,284 @@
+//! The frames of a page (HTML, "iframe").
+//!
+//! What is in a frame is another page, in another process unless it is of the same origin,
+//! and this one never sees it. It says which frames there are, what each is to have in it
+//! and where they are; the window does the rest. So a page knows of a frame that it is
+//! there, and once that something came, whatever it was.
+
+use std::collections::{BTreeMap, HashMap};
+
+use px_dom::{Arena, NodeId};
+use px_ipc::gpu::Bounded;
+use px_ipc::page::{
+    FrameNo, FrameSaid, FromPage, Inside, LongText, MAX_CHUNK_BYTES, MAX_COVERS, MAX_FRAMES,
+    PageId, Pixels, Placed, Raw, ShortText, UrlText,
+};
+use px_paint::frame::{Area, Layer, Shown};
+use px_script::{Fired, Target};
+use px_websec::reference::resolve;
+
+use crate::live::{Live, P};
+use crate::view::View;
+
+/// One of them.
+struct Nested {
+    node: NodeId,
+    said: FrameSaid,
+    /// It waits until it is nearly in sight (`loading=lazy`).
+    lazy: bool,
+    /// What is in it came, or nothing will.
+    there: bool,
+}
+
+/// See the module documentation.
+#[derive(Default)]
+pub(crate) struct Frames {
+    next: u32,
+    all: BTreeMap<FrameNo, Nested>,
+    /// Where the window was told that they are, and what is over them.
+    places: Vec<Placed>,
+    over: HashMap<FrameNo, Layer>,
+}
+
+impl Frames {
+    /// Whether the page is not all there because of one.
+    pub fn are_awaited(&self) -> bool {
+        self.all.values().any(|n| !n.there && !n.lazy)
+    }
+
+    pub fn number_of(&self, node: NodeId) -> Option<FrameNo> {
+        let found = self.all.iter().find(|(_, n)| n.node == node);
+        found.map(|(no, _)| *no)
+    }
+
+    pub fn node_of(&self, no: FrameNo) -> Option<NodeId> {
+        self.all.get(&no).map(|n| n.node)
+    }
+
+    /// The one that goes by a name.
+    pub fn named(&self, name: &str) -> Option<FrameNo> {
+        let is = |n: &Nested| n.said.name.as_str() == name;
+        let found = self.all.iter().find(|(_, n)| !name.is_empty() && is(n));
+        found.map(|(no, _)| *no)
+    }
+}
+
+/// What the markup says of a frame.
+fn said_of(arena: &Arena, node: NodeId, base: Option<&str>) -> FrameSaid {
+    let attr = |n: &str| arena.attribute(node, n);
+    let short = |n: &str| ShortText::truncated(attr(n).unwrap_or_default().to_owned());
+    let address = || {
+        let src = attr("src")?.trim();
+        // Everything else has nothing that could be loaded into it.
+        let url = resolve(base?, src).filter(|_| !src.is_empty())?;
+        let web = url.starts_with("http:") || url.starts_with("https:");
+        UrlText::new(url).ok().filter(|_| web)
+    };
+    let inside = match attr("srcdoc") {
+        Some(text) => LongText::new(text.to_owned()).map_or(Inside::Nothing, Inside::Written),
+        None => address().map_or(Inside::Nothing, Inside::Address),
+    };
+    FrameSaid {
+        inside,
+        sandbox: attr("sandbox").map(|_| short("sandbox")),
+        policy: short("referrerpolicy"),
+        name: short("name"),
+    }
+}
+
+impl Live {
+    /// See which frames there are now, and say what is another than before. Those that have
+    /// nothing in them are there at once: they are returned, to be told so.
+    pub fn renew_frames(&mut self, page: PageId, out: &mut Vec<FromPage>) -> Vec<NodeId> {
+        if !std::mem::take(&mut self.frames_old) {
+            return Vec::new();
+        }
+        let Some(doc) = &self.doc else {
+            return Vec::new();
+        };
+        let arena = doc.arena.borrow();
+        let now: Vec<NodeId> = arena
+            .with_shadows(arena.document())
+            .filter(|n| arena.get(*n).is_some_and(|n| n.is_html("iframe")))
+            .take(MAX_FRAMES)
+            .collect();
+        let frames = &mut self.frames;
+        frames.all.retain(|frame, n| {
+            let stays = now.contains(&n.node);
+            if !stays {
+                out.push(FromPage::Unframe {
+                    page,
+                    frame: *frame,
+                });
+            }
+            stays
+        });
+        let mut told = Vec::new();
+        for node in now {
+            let said = said_of(&arena, node, self.res.base.as_deref());
+            let lazy = arena.attribute(node, "loading");
+            let lazy = lazy.is_some_and(|l| l.eq_ignore_ascii_case("lazy"));
+            let nothing = said.inside == Inside::Nothing;
+            let no = match frames.number_of(node) {
+                Some(no) => no,
+                None => {
+                    frames.next = frames.next.wrapping_add(1);
+                    FrameNo(frames.next)
+                }
+            };
+            let had = frames.all.get(&no);
+            if let Some(had) = had
+                && had.said.inside == said.inside
+            {
+                if let Some(n) = frames.all.get_mut(&no) {
+                    n.said = said;
+                }
+                continue;
+            }
+            if nothing {
+                told.push(node);
+            }
+            let ask = if nothing { had.is_some() } else { !lazy };
+            if ask {
+                out.push(FromPage::Frame {
+                    page,
+                    frame: no,
+                    said: Box::new(said.clone()),
+                });
+            }
+            frames.all.insert(
+                no,
+                Nested {
+                    node,
+                    said,
+                    lazy: lazy && !nothing,
+                    there: nothing,
+                },
+            );
+        }
+        told
+    }
+}
+
+/// Whole pixels, as they are said.
+fn pixels_of(a: Area) -> Pixels {
+    let edge = |n: i32| u16::try_from(n.max(0)).unwrap_or(u16::MAX);
+    (a.x, a.y, edge(a.w), edge(a.h))
+}
+
+/// Both, in whole pixels.
+fn both(a: Area, b: Area) -> Area {
+    let (x, y) = (a.x.max(b.x), a.y.max(b.y));
+    let end = |a: i32, w: i32| a.saturating_add(w);
+    Area {
+        x,
+        y,
+        w: end(a.x, a.w).min(end(b.x, b.w)).saturating_sub(x),
+        h: end(a.y, a.h).min(end(b.y, b.h)).saturating_sub(y),
+    }
+}
+
+/// A frame as it was drawn: where, what is over it, and what the pointer meets first.
+pub struct Framed {
+    pub shown: Shown,
+    pub over: Option<Layer>,
+    pub covers: Vec<Area>,
+}
+
+impl View {
+    /// See to the frames of the page as it is now.
+    pub(crate) fn see_to_frames(&mut self) {
+        for node in self.live.renew_frames(self.id, &mut self.out) {
+            self.with_scripts(|h| h.fire(Target::Node(node), &Fired::plain("load")));
+        }
+    }
+
+    /// Something came into a frame, or nothing will.
+    pub(crate) fn frame_came(&mut self, no: FrameNo) {
+        let Some(n) = self.live.frames.all.get_mut(&no) else {
+            return;
+        };
+        n.there = true;
+        let node = n.node;
+        self.with_scripts(|h| h.fire(Target::Node(node), &Fired::plain("load")));
+        self.loading(crate::load::Load::go_on);
+    }
+
+    /// Say where the frames are in the picture that is drawn now, and what is over them.
+    pub(crate) fn place_frames(&mut self, drawn: Vec<Framed>, view: P) {
+        let page = self.id;
+        let frames = &mut self.live.frames;
+        let mut places = Vec::new();
+        for f in drawn {
+            let Some(no) = frames.number_of(f.shown.node) else {
+                continue;
+            };
+            let area = f.shown.area;
+            let near = area.y < view.1.saturating_mul(2)
+                && area.y.saturating_add(area.h) > view.1.saturating_neg();
+            if near
+                && let Some(n) = frames.all.get_mut(&no)
+                && std::mem::take(&mut n.lazy)
+            {
+                self.out.push(FromPage::Frame {
+                    page,
+                    frame: no,
+                    said: Box::new(n.said.clone()),
+                });
+            }
+            let mut covers: Vec<Area> = f.covers;
+            covers.retain_mut(|c| {
+                *c = both(*c, f.shown.seen);
+                !c.is_empty()
+            });
+            // The smallest are left out when there are too many.
+            covers.sort_by_key(|c| std::cmp::Reverse(i64::from(c.w) * i64::from(c.h)));
+            let covers: Vec<Pixels> = covers.into_iter().map(pixels_of).take(MAX_COVERS).collect();
+            places.push(Placed {
+                frame: no,
+                area: pixels_of(area),
+                seen: pixels_of(f.shown.seen),
+                alpha: f.shown.alpha,
+                over: f.over.is_some(),
+                covers: f.shown.touchable.then(|| Bounded::truncated(covers)),
+            });
+            match f.over {
+                None => {
+                    frames.over.remove(&no);
+                }
+                Some(layer) if frames.over.get(&no) == Some(&layer) => {}
+                Some(layer) => {
+                    let row = layer.width as usize * 4;
+                    let most = (MAX_CHUNK_BYTES / row.max(1)).max(1) * row.max(1);
+                    for (i, part) in layer.pixels.chunks(most).enumerate() {
+                        let y = u16::try_from(i * most / row.max(1));
+                        if let (Ok(y), Ok(pixels)) = (y, Raw::new(part.to_vec())) {
+                            self.out.push(FromPage::Over {
+                                page,
+                                frame: no,
+                                y,
+                                pixels,
+                            });
+                        }
+                    }
+                    frames.over.insert(no, layer);
+                }
+            }
+        }
+        let known = &frames.all;
+        frames.over.retain(|no, _| known.contains_key(no));
+        if places != frames.places {
+            frames.places.clone_from(&places);
+            self.out.push(FromPage::Frames {
+                page,
+                places: Bounded::truncated(places),
+            });
+        }
+    }
+
+    /// The window knows of none of it any more: say it again with the next picture.
+    pub(crate) fn forget_places(&mut self) {
+        self.live.frames.places.clear();
+        self.live.frames.over.clear();
+    }
+}

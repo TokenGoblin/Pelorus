@@ -657,6 +657,22 @@ fn lay_out(
                             side.is_none() && !absolute,
                         )
                     });
+                    // What a percentage of the containing block's height is of.
+                    let basis = if absolute {
+                        // Of its containing block's padding box (§10.5), when that
+                        // is already known; `place_absolute` does the rest.
+                        tables
+                            .percent_basis
+                            .get(containing_block.index())
+                            .copied()
+                            .flatten()
+                            .map(|h| {
+                                let e = tables.edges.get(containing_block.index());
+                                h + e.map_or(Au(0), |e| e.padding.block_sum())
+                            })
+                    } else {
+                        tables.percent_basis.get(parent.index()).copied().flatten()
+                    };
                     // A replaced element with a picture (an `<img>`): its size
                     // comes from the picture and its attributes, not from the
                     // containing block (§10.3.2, §10.6.2; crate::replaced).
@@ -668,7 +684,7 @@ fn lay_out(
                         );
                         let hb = block_bounds(
                             &style,
-                            None,
+                            basis,
                             resolved.border.block_sum() + resolved.padding.block_sum(),
                         );
                         crate::replaced::used_size(&crate::replaced::Inputs {
@@ -676,7 +692,7 @@ fn lay_out(
                             node: n,
                             style: &style,
                             containing,
-                            containing_block: None,
+                            containing_block: basis,
                             surround: (
                                 resolved.border.inline_sum() + resolved.padding.inline_sum(),
                                 resolved.border.block_sum() + resolved.padding.block_sum(),
@@ -877,21 +893,6 @@ fn lay_out(
                         || flex.is_item(node)
                         || grid_item.is_some();
                     // A flex item's block size is the flex algorithm's to decide.
-                    let basis = if absolute {
-                        // Of its containing block's padding box (§10.5), when that
-                        // is already known; `place_absolute` does the rest.
-                        tables
-                            .percent_basis
-                            .get(containing_block.index())
-                            .copied()
-                            .flatten()
-                            .map(|h| {
-                                let e = tables.edges.get(containing_block.index());
-                                h + e.map_or(Au(0), |e| e.padding.block_sum())
-                            })
-                    } else {
-                        tables.percent_basis.get(parent.index()).copied().flatten()
-                    };
                     tables.outer_basis[fragment.index()] = basis;
                     if basis.is_none()
                         && depends_on_containing_height(&style)

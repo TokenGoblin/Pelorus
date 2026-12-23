@@ -10,7 +10,9 @@ use std::time::{Duration, Instant};
 use px_css::controls::Focus;
 use px_dom::form::Kind;
 use px_dom::{Node, NodeId};
-use px_ipc::page::{FromPage, Input, ItemText, Keep, Key, Mods, Pointer, Store, UrlText};
+use px_ipc::page::{
+    FromPage, Input, ItemText, Keep, Key, Mods, Pointer, Raw, ShortText, Store, UrlText, Whom,
+};
 use px_layout::scroll::Positions;
 use px_script::{Ask, Fired, Member, Target};
 use px_websec::reference::percent_decode;
@@ -18,6 +20,7 @@ use px_websec::storage;
 
 use crate::forms::News;
 use crate::live::P;
+use crate::page::{Link, common_target};
 use crate::view::View;
 
 /// Two presses this close in time and place are one that counts double.
@@ -165,6 +168,39 @@ impl View {
         }
     }
 
+    /// A window as the window knows it: a frame that it was not told of yet it is told of
+    /// first.
+    fn said_of(&mut self, whom: px_script::Whom) -> Option<Whom> {
+        use px_script::Whom as W;
+        Some(match whom {
+            W::Own => Whom::Own,
+            W::Around(n) => Whom::Around(n),
+            W::Known(n) => Whom::Known(n),
+            W::Beside => Whom::Beside,
+            W::Frame(node) => {
+                if self.live.frames_old {
+                    self.see_to_frames();
+                }
+                Whom::Frame(self.live.frames.number_of(node)?)
+            }
+        })
+    }
+
+    /// Another page has sent this one a message.
+    pub(crate) fn posted(&mut self, by: Whom, of: &str, data: &[u8]) {
+        use px_script::Whom as W;
+        let by = match by {
+            Whom::Own | Whom::Beside => W::Own,
+            Whom::Around(n) => W::Around(n),
+            Whom::Known(n) => W::Known(n),
+            Whom::Frame(no) => match self.live.frames.node_of(no) {
+                Some(node) => W::Frame(node),
+                None => return,
+            },
+        };
+        self.with_scripts(|h| h.posted(by, of, data));
+    }
+
     // -- what the scripts want done -------------------------------------------------
 
     /// Do what the scripts asked for, and what that leads to.
@@ -202,12 +238,36 @@ impl View {
             }
             Ask::Module(import) => self.loading(|l, cx| l.fetch_module(*import, cx)),
             Ask::Picture { node } => self.loading(|l, cx| l.picture_changed(node, cx)),
-            Ask::Go { address, replace } => {
-                if let Some(address) = to(address) {
+            Ask::Go {
+                address,
+                replace,
+                to: whom,
+            } => {
+                let whom = self.said_of(whom);
+                if let (Some(address), Some(whom)) = (to(address), whom) {
                     self.out.push(FromPage::Go {
                         page,
                         address,
                         replace,
+                        whom,
+                    });
+                }
+            }
+            Ask::Post {
+                to: whom,
+                meant_for,
+                data,
+            } => {
+                let data = Raw::new(data).ok();
+                let meant_for = ShortText::new(meant_for).ok();
+                if let (Some(whom), Some(data), Some(meant_for)) =
+                    (self.said_of(whom), data, meant_for)
+                {
+                    self.out.push(FromPage::Post {
+                        page,
+                        whom,
+                        meant_for,
+                        data,
                     });
                 }
             }
@@ -288,15 +348,21 @@ impl View {
     /// other means.
     pub(crate) fn activate(&mut self, node: NodeId, point: Option<P>) {
         let Some(doc) = &self.live.doc else { return };
-        let (href, label) = {
+        let (link, label) = {
             let arena = doc.arena.borrow();
             let Some(n) = arena.get(node) else { return };
             let link = n.is_html("a") || n.is_html("area");
-            let href = n.attribute("href").filter(|_| link).map(str::to_owned);
-            (href, n.is_html("label"))
+            let link = n.attribute("href").filter(|_| link).map(|href| Link {
+                href: href.to_owned(),
+                target: match n.attribute("target") {
+                    Some(t) => t.to_owned(),
+                    None => common_target(&arena),
+                },
+            });
+            (link, n.is_html("label"))
         };
-        if let Some(href) = href {
-            self.follow(href);
+        if let Some(link) = link {
+            self.follow(link);
             return;
         }
         let known = self.live.controls().map(|f| f.forms());

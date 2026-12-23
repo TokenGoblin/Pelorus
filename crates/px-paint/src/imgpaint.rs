@@ -80,6 +80,8 @@ pub struct ImageSet {
     /// pictures; they are here because they are the other thing whose content is not the
     /// page's.
     pub controls: BTreeMap<NodeId, Kind>,
+    /// The frames, whose pages somebody else draws ([`crate::frame`]).
+    pub frames: std::collections::BTreeSet<NodeId>,
     /// How large the page is shown, in percent of its own size: what a pixel of a picture
     /// is where nothing says how large the picture is. 0 is 100.
     pub zoom: u32,

@@ -14,6 +14,7 @@ use px_layout::scroll::Positions;
 use px_websec::reference::percent_decode;
 
 use crate::forms::{At, Filling};
+use crate::frames::Frames;
 use crate::load::cannot;
 use crate::page::{self, Document, Laid, Resources, Use};
 
@@ -72,6 +73,9 @@ pub(crate) struct Live {
     pub folded: Vec<NodeId>,
     /// How often it had been laid out when that was last looked at for what it needs.
     looked: u64,
+    /// Its frames, and whether they may be others than when they were last looked at.
+    pub frames: Frames,
+    pub frames_old: bool,
     /// The page could not be laid out, and says so.
     pub broken: bool,
 }
@@ -120,6 +124,7 @@ impl Live {
     pub fn changed(&mut self) {
         self.unread = true;
         self.changed = true;
+        self.frames_old = true;
         self.restyle();
     }
 
@@ -340,7 +345,13 @@ impl Live {
     /// The element or text of the document that is seen at a point.
     pub fn node_at(&self, point: P) -> Option<NodeId> {
         let laid = self.laid.as_ref()?;
-        laid.live(laid.node_at(point, &self.scroll, self.sight_size())?)
+        let hit = laid.node_at(point, &self.scroll, self.sight_size());
+        hit.and_then(|n| laid.live(n)).or_else(|| {
+            // Where nothing is it is the root (CSSOM View, "elementFromPoint").
+            let arena = self.doc.as_ref()?.arena.borrow();
+            let mut all = arena.children(arena.document())?.into_iter();
+            all.find(|n| arena.get(*n).is_some_and(|n| n.element_name().is_some()))
+        })
     }
 
     /// The nearest element at or around a node.

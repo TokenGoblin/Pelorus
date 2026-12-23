@@ -23,7 +23,7 @@ use px_ipc::page::{
 };
 use px_net::browse::{
     self, Ask, Fetched, LoadError, Loader, RedirectMode, Referrer, ScriptAs, ScriptAsk,
-    ScriptFetch, WebSession,
+    ScriptFetch, Source, WebSession,
 };
 use px_net::disposition::{Disposition, file_name};
 use px_net::save::Taker;
@@ -94,12 +94,7 @@ impl Net {
             tell(Step::Page(failed(&ask.url, &LoadError::Setup.reason())));
             return;
         };
-        let mut loader = session.loader();
-        loader.stop_with(cancel.clone());
-        #[cfg(feature = "testing")]
-        if let Some(addr) = self.connect_to {
-            loader.connect_to(addr);
-        }
+        let mut loader = self.loader(session, cancel);
         let step = self.navigate(&mut loader, ask, tell);
         session.save_cookies();
         let is_page = matches!(&step, Step::Page(a) if !a.failed);
@@ -108,6 +103,27 @@ impl Net {
             answer_wants(&loader, session, cancel, tell, wants);
             session.save_cookies();
         }
+    }
+
+    /// Answer for the document `source`, which was not fetched by itself, for as long as it
+    /// may need anything.
+    pub fn stand_in(&self, source: &Arc<Source>, cancel: &Cancel, tell: &Tell, wants: &Wants) {
+        if let Ok(session) = self.session.get_or_init(|| self.begin()) {
+            let mut loader = self.loader(session, cancel);
+            loader.stand_in(source);
+            answer_wants(&loader, session, cancel, tell, wants);
+            session.save_cookies();
+        }
+    }
+
+    fn loader<'a>(&self, session: &'a WebSession, cancel: &Cancel) -> Loader<'a> {
+        let mut loader = session.loader();
+        loader.stop_with(cancel.clone());
+        #[cfg(feature = "testing")]
+        if let Some(addr) = self.connect_to {
+            loader.connect_to(addr);
+        }
+        loader
     }
 
     /// Fetch the page at `url` and nothing around it, for tests.
@@ -278,7 +294,9 @@ impl Net {
     fn navigate(&self, loader: &mut Loader<'_>, ask: &Ask, tell: &Tell) -> Step {
         let url = ask.url.as_str();
         let begun = Arc::new(AtomicBool::new(false));
-        let basket = self.downloads.as_deref().map(|folder| {
+        // What is in a frame puts nothing in the reader's folder.
+        let folder = self.downloads.as_deref().filter(|_| ask.frame.is_none());
+        let basket = folder.map(|folder| {
             let from_safe = ask.from.as_ref().is_some_and(|f| f.is_secure());
             let (tell, begun) = (Arc::clone(tell), Arc::clone(&begun));
             Arc::new(Basket::new(folder, from_safe, move |saving| {
@@ -302,6 +320,11 @@ impl Net {
         }
         let doc = match doc {
             Ok(d) => d,
+            Err(LoadError::Tracker) if ask.frame.is_some() => {
+                // An empty frame, and not a note about it: it was nothing for the reader.
+                tell(Step::Tracker);
+                return Step::Nothing;
+            }
             Err(e) => return Step::Page(failed(url, &e.reason())),
         };
         let Some(shown) = shown_as(doc.content_type.as_deref()) else {

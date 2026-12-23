@@ -510,6 +510,16 @@ const ENCODINGS: &[&str] = &[
     "text/plain",
 ];
 const URLENCODED: &str = "application/x-www-form-urlencoded";
+const REFERRER_POLICIES: &[&str] = &[
+    "no-referrer",
+    "no-referrer-when-downgrade",
+    "same-origin",
+    "origin",
+    "strict-origin",
+    "origin-when-cross-origin",
+    "strict-origin-when-cross-origin",
+    "unsafe-url",
+];
 const LOADING: &[&str] = &["lazy", "eager"];
 
 fn whole(n: f64) -> i32 {
@@ -1112,7 +1122,8 @@ impl host::HTMLTitleElementHost for Page {
 impl host::HTMLBaseElementHost for Page {
     fn href(&mut self, this: H<host::HTMLBaseElement>) -> R<String> {
         let href = self.plain(this, "href")?;
-        let own = ::url::Url::parse(&self.address).ok();
+        let own = self.fallback.as_ref().unwrap_or(&self.address);
+        let own = ::url::Url::parse(own).ok();
         Ok(own
             .and_then(|o| o.join(&href).ok())
             .map_or(href, String::from))
@@ -1245,6 +1256,27 @@ impl host::HTMLIFrameElementHost for Page {
 
     fn set_loading(&mut self, this: H<host::HTMLIFrameElement>, value: String) -> R<()> {
         self.set_plain(this, "loading", &value)
+    }
+
+    fn referrer_policy(&mut self, this: H<host::HTMLIFrameElement>) -> R<String> {
+        self.choice(this, "referrerpolicy", REFERRER_POLICIES, "", "")
+    }
+
+    fn set_referrer_policy(&mut self, this: H<host::HTMLIFrameElement>, value: String) -> R<()> {
+        self.set_plain(this, "referrerpolicy", &value)
+    }
+
+    // What is in a frame is never this page's to look into (ADR 065).
+    fn content_document(&mut self, _: H<host::HTMLIFrameElement>) -> R<Option<H<host::Document>>> {
+        Ok(None)
+    }
+
+    fn content_window(
+        &mut self,
+        this: H<host::HTMLIFrameElement>,
+    ) -> R<Option<H<host::FramedWindow>>> {
+        let id = self.node(this)?;
+        Ok(self.window_in(id))
     }
 }
 

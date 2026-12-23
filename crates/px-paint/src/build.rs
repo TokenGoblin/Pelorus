@@ -104,6 +104,7 @@ use crate::display_list::{
     BorderSide, BorderStyle, Color, Corner, CornerShape, DisplayList, FontId, Item,
     PositionedGlyph, Rect, RoundedRect,
 };
+use crate::frame::FrameSlot;
 use crate::imgpaint::{self, ImageSet};
 use crate::scene::Scene;
 
@@ -499,6 +500,11 @@ fn emit_ops(
                     {
                         scene.inside(slot);
                     }
+                    if fragment.kind == FragmentKind::Block
+                        && let Some(slot) = frame_slot(tree, id, rect, &style, styles)
+                    {
+                        scene.frame(slot);
+                    }
                 }
             }
         }
@@ -506,6 +512,34 @@ fn emit_ops(
         add_hits(scene, tree, facts, *op, rect, styles);
     }
     set_clips(scene, tree, facts, &mut open, &[]);
+}
+
+/// Where the page in a frame goes, if that is what the box is.
+fn frame_slot(
+    tree: &FragmentTree,
+    id: FragmentId,
+    frame: Rect,
+    style: &PaintStyle,
+    styles: &Styles<'_, '_>,
+) -> Option<FrameSlot> {
+    let node = tree.get(id)?.node?;
+    if !styles.images.frames.contains(&node) {
+        return None;
+    }
+    let padding = px_css::image_style::replaced_style(styles.dom, node)?.padding;
+    let [bt, br, bb, bl] = border_widths(style);
+    let [pt, pr, pb, pl] = padding;
+    Some(FrameSlot {
+        node,
+        space: tree.scroll().space_of(id),
+        content: Rect {
+            x: frame.x + bl + pl,
+            y: frame.y + bt + pt,
+            width: (frame.width - bl - br - pl - pr).max(Au(0)),
+            height: (frame.height - bt - bb - pt - pb).max(Au(0)),
+        },
+        touchable: style.touchable,
+    })
 }
 
 /// The inside of a form control, if that is what the box is.

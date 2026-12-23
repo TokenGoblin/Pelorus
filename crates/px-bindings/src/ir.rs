@@ -283,6 +283,8 @@ pub struct InterfaceBinding {
     /// `[LegacyFactoryFunction]` of `X`: an interface object whose constructor
     /// makes an `X` and whose prototype object is that of `X`.
     pub factory_of: Option<String>,
+    /// `[LegacyNoInterfaceObject]`: the global object does not have it.
+    pub hidden: bool,
     pub ext_attrs: Vec<ExtAttr>,
 }
 
@@ -772,6 +774,7 @@ fn lower_container(
             Some(ExtAttrValue::Ident(s)) => Some(s.clone()),
             _ => None,
         },
+        hidden: find_ext(&c.ext_attrs, "LegacyNoInterfaceObject").is_some(),
         ext_attrs: c.ext_attrs.clone(),
     };
     // Overload groups: named operations sharing (static, special, name).

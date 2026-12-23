@@ -54,7 +54,7 @@ owns the window and the user's files is the one thing not to do on the way.
 | 11 | The DOM for scripts: the binding host, events, change the page and lay it out again (done, ADR 059; what is left is in `docs/backlog.md`) | XL |
 | 12 | `window`, timers, `fetch`, storage, history, observers, modules, custom elements, shadow trees, stylesheet objects, XPath, the HTML element interfaces (done, ADR 059 to 062; what is left is in `docs/backlog.md`) | XL |
 | 13 | Relayout of what changed instead of the whole page; script speed work in Boa | XL |
-| 14 | Frames, each other site in its own process | L |
+| 14 | ~~Frames, each other site in its own process~~ (done, ADR 065) | L |
 | 15 | WebP (done, ADR 063), then canvas; AVIF and video by decision | L |
 
 ### D. A product

@@ -1644,7 +1644,7 @@ pub struct MessageEventInit {
     /// `lastEventId`
     pub last_event_id: DOMString,
     /// `source`
-    pub source: ::std::option::Option<rt::Handle<Window>>,
+    pub source: ::std::option::Option<WindowOrFramedWindow>,
     /// `ports`
     pub ports: ::std::option::Option<rt::ObjectHandle>,
 }
@@ -4567,10 +4567,18 @@ impl rt::Upcast<EventTarget> for HTMLIFrameElement {}
 /// What the host implements for `HTMLIFrameElement`.
 #[allow(non_camel_case_types)]
 pub trait HTMLIFrameElementHost: HTMLElementHost {
+    /// Getter for `referrerPolicy`.
+    fn referrer_policy(&mut self, this: rt::Handle<HTMLIFrameElement>) -> rt::HostResult<DOMString>;
+    /// Setter for `referrerPolicy`.
+    fn set_referrer_policy(&mut self, this: rt::Handle<HTMLIFrameElement>, value: DOMString) -> rt::HostResult<()>;
     /// Getter for `loading`.
     fn loading(&mut self, this: rt::Handle<HTMLIFrameElement>) -> rt::HostResult<DOMString>;
     /// Setter for `loading`.
     fn set_loading(&mut self, this: rt::Handle<HTMLIFrameElement>, value: DOMString) -> rt::HostResult<()>;
+    /// Getter for `contentDocument`.
+    fn content_document(&mut self, this: rt::Handle<HTMLIFrameElement>) -> rt::HostResult<::std::option::Option<rt::Handle<Document>>>;
+    /// Getter for `contentWindow`.
+    fn content_window(&mut self, this: rt::Handle<HTMLIFrameElement>) -> rt::HostResult<::std::option::Option<rt::Handle<FramedWindow>>>;
 }
 
 /// Interface `HTMLEmbedElement`, exposed in Window.
@@ -5567,14 +5575,16 @@ pub trait WindowHost: EventTargetHost {
     fn closed(&mut self, this: rt::Handle<Window>) -> rt::HostResult<bool>;
     /// Getter for `length`.
     fn length(&mut self, this: rt::Handle<Window>) -> rt::HostResult<u32>;
-    /// Getter for `top`. [LegacyUnforgeable]
-    fn top(&mut self, this: rt::Handle<Window>) -> rt::HostResult<::std::option::Option<rt::Handle<Window>>>;
-    /// Getter for `parent`.
-    fn parent(&mut self, this: rt::Handle<Window>) -> rt::HostResult<::std::option::Option<rt::Handle<Window>>>;
     /// Getter for `navigator`.
     fn navigator(&mut self, this: rt::Handle<Window>) -> rt::HostResult<rt::Handle<Navigator>>;
     /// Getter for `clientInformation`.
     fn client_information(&mut self, this: rt::Handle<Window>) -> rt::HostResult<rt::Handle<Navigator>>;
+    /// Getter for `top`. [LegacyUnforgeable]
+    fn top(&mut self, this: rt::Handle<Window>) -> rt::HostResult<::std::option::Option<WindowOrFramedWindow>>;
+    /// Getter for `parent`.
+    fn parent(&mut self, this: rt::Handle<Window>) -> rt::HostResult<::std::option::Option<WindowOrFramedWindow>>;
+    /// Getter for `frameElement`.
+    fn frame_element(&mut self, this: rt::Handle<Window>) -> rt::HostResult<::std::option::Option<rt::Handle<Element>>>;
     /// Getter for `frames`.
     fn frames(&mut self, this: rt::Handle<Window>) -> rt::HostResult<rt::Handle<Window>>;
     /// Getter for `screen`. [SameObject]: return the same object each time
@@ -5634,13 +5644,13 @@ pub trait WindowHost: EventTargetHost {
     /// Operation.
     fn prompt(&mut self, this: rt::Handle<Window>, message: DOMString, default: DOMString) -> rt::HostResult<::std::option::Option<DOMString>>;
     /// Special operation: getter.
-    fn anonymous_getter(&mut self, this: rt::Handle<Window>, name: DOMString) -> rt::HostResult<::std::option::Option<ElementOrHTMLCollection>>;
+    fn anonymous_getter(&mut self, this: rt::Handle<Window>, name: DOMString) -> rt::HostResult<::std::option::Option<FramedWindowOrElementOrHTMLCollection>>;
     /// Operation.
     fn stop(&mut self, this: rt::Handle<Window>) -> rt::HostResult<()>;
     /// Operation.
     fn print(&mut self, this: rt::Handle<Window>) -> rt::HostResult<()>;
     /// Operation.
-    fn open(&mut self, this: rt::Handle<Window>, url: USVString, target: DOMString, features: DOMString) -> rt::HostResult<::std::option::Option<rt::Handle<Window>>>;
+    fn open(&mut self, this: rt::Handle<Window>, url: USVString, target: DOMString, features: DOMString) -> rt::HostResult<::std::option::Option<WindowOrFramedWindow>>;
     /// Operation. [NewObject]: returns a fresh object.
     fn match_media(&mut self, this: rt::Handle<Window>, query: DOMString) -> rt::HostResult<rt::Handle<MediaQueryList>>;
     /// Operation.
@@ -6537,6 +6547,62 @@ pub trait CSSKeyframeRuleHost: CSSRuleHost {
     fn style(&mut self, this: rt::Handle<CSSKeyframeRule>) -> rt::HostResult<rt::Handle<CSSStyleDeclaration>>;
 }
 
+/// Interface `FramedWindow`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum FramedWindow {}
+impl FramedWindow {
+    pub const NAME: &'static str = "FramedWindow";
+}
+
+/// What the host implements for `FramedWindow`.
+#[allow(non_camel_case_types)]
+pub trait FramedWindowHost {
+    /// Getter for `window`.
+    fn window(&mut self, this: rt::Handle<FramedWindow>) -> rt::HostResult<rt::Handle<FramedWindow>>;
+    /// Getter for `self`.
+    fn self_(&mut self, this: rt::Handle<FramedWindow>) -> rt::HostResult<rt::Handle<FramedWindow>>;
+    /// Getter for `frames`.
+    fn frames(&mut self, this: rt::Handle<FramedWindow>) -> rt::HostResult<rt::Handle<FramedWindow>>;
+    /// Getter for `top`.
+    fn top(&mut self, this: rt::Handle<FramedWindow>) -> rt::HostResult<::std::option::Option<WindowOrFramedWindow>>;
+    /// Getter for `parent`.
+    fn parent(&mut self, this: rt::Handle<FramedWindow>) -> rt::HostResult<::std::option::Option<WindowOrFramedWindow>>;
+    /// Getter for `opener`.
+    fn opener(&mut self, this: rt::Handle<FramedWindow>) -> rt::HostResult<::std::option::Option<rt::Handle<FramedWindow>>>;
+    /// Getter for `closed`.
+    fn closed(&mut self, this: rt::Handle<FramedWindow>) -> rt::HostResult<bool>;
+    /// Getter for `length`.
+    fn length(&mut self, this: rt::Handle<FramedWindow>) -> rt::HostResult<u32>;
+    /// Getter for `location`.
+    fn location(&mut self, this: rt::Handle<FramedWindow>) -> rt::HostResult<rt::Handle<FramedLocation>>;
+    /// Getter for `document`.
+    fn document(&mut self, this: rt::Handle<FramedWindow>) -> rt::HostResult<rt::Handle<Document>>;
+    /// Operation.
+    fn close(&mut self, this: rt::Handle<FramedWindow>) -> rt::HostResult<()>;
+    /// Operation.
+    fn focus(&mut self, this: rt::Handle<FramedWindow>) -> rt::HostResult<()>;
+    /// Operation.
+    fn blur(&mut self, this: rt::Handle<FramedWindow>) -> rt::HostResult<()>;
+}
+
+/// Interface `FramedLocation`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum FramedLocation {}
+impl FramedLocation {
+    pub const NAME: &'static str = "FramedLocation";
+}
+
+/// What the host implements for `FramedLocation`.
+#[allow(non_camel_case_types)]
+pub trait FramedLocationHost {
+    /// Getter for `href`.
+    fn href(&mut self, this: rt::Handle<FramedLocation>) -> rt::HostResult<USVString>;
+    /// Setter for `href`.
+    fn set_href(&mut self, this: rt::Handle<FramedLocation>, value: USVString) -> rt::HostResult<()>;
+    /// Operation.
+    fn replace(&mut self, this: rt::Handle<FramedLocation>, url: USVString) -> rt::HostResult<()>;
+}
+
 /// Interface `PointerEvent`, exposed in Window.
 #[allow(non_camel_case_types)]
 pub enum PointerEvent {}
@@ -6973,14 +7039,6 @@ pub enum ElementOrDocument {
 /// Flattened IDL union.
 #[allow(non_camel_case_types)]
 #[derive(Debug, Clone, PartialEq)]
-pub enum ElementOrHTMLCollection {
-    Element(rt::Handle<Element>),
-    HTMLCollection(rt::Handle<HTMLCollection>),
-}
-
-/// Flattened IDL union.
-#[allow(non_camel_case_types)]
-#[derive(Debug, Clone, PartialEq)]
 pub enum EventListenerOptionsOrBoolean {
     EventListenerOptions(EventListenerOptions),
     Boolean(bool),
@@ -7000,6 +7058,15 @@ pub enum EventOrDomString {
 pub enum FileOrUsvString {
     File(rt::Handle<File>),
     UsvString(USVString),
+}
+
+/// Flattened IDL union.
+#[allow(non_camel_case_types)]
+#[derive(Debug, Clone, PartialEq)]
+pub enum FramedWindowOrElementOrHTMLCollection {
+    FramedWindow(rt::Handle<FramedWindow>),
+    Element(rt::Handle<Element>),
+    HTMLCollection(rt::Handle<HTMLCollection>),
 }
 
 /// Flattened IDL union.
@@ -7065,6 +7132,14 @@ pub enum SequenceOfSequenceOfUsvStringOrRecordOfUsvStringOrUsvString {
     SequenceOfSequenceOfUsvString(::std::vec::Vec<::std::vec::Vec<USVString>>),
     RecordOfUsvString(::std::vec::Vec<(USVString, USVString)>),
     UsvString(USVString),
+}
+
+/// Flattened IDL union.
+#[allow(non_camel_case_types)]
+#[derive(Debug, Clone, PartialEq)]
+pub enum WindowOrFramedWindow {
+    Window(rt::Handle<Window>),
+    FramedWindow(rt::Handle<FramedWindow>),
 }
 
 /// Flattened IDL union.

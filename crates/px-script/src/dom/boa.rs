@@ -1596,6 +1596,8 @@ pub static INTERFACES: &[Interface] = &[
     Interface { name: "Event", chain: &["Event"] },
     Interface { name: "EventTarget", chain: &["EventTarget"] },
     Interface { name: "FormData", chain: &["FormData"] },
+    Interface { name: "FramedLocation", chain: &["FramedLocation"] },
+    Interface { name: "FramedWindow", chain: &["FramedWindow"] },
     Interface { name: "HTMLCollection", chain: &["HTMLCollection"] },
     Interface { name: "Headers", chain: &["Headers"] },
     Interface { name: "History", chain: &["History"] },
@@ -1772,7 +1774,7 @@ pub static UNSUPPORTED: &[&str] = &[
 
 /// Everything the glue needs from the embedder: all the host traits, what
 /// runs script, and the questions a handle cannot answer for itself.
-pub trait ScriptHost: AbortControllerHost + AbstractRangeHost + BlobHost + CSSHost + CSSRuleHost + CSSRuleListHost + CSSStyleDeclarationHost + CryptoHost + CustomElementRegistryHost + DOMImplementationHost + DOMParserHost + DOMRectListHost + DOMRectReadOnlyHost + DOMStringMapHost + DOMTokenListHost + EventHost + EventTargetHost + FormDataHost + HTMLCollectionHost + HeadersHost + HistoryHost + IdleDeadlineHost + IntersectionObserverHost + IntersectionObserverEntryHost + LocationHost + MediaListHost + MessageChannelHost + MutationObserverHost + MutationRecordHost + NamedNodeMapHost + NavigatorHost + NodeIteratorHost + NodeListHost + RequestHost + ResizeObserverHost + ResizeObserverEntryHost + ResizeObserverSizeHost + ResponseHost + ScreenHost + StorageHost + StyleSheetHost + StyleSheetListHost + TextDecoderHost + TextEncoderHost + TreeWalkerHost + URLHost + URLSearchParamsHost + XMLSerializerHost + XPathEvaluatorHost + XPathExpressionHost + XPathResultHost + AbortSignalHost + BeforeUnloadEventHost + CSSFontFaceRuleHost + CSSGroupingRuleHost + CSSImportRuleHost + CSSKeyframeRuleHost + CSSKeyframesRuleHost + CSSNamespaceRuleHost + CSSNestedDeclarationsHost + CSSStyleSheetHost + CustomEventHost + DOMRectHost + ErrorEventHost + FileHost + FileReaderHost + HTMLFormControlsCollectionHost + HTMLOptionsCollectionHost + HashChangeEventHost + MediaQueryListHost + MediaQueryListEventHost + MessageEventHost + MessagePortHost + NodeHost + NodeRangeHost + PageTransitionEventHost + PopStateEventHost + ProgressEventHost + PromiseRejectionEventHost + RadioNodeListHost + StorageEventHost + SubmitEventHost + UIEventHost + WindowHost + XMLHttpRequestEventTargetHost + AttrHost + CSSConditionRuleHost + CSSLayerBlockRuleHost + CSSStartingStyleRuleHost + CSSStyleRuleHost + CharacterDataHost + CompositionEventHost + DocumentHost + DocumentFragmentHost + DocumentTypeHost + ElementHost + FocusEventHost + InputEventHost + KeyboardEventHost + MouseEventHost + RangeHost + XMLHttpRequestHost + XMLHttpRequestUploadHost + CSSContainerRuleHost + CSSMediaRuleHost + CSSSupportsRuleHost + CommentHost + HTMLElementHost + MathMLElementHost + PointerEventHost + ProcessingInstructionHost + SVGElementHost + ShadowRootHost + TextHost + WheelEventHost + XMLDocumentHost + CDATASectionHost + HTMLAnchorElementHost + HTMLAreaElementHost + HTMLBRElementHost + HTMLBaseElementHost + HTMLBodyElementHost + HTMLButtonElementHost + HTMLCanvasElementHost + HTMLDListElementHost + HTMLDataElementHost + HTMLDataListElementHost + HTMLDetailsElementHost + HTMLDialogElementHost + HTMLDirectoryElementHost + HTMLDivElementHost + HTMLEmbedElementHost + HTMLFieldSetElementHost + HTMLFontElementHost + HTMLFormElementHost + HTMLHRElementHost + HTMLHeadElementHost + HTMLHeadingElementHost + HTMLHtmlElementHost + HTMLIFrameElementHost + HTMLImageElementHost + HTMLInputElementHost + HTMLLIElementHost + HTMLLabelElementHost + HTMLLegendElementHost + HTMLLinkElementHost + HTMLMapElementHost + HTMLMediaElementHost + HTMLMenuElementHost + HTMLMetaElementHost + HTMLMeterElementHost + HTMLModElementHost + HTMLOListElementHost + HTMLObjectElementHost + HTMLOptGroupElementHost + HTMLOptionElementHost + HTMLOutputElementHost + HTMLParagraphElementHost + HTMLParamElementHost + HTMLPictureElementHost + HTMLPreElementHost + HTMLProgressElementHost + HTMLQuoteElementHost + HTMLScriptElementHost + HTMLSelectElementHost + HTMLSlotElementHost + HTMLSourceElementHost + HTMLSpanElementHost + HTMLStyleElementHost + HTMLTableCaptionElementHost + HTMLTableCellElementHost + HTMLTableColElementHost + HTMLTableElementHost + HTMLTableRowElementHost + HTMLTableSectionElementHost + HTMLTemplateElementHost + HTMLTextAreaElementHost + HTMLTimeElementHost + HTMLTitleElementHost + HTMLUListElementHost + HTMLUnknownElementHost + HTMLAudioElementHost + HTMLVideoElementHost + AudioHost + ImageHost + OptionHost + Sized + 'static {
+pub trait ScriptHost: AbortControllerHost + AbstractRangeHost + BlobHost + CSSHost + CSSRuleHost + CSSRuleListHost + CSSStyleDeclarationHost + CryptoHost + CustomElementRegistryHost + DOMImplementationHost + DOMParserHost + DOMRectListHost + DOMRectReadOnlyHost + DOMStringMapHost + DOMTokenListHost + EventHost + EventTargetHost + FormDataHost + FramedLocationHost + FramedWindowHost + HTMLCollectionHost + HeadersHost + HistoryHost + IdleDeadlineHost + IntersectionObserverHost + IntersectionObserverEntryHost + LocationHost + MediaListHost + MessageChannelHost + MutationObserverHost + MutationRecordHost + NamedNodeMapHost + NavigatorHost + NodeIteratorHost + NodeListHost + RequestHost + ResizeObserverHost + ResizeObserverEntryHost + ResizeObserverSizeHost + ResponseHost + ScreenHost + StorageHost + StyleSheetHost + StyleSheetListHost + TextDecoderHost + TextEncoderHost + TreeWalkerHost + URLHost + URLSearchParamsHost + XMLSerializerHost + XPathEvaluatorHost + XPathExpressionHost + XPathResultHost + AbortSignalHost + BeforeUnloadEventHost + CSSFontFaceRuleHost + CSSGroupingRuleHost + CSSImportRuleHost + CSSKeyframeRuleHost + CSSKeyframesRuleHost + CSSNamespaceRuleHost + CSSNestedDeclarationsHost + CSSStyleSheetHost + CustomEventHost + DOMRectHost + ErrorEventHost + FileHost + FileReaderHost + HTMLFormControlsCollectionHost + HTMLOptionsCollectionHost + HashChangeEventHost + MediaQueryListHost + MediaQueryListEventHost + MessageEventHost + MessagePortHost + NodeHost + NodeRangeHost + PageTransitionEventHost + PopStateEventHost + ProgressEventHost + PromiseRejectionEventHost + RadioNodeListHost + StorageEventHost + SubmitEventHost + UIEventHost + WindowHost + XMLHttpRequestEventTargetHost + AttrHost + CSSConditionRuleHost + CSSLayerBlockRuleHost + CSSStartingStyleRuleHost + CSSStyleRuleHost + CharacterDataHost + CompositionEventHost + DocumentHost + DocumentFragmentHost + DocumentTypeHost + ElementHost + FocusEventHost + InputEventHost + KeyboardEventHost + MouseEventHost + RangeHost + XMLHttpRequestHost + XMLHttpRequestUploadHost + CSSContainerRuleHost + CSSMediaRuleHost + CSSSupportsRuleHost + CommentHost + HTMLElementHost + MathMLElementHost + PointerEventHost + ProcessingInstructionHost + SVGElementHost + ShadowRootHost + TextHost + WheelEventHost + XMLDocumentHost + CDATASectionHost + HTMLAnchorElementHost + HTMLAreaElementHost + HTMLBRElementHost + HTMLBaseElementHost + HTMLBodyElementHost + HTMLButtonElementHost + HTMLCanvasElementHost + HTMLDListElementHost + HTMLDataElementHost + HTMLDataListElementHost + HTMLDetailsElementHost + HTMLDialogElementHost + HTMLDirectoryElementHost + HTMLDivElementHost + HTMLEmbedElementHost + HTMLFieldSetElementHost + HTMLFontElementHost + HTMLFormElementHost + HTMLHRElementHost + HTMLHeadElementHost + HTMLHeadingElementHost + HTMLHtmlElementHost + HTMLIFrameElementHost + HTMLImageElementHost + HTMLInputElementHost + HTMLLIElementHost + HTMLLabelElementHost + HTMLLegendElementHost + HTMLLinkElementHost + HTMLMapElementHost + HTMLMediaElementHost + HTMLMenuElementHost + HTMLMetaElementHost + HTMLMeterElementHost + HTMLModElementHost + HTMLOListElementHost + HTMLObjectElementHost + HTMLOptGroupElementHost + HTMLOptionElementHost + HTMLOutputElementHost + HTMLParagraphElementHost + HTMLParamElementHost + HTMLPictureElementHost + HTMLPreElementHost + HTMLProgressElementHost + HTMLQuoteElementHost + HTMLScriptElementHost + HTMLSelectElementHost + HTMLSlotElementHost + HTMLSourceElementHost + HTMLSpanElementHost + HTMLStyleElementHost + HTMLTableCaptionElementHost + HTMLTableCellElementHost + HTMLTableColElementHost + HTMLTableElementHost + HTMLTableRowElementHost + HTMLTableSectionElementHost + HTMLTemplateElementHost + HTMLTextAreaElementHost + HTMLTimeElementHost + HTMLTitleElementHost + HTMLUListElementHost + HTMLUnknownElementHost + HTMLAudioElementHost + HTMLVideoElementHost + AudioHost + ImageHost + OptionHost + Sized + 'static {
     /// The most derived interface of the object `index`/`generation`, when it
     /// is more specific than the static type of the place it was returned
     /// from (a `Node` that is an `Element`). It must name `static_interface`
@@ -1845,6 +1847,7 @@ pub trait ScriptHost: AbortControllerHost + AbstractRangeHost + BlobHost + CSSHo
     /// The supported property names of a `DOMStringMap`, which also say what it has.
     fn domstringmap_supported_names(&mut self, this: rt::Handle<DOMStringMap>) -> rt::HostResult<::std::vec::Vec<DOMString>>;
     fn eventtarget_dispatchevent(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<EventTarget>, event: rt::Handle<Event>) -> JsResult<bool>;
+    fn framedwindow_postmessage(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<FramedWindow>, message: JsValue, options: WindowPostMessageOptionsOrUsvString, transfer: ::std::vec::Vec<rt::ObjectHandle>) -> JsResult<()>;
     /// The supported property names of a `HTMLCollection`.
     fn htmlcollection_supported_names(&mut self, this: rt::Handle<HTMLCollection>) -> rt::HostResult<::std::vec::Vec<DOMString>>;
     fn history_pushstate(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<History>, data: JsValue, unused: DOMString, url: ::std::option::Option<USVString>) -> JsResult<()>;
@@ -2401,7 +2404,7 @@ fn dict_messageeventinit<H: ScriptHost>(ctx: &mut Context, v: &JsValue) -> JsRes
     let m2 = { let m = member(ctx, v, "lastEventId")?; if m.is_undefined() { ::std::string::String::from("") } else { conv_string((&m), ctx, false)? } };
     let m1 = { let m = member(ctx, v, "origin")?; if m.is_undefined() { ::std::string::String::from("") } else { conv_string((&m), ctx, false)? } };
     let m4 = { let m = member(ctx, v, "ports")?; if m.is_undefined() { None } else { Some(rt::ObjectHandle(keep_object(ctx, (&m))?)) } };
-    let m3 = { let m = member(ctx, v, "source")?; if m.is_undefined() { ::std::option::Option::None } else { if (&m).is_null_or_undefined() { None } else { Some(arg_handle::<H, Window>(ctx, (&m), Window::NAME)?) } } };
+    let m3 = { let m = member(ctx, v, "source")?; if m.is_undefined() { ::std::option::Option::None } else { if (&m).is_null_or_undefined() { None } else { Some(union_windoworframedwindow::<H>(ctx, (&m))?) } } };
     Ok(MessageEventInit {
         parent: p_parent,
         data: m0,
@@ -2417,7 +2420,7 @@ fn members_messageeventinit(d: MessageEventInit, out: &mut ::std::vec::Vec<(&'st
     let x = d.data; out.push(("data", x));
     let x = d.origin; out.push(("origin", rt::ScriptValue::String(x)));
     let x = d.last_event_id; out.push(("lastEventId", rt::ScriptValue::String(x)));
-    let x = d.source; out.push(("source", match x { None => rt::ScriptValue::Null, Some(y) => rt::ScriptValue::Platform(y.index(), y.generation(), Window::NAME) }));
+    let _ = d.source;
     if let Some(x) = d.ports { out.push(("ports", rt::ScriptValue::Object(x))); }
 }
 #[allow(dead_code)]
@@ -2859,6 +2862,13 @@ fn union_sequenceofsequenceofusvstringorrecordofusvstringorusvstring<H: ScriptHo
     if can_iterate(ctx, v)? { return Ok(SequenceOfSequenceOfUsvStringOrRecordOfUsvStringOrUsvString::SequenceOfSequenceOfUsvString({ let mut out = ::std::vec::Vec::new(); for item in iterate(ctx, v)? { out.push({ let mut out = ::std::vec::Vec::new(); for item in iterate(ctx, (&item))? { out.push(conv_string((&item), ctx, false)?); } out }); } out })); }
     if v.is_object() { return Ok(SequenceOfSequenceOfUsvStringOrRecordOfUsvStringOrUsvString::RecordOfUsvString({ let mut out = ::std::vec::Vec::new(); for (key, item) in entries_of(ctx, v)? { out.push((conv_string(&key, ctx, false)?, conv_string((&item), ctx, false)?)); } out })); }
     Ok(SequenceOfSequenceOfUsvStringOrRecordOfUsvStringOrUsvString::UsvString(conv_string(v, ctx, false)?))
+}
+#[allow(dead_code, unreachable_code)]
+fn union_windoworframedwindow<H: ScriptHost>(ctx: &mut Context, v: &JsValue) -> JsResult<WindowOrFramedWindow> {
+    let _ = &ctx;
+    if handle_of::<H>(ctx, v, Window::NAME)?.is_some() { return Ok(WindowOrFramedWindow::Window(arg_handle::<H, Window>(ctx, v, Window::NAME)?)); }
+    if handle_of::<H>(ctx, v, FramedWindow::NAME)?.is_some() { return Ok(WindowOrFramedWindow::FramedWindow(arg_handle::<H, FramedWindow>(ctx, v, FramedWindow::NAME)?)); }
+    Err(type_error("the value has none of the types asked for"))
 }
 #[allow(dead_code, unreachable_code)]
 fn union_windowpostmessageoptionsorusvstring<H: ScriptHost>(ctx: &mut Context, v: &JsValue) -> JsResult<WindowPostMessageOptionsOrUsvString> {
@@ -3757,6 +3767,137 @@ fn formdata_values<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Co
 fn formdata_for_each<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     let pairs = formdata_pairs::<H>(this, args, ctx)?;
     for_each_pair(ctx, this, &pairs, args)
+}
+fn framedlocation_get_href<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, FramedLocation>(ctx, this, FramedLocation::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as FramedLocationHost>::href(h, this))?;
+    let r = JsValue::from(JsString::from(r.as_str()));
+    Ok(r)
+}
+fn framedlocation_set_href<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, FramedLocation>(ctx, this, FramedLocation::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_string(v, ctx, false)? };
+    let r = with_host::<H, _>(ctx, |h| <H as FramedLocationHost>::set_href(h, this, a0))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn framedlocation_replace<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, FramedLocation>(ctx, this, FramedLocation::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_string(v, ctx, false)? };
+    let r = with_host::<H, _>(ctx, |h| <H as FramedLocationHost>::replace(h, this, a0))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn framedwindow_get_window<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, FramedWindow>(ctx, this, FramedWindow::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as FramedWindowHost>::window(h, this))?;
+    let r = wrap::<H, _>(ctx, FramedWindow::NAME, r)?;
+    Ok(r)
+}
+fn framedwindow_get_self<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, FramedWindow>(ctx, this, FramedWindow::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as FramedWindowHost>::self_(h, this))?;
+    let r = wrap::<H, _>(ctx, FramedWindow::NAME, r)?;
+    Ok(r)
+}
+fn framedwindow_get_frames<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, FramedWindow>(ctx, this, FramedWindow::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as FramedWindowHost>::frames(h, this))?;
+    let r = wrap::<H, _>(ctx, FramedWindow::NAME, r)?;
+    Ok(r)
+}
+fn framedwindow_get_top<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, FramedWindow>(ctx, this, FramedWindow::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as FramedWindowHost>::top(h, this))?;
+    let r = match r { None => JsValue::null(), Some(x0) => match x0 { WindowOrFramedWindow::Window(x1) => wrap::<H, _>(ctx, Window::NAME, x1)?, WindowOrFramedWindow::FramedWindow(x1) => wrap::<H, _>(ctx, FramedWindow::NAME, x1)?, } };
+    Ok(r)
+}
+fn framedwindow_get_parent<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, FramedWindow>(ctx, this, FramedWindow::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as FramedWindowHost>::parent(h, this))?;
+    let r = match r { None => JsValue::null(), Some(x0) => match x0 { WindowOrFramedWindow::Window(x1) => wrap::<H, _>(ctx, Window::NAME, x1)?, WindowOrFramedWindow::FramedWindow(x1) => wrap::<H, _>(ctx, FramedWindow::NAME, x1)?, } };
+    Ok(r)
+}
+fn framedwindow_get_opener<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, FramedWindow>(ctx, this, FramedWindow::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as FramedWindowHost>::opener(h, this))?;
+    let r = match r { None => JsValue::null(), Some(x0) => wrap::<H, _>(ctx, FramedWindow::NAME, x0)? };
+    Ok(r)
+}
+fn framedwindow_get_closed<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, FramedWindow>(ctx, this, FramedWindow::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as FramedWindowHost>::closed(h, this))?;
+    let r = JsValue::from(r);
+    Ok(r)
+}
+fn framedwindow_get_length<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, FramedWindow>(ctx, this, FramedWindow::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as FramedWindowHost>::length(h, this))?;
+    let r = JsValue::from(r as f64);
+    Ok(r)
+}
+fn framedwindow_get_location<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, FramedWindow>(ctx, this, FramedWindow::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as FramedWindowHost>::location(h, this))?;
+    let r = wrap::<H, _>(ctx, FramedLocation::NAME, r)?;
+    Ok(r)
+}
+fn framedwindow_get_document<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, FramedWindow>(ctx, this, FramedWindow::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as FramedWindowHost>::document(h, this))?;
+    let r = wrap::<H, _>(ctx, Document::NAME, r)?;
+    Ok(r)
+}
+fn framedwindow_postmessage<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, FramedWindow>(ctx, this, FramedWindow::NAME)?;
+    let a0 = args.get(0).cloned().unwrap_or_default();
+    let a1 = match args.get(1) { Some(v) if !v.is_undefined() => union_windowpostmessageoptionsorusvstring::<H>(ctx, v)?, _ => WindowPostMessageOptionsOrUsvString::WindowPostMessageOptions(::std::default::Default::default()) };
+    let a2 = match args.get(2) { Some(v) if !v.is_undefined() => { let mut out = ::std::vec::Vec::new(); for item in iterate(ctx, v)? { out.push(rt::ObjectHandle(keep_object(ctx, (&item))?)); } out }, _ => ::std::vec::Vec::new() };
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::framedwindow_postmessage(ctx, &host, this, a0, a1, a2)?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn framedwindow_close<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, FramedWindow>(ctx, this, FramedWindow::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as FramedWindowHost>::close(h, this))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn framedwindow_focus<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, FramedWindow>(ctx, this, FramedWindow::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as FramedWindowHost>::focus(h, this))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn framedwindow_blur<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, FramedWindow>(ctx, this, FramedWindow::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as FramedWindowHost>::blur(h, this))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
 }
 fn htmlcollection_get_length<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     let _ = args;
@@ -7144,20 +7285,6 @@ fn window_get_length<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut 
     let r = JsValue::from(r as f64);
     Ok(r)
 }
-fn window_get_top<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
-    let _ = args;
-    let this = this_handle::<H, Window>(ctx, this, Window::NAME)?;
-    let r = with_host::<H, _>(ctx, |h| <H as WindowHost>::top(h, this))?;
-    let r = match r { None => JsValue::null(), Some(x0) => wrap::<H, _>(ctx, Window::NAME, x0)? };
-    Ok(r)
-}
-fn window_get_parent<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
-    let _ = args;
-    let this = this_handle::<H, Window>(ctx, this, Window::NAME)?;
-    let r = with_host::<H, _>(ctx, |h| <H as WindowHost>::parent(h, this))?;
-    let r = match r { None => JsValue::null(), Some(x0) => wrap::<H, _>(ctx, Window::NAME, x0)? };
-    Ok(r)
-}
 fn window_get_navigator<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     let _ = args;
     let this = this_handle::<H, Window>(ctx, this, Window::NAME)?;
@@ -7170,6 +7297,27 @@ fn window_get_clientinformation<H: ScriptHost>(this: &JsValue, args: &[JsValue],
     let this = this_handle::<H, Window>(ctx, this, Window::NAME)?;
     let r = with_host::<H, _>(ctx, |h| <H as WindowHost>::client_information(h, this))?;
     let r = wrap::<H, _>(ctx, Navigator::NAME, r)?;
+    Ok(r)
+}
+fn window_get_top<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, Window>(ctx, this, Window::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as WindowHost>::top(h, this))?;
+    let r = match r { None => JsValue::null(), Some(x0) => match x0 { WindowOrFramedWindow::Window(x1) => wrap::<H, _>(ctx, Window::NAME, x1)?, WindowOrFramedWindow::FramedWindow(x1) => wrap::<H, _>(ctx, FramedWindow::NAME, x1)?, } };
+    Ok(r)
+}
+fn window_get_parent<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, Window>(ctx, this, Window::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as WindowHost>::parent(h, this))?;
+    let r = match r { None => JsValue::null(), Some(x0) => match x0 { WindowOrFramedWindow::Window(x1) => wrap::<H, _>(ctx, Window::NAME, x1)?, WindowOrFramedWindow::FramedWindow(x1) => wrap::<H, _>(ctx, FramedWindow::NAME, x1)?, } };
+    Ok(r)
+}
+fn window_get_frameelement<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, Window>(ctx, this, Window::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as WindowHost>::frame_element(h, this))?;
+    let r = match r { None => JsValue::null(), Some(x0) => wrap::<H, _>(ctx, Element::NAME, x0)? };
     Ok(r)
 }
 fn window_get_frames<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
@@ -7393,7 +7541,7 @@ fn window_named_getter<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mu
     let this = this_handle::<H, Window>(ctx, this, Window::NAME)?;
     let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_string(v, ctx, false)? };
     let r = with_host::<H, _>(ctx, |h| <H as WindowHost>::anonymous_getter(h, this, a0))?;
-    let r = match r { None => JsValue::null(), Some(x0) => match x0 { ElementOrHTMLCollection::Element(x1) => wrap::<H, _>(ctx, Element::NAME, x1)?, ElementOrHTMLCollection::HTMLCollection(x1) => wrap::<H, _>(ctx, HTMLCollection::NAME, x1)?, } };
+    let r = match r { None => JsValue::null(), Some(x0) => match x0 { FramedWindowOrElementOrHTMLCollection::FramedWindow(x1) => wrap::<H, _>(ctx, FramedWindow::NAME, x1)?, FramedWindowOrElementOrHTMLCollection::Element(x1) => wrap::<H, _>(ctx, Element::NAME, x1)?, FramedWindowOrElementOrHTMLCollection::HTMLCollection(x1) => wrap::<H, _>(ctx, HTMLCollection::NAME, x1)?, } };
     settle::<H>(ctx)?;
     Ok(r)
 }
@@ -7419,7 +7567,7 @@ fn window_open<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Contex
     let a1 = match args.get(1) { Some(v) if !v.is_undefined() => conv_string(v, ctx, false)?, _ => ::std::string::String::from("_blank") };
     let a2 = match args.get(2) { Some(v) if !v.is_undefined() => conv_string(v, ctx, false)?, _ => ::std::string::String::from("") };
     let r = with_host::<H, _>(ctx, |h| <H as WindowHost>::open(h, this, a0, a1, a2))?;
-    let r = match r { None => JsValue::null(), Some(x0) => wrap::<H, _>(ctx, Window::NAME, x0)? };
+    let r = match r { None => JsValue::null(), Some(x0) => match x0 { WindowOrFramedWindow::Window(x1) => wrap::<H, _>(ctx, Window::NAME, x1)?, WindowOrFramedWindow::FramedWindow(x1) => wrap::<H, _>(ctx, FramedWindow::NAME, x1)?, } };
     settle::<H>(ctx)?;
     Ok(r)
 }
@@ -11293,6 +11441,22 @@ fn htmliframeelement_construct<H: ScriptHost>(this: &JsValue, _args: &[JsValue],
     let host = host_of::<H>(ctx)?;
     H::html_constructor(ctx, &host, this, HTMLIFrameElement::NAME)
 }
+fn htmliframeelement_get_referrerpolicy<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, HTMLIFrameElement>(ctx, this, HTMLIFrameElement::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as HTMLIFrameElementHost>::referrer_policy(h, this))?;
+    let r = JsValue::from(JsString::from(r.as_str()));
+    Ok(r)
+}
+fn htmliframeelement_set_referrerpolicy<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, HTMLIFrameElement>(ctx, this, HTMLIFrameElement::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_string(v, ctx, false)? };
+    let r = with_host::<H, _>(ctx, |h| <H as HTMLIFrameElementHost>::set_referrer_policy(h, this, a0))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
 fn htmliframeelement_get_loading<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     let _ = args;
     let this = this_handle::<H, HTMLIFrameElement>(ctx, this, HTMLIFrameElement::NAME)?;
@@ -11307,6 +11471,20 @@ fn htmliframeelement_set_loading<H: ScriptHost>(this: &JsValue, args: &[JsValue]
     let r = with_host::<H, _>(ctx, |h| <H as HTMLIFrameElementHost>::set_loading(h, this, a0))?;
     let r = { let () = r; JsValue::undefined() };
     settle::<H>(ctx)?;
+    Ok(r)
+}
+fn htmliframeelement_get_contentdocument<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, HTMLIFrameElement>(ctx, this, HTMLIFrameElement::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as HTMLIFrameElementHost>::content_document(h, this))?;
+    let r = match r { None => JsValue::null(), Some(x0) => wrap::<H, _>(ctx, Document::NAME, x0)? };
+    Ok(r)
+}
+fn htmliframeelement_get_contentwindow<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, HTMLIFrameElement>(ctx, this, HTMLIFrameElement::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as HTMLIFrameElementHost>::content_window(h, this))?;
+    let r = match r { None => JsValue::null(), Some(x0) => wrap::<H, _>(ctx, FramedWindow::NAME, x0)? };
     Ok(r)
 }
 fn htmlimageelement_construct<H: ScriptHost>(this: &JsValue, _args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
@@ -13024,6 +13202,33 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     def_method(ctx, &o_formdata, "values", formdata_values::<H>, 0)?;
     def_method(ctx, &o_formdata, "forEach", formdata_for_each::<H>, 1)?;
     ctx.register_global_property(js_string!("FormData"), o_formdata_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
+    // FramedLocation
+    let o_framedlocation = make_proto(ctx, "FramedLocation", None)?;
+    let o_framedlocation_ctor = make_constructor(ctx, "FramedLocation", illegal_constructor, 0, &o_framedlocation, None)?;
+    protos.insert(FramedLocation::NAME, o_framedlocation.clone());
+    ctors.insert(FramedLocation::NAME, o_framedlocation_ctor.clone());
+    def_accessor(ctx, &o_framedlocation, "href", Some(native(framedlocation_get_href::<H>)), Some(native(framedlocation_set_href::<H>)))?;
+    def_method(ctx, &o_framedlocation, "replace", framedlocation_replace::<H>, 1)?;
+    // FramedWindow
+    let o_framedwindow = make_proto(ctx, "FramedWindow", None)?;
+    let o_framedwindow_ctor = make_constructor(ctx, "FramedWindow", illegal_constructor, 0, &o_framedwindow, None)?;
+    protos.insert(FramedWindow::NAME, o_framedwindow.clone());
+    ctors.insert(FramedWindow::NAME, o_framedwindow_ctor.clone());
+    def_accessor(ctx, &o_framedwindow, "window", Some(native(framedwindow_get_window::<H>)), None)?;
+    def_accessor(ctx, &o_framedwindow, "self", Some(native(framedwindow_get_self::<H>)), None)?;
+    def_accessor(ctx, &o_framedwindow, "frames", Some(native(framedwindow_get_frames::<H>)), None)?;
+    def_accessor(ctx, &o_framedwindow, "top", Some(native(framedwindow_get_top::<H>)), None)?;
+    def_accessor(ctx, &o_framedwindow, "parent", Some(native(framedwindow_get_parent::<H>)), None)?;
+    def_accessor(ctx, &o_framedwindow, "opener", Some(native(framedwindow_get_opener::<H>)), None)?;
+    def_accessor(ctx, &o_framedwindow, "closed", Some(native(framedwindow_get_closed::<H>)), None)?;
+    def_accessor(ctx, &o_framedwindow, "length", Some(native(framedwindow_get_length::<H>)), None)?;
+    def_accessor(ctx, &o_framedwindow, "location", Some(native(framedwindow_get_location::<H>)), None)?;
+    def_forward(ctx, &o_framedwindow, "location", "href")?;
+    def_accessor(ctx, &o_framedwindow, "document", Some(native(framedwindow_get_document::<H>)), None)?;
+    def_method(ctx, &o_framedwindow, "postMessage", framedwindow_postmessage::<H>, 1)?;
+    def_method(ctx, &o_framedwindow, "close", framedwindow_close::<H>, 0)?;
+    def_method(ctx, &o_framedwindow, "focus", framedwindow_focus::<H>, 0)?;
+    def_method(ctx, &o_framedwindow, "blur", framedwindow_blur::<H>, 0)?;
     // HTMLCollection
     let o_htmlcollection = make_proto(ctx, "HTMLCollection", None)?;
     let o_htmlcollection_ctor = make_constructor(ctx, "HTMLCollection", illegal_constructor, 0, &o_htmlcollection, None)?;
@@ -13868,12 +14073,13 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     def_accessor(ctx, &o_window, "closed", Some(native(window_get_closed::<H>)), None)?;
     def_accessor(ctx, &o_window, "length", Some(native(window_get_length::<H>)), None)?;
     def_replaceable(ctx, &o_window, "length")?;
-    def_accessor(ctx, &o_window, "top", Some(native(window_get_top::<H>)), None)?;
-    def_accessor(ctx, &o_window, "parent", Some(native(window_get_parent::<H>)), None)?;
-    def_replaceable(ctx, &o_window, "parent")?;
     def_accessor(ctx, &o_window, "navigator", Some(native(window_get_navigator::<H>)), None)?;
     def_accessor(ctx, &o_window, "clientInformation", Some(native(window_get_clientinformation::<H>)), None)?;
     def_replaceable(ctx, &o_window, "clientInformation")?;
+    def_accessor(ctx, &o_window, "top", Some(native(window_get_top::<H>)), None)?;
+    def_accessor(ctx, &o_window, "parent", Some(native(window_get_parent::<H>)), None)?;
+    def_replaceable(ctx, &o_window, "parent")?;
+    def_accessor(ctx, &o_window, "frameElement", Some(native(window_get_frameelement::<H>)), None)?;
     def_accessor(ctx, &o_window, "frames", Some(native(window_get_frames::<H>)), None)?;
     def_accessor(ctx, &o_window, "screen", Some(native(window_get_screen::<H>)), None)?;
     def_replaceable(ctx, &o_window, "screen")?;
@@ -15261,7 +15467,11 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     def_mirror::<H>(ctx, &o_htmliframeelement, HTMLIFrameElement::NAME, "allowFullscreen", "allowfullscreen", Mirror::Flag, true)?;
     def_mirror::<H>(ctx, &o_htmliframeelement, HTMLIFrameElement::NAME, "width", "width", Mirror::Text { null_to_empty: false }, true)?;
     def_mirror::<H>(ctx, &o_htmliframeelement, HTMLIFrameElement::NAME, "height", "height", Mirror::Text { null_to_empty: false }, true)?;
+    def_accessor(ctx, &o_htmliframeelement, "referrerPolicy", Some(native(htmliframeelement_get_referrerpolicy::<H>)), Some(native(htmliframeelement_set_referrerpolicy::<H>)))?;
     def_accessor(ctx, &o_htmliframeelement, "loading", Some(native(htmliframeelement_get_loading::<H>)), Some(native(htmliframeelement_set_loading::<H>)))?;
+    def_mirror::<H>(ctx, &o_htmliframeelement, HTMLIFrameElement::NAME, "srcdoc", "srcdoc", Mirror::Text { null_to_empty: false }, true)?;
+    def_accessor(ctx, &o_htmliframeelement, "contentDocument", Some(native(htmliframeelement_get_contentdocument::<H>)), None)?;
+    def_accessor(ctx, &o_htmliframeelement, "contentWindow", Some(native(htmliframeelement_get_contentwindow::<H>)), None)?;
     def_mirror::<H>(ctx, &o_htmliframeelement, HTMLIFrameElement::NAME, "align", "align", Mirror::Text { null_to_empty: false }, true)?;
     def_mirror::<H>(ctx, &o_htmliframeelement, HTMLIFrameElement::NAME, "scrolling", "scrolling", Mirror::Text { null_to_empty: false }, true)?;
     def_mirror::<H>(ctx, &o_htmliframeelement, HTMLIFrameElement::NAME, "frameBorder", "frameborder", Mirror::Text { null_to_empty: false }, true)?;

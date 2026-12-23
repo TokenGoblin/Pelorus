@@ -237,6 +237,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "parcel"
+path = "fuzz_targets/parcel.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "net_talk"
 path = "fuzz_targets/net_talk.rs"
 test = false

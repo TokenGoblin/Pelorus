@@ -31,6 +31,7 @@ mod element;
 pub(crate) mod events;
 mod fetch;
 mod form_data;
+mod framed;
 mod headers;
 #[allow(warnings, clippy::all)]
 #[rustfmt::skip]
@@ -39,6 +40,7 @@ mod html;
 mod modules;
 mod node;
 mod observe;
+mod parcel;
 mod ports;
 mod range;
 mod scripts;
@@ -71,6 +73,7 @@ use things::{Thing, Things};
 
 pub use events::{Fired, Member};
 pub use fetch::{Answer, AnswerKind, Asked, Redirect, Referrer};
+pub use framed::Whom;
 pub use modules::{How, Import};
 pub(crate) use modules::{Loader, Modules};
 pub(crate) use observe::notify;
@@ -131,6 +134,13 @@ pub(crate) enum Kind {
     Sandbox,
     For,
     Blocking,
+    // The windows of other pages, and where those are.
+    AroundWindow,
+    KnownWindow,
+    InnerWindow,
+    AroundPlace,
+    KnownPlace,
+    InnerPlace,
 }
 
 const KINDS: &[Kind] = &[
@@ -170,6 +180,12 @@ const KINDS: &[Kind] = &[
     Kind::Sandbox,
     Kind::For,
     Kind::Blocking,
+    Kind::AroundWindow,
+    Kind::KnownWindow,
+    Kind::InnerWindow,
+    Kind::AroundPlace,
+    Kind::KnownPlace,
+    Kind::InnerPlace,
 ];
 
 /// The attributes that are lists of words, and the kinds of their lists.
@@ -397,6 +413,16 @@ pub enum Ask {
     Go {
         address: String,
         replace: bool,
+        /// Which window goes there.
+        to: Whom,
+    },
+    /// Send another window a message.
+    Post {
+        to: Whom,
+        /// The origin it is for, `*` for any, `/` for the page's own.
+        meant_for: String,
+        /// What [`crate::Host::posted`] takes.
+        data: Vec<u8>,
     },
     Reload,
     /// Go this far in the history.
@@ -498,6 +524,10 @@ pub(crate) struct Page {
     /// Counts the changes to the document.
     pub version: u64,
     pub address: String,
+    pub(super) origin: Option<String>,
+    /// What addresses are relative to when the page's own leads nowhere.
+    fallback: Option<String>,
+    within: Option<Within>,
     pub referrer: String,
     pub charset: &'static str,
     pub quirks: bool,
@@ -557,11 +587,28 @@ pub(crate) struct Page {
     pub shared: Weak<Shared>,
 }
 
+/// What a page in a frame is told of the pages around it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Within {
+    /// The name of the frame.
+    pub name: String,
+    /// How many there are.
+    pub depth: u8,
+    /// All of them came over a connection that nobody on the way could change.
+    pub safe: bool,
+}
+
 /// What a page is opened with.
 pub struct PageOptions {
     pub arena: Rc<RefCell<Arena>>,
     pub outside: Box<dyn Outside>,
     pub address: String,
+    /// The origin of its scripts; `None` when that is nobody's but its own.
+    pub origin: Option<String>,
+    /// What its addresses are relative to when it says nothing and has none itself.
+    pub base: Option<String>,
+    /// What it may know of the pages it is in; `None` when it is in none.
+    pub within: Option<Within>,
     pub referrer: String,
     pub charset: &'static str,
     pub quirks: bool,
@@ -573,6 +620,8 @@ impl Page {
     pub fn new(o: PageOptions, shared: &Rc<Shared>) -> Page {
         let clock = Rc::clone(&shared.coarse);
         let now_ms = Rc::new(move || clock.now_ns() as f64 / 1_000_000.0);
+        let within = o.within.as_ref();
+        let window_name = within.map(|w| w.name.clone()).unwrap_or_default();
         Page {
             arena: o.arena,
             outside: o.outside,
@@ -580,6 +629,9 @@ impl Page {
             events: events::Listening::default(),
             version: 0,
             address: o.address,
+            origin: o.origin,
+            fallback: o.base,
+            within: o.within,
             referrer: o.referrer,
             charset: o.charset,
             quirks: o.quirks,
@@ -591,7 +643,7 @@ impl Page {
             reading: true,
             asks: Vec::new(),
             due: Vec::new(),
-            window_name: String::new(),
+            window_name,
             history_state: rt::ScriptValue::Null,
             history_length: 1,
             states: Vec::new(),
@@ -1376,6 +1428,17 @@ impl ScriptHost for Page {
         transfer: Vec<rt::ObjectHandle>,
     ) -> JsResult<()> {
         ports::to_the_window(ctx, page, &message, options, transfer)
+    }
+
+    fn framedwindow_postmessage(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::FramedWindow>,
+        message: JsValue,
+        options: host::WindowPostMessageOptionsOrUsvString,
+        transfer: Vec<rt::ObjectHandle>,
+    ) -> JsResult<()> {
+        framed::post(ctx, page, this, &message, options, transfer)
     }
 
     fn messageport_postmessage(

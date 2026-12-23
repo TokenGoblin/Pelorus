@@ -59,6 +59,7 @@ const MAX_PX: i64 = 1_000_000;
 thread_local! {
     static TABLE: RefCell<Option<BTreeMap<NodeId, (u32, u32)>>> = const { RefCell::new(None) };
     static RATIO_ONLY: RefCell<BTreeSet<NodeId>> = const { RefCell::new(BTreeSet::new()) };
+    static FRAMES: RefCell<BTreeSet<NodeId>> = const { RefCell::new(BTreeSet::new()) };
 }
 
 struct Installed;
@@ -67,6 +68,7 @@ impl Drop for Installed {
     fn drop(&mut self) {
         TABLE.with(|t| *t.borrow_mut() = None);
         RATIO_ONLY.with(|t| t.borrow_mut().clear());
+        FRAMES.with(|t| t.borrow_mut().clear());
         crate::control::install(BTreeMap::new());
     }
 }
@@ -129,6 +131,28 @@ pub fn layout_document_with_controls(
     ratio_only: &BTreeSet<NodeId>,
     controls: BTreeMap<NodeId, crate::control::Natural>,
 ) -> Option<FragmentTree> {
+    layout_document_with_frames(
+        arena,
+        root,
+        (viewport_inline_size, viewport_block_size),
+        (images, ratio_only),
+        controls,
+        BTreeSet::new(),
+    )
+}
+
+/// [`layout_document_with_controls`], and the elements that have another page in them:
+/// 300 by 150 px where nothing says how large they are, and of no particular shape. The
+/// window and the pictures are as pairs.
+#[must_use]
+pub fn layout_document_with_frames(
+    arena: &Arena,
+    root: &px_css::view::StyleRoot,
+    (viewport_inline_size, viewport_block_size): (Au, Option<Au>),
+    (images, ratio_only): (&BTreeMap<NodeId, (u32, u32)>, &BTreeSet<NodeId>),
+    controls: BTreeMap<NodeId, crate::control::Natural>,
+    frames: BTreeSet<NodeId>,
+) -> Option<FragmentTree> {
     let table: BTreeMap<NodeId, (u32, u32)> = images
         .iter()
         .filter(|(_, (w, h))| *w > 0 && *h > 0)
@@ -136,6 +160,7 @@ pub fn layout_document_with_controls(
         .collect();
     TABLE.with(|t| *t.borrow_mut() = Some(table));
     RATIO_ONLY.with(|t| *t.borrow_mut() = ratio_only.clone());
+    FRAMES.with(|t| *t.borrow_mut() = frames);
     crate::control::install(controls);
     let _guard = Installed;
     crate::block::layout_document_in(arena, root, viewport_inline_size, viewport_block_size)
@@ -149,7 +174,11 @@ pub(crate) fn intrinsic(node: NodeId) -> Option<(u32, u32)> {
 /// Whether what is in `node` is not the page's content: it has a picture, or it is a
 /// form control.
 pub(crate) fn is_replaced(node: NodeId) -> bool {
-    has_picture(node) || crate::control::is_control(node)
+    has_picture(node) || is_frame(node) || crate::control::is_control(node)
+}
+
+fn is_frame(node: NodeId) -> bool {
+    FRAMES.with(|t| t.borrow().contains(&node))
 }
 
 /// Whether `node` is a replaced element with a picture.
@@ -231,6 +260,9 @@ pub(crate) struct Inputs<'a> {
     pub height_bounds: (Au, Option<Au>),
 }
 
+/// The size of a frame that says nothing about it, in px.
+const FRAME: (i64, i64) = (300, 150);
+
 /// The used content-box size of a replaced element with a picture.
 pub(crate) fn used_size(i: &Inputs<'_>) -> Option<(Au, Au)> {
     use style::computed_values::box_sizing::T as BoxSizing;
@@ -239,8 +271,12 @@ pub(crate) fn used_size(i: &Inputs<'_>) -> Option<(Au, Au)> {
     if let Some(size) = crate::control::used_size(i) {
         return Some(size);
     }
-    let (iw, ih) = intrinsic(i.node_id)?;
-    let (iw, ih) = (i64::from(iw), i64::from(ih));
+    let frame = is_frame(i.node_id);
+    let (iw, ih) = match intrinsic(i.node_id) {
+        Some((w, h)) => (i64::from(w), i64::from(h)),
+        None if frame => FRAME,
+        None => return None,
+    };
     let border_box = i.style.clone_box_sizing() == BoxSizing::BorderBox;
     let content = |v: Au, surround: Au| {
         if border_box {
@@ -259,7 +295,7 @@ pub(crate) fn used_size(i: &Inputs<'_>) -> Option<(Au, Au)> {
     };
     let mut h: Option<Au> = match i.style.clone_height() {
         Size::LengthPercentage(ref lp) => {
-            lp.0.maybe_to_used_value(None)
+            lp.0.maybe_to_used_value(i.containing_block)
                 .map(|v| content(v, i.surround.1))
         }
         _ => None,
@@ -275,11 +311,18 @@ pub(crate) fn used_size(i: &Inputs<'_>) -> Option<(Au, Au)> {
         w = Some(v);
     }
     if h.is_none()
-        && let Some((n, false)) = attr(i.node, "height").and_then(dimension)
+        && let Some((n, pct)) = attr(i.node, "height").and_then(dimension)
     {
-        h = Some(au(
-            (n * AU_PER_PX / 1000).clamp(0, MAX_PX * AU_PER_PX) as i32
-        ));
+        h = match (pct, i.containing_block) {
+            (false, _) => Some(n * AU_PER_PX / 1000),
+            (true, Some(of)) => Some(i64::from(of.0) * n / 100_000),
+            (true, None) => None,
+        }
+        .map(|v| au(v.clamp(0, MAX_PX * AU_PER_PX) as i32));
+    }
+    if frame {
+        w = w.or(Some(px_to_au(FRAME.0)));
+        h = h.or(Some(px_to_au(FRAME.1)));
     }
 
     // Following the ratio, rounding to the nearest Au.

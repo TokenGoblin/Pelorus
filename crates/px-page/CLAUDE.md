@@ -35,6 +35,10 @@ Full specification: `docs/build-spec.md`. Root working agreement:
   (`images.rs`, with the `srcset` rule). One that fails is skipped and its `alt` shows. SVG
   loads nothing (ADR 049). Fonts: 32 rules, 8 MiB each; `local()` is never read (ADR 050).
   A `data:` address reaches nothing, but the page's policy is still asked.
+- What is in an `<iframe>` is another page, which this one never sees (`frames.rs`, ADR 065).
+  It says what each frame is to have and where it is in the picture. A page that is in a
+  frame itself is told so little (`Within`) that it fits in a line; do not add to that
+  what another site could learn from.
 - Pages of ours and those whose policy forbids it run no script, and then `<noscript>`
   renders. The default stylesheet goes in
   through `add_user_agent_stylesheet`, never as an author sheet.

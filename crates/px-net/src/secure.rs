@@ -323,6 +323,11 @@ pub struct FetchContext {
     pub parser_inserted: bool,
     /// For an `<iframe>`: its `sandbox` attribute.
     pub iframe_sandbox: Option<String>,
+    /// For an `<iframe>`: the flags of the document it is in, which hold for it too.
+    pub outer_sandbox: Option<csp::SandboxFlags>,
+    /// For an `<iframe>` that another document than the one it is in sends somewhere: the
+    /// policy of the one it is in, which says what may be in it.
+    pub frame_csp: Option<PolicySet>,
     /// A navigation the person at the browser asked for, by address or by going back.
     /// It comes from no site.
     pub by_user: bool,
@@ -354,6 +359,26 @@ impl FetchContext {
         let said = self.referrer.as_ref();
         said.filter(|r| WOrigin::from_url(r).same_origin(&own))
             .unwrap_or(&self.document_url)
+    }
+
+    /// Whose `'self'` it is in the policy that says what may be fetched. The origin of the
+    /// address, whatever a sandbox makes of the document's own.
+    fn policy_origin(&self) -> px_websec::csp::Origin {
+        let url = match self.destination {
+            Destination::Iframe => &self.document.document.url,
+            _ => &self.document_url,
+        };
+        csp_origin_of(&WOrigin::from_url(url))
+    }
+
+    /// Have the request made by a document that is in others, nearest first.
+    #[must_use]
+    pub fn inside(mut self, others: Vec<mixed::ContextNode>) -> Self {
+        if let Some(top) = others.last() {
+            self.top_level = WOrigin::from_url(&top.url);
+        }
+        self.document.ancestors = others;
+        self
     }
 
     /// A top-level document at `document_url` making a `destination` request
@@ -404,6 +429,8 @@ impl FetchContext {
             nonce: None,
             parser_inserted: false,
             iframe_sandbox: None,
+            outer_sandbox: None,
+            frame_csp: None,
             by_user: false,
             form: false,
             redirect: RedirectMode::Follow,
@@ -1406,8 +1433,16 @@ impl<'a> SecureFetcher<'a> {
         if nav && ctx.by_user {
             return Asker::SameSite;
         }
-        let from = if nav { &ctx.initiator } else { &ctx.top_level };
-        if !wsorigin::cross_site_for_cookies(from, &to, psl) {
+        let same = |from: &WOrigin| !wsorigin::cross_site_for_cookies(from, &to, psl);
+        // In a frame, everyone around it has to be of that site too (RFC 6265bis 5.2.1).
+        let around = || {
+            let chain = std::iter::once(&ctx.document.document).chain(&ctx.document.ancestors);
+            let framed = !ctx.document.ancestors.is_empty();
+            same(&ctx.top_level) && (!framed || chain.clone().all(|n| same(&n.origin)))
+        };
+        // Whoever has a page or a frame go somewhere is asking too.
+        let goes = ctx.destination.is_navigation();
+        if (!goes || same(&ctx.initiator)) && (nav || around()) {
             Asker::SameSite
         } else if nav && matches!(method, "GET" | "HEAD") {
             Asker::Link
@@ -1458,25 +1493,24 @@ impl<'a> SecureFetcher<'a> {
         }
     }
 
-    /// The shelf and the path that the cookies of the document at `url` are on. A document
-    /// is in no frame, so it is its own top level.
-    fn cookie_place(&self, url: &WUrl) -> Option<PartitionKey> {
-        let host = url.host()?.serialize();
+    /// The shelf that the cookies of the document at `url` are on, in a page of `top`'s.
+    fn cookie_place(&self, top: &WUrl, url: &WUrl) -> Option<PartitionKey> {
+        let host = top.host()?.serialize();
         PartitionKey::new(self.psl, &host, net_origin(url)?)
     }
 
-    /// The cookies that a script of the document at `url` may see.
+    /// The cookies that a script of the document at `url` may see, in a page of `top`'s.
     #[must_use]
-    pub fn script_cookies(&self, url: &WUrl) -> String {
-        self.cookie_place(url).map_or_else(String::new, |key| {
+    pub fn script_cookies(&self, top: &WUrl, url: &WUrl) -> String {
+        self.cookie_place(top, url).map_or_else(String::new, |key| {
             let jar = self.state.jar_for(self.psl, &key);
             jar.for_script(&key, url.path())
         })
     }
 
     /// Set a cookie as a script of the document at `url` does. A refused one is dropped.
-    pub fn set_script_cookie(&self, url: &WUrl, text: &str) {
-        if let Some(key) = self.cookie_place(url) {
+    pub fn set_script_cookie(&self, top: &WUrl, url: &WUrl, text: &str) {
+        if let Some(key) = self.cookie_place(top, url) {
             self.state.put_cookie(self.psl, &key, |jar| {
                 jar.store_from_script(self.psl, &key, text)
             });
@@ -1500,7 +1534,7 @@ impl<'a> SecureFetcher<'a> {
         };
         let verdict = ctx
             .csp
-            .check_request(kind, &url, &csp_origin_of(&ctx.initiator), &opts);
+            .check_request(kind, &url, &ctx.policy_origin(), &opts);
         verdict.blocked.map(|(_, b)| b.violated_directive)
     }
 
@@ -1536,8 +1570,8 @@ impl<'a> SecureFetcher<'a> {
             );
             return Some(HopResult::Denied);
         }
-        let origin = csp_origin_of(&ctx.initiator);
         if ctx.form {
+            let origin = csp_origin_of(&WOrigin::from_url(&ctx.document_url));
             let verdict = ctx
                 .csp
                 .check_form_action(&cu, &origin, state.redirect_count);
@@ -1558,7 +1592,8 @@ impl<'a> SecureFetcher<'a> {
             parser_inserted: ctx.parser_inserted,
             redirect_count: state.redirect_count,
         };
-        let verdict = ctx.csp.check_request(kind, &cu, &origin, &opts);
+        let policy = ctx.frame_csp.as_ref().unwrap_or(&ctx.csp);
+        let verdict = policy.check_request(kind, &cu, &ctx.policy_origin(), &opts);
         for (_, b) in &verdict.reports {
             out.violations.push(Violation {
                 point: b.effective_directive,
@@ -1765,7 +1800,7 @@ impl<'a> SecureFetcher<'a> {
     ) -> Result<DocumentFacts, ()> {
         let enforce = header_lines(headers, "content-security-policy");
         let report_only = header_lines(headers, "content-security-policy-report-only");
-        let policies = PolicySet::from_headers_fail_closed(&enforce, &report_only);
+        let mut policies = PolicySet::from_headers_fail_closed(&enforce, &report_only);
         let resp_origin = WOrigin::from_url(url);
 
         if ctx.destination == Destination::Iframe {
@@ -1857,12 +1892,12 @@ impl<'a> SecureFetcher<'a> {
             return Err(());
         }
 
-        let attr = frame::parse_sandbox_attribute(ctx.iframe_sandbox.as_deref());
-        let from_csp = policies.sandbox_flags();
-        let sandbox = match (attr, from_csp) {
-            (Some(a), Some(b)) => Some(a.intersect(b)),
-            (a, b) => a.or(b),
-        };
+        confine(
+            &mut policies,
+            ctx.iframe_sandbox.as_deref(),
+            ctx.outer_sandbox,
+        );
+        let sandbox = policies.sandbox_flags();
         let base = WOrigin::for_document(url, Some(&ctx.initiator));
         let origin = frame::sandboxed_origin(sandbox, &base);
         Ok(DocumentFacts {
@@ -1874,6 +1909,23 @@ impl<'a> SecureFetcher<'a> {
             sandbox,
             place: out.place,
         })
+    }
+}
+
+/// Put the sandbox of a frame, and that of the document it is in, into the policy of the
+/// document in it, by which everything goes that a sandbox decides.
+pub(crate) fn confine(
+    policies: &mut PolicySet,
+    attribute: Option<&str>,
+    outer: Option<csp::SandboxFlags>,
+) {
+    let both = [frame::parse_sandbox_attribute(attribute), outer];
+    for flags in both.into_iter().flatten() {
+        let said = flags.directive();
+        let one = PolicySet::from_headers_fail_closed(&[said.as_bytes()], &[]);
+        for p in one.policies() {
+            policies.push(p.clone());
+        }
     }
 }
 

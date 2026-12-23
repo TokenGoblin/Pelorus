@@ -24,13 +24,18 @@ Full specification: `docs/build-spec.md`. Root working agreement:
   for a page only as long as `set_patience` says, and draws what there is.
 - What servers write is read by `reader::Reader`, in a process without a network. Only
   `main.rs` says so (`Net::over`): `Net::default()` reads in this process and is for tests.
+- A page in a frame (`shell::frames`, ADR 065) is a `Doc` like any other with `inside` set,
+  and is in no history. `root_of` is the page at the top; what a page may do because of the
+  reader asks `is_in_active`, and where it may send another is `going::Shell::send` alone.
+  Which process it gets is decided in `arrive_in`, by the origins that the network answered
+  with. A page is told nothing of what is in its frames but that something came.
 - Network only through `px-net`. `https://` and `http://` addresses load via
   `px_net::browse`, which runs every request through `SecureFetcher` (partitioned state,
   HSTS, CSP, mixed content, CORS, referrer policy, SRI, redirect rules). This crate never
   opens a socket and has no TLS code; the symbol audit (`cargo xtask network`) keeps it
   so. A page names what it needs and `Net::serve` fetches it as what it is (a stylesheet,
   a picture, a font) or says no; the page's policy is applied here, from the headers, and
-  the page process is not asked. Scripts and frames are never requested. Open connections
+  the page process is not asked. Open connections
   live in `px_net::browse::WebSession` until the window closes. Cookies die with it too,
   unless the reader has turned on "Remember sites after closing" (ADR 054): `Net` opens
   the user's profile (`px_store::profile`) on the first web load or look at the settings,

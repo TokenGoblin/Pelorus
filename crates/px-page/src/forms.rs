@@ -28,7 +28,7 @@ use px_paint::{DisplayList, Rect};
 use px_ui::edit::{self, TextEdit};
 use px_ui::input::{Key, KeyEvent, Modifiers, PrimaryModifier};
 
-use crate::page::Laid;
+use crate::page::{Laid, Link};
 
 /// How long letters typed at a list go on being one word.
 const TYPING_ON: Duration = Duration::from_millis(900);
@@ -49,7 +49,7 @@ pub enum Did {
     /// Lay it out again: its style depends on what changed.
     Restyle,
     /// Follow this link.
-    Follow(String),
+    Follow(Link),
     /// Send a form.
     Send(Submission),
     /// Have this clicked: the page may answer for it.
@@ -769,7 +769,7 @@ impl Filling {
         let Some(c) = on.and_then(|n| self.forms.get(n)) else {
             // A label's control is pressed with it, when it is let go.
             let label = node
-                .filter(|n| at.laid.href(*n).is_none())
+                .filter(|n| at.laid.link(*n).is_none())
                 .and_then(|n| self.forms.touched_by(n));
             if let Some(to) = label {
                 self.held = Some(Held::Press(to));
@@ -921,7 +921,7 @@ impl Filling {
     /// The summary of a `<details>` that a click at `point` is for: not one on a link in it.
     #[must_use]
     pub fn summary_at(&self, point: (i32, i32), at: At<'_>) -> Option<NodeId> {
-        let node = at.node(point).filter(|n| at.laid.href(*n).is_none())?;
+        let node = at.node(point).filter(|n| at.laid.link(*n).is_none())?;
         self.forms.folds.summary_at(node)
     }
 
@@ -1104,9 +1104,9 @@ impl Filling {
                     self.fold(node)
                 };
             }
-            return match (k.key, at.laid.href(node)) {
+            return match (k.key, at.laid.link(node)) {
                 (Key::Enter, Some(_)) if !m.alt && self.asks => Did::Click(node),
-                (Key::Enter, Some(h)) if !m.alt => Did::Follow(h.to_string()),
+                (Key::Enter, Some(h)) if !m.alt => Did::Follow(h.clone()),
                 _ => Did::Nothing,
             };
         };

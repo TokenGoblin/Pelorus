@@ -279,3 +279,30 @@ partial interface CSSRule {
 partial interface mixin DocumentOrShadowRoot {
   [PxEngine] attribute any adoptedStyleSheets;
 };
+
+// Another page as a page sees it, from inside a frame or around one: what HTML leaves of a
+// Window that is of another origin (its "cross-origin properties"), and nothing more even
+// when it is of the same (ADR 065).
+[Exposed=Window, LegacyNoInterfaceObject]
+interface FramedWindow {
+  [PxEngine] undefined postMessage(any message, optional (WindowPostMessageOptions or USVString) options = {}, optional sequence<object> transfer = []);
+  readonly attribute FramedWindow window;
+  readonly attribute FramedWindow self;
+  readonly attribute FramedWindow frames;
+  readonly attribute (Window or FramedWindow)? top;
+  readonly attribute (Window or FramedWindow)? parent;
+  readonly attribute FramedWindow? opener;
+  readonly attribute boolean closed;
+  readonly attribute unsigned long length;
+  [PutForwards=href] readonly attribute FramedLocation location;
+  readonly attribute Document document;
+  undefined close();
+  undefined focus();
+  undefined blur();
+};
+
+[Exposed=Window, LegacyNoInterfaceObject]
+interface FramedLocation {
+  attribute USVString href;
+  undefined replace(USVString url);
+};

@@ -295,7 +295,11 @@ interface mixin HTMLHyperlinkElementUtils {
   [CEReactions, Reflect] attribute boolean allowFullscreen;
   [CEReactions, Reflect] attribute DOMString width;
   [CEReactions, Reflect] attribute DOMString height;
+  [CEReactions] attribute DOMString referrerPolicy;
   [CEReactions] attribute DOMString loading;
+  [CEReactions, Reflect] attribute DOMString srcdoc;
+  readonly attribute Document? contentDocument;
+  readonly attribute FramedWindow? contentWindow;
 };
 
 [Exposed=Window] interface HTMLEmbedElement : HTMLElement {
@@ -724,19 +728,20 @@ interface mixin ElementContentEditable {
   undefined focus();
   undefined blur();
   [Replaceable] readonly attribute unsigned long length;
-  [LegacyUnforgeable] readonly attribute Window? top;
-  [Replaceable] readonly attribute Window? parent;
   readonly attribute Navigator navigator;
   [Replaceable] readonly attribute Navigator clientInformation;
   undefined alert();
   undefined alert(DOMString message);
   boolean confirm(optional DOMString message = "");
   DOMString? prompt(optional DOMString message = "", optional DOMString default = "");
+  [LegacyUnforgeable] readonly attribute (Window or FramedWindow)? top;
+  [Replaceable] readonly attribute (Window or FramedWindow)? parent;
+  readonly attribute Element? frameElement;
   readonly attribute Window frames;
-  getter (Element or HTMLCollection)? (DOMString name);
+  getter (FramedWindow or Element or HTMLCollection)? (DOMString name);
   undefined stop();
   undefined print();
-  Window? open(optional USVString url = "", optional DOMString target = "_blank", optional DOMString features = "");
+  (Window or FramedWindow)? open(optional USVString url = "", optional DOMString target = "_blank", optional DOMString features = "");
 };
 
 Window includes GlobalEventHandlers;
@@ -1053,7 +1058,7 @@ Window includes AnimationFrameProvider;
   readonly attribute any data;
   readonly attribute USVString origin;
   readonly attribute DOMString lastEventId;
-  readonly attribute Window? source;
+  readonly attribute (Window or FramedWindow)? source;
   [PxEngine] readonly attribute any ports;
 };
 
@@ -1061,7 +1066,7 @@ dictionary MessageEventInit : EventInit {
   any data = null;
   USVString origin = "";
   DOMString lastEventId = "";
-  Window? source = null;
+  (Window or FramedWindow)? source = null;
   object ports;
 };
 
