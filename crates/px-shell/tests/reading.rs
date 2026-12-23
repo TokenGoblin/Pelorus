@@ -203,7 +203,9 @@ fn holding_the_pointer_below_the_page_scrolls_on() {
     let v = p.s.view();
     p.pointer(20, v.h + 60, PointerKind::Move, false);
     let first = p.chosen().len();
+    // It goes on a step every 15 ms, however often it is asked.
     for _ in 0..5 {
+        std::thread::sleep(std::time::Duration::from_millis(20));
         assert!(p.s.poll(&mut p.w).is_some());
     }
     assert!(p.s.scroll() >= 100, "{}", p.s.scroll());

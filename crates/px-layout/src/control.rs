@@ -199,7 +199,8 @@ pub(crate) fn used_size(i: &Inputs<'_>) -> Option<(Au, Au)> {
         }),
         _ => None,
     };
-    let w = stated(&i.style.clone_width(), Some(i.containing), i.surround.0);
+    let basis = (!i.unsized_container).then_some(i.containing);
+    let w = stated(&i.style.clone_width(), basis, i.surround.0);
     let h = stated(&i.style.clone_height(), i.containing_block, i.surround.1);
     let own = if w.is_some() && h.is_some() {
         (Au(0), Au(0))

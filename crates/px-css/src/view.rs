@@ -77,6 +77,8 @@ pub struct StyleRoot {
     data: StyleData,
     states: States,
     placeholders: Placeholders,
+    /// The thumbs and the tracks of the ranges.
+    sliders: [Placeholders; 2],
     /// What is behind each element of the top layer.
     backdrops: Placeholders,
     played: crate::scripted::Blocks,
@@ -107,6 +109,7 @@ impl StyleRoot {
             data: StyleData::for_arena(arena),
             states: States::default(),
             placeholders: Placeholders::new(),
+            sliders: [Placeholders::new(), Placeholders::new()],
             backdrops: Placeholders::new(),
             played: crate::scripted::Blocks::new(),
             shadows: Shadows::default(),
@@ -128,6 +131,7 @@ impl StyleRoot {
             data,
             states: States::default(),
             placeholders: Placeholders::new(),
+            sliders: [Placeholders::new(), Placeholders::new()],
             backdrops: Placeholders::new(),
             played: crate::scripted::Blocks::new(),
             shadows: Shadows::default(),
@@ -177,6 +181,15 @@ impl StyleRoot {
 
     pub(crate) fn set_placeholders(&mut self, styles: Placeholders) {
         self.placeholders = styles;
+    }
+
+    pub(crate) fn set_sliders(&mut self, styles: [Placeholders; 2]) {
+        self.sliders = styles;
+    }
+
+    /// The styles of the thumb and of the track of a range.
+    pub(crate) fn slider(&self, id: NodeId) -> [Option<&style::properties::ComputedValues>; 2] {
+        self.sliders.each_ref().map(|s| s.get(&id).map(|s| &**s))
     }
 
     /// What scripts play on elements, as declarations.

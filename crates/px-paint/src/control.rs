@@ -17,7 +17,7 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use px_css::controls::ControlStyle;
+use px_css::controls::{ControlStyle, Part};
 use px_dom::NodeId;
 use px_dom::form::{Bar, Control, Kind, Row, Tone};
 use px_layout::control::{FieldText, MENU_ARROW, centred, is_hidden, masked, style_of};
@@ -92,6 +92,7 @@ impl Slot {
         let [t, r, b, l]: [Au; 4] = std::array::from_fn(|i| {
             borders.get(i).copied().unwrap_or(Au(0)) + padding.get(i).copied().unwrap_or(Au(0))
         });
+        let width = (frame.width - l - r).max(Au(0));
         Some(Slot {
             node,
             space,
@@ -99,10 +100,10 @@ impl Slot {
             content: Rect {
                 x: frame.x + l,
                 y: frame.y + t,
-                width: (frame.width - l - r).max(Au(0)),
+                width,
                 height: (frame.height - t - b).max(Au(0)),
             },
-            style: px_css::controls::control_style(dom, node)?,
+            style: px_css::controls::control_style(dom, node, width)?,
             text: style_of(dom, node, many_lines)?,
             many_lines,
         })
@@ -321,7 +322,7 @@ pub fn draw(list: &mut DisplayList, slot: &Slot, control: &Control, look: &Look)
     match control.kind {
         Kind::Text(_) | Kind::Area { .. } => draw_text(list, slot, control, look, ink),
         Kind::Checkbox | Kind::Radio if slot.style.native => draw_check(list, slot, control),
-        Kind::Range if slot.style.native => draw_range(list, slot, control),
+        Kind::Range => draw_range(list, slot, control),
         Kind::Menu => {
             let text = control
                 .chosen()
@@ -371,7 +372,7 @@ pub fn draw(list: &mut DisplayList, slot: &Slot, control: &Control, look: &Look)
             label(list, &control.label, &style, rect, ink);
         }
         Kind::Bar(bar) => draw_bar(list, slot, bar),
-        Kind::Checkbox | Kind::Radio | Kind::Range | Kind::Hidden => {}
+        Kind::Checkbox | Kind::Radio | Kind::Hidden => {}
     }
 }
 
@@ -517,14 +518,23 @@ fn draw_check(list: &mut DisplayList, slot: &Slot, control: &Control) {
     }
 }
 
-/// How wide the thumb of a range is, in px.
+/// How wide the thumb of a range is where the page does not say, in px.
 const THUMB: i32 = 14;
+
+/// How wide and high the thumb of a range is.
+fn thumb_size(slot: &Slot) -> (Au, Au) {
+    let stated = |of: Option<Au>| of.unwrap_or(px(THUMB)).max(px(1));
+    slot.style.thumb.map_or((px(THUMB), px(THUMB)), |t| {
+        (stated(t.width), stated(t.height))
+    })
+}
 
 /// The thousandth of its way that a point across a range on the screen is at.
 #[must_use]
 pub fn range_at(slot: &Slot, x: Au) -> u32 {
-    let travel = i64::from((slot.content.width - px(THUMB)).to_nearest_px().max(1));
-    let from = i64::from((x - slot.content.x - px(THUMB) / 2).to_nearest_px());
+    let (thumb, _) = thumb_size(slot);
+    let travel = i64::from((slot.content.width - thumb).to_nearest_px().max(1));
+    let from = i64::from((x - slot.content.x - thumb / 2).to_nearest_px());
     u32::try_from((from.clamp(0, travel) * 1000 + travel / 2) / travel).unwrap_or(0)
 }
 
@@ -581,30 +591,72 @@ fn draw_bar(list: &mut DisplayList, slot: &Slot, bar: Bar) {
     fill(list, round(done), tone);
 }
 
+/// The thumb or the track of a range, as the page has it.
+fn draw_part(list: &mut DisplayList, rect: Rect, part: &Part) {
+    let radius = part.radius.min(rect.width / 2).min(rect.height / 2);
+    let corner = Corner {
+        rx: radius,
+        ry: radius,
+        shape: CornerShape::ROUND,
+    };
+    let shape = RoundedRect::new(rect, [corner; 4]);
+    fill(list, shape, color(part.background));
+    let (width, ink) = part.border;
+    if width > Au(0) {
+        list.push(Item::RoundedBorder {
+            shape,
+            sides: sides(width, color(ink)),
+        });
+    }
+}
+
 fn draw_range(list: &mut DisplayList, slot: &Slot, control: &Control) {
     let c = slot.content;
-    let track = Rect {
-        y: c.y + centred(c.height, px(4)),
-        height: px(4),
-        ..c
-    };
-    let travel = (c.width - px(THUMB)).max(Au(0));
+    let (wide, high) = thumb_size(slot);
+    let travel = (c.width - wide).max(Au(0));
     let far = i64::from(travel.to_nearest_px()) * i64::from(control.permille()) / 1000;
     let far = px(i32::try_from(far).unwrap_or(0));
     let on = if control.disabled { FAINT } else { ACCENT };
-    fill(list, soft(track, 2), FAINT);
-    let done = Rect {
-        width: far + px(THUMB) / 2,
-        ..track
-    };
-    fill(list, soft(done, 2), on);
+    // The thumb is in the track, at its top, and the track in the middle of the range.
+    let mut top = c.y + centred(c.height, high);
+    if let Some(part) = &slot.style.track {
+        let height = part.height.unwrap_or(high);
+        let track = Rect {
+            y: c.y + centred(c.height, height) + part.margin_top,
+            width: part.width.unwrap_or(c.width),
+            height,
+            ..c
+        };
+        draw_part(list, track, part);
+        if slot.style.thumb.is_some() {
+            top = track.y + part.border.0;
+        }
+    } else if slot.style.native {
+        let track = Rect {
+            y: c.y + centred(c.height, px(4)),
+            height: px(4),
+            ..c
+        };
+        fill(list, soft(track, 2), FAINT);
+        let done = Rect {
+            width: far + wide / 2,
+            ..track
+        };
+        fill(list, soft(done, 2), on);
+    }
     let thumb = Rect {
         x: c.x + far,
-        y: c.y + centred(c.height, px(THUMB)),
-        width: px(THUMB),
-        height: px(THUMB),
+        y: top,
+        width: wide,
+        height: high,
     };
-    fill(list, soft(thumb, 6), on);
+    match &slot.style.thumb {
+        Some(part) => {
+            let y = thumb.y + part.margin_top;
+            draw_part(list, Rect { y, ..thumb }, part);
+        }
+        None => fill(list, soft(thumb, 6), on),
+    }
 }
 
 fn draw_list(list: &mut DisplayList, slot: &Slot, control: &Control, look: &Look, ink: Color) {

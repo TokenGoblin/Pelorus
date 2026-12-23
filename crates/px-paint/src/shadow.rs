@@ -9,7 +9,7 @@
 //! A shape without rounded corners is the product of a horizontal and a vertical
 //! profile, and so is its blur; only a rounded one needs the whole mask blurred.
 
-use crate::round::Shape;
+use crate::round::Curved;
 
 /// Largest blur radius drawn, in pixels; a larger one is drawn as this. It bounds
 /// the margin around the visible part that has to be computed.
@@ -106,7 +106,7 @@ pub(crate) fn blur_plane(plane: &mut [u32], w: usize, blur_au: i64) {
 /// The coverage (`0..=255`) of `shape` blurred by `blur_au`, for every pixel of
 /// `win`, row by row. Pixels outside `win` count: the result is a window onto the
 /// whole blurred shape.
-pub(crate) fn blurred(shape: &Shape, blur_au: i64, win: Window) -> Vec<u8> {
+pub(crate) fn blurred(shape: &Curved, blur_au: i64, win: Window) -> Vec<u8> {
     let (w, h) = (win.x1 - win.x0, win.y1 - win.y0);
     if w <= 0 || h <= 0 {
         return Vec::new();
@@ -189,9 +189,10 @@ pub(crate) fn blurred(shape: &Shape, blur_au: i64, win: Window) -> Vec<u8> {
 mod tests {
     use super::*;
     use crate::display_list::{Corner, CornerShape, Rect, RoundedRect};
+    use crate::round::Shape;
     use px_layout::geom::{Au, px};
 
-    fn shape(x: i32, y: i32, w: i32, h: i32, r: i32) -> Shape {
+    fn shape(x: i32, y: i32, w: i32, h: i32, r: i32) -> Curved {
         let k = Corner {
             rx: px(r),
             ry: px(r),
@@ -206,6 +207,7 @@ mod tests {
             },
             [k; 4],
         ))
+        .curved()
     }
     const WIN: Window = Window {
         x0: -40,
@@ -292,7 +294,8 @@ mod tests {
                 height: Au(i32::MAX),
             },
             [Corner::SQUARE_CORNER; 4],
-        ));
+        ))
+        .curved();
         let m = blurred(&s, i64::from(i32::MAX), WIN);
         assert!(m.iter().all(|v| *v >= 254));
         assert!(blurred(&s, 0, Window { x1: WIN.x0, ..WIN }).is_empty());

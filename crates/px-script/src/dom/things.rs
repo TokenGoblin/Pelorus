@@ -104,6 +104,8 @@ pub(crate) enum Thing {
     Strategy(f64),
     /// A `FontFace`.
     Face(Box<super::fonts::Face>),
+    /// A `CryptoKey`.
+    Secret(Box<super::subtle::Secret>),
     /// An `Animation`, and a `KeyframeEffect`.
     Playing(Box<super::play::Playing>),
     Effect(Box<super::play::Effect>),

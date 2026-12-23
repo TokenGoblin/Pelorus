@@ -21,7 +21,16 @@
 //! with `u = X / rx`. `n = n16 / 16`. Powers are fixed point with 20 fractional
 //! bits: the integer part of `n` by square-and-multiply, the fraction by up to
 //! four square roots (`u^(1/2)`, `u^(1/4)`, ...) with an integer square root. No
-//! float, no table, no libm, so the same bytes on every platform.
+//! float, no libm, so the same bytes on every platform.
+//!
+//! **Tables.** Every distance that is asked about is a multiple of [`STEP`], so a corner has
+//! a few hundred different powers and a page draws the same corners over and over. A
+//! [`Curved`] shape has them in tables, which are kept for the next one; its answers are
+//! those of [`Corner::inside`] (`tables_say_what_the_curves_do`).
+
+use std::cell::RefCell;
+use std::collections::BTreeMap;
+use std::rc::Rc;
 
 use crate::display_list::{CornerShape, Rect, RoundedRect};
 
@@ -247,7 +256,7 @@ impl Shape {
         }
     }
 
-    fn inside_sample(&self, sx: i64, sy: i64) -> bool {
+    fn inside_sample(&self, sx: i64, sy: i64, inside: impl Fn(usize, i64, i64) -> bool) -> bool {
         let w = (self.x1 - self.x0) * SUB;
         let h = (self.y1 - self.y0) * SUB;
         if sx < 0 || sy < 0 || sx >= w || sy >= h {
@@ -257,7 +266,7 @@ impl Shape {
             if k.active() {
                 let (x, y) = self.local(i, sx, sy);
                 if x < k.rx && y < k.ry {
-                    return k.inside(x, y);
+                    return inside(i, x, y);
                 }
             }
         }
@@ -274,8 +283,9 @@ impl Shape {
         }
     }
 
-    /// What can be said of pixel `(px, py)` without sampling.
-    pub fn hint(&self, px: i64, py: i64) -> Hint {
+    /// What can be said of pixel `(px, py)` without sampling, when `inside` tells which
+    /// points of a corner are.
+    fn hint(&self, px: i64, py: i64, inside: impl Fn(usize, i64, i64) -> bool) -> Hint {
         if px < self.x0 || px >= self.x1 || py < self.y0 || py >= self.y1 {
             return Hint::Empty;
         }
@@ -297,14 +307,13 @@ impl Shape {
             if cx >= bw || cy >= bh {
                 continue;
             }
-            let k = &self.c[i];
             // The pixel's near and far distance from the outer corner.
             let (nx, ny) = (cx * SUB, cy * SUB);
             let (fx, fy) = (nx + SUB, ny + SUB);
-            if k.inside(nx, ny) {
+            if inside(i, nx, ny) {
                 continue;
             }
-            if !k.inside(fx, fy) {
+            if !inside(i, fx, fy) {
                 return Hint::Empty;
             }
             full = false;
@@ -312,42 +321,17 @@ impl Shape {
         if full { Hint::Full } else { Hint::Partial }
     }
 
-    /// Coverage of pixel `(px, py)`, `0..=255`.
-    pub fn coverage(&self, px: i64, py: i64) -> u32 {
-        self.ring_coverage(None, px, py)
-    }
-
-    /// Coverage of this shape and not `inner` (a border ring); `inner = None`
-    /// is the shape itself.
-    pub fn ring_coverage(&self, inner: Option<&Shape>, px: i64, py: i64) -> u32 {
-        let outer_hint = self.hint(px, py);
-        if outer_hint == Hint::Empty {
-            return 0;
-        }
-        let inner_hint = inner.map_or(Hint::Empty, |s| s.hint(px, py));
-        match (outer_hint, inner_hint) {
-            (_, Hint::Full) => 0,
-            (Hint::Full, Hint::Empty) => 255,
-            _ => {
-                let (ox, oy) = ((px - self.x0) * SUB, (py - self.y0) * SUB);
-                let mut hits = 0u32;
-                for j in 0..N {
-                    let sy = oy + STEP * (2 * j + 1);
-                    for i in 0..N {
-                        let sx = ox + STEP * (2 * i + 1);
-                        if self.inside_sample(sx, sy) {
-                            let in_inner = inner.is_some_and(|s| {
-                                s.inside_sample(
-                                    sx - (s.x0 - self.x0) * SUB,
-                                    sy - (s.y0 - self.y0) * SUB,
-                                )
-                            });
-                            hits += u32::from(!in_inner);
-                        }
-                    }
-                }
-                to_cov(hits)
+    /// The same shape, ready to be asked about many pixels.
+    pub fn curved(self) -> Curved {
+        let of = |k: &Corner| {
+            if !k.active() || k.rx.max(k.ry) > LONGEST {
+                return None;
             }
+            Some((powers(k.rx, k.shape)?, powers(k.ry, k.shape)?))
+        };
+        Curved {
+            tables: [0, 1, 2, 3].map(|i| of(&self.c[i])),
+            shape: self,
         }
     }
 
@@ -370,6 +354,125 @@ impl Shape {
             }
         }
         (a, b.max(a))
+    }
+}
+
+/// The longest radius that gets a table, in sub-units.
+const LONGEST: i64 = 1000 * SUB;
+/// How many powers are kept before all of them are forgotten.
+const KEPT: usize = 1 << 18;
+
+type Powers = Rc<[u32]>;
+
+/// What a corner's `u^n` is at every multiple of [`STEP`] from the outer corner along a
+/// radius of `r`; `None` for a corner that has no curve.
+fn powers(r: i64, shape: CornerShape) -> Option<Powers> {
+    type Known = BTreeMap<(i64, bool, u16), Powers>;
+    thread_local! {
+        static KNOWN: RefCell<(usize, Known)> = const { RefCell::new((0, Known::new())) };
+    }
+    let (n, hollow) = match shape {
+        CornerShape::Convex(CornerShape::INFINITE)
+        | CornerShape::Concave(CornerShape::INFINITE) => {
+            return None;
+        }
+        CornerShape::Convex(n) => (n, false),
+        CornerShape::Concave(n) => (n, true),
+    };
+    KNOWN.with(|k| {
+        let (held, known) = &mut *k.borrow_mut();
+        if let Some(p) = known.get(&(r, hollow, n)) {
+            return Some(p.clone());
+        }
+        let made: Powers = (0..r)
+            .step_by(STEP as usize)
+            .map(|x| {
+                let d = if hollow { x } else { r - x };
+                pow16((d << FIX) as u64 / r as u64, u32::from(n)) as u32
+            })
+            .collect();
+        if *held > KEPT {
+            known.clear();
+            *held = 0;
+        }
+        *held += made.len();
+        known.insert((r, hollow, n), made.clone());
+        Some(made)
+    })
+}
+
+/// A [`Shape`] with the powers of its corners at hand.
+#[derive(Clone, Debug)]
+pub struct Curved {
+    shape: Shape,
+    tables: [Option<(Powers, Powers)>; 4],
+}
+
+impl std::ops::Deref for Curved {
+    type Target = Shape;
+
+    fn deref(&self) -> &Shape {
+        &self.shape
+    }
+}
+
+impl Curved {
+    /// Is the point at distance `(x, y)` from outer corner `i` inside the shape?
+    fn inside(&self, i: usize, x: i64, y: i64) -> bool {
+        let k = &self.shape.c[i];
+        if x >= k.rx || y >= k.ry {
+            return true;
+        }
+        let at = |t: &Powers, d: i64| t.get(usize::try_from(d / STEP).ok()?).copied();
+        let known = self.tables[i]
+            .as_ref()
+            .filter(|_| x >= 0 && y >= 0 && x % STEP == 0 && y % STEP == 0)
+            .and_then(|(u, v)| Some(u64::from(at(u, x)?) + u64::from(at(v, y)?)));
+        match (known, k.shape) {
+            (Some(sum), CornerShape::Convex(_)) => sum <= ONE,
+            (Some(sum), CornerShape::Concave(_)) => sum >= ONE,
+            (None, _) => k.inside(x, y),
+        }
+    }
+
+    /// Coverage of pixel `(px, py)`, `0..=255`.
+    pub fn coverage(&self, px: i64, py: i64) -> u32 {
+        self.ring_coverage(None, px, py)
+    }
+
+    /// Coverage of this shape and not `inner` (a border ring); `inner = None`
+    /// is the shape itself.
+    pub fn ring_coverage(&self, inner: Option<&Curved>, px: i64, py: i64) -> u32 {
+        let outer_hint = self.hint(px, py, |i, x, y| self.inside(i, x, y));
+        if outer_hint == Hint::Empty {
+            return 0;
+        }
+        let inner_hint = inner.map_or(Hint::Empty, |s| s.hint(px, py, |i, x, y| s.inside(i, x, y)));
+        match (outer_hint, inner_hint) {
+            (_, Hint::Full) => 0,
+            (Hint::Full, Hint::Empty) => 255,
+            _ => {
+                let (ox, oy) = ((px - self.x0) * SUB, (py - self.y0) * SUB);
+                let mut hits = 0u32;
+                for j in 0..N {
+                    let sy = oy + STEP * (2 * j + 1);
+                    for i in 0..N {
+                        let sx = ox + STEP * (2 * i + 1);
+                        if self.inside_sample(sx, sy, |i, x, y| self.inside(i, x, y)) {
+                            let in_inner = inner.is_some_and(|s| {
+                                s.inside_sample(
+                                    sx - (s.x0 - self.x0) * SUB,
+                                    sy - (s.y0 - self.y0) * SUB,
+                                    |i, x, y| s.inside(i, x, y),
+                                )
+                            });
+                            hits += u32::from(!in_inner);
+                        }
+                    }
+                }
+                to_cov(hits)
+            }
+        }
     }
 }
 
@@ -401,6 +504,7 @@ mod tests {
     }
 
     fn total(s: &Shape) -> u32 {
+        let s = s.curved();
         let mut t = 0;
         for y in s.y0..s.y1 {
             for x in s.x0..s.x1 {
@@ -473,7 +577,7 @@ mod tests {
 
     #[test]
     fn symmetry_in_both_axes() {
-        let s = Shape::from_item(&rr(17, 13, 6, CornerShape::SQUIRCLE));
+        let s = Shape::from_item(&rr(17, 13, 6, CornerShape::SQUIRCLE)).curved();
         for y in 0..13 {
             for x in 0..17 {
                 let c = s.coverage(x, y);
@@ -494,14 +598,17 @@ mod tests {
             let s = Shape::from_item(&rr(30, 24, 11, shape));
             for y in -1..25 {
                 for x in -1..31 {
-                    let h = s.hint(x, y);
+                    let inside = |i: usize, x, y| s.c[i].inside(x, y);
+                    let h = s.hint(x, y, inside);
                     let (ox, oy) = ((x - s.x0) * SUB, (y - s.y0) * SUB);
                     let mut hits = 0;
                     for j in 0..N {
                         for i in 0..N {
-                            hits += u32::from(
-                                s.inside_sample(ox + STEP * (2 * i + 1), oy + STEP * (2 * j + 1)),
-                            );
+                            hits += u32::from(s.inside_sample(
+                                ox + STEP * (2 * i + 1),
+                                oy + STEP * (2 * j + 1),
+                                inside,
+                            ));
                         }
                     }
                     match h {
@@ -515,8 +622,35 @@ mod tests {
     }
 
     #[test]
+    fn tables_say_what_the_curves_do() {
+        for shape in [
+            CornerShape::ROUND,
+            CornerShape::SQUIRCLE,
+            CornerShape::BEVEL,
+            CornerShape::SCOOP,
+            CornerShape::NOTCH,
+            CornerShape::Convex(23),
+        ] {
+            for radius in [1, 7, 11] {
+                let mut s = Shape::from_item(&rr(30, 24, radius, shape));
+                // Radii that are no whole number of steps.
+                s.c[1].rx += 7;
+                s.c[2].ry += 4;
+                let c = s.curved();
+                for i in 0..4 {
+                    for x in (-STEP..14 * SUB).step_by(STEP as usize) {
+                        for y in (-STEP..14 * SUB).step_by(STEP as usize) {
+                            assert_eq!(c.inside(i, x, y), s.c[i].inside(x, y), "{shape:?} {x},{y}");
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn solid_span_is_solid() {
-        let s = Shape::from_item(&rr(30, 24, 11, CornerShape::SQUIRCLE));
+        let s = Shape::from_item(&rr(30, 24, 11, CornerShape::SQUIRCLE)).curved();
         for y in 0..24 {
             let (a, b) = s.solid_span(y);
             for x in a..b {

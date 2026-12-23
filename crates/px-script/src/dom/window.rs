@@ -596,7 +596,7 @@ pub(super) fn encode64(bytes: &[u8]) -> String {
 }
 
 /// Infra, "forgiving-base64 decode".
-fn decode64(text: &str) -> Option<Vec<u8>> {
+pub(super) fn decode64(text: &str) -> Option<Vec<u8>> {
     let mut all: Vec<char> = text.chars().filter(|c| !c.is_ascii_whitespace()).collect();
     if all.len().is_multiple_of(4) {
         for _ in 0..2 {

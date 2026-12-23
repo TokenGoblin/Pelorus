@@ -359,3 +359,35 @@ fn a_ratio_only_picture_fills_the_containing_width() {
     );
     assert_eq!(l.size("i"), (100, 50));
 }
+
+#[test]
+fn a_picture_that_may_shrink_still_says_how_wide_it_would_like_to_be() {
+    // A box as wide as what is in it, around a picture that is never wider than that box
+    // (CSS Sizing 3, section 5.2): the picture's own width decides.
+    let l = lay(
+        "<div class=f><img id=a style='max-width:100%'></div>\
+         <div class=f><img id=b style='width:100%'></div>\
+         <div class=f><img id=c width='50%'></div>\
+         <div class=f style='max-width:30px'><img id=d style='max-width:100%; height:auto'></div>",
+        ".f { float: left; clear: left } img { display: block }",
+        &[("a", 40, 20), ("b", 40, 20), ("c", 40, 20), ("d", 40, 20)],
+    );
+    assert_eq!(l.size("a"), (40, 20));
+    assert_eq!(l.size("b"), (40, 20));
+    // Half of a box that it made as wide as itself.
+    assert_eq!(l.size("c"), (20, 10));
+    assert_eq!(l.size("d"), (30, 15));
+}
+
+#[test]
+fn a_picture_with_a_relative_width_does_not_keep_its_box_from_shrinking() {
+    let l = lay(
+        "<div style='display:flex; width:60px'><div id=a><img id=i style='width:100%'></div>\
+         <div id=b>XXXXX</div></div>",
+        "img { display: block } #b { flex: none }",
+        &[("i", 400, 200)],
+    );
+    assert_eq!(l.size("a").0, 10);
+    assert_eq!(l.size("b").0, 50);
+    assert_eq!(l.size("i"), (10, 5));
+}

@@ -20,6 +20,7 @@
 
 pub mod clock;
 mod dom;
+mod hash;
 mod intl;
 pub mod queue;
 mod runtime;

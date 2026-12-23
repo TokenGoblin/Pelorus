@@ -7217,6 +7217,35 @@ pub trait CryptoHost {
     fn random_uuid(&mut self, this: rt::Handle<Crypto>) -> rt::HostResult<DOMString>;
 }
 
+/// Interface `CryptoKey`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum CryptoKey {}
+impl CryptoKey {
+    pub const NAME: &'static str = "CryptoKey";
+}
+
+/// What the host implements for `CryptoKey`.
+#[allow(non_camel_case_types)]
+pub trait CryptoKeyHost {
+    /// Getter for `type`.
+    fn r#type(&mut self, this: rt::Handle<CryptoKey>) -> rt::HostResult<DOMString>;
+    /// Getter for `extractable`.
+    fn extractable(&mut self, this: rt::Handle<CryptoKey>) -> rt::HostResult<bool>;
+}
+
+/// Interface `SubtleCrypto`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum SubtleCrypto {}
+impl SubtleCrypto {
+    pub const NAME: &'static str = "SubtleCrypto";
+}
+
+/// What the host implements for `SubtleCrypto`.
+#[allow(non_camel_case_types)]
+pub trait SubtleCryptoHost {
+}
+impl<T> SubtleCryptoHost for T {}
+
 /// Interface `IdleDeadline`, exposed in Window.
 #[allow(non_camel_case_types)]
 pub enum IdleDeadline {}

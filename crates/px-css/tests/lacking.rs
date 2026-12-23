@@ -105,6 +105,8 @@ fn selectors_of_other_browsers_take_no_rule_with_them() {
         "video:paused,a{color:red}",
         "@media all{::view-transition-old(root),a{color:red}}",
         "input::-webkit-input-placeholder{color:red}",
+        "input::-webkit-slider-thumb:hover{color:red}",
+        "input::-webkit-slider-runnable-track{color:red}",
         ":-webkit-any(a,b){color:red}",
         "input:in-range,p:dir(rtl) b{color:red}",
         ".x\\:first-line{color:red}",

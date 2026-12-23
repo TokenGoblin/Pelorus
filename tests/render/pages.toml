@@ -445,3 +445,7 @@ source = "tests/render/pages/effects.html"
 [[page]]
 id = "webfont-variable"
 source = "tests/render/pages/webfont-variable.html"
+
+[[page]]
+id = "sliders"
+source = "tests/render/pages/sliders.html"
