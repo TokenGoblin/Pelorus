@@ -177,6 +177,14 @@ pub(crate) fn words_of(text: &str) -> String {
 }
 
 impl host::DocumentHost for Page {
+    fn timeline(&mut self, _: H<Document>) -> R<H<host::DocumentTimeline>> {
+        Ok(Kind::Timeline.only())
+    }
+
+    fn get_animations(&mut self, _: H<Document>) -> R<Vec<H<host::Animation>>> {
+        Ok(self.animations_of(None, true))
+    }
+
     fn domain(&mut self, _: H<Document>) -> R<String> {
         let address = url::Url::parse(&self.address).ok();
         Ok(address

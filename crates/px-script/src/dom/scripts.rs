@@ -435,12 +435,15 @@ impl Host {
     pub fn wants_frame(&self) -> bool {
         self.page().is_some_and(|p| {
             let p = p.borrow();
-            !p.frames.is_empty() || p.sights.wants_look()
+            !p.frames.is_empty() || p.is_playing() || p.sights.wants_look()
         })
     }
 
     /// Run what waits for the next picture.
     pub fn frame(&mut self) {
+        // Those who wait for one to be finished go on before the events are told.
+        self.task((), super::play::go_on);
+        self.task((), super::play::tell);
         let waiting = match self.page() {
             Some(p) => std::mem::take(&mut p.borrow_mut().frames),
             None => return,

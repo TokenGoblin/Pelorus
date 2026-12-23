@@ -1770,8 +1770,7 @@ translate-only `transform`, `z-index` on flex/grid items. Still open:
   never matches. The pointer looks the way `cursor` says only over links and text.
 - What moves (`px_css::motion`) is styled and laid out as a whole page for every picture of
   it, even an `opacity` alone; a page that takes long to lay out has fewer pictures and
-  never waits for them. `Element.animate`, `getAnimations`, scroll-driven animations and
-  `@starting-style` are not there. A hidden page's clock goes on. The reader's wish for
+  never waits for them. Scroll-driven animations and `@starting-style` are not there. A hidden page's clock goes on. The reader's wish for
   less movement (`prefers-reduced-motion`) is not asked of the system yet.
 - The caret moves by character and not by what the reader sees as one (an accent on its
   own, most emoji sequences). `px-text` has no grapheme segmentation yet.
@@ -1951,6 +1950,14 @@ that sites miss most first:
   where its box goes and is not turned itself. So is the bar of a box that scrolls.
 - What a turned box covers past the page's end cannot be scrolled to.
 - More than four boxes in each other that are turned otherwise than by a size are not drawn.
+
+## What scripts play (px-script `dom::play`, px-css `scripted`)
+
+- `getAnimations()` has the animations of scripts, not those of the style, so a page that
+  waits for a transition by it does not wait. `pseudoElement` is kept and plays nothing.
+- `accumulate` is `add`. There is one timeline: `scroll()` and `view()` are not read, and
+  `animation.timeline` cannot be changed.
+- What an element has without what is played on it is what it had when that began.
 
 ## Over the page (px-dom `top`, px-script `dom::over`)
 

@@ -79,6 +79,7 @@ pub struct StyleRoot {
     placeholders: Placeholders,
     /// What is behind each element of the top layer.
     backdrops: Placeholders,
+    played: crate::scripted::Blocks,
     shadows: Shadows,
     /// How large the boxes are that `@container` asks about, and what answers it.
     containers: Sizes,
@@ -107,6 +108,7 @@ impl StyleRoot {
             states: States::default(),
             placeholders: Placeholders::new(),
             backdrops: Placeholders::new(),
+            played: crate::scripted::Blocks::new(),
             shadows: Shadows::default(),
             containers: Sizes::default(),
             queries: None,
@@ -127,6 +129,7 @@ impl StyleRoot {
             states: States::default(),
             placeholders: Placeholders::new(),
             backdrops: Placeholders::new(),
+            played: crate::scripted::Blocks::new(),
             shadows: Shadows::default(),
             containers: Sizes::default(),
             queries: None,
@@ -174,6 +177,15 @@ impl StyleRoot {
 
     pub(crate) fn set_placeholders(&mut self, styles: Placeholders) {
         self.placeholders = styles;
+    }
+
+    /// What scripts play on elements, as declarations.
+    pub(crate) fn set_played(&mut self, played: crate::scripted::Blocks) {
+        self.played = played;
+    }
+
+    pub(crate) fn played(&self, id: NodeId) -> Option<&crate::scripted::Block> {
+        self.played.get(&id)
     }
 
     pub(crate) fn set_backdrops(&mut self, styles: Placeholders) {

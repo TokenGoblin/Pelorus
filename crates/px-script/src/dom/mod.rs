@@ -46,6 +46,7 @@ mod node;
 mod observe;
 mod over;
 mod parcel;
+mod play;
 mod ports;
 mod range;
 mod scripts;
@@ -86,6 +87,7 @@ pub use framed::Whom;
 pub use modules::{How, Import};
 pub(crate) use modules::{Loader, Modules};
 pub(crate) use observe::notify;
+pub use play::{Animated, Keyframe};
 pub(crate) use scripts::close;
 pub use scripts::{ScriptKind, Target, kind_of_script};
 pub use sheets::{Edit, SheetOf, SheetText};
@@ -161,6 +163,8 @@ pub(crate) enum Kind {
     Bar,
     Plugins,
     Mimes,
+    /// The timeline of animations.
+    Timeline,
 }
 
 const KINDS: &[Kind] = &[
@@ -216,6 +220,7 @@ const KINDS: &[Kind] = &[
     Kind::Bar,
     Kind::Plugins,
     Kind::Mimes,
+    Kind::Timeline,
 ];
 
 /// The attributes that are lists of words, and the kinds of their lists.
@@ -402,6 +407,9 @@ pub trait Outside {
     /// Scroll a box, or the page.
     fn scroll(&mut self, node: Option<NodeId>, x: f64, y: f64);
     fn scroll_to_show(&mut self, node: NodeId);
+    /// These animations of scripts show now, in the place of those before. The later ones
+    /// count for more.
+    fn play(&mut self, all: Vec<Animated>);
     /// Whether what `@supports` asks for is there.
     fn supports(&mut self, condition: &str) -> bool;
     /// Whether a media query matches.
@@ -621,6 +629,8 @@ pub(crate) struct Page {
     pub sights: sight::Sights,
     pub timeline: timing::Timeline,
     pub fonts: fonts::Fonts,
+    /// What its scripts play.
+    pub(crate) stage: play::Stage,
     pub intl: intl::Intl,
     /// What the objects of its classes have in common.
     pub intl_protos: HashMap<&'static str, u64>,
@@ -741,6 +751,7 @@ impl Page {
             sights: sight::Sights::default(),
             timeline: timing::Timeline::default(),
             fonts: fonts::Fonts::default(),
+            stage: play::Stage::default(),
             intl: intl::Intl::default(),
             intl_protos: HashMap::new(),
             keeps_scroll: host::ScrollRestoration::Auto,
@@ -906,6 +917,7 @@ impl ScriptHost for Page {
             Kind::Performance => Some("Performance"),
             Kind::Fonts => Some("FontFaceSet"),
             Kind::Viewport => Some("VisualViewport"),
+            Kind::Timeline => Some("DocumentTimeline"),
             Kind::Elements if interface == "HTMLCollection" => Some("HTMLFormControlsCollection"),
             Kind::Options if interface == "HTMLCollection" => Some("HTMLOptionsCollection"),
             _ => None,
@@ -952,7 +964,7 @@ impl ScriptHost for Page {
                 self.events.forget(x.upload);
                 self.things.remove(x.upload);
             }
-            Some(Thing::Reader(_)) => self.events.forget((index, g)),
+            Some(Thing::Reader(_) | Thing::Playing(_)) => self.events.forget((index, g)),
             Some(Thing::Css(part)) => self.let_go_of_part(part),
             _ => {}
         }
@@ -1708,6 +1720,184 @@ impl ScriptHost for Page {
     ) -> JsResult<()> {
         let root = root_of(ctx, page, this)?;
         sheets::set_adopted(ctx, page, root, &value)
+    }
+
+    fn animationeffect_gettiming(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::AnimationEffect>,
+    ) -> JsResult<JsValue> {
+        play::timing(ctx, page, this)
+    }
+
+    fn animationeffect_getcomputedtiming(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::AnimationEffect>,
+    ) -> JsResult<JsValue> {
+        play::computed_timing(ctx, page, this)
+    }
+
+    fn animationeffect_updatetiming(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::AnimationEffect>,
+        timing: JsValue,
+    ) -> JsResult<()> {
+        play::update_timing(ctx, page, this, &timing)
+    }
+
+    fn animation_get_starttime(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::Animation>,
+    ) -> JsResult<Option<f64>> {
+        play::start(ctx, page, this)
+    }
+
+    fn animation_set_starttime(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::Animation>,
+        value: Option<f64>,
+    ) -> JsResult<()> {
+        play::set_start(ctx, page, this, value)
+    }
+
+    fn animation_get_currenttime(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::Animation>,
+    ) -> JsResult<Option<f64>> {
+        play::time(ctx, page, this)
+    }
+
+    fn animation_set_currenttime(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::Animation>,
+        value: Option<f64>,
+    ) -> JsResult<()> {
+        play::set_time(ctx, page, this, value)
+    }
+
+    fn animation_get_playbackrate(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::Animation>,
+    ) -> JsResult<f64> {
+        play::rate(ctx, page, this)
+    }
+
+    fn animation_set_playbackrate(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::Animation>,
+        value: f64,
+    ) -> JsResult<()> {
+        play::set_rate(ctx, page, this, value)
+    }
+
+    fn animation_get_ready(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::Animation>,
+    ) -> JsResult<JsValue> {
+        play::ready(ctx, page, this)
+    }
+
+    fn animation_get_finished(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::Animation>,
+    ) -> JsResult<JsValue> {
+        play::finished(ctx, page, this)
+    }
+
+    fn animation_cancel(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::Animation>,
+    ) -> JsResult<()> {
+        play::cancel(ctx, page, this)
+    }
+
+    fn animation_finish(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::Animation>,
+    ) -> JsResult<()> {
+        play::finish(ctx, page, this)
+    }
+
+    fn animation_play(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::Animation>,
+    ) -> JsResult<()> {
+        play::play(ctx, page, this, true)
+    }
+
+    fn animation_pause(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::Animation>,
+    ) -> JsResult<()> {
+        play::pause(ctx, page, this)
+    }
+
+    fn animation_updateplaybackrate(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::Animation>,
+        rate: f64,
+    ) -> JsResult<()> {
+        play::set_rate(ctx, page, this, rate)
+    }
+
+    fn animation_reverse(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::Animation>,
+    ) -> JsResult<()> {
+        play::reverse(ctx, page, this)
+    }
+
+    fn keyframeeffect_construct(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        target: JsValue,
+        keyframes: JsValue,
+        options: JsValue,
+    ) -> JsResult<H<host::KeyframeEffect>> {
+        play::construct_effect(ctx, page, &target, &keyframes, &options)
+    }
+
+    fn keyframeeffect_getkeyframes(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::KeyframeEffect>,
+    ) -> JsResult<JsValue> {
+        play::keyframes(ctx, page, this)
+    }
+
+    fn keyframeeffect_setkeyframes(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::KeyframeEffect>,
+        keyframes: JsValue,
+    ) -> JsResult<()> {
+        play::set_keyframes(ctx, page, this, &keyframes)
+    }
+
+    fn element_animate(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::Element>,
+        keyframes: JsValue,
+        options: JsValue,
+    ) -> JsResult<H<host::Animation>> {
+        play::animate(ctx, page, this, &keyframes, &options)
     }
 
     fn xpathevaluator_createexpression(

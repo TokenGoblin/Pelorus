@@ -104,6 +104,9 @@ pub(crate) enum Thing {
     Strategy(f64),
     /// A `FontFace`.
     Face(Box<super::fonts::Face>),
+    /// An `Animation`, and a `KeyframeEffect`.
+    Playing(Box<super::play::Playing>),
+    Effect(Box<super::play::Effect>),
 }
 
 impl Thing {
@@ -114,6 +117,7 @@ impl Thing {
             Thing::Signal { .. } => "AbortSignal",
             Thing::Media(_) => "MediaQueryList",
             Thing::Range(_) => "Range",
+            Thing::Effect(_) => "KeyframeEffect",
             Thing::Timed(t) => t.interface(),
             Thing::Attr { .. } => "Attr",
             Thing::Flow(name) => name,
@@ -137,6 +141,7 @@ impl Thing {
                 | Thing::Media(_)
                 | Thing::Watcher(_)
                 | Thing::Face(_)
+                | Thing::Playing(_)
         )
     }
 }
@@ -225,6 +230,7 @@ impl Things {
                 Thing::Response(r) => r.body.stream.iter().for_each(|id| held(*id)),
                 Thing::Timed(t) => t.held(held),
                 Thing::Watcher(w) => w.held(held),
+                Thing::Playing(p) => p.held(held),
                 Thing::Told(all) => all.iter().for_each(|t| t.held(held)),
                 Thing::Xhr(x) => x.shown.iter().for_each(|id| held(*id)),
                 _ => {}

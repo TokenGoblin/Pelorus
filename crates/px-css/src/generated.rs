@@ -141,8 +141,15 @@ impl StyleEngine {
         let root = self.style_root_for(arena).with_states(states);
         let mut root = root.with_shadows(shadows);
         self.motion.seed(&root);
+        let known = self.knows_what_is_played_on();
+        if known {
+            root.set_played(self.played(&root));
+        }
         self.resolve(arena, &root)?;
-        if self.motion.end_canceled() {
+        if !known {
+            root.set_played(self.played(&root));
+        }
+        if self.motion.end_canceled() || !known {
             for id in arena.descendants(arena.document()) {
                 if let Some(mut data) = root.data().mutate(id) {
                     data.hint = RestyleHint::restyle_subtree();

@@ -86,6 +86,8 @@ pub(crate) struct Live {
     by_pointer: bool,
     /// When the page was first shown, which its clock for what moves counts from.
     begun: Option<Instant>,
+    /// What its scripts play on its elements.
+    pub played: Vec<px_css::scripted::Scripted>,
 }
 
 /// Seconds on the clock of a page that was first shown then, or is now.
@@ -342,6 +344,7 @@ impl Live {
             zoom,
             asked: self.asked,
             now: self.look.map(|_| seconds(&mut self.begun)),
+            played: &self.played,
         };
         // What was worked out the last time goes first: it holds on to the rules.
         let had = self.laid.take().map(|l| l.engine);

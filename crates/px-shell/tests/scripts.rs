@@ -1320,3 +1320,32 @@ fn a_turned_box_is_clicked_where_it_is_seen() {
     w.click(320, 20);
     assert_eq!(w.title(), format!("{at} a b"));
 }
+
+#[test]
+fn what_a_script_plays_is_seen() {
+    let mut w = open(
+        &[(
+            "/",
+            "",
+            over!(
+                "<div id=a style='width: 100px; opacity: .5; transform: translate(10px); \
+                 transition: width 9s'></div><script>\
+                 const log = x => document.title += ' ' + x; const s = getComputedStyle(a);\
+                 const at = (frames, o, t) => { const p = a.animate(frames, {duration: 100, ...o});\
+                   p.pause(); p.currentTime = t; return p };\
+                 let p = at({width: ['200px', '300px']}, {}, 50); log(s.width); p.cancel(); log(s.width);\
+                 p = at({width: '200px'}, {}, 50); log(s.width);\
+                 let q = at([{opacity: 0, easing: 'steps(2, start)'}, {opacity: 1}], {}, 60);\
+                 log(s.opacity + s.width); q.cancel(); p.cancel();\
+                 p = at({transform: ['none', 'translate(20px, 40px)']}, {easing: 'steps(1, start)'}, 1);\
+                 log(a.getBoundingClientRect().y); p.cancel();\
+                 p = at({marginLeft: ['1em', '2em']}, {composite: 'add', fill: 'forwards'}, 100);\
+                 log(s.marginLeft); p.commitStyles(); p.cancel(); log(a.style.marginLeft);\
+                 a.animate({opacity: [0, 1]}, 30).finished.then(() => log('end' + s.opacity));</script>"
+            ),
+        )],
+        "/",
+    );
+    w.settle();
+    assert_eq!(w.title(), "250px 100px 150px 1150px 40 32px 32px end0.5");
+}

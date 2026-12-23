@@ -9,6 +9,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use px_css::script::Declarations;
+use px_css::scripted::{Keyframe, Scripted};
 use px_dom::form::{Flaw, Kind};
 use px_dom::{Node, NodeId};
 use px_layout::geom::{LogicalSize, px};
@@ -545,6 +546,28 @@ impl Outside for Around {
                 f.complain(node);
             }
             p.restyle();
+        });
+    }
+
+    fn play(&mut self, all: Vec<px_script::Animated>) {
+        let frame = |f: &px_script::Keyframe| Keyframe {
+            offset: f.offset,
+            easing: f.easing.clone(),
+            style: f.style.clone(),
+            adds: f.adds,
+        };
+        let all = all.into_iter().map(|a| Scripted {
+            node: a.node,
+            frames: Arc::new(a.frames.iter().map(frame).collect()),
+            easing: a.easing,
+            at: a.at,
+        });
+        let all: Vec<Scripted> = all.collect();
+        self.page((), |p| {
+            if p.played != all {
+                p.played = all;
+                p.restyle();
+            }
         });
     }
 

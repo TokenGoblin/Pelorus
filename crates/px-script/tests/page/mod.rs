@@ -154,8 +154,9 @@ impl Outside for Around {
         Vec::new()
     }
     fn complain(&mut self, _: NodeId) {}
+    fn play(&mut self, _: Vec<px_script::Animated>) {}
     fn supports(&mut self, condition: &str) -> bool {
-        condition == "(display: grid)"
+        condition == "(display: grid)" || condition.contains("cubic-bezier(")
     }
     fn reset(&mut self, _: NodeId) {}
     fn focused(&mut self) -> Option<NodeId> {

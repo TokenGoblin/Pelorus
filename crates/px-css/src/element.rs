@@ -103,11 +103,24 @@ impl<'a> style::dom::TElement for StyleElement<'a> {
             style::shared_lock::Locked<style::properties::PropertyDeclarationBlock>,
         >,
     > {
-        context.animations.get_animation_declarations(
+        let root = self.as_node().dom().root();
+        let own = context.animations.get_animation_declarations(
             &self.moved(None),
             context.current_time_for_animations,
-            self.as_node().dom().root().shared_lock(),
-        )
+            root.shared_lock(),
+        );
+        // What a script plays is over what the style does.
+        let Some(played) = root.played(self.node().id()) else {
+            return own;
+        };
+        let Some(own) = own else {
+            return Some(played.clone());
+        };
+        let mut all = own.read_with(context.guards.author).clone();
+        for d in played.read_with(context.guards.author).declarations() {
+            all.push(d.clone(), style::properties::Importance::Normal);
+        }
+        Some(style::servo_arc::Arc::new(root.shared_lock().wrap(all)))
     }
 
     fn transition_rule(

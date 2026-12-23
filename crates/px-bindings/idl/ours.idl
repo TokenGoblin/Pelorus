@@ -840,3 +840,85 @@ partial interface Element {
   DOMString getHTML(optional any options);
   [CEReactions] undefined setHTMLUnsafe(DOMString html);
 };
+
+// Web Animations (https://drafts.csswg.org/web-animations-1/): animations that a script
+// plays on an element. Those of its style are not among them.
+enum AnimationPlayState { "idle", "running", "paused", "finished" };
+enum AnimationReplaceState { "active", "removed", "persisted" };
+enum CompositeOperation { "replace", "add", "accumulate" };
+
+[Exposed=Window]
+interface AnimationTimeline {
+  readonly attribute double? currentTime;
+};
+
+[Exposed=Window]
+interface DocumentTimeline : AnimationTimeline {
+  constructor(optional any options);
+};
+
+[Exposed=Window]
+interface AnimationEffect {
+  [PxEngine] any getTiming();
+  [PxEngine] any getComputedTiming();
+  [PxEngine] undefined updateTiming(optional any timing);
+};
+
+[Exposed=Window]
+interface KeyframeEffect : AnimationEffect {
+  [PxEngine] constructor(any target, optional any keyframes, optional any options);
+  attribute Element? target;
+  attribute DOMString? pseudoElement;
+  attribute CompositeOperation composite;
+  [PxEngine] any getKeyframes();
+  [PxEngine] undefined setKeyframes(any keyframes);
+};
+
+[Exposed=Window]
+interface Animation : EventTarget {
+  constructor(optional KeyframeEffect? effect = null, optional AnimationTimeline? timeline = null);
+  attribute DOMString id;
+  attribute KeyframeEffect? effect;
+  attribute AnimationTimeline? timeline;
+  [PxEngine] attribute double? startTime;
+  [PxEngine] attribute double? currentTime;
+  [PxEngine] attribute double playbackRate;
+  readonly attribute AnimationPlayState playState;
+  readonly attribute AnimationReplaceState replaceState;
+  readonly attribute boolean pending;
+  [PxEngine] readonly attribute any ready;
+  [PxEngine] readonly attribute any finished;
+  attribute EventHandler onfinish;
+  attribute EventHandler oncancel;
+  attribute EventHandler onremove;
+  [PxEngine] undefined cancel();
+  [PxEngine] undefined finish();
+  [PxEngine] undefined play();
+  [PxEngine] undefined pause();
+  [PxEngine] undefined updatePlaybackRate(double playbackRate);
+  [PxEngine] undefined reverse();
+  undefined persist();
+  undefined commitStyles();
+};
+
+[Exposed=Window]
+interface AnimationPlaybackEvent : Event {
+  constructor(DOMString type, optional AnimationPlaybackEventInit eventInitDict = {});
+  readonly attribute double? currentTime;
+  readonly attribute double? timelineTime;
+};
+
+dictionary AnimationPlaybackEventInit : EventInit {
+  double? currentTime = null;
+  double? timelineTime = null;
+};
+
+partial interface Element {
+  [PxEngine] Animation animate(any keyframes, optional any options);
+  sequence<Animation> getAnimations(optional any options);
+};
+
+partial interface Document {
+  readonly attribute DocumentTimeline timeline;
+  sequence<Animation> getAnimations();
+};

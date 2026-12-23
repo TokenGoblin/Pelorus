@@ -370,6 +370,16 @@ fn whole(n: f64) -> i32 {
 }
 
 impl host::ElementHost for Page {
+    fn get_animations(
+        &mut self,
+        this: H<Element>,
+        options: Option<rt::ScriptValue>,
+    ) -> R<Vec<H<host::Animation>>> {
+        let id = self.node(this)?;
+        // `{subtree: true}` is the only thing that they can say.
+        Ok(self.animations_of(Some(id), options.is_some()))
+    }
+
     fn get_html(&mut self, this: H<Element>, _: Option<rt::ScriptValue>) -> R<String> {
         self.inner_html(this)
     }

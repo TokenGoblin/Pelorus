@@ -188,7 +188,7 @@ pub struct How {
 
 /// How a page somebody is using is laid out.
 #[derive(Clone, Copy, Default)]
-pub struct Use {
+pub struct Use<'a> {
     /// What has the keyboard.
     pub on: Attention,
     /// How large it is shown, in percent of its own size. 0 is 100.
@@ -197,6 +197,8 @@ pub struct Use {
     pub asked: bool,
     /// What time it is on its clock, in seconds. Without one nothing in it moves.
     pub now: Option<f64>,
+    /// What its scripts play on its elements.
+    pub played: &'a [px_css::scripted::Scripted],
 }
 
 pub(crate) fn attr<'a>(node: &'a px_dom::Node, local: &str) -> Option<&'a str> {
@@ -609,7 +611,7 @@ pub(crate) fn lay_out(
     forms: &Forms,
     page: &Resources,
     size: (u32, u32),
-    used: Use,
+    used: Use<'_>,
     had: Option<Engine>,
 ) -> Result<Laid, String> {
     let fonts = page.fonts.clone();
@@ -689,7 +691,7 @@ fn layout_inner(
     forms: &Forms,
     page: &Resources,
     (width, height): (u32, u32),
-    used: Use,
+    used: Use<'_>,
     had: Option<Engine>,
 ) -> Result<Laid, String> {
     let width = width.max(1);
@@ -705,6 +707,7 @@ fn layout_inner(
     if let Some(now) = used.now {
         engine.style.motion.set_now(now);
     }
+    engine.style.motion.play(used.played.to_vec());
     let shadows = engine.shadows(doc, page, flat);
     // After the stylesheets: a closed section hides what is in it, not what it says.
     forms.folds.apply(&mut arena);

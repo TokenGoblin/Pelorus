@@ -918,6 +918,109 @@ impl ReferrerPolicy {
     }
 }
 
+/// IDL enum `AnimationPlayState`.
+#[allow(non_camel_case_types)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum AnimationPlayState {
+    Idle,
+    Running,
+    Paused,
+    Finished,
+}
+impl AnimationPlayState {
+    pub const ALL: &'static [AnimationPlayState] = &[
+        AnimationPlayState::Idle,
+        AnimationPlayState::Running,
+        AnimationPlayState::Paused,
+        AnimationPlayState::Finished,
+    ];
+    /// The IDL string for this value.
+    pub fn as_idl_str(self) -> &'static str {
+        match self {
+            AnimationPlayState::Idle => "idle",
+            AnimationPlayState::Running => "running",
+            AnimationPlayState::Paused => "paused",
+            AnimationPlayState::Finished => "finished",
+        }
+    }
+    /// Exact, case-sensitive match; `None` means the script layer throws a `TypeError`.
+    pub fn from_idl_str(s: &str) -> ::std::option::Option<AnimationPlayState> {
+        match s {
+            "idle" => ::std::option::Option::Some(AnimationPlayState::Idle),
+            "running" => ::std::option::Option::Some(AnimationPlayState::Running),
+            "paused" => ::std::option::Option::Some(AnimationPlayState::Paused),
+            "finished" => ::std::option::Option::Some(AnimationPlayState::Finished),
+            _ => ::std::option::Option::None,
+        }
+    }
+}
+
+/// IDL enum `AnimationReplaceState`.
+#[allow(non_camel_case_types)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum AnimationReplaceState {
+    Active,
+    Removed,
+    Persisted,
+}
+impl AnimationReplaceState {
+    pub const ALL: &'static [AnimationReplaceState] = &[
+        AnimationReplaceState::Active,
+        AnimationReplaceState::Removed,
+        AnimationReplaceState::Persisted,
+    ];
+    /// The IDL string for this value.
+    pub fn as_idl_str(self) -> &'static str {
+        match self {
+            AnimationReplaceState::Active => "active",
+            AnimationReplaceState::Removed => "removed",
+            AnimationReplaceState::Persisted => "persisted",
+        }
+    }
+    /// Exact, case-sensitive match; `None` means the script layer throws a `TypeError`.
+    pub fn from_idl_str(s: &str) -> ::std::option::Option<AnimationReplaceState> {
+        match s {
+            "active" => ::std::option::Option::Some(AnimationReplaceState::Active),
+            "removed" => ::std::option::Option::Some(AnimationReplaceState::Removed),
+            "persisted" => ::std::option::Option::Some(AnimationReplaceState::Persisted),
+            _ => ::std::option::Option::None,
+        }
+    }
+}
+
+/// IDL enum `CompositeOperation`.
+#[allow(non_camel_case_types)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum CompositeOperation {
+    Replace,
+    Add,
+    Accumulate,
+}
+impl CompositeOperation {
+    pub const ALL: &'static [CompositeOperation] = &[
+        CompositeOperation::Replace,
+        CompositeOperation::Add,
+        CompositeOperation::Accumulate,
+    ];
+    /// The IDL string for this value.
+    pub fn as_idl_str(self) -> &'static str {
+        match self {
+            CompositeOperation::Replace => "replace",
+            CompositeOperation::Add => "add",
+            CompositeOperation::Accumulate => "accumulate",
+        }
+    }
+    /// Exact, case-sensitive match; `None` means the script layer throws a `TypeError`.
+    pub fn from_idl_str(s: &str) -> ::std::option::Option<CompositeOperation> {
+        match s {
+            "replace" => ::std::option::Option::Some(CompositeOperation::Replace),
+            "add" => ::std::option::Option::Some(CompositeOperation::Add),
+            "accumulate" => ::std::option::Option::Some(CompositeOperation::Accumulate),
+            _ => ::std::option::Option::None,
+        }
+    }
+}
+
 /// IDL enum `ResizeObserverBoxOptions`.
 #[allow(non_camel_case_types)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -2117,6 +2220,28 @@ pub struct QueuingStrategyInit {
     pub high_water_mark: f64,
 }
 
+/// IDL dictionary `AnimationPlaybackEventInit`.
+/// Script-object conversion order: EventInit.bubbles, EventInit.cancelable, EventInit.composed, AnimationPlaybackEventInit.currentTime, AnimationPlaybackEventInit.timelineTime.
+#[allow(non_camel_case_types)]
+#[derive(Debug, Clone, PartialEq)]
+pub struct AnimationPlaybackEventInit {
+    /// Members inherited from `EventInit`.
+    pub parent: EventInit,
+    /// `currentTime`
+    pub current_time: ::std::option::Option<f64>,
+    /// `timelineTime`
+    pub timeline_time: ::std::option::Option<f64>,
+}
+impl ::std::default::Default for AnimationPlaybackEventInit {
+    fn default() -> Self {
+        AnimationPlaybackEventInit {
+            parent: ::std::default::Default::default(),
+            current_time: ::std::option::Option::None,
+            timeline_time: ::std::option::Option::None,
+        }
+    }
+}
+
 /// IDL dictionary `PointerEventInit`.
 /// Script-object conversion order: EventInit.bubbles, EventInit.cancelable, EventInit.composed, UIEventInit.detail, UIEventInit.view, EventModifierInit.altKey, EventModifierInit.ctrlKey, EventModifierInit.metaKey, EventModifierInit.shiftKey, MouseEventInit.button, MouseEventInit.buttons, MouseEventInit.clientX, MouseEventInit.clientY, MouseEventInit.relatedTarget, MouseEventInit.screenX, MouseEventInit.screenY, PointerEventInit.height, PointerEventInit.isPrimary, PointerEventInit.pointerId, PointerEventInit.pointerType, PointerEventInit.pressure, PointerEventInit.tangentialPressure, PointerEventInit.tiltX, PointerEventInit.tiltY, PointerEventInit.twist, PointerEventInit.width.
 #[allow(non_camel_case_types)]
@@ -3069,6 +3194,8 @@ pub trait DocumentHost: NodeHost {
     fn fullscreen_enabled(&mut self, this: rt::Handle<Document>) -> rt::HostResult<bool>;
     /// Getter for `fullscreenElement`.
     fn fullscreen_element(&mut self, this: rt::Handle<Document>) -> rt::HostResult<::std::option::Option<rt::Handle<Element>>>;
+    /// Getter for `timeline`.
+    fn timeline(&mut self, this: rt::Handle<Document>) -> rt::HostResult<rt::Handle<DocumentTimeline>>;
     /// Getter for `styleSheets`. [SameObject]: return the same object each time
     fn style_sheets(&mut self, this: rt::Handle<Document>) -> rt::HostResult<rt::Handle<StyleSheetList>>;
     /// Getter for `activeElement`.
@@ -3143,6 +3270,8 @@ pub trait DocumentHost: NodeHost {
     fn get_selection(&mut self, this: rt::Handle<Document>) -> rt::HostResult<::std::option::Option<rt::Handle<Selection>>>;
     /// Operation.
     fn elements_from_point(&mut self, this: rt::Handle<Document>, x: f64, y: f64) -> rt::HostResult<::std::vec::Vec<rt::Handle<Element>>>;
+    /// Operation.
+    fn get_animations(&mut self, this: rt::Handle<Document>) -> rt::HostResult<::std::vec::Vec<rt::Handle<Animation>>>;
     /// Operation.
     fn get_element_by_id(&mut self, this: rt::Handle<Document>, element_id: DOMString) -> rt::HostResult<::std::option::Option<rt::Handle<Element>>>;
     /// Operation.
@@ -3446,6 +3575,8 @@ pub trait ElementHost: NodeHost {
     fn get_html(&mut self, this: rt::Handle<Element>, options: ::std::option::Option<rt::ScriptValue>) -> rt::HostResult<DOMString>;
     /// Operation.
     fn set_html_unsafe(&mut self, this: rt::Handle<Element>, html: DOMString) -> rt::HostResult<()>;
+    /// Operation.
+    fn get_animations(&mut self, this: rt::Handle<Element>, options: ::std::option::Option<rt::ScriptValue>) -> rt::HostResult<::std::vec::Vec<rt::Handle<Animation>>>;
     /// Operation.
     fn set_pointer_capture(&mut self, this: rt::Handle<Element>, pointer_id: i32) -> rt::HostResult<()>;
     /// Operation.
@@ -7899,6 +8030,124 @@ pub trait SelectionHost {
     /// Operation.
     fn contains_node(&mut self, this: rt::Handle<Selection>, node: rt::Handle<Node>, allow_partial_containment: bool) -> rt::HostResult<bool>;
 }
+
+/// Interface `AnimationTimeline`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum AnimationTimeline {}
+impl AnimationTimeline {
+    pub const NAME: &'static str = "AnimationTimeline";
+}
+
+/// What the host implements for `AnimationTimeline`.
+#[allow(non_camel_case_types)]
+pub trait AnimationTimelineHost {
+    /// Getter for `currentTime`.
+    fn current_time(&mut self, this: rt::Handle<AnimationTimeline>) -> rt::HostResult<::std::option::Option<f64>>;
+}
+
+/// Interface `DocumentTimeline`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum DocumentTimeline {}
+impl DocumentTimeline {
+    pub const NAME: &'static str = "DocumentTimeline";
+}
+impl rt::Upcast<AnimationTimeline> for DocumentTimeline {}
+
+/// What the host implements for `DocumentTimeline`.
+#[allow(non_camel_case_types)]
+pub trait DocumentTimelineHost: AnimationTimelineHost {
+    /// Constructor.
+    fn construct(&mut self, options: ::std::option::Option<rt::ScriptValue>) -> rt::HostResult<rt::Handle<DocumentTimeline>>;
+}
+
+/// Interface `AnimationEffect`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum AnimationEffect {}
+impl AnimationEffect {
+    pub const NAME: &'static str = "AnimationEffect";
+}
+
+/// What the host implements for `AnimationEffect`.
+#[allow(non_camel_case_types)]
+pub trait AnimationEffectHost {
+}
+impl<T> AnimationEffectHost for T {}
+
+/// Interface `KeyframeEffect`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum KeyframeEffect {}
+impl KeyframeEffect {
+    pub const NAME: &'static str = "KeyframeEffect";
+}
+impl rt::Upcast<AnimationEffect> for KeyframeEffect {}
+
+/// What the host implements for `KeyframeEffect`.
+#[allow(non_camel_case_types)]
+pub trait KeyframeEffectHost: AnimationEffectHost {
+    /// Getter for `target`.
+    fn target(&mut self, this: rt::Handle<KeyframeEffect>) -> rt::HostResult<::std::option::Option<rt::Handle<Element>>>;
+    /// Setter for `target`.
+    fn set_target(&mut self, this: rt::Handle<KeyframeEffect>, value: ::std::option::Option<rt::Handle<Element>>) -> rt::HostResult<()>;
+    /// Getter for `pseudoElement`.
+    fn pseudo_element(&mut self, this: rt::Handle<KeyframeEffect>) -> rt::HostResult<::std::option::Option<DOMString>>;
+    /// Setter for `pseudoElement`.
+    fn set_pseudo_element(&mut self, this: rt::Handle<KeyframeEffect>, value: ::std::option::Option<DOMString>) -> rt::HostResult<()>;
+    /// Getter for `composite`.
+    fn composite(&mut self, this: rt::Handle<KeyframeEffect>) -> rt::HostResult<CompositeOperation>;
+    /// Setter for `composite`.
+    fn set_composite(&mut self, this: rt::Handle<KeyframeEffect>, value: CompositeOperation) -> rt::HostResult<()>;
+}
+
+/// Interface `Animation`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum Animation {}
+impl Animation {
+    pub const NAME: &'static str = "Animation";
+}
+impl rt::Upcast<EventTarget> for Animation {}
+
+/// What the host implements for `Animation`.
+#[allow(non_camel_case_types)]
+pub trait AnimationHost: EventTargetHost {
+    /// Constructor.
+    fn construct(&mut self, effect: ::std::option::Option<rt::Handle<KeyframeEffect>>, timeline: ::std::option::Option<rt::Handle<AnimationTimeline>>) -> rt::HostResult<rt::Handle<Animation>>;
+    /// Getter for `id`.
+    fn id(&mut self, this: rt::Handle<Animation>) -> rt::HostResult<DOMString>;
+    /// Setter for `id`.
+    fn set_id(&mut self, this: rt::Handle<Animation>, value: DOMString) -> rt::HostResult<()>;
+    /// Getter for `effect`.
+    fn effect(&mut self, this: rt::Handle<Animation>) -> rt::HostResult<::std::option::Option<rt::Handle<KeyframeEffect>>>;
+    /// Setter for `effect`.
+    fn set_effect(&mut self, this: rt::Handle<Animation>, value: ::std::option::Option<rt::Handle<KeyframeEffect>>) -> rt::HostResult<()>;
+    /// Getter for `timeline`.
+    fn timeline(&mut self, this: rt::Handle<Animation>) -> rt::HostResult<::std::option::Option<rt::Handle<AnimationTimeline>>>;
+    /// Setter for `timeline`.
+    fn set_timeline(&mut self, this: rt::Handle<Animation>, value: ::std::option::Option<rt::Handle<AnimationTimeline>>) -> rt::HostResult<()>;
+    /// Getter for `playState`.
+    fn play_state(&mut self, this: rt::Handle<Animation>) -> rt::HostResult<AnimationPlayState>;
+    /// Getter for `replaceState`.
+    fn replace_state(&mut self, this: rt::Handle<Animation>) -> rt::HostResult<AnimationReplaceState>;
+    /// Getter for `pending`.
+    fn pending(&mut self, this: rt::Handle<Animation>) -> rt::HostResult<bool>;
+    /// Operation.
+    fn persist(&mut self, this: rt::Handle<Animation>) -> rt::HostResult<()>;
+    /// Operation.
+    fn commit_styles(&mut self, this: rt::Handle<Animation>) -> rt::HostResult<()>;
+}
+
+/// Interface `AnimationPlaybackEvent`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum AnimationPlaybackEvent {}
+impl AnimationPlaybackEvent {
+    pub const NAME: &'static str = "AnimationPlaybackEvent";
+}
+impl rt::Upcast<Event> for AnimationPlaybackEvent {}
+
+/// What the host implements for `AnimationPlaybackEvent`.
+#[allow(non_camel_case_types)]
+pub trait AnimationPlaybackEventHost: EventHost {
+}
+impl<T: EventHost> AnimationPlaybackEventHost for T {}
 
 /// Interface `PointerEvent`, exposed in Window.
 #[allow(non_camel_case_types)]
