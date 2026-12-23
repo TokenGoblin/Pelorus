@@ -46,4 +46,5 @@ pub mod import;
 pub mod paint;
 pub mod script;
 pub mod select;
+pub mod shadow;
 pub mod view;

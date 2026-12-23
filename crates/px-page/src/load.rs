@@ -285,7 +285,7 @@ fn wanted(arena: &Arena, node: NodeId, key: String, parsed: bool) -> Wanted {
 impl Plan {
     fn of(arena: &Arena) -> Plan {
         let mut out = Plan::default();
-        for id in arena.descendants(arena.document()) {
+        for id in arena.with_shadows(arena.document()) {
             let Some(node) = arena.get(id) else { continue };
             let Some(attrs) = node.attrs() else { continue };
             out.runs |= attrs.iter().any(|a| {
@@ -1237,9 +1237,8 @@ impl Load {
             return;
         };
         let arena = doc.arena.borrow();
-        let top = arena.ancestors(node).last();
         let kind = kind_of_script(&arena, node);
-        if kind == ScriptKind::Other || top != Some(arena.document()) {
+        if kind == ScriptKind::Other || !arena.is_in_page(node) {
             return;
         }
         let has = |n: &str| arena.attribute(node, n).is_some();
@@ -1465,7 +1464,7 @@ impl Load {
             let Some(doc) = &live.doc else { return };
             let arena = doc.arena.borrow();
             let width = images::PLAN_WIDTH.min(live.sight_size().0.unsigned_abs());
-            let all = arena.descendants(arena.document());
+            let all = arena.with_shadows(arena.document());
             for id in all.chain(self.loose.iter().copied()) {
                 let Some(node) = arena.get(id) else { continue };
                 let (key, became) = if page::is_picture(node) {

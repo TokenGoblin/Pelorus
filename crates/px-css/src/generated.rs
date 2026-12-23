@@ -42,6 +42,7 @@ use style::servo_arc::Arc;
 use crate::controls::{Focus, States};
 use crate::dom::StyleElement;
 use crate::engine::StyleEngine;
+use crate::shadow::Shadows;
 use crate::view::{Dom, StyleRoot};
 
 /// Local name of the element standing for `::before`.
@@ -123,9 +124,21 @@ impl StyleEngine {
         forms: &Forms,
         focus: Option<Focus>,
     ) -> Option<StyleRoot> {
+        self.style_flat_document(arena, forms, focus, Shadows::default())
+    }
+
+    /// [`Self::style_document_with`], for the flat tree of a document that has shadow trees.
+    pub fn style_flat_document(
+        &self,
+        arena: &mut Arena,
+        forms: &Forms,
+        focus: Option<Focus>,
+        shadows: Shadows,
+    ) -> Option<StyleRoot> {
         strip_generated(arena);
         let states = States::of(arena, forms, focus);
-        let mut root = self.style_root_for(arena).with_states(states);
+        let root = self.style_root_for(arena).with_states(states);
+        let mut root = root.with_shadows(shadows);
         self.resolve(arena, &root)?;
         let placeholders = self.placeholders(arena, &root, forms);
         root.set_placeholders(placeholders);

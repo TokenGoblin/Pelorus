@@ -57,6 +57,7 @@ use style::shared_lock::SharedRwLock;
 
 use crate::controls::{Placeholders, States};
 use crate::data::StyleData;
+use crate::shadow::Shadows;
 
 /// Everything a style pass needs that is not the DOM itself.
 ///
@@ -71,6 +72,7 @@ pub struct StyleRoot {
     data: StyleData,
     states: States,
     placeholders: Placeholders,
+    shadows: Shadows,
 }
 
 impl StyleRoot {
@@ -94,6 +96,7 @@ impl StyleRoot {
             data: StyleData::for_arena(arena),
             states: States::default(),
             placeholders: Placeholders::new(),
+            shadows: Shadows::default(),
         }
     }
 
@@ -110,7 +113,18 @@ impl StyleRoot {
             data,
             states: States::default(),
             placeholders: Placeholders::new(),
+            shadows: Shadows::default(),
         }
+    }
+
+    /// The same, for the flat tree of a document that has shadow trees.
+    #[must_use]
+    pub fn with_shadows(self, shadows: Shadows) -> Self {
+        Self { shadows, ..self }
+    }
+
+    pub(crate) fn shadows(&self) -> &Shadows {
+        &self.shadows
     }
 
     /// The same, with what the reader has done to the page.
@@ -247,7 +261,12 @@ pub fn with_dom<R>(arena: &Arena, root: &StyleRoot, f: impl FnOnce(Dom<'_>) -> R
     // generation matters: it is half of `NodeId`, it is what `to_opaque` packs
     // into stylo's `OpaqueNode`, and a record holding a fabricated generation
     // would hand out an identity that no arena lookup agrees with.
-    for id in core::iter::once(document).chain(arena.descendants(document)) {
+    // Selectors go by how the document was linked before it was made flat, so what they
+    // may come by there has its record too.
+    let before = root.shadows.flat.links.keys().copied();
+    let before = before.filter(|id| arena.contains(*id));
+    let all = core::iter::once(document).chain(arena.descendants(document));
+    for id in all.chain(before) {
         if let Some(entry) = entries.get_mut(id.index() as usize) {
             entry.id = id;
         }

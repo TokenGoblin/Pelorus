@@ -207,6 +207,8 @@ pub struct Arena {
     /// the attribute list per element -- which is why this is opt-in rather
     /// than always-on.
     recording_snapshots: bool,
+    /// See [`crate::shadow`].
+    pub(crate) shadows: crate::shadow::Shadows,
 }
 
 #[derive(Clone)]
@@ -231,6 +233,7 @@ impl Arena {
             free_ranges: Vec::new(),
             snapshots: Vec::new(),
             recording_snapshots: false,
+            shadows: crate::shadow::Shadows::default(),
         };
         if let Ok(id) = arena.create(NodeData::Document) {
             arena.document = id;
@@ -605,6 +608,7 @@ impl Arena {
             {
                 stack.push(*contents);
             }
+            stack.extend(self.shadows.forget(current));
 
             if self.free_slot(current) {
                 freed += 1;

@@ -38,6 +38,7 @@ mod iter;
 mod make;
 mod node;
 mod range;
+pub mod shadow;
 mod sink;
 mod snapshot;
 mod text;
@@ -54,6 +55,7 @@ pub use sink::{
     Dom, MAX_RECORDED_ERRORS, MAX_REFUSALS_BEFORE_ABANDONING, ParseOptions, Pause, Reader, Sink,
     parse, parse_fragment, parse_with,
 };
+pub use shadow::{Flat, Shadow};
 pub use snapshot::ElementSnapshot;
 pub use write::{html_of, outer_html_of, text_of};
 

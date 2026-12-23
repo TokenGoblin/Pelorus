@@ -87,6 +87,7 @@ pub struct StyleEngine {
     url_data: style::stylesheets::UrlExtraData,
     snapshots: style::selector_parser::SnapshotMap,
     painters: NoPainters,
+    authored: crate::shadow::Authored,
 }
 
 impl StyleEngine {
@@ -143,6 +144,7 @@ impl StyleEngine {
             )),
             snapshots: style::selector_parser::SnapshotMap::new(),
             painters: NoPainters,
+            authored: Default::default(),
         }
     }
 
@@ -224,6 +226,52 @@ impl StyleEngine {
         // arguments Servo's older call sites pass are gone.
         self.stylist
             .flush(&style::shared_lock::StylesheetGuards::same(&guard));
+    }
+
+    /// The rules for the inside of each shadow tree, from its own sheets: those are the only
+    /// ones that go for it. Trees with the same sheets share them, and what no tree has any
+    /// more is forgotten.
+    pub fn style_shadows(
+        &mut self,
+        flat: px_dom::Flat,
+        sheets: Vec<(px_dom::NodeId, Vec<crate::shadow::Sheet>)>,
+        lookup: &crate::import::Lookup<'_>,
+    ) -> crate::shadow::Shadows {
+        let mut had = core::mem::take(&mut self.authored);
+        let mut styles = std::collections::HashMap::new();
+        for (root, sheets) in sheets {
+            let data = match self.authored.get(&sheets).or(had.get(&sheets)) {
+                Some(d) => d.clone(),
+                None => self.rules_of(&sheets, lookup),
+            };
+            had.remove(&sheets);
+            self.authored.insert(sheets, data.clone());
+            styles.insert(root, data);
+        }
+        crate::shadow::Shadows { flat, styles }
+    }
+
+    fn rules_of(
+        &mut self,
+        sheets: &[crate::shadow::Sheet],
+        lookup: &crate::import::Lookup<'_>,
+    ) -> style::servo_arc::Arc<style::stylist::CascadeData> {
+        let mut all = style::author_styles::AuthorStyles::new();
+        let guard = self.shared_lock.read();
+        for s in sheets {
+            let origin = style::stylesheets::Origin::Author;
+            let sheet =
+                crate::import::parse(&s.css, &s.url, &s.media, origin, &self.shared_lock, lookup);
+            let media = style::stylesheets::CustomMediaMap::default();
+            all.stylesheets.append_stylesheet(
+                Some(self.stylist.device()),
+                &media,
+                style::stylesheets::DocumentStyleSheet(style::servo_arc::Arc::new(sheet)),
+                &guard,
+            );
+        }
+        all.flush(&mut self.stylist, &guard);
+        all.data
     }
 
     /// A parser for inline `style` attributes, bound to this engine's lock.
@@ -496,12 +544,12 @@ impl StyleEngine {
             if element.has_data() {
                 styled += 1;
             }
-            let mut child = element.as_node().first_child();
+            let mut child = element.as_node().flat_first_child();
             while let Some(node) = child {
                 if let Some(el) = node.as_element() {
                     stack.push(el);
                 }
-                child = node.next_sibling();
+                child = node.flat_next_sibling();
             }
         }
         Some(styled)
