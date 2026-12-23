@@ -21,6 +21,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use px_display::{WindowOptions, run};
+use px_shell::reader::Reader;
 use px_shell::remote::{Remote, SystemFaces};
 use px_shell::web::Net;
 use px_shell::{Shell, Target};
@@ -113,9 +114,14 @@ fn real_main(args: Args) -> Result<(), String> {
     let opts = WindowOptions::new(px_brand::PRODUCT_NAME, args.size.0, args.size.1);
     let mut window = open(&opts)?;
     let root = args.profile.or_else(px_store::profile::default_root);
+    let reader = Arc::new(Reader::new());
+    let net = Net::over(Arc::clone(&reader) as Arc<_>);
+    // By the time an address is typed it runs. One that cannot be started here is started
+    // by the first load, which says what is wrong.
+    let _ = std::thread::Builder::new().spawn(move || reader.start());
     let net = match root.filter(|_| !args.private) {
-        Some(root) => Net::default().with_profile(root),
-        None => Net::default(),
+        Some(root) => net.with_profile(root),
+        None => net,
     };
     let net = net.with_downloads(px_store::downloads::default_folder());
     let (size, config) = (window.size(), window.config());

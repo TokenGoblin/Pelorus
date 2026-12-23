@@ -355,6 +355,9 @@ Format: one entry per defect.
 
 ## px-net is a library, not a process, and making it one needs ADR 009 first
 
+**Done 2026-12-23 (ADR 064):** the cut is below partitions, so the messages have no word for
+one, and ADR 009 was not needed for it. What follows is how it was seen before.
+
 - **Found in:** phase 3, `crates/px-net/`
 - **Belongs to:** the phase that settles ADR 009, or Phase 4 — whichever comes
   first
@@ -419,6 +422,8 @@ Format: one entry per defect.
   recorded numbers came from a configuration that no longer exists.
 
 ## px-net is a library, not a process — carried out of Phase 3
+
+**Done 2026-12-23 (ADR 064).**
 
 - **Found in:** phase 3, `crates/px-net/`
 - **Belongs to:** the phase that settles ADR 009
@@ -1862,9 +1867,11 @@ Ctrl+Shift+O, Ctrl+H; ADR 056). Not done:
 
 `px_broker::page`, `px_shell::remote`, `px_content::page`, `px_page`. Not done:
 
-- **The network process.** `px-net`, the cookies and the profile are in the window's
-  process. The loader already speaks in messages (`px_shell::loads`), which is where the
-  cut goes.
+- ~~**The network process.**~~ Done 2026-12-23 (ADR 064): TLS, HTTP and the codings are read
+  in a process that has no network. The cookies and the profile stay with the window.
+- **One reader for all sites.** A server that took the reading process over could see what
+  others send until it is found out. One for each site would end that; the cut allows it.
+- `px-net` reads on one thread, so a large body that is being unpacked keeps others waiting.
 - **Pixels go through the pipe.** A page that changes everywhere sends about 2.5 MB for
   each frame of a 1000 by 640 window, copied four times. Measure on a real display before
   choosing shared memory.

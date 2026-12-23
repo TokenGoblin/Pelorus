@@ -53,6 +53,7 @@ pub mod frames;
 pub mod gpu;
 pub mod gpu_fonts;
 pub mod message;
+pub mod net;
 pub mod page;
 pub mod script;
 

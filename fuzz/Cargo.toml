@@ -221,3 +221,24 @@ path = "fuzz_targets/url_parse.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "net_vocab"
+path = "fuzz_targets/net_vocab.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "page_vocab"
+path = "fuzz_targets/page_vocab.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "net_talk"
+path = "fuzz_targets/net_talk.rs"
+test = false
+doc = false
+bench = false

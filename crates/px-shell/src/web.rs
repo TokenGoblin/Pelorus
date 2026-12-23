@@ -28,6 +28,7 @@ use px_net::browse::{
 use px_net::disposition::{Disposition, file_name};
 use px_net::save::Taker;
 use px_net::secure::Keep;
+use px_net::talk::Wire;
 use px_net::transport::Cancel;
 use px_store::places::{Bookmarks, History};
 use px_store::profile::{Profile, ProfileError, Settings};
@@ -44,8 +45,12 @@ pub const AT_ONCE: usize = 6;
 
 /// The shell's handle on the network: the browsing session, begun on first use and
 /// shared by every load.
+///
+/// The default one reads what servers write in this process, which is for tests; the
+/// browser says [`Net::over`] who does.
 #[derive(Default)]
 pub struct Net {
+    wire: Option<Arc<dyn Wire>>,
     session: OnceLock<Result<WebSession, ()>>,
     /// Opened with the session, or when the reader looks at the settings.
     profile: OnceLock<Result<Arc<Profile>, &'static str>>,
@@ -118,6 +123,15 @@ impl Net {
         let (_, wants) = std::sync::mpsc::sync_channel(0);
         self.serve(&Ask::for_url(url), &Cancel::default(), &tell, &wants);
         page.lock().unwrap_or_else(PoisonError::into_inner).take()
+    }
+
+    /// One for which `wire` reads what servers write.
+    #[must_use]
+    pub fn over(wire: Arc<dyn Wire>) -> Net {
+        Net {
+            wire: Some(wire),
+            ..Net::default()
+        }
     }
 
     /// Save files in `folder` from here on.
@@ -245,7 +259,11 @@ impl Net {
     }
 
     fn begin(&self) -> Result<WebSession, ()> {
-        let session = WebSession::new().map_err(|_| ())?;
+        let session = match &self.wire {
+            Some(wire) => WebSession::over(Arc::clone(wire)),
+            None => WebSession::new(),
+        };
+        let session = session.map_err(|_| ())?;
         session.set_blocking(self.blocks_trackers());
         // A profile that cannot be used, or that another window has, is no reason not
         // to open the page.

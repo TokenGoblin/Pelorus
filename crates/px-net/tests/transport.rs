@@ -16,12 +16,21 @@ use px_net::partition::{Origin, PartitionKey};
 use px_net::psl::PublicSuffixList;
 use px_net::transport::{Cancel, Connections};
 
+#[path = "reader/mod.rs"]
+mod reader;
+
 /// What the server does after a request.
 enum Then {
     /// Waits for the next request.
     Stay,
     /// Closes the connection.
     Close,
+}
+
+/// The same is so whether what comes is read here or in a process of its own
+/// (`transport_apart.rs`).
+fn kept() -> Connections {
+    Connections::over(reader::wire(module_path!()))
 }
 
 struct Server {
@@ -96,7 +105,7 @@ const CHUNKED: &[u8] = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n2\
 #[test]
 fn requests_of_one_partition_share_a_connection() {
     let s = serve(|_, n, _| (if n % 2 == 0 { OK } else { CHUNKED }, Then::Stay));
-    let c = Connections::new();
+    let c = kept();
     let k = key("a.test", s.port);
     for _ in 0..4 {
         assert_eq!(body(&c, &k, &RequestSpec::get("/")).unwrap(), b"ok");
@@ -117,7 +126,7 @@ fn requests_of_one_partition_share_a_connection() {
 #[test]
 fn one_shot_connections_say_so_and_are_not_kept() {
     let s = serve(|_, _, _| (OK, Then::Stay));
-    let c = Connections::one_shot();
+    let c = kept().one_shot();
     let k = key("a.test", s.port);
     for _ in 0..2 {
         body(&c, &k, &RequestSpec::get("/")).unwrap();
@@ -139,13 +148,13 @@ fn a_connection_whose_next_byte_is_in_doubt_is_dropped() {
         b"HTTP/1.1 204 No Content\r\n\r\nstray",
     ] {
         let s = serve(move |_, _, _| (response, Then::Stay));
-        let c = Connections::new();
+        let c = kept();
         body(&c, &key("a.test", s.port), &RequestSpec::get("/")).unwrap();
         assert_eq!(c.idle(), 0, "{}", String::from_utf8_lossy(response));
     }
     // A body that runs until the connection closes leaves nothing to keep.
     let s = serve(|_, _, _| (b"HTTP/1.1 200 OK\r\n\r\nok", Then::Close));
-    let c = Connections::new();
+    let c = kept();
     let got = body(&c, &key("a.test", s.port), &RequestSpec::get("/"));
     assert_eq!((got.unwrap(), c.idle()), (b"ok".to_vec(), 0));
 }
@@ -154,7 +163,7 @@ fn a_connection_whose_next_byte_is_in_doubt_is_dropped() {
 fn a_kept_connection_the_server_closed_is_replaced_once() {
     // The first connection answers once and closes without saying so.
     let s = serve(|c, _, _| (OK, if c == 0 { Then::Close } else { Then::Stay }));
-    let c = Connections::new();
+    let c = kept();
     let k = key("a.test", s.port);
     assert_eq!(body(&c, &k, &RequestSpec::get("/one")).unwrap(), b"ok");
     std::thread::sleep(Duration::from_millis(50));
@@ -174,7 +183,7 @@ fn a_kept_connection_the_server_closed_is_replaced_once() {
             )
         }
     });
-    let c = Connections::new();
+    let c = kept();
     let k = key("a.test", s.port);
     body(&c, &k, &RequestSpec::get("/")).unwrap();
     let e = body(&c, &k, &RequestSpec::get("/")).unwrap_err();
@@ -190,7 +199,7 @@ fn a_kept_connection_the_server_closed_is_replaced_once() {
 #[test]
 fn a_post_always_opens_a_connection() {
     let s = serve(|_, _, _| (OK, Then::Stay));
-    let c = Connections::new();
+    let c = kept();
     let k = key("a.test", s.port);
     body(&c, &k, &RequestSpec::get("/")).unwrap();
     let post = RequestSpec {
@@ -218,7 +227,7 @@ fn interim_responses_are_read_past_and_head_has_no_body() {
             )
         }
     });
-    let c = Connections::new();
+    let c = kept();
     let k = key("a.test", s.port);
     let head = RequestSpec {
         method: "HEAD".to_string(),
@@ -266,7 +275,7 @@ fn stopping_ends_the_wait_for_a_silent_server() {
         std::thread::sleep(Duration::from_millis(200));
         cancel.cancel();
     });
-    let c = Connections::new();
+    let c = kept();
     let e = body(&c, &key("a.test", s.port), &spec).unwrap_err();
     assert!(matches!(e, FetchError::Cancelled), "{e:?}");
     assert!(started.elapsed() < Duration::from_secs(5));

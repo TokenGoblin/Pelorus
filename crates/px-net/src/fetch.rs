@@ -46,6 +46,9 @@ pub enum FetchError {
     Encoding(px_compress::Error),
     /// The transport failed mid-exchange.
     Io(std::io::Error),
+    /// What reads for this process is gone, or cannot be had; why, in words for the
+    /// reader (see [`crate::talk`]).
+    Reader(&'static str),
     /// The request could not be built — a path with a control character, a
     /// header value that would split the request.
     BadRequest(&'static str),
@@ -73,6 +76,7 @@ impl std::fmt::Display for FetchError {
             Self::Encoding(error) => write!(f, "undecodable response: {error}"),
             Self::Io(error) => write!(f, "transport error: {error}"),
             Self::Save(error) => write!(f, "could not be saved: {error}"),
+            Self::Reader(why) => write!(f, "{why}"),
             Self::BadRequest(detail) => write!(f, "cannot build the request: {detail}"),
             Self::TooNear => write!(f, "nearer to the reader than this page may reach"),
             Self::Cancelled => write!(f, "stopped"),
@@ -191,10 +195,10 @@ pub fn fetch_request(
     spec: &RequestSpec,
     preload: Option<&crate::hsts::PreloadList>,
 ) -> Result<Response, FetchError> {
-    Connections::one_shot().request(key, spec, preload)
+    Connections::new().one_shot().request(key, spec, preload)
 }
 
-fn is_token(text: &str) -> bool {
+pub(crate) fn is_token(text: &str) -> bool {
     !text.is_empty()
         && text.bytes().all(|b| {
             b.is_ascii_alphanumeric()

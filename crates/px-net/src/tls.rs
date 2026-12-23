@@ -91,6 +91,11 @@ fn bundled_floor() -> (RootCertStore, AnchorSource) {
 /// The client configuration: TLS 1.2 and 1.3, ALPN offering HTTP/1.1 only.
 pub fn client_config() -> Result<Arc<ClientConfig>, FetchError> {
     let (roots, _source) = root_store();
+    Ok(config_for(roots))
+}
+
+/// As [`client_config`], for these anchors.
+pub fn config_for(roots: RootCertStore) -> Arc<ClientConfig> {
     let mut config = ClientConfig::builder()
         .with_root_certificates(roots)
         .with_no_client_auth();
@@ -102,7 +107,7 @@ pub fn client_config() -> Result<Arc<ClientConfig>, FetchError> {
     // One configuration serves every partition, and a ticket is filed by host.
     // See `crate::transport`.
     config.resumption = rustls::client::Resumption::disabled();
-    Ok(Arc::new(config))
+    Arc::new(config)
 }
 
 /// Open a TLS session to `host` over an established stream.
@@ -125,11 +130,14 @@ pub fn connect_with<S: Read + Write>(
     stream: S,
     config: Arc<ClientConfig>,
 ) -> Result<StreamOwned<ClientConnection, S>, FetchError> {
+    Ok(StreamOwned::new(session(host, config)?, stream))
+}
+
+/// A TLS session with `host` that has yet to begin.
+pub fn session(host: &str, config: Arc<ClientConfig>) -> Result<ClientConnection, FetchError> {
     let server_name = ServerName::try_from(host.to_owned())
         .map_err(|_| FetchError::Tls(format!("{host} is not a valid server name")))?;
-    let connection = ClientConnection::new(config, server_name)
-        .map_err(|error| FetchError::Tls(error.to_string()))?;
-    Ok(StreamOwned::new(connection, stream))
+    ClientConnection::new(config, server_name).map_err(|error| FetchError::Tls(error.to_string()))
 }
 
 /// A client configuration that additionally trusts one test certificate.

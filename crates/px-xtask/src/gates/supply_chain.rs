@@ -36,7 +36,7 @@ use std::process::Command;
 const AUDITABLE_DIR: &str = "target/auditable";
 
 /// The release binaries that must carry the SBOM.
-const SBOM_BINARIES: &[&str] = &["px-browser", "px-content"];
+const SBOM_BINARIES: &[&str] = &["px-browser", "px-content", "px-net", "px-shell"];
 
 /// cargo-auditable writes zlib-compressed JSON into a section named `.dep-v0`,
 /// so the section name is what is readable, not the contents. A flag that was
@@ -240,16 +240,20 @@ mod tests {
             [
                 "px-browser was not built",
                 "px-content was not built",
+                "px-net was not built",
+                "px-shell was not built",
                 "no release binaries found to check for an SBOM"
             ]
         );
         // One with the section, one without.
-        f.write_bytes("px-browser", b"..dep-v0..");
+        for name in ["px-browser", "px-net", "px-shell"] {
+            f.write_bytes(name, b"..dep-v0..");
+        }
         f.write_bytes("px-content.exe", b"plain binary");
         let mut g = Gate::new("t");
         check_binaries(&mut g, f.path());
         assert_eq!(g.failures(), ["px-content.exe has no .dep-v0 SBOM section"]);
-        // Both fine.
+        // All fine.
         f.write_bytes("px-content.exe", b"x dep-v0 x");
         let mut g = Gate::new("t");
         check_binaries(&mut g, f.path());

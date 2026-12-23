@@ -41,7 +41,8 @@ use crate::secure::{
     Destination, DocumentFacts, FetchContext, FetchOutcome, Keep, SecureFetcher, State,
     ViolationKind,
 };
-use crate::transport::Cancel;
+use crate::talk::{Here, Wire};
+use crate::transport::{Cancel, Connections};
 pub use px_websec::reference::resolve;
 use px_websec::reference::starts_with_scheme;
 
@@ -182,6 +183,7 @@ impl LoadError {
                     "The site replied in a way this browser does not accept.".to_string()
                 }
                 FetchError::Io(_) => "The connection ended before the page arrived.".to_string(),
+                FetchError::Reader(why) => (*why).to_string(),
                 FetchError::Save(e) => format!("The file could not be saved ({e})."),
                 FetchError::BadRequest(_) => "The address could not be turned into a request."
                     .to_string(),
@@ -343,9 +345,14 @@ pub struct FetchedFont {
 impl WebSession {
     /// Parse the bundled public suffix and HSTS preload lists.
     pub fn new() -> Result<Self, LoadError> {
+        Self::over(Arc::new(Here::default()))
+    }
+
+    /// As [`WebSession::new`], with what servers write read by `wire`.
+    pub fn over(wire: Arc<dyn Wire>) -> Result<Self, LoadError> {
         let psl = PublicSuffixList::parse(PSL_TEXT).map_err(|_| LoadError::Setup)?;
         let preload = PreloadList::parse(HSTS_TEXT).map_err(|_| LoadError::Setup)?;
-        let state = Arc::<State>::default();
+        let state = Arc::new(State::new(Connections::over(wire)));
         state.set_blocking(Some(Known::built_in()));
         Ok(Self {
             psl,

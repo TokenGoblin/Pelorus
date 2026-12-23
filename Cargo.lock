@@ -1500,8 +1500,12 @@ name = "px-net"
 version = "0.0.0"
 dependencies = [
  "px-block",
+ "px-brand",
+ "px-broker",
  "px-compress",
+ "px-ipc",
  "px-sandbox",
+ "px-shell",
  "px-websec",
  "rustls",
  "rustls-pki-types",

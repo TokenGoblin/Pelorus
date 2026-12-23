@@ -13,6 +13,9 @@ use px_net::fetch::FetchError;
 use px_net::http1::MAX_BODY_BYTES;
 use px_net::save::{Answer, Taker};
 
+#[path = "reader/mod.rs"]
+mod reader;
+
 /// Send `head` and `body`, `times` times, to everyone who asks for anything but `/to`,
 /// which is told to go to `/file`.
 fn serve(head: &'static str, body: Vec<u8>, times: usize) -> SocketAddr {
@@ -80,7 +83,7 @@ impl Taker for Take {
 }
 
 fn ask(addr: SocketAddr, path: &str, basket: &Arc<Basket>) -> Result<Document, LoadError> {
-    let session = WebSession::new().unwrap();
+    let session = WebSession::over(reader::wire(module_path!())).unwrap();
     let mut loader = session.loader();
     loader.connect_to(addr);
     loader.navigate_to(&Ask {
