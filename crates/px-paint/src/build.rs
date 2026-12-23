@@ -21,8 +21,11 @@
 //! The list is of the whole page, unscrolled. What moves when something scrolls, and
 //! where the scrollbars go, is kept beside it in a [`Scene`].
 //!
-//! Not done, and not approximated: transforms other than a translation (layout does
-//! those), `text-shadow`, filters, blend modes, masks. A page using them paints without them.
+//! A box that is turned (`transform`, `rotate`, `scale`; layout does what only moves it) is
+//! bracketed with [`Item::PushTurn`] and [`Item::PopTurn`]. The clips around it are opened
+//! before that, and those in it are as the box is.
+//!
+//! Not done, and not approximated: `text-shadow`, filters, blend modes, masks. A page using them paints without them.
 //!
 //! # Opacity
 //!
@@ -98,6 +101,7 @@ use px_dom::{Arena, NodeId};
 use px_layout::fragment::{FragmentId, FragmentKind, FragmentTree};
 use px_layout::geom::{Au, px};
 use px_layout::scroll::SpaceId;
+use px_layout::turn::Turn;
 
 use crate::control::Slot;
 use crate::display_list::{
@@ -180,6 +184,8 @@ enum Job {
     Ops(Vec<Op>),
     Bars(Vec<FragmentId>),
     EndGroup,
+    /// The end of a turned box: the clips that were open around the one that it is in.
+    EndTurn(Vec<FragmentId>),
 }
 
 /// Per-fragment facts gathered once, top-down.
@@ -190,12 +196,35 @@ struct Facts {
 }
 
 /// The `overflow` clips that apply to `f`, outermost first. Layout knows which boxes
-/// an absolutely positioned one escapes (see [`px_layout::scroll`]).
-fn clips(tree: &FragmentTree, f: FragmentId) -> Vec<FragmentId> {
+/// an absolutely positioned one escapes (see [`px_layout::scroll`]). They are at least those
+/// of `outer`: nothing escapes from a turned box.
+fn clips(tree: &FragmentTree, f: FragmentId, outer: &[FragmentId]) -> Vec<FragmentId> {
     let mut out: Vec<FragmentId> =
         std::iter::successors(tree.scroll().clip_of(f), |c| tree.scroll().clip_of(*c)).collect();
     out.reverse();
-    out
+    if out.starts_with(outer) {
+        out
+    } else {
+        outer.to_vec()
+    }
+}
+
+/// How the box `f` is turned, if it is.
+fn turn_of(tree: &FragmentTree, facts: &Facts, f: FragmentId) -> Option<Turn> {
+    let t = facts.style.get(f.index())?.as_ref()?.turned?;
+    let fragment = tree.get(f)?;
+    if !matches!(
+        fragment.kind,
+        FragmentKind::Block | FragmentKind::AnonymousBlock
+    ) {
+        return None;
+    }
+    let r = frag_rect(fragment);
+    let at = (
+        add(r.x, t.origin.0.resolve(r.width)),
+        add(r.y, t.origin.1.resolve(r.height)),
+    );
+    Some(Turn { m: t.m, at })
 }
 
 /// One top-down pass: styles and inheritance.
@@ -323,7 +352,7 @@ fn build_units(tree: &FragmentTree, facts: &Facts, root: FragmentId, top: &[Node
                 units[real].zero.push(u);
                 contexts.push((u, id));
                 continue;
-            } else if atomic {
+            } else if atomic && !facts.style[id.index()].is_some_and(|s| s.positioned) {
                 let u = units.len();
                 units.push(Unit {
                     root_box: facts.style[id.index()].map(|_| id),
@@ -392,11 +421,18 @@ fn emit(
     styles: &Styles<'_, '_>,
 ) {
     let mut jobs = vec![Job::Unit(0)];
+    // The clips that are open around the turned box this is in, if it is in one.
+    let mut outer: Vec<FragmentId> = Vec::new();
     while let Some(job) = jobs.pop() {
         match job {
-            Job::Ops(ops) => emit_ops(scene, tree, facts, &ops, propagated, styles),
-            Job::Bars(boxes) => emit_bars(scene, tree, facts, &boxes),
+            Job::Ops(ops) => emit_ops(scene, tree, facts, &outer, &ops, propagated, styles),
+            Job::Bars(boxes) => emit_bars(scene, tree, facts, &outer, &boxes),
             Job::EndGroup => scene.list.push(Item::PopOpacity),
+            Job::EndTurn(before) => {
+                scene.list.push(Item::PopTurn);
+                scene.turn_back();
+                set_clips(scene, tree, facts, &mut outer, &before);
+            }
             Job::Unit(u) => {
                 let Some(unit) = units.get_mut(u).map(std::mem::take) else {
                     continue;
@@ -409,15 +445,42 @@ fn emit(
                 if unit.backdrop
                     && let Some(r) = unit.root_box
                 {
-                    emit_ops(scene, tree, facts, &[Op::Backdrop(r)], propagated, styles);
+                    emit_ops(
+                        scene,
+                        tree,
+                        facts,
+                        &outer,
+                        &[Op::Backdrop(r)],
+                        propagated,
+                        styles,
+                    );
                 }
-                match unit.opacity {
-                    Some(0) => continue,
-                    Some(alpha) => {
-                        scene.list.push(Item::PushOpacity { alpha });
-                        jobs.push(Job::EndGroup);
+                if unit.opacity == Some(0) {
+                    continue;
+                }
+                if let Some((root, turn)) = unit
+                    .root_box
+                    .and_then(|r| Some((r, turn_of(tree, facts, r)?)))
+                {
+                    let space = tree.scroll().space_of(root);
+                    let node = tree.get(root).and_then(|f| f.node);
+                    if turn.determinant() == 0 {
+                        // It is known where it is not to be seen.
+                        scene.turn(turn, space, node);
+                        scene.turn_back();
+                        continue;
                     }
-                    None => {}
+                    // What clips the box clips it where it ends up.
+                    let before = outer.clone();
+                    set_clips(scene, tree, facts, &mut outer, &clips(tree, root, &before));
+                    scene.list.push(Item::PushTurn { turn });
+                    scene.mark(space);
+                    scene.turn(turn, space, node);
+                    jobs.push(Job::EndTurn(before));
+                }
+                if let Some(alpha) = unit.opacity {
+                    scene.list.push(Item::PushOpacity { alpha });
+                    jobs.push(Job::EndGroup);
                 }
                 // Pushed last-first: the outlines are popped last.
                 jobs.push(Job::Ops(unit.outlines));
@@ -458,22 +521,23 @@ fn emit_ops(
     scene: &mut Scene,
     tree: &FragmentTree,
     facts: &Facts,
+    outer: &[FragmentId],
     ops: &[Op],
     propagated: Option<NodeId>,
     styles: &Styles<'_, '_>,
 ) {
-    let mut open: Vec<FragmentId> = Vec::new();
+    let mut open: Vec<FragmentId> = outer.to_vec();
     for op in ops {
         let (Op::Boxed(id) | Op::Text(id) | Op::Outline(id) | Op::Backdrop(id)) = *op;
         let Some(fragment) = tree.get(id) else {
             continue;
         };
         if let Op::Backdrop(_) = *op {
-            set_clips(scene, tree, facts, &mut open, &[]);
+            set_clips(scene, tree, facts, &mut open, outer);
             emit_backdrop(scene, tree, id, styles);
             continue;
         }
-        set_clips(scene, tree, facts, &mut open, &clips(tree, id));
+        set_clips(scene, tree, facts, &mut open, &clips(tree, id, outer));
         if let Op::Text(_) = *op {
             scene.line(id);
         }
@@ -547,7 +611,7 @@ fn emit_ops(
         scene.mark(tree.scroll().space_of(id));
         add_hits(scene, tree, facts, *op, rect, styles);
     }
-    set_clips(scene, tree, facts, &mut open, &[]);
+    set_clips(scene, tree, facts, &mut open, outer);
 }
 
 /// Where the page in a frame goes, if that is what the box is.
@@ -633,8 +697,14 @@ fn set_clips(
 }
 
 /// Leave room for the scrollbars of those of `boxes` that scroll.
-fn emit_bars(scene: &mut Scene, tree: &FragmentTree, facts: &Facts, boxes: &[FragmentId]) {
-    let mut open = Vec::new();
+fn emit_bars(
+    scene: &mut Scene,
+    tree: &FragmentTree,
+    facts: &Facts,
+    outer: &[FragmentId],
+    boxes: &[FragmentId],
+) {
+    let mut open = outer.to_vec();
     for f in boxes {
         let space = tree.scroll().inside(*f);
         let goes = tree.scroll().scroller(space).is_some_and(|b| {
@@ -643,11 +713,11 @@ fn emit_bars(scene: &mut Scene, tree: &FragmentTree, facts: &Facts, boxes: &[Fra
                     || (b.by_hand.1 && b.content.block > b.port.bottom - b.port.top))
         });
         if goes && facts.style[f.index()].is_some_and(|s| s.visible) {
-            set_clips(scene, tree, facts, &mut open, &clips(tree, *f));
+            set_clips(scene, tree, facts, &mut open, &clips(tree, *f, outer));
             scene.slot(space);
         }
     }
-    set_clips(scene, tree, facts, &mut open, &[]);
+    set_clips(scene, tree, facts, &mut open, outer);
 }
 
 /// How far what is behind a box of the top layer goes: past the end of any window.

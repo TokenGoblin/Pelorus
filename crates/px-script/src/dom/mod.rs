@@ -310,6 +310,8 @@ fn refused(e: TreeError) -> rt::HostError {
 pub struct Boxed {
     /// From the top left of what is seen of the page: x, y, width, height.
     pub border: [f64; 4],
+    /// The same once the boxes that it is in are turned (`transform`): what is around it.
+    pub placed: [f64; 4],
     /// From the top left of the border box to that of the padding box, and its size.
     pub client: [f64; 4],
     /// How far its contents are scrolled, and how much there is of them.

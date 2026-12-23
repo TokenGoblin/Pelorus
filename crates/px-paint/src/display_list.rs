@@ -18,6 +18,7 @@
 //! not.
 
 use px_layout::geom::Au;
+use px_layout::turn::Turn;
 
 /// A rectangle in page space.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -492,6 +493,12 @@ pub enum Item {
         alpha: u8,
     },
     PopOpacity,
+    /// Everything until the matching [`Item::PopTurn`] is drawn where this puts it
+    /// (`transform`), clips in it included, and what is outside of it is not.
+    PushTurn {
+        turn: Turn,
+    },
+    PopTurn,
 }
 
 /// Items in paint order, back to front.
@@ -625,18 +632,20 @@ impl DisplayList {
         Ok(())
     }
 
-    /// Clips and opacity groups are balanced and properly nested: every push has
+    /// Clips, opacity groups and turns are balanced and properly nested: every push has
     /// its own kind of pop, and none is popped before it is pushed. A rasterizer
     /// may assume this holds.
     pub fn clips_balanced(&self) -> bool {
-        // `true` for an opacity group, `false` for a clip.
+        // 0 for a clip, 1 for an opacity group, 2 for a turn.
         let mut open = Vec::new();
         for item in &self.items {
             match item {
-                Item::PushClip { .. } | Item::PushRoundedClip { .. } => open.push(false),
-                Item::PushOpacity { .. } => open.push(true),
-                Item::PopClip if open.pop() != Some(false) => return false,
-                Item::PopOpacity if open.pop() != Some(true) => return false,
+                Item::PushClip { .. } | Item::PushRoundedClip { .. } => open.push(0),
+                Item::PushOpacity { .. } => open.push(1),
+                Item::PushTurn { .. } => open.push(2),
+                Item::PopClip if open.pop() != Some(0) => return false,
+                Item::PopOpacity if open.pop() != Some(1) => return false,
+                Item::PopTurn if open.pop() != Some(2) => return false,
                 _ => {}
             }
         }

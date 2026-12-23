@@ -105,6 +105,7 @@ impl Outside for Around {
     fn boxed(&mut self, _: NodeId) -> Option<Boxed> {
         Some(Boxed {
             border: [10.0, 20.0, 300.0, 40.0],
+            placed: [10.0, 20.0, 300.0, 40.0],
             ..Boxed::default()
         })
     }

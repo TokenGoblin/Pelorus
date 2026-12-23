@@ -24,6 +24,7 @@ use px_dom::NodeId;
 use px_layout::fragment::FragmentId;
 use px_layout::geom::{Au, LogicalSize, px};
 use px_layout::scroll::{Positions, ScrollTree, SpaceId};
+use px_layout::turn::Turn;
 
 use crate::control::Slot;
 use crate::display_list::{Color, Corner, CornerShape, DisplayList, Item, Rect, RoundedRect};
@@ -47,8 +48,11 @@ const BAR_COLOR: Color = Color {
 /// Something at a point of the page.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Hit {
-    /// Where it is, unscrolled.
+    /// Where it is, unscrolled: what is around it, when it is in a box that is turned.
     pub rect: Rect,
+    /// Where it is as that box has it.
+    own: Rect,
+    turn: Option<usize>,
     /// What it moves with.
     pub space: SpaceId,
     /// The element whose box it is, or whose text.
@@ -63,6 +67,16 @@ struct Clip {
     rect: Rect,
     space: SpaceId,
     outer: Option<FragmentId>,
+    turn: Option<usize>,
+}
+
+/// A box that is turned, and the one that it is in.
+#[derive(Clone, Copy, Debug)]
+struct Turned {
+    turn: Turn,
+    space: SpaceId,
+    outer: Option<usize>,
+    node: Option<NodeId>,
 }
 
 /// A scrollbar, in the window's page area.
@@ -113,6 +127,9 @@ pub struct Scene {
     insides: Vec<(usize, Inside)>,
     hits: Vec<Hit>,
     clips: BTreeMap<FragmentId, Clip>,
+    turns: Vec<Turned>,
+    /// The turned box that what is added is in.
+    inner: Option<usize>,
 }
 
 impl Scene {
@@ -131,6 +148,41 @@ impl Scene {
             Some((e, _)) if *e == end => {}
             _ => self.runs.push((end, space)),
         }
+    }
+
+    /// What is added from here on is in a turned box.
+    pub(crate) fn turn(&mut self, turn: Turn, space: SpaceId, node: Option<NodeId>) {
+        let outer = self.inner.replace(self.turns.len());
+        self.turns.push(Turned {
+            turn,
+            space,
+            outer,
+            node,
+        });
+    }
+
+    /// The box ends here.
+    pub(crate) fn turn_back(&mut self) {
+        let inner = self.inner.and_then(|i| self.turns.get(i));
+        self.inner = inner.and_then(|t| t.outer);
+    }
+
+    /// The turned boxes around what is in the `at`th, that one first, where they are at these
+    /// offsets.
+    fn turned<'a>(
+        &'a self,
+        at: Option<usize>,
+        offsets: &'a [(Au, Au)],
+    ) -> impl Iterator<Item = Turn> + 'a {
+        let own = |i: Option<usize>| i.and_then(|i| self.turns.get(i));
+        std::iter::successors(own(at), move |t| own(t.outer)).map(|t| {
+            let d = offsets.get(t.space.index()).copied().unwrap_or_default();
+            let (x, y) = t.turn.at;
+            Turn {
+                at: (Au(x.0.saturating_add(d.0.0)), Au(y.0.saturating_add(d.1.0))),
+                ..t.turn
+            }
+        })
     }
 
     /// Put the bars of the scroller whose content is `space` here.
@@ -159,7 +211,9 @@ impl Scene {
 
     pub(crate) fn add_hit(&mut self, f: FragmentId, rect: Rect, node: NodeId) {
         self.hits.push(Hit {
-            rect,
+            rect: self.placed(rect, self.inner, &[]),
+            own: rect,
+            turn: self.inner,
             space: self.scroll.space_of(f),
             node,
             clip: self.scroll.clip_of(f),
@@ -171,7 +225,41 @@ impl Scene {
             rect,
             space: self.scroll.space_of(f),
             outer: self.scroll.clip_of(f),
+            turn: self.inner,
         });
+    }
+
+    /// What is around a rectangle once the boxes that it is in are turned.
+    fn placed(&self, r: Rect, turn: Option<usize>, offsets: &[(Au, Au)]) -> Rect {
+        if turn.is_none() {
+            return r;
+        }
+        let corners = [r.x, r.y, r.x + r.width, r.y + r.height];
+        let mut all = self.turned(turn, offsets);
+        let [left, top, right, bottom] = all.by_ref().fold(corners, |r, t| t.around(r));
+        Rect {
+            x: left,
+            y: top,
+            width: right - left,
+            height: bottom - top,
+        }
+    }
+
+    /// What is around `rect`, the place of the first of `nodes`, once the boxes that it is in
+    /// are turned: `nodes` are its element and those around that. `offsets` say how far each
+    /// space is moved, and `rect` has moved.
+    #[must_use]
+    pub fn turned_around(
+        &self,
+        mut nodes: impl Iterator<Item = NodeId>,
+        rect: Rect,
+        offsets: &[(Au, Au)],
+    ) -> Rect {
+        if self.turns.is_empty() {
+            return rect;
+        }
+        let of = |n: NodeId| self.turns.iter().position(|t| t.node == Some(n));
+        self.placed(rect, nodes.find_map(of), offsets)
     }
 
     /// What scrolls with what.
@@ -281,18 +369,29 @@ impl Scene {
         viewport: LogicalSize,
     ) -> Option<&Hit> {
         let offsets = self.scroll.offsets(positions, viewport);
-        let (x, y) = (px(x), px(y));
-        let covers = |r: &Rect, s: SpaceId| {
+        // The point as what is in each turned box has it. The outer ones come first.
+        let point = Some((px(x), px(y)));
+        let mut points: Vec<Option<(Au, Au)>> = Vec::with_capacity(self.turns.len());
+        for (i, t) in self.turns.iter().enumerate() {
+            let out = t.outer.map_or(point, |o| points.get(o).copied().flatten());
+            let turn = self.turned(Some(i), &offsets).next();
+            points.push(out.zip(turn).and_then(|(p, t)| t.undo(p)));
+        }
+        let covers = |r: &Rect, s: SpaceId, turn: Option<usize>| {
+            let at = turn.map_or(point, |t| points.get(t).copied().flatten());
+            let Some((x, y)) = at else {
+                return false;
+            };
             let d = offsets.get(s.index()).copied().unwrap_or_default();
             let (left, top) = (r.x + d.0, r.y + d.1);
             x >= left && x < left + r.width && y >= top && y < top + r.height
         };
         self.hits.iter().rev().find(|h| {
-            covers(&h.rect, h.space)
+            covers(&h.own, h.space, h.turn)
                 && std::iter::successors(h.clip.and_then(|c| self.clips.get(&c)), |c| {
                     c.outer.and_then(|c| self.clips.get(&c))
                 })
-                .all(|c| covers(&c.rect, c.space))
+                .all(|c| covers(&c.rect, c.space, c.turn))
         })
     }
 
@@ -306,13 +405,14 @@ impl Scene {
         viewport: LogicalSize,
     ) -> Vec<Rect> {
         let offsets = self.scroll.offsets(positions, viewport);
-        let placed = |r: &Rect, s: SpaceId| {
+        let placed = |r: &Rect, s: SpaceId, turn: Option<usize>| {
             let d = offsets.get(s.index()).copied().unwrap_or_default();
-            Rect {
+            let r = Rect {
                 x: r.x + d.0,
                 y: r.y + d.1,
                 ..*r
-            }
+            };
+            self.placed(r, turn, &offsets)
         };
         let both = |a: Rect, b: Rect| {
             let (x, y) = (a.x.max(b.x), a.y.max(b.y));
@@ -330,8 +430,8 @@ impl Scene {
         let all = later.map(|h| {
             let clip = |c: Option<FragmentId>| c.and_then(|c| self.clips.get(&c));
             std::iter::successors(clip(h.clip), |c| clip(c.outer))
-                .fold(placed(&h.rect, h.space), |r, c| {
-                    both(r, placed(&c.rect, c.space))
+                .fold(placed(&h.own, h.space, h.turn), |r, c| {
+                    both(r, placed(&c.rect, c.space, c.turn))
                 })
         });
         all.filter(|r| r.width > Au(0) && r.height > Au(0))
@@ -521,7 +621,11 @@ fn shift(item: &mut Item, glyphs: &mut [crate::display_list::PositionedGlyph], (
                 g.y = Au(g.y.0.saturating_add(dy.0));
             }
         }
-        Item::PopClip | Item::PushOpacity { .. } | Item::PopOpacity => {}
+        Item::PushTurn { turn } => {
+            turn.at.0 = Au(turn.at.0.0.saturating_add(dx.0));
+            turn.at.1 = Au(turn.at.1.0.saturating_add(dy.0));
+        }
+        Item::PopClip | Item::PushOpacity { .. } | Item::PopOpacity | Item::PopTurn => {}
     }
 }
 

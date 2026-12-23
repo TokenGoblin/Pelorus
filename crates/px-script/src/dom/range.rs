@@ -605,7 +605,7 @@ impl Page {
         Ok(elements
             .into_iter()
             .filter_map(|e| self.boxed(e))
-            .map(|b| b.border)
+            .map(|b| b.placed)
             .collect())
     }
 }

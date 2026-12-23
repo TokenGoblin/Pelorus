@@ -1058,6 +1058,11 @@ impl Laid {
         std::iter::successors(Some(node), up).find(|n| !self.made.contains(n))
     }
 
+    #[must_use]
+    pub(crate) fn scene(&self) -> &Scene {
+        &self.scene
+    }
+
     /// Whether a dialog is shown that has to be answered first.
     #[must_use]
     pub fn has_modal(&self) -> bool {

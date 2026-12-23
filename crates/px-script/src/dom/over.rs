@@ -411,7 +411,7 @@ pub(crate) fn touched(
         let top = p.arena.borrow().top_layer().last();
         top.filter(|t| t.1 == Top::Modal && at == Some(t.0) && p.closed_by(t.0) == "any")
             .filter(|t| {
-                let [left, top, w, h] = p.boxed(t.0).unwrap_or_default().border;
+                let [left, top, w, h] = p.boxed(t.0).unwrap_or_default().placed;
                 !((left..left + w).contains(&x) && (top..top + h).contains(&y))
             })
     };

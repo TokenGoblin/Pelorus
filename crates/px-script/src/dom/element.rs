@@ -795,14 +795,14 @@ impl host::ElementHost for Page {
 
     fn get_client_rects(&mut self, this: H<Element>) -> R<H<host::DOMRectList>> {
         let id = self.node(this)?;
-        let rects = self.boxed(id).map(|b| b.border).into_iter().collect();
+        let rects = self.boxed(id).map(|b| b.placed).into_iter().collect();
         let (i, g) = self.things.add(Thing::Rects(rects));
         Ok(rt::Handle::new(i, g))
     }
 
     fn get_bounding_client_rect(&mut self, this: H<Element>) -> R<H<host::DOMRect>> {
         let id = self.node(this)?;
-        let r = self.boxed(id).unwrap_or_default().border;
+        let r = self.boxed(id).unwrap_or_default().placed;
         Ok(self.rect(r))
     }
 

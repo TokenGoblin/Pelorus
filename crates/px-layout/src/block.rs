@@ -41,7 +41,7 @@ use px_dom::{Arena, NodeId};
 use style::properties::ComputedValues;
 
 use crate::fragment::{Fragment, FragmentId, FragmentKind, FragmentTree};
-use crate::geom::{LogicalEdges, LogicalSize};
+use crate::geom::{LogicalEdges, LogicalSize, au};
 use crate::grid;
 
 /// The containing blocks out-of-flow content inside a box resolves against
@@ -1830,16 +1830,15 @@ fn lay_out(
 /// Shift each box by its `transform: translate(..)` / `translate` property.
 ///
 /// Only the translation part of a transform is representable in a tree of
-/// axis-aligned rectangles, and it is the part pages lean on: `left: 50%;
+/// axis-aligned rectangles: `left: 50%;
 /// transform: translate(-50%, -50%)` is how most pages centre an overlay, and
 /// `translateX(100%)` parks an off-canvas menu. A translation moves a box and
 /// everything under it without touching the layout of anything else, which is what
 /// shifting the finished subtree does. Percentages are of the box's own border box
-/// (css-transforms-1 section 20). Rotation, scale and skew are not applied; the box
-/// stays where layout put it. Pre-order, so a nested translation adds to its
+/// (css-transforms-1 section 20). Rotation, scale and skew are for paint
+/// ([`crate::turn`]). Pre-order, so a nested translation adds to its
 /// ancestor's.
 fn apply_translations(tree: &mut FragmentTree, dom: px_css::view::Dom<'_>) {
-    use style::values::generics::transform::{GenericTransformOperation as Op, GenericTranslate};
     for (_, id) in tree.in_layout_order() {
         let Some(fragment) = tree.get(id) else {
             continue;
@@ -1856,22 +1855,7 @@ fn apply_translations(tree: &mut FragmentTree, dom: px_css::view::Dom<'_>) {
         let Some(style) = computed_style(dom, node) else {
             continue;
         };
-        let (mut inline, mut block) = (Au(0), Au(0));
-        if let GenericTranslate::Translate(x, y, _) = style.clone_translate() {
-            inline += x.to_used_value(size.inline);
-            block += y.to_used_value(size.block);
-        }
-        for op in style.clone_transform().0.iter() {
-            match op {
-                Op::Translate(x, y) | Op::Translate3D(x, y, _) => {
-                    inline += x.to_used_value(size.inline);
-                    block += y.to_used_value(size.block);
-                }
-                Op::TranslateX(x) => inline += x.to_used_value(size.inline),
-                Op::TranslateY(y) => block += y.to_used_value(size.block),
-                _ => {}
-            }
-        }
+        let (inline, block) = px_css::paint::moved(&style, size.inline, size.block);
         if inline != Au(0) || block != Au(0) {
             shift_subtree(tree, id, inline, block);
         }
@@ -3802,7 +3786,7 @@ pub fn containers(
     zoom: u32,
 ) -> std::collections::BTreeMap<NodeId, (Au, Option<Au>)> {
     let mut out = std::collections::BTreeMap::new();
-    let own = |v: Au| Au((i64::from(v.0.max(0)) * 100 / i64::from(zoom.max(1))) as i32);
+    let own = |v: Au| au((i64::from(v.0.max(0)) * 100 / i64::from(zoom.max(1))) as i32);
     px_css::view::with_dom(arena, root, |dom| {
         // How wide the box around each is, which its padding may be a part of.
         let mut stack: Vec<_> = tree.root().map(|r| (r, Au(0))).into_iter().collect();

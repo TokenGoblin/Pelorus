@@ -20,6 +20,7 @@ use style::properties::ComputedValues;
 use style::properties::longhands::visibility::computed_value::T as Visibility;
 use style::values::computed::{BorderStyle, ZIndex};
 
+use crate::image_style::{LenPct, len_pct};
 use crate::view::Dom;
 
 /// Non-premultiplied sRGB, 8 bits per channel: `[r, g, b, a]`.
@@ -175,6 +176,18 @@ pub struct PaintStyle {
     pub has_shadows: bool,
     /// `background-image` has a layer that is not `none`.
     pub has_background_image: bool,
+    /// How the box is turned, unless it is not.
+    pub turned: Option<Turned>,
+}
+
+/// What `transform`, `rotate` and `scale` do to a box besides moving it, which layout does
+/// ([`moved`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Turned {
+    /// `x` becomes `m[0] x + m[2] y` and `y` becomes `m[1] x + m[3] y`, in 1/65536.
+    pub m: [i32; 4],
+    /// The point of its border box that stays where it is.
+    pub origin: (LenPct, LenPct),
 }
 
 /// An `outline`: a line outside the border edge that takes no space.
@@ -437,6 +450,68 @@ pub fn contains_fixed(style: &ComputedValues) -> bool {
             .intersects(WillChangeBits::TRANSFORM | WillChangeBits::PERSPECTIVE)
 }
 
+/// All that `translate`, `rotate`, `scale` and `transform` do to a border box of this size, in
+/// that order (css-transforms-2, section 5): the four factors, and how far it moves, in px.
+/// What is turned out of the plane is seen from straight in front. `None` for nothing.
+fn matrix(style: &ComputedValues, w: Au, h: Au) -> Option<([f64; 4], (f64, f64))> {
+    use style::values::computed::Length;
+    use style::values::computed::transform::TransformOperation as Op;
+    use style::values::generics::transform::{
+        GenericRotate, GenericScale, GenericTransform, GenericTranslate,
+    };
+    let own = style.clone_transform();
+    let (to, by, times) = (
+        style.clone_translate(),
+        style.clone_rotate(),
+        style.clone_scale(),
+    );
+    let mut all = Vec::new();
+    if let GenericTranslate::Translate(x, y, z) = to {
+        all.push(Op::Translate3D(x, y, z));
+    }
+    match by {
+        GenericRotate::None => {}
+        GenericRotate::Rotate(a) => all.push(Op::Rotate(a)),
+        GenericRotate::Rotate3D(x, y, z, a) => all.push(Op::Rotate3D(x, y, z, a)),
+    }
+    if let GenericScale::Scale(x, y, z) = times {
+        all.push(Op::Scale3D(x, y, z));
+    }
+    all.extend(own.0.iter().cloned());
+    if all.is_empty() {
+        return None;
+    }
+    let size = euclid::default::Size2D::new(Length::from(w), Length::from(h));
+    let size = euclid::default::Rect::new(euclid::default::Point2D::zero(), size);
+    let all = GenericTransform(all.into());
+    let (m, _) = all
+        .to_transform_3d_matrix_f64(Some(&size.cast_unit()))
+        .ok()?;
+    let finite = [m.m11, m.m12, m.m21, m.m22, m.m41, m.m42];
+    if !finite.iter().all(|v| v.is_finite()) {
+        return None;
+    }
+    Some(([m.m11, m.m12, m.m21, m.m22], (m.m41, m.m42)))
+}
+
+/// How far a border box of this size moves.
+#[must_use]
+pub fn moved(style: &ComputedValues, w: Au, h: Au) -> (Au, Au) {
+    let by = matrix(style, w, h).map_or((0.0, 0.0), |m| m.1);
+    (Au::from_f64_px(by.0), Au::from_f64_px(by.1))
+}
+
+/// How a box is turned. That does not go by its size.
+fn turned(style: &ComputedValues) -> Option<Turned> {
+    let (m, _) = matrix(style, Au(0), Au(0))?;
+    let m = m.map(|v| (v.clamp(-32_000.0, 32_000.0) * 65_536.0).round() as i32);
+    let origin = style.clone_transform_origin();
+    (m != [1 << 16, 0, 0, 1 << 16]).then(|| Turned {
+        m,
+        origin: (len_pct(&origin.horizontal), len_pct(&origin.vertical)),
+    })
+}
+
 /// Read the paint-relevant parts of `style`.
 #[must_use]
 pub fn paint_style_of(style: &ComputedValues) -> PaintStyle {
@@ -545,6 +620,7 @@ pub fn paint_style_of(style: &ComputedValues) -> PaintStyle {
         background: rgba(style.resolve_color(&style.get_background().clone_background_color())),
         background_clip: clip,
         borders,
+        turned: turned(style),
         positioned: context || !matches!(style.clone_position(), Position::Static),
         z_index: match style.clone_z_index() {
             ZIndex::Integer(n) => Some(n),

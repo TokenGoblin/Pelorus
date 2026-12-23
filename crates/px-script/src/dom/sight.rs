@@ -272,7 +272,7 @@ impl Page {
                 if self.cuts_off(n) {
                     Page::padding_box(&b)
                 } else {
-                    Edges::new(b.border)
+                    Edges::new(b.placed)
                 }
             }
         };
@@ -288,7 +288,7 @@ impl Page {
         within: Edges,
         scroll_margin: &Margin,
     ) -> (Edges, Option<Edges>) {
-        let Some(own) = self.boxed(target).map(|b| Edges::new(b.border)) else {
+        let Some(own) = self.boxed(target).map(|b| Edges::new(b.placed)) else {
             return Default::default();
         };
         if let Some(root) = root {

@@ -293,6 +293,19 @@ pub(crate) struct Clip {
 }
 
 impl Clip {
+    /// All of a canvas.
+    pub(crate) fn of(cv: &Canvas) -> Clip {
+        Clip {
+            rect: PxRect {
+                x0: 0,
+                y0: 0,
+                x1: i64::from(cv.width),
+                y1: i64::from(cv.height),
+            },
+            rounds: Vec::new(),
+        }
+    }
+
     /// The clip's coverage of pixel `(x, y)` from its rounded shapes, `0..=255`
     /// (255 if there are none). The rectangle is checked by the caller.
     fn factor(&self, x: i64, y: i64) -> u32 {
@@ -332,6 +345,23 @@ pub(crate) fn plot(cv: &mut Canvas, clip: &Clip, x: i64, y: i64, color: Color, c
             ..color
         },
     );
+}
+
+/// Put a pixel of a picture over the one at `(x, y)`, through the clip's rounded shapes. Its
+/// colours are times how solid it is.
+pub(crate) fn plot_layer(cv: &mut Canvas, clip: &Clip, x: i64, y: i64, mut px: [u8; 4]) {
+    if !clip.rounds.is_empty() {
+        let f = clip.factor(x, y);
+        px = px.map(|v| ((u32::from(v) * f + 127) / 255) as u8);
+    }
+    let i = (y as usize * cv.width as usize + x as usize) * 4;
+    if let Some(under) = cv.pixels.get_mut(i..i + 4) {
+        let through = 255 - u32::from(px[3]);
+        for (u, p) in under.iter_mut().zip(px).take(3) {
+            let v = u32::from(p) + (u32::from(*u) * through + 127) / 255;
+            *u = v.min(255) as u8;
+        }
+    }
 }
 
 fn fill_rounded(cv: &mut Canvas, clip: &Clip, shape: &Shape, color: Color) {
@@ -434,25 +464,40 @@ pub(crate) fn item_extent(list: &DisplayList, item: &Item) -> Option<PxRect> {
         | Item::PushRoundedClip { .. }
         | Item::PopClip
         | Item::PushOpacity { .. }
-        | Item::PopOpacity => return None,
+        | Item::PopOpacity
+        | Item::PushTurn { .. }
+        | Item::PopTurn => return None,
     })
 }
 
-/// The extent of each opacity group's items, by the index of its `PushOpacity`.
-/// One pass, whatever the nesting.
-fn group_bounds(list: &DisplayList) -> BTreeMap<usize, PxRect> {
+/// What the items of a list can touch, clips aside.
+pub(crate) fn extent(list: &DisplayList) -> PxRect {
+    let mut all = group_bounds(list, true);
+    all.remove(&usize::MAX).map_or(NOTHING, |g| g.0)
+}
+
+/// The extent of each opacity group's and each turn's items, by the index of its push, and
+/// the index of its pop. That of a turn's are as they are in it. One pass, whatever the
+/// nesting. With `whole`, those of the list are at the very end.
+fn group_bounds(list: &DisplayList, whole: bool) -> BTreeMap<usize, (PxRect, usize)> {
     let mut done = BTreeMap::new();
     let mut open: Vec<(usize, PxRect)> = Vec::new();
+    if whole {
+        open.push((usize::MAX, NOTHING));
+    }
     for (i, item) in list.items.iter().enumerate() {
         let r = match item {
-            Item::PushOpacity { .. } => {
+            Item::PushOpacity { .. } | Item::PushTurn { .. } => {
                 open.push((i, NOTHING));
                 continue;
             }
-            Item::PopOpacity => {
+            Item::PopOpacity | Item::PopTurn => {
                 let Some((at, r)) = open.pop() else { continue };
-                done.insert(at, r);
-                r
+                done.insert(at, (r, i));
+                match list.items.get(at) {
+                    Some(Item::PushTurn { turn }) => crate::turned::around(turn, r),
+                    _ => r,
+                }
             }
             _ if open.is_empty() => continue,
             other => match item_extent(list, other) {
@@ -463,6 +508,9 @@ fn group_bounds(list: &DisplayList) -> BTreeMap<usize, PxRect> {
         if let Some((_, u)) = open.last_mut() {
             *u = union(*u, r);
         }
+    }
+    if let Some((at, r)) = open.pop().filter(|_| whole) {
+        done.insert(at, (r, list.items.len()));
     }
     done
 }
@@ -633,221 +681,253 @@ pub fn rasterize_over(
     list: &DisplayList,
     source: &dyn GlyphSource,
 ) -> Result<(), RasterError> {
-    let (viewport_width_px, viewport_height_px) = (cv.width, cv.height);
     if !list.clips_balanced() {
         return Err(RasterError::UnbalancedClips);
     }
     list.validate().map_err(RasterError::BadList)?;
-    let mut cache = MaskCache::default();
-    let mut clip = Clip {
-        rect: PxRect {
-            x0: 0,
-            y0: 0,
-            x1: viewport_width_px as i64,
-            y1: viewport_height_px as i64,
-        },
-        rounds: Vec::new(),
+    let clip = Clip::of(cv);
+    let mut on = Drawing {
+        source,
+        cache: MaskCache::default(),
+        held: 0,
+        depth: 0,
     };
-    let mut stack: Vec<Clip> = Vec::new();
-    let mut groups: Vec<Group> = Vec::new();
-    let mut held = 0usize;
-    let bounds = group_bounds(list);
-    for (index, item) in list.items.iter().enumerate() {
-        match item {
-            Item::FillRect { rect, color } | Item::TextRun { rect, color } => {
-                let r = snap_rect(rect).intersect(clip.rect);
-                if clip.rounds.is_empty() {
-                    cv.fill(r, *color);
-                } else if !r.is_empty() && color.a > 0 {
-                    for y in r.y0..r.y1 {
-                        for x in r.x0..r.x1 {
-                            plot(cv, &clip, x, y, *color, 255);
+    on.draw(cv, list, clip)
+}
+
+/// What is kept while lists are drawn that are in each other.
+pub(crate) struct Drawing<'a> {
+    source: &'a dyn GlyphSource,
+    cache: MaskCache,
+    /// Bytes of pixels kept for open groups.
+    held: usize,
+    /// How many pictures of turned boxes this is in.
+    pub(crate) depth: usize,
+}
+
+impl Drawing<'_> {
+    /// Draw `list`, which has been looked at already, through `clip`.
+    pub(crate) fn draw(
+        &mut self,
+        cv: &mut Canvas,
+        list: &DisplayList,
+        mut clip: Clip,
+    ) -> Result<(), RasterError> {
+        let mut stack: Vec<Clip> = Vec::new();
+        let mut groups: Vec<Group> = Vec::new();
+        let bounds = group_bounds(list, false);
+        // Past what a turned box has drawn.
+        let mut next = 0;
+        for (index, item) in list.items.iter().enumerate() {
+            if index < next {
+                continue;
+            }
+            match item {
+                Item::FillRect { rect, color } | Item::TextRun { rect, color } => {
+                    let r = snap_rect(rect).intersect(clip.rect);
+                    if clip.rounds.is_empty() {
+                        cv.fill(r, *color);
+                    } else if !r.is_empty() && color.a > 0 {
+                        for y in r.y0..r.y1 {
+                            for x in r.x0..r.x1 {
+                                plot(cv, &clip, x, y, *color, 255);
+                            }
                         }
                     }
                 }
-            }
-            Item::Border { rect, sides } => {
-                let shape =
-                    RoundedRect::new(*rect, [crate::display_list::Corner::SQUARE_CORNER; 4]);
-                crate::border::draw(cv, &clip, &shape, sides);
-            }
-            Item::FillRoundedRect { shape, color } => {
-                fill_rounded(cv, &clip, &Shape::from_item(shape), *color);
-            }
-            Item::RoundedBorder { shape, sides } => {
-                crate::border::draw(cv, &clip, shape, sides);
-            }
-            Item::PushRoundedClip { shape } => {
-                if stack.len() >= MAX_CLIP_DEPTH {
-                    return Err(RasterError::ClipTooDeep);
+                Item::Border { rect, sides } => {
+                    let shape =
+                        RoundedRect::new(*rect, [crate::display_list::Corner::SQUARE_CORNER; 4]);
+                    crate::border::draw(cv, &clip, &shape, sides);
                 }
-                let sh = Shape::from_item(shape);
-                stack.push(clip.clone());
-                clip.rect = clip.rect.intersect(PxRect {
-                    x0: sh.x0,
-                    y0: sh.y0,
-                    x1: sh.x1,
-                    y1: sh.y1,
-                });
-                if sh.is_rounded() {
-                    clip.rounds.push(sh);
+                Item::FillRoundedRect { shape, color } => {
+                    fill_rounded(cv, &clip, &Shape::from_item(shape), *color);
                 }
-            }
-            Item::GlyphRun {
-                font,
-                size,
-                color,
-                start,
-                len,
-            } => {
-                let (Some(size64), Some(glyphs)) =
-                    (size64_of(size.0), list.run_glyphs(*start, *len))
-                else {
-                    continue;
-                };
-                if clip.rect.is_empty() {
-                    continue;
+                Item::RoundedBorder { shape, sides } => {
+                    crate::border::draw(cv, &clip, shape, sides);
                 }
-                let clip_t = (clip.rect.x0, clip.rect.y0, clip.rect.x1, clip.rect.y1);
-                let shaped = |x: i64, y: i64| clip.factor(x, y);
-                let shape_fn: Option<&dyn Fn(i64, i64) -> u32> = if clip.rounds.is_empty() {
-                    None
-                } else {
-                    Some(&shaped)
-                };
-                for g in glyphs {
-                    let (Ok(ox), Ok(oy)) = (
-                        i32::try_from(snap(g.x.0 as i64)),
-                        i32::try_from(snap(g.y.0 as i64)),
+                Item::PushRoundedClip { shape } => {
+                    if stack.len() >= MAX_CLIP_DEPTH {
+                        return Err(RasterError::ClipTooDeep);
+                    }
+                    let sh = Shape::from_item(shape);
+                    stack.push(clip.clone());
+                    clip.rect = clip.rect.intersect(PxRect {
+                        x0: sh.x0,
+                        y0: sh.y0,
+                        x1: sh.x1,
+                        y1: sh.y1,
+                    });
+                    if sh.is_rounded() {
+                        clip.rounds.push(sh);
+                    }
+                }
+                Item::GlyphRun {
+                    font,
+                    size,
+                    color,
+                    start,
+                    len,
+                } => {
+                    let (Some(size64), Some(glyphs)) =
+                        (size64_of(size.0), list.run_glyphs(*start, *len))
+                    else {
+                        continue;
+                    };
+                    if clip.rect.is_empty() {
+                        continue;
+                    }
+                    let clip_t = (clip.rect.x0, clip.rect.y0, clip.rect.x1, clip.rect.y1);
+                    let shaped = |x: i64, y: i64| clip.factor(x, y);
+                    let shape_fn: Option<&dyn Fn(i64, i64) -> u32> = if clip.rounds.is_empty() {
+                        None
+                    } else {
+                        Some(&shaped)
+                    };
+                    for g in glyphs {
+                        let (Ok(ox), Ok(oy)) = (
+                            i32::try_from(snap(g.x.0 as i64)),
+                            i32::try_from(snap(g.y.0 as i64)),
+                        ) else {
+                            continue;
+                        };
+                        if let Some(mask) = self.cache.get(self.source, *font, size64, g.glyph_id) {
+                            glyph::composite_mask_shaped(
+                                cv, mask, ox, oy, *color, clip_t, shape_fn,
+                            );
+                        }
+                    }
+                }
+                Item::Image {
+                    rect,
+                    image,
+                    filter,
+                } => {
+                    let Some(img) = list.images.get(*image as usize) else {
+                        continue;
+                    };
+                    let dest = snap_rect(rect);
+                    let vis = dest.intersect(clip.rect);
+                    if dest.is_empty() || vis.is_empty() {
+                        continue;
+                    }
+                    let (Ok(dw), Ok(dh)) = (
+                        u32::try_from(dest.x1 - dest.x0),
+                        u32::try_from(dest.y1 - dest.y0),
                     ) else {
                         continue;
                     };
-                    if let Some(mask) = cache.get(source, *font, size64, g.glyph_id) {
-                        glyph::composite_mask_shaped(cv, mask, ox, oy, *color, clip_t, shape_fn);
+                    // The visible window, relative to the destination's corner.
+                    let (Ok(vx0), Ok(vx1), Ok(vy0), Ok(vy1)) = (
+                        u32::try_from(vis.x0 - dest.x0),
+                        u32::try_from(vis.x1 - dest.x0),
+                        u32::try_from(vis.y0 - dest.y0),
+                        u32::try_from(vis.y1 - dest.y0),
+                    ) else {
+                        continue;
+                    };
+                    let px = crate::image::scale(img, dw, dh, (vx0, vx1), (vy0, vy1), *filter);
+                    let w = (vx1 - vx0) as usize;
+                    for (i, c) in px.iter().enumerate() {
+                        if c.a == 0 {
+                            continue;
+                        }
+                        let x = vis.x0 + (i % w) as i64;
+                        let y = vis.y0 + (i / w) as i64;
+                        plot(cv, &clip, x, y, *c, 255);
                     }
                 }
-            }
-            Item::Image {
-                rect,
-                image,
-                filter,
-            } => {
-                let Some(img) = list.images.get(*image as usize) else {
-                    continue;
-                };
-                let dest = snap_rect(rect);
-                let vis = dest.intersect(clip.rect);
-                if dest.is_empty() || vis.is_empty() {
-                    continue;
+                Item::PushClip { rect } => {
+                    if stack.len() >= MAX_CLIP_DEPTH {
+                        return Err(RasterError::ClipTooDeep);
+                    }
+                    let next = Clip {
+                        rect: clip.rect.intersect(snap_rect(rect)),
+                        rounds: clip.rounds.clone(),
+                    };
+                    stack.push(std::mem::replace(&mut clip, next));
                 }
-                let (Ok(dw), Ok(dh)) = (
-                    u32::try_from(dest.x1 - dest.x0),
-                    u32::try_from(dest.y1 - dest.y0),
-                ) else {
-                    continue;
-                };
-                // The visible window, relative to the destination's corner.
-                let (Ok(vx0), Ok(vx1), Ok(vy0), Ok(vy1)) = (
-                    u32::try_from(vis.x0 - dest.x0),
-                    u32::try_from(vis.x1 - dest.x0),
-                    u32::try_from(vis.y0 - dest.y0),
-                    u32::try_from(vis.y1 - dest.y0),
-                ) else {
-                    continue;
-                };
-                let px = crate::image::scale(img, dw, dh, (vx0, vx1), (vy0, vy1), *filter);
-                let w = (vx1 - vx0) as usize;
-                for (i, c) in px.iter().enumerate() {
-                    if c.a == 0 {
+                Item::PopClip => {
+                    clip = stack.pop().ok_or(RasterError::UnbalancedClips)?;
+                }
+                Item::Gradient { rect, gradient } => {
+                    let Some(fill) = list.gradients.get(*gradient as usize) else {
+                        continue;
+                    };
+                    let vis = snap_rect(rect).intersect(clip.rect);
+                    if vis.is_empty() {
                         continue;
                     }
-                    let x = vis.x0 + (i % w) as i64;
-                    let y = vis.y0 + (i / w) as i64;
-                    plot(cv, &clip, x, y, *c, 255);
+                    let x = vis.x0 * 60 + 30 - i64::from(rect.x.0);
+                    for y in vis.y0..vis.y1 {
+                        let ty = y * 60 + 30 - i64::from(rect.y.0);
+                        fill.row(x, ty, (vis.x1 - vis.x0) as usize, |i, c| {
+                            plot(cv, &clip, vis.x0 + i as i64, y, c, 255);
+                        });
+                    }
                 }
-            }
-            Item::PushClip { rect } => {
-                if stack.len() >= MAX_CLIP_DEPTH {
-                    return Err(RasterError::ClipTooDeep);
-                }
-                let next = Clip {
-                    rect: clip.rect.intersect(snap_rect(rect)),
-                    rounds: clip.rounds.clone(),
-                };
-                stack.push(std::mem::replace(&mut clip, next));
-            }
-            Item::PopClip => {
-                clip = stack.pop().ok_or(RasterError::UnbalancedClips)?;
-            }
-            Item::Gradient { rect, gradient } => {
-                let Some(fill) = list.gradients.get(*gradient as usize) else {
-                    continue;
-                };
-                let vis = snap_rect(rect).intersect(clip.rect);
-                if vis.is_empty() {
-                    continue;
-                }
-                let x = vis.x0 * 60 + 30 - i64::from(rect.x.0);
-                for y in vis.y0..vis.y1 {
-                    let ty = y * 60 + 30 - i64::from(rect.y.0);
-                    fill.row(x, ty, (vis.x1 - vis.x0) as usize, |i, c| {
-                        plot(cv, &clip, vis.x0 + i as i64, y, c, 255);
+                Item::Shadow {
+                    shape,
+                    edge,
+                    blur,
+                    color,
+                    inset,
+                } => draw_shadow(cv, &clip, shape, edge, *blur, *color, *inset),
+                Item::PushOpacity { alpha } => {
+                    if stack.len() >= MAX_CLIP_DEPTH {
+                        return Err(RasterError::ClipTooDeep);
+                    }
+                    let mut rect = clip.rect;
+                    if let Some(b) = bounds.get(&index) {
+                        rect = rect.intersect(b.0);
+                    }
+                    if rect.is_empty() {
+                        rect = PxRect {
+                            x0: 0,
+                            y0: 0,
+                            x1: 0,
+                            y1: 0,
+                        };
+                    }
+                    let bytes = ((rect.x1 - rect.x0) * (rect.y1 - rect.y0) * 4) as usize;
+                    let before = (self.held.saturating_add(bytes) <= OPACITY_BYTES).then(|| {
+                        self.held += bytes;
+                        let mut v = Vec::with_capacity(bytes);
+                        for range in cv.rows(rect) {
+                            v.extend_from_slice(cv.pixels.get(range).unwrap_or_default());
+                        }
+                        v
+                    });
+                    let next = Clip {
+                        rect,
+                        rounds: clip.rounds.clone(),
+                    };
+                    stack.push(std::mem::replace(&mut clip, next));
+                    groups.push(Group {
+                        alpha: *alpha,
+                        rect,
+                        before,
                     });
                 }
-            }
-            Item::Shadow {
-                shape,
-                edge,
-                blur,
-                color,
-                inset,
-            } => draw_shadow(cv, &clip, shape, edge, *blur, *color, *inset),
-            Item::PushOpacity { alpha } => {
-                if stack.len() >= MAX_CLIP_DEPTH {
-                    return Err(RasterError::ClipTooDeep);
-                }
-                let mut rect = clip.rect;
-                if let Some(b) = bounds.get(&index) {
-                    rect = rect.intersect(*b);
-                }
-                if rect.is_empty() {
-                    rect = PxRect {
-                        x0: 0,
-                        y0: 0,
-                        x1: 0,
-                        y1: 0,
-                    };
-                }
-                let bytes = ((rect.x1 - rect.x0) * (rect.y1 - rect.y0) * 4) as usize;
-                let before = (held.saturating_add(bytes) <= OPACITY_BYTES).then(|| {
-                    held += bytes;
-                    let mut v = Vec::with_capacity(bytes);
-                    for range in cv.rows(rect) {
-                        v.extend_from_slice(cv.pixels.get(range).unwrap_or_default());
+                Item::PopOpacity => {
+                    clip = stack.pop().ok_or(RasterError::UnbalancedClips)?;
+                    if let Some(g) = groups.pop() {
+                        cv.blend_back(&g);
+                        self.held = self.held.saturating_sub(g.before.map_or(0, |b| b.len()));
                     }
-                    v
-                });
-                let next = Clip {
-                    rect,
-                    rounds: clip.rounds.clone(),
-                };
-                stack.push(std::mem::replace(&mut clip, next));
-                groups.push(Group {
-                    alpha: *alpha,
-                    rect,
-                    before,
-                });
-            }
-            Item::PopOpacity => {
-                clip = stack.pop().ok_or(RasterError::UnbalancedClips)?;
-                if let Some(g) = groups.pop() {
-                    cv.blend_back(&g);
-                    held = held.saturating_sub(g.before.map_or(0, |b| b.len()));
                 }
+                Item::PushTurn { turn } => {
+                    let Some((_, end)) = bounds.get(&index).copied() else {
+                        continue;
+                    };
+                    crate::turned::draw(cv, &clip, list, index + 1..end, turn, self)?;
+                    next = end;
+                }
+                Item::PopTurn => {}
             }
         }
+        Ok(())
     }
-    Ok(())
 }
 
 #[cfg(test)]

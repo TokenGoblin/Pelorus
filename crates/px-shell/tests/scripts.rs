@@ -1290,3 +1290,33 @@ fn a_dialog_needs_no_script_of_the_pages() {
     w.key(Key::Escape);
     assert!(!is_open(&w));
 }
+
+#[test]
+fn a_turned_box_is_clicked_where_it_is_seen() {
+    let mut w = open(
+        &[(
+            "/",
+            "",
+            over!(
+                "<button id=a style='top: 100px; left: 100px; transform: rotate(90deg)'>a</button>\
+                 <button id=b style='top: 200px; scale: 2; transform-origin: 0 0'>b</button>\
+                 <div id=c style='position: absolute; left: 300px; width: 50px; height: 50px; \
+                 transform: scale(0)'></div><script>\
+                 const log = x => document.title += ' ' + x;\
+                 a.onclick = b.onclick = c.onclick = e => log(e.target.id);\
+                 const r = e => { const {x, y, width, height} = e.getBoundingClientRect(); \
+                   return [x, y, width, height, e.offsetWidth].map(Math.round).join() };\
+                 log(r(a)); log(r(b)); log(r(c));</script>"
+            ),
+        )],
+        "/",
+    );
+    let at = "135,65,30,100,100 0,200,200,60,100 325,25,0,0,50";
+    assert_eq!(w.title(), at);
+    // Where the first was, and where it is.
+    w.click(105, 115);
+    w.click(150, 70);
+    w.click(150, 250);
+    w.click(320, 20);
+    assert_eq!(w.title(), format!("{at} a b"));
+}

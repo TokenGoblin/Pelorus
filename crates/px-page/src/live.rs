@@ -371,7 +371,7 @@ impl Live {
                 return laid.kept.is_none();
             };
             let zoom = self.zoom();
-            let [x, y, width, height] = b.border.map(|v| v * zoom);
+            let [x, y, width, height] = b.placed.map(|v| v * zoom);
             x < on.0 && y < on.1 && x + width >= 0.0 && y + height >= 0.0
         };
         laid.engine.style.motion.moving().into_iter().any(seen)

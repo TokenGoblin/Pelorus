@@ -217,9 +217,14 @@ impl Live {
         let laid = self.laid.as_ref()?;
         let (w, h) = self.sight_size();
         let view = LogicalSize::new(px(w), px(h));
-        laid.kept
-            .as_ref()?
-            .boxed(&laid.engine.style, node, &self.scroll, view, laid.zoom)
+        laid.kept.as_ref()?.boxed(
+            &laid.engine.style,
+            laid.scene(),
+            node,
+            &self.scroll,
+            view,
+            laid.zoom,
+        )
     }
 
     /// From where to where an element is, down from the top of what is seen of the page.
@@ -233,7 +238,7 @@ impl Live {
             if up { n.parent() } else { n.prev_sibling() }
         };
         let place = |n: NodeId| {
-            let [_, y, _, high] = self.boxed(n)?.border;
+            let [_, y, _, high] = self.boxed(n)?.placed;
             Some((y, y + high))
         };
         for (i, n) in std::iter::successors(Some(node), |n| link(*n, true)).enumerate() {

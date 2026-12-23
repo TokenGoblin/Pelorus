@@ -1821,8 +1821,8 @@ translate-only `transform`, `z-index` on flex/grid items. Still open:
   and is not shaped: Arabic there is not joined, and nothing runs right to left.
 - A word that is in a closed `<details>` is not found by the find bar.
 - `::first-letter`, `text-decoration-thickness` and `text-underline-offset` do nothing: the
-  first is not in stylo's Servo half, the others are behind a preference that turns on much else. `transform` moves a box and
-  does not turn or scale it.
+  first is not in stylo's Servo half, the others are behind a preference that turns on much
+  else.
 - `<pre>` and `<code>` are 16px where other browsers make a font that is only
   `monospace` 13px.
 - `<body vlink alink>`, `<table background>` and the size of `<video>` say nothing.
@@ -1942,6 +1942,15 @@ that sites miss most first:
   heeded: the reader would not know that there is more.
 - `scroll-snap-*`, `scroll-margin`, `scroll-padding`, `columns`, `background-clip: text`,
   `text-wrap: balance`, `accent-color`, `subgrid` and anchors are not read.
+
+## Turned boxes (px-layout `turn`, px-paint `turned`)
+
+- Everything is flat: `perspective` does nothing, `preserve-3d` neither, and a box that shows
+  its back (`backface-visibility: hidden`) is drawn mirrored and not left out.
+- A control in a turned box is drawn there and pressed where it was. A frame in one is put
+  where its box goes and is not turned itself. So is the bar of a box that scrolls.
+- What a turned box covers past the page's end cannot be scrolled to.
+- More than four boxes in each other that are turned otherwise than by a size are not drawn.
 
 ## Over the page (px-dom `top`, px-script `dom::over`)
 
