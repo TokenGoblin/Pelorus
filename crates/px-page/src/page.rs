@@ -853,18 +853,18 @@ pub(crate) fn is_picture(node: &px_dom::Node) -> bool {
         || px_dom::form::kind_of(node) == Some(px_dom::form::Kind::Image)
 }
 
-/// The distinct `background-image` URLs the styled document uses, in document
+/// The distinct `background-image` and `mask-image` URLs the styled document uses, in document
 /// order, as the style engine resolved them.
 fn background_urls(arena: &px_dom::Arena, root: &StyleRoot) -> Vec<String> {
     px_css::view::with_dom(arena, root, |dom| {
         let mut seen = HashSet::new();
         let mut out = Vec::new();
         for id in arena.descendants(arena.document()) {
-            for layer in px_css::image_style::background_layers(dom, id) {
-                if let Some(url) = layer.url()
-                    && seen.insert(url.to_string())
-                {
-                    out.push(url.to_string());
+            let layers = px_css::image_style::background_layers(dom, id);
+            let of = layers.iter().filter_map(|l| l.url().map(str::to_string));
+            for url in of.chain(px_css::effects::mask_urls(dom, id)) {
+                if seen.insert(url.clone()) {
+                    out.push(url);
                 }
             }
         }
@@ -1661,6 +1661,28 @@ mod tests {
         let src = "<!doctype html><body style='margin:0'><noscript>\
             <div style='height:50px;background:#f00'></div></noscript>";
         assert_eq!(pixel_of(src, 10, 10), RED);
+    }
+
+    #[test]
+    fn the_pictures_of_masks_are_asked_for() {
+        let src = "<!doctype html><style>b { mask: url(/a.svg), url(/b.svg) }</style>\
+            <b></b><b style='background: url(/c.png)'></b>";
+        let res = Resources {
+            base: Some("https://e.invalid/x/".into()),
+            ..Resources::default()
+        };
+        let all = ["a.svg", "b.svg", "c.png"].map(|f| format!("https://e.invalid/{f}"));
+        assert_eq!(image_plan(src, &res), all);
+    }
+
+    #[test]
+    fn a_background_can_be_seen_through_letters_alone() {
+        let src = "<!doctype html><body style='margin:0'><p style='margin:0;height:90px;\
+            font-size:80px;color:transparent;background:#f00;background-clip:text'>\u{2588}";
+        assert_eq!(pixel_of(src, 190, 80), WHITE);
+        let l = layout(src, &Resources::default(), 200, 100).unwrap();
+        let c = l.render(&Positions::default(), 200, 100).unwrap();
+        assert!(c.pixels.as_chunks::<4>().0.contains(&[255, 0, 0, 255]));
     }
 
     #[test]

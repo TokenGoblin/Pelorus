@@ -1537,9 +1537,13 @@ follows.
 - **Opacity of an inline box** multiplies the colours it paints with instead of
   grouping, and does not reach an inline-block inside it (`px_paint::build`).
 - **`-webkit-gradient()`** (the 2008 syntax) is not parsed by stylo here.
-- **`text-shadow`, `filter`, `backdrop-filter`, `mix-blend-mode`, `mask`, `clip-path`**
-  are not painted.
-- **GPU wire.** Gradients, shadows and opacity groups cross it as nothing, like
+- **Filters and the like (`px_paint::effects`).** `filter: url()`, `clip-path: path()`,
+  `shape()` and `url()`, `mask-border` and `mask-clip: no-clip` are not read. A filter is
+  worked out in sRGB, and a blur is three box blurs. What `clip-path` or `mask` hides can
+  still be pressed. An inline box takes none of them, nor does a page in a page, which
+  only fades. A stacking context does not keep a blend from what is under its group unless
+  the group is drawn apart for another reason.
+- **GPU wire.** Gradients, shadows, effects and opacity groups cross it as nothing, like
   images. The software rasterizer, which the shell uses, draws them all.
 - **Shadows are blurred again on every frame.** Cheap for square boxes; a page of large
   rounded shadows would want a cache.
@@ -1939,7 +1943,7 @@ that sites miss most first:
   shows what they were rewritten to.
 - `scrollbar-width` says `thin` is `auto`, and that the page itself has no scrollbar is not
   heeded: the reader would not know that there is more.
-- `scroll-snap-*`, `scroll-margin`, `scroll-padding`, `columns`, `background-clip: text`,
+- `scroll-snap-*`, `scroll-margin`, `scroll-padding`, `columns`,
   `text-wrap: balance`, `accent-color`, `subgrid` and anchors are not read.
 
 ## Turned boxes (px-layout `turn`, px-paint `turned`)

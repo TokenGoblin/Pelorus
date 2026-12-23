@@ -314,6 +314,9 @@ pub enum ListError {
     /// Too many gradients, or an [`Item::Gradient`] naming one the list does not
     /// have.
     BadGradient,
+    /// Too many effects, an item naming one the list does not have, or one with a mask that
+    /// has effects itself.
+    BadEffect,
 }
 
 impl std::fmt::Display for ListError {
@@ -325,6 +328,7 @@ impl std::fmt::Display for ListError {
             ListError::BadImage => "malformed or too many images",
             ListError::ImageOutOfBounds => "image index outside the table",
             ListError::BadGradient => "gradient index outside the table, or too many",
+            ListError::BadEffect => "effect outside the table, or too many",
         })
     }
 }
@@ -499,6 +503,20 @@ pub enum Item {
         turn: Turn,
     },
     PopTurn,
+    /// Everything until the matching [`Item::PopEffect`] is drawn by itself, and then what
+    /// effect number `effect` of [`DisplayList::effects`] says is done to it. Places in the
+    /// effect are from `at`.
+    PushEffect {
+        effect: u32,
+        at: (Au, Au),
+    },
+    PopEffect,
+    /// The filters of effect number `effect` are for what is drawn already where `shape` is
+    /// (`backdrop-filter`).
+    Behind {
+        shape: RoundedRect,
+        effect: u32,
+    },
 }
 
 /// Items in paint order, back to front.
@@ -512,6 +530,9 @@ pub struct DisplayList {
     /// The gradients [`Item::Gradient`] names, by index. At most
     /// [`MAX_GRADIENTS`]. Behind `Arc` for the same reason as the images.
     pub gradients: Vec<std::sync::Arc<GradientFill>>,
+    /// The effects [`Item::PushEffect`] and [`Item::Behind`] name, by index. At most
+    /// [`crate::effects::MAX_EFFECTS`].
+    pub effects: Vec<std::sync::Arc<crate::effects::Effect>>,
 }
 
 impl DisplayList {
@@ -591,6 +612,16 @@ impl DisplayList {
         u32::try_from(self.gradients.len() - 1).ok()
     }
 
+    /// Add an effect to the list's table and return its index, or `None` when the table is
+    /// full.
+    pub fn add_effect(&mut self, effect: crate::effects::Effect) -> Option<u32> {
+        if self.effects.len() >= crate::effects::MAX_EFFECTS {
+            return None;
+        }
+        self.effects.push(std::sync::Arc::new(effect));
+        u32::try_from(self.effects.len() - 1).ok()
+    }
+
     /// The glyphs of a run, or `None` if the window is outside the arena.
     pub fn run_glyphs(&self, start: u32, len: u32) -> Option<&[PositionedGlyph]> {
         let start = usize::try_from(start).ok()?;
@@ -610,8 +641,23 @@ impl DisplayList {
         if self.gradients.len() > MAX_GRADIENTS {
             return Err(ListError::BadGradient);
         }
+        if self.effects.len() > crate::effects::MAX_EFFECTS {
+            return Err(ListError::BadEffect);
+        }
+        for mask in self.effects.iter().flat_map(|e| &e.mask) {
+            // One level: a list does not own one that owns another.
+            if !mask.picture.effects.is_empty() {
+                return Err(ListError::BadEffect);
+            }
+            mask.picture.validate()?;
+        }
         for item in &self.items {
             match item {
+                Item::PushEffect { effect, .. } | Item::Behind { effect, .. }
+                    if (*effect as usize) >= self.effects.len() =>
+                {
+                    return Err(ListError::BadEffect);
+                }
                 Item::Gradient { gradient, .. } if (*gradient as usize) >= self.gradients.len() => {
                     return Err(ListError::BadGradient);
                 }
@@ -636,16 +682,18 @@ impl DisplayList {
     /// its own kind of pop, and none is popped before it is pushed. A rasterizer
     /// may assume this holds.
     pub fn clips_balanced(&self) -> bool {
-        // 0 for a clip, 1 for an opacity group, 2 for a turn.
+        // 0 for a clip, 1 for an opacity group, 2 for a turn, 3 for an effect.
         let mut open = Vec::new();
         for item in &self.items {
             match item {
                 Item::PushClip { .. } | Item::PushRoundedClip { .. } => open.push(0),
                 Item::PushOpacity { .. } => open.push(1),
                 Item::PushTurn { .. } => open.push(2),
+                Item::PushEffect { .. } => open.push(3),
                 Item::PopClip if open.pop() != Some(0) => return false,
                 Item::PopOpacity if open.pop() != Some(1) => return false,
                 Item::PopTurn if open.pop() != Some(2) => return false,
+                Item::PopEffect if open.pop() != Some(3) => return false,
                 _ => {}
             }
         }

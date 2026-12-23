@@ -165,18 +165,30 @@ fn repeat_of(k: style::values::specified::background::BackgroundRepeatKeyword) -
     }
 }
 
-/// The image layers of `style`'s `background-image`, top layer first, each with
-/// the property values the CSS Backgrounds 3 section 2 repetition rule gives it
-/// (a shorter list repeats). A layer that is `none` is omitted: it paints nothing,
-/// and its neighbours keep their own values.
-#[must_use]
-pub fn background_layers_of(style: &ComputedValues) -> Vec<BgLayer> {
+type Images = [style::values::computed::Image];
+
+/// The other properties of a list of pictures, one after the other.
+struct Lists<'a> {
+    sizes: &'a [style::values::computed::background::BackgroundSize],
+    x: &'a [style::values::computed::LengthPercentage],
+    y: &'a [style::values::computed::LengthPercentage],
+    repeats: &'a [style::values::computed::background::BackgroundRepeat],
+    origins: Vec<RefBox>,
+    clips: Vec<RefBox>,
+}
+
+/// The image layers of a list, top layer first, each with its place in the list and the
+/// property values the CSS Backgrounds 3 section 2 repetition rule gives it (a shorter
+/// list repeats). A layer that is `none` is omitted: it paints nothing, and its neighbours
+/// keep their own values.
+fn layers(style: &ComputedValues, images: &Images, lists: &Lists<'_>) -> Vec<(usize, BgLayer)> {
     use style::values::computed::background::BackgroundSize;
     use style::values::generics::image::GenericImage;
     use style::values::generics::length::LengthPercentageOrAuto as Lpa;
 
-    let bg = style.get_background();
-    let images = &bg.background_image.0;
+    fn at<T>(list: &[T], i: usize) -> Option<&T> {
+        list.get(i % list.len().max(1))
+    }
     let mut out = Vec::new();
     for (i, image) in images.iter().enumerate() {
         let image = match image {
@@ -187,8 +199,7 @@ pub fn background_layers_of(style: &ComputedValues) -> Vec<BgLayer> {
             },
             _ => continue,
         };
-        let at = |n: usize| i % n.max(1);
-        let size = match bg.background_size.0.get(at(bg.background_size.0.len())) {
+        let size = match at(lists.sizes, i) {
             Some(BackgroundSize::Cover) => BgSize::Cover,
             Some(BackgroundSize::Contain) => BgSize::Contain,
             Some(BackgroundSize::ExplicitSize { width, height }) => {
@@ -200,52 +211,82 @@ pub fn background_layers_of(style: &ComputedValues) -> Vec<BgLayer> {
             }
             None => BgSize::Explicit(SizeComp::Auto, SizeComp::Auto),
         };
-        let px = bg
-            .background_position_x
-            .0
-            .get(at(bg.background_position_x.0.len()))
-            .map_or(LenPct::ZERO, len_pct);
-        let py = bg
-            .background_position_y
-            .0
-            .get(at(bg.background_position_y.0.len()))
-            .map_or(LenPct::ZERO, len_pct);
-        let (rx, ry) = bg
-            .background_repeat
-            .0
-            .get(at(bg.background_repeat.0.len()))
-            .map_or((Repeat::Repeat, Repeat::Repeat), |r| {
-                (repeat_of(r.0), repeat_of(r.1))
-            });
-        let origin = {
-            use style::properties::longhands::background_origin::single_value::computed_value::T as O;
-            match bg.background_origin.0.get(at(bg.background_origin.0.len())) {
-                Some(O::BorderBox) => RefBox::Border,
-                Some(O::ContentBox) => RefBox::Content,
-                _ => RefBox::Padding,
-            }
-        };
-        let clip = {
-            use style::properties::longhands::background_clip::single_value::computed_value::T as C;
-            match bg.background_clip.0.get(at(bg.background_clip.0.len())) {
-                Some(C::PaddingBox) => RefBox::Padding,
-                Some(C::ContentBox) => RefBox::Content,
-                _ => RefBox::Border,
-            }
-        };
-        out.push(BgLayer {
+        let (rx, ry) = at(lists.repeats, i).map_or((Repeat::Repeat, Repeat::Repeat), |r| {
+            (repeat_of(r.0), repeat_of(r.1))
+        });
+        let layer = BgLayer {
             image,
             size,
-            pos_x: px,
-            pos_y: py,
+            pos_x: at(lists.x, i).map_or(LenPct::ZERO, len_pct),
+            pos_y: at(lists.y, i).map_or(LenPct::ZERO, len_pct),
             repeat_x: rx,
             repeat_y: ry,
-            origin,
-            clip,
+            origin: at(&lists.origins, i).copied().unwrap_or(RefBox::Border),
+            clip: at(&lists.clips, i).copied().unwrap_or(RefBox::Border),
             nearest: nearest_of(style),
-        });
+        };
+        out.push((i, layer));
     }
     out
+}
+
+fn clip_box(c: &style::values::specified::background::BackgroundClip) -> RefBox {
+    use style::values::specified::background::BackgroundClip as C;
+    match c {
+        C::PaddingBox => RefBox::Padding,
+        C::ContentBox => RefBox::Content,
+        _ => RefBox::Border,
+    }
+}
+
+/// The image layers of `style`'s `background-image` ([`layers`]).
+#[must_use]
+pub fn background_layers_of(style: &ComputedValues) -> Vec<BgLayer> {
+    use style::properties::longhands::background_origin::single_value::computed_value::T as O;
+    let bg = style.get_background();
+    let lists = Lists {
+        sizes: &bg.background_size.0,
+        x: &bg.background_position_x.0,
+        y: &bg.background_position_y.0,
+        repeats: &bg.background_repeat.0,
+        origins: bg
+            .background_origin
+            .0
+            .iter()
+            .map(|o| match o {
+                O::BorderBox => RefBox::Border,
+                O::ContentBox => RefBox::Content,
+                O::PaddingBox => RefBox::Padding,
+            })
+            .collect(),
+        clips: bg.background_clip.0.iter().map(clip_box).collect(),
+    };
+    let all = layers(style, &bg.background_image.0, &lists);
+    all.into_iter().map(|(_, l)| l).collect()
+}
+
+/// The image layers of `mask-image`, with their places in it.
+pub(crate) fn mask_layers_of(style: &ComputedValues) -> Vec<(usize, BgLayer)> {
+    use style::properties::longhands::mask_origin::single_value::computed_value::T as O;
+    let svg = style.get_svg();
+    let lists = Lists {
+        sizes: &svg.mask_size.0,
+        x: &svg.mask_position_x.0,
+        y: &svg.mask_position_y.0,
+        repeats: &svg.mask_repeat.0,
+        origins: svg
+            .mask_origin
+            .0
+            .iter()
+            .map(|o| match o {
+                O::BorderBox => RefBox::Border,
+                O::ContentBox => RefBox::Content,
+                O::PaddingBox => RefBox::Padding,
+            })
+            .collect(),
+        clips: svg.mask_clip.0.iter().map(clip_box).collect(),
+    };
+    layers(style, &svg.mask_image.0, &lists)
 }
 
 /// The replaced-element style of `style`.

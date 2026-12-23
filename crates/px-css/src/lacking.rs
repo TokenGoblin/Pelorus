@@ -57,14 +57,31 @@ const ALL: [Lacking; 4] = [
     },
 ];
 
+/// `background-clip: text`, which no page asks for by this name.
+const ON_TEXT: Lacking = Lacking {
+    name: "background-on-text",
+    inherits: false,
+    initial: "no",
+};
+
 /// Values that stylo does not know, and what they come to where they are used today: a
 /// `-webkit-box` is a block whose lines are counted, `break-word` breaks as `anywhere`
 /// does (CSS Text 3, section 5.2), and `sticky` once had a prefix.
-const VALUES: [(&str, &str, &str); 4] = [
+const VALUES: [(&str, &str, &str); 6] = [
     ("display", "-webkit-box", "display:flow-root"),
     ("display", "-webkit-inline-box", "display:inline-block"),
     ("position", "-webkit-sticky", "position:sticky"),
     ("word-break", "break-word", "overflow-wrap:anywhere"),
+    (
+        "background-clip",
+        "text",
+        "--\u{F8FF}background-on-text:yes",
+    ),
+    (
+        "-webkit-background-clip",
+        "text",
+        "--\u{F8FF}background-on-text:yes",
+    ),
 ];
 
 /// Say to stylo which of them are not inherited.
@@ -75,7 +92,7 @@ pub(crate) fn registrations() -> String {
             p.name, p.inherits
         )
     };
-    ALL.iter().map(one).collect()
+    ALL.iter().chain([&ON_TEXT]).map(one).collect()
 }
 
 /// The name under which the cascade has a property.
@@ -645,7 +662,7 @@ fn value_at(css: &str, name: &str, at: usize) -> Option<(Cow<'static, str>, usiz
 
 /// What the cascade gives a property that is ours, as text.
 fn value(style: &ComputedValues, name: &str) -> Option<String> {
-    let p = ALL.iter().find(|p| p.name == name)?;
+    let p = ALL.iter().chain([&ON_TEXT]).find(|p| p.name == name)?;
     let all = style.custom_properties();
     let map = if p.inherits {
         &all.inherited
@@ -702,6 +719,12 @@ pub fn text_fill(style: &ComputedValues) -> Option<style::color::AbsoluteColor> 
     let color = style::values::specified::Color::parse_and_compute(&context, &mut input, None);
     let color: Color = color.ok()?;
     Some(color.resolve_to_absolute(&style.get_inherited_text().clone_color()))
+}
+
+/// Whether `background-clip` is `text`.
+#[must_use]
+pub(crate) fn on_text(style: &ComputedValues) -> bool {
+    value(style, ON_TEXT.name).is_some()
 }
 
 /// Whether a box that scrolls is to show no scrollbars (`scrollbar-width: none`).

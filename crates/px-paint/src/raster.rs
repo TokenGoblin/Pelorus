@@ -319,6 +319,22 @@ impl Clip {
         }
         f
     }
+
+    /// It with only what is in `shape`.
+    pub(crate) fn within(&self, shape: &RoundedRect) -> Clip {
+        let sh = Shape::from_item(shape);
+        let mut clip = self.clone();
+        clip.rect = clip.rect.intersect(PxRect {
+            x0: sh.x0,
+            y0: sh.y0,
+            x1: sh.x1,
+            y1: sh.y1,
+        });
+        if sh.is_rounded() {
+            clip.rounds.push(sh);
+        }
+        clip
+    }
 }
 
 /// Blend `color` at pixel `(x, y)` with coverage `cov` (0..=255) and the clip's
@@ -413,7 +429,7 @@ const NOTHING: PxRect = PxRect {
     y1: i64::MIN,
 };
 
-fn union(a: PxRect, b: PxRect) -> PxRect {
+pub(crate) fn union(a: PxRect, b: PxRect) -> PxRect {
     PxRect {
         x0: a.x0.min(b.x0),
         y0: a.y0.min(b.y0),
@@ -430,9 +446,9 @@ pub(crate) fn item_extent(list: &DisplayList, item: &Item) -> Option<PxRect> {
         | Item::Border { rect, .. }
         | Item::Image { rect, .. }
         | Item::Gradient { rect, .. } => snap_rect(rect),
-        Item::FillRoundedRect { shape, .. } | Item::RoundedBorder { shape, .. } => {
-            snap_rect(&shape.rect)
-        }
+        Item::FillRoundedRect { shape, .. }
+        | Item::RoundedBorder { shape, .. }
+        | Item::Behind { shape, .. } => snap_rect(&shape.rect),
         Item::Shadow {
             shape,
             edge,
@@ -466,7 +482,9 @@ pub(crate) fn item_extent(list: &DisplayList, item: &Item) -> Option<PxRect> {
         | Item::PushOpacity { .. }
         | Item::PopOpacity
         | Item::PushTurn { .. }
-        | Item::PopTurn => return None,
+        | Item::PopTurn
+        | Item::PushEffect { .. }
+        | Item::PopEffect => return None,
     })
 }
 
@@ -487,15 +505,19 @@ fn group_bounds(list: &DisplayList, whole: bool) -> BTreeMap<usize, (PxRect, usi
     }
     for (i, item) in list.items.iter().enumerate() {
         let r = match item {
-            Item::PushOpacity { .. } | Item::PushTurn { .. } => {
+            Item::PushOpacity { .. } | Item::PushTurn { .. } | Item::PushEffect { .. } => {
                 open.push((i, NOTHING));
                 continue;
             }
-            Item::PopOpacity | Item::PopTurn => {
+            Item::PopOpacity | Item::PopTurn | Item::PopEffect => {
                 let Some((at, r)) = open.pop() else { continue };
                 done.insert(at, (r, i));
                 match list.items.get(at) {
                     Some(Item::PushTurn { turn }) => crate::turned::around(turn, r),
+                    Some(Item::PushEffect { effect, .. }) => {
+                        let reach = list.effects.get(*effect as usize).map_or(0, |e| e.reach());
+                        crate::effects::outset(r, reach)
+                    }
                     _ => r,
                 }
             }
@@ -750,17 +772,8 @@ impl Drawing<'_> {
                     if stack.len() >= MAX_CLIP_DEPTH {
                         return Err(RasterError::ClipTooDeep);
                     }
-                    let sh = Shape::from_item(shape);
-                    stack.push(clip.clone());
-                    clip.rect = clip.rect.intersect(PxRect {
-                        x0: sh.x0,
-                        y0: sh.y0,
-                        x1: sh.x1,
-                        y1: sh.y1,
-                    });
-                    if sh.is_rounded() {
-                        clip.rounds.push(sh);
-                    }
+                    let next = clip.within(shape);
+                    stack.push(std::mem::replace(&mut clip, next));
                 }
                 Item::GlyphRun {
                     font,
@@ -923,7 +936,22 @@ impl Drawing<'_> {
                     crate::turned::draw(cv, &clip, list, index + 1..end, turn, self)?;
                     next = end;
                 }
-                Item::PopTurn => {}
+                Item::PushEffect { effect, at } => {
+                    let Some((items, end)) = bounds.get(&index).copied() else {
+                        continue;
+                    };
+                    if let Some(effect) = list.effects.get(*effect as usize) {
+                        let part = (index + 1..end, items);
+                        crate::effects::draw(cv, &clip, list, part, (effect, *at), self)?;
+                    }
+                    next = end;
+                }
+                Item::Behind { shape, effect } => {
+                    if let Some(effect) = list.effects.get(*effect as usize) {
+                        crate::effects::behind(cv, &clip, shape, &effect.filters);
+                    }
+                }
+                Item::PopTurn | Item::PopEffect => {}
             }
         }
         Ok(())

@@ -203,12 +203,13 @@ fn pictures(
             set.elements.insert(item.node, item.image);
         }
         for id in arena.descendants(arena.document()) {
-            for layer in px_css::image_style::background_layers(dom, id) {
-                if let Some(url) = layer.url()
-                    && let Some(rel) = url.strip_prefix("https://corpus.invalid/")
+            let layers = px_css::image_style::background_layers(dom, id);
+            let behind = layers.iter().filter_map(|l| l.url().map(str::to_string));
+            for url in behind.chain(px_css::effects::mask_urls(dom, id)) {
+                if let Some(rel) = url.strip_prefix("https://corpus.invalid/")
                     && let Some(img) = picture(page, rel)
                 {
-                    set.urls.insert(url.to_string(), img);
+                    set.urls.insert(url, img);
                 }
             }
         }

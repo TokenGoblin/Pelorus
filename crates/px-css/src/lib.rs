@@ -36,6 +36,7 @@ pub mod container;
 pub mod controls;
 pub mod data;
 pub mod dom;
+pub mod effects;
 pub mod element;
 pub mod engine;
 pub mod font_face;

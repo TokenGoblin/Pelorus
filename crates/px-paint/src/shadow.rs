@@ -74,6 +74,35 @@ fn blur_line(line: &mut [u32], scratch: &mut Vec<u32>, p: &[(usize, usize); 3]) 
     }
 }
 
+/// Blur a plane of values, `w` to a row, as much as a shadow with this blur is. There is
+/// nothing past its edges.
+pub(crate) fn blur_plane(plane: &mut [u32], w: usize, blur_au: i64) {
+    let Some(p) = passes(blur_au).filter(|_| w > 0) else {
+        return;
+    };
+    let mut scratch = Vec::new();
+    for row in plane.chunks_exact_mut(w) {
+        if row.iter().any(|v| *v > 0) {
+            blur_line(row, &mut scratch, &p);
+        }
+    }
+    let mut column = vec![0u32; plane.len() / w];
+    for x in 0..w {
+        for (v, row) in column.iter_mut().zip(plane.chunks_exact(w)) {
+            *v = row.get(x).copied().unwrap_or(0);
+        }
+        if column.iter().all(|v| *v == 0) {
+            continue;
+        }
+        blur_line(&mut column, &mut scratch, &p);
+        for (v, row) in column.iter().zip(plane.chunks_exact_mut(w)) {
+            if let Some(o) = row.get_mut(x) {
+                *o = *v;
+            }
+        }
+    }
+}
+
 /// The coverage (`0..=255`) of `shape` blurred by `blur_au`, for every pixel of
 /// `win`, row by row. Pixels outside `win` count: the result is a window onto the
 /// whole blurred shape.

@@ -38,7 +38,7 @@ use std::path::Path;
 pub mod px_png;
 
 /// The corpus may not shrink below this many pages (ADR 033 (a)).
-pub const PAGE_FLOOR: usize = 106;
+pub const PAGE_FLOOR: usize = 107;
 
 /// A rendered page with fewer ink pixels than this (pixels differing from its most
 /// common colour) is not a test. Used by the WPT selection rule: 20 x 20 pixels.
@@ -521,7 +521,7 @@ pub fn run(g: &mut Gate, root: &Path, args: &[String]) {
         ));
         return;
     }
-    g.info("Text paints as Ahem glyph runs; the corpus floor is 106 pages (bundled fonts only).");
+    g.info("Text paints as Ahem glyph runs; the corpus floor is 107 pages (bundled fonts only).");
     if select {
         run_select(g, root);
         return;
@@ -781,12 +781,12 @@ mod tests {
 
     #[test]
     fn floor_is_pinned_at_106() {
-        assert_eq!(PAGE_FLOOR, 106);
-        let (p, s) = many(106);
+        assert_eq!(PAGE_FLOOR, 107);
+        let (p, s) = many(107);
         assert!(check_manifest(&p, &s, false).is_empty());
-        let (p, s) = many(105);
+        let (p, s) = many(106);
         let f = check_manifest(&p, &s, false);
-        assert_eq!(f, ["the corpus has 105 pages, the pinned floor is 106"]);
+        assert_eq!(f, ["the corpus has 106 pages, the pinned floor is 107"]);
     }
 
     #[test]

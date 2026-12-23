@@ -178,6 +178,12 @@ pub struct PaintStyle {
     pub has_background_image: bool,
     /// How the box is turned, unless it is not.
     pub turned: Option<Turned>,
+    /// Something is done to it once it is drawn ([`crate::effects::effects`]).
+    pub has_effects: bool,
+    /// `text-shadow` is not `none`.
+    pub has_text_shadows: bool,
+    /// `background-clip: text`: the background is seen only where the text is.
+    pub background_on_text: bool,
 }
 
 /// What `transform`, `rotate` and `scale` do to a box besides moving it, which layout does
@@ -267,7 +273,7 @@ fn outline(style: &ComputedValues) -> Option<PaintOutline> {
 }
 
 /// Linear coefficients of a radius component.
-fn radius_len(lp: &style::values::computed::NonNegativeLengthPercentage) -> RadiusLen {
+pub(crate) fn radius_len(lp: &style::values::computed::NonNegativeLengthPercentage) -> RadiusLen {
     use style::values::computed::Length;
     let lp = &lp.0;
     let abs = lp.resolve(Length::new(0.0)).to_i32_au();
@@ -444,6 +450,7 @@ pub fn contains_fixed(style: &ComputedValues) -> bool {
             style::values::generics::box_::Perspective::None
         )
         || !style.clone_filter().0.is_empty()
+        || !style.get_effects().backdrop_filter.0.is_empty()
         || style
             .clone_will_change()
             .bits
@@ -566,8 +573,12 @@ pub fn paint_style_of(style: &ComputedValues) -> PaintStyle {
     }
     // css-position-3 section 2.1 and css-transforms-1 section 3.
     let context = matches!(style.clone_position(), Position::Fixed | Position::Sticky)
-        || contains_fixed(style);
+        || contains_fixed(style)
+        || crate::effects::context(style);
     PaintStyle {
+        has_effects: crate::effects::any(style),
+        background_on_text: crate::lacking::on_text(style),
+        has_text_shadows: !style.get_inherited_text().text_shadow.0.is_empty(),
         // Rounded like a colour's alpha, and never up to opaque: a stacking
         // context stays one.
         opacity: match style.get_effects().clone_opacity() {
