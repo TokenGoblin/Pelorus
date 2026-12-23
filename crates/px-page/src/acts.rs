@@ -522,8 +522,10 @@ impl View {
 
     /// A point of the window as the page counts.
     fn in_page(&self, (x, y): P) -> (f64, f64) {
+        // In whole pixels, as everywhere: parts of one would tell how large the screen has it.
         let zoom = f64::from(self.live.sight().zoom.max(1)) / 100.0;
-        (f64::from(x) / zoom, f64::from(y) / zoom)
+        let own = |n: i32| (f64::from(n) / zoom).floor();
+        (own(x), own(y))
     }
 
     fn mouse(&self, e: Fired, (x, y): P, mods: Mods, pressed: bool) -> Fired {

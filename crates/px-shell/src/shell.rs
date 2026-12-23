@@ -993,10 +993,16 @@ impl Shell {
 
     // -- frames -------------------------------------------------------------------
 
-    /// The part of the window that shows the page.
+    /// The part of the frame that shows the page. This and all that a page says and is told
+    /// is in pixels of the screen, and what the chrome has to do with in logical ones.
     pub fn view(&self) -> Rect {
-        let r = self.chrome.page_rect();
+        let r = self.chrome.in_frame(self.chrome.page_rect());
         Rect::new(r.x, r.y, r.w.max(1), r.h.max(1))
+    }
+
+    /// How large the window is on the screen now.
+    pub fn fit(&mut self, window: &dyn PlatformWindow) {
+        self.chrome.fit(window.scale(), window.frame_size());
     }
 
     /// The whole window: chrome, then the page blitted into its area.
@@ -1010,7 +1016,7 @@ impl Shell {
             self.look_at_loads();
             self.turn();
         }
-        let s = self.chrome.size();
+        let s = self.chrome.physical_size();
         let (w, h) = (
             u32::try_from(s.w).ok()?.max(1),
             u32::try_from(s.h).ok()?.max(1),
@@ -1025,7 +1031,8 @@ impl Shell {
         );
         let mut cv = px_paint::raster::rasterize_with(&list, w, h, &LayoutFonts).ok()?;
         let v = self.view();
-        let radius = self.chrome.config().window_radius;
+        let scale = self.chrome.scale();
+        let radius = self.chrome.config().window_radius * scale;
         // Where no page is drawn yet it is as white as an empty one.
         let blank = Canvas::new(v.w as u32, v.h as u32).ok()?;
         blit(&mut cv, &blank, v.x, v.y, radius);
@@ -1040,7 +1047,9 @@ impl Shell {
                 width: px(v.w),
                 height: px(v.h),
             };
-            px_paint::control::draw_words(&mut over, area, words);
+            let zoom = u32::try_from(100 * scale).unwrap_or(100);
+            let zoom = px_paint::control::Zoom(zoom);
+            px_paint::control::draw_words(&mut over, area, words, zoom);
         }
         paint::paint_panels(
             &self.chrome,

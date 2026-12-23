@@ -1091,7 +1091,7 @@ pub fn build_scene(
     viewport_height: Au,
     images: &ImageSet,
 ) -> Scene {
-    let mut scene = Scene::new(tree.scroll().clone());
+    let mut scene = Scene::new(tree.scroll().clone(), images.zoom);
     let Some(root) = tree.root() else {
         return scene;
     };

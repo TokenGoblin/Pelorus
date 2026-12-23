@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use px_paint::raster::Canvas;
 use px_ui::chrome::PlatformConfig;
-use px_ui::geom::{Rect, Size};
+use px_ui::geom::{Rect, Scale, Size};
 use px_ui::input::{
     Button, CursorShape, Event, KeyEvent, PointerEvent, PointerKind, WheelEvent, WindowAction,
 };
@@ -22,6 +22,8 @@ const WHEEL_NOTCH_PX: i32 = 48;
 /// Largest clipboard payload accepted from another client, in bytes. A larger
 /// one (or an INCR transfer) is dropped rather than truncated.
 const MAX_CLIPBOARD: u32 = 1 << 20;
+/// The most of the desktop's resources that is read, in words of four bytes.
+const MAX_RESOURCES: u32 = 1 << 16;
 
 const ATOM_NAMES: [&str; 21] = [
     "WM_PROTOCOLS",
@@ -112,7 +114,10 @@ pub struct X11Window {
     shape_major: Option<u8>,
     /// The last pointer position was inside the outline.
     pointer_inside: bool,
+    /// In pixels of the screen, as all is here but what is said of the pointer.
     size: Size,
+    /// What the reader has set their desktop to when the window was opened.
+    scale: Scale,
     atoms: Atoms,
     keymap: KeyMap,
     /// Default, text, pointer.
@@ -147,6 +152,9 @@ impl X11Window {
             (Ok(w), Ok(h)) if w > 0 && h > 0 => (w, h),
             _ => return Err(DisplayError::Connect("window size out of range".into())),
         };
+        let scale = scale_of(&mut conn, s.root);
+        let on_screen = |v: u16| u16::try_from(i32::from(v) * scale).unwrap_or(v);
+        let (w, h) = (on_screen(w), on_screen(h));
 
         let atoms = intern_all(&mut conn)?;
         let keymap = fetch_keymap(&mut conn)?;
@@ -290,7 +298,7 @@ impl X11Window {
             *slot = id;
         }
         let mask = match opts.shape {
-            Some(sh) => sh.mask(u32::from(w), u32::from(h)),
+            Some(sh) => scaled(sh, scale).mask(u32::from(w), u32::from(h)),
             None => Mask::full(u32::from(w), u32::from(h)),
         };
         apply_shape(&mut conn, wid, mode, shape_major, opts.kind, &mask)?;
@@ -309,6 +317,7 @@ impl X11Window {
             shape_major,
             pointer_inside: true,
             size: Size::new(i32::from(w), i32::from(h)),
+            scale,
             atoms,
             keymap,
             cursors,
@@ -427,21 +436,24 @@ impl X11Window {
                     1 => Button::Primary,
                     2 => Button::Middle,
                     3 => Button::Secondary,
-                    4 | 5 => {
+                    4..=7 => {
                         // Wheel: one press per detent (the release is ignored).
                         if ev.code == proto::EV_BUTTON_PRESS {
-                            let dy = if e.detail == 4 {
-                                -WHEEL_NOTCH_PX
-                            } else {
-                                WHEEL_NOTCH_PX
+                            // Up, down, left and right.
+                            let (dx, dy) = match e.detail {
+                                4 => (0, -WHEEL_NOTCH_PX),
+                                5 => (0, WHEEL_NOTCH_PX),
+                                6 => (-WHEEL_NOTCH_PX, 0),
+                                _ => (WHEEL_NOTCH_PX, 0),
                             };
-                            let mut w = WheelEvent::new(i32::from(e.x), i32::from(e.y), 0, dy);
+                            let (x, y) = self.logical(e.x, e.y);
+                            let mut w = WheelEvent::new(x, y, dx, dy);
                             w.mods = keys::modifiers(e.state);
                             self.out.push_back(DisplayEvent::Ui(Event::Wheel(w)));
                         }
                         return Ok(());
                     }
-                    _ => return Ok(()), // sideways wheel and extra buttons: no event
+                    _ => return Ok(()), // extra buttons: no event
                 };
                 let kind = if ev.code == proto::EV_BUTTON_PRESS {
                     PointerKind::Down(button)
@@ -487,7 +499,8 @@ impl X11Window {
                 if size != self.size && size.w > 0 && size.h > 0 {
                     self.size = size;
                     self.reshape()?;
-                    self.out.push_back(DisplayEvent::Ui(Event::Resize(size)));
+                    let logical = PlatformWindow::size(self);
+                    self.out.push_back(DisplayEvent::Ui(Event::Resize(logical)));
                     self.out
                         .push_back(DisplayEvent::Redraw(Rect::new(0, 0, size.w, size.h)));
                 }
@@ -522,7 +535,7 @@ impl X11Window {
             u32::try_from(self.size.h).unwrap_or(0),
         );
         self.mask = match self.shape {
-            Some(sh) => sh.mask(w, h),
+            Some(sh) => scaled(sh, self.scale).mask(w, h),
             None => Mask::full(w, h),
         };
         apply_shape(
@@ -546,6 +559,12 @@ impl X11Window {
         self.mask.hit(x, y)
     }
 
+    /// Where that is in logical pixels.
+    fn logical(&self, x: i16, y: i16) -> (i32, i32) {
+        let back = |v: i16| self.scale.back(i32::from(v));
+        (back(x), back(y))
+    }
+
     fn pointer(&mut self, x: i16, y: i16, kind: PointerKind, state: u16) {
         // Transparent corners are outside the window. The server already
         // withholds them when the input region is set; this covers the rest
@@ -559,8 +578,8 @@ impl X11Window {
                 match kind {
                     PointerKind::Move if self.pointer_inside => {
                         self.pointer_inside = false;
-                        let mut e =
-                            PointerEvent::new(i32::from(x), i32::from(y), PointerKind::Leave);
+                        let (x, y) = self.logical(x, y);
+                        let mut e = PointerEvent::new(x, y, PointerKind::Leave);
                         e.mods = keys::modifiers(state);
                         self.out.push_back(DisplayEvent::Ui(Event::Pointer(e)));
                         return;
@@ -572,7 +591,8 @@ impl X11Window {
                 self.pointer_inside = true;
             }
         }
-        let mut e = PointerEvent::new(i32::from(x), i32::from(y), kind);
+        let (x, y) = self.logical(x, y);
+        let mut e = PointerEvent::new(x, y, kind);
         e.mods = keys::modifiers(state);
         self.out.push_back(DisplayEvent::Ui(Event::Pointer(e)));
     }
@@ -911,12 +931,42 @@ fn enable_big_requests(conn: &mut Conn) {
     }
 }
 
+/// The dots per inch that the desktop has text drawn at, which is how it says that all is to
+/// be larger (`Xft.dpi` among the resources of the root window).
+fn scale_of(conn: &mut Conn, root: u32) -> Scale {
+    let ask = proto::get_property(root, proto::ATOM_RESOURCE_MANAGER, false, MAX_RESOURCES);
+    let Ok(rep) = conn.round_trip(ask) else {
+        return Scale::ONE;
+    };
+    let len = rep.u32_at(16).unwrap_or(0) as usize;
+    let data = rep.data_from(32).get(..len).filter(|_| rep.detail == 8);
+    dpi_in(&String::from_utf8_lossy(data.unwrap_or_default())).map_or(Scale::ONE, Scale::from_dpi)
+}
+
+fn dpi_in(resources: &str) -> Option<u32> {
+    let value = resources.lines().find_map(|l| l.strip_prefix("Xft.dpi:"))?;
+    // Some write a fraction.
+    value.trim().split('.').next()?.parse().ok()
+}
+
+fn scaled(shape: WindowShape, scale: Scale) -> WindowShape {
+    shape.scaled(u32::try_from(scale.dpi()).unwrap_or(96))
+}
+
 impl PlatformWindow for X11Window {
     fn config(&self) -> PlatformConfig {
         PlatformConfig::desktop()
     }
 
     fn size(&self) -> Size {
+        Size::new(self.scale.back(self.size.w), self.scale.back(self.size.h))
+    }
+
+    fn scale(&self) -> Scale {
+        self.scale
+    }
+
+    fn frame_size(&self) -> Size {
         self.size
     }
 
@@ -1057,4 +1107,27 @@ fn coalesce(v: Vec<DisplayEvent>) -> Vec<DisplayEvent> {
         out.push(e);
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_desktop_says_how_large_text_is_to_be() {
+        assert_eq!(
+            dpi_in("Xcursor.size:\t24\nXft.dpi:\t144\nXft.rgba:\tnone\n"),
+            Some(144)
+        );
+        assert_eq!(dpi_in("Xft.dpi: 120.5"), Some(120));
+        for none in [
+            "",
+            "Xft.dpi:",
+            "Xft.dpi: many",
+            "Xft.dpi: -96",
+            "xft.dpi: 96",
+        ] {
+            assert_eq!(dpi_in(none), None, "{none}");
+        }
+    }
 }

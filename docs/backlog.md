@@ -1706,8 +1706,8 @@ translate-only `transform`, `z-index` on flex/grid items. Still open:
   styled as the document itself.
 - Not drawn: `text`, `image`, `mask`, `pattern`, `marker`, `filter`, bounding-box
   `clipPath` units, nested-`svg` overflow clipping, radial focal points, animation.
-- No device scale factor exists in paint yet; when one is added, multiply the render
-  size in `imgpaint::content_items` by it so SVG stays sharp on HiDPI.
+- On a screen that draws larger, photos and canvases are those meant for one to one (ADR 071).
+  On Linux the scale is read as the window opens, and Wayland's own is not asked for.
 
 ## Navigation (px-shell)
 

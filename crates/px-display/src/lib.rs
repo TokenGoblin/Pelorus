@@ -80,6 +80,7 @@ pub enum DisplayEvent {
 #[derive(Clone, Debug)]
 pub struct WindowOptions {
     pub title: String,
+    /// In logical pixels, like the height.
     pub width: u32,
     pub height: u32,
     /// Ask the window manager for no decorations. The chrome draws its own
@@ -191,7 +192,7 @@ pub fn run<D: Display>(
 }
 
 fn full(w: &impl PlatformWindow) -> Rect {
-    let s = w.size();
+    let s = w.frame_size();
     Rect::new(0, 0, s.w, s.h)
 }
 

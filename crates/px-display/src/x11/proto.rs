@@ -61,6 +61,7 @@ pub const MAX_MESSAGE: usize = 16 << 20;
 
 pub const ATOM_ATOM: u32 = 4;
 pub const ATOM_CARDINAL: u32 = 6;
+pub const ATOM_RESOURCE_MANAGER: u32 = 23;
 pub const ATOM_STRING: u32 = 31;
 pub const ATOM_WM_CLASS: u32 = 67;
 pub const ATOM_WM_NAME: u32 = 39;

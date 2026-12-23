@@ -1,4 +1,67 @@
-//! Integer geometry in logical pixels, origin at the window's top-left.
+//! Integer geometry in logical pixels, origin at the window's top-left, and how large one of
+//! those is on a screen.
+
+/// How many pixels of the screen a logical one is, in 96ths: what the reader has set their
+/// screen to. 96 is one to one, 120 is what Windows calls 125 %.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Scale(i32);
+
+impl Scale {
+    pub const ONE: Scale = Scale(96);
+
+    /// Dots per inch, as the system says it: from one to one up to four to one.
+    #[must_use]
+    pub fn from_dpi(dpi: u32) -> Scale {
+        Scale(i32::try_from(dpi).unwrap_or(96).clamp(96, 384))
+    }
+
+    #[must_use]
+    pub fn dpi(self) -> i32 {
+        self.0
+    }
+
+    /// How thick a line is: never more than it should be, and never nothing.
+    #[must_use]
+    pub fn line(self, width: i32) -> i32 {
+        clamped(i64::from(width) * i64::from(self.0) / 96).max(1)
+    }
+
+    /// The nearest logical pixel to one of the screen.
+    #[must_use]
+    pub fn back(self, v: i32) -> i32 {
+        let v = (i64::from(v) * 96 + i64::from(self.0) / 2).div_euclid(i64::from(self.0));
+        clamped(v)
+    }
+
+    /// A rectangle in pixels of the screen. Its edges are rounded and not its size, so what
+    /// touches still does.
+    #[must_use]
+    pub fn rect(self, r: Rect) -> Rect {
+        let (x, y) = (r.x * self, r.y * self);
+        Rect::new(x, y, r.right() * self - x, r.bottom() * self - y)
+    }
+
+    #[must_use]
+    pub fn point(self, p: Point) -> Point {
+        Point {
+            x: p.x * self,
+            y: p.y * self,
+        }
+    }
+}
+
+impl std::ops::Mul<Scale> for i32 {
+    type Output = i32;
+
+    /// So many logical pixels in pixels of the screen, the nearest whole number.
+    fn mul(self, s: Scale) -> i32 {
+        clamped((i64::from(self) * i64::from(s.0) + 48).div_euclid(96))
+    }
+}
+
+fn clamped(v: i64) -> i32 {
+    i32::try_from(v).unwrap_or(if v < 0 { i32::MIN } else { i32::MAX })
+}
 
 /// A point.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -93,6 +156,26 @@ impl Rect {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_scale_rounds_to_the_nearest_and_leaves_no_gaps() {
+        let s = Scale::from_dpi(120);
+        assert_eq!((1 * s, 2 * s, 3 * s, -1 * s, 100 * s), (1, 3, 4, -1, 125));
+        assert_eq!((1 * Scale::from_dpi(144), 1 * Scale::ONE), (2, 1));
+        let lines = [96, 144, 192, 288].map(|d| Scale::from_dpi(d).line(1));
+        assert_eq!(lines, [1, 1, 2, 3]);
+        assert_eq!(
+            (Scale::from_dpi(0), Scale::from_dpi(9999).dpi()),
+            (Scale::ONE, 384)
+        );
+        for dpi in 96..=384 {
+            let s = Scale::from_dpi(dpi);
+            assert_eq!(s.back(217 * s), 217, "{dpi}");
+            let (a, b) = (Rect::new(3, 5, 7, 9), Rect::new(10, 14, 11, 1));
+            assert_eq!(s.rect(a).right(), s.rect(b).x);
+            assert_eq!(s.rect(a).bottom(), s.rect(b).y);
+        }
+    }
 
     #[test]
     fn contains_is_half_open() {

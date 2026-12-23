@@ -239,7 +239,7 @@ pub(crate) struct Inputs<'a> {
 }
 
 /// The size of a frame that says nothing about it, in px.
-const FRAME: (i64, i64) = (300, 150);
+const FRAME: (i32, i32) = (300, 150);
 
 /// The width and height of a shape, in 16.16 fixed point.
 type Ratio = (i64, i64);
@@ -269,7 +269,7 @@ pub(crate) fn used_size(i: &Inputs<'_>) -> Option<(Au, Au)> {
     let frame = is_frame(i.node_id);
     let (iw, ih) = match intrinsic(i.node_id) {
         Some((w, h)) => (i64::from(w), i64::from(h)),
-        None if frame => FRAME,
+        None if frame => (i64::from(FRAME.0), i64::from(FRAME.1)),
         None => return None,
     };
     let border_box = i.style.clone_box_sizing() == BoxSizing::BorderBox;
@@ -303,8 +303,9 @@ pub(crate) fn used_size(i: &Inputs<'_>) -> Option<(Au, Au)> {
     let stated = stated_ratio(i.style).filter(|(_, auto)| !auto || frame || iw * ih == 0);
     if frame {
         // One has no shape of its own.
-        w = w.or((h.is_none() || stated.is_none()).then(|| px_to_au(FRAME.0)));
-        h = h.or(stated.is_none().then(|| px_to_au(FRAME.1)));
+        let zoom = px_css::controls::Zoom::of(i.style);
+        w = w.or((h.is_none() || stated.is_none()).then(|| zoom.px(FRAME.0)));
+        h = h.or(stated.is_none().then(|| zoom.px(FRAME.1)));
     }
     let (rw, rh) = stated.map_or((iw, ih), |(ratio, _)| ratio);
     // Which box has that shape (CSS Sizing 4, section 4.1).

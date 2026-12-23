@@ -16,7 +16,7 @@ use std::path::PathBuf;
 
 use px_paint::raster::rasterize_with;
 use px_ui::address::UrlDisplay;
-use px_ui::geom::{Point, Size};
+use px_ui::geom::{Point, Scale, Size};
 use px_ui::input::{Button, Event, Key, KeyEvent, PointerEvent, PointerKind};
 use px_ui::paint::paint_preview;
 use px_ui::tabs::{Tab, TabId};
@@ -140,7 +140,7 @@ fn focus_and_scroll() -> Chrome {
 fn hover_controls_2x() -> Chrome {
     let n = Noto::load();
     let mut c = base();
-    c.set_scale(2);
+    c.set_scale(Scale::from_dpi(192));
     let dot = c.layout().controls[1].center();
     c.event(
         Event::Pointer(PointerEvent::new(dot.x, dot.y, PointerKind::Move)),
@@ -151,7 +151,7 @@ fn hover_controls_2x() -> Chrome {
 
 fn idle_2x() -> Chrome {
     let mut c = base();
-    c.set_scale(2);
+    c.set_scale(Scale::from_dpi(192));
     c
 }
 

@@ -10,7 +10,7 @@
 use crate::address::{AddressBar, UrlDisplay};
 use crate::downloads::{DownloadPart, DownloadRow, Downloads};
 use crate::find::{FindBar, FindPart, Found};
-use crate::geom::{Point, Rect, Size};
+use crate::geom::{Point, Rect, Scale, Size};
 use crate::input::{
     AppRequest, Button, CursorShape, Effect, Event, Key, KeyEvent, Outcome, PlatformEffect,
     PointerEvent, PointerKind, PrimaryModifier, WheelEvent, WindowAction, ZoomStep,
@@ -97,7 +97,9 @@ pub struct Chrome {
     hover_control: Option<usize>,
     capture: Capture,
     cursor: CursorShape,
-    scale: i32,
+    scale: Scale,
+    /// The window in pixels of the screen, where it is known: its logical size is rounded.
+    frame: Option<Size>,
     tab_scroll: i32,
     revealed: Option<usize>,
     focus: Option<Stop>,
@@ -125,7 +127,8 @@ impl Chrome {
             hover_control: None,
             capture: Capture::None,
             cursor: CursorShape::Default,
-            scale: 1,
+            scale: Scale::ONE,
+            frame: None,
             tab_scroll: 0,
             revealed: None,
             focus: None,
@@ -324,19 +327,40 @@ impl Chrome {
         self.size
     }
 
-    /// Integer display scale in effect (1 to 3). Layout stays logical; the
+    /// How large a logical pixel is on the screen. Layout stays logical; the
     /// painter multiplies.
-    pub fn scale(&self) -> i32 {
+    pub fn scale(&self) -> Scale {
         self.scale
     }
 
-    pub fn set_scale(&mut self, scale: u32) {
-        self.scale = scale.clamp(1, 3) as i32;
+    pub fn set_scale(&mut self, scale: Scale) {
+        self.scale = scale;
+        self.frame = None;
+    }
+
+    /// The window is this large on a screen of this scale.
+    pub fn fit(&mut self, scale: Scale, frame: Size) {
+        self.scale = scale;
+        self.frame = Some(frame);
     }
 
     /// Size of the frame to paint, in physical pixels.
     pub fn physical_size(&self) -> Size {
-        Size::new(self.size.w * self.scale, self.size.h * self.scale)
+        let own = Size::new(self.size.w * self.scale, self.size.h * self.scale);
+        let near = |a: i32, b: i32| (a - b).abs() <= 1 * self.scale;
+        // One that is of another size belongs to a window that was resized since.
+        self.frame
+            .filter(|f| near(f.w, own.w) && near(f.h, own.h))
+            .unwrap_or(own)
+    }
+
+    /// Where something is in the frame. What ends at the end of the window does so there.
+    pub fn in_frame(&self, r: Rect) -> Rect {
+        let (at, frame) = (self.scale.rect(r), self.physical_size());
+        let end = |v: i32, whole: i32, end: i32, is: i32| if v == whole { is } else { end };
+        let right = end(r.right(), self.size.w, at.right(), frame.w);
+        let bottom = end(r.bottom(), self.size.h, at.bottom(), frame.h);
+        Rect::new(at.x, at.y, right - at.x, bottom - at.y)
     }
 
     /// Keyboard focus resting on a chrome control (not the address field).
@@ -552,8 +576,8 @@ impl Chrome {
                 Some(out) => out,
                 None => self.pointer(p, shaper),
             },
-            Event::Scale(f) => {
-                self.set_scale(f);
+            Event::Scale(dpi) => {
+                self.set_scale(Scale::from_dpi(dpi));
                 consumed(Vec::new())
             }
             Event::Wheel(w) => self.wheel(w),
@@ -1561,13 +1585,20 @@ mod tests {
     fn the_scale_event_is_clamped_and_changes_the_frame_size() {
         let mut c = chrome();
         let m = Mono;
-        c.event(Event::Scale(2), &m);
-        assert_eq!(c.scale(), 2);
+        c.event(Event::Scale(192), &m);
         assert_eq!(c.physical_size(), Size::new(1840, 1136));
         c.event(Event::Scale(0), &m);
-        assert_eq!(c.scale(), 1);
-        c.event(Event::Scale(9), &m);
-        assert_eq!(c.scale(), 3);
+        assert_eq!(c.scale(), Scale::ONE);
+        c.event(Event::Scale(144), &m);
+        assert_eq!(c.physical_size(), Size::new(1380, 852));
+        // The window has a pixel more than that, and what is at its end goes there.
+        c.fit(Scale::from_dpi(144), Size::new(1381, 853));
+        assert_eq!(c.physical_size(), Size::new(1381, 853));
+        let page = c.in_frame(c.page_rect());
+        assert_eq!((page.right(), page.bottom()), (1381, 853));
+        // That was of another size of the window.
+        c.fit(Scale::from_dpi(144), Size::new(900, 853));
+        assert_eq!(c.physical_size(), Size::new(1380, 852));
         // Pointer positions stay logical: a click on the reload button is the
         // same click at every scale.
         let p = c.layout().reload.center();

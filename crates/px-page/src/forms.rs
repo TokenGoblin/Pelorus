@@ -623,19 +623,21 @@ impl Filling {
     fn menu_rect(&self, at: At<'_>) -> Option<(Rect, usize)> {
         let m = self.menu?;
         let c = self.forms.get(m.node)?;
-        let frame = at.slot(m.node)?.frame;
+        let slot = at.slot(m.node)?;
+        let (frame, k) = (slot.frame, |n| slot.style.zoom.px(n));
         let view = at.area();
-        let gap = px(3);
+        let gap = k(3);
         let below = view.height - frame.y - frame.height - gap - gap;
         let above = frame.y - gap - gap;
-        let wants = px(ROW) * i32::try_from(Self::shown_rows(c)).unwrap_or(1) + px(2 * ROW_PAD);
+        let wants = k(ROW) * i32::try_from(Self::shown_rows(c)).unwrap_or(1) + k(ROW_PAD) * 2;
         let up = wants > below && above > below;
-        let room = if up { above } else { below }.max(px(ROW + 2 * ROW_PAD));
-        let rows = ((wants.min(room) - px(2 * ROW_PAD)).to_nearest_px() / ROW).max(1);
-        let height = px(ROW) * rows + px(2 * ROW_PAD);
+        let room = if up { above } else { below }.max(k(ROW) + k(ROW_PAD) * 2);
+        let rows =
+            ((wants.min(room) - k(ROW_PAD) * 2).to_nearest_px() / k(ROW).to_nearest_px()).max(1);
+        let height = k(ROW) * rows + k(ROW_PAD) * 2;
         // As wide as the control and a little for what our rows have around them.
-        let width = (frame.width + px(24)).min(view.width - px(8)).max(px(60));
-        let x = (frame.x - px(6)).min(view.width - px(4) - width).max(px(4));
+        let width = (frame.width + k(24)).min(view.width - k(8)).max(k(60));
+        let x = (frame.x - k(6)).min(view.width - k(4) - width).max(k(4));
         let y = if up {
             frame.y - gap - height
         } else {
@@ -660,8 +662,9 @@ impl Filling {
         }
         let m = self.menu?;
         let c = self.forms.get(m.node)?;
-        let down = (px(point.1) - rect.y - px(ROW_PAD)).to_nearest_px();
-        let row = usize::try_from(down.div_euclid(ROW)).ok();
+        let zoom = at.slot(m.node)?.style.zoom;
+        let down = (px(point.1) - rect.y - zoom.px(ROW_PAD)).to_nearest_px();
+        let row = usize::try_from(down.div_euclid(zoom.px(ROW).to_nearest_px())).ok();
         let row = row.filter(|r| *r < rows).map(|r| r + m.first);
         Some(row.and_then(|r| match c.rows().get(r) {
             Some(Row::Choice(i, o)) if !o.disabled => Some(*i),
@@ -953,7 +956,8 @@ impl Filling {
         if let Some(m) = &mut self.menu {
             let c = self.forms.get(m.node)?;
             let most = c.rows().len().saturating_sub(Self::shown_rows(c));
-            let rows = usize::try_from((by.abs() + ROW - 1) / ROW).unwrap_or(1);
+            let row = at.slot(m.node)?.style.zoom.px(ROW).to_nearest_px();
+            let rows = usize::try_from((by.abs() + row - 1) / row).unwrap_or(1);
             m.first = if by > 0 {
                 (m.first + rows).min(most)
             } else {

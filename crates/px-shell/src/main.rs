@@ -132,7 +132,11 @@ fn real_main(args: Args) -> Result<(), String> {
         &mut window,
         args.stop,
         |w, ev: Event| shell.borrow_mut().handle(w, ev),
-        |_| shell.borrow_mut().frame(),
+        |w| {
+            let mut shell = shell.borrow_mut();
+            shell.fit(w);
+            shell.frame()
+        },
         |w| shell.borrow_mut().poll(w),
     );
     shell.borrow_mut().close();

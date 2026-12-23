@@ -10,7 +10,7 @@
 use px_paint::Canvas;
 
 use crate::chrome::{Chrome, PlatformConfig};
-use crate::geom::{Rect, Size};
+use crate::geom::{Rect, Scale, Size};
 use crate::input::{AppRequest, CursorShape, Effect, Event, Outcome, PlatformEffect, WindowAction};
 use crate::paint;
 use crate::text::TextShaper;
@@ -28,7 +28,7 @@ pub trait PlatformWindow {
     fn config(&self) -> PlatformConfig;
     /// Client-area size in logical pixels.
     fn size(&self) -> Size;
-    /// Show `frame` (window-sized RGBA) with `damage` as the changed region.
+    /// Show `frame` (RGBA, of [`Self::frame_size`]) with `damage` as its changed region.
     fn present(&mut self, frame: &Canvas, damage: Rect) -> Result<(), PlatformError>;
     fn set_cursor(&mut self, shape: CursorShape);
     fn set_ime_allowed(&mut self, allowed: bool);
@@ -39,10 +39,14 @@ pub trait PlatformWindow {
     fn clipboard_request_read(&mut self);
     fn window_action(&mut self, action: WindowAction);
     fn request_redraw(&mut self);
-    /// Integer display scale (1, 2, 3): the frame handed to `present` is
-    /// `size() * scale_factor()` physical pixels. Backends that cannot tell say 1.
-    fn scale_factor(&self) -> u32 {
-        1
+    /// How large a logical pixel is on the screen. Backends that cannot tell say one to one.
+    fn scale(&self) -> Scale {
+        Scale::ONE
+    }
+    /// Client-area size in pixels of the screen: how large a frame is to be.
+    fn frame_size(&self) -> Size {
+        let (s, k) = (self.size(), self.scale());
+        Size::new(s.w * k, s.h * k)
     }
     /// Start an interactive window move from the current pointer press. A
     /// backend without frameless windows may ignore it.
@@ -172,7 +176,8 @@ mod tests {
     #[test]
     fn move_and_resize_requests_reach_the_window_and_scale_defaults_to_one() {
         let mut w = Recording::default();
-        assert_eq!(w.scale_factor(), 1);
+        assert_eq!(w.scale(), Scale::ONE);
+        assert_eq!(w.frame_size(), w.size());
         let mut chrome = Chrome::new(w.config(), w.size());
         let m = Mono;
         let ev = |x, y| {

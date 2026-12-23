@@ -17,6 +17,7 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+pub use px_css::controls::Zoom;
 use px_css::controls::{ControlStyle, Part};
 use px_dom::NodeId;
 use px_dom::form::{Bar, Control, Kind, Row, Tone};
@@ -181,8 +182,7 @@ impl Slot {
     }
 }
 
-fn soft(rect: Rect, radius: i32) -> RoundedRect {
-    let r = px(radius);
+fn soft(rect: Rect, r: Au) -> RoundedRect {
     let c = Corner {
         rx: r,
         ry: r,
@@ -315,6 +315,7 @@ fn label(list: &mut DisplayList, text: &str, style: &TextStyle, rect: Rect, ink:
 
 /// Draw the inside of `slot`, which is where it is on the screen.
 pub fn draw(list: &mut DisplayList, slot: &Slot, control: &Control, look: &Look) {
+    let k = |n| slot.style.zoom.px(n);
     if !slot.style.visible {
         return;
     }
@@ -335,14 +336,14 @@ pub fn draw(list: &mut DisplayList, slot: &Slot, control: &Control, look: &Look)
                 ..slot.content
             };
             if slot.style.native {
-                let size = px(10);
+                let size = k(10);
                 let (f, inside) = (slot.frame, slot.content);
-                rect.width = (rect.width - px(MENU_ARROW)).max(Au(0));
+                rect.width = (rect.width - k(MENU_ARROW)).max(Au(0));
                 let x = if slot.text.rtl {
                     rect.x = inside.x + inside.width - rect.width;
-                    inside.x + px(1)
+                    inside.x + k(1)
                 } else {
-                    inside.x + inside.width - size - px(1)
+                    inside.x + inside.width - size - k(1)
                 };
                 mark(
                     list,
@@ -377,12 +378,13 @@ pub fn draw(list: &mut DisplayList, slot: &Slot, control: &Control, look: &Look)
 }
 
 fn draw_text(list: &mut DisplayList, slot: &Slot, control: &Control, look: &Look, ink: Color) {
+    let k = |n| slot.style.zoom.px(n);
     let shown = look.shown.as_deref().unwrap_or(&control.value);
     let text = slot.text(control, Some(shown));
     // The caret goes a pixel past the last letter; letters lower than the line go on
     // over the padding of a single line.
     let room = Rect {
-        width: slot.content.width + px(1),
+        width: slot.content.width + k(1),
         ..slot.content
     };
     let clip = if slot.many_lines {
@@ -418,7 +420,7 @@ fn draw_text(list: &mut DisplayList, slot: &Slot, control: &Control, look: &Look
                 width,
                 height: text.line_height,
             };
-            fill(list, soft(rect, 3), CHOSEN);
+            fill(list, soft(rect, k(3)), CHOSEN);
         }
     }
     lines(list, &text, &slot.text, (x, y), clip, ink);
@@ -427,9 +429,9 @@ fn draw_text(list: &mut DisplayList, slot: &Slot, control: &Control, look: &Look
             list.push(Item::FillRect {
                 rect: Rect {
                     x: x + left,
-                    y: line_top(n) + text.baseline + px(2),
+                    y: line_top(n) + text.baseline + k(2),
                     width,
-                    height: px(1),
+                    height: k(1),
                 },
                 color: ink,
             });
@@ -441,37 +443,43 @@ fn draw_text(list: &mut DisplayList, slot: &Slot, control: &Control, look: &Look
             rect: Rect {
                 x: x + left,
                 y: line_top(n),
-                width: px(1),
+                width: k(1),
                 height: text.line_height,
             },
             color: color(slot.style.caret),
         });
     }
     if slot.many_lines {
-        bar(list, slot.content, text.height(), look.scroll.1);
+        bar(
+            list,
+            slot.content,
+            text.height(),
+            look.scroll.1,
+            slot.style.zoom,
+        );
     }
     list.push(Item::PopClip);
 }
 
 /// A thumb at the right of `room`, for content `whole` high scrolled down by `at`.
-fn bar(list: &mut DisplayList, room: Rect, whole: Au, at: Au) {
-    if whole <= room.height || room.height < px(24) {
+fn bar(list: &mut DisplayList, room: Rect, whole: Au, at: Au, zoom: Zoom) {
+    if whole <= room.height || room.height < zoom.px(24) {
         return;
     }
     let part = |v: Au| {
         let n = i64::from(v.to_nearest_px()) * i64::from(room.height.to_nearest_px());
         i32::try_from(n / i64::from(whole.to_nearest_px().max(1))).unwrap_or(0)
     };
-    let height = px(part(room.height).max(16));
+    let height = px(part(room.height)).max(zoom.px(16));
     let rect = Rect {
-        x: room.x + room.width - px(5),
+        x: room.x + room.width - zoom.px(5),
         y: (room.y + px(part(at))).min(room.y + room.height - height),
-        width: px(4),
+        width: zoom.px(4),
         height,
     };
     fill(
         list,
-        soft(rect, 2),
+        soft(rect, zoom.px(2)),
         Color {
             a: 176,
             ..rgb(118, 118, 126)
@@ -503,7 +511,7 @@ fn draw_check(list: &mut DisplayList, slot: &Slot, control: &Control) {
         if control.kind == Kind::Radio {
             round(r)
         } else {
-            soft(r, (size.to_nearest_px() / 3).max(1))
+            soft(r, px((size.to_nearest_px() / 3).max(1)))
         }
     };
     let (on, edge) = if control.disabled {
@@ -517,7 +525,7 @@ fn draw_check(list: &mut DisplayList, slot: &Slot, control: &Control) {
         fill(list, shape(rect), paper);
         list.push(Item::RoundedBorder {
             shape: shape(rect),
-            sides: sides(px(1), edge),
+            sides: sides(slot.style.zoom.px(1), edge),
         });
         return;
     }
@@ -534,8 +542,9 @@ const THUMB: i32 = 14;
 
 /// How wide and high the thumb of a range is.
 fn thumb_size(slot: &Slot) -> (Au, Au) {
-    let stated = |of: Option<Au>| of.unwrap_or(px(THUMB)).max(px(1));
-    slot.style.thumb.map_or((px(THUMB), px(THUMB)), |t| {
+    let k = |n| slot.style.zoom.px(n);
+    let stated = |of: Option<Au>| of.unwrap_or(k(THUMB)).max(px(1));
+    slot.style.thumb.map_or((k(THUMB), k(THUMB)), |t| {
         (stated(t.width), stated(t.height))
     })
 }
@@ -556,9 +565,10 @@ const POOR: Color = rgb(0xd0, 0x45, 0x3a);
 /// A page that takes the look of one away gives it a background of its own, and is
 /// still to be told how full it is.
 fn draw_bar(list: &mut DisplayList, slot: &Slot, bar: Bar) {
+    let k = |n| slot.style.zoom.px(n);
     let c = slot.content;
     let height = if slot.style.native {
-        c.height.min(px(8))
+        c.height.min(k(8))
     } else {
         c.height
     };
@@ -567,7 +577,7 @@ fn draw_bar(list: &mut DisplayList, slot: &Slot, bar: Bar) {
         height,
         ..c
     };
-    let round = |rect: Rect| soft(rect, 4);
+    let round = |rect: Rect| soft(rect, k(4));
     if slot.style.native {
         fill(list, round(track), FAINT);
     }
@@ -622,6 +632,7 @@ fn draw_part(list: &mut DisplayList, rect: Rect, part: &Part) {
 }
 
 fn draw_range(list: &mut DisplayList, slot: &Slot, control: &Control) {
+    let k = |n| slot.style.zoom.px(n);
     let c = slot.content;
     let (wide, high) = thumb_size(slot);
     let travel = (c.width - wide).max(Au(0));
@@ -648,16 +659,16 @@ fn draw_range(list: &mut DisplayList, slot: &Slot, control: &Control) {
         }
     } else if slot.style.native {
         let track = Rect {
-            y: c.y + centred(c.height, px(4)),
-            height: px(4),
+            y: c.y + centred(c.height, k(4)),
+            height: k(4),
             ..c
         };
-        fill(list, soft(track, 2), FAINT);
+        fill(list, soft(track, k(2)), FAINT);
         let done = Rect {
             width: far + wide / 2,
             ..track
         };
-        fill(list, soft(done, 2), on);
+        fill(list, soft(done, k(2)), on);
     }
     let thumb = Rect {
         x: c.x + far,
@@ -670,11 +681,12 @@ fn draw_range(list: &mut DisplayList, slot: &Slot, control: &Control) {
             let y = thumb.y + part.margin_top;
             draw_part(list, Rect { y, ..thumb }, part);
         }
-        None => fill(list, soft(thumb, 6), on),
+        None => fill(list, soft(thumb, k(6)), on),
     }
 }
 
 fn draw_list(list: &mut DisplayList, slot: &Slot, control: &Control, look: &Look, ink: Color) {
+    let k = |n| slot.style.zoom.px(n);
     let (c, height) = (slot.content, slot.row_height());
     list.push(Item::PushClip { rect: c });
     let rows = control.rows();
@@ -687,23 +699,23 @@ fn draw_list(list: &mut DisplayList, slot: &Slot, control: &Control, look: &Look
                 height,
                 ..c
             };
-            row_text(list, row, &slot.text, rect, ink, |list, chosen| {
+            row_text(list, row, (&slot.text, k(14)), rect, ink, |list, chosen| {
                 if chosen {
-                    fill(list, soft(rect, 4), CHOSEN);
+                    fill(list, soft(rect, k(4)), CHOSEN);
                 }
             });
         }
         top = next;
     }
     let whole = height * i32::try_from(rows.len()).unwrap_or(i32::MAX);
-    bar(list, c, whole, look.scroll.1);
+    bar(list, c, whole, look.scroll.1, slot.style.zoom);
     list.push(Item::PopClip);
 }
 
 fn row_text(
     list: &mut DisplayList,
     row: &Row<'_>,
-    style: &TextStyle,
+    (style, deep): (&TextStyle, Au),
     rect: Rect,
     ink: Color,
     back: impl FnOnce(&mut DisplayList, bool),
@@ -712,7 +724,7 @@ fn row_text(
         Row::Group(l) => (*l, Au(0), MUTED),
         Row::Choice(_, o) => (
             o.label.as_str(),
-            if o.group.is_some() { px(14) } else { Au(0) },
+            if o.group.is_some() { deep } else { Au(0) },
             if o.disabled { FAINT } else { ink },
         ),
     };
@@ -726,16 +738,17 @@ fn row_text(
 }
 
 /// A surface of ours over the page: soft corners, a hairline and one soft shadow.
-fn panel(list: &mut DisplayList, rect: Rect, radius: i32) {
+fn panel(list: &mut DisplayList, rect: Rect, zoom: Zoom) {
+    let radius = zoom.px(10);
     let shape = soft(rect, radius);
     let below = Rect {
-        y: rect.y + px(4),
+        y: rect.y + zoom.px(4),
         ..rect
     };
     list.push(Item::Shadow {
         shape: soft(below, radius),
         edge: shape,
-        blur: px(18),
+        blur: zoom.px(18),
         color: Color {
             r: 0,
             g: 0,
@@ -747,7 +760,7 @@ fn panel(list: &mut DisplayList, rect: Rect, radius: i32) {
     fill(list, shape, PAPER);
     list.push(Item::RoundedBorder {
         shape,
-        sides: sides(px(1), FAINT),
+        sides: sides(zoom.px(1), FAINT),
     });
 }
 
@@ -761,51 +774,53 @@ pub fn draw_menu(
     first: usize,
     at: Option<usize>,
 ) {
-    panel(list, rect, 10);
+    let k = |n| slot.style.zoom.px(n);
+    panel(list, rect, slot.style.zoom);
     let rows = control.rows();
-    let mut top = rect.y + px(ROW_PAD);
-    let bottom = rect.y + rect.height - px(ROW_PAD);
+    let mut top = rect.y + k(ROW_PAD);
+    let bottom = rect.y + rect.height - k(ROW_PAD);
     let mut style = slot.text;
-    style.size = style.size.max(px(12)).min(px(18));
+    style.size = style.size.max(k(12)).min(k(18));
     style.align = if style.rtl { Align::Right } else { Align::Left };
-    style.line_height = px(ROW);
+    style.line_height = k(ROW);
     for row in rows.iter().skip(first) {
-        if top + px(ROW) > bottom {
+        if top + k(ROW) > bottom {
             break;
         }
         let line = Rect {
-            x: rect.x + px(5),
+            x: rect.x + k(5),
             y: top,
-            width: rect.width - px(10),
-            height: px(ROW),
+            width: rect.width - k(10),
+            height: k(ROW),
         };
         if matches!(row, Row::Choice(i, _) if Some(*i) == at) {
-            fill(list, soft(line, 6), CHOSEN);
+            fill(list, soft(line, k(6)), CHOSEN);
         }
         let words = Rect {
-            x: line.x + px(9),
-            width: (line.width - px(18)).max(Au(0)),
+            x: line.x + k(9),
+            width: (line.width - k(18)).max(Au(0)),
             ..line
         };
-        row_text(list, row, &style, words, INK, |_, _| {});
-        top += px(ROW);
+        row_text(list, row, (&style, k(14)), words, INK, |_, _| {});
+        top += k(ROW);
     }
-    let whole = px(ROW) * i32::try_from(rows.len()).unwrap_or(i32::MAX);
+    let whole = k(ROW) * i32::try_from(rows.len()).unwrap_or(i32::MAX);
     let room = Rect {
-        y: rect.y + px(ROW_PAD),
-        height: bottom - rect.y - px(ROW_PAD),
-        width: rect.width - px(2),
+        y: rect.y + k(ROW_PAD),
+        height: bottom - rect.y - k(ROW_PAD),
+        width: rect.width - k(2),
         ..rect
     };
-    let done = px(ROW) * i32::try_from(first).unwrap_or(0);
-    bar(list, room, whole, done);
+    let done = k(ROW) * i32::try_from(first).unwrap_or(0);
+    bar(list, room, whole, done, slot.style.zoom);
 }
 
 /// How big the words of a note over the page are, padding included.
 const NOTE_PAD: (i32, i32) = (12, 8);
 
-/// A line or two of words at the bottom of `view`.
-pub fn draw_words(list: &mut DisplayList, view: Rect, words: &str) {
+/// A line or two of words at the bottom of `view`, as large as `zoom` makes them.
+pub fn draw_words(list: &mut DisplayList, view: Rect, words: &str, zoom: Zoom) {
+    let px = |n| zoom.px(n);
     let mut style = TextStyle::initial();
     style.font = px_layout::text::resolve_font(["Noto Sans"]);
     style.size = px(13);
@@ -821,13 +836,14 @@ pub fn draw_words(list: &mut DisplayList, view: Rect, words: &str) {
         width,
         height,
     };
-    panel(list, rect, 10);
+    panel(list, rect, zoom);
     lines(list, &text, &style, (rect.x + dx, rect.y + dy), rect, INK);
 }
 
 /// A line or two of words about a control, in a panel under it that stays within `view`.
 /// Returns where it went.
 pub fn draw_note(list: &mut DisplayList, slot: &Slot, view: Rect, words: &str) -> Rect {
+    let px = |n| slot.style.zoom.px(n);
     let mut style = slot.text;
     style.size = px(13);
     style.line_height = px(18);
@@ -855,7 +871,7 @@ pub fn draw_note(list: &mut DisplayList, slot: &Slot, view: Rect, words: &str) -
         width,
         height,
     };
-    panel(list, rect, 10);
+    panel(list, rect, slot.style.zoom);
     lines(list, &text, &style, (x + dx, y + dy), rect, INK);
     rect
 }

@@ -254,7 +254,9 @@ impl Shell {
                 });
                 let shown = t.doc.map(|d| (d, t.loc(), typed));
                 let look = |(d, at, active)| {
-                    let zoom = u16::try_from(self.zoom_of(at)).unwrap_or(100);
+                    // To a page the scale of the screen is no more than zoom.
+                    let zoom = i32::try_from(self.zoom_of(at)).unwrap_or(100);
+                    let zoom = u16::try_from(zoom * self.chrome.scale()).unwrap_or(100);
                     (d, Look { size, zoom, active })
                 };
                 // What is shown and still loading is both, and is what is shown.
@@ -788,7 +790,9 @@ impl Shell {
             let v = self.view();
             // Wherever the page says that it is, it is in the page.
             let (x, y) = (x.clamp(0, v.w), y.clamp(0, v.h));
-            window.set_ime_cursor_area(Rect::new(v.x + x, v.y + y, 1, h.clamp(0, v.h)));
+            let k = self.chrome.scale();
+            let (x, y) = (k.back(v.x + x), k.back(v.y + y));
+            window.set_ime_cursor_area(Rect::new(x, y, 1, k.back(h.clamp(0, v.h))));
         }
     }
 }

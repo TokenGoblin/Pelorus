@@ -15,9 +15,9 @@
 //!   `CreateWindowExW` send messages synchronously: the window procedure runs
 //!   inside our own method calls. No `RefCell` borrow is held across a call that
 //!   can dispatch a message.
-//! - Sizes the chrome sees are logical (96 dpi) pixels. Mouse coordinates are
-//!   divided by the scale, and a frame is stretched to the physical client area.
-//!   That is blurry above 100%; rendering at device scale is a later change.
+//! - Sizes the chrome sees are logical (96 dpi) pixels, and mouse coordinates are
+//!   divided by the scale. A frame is drawn at the size of the physical client area.
+//!   One that is not, because the window was resized since, is stretched to it.
 //! - While Windows runs its own modal move/size loop the window procedure keeps
 //!   being called but `wait_events` is not, so events queue until it ends.
 //! - AltGr arrives as Ctrl+Alt; both are cleared for key events so that the
@@ -30,7 +30,7 @@ use std::time::{Duration, Instant};
 
 use px_paint::raster::Canvas;
 use px_ui::chrome::PlatformConfig;
-use px_ui::geom::{Rect, Size};
+use px_ui::geom::{Rect, Scale, Size};
 use px_ui::input::{
     Button, CursorShape, Event, Key, KeyEvent, Modifiers, PointerEvent, PointerKind, Preedit,
     WheelEvent, WindowAction,
@@ -72,15 +72,15 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     HTTOPLEFT, HTTOPRIGHT, HTTRANSPARENT, IDC_ARROW, IDC_HAND, IDC_IBEAM, IsZoomed, LoadCursorW,
     MSG, MsgWaitForMultipleObjects, PM_REMOVE, PeekMessageW, QS_ALLINPUT, RegisterClassExW,
     SIZE_MINIMIZED, SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE, SW_SHOW, SW_SHOWNOACTIVATE,
-    SWP_NOACTIVATE, SWP_NOZORDER, SetCursor, SetWindowLongPtrW, SetWindowPos, ShowWindow,
-    TranslateMessage, ULW_ALPHA, UpdateLayeredWindow, WM_CHAR, WM_CLOSE, WM_DPICHANGED,
+    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER, SetCursor, SetWindowLongPtrW, SetWindowPos,
+    ShowWindow, TranslateMessage, ULW_ALPHA, UpdateLayeredWindow, WM_CHAR, WM_CLOSE, WM_DPICHANGED,
     WM_ERASEBKGND, WM_IME_COMPOSITION, WM_IME_ENDCOMPOSITION, WM_IME_STARTCOMPOSITION, WM_KEYDOWN,
     WM_KEYUP, WM_KILLFOCUS, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP,
-    WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCCALCSIZE, WM_NCCREATE, WM_NCDESTROY, WM_NCHITTEST, WM_PAINT,
-    WM_QUIT, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETCURSOR, WM_SETFOCUS, WM_SIZE, WM_SYSKEYDOWN,
-    WM_SYSKEYUP, WNDCLASSEXW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
-    WS_EX_TRANSPARENT, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_OVERLAPPEDWINDOW, WS_POPUP,
-    WS_THICKFRAME,
+    WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCCALCSIZE, WM_NCCREATE, WM_NCDESTROY,
+    WM_NCHITTEST, WM_PAINT, WM_QUIT, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETCURSOR, WM_SETFOCUS,
+    WM_SIZE, WM_SYSKEYDOWN, WM_SYSKEYUP, WNDCLASSEXW, WS_EX_LAYERED, WS_EX_NOACTIVATE,
+    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_MAXIMIZEBOX, WS_MINIMIZEBOX,
+    WS_OVERLAPPEDWINDOW, WS_POPUP, WS_THICKFRAME,
 };
 
 use crate::{Display, DisplayError, DisplayEvent, Mask, WindowKind, WindowOptions, WindowShape};
@@ -99,7 +99,7 @@ struct State {
     client: Cell<(i32, i32)>,
     dpi: Cell<u32>,
     queue: RefCell<VecDeque<DisplayEvent>>,
-    /// Last presented frame as top-down BGRA, `frame_size` logical pixels.
+    /// Last presented frame as top-down BGRA, `frame_size` physical pixels.
     bgra: RefCell<Vec<u8>>,
     frame_size: Cell<(i32, i32)>,
     high_surrogate: Cell<Option<u16>>,
@@ -107,6 +107,8 @@ struct State {
     /// Last pointer position in logical pixels; the wheel message carries screen
     /// coordinates, so the chrome is given the pointer's last client position.
     last_pos: Cell<(i32, i32)>,
+    /// What the wheel was turned and has not moved the page by, in 120ths of a pixel.
+    turned: Cell<i32>,
     buttons_down: Cell<u32>,
     cursor: Cell<CursorShape>,
     composing: Cell<bool>,
@@ -150,16 +152,52 @@ impl State {
         }
     }
 
-    fn scale(&self, v: i32) -> i32 {
-        // Physical to logical.
-        let dpi = i64::from(self.dpi.get().max(1));
-        ((i64::from(v) * 96 + dpi / 2) / dpi) as i32
+    fn scale(&self) -> Scale {
+        Scale::from_dpi(self.dpi.get())
+    }
+
+    /// Physical to logical.
+    fn logical(&self, v: i32) -> i32 {
+        self.scale().back(v)
+    }
+
+    /// Turn the wheel by what `wParam` says, in 120ths of a notch. A touchpad and a wheel
+    /// without notches say it in small parts, and what is less than a pixel is kept.
+    fn wheel(&self, wp: WPARAM, is_across: bool) {
+        // The high word is signed. Down it is positive away from the user (scroll up), across
+        // it is positive to the right.
+        let turn = i32::from((wp >> 16) as u16 as i16);
+        let turn = if is_across { turn } else { -turn };
+        let (by, rest) = notch(self.turned.get(), turn);
+        self.turned.set(rest);
+        if by != 0 {
+            let (x, y) = self.last_pos.get();
+            let (dx, dy) = if is_across { (by, 0) } else { (0, by) };
+            let mut w = WheelEvent::new(x, y, dx, dy);
+            w.mods = modifiers();
+            self.push(DisplayEvent::Ui(Event::Wheel(w)));
+        }
+    }
+
+    fn redraw(&self) {
+        let (w, h) = self.client.get();
+        self.push(DisplayEvent::Redraw(Rect::new(0, 0, w, h)));
     }
 
     fn logical_size(&self) -> Size {
         let (w, h) = self.client.get();
-        Size::new(self.scale(w), self.scale(h))
+        Size::new(self.logical(w), self.logical(h))
     }
+}
+
+/// Logical pixels that a page moves by for one notch of a wheel.
+const NOTCH_PX: i32 = 48;
+
+/// What a wheel that was turned this far, in 120ths of a notch and after `rest` that came to
+/// nothing, moves a page by, and what is left over.
+fn notch(rest: i32, turn: i32) -> (i32, i32) {
+    let all = rest + turn * NOTCH_PX;
+    (all / 120, all % 120)
 }
 
 pub struct Win32Window {
@@ -580,8 +618,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             // SAFETY: pairs with the BeginPaint above.
             unsafe { EndPaint(hwnd, &ps) };
             if st.bgra.try_borrow().map(|b| b.is_empty()).unwrap_or(false) {
-                let s = st.logical_size();
-                st.push(DisplayEvent::Redraw(Rect::new(0, 0, s.w, s.h)));
+                st.redraw();
             }
             0
         }
@@ -591,13 +628,18 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 st.refresh_mask();
                 let s = st.logical_size();
                 st.push(DisplayEvent::Ui(Event::Resize(s)));
-                st.push(DisplayEvent::Redraw(Rect::new(0, 0, s.w, s.h)));
+                st.redraw();
             }
             0
         }
         WM_DPICHANGED => {
             st.dpi.set(((wp >> 16) & 0xffff) as u32);
             st.refresh_mask();
+            st.push(DisplayEvent::Ui(Event::Scale(st.dpi.get())));
+            // The window may keep its size, and then nothing else says so.
+            let s = st.logical_size();
+            st.push(DisplayEvent::Ui(Event::Resize(s)));
+            st.redraw();
             // SAFETY: for WM_DPICHANGED `lp` points to the suggested RECT.
             if let Some(r) = unsafe { (lp as *const RECT).as_ref() } {
                 // SAFETY: resizing our own window to the suggested rectangle.
@@ -715,8 +757,8 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                         PointerKind::Move if st.pointer_inside.get() => {
                             st.pointer_inside.set(false);
                             st.push(DisplayEvent::Ui(Event::Pointer(PointerEvent::new(
-                                st.scale(cx),
-                                st.scale(cy),
+                                st.logical(cx),
+                                st.logical(cy),
                                 PointerKind::Leave,
                             ))));
                             return 0;
@@ -758,20 +800,18 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                     }
                 }
             }
-            let mut e = PointerEvent::new(st.scale(lo(lp)), st.scale(hi(lp)), kind);
+            let mut e = PointerEvent::new(st.logical(lo(lp)), st.logical(hi(lp)), kind);
             e.mods = modifiers();
             st.last_pos.set((e.pos.x, e.pos.y));
             st.push(DisplayEvent::Ui(Event::Pointer(e)));
             0
         }
         WM_MOUSEWHEEL => {
-            // The high word of `wParam` is the signed delta; 120 per detent,
-            // positive away from the user (scroll up), so negate for the page.
-            let delta = i32::from((wp >> 16) as u16 as i16);
-            let (x, y) = st.last_pos.get();
-            let mut w = WheelEvent::new(x, y, 0, -(delta / 120) * 48);
-            w.mods = modifiers();
-            st.push(DisplayEvent::Ui(Event::Wheel(w)));
+            st.wheel(wp, false);
+            0
+        }
+        WM_MOUSEHWHEEL => {
+            st.wheel(wp, true);
             0
         }
         WM_MOUSELEAVE => {
@@ -817,6 +857,7 @@ impl Win32Window {
             frame_size: Cell::new((0, 0)),
             high_surrogate: Cell::new(None),
             tracking_leave: Cell::new(false),
+            turned: Cell::new(0),
             last_pos: Cell::new((0, 0)),
             buttons_down: Cell::new(0),
             cursor: Cell::new(CursorShape::Default),
@@ -917,6 +958,24 @@ impl Win32Window {
         let dpi = unsafe { GetDpiForWindow(hwnd) };
         state.dpi.set(if dpi == 0 { 96 } else { dpi });
         state.client.set(client_size(hwnd));
+        // What was asked for is logical, and the scale is known only now.
+        let k = state.scale();
+        if k != Scale::ONE {
+            let (w, h) = ((r.right - r.left) * k, (r.bottom - r.top) * k);
+            // SAFETY: sizing our own window, which is not shown yet.
+            unsafe {
+                SetWindowPos(
+                    hwnd,
+                    null_mut(),
+                    0,
+                    0,
+                    w,
+                    h,
+                    SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOMOVE,
+                )
+            };
+            state.client.set(client_size(hwnd));
+        }
         state.refresh_mask();
         // Start with the input method off; the chrome enables it for the
         // address field (set_ime_allowed).
@@ -957,6 +1016,15 @@ impl PlatformWindow for Win32Window {
 
     fn size(&self) -> Size {
         self.state.logical_size()
+    }
+
+    fn scale(&self) -> Scale {
+        self.state.scale()
+    }
+
+    fn frame_size(&self) -> Size {
+        let (w, h) = self.state.client.get();
+        Size::new(w, h)
     }
 
     fn present(&mut self, frame: &Canvas, damage: Rect) -> Result<(), PlatformError> {
@@ -1119,9 +1187,7 @@ impl PlatformWindow for Win32Window {
     }
 
     fn request_redraw(&mut self) {
-        let s = self.size();
-        self.state
-            .push(DisplayEvent::Redraw(Rect::new(0, 0, s.w, s.h)));
+        self.state.redraw();
     }
 }
 
@@ -1200,4 +1266,22 @@ fn coalesce(v: Vec<DisplayEvent>) -> Vec<DisplayEvent> {
         out.push(e);
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A touchpad says ten small parts of a notch where a wheel says a whole one.
+    #[test]
+    fn small_turns_of_the_wheel_add_up() {
+        assert_eq!(notch(0, 120), (48, 0));
+        assert_eq!(notch(0, -240), (-96, 0));
+        let (mut all, mut rest) = (0, 0);
+        for _ in 0..40 {
+            let (by, left) = notch(rest, -3);
+            (all, rest) = (all + by, left);
+        }
+        assert_eq!((all, rest), (-48, 0));
+    }
 }
