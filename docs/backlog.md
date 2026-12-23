@@ -2009,7 +2009,7 @@ ones that sites miss most first:
   reader has cookies kept. For the owner: should the one switch cover both? Its wording
   speaks of cookies only.
 - A `BroadcastChannel` reaches the open pages that share what the site keeps; one that is
-  put aside does not hear it later. There are no workers.
+  put aside does not hear it later.
 - `indexedDB`, `navigator.storage` and the Cache API are not there. A lone surrogate in a
   name or a value becomes U+FFFD.
 - **`Intl` is in English only** (ADR 066), has no `Segmenter` and no `DurationFormat`, and
@@ -2031,7 +2031,7 @@ ones that sites miss most first:
   word in the window that says so.
 - A site cannot be let into the reader's own network (ADR 061); a switch for one site
   belongs with those for trackers and scripts.
-- Nothing is kept from one request to the next (there is no HTTP cache), so `cache` only
+- What is kept from one request to the next is little (ADR 067), so `cache` only
   matters where it asks for what is in one.
 - What a page sends is at most 2 MiB, like a form.
 - XML is not read: `responseXML` is nothing unless the answer is HTML.
@@ -2076,3 +2076,19 @@ ones that sites miss most first:
   color, one border, one corner and `margin-top` are drawn: no pictures and no shadows. Of
   two sliders on top of each other only the upper one can be moved, also where
   `pointer-events` lets the thumb of the lower one through.
+
+## Workers (ADR 075)
+
+- `importScripts` for something new fails once the worker's script has run. Some tools ask for
+  the larger part of themselves with the first message.
+- No `SharedWorker`, no service worker, and no `MessagePort` can go to a worker. Its errors
+  come without a line and a column.
+- A worker whose process ends because it took too long says nothing to its page.
+- `credentials` of `new Worker` says nothing: the script comes from the page's own origin.
+
+## Attributes of drawings as values (SVG 2)
+
+- `viewBox.baseVal` and the points of a list are copies: what is written to one does not go
+  into the attribute.
+- No interface for `<animate>` and the filters, because neither is drawn. No
+  `preserveAspectRatio`, `getSubStringLength`, `isPointInFill`.

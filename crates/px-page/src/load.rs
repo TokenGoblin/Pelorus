@@ -29,7 +29,7 @@ use px_dom::{Arena, Node, NodeId, Pause, Reader};
 use px_ipc::page::{
     Base, Chunk, Fetch, FetchCache, FetchCredentials, FetchMode, FetchRedirect, FetchReferrer,
     FromPage, Head, HeaderLines, MAX_CHUNK_BYTES, Need, NeedId, Opening, PageId, Raw, ReadAs, Seen,
-    ShortText, Shown, UrlText, Within, Word,
+    ShortText, Shown, UrlText, Whom, Within, Word,
 };
 use px_layout::fontset::build_page_fonts;
 use px_script::{
@@ -85,6 +85,8 @@ struct Wanted {
     cors: Option<bool>,
     /// It was in the markup.
     parsed: bool,
+    /// It is the script of a worker.
+    works: bool,
 }
 
 /// A script that runs once it is here.
@@ -186,6 +188,21 @@ impl Around<'_> {
     }
 }
 
+/// How far a worker is.
+#[derive(Default)]
+struct Working {
+    /// Its script, when that came with it.
+    text: Option<Rc<str>>,
+    /// What `importScripts` has asked for: the addresses, and what is fetched for them.
+    imports: Vec<(String, Wanted)>,
+    /// The number of the module that it is, if it is one.
+    module: Option<u32>,
+    /// What the page around it says before it can hear.
+    unheard: Vec<Vec<u8>>,
+    /// It runs, or never will.
+    begun: bool,
+}
+
 /// What the markup of a page says about it, before anything else is known.
 #[derive(Default)]
 struct Plan {
@@ -246,6 +263,7 @@ pub struct Load {
     pictures: HashSet<String>,
     /// Those of them that the page does not wait for.
     unhurried: HashSet<String>,
+    work: Working,
     /// Those there are none of.
     lost: HashSet<String>,
     /// Pictures that script made and put nowhere yet.
@@ -281,6 +299,18 @@ fn attr<'a>(node: &'a Node, name: &str) -> Option<&'a str> {
 }
 
 /// The `Wanted` of a `<script src>`.
+/// What a worker wants to run: itself, or something that it takes in.
+fn wanted_by_work(key: String, works: bool) -> Wanted {
+    Wanted {
+        key,
+        nonce: None,
+        integrity: String::new(),
+        cors: None,
+        parsed: false,
+        works,
+    }
+}
+
 fn wanted(arena: &Arena, node: NodeId, key: String, parsed: bool) -> Wanted {
     let get = |n: &str| arena.attribute(node, n);
     Wanted {
@@ -289,6 +319,7 @@ fn wanted(arena: &Arena, node: NodeId, key: String, parsed: bool) -> Wanted {
         integrity: get("integrity").unwrap_or_default().trim().to_owned(),
         cors: get("crossorigin").map(|c| c.trim().eq_ignore_ascii_case("use-credentials")),
         parsed,
+        works: false,
     }
 }
 
@@ -427,7 +458,10 @@ impl Load {
     #[must_use]
     pub(crate) fn new(page: PageId, opening: Opening, live: &mut Live) -> Load {
         let mut address = "about:blank".to_owned();
-        let (mut policy, mut scripting) = (false, opening.shown == Shown::Page);
+        let (mut policy, mut scripting) = (
+            false,
+            matches!(opening.shown, Shown::Page | Shown::Work { .. }),
+        );
         match opening.base {
             Base::None => scripting = false,
             Base::Web(url) => {
@@ -470,6 +504,7 @@ impl Load {
             whenever: Vec::new(),
             pictures: HashSet::new(),
             unhurried: HashSet::new(),
+            work: Working::default(),
             lost: HashSet::new(),
             loose: Vec::new(),
             told: HashMap::new(),
@@ -591,6 +626,7 @@ impl Load {
         let (kind, nonce, parsed) = match &what {
             What::Base | What::Policy | What::Cookies | What::Kept => (None, None, true),
             What::Sheet(..) => (Some(RequestKind::Style), None, true),
+            What::Script(w) if w.works => (Some(RequestKind::Worker), None, false),
             What::Script(w) => (Some(RequestKind::Script), w.nonce.as_deref(), w.parsed),
             What::Picture(..) => (Some(RequestKind::Image), None, true),
             What::Font(_) => (Some(RequestKind::Font), None, true),
@@ -646,6 +682,11 @@ impl Load {
         let text = || decode_html(body, self.content_type.as_deref());
         self.source = match self.shown {
             Shown::Page => text(),
+            Shown::Work { here, .. } => {
+                self.work.text =
+                    here.then(|| Rc::from(decode_html(body, Some("text/plain; charset=utf-8"))));
+                String::new()
+            }
             Shown::Text => format!(
                 "<!doctype html><title>{}</title><body><pre>{}</pre>",
                 escape(&self.name),
@@ -664,6 +705,7 @@ impl Load {
             let arena = doc.arena.borrow();
             self.title = title_of(&arena);
             self.plan = Plan::of(&arena);
+            self.plan.runs |= self.is_work();
         }
         self.ahead = doc;
         if self.policy {
@@ -671,7 +713,7 @@ impl Load {
             if let Some(href) = self.plan.base.take().and_then(|b| UrlText::new(b).ok()) {
                 self.need(What::Base, Need::Base(href), cx);
             }
-            if self.scripting && self.plan.runs {
+            if self.scripting && self.plan.runs && !self.is_work() {
                 self.need(What::Cookies, Need::Cookies, cx);
                 self.need(What::Kept, Need::Kept, cx);
             }
@@ -874,11 +916,18 @@ impl Load {
                     self.stage = Stage::Whole;
                     cx.live.restyle();
                     self.tell_of_pictures(cx);
+                    if self.is_work() {
+                        continue;
+                    }
                     cx.script(|h| {
                         h.read_so_far(true);
                         h.fire(Target::Window, &Fired::plain("load"));
                         h.fire(Target::Window, &Fired::plain("pageshow"));
                     });
+                }
+                Stage::Whole if self.is_work() => {
+                    self.work(cx);
+                    return;
                 }
                 Stage::Whole => {
                     self.run_what_is_here(cx);
@@ -977,7 +1026,11 @@ impl Load {
                 integrity: ShortText::new(w.integrity.clone()).ok()?,
                 cors: w.cors,
                 parsed: w.parsed,
-                read_as: ReadAs::Script,
+                read_as: if w.works {
+                    ReadAs::Work
+                } else {
+                    ReadAs::Script
+                },
             })
         })();
         let room = self.files.len() < MAX_SCRIPTS;
@@ -1268,7 +1321,7 @@ impl Load {
             let written = self.within.as_ref().is_some_and(|w| w.written);
             let place = Place {
                 // One that is written in another has only what that is relative to.
-                address: if written {
+                address: if written && !self.is_work() {
                     "about:srcdoc"
                 } else {
                     &self.address
@@ -1276,9 +1329,114 @@ impl Load {
                 base: written.then_some(&self.address),
                 origin: self.origin.as_ref(),
                 within: self.within.as_ref(),
+                is_worker: self.is_work(),
             };
             *cx.scripts = Scripts::new(cx.live, &place, "UTF-8", cx.means);
             cx.live.asked = cx.scripts.is_some();
+        }
+    }
+
+    // -- a worker -----------------------------------------------------------------
+
+    /// Whether it is a worker, and no page.
+    pub(crate) fn is_work(&self) -> bool {
+        matches!(self.shown, Shown::Work { .. })
+    }
+
+    /// Whether what is said to it is for later, because it is a worker that does not run
+    /// yet. It is then kept.
+    pub(crate) fn hears_later(&mut self, data: &[u8]) -> bool {
+        let later = self.is_work() && !self.work.begun;
+        if later {
+            self.work.unheard.push(data.to_vec());
+        }
+        later
+    }
+
+    /// Run the script that the worker is, or go on with that.
+    fn work(&mut self, cx: &mut Around<'_>) {
+        let Shown::Work { module, .. } = self.shown else {
+            return;
+        };
+        if self.work.begun {
+            return;
+        }
+        if let Some(id) = self.work.module {
+            if cx.script(|h| h.is_module_here(id)) != Some(false) {
+                let had = cx.script(|h| h.run_module(id)) == Some(true);
+                self.has_begun(had, cx);
+            }
+            return;
+        }
+        let Some(text) = self.text_of_work(cx) else {
+            return;
+        };
+        let Some(text) = text else {
+            return self.has_begun(false, cx);
+        };
+        let at = self.address.clone();
+        if module {
+            self.work.module = cx.script(|h| h.begin_work(&text, &at)).flatten();
+            if self.work.module.is_none() {
+                self.has_begun(false, cx);
+            }
+            return;
+        }
+        // What it asked for with `importScripts`, once all of that is here.
+        let files = &self.files;
+        let imports = self.work.imports.iter();
+        let here = imports.map(|(at, w)| Some((at.clone(), files.get(w)?.clone()?)));
+        let Some(here) = here.collect::<Option<Vec<_>>>() else {
+            return;
+        };
+        if cx.scripts.is_none() {
+            self.begin_scripts(cx);
+        }
+        let began = cx.script(|h| {
+            h.have_scripts(here);
+            h.work(&text, &at)
+        });
+        match began {
+            Some(px_script::Began::Needs(all)) if self.work.imports.len() < MAX_SCRIPTS => {
+                // Nothing of what it did has happened.
+                *cx.scripts = None;
+                for address in all {
+                    let key = cx.live.res.key(&address);
+                    let w = wanted_by_work(key.unwrap_or_else(|| address.clone()), false);
+                    self.fetch_script(w.clone(), cx);
+                    self.work.imports.push((address, w));
+                }
+                self.work(cx);
+            }
+            Some(_) => self.has_begun(true, cx),
+            None => self.has_begun(false, cx),
+        }
+    }
+
+    /// The text of the worker's script: nothing while it is on its way, and then the text,
+    /// if there is one.
+    fn text_of_work(&mut self, cx: &mut Around<'_>) -> Option<Option<Rc<str>>> {
+        if let Some(text) = &self.work.text {
+            return Some(Some(Rc::clone(text)));
+        }
+        let w = wanted_by_work(self.address.clone(), true);
+        self.fetch_script(w.clone(), cx);
+        self.files.get(&w)?.clone()
+    }
+
+    /// The worker runs from here on, or there is none.
+    fn has_begun(&mut self, had: bool, cx: &mut Around<'_>) {
+        self.work.begun = true;
+        for data in std::mem::take(&mut self.work.unheard) {
+            cx.script(|h| h.posted(px_script::Whom::Around(1), "", &data));
+        }
+        if !had && let Ok(data) = Raw::new(vec![1]) {
+            cx.out.push(FromPage::Post {
+                page: self.page,
+                whom: Whom::Around(1),
+                meant_for: ShortText::truncated("*".to_owned()),
+                data,
+            });
         }
     }
 

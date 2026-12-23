@@ -208,6 +208,9 @@ impl View {
                 None => return,
             },
         };
+        if self.load.hears_later(data) {
+            return;
+        }
         self.with_scripts(|h| h.posted(by, of, data));
     }
 
@@ -237,6 +240,15 @@ impl View {
     fn do_what(&mut self, ask: Ask) {
         let page = self.id;
         let to = |address: String| UrlText::new(address).ok();
+        if self.load.is_work()
+            && matches!(
+                ask,
+                Ask::Go { .. } | Ask::Reload | Ask::Travel(_) | Ask::Rewrite
+            )
+        {
+            // A worker is where it is.
+            return;
+        }
         match ask {
             Ask::Script {
                 node,
@@ -326,6 +338,8 @@ impl View {
                     });
                 }
             }
+            Ask::Work(worked) => self.begin_work(*worked),
+            Ask::Unwork { node } => self.end_work(node),
             Ask::Broadcast { name, data } => {
                 if let (Ok(name), Ok(data)) = (ShortText::new(name), Raw::new(data)) {
                     self.out.push(FromPage::Broadcast { page, name, data });

@@ -1297,6 +1297,35 @@ impl BinaryType {
     }
 }
 
+/// IDL enum `WorkerType`.
+#[allow(non_camel_case_types)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum WorkerType {
+    Classic,
+    Module,
+}
+impl WorkerType {
+    pub const ALL: &'static [WorkerType] = &[
+        WorkerType::Classic,
+        WorkerType::Module,
+    ];
+    /// The IDL string for this value.
+    pub fn as_idl_str(self) -> &'static str {
+        match self {
+            WorkerType::Classic => "classic",
+            WorkerType::Module => "module",
+        }
+    }
+    /// Exact, case-sensitive match; `None` means the script layer throws a `TypeError`.
+    pub fn from_idl_str(s: &str) -> ::std::option::Option<WorkerType> {
+        match s {
+            "classic" => ::std::option::Option::Some(WorkerType::Classic),
+            "module" => ::std::option::Option::Some(WorkerType::Module),
+            _ => ::std::option::Option::None,
+        }
+    }
+}
+
 /// IDL enum `ResizeObserverBoxOptions`.
 #[allow(non_camel_case_types)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -2617,6 +2646,28 @@ impl ::std::default::Default for CloseEventInit {
             was_clean: false,
             code: 0,
             reason: ::std::string::String::from(""),
+        }
+    }
+}
+
+/// IDL dictionary `WorkerOptions`.
+/// Script-object conversion order: WorkerOptions.credentials, WorkerOptions.name, WorkerOptions.type.
+#[allow(non_camel_case_types)]
+#[derive(Debug, Clone, PartialEq)]
+pub struct WorkerOptions {
+    /// `name`
+    pub name: DOMString,
+    /// `type`
+    pub r#type: WorkerType,
+    /// `credentials`
+    pub credentials: RequestCredentials,
+}
+impl ::std::default::Default for WorkerOptions {
+    fn default() -> Self {
+        WorkerOptions {
+            name: ::std::string::String::from(""),
+            r#type: WorkerType::Classic,
+            credentials: RequestCredentials::SameOrigin,
         }
     }
 }
@@ -10459,6 +10510,21 @@ pub trait SVGTransformListHost {
     fn create_svg_transform_from_matrix(&mut self, this: rt::Handle<SVGTransformList>, matrix: rt::Handle<DOMMatrixReadOnly>) -> rt::HostResult<rt::Handle<SVGTransform>>;
     /// Operation.
     fn consolidate(&mut self, this: rt::Handle<SVGTransformList>) -> rt::HostResult<::std::option::Option<rt::Handle<SVGTransform>>>;
+}
+
+/// Interface `Worker`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum Worker {}
+impl Worker {
+    pub const NAME: &'static str = "Worker";
+}
+impl rt::Upcast<EventTarget> for Worker {}
+
+/// What the host implements for `Worker`.
+#[allow(non_camel_case_types)]
+pub trait WorkerHost: EventTargetHost {
+    /// Operation.
+    fn terminate(&mut self, this: rt::Handle<Worker>) -> rt::HostResult<()>;
 }
 
 /// Interface `PointerEvent`, exposed in Window.

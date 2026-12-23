@@ -1736,3 +1736,21 @@ partial dictionary MouseEventInit {
   long movementX = 0;
   long movementY = 0;
 };
+
+// HTML, "Web workers": the page's side of one. What a worker has around it is made of what
+// a window has (see `worker.rs`), so there is nothing of that here.
+[Exposed=Window]
+interface Worker : EventTarget {
+  [PxEngine] constructor(USVString scriptURL, optional WorkerOptions options = {});
+  undefined terminate();
+  [PxEngine] undefined postMessage(any message, optional any options);
+  attribute EventHandler onerror;
+};
+
+dictionary WorkerOptions {
+  DOMString name = "";
+  WorkerType type = "classic";
+  RequestCredentials credentials = "same-origin";
+};
+
+enum WorkerType { "classic", "module" };

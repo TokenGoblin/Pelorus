@@ -16,13 +16,14 @@ use std::sync::Arc;
 
 use px_ipc::gpu::Bounded;
 use px_ipc::page::{
-    FrameNo, FrameSaid, Input, Inside, MAX_BODY_BYTES, PageId, Pixels, Placed, Raw, ToPage,
-    UrlText, Whom, Within,
+    FrameNo, FrameSaid, Input, Inside, MAX_BODY_BYTES, PageId, Pixels, Placed, Raw, Shown, ToPage,
+    UrlText, Whom, Within, Work,
 };
 use px_net::browse::{Ask, Frame, Source};
 use px_net::transport::Cancel;
 use px_paint::raster::Canvas;
 use px_ui::geom::Point;
+use px_websec::origin::{Origin, Url};
 use px_websec::referrer::ReferrerPolicy;
 
 use super::pages::{Doc, DocId};
@@ -159,6 +160,11 @@ impl Doc {
             }
         }
     }
+}
+
+fn origin_of(url: &str) -> Option<String> {
+    let origin = Origin::from_url(&Url::parse(url)?);
+    (!origin.is_opaque()).then(|| origin.serialize())
 }
 
 /// Nothing, of this size.
@@ -415,6 +421,7 @@ impl Shell {
                 self.fill(page, frame, ask);
             }
             Inside::Written(text) => self.write_in(page, frame, text.as_str()),
+            Inside::Work(work) => self.work_in(page, frame, &work),
         }
     }
 
@@ -536,6 +543,22 @@ impl Shell {
         self.arrive_in(page, frame, Arrived::written(source, base, text));
     }
 
+    /// Have a worker of a page in a frame, which has no place that anybody could see.
+    fn work_in(&mut self, page: DocId, frame: FrameNo, work: &Work) {
+        let own = self.docs.get(&page).and_then(|d| d.from.as_ref()?.origin());
+        let of = origin_of(work.url.as_str());
+        let made = self.frame_for_net(page, frame);
+        let Some(made) = made.filter(|_| own.is_some() && own == of) else {
+            self.tell_framed(page, frame);
+            return;
+        };
+        let source = made.written();
+        let cancel = Cancel::default();
+        let load = self.loads.stand_in(Arc::clone(&source), &cancel);
+        self.expect(page, frame, Some(load), cancel);
+        self.arrive_in(page, frame, Arrived::work(source, work));
+    }
+
     /// Hear what a load has to say that is for a frame. Anything else is handed back.
     pub(super) fn hear_of_frame(&mut self, load: u64, step: Step) -> Option<Step> {
         let found = self.docs.iter().find_map(|(id, d)| {
@@ -575,8 +598,11 @@ impl Shell {
         let Some((home, tab)) = self.docs.get(&top).map(|t| {
             let of = |s: Option<&Arc<Source>>| s.and_then(|s| s.origin());
             let (own, whole) = (of(arrived.from.as_ref()), of(t.from.as_ref()));
+            let works = matches!(arrived.opening.shown, Shown::Work { .. });
             let site = match own {
                 _ if arrived.site.is_empty() => String::new(),
+                // What it is busy with is not to keep the page from anything.
+                Some(own) if works => format!("{}|{own}|#{}", t.site, id.0),
                 Some(own) if Some(&own) == whole.as_ref() => t.site.clone(),
                 Some(own) => format!("{}|{own}", t.site),
                 // Of an origin that is nobody else's.
@@ -677,6 +703,11 @@ impl Shell {
             if coming.is_some() {
                 self.tell_framed(page, frame);
             }
+            return;
+        }
+        if matches!(n.said.inside, Inside::Work(_)) {
+            n.coming = None;
+            self.tell_framed(page, frame);
             return;
         }
         if n.coming.is_none() {

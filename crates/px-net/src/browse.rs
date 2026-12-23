@@ -412,6 +412,8 @@ pub enum ScriptAs {
     Module,
     /// A module of data.
     Json,
+    /// A worker, whatever kind of script it is. It is of the document's own origin.
+    Worker,
 }
 
 /// A script that passed the loader's checks.
@@ -819,13 +821,17 @@ impl Loader<'_> {
         let target = resolve(&doc.url, ask.src).ok_or(LoadError::BadAddress)?;
         let destination = match ask.read_as {
             ScriptAs::Json => Destination::Fetch,
+            ScriptAs::Worker => Destination::Worker,
             _ => Destination::Script,
         };
         let mut ctx = doc.context(destination).ok_or(LoadError::BadAddress)?;
         ctx.nonce = ask.nonce.map(str::to_string);
         ctx.parser_inserted = ask.parsed;
         ctx.integrity = (!ask.integrity.is_empty()).then(|| ask.integrity.to_string());
-        let module = ask.read_as != ScriptAs::Classic;
+        let module = matches!(ask.read_as, ScriptAs::Module | ScriptAs::Json);
+        if ask.read_as == ScriptAs::Worker {
+            ctx.mode = RequestMode::SameOrigin;
+        }
         if let Some(with_cookies) = ask.cors.or(module.then_some(false)) {
             ctx.mode = RequestMode::Cors;
             ctx.credentials = if with_cookies {
@@ -848,6 +854,7 @@ impl Loader<'_> {
         let fits = match ask.read_as {
             ScriptAs::Classic => may_be_script(headers, body, same || ask.cors.is_some()),
             ScriptAs::Module => is_script_type(&type_of(headers)),
+            ScriptAs::Worker => same && is_script_type(&type_of(headers)),
             ScriptAs::Json => is_json_type(&type_of(headers)),
         };
         if body.len() > MAX_SCRIPT_BYTES || !fits {

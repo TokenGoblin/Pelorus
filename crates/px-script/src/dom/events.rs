@@ -864,6 +864,7 @@ pub(crate) fn report(ctx: &mut Context, page: &Rc<RefCell<Page>>, error: JsValue
         }
         None => format!("Uncaught {}", error.display()),
     };
+    let said = message.clone();
     let kept = boa::keep(ctx, &error).map(|id| rt::ScriptValue::Object(rt::ObjectHandle(id)));
     let event = {
         let mut p = page.borrow_mut();
@@ -881,6 +882,9 @@ pub(crate) fn report(ctx: &mut Context, page: &Rc<RefCell<Page>>, error: JsValue
     let at = key::<EventTarget>(Kind::Window.only());
     let left = dispatch(ctx, page, at, event, true).unwrap_or(true);
     page.borrow_mut().events.reporting = false;
+    if left {
+        super::worker::tell_of_error(page, &said);
+    }
     !left
 }
 

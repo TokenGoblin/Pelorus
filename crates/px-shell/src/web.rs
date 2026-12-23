@@ -352,7 +352,7 @@ impl Net {
         }
         // A file in a tab is called by the last part of its address.
         let name = match shown {
-            Shown::Page => String::new(),
+            Shown::Page | Shown::Work { .. } => String::new(),
             Shown::Text | Shown::Picture => file_name(&Disposition::default(), &doc.url, None),
         };
         Step::Page(Arrived::web(doc, shown, &name))
@@ -537,9 +537,11 @@ fn answer(
                 ReadAs::Script => ScriptAs::Classic,
                 ReadAs::Module => ScriptAs::Module,
                 ReadAs::Json => ScriptAs::Json,
+                ReadAs::Work => ScriptAs::Worker,
             },
         })?;
-        let head = (*read_as != ReadAs::Script).then(|| Box::new(plain_head(true, got.url)));
+        let named = matches!(read_as, ReadAs::Module | ReadAs::Json);
+        let head = named.then(|| Box::new(plain_head(true, got.url)));
         return Ok((head, got.body));
     }
     if let Need::Sheet(url) = need {

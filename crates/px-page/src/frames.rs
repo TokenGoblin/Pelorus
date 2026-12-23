@@ -10,8 +10,8 @@ use std::collections::{BTreeMap, HashMap};
 use px_dom::{Arena, NodeId};
 use px_ipc::gpu::Bounded;
 use px_ipc::page::{
-    FrameNo, FrameSaid, FromPage, Inside, LongText, MAX_CHUNK_BYTES, MAX_COVERS, MAX_FRAMES,
-    PageId, Pixels, Placed, Raw, ShortText, UrlText,
+    FrameNo, FrameSaid, FromPage, Inside, ItemText, LongText, MAX_CHUNK_BYTES, MAX_COVERS,
+    MAX_FRAMES, PageId, Pixels, Placed, Raw, ShortText, UrlText, Work,
 };
 use px_paint::frame::{Area, Layer, Shown};
 use px_script::{Fired, Target};
@@ -28,6 +28,8 @@ struct Nested {
     lazy: bool,
     /// What is in it came, or nothing will.
     there: bool,
+    /// It is a worker: the page has it for as long as its scripts do.
+    works: bool,
 }
 
 /// See the module documentation.
@@ -104,7 +106,7 @@ impl Live {
             .collect();
         let frames = &mut self.frames;
         frames.all.retain(|frame, n| {
-            let stays = now.contains(&n.node);
+            let stays = n.works || now.contains(&n.node);
             if !stays {
                 out.push(FromPage::Unframe {
                     page,
@@ -153,6 +155,7 @@ impl Live {
                     said,
                     lazy: lazy && !nothing,
                     there: nothing,
+                    works: false,
                 },
             );
         }
@@ -193,12 +196,64 @@ impl View {
         }
     }
 
+    /// Begin a worker.
+    pub(crate) fn begin_work(&mut self, w: px_script::Worked) {
+        let Ok(url) = UrlText::new(w.address) else {
+            return;
+        };
+        let text = w.text.map(ItemText::new).transpose();
+        let frames = &mut self.live.frames;
+        let (Ok(text), true) = (text, frames.all.len() < MAX_FRAMES) else {
+            // More than there is room for: it goes as one that cannot be had.
+            self.with_scripts(|h| h.posted(px_script::Whom::Frame(w.node), "", &[1]));
+            return;
+        };
+        let said = FrameSaid {
+            inside: Inside::Work(Box::new(Work {
+                url,
+                text,
+                module: w.module,
+            })),
+            sandbox: None,
+            policy: ShortText::truncated(String::new()),
+            name: ShortText::truncated(w.name),
+        };
+        frames.next = frames.next.wrapping_add(1);
+        let no = FrameNo(frames.next);
+        self.out.push(FromPage::Frame {
+            page: self.id,
+            frame: no,
+            said: Box::new(said.clone()),
+        });
+        let nested = Nested {
+            node: w.node,
+            said,
+            lazy: false,
+            there: true,
+            works: true,
+        };
+        frames.all.insert(no, nested);
+    }
+
+    /// End one.
+    pub(crate) fn end_work(&mut self, node: NodeId) {
+        let frames = &mut self.live.frames;
+        if let Some(frame) = frames.number_of(node) {
+            frames.all.remove(&frame);
+            let page = self.id;
+            self.out.push(FromPage::Unframe { page, frame });
+        }
+    }
+
     /// Something came into a frame, or nothing will.
     pub(crate) fn frame_came(&mut self, no: FrameNo) {
         let Some(n) = self.live.frames.all.get_mut(&no) else {
             return;
         };
         n.there = true;
+        if n.works {
+            return;
+        }
         let node = n.node;
         self.with_scripts(|h| h.fire(Target::Node(node), &Fired::plain("load")));
         self.loading(crate::load::Load::go_on);
