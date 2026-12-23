@@ -172,6 +172,7 @@ impl Page {
             referrer: String::new(),
             charset: "UTF-8",
             quirks: false,
+            stores: Some(px_script::Stores::default()),
         })
         .expect("a page");
         Page { host, arena }

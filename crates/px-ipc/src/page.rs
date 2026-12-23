@@ -146,6 +146,37 @@ pub type LongText = BoundedStr<MAX_TEXT_BYTES>;
 pub type TitleText = BoundedStr<MAX_TITLE_BYTES>;
 /// A cookie, as a script writes it.
 pub type CookieText = BoundedStr<MAX_COOKIE_BYTES>;
+
+/// The name or the value of something that a site's scripts keep.
+pub type ItemText = BoundedStr<MAX_BODY_BYTES>;
+
+/// Which of the two places that a site's scripts keep things in.
+#[derive(Serialize, Deserialize, Copy, Clone, Debug, PartialEq, Eq)]
+pub enum Store {
+    /// The tab's (`sessionStorage`).
+    Tab,
+    /// The site's (`localStorage`).
+    Site,
+}
+
+/// What a script did to what is kept.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub enum Keep {
+    /// Keep this.
+    Set {
+        /// Its name.
+        name: ItemText,
+        /// The value. Together they fit in [`MAX_BODY_BYTES`].
+        value: ItemText,
+    },
+    /// Not any more.
+    Remove {
+        /// Its name.
+        name: ItemText,
+    },
+    /// Nothing at all.
+    Clear,
+}
 /// What is looked for, or selected.
 pub type ShortText = BoundedStr<MAX_FIND_BYTES>;
 
@@ -454,6 +485,25 @@ pub enum ToPage {
         /// All of them, `name=value` with `; ` between.
         cookies: LongText,
     },
+    /// Another page of the site changed what they keep.
+    Kept {
+        /// The page.
+        page: PageId,
+        /// Where.
+        store: Store,
+        /// What it did.
+        change: Keep,
+        /// The address of the other.
+        by: UrlText,
+    },
+    /// The page's oldest [`FromPage::Keep`] for this place has had its turn. What it heard
+    /// of others before was done before.
+    HadItsTurn {
+        /// The page.
+        page: PageId,
+        /// Where.
+        store: Store,
+    },
     /// The reader did something in it.
     Input {
         /// The page.
@@ -629,6 +679,10 @@ pub enum Need {
     Policy,
     /// The site's cookies, as a script may see them.
     Cookies,
+    /// What its scripts have kept, for the tab and for the site
+    /// (`px_websec::storage::Area::to_bytes`, one after the other). A page that is of no
+    /// site cannot have it, nor keep anything.
+    Kept,
     /// What are its references relative to, if its `<base>` says this? The answer is the
     /// address.
     Base(UrlText),
@@ -837,6 +891,15 @@ pub enum FromPage {
         /// The cookie, as `Set-Cookie` has it.
         cookie: CookieText,
     },
+    /// A script keeps something, or does not any more.
+    Keep {
+        /// The page.
+        page: PageId,
+        /// Where.
+        store: Store,
+        /// What.
+        change: Keep,
+    },
     /// The answer to [`ToPage::Tick`].
     Tock(u32),
     /// Which face has this character? The process waits for [`ToPage::Face`].
@@ -878,6 +941,7 @@ impl FromPage {
             | Self::Travel { page, .. }
             | Self::Moved { page, .. }
             | Self::Astir { page, .. }
+            | Self::Keep { page, .. }
             | Self::SetCookie { page, .. } => Some(*page),
             Self::Tock(_) | Self::FindFace { .. } | Self::ReadFace(_) => None,
         }
@@ -927,7 +991,7 @@ pub trait Pages {
 
 impl Message for ToPage {
     const TAG: u8 = 0xE1;
-    const MAX_BYTES: usize = MAX_CHUNK_BYTES + (64 << 10);
+    const MAX_BYTES: usize = MAX_BODY_BYTES + (256 << 10);
 }
 
 impl ToPage {
@@ -945,6 +1009,8 @@ impl ToPage {
             | Self::Place { page, .. }
             | Self::Travel { page, .. }
             | Self::Cookies { page, .. }
+            | Self::Kept { page, .. }
+            | Self::HadItsTurn { page, .. }
             | Self::Sleep { page, .. }
             | Self::Input { page, .. }
             | Self::Find { page, .. }

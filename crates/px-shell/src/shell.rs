@@ -21,6 +21,7 @@
 
 mod going;
 mod input;
+mod keeping;
 mod pages;
 mod reading;
 
@@ -256,6 +257,8 @@ pub struct Shell {
     loads: Loads,
     saves: Saves,
     library: Library,
+    /// What the scripts of sites keep.
+    kept: keeping::Kept,
     /// When a page last said something.
     heard: Instant,
 }
@@ -294,6 +297,7 @@ impl Shell {
             loads: Loads::new(Arc::clone(&net)),
             saves: Saves::default(),
             library: Library::default(),
+            kept: keeping::Kept::default(),
             heard: Instant::now(),
             net,
         };
@@ -793,6 +797,7 @@ impl Shell {
                     for doc in t.kept.into_iter().chain(t.doc) {
                         self.drop_doc(doc);
                     }
+                    self.kept.forget_tab(id);
                 }
                 if self.tabs.is_empty() {
                     self.open_tab(Location::welcome().into());

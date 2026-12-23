@@ -10,10 +10,11 @@ use std::time::{Duration, Instant};
 use px_css::controls::Focus;
 use px_dom::form::Kind;
 use px_dom::{Node, NodeId};
-use px_ipc::page::{FromPage, Input, Key, Mods, Pointer, UrlText};
+use px_ipc::page::{FromPage, Input, ItemText, Keep, Key, Mods, Pointer, Store, UrlText};
 use px_layout::scroll::Positions;
 use px_script::{Ask, Fired, Member, Target};
 use px_websec::reference::percent_decode;
+use px_websec::storage;
 
 use crate::forms::News;
 use crate::live::P;
@@ -104,7 +105,66 @@ fn names_of(key: Key) -> (String, String, u32) {
     }
 }
 
+fn store_from(store: Store) -> storage::Store {
+    match store {
+        Store::Tab => storage::Store::Tab,
+        Store::Site => storage::Store::Site,
+    }
+}
+
+fn store_of(store: storage::Store) -> Store {
+    match store {
+        storage::Store::Tab => Store::Tab,
+        storage::Store::Site => Store::Site,
+    }
+}
+
+/// What a script did to what is kept, for the window. `None` when it does not fit in a
+/// message, which what fits in an area does.
+fn said_of(change: storage::Change) -> Option<Keep> {
+    let text = |t| ItemText::new(t).ok();
+    Some(match change {
+        storage::Change::Set { name, value } => Keep::Set {
+            name: text(name)?,
+            value: text(value)?,
+        },
+        storage::Change::Remove { name } => Keep::Remove { name: text(name)? },
+        storage::Change::Clear => Keep::Clear,
+    })
+}
+
 impl View {
+    /// Another page of the site changed what is kept.
+    pub(crate) fn kept(&mut self, store: Store, change: Keep, by: &str) {
+        let store = store_from(store);
+        let change = match change {
+            Keep::Set { name, value } => storage::Change::Set {
+                name: name.into_string(),
+                value: value.into_string(),
+            },
+            Keep::Remove { name } => storage::Change::Remove {
+                name: name.into_string(),
+            },
+            Keep::Clear => storage::Change::Clear,
+        };
+        if let Some(kept) = &mut self.live.kept {
+            kept.changed(store, &change);
+        }
+        // One that is put aside is not told, now or later.
+        let tell = !self.is_asleep();
+        self.with_scripts(|h| h.storage_changed(store, &change, by, tell));
+    }
+
+    pub(crate) fn had_its_turn(&mut self, store: Store) {
+        let store = store_from(store);
+        if let Some(kept) = &mut self.live.kept {
+            kept.had_its_turn(store);
+        }
+        if let Some(s) = &mut self.scripts {
+            s.host_mut().had_its_turn(store);
+        }
+    }
+
     // -- what the scripts want done -------------------------------------------------
 
     /// Do what the scripts asked for, and what that leads to.
@@ -179,8 +239,20 @@ impl View {
             Ask::Message => {
                 self.with_scripts(px_script::Host::message);
             }
+            Ask::Keep { store, change } => {
+                if let Some(change) = said_of(change) {
+                    let store = store_of(store);
+                    self.out.push(FromPage::Keep {
+                        page,
+                        store,
+                        change,
+                    });
+                }
+            }
             Ask::Rewrite => {
                 let text = self.scripts.as_mut().map(|s| s.host_mut().take_written());
+                let kept = self.scripts.as_mut().map(|s| s.host_mut().take_stores());
+                self.live.kept = kept.flatten();
                 self.scripts = None;
                 self.loading(|l, cx| l.begin_again(text.unwrap_or_default(), cx));
             }

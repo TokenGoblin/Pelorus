@@ -141,6 +141,13 @@ impl Host {
             ToPage::Cookies { page, cookies } => {
                 on(page, &mut |v| v.set_cookies(cookies.as_str().to_owned()));
             }
+            ToPage::Kept {
+                page,
+                store,
+                change,
+                by,
+            } => on(page, &mut |v| v.kept(store, change.clone(), by.as_str())),
+            ToPage::HadItsTurn { page, store } => on(page, &mut |v| v.had_its_turn(store)),
             ToPage::Sleep { page, asleep } => on(page, &mut |v| v.sleep(asleep)),
             ToPage::Input { page, input } => on(page, &mut |v| v.input(input.clone())),
             ToPage::Find { page, what } => {

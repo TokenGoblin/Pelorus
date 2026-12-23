@@ -15,8 +15,8 @@ sent. Scripts run, change the page (ADR 059) and fetch data for it (ADR 060).
 
 In the shell today:
 
-- **Pages can keep nothing of their own:** there is no storage, and sites that need it to
-  start stay empty.
+- **Pages cannot build elements of their own:** there are no custom elements and no shadow
+  trees, so sites made of those stay empty.
 - **Cookies and history are remembered only if that is turned on.** Bookmarks are kept
   when they are made.
 - **The network has the user's full rights.** Pages are read and drawn in sandboxed

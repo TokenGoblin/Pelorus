@@ -461,6 +461,8 @@ fn answer(
             .document_base(href.as_str())
             .map(String::into_bytes)
             .ok_or(LoadError::NoResponse),
+        // The window has it.
+        Need::Kept => Err(LoadError::NoResponse),
         Need::Fetch(_) => Err(LoadError::NoResponse),
     };
     Ok((None, bytes?))

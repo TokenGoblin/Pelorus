@@ -41,7 +41,7 @@ use runtime::Shared;
 
 pub use dom::{
     Answer, AnswerKind, Ask, Asked, Boxed, Fired, Held, Holds, Member, Outside, PageOptions,
-    Redirect, Referrer, ScriptKind, Sight, Target, kind_of_script,
+    Redirect, Referrer, ScriptKind, Sight, Stores, Target, kind_of_script,
 };
 pub use queue::TerminateReason;
 #[cfg(feature = "testing")]

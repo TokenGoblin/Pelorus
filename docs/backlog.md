@@ -1897,8 +1897,13 @@ Ctrl+Shift+O, Ctrl+H; ADR 056). Not done:
 `px_script::dom`, `px_page::{live,run,load,acts}`, `px_shell::shell::going`. Not done, the
 ones that sites miss most first:
 
-- **Storage, `MessageChannel`, custom elements and shadow DOM, `IntersectionObserver`,
+- **`MessageChannel`, custom elements and shadow DOM, `IntersectionObserver`,
   `ResizeObserver`, the stylesheet objects, `<canvas>`**: step 12.
+- **What sites keep by script is gone when the window closes** (ADR 062), also where the
+  reader has cookies kept. For the owner: should the one switch cover both? Its wording
+  speaks of cookies only.
+- `indexedDB`, `navigator.storage` and the Cache API are not there. A lone surrogate in a
+  name or a value becomes U+FFFD.
 - **Answers are not read while they arrive** (ADR 060): no `ReadableStream`, no
   `EventSource`, no `WebSocket`, and progress is told once. `URL.createObjectURL` is not
   there, nor is `sendBeacon`; `keepalive` ends with its page.

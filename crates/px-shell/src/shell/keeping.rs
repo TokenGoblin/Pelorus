@@ -1,0 +1,226 @@
+//! What the scripts of sites keep (`localStorage` and `sessionStorage`).
+//!
+//! It is here for as long as the window is open and is written nowhere. A page has a copy
+//! of what its origin keeps, which the window works out from who answered and not from
+//! what the page says. Pages change what is here one after the other, and each hears of
+//! what the others did in the same order.
+
+use std::collections::HashMap;
+
+use px_ipc::page::{Keep, NeedId, Store, ToPage, UrlText};
+use px_ui::tabs::TabId;
+use px_websec::storage::{Area, Change};
+
+use super::Shell;
+use super::pages::DocId;
+
+/// The most that all sites together keep; those that were used least lately go first.
+const MOST: usize = 64 << 20;
+
+/// What a page keeps things by.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Keeper {
+    tab: TabId,
+    /// The origin of the page at the top of the tab. There are no frames, so it is the
+    /// page's own.
+    top: String,
+    origin: String,
+}
+
+/// Where an area is: by the page at the top and the origin (invariant 2), and by the tab
+/// where it is the tab's.
+type At = (Option<TabId>, String, String);
+
+/// An area, and when it was last used.
+#[derive(Default)]
+struct Shelf {
+    area: Area,
+    used: u64,
+}
+
+/// See the module documentation.
+#[derive(Default)]
+pub(super) struct Kept {
+    shelves: HashMap<At, Shelf>,
+    uses: u64,
+}
+
+fn place(store: Store, who: &Keeper) -> At {
+    let tab = (store == Store::Tab).then_some(who.tab);
+    (tab, who.top.clone(), who.origin.clone())
+}
+
+fn change_of(change: &Keep) -> Change {
+    let text = |t: &px_ipc::page::ItemText| t.as_str().to_owned();
+    match change {
+        Keep::Set { name, value } => Change::Set {
+            name: text(name),
+            value: text(value),
+        },
+        Keep::Remove { name } => Change::Remove { name: text(name) },
+        Keep::Clear => Change::Clear,
+    }
+}
+
+impl Kept {
+    /// Both areas, as a page is told of them.
+    fn of(&mut self, who: &Keeper) -> Vec<u8> {
+        self.uses += 1;
+        let mut out = Vec::new();
+        for store in [Store::Tab, Store::Site] {
+            match self.shelves.get_mut(&place(store, who)) {
+                Some(s) => {
+                    s.used = self.uses;
+                    s.area.to_bytes(&mut out);
+                }
+                None => Area::default().to_bytes(&mut out),
+            }
+        }
+        out
+    }
+
+    /// Do it. Returns whether anything is another than before.
+    fn apply(&mut self, store: Store, who: &Keeper, change: &Change) -> bool {
+        self.uses += 1;
+        let at = place(store, who);
+        let shelf = self.shelves.entry(at.clone()).or_default();
+        shelf.used = self.uses;
+        let any = shelf.area.apply(change);
+        if shelf.area.is_empty() {
+            self.shelves.remove(&at);
+        }
+        any
+    }
+
+    /// Make room, but not in what `in_use` says is used now.
+    fn make_room(&mut self, in_use: impl Fn(&str) -> bool) {
+        let mut all: usize = self.shelves.values().map(|s| s.area.bytes()).sum();
+        while all > MOST {
+            let free = self.shelves.iter().filter(|(at, _)| !in_use(&at.2));
+            let Some(oldest) = free.min_by_key(|(_, s)| s.used).map(|(at, _)| at.clone()) else {
+                return;
+            };
+            all -= self.shelves.remove(&oldest).map_or(0, |s| s.area.bytes());
+        }
+    }
+
+    /// A tab is gone, and what was only its own.
+    pub(super) fn forget_tab(&mut self, tab: TabId) {
+        self.shelves.retain(|(of, _, _), _| *of != Some(tab));
+    }
+
+    #[cfg(feature = "testing")]
+    pub(super) fn len(&self) -> usize {
+        self.shelves.len()
+    }
+}
+
+impl Shell {
+    /// Give a page what its scripts have kept.
+    pub(super) fn give_kept(&mut self, doc: DocId, need: NeedId) {
+        let Some(d) = self.docs.get_mut(&doc) else {
+            return;
+        };
+        let origin = d.from.as_ref().and_then(|s| s.origin());
+        d.keeper = origin.map(|origin| Keeper {
+            tab: d.tab,
+            top: origin.clone(),
+            origin,
+        });
+        let all = d.keeper.as_ref().map(|who| self.kept.of(who));
+        self.give(doc, need, all);
+    }
+
+    /// A script of a page keeps something, or does not any more.
+    pub(super) fn keep(&mut self, doc: DocId, store: Store, change: Keep) {
+        let Some(who) = self.docs.get(&doc).and_then(|d| d.keeper.clone()) else {
+            return;
+        };
+        let any = self.kept.apply(store, &who, &change_of(&change));
+        let page = doc.page();
+        self.pages.tell(ToPage::HadItsTurn { page, store });
+        if !any {
+            return;
+        }
+        let docs = &self.docs;
+        self.kept.make_room(|origin| {
+            let mut all = docs.values().filter_map(|d| d.keeper.as_ref());
+            all.any(|k| k.origin == origin)
+        });
+        let by = self.address_of(doc).unwrap_or_default();
+        let by = UrlText::truncated(by);
+        let here = place(store, &who);
+        for (id, d) in &self.docs {
+            let same = d.keeper.as_ref().is_some_and(|k| place(store, k) == here);
+            if same && *id != doc {
+                self.pages.tell(ToPage::Kept {
+                    page: id.page(),
+                    store,
+                    change: change.clone(),
+                    by: by.clone(),
+                });
+            }
+        }
+    }
+
+    /// How many places something is kept in.
+    #[cfg(feature = "testing")]
+    #[must_use]
+    pub fn kept_places(&self) -> usize {
+        self.kept.len()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn set(name: &str, bytes: usize) -> Change {
+        Change::Set {
+            name: name.into(),
+            value: "x".repeat(bytes),
+        }
+    }
+
+    fn keeper(tab: u64, origin: &str) -> Keeper {
+        Keeper {
+            tab: TabId(tab),
+            top: origin.into(),
+            origin: origin.into(),
+        }
+    }
+
+    #[test]
+    fn those_used_least_lately_make_room() {
+        let mut k = Kept::default();
+        let who = |n: usize| keeper(1, &format!("https://{n}.test"));
+        for n in 0..20 {
+            assert!(k.apply(Store::Site, &who(n), &set("a", (2 << 20) - 1)));
+            assert!(k.apply(Store::Site, &who(n), &set("b", (2 << 20) - 1)));
+            // The first is looked at now and then, and the second is open.
+            let _ = k.of(&who(0));
+            k.make_room(|o| o == who(1).origin);
+        }
+        let has = |n: usize| k.shelves.contains_key(&place(Store::Site, &who(n)));
+        assert!(has(0) && has(1) && has(19));
+        assert!(!has(2) && !has(3));
+        assert_eq!(k.shelves.len(), 15);
+    }
+
+    #[test]
+    fn what_is_a_tabs_goes_with_it() {
+        let mut k = Kept::default();
+        let who = |tab| keeper(tab, "https://a.test");
+        for tab in [1, 2] {
+            k.apply(Store::Tab, &who(tab), &set("t", 1));
+        }
+        k.apply(Store::Site, &who(1), &set("s", 1));
+        k.forget_tab(TabId(1));
+        assert_eq!(k.shelves.len(), 2);
+        let empty = Kept::default().of(&who(1));
+        assert_ne!(k.of(&who(1)), empty);
+        k.apply(Store::Site, &who(2), &Change::Clear);
+        assert_eq!(k.of(&who(1)), empty);
+        assert_eq!(k.shelves.len(), 1, "nothing is kept of what is empty");
+    }
+}

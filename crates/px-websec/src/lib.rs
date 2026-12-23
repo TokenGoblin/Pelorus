@@ -22,3 +22,4 @@ pub mod origin;
 pub mod reference;
 pub mod referrer;
 pub mod sri;
+pub mod storage;

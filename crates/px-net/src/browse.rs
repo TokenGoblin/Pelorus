@@ -234,6 +234,14 @@ impl Source {
     pub fn is_secure(&self) -> bool {
         self.url.starts_with("https:")
     }
+
+    /// The origin its scripts are of; `None` when that is nobody's but the page's own, as
+    /// it is in a sandbox.
+    #[must_use]
+    pub fn origin(&self) -> Option<String> {
+        let origin = &self.facts.as_ref()?.origin;
+        (!origin.is_opaque()).then(|| origin.serialize())
+    }
 }
 
 /// A form's body.

@@ -64,6 +64,8 @@ pub(crate) struct Live {
     states: Option<States>,
     /// The site's cookies, as scripts see them.
     pub cookies: String,
+    /// What the scripts have kept, until there are any to have it.
+    pub kept: Option<px_script::Stores>,
     /// Those that a script set, to be told.
     pub set: Vec<String>,
     /// Sections that the reader opened or closed, to be told.

@@ -651,3 +651,67 @@ fn a_page_lets_go_of_what_it_no_longer_waits_for() {
     assert_eq!(w.title(), "12 here");
     assert!(begun.elapsed() < Duration::from_secs(10));
 }
+
+/// Shows what is kept, and keeps what the address says.
+const KEEPS: &str = "<!doctype html><title></title><body><script>\
+     const show = why => document.title = [why, localStorage.a, sessionStorage.a].join();\
+     const a = new URLSearchParams(location.search).get('a');\
+     if (a) localStorage.a = sessionStorage.a = a;\
+     onstorage = e => show(e.key + ':' + e.oldValue + '>' + e.newValue + '@' + e.url);\
+     show('new')</script><a href=/two style='position:absolute;left:0;top:0;width:99px;\
+     height:30px'>two</a><p onclick='show(1)' style='position:absolute;left:0;top:40px;\
+     width:99px;height:30px'>";
+
+#[test]
+fn a_site_keeps_things_until_the_window_closes() {
+    let mut w = open(
+        &[
+            ("/", "", KEEPS),
+            ("/?a=1", "", KEEPS),
+            ("/?a=2", "", KEEPS),
+            ("/two", "", KEEPS),
+            (
+                "/boxed",
+                "Content-Security-Policy: sandbox allow-scripts\r\n",
+                "<title></title><script>try { localStorage } catch (e) { document.title = e.name }\
+                 </script>",
+            ),
+        ],
+        "/?a=1",
+    );
+    assert_eq!(w.title(), "new,1,1");
+    w.click(10, 10);
+    assert_eq!(w.title(), "new,1,1", "another page of the site");
+    // Another tab has the site's and not the tab's, and what it does is told.
+    w.turn(AppRequest::NewTab);
+    w.go("/");
+    assert_eq!(w.title(), "new,1,");
+    w.go("/?a=2");
+    assert_eq!(w.title(), "new,2,2");
+    assert_eq!(
+        w.s.tab_titles(),
+        ["a:1>2@http://site.test/?a=2,2,1", "new,2,2"]
+    );
+    // Another site and another scheme or port are others, and one in a sandbox is nobody.
+    w.turn(AppRequest::Navigate("http://other.test/".into()));
+    w.settle();
+    assert_eq!(w.title(), "new,,");
+    w.go("/boxed");
+    assert_eq!(w.title(), "SecurityError");
+    // Whatever its process says.
+    w.pages.pretend(px_ipc::page::FromPage::Keep {
+        page: w.s.page().unwrap(),
+        store: px_ipc::page::Store::Site,
+        change: px_ipc::page::Keep::Clear,
+    });
+    w.settle();
+    assert_eq!(w.s.kept_places(), 3);
+    let tab = w.s.tab_ids()[1];
+    w.turn(AppRequest::CloseTab(tab));
+    assert_eq!(w.s.kept_places(), 2);
+    // A page that was put aside has heard of it all, though it was not told.
+    w.turn(AppRequest::Back);
+    assert_eq!(w.title(), "new,1,1");
+    w.click(10, 60);
+    assert_eq!(w.title(), "1,2,1");
+}

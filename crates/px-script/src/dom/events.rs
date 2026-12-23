@@ -8,6 +8,7 @@ use boa_engine::native_function::NativeFunction;
 use boa_engine::object::{FunctionObjectBuilder, JsObject};
 use boa_engine::{Context, JsError, JsNativeError, JsResult, JsString, JsValue, js_string};
 use px_dom::NodeId;
+use px_websec::storage::Store;
 
 use super::host::{self, EventListener, EventTarget, rt};
 use super::things::Thing;
@@ -87,6 +88,7 @@ pub enum Member {
     Number(f64),
     Text(String),
     Node(NodeId),
+    Storage(Store),
     Nothing,
 }
 
@@ -495,6 +497,14 @@ fn value_of(m: &Member) -> rt::ScriptValue {
         Member::Number(n) => rt::ScriptValue::Number(*n),
         Member::Text(t) => rt::ScriptValue::String(t.clone()),
         Member::Nothing => rt::ScriptValue::Null,
+        Member::Storage(store) => {
+            let kind = match store {
+                Store::Tab => Kind::TabStore,
+                Store::Site => Kind::SiteStore,
+            };
+            let (i, g) = key::<host::Storage>(kind.only());
+            rt::ScriptValue::Platform(i, g, "Storage")
+        }
         Member::Node(id) => {
             let (i, g) = key::<EventTarget>(on(*id));
             rt::ScriptValue::Platform(i, g, "EventTarget")

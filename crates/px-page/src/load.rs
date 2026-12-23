@@ -38,6 +38,7 @@ use px_websec::cors::{CredentialsMode, RequestMode};
 use px_websec::csp::RequestKind;
 use px_websec::data_url::{decode, is_data_url};
 use px_websec::reference::file_url;
+use px_websec::storage::{Area, MAX_ENCODED};
 
 use crate::decode::decode_html;
 use crate::images;
@@ -98,6 +99,7 @@ enum What {
     Base,
     Policy,
     Cookies,
+    Kept,
     Sheet(String),
     Script(Wanted),
     Picture(String),
@@ -110,6 +112,7 @@ impl What {
     fn limit(&self) -> usize {
         match self {
             What::Base | What::Policy | What::Cookies => px_ipc::page::MAX_URL_BYTES,
+            What::Kept => 2 * MAX_ENCODED,
             What::Sheet(_) => MAX_SHEET_BYTES,
             What::Script(_) => MAX_SCRIPT_BYTES,
             What::Picture(_) => MAX_PICTURE_BYTES,
@@ -119,7 +122,7 @@ impl What {
     }
 
     fn is_rule(&self) -> bool {
-        matches!(self, What::Base | What::Policy | What::Cookies)
+        matches!(self, What::Base | What::Policy | What::Cookies | What::Kept)
     }
 }
 
@@ -292,6 +295,12 @@ impl Plan {
         }
         out
     }
+}
+
+/// What the scripts have kept, as the window says it.
+fn stores_of(mut said: &[u8]) -> Option<px_script::Stores> {
+    let (tab, site) = (Area::from_bytes(&mut said)?, Area::from_bytes(&mut said)?);
+    Some(px_script::Stores::new(tab, site))
 }
 
 /// Whether an address is a script to run (`javascript:`).
@@ -522,7 +531,7 @@ impl Load {
     /// Ask for something. Returns whether it was: it is not when the page may not have it.
     fn need(&mut self, what: What, need: Need, cx: &mut Around<'_>) -> bool {
         let (kind, nonce, parsed) = match &what {
-            What::Base | What::Policy | What::Cookies => (None, None, true),
+            What::Base | What::Policy | What::Cookies | What::Kept => (None, None, true),
             What::Sheet(_) => (Some(RequestKind::Style), None, true),
             What::Script(w) => (Some(RequestKind::Script), w.nonce.as_deref(), w.parsed),
             What::Picture(_) => (Some(RequestKind::Image), None, true),
@@ -596,6 +605,7 @@ impl Load {
             }
             if self.scripting && self.plan.runs {
                 self.need(What::Cookies, Need::Cookies, cx);
+                self.need(What::Kept, Need::Kept, cx);
             }
         }
         self.advance(cx);
@@ -646,6 +656,7 @@ impl Load {
                 live.res.rules = said.map_or_else(Rules::none_known, |t| Rules::read(&t));
             }
             (What::Cookies, said) => live.cookies = said.and_then(text).unwrap_or_default(),
+            (What::Kept, said) => live.kept = said.and_then(|b| stores_of(&b)),
             (What::Sheet(key), said) => {
                 // A server that answers a stylesheet request with a page is not sending
                 // a stylesheet.

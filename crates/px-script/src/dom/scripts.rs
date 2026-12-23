@@ -5,8 +5,9 @@ use std::rc::Rc;
 
 use boa_engine::{Context, JsResult, JsValue, Script, Source};
 use px_dom::{Arena, NodeId};
+use px_websec::storage::{Change, Store};
 
-use super::events::{self, Fired};
+use super::events::{self, Fired, Member};
 use super::host::{self, EventTarget, rt};
 use super::things::Thing;
 use super::{Ask, Key, Kind, Page, PageOptions, boa, html, key};
@@ -324,6 +325,48 @@ impl Host {
         self.task((), |ctx, page| {
             super::fetch::answered(ctx, page, id, answer)
         });
+    }
+
+    /// Another page of the site, at `address`, changed what is kept. The page is told if it
+    /// is one that goes on.
+    pub fn storage_changed(&mut self, store: Store, change: &Change, address: &str, tell: bool) {
+        let Some(page) = self.page() else { return };
+        let done = {
+            let mut p = page.borrow_mut();
+            p.stores.as_mut().map(|s| s.changed(store, change))
+        };
+        let Some((old, true)) = done.filter(|_| tell) else {
+            return;
+        };
+        let text = |t: Option<&str>| t.map_or(Member::Nothing, |t| Member::Text(t.to_owned()));
+        let new = match change {
+            Change::Set { value, .. } => Some(value.as_str()),
+            _ => None,
+        };
+        let event = Fired {
+            interface: "StorageEvent",
+            ..Fired::plain("storage")
+        }
+        .with("key", text(change.name()))
+        .with("oldValue", text(old.as_deref()))
+        .with("newValue", text(new))
+        .with("url", Member::Text(address.to_owned()))
+        .with("storageArea", Member::Storage(store));
+        self.fire(Target::Window, &event);
+    }
+
+    /// The oldest [`Ask::Keep`] of the page has had its turn.
+    pub fn had_its_turn(&mut self, store: Store) {
+        if let Some(page) = self.page()
+            && let Some(s) = page.borrow_mut().stores.as_mut()
+        {
+            s.had_its_turn(store);
+        }
+    }
+
+    /// What the page has of its site's storage, for one that takes its place.
+    pub fn take_stores(&mut self) -> Option<super::Stores> {
+        self.page()?.borrow_mut().stores.take()
     }
 
     /// Give the page the next message it sent itself.
