@@ -10,7 +10,7 @@ work between here and there. Sizes are relative (S, M, L, XL); there are no date
 `px-shell` is the program a person would run. It opens `http(s)` pages over
 HTTP/1.1 with real TLS checks, HSTS, CSP, CORS and mixed-content rules, and draws
 HTML and CSS: block, inline, flex, grid and table layout, web fonts, PNG,
-GIF, JPEG and SVG, in tabs with back, forward and reload. Forms can be filled in and
+GIF, JPEG, WebP and SVG, in tabs with back, forward and reload. Forms can be filled in and
 sent. Scripts run, change the page (ADR 059) and fetch data for it (ADR 060).
 
 In the shell today:
@@ -58,7 +58,7 @@ owns the window and the user's files is the one thing not to do on the way.
 | 12 | `window`, timers, `fetch`, storage, history, observers, modules, custom elements, shadow trees, stylesheet objects, XPath, the HTML element interfaces (done, ADR 059 to 062; what is left is in `docs/backlog.md`) | XL |
 | 13 | Relayout of what changed instead of the whole page; script speed work in Boa | XL |
 | 14 | Frames, each other site in its own process | L |
-| 15 | WebP, then canvas; AVIF and video by decision | L |
+| 15 | WebP (done, ADR 063), then canvas; AVIF and video by decision | L |
 
 ### D. A product
 

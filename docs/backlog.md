@@ -1592,9 +1592,9 @@ sites showed, none of it fixed here:
   part of the frame message. Only the in-process software rasterizer (what
   `px-shell` and the render corpus use) draws pictures. Needs an image table in
   the wire format and a size cap there before the GPU path can show them.
-- **Formats.** WebP and AVIF are not decoded (ADR 042 leaves WebP to a later ADR):
-  `<picture><source type=image/webp>` is skipped as a browser without it would, a
-  bare `<img>` of one shows its `alt`. SVG is refused by `Loader::image` and by the
+- **Formats.** AVIF is not decoded: `<picture><source type=image/avif>` is skipped as a
+  browser without it would, a bare `<img>` of one shows its `alt`. WebP is, since 2026-12-23
+  (ADR 063). SVG is refused by `Loader::image` and by the
   `<source type>` rule. An animated GIF or APNG shows its first frame (no frame
   clock yet). EXIF orientation and ICC profiles are ignored (ADR 042).
 - ~~**`data:` URLs** in `src`, `srcset` and `url()` are not fetched or decoded.~~ Done

@@ -41,7 +41,7 @@ identical to libjpeg-turbo (see the test header in `tests/jpeg.rs`).
 duplication is recorded in `docs/backlog.md`; later `px-paint` should depend
 on `px-image`.
 
-WebP is out of scope. VP8 and VP8L are large decoders; a later ADR decides.
+WebP is out of scope. VP8 and VP8L are large decoders; a later ADR decides (ADR 063 did).
 Arithmetic-coded, 12-bit, lossless and CMYK JPEG are rejected as
 `Unsupported`, never decoded wrongly.
 

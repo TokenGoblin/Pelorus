@@ -7,7 +7,7 @@
 //!
 //! 1. when its parent is `<picture>`: the first preceding `<source>` sibling
 //!    that has a `srcset`, whose `media` matches and whose `type` is a format
-//!    this browser decodes (a `type` of WebP or AVIF is skipped, as a
+//!    this browser decodes (a `type` of AVIF is skipped, as a
 //!    browser that does not support it would); its `srcset` candidates;
 //! 2. otherwise the `<img>`'s own `srcset` (its `src` counts as a `1x`
 //!    candidate when no descriptor is a width);
@@ -35,8 +35,7 @@
 //! # Formats
 //!
 //! What `px-image` decodes (ADR 042): PNG including APNG, GIF, JPEG baseline and
-//! progressive, BMP and ICO. An animation shows its first frame. WebP is
-//! recognised and refused (no decoder). SVG is drawn by `px-image`'s static
+//! progressive, WebP, BMP and ICO. An animation shows its first frame. SVG is drawn by `px-image`'s static
 //! renderer, at its intrinsic size for layout and again at the size it is drawn by
 //! paint (ADR 049, 051); an SVG in an `<img>` or a CSS image
 //! runs no script and loads nothing. Inline `<svg>` elements are drawn too (see
@@ -353,6 +352,7 @@ fn supported_type(t: &str) -> bool {
                 | "image/pjpeg"
                 | "image/gif"
                 | "image/svg+xml"
+                | "image/webp"
                 | "image/bmp"
                 | "image/x-icon"
                 | "image/vnd.microsoft.icon"
@@ -596,15 +596,17 @@ mod tests {
     #[test]
     fn picture_takes_the_first_matching_supported_source() {
         let html = "<picture>\
-            <source srcset='w.webp' type='image/webp'>\
+            <source srcset='a.avif' type='image/avif'>\
             <source srcset='dark.png' media='(prefers-color-scheme: dark)'>\
             <source srcset='wide.png' media='(min-width: 600px)'>\
             <source srcset='any.png'>\
             <img src=fallback.png></picture>";
         assert_eq!(cands(html, 800)[0], "wide.png");
         assert_eq!(cands(html, 400)[0], "any.png");
-        let none = "<picture><source srcset='a.webp' type='image/webp'><img src=f.png></picture>";
+        let none = "<picture><source srcset='a.avif' type='image/avif'><img src=f.png></picture>";
         assert_eq!(cands(none, 800), ["f.png"]);
+        let webp = "<picture><source srcset='a.webp' type='image/webp'><img src=f.png></picture>";
+        assert_eq!(cands(webp, 800)[0], "a.webp");
         // A source after the img is ignored.
         let after = "<picture><img src=f.png><source srcset='late.png'></picture>";
         assert_eq!(cands(after, 800), ["f.png"]);
@@ -613,7 +615,10 @@ mod tests {
     #[test]
     fn decode_refuses_what_it_cannot_show() {
         assert!(decode(b"<html>").is_none());
-        assert!(decode(b"RIFF\x00\x00\x00\x00WEBPVP8 ").is_none(), "WebP");
+        assert!(
+            decode(b"RIFF\x00\x00\x00\x00WEBPVP8 ").is_none(),
+            "cut short"
+        );
         assert!(decode(&[]).is_none());
     }
 
