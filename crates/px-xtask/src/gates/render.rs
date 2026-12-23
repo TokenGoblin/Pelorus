@@ -780,13 +780,13 @@ mod tests {
     }
 
     #[test]
-    fn floor_is_pinned_at_106() {
+    fn floor_is_pinned() {
         assert_eq!(PAGE_FLOOR, 109);
-        let (p, s) = many(108);
+        let (p, s) = many(PAGE_FLOOR);
         assert!(check_manifest(&p, &s, false).is_empty());
-        let (p, s) = many(107);
+        let (p, s) = many(PAGE_FLOOR - 1);
         let f = check_manifest(&p, &s, false);
-        assert_eq!(f, ["the corpus has 107 pages, the pinned floor is 108"]);
+        assert_eq!(f, ["the corpus has 108 pages, the pinned floor is 109"]);
     }
 
     #[test]

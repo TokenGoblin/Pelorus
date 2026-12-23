@@ -81,7 +81,7 @@
 use crate::display_list::{Color, DisplayList, FontId, Item, ListError, Rect, RoundedRect};
 use crate::glyph::{self, Mask, PathCmd, Scale};
 use crate::png;
-use crate::round::Shape;
+use crate::round::{Curved, Shape};
 use crate::shadow;
 use px_layout::geom::Au;
 use std::collections::BTreeMap;
@@ -289,7 +289,7 @@ impl Canvas {
 #[derive(Clone, Debug)]
 pub(crate) struct Clip {
     pub(crate) rect: PxRect,
-    rounds: Vec<Shape>,
+    rounds: Vec<Curved>,
 }
 
 impl Clip {
@@ -331,7 +331,7 @@ impl Clip {
             y1: sh.y1,
         });
         if sh.is_rounded() {
-            clip.rounds.push(sh);
+            clip.rounds.push(sh.curved());
         }
         clip
     }
@@ -394,6 +394,7 @@ fn fill_rounded(cv: &mut Canvas, clip: &Clip, shape: &Shape, color: Color) {
     if vis.is_empty() {
         return;
     }
+    let shape = shape.curved();
     for py in vis.y0..vis.y1 {
         let (a, b) = shape.solid_span(py);
         let a = a.clamp(vis.x0, vis.x1);
@@ -569,8 +570,8 @@ fn draw_shadow(
     if vis.is_empty() || color.a == 0 {
         return;
     }
-    let edge = Shape::from_item(edge);
-    let caster = Shape::from_item(shape);
+    let edge = Shape::from_item(edge).curved();
+    let caster = Shape::from_item(shape).curved();
     let mask = shadow::blurred(
         &caster,
         i64::from(blur.0),

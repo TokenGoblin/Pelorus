@@ -205,7 +205,7 @@ fn a_page_restyles_controls_and_their_placeholders() {
     let root = p.style(None);
     let ids = ["a", "b", "c", "d"].map(|i| p.id(i));
     let got = with_dom(&p.arena, &root, |dom| {
-        ids.map(|i| control_style(dom, i).unwrap())
+        ids.map(|i| control_style(dom, i, app_units::Au(0)).unwrap())
     })
     .unwrap();
     let [a, b, c, d] = got;

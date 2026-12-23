@@ -261,7 +261,10 @@ fn ring(
         let Some(shape) = shape.inner(outer.x0, outer.y0, outer.x1, outer.y1) else {
             return;
         };
-        let hole = shape.inner(inner.x0, inner.y0, inner.x1, inner.y1);
+        let hole = shape
+            .inner(inner.x0, inner.y0, inner.x1, inner.y1)
+            .map(Shape::curved);
+        let shape = shape.curved();
         for py in vis.y0..vis.y1 {
             let (a, b) = match &hole {
                 Some(i) if py >= inner.y0 && py < inner.y1 => i.solid_span(py),
