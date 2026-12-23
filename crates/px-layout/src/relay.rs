@@ -1,0 +1,103 @@
+//! Heights that are known only once what is inside them has been laid out.
+//!
+//! A flex or grid container stretches an item, or hands it a share of what is left, after
+//! it has seen how tall the item is by itself; and a box between `top` and `bottom` is as
+//! tall as a containing block whose height comes from its content. What is inside such a
+//! box may be laid out against its height: a flex container puts its items where its own
+//! height says, and `height: 100%` is of it. So it is laid out again, with the height it
+//! was given stated (css-flexbox-1 section 9.4 step 11, css-grid-1 section 6.2, CSS 2.1
+//! section 10.6.4).
+//!
+//! Only a box that minds is ([`Relay::minds`]), so most are laid out once. How tall an
+//! item is by itself is kept, so a container that is laid out again knows what it will
+//! give its items before it lays them out, and a box inside many others is not laid out
+//! twice for every one of them.
+
+use std::collections::{HashMap, HashSet};
+
+use app_units::Au;
+use px_dom::NodeId;
+use style::properties::ComputedValues;
+
+/// The height of a content box that was decided from outside.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Stated {
+    pub(crate) height: Au,
+    /// Whether a percentage of it can be taken: not when it follows from content.
+    pub(crate) definite: bool,
+}
+
+/// How tall an item was with nothing stated.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Natural {
+    /// Its border box.
+    pub(crate) height: Au,
+    pub(crate) margin: (Au, Au),
+    pub(crate) border_padding: Au,
+}
+
+/// An item: an element, or the text in a slot of a container.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum Who {
+    Element(NodeId),
+    Text(NodeId, usize),
+}
+
+#[derive(Default)]
+pub(crate) struct Relay {
+    stated: HashMap<NodeId, Stated>,
+    natural: HashMap<(Who, Au), Natural>,
+    minds: HashSet<NodeId>,
+}
+
+impl Relay {
+    /// Lay `node` out with this height when it is entered next.
+    pub(crate) fn state(&mut self, node: NodeId, stated: Stated) {
+        self.stated.insert(node, stated);
+    }
+
+    /// The height `node` is entered with, once.
+    pub(crate) fn take(&mut self, node: NodeId) -> Option<Stated> {
+        self.stated.remove(&node)
+    }
+
+    /// `who`, whose content box is `width` wide, is this tall by itself.
+    pub(crate) fn note(&mut self, who: Who, width: Au, natural: Natural) {
+        self.natural.insert((who, width), natural);
+    }
+
+    pub(crate) fn natural(&self, who: Who, width: Au) -> Option<Natural> {
+        self.natural.get(&(who, width)).copied()
+    }
+
+    /// There is something in `node` whose height or place is a share of its height.
+    pub(crate) fn mind(&mut self, node: NodeId) {
+        self.minds.insert(node);
+    }
+
+    /// Whether `node`, laid out `had` tall and now `given`, has to be laid out again.
+    pub(crate) fn needed(
+        &self,
+        node: NodeId,
+        style: &ComputedValues,
+        had: Had,
+        given: Stated,
+    ) -> bool {
+        let minds = self.minds.contains(&node);
+        let other = had.height != given.height
+            && (minds
+                || crate::flex::is_flex_container(style)
+                || crate::grid::is_grid_container(style));
+        other || (minds && given.definite && !had.definite)
+    }
+}
+
+/// What a box was laid out with.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Had {
+    /// The height of its content box.
+    pub(crate) height: Au,
+    pub(crate) definite: bool,
+    /// Whether it had been told how tall it is.
+    pub(crate) again: bool,
+}

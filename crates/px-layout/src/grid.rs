@@ -44,7 +44,7 @@ use px_dom::NodeId;
 use style::properties::ComputedValues;
 
 use crate::block::{Content, Edges, Intrinsic, computed_style, resolve_edges};
-use crate::fragment::{FragmentId, FragmentTree};
+use crate::relay::{Natural, Relay, Stated, Who};
 use num::{Fuel, narrow, wide};
 use place::ItemPlace;
 use props::{
@@ -106,6 +106,7 @@ struct Measure {
     explicit_min: Option<Au>,
 }
 
+#[derive(Clone)]
 struct ItemData {
     style: ItemStyle,
     computed: Option<style::servo_arc::Arc<ComputedValues>>,
@@ -119,12 +120,14 @@ struct ItemData {
     x: Au,
 }
 
+#[derive(Clone)]
 struct Axis {
     specs: Vec<TrackSpec>,
     collapsed: Vec<bool>,
 }
 
 /// A grid container between `Children` and `Exit`.
+#[derive(Clone)]
 pub(crate) struct Container {
     cs: ContainerStyle,
     items: Vec<ItemData>,
@@ -139,16 +142,26 @@ pub(crate) struct Container {
     min_block: Au,
     max_block: Option<Au>,
     fuel: Fuel,
-    /// Each item's grid area, from the container's border box, once `finish` has run.
-    pub(crate) areas: crate::scroll::GridAreas,
 }
 
 /// What `finish` needs to know about each laid-out item.
+#[derive(Clone, Copy)]
 pub(crate) struct Kid {
     pub slot: usize,
-    pub fragment: FragmentId,
-    pub margin_block: (Au, Au),
-    pub border_padding_block: Au,
+    /// How tall it is by itself.
+    pub natural: Natural,
+}
+
+/// Where a laid-out item goes: its border box from the container's.
+#[derive(Clone, Copy)]
+pub(crate) struct Placed {
+    pub slot: usize,
+    pub at: (Au, Au),
+    pub block: Au,
+    /// The height of its content box.
+    pub stated: Stated,
+    /// Its grid area, from the container's border box.
+    pub area: crate::scroll::Area,
 }
 
 fn floor0(a: Au) -> Au {
@@ -576,7 +589,6 @@ impl Container {
             min_block: inp.min_block,
             max_block: inp.max_block,
             fuel,
-            areas: crate::scroll::GridAreas::new(),
         }
     }
 
@@ -690,16 +702,34 @@ impl Container {
         self.items.get(index)?.inline
     }
 
+    /// The items that hold an element, by slot, with their inner widths.
+    pub(crate) fn widths(&self) -> impl Iterator<Item = (usize, Au)> + '_ {
+        self.items
+            .iter()
+            .filter_map(|it| Some((it.slot, it.inline?.content_inline)))
+    }
+
+    /// The items that were laid out before and are known by themselves, if all are.
+    pub(crate) fn known(&self, items: &[Content], owner: NodeId, relay: &Relay) -> Vec<Kid> {
+        let kids: Option<Vec<Kid>> = self
+            .widths()
+            .map(|(slot, width)| {
+                let who = match items.get(slot)? {
+                    Content::Block(node) => Who::Element(*node),
+                    _ => Who::Text(owner, slot),
+                };
+                let natural = relay.natural(who, width)?;
+                Some(Kid { slot, natural })
+            })
+            .collect();
+        kids.unwrap_or_default()
+    }
+
     /// Row sizing, alignment and positioning. Called from the container's `Exit`.
     ///
-    /// Returns the container's content-box block size and the item fragments in
+    /// Returns the container's content-box block size and the items in
     /// order-modified order.
-    pub(crate) fn finish(
-        &mut self,
-        tree: &mut FragmentTree,
-        kids: &[Kid],
-        origin: (Au, Au),
-    ) -> (Au, Vec<FragmentId>) {
+    pub(crate) fn finish(&mut self, kids: &[Kid], origin: (Au, Au)) -> (Au, Vec<Placed>) {
         let (origin_inline, origin_block) = origin;
         let mut kid_of: Vec<Option<usize>> = vec![None; self.slot_item.len()];
         for (i, k) in kids.iter().enumerate() {
@@ -728,12 +758,10 @@ impl Container {
                     .flatten()
                     .and_then(|k| kids.get(k));
                 let (natural, margins) = kid.map_or((Au(0), Au(0)), |k| {
-                    (tree.get(k.fragment).map_or(Au(0), |f| f.size.block), {
-                        let (above, below) = k.margin_block;
-                        above + below
-                    })
+                    let (above, below) = k.natural.margin;
+                    (k.natural.height, above + below)
                 });
-                let bp = kid.map_or(Au(0), |k| k.border_padding_block);
+                let bp = kid.map_or(Au(0), |k| k.natural.border_padding);
                 let adj = |v: Au| {
                     if it.style.border_box {
                         floor0(v).max(bp)
@@ -860,8 +888,8 @@ impl Container {
                 continue;
             };
             let (top, space) = area(&row_pos, &row_size, it.row.0, it.row.1);
-            let natural = tree.get(kid.fragment).map_or(Au(0), |f| f.size.block);
-            let bp = kid.border_padding_block;
+            let natural = kid.natural.height;
+            let bp = kid.natural.border_padding;
             let adj = |v: Au| {
                 if it.style.border_box {
                     floor0(v).max(bp)
@@ -869,7 +897,7 @@ impl Container {
                     floor0(v) + bp
                 }
             };
-            let (ma, mb) = kid.margin_block;
+            let (ma, mb) = kid.natural.margin;
             let (auto_a, auto_b) = it.style.margin_auto_block;
             let stretchable = matches!(it.style.align.value, Align::Normal | Align::Stretch)
                 && !auto_a
@@ -892,22 +920,26 @@ impl Container {
             block = block.max(bp);
             let (offset, _, _) =
                 align_in_area(space, block, (ma, mb), (auto_a, auto_b), it.style.align);
-            if let Some(f) = tree.get_mut(kid.fragment) {
-                f.size.block = block;
-                f.inline_offset = origin_inline + it.x;
-                f.block_offset = origin_block + top + offset;
-            }
-            order.push(kid.fragment);
             let (start, width) = area(&self.col_pos, &self.col_size, it.col.0, it.col.1);
-            self.areas.insert(
-                kid.fragment,
-                crate::scroll::Area {
+            order.push(Placed {
+                slot: kid.slot,
+                at: (origin_inline + it.x, origin_block + top + offset),
+                block,
+                stated: Stated {
+                    height: block - bp,
+                    definite: match &it.style.height {
+                        SizeKind::Len(l) => resolve(l, Some(space)).is_some(),
+                        SizeKind::Auto => stretchable,
+                        _ => false,
+                    },
+                },
+                area: crate::scroll::Area {
                     left: origin_inline + start,
                     top: origin_block + top,
                     right: origin_inline + start + width,
                     bottom: origin_block + top + space,
                 },
-            );
+            });
         }
         (height, order)
     }

@@ -25,11 +25,8 @@
 //! - **Writing modes and `direction`.** Horizontal-tb, left to right only.
 //! - **Baseline alignment.** `baseline` is treated as `flex-start`; there is no
 //!   font system to take a baseline from before Phase 9.
-//! - **Re-layout after stretching.** An item stretched along the cross axis keeps
-//!   the content layout it had at its hypothetical size. A stretched row item's
-//!   *children* are not re-laid out against the new height (so percentage heights
-//!   and nested stretching inside it see the old one), and in a wrapping column a
-//!   stretched item's content keeps its fit-content width.
+//! - **Re-layout in a wrapping column.** A stretched item's content keeps its
+//!   fit-content width. (Heights are another matter: see [`crate::relay`].)
 //! - **Percentage heights** resolve only against a container with a definite
 //!   `height`; otherwise they behave as `auto`.
 //! - **Static position** of an absolutely positioned child is the content-box
@@ -66,6 +63,7 @@ use crate::block::{
 };
 use crate::fragment::{FragmentId, FragmentTree};
 use crate::geom::au;
+use crate::relay::{Had, Natural, Relay, Stated, Who};
 
 /// Flex factors are held in 16.16 fixed point.
 const SCALE: i64 = 65_536;
@@ -262,6 +260,7 @@ impl Item {
     }
 }
 
+#[derive(Clone)]
 struct Cont {
     row: bool,
     main_rev: bool,
@@ -274,6 +273,8 @@ struct Cont {
     cross_gap: Au,
     inner_inline: Au,
     def_h: Option<Au>,
+    /// The element whose container this is, for the names of its items of text.
+    owner: NodeId,
     min_h: Au,
     max_h: Option<Au>,
     text: crate::text::TextStyle,
@@ -363,7 +364,13 @@ fn clamp_au(value: Au, min: Au, max: Option<Au>) -> Au {
 }
 
 impl Cont {
-    fn read(style: &ComputedValues, inner_inline: Au, basis: Option<Au>) -> Self {
+    fn read(
+        owner: NodeId,
+        style: &ComputedValues,
+        inner_inline: Au,
+        basis: Option<Au>,
+        stated: Option<Au>,
+    ) -> Self {
         let dir = style.clone_flex_direction();
         let row = matches!(dir, Direction::Row | Direction::RowReverse);
         let main_rev = matches!(dir, Direction::RowReverse | Direction::ColumnReverse);
@@ -374,7 +381,8 @@ impl Cont {
         let edges = resolve_edges(style, inner_inline);
         let bp_b = edges.border.block_sum() + edges.padding.block_sum();
         let border_box = style.clone_box_sizing() == BoxSizing::BorderBox;
-        let def_h = size_of(&style.clone_height(), basis).map(|h| inner(border_box, h, bp_b));
+        let def_h = stated
+            .or_else(|| size_of(&style.clone_height(), basis).map(|h| inner(border_box, h, bp_b)));
         let min_h =
             size_of(&style.clone_min_height(), basis).map_or(Au(0), |h| inner(border_box, h, bp_b));
         let max_h = max_of(&style.clone_max_height(), basis).map(|h| inner(border_box, h, bp_b));
@@ -405,6 +413,7 @@ impl Cont {
             cross_gap,
             inner_inline,
             def_h,
+            owner,
             min_h,
             max_h,
             text: crate::text::TextStyle::of(style),
@@ -421,6 +430,39 @@ impl Cont {
 
     fn x(&self) -> usize {
         1 - self.m()
+    }
+
+    /// The name and inner width of the item in a slot, unless it is out of the flow.
+    fn name(&self, slot: usize) -> Option<(Who, Au)> {
+        let it = self.items.get(slot).filter(|it| !it.absolute)?;
+        let who = it.node.map_or(Who::Text(self.owner, slot), Who::Element);
+        Some((who, if self.row { it.main } else { it.cross }))
+    }
+
+    /// The inner height an item was given, once [`place`] has run.
+    fn stated(&self, it: &Item) -> Option<Stated> {
+        if it.absolute {
+            return None;
+        }
+        let ax = it.ax[1];
+        Some(if self.row {
+            Stated {
+                height: it.cross,
+                definite: ax.size.is_some() || (it.align == Al::Stretch && ax.auto_margins() == 0),
+            }
+        } else {
+            Stated {
+                height: it.main,
+                // The flexed size, where there was something definite to share.
+                definite: self.def_h.is_some() || ax.size.is_some(),
+            }
+        })
+    }
+
+    fn given(&self) -> impl Iterator<Item = (NodeId, Stated)> + '_ {
+        self.items
+            .iter()
+            .filter_map(|it| Some((it.node?, self.stated(it)?)))
     }
 }
 
@@ -562,6 +604,7 @@ impl FlexState {
     ///
     /// Returns `None` when `node` is not a flex container. The returned contents
     /// are in document order, one per item, so a slot index is an item index.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn begin(
         &mut self,
         dom: px_css::view::Dom<'_>,
@@ -570,12 +613,14 @@ impl FlexState {
         node: NodeId,
         content_inline: Au,
         basis: Option<Au>,
+        stated: Option<Au>,
+        relay: &mut Relay,
     ) -> Option<Vec<Content>> {
         let style = computed_style(dom, node)?;
         if !is_flex_container(&style) {
             return None;
         }
-        let mut cont = Cont::read(&style, content_inline, basis);
+        let mut cont = Cont::read(node, &style, content_inline, basis, stated);
         let mut contents: Vec<Content> = Vec::new();
 
         fn flush(run: &mut String, contents: &mut Vec<Content>, cont: &mut Cont) {
@@ -654,6 +699,21 @@ impl FlexState {
                 }
             }
         }
+        // Laid out before, by themselves: what they will be given is known.
+        let heights: Vec<Option<Au>> = (0..cont.items.len())
+            .map(|i| {
+                let (who, width) = cont.name(i)?;
+                relay.natural(who, width).map(|n| n.height)
+            })
+            .collect();
+        let known = |i: &usize| heights.get(*i).is_some_and(Option::is_some);
+        if !cont.flow.is_empty() && cont.flow.iter().all(known) {
+            let mut sized = cont.clone();
+            place(&mut sized, &heights);
+            for (node, stated) in sized.given() {
+                relay.state(node, stated);
+            }
+        }
         self.containers.insert(fragment, cont);
         Some(contents)
     }
@@ -662,23 +722,104 @@ impl FlexState {
     ///
     /// `slots` are the container's content slots (item `i` is slot `i`); `origin`
     /// is the content box's offset inside the border box. Returns the used inner
-    /// block size and the container's children in layout order.
+    /// block size and the container's children in layout order; or the slots of the
+    /// items that have to be laid out again first, with what they are to be told.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn finish(
         &mut self,
         tree: &mut FragmentTree,
         fragment: FragmentId,
         slots: &[Option<FragmentId>],
         origin: (Au, Au),
-    ) -> Option<(Au, Vec<FragmentId>)> {
+        relay: &mut Relay,
+        had: &dyn Fn(FragmentId, Au) -> Option<Had>,
+        style: &dyn Fn(NodeId) -> Option<style::servo_arc::Arc<ComputedValues>>,
+    ) -> Option<Finished> {
         let mut cont = self.containers.remove(&fragment)?;
-        let content = place(&mut cont, tree, slots, origin);
+        let mut heights: Vec<Option<Au>> = Vec::new();
+        for (i, it) in cont.items.iter().enumerate() {
+            let laid = slots.get(i).copied().flatten();
+            let height = laid.and_then(|f| tree.get(f)).map(|f| f.size.block);
+            heights.push(height.map(|height| {
+                let Some((who, width)) = cont.name(i) else {
+                    return height;
+                };
+                if laid.and_then(|f| had(f, height)).is_some_and(|h| h.again) {
+                    // It is as tall as it was told to be.
+                    return relay.natural(who, width).map_or(height, |n| n.height);
+                }
+                let natural = Natural {
+                    height,
+                    margin: (Au(0), Au(0)),
+                    border_padding: it.ax[1].bp,
+                };
+                relay.note(who, width, natural);
+                height
+            }));
+        }
+        let before = cont.clone();
+        let (content, spots) = place(&mut cont, &heights);
+
+        let mut again = Vec::new();
+        for (slot, it) in cont.items.iter().enumerate() {
+            let (Some(node), Some(stated), Some(laid)) =
+                (it.node, cont.stated(it), slots.get(slot).copied().flatten())
+            else {
+                continue;
+            };
+            let height = heights.get(slot).copied().flatten().unwrap_or(Au(0));
+            let Some(had) = had(laid, height).filter(|h| !h.again) else {
+                continue;
+            };
+            if style(node).is_some_and(|s| relay.needed(node, &s, had, stated)) {
+                relay.state(node, stated);
+                again.push((slot, node));
+            }
+        }
+        if !again.is_empty() {
+            self.containers.insert(fragment, before);
+            return Some(Finished::Again(again));
+        }
+
+        for (i, spot) in spots.iter().enumerate() {
+            let (Some(spot), Some(frag)) = (
+                spot,
+                slots
+                    .get(i)
+                    .copied()
+                    .flatten()
+                    .and_then(|f| tree.get_mut(f)),
+            ) else {
+                continue;
+            };
+            frag.inline_offset = origin.0 + spot.at.0;
+            frag.block_offset = origin.1 + spot.at.1;
+            if let Some((w, h)) = spot.size {
+                frag.size.inline = w;
+                frag.size.block = h;
+            }
+        }
         let kids = cont
             .ordered
             .iter()
             .filter_map(|&i| slots.get(i).copied().flatten())
             .collect();
-        Some((content, kids))
+        Some(Finished::Done(content, kids))
     }
+}
+
+/// What [`FlexState::finish`] came to.
+pub(crate) enum Finished {
+    Done(Au, Vec<FragmentId>),
+    /// Slots, with the elements in them.
+    Again(Vec<(usize, NodeId)>),
+}
+
+/// Where an item goes: its border box from the content box of its container.
+#[derive(Clone, Copy, Debug)]
+struct Spot {
+    at: (Au, Au),
+    size: Option<(Au, Au)>,
 }
 
 // ---------------------------------------------------------------------------
@@ -923,16 +1064,13 @@ fn column_cross_sizes(cont: &mut Cont) {
 // 9.4 to 9.6: cross sizing and alignment, then positions.
 // ---------------------------------------------------------------------------
 
-fn place(
-    cont: &mut Cont,
-    tree: &mut FragmentTree,
-    slots: &[Option<FragmentId>],
-    origin: (Au, Au),
-) -> Au {
-    let (origin_i, origin_b) = origin;
+/// Size and place the items, whose border boxes are `heights` tall by themselves; one
+/// that has none has no box. Returns the inner block size and where each item goes.
+fn place(cont: &mut Cont, heights: &[Option<Au>]) -> (Au, Vec<Option<Spot>>) {
     let m = cont.m();
     let x = cont.x();
-    let has_box = |i: usize| slots.get(i).copied().flatten().is_some();
+    let has_box = |i: usize| heights.get(i).copied().flatten().is_some();
+    let mut spots: Vec<Option<Spot>> = vec![None; cont.items.len()];
 
     cont.flow.retain(|&i| has_box(i));
     for line in &mut cont.lines {
@@ -943,10 +1081,9 @@ fn place(
     // Content sizes, from the laid-out items.
     let flow = cont.flow.clone();
     for &i in &flow {
-        let Some(frag) = slots.get(i).copied().flatten().and_then(|f| tree.get(f)) else {
+        let Some(content_h) = heights.get(i).copied().flatten() else {
             continue;
         };
-        let content_h = frag.size.block;
         let Some(it) = cont.items.get_mut(i) else {
             continue;
         };
@@ -1154,16 +1291,11 @@ fn place(
             } else {
                 (it.cross + it.ax[0].bp, it.main + it.ax[1].bp)
             };
-            if let Some(frag) = slots
-                .get(i)
-                .copied()
-                .flatten()
-                .and_then(|f| tree.get_mut(f))
-            {
-                frag.inline_offset = origin_i + from_raw(at_x);
-                frag.block_offset = origin_b + from_raw(at_y);
-                frag.size.inline = w;
-                frag.size.block = h;
+            if let Some(spot) = spots.get_mut(i) {
+                *spot = Some(Spot {
+                    at: (from_raw(at_x), from_raw(at_y)),
+                    size: Some((w, h)),
+                });
             }
         }
         line_pos += lc + cross_gap + line_extra;
@@ -1175,20 +1307,21 @@ fn place(
         if !it.absolute {
             continue;
         }
-        if let Some(frag) = slots
-            .get(i)
-            .copied()
-            .flatten()
-            .and_then(|f| tree.get_mut(f))
-        {
-            frag.inline_offset = origin_i + it.ax[0].margin[0].unwrap_or(Au(0));
-            frag.block_offset = origin_b + it.ax[1].margin[0].unwrap_or(Au(0));
+        if let Some(spot) = spots.get_mut(i) {
+            *spot = Some(Spot {
+                at: (
+                    it.ax[0].margin[0].unwrap_or(Au(0)),
+                    it.ax[1].margin[0].unwrap_or(Au(0)),
+                ),
+                size: None,
+            });
         }
     }
 
-    if cont.row {
+    let size = if cont.row {
         from_raw(cross_total)
     } else {
         main_size
-    }
+    };
+    (size, spots)
 }
