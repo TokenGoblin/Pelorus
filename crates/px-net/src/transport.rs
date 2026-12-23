@@ -40,11 +40,24 @@ use crate::partition::PartitionKey;
 use crate::place::Place;
 use crate::pool::{ConnectionPool, Protocol};
 use crate::save;
+use crate::sock::Mouth;
 use crate::talk::{Here, Line, Out, Tell, Turn, Wire};
 
 /// How long a server may stay silent before the request is given up, and how long
 /// a write or a TLS handshake may take.
 const PATIENCE: Duration = Duration::from_secs(30);
+
+/// How long a server that has begun to say something bit by bit may be quiet.
+const LONG_PATIENCE: Duration = Duration::from_secs(15 * 60);
+
+/// How often a talk looks whether the page has something to say.
+const LISTEN: Duration = Duration::from_millis(15);
+
+/// How long nobody may say anything in one.
+const LONGEST_TALK: Duration = Duration::from_secs(24 * 60 * 60);
+
+/// How long a server may take to close it once the page has said that it is done.
+const GOODBYE: Duration = Duration::from_secs(5);
 
 /// How long one address of a host may take to answer.
 const CONNECT_PATIENCE: Duration = Duration::from_secs(10);
@@ -118,6 +131,17 @@ impl Conn {
         cancel: &Cancel,
         body: &mut dyn FnMut(Vec<u8>) -> Result<(), FetchError>,
     ) -> Result<Turn, FetchError> {
+        self.tell_for(PATIENCE, what, cancel, body)
+    }
+
+    /// The same, with this much patience for the next piece.
+    fn tell_for(
+        &mut self,
+        patience: Duration,
+        what: Tell<'_>,
+        cancel: &Cancel,
+        body: &mut dyn FnMut(Vec<u8>) -> Result<(), FetchError>,
+    ) -> Result<Turn, FetchError> {
         let socket = &self.socket;
         let mut out = |out| match out {
             Out::Send(bytes) => (&mut &*socket).write_all(&bytes).map_err(FetchError::Io),
@@ -126,7 +150,7 @@ impl Conn {
         let mut turn = self.line.tell(what, cancel, &mut out)?;
         let mut buffer = vec![0u8; PIECE];
         while turn == Turn::More {
-            let read = read_some(socket, cancel, &mut buffer)?;
+            let read = read_some(socket, patience, cancel, &mut buffer, &|| false)?;
             let what = match buffer.get(..read) {
                 Some(bytes) if read > 0 => Tell::Came(bytes),
                 _ => Tell::Ended,
@@ -137,11 +161,14 @@ impl Conn {
     }
 }
 
-/// Wait for something to come, as long as it is still wanted.
+/// Wait for something to come, as long as it is still wanted. One that is interrupted fails
+/// as one that has waited too long.
 fn read_some(
     mut socket: &TcpStream,
+    patience: Duration,
     cancel: &Cancel,
     buffer: &mut [u8],
+    interrupted: &dyn Fn() -> bool,
 ) -> Result<usize, FetchError> {
     let since = Instant::now();
     loop {
@@ -151,7 +178,8 @@ fn read_some(
             Err(e) if e.kind() == ErrorKind::Interrupted => {}
             Err(e)
                 if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut)
-                    && since.elapsed() < PATIENCE => {}
+                    && since.elapsed() < patience
+                    && !interrupted() => {}
             Err(e) => return Err(FetchError::Io(e)),
         }
     }
@@ -229,6 +257,17 @@ impl Connections {
         spec: &RequestSpec,
         preload: Option<&PreloadList>,
     ) -> Result<Response, FetchError> {
+        self.request_early(key, spec, preload, None)
+    }
+
+    /// The same, and `early` may have the body of the answer as it comes.
+    pub fn request_early(
+        &self,
+        key: &PartitionKey,
+        spec: &RequestSpec,
+        preload: Option<&PreloadList>,
+        early: Option<&Early<'_>>,
+    ) -> Result<Response, FetchError> {
         let origin = key.origin();
 
         // Before anything is built or connected. A plaintext request to a
@@ -252,7 +291,7 @@ impl Connections {
         let request = build_request(&host, spec, self.keep)?;
 
         let repeatable = matches!(spec.method.as_str(), "GET" | "HEAD" | "OPTIONS");
-        if self.keep && repeatable {
+        if self.keep && repeatable && spec.talk.is_none() {
             // Every kept connection may be dead, but a second dead one in a row
             // means the server is closing them, and the new one below is next.
             let kept = self.pool().take(key, Protocol::Http11);
@@ -261,7 +300,7 @@ impl Connections {
                 if self.place(&conn, key, spec) > spec.nearest {
                     return Err(FetchError::TooNear);
                 }
-                match exchange(&mut conn, &request, spec) {
+                match exchange(&mut conn, &request, spec, early) {
                     Ok((mut response, reusable)) => {
                         response.place = self.place(&conn, key, spec);
                         self.put_back(key, conn, reusable);
@@ -277,13 +316,13 @@ impl Connections {
             }
         }
         let mut conn = self.open(key, spec)?;
-        let (mut response, reusable) = match exchange(&mut conn, &request, spec) {
+        let (mut response, reusable) = match exchange(&mut conn, &request, spec, early) {
             // What reads for us ended before the server said a thing, so it was not this
             // server that ended it: what was read for another page can have. There is
             // another by now, and it is asked once.
             Err(FetchError::Reader(_)) if repeatable && !conn.line.answered() => {
                 conn = self.open(key, spec)?;
-                exchange(&mut conn, &request, spec)?
+                exchange(&mut conn, &request, spec, early)?
             }
             other => other?,
         };
@@ -386,12 +425,17 @@ fn too_large(what: &'static str) -> FetchError {
     FetchError::Protocol(Http1Error::TooLarge { what })
 }
 
+/// Asked of an answer that has begun: where its body is to go piece by piece, if not into
+/// memory.
+pub type Early<'a> = dyn Fn(&ResponseHead) -> Option<Box<dyn Write + Send>> + 'a;
+
 /// Send the request and read the answer. The second part is whether the connection can
 /// carry another.
 fn exchange(
     conn: &mut Conn,
     request: &[u8],
     spec: &RequestSpec,
+    early: Option<&Early<'_>>,
 ) -> Result<(Response, bool), FetchError> {
     let cancel = &spec.cancel;
     cancel.check()?;
@@ -402,12 +446,33 @@ fn exchange(
     let Turn::Head(head) = conn.tell(ask, cancel, &mut |_| Err(strange()))? else {
         return Err(strange());
     };
+    match (&spec.talk, head.status) {
+        (None, 101) => return Err(strange()),
+        (None, _) => {}
+        (Some(mouth), _) => {
+            let mut ear = early.and_then(|e| e(&head)).ok_or_else(strange)?;
+            converse(conn, mouth, cancel, &mut *ear)?;
+            let response = Response {
+                head,
+                body: Vec::new(),
+                taken: true,
+                place: Place::default(),
+            };
+            return Ok((response, false));
+        }
+    }
     let empty = spec.method == "HEAD" || head.framing == Framing::Empty;
     let mut sink = spec
         .take
         .as_ref()
         .filter(|_| !empty)
         .and_then(|take| take.offer(&head));
+    let live = early.filter(|_| !empty && sink.is_none());
+    let mut patience = PATIENCE;
+    if let Some(to) = live.and_then(|early| early(&head)) {
+        sink = Some(to);
+        patience = LONG_PATIENCE;
+    }
     let decode = match &sink {
         Some(_) => save::is_coded(&head),
         // Nobody reads what comes with these, so it need not make sense.
@@ -435,7 +500,9 @@ fn exchange(
         }
         Ok(())
     };
-    let Turn::Done { reusable } = conn.tell(Tell::Body { decode }, cancel, &mut take)? else {
+    let Turn::Done { reusable } =
+        conn.tell_for(patience, Tell::Body { decode }, cancel, &mut take)?
+    else {
         return Err(strange());
     };
     let taken = sink.is_some();
@@ -452,6 +519,51 @@ fn exchange(
         },
         reusable,
     ))
+}
+
+/// Both sides say what they like, until the server closes the connection or nobody wants
+/// it any more.
+fn converse(
+    conn: &mut Conn,
+    mouth: &Mouth,
+    cancel: &Cancel,
+    ear: &mut dyn Write,
+) -> Result<(), FetchError> {
+    let socket = conn.socket.try_clone().map_err(FetchError::Io)?;
+    socket
+        .set_read_timeout(Some(LISTEN))
+        .map_err(FetchError::Io)?;
+    let mut out = |out| match out {
+        Out::Send(bytes) => (&mut &socket).write_all(&bytes).map_err(FetchError::Io),
+        Out::Body(bytes) => ear.write_all(&bytes).map_err(FetchError::Save),
+    };
+    let decode = false;
+    let mut turn = conn.line.tell(Tell::Body { decode }, cancel, &mut out)?;
+    let mut buffer = vec![0u8; PIECE];
+    let mut patience = LONGEST_TALK;
+    while turn == Turn::More {
+        if let Some((request, last)) = mouth.next() {
+            let ask = Tell::Ask {
+                request: &request,
+                bodiless: false,
+            };
+            turn = conn.line.tell(ask, cancel, &mut out)?;
+            if last {
+                patience = GOODBYE;
+            }
+            continue;
+        }
+        let what = match read_some(&socket, patience, cancel, &mut buffer, &|| {
+            !mouth.is_empty()
+        }) {
+            Ok(0) => Tell::Ended,
+            Ok(read) => Tell::Came(buffer.get(..read).unwrap_or_default()),
+            Err(FetchError::Io(_)) if !mouth.is_empty() => continue,
+            Err(e) => return Err(e),
+        };
+        turn = conn.line.tell(what, cancel, &mut out)?;
+    }
+    Ok(())
 }
 
 fn is_redirect(head: &ResponseHead) -> bool {

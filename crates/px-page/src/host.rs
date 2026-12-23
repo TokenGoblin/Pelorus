@@ -156,6 +156,9 @@ impl Host {
                 change,
                 by,
             } => on(page, &mut |v| v.kept(store, change.clone(), by.as_str())),
+            ToPage::Broadcast { page, name, data } => on(page, &mut |v| {
+                v.broadcast(name.as_str(), data.as_slice());
+            }),
             ToPage::HadItsTurn { page, store } => on(page, &mut |v| v.had_its_turn(store)),
             ToPage::Sleep { page, asleep } => on(page, &mut |v| v.sleep(asleep)),
             ToPage::Input { page, input } => on(page, &mut |v| v.input(input.clone())),

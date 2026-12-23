@@ -26,10 +26,13 @@
 //! parallel connection. `crates/px-net/tests/connections.rs` asserts it by
 //! watching what the process actually opens.
 
+use std::sync::Arc;
+
 use crate::http1::{Http1Error, ResponseHead};
 use crate::partition::PartitionKey;
 use crate::place::Place;
 use crate::save::Take;
+use crate::sock::Mouth;
 use crate::transport::{Cancel, Connections};
 
 /// What can go wrong fetching a resource.
@@ -165,6 +168,8 @@ pub struct RequestSpec {
     pub cancel: Cancel,
     /// Who may take the body of a good answer as it arrives.
     pub take: Option<Take>,
+    /// What is said on the connection once the server has agreed to talk.
+    pub talk: Option<Arc<Mouth>>,
     /// The nearest place it may go to.
     pub nearest: Place,
     /// Test-only: connect here instead of resolving the key's host. Lets a
@@ -184,6 +189,7 @@ impl RequestSpec {
             body: Vec::new(),
             cancel: Cancel::default(),
             take: None,
+            talk: None,
             nearest: Place::Computer,
             #[cfg(feature = "testing")]
             connect_to: None,
@@ -263,7 +269,9 @@ pub(crate) fn build_request(
     request.extend_from_slice(b" HTTP/1.1\r\nHost: ");
     request.extend_from_slice(host.as_bytes());
     request.extend_from_slice(b"\r\n");
-    if !keep {
+    if spec.talk.is_some() {
+        request.extend_from_slice(b"Connection: Upgrade\r\n");
+    } else if !keep {
         request.extend_from_slice(b"Connection: close\r\n");
     }
     for (name, value) in &spec.headers {

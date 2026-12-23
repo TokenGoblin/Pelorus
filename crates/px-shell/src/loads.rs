@@ -10,12 +10,12 @@
 //! Giving a load up is [`px_net::transport::Cancel`]: the thread stops at its next
 //! look, and whatever it still says is about a number nobody is waiting for.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::Duration;
 
-use px_ipc::page::{Head, Need, NeedId};
+use px_ipc::page::{Head, Need, NeedId, Word};
 use px_net::browse::{Ask, Source};
 use px_net::transport::Cancel;
 use px_store::downloads::Part;
@@ -36,6 +36,12 @@ pub enum Step {
         /// What there is to say of it, when a script asked for it.
         head: Option<Box<Head>>,
         bytes: Option<Vec<u8>>,
+    },
+    /// An answer that goes on has begun, or there is more of it. [`Step::Got`] ends it.
+    Goes {
+        need: NeedId,
+        head: Option<Box<Head>>,
+        bytes: Vec<u8>,
     },
     /// The cookies its scripts may see now.
     Cookies(String),
@@ -77,6 +83,8 @@ struct Open {
     cancel: Cancel,
     /// How many things are on their way to its page.
     fetching: usize,
+    /// Those of them that go on, which nobody waits for.
+    live: HashSet<NeedId>,
 }
 
 impl Loads {
@@ -128,6 +136,7 @@ impl Loads {
             wants,
             cancel: cancel.clone(),
             fetching: 0,
+            live: HashSet::new(),
         };
         self.open.insert(id, open);
         let (net, out) = (Arc::clone(&self.net), self.out.clone());
@@ -179,6 +188,14 @@ impl Loads {
         }
     }
 
+    /// The page of load `id` says something to a server that it talks with.
+    pub fn say(&mut self, id: u64, need: NeedId, said: (Word, bool, Vec<u8>)) {
+        if let Some(l) = self.open.get(&id) {
+            // An error here means that the load is over.
+            let _ = l.wants.send(Want::Say(need, said));
+        }
+    }
+
     /// Set a cookie as a script of the page of load `id` did.
     pub fn set_cookie(&mut self, id: u64, cookie: String) {
         if let Some(l) = self.open.get(&id) {
@@ -211,13 +228,25 @@ impl Loads {
         self.open.values().any(|l| l.fetching > 0)
     }
 
+    /// Whether a page listens to something that goes on.
+    #[must_use]
+    pub fn is_listening(&self) -> bool {
+        self.open.values().any(|l| !l.live.is_empty())
+    }
+
     /// What has arrived, oldest first.
     pub fn finished(&mut self) -> Vec<(u64, Step)> {
         let all: Vec<_> = self.back.try_iter().collect();
         for (id, step) in &all {
-            if let (Step::Got { .. }, Some(l)) = (step, self.open.get_mut(id)) {
-                l.fetching = l.fetching.saturating_sub(1);
-            }
+            let Some(l) = self.open.get_mut(id) else {
+                continue;
+            };
+            let less = match step {
+                Step::Got { need, .. } => !l.live.remove(need),
+                Step::Goes { need, head, .. } => head.is_some() && l.live.insert(*need),
+                _ => false,
+            };
+            l.fetching = l.fetching.saturating_sub(usize::from(less));
         }
         all
     }

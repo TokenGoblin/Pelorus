@@ -88,6 +88,10 @@ pub(crate) enum Thing {
     Blob(Box<super::blob::Blob>),
     Form(Vec<super::form_data::Entry>),
     Xhr(Box<super::xhr::Xhr>),
+    Feed(Box<super::feed::Feed>),
+    Socket(Box<super::socket::Socket>),
+    /// A `BroadcastChannel`, by its name.
+    Broadcast(String),
     /// The other side of one, which is there for as long as it is.
     Upload,
     Reader(Box<super::blob::Reader>),
@@ -119,6 +123,10 @@ pub(crate) enum Thing {
     Gradient(Rc<RefCell<super::canvas::Gradient>>),
     Pattern(Rc<RefCell<super::canvas::Pattern>>),
     Pixels(super::canvas::Pixels),
+    /// A `DataTransfer`, the list of what is in it, and one of that.
+    Transfer(Box<super::transfer::Transfer>),
+    Carried(Key),
+    Carries(super::transfer::Carries),
     Lettering(Box<super::canvas::Lettering>),
 }
 
@@ -130,6 +138,9 @@ impl Thing {
             Thing::Signal { .. } => "AbortSignal",
             Thing::Media(_) => "MediaQueryList",
             Thing::Range(_) => "Range",
+            Thing::Feed(_) => "EventSource",
+            Thing::Socket(_) => "WebSocket",
+            Thing::Broadcast(_) => "BroadcastChannel",
             Thing::Effect(_) => "KeyframeEffect",
             Thing::Timed(t) => t.interface(),
             Thing::Attr { .. } => "Attr",
@@ -155,6 +166,7 @@ impl Thing {
                 | Thing::Watcher(_)
                 | Thing::Face(_)
                 | Thing::Playing(_)
+                | Thing::Transfer(_)
         )
     }
 }

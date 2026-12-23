@@ -22,6 +22,7 @@
 #[rustfmt::skip]
 pub(crate) mod boa;
 mod blob;
+mod broadcast;
 mod canvas;
 mod character;
 mod clone;
@@ -31,6 +32,7 @@ mod custom;
 mod document;
 mod element;
 pub(crate) mod events;
+mod feed;
 mod fetch;
 mod fonts;
 mod form_data;
@@ -58,12 +60,14 @@ mod selection;
 mod shadow;
 mod sheets;
 mod sight;
+mod socket;
 mod storage;
 mod style;
 mod subtle;
 mod svg;
 mod things;
 mod timing;
+mod transfer;
 mod url;
 mod validity;
 mod walk;
@@ -101,6 +105,7 @@ pub use play::{Animated, Keyframe};
 pub(crate) use scripts::close;
 pub use scripts::{ScriptKind, Target, kind_of_script};
 pub use sheets::{Edit, SheetOf, SheetText};
+pub use socket::Word;
 pub use storage::Stores;
 
 /// What a member answers.
@@ -138,6 +143,7 @@ pub(crate) enum Kind {
     Dataset,
     Images,
     Embeds,
+    Anchors,
     Links,
     Forms,
     Scripts,
@@ -183,6 +189,10 @@ pub(crate) enum Kind {
     /// What a script keeps of an element of its own, and the states that is in.
     Internals,
     States,
+    /// The times that a video has, which are none, why it cannot be played, and no files.
+    Times,
+    NotPlayed,
+    NoFiles,
 }
 
 const KINDS: &[Kind] = &[
@@ -205,6 +215,7 @@ const KINDS: &[Kind] = &[
     Kind::Dataset,
     Kind::Images,
     Kind::Embeds,
+    Kind::Anchors,
     Kind::Links,
     Kind::Forms,
     Kind::Scripts,
@@ -244,6 +255,9 @@ const KINDS: &[Kind] = &[
     Kind::Drawing,
     Kind::Internals,
     Kind::States,
+    Kind::Times,
+    Kind::NotPlayed,
+    Kind::NoFiles,
 ];
 
 /// The attributes that are lists of words, and the kinds of their lists.
@@ -535,9 +549,28 @@ pub enum Ask {
     },
     /// Get something for a script, which waits for [`crate::Host::answered`].
     Fetch(Box<Asked>),
+    /// Tell the other pages of the site ([`crate::Host::broadcast`]).
+    Broadcast {
+        name: String,
+        data: Vec<u8>,
+    },
     /// It does not any more.
     Forget {
         id: u32,
+    },
+    /// Open a `WebSocket`. [`crate::Host::answered`] tells it that the server agrees, and
+    /// [`crate::Host::more`] what it says.
+    Talk {
+        id: u32,
+        address: String,
+        /// What it would talk about, with commas between.
+        protocols: String,
+    },
+    /// Say this on one, whole.
+    Say {
+        id: u32,
+        word: socket::Word,
+        bytes: Vec<u8>,
     },
     /// Keep this where all pages of the site have it, and say when it has had its turn
     /// ([`crate::Host::had_its_turn`]).
@@ -613,6 +646,10 @@ enum Due {
     Observers,
     /// Tell what waits at a port.
     Port(Key),
+    /// A talk was given up before it began.
+    Unopened(Key),
+    /// What was said in one has had its time to go.
+    Said(Key),
     /// Tell an element that script gave its meaning.
     React(NodeId, custom::Reaction),
     /// Tell of what the page has timed.
@@ -716,6 +753,10 @@ pub(crate) struct Page {
     pub json: (u64, u64),
     /// The objects of what has something to tell script, by it.
     busy: HashMap<Key, u64>,
+    /// The open `BroadcastChannel`s, oldest first.
+    channels: Vec<Key>,
+    /// What has been said on them and was not told yet, and to which.
+    broadcast: std::collections::VecDeque<(Key, Rc<[u8]>)>,
     /// Those that had, oldest first.
     rested: std::collections::VecDeque<Key>,
     pub now_ms: Rc<dyn Fn() -> f64>,
@@ -825,6 +866,8 @@ impl Page {
             next_fetch: 0,
             json: (0, 0),
             busy: HashMap::new(),
+            channels: Vec::new(),
+            broadcast: std::collections::VecDeque::new(),
             rested: std::collections::VecDeque::new(),
             now_ms,
             shared: Rc::downgrade(shared),
@@ -1008,7 +1051,13 @@ impl ScriptHost for Page {
                 self.events.forget(x.upload);
                 self.things.remove(x.upload);
             }
-            Some(Thing::Reader(_) | Thing::Playing(_)) => self.events.forget((index, g)),
+            Some(
+                Thing::Reader(_)
+                | Thing::Playing(_)
+                | Thing::Feed(_)
+                | Thing::Socket(_)
+                | Thing::Broadcast(_),
+            ) => self.events.forget((index, g)),
             Some(Thing::Css(part)) => self.let_go_of_part(part),
             _ => {}
         }
@@ -1052,6 +1101,13 @@ impl ScriptHost for Page {
                     Due::Script(node) => scripts::inserted(ctx, page, node)?,
                     Due::Observers => crate::runtime::notify_soon(page),
                     Due::Port(at) => ports::deliver(ctx, page, at),
+                    Due::Unopened(at) => crate::runtime::as_a_task(ctx, page, move |ctx, page| {
+                        socket::ended(ctx, page, at)
+                    }),
+                    Due::Said(at) => crate::runtime::as_a_task(ctx, page, move |_, page| {
+                        socket::went(page, at);
+                        Ok(())
+                    }),
                     Due::React(node, what) => custom::react(ctx, page, node, what),
                     Due::Timings => crate::runtime::as_a_task(ctx, page, timing::tell),
                 }
@@ -1388,6 +1444,15 @@ impl ScriptHost for Page {
         this: H<host::MathMLElement>,
     ) -> JsResult<()> {
         html::focus(ctx, page, key(this), false)
+    }
+
+    fn datatransferitem_getasstring(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::DataTransferItem>,
+        callback: Option<rt::Callback<host::FunctionStringCallback>>,
+    ) -> JsResult<()> {
+        transfer::tell(ctx, page, this, callback)
     }
 
     fn htmlcanvaselement_getcontext(
@@ -3070,6 +3135,41 @@ impl ScriptHost for Page {
         this: H<host::Response>,
     ) -> JsResult<H<host::Response>> {
         fetch::cloned(ctx, page, this)
+    }
+
+    fn eventsource_construct(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        address: String,
+        init: host::EventSourceInit,
+    ) -> JsResult<H<host::EventSource>> {
+        feed::construct(ctx, page, &address, &init)
+    }
+
+    fn broadcastchannel_construct(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        name: String,
+    ) -> JsResult<H<host::BroadcastChannel>> {
+        broadcast::construct(ctx, page, name)
+    }
+
+    fn broadcastchannel_postmessage(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::BroadcastChannel>,
+        message: JsValue,
+    ) -> JsResult<()> {
+        broadcast::post(ctx, page, this, &message)
+    }
+
+    fn websocket_construct(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        address: String,
+        protocols: JsValue,
+    ) -> JsResult<H<host::WebSocket>> {
+        socket::construct(ctx, page, &address, &protocols)
     }
 
     fn response_construct(

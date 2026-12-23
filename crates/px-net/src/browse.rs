@@ -38,6 +38,7 @@ use crate::fetch::FetchError;
 use px_block::known::Known;
 
 use crate::hsts::PreloadList;
+use crate::live::Live;
 use crate::psl::PublicSuffixList;
 use crate::save::Taker;
 pub use crate::secure::RedirectMode;
@@ -45,6 +46,7 @@ use crate::secure::{
     Destination, DocumentFacts, FetchContext, FetchOutcome, Keep, SecureFetcher, State,
     ViolationKind,
 };
+use crate::sock::Mouth;
 use crate::talk::{Here, Wire};
 use crate::transport::{Cancel, Connections};
 pub use px_websec::reference::resolve;
@@ -563,6 +565,8 @@ pub struct ScriptFetch<'a> {
     pub mode: RequestMode,
     pub credentials: CredentialsMode,
     pub redirect: RedirectMode,
+    /// Who reads an answer that goes on while it comes.
+    pub live: Option<Arc<dyn Live>>,
     pub referrer: Referrer,
     pub referrer_policy: Option<ReferrerPolicy>,
     pub integrity: &'a str,
@@ -593,6 +597,8 @@ pub struct Fetched {
     pub redirected: bool,
     pub headers: Vec<px_websec::cors::Header>,
     pub body: Vec<u8>,
+    /// It went to [`ScriptFetch::live`] as it came.
+    pub went: bool,
 }
 
 impl Fetched {
@@ -604,6 +610,7 @@ impl Fetched {
             redirected: false,
             headers: Vec::new(),
             body: Vec::new(),
+            went: false,
         }
     }
 }
@@ -882,6 +889,7 @@ impl Loader<'_> {
         ctx.redirect = ask.redirect;
         ctx.integrity = (!ask.integrity.is_empty()).then(|| ask.integrity.to_string());
         ctx.cancel = Some(cancel.clone());
+        ctx.live.clone_from(&ask.live);
         let quiet = |h: &px_websec::cors::Header| {
             px_websec::cors::is_safelisted_request_header(&h.name, &h.value)
         };
@@ -913,7 +921,40 @@ impl Loader<'_> {
             redirected,
             body: resp.script_body().unwrap_or_default().to_vec(),
             headers: resp.headers,
+            went: out.taken,
         })
+    }
+
+    /// Talk with the server at `url`, a `ws` or `wss` address, about one of `protocols`:
+    /// what `mouth` has is sent, and what comes goes to `ear`, from the beginning until one
+    /// of them is done. The document's policy decides, as for anything it asks for.
+    pub fn talk(
+        &self,
+        url: &str,
+        protocols: &str,
+        mouth: &Arc<Mouth>,
+        ear: Arc<dyn Live>,
+        cancel: &Cancel,
+    ) -> Result<(), LoadError> {
+        let doc = self.document.as_ref().ok_or(LoadError::BadAddress)?;
+        let ctx = doc
+            .facts
+            .is_some()
+            .then(|| doc.context(Destination::WebSocket));
+        let mut ctx = ctx.flatten().ok_or(LoadError::BadAddress)?;
+        let url = match (url.strip_prefix("ws://"), url.strip_prefix("wss://")) {
+            (Some(rest), _) => format!("http://{rest}"),
+            (_, Some(rest)) => format!("https://{rest}"),
+            _ => return Err(LoadError::BadAddress),
+        };
+        ctx.request_referrer_policy = Some(ReferrerPolicy::NoReferrer);
+        ctx.credentials = CredentialsMode::Include;
+        ctx.redirect = RedirectMode::Error;
+        ctx.cancel = Some(cancel.clone());
+        ctx.live = Some(ear);
+        ctx.talk = Some((Arc::clone(mouth), protocols.to_owned()));
+        let out = self.fetcher.fetch(&ctx, &url);
+        if out.taken { Ok(()) } else { Err(failure(out)) }
     }
 
     /// The document's base URL when its first `<base href>` says `href` (HTML

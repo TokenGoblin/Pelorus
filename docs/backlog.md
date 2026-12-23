@@ -2005,6 +2005,8 @@ ones that sites miss most first:
 - **What sites keep by script is gone when the window closes** (ADR 062), also where the
   reader has cookies kept. For the owner: should the one switch cover both? Its wording
   speaks of cookies only.
+- A `BroadcastChannel` reaches the open pages that share what the site keeps; one that is
+  put aside does not hear it later. There are no workers.
 - `indexedDB`, `navigator.storage` and the Cache API are not there. A lone surrogate in a
   name or a value becomes U+FFFD.
 - **`Intl` is in English only** (ADR 066), has no `Segmenter` and no `DurationFormat`, and
@@ -2013,10 +2015,13 @@ ones that sites miss most first:
   that is not in the page is only asked whether it is empty.
 - `performance` says nothing of what was fetched, nor when anything was drawn. A
   `FontFace` that script makes says it has loaded before it is here.
-- **Answers are not read while they arrive** (ADR 060): no `ReadableStream`, no
-  `EventSource`, no `WebSocket`, and progress is told once. An
+- **Answers that go on** (ADR 073) are those that say so by their type or by `no-store`,
+  and only for `fetch` and `EventSource`: an `XMLHttpRequest` is told of its progress once,
+  and a packed answer is read whole. A `WebSocket` (ADR 074) has no compression. An
   address from `URL.createObjectURL` cannot be saved to a file or opened in a tab or a
   frame; `keepalive`, and what `sendBeacon` says, ends with its page.
+- A paste is told to the page with its text (`DataTransfer`); a copy and a cut are not, so
+  what the reader copies is what is selected. `<input type=file>` has no files yet.
 - **A page cannot put text on the clipboard** (`navigator.clipboard`, `execCommand('copy')`),
   so a "copy the code" button says that it failed. A press could allow it once, as Ctrl+C
   does (`Grants::copy`), but a page may then swap what the reader meant to copy: it needs a

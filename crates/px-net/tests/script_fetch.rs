@@ -13,8 +13,9 @@ use px_net::browse::{
     WebSession,
 };
 use px_net::fetch::FetchError;
+use px_net::live::{Begun, Live};
 use px_net::transport::Cancel;
-use px_websec::cors::{CredentialsMode, Header, RequestMode};
+use px_websec::cors::{CredentialsMode, Header, RequestMode, Tainting};
 
 #[path = "reader/mod.rs"]
 mod reader;
@@ -55,10 +56,14 @@ fn serve(routes: &'static [(&str, &str, &str)]) -> (SocketAddr, Log) {
                 } else {
                     ""
                 };
-                let answer = format!(
-                    "HTTP/1.1 {head}{allows}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                    body.len()
-                );
+                // News has no length.
+                let length = if path.ends_with("news") {
+                    String::new()
+                } else {
+                    format!("Content-Length: {}\r\n", body.len())
+                };
+                let answer =
+                    format!("HTTP/1.1 {head}{allows}{length}Connection: close\r\n\r\n{body}",);
                 let _ = s.write_all(answer.as_bytes());
             });
         }
@@ -98,6 +103,16 @@ const ROUTES: &[(&str, &str, &str)] = &[
         "200 OK\r\nAccess-Control-Allow-Origin: http://site.test\r\n",
         "done",
     ),
+    (
+        "/news",
+        "200 OK\r\nContent-Type: text/event-stream\r\nX-Own: 1\r\nSet-Cookie: n=1\r\n",
+        "data: 1\n\n",
+    ),
+    (
+        "/shared-news",
+        "200 OK\r\nContent-Type: text/event-stream\r\nX-Own: 1\r\nAccess-Control-Allow-Origin: *\r\n",
+        "data: 2\n\n",
+    ),
     ("/moved", "302 Found\r\nLocation: /data\r\n", ""),
 ];
 
@@ -112,6 +127,7 @@ fn ask(url: &str) -> ScriptFetch<'_> {
         redirect: RedirectMode::Follow,
         referrer: Referrer::Document,
         referrer_policy: None,
+        live: None,
         integrity: "",
         watched: false,
         cache: CacheMode::Default,
@@ -423,4 +439,79 @@ fn a_page_reaches_nothing_nearer_than_where_it_came_from() {
         )
         .unwrap();
     assert_eq!(other.seen, Seen::Shared);
+}
+
+/// Who began, and what they said.
+#[derive(Default)]
+struct Told(Arc<Mutex<(Vec<Begun>, Vec<u8>)>>);
+
+struct Ear(Arc<Mutex<(Vec<Begun>, Vec<u8>)>>);
+
+impl Live for Told {
+    fn begins(&self, begun: Begun) -> Box<dyn Write + Send> {
+        self.0.lock().unwrap().0.push(begun);
+        Box::new(Ear(Arc::clone(&self.0)))
+    }
+}
+
+impl Write for Ear {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().1.extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+#[test]
+fn what_goes_on_is_told_of_only_to_who_may_know() {
+    with("/", |l, asked| {
+        let hear = |url: &str, mode, integrity| {
+            let told = Told::default();
+            let all = Arc::clone(&told.0);
+            let live: Arc<dyn Live> = Arc::new(told);
+            let news = ScriptFetch {
+                live: Some(live),
+                headers: vec![Header::new("accept", "text/event-stream")],
+                mode,
+                integrity,
+                ..ask(url)
+            };
+            let got = get(l, &news);
+            let (begun, said) = std::mem::take(&mut *all.lock().unwrap());
+            (got, begun, said)
+        };
+        let names = |b: &Begun| -> Vec<String> {
+            b.headers.iter().map(|h| h.name.to_lowercase()).collect()
+        };
+
+        let (got, begun, said) = hear("http://site.test/news", RequestMode::Cors, "");
+        assert!(got.unwrap().went);
+        assert_eq!((begun.len(), said.as_slice()), (1, &b"data: 1\n\n"[..]));
+        assert_eq!((begun[0].status, begun[0].tainting), (200, Tainting::Basic));
+        assert_eq!(names(&begun[0]), ["content-type", "x-own", "connection"]);
+        let req = asked().remove(0);
+        assert!(req.contains("\r\nAccept-Encoding: identity\r\n"), "{req}");
+        get(l, &ask("http://site.test/data")).unwrap();
+        assert!(asked().remove(0).contains("n=1"), "its cookie is kept");
+
+        let (got, begun, said) = hear("http://other.test/shared-news", RequestMode::Cors, "");
+        assert!(got.unwrap().went);
+        assert_eq!(said, b"data: 2\n\n");
+        assert_eq!(begun[0].tainting, Tainting::Cors);
+        assert_eq!(names(&begun[0]), ["content-type"]);
+
+        // Another site that does not say that it may be read.
+        let (got, begun, said) = hear("http://other.test/news", RequestMode::Cors, "");
+        assert!(got.is_err() && begun.is_empty() && said.is_empty());
+        let (got, begun, said) = hear("http://other.test/news", RequestMode::NoCors, "");
+        let got = got.unwrap();
+        assert!(!got.went && got.body.is_empty() && begun.is_empty() && said.is_empty());
+
+        // What is to be checked is checked whole.
+        let wrong = "sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
+        let (got, begun, said) = hear("http://site.test/news", RequestMode::Cors, wrong);
+        assert!(got.is_err() && begun.is_empty() && said.is_empty());
+    });
 }

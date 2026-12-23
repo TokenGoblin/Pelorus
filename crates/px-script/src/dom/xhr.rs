@@ -218,6 +218,7 @@ fn prepare(p: &mut Page, this: H<host::XMLHttpRequest>, body: Option<XhrBody>) -
         policy: None,
         integrity: String::new(),
         watched,
+        live: false,
         cache: Cached::Default,
     })
 }

@@ -27,9 +27,9 @@ use px_css::font_face::{FontDisplay, FontFaceDecl, FontSource};
 use px_css::import::import_urls;
 use px_dom::{Arena, Node, NodeId, Pause, Reader};
 use px_ipc::page::{
-    Base, Fetch, FetchCache, FetchCredentials, FetchMode, FetchRedirect, FetchReferrer, FromPage,
-    Head, HeaderLines, Need, NeedId, Opening, PageId, Raw, ReadAs, Seen, ShortText, Shown, UrlText,
-    Within,
+    Base, Chunk, Fetch, FetchCache, FetchCredentials, FetchMode, FetchRedirect, FetchReferrer,
+    FromPage, Head, HeaderLines, MAX_CHUNK_BYTES, Need, NeedId, Opening, PageId, Raw, ReadAs, Seen,
+    ShortText, Shown, UrlText, Within, Word,
 };
 use px_layout::fontset::build_page_fonts;
 use px_script::{
@@ -219,6 +219,8 @@ pub struct Load {
     stopped: bool,
     next: u32,
     waiting: BTreeMap<NeedId, Waiting>,
+    /// What scripts asked for and have the beginning of.
+    going_on: BTreeMap<NeedId, u32>,
     plan: Plan,
     /// The document, until it is known whether scripts are to run in it.
     ahead: Option<Document>,
@@ -390,6 +392,7 @@ fn need_of(asked: Asked) -> Option<Fetch> {
         policy: ShortText::truncated(asked.policy.map_or("", |p| p.as_str()).to_owned()),
         integrity: ShortText::new(asked.integrity).ok()?,
         watched: asked.watched,
+        live: asked.live,
         cache: match asked.cache {
             Cached::Default => FetchCache::Default,
             Cached::NoStore => FetchCache::NoStore,
@@ -416,6 +419,7 @@ fn answer_of(head: Head, body: Vec<u8>) -> Answer {
         redirected: head.redirected,
         headers: head.headers.headers(),
         body,
+        goes_on: false,
     }
 }
 
@@ -452,6 +456,7 @@ impl Load {
             stopped: false,
             next: 0,
             waiting: BTreeMap::new(),
+            going_on: BTreeMap::new(),
             plan: Plan::default(),
             ahead: None,
             below: Vec::new(),
@@ -509,6 +514,14 @@ impl Load {
 
     /// More of something it asked for.
     pub(crate) fn part(&mut self, id: NeedId, bytes: &[u8], last: bool, cx: &mut Around<'_>) {
+        if let Some(asked) = self.going_on.get(&id).copied() {
+            if last {
+                self.going_on.remove(&id);
+            }
+            let bytes = bytes.to_vec();
+            cx.script(|h| h.more(asked, Some(bytes), last));
+            return;
+        }
         // What nobody waits for any more is late.
         let Some(w) = self.waiting.get_mut(&id) else {
             return;
@@ -526,6 +539,10 @@ impl Load {
 
     /// Something it asked for is not to be had.
     pub(crate) fn missing(&mut self, id: NeedId, cx: &mut Around<'_>) {
+        if let Some(asked) = self.going_on.remove(&id) {
+            cx.script(|h| h.more(asked, None, true));
+            return;
+        }
         if let Some(w) = self.waiting.remove(&id) {
             self.take(w.what, None, w.since, cx);
             self.advance(cx);
@@ -577,6 +594,9 @@ impl Load {
             What::Script(w) => (Some(RequestKind::Script), w.nonce.as_deref(), w.parsed),
             What::Picture(..) => (Some(RequestKind::Image), None, true),
             What::Font(_) => (Some(RequestKind::Font), None, true),
+            What::Data(..) if matches!(need, Need::Talk { .. }) => {
+                (Some(RequestKind::WebSocket), None, false)
+            }
             What::Data(..) => (Some(RequestKind::Fetch), None, false),
             What::Module(i, _) if i.json => (Some(RequestKind::Fetch), None, false),
             What::Module(i, _) => (
@@ -590,6 +610,7 @@ impl Load {
                 u.as_str()
             }
             Need::Fetch(f) => f.url.as_str(),
+            Need::Talk { url, .. } => url.as_str(),
             _ => "",
         };
         let rules = &cx.live.res.rules;
@@ -1039,6 +1060,7 @@ impl Load {
                 redirected: false,
                 headers: vec![("content-type".to_owned(), d.essence.into_bytes())],
                 body: d.body,
+                goes_on: false,
             });
             cx.script(|h| h.answered(id, answer));
             return;
@@ -1051,20 +1073,79 @@ impl Load {
         }
     }
 
+    /// A script would talk with a server.
+    pub(crate) fn talk(&mut self, id: u32, url: String, about: String, cx: &mut Around<'_>) {
+        let said = UrlText::new(url).ok().zip(ShortText::new(about).ok());
+        let done = said.is_some_and(|(url, protocols)| {
+            self.need(What::Data(id, None), Need::Talk { url, protocols }, cx)
+        });
+        if !done {
+            cx.script(|h| h.answered(id, None));
+        }
+    }
+
+    /// And says this.
+    pub(crate) fn say(
+        &mut self,
+        id: u32,
+        word: px_script::Word,
+        bytes: &[u8],
+        cx: &mut Around<'_>,
+    ) {
+        let Some((need, _)) = self.going_on.iter().find(|(_, d)| **d == id) else {
+            return;
+        };
+        let mut word = match word {
+            px_script::Word::Text => Word::Text,
+            px_script::Word::Binary => Word::Binary,
+            px_script::Word::Close => Word::Close,
+            px_script::Word::Pong => Word::Pong,
+        };
+        let mut rest = bytes;
+        loop {
+            let (now, after) = rest.split_at(rest.len().min(MAX_CHUNK_BYTES));
+            let Ok(bytes) = Chunk::new(now.to_vec()) else {
+                return;
+            };
+            cx.out.push(FromPage::Say {
+                page: self.page,
+                need: *need,
+                word,
+                last: after.is_empty(),
+                bytes,
+            });
+            if after.is_empty() {
+                return;
+            }
+            (rest, word) = (after, Word::More);
+        }
+    }
+
     /// The script does not wait for it any more.
     pub(crate) fn forget(&mut self, id: u32, cx: &mut Around<'_>) {
         let is = |w: &Waiting| matches!(w.what, What::Data(d, _) if d == id);
         let need = self.waiting.iter().find(|(_, w)| is(w)).map(|(n, _)| *n);
-        if let Some(need) = need {
+        let on = || self.going_on.iter().find(|(_, d)| **d == id);
+        if let Some(need) = need.or_else(|| on().map(|(n, _)| *n)) {
             self.waiting.remove(&need);
+            self.going_on.remove(&need);
             let page = self.page;
             cx.out.push(FromPage::Forget { page, need });
         }
     }
 
     /// The beginning of what a script asked for.
-    pub(crate) fn head(&mut self, need: NeedId, head: Head) {
-        if let Some(w) = self.waiting.get_mut(&need)
+    pub(crate) fn head(&mut self, need: NeedId, head: Head, cx: &mut Around<'_>) {
+        if head.goes_on
+            && let Some(What::Data(id, _)) = self.waiting.get(&need).map(|w| &w.what)
+        {
+            let id = *id;
+            self.waiting.remove(&need);
+            self.going_on.insert(need, id);
+            let mut answer = answer_of(head, Vec::new());
+            answer.goes_on = true;
+            cx.script(|h| h.answered(id, Some(answer)));
+        } else if let Some(w) = self.waiting.get_mut(&need)
             && let What::Data(_, here) = &mut w.what
         {
             *here = Some(head);
@@ -1211,6 +1292,7 @@ impl Load {
         // Those who asked for these are gone.
         self.waiting
             .retain(|_, w| !matches!(w.what, What::Data(..) | What::Module(..)));
+        self.going_on.clear();
         self.start_reading(cx);
         self.stage = Stage::Reading;
         self.advance(cx);

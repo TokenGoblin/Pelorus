@@ -307,6 +307,7 @@ fn ask(url: &str, cache: CacheMode) -> ScriptFetch<'_> {
         redirect: RedirectMode::Follow,
         referrer: Referrer::Document,
         referrer_policy: None,
+        live: None,
         integrity: "",
         watched: false,
         cache,

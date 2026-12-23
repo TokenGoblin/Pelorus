@@ -42,6 +42,56 @@ impl PlatformWindow for Mock {
     fn request_redraw(&mut self) {}
 }
 
+/// Agree to a `WebSocket`, greet, and say everything back until the page is done or says
+/// that it is enough.
+fn talk(mut s: std::net::TcpStream, req: &str) {
+    let key = req
+        .lines()
+        .find_map(|l| l.strip_prefix("Sec-WebSocket-Key: "));
+    let about = req.contains("Sec-WebSocket-Protocol: chat, news\r\n");
+    let answer = format!(
+        "HTTP/1.1 101 Go\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n{}Sec-WebSocket-Accept: {}\r\n\r\n",
+        if about {
+            "Sec-WebSocket-Protocol: news\r\n"
+        } else {
+            ""
+        },
+        px_net::sock::accept(key.unwrap_or_default()),
+    );
+    // A greeting, and whether anybody is there.
+    let _ = s.write_all(&[answer.as_bytes(), &[0x81, 2, b'h', b'i', 0x89, 0]].concat());
+    let mut head = [0; 6];
+    while s.read_exact(&mut head[..2]).is_ok() {
+        let more = if head[1] == 0x80 | 126 { 2 } else { 0 };
+        let mut long = [0; 2];
+        s.read_exact(&mut long[..more]).unwrap();
+        s.read_exact(&mut head[2..]).unwrap();
+        let len = match more {
+            0 => usize::from(head[1] & 0x7f),
+            _ => usize::from(u16::from_be_bytes(long)),
+        };
+        let mut bytes = vec![0; len];
+        s.read_exact(&mut bytes).unwrap();
+        let mask = head[2..].iter().cycle();
+        bytes.iter_mut().zip(mask).for_each(|(b, m)| *b ^= m);
+        if bytes == b"enough" {
+            let _ = s.write_all(b"\x88\x06\x0f\xa1fine");
+            continue;
+        }
+        if head[0] == 0x8a {
+            bytes = b"it is there".to_vec();
+            head[..2].copy_from_slice(&[0x81, 11]);
+        }
+        let mut back = vec![head[0], head[1] & 0x7f];
+        back.extend_from_slice(&long[..more]);
+        back.extend_from_slice(&bytes);
+        let _ = s.write_all(&back);
+        if head[0] == 0x88 {
+            return;
+        }
+    }
+}
+
 /// Path and `Cookie` header of each request.
 type Seen = Arc<Mutex<Vec<(String, String)>>>;
 
@@ -94,6 +144,23 @@ fn site(routes: &'static [Route]) -> Window {
             } else {
                 "200 OK"
             };
+            if path.starts_with("/talk") {
+                std::thread::spawn(move || talk(s, &req));
+                continue;
+            }
+            if path.starts_with("/bits") {
+                std::thread::spawn(move || {
+                    let head = format!("HTTP/1.1 200 OK\r\n{more}Connection: close\r\n\r\n");
+                    let _ = s.write_all(head.as_bytes());
+                    for bit in body.split('|') {
+                        std::thread::sleep(Duration::from_millis(80));
+                        if s.write_all(bit.as_bytes()).is_err() {
+                            return;
+                        }
+                    }
+                });
+                continue;
+            }
             let answer = format!(
                 "HTTP/1.1 {status}\r\n{kind}{more}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
                 body.len()
@@ -779,6 +846,34 @@ const KEEPS: &str = "<!doctype html><title></title><body><script>\
      show('new')</script><a href=/two style='position:absolute;left:0;top:0;width:99px;\
      height:30px'>two</a><p onclick='show(1)' style='position:absolute;left:0;top:40px;\
      width:99px;height:30px'>";
+
+#[test]
+fn pages_of_a_site_tell_each_other() {
+    const PAGE: &str = "<body style='height:100px'><script>\
+        var log = [], a = new BroadcastChannel('cart'), b = new BroadcastChannel('cart');\
+        var show = function (x) { log.push(x); document.title = log.join(' ') };\
+        a.onmessage = function (e) { show('a' + e.data.n + e.origin.slice(-9)) };\
+        b.addEventListener('message', function (e) { show('b' + e.data.n) });\
+        new BroadcastChannel('other').onmessage = function () { show('wrong') };\
+        onclick = function () { a.postMessage({ n: 1 }); b.close(); b.close();\
+          try { b.postMessage(1) } catch (e) { show(e.name) }\
+          a.postMessage({ n: 2 }) };\
+        show(a.name)</script>";
+    let mut w = open(&[("/", "", PAGE), ("/2", "", PAGE)], "/");
+    w.turn(AppRequest::NewTab);
+    w.turn(AppRequest::Navigate("http://other.test/".into()));
+    w.turn(AppRequest::NewTab);
+    w.go("/2");
+    w.click(10, 10);
+    assert_eq!(
+        w.s.tab_titles(),
+        [
+            "cart a1site.test b1 a2site.test b2",
+            "cart",
+            "cart InvalidStateError"
+        ]
+    );
+}
 
 #[test]
 fn a_site_keeps_things_until_the_window_closes() {
@@ -1662,4 +1757,159 @@ fn a_policy_goes_for_addresses_that_a_script_made() {
         "/",
     );
     assert_eq!(w.title(), "none");
+}
+
+#[test]
+fn a_page_spreads_a_code_that_is_pasted() {
+    const PAGE: &str = "<title></title><input maxlength=1><input maxlength=1><input maxlength=1><input id=p style='position:absolute;left:0;top:100px'>\
+             <script>const all = [...document.querySelectorAll('[maxlength]')]; let kept;\
+             all.forEach(i => i.onpaste = e => { e.preventDefault(); kept = e.clipboardData;\
+               const t = kept.getData('text'); [...t].forEach((c, i) => all[i].value = c);\
+               kept.setData('text', 'other');\
+               document.title = [e.type, e.isTrusted, e instanceof ClipboardEvent, kept.types, kept.items.length, kept.items[0].kind, kept.items[0].type, kept.files.length, kept.getData('Text'), ...all.map(i => i.value)].join();\
+               kept.items[0].getAsString(s => document.title += ';' + s) });\
+             p.onpaste = e => document.title = [kept.getData('text') === '', kept.types.length];\
+             p.oninput = e => document.title += ';' + p.value;\
+             onkeydown = e => { if (e.key == 'z') { const d = new DataTransfer(); d.setData('text', 'a'); d.setData('text/html', '<b>'); d.clearData('text'); const v = document.createElement('video');\
+               let w; try { v.buffered.end(0) } catch (e) { w = e.name }\
+               document.title = [d.types, d.getData('text/html'), new ClipboardEvent('copy', {clipboardData: d}).clipboardData === d, v.error, v.buffered.length, w, p.files, document.anchors.length] } }\
+             </script>";
+    let mut w = open(&[("/", "", PAGE)], "/");
+    let paste = |w: &mut Window, text: &str| {
+        let mut key = KeyEvent::new(Key::Char('v'));
+        key.mods.ctrl = true;
+        w.s.handle(&mut Mock, Event::Key(key));
+        w.settle();
+        w.s.handle(&mut Mock, Event::Clipboard(text.to_owned()));
+        w.settle();
+    };
+    w.click(20, 15);
+    paste(&mut w, "493");
+    assert_eq!(
+        w.title(),
+        "paste,true,true,text/plain,1,string,text/plain,0,493,4,9,3;493"
+    );
+    w.click(20, 110);
+    paste(&mut w, "bike");
+    assert_eq!(w.title(), "true,0;bike");
+    w.write("z");
+    assert_eq!(w.title(), "text/html,<b>,true,,0,IndexSizeError,,0;bikez");
+}
+
+#[test]
+fn a_page_reads_an_answer_while_it_comes() {
+    const LINES: &str = "Content-Type: application/x-ndjson\r\n";
+    let w = open(
+        &[
+            (
+                "/",
+                "",
+                "<script>\
+                 var log = [], reader, stop = new AbortController();\
+                 var show = function (x) { log.push(x); document.title = log.join(' ') };\
+                 (async function () {\
+                   var r = await fetch('/bits');\
+                   show(r.status + r.headers.get('content-type').slice(-6));\
+                   reader = r.body.pipeThrough(new TextDecoderStream()).getReader();\
+                   for (;;) { var x = await reader.read(); if (x.done) break; show(x.value) }\
+                   show(await (await fetch('/bits')).text());\
+                   var two = await fetch('/bits'), too = two.clone();\
+                   show((await two.text() === await too.text()) + '');\
+                   var cut = await fetch('/bits2', { signal: stop.signal });\
+                   reader = cut.body.getReader(); await reader.read();\
+                   setTimeout(function () { stop.abort() }, 10);\
+                   try { await reader.read(); show('more') } catch (e) { show(e.name) }\
+                   var x = new XMLHttpRequest(); x.open('GET', '/bits');\
+                   x.onload = function () { show(x.responseText + '!') }; x.send()\
+                 })()</script>",
+            ),
+            ("/bits", LINES, "a|b|c"),
+            ("/bits2", LINES, "a|b|c|d|e|f|g|h|i|j|k|l|m|n|o|p"),
+        ],
+        "/",
+    );
+    assert_eq!(w.title(), "200ndjson a b c abc true AbortError abc!");
+}
+
+#[test]
+fn a_page_hears_what_a_server_has_to_say() {
+    let w = open(
+        &[
+            (
+                "/",
+                "",
+                "<script>\
+                 var log = [], times = 0, e = new EventSource('/bits?a#b', { withCredentials: true });\
+                 var show = function (x) { log.push(x); document.title = log.join(' ') };\
+                 show(e.readyState + e.url.slice(-7) + e.withCredentials);\
+                 e.onopen = function () { show('open' + e.readyState) };\
+                 e.onmessage = function (m) { show(m.data + m.lastEventId + m.origin.slice(-9)) };\
+                 e.addEventListener('price', function (m) { show(m.type + m.data) });\
+                 e.onerror = function () { show('over' + e.readyState);\
+                   if (++times == 2) { e.close(); show(e.readyState) } };\
+                 var no = new EventSource('/page');\
+                 no.onerror = function () { window.shut = no.readyState }\
+                 </script>",
+            ),
+            (
+                "/bits?a",
+                "Content-Type: text/event-stream; charset=utf-8\r\n",
+                "retry: 30\n\nda|ta: x\nid: 4\n\nevent: pri|ce\ndata: 5\n\n|data: lost",
+            ),
+            ("/page", "", "<p>no"),
+        ],
+        "/",
+    );
+    let once = "open1 x4site.test price5 over0";
+    let all = format!("0/bits?atrue {once} {} 2", once);
+    assert_eq!(w.title(), all);
+    assert_eq!(w.asked(), ["/", "/bits?a", "/page", "/bits?a"]);
+}
+
+#[test]
+fn a_page_talks_with_its_server() {
+    let mut w = open(
+        &[(
+            "/",
+            "",
+            "<script>\
+             var log = [], w = new WebSocket('/talk', ['chat', 'news']);\
+             var show = function (x) { log.push(x); document.title = log.join(' ') };\
+             var over = function (e) { show('over' + e.code + e.reason + e.wasClean) };\
+             show(w.readyState + w.url.slice(-14) + w.binaryType);\
+             try { w.send('x') } catch (e) { show(e.name) }\
+             try { new WebSocket('/talk#a') } catch (e) { show(e.name) }\
+             try { new WebSocket('/talk', ['a', 'a']) } catch (e) { show(e.name) }\
+             w.onopen = function () { show('open' + w.readyState + w.protocol) };\
+             w.onmessage = async function (m) {\
+               var d = m.data;\
+               if (d instanceof Blob) d = 'blob' + d.size;\
+               if (d instanceof ArrayBuffer) d = 'bytes' + new Uint8Array(d).join('');\
+               show(d);\
+               if (d == 'it is there') {\
+                 w.send(new Uint8Array(300)); show(w.bufferedAmount);\
+                 setTimeout(function () { show(w.bufferedAmount) }, 0) }\
+               if (d == 'blob300') { w.binaryType = 'arraybuffer'; w.send(new Blob(['12'])) }\
+               if (d == 'bytes4950') w.send('\u{e9}');\
+               if (d == '\u{e9}') { w.close(3001, 'done'); show(w.readyState) }\
+             };\
+             w.onclose = function (e) { over(e); show(w.readyState);\
+               var x = new WebSocket(location.href.replace('http', 'ws') + 'talk');\
+               x.onmessage = function () { x.send('enough') };\
+               x.onclose = function (e) { over(e);\
+                 var no = new WebSocket('/no'); no.onerror = function () { show('no') };\
+                 no.onclose = function (e) { over(e);\
+                   var y = new WebSocket('/talk'); y.onclose = over; y.close();\
+                   show(y.readyState) } } }\
+             </script>",
+        )],
+        "/",
+    );
+    w.settle();
+    assert_eq!(
+        w.title(),
+        "0site.test/talkblob InvalidStateError SyntaxError SyntaxError open1news hi it is there \
+         300 0 blob300 bytes4950 \u{e9} 2 over3001donetrue 3 over4001finetrue no over1006false 2 \
+         over1006false"
+    );
 }

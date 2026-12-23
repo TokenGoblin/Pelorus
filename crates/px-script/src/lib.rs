@@ -52,7 +52,7 @@ pub mod canvas {
 pub use dom::{
     Animated, Answer, AnswerKind, Ask, Asked, Boxed, Cached, Edit, Fired, Held, Holds, How, Import,
     Keyframe, Member, Outside, PageOptions, Redirect, Referrer, ScriptKind, SheetOf, SheetText,
-    Sight, Stand, Stores, Target, Whom, Within, kind_of_script,
+    Sight, Stand, Stores, Target, Whom, Within, Word, kind_of_script,
 };
 pub use queue::TerminateReason;
 #[cfg(feature = "testing")]

@@ -107,6 +107,8 @@ pub enum Member {
     Text(String),
     Node(NodeId),
     Storage(Store),
+    /// What the reader pastes.
+    Pasted(String),
     Nothing,
 }
 
@@ -191,6 +193,7 @@ pub(crate) struct Listening {
 
 /// The interfaces of what a reader does, which is told out of a shadow tree too.
 const OF_THE_READER: &[&str] = &[
+    "ClipboardEvent",
     "CompositionEvent",
     "FocusEvent",
     "InputEvent",
@@ -483,7 +486,11 @@ pub(crate) fn fire(
         return Ok(true);
     }
     let event = make(page, fired);
-    dispatch(ctx, page, at, event, from_script)
+    let done = dispatch(ctx, page, at, event, from_script);
+    if fired.interface == "ClipboardEvent" {
+        page.borrow_mut().put_away(event);
+    }
+    done
 }
 
 /// Make one of the browser's own events.
@@ -492,7 +499,10 @@ pub(crate) fn make(page: &Rc<RefCell<Page>>, fired: &Fired) -> Key {
     let members = fired
         .members
         .iter()
-        .map(|(name, m)| (*name, value_of(m)))
+        .map(|(name, m)| match m {
+            Member::Pasted(text) => (*name, p.pasted(text)),
+            m => (*name, value_of(m)),
+        })
         .collect();
     let at_ms = (p.now_ms)();
     let mut event = Event::new(fired.interface, fired.kind.clone(), members, at_ms);
@@ -508,7 +518,7 @@ fn value_of(m: &Member) -> rt::ScriptValue {
         Member::Flag(b) => rt::ScriptValue::Boolean(*b),
         Member::Number(n) => rt::ScriptValue::Number(*n),
         Member::Text(t) => rt::ScriptValue::String(t.clone()),
-        Member::Nothing => rt::ScriptValue::Null,
+        Member::Pasted(_) | Member::Nothing => rt::ScriptValue::Null,
         Member::Storage(store) => {
             let kind = match store {
                 Store::Tab => Kind::TabStore,

@@ -893,6 +893,56 @@ pub(in crate::dom) fn of_bytes(ctx: &mut Context, bytes: Vec<u8>) -> JsResult<Js
     show(ctx, &s)
 }
 
+/// The most of a body that waits for the page to read it.
+const MOST_UNREAD: f64 = (32 << 20) as f64;
+
+/// A stream of what the network has to say, and what fills it.
+pub(in crate::dom) fn fed(ctx: &mut Context, fetch: u32) -> JsResult<(JsValue, JsValue)> {
+    let from = state(ctx, OTHER)?;
+    put(ctx, &from, VALUE, fetch)?;
+    let mut source = Source::native(
+        ctx,
+        nothing,
+        |_, with, ctx| {
+            if let [from, ..] = with {
+                let fetch = get(ctx, from, VALUE)?.to_u32(ctx)?;
+                boa::host_of::<Page>(ctx)?.borrow_mut().forget(fetch);
+            }
+            Ok(JsValue::undefined())
+        },
+        &[from],
+    );
+    source.size = native(ctx, |chunk, _, ctx| member(ctx, chunk, "byteLength"), &[]).into();
+    let s = open(ctx, source)?;
+    let c = controller(ctx, &s)?;
+    Ok((show(ctx, &s)?, c.into()))
+}
+
+/// Something more has come. Returns whether there is still room.
+pub(in crate::dom) fn feed(ctx: &mut Context, filler: &JsValue, bytes: Vec<u8>) -> JsResult<bool> {
+    let Some(c) = filler.as_object().filter(|_| !bytes.is_empty()) else {
+        return Ok(true);
+    };
+    let chunk = boa::bytes_out(ctx, rt::Bytes(bytes), "Uint8Array")?;
+    give(ctx, &c, chunk)?;
+    Ok(get(ctx, &c, TOTAL)?.to_number(ctx)? <= MOST_UNREAD)
+}
+
+/// Nothing more comes, for this reason if there is one.
+pub(in crate::dom) fn fed_up(
+    ctx: &mut Context,
+    filler: &JsValue,
+    why: Option<JsValue>,
+) -> JsResult<()> {
+    let Some(c) = filler.as_object() else {
+        return Ok(());
+    };
+    match why {
+        Some(why) => fail_controller(ctx, &c, why),
+        None => close_controller(ctx, &c),
+    }
+}
+
 /// Whether anybody has read from a stream, or does.
 pub(in crate::dom) fn is_taken(ctx: &mut Context, shown: &JsValue) -> JsResult<(bool, bool)> {
     let s = known(ctx, shown, READABLE)?;

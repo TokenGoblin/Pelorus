@@ -1268,6 +1268,35 @@ impl CanvasDirection {
     }
 }
 
+/// IDL enum `BinaryType`.
+#[allow(non_camel_case_types)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum BinaryType {
+    Blob,
+    Arraybuffer,
+}
+impl BinaryType {
+    pub const ALL: &'static [BinaryType] = &[
+        BinaryType::Blob,
+        BinaryType::Arraybuffer,
+    ];
+    /// The IDL string for this value.
+    pub fn as_idl_str(self) -> &'static str {
+        match self {
+            BinaryType::Blob => "blob",
+            BinaryType::Arraybuffer => "arraybuffer",
+        }
+    }
+    /// Exact, case-sensitive match; `None` means the script layer throws a `TypeError`.
+    pub fn from_idl_str(s: &str) -> ::std::option::Option<BinaryType> {
+        match s {
+            "blob" => ::std::option::Option::Some(BinaryType::Blob),
+            "arraybuffer" => ::std::option::Option::Some(BinaryType::Arraybuffer),
+            _ => ::std::option::Option::None,
+        }
+    }
+}
+
 /// IDL enum `ResizeObserverBoxOptions`.
 #[allow(non_camel_case_types)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -2532,6 +2561,66 @@ impl ::std::default::Default for AnimationPlaybackEventInit {
     }
 }
 
+/// IDL dictionary `ClipboardEventInit`.
+/// Script-object conversion order: EventInit.bubbles, EventInit.cancelable, EventInit.composed, ClipboardEventInit.clipboardData.
+#[allow(non_camel_case_types)]
+#[derive(Debug, Clone, PartialEq)]
+pub struct ClipboardEventInit {
+    /// Members inherited from `EventInit`.
+    pub parent: EventInit,
+    /// `clipboardData`
+    pub clipboard_data: ::std::option::Option<rt::Handle<DataTransfer>>,
+}
+impl ::std::default::Default for ClipboardEventInit {
+    fn default() -> Self {
+        ClipboardEventInit {
+            parent: ::std::default::Default::default(),
+            clipboard_data: ::std::option::Option::None,
+        }
+    }
+}
+
+/// IDL dictionary `EventSourceInit`.
+/// Script-object conversion order: EventSourceInit.withCredentials.
+#[allow(non_camel_case_types)]
+#[derive(Debug, Clone, PartialEq)]
+pub struct EventSourceInit {
+    /// `withCredentials`
+    pub with_credentials: bool,
+}
+impl ::std::default::Default for EventSourceInit {
+    fn default() -> Self {
+        EventSourceInit {
+            with_credentials: false,
+        }
+    }
+}
+
+/// IDL dictionary `CloseEventInit`.
+/// Script-object conversion order: EventInit.bubbles, EventInit.cancelable, EventInit.composed, CloseEventInit.code, CloseEventInit.reason, CloseEventInit.wasClean.
+#[allow(non_camel_case_types)]
+#[derive(Debug, Clone, PartialEq)]
+pub struct CloseEventInit {
+    /// Members inherited from `EventInit`.
+    pub parent: EventInit,
+    /// `wasClean`
+    pub was_clean: bool,
+    /// `code`
+    pub code: u16,
+    /// `reason`
+    pub reason: USVString,
+}
+impl ::std::default::Default for CloseEventInit {
+    fn default() -> Self {
+        CloseEventInit {
+            parent: ::std::default::Default::default(),
+            was_clean: false,
+            code: 0,
+            reason: ::std::string::String::from(""),
+        }
+    }
+}
+
 /// IDL dictionary `PointerEventInit`.
 /// Script-object conversion order: EventInit.bubbles, EventInit.cancelable, EventInit.composed, UIEventInit.detail, UIEventInit.view, EventModifierInit.altKey, EventModifierInit.ctrlKey, EventModifierInit.metaKey, EventModifierInit.shiftKey, MouseEventInit.button, MouseEventInit.buttons, MouseEventInit.clientX, MouseEventInit.clientY, MouseEventInit.relatedTarget, MouseEventInit.screenX, MouseEventInit.screenY, PointerEventInit.height, PointerEventInit.isPrimary, PointerEventInit.pointerId, PointerEventInit.pointerType, PointerEventInit.pressure, PointerEventInit.tangentialPressure, PointerEventInit.tiltX, PointerEventInit.tiltY, PointerEventInit.twist, PointerEventInit.width.
 #[allow(non_camel_case_types)]
@@ -2719,6 +2808,10 @@ pub enum PerformanceObserverCallback {}
 /// Marker for the callback `BlobCallback`; script functions are `rt::Callback<BlobCallback>`.
 #[allow(non_camel_case_types)]
 pub enum BlobCallback {}
+
+/// Marker for the callback `FunctionStringCallback`; script functions are `rt::Callback<FunctionStringCallback>`.
+#[allow(non_camel_case_types)]
+pub enum FunctionStringCallback {}
 
 /// Marker for the callback `ResizeObserverCallback`; script functions are `rt::Callback<ResizeObserverCallback>`.
 #[allow(non_camel_case_types)]
@@ -3490,6 +3583,8 @@ pub trait DocumentHost: NodeHost {
     fn fullscreen_element(&mut self, this: rt::Handle<Document>) -> rt::HostResult<::std::option::Option<rt::Handle<Element>>>;
     /// Getter for `timeline`.
     fn timeline(&mut self, this: rt::Handle<Document>) -> rt::HostResult<rt::Handle<DocumentTimeline>>;
+    /// Getter for `anchors`. [SameObject]: return the same object each time
+    fn anchors(&mut self, this: rt::Handle<Document>) -> rt::HostResult<rt::Handle<HTMLCollection>>;
     /// Getter for `styleSheets`. [SameObject]: return the same object each time
     fn style_sheets(&mut self, this: rt::Handle<Document>) -> rt::HostResult<rt::Handle<StyleSheetList>>;
     /// Getter for `activeElement`.
@@ -5470,6 +5565,8 @@ impl rt::Upcast<EventTarget> for HTMLMediaElement {}
 /// What the host implements for `HTMLMediaElement`.
 #[allow(non_camel_case_types)]
 pub trait HTMLMediaElementHost: HTMLElementHost {
+    /// Getter for `error`.
+    fn error(&mut self, this: rt::Handle<HTMLMediaElement>) -> rt::HostResult<::std::option::Option<rt::Handle<MediaError>>>;
     /// Getter for `currentSrc`.
     fn current_src(&mut self, this: rt::Handle<HTMLMediaElement>) -> rt::HostResult<USVString>;
     /// Getter for `crossOrigin`.
@@ -5482,6 +5579,8 @@ pub trait HTMLMediaElementHost: HTMLElementHost {
     fn preload(&mut self, this: rt::Handle<HTMLMediaElement>) -> rt::HostResult<DOMString>;
     /// Setter for `preload`.
     fn set_preload(&mut self, this: rt::Handle<HTMLMediaElement>, value: DOMString) -> rt::HostResult<()>;
+    /// Getter for `buffered`.
+    fn buffered(&mut self, this: rt::Handle<HTMLMediaElement>) -> rt::HostResult<rt::Handle<TimeRanges>>;
     /// Getter for `readyState`.
     fn ready_state(&mut self, this: rt::Handle<HTMLMediaElement>) -> rt::HostResult<u16>;
     /// Getter for `seeking`.
@@ -5502,6 +5601,10 @@ pub trait HTMLMediaElementHost: HTMLElementHost {
     fn playback_rate(&mut self, this: rt::Handle<HTMLMediaElement>) -> rt::HostResult<f64>;
     /// Setter for `playbackRate`.
     fn set_playback_rate(&mut self, this: rt::Handle<HTMLMediaElement>, value: f64) -> rt::HostResult<()>;
+    /// Getter for `played`.
+    fn played(&mut self, this: rt::Handle<HTMLMediaElement>) -> rt::HostResult<rt::Handle<TimeRanges>>;
+    /// Getter for `seekable`.
+    fn seekable(&mut self, this: rt::Handle<HTMLMediaElement>) -> rt::HostResult<rt::Handle<TimeRanges>>;
     /// Getter for `ended`.
     fn ended(&mut self, this: rt::Handle<HTMLMediaElement>) -> rt::HostResult<bool>;
     /// Getter for `volume`.
@@ -5915,6 +6018,8 @@ pub trait HTMLInputElementHost: HTMLElementHost {
     fn selection_direction(&mut self, this: rt::Handle<HTMLInputElement>) -> rt::HostResult<::std::option::Option<DOMString>>;
     /// Setter for `selectionDirection`.
     fn set_selection_direction(&mut self, this: rt::Handle<HTMLInputElement>, value: ::std::option::Option<DOMString>) -> rt::HostResult<()>;
+    /// Getter for `files`.
+    fn files(&mut self, this: rt::Handle<HTMLInputElement>) -> rt::HostResult<::std::option::Option<rt::Handle<FileList>>>;
     /// Getter for `popoverTargetElement`.
     fn popover_target_element(&mut self, this: rt::Handle<HTMLInputElement>) -> rt::HostResult<::std::option::Option<rt::Handle<Element>>>;
     /// Setter for `popoverTargetElement`.
@@ -9381,6 +9486,238 @@ pub trait DOMMatrixHost: DOMMatrixReadOnlyHost {
     fn invert_self(&mut self, this: rt::Handle<DOMMatrix>) -> rt::HostResult<rt::Handle<DOMMatrix>>;
     /// Operation.
     fn set_matrix_value(&mut self, this: rt::Handle<DOMMatrix>, transform_list: DOMString) -> rt::HostResult<rt::Handle<DOMMatrix>>;
+}
+
+/// Interface `DataTransfer`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum DataTransfer {}
+impl DataTransfer {
+    pub const NAME: &'static str = "DataTransfer";
+}
+
+/// What the host implements for `DataTransfer`.
+#[allow(non_camel_case_types)]
+pub trait DataTransferHost {
+    /// Constructor.
+    fn construct(&mut self) -> rt::HostResult<rt::Handle<DataTransfer>>;
+    /// Getter for `dropEffect`.
+    fn drop_effect(&mut self, this: rt::Handle<DataTransfer>) -> rt::HostResult<DOMString>;
+    /// Setter for `dropEffect`.
+    fn set_drop_effect(&mut self, this: rt::Handle<DataTransfer>, value: DOMString) -> rt::HostResult<()>;
+    /// Getter for `effectAllowed`.
+    fn effect_allowed(&mut self, this: rt::Handle<DataTransfer>) -> rt::HostResult<DOMString>;
+    /// Setter for `effectAllowed`.
+    fn set_effect_allowed(&mut self, this: rt::Handle<DataTransfer>, value: DOMString) -> rt::HostResult<()>;
+    /// Getter for `items`.
+    fn items(&mut self, this: rt::Handle<DataTransfer>) -> rt::HostResult<rt::Handle<DataTransferItemList>>;
+    /// Getter for `types`.
+    fn types(&mut self, this: rt::Handle<DataTransfer>) -> rt::HostResult<::std::vec::Vec<DOMString>>;
+    /// Getter for `files`.
+    fn files(&mut self, this: rt::Handle<DataTransfer>) -> rt::HostResult<rt::Handle<FileList>>;
+    /// Operation.
+    fn set_drag_image(&mut self, this: rt::Handle<DataTransfer>, image: rt::Handle<Element>, x: i32, y: i32) -> rt::HostResult<()>;
+    /// Operation.
+    fn get_data(&mut self, this: rt::Handle<DataTransfer>, format: DOMString) -> rt::HostResult<DOMString>;
+    /// Operation.
+    fn set_data(&mut self, this: rt::Handle<DataTransfer>, format: DOMString, data: DOMString) -> rt::HostResult<()>;
+    /// Operation.
+    fn clear_data(&mut self, this: rt::Handle<DataTransfer>, format: ::std::option::Option<DOMString>) -> rt::HostResult<()>;
+}
+
+/// Interface `DataTransferItemList`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum DataTransferItemList {}
+impl DataTransferItemList {
+    pub const NAME: &'static str = "DataTransferItemList";
+}
+
+/// What the host implements for `DataTransferItemList`.
+#[allow(non_camel_case_types)]
+pub trait DataTransferItemListHost {
+    /// Getter for `length`.
+    fn length(&mut self, this: rt::Handle<DataTransferItemList>) -> rt::HostResult<u32>;
+    /// Special operation: getter.
+    fn anonymous_getter(&mut self, this: rt::Handle<DataTransferItemList>, index: u32) -> rt::HostResult<::std::option::Option<rt::Handle<DataTransferItem>>>;
+    /// Operation.
+    fn remove(&mut self, this: rt::Handle<DataTransferItemList>, index: u32) -> rt::HostResult<()>;
+    /// Operation.
+    fn clear(&mut self, this: rt::Handle<DataTransferItemList>) -> rt::HostResult<()>;
+}
+
+/// Interface `DataTransferItem`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum DataTransferItem {}
+impl DataTransferItem {
+    pub const NAME: &'static str = "DataTransferItem";
+}
+
+/// What the host implements for `DataTransferItem`.
+#[allow(non_camel_case_types)]
+pub trait DataTransferItemHost {
+    /// Getter for `kind`.
+    fn kind(&mut self, this: rt::Handle<DataTransferItem>) -> rt::HostResult<DOMString>;
+    /// Getter for `type`.
+    fn r#type(&mut self, this: rt::Handle<DataTransferItem>) -> rt::HostResult<DOMString>;
+    /// Operation.
+    fn get_as_file(&mut self, this: rt::Handle<DataTransferItem>) -> rt::HostResult<::std::option::Option<rt::Handle<File>>>;
+}
+
+/// Interface `FileList`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum FileList {}
+impl FileList {
+    pub const NAME: &'static str = "FileList";
+}
+
+/// What the host implements for `FileList`.
+#[allow(non_camel_case_types)]
+pub trait FileListHost {
+    /// Getter for `length`.
+    fn length(&mut self, this: rt::Handle<FileList>) -> rt::HostResult<u32>;
+    /// Special operation: getter.
+    fn item(&mut self, this: rt::Handle<FileList>, index: u32) -> rt::HostResult<::std::option::Option<rt::Handle<File>>>;
+}
+
+/// Interface `ClipboardEvent`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum ClipboardEvent {}
+impl ClipboardEvent {
+    pub const NAME: &'static str = "ClipboardEvent";
+}
+impl rt::Upcast<Event> for ClipboardEvent {}
+
+/// What the host implements for `ClipboardEvent`.
+#[allow(non_camel_case_types)]
+pub trait ClipboardEventHost: EventHost {
+}
+impl<T: EventHost> ClipboardEventHost for T {}
+
+/// Interface `TimeRanges`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum TimeRanges {}
+impl TimeRanges {
+    pub const NAME: &'static str = "TimeRanges";
+}
+
+/// What the host implements for `TimeRanges`.
+#[allow(non_camel_case_types)]
+pub trait TimeRangesHost {
+    /// Getter for `length`.
+    fn length(&mut self, this: rt::Handle<TimeRanges>) -> rt::HostResult<u32>;
+    /// Operation.
+    fn start(&mut self, this: rt::Handle<TimeRanges>, index: u32) -> rt::HostResult<f64>;
+    /// Operation.
+    fn end(&mut self, this: rt::Handle<TimeRanges>, index: u32) -> rt::HostResult<f64>;
+}
+
+/// Interface `MediaError`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum MediaError {}
+impl MediaError {
+    pub const NAME: &'static str = "MediaError";
+    pub const MEDIA_ERR_ABORTED: u16 = 1;
+    pub const MEDIA_ERR_NETWORK: u16 = 2;
+    pub const MEDIA_ERR_DECODE: u16 = 3;
+    pub const MEDIA_ERR_SRC_NOT_SUPPORTED: u16 = 4;
+}
+
+/// What the host implements for `MediaError`.
+#[allow(non_camel_case_types)]
+pub trait MediaErrorHost {
+    /// Getter for `code`.
+    fn code(&mut self, this: rt::Handle<MediaError>) -> rt::HostResult<u16>;
+    /// Getter for `message`.
+    fn message(&mut self, this: rt::Handle<MediaError>) -> rt::HostResult<DOMString>;
+}
+
+/// Interface `EventSource`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum EventSource {}
+impl EventSource {
+    pub const NAME: &'static str = "EventSource";
+    pub const CONNECTING: u16 = 0;
+    pub const OPEN: u16 = 1;
+    pub const CLOSED: u16 = 2;
+}
+impl rt::Upcast<EventTarget> for EventSource {}
+
+/// What the host implements for `EventSource`.
+#[allow(non_camel_case_types)]
+pub trait EventSourceHost: EventTargetHost {
+    /// Getter for `url`.
+    fn url(&mut self, this: rt::Handle<EventSource>) -> rt::HostResult<USVString>;
+    /// Getter for `withCredentials`.
+    fn with_credentials(&mut self, this: rt::Handle<EventSource>) -> rt::HostResult<bool>;
+    /// Getter for `readyState`.
+    fn ready_state(&mut self, this: rt::Handle<EventSource>) -> rt::HostResult<u16>;
+    /// Operation.
+    fn close(&mut self, this: rt::Handle<EventSource>) -> rt::HostResult<()>;
+}
+
+/// Interface `WebSocket`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum WebSocket {}
+impl WebSocket {
+    pub const NAME: &'static str = "WebSocket";
+    pub const CONNECTING: u16 = 0;
+    pub const OPEN: u16 = 1;
+    pub const CLOSING: u16 = 2;
+    pub const CLOSED: u16 = 3;
+}
+impl rt::Upcast<EventTarget> for WebSocket {}
+
+/// What the host implements for `WebSocket`.
+#[allow(non_camel_case_types)]
+pub trait WebSocketHost: EventTargetHost {
+    /// Getter for `url`.
+    fn url(&mut self, this: rt::Handle<WebSocket>) -> rt::HostResult<USVString>;
+    /// Getter for `readyState`.
+    fn ready_state(&mut self, this: rt::Handle<WebSocket>) -> rt::HostResult<u16>;
+    /// Getter for `bufferedAmount`.
+    fn buffered_amount(&mut self, this: rt::Handle<WebSocket>) -> rt::HostResult<u64>;
+    /// Getter for `extensions`.
+    fn extensions(&mut self, this: rt::Handle<WebSocket>) -> rt::HostResult<DOMString>;
+    /// Getter for `protocol`.
+    fn protocol(&mut self, this: rt::Handle<WebSocket>) -> rt::HostResult<DOMString>;
+    /// Getter for `binaryType`.
+    fn binary_type(&mut self, this: rt::Handle<WebSocket>) -> rt::HostResult<BinaryType>;
+    /// Setter for `binaryType`.
+    fn set_binary_type(&mut self, this: rt::Handle<WebSocket>, value: BinaryType) -> rt::HostResult<()>;
+    /// Operation.
+    fn close(&mut self, this: rt::Handle<WebSocket>, code: ::std::option::Option<u16>, reason: ::std::option::Option<USVString>) -> rt::HostResult<()>;
+    /// Operation.
+    fn send(&mut self, this: rt::Handle<WebSocket>, data: BufferSourceOrBlobOrUsvString) -> rt::HostResult<()>;
+}
+
+/// Interface `CloseEvent`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum CloseEvent {}
+impl CloseEvent {
+    pub const NAME: &'static str = "CloseEvent";
+}
+impl rt::Upcast<Event> for CloseEvent {}
+
+/// What the host implements for `CloseEvent`.
+#[allow(non_camel_case_types)]
+pub trait CloseEventHost: EventHost {
+}
+impl<T: EventHost> CloseEventHost for T {}
+
+/// Interface `BroadcastChannel`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum BroadcastChannel {}
+impl BroadcastChannel {
+    pub const NAME: &'static str = "BroadcastChannel";
+}
+impl rt::Upcast<EventTarget> for BroadcastChannel {}
+
+/// What the host implements for `BroadcastChannel`.
+#[allow(non_camel_case_types)]
+pub trait BroadcastChannelHost: EventTargetHost {
+    /// Getter for `name`.
+    fn name(&mut self, this: rt::Handle<BroadcastChannel>) -> rt::HostResult<DOMString>;
+    /// Operation.
+    fn close(&mut self, this: rt::Handle<BroadcastChannel>) -> rt::HostResult<()>;
 }
 
 /// Interface `PointerEvent`, exposed in Window.

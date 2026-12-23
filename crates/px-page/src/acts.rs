@@ -137,6 +137,14 @@ fn said_of(change: storage::Change) -> Option<Keep> {
 }
 
 impl View {
+    /// Another page of the site says something on a channel. One that is put aside does not
+    /// hear it, now or later.
+    pub(crate) fn broadcast(&mut self, name: &str, data: &[u8]) {
+        if !self.is_asleep() {
+            self.with_scripts(|h| h.broadcast(name, data));
+        }
+    }
+
     /// Another page of the site changed what is kept.
     pub(crate) fn kept(&mut self, store: Store, change: Keep, by: &str) {
         let store = store_from(store);
@@ -316,6 +324,11 @@ impl View {
                     });
                 }
             }
+            Ask::Broadcast { name, data } => {
+                if let (Ok(name), Ok(data)) = (ShortText::new(name), Raw::new(data)) {
+                    self.out.push(FromPage::Broadcast { page, name, data });
+                }
+            }
             Ask::Rewrite => {
                 let text = self.scripts.as_mut().map(|s| s.host_mut().take_written());
                 let kept = self.scripts.as_mut().map(|s| s.host_mut().take_stores());
@@ -334,6 +347,12 @@ impl View {
             Ask::Activate { node } => self.activate(node, None),
             Ask::Fetch(asked) => self.loading(|l, cx| l.fetch(*asked, cx)),
             Ask::Forget { id } => self.loading(|l, cx| l.forget(id, cx)),
+            Ask::Talk {
+                id,
+                address,
+                protocols,
+            } => self.loading(|l, cx| l.talk(id, address, protocols, cx)),
+            Ask::Say { id, word, bytes } => self.loading(|l, cx| l.say(id, word, &bytes, cx)),
         }
     }
 
@@ -745,6 +764,16 @@ impl View {
             let mut all = arena.descendants(arena.document());
             all.find(|n| arena.get(*n).is_some_and(|n| n.is_html("body")))
         })
+    }
+
+    /// Tell the page of what the reader pastes into a field. Returns whether it goes there.
+    pub(crate) fn tell_paste(&mut self, text: &str) -> bool {
+        let Some(node) = self.keyed() else {
+            return true;
+        };
+        let e = Fired::of("ClipboardEvent", "paste")
+            .with("clipboardData", Member::Pasted(text.to_owned()));
+        self.with_scripts(|h| h.fire(Target::Node(node), &e)) != Some(false)
     }
 
     /// Tell the page of a key. Returns whether it leaves what that does to us.

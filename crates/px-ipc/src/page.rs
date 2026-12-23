@@ -600,6 +600,15 @@ pub enum ToPage {
         /// The address of the other.
         by: UrlText,
     },
+    /// Another page of the site said this on a channel.
+    Broadcast {
+        /// The page.
+        page: PageId,
+        /// The channel.
+        name: ShortText,
+        /// What.
+        data: Raw<MAX_BODY_BYTES>,
+    },
     /// The page's oldest [`FromPage::Keep`] for this place has had its turn. What it heard
     /// of others before was done before.
     HadItsTurn {
@@ -680,6 +689,8 @@ pub struct Head {
     pub redirected: bool,
     /// The headers.
     pub headers: HeaderLines,
+    /// Its body comes bit by bit, and nobody waits for the end of it.
+    pub goes_on: bool,
 }
 
 /// Whom a script asks (Fetch, "request mode").
@@ -707,6 +718,20 @@ pub enum FetchRedirect {
     Follow,
     Error,
     Manual,
+}
+
+/// What a page says to a server that it talks with.
+#[derive(Serialize, Deserialize, Copy, Clone, Debug, PartialEq, Eq)]
+#[allow(missing_docs)]
+pub enum Word {
+    Text,
+    Binary,
+    /// More of the message that the last one began.
+    More,
+    /// That it is done.
+    Close,
+    /// That it is there, to a server that has asked.
+    Pong,
 }
 
 /// Whether what the site was answered before will do.
@@ -760,6 +785,8 @@ pub struct Fetch {
     pub watched: bool,
     /// Whether an answer from before will do.
     pub cache: FetchCache,
+    /// The script can use an answer while it comes ([`Head::goes_on`]).
+    pub live: bool,
 }
 
 /// What a script that is fetched is to be.
@@ -805,6 +832,16 @@ pub enum Need {
     },
     /// What a script of the page asked for. Answered with a [`ToPage::Head`] first.
     Fetch(Box<Fetch>),
+    /// To talk with the server at this `ws` or `wss` address, about one of these, which have
+    /// commas between them. Answered with a [`ToPage::Head`] once it agrees, that names the
+    /// one it chose. What it says from then on follows as [`ToPage::Part`] as it comes, and
+    /// what the page says is a [`FromPage::Say`].
+    Talk {
+        /// Where it is.
+        url: UrlText,
+        /// What about.
+        protocols: ShortText,
+    },
     /// What the site lets this document use: its `Content-Security-Policy`, one policy
     /// to a line. The process follows it for what it has in itself already (an inline
     /// style, a `data:` picture). What it asks for is checked again on the other side,
@@ -873,6 +910,19 @@ pub enum FromPage {
         page: PageId,
         /// What it asked for.
         need: NeedId,
+    },
+    /// Say this to the server that it talks with ([`Need::Talk`]).
+    Say {
+        /// The page.
+        page: PageId,
+        /// Which talk.
+        need: NeedId,
+        /// What it is.
+        word: Word,
+        /// The message ends with it.
+        last: bool,
+        /// What is said.
+        bytes: Chunk,
     },
     /// It can be read now, and has been drawn if it is shown.
     Ready {
@@ -1094,6 +1144,16 @@ pub enum FromPage {
         /// What.
         change: Keep,
     },
+    /// Tell the other open pages of the site this, on a channel. The window knows which
+    /// those are.
+    Broadcast {
+        /// The page.
+        page: PageId,
+        /// The channel.
+        name: ShortText,
+        /// What.
+        data: Raw<MAX_BODY_BYTES>,
+    },
     /// The answer to [`ToPage::Tick`].
     Tock(u32),
     /// Which face has this character? The process waits for [`ToPage::Face`].
@@ -1116,6 +1176,7 @@ impl FromPage {
         match self {
             Self::Needs { page, .. }
             | Self::Forget { page, .. }
+            | Self::Say { page, .. }
             | Self::Ready { page }
             | Self::Whole { page, .. }
             | Self::Title { page, .. }
@@ -1141,6 +1202,7 @@ impl FromPage {
             | Self::Travel { page, .. }
             | Self::Moved { page, .. }
             | Self::Astir { page, .. }
+            | Self::Broadcast { page, .. }
             | Self::Keep { page, .. }
             | Self::SetCookie { page, .. } => Some(*page),
             Self::Tock(_) | Self::FindFace { .. } | Self::ReadFace(_) => None,
@@ -1211,6 +1273,7 @@ impl ToPage {
             | Self::Place { page, .. }
             | Self::Travel { page, .. }
             | Self::Cookies { page, .. }
+            | Self::Broadcast { page, .. }
             | Self::Kept { page, .. }
             | Self::HadItsTurn { page, .. }
             | Self::Sleep { page, .. }
@@ -1285,8 +1348,18 @@ mod tests {
                 integrity: short,
                 watched: true,
                 cache: FetchCache::NoCache,
+                live: true,
             })),
         };
+        let say = FromPage::Say {
+            page,
+            need: NeedId(u32::MAX),
+            word: Word::More,
+            last: true,
+            bytes: Chunk::new(vec![1; MAX_CHUNK_BYTES]).unwrap(),
+        };
+        let frame = encode_frame(&say).unwrap();
+        assert_eq!(decode_frame::<FromPage>(&frame).unwrap(), say);
         let frame = encode_frame(&fetch).unwrap();
         assert_eq!(decode_frame::<FromPage>(&frame).unwrap(), fetch);
     }

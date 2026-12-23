@@ -357,6 +357,7 @@ interface mixin HTMLHyperlinkElementUtils {
 enum CanPlayTypeResult { "" , "maybe", "probably" };
 
 [Exposed=Window] interface HTMLMediaElement : HTMLElement {
+  readonly attribute MediaError? error;
   [CEReactions, ReflectURL] attribute USVString src;
   readonly attribute USVString currentSrc;
   [CEReactions] attribute DOMString? crossOrigin;
@@ -366,6 +367,7 @@ enum CanPlayTypeResult { "" , "maybe", "probably" };
   const unsigned short NETWORK_NO_SOURCE = 3;
   readonly attribute unsigned short networkState;
   [CEReactions] attribute DOMString preload;
+  readonly attribute TimeRanges buffered;
   undefined load();
   CanPlayTypeResult canPlayType(DOMString type);
   const unsigned short HAVE_NOTHING = 0;
@@ -380,6 +382,8 @@ enum CanPlayTypeResult { "" , "maybe", "probably" };
   readonly attribute boolean paused;
   attribute double defaultPlaybackRate;
   attribute double playbackRate;
+  readonly attribute TimeRanges played;
+  readonly attribute TimeRanges seekable;
   readonly attribute boolean ended;
   [CEReactions, Reflect] attribute boolean autoplay;
   [CEReactions, Reflect] attribute boolean loop;

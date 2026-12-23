@@ -1,8 +1,8 @@
 //! `fetch()`, `Request` and `Response` (Fetch).
 //!
 //! What a page asks for goes out as [`Ask::Fetch`] and comes back by
-//! [`crate::Host::answered`], whole: a body is never read while it still arrives. Whether
-//! it may ask, and what it is told of the answer, is for the network to say; nothing here
+//! [`crate::Host::answered`]: whole, unless it is one that goes on ([`Answer::goes_on`]),
+//! whose body is a stream that [`crate::Host::more`] fills. Whether it may ask, and what it is told of the answer, is for the network to say; nothing here
 //! is trusted with that.
 
 use std::cell::RefCell;
@@ -65,6 +65,8 @@ pub struct Asked {
     /// The page is told how much of the body has gone, so another site is asked first
     /// whether it may send it.
     pub watched: bool,
+    /// Whether an answer that goes on is told of when it begins.
+    pub live: bool,
     /// Whether what the site was answered before will do.
     pub cache: Cached,
 }
@@ -101,6 +103,8 @@ pub struct Answer {
     pub redirected: bool,
     pub headers: Vec<Header>,
     pub body: Vec<u8>,
+    /// There is more of the body to come.
+    pub goes_on: bool,
 }
 
 /// Something on its way to script.
@@ -114,15 +118,23 @@ pub(crate) enum By {
     /// The two functions of a promise.
     Promise(u64, u64),
     Xhr(Key),
+    /// The stream that is the body of an answer script has.
+    Stream(u64),
+    Feed(Key),
+    Socket(Key),
     /// Whether it came is nobody's business.
     Nobody,
 }
 
 impl Fetching {
     pub fn held(&self, held: &mut dyn FnMut(u64)) {
-        if let By::Promise(resolve, reject) = self.by {
-            held(resolve);
-            held(reject);
+        match self.by {
+            By::Promise(resolve, reject) => {
+                held(resolve);
+                held(reject);
+            }
+            By::Stream(stream) => held(stream),
+            By::Xhr(_) | By::Feed(_) | By::Socket(_) | By::Nobody => {}
         }
     }
 }
@@ -401,11 +413,20 @@ impl Page {
         }
     }
 
-    /// Have something fetched, and remember for whom.
-    pub fn send(&mut self, signal: Option<Key>, by: By, asked: Asked) -> u32 {
+    /// A number for something that comes from the network, and for whom.
+    pub fn wait_for(&mut self, by: By) -> u32 {
         let id = self.next_fetch;
         self.next_fetch = self.next_fetch.wrapping_add(1);
-        self.fetches.insert(id, Fetching { signal, by });
+        self.fetches.insert(id, Fetching { signal: None, by });
+        id
+    }
+
+    /// Have something fetched, and remember for whom.
+    pub fn send(&mut self, signal: Option<Key>, by: By, asked: Asked) -> u32 {
+        let id = self.wait_for(by);
+        if let Some(f) = self.fetches.get_mut(&id) {
+            f.signal = signal;
+        }
         self.ask(Ask::Fetch(Box::new(Asked { id, ..asked })));
         id
     }
@@ -541,6 +562,8 @@ impl Request {
             },
             integrity: self.integrity.clone(),
             watched: false,
+            // What has to be as its hash says is of no use before all of it is here.
+            live: self.integrity.is_empty(),
             cache: match self.cache {
                 host::RequestCache::Default => Cached::Default,
                 host::RequestCache::NoStore => Cached::NoStore,
@@ -635,9 +658,41 @@ pub(crate) fn answered(
     };
     match (fetching.by, answer) {
         (By::Xhr(at), answer) => super::xhr::answered(ctx, page, at, id, answer),
-        (By::Nobody, _) => Ok(()),
-        (By::Promise(resolve, _), Some(answer)) => {
+        (By::Socket(at), answer) => {
+            if answer.is_some() {
+                let still = Fetching {
+                    signal: None,
+                    by: By::Socket(at),
+                };
+                page.borrow_mut().fetches.insert(id, still);
+            }
+            super::socket::answered(ctx, page, at, answer)
+        }
+        (By::Feed(at), answer) => {
+            if answer.as_ref().is_some_and(|a| a.goes_on) {
+                let still = Fetching {
+                    signal: None,
+                    by: By::Feed(at),
+                };
+                page.borrow_mut().fetches.insert(id, still);
+            }
+            super::feed::answered(ctx, page, at, id, answer)
+        }
+        (By::Stream(_) | By::Nobody, _) => Ok(()),
+        (By::Promise(resolve, _), Some(mut answer)) => {
+            let bytes = answer.goes_on.then(|| std::mem::take(&mut answer.body));
             let response = page.borrow_mut().new_response(answer);
+            if let Some(bytes) = bytes {
+                let (stream, filler) = streams::fed(ctx, id)?;
+                streams::feed(ctx, &filler, bytes)?;
+                let kept = boa::keep(ctx, &filler)?;
+                let still = Fetching {
+                    signal: fetching.signal,
+                    by: By::Stream(kept),
+                };
+                page.borrow_mut().fetches.insert(id, still);
+                put_stream(ctx, page, key(response), &stream)?;
+            }
             let response = boa::wrap::<Page, host::Response>(ctx, "Response", response)?;
             settle(ctx, resolve, response)
         }
@@ -645,6 +700,66 @@ pub(crate) fn answered(
             let error = failed().into_opaque(ctx)?;
             settle(ctx, reject, error)
         }
+    }
+}
+
+/// What an answer that goes on says next, and whether that is the last of it. `None` when
+/// it broke off.
+pub(crate) fn more(
+    ctx: &mut Context,
+    page: &Rc<RefCell<Page>>,
+    id: u32,
+    bytes: Option<Vec<u8>>,
+    last: bool,
+) -> JsResult<()> {
+    let by = page.borrow().fetches.get(&id).map(|f| match f.by {
+        By::Stream(s) => (Some(s), None),
+        By::Feed(at) | By::Socket(at) => (None, Some(at)),
+        _ => (None, None),
+    });
+    let talks = matches!(
+        page.borrow().fetches.get(&id).map(|f| &f.by),
+        Some(By::Socket(_))
+    );
+    if last || bytes.is_none() {
+        page.borrow_mut().fetches.remove(&id);
+    }
+    match by {
+        Some((Some(stream), _)) => {
+            let filler = boa::kept_value(ctx, stream)?;
+            let Some(bytes) = bytes else {
+                let why = failed().into_opaque(ctx)?;
+                return streams::fed_up(ctx, &filler, Some(why));
+            };
+            if !streams::feed(ctx, &filler, bytes)? {
+                page.borrow_mut().forget(id);
+                let why = failed().into_opaque(ctx)?;
+                return streams::fed_up(ctx, &filler, Some(why));
+            }
+            if last {
+                streams::fed_up(ctx, &filler, None)?;
+            }
+            Ok(())
+        }
+        Some((_, Some(at))) if talks => {
+            if let Some(bytes) = &bytes {
+                super::socket::more(ctx, page, at, bytes)?;
+            }
+            if last || bytes.is_none() {
+                super::socket::ended(ctx, page, at)?;
+            }
+            Ok(())
+        }
+        Some((_, Some(at))) => {
+            if let Some(bytes) = &bytes {
+                super::feed::more(ctx, page, at, id, bytes)?;
+            }
+            if last || bytes.is_none() {
+                super::feed::ended(ctx, page, at, id)?;
+            }
+            Ok(())
+        }
+        _ => Ok(()),
     }
 }
 
@@ -662,20 +777,26 @@ pub(crate) fn aborted(
     signal: Key,
     reason: &JsValue,
 ) -> JsResult<()> {
-    let gone: Vec<(u32, u64)> = {
+    let gone: Vec<(u32, u64, bool)> = {
         let mut p = page.borrow_mut();
         let all = p.fetches.iter().filter(|(_, f)| f.signal == Some(signal));
-        let gone: Vec<(u32, u64)> = all
+        let gone: Vec<(u32, u64, bool)> = all
             .filter_map(|(id, f)| match f.by {
-                By::Promise(_, reject) => Some((*id, reject)),
-                By::Xhr(_) | By::Nobody => None,
+                By::Promise(_, reject) => Some((*id, reject, true)),
+                By::Stream(filler) => Some((*id, filler, false)),
+                By::Xhr(_) | By::Feed(_) | By::Socket(_) | By::Nobody => None,
             })
             .collect();
-        gone.iter().for_each(|(id, _)| p.forget(*id));
+        gone.iter().for_each(|(id, ..)| p.forget(*id));
         gone
     };
-    for (_, reject) in gone {
-        settle(ctx, reject, reason.clone())?;
+    for (_, told, is_promise) in gone {
+        if is_promise {
+            settle(ctx, told, reason.clone())?;
+        } else {
+            let filler = boa::kept_value(ctx, told)?;
+            streams::fed_up(ctx, &filler, Some(reason.clone()))?;
+        }
     }
     Ok(())
 }

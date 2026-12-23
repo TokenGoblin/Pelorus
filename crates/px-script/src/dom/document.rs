@@ -445,6 +445,10 @@ impl host::DocumentHost for Page {
         self.only(this, Kind::Embeds)
     }
 
+    fn anchors(&mut self, this: H<Document>) -> R<H<host::HTMLCollection>> {
+        self.only(this, Kind::Anchors)
+    }
+
     fn links(&mut self, this: H<Document>) -> R<H<host::HTMLCollection>> {
         self.only(this, Kind::Links)
     }
