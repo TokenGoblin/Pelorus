@@ -1806,9 +1806,10 @@ translate-only `transform`, `z-index` on flex/grid items. Still open:
 
 ## Bold and italic (px-layout `fontset`)
 
-- Where a font has no bold or italic of its own, none is made up: a page whose web font
-  comes in one weight, and the bundled Noto Sans, show `<b>` and `<em>` as plain text.
-  Every other browser slants and thickens the letters (`font-synthesis`).
+- A font with axes in the CFF2 format is refused. What `MVAR` says of the height of its
+  lines is not read, and `font-synthesis-style` counts as `font-synthesis-weight`.
+- Letters that are thickened keep their width, as in the other browsers, so they stand a
+  little closer.
 
 ## What pages take for granted (px-shell `ua`, px-dom `fold`, px-layout `fontset`)
 

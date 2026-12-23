@@ -19,6 +19,7 @@
 //! | `PxSerif-Regular.ttf` | Px Serif | solid bars with slab feet and caps |
 //! | `PxMono-Regular.ttf` | Px Mono | thin solid bars, advance 500 |
 //! | `PxIcons-Regular.ttf` | Px Icons | private-use icons U+E000..U+E004 |
+//! | `PxVar.ttf` | Px Var | bars, thin at `wght` 100 to wide at 900, that lean to `slnt` -10 |
 
 use std::path::Path;
 
@@ -164,11 +165,83 @@ fn utf16(s: &str) -> Vec<u8> {
     s.encode_utf16().flat_map(u16::to_be_bytes).collect()
 }
 
+/// The axes of the variable font: weight, which starts at its thinnest as many real ones
+/// do, and slant.
+fn fvar() -> Vec<u8> {
+    let mut out = Vec::new();
+    for v in [1u16, 0, 16, 2, 2, 20, 0, 12] {
+        be16(&mut out, v);
+    }
+    for (tag, axis) in [(b"wght", [100i32, 100, 900]), (b"slnt", [-10, 0, 0])] {
+        out.extend_from_slice(tag);
+        for v in axis {
+            out.extend_from_slice(&(v << 16).to_be_bytes());
+        }
+        be32(&mut out, 2);
+    }
+    out
+}
+
+/// How the points of each glyph go along the axes: its one bar gets wider to the right,
+/// said of three corners and the advance only, and its top goes to the right, said of
+/// every point.
+fn gvar(all: &[&Glyph]) -> Vec<u8> {
+    let mut data = Vec::new();
+    let mut offsets = vec![0u32];
+    for g in all {
+        if let [bar] = &g.contours[..] {
+            let mut heavy = vec![4, 3, 0, 2, 1, 2]; // points 0, 2, 3 and 5
+            heavy.push(0x43); // four words across
+            for v in [0i16, 260, 260, 300] {
+                bei16(&mut heavy, v);
+            }
+            heavy.push(0x83); // four zeros down
+            let mut lean = vec![0]; // every point
+            let top = bar.iter().map(|p| p.1).max().unwrap_or(0) / 5;
+            lean.push(0x43);
+            for v in [0, top, top, 0] {
+                bei16(&mut lean, v);
+            }
+            lean.extend([0x83, 0x87]);
+            be16(&mut data, 2);
+            be16(&mut data, 4 + 2 * 8);
+            for (tuple, peak) in [(&heavy, [0x4000i16, 0]), (&lean, [0, -0x4000])] {
+                be16(&mut data, u16::try_from(tuple.len()).unwrap_or(0));
+                be16(&mut data, 0xA000); // its own peak, and its own points
+                for v in peak {
+                    bei16(&mut data, v);
+                }
+            }
+            data.extend(heavy);
+            data.extend(lean);
+            while !data.len().is_multiple_of(4) {
+                data.push(0);
+            }
+        }
+        offsets.push(u32::try_from(data.len()).unwrap_or(0));
+    }
+    let start = u32::try_from(20 + offsets.len() * 4).unwrap_or(0);
+    let mut out = Vec::new();
+    for v in [1u16, 0, 2, 0] {
+        be16(&mut out, v);
+    }
+    be32(&mut out, start); // no shared tuples
+    be16(&mut out, u16::try_from(all.len()).unwrap_or(0));
+    be16(&mut out, 1); // long offsets
+    be32(&mut out, start);
+    for o in offsets {
+        be32(&mut out, o);
+    }
+    out.extend(data);
+    out
+}
+
 struct Spec {
     family: &'static str,
     style: &'static str,
     mac_style: u16,
     glyphs: Vec<(char, Glyph)>,
+    variable: bool,
 }
 
 fn build(spec: &Spec) -> Vec<u8> {
@@ -361,6 +434,10 @@ fn build(spec: &Spec) -> Vec<u8> {
         (*b"name", name),
         (*b"post", post),
     ];
+    if spec.variable {
+        tables.push((*b"fvar", fvar()));
+        tables.push((*b"gvar", gvar(&all)));
+    }
     tables.sort_by_key(|t| t.0);
     let nt = u16::try_from(tables.len()).unwrap_or(0);
     let mut out = Vec::new();
@@ -417,6 +494,7 @@ fn main() {
                 style: "Regular",
                 mac_style: 0,
                 glyphs: letters(Look::Hollow),
+                variable: false,
             },
         ),
         (
@@ -426,6 +504,7 @@ fn main() {
                 style: "Bold",
                 mac_style: 1,
                 glyphs: letters(Look::Solid),
+                variable: false,
             },
         ),
         (
@@ -435,6 +514,7 @@ fn main() {
                 style: "Italic",
                 mac_style: 2,
                 glyphs: letters(Look::Slanted),
+                variable: false,
             },
         ),
         (
@@ -444,6 +524,7 @@ fn main() {
                 style: "Regular",
                 mac_style: 0,
                 glyphs: letters(Look::Serif),
+                variable: false,
             },
         ),
         (
@@ -453,6 +534,7 @@ fn main() {
                 style: "Regular",
                 mac_style: 0,
                 glyphs: letters(Look::Thin),
+                variable: false,
             },
         ),
         (
@@ -464,6 +546,17 @@ fn main() {
                 glyphs: (0..5u32)
                     .filter_map(|i| char::from_u32(0xE000 + i).map(|c| (c, icon(i))))
                     .collect(),
+                variable: false,
+            },
+        ),
+        (
+            "PxVar.ttf",
+            Spec {
+                family: "Px Var",
+                style: "Thin",
+                mac_style: 0,
+                glyphs: letters(Look::Thin),
+                variable: true,
             },
         ),
     ];

@@ -257,14 +257,27 @@ fn a_generic_family_has_its_bold_and_italic_where_the_machine_does() {
     };
     assert_eq!(faces.len(), 3, "no bold italic: {faces:?}");
     set_system_family(GenericFamily::Fantasy, faces.clone());
-    let of = |w: i32, s: FaceStyle| system_generic(GenericFamily::Fantasy, w * 1000, s).unwrap();
+    let of = |w: i32, s: FaceStyle| {
+        let want = px_layout::fontset::Want::new(w * 1000, s);
+        system_generic(GenericFamily::Fantasy, &want).unwrap()
+    };
     let (regular, bold, italic) = (faces[0].font, faces[1].font, faces[2].font);
     assert!(regular != bold && bold != italic && regular != italic);
     assert_eq!(of(400, FaceStyle::Normal), regular);
     assert_eq!(of(600, FaceStyle::Normal), bold);
     assert_eq!(of(900, FaceStyle::Normal), bold);
     assert_eq!(of(300, FaceStyle::Oblique), italic);
-    assert_eq!(of(700, FaceStyle::Italic), italic, "the slant comes first");
+    // The slant comes first, and what is missing is made up.
+    let both = of(700, FaceStyle::Italic);
+    assert!(both != italic && both != bold);
+    let points = |id| {
+        let f = px_layout::text::font_of(id).unwrap();
+        f.outline(f.glyph_index('A').unwrap())
+            .unwrap()
+            .commands
+            .len()
+    };
+    assert_eq!(points(both), points(italic));
     set_system_family(GenericFamily::Fantasy, Vec::new());
 }
 

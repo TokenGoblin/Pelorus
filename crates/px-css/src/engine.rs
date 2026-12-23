@@ -676,6 +676,7 @@ fn mark_thread_as_layout() {
 pub(crate) fn enable_the_css_this_engine_claims_to_support() {
     stylo_static_prefs::set_pref!("layout.grid.enabled", true);
     stylo_static_prefs::set_pref!("layout.writing-mode.enabled", true);
+    stylo_static_prefs::set_pref!("layout.variable_fonts.enabled", true);
     // Selectors and scopes, which stylo does by itself. Every change to a page is a
     // whole new cascade, so nothing has to know what a `:has()` further up would have
     // noticed.

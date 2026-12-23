@@ -25,6 +25,7 @@ pub mod glyf;
 pub mod registry;
 pub mod sfnt;
 pub mod sysfonts;
+mod variation;
 pub mod woff;
 mod woff2;
 
@@ -33,7 +34,7 @@ pub mod bidi;
 pub mod linebreak;
 pub mod shaper;
 
-pub use font::{Font, FontId};
+pub use font::{Axis, Cut, Font, FontId};
 pub use glyf::{Outline, PathCmd, Pt};
 pub use registry::FontRegistry;
 pub use sfnt::FontError;

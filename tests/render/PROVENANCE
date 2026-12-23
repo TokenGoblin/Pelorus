@@ -90,3 +90,5 @@ by HTML's `align`, the styles of a decoration line, and `<progress>` and `<meter
 effects (added 2026-12-23, floor 107): hand-written; every filter, basic shape, a mask of
 gradients and of a picture and how masks join, blending, a backdrop, text shadows, a
 background seen through letters, the old `clip`, and effects on what is turned and scaled.
+webfont-variable (added 2026-12-23, floor 108): hand-written; a font with axes at several
+weights and slants, and bold and italic made up for fonts that have none.

@@ -321,11 +321,20 @@ impl HarfrustShaper {
     /// [`ShapeError::InvalidFont`] when the bytes are not a supported font, or
     /// declare a zero-sized em square.
     pub fn new(bytes: Arc<[u8]>, index: u32) -> Result<Self, ShapeError> {
+        Self::cut(bytes, index, &[])
+    }
+
+    /// As [`HarfrustShaper::new`], at places on the axes of a variable font (see
+    /// [`crate::font::Cut::axes`]).
+    ///
+    /// # Errors
+    ///
+    /// The same.
+    pub fn cut(bytes: Arc<[u8]>, index: u32, axes: &[([u8; 4], i32)]) -> Result<Self, ShapeError> {
         if bytes.len() > MAX_FONT_BYTES {
             return Err(ShapeError::FontTooLarge);
         }
-        let shared: Arc<dyn AsRef<[u8]> + Send + Sync> = Arc::new(bytes);
-        let font = skrifa::Font::new(shared, index).ok_or(ShapeError::InvalidFont)?;
+        let font = crate::font::reader(&bytes, index, axes).ok_or(ShapeError::InvalidFont)?;
         if font.units_per_em() == 0 {
             return Err(ShapeError::InvalidFont);
         }

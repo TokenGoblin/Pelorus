@@ -103,11 +103,12 @@ impl StyleEngine {
                             _ => continue,
                         },
                         Some(FontFaceSourceFormat::String(s)) => {
+                            // The second is how a font with axes was once marked.
                             match s.to_ascii_lowercase().as_str() {
-                                "woff2" => FormatHint::Woff2,
-                                "woff" => FormatHint::Woff,
-                                "truetype" => FormatHint::Truetype,
-                                "opentype" => FormatHint::Opentype,
+                                "woff2" | "woff2-variations" => FormatHint::Woff2,
+                                "woff" | "woff-variations" => FormatHint::Woff,
+                                "truetype" | "truetype-variations" => FormatHint::Truetype,
+                                "opentype" | "opentype-variations" => FormatHint::Opentype,
                                 _ => continue,
                             }
                         }
