@@ -1418,6 +1418,7 @@ name = "px-css"
 version = "0.0.0"
 dependencies = [
  "app_units",
+ "cssparser",
  "euclid",
  "html5ever",
  "px-dom",
@@ -1425,6 +1426,7 @@ dependencies = [
  "stylo",
  "stylo_dom",
  "stylo_static_prefs",
+ "stylo_traits",
  "toml",
  "url",
  "web_atoms",
@@ -1516,6 +1518,7 @@ dependencies = [
  "px-ipc",
  "px-layout",
  "px-paint",
+ "px-script",
  "px-text",
  "px-ui",
  "px-websec",
@@ -1554,6 +1557,9 @@ name = "px-script"
 version = "0.0.0"
 dependencies = [
  "boa_engine",
+ "px-bindings",
+ "px-dom",
+ "url",
 ]
 
 [[package]]

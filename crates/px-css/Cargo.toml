@@ -39,6 +39,10 @@ web_atoms = "0.2.6"
 # the trait methods be spelled. A version drift here is a type error, not a
 # duplicate-dependency warning.
 stylo_dom = "0.21.0"
+# What script asks (src/script.rs, ADR 059): the mode a property's value is read in and
+# the input a media query is read from are named by types of these two.
+stylo_traits = "0.21.0"
+cssparser = "0.37.0"
 euclid = "0.22.14"
 app_units = "0.7.8"
 # UrlExtraData wraps a url::Url; same version stylo resolves to.

@@ -9,4 +9,7 @@ Full specification: `docs/build-spec.md`. Root working agreement:
 
 - Interpreter only. No JIT, ever, without reopening invariant 6 by ADR.
 - Timers are coarsened to 100us with jitter (Spectre mitigation).
+- `src/dom/{host,boa}.rs` are generated from `crates/px-bindings/idl/`. Never edit them:
+  change the IDL or the generator (`docs/phase-11-bindings.md`).
+- The host knows no layout, no window and no network: those are `Outside` and `Ask`.
 - boa_gc is a tracing GC and contains real unsafe. Safety ends there (§4).

@@ -522,6 +522,11 @@ impl Chrome {
                 consumed(Vec::new())
             }
             Event::Key(k) => self.key(k),
+            // Not what was typed here.
+            Event::KeyUp(_) if self.address.is_editing() || self.find.is_focused() => {
+                consumed(Vec::new())
+            }
+            Event::KeyUp(_) => Outcome::default(),
             Event::Text(s) | Event::Clipboard(s) => {
                 if self.address.is_editing() {
                     self.address.insert_text(&s);

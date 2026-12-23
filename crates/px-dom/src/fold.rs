@@ -217,21 +217,37 @@ impl Folds {
         any
     }
 
-    /// Make `arena`, freshly parsed from the same source, show this.
-    pub fn apply(&self, arena: &mut Arena) {
+    /// Have the `open` attributes of `arena` say this. Returns those of them that said
+    /// otherwise.
+    pub fn mark(&self, arena: &mut Arena) -> Vec<NodeId> {
         let open = QualName::new(None, html5ever::ns!(), html5ever::local_name!("open"));
+        let mut changed = Vec::new();
         for (details, fold) in &self.folds {
-            // An error is a node that is not there, which is a different document.
-            if fold.open {
-                let has = arena
-                    .get(*details)
-                    .is_some_and(|n| attr(n, "open").is_some());
-                if !has {
-                    let _ = arena.set_attribute(*details, open.clone(), "".into());
-                }
+            let Some(node) = arena.get(*details) else {
+                continue;
+            };
+            if attr(node, "open").is_some() == fold.open {
                 continue;
             }
-            let _ = arena.remove_attribute(*details, &open);
+            let done = if fold.open {
+                arena.set_attribute(*details, open.clone(), "".into())
+            } else {
+                arena.remove_attribute(*details, &open).map(|_| ())
+            };
+            if done.is_ok() {
+                changed.push(*details);
+            }
+        }
+        changed
+    }
+
+    /// Make a copy of the document show this.
+    pub fn apply(&self, arena: &mut Arena) {
+        self.mark(arena);
+        for (details, fold) in &self.folds {
+            if fold.open {
+                continue;
+            }
             let summary = summary_of(arena, *details);
             let hidden: Vec<NodeId> = arena
                 .child_ids(*details)

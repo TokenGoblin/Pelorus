@@ -15,9 +15,15 @@ Full specification: `docs/build-spec.md`. Root working agreement:
   has taken this process over. CSP, `base-uri`, mixed content and where a link may go are
   answered by the window from what the network told it. What is checked here is checked
   for correctness.
-- `Load` is a state machine that never waits: Body, Rules, Sheets, Rest, Whole. A page
-  can be shown from Rest on, once its stylesheets are in, and is laid out again when its
-  pictures and fonts are.
+- `Load` is a state machine that never waits: Body, Rules, Sheets, Reading, Rest, Whole.
+  With scripts the document is read as they run (Reading). A page can be shown once its
+  stylesheets are in, and is laid out again when its pictures and fonts are. After Whole
+  it goes on for what scripts add.
+- `Live` is the page as it is. While a script runs it is lent to it (`run.rs`): take it
+  only through `View::with_scripts`, and hold no borrow of the arena across that. What
+  scripts want done they ask for, and `View::obey` does it once they have ended.
+- An act of the reader is told to the scripts first and done after, unless one of them
+  answered for it (`acts.rs`). A click does the same whoever clicked (`View::activate`).
 - `View::settle` says only what has changed since it last said it. A new `FromPage` that
   carries state goes through `Told`, or the window gets it at every tick.
 - Scrolling never lays out or paints anew: `Laid` holds a `px_paint::scene::Scene`, and
@@ -29,5 +35,6 @@ Full specification: `docs/build-spec.md`. Root working agreement:
   (`images.rs`, with the `srcset` rule). One that fails is skipped and its `alt` shows. SVG
   loads nothing (ADR 049). Fonts: 32 rules, 8 MiB each; `local()` is never read (ADR 050).
   A `data:` address reaches nothing, but the page's policy is still asked.
-- Pages parse with scripting off, so `<noscript>` renders. The default stylesheet goes in
+- Pages of ours and those whose policy forbids it run no script, and then `<noscript>`
+  renders. The default stylesheet goes in
   through `add_user_agent_stylesheet`, never as an author sheet.

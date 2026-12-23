@@ -67,7 +67,7 @@ impl Modifiers {
     }
 }
 
-/// A key press or auto-repeat. Releases are not delivered to the chrome.
+/// A key and what was held with it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct KeyEvent {
     pub key: Key,
@@ -164,7 +164,10 @@ pub struct Preedit {
 /// Everything the platform can tell the chrome.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Event {
+    /// A key was pressed, or repeats.
     Key(KeyEvent),
+    /// It was let go. Only pages care.
+    KeyUp(KeyEvent),
     /// Committed text (typed characters, or an IME commit), UTF-8.
     Text(String),
     /// The IME's composition changed; `None` ends it without committing.

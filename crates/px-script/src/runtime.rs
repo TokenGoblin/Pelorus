@@ -28,6 +28,7 @@ use boa_engine::object::{FunctionObjectBuilder, ObjectInitializer};
 use boa_engine::property::Attribute;
 
 use crate::clock::{CoarseClock, RawClock, mix};
+use crate::dom::Page;
 use crate::queue::{Caps, LoopCore, Task, TerminateReason, TimerId};
 use crate::watch::Heartbeat;
 
@@ -52,6 +53,8 @@ pub(crate) enum Microtask {
     Promise(PromiseJob),
     Generic(GenericJob),
     Callback(JsObject),
+    /// Tell the `MutationObserver`s of the page.
+    Observers,
 }
 
 /// What a timer runs.
@@ -64,6 +67,8 @@ pub(crate) struct TimerCall {
 /// State shared by the host, the job executor and the host functions.
 pub(crate) struct Shared {
     pub core: RefCell<LoopCore<Microtask, TimerCall>>,
+    /// The page, once there is one.
+    pub page: RefCell<Option<Rc<RefCell<Page>>>>,
     /// Every time a script can read, and every timer due time, comes from here.
     pub coarse: Rc<HostCoarse>,
     /// `Math.random`'s state, seeded from the broker's seed.
@@ -72,6 +77,8 @@ pub(crate) struct Shared {
     pub heartbeat: Arc<Heartbeat>,
     uncaught: RefCell<Vec<String>>,
     uncaught_count: Cell<u64>,
+    /// How many scripts may still run into a limit.
+    spares: Cell<u32>,
     /// Jobs Boa queued that this host does not run (async and timeout jobs).
     dropped_jobs: Cell<u64>,
     /// Testing only: what `performance.now` returned to script, in nanoseconds.
@@ -80,14 +87,16 @@ pub(crate) struct Shared {
 }
 
 impl Shared {
-    pub fn new(caps: Caps, raw: Rc<dyn RawClock>, seed: u64) -> Self {
+    pub fn new(caps: Caps, raw: Rc<dyn RawClock>, seed: u64, heartbeat: Arc<Heartbeat>) -> Self {
         Self {
             core: RefCell::new(LoopCore::new(caps)),
+            page: RefCell::new(None),
             coarse: Rc::new(CoarseClock::new(raw, seed)),
             rng: Cell::new(mix(seed ^ RANDOM_DOMAIN)),
-            heartbeat: Arc::new(Heartbeat::new()),
+            heartbeat,
             uncaught: RefCell::new(Vec::new()),
             uncaught_count: Cell::new(0),
+            spares: Cell::new(0),
             dropped_jobs: Cell::new(0),
             #[cfg(feature = "testing")]
             clock_log: RefCell::new(Vec::new()),
@@ -117,23 +126,73 @@ impl Shared {
         self.clock_log.borrow().clone()
     }
 
+    /// See [`crate::HostOptions::spares`].
+    pub fn set_spares(&self, spares: u32) {
+        self.spares.set(spares);
+    }
+
     /// Look at an error that crossed the native boundary. An engine error (a
     /// runtime limit, or the engine's own panic) is not script's to handle: it
     /// stops script for good here, whatever the script does next. Boa 0.22.0
     /// makes these uncatchable inside the VM already; this does not rely on
     /// that. What it cannot see is an error the engine itself discards before
-    /// it reaches a caller (see the limits tests). Returns whether the error
-    /// was terminal.
+    /// it reaches a caller (see the limits tests). One script that runs into a limit may
+    /// be spared, and ends alone. Returns whether the error was terminal.
     pub fn note_error(&self, error: &JsError) -> bool {
         let Some(engine) = error.as_engine() else {
             return false;
         };
+        let spares = self.spares.get();
+        if spares > 0 && matches!(engine, EngineError::RuntimeLimit(_)) {
+            self.spares.set(spares - 1);
+            return false;
+        }
         let reason = match engine {
             EngineError::RuntimeLimit(_) => TerminateReason::RuntimeLimit,
             _ => TerminateReason::EnginePanic,
         };
         self.core.borrow_mut().terminate(reason);
         true
+    }
+
+    /// An error nobody caught: the page is told, and it is written down unless the page
+    /// deals with it. Returns whether it ends script for good.
+    pub fn uncaught_error(&self, error: JsError, context: &mut Context) -> bool {
+        if self.note_error(&error) {
+            return true;
+        }
+        let said = error.to_string();
+        let page = self.page.borrow().clone();
+        let handled = page.is_some_and(|page| {
+            let thrown = error.into_opaque(context);
+            thrown.is_ok_and(|e| crate::dom::events::report(context, &page, e))
+        });
+        if !handled {
+            self.record_uncaught(said);
+        }
+        self.terminated()
+    }
+
+    pub fn terminated(&self) -> bool {
+        self.core.borrow().terminated().is_some()
+    }
+
+    fn tell_observers(&self, context: &mut Context) -> JsResult<()> {
+        let page = self.page.borrow().clone();
+        match page {
+            Some(page) => crate::dom::notify(context, &page),
+            None => Ok(()),
+        }
+    }
+
+    /// Do what script put off until it let go: run the scripts it put in the page.
+    pub fn settle(&self, context: &mut Context) {
+        let page = self.page.borrow().clone();
+        if let Some(page) = page
+            && let Err(error) = crate::dom::settle(context, &page)
+        {
+            self.uncaught_error(error, context);
+        }
     }
 
     fn record_uncaught(&self, message: String) {
@@ -173,13 +232,14 @@ impl Shared {
                 Microtask::Promise(job) => job.call(context),
                 Microtask::Generic(job) => job.call(context),
                 Microtask::Callback(callback) => callback.call(&JsValue::undefined(), &[], context),
+                Microtask::Observers => self.tell_observers(context).map(|()| JsValue::undefined()),
             };
-            if let Err(error) = outcome {
-                if self.note_error(&error) {
-                    return;
-                }
-                self.record_uncaught(error.to_string());
+            if let Err(error) = outcome
+                && self.uncaught_error(error, context)
+            {
+                return;
             }
+            self.settle(context);
         }
     }
 
@@ -192,15 +252,15 @@ impl Shared {
         };
         let call = fired.payload;
         self.heartbeat.beat();
-        if let Err(error) = call
+        let done = call
             .callback
-            .call(&JsValue::undefined(), &call.args, context)
+            .call(&JsValue::undefined(), &call.args, context);
+        if let Err(error) = done
+            && self.uncaught_error(error, context)
         {
-            if self.note_error(&error) {
-                return true;
-            }
-            self.record_uncaught(error.to_string());
+            return true;
         }
+        self.settle(context);
         // Microtasks run after the callback and before the timer is re-armed
         // and before the next task, per HTML's "perform a microtask checkpoint"
         // at the end of the task.
@@ -234,6 +294,50 @@ impl JobExecutor for Shared {
     fn run_jobs(self: Rc<Self>, context: &mut Context) -> JsResult<()> {
         self.checkpoint(context);
         Ok(())
+    }
+}
+
+/// An error of a script that others go on after.
+pub(crate) fn caught(context: &mut Context, page: &Rc<RefCell<Page>>, error: JsError) {
+    let shared = page.borrow().shared.upgrade();
+    if let Some(shared) = shared {
+        shared.uncaught_error(error, context);
+    }
+}
+
+/// Run what is waiting, between two of the page's listeners.
+pub(crate) fn checkpoint(context: &mut Context, page: &Rc<RefCell<Page>>) {
+    let shared = page.borrow().shared.upgrade();
+    if let Some(shared) = shared {
+        shared.settle(context);
+        shared.checkpoint(context);
+    }
+}
+
+/// Run something of the engine's own after some time.
+pub(crate) fn after(page: &Rc<RefCell<Page>>, delay_ms: u64, callback: JsObject) {
+    let shared = page.borrow().shared.upgrade();
+    if let Some(shared) = shared {
+        let now = shared.now_ns();
+        let call = TimerCall {
+            callback,
+            args: Vec::new(),
+        };
+        shared
+            .core
+            .borrow_mut()
+            .add_timer(now, delay_ms, false, call);
+    }
+}
+
+/// Tell the observers once script is done.
+pub(crate) fn notify_soon(page: &Rc<RefCell<Page>>) {
+    let shared = page.borrow().shared.upgrade();
+    if let Some(shared) = shared {
+        shared
+            .core
+            .borrow_mut()
+            .push_microtask(Microtask::Observers);
     }
 }
 

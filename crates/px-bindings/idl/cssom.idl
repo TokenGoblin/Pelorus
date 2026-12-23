@@ -1,0 +1,29 @@
+[Exposed=Window] interface CSSStyleDeclaration {
+  [CEReactions] attribute DOMString cssText;
+  readonly attribute unsigned long length;
+  getter DOMString item(unsigned long index);
+  DOMString getPropertyValue(DOMString property);
+  DOMString getPropertyPriority(DOMString property);
+  [CEReactions] undefined setProperty(DOMString property, [LegacyNullToEmptyString] DOMString value, optional [LegacyNullToEmptyString] DOMString priority = "");
+  [CEReactions] DOMString removeProperty(DOMString property);
+  getter DOMString (DOMString name);
+  setter undefined (DOMString name, [LegacyNullToEmptyString] DOMString value);
+};
+
+interface mixin ElementCSSInlineStyle {
+  [SameObject, PutForwards=cssText] readonly attribute CSSStyleDeclaration style;
+};
+
+HTMLElement includes ElementCSSInlineStyle;
+
+SVGElement includes ElementCSSInlineStyle;
+
+MathMLElement includes ElementCSSInlineStyle;
+
+partial interface Window {
+  [NewObject] CSSStyleDeclaration getComputedStyle(Element elt, optional DOMString? pseudoElt);
+};
+
+[Exposed=(Window, Worker, PaintWorklet, LayoutWorklet)] namespace CSS {
+  [Exposed=Window] DOMString escape(DOMString ident);
+};

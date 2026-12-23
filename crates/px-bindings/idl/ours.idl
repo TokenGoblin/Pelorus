@@ -1,0 +1,170 @@
+// Not copied from a specification's IDL blocks. See PROVENANCE.
+
+// High Resolution Time defines it as exactly this.
+typedef double DOMHighResTimeStamp;
+
+// UI Events (https://w3c.github.io/uievents/): the interfaces its text describes,
+// written down here because its source keeps them in tables.
+[Exposed=Window]
+interface UIEvent : Event {
+  constructor(DOMString type, optional UIEventInit eventInitDict = {});
+  readonly attribute Window? view;
+  readonly attribute long detail;
+  readonly attribute unsigned long which;
+};
+
+dictionary UIEventInit : EventInit {
+  Window? view = null;
+  long detail = 0;
+};
+
+[Exposed=Window]
+interface FocusEvent : UIEvent {
+  constructor(DOMString type, optional FocusEventInit eventInitDict = {});
+  readonly attribute EventTarget? relatedTarget;
+};
+
+dictionary FocusEventInit : UIEventInit {
+  EventTarget? relatedTarget = null;
+};
+
+dictionary EventModifierInit : UIEventInit {
+  boolean ctrlKey = false;
+  boolean shiftKey = false;
+  boolean altKey = false;
+  boolean metaKey = false;
+};
+
+[Exposed=Window]
+interface InputEvent : UIEvent {
+  constructor(DOMString type, optional InputEventInit eventInitDict = {});
+  readonly attribute DOMString? data;
+  readonly attribute boolean isComposing;
+  readonly attribute DOMString inputType;
+};
+
+dictionary InputEventInit : UIEventInit {
+  DOMString? data = null;
+  boolean isComposing = false;
+  DOMString inputType = "";
+};
+
+[Exposed=Window]
+interface KeyboardEvent : UIEvent {
+  constructor(DOMString type, optional KeyboardEventInit eventInitDict = {});
+  const unsigned long DOM_KEY_LOCATION_STANDARD = 0x00;
+  const unsigned long DOM_KEY_LOCATION_LEFT = 0x01;
+  const unsigned long DOM_KEY_LOCATION_RIGHT = 0x02;
+  const unsigned long DOM_KEY_LOCATION_NUMPAD = 0x03;
+  readonly attribute DOMString key;
+  readonly attribute DOMString code;
+  readonly attribute unsigned long location;
+  readonly attribute boolean ctrlKey;
+  readonly attribute boolean shiftKey;
+  readonly attribute boolean altKey;
+  readonly attribute boolean metaKey;
+  readonly attribute boolean repeat;
+  readonly attribute boolean isComposing;
+  readonly attribute unsigned long charCode;
+  readonly attribute unsigned long keyCode;
+  boolean getModifierState(DOMString keyArg);
+};
+
+dictionary KeyboardEventInit : EventModifierInit {
+  DOMString key = "";
+  DOMString code = "";
+  unsigned long location = 0;
+  boolean repeat = false;
+  boolean isComposing = false;
+  unsigned long charCode = 0;
+  unsigned long keyCode = 0;
+};
+
+[Exposed=Window]
+interface CompositionEvent : UIEvent {
+  constructor(DOMString type, optional CompositionEventInit eventInitDict = {});
+  readonly attribute DOMString data;
+};
+
+dictionary CompositionEventInit : UIEventInit {
+  DOMString data = "";
+};
+
+// Geometry Interfaces: what the views of an element's box are made of.
+[Exposed=Window]
+interface DOMRectReadOnly {
+  constructor(optional unrestricted double x = 0, optional unrestricted double y = 0, optional unrestricted double width = 0, optional unrestricted double height = 0);
+  readonly attribute unrestricted double x;
+  readonly attribute unrestricted double y;
+  readonly attribute unrestricted double width;
+  readonly attribute unrestricted double height;
+  readonly attribute unrestricted double top;
+  readonly attribute unrestricted double right;
+  readonly attribute unrestricted double bottom;
+  readonly attribute unrestricted double left;
+  [Default] object toJSON();
+};
+
+[Exposed=Window]
+interface DOMRect : DOMRectReadOnly {
+  constructor(optional unrestricted double x = 0, optional unrestricted double y = 0, optional unrestricted double width = 0, optional unrestricted double height = 0);
+};
+
+[Exposed=Window]
+interface DOMRectList {
+  readonly attribute unsigned long length;
+  getter DOMRect? item(unsigned long index);
+};
+
+// SVG 2 and MathML Core, as far as an element of theirs is told from others.
+[Exposed=Window]
+interface SVGElement : Element {};
+SVGElement includes GlobalEventHandlers;
+SVGElement includes ElementCSSInlineStyle;
+SVGElement includes HTMLOrSVGOrMathMLElement;
+
+[Exposed=Window]
+interface MathMLElement : Element {};
+MathMLElement includes GlobalEventHandlers;
+MathMLElement includes ElementCSSInlineStyle;
+MathMLElement includes HTMLOrSVGOrMathMLElement;
+
+// HTML writes these as [LegacyFactoryFunction] of the element's interface.
+[Exposed=Window, PxFactoryOf=HTMLImageElement]
+interface Image {
+  constructor(optional unsigned long width, optional unsigned long height);
+};
+
+[Exposed=Window, PxFactoryOf=HTMLOptionElement]
+interface Option {
+  constructor(optional DOMString text = "", optional DOMString value, optional boolean defaultSelected = false, optional boolean selected = false);
+};
+
+[Exposed=Window, PxFactoryOf=HTMLAudioElement]
+interface Audio {
+  constructor(optional DOMString src);
+};
+
+// Simpler than HTML's: "until-found" is not known here.
+partial interface HTMLElement {
+  [CEReactions, Reflect] attribute boolean hidden;
+};
+
+// No page is in a frame here yet, and no canvas is drawn on.
+partial interface HTMLCanvasElement {
+  [PxEngine] any getContext(DOMString contextId, optional any options = null);
+};
+
+// Overloads that differ in type and not in number of arguments, as one.
+partial interface HTMLSelectElement {
+  [CEReactions] undefined remove(optional long index);
+};
+
+partial interface Document {
+  [CEReactions, NewObject] Node importNode(Node node, optional boolean options = false);
+};
+
+// The two forms of it differ in type and not in number of arguments.
+partial interface Window {
+  undefined postMessage(any message, optional (WindowPostMessageOptions or USVString) options = {}, optional sequence<object> transfer = []);
+};

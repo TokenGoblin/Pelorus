@@ -1,16 +1,16 @@
 //! What the window knows of the pages it shows, and what it does when one says something.
 //!
 //! A page's process has read what a site sent, so nothing it says is taken for more than
-//! a request. It may have a link followed, a form sent or something copied only when the
-//! reader has just done something in that page that can mean it ([`Grants`]), and what it
-//! draws goes into its own area and nowhere else.
+//! a request. It may have a link followed or something copied only when the reader has
+//! just done something in that page that can mean it ([`Grants`]); where it goes by itself
+//! is in `going`. What it draws goes into its own area and nowhere else.
 
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use px_ipc::page::{
-    Base, Chunk, Cursor, FromPage, Look, MAX_CHUNK_BYTES, Need, NeedId, News, PageId, Raw,
-    Scrolled, SendAs, ToPage, UrlText,
+    Base, Chunk, Cursor, FromPage, LongText, Look, MAX_CHUNK_BYTES, Need, NeedId, News, PageId,
+    Raw, Scrolled, SendAs, ToPage, UrlText,
 };
 use px_net::browse::{Post, Source};
 use px_paint::raster::Canvas;
@@ -21,6 +21,7 @@ use px_ui::text::sanitize;
 
 use super::{Goal, KEPT, KEPT_IN_ALL, Shell, Trip};
 use crate::arrive::{Arrived, beside};
+use crate::loads::Step;
 use crate::nav::{Location, Target};
 
 /// The number of a page. It is never used twice.
@@ -60,7 +61,7 @@ pub(super) struct Doc {
     /// What its links are relative to, when that is not its address.
     pub base: Option<String>,
     /// The load that fetches what it needs.
-    load: Option<u64>,
+    pub(super) load: Option<u64>,
     /// The file it is.
     file: Option<PathBuf>,
     /// It is one of ours.
@@ -70,11 +71,13 @@ pub(super) struct Doc {
     keeps: bool,
     may_keep: bool,
     /// Where it ended up, for its address, and whether that is still a form's answer.
-    ended: Option<(String, bool)>,
+    pub(super) ended: Option<(String, bool)>,
     pub(super) failed: bool,
     /// Trackers that were not fetched for it.
     pub(super) trackers: u32,
     pub pictures: u32,
+    /// It may have something to say when nothing was done to it.
+    pub(super) astir: bool,
     /// How it was last told to be drawn.
     look: Option<Look>,
     /// Rows for the next picture of it, and how many bytes they are.
@@ -100,10 +103,25 @@ impl Shell {
         self.docs.get(&self.active_doc_id()?)
     }
 
-    /// The page that the load a tab waits for has brought.
-    pub(super) fn doc_of_load(&mut self, tab: usize) -> Option<&mut Doc> {
-        let doc = self.tabs.get(tab)?.loading.as_ref()?.doc?;
-        self.docs.get_mut(&doc)
+    /// What a load says that is for the page it brought. Anything else is handed back.
+    pub(super) fn hear_of_page(&mut self, load: u64, step: Step) -> Option<Step> {
+        let found = self.docs.iter_mut().find(|(_, d)| d.load == Some(load));
+        match (step, found) {
+            (Step::Base(url), Some((_, d))) => d.base = Some(url),
+            (Step::Tracker, Some((_, d))) => d.trackers = d.trackers.saturating_add(1),
+            (Step::Got { need, bytes }, Some((id, _))) => {
+                let id = *id;
+                self.give(id, need, bytes);
+            }
+            (Step::Cookies(all), Some((id, _))) => self.pages.tell(ToPage::Cookies {
+                page: id.page(),
+                cookies: LongText::truncated(all),
+            }),
+            // It is gone.
+            (Step::Base(_) | Step::Tracker | Step::Got { .. } | Step::Cookies(_), None) => {}
+            (other, _) => return Some(other),
+        }
+        None
     }
 
     pub(super) fn is_settled(&self, doc: DocId) -> bool {
@@ -149,8 +167,11 @@ impl Shell {
     }
 
     pub(super) fn drop_doc(&mut self, doc: DocId) {
-        if self.docs.remove(&doc).is_some() {
+        if let Some(d) = self.docs.remove(&doc) {
             self.pages.tell(ToPage::Close { page: doc.page() });
+            if let Some(load) = d.load {
+                self.loads.end(load);
+            }
         }
         if self.held == Some(doc) {
             self.held = None;
@@ -267,6 +288,7 @@ impl Shell {
             failed: page.failed,
             trackers: 0,
             pictures: 0,
+            astir: false,
             look: None,
             rows: Default::default(),
             canvas: None,
@@ -286,7 +308,7 @@ impl Shell {
     }
 
     /// A page can be shown: put it where it belongs.
-    fn commit(&mut self, doc: DocId) {
+    pub(super) fn commit(&mut self, doc: DocId) {
         let waits = |t: &super::TabState| {
             let l = t.loading.as_ref();
             l.is_some_and(|l| l.doc == Some(doc) && !matches!(l.goal, Goal::Finish))
@@ -334,17 +356,14 @@ impl Shell {
         self.swap_doc(tab, doc);
     }
 
-    /// All of a page is here.
+    /// All of a page is here. Its load goes on for what its scripts may still ask for.
     fn complete(&mut self, doc: DocId, pictures: u32) {
         if let Some(d) = self.docs.get_mut(&doc) {
             d.pictures = pictures;
             d.keeps = d.may_keep;
         }
         for t in &mut self.tabs {
-            let l = t.loading.take_if(|l| l.doc == Some(doc));
-            if let Some(id) = l.and_then(|l| l.id) {
-                self.loads.end(id);
-            }
+            t.loading.take_if(|l| l.doc == Some(doc));
         }
     }
 
@@ -355,11 +374,20 @@ impl Shell {
             return;
         };
         let old = t.doc.replace(doc).filter(|d| *d != doc);
-        t.kept.retain(|d| *d != doc);
+        if t.kept.contains(&doc) {
+            t.kept.retain(|d| *d != doc);
+            let page = doc.page();
+            self.pages.tell(ToPage::Sleep {
+                page,
+                asleep: false,
+            });
+        }
         let mut gone = Vec::new();
         if let Some(old) = old {
             if self.docs.get(&old).is_some_and(|d| d.keeps) {
                 t.kept.push(old);
+                let page = old.page();
+                self.pages.tell(ToPage::Sleep { page, asleep: true });
             } else {
                 gone.push(old);
             }
@@ -398,6 +426,9 @@ impl Shell {
         if self.held == Some(doc) {
             self.held = None;
         }
+        if let Some(load) = d.load {
+            self.loads.end(load);
+        }
         for t in &mut self.tabs {
             t.kept.retain(|k| *k != doc);
         }
@@ -415,12 +446,6 @@ impl Shell {
             t.doc = None;
         }
         let here = t.pos;
-        if let Some(l) = &loading {
-            l.cancel.cancel();
-            if let Some(id) = l.id {
-                self.loads.end(id);
-            }
-        }
         if d.own {
             // Not even a page that says so can be shown.
             let why = self.pages.trouble();
@@ -537,12 +562,34 @@ impl Shell {
             }
             FromPage::Follow { href, .. } => {
                 if std::mem::take(&mut d.grants.go) && is_active {
-                    self.follow(href.as_str());
+                    self.follow(id, href.as_str());
                 }
             }
             FromPage::Submit { action, send, .. } => {
-                if std::mem::take(&mut d.grants.go) && is_active {
-                    self.submit(action.as_str(), send);
+                let alone = !(std::mem::take(&mut d.grants.go) && is_active);
+                self.submit(id, action.as_str(), send, alone);
+            }
+            FromPage::Go {
+                address, replace, ..
+            } => {
+                let alone = !(std::mem::take(&mut d.grants.go) && is_active);
+                self.go(id, address.as_str(), replace, alone);
+            }
+            FromPage::Reload { .. } => self.reload(id),
+            FromPage::Travel { by, .. } => self.go_by(id, by),
+            FromPage::Moved {
+                address,
+                replace,
+                mark,
+                ..
+            } => {
+                let alone = !(replace || std::mem::take(&mut d.grants.go) && is_active);
+                self.moved(id, address.as_str(), replace, mark, alone);
+            }
+            FromPage::Astir { astir, .. } => d.astir = astir,
+            FromPage::SetCookie { cookie, .. } => {
+                if let Some(load) = d.load {
+                    self.loads.set_cookie(load, cookie.into_string());
                 }
             }
             // They are about no page.
@@ -563,26 +610,19 @@ impl Shell {
         }
     }
 
-    /// Where a link on the active page goes.
-    fn link_target(&self, href: &str) -> Option<Target> {
-        let t = self.tabs.get(self.active)?;
-        t.at()?.resolve(self.active_doc()?.base.as_deref(), href)
-    }
-
-    fn follow(&mut self, href: &str) {
-        if let Some(at) = self.link_target(href) {
-            self.navigate(Trip::new(at, false));
+    fn follow(&mut self, page: DocId, href: &str) {
+        if let Some(at) = self.link_target(page, href) {
+            self.navigate(self.active, Trip::from_page(at, page));
             self.point(Cursor::Default);
         }
     }
 
     /// Go where a form goes (HTML "form submission algorithm", from step 12 on).
-    fn submit(&mut self, action: &str, send: SendAs) {
+    fn submit(&mut self, page: DocId, action: &str, send: SendAs, alone: bool) {
         let to = if action.is_empty() {
-            let at = self.tabs.get(self.active).and_then(super::TabState::at);
-            at.map(|at| Target::from(at.loc.clone()))
+            self.place_of(page).map(|at| Target::from(at.loc))
         } else {
-            self.link_target(action)
+            self.link_target(page, action)
         };
         let Some(mut at) = to else { return };
         let mut post = None;
@@ -610,11 +650,12 @@ impl Shell {
                 }
             }
         }
-        self.navigate(Trip {
-            at,
-            typed: false,
+        self.leave(Trip {
             form: true,
             post,
+            alone,
+            replace: alone,
+            ..Trip::from_page(at, page)
         });
     }
 

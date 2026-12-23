@@ -49,6 +49,8 @@ pub const MAX_TEXT_BYTES: usize = 1 << 20;
 pub const MAX_BODY_BYTES: usize = 2 << 20;
 /// Longest title.
 pub const MAX_TITLE_BYTES: usize = 4 << 10;
+/// Longest cookie a script may set.
+pub const MAX_COOKIE_BYTES: usize = 8 << 10;
 /// Longest thing that is looked for in a page, and longest selection reported.
 pub const MAX_FIND_BYTES: usize = 1 << 10;
 /// Most boxes of a page whose scroll positions are remembered.
@@ -140,6 +142,8 @@ pub type UrlText = BoundedStr<MAX_URL_BYTES>;
 pub type LongText = BoundedStr<MAX_TEXT_BYTES>;
 /// The title of a page.
 pub type TitleText = BoundedStr<MAX_TITLE_BYTES>;
+/// A cookie, as a script writes it.
+pub type CookieText = BoundedStr<MAX_COOKIE_BYTES>;
 /// What is looked for, or selected.
 pub type ShortText = BoundedStr<MAX_FIND_BYTES>;
 
@@ -167,8 +171,8 @@ pub enum Shown {
 pub enum Base {
     /// Nothing: a page of ours, whole as it is.
     None,
-    /// An http(s) address. The document has a policy, so what it wants to use of its own
-    /// (an inline style, a `data:` picture) is asked about too.
+    /// An http(s) address. The document has a policy, which it asks for
+    /// ([`Need::Policy`]) before it uses anything of its own.
     Web(UrlText),
     /// The path of a file on this computer.
     File(UrlText),
@@ -258,6 +262,8 @@ pub enum Pointer {
 pub enum Input {
     /// A key was pressed.
     Key(Key, Mods),
+    /// It was let go.
+    KeyUp(Key, Mods),
     /// Text was typed.
     Text(LongText),
     /// An input method is composing, or has stopped.
@@ -312,6 +318,11 @@ pub enum ToPage {
         others: bool,
         /// The key that carries shortcuts is Command and not Control.
         command: bool,
+        /// What the process draws its random numbers from.
+        seed: u64,
+        /// The time now, in milliseconds since 1970: the process has no clock of its own
+        /// but one that counts.
+        now_ms: i64,
     },
     /// A new page. Nothing of it is shown until it can be read.
     Open {
@@ -369,6 +380,31 @@ pub enum ToPage {
         /// The part of an address after `#`.
         fragment: Option<UrlText>,
     },
+    /// The reader went back or forward to another place in the history that is this same
+    /// page.
+    Travel {
+        /// The page.
+        page: PageId,
+        /// The address of that place.
+        address: UrlText,
+        /// The number it had in [`FromPage::Moved`], if the page made it.
+        mark: Option<u32>,
+    },
+    /// The reader left it, and may come back to it as it is: nothing in it goes on until
+    /// then.
+    Sleep {
+        /// The page.
+        page: PageId,
+        /// They left; otherwise they are back.
+        asleep: bool,
+    },
+    /// The site's cookies as a script of the page may see them now.
+    Cookies {
+        /// The page.
+        page: PageId,
+        /// All of them, `name=value` with `; ` between.
+        cookies: LongText,
+    },
     /// The reader did something in it.
     Input {
         /// The page.
@@ -417,9 +453,8 @@ pub enum ToPage {
 
 /// What a page may need.
 ///
-/// The first three are fetched. The others are questions about what the page has
-/// already, which its policy answers: yes is an empty [`ToPage::Part`], no is a
-/// [`ToPage::Missing`].
+/// The first four are fetched. The others are questions about the document, which whoever
+/// loaded it answers.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 pub enum Need {
     /// The stylesheet at this address.
@@ -428,14 +463,27 @@ pub enum Need {
     Picture(UrlText),
     /// The font.
     Font(UrlText),
-    /// May it use this inline style?
-    InlineStyle(LongText),
-    /// May it use `data:` stylesheets, pictures, fonts?
-    InlineSheets,
-    /// See above.
-    InlinePictures,
-    /// See above.
-    InlineFonts,
+    /// The script.
+    Script {
+        /// Where it is.
+        url: UrlText,
+        /// What its element says to be known by.
+        nonce: Option<ShortText>,
+        /// What its element says it adds up to; empty for nothing.
+        integrity: ShortText,
+        /// It is asked for as another site may refuse it, and then whether with cookies
+        /// (`crossorigin`).
+        cors: Option<bool>,
+        /// It was in the markup, not put there by another script.
+        parsed: bool,
+    },
+    /// What the site lets this document use: its `Content-Security-Policy`, one policy
+    /// to a line. The process follows it for what it has in itself already (an inline
+    /// style, a `data:` picture). What it asks for is checked again on the other side,
+    /// whatever it makes of this.
+    Policy,
+    /// The site's cookies, as a script may see them.
+    Cookies,
     /// What are its references relative to, if its `<base>` says this? The answer is the
     /// address.
     Base(UrlText),
@@ -588,6 +636,55 @@ pub enum FromPage {
         /// What.
         send: SendAs,
     },
+    /// A script of the page goes somewhere else. The reader may have done nothing.
+    Go {
+        /// The page.
+        page: PageId,
+        /// Where to, whole.
+        address: UrlText,
+        /// In place of this page in the history, and not after it.
+        replace: bool,
+    },
+    /// A script would have the page loaded again.
+    Reload {
+        /// The page.
+        page: PageId,
+    },
+    /// A script goes back or forward in the history.
+    Travel {
+        /// The page.
+        page: PageId,
+        /// How far; back when it is less than nothing.
+        by: i32,
+    },
+    /// The page says that it is at another address of its own site now, without having
+    /// been left.
+    Moved {
+        /// The page.
+        page: PageId,
+        /// The address, whole.
+        address: UrlText,
+        /// In place of the one it was at.
+        replace: bool,
+        /// What it will know this place by when the reader comes back to it
+        /// ([`ToPage::Travel`]).
+        mark: u32,
+    },
+    /// Whether anything is going on in it that may lead to a new picture, or to
+    /// anything else it has to say, with nothing being done to it.
+    Astir {
+        /// The page.
+        page: PageId,
+        /// It is; otherwise it is still until then.
+        astir: bool,
+    },
+    /// A script set a cookie.
+    SetCookie {
+        /// The page.
+        page: PageId,
+        /// The cookie, as `Set-Cookie` has it.
+        cookie: CookieText,
+    },
     /// The answer to [`ToPage::Tick`].
     Tock(u32),
     /// Which face has this character? The process waits for [`ToPage::Face`].
@@ -622,7 +719,13 @@ impl FromPage {
             | Self::Copy { page, .. }
             | Self::Paste { page }
             | Self::Follow { page, .. }
-            | Self::Submit { page, .. } => Some(*page),
+            | Self::Submit { page, .. }
+            | Self::Go { page, .. }
+            | Self::Reload { page }
+            | Self::Travel { page, .. }
+            | Self::Moved { page, .. }
+            | Self::Astir { page, .. }
+            | Self::SetCookie { page, .. } => Some(*page),
             Self::Tock(_) | Self::FindFace { .. } | Self::ReadFace(_) => None,
         }
     }
@@ -686,6 +789,9 @@ impl ToPage {
             | Self::Stop { page }
             | Self::Show { page, .. }
             | Self::Place { page, .. }
+            | Self::Travel { page, .. }
+            | Self::Cookies { page, .. }
+            | Self::Sleep { page, .. }
             | Self::Input { page, .. }
             | Self::Find { page, .. }
             | Self::FindStep { page, .. }

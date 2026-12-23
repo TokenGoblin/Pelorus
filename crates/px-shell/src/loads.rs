@@ -4,7 +4,7 @@
 //! and answering while a site thinks. [`Loads::start`] begins one and returns the number
 //! its results will carry; [`Loads::finished`] hands over what has arrived since it was
 //! last asked, on the window's thread. Once the page is here the thread stays to fetch
-//! what that needs ([`Loads::want`]) until it needs nothing more ([`Loads::end`]).
+//! what that needs ([`Loads::want`]) for as long as the page is there ([`Loads::end`]).
 //! Nothing here touches a tab: what a result means is `crate::shell`'s decision.
 //!
 //! Giving a load up is [`px_net::transport::Cancel`]: the thread stops at its next
@@ -13,6 +13,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
+use std::time::Duration;
 
 use px_ipc::page::{Need, NeedId};
 use px_net::browse::Ask;
@@ -21,7 +22,7 @@ use px_store::downloads::Part;
 
 use crate::arrive::Arrived;
 use crate::saving::Saving;
-use crate::web::Net;
+use crate::web::{Net, Want};
 
 /// Something a load has to say.
 pub enum Step {
@@ -34,6 +35,8 @@ pub enum Step {
         need: NeedId,
         bytes: Option<Vec<u8>>,
     },
+    /// The cookies its scripts may see now.
+    Cookies(String),
     /// Something the page asked for was there to follow the reader, so it was not fetched.
     Tracker,
     /// It is a file, and is being saved: the tab need not wait for it.
@@ -54,8 +57,24 @@ pub struct Loads {
     out: Sender<(u64, Step)>,
     back: Receiver<(u64, Step)>,
     next: u64,
-    /// Where each takes what its page needs.
-    wants: HashMap<u64, Sender<(NeedId, Need)>>,
+    /// Those that go on.
+    open: HashMap<u64, Open>,
+    /// Loads whose pages have set cookies that may not be in the jar yet.
+    setting: Vec<u64>,
+}
+
+/// How long a new load waits for a cookie that was set before it.
+const TURN: Duration = Duration::from_millis(200);
+
+/// The most things that are on their way to one page.
+const MOST: usize = 4096;
+
+/// A load whose page may still need something.
+struct Open {
+    wants: Sender<Want>,
+    cancel: Cancel,
+    /// How many things are on their way to its page.
+    fetching: usize,
 }
 
 impl Loads {
@@ -67,17 +86,27 @@ impl Loads {
             out,
             back,
             next: 1,
-            wants: HashMap::new(),
+            open: HashMap::new(),
+            setting: Vec::new(),
         }
     }
 
     /// Fetch what `ask` asks for on a thread of its own. The number returned names the
     /// load in [`Loads::finished`].
     pub fn start(&mut self, ask: Ask, cancel: &Cancel) -> u64 {
+        // A page that sets a cookie and then goes somewhere goes there with it.
+        for id in self.setting.clone() {
+            self.finish_setting(id);
+        }
         let id = self.next;
         self.next += 1;
         let (wants, asked) = channel();
-        self.wants.insert(id, wants);
+        let open = Open {
+            wants,
+            cancel: cancel.clone(),
+            fetching: 0,
+        };
+        self.open.insert(id, open);
         let (net, out) = (Arc::clone(&self.net), self.out.clone());
         let stop = cancel.clone();
         let url = ask.url.clone();
@@ -98,19 +127,68 @@ impl Loads {
         id
     }
 
-    /// Have the page of load `id` get something. Whether there is anyone to ask.
-    pub fn want(&mut self, id: u64, need: NeedId, what: Need) -> bool {
-        let to = self.wants.get(&id);
-        to.is_some_and(|w| w.send((need, what)).is_ok())
+    /// Wait until the cookies that the page of load `id` has set are in the jar.
+    fn finish_setting(&mut self, id: u64) {
+        let Some(i) = self.setting.iter().position(|s| *s == id) else {
+            return;
+        };
+        self.setting.swap_remove(i);
+        let (done, wait) = channel();
+        let to = self.open.get(&id);
+        if to.is_some_and(|l| l.wants.send(Want::Turn(done)).is_ok()) {
+            let _ = wait.recv_timeout(TURN);
+        }
     }
 
-    /// The page of load `id` needs nothing more, or is gone.
+    /// Have the page of load `id` get something. Whether there is anyone to ask.
+    pub fn want(&mut self, id: u64, need: NeedId, what: Need) -> bool {
+        let Some(l) = self.open.get_mut(&id).filter(|l| l.fetching < MOST) else {
+            return false;
+        };
+        l.fetching += 1;
+        l.wants.send(Want::Need(need, what)).is_ok()
+    }
+
+    /// Set a cookie as a script of the page of load `id` did.
+    pub fn set_cookie(&mut self, id: u64, cookie: String) {
+        if let Some(l) = self.open.get(&id) {
+            // An error here means that the load is over, and the page with it.
+            let _ = l.wants.send(Want::Cookie(cookie));
+            if !self.setting.contains(&id) {
+                self.setting.push(id);
+            }
+        }
+    }
+
+    /// The page of load `id` is gone, or is to have nothing more.
     pub fn end(&mut self, id: u64) {
-        self.wants.remove(&id);
+        self.finish_setting(id);
+        if let Some(l) = self.open.remove(&id) {
+            l.cancel.cancel();
+        }
+    }
+
+    /// All of them.
+    pub fn end_all(&mut self) {
+        for (_, l) in self.open.drain() {
+            l.cancel.cancel();
+        }
+    }
+
+    /// Whether something is on its way to a page.
+    #[must_use]
+    pub fn is_fetching(&self) -> bool {
+        self.open.values().any(|l| l.fetching > 0)
     }
 
     /// What has arrived, oldest first.
     pub fn finished(&mut self) -> Vec<(u64, Step)> {
-        self.back.try_iter().collect()
+        let all: Vec<_> = self.back.try_iter().collect();
+        for (id, step) in &all {
+            if let (Step::Got { .. }, Some(l)) = (step, self.open.get_mut(id)) {
+                l.fetching = l.fetching.saturating_sub(1);
+            }
+        }
+        all
     }
 }

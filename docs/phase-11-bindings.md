@@ -1,5 +1,11 @@
 # Phase 11: WebIDL parser and generator (design note)
 
+**Status, 2026-12-23.** The generator's output is in use: `crates/px-bindings/idl/` has the
+subset, `px-bindgen` writes `crates/px-script/src/dom/{host,boa}.rs`, and
+`px-script/tests/generated.rs` fails when they are out of date. The host's side is
+`px-script/src/dom/`, and pages run with it (ADR 059). Where the notes below say that no
+crate has adopted the output, they were written before that.
+
 Gate (build-spec section 9): IDL subset generates and compiles; WPT `dom/`
 subset at threshold. This note covers the first half, the generator front end
 in `crates/px-bindings`. Hand-written glue count stays zero: anything that

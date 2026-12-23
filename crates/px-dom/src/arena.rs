@@ -77,6 +77,7 @@ pub enum TreeError {
 ///   outstanding handle to the previous occupant stop resolving.
 /// - **retired** — `node` is `None`, `generation` is `u32::MAX`, and the index
 ///   is absent from the free list, so nothing is ever allocated here again.
+#[derive(Clone)]
 struct Slot {
     generation: NonZeroU32,
     node: Option<Node>,
@@ -107,6 +108,7 @@ const CHUNK_SLOTS: usize = 1024;
 /// the life of the arena.
 ///
 /// See ADR 020 for the measurement and the alternative that was rejected.
+#[derive(Clone)]
 struct Slots {
     chunks: Vec<Box<[Slot]>>,
     len: usize,
@@ -169,6 +171,10 @@ impl Slots {
 }
 
 /// A DOM tree.
+///
+/// A clone is the same tree at the same handles: what layout works on, while the
+/// original goes on being changed.
+#[derive(Clone)]
 pub struct Arena {
     slots: Slots,
     /// Indices of vacant slots. Retired slots are never in here.
@@ -203,6 +209,7 @@ pub struct Arena {
     recording_snapshots: bool,
 }
 
+#[derive(Clone)]
 struct RangeSlot {
     generation: NonZeroU32,
     range: Option<Range>,
@@ -658,19 +665,19 @@ impl Arena {
     /// the DOM's `cloneNode` is the one place where "the same content" and
     /// "the same node" are easiest to confuse.
     pub fn clone_subtree(&mut self, id: NodeId) -> Result<NodeId, TreeError> {
-        let data = self.get(id).ok_or(TreeError::NoSuchNode)?.data().clone();
-        let root = self.create(data)?;
-
         // (source, destination parent) pairs still to copy.
-        let mut stack: Vec<(NodeId, NodeId)> = self
+        let mut stack: Vec<(NodeId, NodeId)> = Vec::new();
+        let root = self.clone_node(id, &mut stack)?;
+        // Reversed so the first child is processed first and sibling order is
+        // preserved on the way out.
+        for child in self
             .children(id)
             .ok_or(TreeError::NoSuchNode)?
             .into_iter()
-            .map(|child| (child, root))
-            .collect();
-        // Reversed so the first child is processed first and sibling order is
-        // preserved on the way out.
-        stack.reverse();
+            .rev()
+        {
+            stack.push((child, root));
+        }
 
         let mut budget = self.slots.len().saturating_add(1);
         while let Some((source, parent)) = stack.pop() {
@@ -679,12 +686,7 @@ impl Arena {
             }
             budget -= 1;
 
-            let data = self
-                .get(source)
-                .ok_or(TreeError::NoSuchNode)?
-                .data()
-                .clone();
-            let copy = self.create(data)?;
+            let copy = self.clone_node(source, &mut stack)?;
             self.append_child(parent, copy)?;
 
             let children = self.children(source).ok_or(TreeError::NoSuchNode)?;
@@ -693,6 +695,28 @@ impl Arena {
             }
         }
         Ok(root)
+    }
+
+    /// Copy one node, without its children. The contents of a `<template>` are no
+    /// children of it and are its own all the same: they go on `stack`, to be copied
+    /// into a fragment of the copy's.
+    pub fn clone_node(
+        &mut self,
+        id: NodeId,
+        stack: &mut Vec<(NodeId, NodeId)>,
+    ) -> Result<NodeId, TreeError> {
+        let mut data = self.get(id).ok_or(TreeError::NoSuchNode)?.data().clone();
+        if let NodeData::Element {
+            template_contents: Some(contents),
+            ..
+        } = &mut data
+        {
+            let from = *contents;
+            *contents = self.create(NodeData::Fragment)?;
+            let children = self.children(from).unwrap_or_default();
+            stack.extend(children.into_iter().rev().map(|c| (c, *contents)));
+        }
+        self.create(data)
     }
 
     /// This node's children, as a snapshot.
@@ -840,6 +864,26 @@ impl Arena {
         let after_start = compare_boundary_points(self, point, range.start)?;
         let before_end = compare_boundary_points(self, point, range.end)?;
         Some(after_start != Position::Before && before_end != Position::After)
+    }
+
+    pub(crate) fn replace_range(&mut self, id: RangeId, with: Range) -> bool {
+        let slot = self.ranges.get_mut(id.index() as usize);
+        let Some(slot) = slot.filter(|s| s.generation == id.generation()) else {
+            return false;
+        };
+        if let Some(range) = slot.range.as_mut() {
+            *range = with;
+            return true;
+        }
+        false
+    }
+
+    /// Every live range, to be moved: for the rules on text, in [`crate::text`].
+    pub(crate) fn each_range(&mut self, mut f: impl FnMut(&mut Range)) {
+        self.ranges
+            .iter_mut()
+            .filter_map(|slot| slot.range.as_mut())
+            .for_each(&mut f);
     }
 
     /// The DOM insertion rule for live ranges.

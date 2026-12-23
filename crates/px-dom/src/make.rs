@@ -1,0 +1,160 @@
+//! Nodes and attributes by plain text: what the bindings and script work with.
+//! Whoever parses has the tendrils and atoms of html5ever already; whoever is told a
+//! tag name by a script has a string.
+
+use html5ever::tendril::StrTendril;
+use html5ever::{Attribute, LocalName, Namespace, Prefix, QualName};
+
+use crate::arena::{Arena, TreeError};
+use crate::handle::NodeId;
+use crate::node::{Node, NodeData};
+
+pub const HTML: &str = "http://www.w3.org/1999/xhtml";
+pub const SVG: &str = "http://www.w3.org/2000/svg";
+pub const MATHML: &str = "http://www.w3.org/1998/Math/MathML";
+
+/// A name, given its parts.
+pub fn name_of(namespace: &str, prefix: Option<&str>, local: &str) -> QualName {
+    QualName::new(
+        prefix.map(Prefix::from),
+        Namespace::from(namespace),
+        LocalName::from(local),
+    )
+}
+
+/// `prefix:local`, or `local`.
+pub fn qualified(name: &QualName) -> String {
+    match &name.prefix {
+        Some(p) if !p.is_empty() => format!("{p}:{}", name.local),
+        _ => name.local.to_string(),
+    }
+}
+
+impl Arena {
+    /// A new element, in no tree.
+    pub fn new_element(&mut self, name: QualName) -> Result<NodeId, TreeError> {
+        let template = &*name.local == "template" && &*name.ns == HTML;
+        let template_contents = if template {
+            Some(self.create(NodeData::Fragment)?)
+        } else {
+            None
+        };
+        self.create(NodeData::Element {
+            name,
+            attrs: Vec::new(),
+            template_contents,
+            script_already_started: false,
+        })
+    }
+
+    /// A new text node, in no tree.
+    pub fn new_text(&mut self, text: &str) -> Result<NodeId, TreeError> {
+        let contents = StrTendril::from(text);
+        self.create(NodeData::Text { contents })
+    }
+
+    /// The contents of a `<template>`.
+    pub fn template_contents(&self, id: NodeId) -> Option<NodeId> {
+        match self.get(id)?.data() {
+            NodeData::Element {
+                template_contents, ..
+            } => *template_contents,
+            _ => None,
+        }
+    }
+
+    /// The value of the attribute with this qualified name.
+    pub fn attribute(&self, id: NodeId, qualified_name: &str) -> Option<&str> {
+        self.get(id)?.attribute(qualified_name)
+    }
+
+    /// Set an attribute that is in no namespace.
+    pub fn set_plain_attribute(
+        &mut self,
+        id: NodeId,
+        name: &str,
+        value: &str,
+    ) -> Result<(), TreeError> {
+        self.set_attribute(id, name_of("", None, name), StrTendril::from(value))
+    }
+
+    /// Say that a `<script>` has had its turn.
+    pub fn start_script(&mut self, id: NodeId) {
+        if let Some(NodeData::Element {
+            script_already_started,
+            ..
+        }) = self.get_mut(id).map(Node::data_mut)
+        {
+            *script_already_started = true;
+        }
+    }
+
+    /// Move a tree of another arena into this one, in no tree here.
+    pub fn take_from(&mut self, other: &Arena, id: NodeId) -> Result<NodeId, TreeError> {
+        let mut stack = Vec::new();
+        let root = self.copy_node(other, id, &mut stack)?;
+        while let Some((from, to)) = stack.pop() {
+            let copy = self.copy_node(other, from, &mut stack)?;
+            self.append_child(to, copy)?;
+        }
+        Ok(root)
+    }
+
+    fn copy_node(
+        &mut self,
+        other: &Arena,
+        id: NodeId,
+        stack: &mut Vec<(NodeId, NodeId)>,
+    ) -> Result<NodeId, TreeError> {
+        let node = other.get(id).ok_or(TreeError::NoSuchNode)?;
+        let mut data = node.data().clone();
+        let mut inside = Vec::new();
+        if let NodeData::Element {
+            template_contents: Some(contents),
+            ..
+        } = &mut data
+        {
+            inside = other.children(*contents).unwrap_or_default();
+            *contents = self.create(NodeData::Fragment)?;
+        }
+        let made = self.create(data)?;
+        let into = self.template_contents(made);
+        let children = other.children(id).unwrap_or_default();
+        stack.extend(children.into_iter().rev().map(|c| (c, made)));
+        if let Some(into) = into {
+            stack.extend(inside.into_iter().rev().map(|c| (c, into)));
+        }
+        Ok(made)
+    }
+}
+
+impl Node {
+    /// The value of the attribute with this qualified name.
+    pub fn attribute(&self, qualified_name: &str) -> Option<&str> {
+        self.attrs()?
+            .iter()
+            .find(|a| is_named(a, qualified_name))
+            .map(|a| &*a.value)
+    }
+
+    /// Whether this is an HTML element with this name.
+    pub fn is_html(&self, local: &str) -> bool {
+        self.element_name()
+            .is_some_and(|n| &*n.local == local && &*n.ns == HTML)
+    }
+
+    pub fn is_element(&self) -> bool {
+        self.element_name().is_some()
+    }
+}
+
+/// Whether the attribute has this qualified name.
+pub fn is_named(a: &Attribute, qualified_name: &str) -> bool {
+    match &a.name.prefix {
+        Some(p) if !p.is_empty() => qualified_name
+            .strip_prefix(&**p)
+            .and_then(|rest| rest.strip_prefix(':'))
+            .is_some_and(|rest| rest == &*a.name.local),
+        _ => &*a.name.local == qualified_name,
+    }
+}

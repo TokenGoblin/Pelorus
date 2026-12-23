@@ -1,18 +1,26 @@
-use ::boa_engine::object::builtins::JsArray;
+use ::boa_engine::object::builtins::{JsArray, JsProxyBuilder};
 use ::boa_engine::object::{FunctionObjectBuilder, ObjectInitializer};
-use ::boa_engine::property::{Attribute, PropertyDescriptor};
+use ::boa_engine::property::{Attribute, PropertyDescriptor, PropertyKey};
 use ::boa_engine::{
-    js_string, Context, JsError, JsNativeError, JsObject, JsResult, JsString, JsValue,
+    js_string, Context, JsError, JsNativeError, JsObject, JsResult, JsString, JsSymbol, JsValue,
     NativeFunction,
 };
-use ::std::cell::RefCell;
-use ::std::collections::BTreeMap;
+use ::std::cell::{Cell, RefCell};
+use ::std::collections::{BTreeMap, HashMap, HashSet};
 use ::std::num::NonZeroU32;
+// By name: the web has an interface called `Option`.
+use ::std::option::Option;
 use ::std::rc::Rc;
 
 /// Native data of every platform object: handle index, handle generation,
 /// index into `INTERFACES`. A tuple because it is already `Trace + JsData`.
 pub type Wrapped = (u32, u32, u32);
+
+/// Most items taken from, or given to, one iteration.
+const MAX_ITEMS: u32 = 1_000_000;
+
+/// Objects known by a weak reference before the first look at which are gone.
+const FIRST_SWEEP: usize = 1024;
 
 /// An interface and its inheritance chain, itself first.
 pub struct Interface {
@@ -23,10 +31,196 @@ pub struct Interface {
 /// The host, shared with the glue through the context's host-defined data.
 pub struct HostSlot<H: 'static>(pub Rc<RefCell<H>>);
 
-/// Prototype objects by interface name.
-pub struct Prototypes(pub BTreeMap<&'static str, JsObject>);
-
 type Native = fn(&JsValue, &[JsValue], &mut Context) -> JsResult<JsValue>;
+type Names = fn(&mut Context, &JsValue) -> JsResult<::std::vec::Vec<DOMString>>;
+
+/// What the glue remembers.
+///
+/// A handle has one script object: `a.firstChild === a.firstChild`, and what
+/// script puts on it is there the next time. The object of a handle that
+/// [`ScriptHost::lasts`] is kept; that of any other is known by a `WeakRef`
+/// until script has let it go, which [`sweep`] finds out. (A finalizer would
+/// say so by itself, and cannot be written without `unsafe`.)
+pub struct Glue {
+    protos: BTreeMap<&'static str, JsObject>,
+    exception: JsObject,
+    strong: RefCell<HashMap<(u32, u32), JsObject>>,
+    weak: RefCell<HashMap<(u32, u32), JsObject>>,
+    kept: RefCell<Kept>,
+    sweep_at: Cell<usize>,
+    /// The property by which a `Proxy` of the glue answers with what it is for.
+    inside: JsSymbol,
+    weak_ref: JsObject,
+    deref: JsObject,
+}
+
+/// Script values the host holds, by number. One object has one number.
+#[derive(Default)]
+struct Kept {
+    next: u64,
+    values: HashMap<u64, JsValue>,
+    numbers: HashMap<JsObject, u64>,
+}
+
+impl Glue {
+    #[allow(dead_code)]
+    fn new(
+        ctx: &mut Context,
+        protos: BTreeMap<&'static str, JsObject>,
+        exception: JsObject,
+    ) -> JsResult<Glue> {
+        let object = |v: JsValue| v.as_object().ok_or_else(|| type_error("no WeakRef"));
+        let global = ctx.global_object();
+        let weak_ref = object(global.get(js_string!("WeakRef"), ctx)?)?;
+        let proto = object(weak_ref.get(js_string!("prototype"), ctx)?)?;
+        let deref = object(proto.get(js_string!("deref"), ctx)?)?;
+        Ok(Glue {
+            protos,
+            exception,
+            strong: RefCell::default(),
+            weak: RefCell::default(),
+            kept: RefCell::default(),
+            sweep_at: Cell::new(FIRST_SWEEP),
+            inside: JsSymbol::new(None).ok_or_else(|| type_error("no more symbols"))?,
+            weak_ref,
+            deref,
+        })
+    }
+}
+
+#[allow(dead_code)]
+fn glue(ctx: &Context) -> JsResult<Rc<Glue>> {
+    ctx.get_data::<Rc<Glue>>()
+        .cloned()
+        .ok_or_else(|| type_error("no bindings installed"))
+}
+
+/// Forget every script object, so that the engine can go.
+#[allow(dead_code)]
+pub fn clear(ctx: &Context) {
+    if let Ok(g) = glue(ctx) {
+        g.strong.take();
+        g.weak.take();
+        g.kept.take();
+    }
+}
+
+/// Forget them, and the host as well: nothing script still has reaches it any more.
+#[allow(dead_code)]
+pub fn uninstall<H: 'static>(ctx: &mut Context) {
+    clear(ctx);
+    ctx.remove_data::<HostSlot<H>>();
+}
+
+/// Whether enough has gathered for [`sweep`] to be worth its while.
+#[allow(dead_code)]
+pub fn wants_sweep(ctx: &Context) -> bool {
+    glue(ctx).is_ok_and(|g| {
+        let (weak, kept) = (g.weak.borrow().len(), g.kept.borrow().values.len());
+        weak.max(kept) >= g.sweep_at.get()
+    })
+}
+
+/// Forget the objects script has let go and the values the host no longer holds.
+/// To be called between tasks: within one, `WeakRef` keeps what it has shown.
+#[allow(dead_code)]
+pub fn sweep<H: ScriptHost>(ctx: &mut Context) -> JsResult<()> {
+    let (g, host) = (glue(ctx)?, host_of::<H>(ctx)?);
+    let known: ::std::vec::Vec<_> = g.weak.borrow().iter().map(|(k, r)| (*k, r.clone())).collect();
+    for (key, r) in known {
+        if g.deref.call(&r.into(), &[], ctx)?.is_undefined() {
+            g.weak.borrow_mut().remove(&key);
+            host.borrow_mut().let_go(key.0, key.1);
+        }
+    }
+    ctx.clear_kept_objects();
+    let mut held = HashSet::new();
+    host.borrow().held(&mut |id| {
+        held.insert(id);
+    });
+    let mut kept = g.kept.borrow_mut();
+    kept.values.retain(|id, _| held.contains(id));
+    kept.numbers.retain(|_, id| held.contains(id));
+    let left = kept.values.len().max(g.weak.borrow().len());
+    g.sweep_at.set(left.saturating_mul(2).max(FIRST_SWEEP));
+    Ok(())
+}
+
+/// Keep a script value for the host, under a number.
+#[allow(dead_code)]
+pub fn keep(ctx: &Context, v: &JsValue) -> JsResult<u64> {
+    let g = glue(ctx)?;
+    let mut kept = g.kept.borrow_mut();
+    let object = v.as_object();
+    if let Some(id) = object.as_ref().and_then(|o| kept.numbers.get(o)) {
+        return Ok(*id);
+    }
+    kept.next = kept.next.saturating_add(1);
+    let id = kept.next;
+    if let Some(o) = object {
+        kept.numbers.insert(o, id);
+    }
+    kept.values.insert(id, v.clone());
+    Ok(id)
+}
+
+/// The value kept under a number, `undefined` once it is not.
+#[allow(dead_code)]
+pub fn kept_value(ctx: &Context, id: u64) -> JsResult<JsValue> {
+    let g = glue(ctx)?;
+    let v = g.kept.borrow().values.get(&id).cloned();
+    Ok(v.unwrap_or_default())
+}
+
+#[allow(dead_code)]
+fn keep_object(ctx: &Context, v: &JsValue) -> JsResult<u64> {
+    if !v.is_object() {
+        return Err(type_error("not an object"));
+    }
+    keep(ctx, v)
+}
+
+#[allow(dead_code)]
+fn keep_callback(ctx: &Context, v: &JsValue, function: bool) -> JsResult<u64> {
+    if function && !v.as_object().is_some_and(|o| o.is_callable()) {
+        return Err(type_error("not a function"));
+    }
+    keep_object(ctx, v)
+}
+
+/// `any`: what is not an object goes over as itself.
+#[allow(dead_code)]
+fn conv_any(ctx: &Context, v: &JsValue) -> JsResult<rt::ScriptValue> {
+    Ok(if v.is_undefined() {
+        rt::ScriptValue::Undefined
+    } else if v.is_null() {
+        rt::ScriptValue::Null
+    } else if let Some(b) = v.as_boolean() {
+        rt::ScriptValue::Boolean(b)
+    } else if let Some(n) = v.as_number() {
+        rt::ScriptValue::Number(n)
+    } else if let Some(s) = v.as_string() {
+        rt::ScriptValue::String(s.to_std_string_lossy())
+    } else {
+        // An object, a symbol or a bigint: held, and given back as it was.
+        rt::ScriptValue::Object(rt::ObjectHandle(keep(ctx, v)?))
+    })
+}
+
+#[allow(dead_code)]
+pub fn script_value(ctx: &Context, v: rt::ScriptValue) -> JsResult<JsValue> {
+    Ok(match v {
+        rt::ScriptValue::Undefined
+        | rt::ScriptValue::BigInt(_)
+        | rt::ScriptValue::Symbol(_)
+        | rt::ScriptValue::Platform(..) => JsValue::undefined(),
+        rt::ScriptValue::Null => JsValue::null(),
+        rt::ScriptValue::Boolean(b) => JsValue::from(b),
+        rt::ScriptValue::Number(n) => JsValue::from(n),
+        rt::ScriptValue::String(s) => JsValue::from(JsString::from(s.as_str())),
+        rt::ScriptValue::Object(o) => kept_value(ctx, o.0)?,
+    })
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 #[allow(dead_code)]
@@ -41,34 +235,142 @@ fn type_error(message: &str) -> JsError {
     JsNativeError::typ().with_message(message.to_owned()).into()
 }
 
+/// The names WebIDL gives a `DOMException` and their legacy codes.
+const EXCEPTIONS: &[(&str, &str, u16)] = &[
+    ("IndexSizeError", "INDEX_SIZE_ERR", 1),
+    ("DOMStringSizeError", "DOMSTRING_SIZE_ERR", 2),
+    ("HierarchyRequestError", "HIERARCHY_REQUEST_ERR", 3),
+    ("WrongDocumentError", "WRONG_DOCUMENT_ERR", 4),
+    ("InvalidCharacterError", "INVALID_CHARACTER_ERR", 5),
+    ("NoDataAllowedError", "NO_DATA_ALLOWED_ERR", 6),
+    ("NoModificationAllowedError", "NO_MODIFICATION_ALLOWED_ERR", 7),
+    ("NotFoundError", "NOT_FOUND_ERR", 8),
+    ("NotSupportedError", "NOT_SUPPORTED_ERR", 9),
+    ("InUseAttributeError", "INUSE_ATTRIBUTE_ERR", 10),
+    ("InvalidStateError", "INVALID_STATE_ERR", 11),
+    ("SyntaxError", "SYNTAX_ERR", 12),
+    ("InvalidModificationError", "INVALID_MODIFICATION_ERR", 13),
+    ("NamespaceError", "NAMESPACE_ERR", 14),
+    ("InvalidAccessError", "INVALID_ACCESS_ERR", 15),
+    ("ValidationError", "VALIDATION_ERR", 16),
+    ("TypeMismatchError", "TYPE_MISMATCH_ERR", 17),
+    ("SecurityError", "SECURITY_ERR", 18),
+    ("NetworkError", "NETWORK_ERR", 19),
+    ("AbortError", "ABORT_ERR", 20),
+    ("URLMismatchError", "URL_MISMATCH_ERR", 21),
+    ("QuotaExceededError", "QUOTA_EXCEEDED_ERR", 22),
+    ("TimeoutError", "TIMEOUT_ERR", 23),
+    ("InvalidNodeTypeError", "INVALID_NODE_TYPE_ERR", 24),
+    ("DataCloneError", "DATA_CLONE_ERR", 25),
+];
+
+/// Put on an error what makes it a `DOMException`.
 #[allow(dead_code)]
-fn host_error(e: rt::HostError) -> JsError {
+fn fill_exception(ctx: &mut Context, object: &JsObject, name: &str, message: &str) -> JsResult<()> {
+    let code = EXCEPTIONS.iter().find(|e| e.0 == name).map_or(0, |e| e.2);
+    let text = |s: &str| JsValue::from(JsString::from(s));
+    for (key, value) in [
+        ("name", text(name)),
+        ("message", text(message)),
+        ("code", JsValue::from(u32::from(code))),
+    ] {
+        let own = PropertyDescriptor::builder()
+            .value(value)
+            .writable(false)
+            .enumerable(false)
+            .configurable(true);
+        object.define_property_or_throw(JsString::from(key), own, ctx)?;
+    }
+    Ok(())
+}
+
+#[allow(dead_code)]
+fn new_exception(_this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let text = |ctx: &mut Context, k: usize, or: &str| match args.get(k) {
+        Some(v) if !v.is_undefined() => conv_string(v, ctx, false),
+        _ => Ok(or.to_owned()),
+    };
+    let message = text(ctx, 0, "")?;
+    let name = text(ctx, 1, "Error")?;
+    let object = JsNativeError::error()
+        .with_message(message.clone())
+        .into_opaque(ctx);
+    object.set_prototype(Some(glue(ctx)?.exception.clone()));
+    fill_exception(ctx, &object, &name, &message)?;
+    Ok(object.into())
+}
+
+/// The `DOMException` interface object. Returns its prototype object.
+#[allow(dead_code)]
+fn make_exception(ctx: &mut Context) -> JsResult<JsObject> {
+    let parent = ctx.intrinsics().constructors().error().prototype();
+    let proto = make_proto(ctx, "DOMException", Some(parent))?;
+    let ctor = make_constructor(ctx, "DOMException", new_exception, 0, &proto, None)?;
+    for (_, constant, code) in EXCEPTIONS {
+        let v = JsValue::from(u32::from(*code));
+        def_const(ctx, &ctor, constant, v.clone())?;
+        def_const(ctx, &proto, constant, v)?;
+    }
+    ctx.register_global_property(
+        js_string!("DOMException"),
+        ctor,
+        Attribute::WRITABLE | Attribute::CONFIGURABLE,
+    )?;
+    Ok(proto)
+}
+
+/// A `DOMException`, thrown.
+#[allow(dead_code)]
+pub fn dom_exception(ctx: &mut Context, name: &str, message: &str) -> JsError {
+    let text = |s: &str| JsValue::from(JsString::from(s));
+    match new_exception(&JsValue::undefined(), &[text(message), text(name)], ctx) {
+        Ok(v) => JsError::from_opaque(v),
+        Err(e) => e,
+    }
+}
+
+#[allow(dead_code)]
+pub fn host_error(ctx: &mut Context, e: rt::HostError) -> JsError {
     match e {
         rt::HostError::Stale => type_error("the object no longer exists"),
         rt::HostError::Type(m) => JsNativeError::typ().with_message(m).into(),
         rt::HostError::Range(m) => JsNativeError::range().with_message(m).into(),
-        rt::HostError::Dom { name, message } => JsNativeError::error()
-            .with_message(format!("{name}: {message}"))
-            .into(),
-        rt::HostError::NotSupported(m) => JsNativeError::typ().with_message(m).into(),
+        rt::HostError::Dom { name, message } => dom_exception(ctx, &name, &message),
+        rt::HostError::NotSupported(m) => dom_exception(ctx, "NotSupportedError", &m),
     }
+}
+
+#[allow(dead_code)]
+pub fn host_of<H: 'static>(ctx: &Context) -> JsResult<Rc<RefCell<H>>> {
+    ctx.get_data::<HostSlot<H>>()
+        .map(|s| s.0.clone())
+        .ok_or_else(|| type_error("no host installed"))
 }
 
 /// Run `f` on the host. A re-entrant call finds the host borrowed and throws.
 #[allow(dead_code)]
-fn with_host<H: 'static, R>(
+pub fn with_host<H: 'static, R>(
     ctx: &mut Context,
     f: impl FnOnce(&mut H) -> rt::HostResult<R>,
 ) -> JsResult<R> {
-    let slot = ctx
-        .get_data::<HostSlot<H>>()
-        .ok_or_else(|| type_error("no host installed"))?
-        .0
-        .clone();
-    let mut guard = slot
-        .try_borrow_mut()
-        .map_err(|_| type_error("the host is busy"))?;
-    f(&mut guard).map_err(host_error)
+    let slot = host_of::<H>(ctx)?;
+    let result = {
+        let mut guard = slot
+            .try_borrow_mut()
+            .map_err(|_| type_error("the host is busy"))?;
+        f(&mut guard)
+    };
+    result.map_err(|e| host_error(ctx, e))
+}
+
+/// See to what the last call left.
+#[allow(dead_code)]
+fn settle<H: ScriptHost>(ctx: &mut Context) -> JsResult<()> {
+    let host = host_of::<H>(ctx)?;
+    if host.borrow().unsettled() {
+        H::settle(ctx, &host)?;
+    }
+    Ok(())
 }
 
 #[allow(dead_code)]
@@ -79,53 +381,813 @@ fn interface_index(name: &str) -> Option<u32> {
         .and_then(|p| u32::try_from(p).ok())
 }
 
-/// The handle behind `v`, if `v` is a platform object that is, or inherits
-/// from, interface `want`.
 #[allow(dead_code)]
-fn this_handle<T>(v: &JsValue, want: &str) -> JsResult<rt::Handle<T>> {
-    let obj = v
-        .as_object()
-        .ok_or_else(|| type_error("illegal invocation"))?;
-    let data = obj
-        .downcast_ref::<Wrapped>()
-        .ok_or_else(|| type_error("illegal invocation"))?;
-    let (index, generation, iface) = *data;
-    let ok = usize::try_from(iface)
+fn derives(iface: u32, want: &str) -> bool {
+    usize::try_from(iface)
         .ok()
         .and_then(|i| INTERFACES.get(i))
-        .is_some_and(|i| i.chain.contains(&want));
-    let generation = NonZeroU32::new(generation).filter(|_| ok);
-    match generation {
-        Some(g) => Ok(rt::Handle::new(index, g)),
+        .is_some_and(|i| i.chain.contains(&want))
+}
+
+/// The native data of a platform object, or of the one a proxy is for.
+#[allow(dead_code)]
+fn wrapped(ctx: &mut Context, o: &JsObject) -> JsResult<Option<Wrapped>> {
+    if let Some(d) = o.downcast_ref::<Wrapped>() {
+        return Ok(Some(*d));
+    }
+    if ::boa_engine::object::builtins::JsProxy::from_object(o.clone()).is_err() {
+        return Ok(None);
+    }
+    let inside = glue(ctx)?.inside.clone();
+    let within = o.get(inside, ctx)?.as_object();
+    Ok(within.and_then(|o| o.downcast_ref::<Wrapped>().map(|d| *d)))
+}
+
+/// The handle behind `v`, if it is a platform object that is, or inherits
+/// from, interface `want`.
+#[allow(dead_code)]
+pub fn handle_of<H: ScriptHost>(
+    ctx: &mut Context,
+    v: &JsValue,
+    want: &str,
+) -> JsResult<Option<(u32, NonZeroU32)>> {
+    let Some(o) = v.as_object() else {
+        return Ok(None);
+    };
+    if let Some((index, generation, iface)) = wrapped(ctx, &o)? {
+        let ok = derives(iface, want);
+        return Ok(NonZeroU32::new(generation).filter(|_| ok).map(|g| (index, g)));
+    }
+    if JsObject::equals(&o, &ctx.global_object()) {
+        return global_handle::<H>(ctx, want);
+    }
+    Ok(None)
+}
+
+#[allow(dead_code)]
+fn global_handle<H: ScriptHost>(
+    ctx: &mut Context,
+    want: &str,
+) -> JsResult<Option<(u32, NonZeroU32)>> {
+    let global = with_host::<H, _>(ctx, |h| Ok(h.global()))?;
+    Ok(global.and_then(|(index, generation, name)| {
+        derives(interface_index(name)?, want).then_some((index, generation))
+    }))
+}
+
+/// The handle an argument, a member or a value has to have.
+#[allow(dead_code)]
+pub fn arg_handle<H: ScriptHost, T>(
+    ctx: &mut Context,
+    v: &JsValue,
+    want: &str,
+) -> JsResult<rt::Handle<T>> {
+    match handle_of::<H>(ctx, v, want)? {
+        Some((index, generation)) => Ok(rt::Handle::new(index, generation)),
+        None => Err(JsNativeError::typ()
+            .with_message(format!("the value is not of type {want}"))
+            .into()),
+    }
+}
+
+/// The handle a member is called on: with none given, the global object's.
+#[allow(dead_code)]
+pub fn this_handle<H: ScriptHost, T>(
+    ctx: &mut Context,
+    v: &JsValue,
+    want: &str,
+) -> JsResult<rt::Handle<T>> {
+    let found = if v.is_null_or_undefined() {
+        global_handle::<H>(ctx, want)?
+    } else {
+        handle_of::<H>(ctx, v, want)?
+    };
+    match found {
+        Some((index, generation)) => Ok(rt::Handle::new(index, generation)),
         None => Err(type_error("illegal invocation")),
     }
 }
 
-/// A script object for `h`, whose static type is `static_interface`.
+/// As [`script_value`], for one that may be a platform object.
 #[allow(dead_code)]
-fn wrap<H: ScriptHost, T>(
+pub fn platform_value<H: ScriptHost>(ctx: &mut Context, v: rt::ScriptValue) -> JsResult<JsValue> {
+    match v {
+        rt::ScriptValue::Platform(index, generation, interface) => {
+            wrap::<H, ()>(ctx, interface, rt::Handle::new(index, generation))
+        }
+        v => script_value(ctx, v),
+    }
+}
+
+/// The script object for `h`, whose static type is `static_interface`.
+#[allow(dead_code)]
+pub fn wrap<H: ScriptHost, T>(
     ctx: &mut Context,
     static_interface: &'static str,
     h: rt::Handle<T>,
 ) -> JsResult<JsValue> {
     let (index, generation) = (h.index(), h.generation().get());
-    let dynamic = with_host::<H, _>(ctx, |host| {
-        Ok(host.dynamic_interface(static_interface, index, generation))
+    let key = (index, generation);
+    let g = glue(ctx)?;
+    if let Some(o) = g.strong.borrow().get(&key) {
+        return Ok(o.clone().into());
+    }
+    let weak = g.weak.borrow().get(&key).cloned();
+    if let Some(r) = weak {
+        let there = g.deref.call(&r.into(), &[], ctx)?;
+        if !there.is_undefined() {
+            return Ok(there);
+        }
+    }
+    let (global, dynamic, lasts) = with_host::<H, _>(ctx, |host| {
+        Ok((
+            host.global(),
+            host.dynamic_interface(static_interface, index, generation),
+            host.lasts(index, generation),
+        ))
     })?;
+    if global.is_some_and(|w| (w.0, w.1.get()) == key) {
+        return Ok(ctx.global_object().into());
+    }
     let name = dynamic.unwrap_or(static_interface);
     let id = interface_index(name).ok_or_else(|| type_error("unknown interface"))?;
-    let derives = INTERFACES
-        .get(usize::try_from(id).unwrap_or(usize::MAX))
-        .is_some_and(|i| i.chain.contains(&static_interface));
-    if !derives {
+    if !derives(id, static_interface) {
         return Err(type_error("host named an unrelated interface"));
     }
-    let proto = ctx
-        .get_data::<Prototypes>()
-        .and_then(|p| p.0.get(name))
-        .cloned();
-    let obj = JsObject::from_proto_and_data(proto, (index, generation, id));
-    Ok(JsValue::from(obj))
+    let obj = JsObject::from_proto_and_data(g.protos.get(name).cloned(), (index, generation, id));
+    let obj = if exotic_of::<H>(id).is_some() {
+        JsProxyBuilder::new(obj)
+            .get(trap_get::<H>)
+            .has(trap_has::<H>)
+            .set(trap_set::<H>)
+            .delete_property(trap_delete::<H>)
+            .own_keys(trap_keys::<H>)
+            .get_own_property_descriptor(trap_describe::<H>)
+            .define_property(trap_define::<H>)
+            .build(ctx)?
+            .into()
+    } else {
+        obj
+    };
+    if lasts {
+        g.strong.borrow_mut().insert(key, obj.clone());
+    } else {
+        let r = g.weak_ref.construct(&[obj.clone().into()], None, ctx)?;
+        g.weak.borrow_mut().insert(key, r);
+    }
+    Ok(obj.into())
+}
+
+/// The names a page gives the global object, like the `id`s of its elements. They are
+/// behind everything the global object has of its own: on an object between its
+/// prototype and what that is from (WebIDL, "named properties object").
+#[allow(dead_code)]
+fn def_global_names<H: ScriptHost>(ctx: &mut Context, proto: &JsObject) -> JsResult<()> {
+    let host = host_of::<H>(ctx)?;
+    let Some((index, generation, name)) = host.borrow_mut().global() else {
+        return Ok(());
+    };
+    let id = interface_index(name).ok_or_else(|| type_error("unknown interface"))?;
+    let names = JsObject::from_proto_and_data(proto.prototype(), (index, generation.get(), id));
+    // Setting one is left to the object that was set on.
+    let names = JsProxyBuilder::new(names)
+        .get(trap_get::<H>)
+        .has(trap_has::<H>)
+        .build(ctx)?;
+    proto.set_prototype(Some(names.into()));
+    Ok(())
+}
+
+// ---- indexed and named properties ------------------------------------------
+
+/// The functions behind them. A getter answers `null` for what is not there,
+/// or, where it cannot, `names` says what is.
+#[allow(dead_code)]
+struct Exotic {
+    length: Option<Native>,
+    item: Option<Native>,
+    set_item: Option<Native>,
+    named: Option<Native>,
+    set_named: Option<Native>,
+    delete_named: Option<Native>,
+    names: Option<Names>,
+    /// `[LegacyOverrideBuiltIns]`.
+    overrides: bool,
+    /// `[LegacyUnenumerableNamedProperties]`.
+    unlisted: bool,
+}
+
+/// What a trap was asked about.
+#[allow(dead_code)]
+struct Asked {
+    target: JsObject,
+    this: JsValue,
+    exotic: Exotic,
+    key: PropertyKey,
+    /// The key, unless it is a symbol.
+    name: Option<JsString>,
+    index: Option<u32>,
+}
+
+#[allow(dead_code)]
+fn array_index(name: &JsString) -> Option<u32> {
+    let s = name.to_std_string().ok()?;
+    let n: u32 = s.parse().ok()?;
+    (n != u32::MAX && n.to_string() == s).then_some(n)
+}
+
+#[allow(dead_code)]
+fn asked<H: ScriptHost>(ctx: &mut Context, args: &[JsValue]) -> JsResult<Asked> {
+    let target = args
+        .first()
+        .and_then(JsValue::as_object)
+        .ok_or_else(|| type_error("illegal invocation"))?;
+    let iface = target.downcast_ref::<Wrapped>().map(|d| d.2);
+    let exotic = iface
+        .and_then(exotic_of::<H>)
+        .ok_or_else(|| type_error("illegal invocation"))?;
+    let key = args.get(1).cloned().unwrap_or_default().to_property_key(ctx)?;
+    let name = match &key {
+        PropertyKey::String(s) => Some(s.clone()),
+        PropertyKey::Index(i) => Some(JsString::from(i.get().to_string().as_str())),
+        PropertyKey::Symbol(_) => None,
+    };
+    Ok(Asked {
+        this: target.clone().into(),
+        index: name.as_ref().and_then(array_index),
+        target,
+        exotic,
+        key,
+        name,
+    })
+}
+
+impl Asked {
+    /// The indexed or named property that was asked for, if there is one.
+    #[allow(dead_code)]
+    fn own(&self, ctx: &mut Context) -> JsResult<Option<JsValue>> {
+        let Some(name) = &self.name else {
+            return Ok(None);
+        };
+        if let (Some(i), Some(item), Some(length)) =
+            (self.index, self.exotic.item, self.exotic.length)
+        {
+            let n = length(&self.this, &[], ctx)?.to_u32(ctx)?;
+            if i < n {
+                return item(&self.this, &[JsValue::from(i)], ctx).map(Some);
+            }
+            return Ok(None);
+        }
+        let (Some(named), Some(names)) = (self.exotic.named, self.exotic.names) else {
+            return Ok(None);
+        };
+        if !self.exotic.overrides && self.target.has_property(self.key.clone(), ctx)? {
+            return Ok(None);
+        }
+        let v = named(&self.this, &[JsValue::from(name.clone())], ctx)?;
+        if v.is_null_or_undefined() {
+            return Ok(None);
+        }
+        if v.as_string().is_some_and(|s| s.is_empty()) {
+            // Empty, or not there: a getter of strings cannot say which.
+            let name = name.to_std_string_lossy();
+            if !names(ctx, &self.this)?.contains(&name) {
+                return Ok(None);
+            }
+        }
+        Ok(Some(v))
+    }
+}
+
+#[allow(dead_code)]
+fn trap_get<H: ScriptHost>(_: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let a = asked::<H>(ctx, args)?;
+    if let PropertyKey::Symbol(s) = &a.key
+        && *s == glue(ctx)?.inside
+    {
+        return Ok(a.this);
+    }
+    match a.own(ctx)? {
+        Some(v) => Ok(v),
+        None => a.target.get(a.key, ctx),
+    }
+}
+
+#[allow(dead_code)]
+fn trap_has<H: ScriptHost>(_: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let a = asked::<H>(ctx, args)?;
+    let there = a.own(ctx)?.is_some() || a.target.has_property(a.key, ctx)?;
+    Ok(there.into())
+}
+
+/// Put a value where an index or a name says, if something is there to take it.
+#[allow(dead_code)]
+fn put(ctx: &mut Context, a: &Asked, v: &JsValue) -> JsResult<Option<bool>> {
+    let Some(name) = &a.name else {
+        return Ok(None);
+    };
+    if let (Some(i), Some(_)) = (a.index, a.exotic.item) {
+        return match a.exotic.set_item {
+            Some(set) => {
+                set(&a.this, &[JsValue::from(i), v.clone()], ctx)?;
+                Ok(Some(true))
+            }
+            None => Ok(Some(false)),
+        };
+    }
+    let Some(set) = a.exotic.set_named else {
+        return Ok(None);
+    };
+    if !a.exotic.overrides && a.target.has_property(a.key.clone(), ctx)? {
+        return Ok(None);
+    }
+    set(&a.this, &[JsValue::from(name.clone()), v.clone()], ctx)?;
+    Ok(Some(true))
+}
+
+#[allow(dead_code)]
+fn trap_set<H: ScriptHost>(_: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let a = asked::<H>(ctx, args)?;
+    let v = args.get(2).cloned().unwrap_or_default();
+    if let Some(done) = put(ctx, &a, &v)? {
+        return Ok(done.into());
+    }
+    Ok(a.target.set(a.key, v, false, ctx)?.into())
+}
+
+#[allow(dead_code)]
+fn trap_define<H: ScriptHost>(
+    _: &JsValue,
+    args: &[JsValue],
+    ctx: &mut Context,
+) -> JsResult<JsValue> {
+    let a = asked::<H>(ctx, args)?;
+    let Some(d) = args.get(2).and_then(JsValue::as_object) else {
+        return Ok(false.into());
+    };
+    if d.has_property(js_string!("value"), ctx)? {
+        let v = d.get(js_string!("value"), ctx)?;
+        if let Some(done) = put(ctx, &a, &v)? {
+            return Ok(done.into());
+        }
+    }
+    let d = d.to_property_descriptor(ctx)?;
+    Ok(a.target.define_property_or_throw(a.key, d, ctx)?.into())
+}
+
+#[allow(dead_code)]
+fn trap_delete<H: ScriptHost>(
+    _: &JsValue,
+    args: &[JsValue],
+    ctx: &mut Context,
+) -> JsResult<JsValue> {
+    let a = asked::<H>(ctx, args)?;
+    if a.own(ctx)?.is_some() {
+        let (Some(delete), Some(name), None) = (a.exotic.delete_named, &a.name, a.index) else {
+            return Ok(false.into());
+        };
+        delete(&a.this, &[JsValue::from(name.clone())], ctx)?;
+        return Ok(true.into());
+    }
+    Ok(a.target.delete_property_or_throw(a.key, ctx)?.into())
+}
+
+/// The names there are, in the order `for (k in o)` gives them.
+#[allow(dead_code)]
+fn trap_keys<H: ScriptHost>(_: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let target = args.first().cloned().unwrap_or_default();
+    let a = asked::<H>(ctx, &[target, JsValue::from(js_string!(""))])?;
+    let mut keys: ::std::vec::Vec<JsString> = ::std::vec::Vec::new();
+    if let (Some(length), Some(_)) = (a.exotic.length, a.exotic.item) {
+        let n = length(&a.this, &[], ctx)?.to_u32(ctx)?.min(MAX_ITEMS);
+        keys.extend((0..n).map(|i| JsString::from(i.to_string().as_str())));
+    }
+    if let Some(names) = a.exotic.names {
+        for n in names(ctx, &a.this)? {
+            let n = JsString::from(n.as_str());
+            if a.exotic.overrides || !a.target.has_property(n.clone(), ctx)? {
+                keys.push(n);
+            }
+        }
+    }
+    let mut seen: HashSet<JsString> = HashSet::new();
+    keys.retain(|k| seen.insert(k.clone()));
+    let mut all: ::std::vec::Vec<JsValue> = keys.into_iter().map(JsValue::from).collect();
+    for k in a.target.own_property_keys(ctx)? {
+        let known = matches!(&k, PropertyKey::String(s) if seen.contains(s));
+        if !known {
+            all.push(k.into());
+        }
+    }
+    Ok(JsArray::from_iter(all, ctx).into())
+}
+
+#[allow(dead_code)]
+fn trap_describe<H: ScriptHost>(
+    _: &JsValue,
+    args: &[JsValue],
+    ctx: &mut Context,
+) -> JsResult<JsValue> {
+    let a = asked::<H>(ctx, args)?;
+    let Some(v) = a.own(ctx)? else {
+        // As an object, the target describes its own.
+        let object = ctx.intrinsics().constructors().object().constructor();
+        let describe = object.get(js_string!("getOwnPropertyDescriptor"), ctx)?;
+        let describe = describe
+            .as_object()
+            .ok_or_else(|| type_error("no getOwnPropertyDescriptor"))?;
+        return describe.call(&JsValue::undefined(), &[a.this, a.key.into()], ctx);
+    };
+    let writable = if a.index.is_some() {
+        a.exotic.set_item.is_some()
+    } else {
+        a.exotic.set_named.is_some()
+    };
+    let listed = a.index.is_some() || !a.exotic.unlisted;
+    let d = ObjectInitializer::new(ctx)
+        .property(js_string!("value"), v, Attribute::all())
+        .property(js_string!("writable"), writable, Attribute::all())
+        .property(js_string!("enumerable"), listed, Attribute::all())
+        .property(js_string!("configurable"), true, Attribute::all())
+        .build();
+    Ok(d.into())
+}
+
+// ---- values that are looked into -------------------------------------------
+
+#[allow(dead_code)]
+fn iterator_method(ctx: &mut Context, v: &JsValue) -> JsResult<Option<JsObject>> {
+    let Some(o) = v.as_object() else {
+        return Ok(None);
+    };
+    let m = o.get(JsSymbol::iterator(), ctx)?;
+    if m.is_null_or_undefined() {
+        return Ok(None);
+    }
+    match m.as_object().filter(|m| m.is_callable()) {
+        Some(m) => Ok(Some(m)),
+        None => Err(type_error("the iterator is not a function")),
+    }
+}
+
+#[allow(dead_code)]
+fn can_iterate(ctx: &mut Context, v: &JsValue) -> JsResult<bool> {
+    Ok(iterator_method(ctx, v)?.is_some())
+}
+
+/// What a `sequence` is made from.
+#[allow(dead_code)]
+pub fn iterate(ctx: &mut Context, v: &JsValue) -> JsResult<::std::vec::Vec<JsValue>> {
+    let method = iterator_method(ctx, v)?.ok_or_else(|| type_error("the value is not iterable"))?;
+    let it = method.call(v, &[], ctx)?;
+    let it = it
+        .as_object()
+        .ok_or_else(|| type_error("the iterator is not an object"))?;
+    let next = it.get(js_string!("next"), ctx)?;
+    let next = next
+        .as_object()
+        .ok_or_else(|| type_error("the iterator has no next"))?;
+    let mut out = ::std::vec::Vec::new();
+    while out.len() < MAX_ITEMS as usize {
+        let step = next.call(&it.clone().into(), &[], ctx)?;
+        let step = step
+            .as_object()
+            .ok_or_else(|| type_error("the iterator gave no object"))?;
+        if step.get(js_string!("done"), ctx)?.to_boolean() {
+            return Ok(out);
+        }
+        out.push(step.get(js_string!("value"), ctx)?);
+    }
+    Err(JsNativeError::range()
+        .with_message("the iterator gives too many items")
+        .into())
+}
+
+/// What a `record` is made from.
+#[allow(dead_code)]
+fn entries_of(ctx: &mut Context, v: &JsValue) -> JsResult<::std::vec::Vec<(JsValue, JsValue)>> {
+    let o = v.as_object().ok_or_else(|| type_error("not an object"))?;
+    let mut out = ::std::vec::Vec::new();
+    for key in o.own_property_keys(ctx)? {
+        if matches!(key, PropertyKey::Symbol(_)) {
+            continue;
+        }
+        let item = o.get(key.clone(), ctx)?;
+        out.push((JsValue::from(key), item));
+    }
+    Ok(out)
+}
+
+#[allow(dead_code)]
+fn must_be_dictionary(v: &JsValue) -> JsResult<()> {
+    if v.is_null_or_undefined() || v.is_object() {
+        return Ok(());
+    }
+    Err(type_error("the value is not an object"))
+}
+
+#[allow(dead_code)]
+pub fn member(ctx: &mut Context, v: &JsValue, name: &'static str) -> JsResult<JsValue> {
+    match v.as_object() {
+        Some(o) => o.get(JsString::from(name), ctx),
+        None => Ok(JsValue::undefined()),
+    }
+}
+
+// ---- pairs -------------------------------------------------------------------
+
+/// An iterator over an array of pairs, or over one half of each.
+#[allow(dead_code)]
+fn walk(ctx: &mut Context, pairs: &JsValue, half: Option<u32>) -> JsResult<JsValue> {
+    let list = match half {
+        None => pairs.clone(),
+        Some(half) => {
+            let mut out = ::std::vec::Vec::new();
+            for p in iterate(ctx, pairs)? {
+                if let Some(p) = p.as_object() {
+                    out.push(p.get(half, ctx)?);
+                }
+            }
+            JsArray::from_iter(out, ctx).into()
+        }
+    };
+    let method = iterator_method(ctx, &list)?.ok_or_else(|| type_error("no iterator"))?;
+    method.call(&list, &[], ctx)
+}
+
+#[allow(dead_code)]
+fn for_each_pair(
+    ctx: &mut Context,
+    this: &JsValue,
+    pairs: &JsValue,
+    args: &[JsValue],
+) -> JsResult<JsValue> {
+    let f = args.first().and_then(JsValue::as_object);
+    let f = f
+        .filter(|f| f.is_callable())
+        .ok_or_else(|| type_error("not a function"))?;
+    let with = args.get(1).cloned().unwrap_or_default();
+    for p in iterate(ctx, pairs)? {
+        let Some(p) = p.as_object() else { continue };
+        let (k, v) = (p.get(0_u32, ctx)?, p.get(1_u32, ctx)?);
+        f.call(&with, &[v, k, this.clone()], ctx)?;
+    }
+    Ok(JsValue::undefined())
+}
+
+// ---- attributes that stand for others -------------------------------------------
+
+/// How an attribute mirrors a content attribute (HTML, "reflecting content
+/// attributes in IDL attributes").
+#[allow(dead_code)]
+#[derive(Clone, Copy)]
+enum Mirror {
+    Flag,
+    Text {
+        null_to_empty: bool,
+    },
+    Address,
+    Long {
+        or: i32,
+        least: i32,
+    },
+    Ulong {
+        or: u32,
+        positive: bool,
+        fall_back: bool,
+        /// None when it ends at 0.
+        range: (u32, u32),
+    },
+    Double {
+        or: f64,
+        positive: bool,
+    },
+    Tokens,
+}
+
+/// HTML's "rules for parsing integers", as far as the number goes.
+#[allow(dead_code)]
+fn parse_long(s: &str) -> Option<i64> {
+    let s = s.trim_start_matches([' ', '\t', '\n', '\x0c', '\r']);
+    let (minus, s) = match s.strip_prefix('-') {
+        Some(rest) => (true, rest),
+        None => (false, s.strip_prefix('+').unwrap_or(s)),
+    };
+    let end = s.find(|c: char| !c.is_ascii_digit()).unwrap_or(s.len());
+    let n: i64 = s.get(..end)?.parse().ok()?;
+    Some(if minus { -n } else { n })
+}
+
+impl Mirror {
+    /// The value of the attribute, given that of the content attribute.
+    #[allow(dead_code)]
+    fn read(self, v: Option<&str>) -> JsValue {
+        let long = v.and_then(parse_long);
+        match self {
+            Mirror::Flag => JsValue::from(v.is_some()),
+            Mirror::Text { .. } | Mirror::Address => {
+                JsValue::from(JsString::from(v.unwrap_or_default()))
+            }
+            Mirror::Long { or, least } => {
+                let n = long.and_then(|n| i32::try_from(n).ok());
+                JsValue::from(n.filter(|n| *n >= least).unwrap_or(or))
+            }
+            Mirror::Ulong {
+                or,
+                positive,
+                range,
+                ..
+            } => {
+                let n = long
+                    .filter(|n| *n >= i64::from(positive))
+                    .and_then(|n| u32::try_from(n.min(i64::from(u32::MAX))).ok());
+                let n = if range.1 > 0 {
+                    n.map(|n| n.clamp(range.0, range.1))
+                } else {
+                    n.filter(|n| *n <= 0x7fff_ffff)
+                };
+                JsValue::from(n.unwrap_or(or))
+            }
+            Mirror::Double { or, positive } => {
+                let n = v.and_then(|s| s.trim().parse::<f64>().ok());
+                let n = n.filter(|n| n.is_finite() && (!positive || *n > 0.0));
+                JsValue::from(n.unwrap_or(or))
+            }
+            Mirror::Tokens => JsValue::undefined(),
+        }
+    }
+
+    /// The content attribute that says this value.
+    #[allow(dead_code)]
+    fn write(self, ctx: &mut Context, v: &JsValue) -> JsResult<Option<String>> {
+        Ok(Some(match self {
+            Mirror::Flag => return Ok(v.to_boolean().then(String::new)),
+            Mirror::Text { null_to_empty } => conv_string(v, ctx, null_to_empty)?,
+            Mirror::Address => conv_string(v, ctx, false)?,
+            Mirror::Long { least, .. } => {
+                let n = conv_int(v, ctx, 32, true, ConvMode::Wrap)?;
+                if n < i128::from(least) {
+                    return Err(dom_exception(ctx, "IndexSizeError", "the number is negative"));
+                }
+                n.to_string()
+            }
+            Mirror::Ulong {
+                or,
+                positive,
+                fall_back,
+                ..
+            } => {
+                let n = conv_int(v, ctx, 32, false, ConvMode::Wrap)?;
+                if n == 0 && positive && !fall_back {
+                    return Err(dom_exception(ctx, "IndexSizeError", "the number is zero"));
+                }
+                let least = i128::from(positive);
+                let fits = (least..=0x7fff_ffff).contains(&n);
+                (if fits { n } else { i128::from(or) }).to_string()
+            }
+            Mirror::Double { .. } => {
+                let n = conv_float(v, ctx, true, false)?;
+                JsValue::from(n).to_string(ctx)?.to_std_string_lossy()
+            }
+            Mirror::Tokens => return Ok(None),
+        }))
+    }
+}
+@@EL
+/// An attribute that mirrors a content attribute.
+#[allow(dead_code)]
+fn def_mirror<H: ScriptHost>(
+    ctx: &mut Context,
+    target: &JsObject,
+    interface: &'static str,
+    name: &'static str,
+    attribute: &'static str,
+    mirror: Mirror,
+    settable: bool,
+) -> JsResult<()> {
+    let get = NativeFunction::from_copy_closure(move |this, _, ctx| {
+        let this: rt::Handle<Element> = this_handle::<H, _>(ctx, this, interface)?;
+        match mirror {
+            Mirror::Address => {
+                let v = with_host::<H, _>(ctx, |h| h.reflected_url(this, attribute))?;
+                Ok(JsValue::from(JsString::from(v.as_str())))
+            }
+@@TOK
+            _ => {
+                let v = with_host::<H, _>(ctx, |h| h.reflected(this, attribute))?;
+                Ok(mirror.read(v.as_deref()))
+            }
+        }
+    });
+    let set = settable.then(|| mirror_setter::<H>(interface, attribute, mirror));
+    def_accessor(ctx, target, name, Some(get), set)
+}
+
+#[allow(dead_code)]
+fn mirror_setter<H: ScriptHost>(
+    interface: &'static str,
+    attribute: &'static str,
+    mirror: Mirror,
+) -> NativeFunction {
+    NativeFunction::from_copy_closure(move |this, args, ctx| {
+        let this: rt::Handle<Element> = this_handle::<H, _>(ctx, this, interface)?;
+        let v = mirror.write(ctx, &args.first().cloned().unwrap_or_default())?;
+        with_host::<H, _>(ctx, |h| h.reflect(this, attribute, v))?;
+        settle::<H>(ctx)?;
+        Ok(JsValue::undefined())
+    })
+}
+@@/EL
+@@EV
+/// An event handler attribute (HTML, "event handler IDL attributes").
+#[allow(dead_code)]
+fn def_handler<H: ScriptHost>(
+    ctx: &mut Context,
+    target: &JsObject,
+    interface: &'static str,
+    name: &'static str,
+    event: &'static str,
+) -> JsResult<()> {
+    let get = NativeFunction::from_copy_closure(move |this, _, ctx| {
+        let this: rt::Handle<EventTarget> = this_handle::<H, _>(ctx, this, interface)?;
+        let host = host_of::<H>(ctx)?;
+        H::event_handler(ctx, &host, this, event)
+    });
+    let set = NativeFunction::from_copy_closure(move |this, args, ctx| {
+        let this: rt::Handle<EventTarget> = this_handle::<H, _>(ctx, this, interface)?;
+        let handler = match args.first().filter(|v| v.is_object()) {
+            Some(v) => Some(keep(ctx, v)?),
+            None => None,
+        };
+        with_host::<H, _>(ctx, |h| h.set_event_handler(this, event, handler))?;
+        Ok(JsValue::undefined())
+    });
+    def_accessor(ctx, target, name, Some(get), Some(set))
+}
+@@/EV
+/// `[Default] object toJSON()`: a plain object of the attributes.
+#[allow(dead_code)]
+fn def_json(
+    ctx: &mut Context,
+    target: &JsObject,
+    names: &'static [&'static str],
+) -> JsResult<()> {
+    let f = NativeFunction::from_copy_closure(move |this, _, ctx| {
+        let o = this.as_object().ok_or_else(|| type_error("not a platform object"))?;
+        let made = ObjectInitializer::new(ctx).build();
+        for name in names {
+            let v = o.get(JsString::from(*name), ctx)?;
+            made.set(JsString::from(*name), v, true, ctx)?;
+        }
+        Ok(made.into())
+    });
+    let f = FunctionObjectBuilder::new(ctx.realm(), f)
+        .name(js_string!("toJSON"))
+        .length(0)
+        .build();
+    let own = PropertyDescriptor::builder()
+        .value(f)
+        .writable(true)
+        .enumerable(true)
+        .configurable(true);
+    target.define_property_or_throw(js_string!("toJSON"), own, ctx)?;
+    Ok(())
+}
+
+/// `[PutForwards]`: setting it sets `to` on what it holds.
+#[allow(dead_code)]
+fn def_forward(
+    ctx: &mut Context,
+    target: &JsObject,
+    name: &'static str,
+    to: &'static str,
+) -> JsResult<()> {
+    let set = NativeFunction::from_copy_closure(move |this, args, ctx| {
+        let this = this.as_object().unwrap_or_else(|| ctx.global_object());
+        let v = args.first().cloned().unwrap_or_default();
+        match this.get(JsString::from(name), ctx)?.as_object() {
+            Some(o) => o.set(JsString::from(to), v, true, ctx)?,
+            None => return Err(type_error("there is nothing to set it on")),
+        };
+        Ok(JsValue::undefined())
+    });
+    def_accessor(ctx, target, name, None, Some(set))
+}
+
+/// `[Replaceable]`: setting it gives the object a property of its own.
+#[allow(dead_code)]
+fn def_replaceable(ctx: &mut Context, target: &JsObject, name: &'static str) -> JsResult<()> {
+    let set = NativeFunction::from_copy_closure(move |this, args, ctx| {
+        let this = this.as_object().unwrap_or_else(|| ctx.global_object());
+        let own = PropertyDescriptor::builder()
+            .value(args.first().cloned().unwrap_or_default())
+            .writable(true)
+            .enumerable(true)
+            .configurable(true);
+        this.define_property_or_throw(JsString::from(name), own, ctx)?;
+        Ok(JsValue::undefined())
+    });
+    def_accessor(ctx, target, name, None, Some(set))
 }
 
 /// WebIDL ConvertToInt (section 3.2.4). The result fits `bits`/`signed`.
@@ -220,13 +1282,70 @@ fn illegal_constructor(_: &JsValue, _: &[JsValue], _: &mut Context) -> JsResult<
     Err(type_error("illegal constructor"))
 }
 
+/// A constructor gets `new.target` where a function gets `this`.
 #[allow(dead_code)]
-fn make_proto(ctx: &mut Context, parent: Option<JsObject>) -> JsObject {
+fn must_be_new(new_target: &JsValue) -> JsResult<()> {
+    if new_target.as_object().is_some_and(|o| o.is_constructor()) {
+        return Ok(());
+    }
+    Err(type_error("this constructor needs new"))
+}
+
+/// What a class that extends an interface makes is one of its own.
+#[allow(dead_code)]
+fn subclass(ctx: &mut Context, new_target: &JsValue, made: &JsValue) -> JsResult<()> {
+    let (Some(target), Some(made)) = (new_target.as_object(), made.as_object()) else {
+        return Ok(());
+    };
+    if let Some(proto) = target.get(js_string!("prototype"), ctx)?.as_object()
+        && made.prototype().is_none_or(|p| !JsObject::equals(&p, &proto))
+    {
+        made.set_prototype(Some(proto));
+    }
+    Ok(())
+}
+
+#[allow(dead_code)]
+fn make_proto(
+    ctx: &mut Context,
+    name: &'static str,
+    parent: Option<JsObject>,
+) -> JsResult<JsObject> {
     let proto = ObjectInitializer::new(ctx).build();
     if parent.is_some() {
         proto.set_prototype(parent);
     }
-    proto
+    let tag = PropertyDescriptor::builder()
+        .value(JsString::from(name))
+        .writable(false)
+        .enumerable(false)
+        .configurable(true);
+    proto.define_property_or_throw(JsSymbol::to_string_tag(), tag, ctx)?;
+    Ok(proto)
+}
+
+/// A function that `new` can be used on, with this prototype object.
+#[allow(dead_code)]
+fn make_function_object(
+    ctx: &mut Context,
+    name: &'static str,
+    native: Native,
+    length: usize,
+    proto: &JsObject,
+) -> JsResult<JsObject> {
+    let f = FunctionObjectBuilder::new(ctx.realm(), NativeFunction::from_fn_ptr(native))
+        .name(JsString::from(name))
+        .length(length)
+        .constructor(true)
+        .build();
+    let ctor: JsObject = f.into();
+    let own = PropertyDescriptor::builder()
+        .value(proto.clone())
+        .writable(false)
+        .enumerable(false)
+        .configurable(false);
+    ctor.define_property_or_throw(js_string!("prototype"), own, ctx)?;
+    Ok(ctor)
 }
 
 #[allow(dead_code)]
@@ -234,36 +1353,63 @@ fn make_constructor(
     ctx: &mut Context,
     name: &'static str,
     native: Native,
+    length: usize,
     proto: &JsObject,
     parent: Option<JsObject>,
 ) -> JsResult<JsObject> {
-    let f = FunctionObjectBuilder::new(ctx.realm(), NativeFunction::from_fn_ptr(native))
-        .name(JsString::from(name))
-        .constructor(true)
-        .build();
-    let ctor: JsObject = f.into();
+    let ctor = make_function_object(ctx, name, native, length, proto)?;
     if parent.is_some() {
         ctor.set_prototype(parent);
     }
-    ctor.define_property_or_throw(
-        js_string!("prototype"),
-        PropertyDescriptor::builder()
-            .value(proto.clone())
-            .writable(false)
-            .enumerable(false)
-            .configurable(false),
-        ctx,
-    )?;
-    proto.define_property_or_throw(
-        js_string!("constructor"),
-        PropertyDescriptor::builder()
-            .value(ctor.clone())
-            .writable(true)
-            .enumerable(false)
-            .configurable(true),
-        ctx,
-    )?;
+    let back = PropertyDescriptor::builder()
+        .value(ctor.clone())
+        .writable(true)
+        .enumerable(false)
+        .configurable(true);
+    proto.define_property_or_throw(js_string!("constructor"), back, ctx)?;
     Ok(ctor)
+}
+
+/// Methods an interface with indexed properties has from `Array.prototype`
+/// (WebIDL, "iterable declarations").
+#[allow(dead_code)]
+fn def_array_methods(ctx: &mut Context, target: &JsObject, names: &[&'static str]) -> JsResult<()> {
+    let array = ctx.intrinsics().constructors().array().prototype();
+    for name in names {
+        let from = if *name == "@@iterator" { "values" } else { *name };
+        let f = array.get(JsString::from(from), ctx)?;
+        let own = PropertyDescriptor::builder()
+            .value(f)
+            .writable(true)
+            .enumerable(*name != "@@iterator")
+            .configurable(true);
+        target.define_property_or_throw(key_named(name), own, ctx)?;
+    }
+    Ok(())
+}
+
+#[allow(dead_code)]
+fn def_unscopables(ctx: &mut Context, target: &JsObject, names: &[&'static str]) -> JsResult<()> {
+    let list = JsObject::with_null_proto();
+    for name in names {
+        list.set(JsString::from(*name), true, true, ctx)?;
+    }
+    let own = PropertyDescriptor::builder()
+        .value(list)
+        .writable(false)
+        .enumerable(false)
+        .configurable(true);
+    target.define_property_or_throw(JsSymbol::unscopables(), own, ctx)?;
+    Ok(())
+}
+
+#[allow(dead_code)]
+fn key_named(name: &'static str) -> PropertyKey {
+    if name == "@@iterator" {
+        JsSymbol::iterator().into()
+    } else {
+        JsString::from(name).into()
+    }
 }
 
 #[allow(dead_code)]
@@ -285,11 +1431,11 @@ fn def_method(
 ) -> JsResult<()> {
     let func = make_function(ctx, name, f, length);
     target.define_property_or_throw(
-        JsString::from(name),
+        key_named(name),
         PropertyDescriptor::builder()
             .value(func)
             .writable(true)
-            .enumerable(true)
+            .enumerable(name != "@@iterator")
             .configurable(true),
         ctx,
     )?;
@@ -297,19 +1443,34 @@ fn def_method(
 }
 
 #[allow(dead_code)]
+fn native(f: Native) -> NativeFunction {
+    NativeFunction::from_fn_ptr(f)
+}
+
+/// Define an accessor, or the half of one that is given.
+#[allow(dead_code)]
 fn def_accessor(
     ctx: &mut Context,
     target: &JsObject,
     name: &'static str,
-    get: Option<Native>,
-    set: Option<Native>,
+    get: Option<NativeFunction>,
+    set: Option<NativeFunction>,
 ) -> JsResult<()> {
-    let mut d = PropertyDescriptor::builder().enumerable(true).configurable(true);
+    let mut d = PropertyDescriptor::builder()
+        .enumerable(true)
+        .configurable(true);
+    let function = |ctx: &mut Context, f: NativeFunction, before: &str, length: usize| -> JsValue {
+        FunctionObjectBuilder::new(ctx.realm(), f)
+            .name(JsString::from(format!("{before} {name}").as_str()))
+            .length(length)
+            .build()
+            .into()
+    };
     if let Some(g) = get {
-        d = d.get(make_function(ctx, name, g, 0));
+        d = d.get(function(ctx, g, "get", 0));
     }
     if let Some(s) = set {
-        d = d.set(make_function(ctx, name, s, 1));
+        d = d.set(function(ctx, s, "set", 1));
     }
     target.define_property_or_throw(JsString::from(name), d, ctx)?;
     Ok(())

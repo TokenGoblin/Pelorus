@@ -1,0 +1,553 @@
+#![cfg(feature = "testing")]
+
+//! Pages with scripts in the window, from a local server: the order they run in, what
+//! they are told of, what they may do to the window and its history, and what they may
+//! not.
+
+use std::io::{Read, Write};
+use std::net::TcpListener;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use px_page::Local;
+use px_paint::raster::Canvas;
+use px_shell::Shell;
+use px_shell::web::Net;
+use px_ui::PlatformConfig;
+use px_ui::geom::{Rect, Size};
+use px_ui::input::{
+    AppRequest, Button, CursorShape, Event, Key, KeyEvent, PointerEvent, PointerKind,
+};
+use px_ui::platform::{PlatformError, PlatformWindow};
+use px_ui::theme::Theme;
+
+struct Mock;
+
+impl PlatformWindow for Mock {
+    fn config(&self) -> PlatformConfig {
+        PlatformConfig::desktop()
+    }
+    fn size(&self) -> Size {
+        Size::new(900, 600)
+    }
+    fn present(&mut self, _: &Canvas, _: Rect) -> Result<(), PlatformError> {
+        Ok(())
+    }
+    fn set_cursor(&mut self, _: CursorShape) {}
+    fn set_ime_allowed(&mut self, _: bool) {}
+    fn set_ime_cursor_area(&mut self, _: Rect) {}
+    fn clipboard_write(&mut self, _: &str) {}
+    fn clipboard_request_read(&mut self) {}
+    fn window_action(&mut self, _: px_ui::input::WindowAction) {}
+    fn request_redraw(&mut self) {}
+}
+
+/// Path and `Cookie` header of each request.
+type Seen = Arc<Mutex<Vec<(String, String)>>>;
+
+/// A path, more header lines, and the body, which is a script when the path says so.
+type Route = (&'static str, &'static str, &'static str);
+
+struct Window {
+    s: Shell,
+    pages: Local,
+    seen: Seen,
+}
+
+#[cfg(test)]
+fn site(routes: &'static [Route]) -> Window {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let seen: Seen = Arc::default();
+    let log = Arc::clone(&seen);
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut s) = stream else { return };
+            let mut buf = vec![0u8; 16 << 10];
+            let n = s.read(&mut buf).unwrap_or(0);
+            let req = String::from_utf8_lossy(&buf[..n]).into_owned();
+            let path = req.split(' ').nth(1).unwrap_or("/").to_string();
+            let cookie = req.lines().find_map(|l| l.strip_prefix("Cookie: "));
+            let cookie = cookie.unwrap_or("").to_string();
+            log.lock().unwrap().push((path.clone(), cookie));
+            let route = routes.iter().find(|r| r.0 == path);
+            let (more, body) = route.map_or(("", "<title>nothing</title>"), |r| (r.1, r.2));
+            let kind = if path.ends_with(".js") {
+                "text/javascript"
+            } else {
+                "text/html"
+            };
+            let kind = if more.contains("Content-Type") {
+                String::new()
+            } else {
+                format!("Content-Type: {kind}\r\n")
+            };
+            let answer = format!(
+                "HTTP/1.1 200 OK\r\n{kind}{more}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = s.write_all(answer.as_bytes());
+        }
+    });
+    let mut net = Net::default();
+    net.connect_to = Some(addr);
+    let pages = Local::default();
+    let s = Shell::new(
+        Size::new(900, 600),
+        PlatformConfig::desktop(),
+        Theme::Light,
+        &[],
+        net,
+        Box::new(pages.clone()),
+    );
+    Window { s, pages, seen }
+}
+
+#[cfg(test)]
+fn open(routes: &'static [Route], path: &str) -> Window {
+    let mut w = site(routes);
+    w.go(path);
+    w
+}
+
+#[cfg(test)]
+impl Window {
+    fn go(&mut self, path: &str) {
+        let to = format!("http://site.test{path}");
+        self.s.apply(AppRequest::Navigate(to));
+        self.settle();
+    }
+
+    /// Let everything happen that is going to by itself.
+    fn settle(&mut self) {
+        let until = Instant::now() + Duration::from_secs(20);
+        while let Some(wait) = self.s.poll(&mut Mock) {
+            assert!(Instant::now() < until, "it never came to rest");
+            std::thread::sleep(wait.min(Duration::from_millis(5)));
+        }
+        self.s.frame().unwrap();
+    }
+
+    fn turn(&mut self, what: AppRequest) {
+        self.s.apply(what);
+        self.settle();
+    }
+
+    fn click(&mut self, x: i32, y: i32) {
+        let v = self.s.view();
+        for kind in [
+            PointerKind::Move,
+            PointerKind::Down(Button::Primary),
+            PointerKind::Up(Button::Primary),
+        ] {
+            let at = PointerEvent::new(v.x + x, v.y + y, kind);
+            self.s.handle(&mut Mock, Event::Pointer(at));
+        }
+        self.settle();
+    }
+
+    fn write(&mut self, text: &str) {
+        for c in text.chars() {
+            let key = KeyEvent::new(Key::Char(c));
+            self.s.handle(&mut Mock, Event::Key(key));
+            self.s.handle(&mut Mock, Event::Text(c.to_string()));
+            self.s.handle(&mut Mock, Event::KeyUp(key));
+        }
+        self.settle();
+    }
+
+    fn key(&mut self, key: Key) {
+        self.s.handle(&mut Mock, Event::Key(KeyEvent::new(key)));
+        self.settle();
+    }
+
+    fn look<R>(&self, f: impl FnOnce(&px_page::view::View) -> R) -> R {
+        self.pages.look(self.s.page().unwrap(), f)
+    }
+
+    /// What the page's scripts have written into its title, and nothing that they threw.
+    fn title(&self) -> String {
+        assert_eq!(self.look(px_page::view::View::thrown), Vec::<String>::new());
+        self.s.tab_titles()[self.s.active_tab()].clone()
+    }
+
+    fn at(&self) -> String {
+        self.s.address_text()
+    }
+
+    fn asked(&self) -> Vec<String> {
+        let seen = self.seen.lock().unwrap();
+        seen.iter().map(|(p, _)| p.clone()).collect()
+    }
+}
+
+#[test]
+fn scripts_run_in_their_order() {
+    let mut w = open(
+        &[
+            (
+                "/",
+                "",
+                "<!doctype html><title></title><script>\
+                 function log(x) { document.title += (document.title && ' ') + x }\
+                 document.addEventListener('DOMContentLoaded', () => log('ready'));\
+                 addEventListener('load', () => log('load:' + document.readyState));\
+                 log('first')</script>\
+                 <script defer src=/late.js></script><script src=/now.js></script>\
+                 <p id=p>text</p><script>log(document.querySelectorAll('p').length)</script>\
+                 <script type=module>log('module')</script><p>more",
+            ),
+            (
+                "/now.js",
+                "",
+                "log(document.getElementById('p') ? 'wrong' : 'now')",
+            ),
+            (
+                "/late.js",
+                "",
+                "log('late:' + document.querySelectorAll('p').length)",
+            ),
+        ],
+        "/",
+    );
+    assert_eq!(w.title(), "first now 1 late:2 ready load:complete");
+    // And again.
+    w.turn(AppRequest::Reload);
+    assert_eq!(w.title(), "first now 1 late:2 ready load:complete");
+}
+
+#[test]
+fn a_page_answers_for_what_the_reader_does() {
+    let mut w = open(
+        &[
+            (
+                "/",
+                "",
+                "<!doctype html><style>body{margin:0;font:16px/20px 'Noto Sans'}\
+                 .shut{display:none}a,button,input{position:absolute;left:10px;\
+                 width:200px;height:30px;box-sizing:border-box}</style><title></title>\
+                 <button style='top:10px' onclick=\"menu.classList.toggle('shut')\">Menu</button>\
+                 <ul id=menu class=shut><li>one</ul>\
+                 <a style='top:50px' href=/away>stay</a>\
+                 <input id=q style='top:90px'>\
+                 <form action=/sent><input name=f style='top:130px'>\
+                 <button style='top:170px'>Send</button></form>\
+                 <a style='top:210px' href=\"javascript:document.title='ran'\">run</a>\
+                 <script>\
+                 document.querySelector('a').onclick = e => { e.preventDefault(); document.title = 'stayed' };\
+                 q.oninput = () => document.title = q.value.toUpperCase();\
+                 q.onkeydown = e => { if (e.key == 'x') e.preventDefault() };\
+                 q.onkeyup = e => { if (e.key == 'z') document.title = 'up' };\
+                 document.forms[0].onsubmit = e => {\
+                   if (!e.target.elements.f.value) { e.preventDefault(); document.title = 'fill it in' } };\
+                 </script>",
+            ),
+            ("/sent?f=ok", "", "<title>sent</title>"),
+        ],
+        "/",
+    );
+    w.click(20, 20);
+    assert!(w.look(|v| v.markup().contains("<ul id=\"menu\" class=\"\">")));
+    w.click(20, 60);
+    assert_eq!(w.title(), "stayed");
+    assert_eq!(w.at(), "site.test");
+    w.click(20, 100);
+    w.write("axb");
+    assert_eq!(w.title(), "AB", "the page kept the x to itself");
+    w.write("z");
+    assert_eq!(w.title(), "up");
+    w.click(20, 220);
+    assert_eq!(w.title(), "ran");
+    w.click(20, 180);
+    assert_eq!(w.title(), "fill it in");
+    w.click(20, 140);
+    w.write("ok");
+    w.key(Key::Enter);
+    assert_eq!(w.title(), "sent");
+    assert_eq!(w.asked(), ["/", "/sent?f=ok"]);
+}
+
+/// A page that makes places of its own.
+const PLACES: &str = "<!doctype html><title>zero</title><style>body{margin:0}\
+     button,a{position:absolute;left:0;width:200px;height:30px}</style>\
+     <button style='top:0' onclick=\"n++; history.pushState({n}, '', '/n/' + n); show()\">on</button>\
+     <a style='top:40px' href=#part>part</a><a style='top:80px' href=/other>other</a>\
+     <script>var n = 0, how = '';\
+     function show() { document.title = (history.state ? history.state.n : 'zero') + how }\
+     onpopstate = e => { how += ' back'; show() };\
+     onhashchange = e => { how += ' #' + location.hash.slice(1); show() }</script>";
+
+#[test]
+fn a_page_makes_places_in_the_history_and_is_told_of_them() {
+    let mut w = open(
+        &[("/", "", PLACES), ("/other", "", "<title>other</title>")],
+        "/",
+    );
+    w.click(10, 10);
+    w.click(10, 10);
+    assert_eq!((w.at().as_str(), w.s.history_len()), ("site.test/n/2", 4));
+    assert_eq!(w.title(), "2");
+    w.turn(AppRequest::Back);
+    assert_eq!(
+        (w.at().as_str(), w.title().as_str()),
+        ("site.test/n/1", "1 back")
+    );
+    // A link is relative to where the page is now, and its fragment is told of.
+    w.click(10, 50);
+    assert_eq!(w.at(), "site.test/n/1#part");
+    assert_eq!(w.title(), "zero back #part");
+    w.click(10, 90);
+    assert_eq!(
+        (w.at().as_str(), w.title().as_str()),
+        ("site.test/other", "other")
+    );
+    // It was put aside as it was.
+    w.turn(AppRequest::Back);
+    assert_eq!(w.title(), "zero back #part");
+    w.turn(AppRequest::Back);
+    assert_eq!(w.at(), "site.test/n/1");
+    assert_eq!(w.title(), "1 back #part back #");
+    assert_eq!(w.asked(), ["/", "/other"], "nothing was loaded twice");
+}
+
+#[test]
+fn a_page_cannot_keep_the_reader_from_going_back() {
+    let mut w = open(
+        &[
+            ("/start", "", "<title>start</title>"),
+            (
+                "/trap",
+                "",
+                "<title>trap</title><script>history.pushState(1, '', '/trap/2');\
+                 onpopstate = () => history.pushState(1, '', '/trap/2')</script>",
+            ),
+            (
+                "/go",
+                "",
+                "<title>go</title><script>location = '/on'</script>",
+            ),
+            (
+                "/on",
+                "",
+                "<title>on</title><script>onload = () => setTimeout(() => location = '/end', 5)</script>",
+            ),
+            ("/end", "", "<title>end</title>"),
+        ],
+        "/start",
+    );
+    w.go("/trap");
+    assert_eq!(w.at(), "site.test/trap/2");
+    w.turn(AppRequest::Back);
+    assert_eq!(w.title(), "start");
+    // Being sent on is one step, however many it was.
+    w.go("/go");
+    assert_eq!((w.title().as_str(), w.s.history_len()), ("end", 3));
+    w.turn(AppRequest::Back);
+    assert_eq!(w.title(), "start");
+}
+
+#[test]
+fn a_page_is_never_at_an_address_of_another_site() {
+    let mut w = open(
+        &[(
+            "/",
+            "",
+            "<title>x</title><script>let said = [];\
+             for (const a of ['http://bank.test/', 'http://site.test:81/', '//me@site.test/']) {\
+               try { history.replaceState(0, '', a); said.push('yes') }\
+               catch (e) { said.push(e.name) } }\
+             document.title = said.join(' ')</script>",
+        )],
+        "/",
+    );
+    assert_eq!(w.title(), "SecurityError SecurityError SecurityError");
+    assert_eq!(w.at(), "site.test");
+    // Whatever its process says, too.
+    let page = w.s.page().unwrap();
+    for to in ["http://bank.test/", "https://site.test/", "about:welcome"] {
+        w.pages.pretend(px_ipc::page::FromPage::Moved {
+            page,
+            address: px_ipc::page::UrlText::new(to.to_string()).unwrap(),
+            replace: false,
+            mark: 0,
+        });
+        w.settle();
+        assert_eq!((w.at().as_str(), w.s.history_len()), ("site.test", 2));
+    }
+}
+
+#[test]
+fn cookies_are_as_a_script_may_have_them() {
+    let w = open(
+        &[
+            (
+                "/",
+                "Set-Cookie: sid=secret; HttpOnly\r\nSet-Cookie: a=1\r\n",
+                "<title></title><script>const was = document.cookie;\
+                 document.cookie = 'b=2; path=/'; document.cookie = 'sid=stolen';\
+                 document.cookie = 'c=3; domain=bank.test';\
+                 document.title = was + ' | ' + document.cookie;\
+                 if (!was.includes('b=2')) location = '/next'</script>",
+            ),
+            (
+                "/next",
+                "Set-Cookie: a=; Max-Age=0\r\n",
+                "<title></title><script>document.title = document.cookie</script>",
+            ),
+        ],
+        "/",
+    );
+    assert_eq!(w.title(), "b=2");
+    let seen = w.seen.lock().unwrap().clone();
+    let mut sent: Vec<&str> = seen[1].1.split("; ").collect();
+    sent.sort_unstable();
+    assert_eq!(sent, ["a=1", "b=2", "sid=secret"]);
+}
+
+#[test]
+fn a_sites_policy_holds_for_its_scripts() {
+    let w = open(
+        &[
+            (
+                "/",
+                "Content-Security-Policy: script-src 'self' 'nonce-ok'; report-uri /tell\r\n",
+                "<title>none</title><body><script>document.title = 'inline'</script>\
+                 <script nonce=ok>document.title += ' nonce'; try { eval('1') } catch (e) {\
+                 document.title += ' ' + e.name }</script>\
+                 <script src=/own.js></script><script src=http://other.test/their.js></script>\
+                 <p onclick=\"document.title += ' handler'\">text</p><script nonce=ok>\
+                 document.querySelector('p').click();\
+                 let s = document.createElement('script'); s.text = 'document.title += \" made\"';\
+                 document.body.append(s)</script>",
+            ),
+            ("/own.js", "", "document.title += ' own'"),
+            ("/their.js", "", "document.title += ' theirs'"),
+        ],
+        "/",
+    );
+    assert_eq!(w.title(), "none nonce EvalError own");
+    assert_eq!(w.asked(), ["/", "/own.js"]);
+    // What is no script is not run, and with `nosniff` nothing that does not say it is.
+    let w = open(
+        &[
+            (
+                "/",
+                "",
+                "<title>x</title><script src=/a.js></script><script src=/b.js></script>\
+                 <script src=http://other.test/c.js></script><script src=http://other.test/d.js></script>",
+            ),
+            (
+                "/a.js",
+                "Content-Type: image/png\r\n",
+                "document.title += ' a'",
+            ),
+            (
+                "/b.js",
+                "Content-Type: text/plain\r\nX-Content-Type-Options: nosniff\r\n",
+                "document.title += ' b'",
+            ),
+            (
+                "/c.js",
+                "Content-Type: application/json\r\n",
+                "document.title += ' c'",
+            ),
+            ("/d.js", "", "document.title += ' d'"),
+        ],
+        "/",
+    );
+    assert_eq!(w.title(), "x d");
+}
+
+#[test]
+fn what_moves_is_drawn_until_it_stops_and_only_while_it_is_seen() {
+    let mut w = open(
+        &[(
+            "/",
+            "",
+            "<title>0</title><style>body{margin:0}div{width:50px;height:50px;background:#f00}</style>\
+             <div></div><script>let d = document.querySelector('div'), n = 0;\
+             requestAnimationFrame(function on() { d.style.marginLeft = (n += 10) + 'px';\
+               if (n < 100) requestAnimationFrame(on); else document.title = 'there' })</script>",
+        )],
+        "/",
+    );
+    assert_eq!(w.title(), "there");
+    let frame = w.s.frame().unwrap();
+    let v = w.s.view();
+    let at = |x: i32| {
+        let i = ((v.y + 10) as usize * frame.width as usize + (v.x + x) as usize) * 4;
+        frame.pixels[i..i + 3].to_vec()
+    };
+    assert_eq!((at(90), at(110)), (vec![255, 255, 255], vec![255, 0, 0]));
+    assert!(
+        w.s.poll(&mut Mock).is_none(),
+        "a still page leaves the computer alone"
+    );
+}
+
+#[test]
+fn pictures_and_styles_that_a_script_adds_are_fetched() {
+    let w = open(
+        &[
+            (
+                "/dir/",
+                "",
+                "<!doctype html><title></title><body><script>\
+                 const log = x => document.title += ' ' + x;\
+                 const i = new Image(); i.onload = () => log(i.naturalWidth); i.onerror = () => log('no');\
+                 i.src = 'p.svg'; document.body.append(i);\
+                 const j = new Image(); j.onerror = () => log('none'); j.src = 'missing.png';\
+                 const l = document.createElement('link'); l.rel = 'stylesheet'; l.href = '../s.css';\
+                 l.onload = () => log(getComputedStyle(document.body).color); document.head.append(l);\
+                 const s = document.createElement('script'); s.src = 's.js'; document.head.append(s);\
+                 </script>",
+            ),
+            (
+                "/dir/p.svg",
+                "Content-Type: image/svg+xml\r\n",
+                "<svg xmlns='http://www.w3.org/2000/svg' width='7' height='7'/>",
+            ),
+            (
+                "/s.css",
+                "Content-Type: text/css\r\n",
+                "body{color:rgb(1,2,3)}",
+            ),
+            ("/dir/s.js", "", "log('script')"),
+        ],
+        "/dir/",
+    );
+    let title = w.title();
+    let mut said: Vec<&str> = title.split(" ").collect();
+    said.sort_unstable();
+    assert_eq!(said, ["2,", "3)", "7", "none", "rgb(1,", "script"]);
+    assert_eq!(w.s.picture_count(), 1);
+}
+#[test]
+fn a_page_shows_what_it_has_from_other_sites() {
+    let w = open(
+        &[
+            (
+                "/",
+                "",
+                "<title>x</title><link rel=stylesheet href=http://cdn.test/a.css>\
+                 <img src=http://cdn.test/p.svg><img src=http://cdn.test/none.svg>\
+                 <script src=http://cdn.test/s.js></script>\
+                 <script>document.title += ' ' + getComputedStyle(document.body).color</script>",
+            ),
+            (
+                "/a.css",
+                "Content-Type: text/css\r\n",
+                "body{color:rgb(1,2,3)}",
+            ),
+            (
+                "/p.svg",
+                "Content-Type: image/svg+xml\r\n",
+                "<svg xmlns='http://www.w3.org/2000/svg' width='7' height='7'/>",
+            ),
+            ("/s.js", "", "document.title += ' ran'"),
+        ],
+        "/",
+    );
+    assert_eq!(w.title(), "x ran rgb(1, 2, 3)");
+    assert_eq!(w.s.picture_count(), 1);
+}

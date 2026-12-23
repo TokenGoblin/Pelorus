@@ -34,21 +34,27 @@ mod handle;
 #[cfg(feature = "testing")]
 pub mod harness;
 mod iter;
+mod make;
 mod node;
 mod range;
 mod sink;
 mod snapshot;
+mod text;
+mod write;
 
 pub use arena::{Arena, MAX_DEPTH, TreeError};
 pub use handle::{NodeId, OpaqueNodeId};
+pub use html5ever::{Attribute, QualName, tendril::StrTendril};
 pub use iter::{Ancestors, Children, Descendants};
+pub use make::{HTML, MATHML, SVG, is_named, name_of, qualified};
 pub use node::{Node, NodeData};
 pub use range::{BoundaryPoint, Position, Range, RangeId};
 pub use sink::{
-    Dom, MAX_RECORDED_ERRORS, MAX_REFUSALS_BEFORE_ABANDONING, ParseOptions, Sink, parse,
-    parse_fragment, parse_with,
+    Dom, MAX_RECORDED_ERRORS, MAX_REFUSALS_BEFORE_ABANDONING, ParseOptions, Pause, Reader, Sink,
+    parse, parse_fragment, parse_with,
 };
 pub use snapshot::ElementSnapshot;
+pub use write::{html_of, outer_html_of, text_of};
 
 impl Arena {
     /// This node's children, in order.

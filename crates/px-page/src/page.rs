@@ -1,18 +1,24 @@
 //! One page through the engine: parse, style, layout, display list, and a
 //! viewport raster at a scroll offset. Also the link boxes, for hit testing.
 //!
-//! Everything here is in-process (see this crate's CLAUDE.md). Layout never
-//! fetches anything: a local page reads relative stylesheets next to its file (a
-//! scheme, host or `..` is skipped); a web page's stylesheets were fetched by
-//! [`crate::web`] through `px-net` beforehand and arrive in [`Resources`].
+//! Layout never fetches anything: what a page needs was asked for beforehand
+//! ([`crate::load`]) and is in [`Resources`]. It changes nothing either: it works on a
+//! copy of the [`Document`], and what it generates goes into the copy.
 
+use std::cell::RefCell;
+use std::collections::hash_map::DefaultHasher;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::hash::{Hash as _, Hasher as _};
 use std::ops::Range;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use px_css::controls::Focus;
+use px_css::engine::{QuirksMode, StyleEngine};
+use px_css::font_face::FontFaceDecl;
+use px_css::view::StyleRoot;
 use px_dom::form::Forms;
 use px_layout::geom::{Au, LogicalSize, px};
 use px_layout::prose::{PageText, Piece};
@@ -22,19 +28,60 @@ use px_paint::control::Slot;
 use px_paint::raster::Canvas;
 use px_paint::scene::{Bar, Place, Scene};
 
+use crate::boxes::Kept;
 use crate::forms::Filling;
 use crate::marks::Marks;
+use crate::policy::Rules;
 use px_paint::fonts::LayoutFonts;
 use px_websec::reference::{drive_path, file_url, percent_decode};
 
 const AU_PER_PX: i64 = 60;
 
-/// Parse a page the way a browser with scripting disabled does (HTML, "scripting
-/// flag"): this shell never runs a script, so a `<noscript>` element's contents
-/// are markup, not a single text node, and they render (the user-agent
-/// stylesheet of HTML section 15 hides `noscript` only when scripting is enabled).
-fn parse_page(source: &str) -> px_dom::Dom {
-    px_dom::parse_with(source, px_dom::ParseOptions { scripting: false })
+/// A document as it is now: all of it, or as much as has been read.
+pub struct Document {
+    pub arena: Rc<RefCell<px_dom::Arena>>,
+    pub quirks: QuirksMode,
+    /// The form the parser gave each control ([`px_dom::Dom::form_owners`]).
+    pub owners: Vec<(px_dom::NodeId, px_dom::NodeId)>,
+    /// Its scripts run, so what a `<noscript>` holds is text, and is not shown.
+    pub scripting: bool,
+}
+
+impl Document {
+    /// Read a whole document. `None` for one that nests past all measure.
+    #[must_use]
+    pub fn read(source: &str, scripting: bool) -> Option<Document> {
+        let dom = px_dom::parse_with(source, px_dom::ParseOptions { scripting });
+        (!dom.abandoned).then(|| Document {
+            quirks: px_css::engine::quirks_mode_of(&dom),
+            arena: Rc::new(RefCell::new(dom.arena)),
+            owners: dom.form_owners,
+            scripting,
+        })
+    }
+
+    /// A copy to lay out, and its controls as the markup leaves them.
+    pub(crate) fn copy(&self) -> Copied {
+        let live = self.arena.borrow();
+        let mut arena = live.clone();
+        px_dom::fold::arrange(&mut arena, px_brand::ui::DETAILS);
+        let made = if arena.len() == live.len() {
+            HashSet::new()
+        } else {
+            let all = arena.descendants(arena.document());
+            all.filter(|n| !live.contains(*n)).collect()
+        };
+        let forms = Forms::read(&arena, &self.owners);
+        Copied { arena, made, forms }
+    }
+}
+
+/// See [`Document::copy`].
+pub(crate) struct Copied {
+    arena: px_dom::Arena,
+    /// What is in it and not in the document.
+    made: HashSet<px_dom::NodeId>,
+    pub forms: Forms,
 }
 
 /// Where a link is on the unscrolled page, in CSS pixels from its top-left.
@@ -77,7 +124,7 @@ pub struct Laid {
     scene: Scene,
     /// Where each node inside an `<a href>` leads.
     hrefs: HashMap<px_dom::NodeId, String>,
-    /// The controls of the page as its markup leaves them.
+    /// The controls of the page as its markup leaves them, where nobody had them already.
     pub forms: Forms,
     /// What Tab can stop at that is rendered: where it is on the unscrolled page.
     stops: HashMap<px_dom::NodeId, (Rect, SpaceId)>,
@@ -90,15 +137,35 @@ pub struct Laid {
     parents: HashMap<px_dom::NodeId, px_dom::NodeId>,
     /// How large it is shown, in percent.
     pub zoom: u32,
+    /// The pictures it would show and does not have, as keys ([`Resources::key`]).
+    pub(crate) wants: Vec<String>,
+    /// The fonts its stylesheets declare.
+    pub(crate) faces: Vec<FontFaceDecl>,
+    /// Elements that are in the layout and not in the document.
+    made: HashSet<px_dom::NodeId>,
+    /// All of it, for a page whose scripts may ask.
+    pub(crate) kept: Option<Kept>,
+    /// What its style was worked out with, for the next time.
+    pub(crate) engine: Engine,
+}
+
+/// The stylesheets of a document, read.
+pub(crate) struct Engine {
+    /// A number for what went into it.
+    of: u64,
+    pub style: StyleEngine,
+    reacts: bool,
 }
 
 /// How a page somebody is using is laid out.
 #[derive(Clone, Copy, Default)]
-pub struct Use<'a> {
-    /// Its controls as they left them, and what has the keyboard.
-    pub forms: Option<(&'a Forms, Option<Focus>)>,
+pub struct Use {
+    /// What has the keyboard.
+    pub focus: Option<Focus>,
     /// How large it is shown, in percent of its own size. 0 is 100.
     pub zoom: u32,
+    /// Its scripts may ask where things are.
+    pub asked: bool,
 }
 
 fn attr<'a>(node: &'a px_dom::Node, local: &str) -> Option<&'a str> {
@@ -114,14 +181,13 @@ fn attr<'a>(node: &'a px_dom::Node, local: &str) -> Option<&'a str> {
 /// page has `base` (its base URL: the final URL, unless a `<base href>` that its
 /// policy allows says otherwise) and `fetched`, the stylesheets the network
 /// loader returned keyed by absolute URL; nothing is fetched during layout.
-/// `blocked_inline` holds the text of inline `<style>` elements the page's
-/// Content-Security-Policy refuses.
+/// `rules` is what its site lets it use of what it has in itself.
 #[derive(Clone, Debug, Default)]
 pub struct Resources {
     pub file: Option<PathBuf>,
     pub base: Option<String>,
     pub fetched: HashMap<String, String>,
-    pub blocked_inline: HashSet<String>,
+    pub rules: Rules,
     /// Decoded pictures by key (see [`Resources::key`]): what the image loader
     /// fetched and `px-image` decoded. A picture that failed is simply absent.
     pub images: HashMap<String, Arc<px_paint::ImageData>>,
@@ -218,9 +284,18 @@ impl Resources {
     }
 }
 
+/// Whether an element is an inline stylesheet that applies, and its text.
+fn inline_style(res: &Resources, arena: &px_dom::Arena, id: px_dom::NodeId) -> Option<String> {
+    let node = arena.get(id)?;
+    let text = px_layout::inline::collect_text(arena, id);
+    res.rules
+        .allows_style(&text, attr(node, "nonce"))
+        .then_some(text)
+}
+
 /// A `<link rel=stylesheet>` the engine should apply: not `alternate`, not
 /// print-only. Returns its `href`.
-fn stylesheet_href(node: &px_dom::Node) -> Option<&str> {
+pub(crate) fn stylesheet_href(node: &px_dom::Node) -> Option<&str> {
     let rel = attr(node, "rel").unwrap_or("").to_ascii_lowercase();
     let mut words = rel.split_ascii_whitespace();
     if !words.clone().any(|w| w == "stylesheet") || words.any(|w| w == "alternate") {
@@ -235,39 +310,19 @@ fn stylesheet_href(node: &px_dom::Node) -> Option<&str> {
     attr(node, "href")
 }
 
-/// What the markup of a page says about it, before anything else is known.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Plan {
-    /// Its title.
-    pub title: String,
-    /// The `href` of its first `<base href>`.
-    pub base: Option<String>,
-    /// The stylesheets it links to, in document order.
-    pub links: Vec<String>,
-    /// The texts of its inline styles.
-    pub styles: Vec<String>,
-}
-
-/// Read what a page is called and what it needs first.
-#[must_use]
-pub fn plan(source: &str) -> Plan {
-    let arena = parse_page(source).arena;
-    let mut out = Plan {
-        title: title_of(&arena),
-        ..Plan::default()
-    };
+/// The stylesheets of a document: the `href`s of those it links to and the texts of those
+/// it holds that apply, in order.
+pub(crate) fn sheets_of(res: &Resources, arena: &px_dom::Arena) -> (Vec<String>, Vec<String>) {
+    let (mut links, mut styles) = (Vec::new(), Vec::new());
     for id in arena.descendants(arena.document()) {
         let Some(node) = arena.get(id) else { continue };
         match node.element_name().map(|n| n.local.as_ref()) {
-            Some("style") => out.styles.push(px_layout::inline::collect_text(&arena, id)),
-            Some("link") => out.links.extend(stylesheet_href(node).map(str::to_string)),
-            Some("base") if out.base.is_none() => {
-                out.base = attr(node, "href").map(str::to_string);
-            }
+            Some("style") => styles.extend(inline_style(res, arena, id)),
+            Some("link") => links.extend(stylesheet_href(node).map(str::to_string)),
             _ => {}
         }
     }
-    out
+    (links, styles)
 }
 
 /// One stylesheet to apply: its text, the URL its relative references resolve
@@ -286,13 +341,16 @@ pub(crate) fn inline_sheet(href: &str) -> Option<String> {
 }
 
 /// What an element looks like before the page says anything.
-fn add_ua_sheets(engine: &mut px_css::engine::StyleEngine) {
+fn add_ua_sheets(engine: &mut StyleEngine, scripting: bool) {
     engine.add_user_agent_stylesheet(crate::ua::SHEET, "about:ua");
+    if scripting {
+        engine.add_user_agent_stylesheet("noscript { display: none }", "about:scripting");
+    }
     engine.add_user_agent_stylesheet(px_css::controls::SHEET, "about:controls");
 }
 
-fn add_sheets(engine: &mut px_css::engine::StyleEngine, res: &Resources, arena: &px_dom::Arena) {
-    for sheet in stylesheets(res, arena) {
+fn add_sheets(engine: &mut StyleEngine, res: &Resources, all: &[Sheet]) {
+    for sheet in all {
         engine.add_author_stylesheet_with_imports(&sheet.css, &sheet.base, &sheet.media, &|u| {
             Some(res.sheet(&res.sheet_key(u)?)?.0)
         });
@@ -307,16 +365,11 @@ fn stylesheets(res: &Resources, arena: &px_dom::Arena) -> Vec<Sheet> {
             continue;
         };
         match name.local.as_ref() {
-            "style" => {
-                let text = px_layout::inline::collect_text(arena, id);
-                if !res.blocked_inline.contains(&text) {
-                    out.push(Sheet {
-                        css: text,
-                        base: res.sheet_base(),
-                        media: attr(node, "media").unwrap_or("").to_string(),
-                    });
-                }
-            }
+            "style" => out.extend(inline_style(res, arena, id).map(|css| Sheet {
+                css,
+                base: res.sheet_base(),
+                media: attr(node, "media").unwrap_or("").to_string(),
+            })),
             "link" => {
                 let Some(href) = stylesheet_href(node) else {
                     continue;
@@ -335,7 +388,63 @@ fn stylesheets(res: &Resources, arena: &px_dom::Arena) -> Vec<Sheet> {
     out
 }
 
-fn title_of(arena: &px_dom::Arena) -> String {
+/// A number for the stylesheets of a document, the same as long as they are.
+fn number_of_sheets(res: &Resources, arena: &px_dom::Arena, h: &mut DefaultHasher) {
+    res.fetched.len().hash(h);
+    for id in arena.descendants(arena.document()) {
+        let Some(node) = arena.get(id) else { continue };
+        match node.element_name().map(|n| n.local.as_ref()) {
+            Some("style") => {
+                for c in arena.child_ids(id) {
+                    arena.get(c).and_then(px_dom::Node::text).hash(h);
+                }
+                attr(node, "nonce").hash(h);
+            }
+            Some("link") => match stylesheet_href(node) {
+                Some(href) => href.hash(h),
+                None => continue,
+            },
+            _ => continue,
+        }
+        attr(node, "media").hash(h);
+    }
+}
+
+impl Engine {
+    /// The stylesheets of a document in a window of this size, showing it this large:
+    /// `had`, if it is that.
+    fn of(
+        doc: &Document,
+        res: &Resources,
+        arena: &px_dom::Arena,
+        (width, height, zoom): (u32, u32, u32),
+        had: Option<Engine>,
+    ) -> Engine {
+        let mut h = DefaultHasher::new();
+        (width, height, zoom, doc.scripting).hash(&mut h);
+        core::mem::discriminant(&doc.quirks).hash(&mut h);
+        number_of_sheets(res, arena, &mut h);
+        let of = h.finish();
+        if let Some(had) = had.filter(|e| e.of == of) {
+            had.style.tidy();
+            return had;
+        }
+        // A page shown larger is a page in a smaller window whose every length is longer.
+        let media = |px: u32| px as f32 * 100.0 / zoom as f32;
+        let mut style = StyleEngine::new(media(width), media(height), doc.quirks);
+        add_ua_sheets(&mut style, doc.scripting);
+        if zoom != 100 {
+            let sheet = format!(":root {{ zoom: {zoom}% }}");
+            style.add_user_agent_stylesheet(&sheet, "about:zoom");
+        }
+        let all = stylesheets(res, arena);
+        add_sheets(&mut style, res, &all);
+        let reacts = reacts(res, &all);
+        Engine { of, style, reacts }
+    }
+}
+
+pub(crate) fn title_of(arena: &px_dom::Arena) -> String {
     for id in arena.descendants(arena.document()) {
         if let Some(n) = arena.get(id)
             && n.element_name()
@@ -372,7 +481,7 @@ fn hrefs_of(arena: &px_dom::Arena) -> HashMap<px_dom::NodeId, String> {
 /// thing in the document does.
 fn anchors_of(
     arena: &px_dom::Arena,
-    root: &px_css::view::StyleRoot,
+    root: &StyleRoot,
     tops: &HashMap<px_dom::NodeId, Start>,
     bottom: Start,
 ) -> Vec<Anchor> {
@@ -415,25 +524,33 @@ fn ceil_px(a: Au) -> i32 {
     ((i64::from(a.0) + AU_PER_PX - 1).div_euclid(AU_PER_PX)) as i32
 }
 
-/// Run the pipeline. `page` is the file the source came from (for relative
-/// stylesheets); `None` for a built-in page. Never panics: an engine panic is
+/// Run the pipeline on a page whose scripts do not run. Never panics: an engine panic is
 /// reported as an error.
 pub fn layout(source: &str, page: &Resources, width: u32, height: u32) -> Result<Laid, String> {
-    layout_in_use(source, page, width, height, Use::default())
+    let doc = Document::read(source, false).ok_or("parse abandoned")?;
+    let mut copy = doc.copy();
+    let forms = std::mem::take(&mut copy.forms);
+    let used = Use::default();
+    let mut laid = lay_out(&doc, copy, &forms, page, (width, height), used, None)?;
+    laid.forms = forms;
+    Ok(laid)
 }
 
-/// As [`layout`], for a page somebody is using.
-pub fn layout_in_use(
-    source: &str,
+/// As [`layout`], for a document somebody is using, whose controls are `forms`. `had` is
+/// what its style was worked out with the last time.
+pub(crate) fn lay_out(
+    doc: &Document,
+    copy: Copied,
+    forms: &Forms,
     page: &Resources,
-    width: u32,
-    height: u32,
-    used: Use<'_>,
+    size: (u32, u32),
+    used: Use,
+    had: Option<Engine>,
 ) -> Result<Laid, String> {
     let fonts = page.fonts.clone();
     catch_unwind(AssertUnwindSafe(|| {
         px_layout::fontset::with_page_fonts(fonts, || {
-            layout_inner(source, page, width, height, used)
+            layout_inner(doc, copy, forms, page, size, used, had)
         })
     }))
     .map_err(|_| "the engine panicked on this page".to_string())?
@@ -441,7 +558,7 @@ pub fn layout_in_use(
 
 /// Whether any of the page's own style depends on what a control holds. Read from the
 /// text, so it may say yes for a word in a comment, and never no for a selector.
-fn reacts(res: &Resources, arena: &px_dom::Arena) -> bool {
+fn reacts(res: &Resources, all: &[Sheet]) -> bool {
     const ASKS: [&str; 9] = [
         ":checked",
         ":indeterminate",
@@ -457,7 +574,7 @@ fn reacts(res: &Resources, arena: &px_dom::Arena) -> bool {
         let css = css.to_ascii_lowercase();
         ASKS.iter().any(|a| css.contains(a))
     };
-    stylesheets(res, arena).iter().any(|s| asks(&s.css)) || res.fetched.values().any(|s| asks(s))
+    all.iter().any(|s| asks(&s.css)) || res.fetched.values().any(|s| asks(s))
 }
 
 /// Where the things Tab stops at are: around everything of each that shows.
@@ -499,40 +616,41 @@ fn around(a: Rect, b: Rect) -> Rect {
 }
 
 fn layout_inner(
-    source: &str,
+    doc: &Document,
+    copy: Copied,
+    forms: &Forms,
     page: &Resources,
-    width: u32,
-    height: u32,
-    used: Use<'_>,
+    (width, height): (u32, u32),
+    used: Use,
+    had: Option<Engine>,
 ) -> Result<Laid, String> {
     let width = width.max(1);
     let height = height.max(1);
-    let dom = parse_page(source);
-    if dom.abandoned {
-        return Err("parse abandoned".into());
-    }
-    let quirks = px_css::engine::quirks_mode_of(&dom);
-    let mut arena = dom.arena;
-    px_dom::fold::arrange(&mut arena, px_brand::ui::DETAILS);
-    let fresh = Forms::read(&arena, &dom.form_owners);
     let zoom = if used.zoom == 0 { 100 } else { used.zoom };
-    // A page shown larger is a page in a smaller window whose every length is longer.
-    let media = |px: u32| px as f32 * 100.0 / zoom as f32;
-    let mut engine = px_css::engine::StyleEngine::new(media(width), media(height), quirks);
-    add_ua_sheets(&mut engine);
-    if zoom != 100 {
-        let sheet = format!(":root {{ zoom: {zoom}% }}");
-        engine.add_user_agent_stylesheet(&sheet, "about:zoom");
-    }
-    add_sheets(&mut engine, page, &arena);
-    let (forms, focus) = used.forms.unwrap_or((&fresh, None));
+    let Copied {
+        mut arena,
+        mut made,
+        ..
+    } = copy;
+    let engine = Engine::of(doc, page, &arena, (width, height, zoom), had);
     // After the stylesheets: a closed section hides what is in it, not what it says.
     forms.folds.apply(&mut arena);
+    let before = arena.len();
     let style_root = engine
-        .style_document_with(&mut arena, forms, focus)
+        .style
+        .style_document_with(&mut arena, forms, used.focus)
         .ok_or("style resolve failed")?;
-    let (mut images, mut sizes, ratio_only) =
-        image_tables(&arena, &style_root, page, width * 100 / zoom);
+    if arena.len() != before {
+        let live = doc.arena.borrow();
+        let all = arena.descendants(arena.document());
+        made.extend(all.filter(|n| !live.contains(*n)));
+    }
+    let Pictures {
+        set: mut images,
+        mut sizes,
+        ratio_only,
+        wants,
+    } = image_tables(&arena, &style_root, page, width * 100 / zoom);
     images.zoom = zoom;
     if zoom != 100 {
         for s in sizes.values_mut() {
@@ -603,9 +721,9 @@ fn layout_inner(
     };
     let anchors = anchors_of(&arena, &style_root, &tops, bottom);
     Ok(Laid {
-        stops: stops_of(&arena, &fresh, &scene),
-        reacts: reacts(page, &arena),
-        forms: fresh,
+        stops: stops_of(&arena, forms, &scene),
+        reacts: engine.reacts,
+        forms: Forms::default(),
         anchors,
         width,
         view: (width, height),
@@ -619,18 +737,23 @@ fn layout_inner(
             .collect(),
         zoom,
         scene,
+        wants,
+        faces: engine.style.font_faces(),
+        made,
+        kept: used.asked.then(|| Kept::new(style_root, arena, tree)),
+        engine,
     })
 }
 
 /// An element that shows the picture its `src` names: `<img>`, or a button that is one.
-fn is_picture(node: &px_dom::Node) -> bool {
+pub(crate) fn is_picture(node: &px_dom::Node) -> bool {
     node.element_name().is_some_and(|q| &*q.local == "img")
         || px_dom::form::kind_of(node) == Some(px_dom::form::Kind::Image)
 }
 
 /// The distinct `background-image` URLs the styled document uses, in document
 /// order, as the style engine resolved them.
-fn background_urls(arena: &px_dom::Arena, root: &px_css::view::StyleRoot) -> Vec<String> {
+fn background_urls(arena: &px_dom::Arena, root: &StyleRoot) -> Vec<String> {
     px_css::view::with_dom(arena, root, |dom| {
         let mut seen = HashSet::new();
         let mut out = Vec::new();
@@ -648,19 +771,20 @@ fn background_urls(arena: &px_dom::Arena, root: &px_css::view::StyleRoot) -> Vec
     .unwrap_or_default()
 }
 
-/// What paint and layout get to know about the page's pictures: each `<img>`
-/// that has one (the first of its candidates, in preference order, that was
-/// fetched and decoded) and each background URL that has one.
-fn image_tables(
-    arena: &px_dom::Arena,
-    root: &px_css::view::StyleRoot,
-    res: &Resources,
-    width: u32,
-) -> (
-    px_paint::ImageSet,
-    BTreeMap<px_dom::NodeId, (u32, u32)>,
-    BTreeSet<px_dom::NodeId>,
-) {
+/// What paint and layout get to know about the pictures of a page.
+struct Pictures {
+    /// Each `<img>` that has one (the first of its candidates, in preference order, that
+    /// was fetched and decoded) and each background URL that has one.
+    set: px_paint::ImageSet,
+    sizes: BTreeMap<px_dom::NodeId, (u32, u32)>,
+    /// Those that have a shape and no size.
+    ratio_only: BTreeSet<px_dom::NodeId>,
+    /// What there is none of, by key.
+    wants: Vec<String>,
+}
+
+fn image_tables(arena: &px_dom::Arena, root: &StyleRoot, res: &Resources, width: u32) -> Pictures {
+    let mut wants = Vec::new();
     let mut set = px_paint::ImageSet::default();
     let mut sizes = BTreeMap::new();
     let mut ratio_only = BTreeSet::new();
@@ -697,19 +821,20 @@ fn image_tables(
         set.vectors.insert(item.node, item.vector);
         set.elements.insert(item.node, item.image);
     }
-    if res.images.is_empty() {
-        return (set, sizes, ratio_only);
-    }
     for id in arena.descendants(arena.document()) {
         if arena.get(id).is_none_or(|n| !is_picture(n)) {
             continue;
         }
-        let found = crate::images::candidates(arena, id, width)
+        let keys: Vec<String> = crate::images::candidates(arena, id, width)
             .into_iter()
-            .find_map(|raw| {
-                let k = res.key(&raw)?;
-                Some((res.images.get(&k)?, res.vectors.get(&k)))
-            });
+            .filter_map(|raw| res.key(&raw))
+            .collect();
+        if let Some(best) = keys.first().filter(|k| !res.images.contains_key(*k)) {
+            wants.push(best.clone());
+        }
+        let found = keys
+            .iter()
+            .find_map(|k| Some((res.images.get(k)?, res.vectors.get(k))));
         if let Some((img, doc)) = found {
             sizes.insert(id, (img.width, img.height));
             set.elements.insert(id, img.clone());
@@ -728,11 +853,20 @@ fn image_tables(
         }
     }
     for url in background_urls(arena, root) {
-        if let Some(img) = res.key(&url).and_then(|k| res.images.get(&k)) {
-            set.urls.insert(url, img.clone());
+        let Some(key) = res.key(&url) else { continue };
+        match res.images.get(&key) {
+            Some(img) => {
+                set.urls.insert(url, img.clone());
+            }
+            None => wants.push(key),
         }
     }
-    (set, sizes, ratio_only)
+    Pictures {
+        set,
+        sizes,
+        ratio_only,
+        wants,
+    }
 }
 
 /// The images a page asks for, as keys (see [`Resources::key`]) in request
@@ -741,54 +875,38 @@ fn image_tables(
 /// stylesheets in `res` already, because backgrounds come from computed style.
 #[must_use]
 pub fn image_plan(source: &str, res: &Resources) -> Vec<String> {
-    let dom = parse_page(source);
-    if dom.abandoned {
-        return Vec::new();
-    }
-    let quirks = px_css::engine::quirks_mode_of(&dom);
-    let arena = dom.arena;
-    let mut engine =
-        px_css::engine::StyleEngine::new(crate::images::PLAN_WIDTH as f32, 768.0, quirks);
-    add_ua_sheets(&mut engine);
-    add_sheets(&mut engine, res, &arena);
-    let style_root = engine.style_root_for(&arena);
-    if engine.resolve(&arena, &style_root).is_none() {
-        return Vec::new();
+    let doc = Document::read(source, false);
+    doc.map_or_else(Vec::new, |d| plan_of(&d, res).0)
+}
+
+/// What a document needs once its stylesheets are here, before it is laid out: its
+/// pictures, and the `@font-face` rules that have a usable `url()`, in document order.
+pub(crate) fn plan_of(doc: &Document, res: &Resources) -> (Vec<String>, Vec<FontFaceDecl>) {
+    let arena = &*doc.arena.borrow();
+    let size = (crate::images::PLAN_WIDTH, 768, 100);
+    let engine = Engine::of(doc, res, arena, size, None).style;
+    let faces = engine.font_faces();
+    let style_root = engine.style_root_for(arena);
+    if engine.resolve(arena, &style_root).is_none() {
+        return (Vec::new(), faces);
     }
     let mut wanted = crate::images::Wanted::default();
     for id in arena.descendants(arena.document()) {
         let is_img = arena.get(id).is_some_and(is_picture);
         if is_img
-            && let Some(key) = crate::images::candidates(&arena, id, crate::images::PLAN_WIDTH)
+            && let Some(key) = crate::images::candidates(arena, id, crate::images::PLAN_WIDTH)
                 .into_iter()
                 .find_map(|raw| res.key(&raw))
         {
             wanted.add(key);
         }
     }
-    for url in background_urls(&arena, &style_root) {
+    for url in background_urls(arena, &style_root) {
         if let Some(key) = res.key(&url) {
             wanted.add(key);
         }
     }
-    wanted.keys
-}
-
-/// The `@font-face` rules the page's stylesheets declare that have a usable
-/// `url()` source, in document order. Needs the stylesheets in `res` already.
-#[must_use]
-pub fn font_plan(source: &str, res: &Resources) -> Vec<px_css::font_face::FontFaceDecl> {
-    let dom = parse_page(source);
-    if dom.abandoned {
-        return Vec::new();
-    }
-    let quirks = px_css::engine::quirks_mode_of(&dom);
-    let arena = dom.arena;
-    let mut engine =
-        px_css::engine::StyleEngine::new(crate::images::PLAN_WIDTH as f32, 768.0, quirks);
-    add_ua_sheets(&mut engine);
-    add_sheets(&mut engine, res, &arena);
-    engine.font_faces()
+    (wanted.keys, faces)
 }
 
 /// The size of the window's page area as layout measures it.
@@ -831,6 +949,14 @@ impl Laid {
     ) -> Option<px_dom::NodeId> {
         let hit = self.scene.hit(point, at, view_size(view.0, view.1))?;
         Some(hit.node)
+    }
+
+    /// The element or text of the document that something in the layout is of: itself, or
+    /// what it was generated for.
+    #[must_use]
+    pub(crate) fn live(&self, node: px_dom::NodeId) -> Option<px_dom::NodeId> {
+        let up = |n: &px_dom::NodeId| self.parents.get(n).copied();
+        std::iter::successors(Some(node), up).find(|n| !self.made.contains(n))
     }
 
     /// Where the link around `node` leads.
@@ -1153,6 +1279,33 @@ impl Laid {
                 return true;
             }
             next = tree.outside(space);
+        }
+    }
+
+    /// The box whose content a scrolling space is; none for the page.
+    #[must_use]
+    pub(crate) fn box_of(&self, space: SpaceId) -> Option<px_dom::NodeId> {
+        self.scene.scroll().scroller(space).map(|b| b.node)
+    }
+
+    /// The space of what scrolls in a box, or of the page.
+    #[must_use]
+    pub(crate) fn space_of(&self, of: Option<px_dom::NodeId>) -> Option<SpaceId> {
+        let Some(node) = of else {
+            return Some(SpaceId::DOCUMENT);
+        };
+        let tree = self.scene.scroll();
+        (0..tree.spaces().len()).find_map(|i| match tree.nth(i) {
+            Some((id, Moves::Scroller(b))) if b.node == node => Some(id),
+            _ => None,
+        })
+    }
+
+    /// Scroll no further than it takes to have an element in sight.
+    pub(crate) fn reveal_box(&self, node: px_dom::NodeId, at: &mut Positions, view: (i32, i32)) {
+        let hits = self.scene.hits().iter();
+        if let Some(h) = hits.rev().find(|h| h.node == node) {
+            self.reveal_rect(h.rect, h.space, 0, at, view);
         }
     }
 

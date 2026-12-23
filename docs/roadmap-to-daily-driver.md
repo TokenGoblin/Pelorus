@@ -9,16 +9,16 @@ work between here and there. Sizes are relative (S, M, L, XL); there are no date
 
 `px-shell` is the program a person would run. It opens `http(s)` pages over
 HTTP/1.1 with real TLS checks, HSTS, CSP, CORS and mixed-content rules, and draws
-static HTML and CSS: block, inline, flex, grid and table layout, web fonts, PNG,
+HTML and CSS: block, inline, flex, grid and table layout, web fonts, PNG,
 GIF, JPEG and SVG, in tabs with back, forward and reload. Forms can be filled in and
-sent, so searching and signing in work on sites that need no script for it.
+sent. Scripts run and can change the page (ADR 059).
 
-It is a viewer of static pages. In the shell today:
+In the shell today:
 
-- **No page script runs.** Boa and its test262 score live in `px-content` beside the
-  pages, and there is no `document` or `window` for a script to see.
+- **Scripts cannot ask the network for anything** but pictures, styles and other scripts:
+  there is no `fetch` and no storage, so sites that build themselves from data stay empty.
 - **Cookies and history are remembered only if that is turned on.** Bookmarks are kept
-  when they are made. Nothing a script would store is, since no script runs.
+  when they are made.
 - **The network has the user's full rights.** Pages are read and drawn in sandboxed
   processes, one for each site in a tab (ADR 057). What fetches them, with TLS, HTTP and
   the cookies, is still in the window's process.
@@ -53,7 +53,7 @@ owns the window and the user's files is the one thing not to do on the way.
 
 | # | Work | Size |
 |---|---|---|
-| 11 | The DOM for scripts: the binding host, events, change the page and lay it out again | XL |
+| 11 | The DOM for scripts: the binding host, events, change the page and lay it out again (done, ADR 059; what is left is in `docs/backlog.md`) | XL |
 | 12 | `window`, timers, `fetch`, storage, history, observers, the HTML element interfaces | XL |
 | 13 | Relayout of what changed instead of the whole page; script speed work in Boa | XL |
 | 14 | Frames, each other site in its own process | L |

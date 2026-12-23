@@ -1,0 +1,410 @@
+//! Running the scripts of a page, and what the page's own process asks of them.
+
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use boa_engine::{Context, JsResult, JsValue, Script, Source};
+use px_dom::{Arena, NodeId};
+
+use super::events::{self, Fired};
+use super::host::{self, EventTarget, rt};
+use super::things::Thing;
+use super::{Ask, Key, Kind, Page, PageOptions, boa, html, key};
+use crate::{Host, HostError, Outcome};
+
+/// What a `<script>` holds (HTML, "prepare the script element").
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ScriptKind {
+    Classic,
+    Module,
+    /// Data, or a language that is not run.
+    Other,
+}
+
+const JAVASCRIPT: &[&str] = &[
+    "application/ecmascript",
+    "application/javascript",
+    "application/x-ecmascript",
+    "application/x-javascript",
+    "text/ecmascript",
+    "text/javascript",
+    "text/javascript1.0",
+    "text/javascript1.1",
+    "text/javascript1.2",
+    "text/javascript1.3",
+    "text/javascript1.4",
+    "text/javascript1.5",
+    "text/jscript",
+    "text/livescript",
+    "text/x-ecmascript",
+    "text/x-javascript",
+];
+
+/// What kind of script an element is.
+#[must_use]
+pub fn kind_of_script(arena: &Arena, node: NodeId) -> ScriptKind {
+    let said = match (
+        arena.attribute(node, "type"),
+        arena.attribute(node, "language"),
+    ) {
+        (Some(""), _) => return ScriptKind::Classic,
+        (Some(t), _) => t.trim().to_ascii_lowercase(),
+        (None, Some(l)) if !l.is_empty() => format!("text/{}", l.to_ascii_lowercase()),
+        (None, _) => return ScriptKind::Classic,
+    };
+    if JAVASCRIPT.contains(&said.as_str()) {
+        ScriptKind::Classic
+    } else if said == "module" {
+        ScriptKind::Module
+    } else {
+        ScriptKind::Other
+    }
+}
+
+/// Run a text as a classic script of an element.
+fn run(
+    ctx: &mut Context,
+    page: &Rc<RefCell<Page>>,
+    node: Option<NodeId>,
+    text: &str,
+) -> JsResult<JsValue> {
+    let before = std::mem::replace(&mut page.borrow_mut().script, node);
+    let done = Script::parse(Source::from_bytes(text), None, ctx).and_then(|s| s.evaluate(ctx));
+    page.borrow_mut().script = before;
+    done
+}
+
+/// A script has been put into the page by another, or been given something to run.
+pub(super) fn inserted(ctx: &mut Context, page: &Rc<RefCell<Page>>, node: NodeId) -> JsResult<()> {
+    let text = {
+        let mut p = page.borrow_mut();
+        if !p.is_shown(node) || !p.is_html(node, "script") {
+            return Ok(());
+        }
+        let started = p.look(node, |n| {
+            matches!(
+                n.data(),
+                px_dom::NodeData::Element {
+                    script_already_started: true,
+                    ..
+                }
+            )
+        });
+        if started.unwrap_or(true) {
+            return Ok(());
+        }
+        let text = p.child_text(node);
+        let src = p.attribute_of(node, "src");
+        if src.is_none() && text.is_empty() {
+            return Ok(());
+        }
+        if kind_of_script(&p.arena.borrow(), node) != ScriptKind::Classic {
+            return Ok(());
+        }
+        p.arena.borrow_mut().start_script(node);
+        if let Some(src) = src {
+            let ordered = !p.eager.contains(&node) && p.attribute_of(node, "async").is_none();
+            let ask = match p.resolve(&src).filter(|_| !src.is_empty()) {
+                Some(address) => Ask::Script {
+                    node,
+                    address,
+                    ordered,
+                },
+                None => Ask::Fire {
+                    node,
+                    event: "error",
+                },
+            };
+            p.ask(ask);
+            return Ok(());
+        }
+        if !p.outside.allows_script(node, &text) {
+            return Ok(());
+        }
+        text
+    };
+    if let Err(error) = run(ctx, page, Some(node), &text) {
+        crate::runtime::caught(ctx, page, error);
+    }
+    Ok(())
+}
+
+/// Let go of every object of the page.
+pub(crate) fn close(ctx: &mut Context) {
+    boa::uninstall::<Page>(ctx);
+}
+
+/// What an event of the browser's goes to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Target {
+    Window,
+    Document,
+    Node(NodeId),
+}
+
+impl Host {
+    /// Give script a page: `window` is the global object from here on.
+    pub fn open(&mut self, options: PageOptions) -> Result<(), HostError> {
+        let page = Rc::new(RefCell::new(Page::new(options, &self.shared)));
+        *self.shared.page.borrow_mut() = Some(Rc::clone(&page));
+        boa::install(&mut self.context, page).map_err(|e| HostError(e.to_string()))
+    }
+
+    fn page(&self) -> Option<Rc<RefCell<Page>>> {
+        self.shared.page.borrow().clone()
+    }
+
+    fn key_of(page: &Rc<RefCell<Page>>, at: Target) -> Key {
+        match at {
+            Target::Window => key::<EventTarget>(Kind::Window.only()),
+            Target::Document => Page::target_of(page.borrow().document_node()),
+            Target::Node(id) => Page::target_of(id),
+        }
+    }
+
+    /// Run something of the engine's as a task of its own: with the watchdog told, and
+    /// everything it leads to done at the end.
+    fn task<A>(
+        &mut self,
+        otherwise: A,
+        f: impl FnOnce(&mut Context, &Rc<RefCell<Page>>) -> JsResult<A>,
+    ) -> A {
+        let Some(page) = self.page().filter(|_| self.terminated().is_none()) else {
+            return otherwise;
+        };
+        let heartbeat = self.heartbeat();
+        let _running = heartbeat.enter();
+        let done = f(&mut self.context, &page);
+        let out = match done {
+            Ok(a) => a,
+            Err(error) => {
+                self.shared.uncaught_error(error, &mut self.context);
+                otherwise
+            }
+        };
+        self.shared.settle(&mut self.context);
+        self.shared.checkpoint(&mut self.context);
+        page.borrow_mut().hand_over();
+        self.tidy();
+        out
+    }
+
+    /// Between tasks, forget the objects script has let go.
+    pub(crate) fn tidy(&mut self) {
+        if boa::wants_sweep(&self.context)
+            && let Err(error) = boa::sweep::<Page>(&mut self.context)
+        {
+            self.shared.uncaught_error(error, &mut self.context);
+        }
+    }
+
+    /// Run a script of the page's, which is this element's.
+    pub fn run_script(&mut self, node: NodeId, text: &str) -> Outcome {
+        let done = self.task(Outcome::Value(String::new()), |ctx, page| {
+            match run(ctx, page, Some(node), text) {
+                Ok(_) => Ok(Outcome::Value(String::new())),
+                Err(error) => {
+                    let said = Outcome::Error(error.to_string());
+                    crate::runtime::caught(ctx, page, error);
+                    Ok(said)
+                }
+            }
+        });
+        self.terminated().map_or(done, Outcome::Terminated)
+    }
+
+    /// Send an event. Returns whether the page left it to the browser to do what it does.
+    pub fn fire(&mut self, at: Target, event: &Fired) -> bool {
+        self.task(true, |ctx, page| {
+            let at = Self::key_of(page, at);
+            events::fire(ctx, page, at, event, false)
+        })
+    }
+
+    /// Send a click. Returns the element that is to do what it does when clicked, unless
+    /// the page stopped it or there is none.
+    pub fn click(&mut self, at: NodeId, event: &Fired) -> Option<NodeId> {
+        self.task(None, |ctx, page| {
+            let made = events::make(page, event);
+            let at = Page::target_of(at);
+            html::send_click(ctx, page, at, made, false).map(|(_, does)| does)
+        })
+    }
+
+    /// The page is at another address without having been left: at the place in the history
+    /// that had this mark, which the reader came back to, or at a new one with none. It is
+    /// told as HTML has it: `popstate`, and `hashchange` where only what is after the `#`
+    /// is another.
+    pub fn travel(&mut self, address: &str, mark: Option<u32>, came_back: bool) {
+        let Some(page) = self.page() else { return };
+        let old = {
+            let mut p = page.borrow_mut();
+            let state = mark.and_then(|m| p.states.get(usize::try_from(m).ok()?).cloned());
+            p.history_state = state.unwrap_or(rt::ScriptValue::Null);
+            std::mem::replace(&mut p.address, address.to_owned())
+        };
+        if came_back {
+            self.task((), |ctx, page| {
+                let made = {
+                    let mut p = page.borrow_mut();
+                    let members = vec![("state", p.history_state.clone())];
+                    let kind = "popstate".to_owned();
+                    let mut e = events::Event::new("PopStateEvent", kind, members, (p.now_ms)());
+                    e.trusted = true;
+                    p.things.add(Thing::Event(Box::new(e)))
+                };
+                let at = key::<EventTarget>(Kind::Window.only());
+                events::dispatch(ctx, page, at, made, false).map(|_| ())
+            });
+        }
+        let path = |a: &str| a.split('#').next().unwrap_or_default().to_owned();
+        if old != address && path(&old) == path(address) {
+            self.hash_changed(&old, address);
+        }
+    }
+
+    /// Tell the page that what is after the `#` of its address is another.
+    pub fn hash_changed(&mut self, old: &str, new: &str) {
+        let event = Fired {
+            interface: "HashChangeEvent",
+            ..Fired::plain("hashchange")
+        }
+        .with("oldURL", events::Member::Text(old.to_owned()))
+        .with("newURL", events::Member::Text(new.to_owned()));
+        self.fire(Target::Window, &event);
+    }
+
+    /// The person moved the keyboard from one element to another.
+    pub fn focus_moved(&mut self, from: Option<NodeId>, to: Option<NodeId>) {
+        self.task((), |ctx, page| html::tell_focus(ctx, page, from, to));
+    }
+
+    /// Whether the page lets a form go.
+    pub fn may_submit(&mut self, form: NodeId, by: Option<NodeId>) -> bool {
+        self.task(true, |ctx, page| html::tell_submit(ctx, page, form, by))
+    }
+
+    /// Whether anything waits for the next picture to be drawn.
+    pub fn wants_frame(&self) -> bool {
+        self.page().is_some_and(|p| !p.borrow().frames.is_empty())
+    }
+
+    /// Run what waits for the next picture.
+    pub fn frame(&mut self) {
+        let waiting = match self.page() {
+            Some(p) => std::mem::take(&mut p.borrow_mut().frames),
+            None => return,
+        };
+        for (_, callback) in waiting {
+            self.task((), |ctx, page| {
+                let now = (page.borrow().now_ms)();
+                let f = boa::kept_value(ctx, callback)?;
+                if let Some(f) = f.as_object() {
+                    f.call(&JsValue::undefined(), &[JsValue::from(now)], ctx)?;
+                }
+                Ok(())
+            });
+        }
+    }
+
+    /// Give the page the next message it sent itself.
+    pub fn message(&mut self) {
+        self.task((), |ctx, page| {
+            let event = {
+                let mut p = page.borrow_mut();
+                let Some(message) = p.messages.pop_front() else {
+                    return Ok(());
+                };
+                let origin = url::Url::parse(&p.address)
+                    .map(|u| url::quirks::origin(&u))
+                    .unwrap_or_default();
+                let window = key::<host::Window>(Kind::Window.only());
+                let source = rt::ScriptValue::Platform(window.0, window.1, "Window");
+                let members = vec![
+                    ("data", message),
+                    ("origin", rt::ScriptValue::String(origin)),
+                    ("source", source),
+                ];
+                let kind = "message".to_owned();
+                let mut e = events::Event::new("MessageEvent", kind, members, (p.now_ms)());
+                e.trusted = true;
+                p.things.add(Thing::Event(Box::new(e)))
+            };
+            let at = key::<EventTarget>(Kind::Window.only());
+            events::dispatch(ctx, page, at, event, false).map(|_| ())
+        });
+    }
+
+    /// The page is at the next step of being read, and says so.
+    pub fn read_so_far(&mut self, whole: bool) {
+        if let Some(p) = self.page() {
+            let mut p = p.borrow_mut();
+            p.reading = false;
+            p.ready = if whole {
+                host::DocumentReadyState::Complete
+            } else {
+                host::DocumentReadyState::Interactive
+            };
+        }
+        self.fire(Target::Document, &Fired::plain("readystatechange"));
+    }
+
+    /// Whether anybody can see the page. It is told when that is another thing than before.
+    pub fn set_seen(&mut self, seen: bool) {
+        let Some(page) = self.page() else { return };
+        if std::mem::replace(&mut page.borrow_mut().seen, seen) != seen {
+            let event = Fired {
+                bubbles: true,
+                ..Fired::plain("visibilitychange")
+            };
+            self.fire(Target::Document, &event);
+        }
+    }
+
+    /// Whether the document is being read, so that what scripts write goes into it.
+    pub fn set_reading(&mut self, reading: bool) {
+        if let Some(p) = self.page() {
+            p.borrow_mut().reading = reading;
+        }
+    }
+
+    /// What the page wants done.
+    pub fn take_asks(&mut self) -> Vec<Ask> {
+        self.page()
+            .map(|p| std::mem::take(&mut p.borrow_mut().asks))
+            .unwrap_or_default()
+    }
+
+    /// What `document.write` wrote since it was last asked.
+    pub fn take_written(&mut self) -> String {
+        self.page()
+            .map(|p| std::mem::take(&mut p.borrow_mut().written))
+            .unwrap_or_default()
+    }
+
+    /// A number that is another one whenever the document is.
+    pub fn version(&self) -> u64 {
+        self.page().map_or(0, |p| p.borrow().version)
+    }
+
+    /// The document has changed, and not by script.
+    pub fn changed(&mut self) {
+        if let Some(p) = self.page() {
+            p.borrow_mut().changed();
+        }
+    }
+
+    /// The page's address and title, as they are now.
+    pub fn address_and_title(&self) -> (String, String) {
+        self.page().map_or_else(Default::default, |p| {
+            let p = p.borrow();
+            (p.address.clone(), p.title_text(p.document_node()))
+        })
+    }
+
+    /// Whether an element listens for a click, itself or by its attribute.
+    pub fn listens(&self, at: NodeId, event: &str) -> bool {
+        self.page()
+            .is_some_and(|p| p.borrow().heard(Page::target_of(at), event))
+    }
+}

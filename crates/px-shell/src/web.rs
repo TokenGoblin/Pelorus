@@ -13,14 +13,14 @@
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::Receiver;
+use std::sync::mpsc::{Receiver, Sender};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use px_ipc::page::{Need, NeedId, Shown};
-use px_net::browse::{Ask, LoadError, Loader, WebSession};
+use px_net::browse::{Ask, LoadError, Loader, ScriptAsk, WebSession};
 use px_net::disposition::{Disposition, file_name};
 use px_net::save::Taker;
-use px_net::secure::{Destination, Keep};
+use px_net::secure::Keep;
 use px_net::transport::Cancel;
 use px_store::places::{Bookmarks, History};
 use px_store::profile::{Profile, ProfileError, Settings};
@@ -56,9 +56,18 @@ pub(crate) fn failed(url: &str, reason: &str) -> Arrived {
     Arrived::failed(&px_pages::error_page(url, reason))
 }
 
-/// What a page says it needs, as it says it. The other end is gone once it needs nothing
-/// more.
-pub type Wants = Receiver<(NeedId, Need)>;
+/// Something a page wants of whoever loaded it.
+pub enum Want {
+    /// Something it needs, with the number the answer is to have.
+    Need(NeedId, Need),
+    /// To set a cookie, as one of its scripts did.
+    Cookie(String),
+    /// To know that everything before this has been seen to.
+    Turn(Sender<()>),
+}
+
+/// What a page wants, as it says it. The other end is gone once the page is.
+pub type Wants = Receiver<Want>;
 
 impl Net {
     /// Fetch what `ask` asks for, until `cancel` says to stop, and then what the page that
@@ -80,7 +89,7 @@ impl Net {
         let is_page = matches!(&step, Step::Page(a) if !a.failed);
         tell(step);
         if is_page {
-            answer_wants(&loader, tell, wants);
+            answer_wants(&loader, session, tell, wants);
             session.save_cookies();
         }
     }
@@ -293,9 +302,9 @@ impl Net {
     }
 }
 
-/// Fetch what a page needs as it asks, at most [`AT_ONCE`] at a time, until it needs
-/// nothing more.
-fn answer_wants(loader: &Loader<'_>, tell: &Tell, wants: &Wants) {
+/// Fetch what a page needs as it asks, at most [`AT_ONCE`] at a time, for as long as it is
+/// there.
+fn answer_wants(loader: &Loader<'_>, session: &WebSession, tell: &Tell, wants: &Wants) {
     // Those that wait, and how many threads there are for them.
     let todo: Mutex<(std::collections::VecDeque<(NeedId, Need)>, usize)> = Mutex::default();
     let next = || {
@@ -303,8 +312,25 @@ fn answer_wants(loader: &Loader<'_>, tell: &Tell, wants: &Wants) {
         let one = t.0.pop_front();
         if one.is_none() {
             t.1 -= 1;
+            if t.1 == 0 {
+                // Nothing is on its way: a good time to keep what came of it.
+                drop(t);
+                session.save_cookies();
+            }
         }
         one
+    };
+    // What the page's scripts have been told of its cookies, if they asked.
+    let told: Mutex<Option<String>> = Mutex::default();
+    let tell_cookies = || {
+        let mut told = told.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(old) = &mut *told {
+            let new = loader.script_cookies();
+            if *old != new {
+                old.clone_from(&new);
+                tell(Step::Cookies(new));
+            }
+        }
     };
     let work = || {
         while let Some((need, what)) = next() {
@@ -319,11 +345,30 @@ fn answer_wants(loader: &Loader<'_>, tell: &Tell, wants: &Wants) {
             if let (Need::Base(_), Some(url)) = (&what, &bytes) {
                 tell(Step::Base(String::from_utf8_lossy(url).into_owned()));
             }
+            if let (Need::Cookies, Some(all)) = (&what, &bytes) {
+                let mut told = told.lock().unwrap_or_else(PoisonError::into_inner);
+                *told = Some(String::from_utf8_lossy(all).into_owned());
+            }
+            // Any answer may have changed them.
+            tell_cookies();
             tell(Step::Got { need, bytes });
         }
     };
     std::thread::scope(|s| {
         for want in wants {
+            let want = match want {
+                Want::Need(need, what) => (need, what),
+                Want::Cookie(cookie) => {
+                    // In order with the others, and before anything asked for later.
+                    loader.set_script_cookie(&cookie);
+                    tell_cookies();
+                    continue;
+                }
+                Want::Turn(done) => {
+                    let _ = done.send(());
+                    continue;
+                }
+            };
             let more = {
                 let mut t = todo.lock().unwrap_or_else(PoisonError::into_inner);
                 t.0.push_back(want);
@@ -338,19 +383,32 @@ fn answer_wants(loader: &Loader<'_>, tell: &Tell, wants: &Wants) {
     });
 }
 
-/// What the document of `loader` may have of what it asks for: the bytes, none for a yes,
-/// an error for a no. An address is fetched under the document's policy whatever the page's
+/// What the document of `loader` may have of what it asks for: the bytes, or an error for a
+/// no. An address is fetched under the document's policy whatever the page's
 /// process thinks of it, and what comes back is what it was asked as, or nothing.
 fn answer(loader: &Loader<'_>, need: &Need) -> Result<Vec<u8>, LoadError> {
-    let yes = |allowed: bool| allowed.then(Vec::new).ok_or(LoadError::NoResponse);
     match need {
         Need::Sheet(url) => loader.stylesheet(url.as_str()),
         Need::Picture(url) => Ok(loader.image(url.as_str())?.body),
         Need::Font(url) => Ok(loader.font(url.as_str())?.body),
-        Need::InlineStyle(text) => yes(loader.allows_inline_style(text.as_str())),
-        Need::InlineSheets => yes(loader.allows_data_url(Destination::Style)),
-        Need::InlinePictures => yes(loader.allows_data_url(Destination::Image)),
-        Need::InlineFonts => yes(loader.allows_data_url(Destination::Font)),
+        Need::Script {
+            url,
+            nonce,
+            integrity,
+            cors,
+            parsed,
+        } => loader.script(&ScriptAsk {
+            src: url.as_str(),
+            nonce: nonce.as_ref().map(px_ipc::script::BoundedStr::as_str),
+            integrity: integrity.as_str(),
+            cors: *cors,
+            parsed: *parsed,
+        }),
+        Need::Policy => loader
+            .policy()
+            .map(String::into_bytes)
+            .ok_or(LoadError::NoResponse),
+        Need::Cookies => Ok(loader.script_cookies().into_bytes()),
         Need::Base(href) => loader
             .document_base(href.as_str())
             .map(String::into_bytes)

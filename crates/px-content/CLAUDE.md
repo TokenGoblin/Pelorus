@@ -16,7 +16,7 @@ Full specification: `docs/build-spec.md`. Root working agreement:
 - Builds with panic = abort from Phase 1: a process that dies is contained,
   one that unwinds through a half-mutated DOM is not (§4.3).
 - It holds pages (`src/page.rs` around `px_page::Host`) or is a script host, by the first
-  message after the opening exchange; the two meet when scripts get a document. The thread
+  message after the opening exchange; pages run their scripts in the first (ADR 059). The thread
   that reads the pipe never waits for the one that lays pages out: the answer to a font
   question has to get past what was said before it.
 - `src/bin/px-hostile.rs` is a taken-over one for tests, behind `testing`. A new thing a

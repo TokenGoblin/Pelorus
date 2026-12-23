@@ -20,6 +20,11 @@ fn workspace_root() -> PathBuf {
 /// `cargo tree -p <package> -e all --all-features --prefix none`, deduplicated.
 #[cfg(test)]
 fn tree(package: &str) -> Vec<String> {
+    tree_of(package, "all")
+}
+
+#[cfg(test)]
+fn tree_of(package: &str, edges: &str) -> Vec<String> {
     let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".to_string());
     let out = Command::new(cargo)
         .current_dir(workspace_root())
@@ -30,7 +35,7 @@ fn tree(package: &str) -> Vec<String> {
             "-p",
             package,
             "-e",
-            "all",
+            edges,
             "--all-features",
             "--prefix",
             "none",
@@ -91,8 +96,17 @@ fn script_confinement_no_other_process_binary_links_the_engine() {
     }
 }
 
+/// The window's tests have pages in their own process. The window itself never does.
+#[test]
+fn script_confinement_the_window_links_no_engine() {
+    let names = tree_of("px-shell", "normal,build");
+    assert!(names.iter().any(|n| n == "px-net"), "{names:?}");
+    let found = engine_crates(&names);
+    assert!(found.is_empty(), "px-shell links the engine: {found:?}");
+}
+
 /// The graph query is the property; this is the declaration it follows from:
-/// only `px-content` names `px-script`, and only `px-script` names `boa_*`.
+/// only `px-content` and the pages it holds (`px-page`, ADR 059) name `px-script`, and only `px-script` names `boa_*`.
 #[test]
 fn script_confinement_only_the_expected_manifests_name_the_engine() {
     let crates_dir = workspace_root().join("crates");
@@ -122,6 +136,6 @@ fn script_confinement_only_the_expected_manifests_name_the_engine() {
     script_dependents.dedup();
     boa_dependents.sort();
     boa_dependents.dedup();
-    assert_eq!(script_dependents, ["px-content"]);
+    assert_eq!(script_dependents, ["px-content", "px-page"]);
     assert_eq!(boa_dependents, ["px-script"]);
 }

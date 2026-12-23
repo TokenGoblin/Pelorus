@@ -18,6 +18,7 @@
 //! checkpoint, and [`Host::step`] runs one timer task then its checkpoint.
 
 pub mod clock;
+mod dom;
 pub mod queue;
 mod runtime;
 pub mod watch;
@@ -31,12 +32,17 @@ use std::time::Duration;
 
 use boa_engine::context::HostHooks;
 use boa_engine::module::IdleModuleLoader;
-use boa_engine::{Context, JsError, JsValue, Source, js_string};
+use boa_engine::realm::Realm;
+use boa_engine::{Context, JsError, JsNativeError, JsResult, JsString, JsValue, Source, js_string};
 
 use clock::{RawClock, StdClock};
 use queue::{Caps, Task};
 use runtime::Shared;
 
+pub use dom::{
+    Ask, Boxed, Fired, Held, Holds, Member, Outside, PageOptions, ScriptKind, Sight, Target,
+    kind_of_script,
+};
 pub use queue::TerminateReason;
 #[cfg(feature = "testing")]
 pub use queue::{COUNTERS_MARKER, HighWater};
@@ -98,6 +104,24 @@ pub struct Limits {
     pub max_buffer_bytes: u64,
 }
 
+impl Limits {
+    /// Those of a page (ADR 059). Programs that the web is made of run into the others
+    /// while nothing is wrong. A thread that runs script under them needs
+    /// [`Limits::PAGE_STACK_BYTES`] of stack.
+    #[must_use]
+    pub fn of_a_page() -> Self {
+        Self {
+            loop_iterations: 100_000_000,
+            recursion: 1024,
+            stack_size: 256 * 1024,
+            ..Self::default()
+        }
+    }
+
+    /// What recursion through the engine's own functions takes at its deepest, with room.
+    pub const PAGE_STACK_BYTES: usize = 64 << 20;
+}
+
 impl Default for Limits {
     fn default() -> Self {
         Self {
@@ -109,14 +133,30 @@ impl Default for Limits {
     }
 }
 
-/// The host hooks: only the buffer cap differs from the engine's.
+/// The host hooks: the buffer cap, and whether text becomes code.
 struct Hooks {
     max_buffer_bytes: u64,
+    compiles_text: bool,
 }
 
 impl HostHooks for Hooks {
     fn max_buffer_size(&self, _context: &mut Context) -> u64 {
         self.max_buffer_bytes
+    }
+
+    fn ensure_can_compile_strings(
+        &self,
+        _: Realm,
+        _: &[JsString],
+        _: &JsString,
+        _: bool,
+        _: &mut Context,
+    ) -> JsResult<()> {
+        if self.compiles_text {
+            return Ok(());
+        }
+        let why = "the page's Content-Security-Policy does not let text be run";
+        Err(JsNativeError::eval().with_message(why).into())
     }
 }
 
@@ -136,6 +176,13 @@ pub struct HostOptions {
     /// Unix milliseconds at the moment this host began, from the embedder (this
     /// crate reads no wall clock). `Date.now()` is this plus coarse elapsed time.
     pub wall_epoch_ms: i64,
+    /// Whether `eval` and `new Function` work: a page's policy may forbid it.
+    pub compiles_text: bool,
+    /// How many scripts may run into a limit before no other is run. ADR 040: none, and
+    /// that is what `new` gives.
+    pub spares: u32,
+    /// Where to say that it is alive. Several hosts of one thread share one.
+    pub heartbeat: Arc<Heartbeat>,
 }
 
 impl HostOptions {
@@ -148,6 +195,9 @@ impl HostOptions {
             limits: Limits::default(),
             seed,
             wall_epoch_ms: 0,
+            compiles_text: true,
+            spares: 0,
+            heartbeat: Arc::default(),
         }
     }
 }
@@ -180,6 +230,9 @@ impl Drop for Host {
     fn drop(&mut self) {
         // Free every callback, then forget the registry entry, before the
         // context goes.
+        if self.shared.page.borrow_mut().take().is_some() {
+            dom::close(&mut self.context);
+        }
         self.shared.core.borrow_mut().discard();
         runtime::unregister(self.id);
     }
@@ -193,7 +246,9 @@ impl Host {
 
     /// A host with these bounds, this clock and this seed.
     pub fn with_options(options: HostOptions) -> Result<Self, HostError> {
-        let shared = Rc::new(Shared::new(options.caps, options.clock, options.seed));
+        let shared = Shared::new(options.caps, options.clock, options.seed, options.heartbeat);
+        shared.set_spares(options.spares);
+        let shared = Rc::new(shared);
         let id = runtime::register(Rc::clone(&shared));
         let built = Context::builder()
             // `Atomics.wait` would block the thread; no script may.
@@ -201,6 +256,7 @@ impl Host {
             .job_executor(Rc::clone(&shared))
             .host_hooks(Rc::new(Hooks {
                 max_buffer_bytes: options.limits.max_buffer_bytes,
+                compiles_text: options.compiles_text,
             }))
             // Every time the engine reads is the coarse clock.
             .clock(Rc::new(runtime::BoaClock {
@@ -292,6 +348,7 @@ impl Host {
         if let Err(error) = &result {
             self.shared.note_error(error);
         }
+        self.shared.settle(&mut self.context);
         // A job queued by this script runs now, before anything else: the
         // microtask checkpoint after a script (HTML "clean up after running
         // script").
@@ -320,6 +377,7 @@ impl Host {
         let _running = heartbeat.enter();
         if let Some(Task::Timer(id)) = runtime::next_task(&self.shared) {
             self.shared.run_timer_task(id, &mut self.context);
+            self.tidy();
             return match self.terminated() {
                 Some(reason) => Step::Terminated(reason),
                 None => Step::Ran,
@@ -331,6 +389,21 @@ impl Host {
             Some(due) => Step::Waiting(Duration::from_nanos(due.saturating_sub(now))),
             None => Step::Idle,
         }
+    }
+
+    /// How long until [`Host::step`] has something to run; nothing for never.
+    pub fn due(&self) -> Option<Duration> {
+        if self.terminated().is_some() {
+            return None;
+        }
+        let mut core = self.shared.core.borrow_mut();
+        if core.task_len() > 0 {
+            return Some(Duration::ZERO);
+        }
+        let due = core.next_due_ns()?;
+        Some(Duration::from_nanos(
+            due.saturating_sub(self.shared.now_ns()),
+        ))
     }
 
     /// Run the loop until it is idle, terminated, or `max_tasks` tasks have run,

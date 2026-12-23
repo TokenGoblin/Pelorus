@@ -23,8 +23,8 @@
 
 use crate::ast::{Special, StringType};
 use crate::ir::{
-    Bindings, CollectionKind, Conv, DictionaryBinding, InterfaceBinding, IrConst, IrDefault,
-    Overload,
+    AttrBinding, Bindings, CollectionKind, Conv, DictMemberBinding, DictionaryBinding,
+    InterfaceBinding, IrConst, IrDefault, Overload,
 };
 use crate::resolve::{ContainerKind, Exposure};
 use std::collections::{BTreeMap, BTreeSet};
@@ -185,6 +185,8 @@ pub mod rt {
         String(::std::string::String),
         Symbol(SymbolHandle),
         Object(ObjectHandle),
+        /// A platform object: its handle, and an interface it has.
+        Platform(u32, NonZeroU32, &'static str),
     }
 
     /// Why a host call failed. The engine layer turns each into the matching
@@ -836,11 +838,16 @@ impl Gen<'_> {
         ));
         self.line("#[allow(non_camel_case_types)]");
         self.w(format_args!("pub trait {ty}Host{sup} {{"));
+        let body = self.out.len();
         let mut claims = Claims::new();
         let this_ty = ty.as_str();
         for c in &i.constructors {
             let name = claims.claim("construct".to_owned());
-            let ret = format!("rt::Handle<{ty}>");
+            if event_init(self.b, i).is_some() {
+                self.overload_types(c);
+                continue;
+            }
+            let ret = self.rust_type(&c.ret);
             self.method("Constructor.", &name, None, c, &ret);
         }
         for a in &i.attributes {
@@ -863,13 +870,18 @@ impl Gen<'_> {
                 format!(" {}", notes.join("; "))
             };
             let g = claims.claim(snake_case(&a.name));
-            self.w(format_args!("    /// Getter for `{}`.{n}", a.name));
-            self.w(format_args!(
-                "    fn {}(&mut self{this_arg}) -> {RESULT}<{t}>;",
-                value_ident(&g)
-            ));
+            if own_getter(a) && event_member(self.b, i, a).is_none() {
+                self.w(format_args!("    /// Getter for `{}`.{n}", a.name));
+                self.w(format_args!(
+                    "    fn {}(&mut self{this_arg}) -> {RESULT}<{t}>;",
+                    value_ident(&g)
+                ));
+            }
             if !a.readonly && a.flags.put_forwards.is_none() {
                 let s = claims.claim(format!("set_{}", snake_case(&a.name)));
+                if !own_setter(a) {
+                    continue;
+                }
                 self.w(format_args!("    /// Setter for `{}`.", a.name));
                 self.w(format_args!(
                     "    fn {}(&mut self{this_arg}, value: {t}) -> {RESULT}<()>;",
@@ -900,6 +912,13 @@ impl Gen<'_> {
                 };
                 let ident = value_ident(&claims.claim(ident));
                 let ret = self.rust_type(&ov.ret);
+                if op.flags.default_json {
+                    continue;
+                }
+                if op.flags.engine {
+                    self.overload_types(ov);
+                    continue;
+                }
                 let this = (!op.is_static).then_some(this_ty);
                 let doc = match op.special {
                     Some(Special::Getter) => "Special operation: getter.",
@@ -984,7 +1003,15 @@ impl Gen<'_> {
                 }
             }
         }
+        let empty = self.out.len() == body;
         self.line("}");
+        if empty {
+            let bound = i
+                .parent
+                .as_ref()
+                .map_or(String::new(), |p| format!(": {}Host", type_ident(p)));
+            self.w(format_args!("impl<T{bound}> {ty}Host for T {{}}"));
+        }
         Ok(())
     }
 
@@ -1004,6 +1031,66 @@ impl Gen<'_> {
             self.line("}");
         }
     }
+}
+
+/// The callback functions whose attributes are event handlers (HTML, "event
+/// handler IDL attributes"): all alike, so the glue has one way for all of them.
+fn is_event_handler(a: &AttrBinding) -> bool {
+    let Conv::Nullable(inner) = &a.conv else {
+        return false;
+    };
+    matches!(&**inner, Conv::CallbackFunction(n) if matches!(
+        n.as_str(),
+        "EventHandlerNonNull" | "OnErrorEventHandlerNonNull" | "OnBeforeUnloadEventHandlerNonNull"
+    ))
+}
+
+/// The dictionary an event is made from, for `Event` and what inherits from it.
+/// All such are made alike: the glue tells the host the interface, the type and
+/// the members.
+fn event_init<'a>(b: &'a Bindings, i: &InterfaceBinding) -> Option<&'a DictionaryBinding> {
+    if i.name != "Event" && !i.ancestors.iter().any(|a| a == "Event") {
+        return None;
+    }
+    let [made] = i.constructors.as_slice() else {
+        return None;
+    };
+    let [_, init] = made.args.as_slice() else {
+        return None;
+    };
+    let Conv::Dictionary(name) = &init.conv else {
+        return None;
+    };
+    b.dictionaries.iter().find(|d| &d.name == name)
+}
+
+/// The member of that dictionary an attribute of the event answers with.
+fn event_member<'a>(
+    b: &'a Bindings,
+    i: &InterfaceBinding,
+    a: &AttrBinding,
+) -> Option<&'a DictMemberBinding> {
+    let mut at = event_init(b, i).filter(|_| i.name != "Event" && a.readonly);
+    while let Some(d) = at {
+        if let Some(m) = d.members.iter().find(|m| m.name == a.name) {
+            return Some(m);
+        }
+        at = d
+            .parent
+            .as_ref()
+            .and_then(|p| b.dictionaries.iter().find(|d| &d.name == p));
+    }
+    None
+}
+
+/// Whether reading the attribute is the host's own work and not the glue's.
+fn own_getter(a: &AttrBinding) -> bool {
+    !is_event_handler(a) && !a.flags.engine && a.reflect.as_ref().is_none_or(|r| r.setter_only)
+}
+
+/// As [`own_getter`], for setting it.
+fn own_setter(a: &AttrBinding) -> bool {
+    !is_event_handler(a) && !a.flags.engine && a.reflect.is_none()
 }
 
 fn float_const(c: &Conv, name: &str) -> String {

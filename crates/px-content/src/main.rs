@@ -14,8 +14,8 @@
 //!
 //! After that exchange it holds pages (ADR 057, [`page`]), or it is the script host
 //! (Phase 10, ADR 040): the only process in the product that links the script engine, and
-//! the only one that links what reads HTML, CSS, pictures and a site's fonts. The two
-//! meet when scripts get a document (roadmap 11).
+//! the only one that links what reads HTML, CSS, pictures and a site's fonts. Pages run
+//! their scripts in the first way (ADR 059); the second is what the engine is tested by.
 //!
 //! It holds no handle it was not passed. Its stdin and stdout were handed to
 //! it by the broker at spawn and are the entirety of its authority; it opens
