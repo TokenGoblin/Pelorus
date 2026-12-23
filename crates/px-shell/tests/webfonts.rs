@@ -147,7 +147,14 @@ fn only_a_bounded_number_of_font_rules_is_loaded() {
         .unwrap();
         css.push_str(&format!("@font-face{{font-family:F{i};src:url(f{i}.ttf)}}"));
     }
-    std::fs::write(dir.join("p.html"), page_with(&css, "F0")).unwrap();
+    // Only what the text names is loaded, and not more than so many.
+    std::fs::write(dir.join("p.html"), page_with(&css, "F0,F3")).unwrap();
+    let loaded = common::file(dir.join("p.html"));
+    assert_eq!(loaded.res.fonts.faces.len(), 2);
+    let every: Vec<String> = (0..px_layout::fontset::MAX_FACE_RULES + 8)
+        .map(|i| format!("F{i}"))
+        .collect();
+    std::fs::write(dir.join("p.html"), page_with(&css, &every.join(","))).unwrap();
     let loaded = common::file(dir.join("p.html"));
     assert_eq!(
         loaded.res.fonts.faces.len(),
@@ -482,7 +489,7 @@ mod web {
             @font-face{font-family:cors;src:url(http://other.test/cors.woff2)}\
             @font-face{font-family:nocors;src:url(http://other.test/nocors.woff2)}\
             @font-face{font-family:notfound;src:url(/gone.woff2)}\
-            </style><body>x";
+            body{font-family:same,cors,nocors,notfound}</style><body>x";
         let (addr, seen) = serve(vec![
             route("/p.html", HTML, page.as_bytes()),
             route("/same.woff2", FONT, &woff2),
@@ -503,8 +510,7 @@ mod web {
     #[test]
     fn csp_font_src_and_the_byte_cap_stop_a_font() {
         let woff2 = fixture("PxText-Regular.woff2");
-        let page =
-            "<!doctype html><style>@font-face{font-family:f;src:url(/f.woff2)}</style><body>x";
+        let page = "<!doctype html><style>@font-face{font-family:f;src:url(/f.woff2)}body{font-family:f}</style><body>x";
         let (addr, seen) = serve(vec![
             route(
                 "/p.html",

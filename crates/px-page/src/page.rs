@@ -839,7 +839,7 @@ fn layout_inner(
         zoom,
         scene,
         wants,
-        faces: engine.style.font_faces(),
+        faces: faces_of(&arena, &style_root, engine.style.font_faces()),
         made,
         kept: (used.asked || !lazy.is_empty()).then(|| Kept::new(style_root, arena, tree)),
         lazy,
@@ -979,7 +979,8 @@ pub fn image_plan(source: &str, res: &Resources) -> Vec<String> {
 }
 
 /// What a document needs once its stylesheets are here, before it is laid out: its
-/// pictures, and the `@font-face` rules that have a usable `url()`, in document order.
+/// pictures, and the `@font-face` rules that have a usable `url()` and are for a text of
+/// it, in document order.
 pub(crate) fn plan_of(doc: &Document, res: &Resources) -> (Vec<String>, Vec<FontFaceDecl>) {
     let size = (crate::images::PLAN_WIDTH, 768, 100);
     let mut engine = Engine::of(doc, res, size, None);
@@ -1008,7 +1009,20 @@ pub(crate) fn plan_of(doc: &Document, res: &Resources) -> (Vec<String>, Vec<Font
             wanted.add(key);
         }
     }
-    (wanted.keys, faces)
+    (wanted.keys, faces_of(arena, &style_root, faces))
+}
+
+/// Those of `faces` that the document has text for.
+fn faces_of(
+    arena: &px_dom::Arena,
+    root: &StyleRoot,
+    faces: Vec<FontFaceDecl>,
+) -> Vec<FontFaceDecl> {
+    if faces.is_empty() {
+        return faces;
+    }
+    let uses = px_css::view::with_dom(arena, root, |dom| px_layout::text::font_uses(dom, arena));
+    px_layout::fontset::needed(faces, &uses.unwrap_or_default())
 }
 
 /// The size of the window's page area as layout measures it.

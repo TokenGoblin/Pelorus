@@ -43,7 +43,8 @@
 //! with an id like any other and shares its bytes; there are at most [`MAX_CUTS`].
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::cmp::Reverse;
+use std::collections::{BTreeSet, HashMap};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 
@@ -599,7 +600,61 @@ impl PageFonts {
 }
 
 /// Most `@font-face` rules a page may have loaded; rules past it are ignored.
-pub const MAX_FACE_RULES: usize = 32;
+pub const MAX_FACE_RULES: usize = 64;
+
+/// The text that a page shows in one style.
+#[derive(Clone, Debug)]
+pub struct Use {
+    /// The names its `font-family` lists, lowercased.
+    pub families: Vec<String>,
+    pub want: Want,
+    pub chars: BTreeSet<char>,
+}
+
+/// Those of `decls` that some text needs: for each character the best face there is, of
+/// each family its style names (CSS Fonts 4 section 5.3 has a browser load no others). A
+/// family is often declared in dozens of files, one for each weight and script.
+#[must_use]
+pub fn needed(
+    decls: Vec<px_css::font_face::FontFaceDecl>,
+    uses: &[Use],
+) -> Vec<px_css::font_face::FontFaceDecl> {
+    let milli = |w: style::values::CSSFloat| (w * 1000.0).round() as i32;
+    let names: Vec<String> = decls
+        .iter()
+        .map(|d| d.family.to_ascii_lowercase())
+        .collect();
+    let mut keep = vec![false; decls.len()];
+    for of in uses {
+        for family in &of.families {
+            let mut hits: Vec<usize> = (0..decls.len())
+                .filter(|i| names.get(*i) == Some(family))
+                .collect();
+            let rank = |i: &usize| {
+                let d = decls.get(*i)?;
+                let weight = weight_rank(of.want.weight, milli(d.weight.0), milli(d.weight.1));
+                Some((style_rank(of.want.style, d.style), weight, Reverse(*i)))
+            };
+            hits.sort_by_key(rank);
+            let mut left = of.chars.clone();
+            for i in hits {
+                let Some(d) = decls.get(i) else { continue };
+                let had = left.len();
+                left.retain(|c| {
+                    let c = u32::from(*c);
+                    !d.ranges.is_empty() && !d.ranges.iter().any(|&(a, b)| (a..=b).contains(&c))
+                });
+                if left.len() < had
+                    && let Some(k) = keep.get_mut(i)
+                {
+                    *k = true;
+                }
+            }
+        }
+    }
+    let kept = decls.into_iter().zip(keep);
+    kept.filter(|(_, k)| *k).map(|(d, _)| d).collect()
+}
 
 /// Load a page's declared fonts.
 ///
@@ -953,5 +1008,66 @@ mod tests {
             wear(gone, (400_000, 400_000), FaceStyle::Normal, &bold),
             gone
         );
+    }
+
+    #[test]
+    fn only_the_files_that_a_text_needs_are_loaded() {
+        use px_css::font_face::{FontDisplay, FontFaceDecl, FontSource, FormatHint};
+        let latin = vec![(0, 0xFF)];
+        let greek = vec![(0x370, 0x3FF)];
+        let decl = |family: &str,
+                    weight: style::values::CSSFloat,
+                    style,
+                    ranges: &[(u32, u32)],
+                    url: &str| {
+            let source = FontSource {
+                url: url.to_owned(),
+                format: FormatHint::Any,
+            };
+            FontFaceDecl {
+                family: family.to_owned(),
+                sources: vec![source],
+                weight: (weight, weight),
+                style,
+                ranges: ranges.to_vec(),
+                display: FontDisplay::Auto,
+            }
+        };
+        let mut all = Vec::new();
+        for (weight, name) in [(400.0, "regular"), (700.0, "bold")] {
+            for (script, ranges) in [("greek", &greek), ("latin", &latin)] {
+                let url = format!("{name}-{script}");
+                all.push(decl("Shop Sans", weight, FaceStyle::Normal, ranges, &url));
+            }
+        }
+        all.push(decl(
+            "Shop Sans",
+            400.0,
+            FaceStyle::Italic,
+            &latin,
+            "italic-latin",
+        ));
+        all.push(decl("Never Used", 400.0, FaceStyle::Normal, &[], "never"));
+        let of = |weight, style, text: &str| Use {
+            families: vec!["shop sans".to_owned(), "missing".to_owned()],
+            want: Want::new(weight, style),
+            chars: text.chars().collect(),
+        };
+        let urls = |uses: &[Use]| -> Vec<String> {
+            let needed = needed(all.clone(), uses);
+            needed.iter().map(|d| d.sources[0].url.clone()).collect()
+        };
+        let regular = of(400_000, FaceStyle::Normal, "Bike");
+        assert_eq!(urls(std::slice::from_ref(&regular)), ["regular-latin"]);
+        // The nearest weight, and each script that is there.
+        let bold = of(600_000, FaceStyle::Normal, "Bike \u{3B1}");
+        assert_eq!(
+            urls(&[regular, bold]),
+            ["regular-latin", "bold-greek", "bold-latin"]
+        );
+        // What the best face does not have comes from the next best.
+        let italic = of(400_000, FaceStyle::Italic, "Bike \u{3B1}");
+        assert_eq!(urls(&[italic]), ["regular-greek", "italic-latin"]);
+        assert!(urls(&[of(400_000, FaceStyle::Normal, "\u{4E00}")]).is_empty());
     }
 }

@@ -1087,7 +1087,7 @@ impl View {
                 self.with_scripts(px_script::Host::frame);
             }
             self.ensure_layout();
-            if self.scripts.is_some() && self.live.has_news() {
+            if self.live.has_news() {
                 self.loading(Load::look_again);
                 self.ensure_layout();
             }

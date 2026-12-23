@@ -74,6 +74,7 @@
 //! prefix sums of per-glyph `Au` advances, so the measure of any byte range is
 //! one subtraction.
 
+use std::collections::BTreeSet;
 use std::rc::Rc;
 use std::sync::OnceLock;
 
@@ -244,6 +245,70 @@ fn want_of(style: &ComputedValues) -> Want {
             == style::values::computed::font::FontSynthesis::Auto,
         ..Want::new(milli(style.clone_font_weight().value()), slope)
     }
+}
+
+/// What text a page has, by the fonts it asks for. A control counts as one with whatever
+/// can be typed on an English keyboard.
+#[must_use]
+pub fn font_uses(dom: px_css::view::Dom<'_>, arena: &px_dom::Arena) -> Vec<fontset::Use> {
+    let mut out: Vec<fontset::Use> = Vec::new();
+    for id in arena.descendants(arena.document()) {
+        let Some(node) = arena.get(id) else { continue };
+        let (of, text) = if let Some(text) = node.text() {
+            (node.parent(), Some(text))
+        } else if let Some(name) = node.element_name() {
+            if !matches!(&*name.local, "input" | "textarea" | "select") {
+                continue;
+            }
+            (Some(id), None)
+        } else {
+            continue;
+        };
+        if text.is_some_and(|t| t.trim_ascii().is_empty()) {
+            continue;
+        }
+        let Some(style) = of.and_then(|n| crate::block::computed_style(dom, n)) else {
+            continue;
+        };
+        if style.clone_display().is_none() {
+            continue;
+        }
+        let families: Vec<String> = style
+            .clone_font_family()
+            .families
+            .iter()
+            .filter_map(|f| match f {
+                style::values::computed::font::SingleFontFamily::FamilyName(n) => {
+                    Some(n.name.to_ascii_lowercase().to_string())
+                }
+                style::values::computed::font::SingleFontFamily::Generic(_) => None,
+            })
+            .collect();
+        if families.is_empty() {
+            continue;
+        }
+        let want = want_of(&style);
+        let same = |u: &&mut fontset::Use| {
+            (u.want.weight, u.want.style) == (want.weight, want.style) && u.families == families
+        };
+        let at = match out.iter_mut().find(same) {
+            Some(at) => at,
+            None => {
+                out.push(fontset::Use {
+                    families,
+                    want,
+                    chars: BTreeSet::new(),
+                });
+                let Some(at) = out.last_mut() else { continue };
+                at
+            }
+        };
+        match text {
+            Some(text) => at.chars.extend(text.chars().filter(|c| !c.is_control())),
+            None => at.chars.extend(' '..='~'),
+        }
+    }
+    out
 }
 
 /// Resolve `style`'s `font-family` list to the primary face and the chain.
