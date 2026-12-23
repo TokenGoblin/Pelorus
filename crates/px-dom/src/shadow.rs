@@ -136,8 +136,7 @@ impl Arena {
     #[must_use]
     pub fn takes_shadow(&self, id: NodeId) -> bool {
         self.get(id).and_then(Node::element_name).is_some_and(|n| {
-            n.ns == html5ever::ns!(html)
-                && (HOSTS.contains(&&*n.local) || n.local.contains('-'))
+            n.ns == html5ever::ns!(html) && (HOSTS.contains(&&*n.local) || n.local.contains('-'))
         })
     }
 
@@ -273,6 +272,49 @@ impl Arena {
         all.filter(|c| self.slot_of(*c) == Some(slot)).collect()
     }
 
+    /// Every slot in the shadow tree of a host, with what is in it.
+    #[must_use]
+    pub fn assignments(&self, host: NodeId) -> Vec<(NodeId, Vec<NodeId>)> {
+        let mut out: Vec<(NodeId, Vec<NodeId>)> = Vec::new();
+        let Some(shadow) = self.shadow_of(host) else {
+            return out;
+        };
+        let mut by_name: HashMap<&str, usize> = HashMap::new();
+        for id in self.descendants(shadow.root).filter(|id| self.is_slot(*id)) {
+            // The first of a name has it.
+            by_name.entry(self.name_in(id, "name")).or_insert(out.len());
+            out.push((id, Vec::new()));
+        }
+        for c in self.child_ids(host) {
+            let Some(node) = self.get(c) else { continue };
+            if !node.is_element() && node.text().is_none() {
+                continue;
+            }
+            let slot = by_name.get(self.name_in(c, "slot"));
+            if let Some((_, all)) = slot.and_then(|at| out.get_mut(*at)) {
+                all.push(c);
+            }
+        }
+        out
+    }
+
+    /// Where an event goes on from a node: to the slot it is in, its parent, or the host of
+    /// the shadow root it is.
+    #[must_use]
+    pub fn parent_on_the_way(&self, id: NodeId) -> Option<NodeId> {
+        let parent = self.get(id)?.parent();
+        if !self.has_shadows() {
+            return parent;
+        }
+        self.slot_of(id).or(parent).or_else(|| self.host_of(id))
+    }
+
+    /// All of those, nearest first.
+    pub fn on_the_way(&self, id: NodeId) -> impl Iterator<Item = NodeId> {
+        let up = |id: &NodeId| self.parent_on_the_way(*id);
+        std::iter::successors(up(&id), up).take(self.slot_count())
+    }
+
     /// Turn the document into its flat tree.
     pub fn flatten(&mut self) -> Flat {
         let mut out = Flat::default();
@@ -290,28 +332,11 @@ impl Arena {
             out.hosts.insert(*root, *host);
             self.remember(&mut out, *host);
             self.remember(&mut out, *root);
-            let mut by_name: HashMap<&str, usize> = HashMap::new();
-            for id in self.descendants(*root).skip(1) {
-                out.within.insert(id, *root);
-                if self.is_slot(id) {
-                    let name = self.name_in(id, "name");
-                    // The first of a name has it.
-                    if !by_name.contains_key(name) {
-                        by_name.insert(name, filled.len());
-                        filled.push((id, Vec::new()));
-                    }
-                }
-            }
-            for c in self.child_ids(*host) {
-                let Some(node) = self.get(c) else { continue };
-                if !node.is_element() && node.text().is_none() {
-                    continue;
-                }
-                let slot = by_name.get(self.name_in(c, "slot"));
-                if let Some((slot, all)) = slot.and_then(|at| filled.get_mut(*at)) {
-                    all.push(c);
-                    out.slots.insert(c, *slot);
-                }
+            let inside = self.descendants(*root).skip(1);
+            out.within.extend(inside.map(|id| (id, *root)));
+            for (slot, all) in self.assignments(*host) {
+                out.slots.extend(all.iter().map(|c| (*c, slot)));
+                filled.push((slot, all));
             }
         }
         filled.retain(|f| !f.1.is_empty());

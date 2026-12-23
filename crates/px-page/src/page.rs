@@ -73,7 +73,7 @@ impl Document {
             let all = arena.descendants(arena.document());
             all.filter(|n| !live.contains(*n)).collect()
         };
-        let forms = Forms::read(&arena, &self.owners);
+        let forms = Forms::read_flat(&arena, &live, &self.owners);
         Copied {
             arena,
             flat,

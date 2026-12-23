@@ -42,6 +42,7 @@ mod observe;
 mod ports;
 mod range;
 mod scripts;
+mod shadow;
 mod sight;
 mod storage;
 mod style;
@@ -649,7 +650,7 @@ impl Page {
     /// The document a node is in or was made for.
     pub fn document_of(&self, id: NodeId) -> NodeId {
         let arena = self.arena.borrow();
-        let top = arena.ancestors(id).last().unwrap_or(id);
+        let top = arena.outermost_of(id);
         if self.others.contains_key(&top) {
             top
         } else {
@@ -660,14 +661,13 @@ impl Page {
     /// Whether a node is in a document.
     pub fn is_connected_node(&self, id: NodeId) -> bool {
         let arena = self.arena.borrow();
-        let top = arena.ancestors(id).last().unwrap_or(id);
+        let top = arena.outermost_of(id);
         top == arena.document() || self.others.contains_key(&top)
     }
 
-    /// Whether it is in the page's own document.
+    /// Whether it is in the page's own document, or in a shadow tree there.
     pub fn is_shown(&self, id: NodeId) -> bool {
-        let arena = self.arena.borrow();
-        arena.ancestors(id).last().unwrap_or(id) == arena.document()
+        self.arena.borrow().is_in_page(id)
     }
 
     fn later(&mut self, due: Due) {
@@ -685,6 +685,7 @@ impl Page {
         let node = arena.get(id)?;
         Some(match node.data() {
             NodeData::Document => "Document",
+            NodeData::Fragment if arena.host_of(id).is_some() => "ShadowRoot",
             NodeData::Fragment => "DocumentFragment",
             NodeData::Doctype { .. } => "DocumentType",
             NodeData::Text { .. } => "Text",

@@ -519,7 +519,7 @@ impl View {
                 return Vec::new();
             };
             let arena = doc.arena.borrow();
-            let all = std::iter::once(n).chain(arena.ancestors(n));
+            let all = std::iter::once(n).chain(arena.on_the_way(n));
             all.filter(|n| arena.get(*n).is_some_and(Node::is_element))
                 .collect()
         };
@@ -564,7 +564,7 @@ impl View {
         let up = self.under(point);
         let on = up.and_then(|up| {
             let arena = self.live.doc.as_ref()?.arena.borrow();
-            let around = |n: NodeId| std::iter::once(n).chain(arena.ancestors(n));
+            let around = |n: NodeId| std::iter::once(n).chain(arena.on_the_way(n));
             let mut over = around(up);
             over.find(|n| {
                 around(down).any(|d| d == *n) && arena.get(*n).is_some_and(Node::is_element)

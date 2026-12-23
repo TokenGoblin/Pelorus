@@ -178,6 +178,7 @@ impl Page {
             }
         }
         self.tell_of_attribute(id, name, old.as_ref());
+        self.slot_attribute_changed(id, name);
         self.record(
             id,
             Change::Attribute {
@@ -366,6 +367,22 @@ fn whole(n: f64) -> i32 {
 }
 
 impl host::ElementHost for Page {
+    fn attach_shadow(
+        &mut self,
+        this: H<Element>,
+        init: host::ShadowRootInit,
+    ) -> R<H<host::ShadowRoot>> {
+        self.hang_shadow(this, &init)
+    }
+
+    fn shadow_root(&mut self, this: H<Element>) -> R<Option<H<host::ShadowRoot>>> {
+        self.open_shadow(this)
+    }
+
+    fn assigned_slot(&mut self, this: H<Element>) -> R<Option<H<host::HTMLSlotElement>>> {
+        self.slot_of_element(this)
+    }
+
     fn namespace_uri(&mut self, this: H<Element>) -> R<Option<String>> {
         let id = self.node(this)?;
         let ns = self.look(id, |n| n.element_name().map(|e| e.ns.to_string()))?;

@@ -37,7 +37,8 @@ fn host(shadow: &str, light: &str) -> String {
 fn children_are_drawn_in_their_slots_and_nowhere_else() {
     let light = "<i style='background:#00f'></i><i slot=top style='background:#f00'></i>\
         <i slot=none style='background:#ff0'></i>";
-    let shadow = "<slot name=top></slot><p class=g></p><slot></slot><slot name=x><p class=r></p></slot>";
+    let shadow =
+        "<slot name=top></slot><p class=g></p><slot></slot><slot name=x><p class=r></p></slot>";
     assert_eq!(strips(&host(shadow, light)), "rgbr");
     assert_eq!(strips(&host("<p class=g></p>", light)), "g");
 }
@@ -46,7 +47,10 @@ fn children_are_drawn_in_their_slots_and_nowhere_else() {
 fn rules_stay_on_their_side() {
     // The page's `.g` does not reach in, and the shadow's `.r` does not reach out.
     let page = "<style>.g{background:#f00!important}</style><i class=r></i>";
-    assert_eq!(strips(&format!("{page}{}", host("<p class=g></p>", ""))), ".g");
+    assert_eq!(
+        strips(&format!("{page}{}", host("<p class=g></p>", ""))),
+        ".g"
+    );
     // What is in a slot is the page's, and takes what is inherited from the slot.
     let light = "<i class=g></i><i style='background:currentcolor'></i>";
     let shadow = "<div style='color:#00f'><slot></slot></div>";
@@ -63,7 +67,10 @@ fn a_tree_has_its_say_on_its_host_and_its_slots() {
     let page = "<style>#h{border-top-color:#00f}.a{background:#ff0}</style>";
     assert_eq!(strips(&format!("{page}{}", host(&sheet(css), light))), "by");
     let css = ":host(.on){background:#f00}:host(#h)>p{background:#00f}";
-    assert_eq!(strips(&host(&format!("<style>{css}</style><p></p>"), "")), "b");
+    assert_eq!(
+        strips(&host(&format!("<style>{css}</style><p></p>"), "")),
+        "b"
+    );
 }
 
 #[test]
@@ -77,7 +84,10 @@ fn a_part_can_be_reached_from_outside() {
 fn one_tree_can_be_in_another() {
     let inner = "<section><template shadowrootmode=closed><style>p{background:#f00;height:20px;margin:0}</style><p></p><slot></slot></template><slot></slot></section>";
     let light = "<i style='background:#00f'></i>";
-    assert_eq!(strips(&host(&format!("{inner}<p class=g></p>"), light)), "rbg");
+    assert_eq!(
+        strips(&host(&format!("{inner}<p class=g></p>"), light)),
+        "rbg"
+    );
 }
 
 #[test]

@@ -292,7 +292,8 @@ impl Page {
             return Default::default();
         };
         if let Some(root) = root {
-            let inside = root != target && self.arena.borrow().ancestors(target).any(|a| a == root);
+            let inside =
+                root != target && self.arena.borrow().on_the_way(target).any(|a| a == root);
             if !inside {
                 return (own, None);
             }
@@ -306,7 +307,7 @@ impl Page {
                 None => {
                     // Those in the root only: what cuts off the root cuts off nothing in it.
                     let arena = self.arena.borrow();
-                    let is_in = |c: &NodeId| arena.ancestors(*c).any(|a| a == r);
+                    let is_in = |c: &NodeId| arena.on_the_way(*c).any(|a| a == r);
                     cuts.iter().take_while(|c| is_in(c)).count()
                 }
             },
@@ -437,7 +438,7 @@ impl Page {
                 if self.measure(node).size(of) == last {
                     continue;
                 }
-                let deep = self.arena.borrow().ancestors(node).count() + 1;
+                let deep = self.arena.borrow().on_the_way(node).count() + 1;
                 if deep > past {
                     any = true;
                     highest = highest.min(deep);
@@ -462,7 +463,7 @@ impl Page {
         let mut out = Vec::new();
         for w in &mut targets {
             let now = self.measure(w.node);
-            let deep = self.arena.borrow().ancestors(w.node).count() + 1;
+            let deep = self.arena.borrow().on_the_way(w.node).count() + 1;
             if now.size(w.of) == w.last || deep <= past {
                 continue;
             }

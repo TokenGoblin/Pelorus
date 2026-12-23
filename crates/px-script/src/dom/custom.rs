@@ -137,10 +137,7 @@ impl Page {
     fn all_in(&self, top: NodeId) -> Vec<NodeId> {
         let arena = self.arena.borrow();
         let dashed = |id: &NodeId| arena.get(*id).and_then(name_of_element).is_some();
-        let all = std::iter::once(top).chain(arena.descendants(top));
-        let mut all: Vec<NodeId> = all.filter(dashed).collect();
-        all.dedup();
-        all
+        arena.with_shadows(top).filter(dashed).collect()
     }
 
     /// The same for everything from this node on.
@@ -403,7 +400,11 @@ pub(super) fn define(
     if let Some((_, resolve)) = waiting
         && let Some(f) = boa::kept_value(ctx, resolve)?.as_object()
     {
-        f.call(&JsValue::undefined(), &[constructor.clone()], ctx)?;
+        f.call(
+            &JsValue::undefined(),
+            std::slice::from_ref(constructor),
+            ctx,
+        )?;
     }
     Ok(())
 }

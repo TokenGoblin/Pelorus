@@ -392,7 +392,7 @@ impl host::DocumentHost for Page {
         if id != self.document_node() {
             return Ok(None);
         }
-        let focused = self.outside.focused().filter(|f| self.is_shown(*f));
+        let focused = self.focused_in(id);
         Ok(focused
             .or_else(|| self.body_of(id))
             .or_else(|| self.first_element(id))
@@ -562,11 +562,13 @@ impl host::DocumentHost for Page {
         if self.node(this)? != self.document_node() {
             return Ok(None);
         }
-        let sight = self.outside.sight();
-        if x < 0.0 || y < 0.0 || x > sight.width || y > sight.height {
+        let id = self.document_node();
+        if !self.is_in_sight(x, y) {
             return Ok(None);
         }
-        Ok(self.outside.at_point(x, y).or_else(|| self.root()).map(on))
+        let seen = self.outside.at_point(x, y);
+        let seen = seen.map(|n| self.retarget(n, id));
+        Ok(seen.or_else(|| self.root()).map(on))
     }
 
     fn write(&mut self, _: H<Document>, text: Vec<String>) -> R<()> {

@@ -74,6 +74,7 @@ const INTERFACES: &[(&str, &str)] = &[
     ("q", "HTMLQuoteElement"),
     ("script", "HTMLScriptElement"),
     ("select", "HTMLSelectElement"),
+    ("slot", "HTMLSlotElement"),
     ("source", "HTMLSourceElement"),
     ("span", "HTMLSpanElement"),
     ("style", "HTMLStyleElement"),
@@ -539,7 +540,7 @@ fn doer(p: &Page, at: NodeId) -> Option<NodeId> {
             _ => false,
         })
     };
-    std::iter::once(at).chain(arena.ancestors(at)).find(does)
+    std::iter::once(at).chain(arena.on_the_way(at)).find(does)
 }
 
 /// Send a click on its way, and turn a box or a button that can be on or off. Returns the
@@ -666,11 +667,17 @@ pub(crate) fn focus(
             return Ok(());
         }
         let old = p.outside.focused();
-        let new = to.then_some(id);
-        if old == new || (!to && old != Some(id)) || !p.outside.focus(new) {
+        if to {
+            let all = p.takes_focus_for(id, old);
+            let Some(new) = all.into_iter().find(|n| p.outside.focus(Some(*n))) else {
+                return Ok(());
+            };
+            (old, Some(new))
+        } else if old == Some(id) && p.outside.focus(None) {
+            (old, None)
+        } else {
             return Ok(());
         }
-        (old, new)
     };
     tell_focus(ctx, page, old, new)
 }

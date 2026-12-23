@@ -64,6 +64,24 @@ impl Event {
         }
     }
 
+    /// What else the event has to do with (`relatedTarget`).
+    fn related(&self) -> Option<NodeId> {
+        let found = self.members.iter().find(|m| m.0 == "relatedTarget")?;
+        let rt::ScriptValue::Platform(index, generation, _) = found.1 else {
+            return None;
+        };
+        (Kind::of(index)? == Kind::Node).then(|| super::node_id(index, generation))?
+    }
+
+    fn set_related(&mut self, to: Option<NodeId>) {
+        let found = self.members.iter_mut().find(|m| m.0 == "relatedTarget");
+        let Some((_, value)) = found else { return };
+        *value = match to {
+            Some(id) => value_of(&Member::Node(id)),
+            None => rt::ScriptValue::Null,
+        };
+    }
+
     fn cancel(&mut self) {
         if self.cancelable && !self.passive {
             self.canceled = true;
@@ -171,6 +189,18 @@ pub(crate) struct Listening {
     reporting: bool,
 }
 
+/// The interfaces of what a reader does, which is told out of a shadow tree too.
+const OF_THE_READER: &[&str] = &[
+    "CompositionEvent",
+    "FocusEvent",
+    "InputEvent",
+    "KeyboardEvent",
+    "MouseEvent",
+    "PointerEvent",
+    "UIEvent",
+    "WheelEvent",
+];
+
 /// Event handlers of `<body>` that are the window's (HTML, "`body` element").
 const OF_THE_WINDOW: &[&str] = &[
     "blur",
@@ -261,24 +291,6 @@ impl Page {
         self.is_html(id, "body") || self.is_html(id, "frameset")
     }
 
-    /// The way an event takes from here to the window, innermost first.
-    fn path_from(&self, at: Key, kind: &str) -> Vec<Key> {
-        let mut path = vec![at];
-        let Ok(id) = self.node::<EventTarget>(rt::Handle::new(at.0, at.1)) else {
-            return path;
-        };
-        let arena = self.arena.borrow();
-        let mut top = id;
-        for up in arena.ancestors(id).filter(|a| *a != id) {
-            path.push(key::<EventTarget>(on(up)));
-            top = up;
-        }
-        if top == arena.document() && kind != "load" {
-            path.push(key::<EventTarget>(Kind::Window.only()));
-        }
-        path
-    }
-
     /// Where a handler that is set on `at` belongs: some of the body's are the window's.
     pub fn home(&self, at: Key, event: &str) -> Key {
         if OF_THE_WINDOW.contains(&event) && self.is_body(at) {
@@ -330,9 +342,9 @@ impl Page {
 
     /// Whether anybody would hear an event.
     pub fn heard(&self, at: Key, kind: &str) -> bool {
-        self.path_from(at, kind)
+        self.path_from(at, kind, true, None)
             .into_iter()
-            .any(|k| !self.listeners(k, kind).is_empty())
+            .any(|k| !self.listeners(k.at, kind).is_empty())
     }
 }
 
@@ -487,7 +499,7 @@ pub(crate) fn make(page: &Rc<RefCell<Page>>, fired: &Fired) -> Key {
     event.trusted = true;
     event.bubbles = fired.bubbles;
     event.cancelable = fired.cancelable;
-    event.composed = fired.interface.ends_with("Event") && fired.interface.len() > 5;
+    event.composed = OF_THE_READER.contains(&fired.interface) && fired.kind != "scroll";
     p.things.add(Thing::Event(Box::new(event)))
 }
 
@@ -528,37 +540,49 @@ pub(crate) fn dispatch(
     let path = {
         let mut p = page.borrow_mut();
         let kind = p.event(handle).map(|e| e.kind.clone()).unwrap_or_default();
-        let path = p.path_from(at, &kind);
+        let composed = p.event(handle).is_ok_and(|e| e.composed);
+        let related = p.event(handle).ok().and_then(|e| e.related());
+        let path = p.path_from(at, &kind, composed, related);
         if let Ok(e) = p.event(handle) {
             e.dispatching = true;
             e.target = Some(at);
-            e.path.clone_from(&path);
+            e.path = path.iter().map(|s| s.at).collect();
         }
         path
     };
     let bubbles = page.borrow_mut().event(handle).is_ok_and(|e| e.bubbles);
-    let way_down = path.iter().skip(1).rev().map(|k| (*k, true));
-    let there = [(at, true), (at, false)];
-    let way_up = path.iter().skip(1).filter(|_| bubbles).map(|k| (*k, false));
-    for (here, capture) in way_down.chain(there).chain(way_up) {
-        if page.borrow_mut().event(handle).is_ok_and(|e| e.stop) {
-            break;
+    let way_down = path.iter().rev().map(|s| (*s, true));
+    let way_up = path.iter().filter(|s| bubbles || s.is_target());
+    for (step, capture) in way_down.chain(way_up.map(|s| (*s, false))) {
+        if let Ok(e) = page.borrow_mut().event(handle) {
+            if e.stop {
+                break;
+            }
+            e.target = Some(step.target);
+            e.set_related(step.related);
         }
         invoke(
             ctx,
             page,
-            here,
+            step.at,
             handle,
             &object,
             capture,
-            here == at,
+            step.is_target(),
             from_script,
         )?;
     }
     let mut p = page.borrow_mut();
+    // Whoever still has the event is told of nothing in a shadow tree.
+    let last = path.last().map(|s| s.target);
+    let inside = last.is_some_and(|t| p.is_under_shadow(t));
     let Ok(e) = p.event(handle) else {
         return Ok(true);
     };
+    if inside {
+        e.target = None;
+        e.set_related(None);
+    }
     e.dispatching = false;
     e.phase = host::Event::NONE;
     e.current = None;
@@ -1038,7 +1062,9 @@ impl host::EventHost for Page {
     }
 
     fn composed_path(&mut self, this: H<host::Event>) -> R<Vec<H<EventTarget>>> {
-        let path = &self.event(this)?.path;
+        let e = self.event(this)?;
+        let (mut path, current) = (e.path.clone(), e.current);
+        path.retain(|k| !self.is_hidden_from(*k, current));
         Ok(path.iter().map(|k| rt::Handle::new(k.0, k.1)).collect())
     }
 

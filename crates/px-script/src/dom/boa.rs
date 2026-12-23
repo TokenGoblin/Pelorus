@@ -1667,6 +1667,7 @@ pub static INTERFACES: &[Interface] = &[
     Interface { name: "PointerEvent", chain: &["PointerEvent", "MouseEvent", "UIEvent", "Event"] },
     Interface { name: "ProcessingInstruction", chain: &["ProcessingInstruction", "CharacterData", "Node", "EventTarget"] },
     Interface { name: "SVGElement", chain: &["SVGElement", "Element", "Node", "EventTarget"] },
+    Interface { name: "ShadowRoot", chain: &["ShadowRoot", "DocumentFragment", "Node", "EventTarget"] },
     Interface { name: "Text", chain: &["Text", "CharacterData", "Node", "EventTarget"] },
     Interface { name: "WheelEvent", chain: &["WheelEvent", "MouseEvent", "UIEvent", "Event"] },
     Interface { name: "XMLDocument", chain: &["XMLDocument", "Document", "Node", "EventTarget"] },
@@ -1719,6 +1720,7 @@ pub static INTERFACES: &[Interface] = &[
     Interface { name: "HTMLQuoteElement", chain: &["HTMLQuoteElement", "HTMLElement", "Element", "Node", "EventTarget"] },
     Interface { name: "HTMLScriptElement", chain: &["HTMLScriptElement", "HTMLElement", "Element", "Node", "EventTarget"] },
     Interface { name: "HTMLSelectElement", chain: &["HTMLSelectElement", "HTMLElement", "Element", "Node", "EventTarget"] },
+    Interface { name: "HTMLSlotElement", chain: &["HTMLSlotElement", "HTMLElement", "Element", "Node", "EventTarget"] },
     Interface { name: "HTMLSourceElement", chain: &["HTMLSourceElement", "HTMLElement", "Element", "Node", "EventTarget"] },
     Interface { name: "HTMLSpanElement", chain: &["HTMLSpanElement", "HTMLElement", "Element", "Node", "EventTarget"] },
     Interface { name: "HTMLStyleElement", chain: &["HTMLStyleElement", "HTMLElement", "Element", "Node", "EventTarget"] },
@@ -1747,7 +1749,7 @@ pub static UNSUPPORTED: &[&str] = &[
 
 /// Everything the glue needs from the embedder: all the host traits, what
 /// runs script, and the questions a handle cannot answer for itself.
-pub trait ScriptHost: AbortControllerHost + AbstractRangeHost + BlobHost + CSSHost + CSSStyleDeclarationHost + CryptoHost + CustomElementRegistryHost + DOMImplementationHost + DOMParserHost + DOMRectListHost + DOMRectReadOnlyHost + DOMStringMapHost + DOMTokenListHost + EventHost + EventTargetHost + FormDataHost + HTMLCollectionHost + HeadersHost + HistoryHost + IdleDeadlineHost + IntersectionObserverHost + IntersectionObserverEntryHost + LocationHost + MessageChannelHost + MutationObserverHost + MutationRecordHost + NamedNodeMapHost + NavigatorHost + NodeIteratorHost + NodeListHost + RequestHost + ResizeObserverHost + ResizeObserverEntryHost + ResizeObserverSizeHost + ResponseHost + ScreenHost + StorageHost + TextDecoderHost + TextEncoderHost + TreeWalkerHost + URLHost + URLSearchParamsHost + XMLSerializerHost + AbortSignalHost + BeforeUnloadEventHost + CustomEventHost + DOMRectHost + ErrorEventHost + FileHost + FileReaderHost + HTMLFormControlsCollectionHost + HTMLOptionsCollectionHost + HashChangeEventHost + MediaQueryListHost + MediaQueryListEventHost + MessageEventHost + MessagePortHost + NodeHost + NodeRangeHost + PageTransitionEventHost + PopStateEventHost + ProgressEventHost + PromiseRejectionEventHost + RadioNodeListHost + StorageEventHost + SubmitEventHost + UIEventHost + WindowHost + XMLHttpRequestEventTargetHost + AttrHost + CharacterDataHost + CompositionEventHost + DocumentHost + DocumentFragmentHost + DocumentTypeHost + ElementHost + FocusEventHost + InputEventHost + KeyboardEventHost + MouseEventHost + RangeHost + XMLHttpRequestHost + XMLHttpRequestUploadHost + CommentHost + HTMLElementHost + MathMLElementHost + PointerEventHost + ProcessingInstructionHost + SVGElementHost + TextHost + WheelEventHost + XMLDocumentHost + CDATASectionHost + HTMLAnchorElementHost + HTMLAreaElementHost + HTMLBRElementHost + HTMLBaseElementHost + HTMLBodyElementHost + HTMLButtonElementHost + HTMLCanvasElementHost + HTMLDListElementHost + HTMLDataElementHost + HTMLDataListElementHost + HTMLDetailsElementHost + HTMLDialogElementHost + HTMLDirectoryElementHost + HTMLDivElementHost + HTMLEmbedElementHost + HTMLFieldSetElementHost + HTMLFontElementHost + HTMLFormElementHost + HTMLHRElementHost + HTMLHeadElementHost + HTMLHeadingElementHost + HTMLHtmlElementHost + HTMLIFrameElementHost + HTMLImageElementHost + HTMLInputElementHost + HTMLLIElementHost + HTMLLabelElementHost + HTMLLegendElementHost + HTMLLinkElementHost + HTMLMapElementHost + HTMLMediaElementHost + HTMLMenuElementHost + HTMLMetaElementHost + HTMLMeterElementHost + HTMLModElementHost + HTMLOListElementHost + HTMLObjectElementHost + HTMLOptGroupElementHost + HTMLOptionElementHost + HTMLOutputElementHost + HTMLParagraphElementHost + HTMLParamElementHost + HTMLPictureElementHost + HTMLPreElementHost + HTMLProgressElementHost + HTMLQuoteElementHost + HTMLScriptElementHost + HTMLSelectElementHost + HTMLSourceElementHost + HTMLSpanElementHost + HTMLStyleElementHost + HTMLTableCaptionElementHost + HTMLTableCellElementHost + HTMLTableColElementHost + HTMLTableElementHost + HTMLTableRowElementHost + HTMLTableSectionElementHost + HTMLTemplateElementHost + HTMLTextAreaElementHost + HTMLTimeElementHost + HTMLTitleElementHost + HTMLUListElementHost + HTMLUnknownElementHost + HTMLAudioElementHost + HTMLVideoElementHost + AudioHost + ImageHost + OptionHost + Sized + 'static {
+pub trait ScriptHost: AbortControllerHost + AbstractRangeHost + BlobHost + CSSHost + CSSStyleDeclarationHost + CryptoHost + CustomElementRegistryHost + DOMImplementationHost + DOMParserHost + DOMRectListHost + DOMRectReadOnlyHost + DOMStringMapHost + DOMTokenListHost + EventHost + EventTargetHost + FormDataHost + HTMLCollectionHost + HeadersHost + HistoryHost + IdleDeadlineHost + IntersectionObserverHost + IntersectionObserverEntryHost + LocationHost + MessageChannelHost + MutationObserverHost + MutationRecordHost + NamedNodeMapHost + NavigatorHost + NodeIteratorHost + NodeListHost + RequestHost + ResizeObserverHost + ResizeObserverEntryHost + ResizeObserverSizeHost + ResponseHost + ScreenHost + StorageHost + TextDecoderHost + TextEncoderHost + TreeWalkerHost + URLHost + URLSearchParamsHost + XMLSerializerHost + AbortSignalHost + BeforeUnloadEventHost + CustomEventHost + DOMRectHost + ErrorEventHost + FileHost + FileReaderHost + HTMLFormControlsCollectionHost + HTMLOptionsCollectionHost + HashChangeEventHost + MediaQueryListHost + MediaQueryListEventHost + MessageEventHost + MessagePortHost + NodeHost + NodeRangeHost + PageTransitionEventHost + PopStateEventHost + ProgressEventHost + PromiseRejectionEventHost + RadioNodeListHost + StorageEventHost + SubmitEventHost + UIEventHost + WindowHost + XMLHttpRequestEventTargetHost + AttrHost + CharacterDataHost + CompositionEventHost + DocumentHost + DocumentFragmentHost + DocumentTypeHost + ElementHost + FocusEventHost + InputEventHost + KeyboardEventHost + MouseEventHost + RangeHost + XMLHttpRequestHost + XMLHttpRequestUploadHost + CommentHost + HTMLElementHost + MathMLElementHost + PointerEventHost + ProcessingInstructionHost + SVGElementHost + ShadowRootHost + TextHost + WheelEventHost + XMLDocumentHost + CDATASectionHost + HTMLAnchorElementHost + HTMLAreaElementHost + HTMLBRElementHost + HTMLBaseElementHost + HTMLBodyElementHost + HTMLButtonElementHost + HTMLCanvasElementHost + HTMLDListElementHost + HTMLDataElementHost + HTMLDataListElementHost + HTMLDetailsElementHost + HTMLDialogElementHost + HTMLDirectoryElementHost + HTMLDivElementHost + HTMLEmbedElementHost + HTMLFieldSetElementHost + HTMLFontElementHost + HTMLFormElementHost + HTMLHRElementHost + HTMLHeadElementHost + HTMLHeadingElementHost + HTMLHtmlElementHost + HTMLIFrameElementHost + HTMLImageElementHost + HTMLInputElementHost + HTMLLIElementHost + HTMLLabelElementHost + HTMLLegendElementHost + HTMLLinkElementHost + HTMLMapElementHost + HTMLMediaElementHost + HTMLMenuElementHost + HTMLMetaElementHost + HTMLMeterElementHost + HTMLModElementHost + HTMLOListElementHost + HTMLObjectElementHost + HTMLOptGroupElementHost + HTMLOptionElementHost + HTMLOutputElementHost + HTMLParagraphElementHost + HTMLParamElementHost + HTMLPictureElementHost + HTMLPreElementHost + HTMLProgressElementHost + HTMLQuoteElementHost + HTMLScriptElementHost + HTMLSelectElementHost + HTMLSlotElementHost + HTMLSourceElementHost + HTMLSpanElementHost + HTMLStyleElementHost + HTMLTableCaptionElementHost + HTMLTableCellElementHost + HTMLTableColElementHost + HTMLTableElementHost + HTMLTableRowElementHost + HTMLTableSectionElementHost + HTMLTemplateElementHost + HTMLTextAreaElementHost + HTMLTimeElementHost + HTMLTitleElementHost + HTMLUListElementHost + HTMLUnknownElementHost + HTMLAudioElementHost + HTMLVideoElementHost + AudioHost + ImageHost + OptionHost + Sized + 'static {
     /// The most derived interface of the object `index`/`generation`, when it
     /// is more specific than the static type of the place it was returned
     /// from (a `Node` that is an `Element`). It must name `static_interface`
@@ -2106,6 +2108,16 @@ fn dict_elementcreationoptions<H: ScriptHost>(ctx: &mut Context, v: &JsValue) ->
     })
 }
 #[allow(dead_code)]
+fn dict_shadowrootinit<H: ScriptHost>(ctx: &mut Context, v: &JsValue) -> JsResult<ShadowRootInit> {
+    must_be_dictionary(v)?;
+    let m1 = { let m = member(ctx, v, "delegatesFocus")?; if m.is_undefined() { false } else { (&m).to_boolean() } };
+    let m0 = { let m = member(ctx, v, "mode")?; if m.is_undefined() { return Err(type_error("ShadowRootInit.mode is required")) } else { ShadowRootMode::from_idl_str(&conv_string((&m), ctx, false)?).ok_or_else(|| type_error("not a valid ShadowRootMode value"))? } };
+    Ok(ShadowRootInit {
+        mode: m0,
+        delegates_focus: m1,
+    })
+}
+#[allow(dead_code)]
 fn dict_textdecoderoptions<H: ScriptHost>(ctx: &mut Context, v: &JsValue) -> JsResult<TextDecoderOptions> {
     must_be_dictionary(v)?;
     let m0 = { let m = member(ctx, v, "fatal")?; if m.is_undefined() { false } else { (&m).to_boolean() } };
@@ -2211,6 +2223,14 @@ fn dict_submiteventinit<H: ScriptHost>(ctx: &mut Context, v: &JsValue) -> JsResu
 fn members_submiteventinit(d: SubmitEventInit, out: &mut ::std::vec::Vec<(&'static str, rt::ScriptValue)>) {
     members_eventinit(d.parent, out);
     let x = d.submitter; out.push(("submitter", match x { None => rt::ScriptValue::Null, Some(y) => rt::ScriptValue::Platform(y.index(), y.generation(), HTMLElement::NAME) }));
+}
+#[allow(dead_code)]
+fn dict_assignednodesoptions<H: ScriptHost>(ctx: &mut Context, v: &JsValue) -> JsResult<AssignedNodesOptions> {
+    must_be_dictionary(v)?;
+    let m0 = { let m = member(ctx, v, "flatten")?; if m.is_undefined() { false } else { (&m).to_boolean() } };
+    Ok(AssignedNodesOptions {
+        flatten: m0,
+    })
 }
 #[allow(dead_code)]
 fn dict_focusoptions<H: ScriptHost>(ctx: &mut Context, v: &JsValue) -> JsResult<FocusOptions> {
@@ -7977,6 +7997,13 @@ fn element_get_attributes<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: 
     let r = wrap::<H, _>(ctx, NamedNodeMap::NAME, r)?;
     Ok(r)
 }
+fn element_get_shadowroot<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, Element>(ctx, this, Element::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as ElementHost>::shadow_root(h, this))?;
+    let r = match r { None => JsValue::null(), Some(x0) => wrap::<H, _>(ctx, ShadowRoot::NAME, x0)? };
+    Ok(r)
+}
 fn element_get_scrolltop<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     let _ = args;
     let this = this_handle::<H, Element>(ctx, this, Element::NAME)?;
@@ -8123,6 +8150,13 @@ fn element_get_nextelementsibling<H: ScriptHost>(this: &JsValue, args: &[JsValue
     let this = this_handle::<H, Element>(ctx, this, Element::NAME)?;
     let r = with_host::<H, _>(ctx, |h| <H as ElementHost>::next_element_sibling(h, this))?;
     let r = match r { None => JsValue::null(), Some(x0) => wrap::<H, _>(ctx, Element::NAME, x0)? };
+    Ok(r)
+}
+fn element_get_assignedslot<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, Element>(ctx, this, Element::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as ElementHost>::assigned_slot(h, this))?;
+    let r = match r { None => JsValue::null(), Some(x0) => wrap::<H, _>(ctx, HTMLSlotElement::NAME, x0)? };
     Ok(r)
 }
 fn element_hasattributes<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
@@ -8272,6 +8306,15 @@ fn element_removeattributenode<H: ScriptHost>(this: &JsValue, args: &[JsValue], 
     let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; arg_handle::<H, Attr>(ctx, v, Attr::NAME)? };
     let r = with_host::<H, _>(ctx, |h| <H as ElementHost>::remove_attribute_node(h, this, a0))?;
     let r = wrap::<H, _>(ctx, Attr::NAME, r)?;
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn element_attachshadow<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, Element>(ctx, this, Element::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; dict_shadowrootinit::<H>(ctx, v)? };
+    let r = with_host::<H, _>(ctx, |h| <H as ElementHost>::attach_shadow(h, this, a0))?;
+    let r = wrap::<H, _>(ctx, ShadowRoot::NAME, r)?;
     settle::<H>(ctx)?;
     Ok(r)
 }
@@ -9634,6 +9677,60 @@ fn svgelement_blur<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Co
     settle::<H>(ctx)?;
     Ok(r)
 }
+fn shadowroot_get_mode<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, ShadowRoot>(ctx, this, ShadowRoot::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as ShadowRootHost>::mode(h, this))?;
+    let r = JsValue::from(JsString::from(r.as_idl_str()));
+    Ok(r)
+}
+fn shadowroot_get_delegatesfocus<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, ShadowRoot>(ctx, this, ShadowRoot::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as ShadowRootHost>::delegates_focus(h, this))?;
+    let r = JsValue::from(r);
+    Ok(r)
+}
+fn shadowroot_get_host<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, ShadowRoot>(ctx, this, ShadowRoot::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as ShadowRootHost>::host(h, this))?;
+    let r = wrap::<H, _>(ctx, Element::NAME, r)?;
+    Ok(r)
+}
+fn shadowroot_get_innerhtml<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, ShadowRoot>(ctx, this, ShadowRoot::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as ShadowRootHost>::inner_html(h, this))?;
+    let r = JsValue::from(JsString::from(r.as_str()));
+    Ok(r)
+}
+fn shadowroot_set_innerhtml<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, ShadowRoot>(ctx, this, ShadowRoot::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_string(v, ctx, true)? };
+    let r = with_host::<H, _>(ctx, |h| <H as ShadowRootHost>::set_inner_html(h, this, a0))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn shadowroot_get_activeelement<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, ShadowRoot>(ctx, this, ShadowRoot::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as ShadowRootHost>::active_element(h, this))?;
+    let r = match r { None => JsValue::null(), Some(x0) => wrap::<H, _>(ctx, Element::NAME, x0)? };
+    Ok(r)
+}
+fn shadowroot_elementfrompoint<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 2 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, ShadowRoot>(ctx, this, ShadowRoot::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, true, false)? };
+    let a1 = { let v = args.get(1).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, true, false)? };
+    let r = with_host::<H, _>(ctx, |h| <H as ShadowRootHost>::element_from_point(h, this, a0, a1))?;
+    let r = match r { None => JsValue::null(), Some(x0) => wrap::<H, _>(ctx, Element::NAME, x0)? };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
 fn text_construct<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     must_be_new(this)?;
     let a0 = match args.get(0) { Some(v) if !v.is_undefined() => conv_string(v, ctx, false)?, _ => ::std::string::String::from("") };
@@ -9647,6 +9744,13 @@ fn text_get_wholetext<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut
     let this = this_handle::<H, Text>(ctx, this, Text::NAME)?;
     let r = with_host::<H, _>(ctx, |h| <H as TextHost>::whole_text(h, this))?;
     let r = JsValue::from(JsString::from(r.as_str()));
+    Ok(r)
+}
+fn text_get_assignedslot<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, Text>(ctx, this, Text::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as TextHost>::assigned_slot(h, this))?;
+    let r = match r { None => JsValue::null(), Some(x0) => wrap::<H, _>(ctx, HTMLSlotElement::NAME, x0)? };
     Ok(r)
 }
 fn text_splittext<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
@@ -11384,6 +11488,27 @@ fn htmlselectelement_remove<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx
     let a0 = match args.get(0) { Some(v) if !v.is_undefined() => Some(conv_int(v, ctx, 32, true, ConvMode::Wrap)? as i32), _ => None };
     let r = with_host::<H, _>(ctx, |h| <H as HTMLSelectElementHost>::remove(h, this, a0))?;
     let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn htmlslotelement_construct<H: ScriptHost>(this: &JsValue, _args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    must_be_new(this)?;
+    let host = host_of::<H>(ctx)?;
+    H::html_constructor(ctx, &host, this, HTMLSlotElement::NAME)
+}
+fn htmlslotelement_assignednodes<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let this = this_handle::<H, HTMLSlotElement>(ctx, this, HTMLSlotElement::NAME)?;
+    let a0 = match args.get(0) { Some(v) if !v.is_undefined() => dict_assignednodesoptions::<H>(ctx, v)?, _ => ::std::default::Default::default() };
+    let r = with_host::<H, _>(ctx, |h| <H as HTMLSlotElementHost>::assigned_nodes(h, this, a0))?;
+    let r = { let mut items = ::std::vec::Vec::new(); for x0 in r { items.push(wrap::<H, _>(ctx, Node::NAME, x0)?); } JsValue::from(JsArray::from_iter(items, ctx)) };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn htmlslotelement_assignedelements<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let this = this_handle::<H, HTMLSlotElement>(ctx, this, HTMLSlotElement::NAME)?;
+    let a0 = match args.get(0) { Some(v) if !v.is_undefined() => dict_assignednodesoptions::<H>(ctx, v)?, _ => ::std::default::Default::default() };
+    let r = with_host::<H, _>(ctx, |h| <H as HTMLSlotElementHost>::assigned_elements(h, this, a0))?;
+    let r = { let mut items = ::std::vec::Vec::new(); for x0 in r { items.push(wrap::<H, _>(ctx, Element::NAME, x0)?); } JsValue::from(JsArray::from_iter(items, ctx)) };
     settle::<H>(ctx)?;
     Ok(r)
 }
@@ -13195,6 +13320,7 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     def_forward(ctx, &o_element, "classList", "value")?;
     def_accessor(ctx, &o_element, "slot", Some(native(element_get_slot::<H>)), Some(native(element_set_slot::<H>)))?;
     def_accessor(ctx, &o_element, "attributes", Some(native(element_get_attributes::<H>)), None)?;
+    def_accessor(ctx, &o_element, "shadowRoot", Some(native(element_get_shadowroot::<H>)), None)?;
     def_accessor(ctx, &o_element, "scrollTop", Some(native(element_get_scrolltop::<H>)), Some(native(element_set_scrolltop::<H>)))?;
     def_accessor(ctx, &o_element, "scrollLeft", Some(native(element_get_scrollleft::<H>)), Some(native(element_set_scrollleft::<H>)))?;
     def_accessor(ctx, &o_element, "scrollWidth", Some(native(element_get_scrollwidth::<H>)), None)?;
@@ -13211,6 +13337,7 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     def_accessor(ctx, &o_element, "childElementCount", Some(native(element_get_childelementcount::<H>)), None)?;
     def_accessor(ctx, &o_element, "previousElementSibling", Some(native(element_get_previouselementsibling::<H>)), None)?;
     def_accessor(ctx, &o_element, "nextElementSibling", Some(native(element_get_nextelementsibling::<H>)), None)?;
+    def_accessor(ctx, &o_element, "assignedSlot", Some(native(element_get_assignedslot::<H>)), None)?;
     def_method(ctx, &o_element, "hasAttributes", element_hasattributes::<H>, 0)?;
     def_method(ctx, &o_element, "getAttributeNames", element_getattributenames::<H>, 0)?;
     def_method(ctx, &o_element, "getAttribute", element_getattribute::<H>, 1)?;
@@ -13227,6 +13354,7 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     def_method(ctx, &o_element, "setAttributeNode", element_setattributenode::<H>, 1)?;
     def_method(ctx, &o_element, "setAttributeNodeNS", element_setattributenodens::<H>, 1)?;
     def_method(ctx, &o_element, "removeAttributeNode", element_removeattributenode::<H>, 1)?;
+    def_method(ctx, &o_element, "attachShadow", element_attachshadow::<H>, 1)?;
     def_method(ctx, &o_element, "closest", element_closest::<H>, 1)?;
     def_method(ctx, &o_element, "matches", element_matches::<H>, 1)?;
     def_method(ctx, &o_element, "webkitMatchesSelector", element_webkitmatchesselector::<H>, 1)?;
@@ -13754,12 +13882,26 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     def_method(ctx, &o_svgelement, "focus", svgelement_focus::<H>, 0)?;
     def_method(ctx, &o_svgelement, "blur", svgelement_blur::<H>, 0)?;
     ctx.register_global_property(js_string!("SVGElement"), o_svgelement_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
+    // ShadowRoot
+    let o_shadowroot = make_proto(ctx, "ShadowRoot", protos.get("DocumentFragment").cloned())?;
+    let o_shadowroot_ctor = make_constructor(ctx, "ShadowRoot", illegal_constructor, 0, &o_shadowroot, ctors.get("DocumentFragment").cloned())?;
+    protos.insert(ShadowRoot::NAME, o_shadowroot.clone());
+    ctors.insert(ShadowRoot::NAME, o_shadowroot_ctor.clone());
+    def_accessor(ctx, &o_shadowroot, "mode", Some(native(shadowroot_get_mode::<H>)), None)?;
+    def_accessor(ctx, &o_shadowroot, "delegatesFocus", Some(native(shadowroot_get_delegatesfocus::<H>)), None)?;
+    def_accessor(ctx, &o_shadowroot, "host", Some(native(shadowroot_get_host::<H>)), None)?;
+    def_handler::<H>(ctx, &o_shadowroot, ShadowRoot::NAME, "onslotchange", "slotchange")?;
+    def_accessor(ctx, &o_shadowroot, "innerHTML", Some(native(shadowroot_get_innerhtml::<H>)), Some(native(shadowroot_set_innerhtml::<H>)))?;
+    def_accessor(ctx, &o_shadowroot, "activeElement", Some(native(shadowroot_get_activeelement::<H>)), None)?;
+    def_method(ctx, &o_shadowroot, "elementFromPoint", shadowroot_elementfrompoint::<H>, 2)?;
+    ctx.register_global_property(js_string!("ShadowRoot"), o_shadowroot_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
     // Text
     let o_text = make_proto(ctx, "Text", protos.get("CharacterData").cloned())?;
     let o_text_ctor = make_constructor(ctx, "Text", text_construct::<H>, 0, &o_text, ctors.get("CharacterData").cloned())?;
     protos.insert(Text::NAME, o_text.clone());
     ctors.insert(Text::NAME, o_text_ctor.clone());
     def_accessor(ctx, &o_text, "wholeText", Some(native(text_get_wholetext::<H>)), None)?;
+    def_accessor(ctx, &o_text, "assignedSlot", Some(native(text_get_assignedslot::<H>)), None)?;
     def_method(ctx, &o_text, "splitText", text_splittext::<H>, 1)?;
     ctx.register_global_property(js_string!("Text"), o_text_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
     // WheelEvent
@@ -14453,6 +14595,15 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     def_method(ctx, &o_htmlselectelement, "remove", htmlselectelement_remove::<H>, 0)?;
     def_array_methods(ctx, &o_htmlselectelement, &["@@iterator"])?;
     ctx.register_global_property(js_string!("HTMLSelectElement"), o_htmlselectelement_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
+    // HTMLSlotElement
+    let o_htmlslotelement = make_proto(ctx, "HTMLSlotElement", protos.get("HTMLElement").cloned())?;
+    let o_htmlslotelement_ctor = make_constructor(ctx, "HTMLSlotElement", htmlslotelement_construct::<H>, 0, &o_htmlslotelement, ctors.get("HTMLElement").cloned())?;
+    protos.insert(HTMLSlotElement::NAME, o_htmlslotelement.clone());
+    ctors.insert(HTMLSlotElement::NAME, o_htmlslotelement_ctor.clone());
+    def_mirror::<H>(ctx, &o_htmlslotelement, HTMLSlotElement::NAME, "name", "name", Mirror::Text { null_to_empty: false }, true)?;
+    def_method(ctx, &o_htmlslotelement, "assignedNodes", htmlslotelement_assignednodes::<H>, 0)?;
+    def_method(ctx, &o_htmlslotelement, "assignedElements", htmlslotelement_assignedelements::<H>, 0)?;
+    ctx.register_global_property(js_string!("HTMLSlotElement"), o_htmlslotelement_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
     // HTMLSourceElement
     let o_htmlsourceelement = make_proto(ctx, "HTMLSourceElement", protos.get("HTMLElement").cloned())?;
     let o_htmlsourceelement_ctor = make_constructor(ctx, "HTMLSourceElement", htmlsourceelement_construct::<H>, 0, &o_htmlsourceelement, ctors.get("HTMLElement").cloned())?;

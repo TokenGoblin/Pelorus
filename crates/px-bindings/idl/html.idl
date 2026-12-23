@@ -676,6 +676,17 @@ dictionary SubmitEventInit : EventInit {
   [CEReactions, Reflect="for"] attribute DOMString htmlFor;
 };
 
+[Exposed=Window] interface HTMLSlotElement : HTMLElement {
+  [HTMLConstructor] constructor();
+  [CEReactions, Reflect] attribute DOMString name;
+  sequence<Node> assignedNodes(optional AssignedNodesOptions options = {});
+  sequence<Element> assignedElements(optional AssignedNodesOptions options = {});
+};
+
+dictionary AssignedNodesOptions {
+  boolean flatten = false;
+};
+
 [Exposed=Window] interface HTMLCanvasElement : HTMLElement {
   [HTMLConstructor] constructor();
   [CEReactions] attribute unsigned long width;
@@ -950,6 +961,10 @@ partial interface Element {
   [CEReactions] attribute [LegacyNullToEmptyString] DOMString innerHTML;
   [CEReactions] attribute [LegacyNullToEmptyString] DOMString outerHTML;
   [CEReactions] undefined insertAdjacentHTML(DOMString position, DOMString string);
+};
+
+partial interface ShadowRoot {
+  [CEReactions] attribute [LegacyNullToEmptyString] DOMString innerHTML;
 };
 
 [Exposed=Window] interface DOMParser {

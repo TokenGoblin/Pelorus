@@ -347,6 +347,7 @@ impl Live {
     pub fn element_at(&self, node: NodeId) -> Option<NodeId> {
         let arena = self.doc.as_ref()?.arena.borrow();
         let is = |n: &NodeId| arena.get(*n).is_some_and(px_dom::Node::is_element);
-        std::iter::once(node).chain(arena.ancestors(node)).find(is)
+        let up = arena.on_the_way(node);
+        std::iter::once(node).chain(up).find(is)
     }
 }

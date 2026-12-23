@@ -145,7 +145,7 @@ impl Page {
             Some(NodeData::Document | NodeData::Fragment | NodeData::Element { .. }) => {}
             _ => return hierarchy("the node cannot have children"),
         }
-        if self.is_in(parent, node) {
+        if arena.holds(node, parent) {
             return hierarchy("a node cannot be in itself");
         }
         let at = replacing.or(before);
@@ -282,6 +282,7 @@ impl Page {
                 },
             );
         }
+        self.slots_may_change(parent, &nodes);
         if self.is_shown(parent) {
             for n in &nodes {
                 self.shown(*n);
@@ -297,7 +298,7 @@ impl Page {
         let scripts: Vec<NodeId> = {
             let arena = self.arena.borrow();
             arena
-                .descendants(top)
+                .with_shadows(top)
                 .filter(|n| {
                     arena
                         .get(*n)
@@ -332,6 +333,7 @@ impl Page {
         let (previous, next) = self.look(id, |n| (n.prev_sibling(), n.next_sibling()))?;
         self.arena.borrow_mut().detach(id).map_err(refused)?;
         self.changed();
+        self.slots_may_change(parent, &[id]);
         if was_shown {
             self.tell_of_going(id);
         }
@@ -742,13 +744,17 @@ impl host::NodeHost for Page {
     fn get_root_node(
         &mut self,
         this: H<host::Node>,
-        _: host::GetRootNodeOptions,
+        o: host::GetRootNodeOptions,
     ) -> R<H<host::Node>> {
         let Ok(id) = self.node(this) else {
             return Ok(this);
         };
         let arena = self.arena.borrow();
-        Ok(on(arena.ancestors(id).last().unwrap_or(id)))
+        Ok(on(if o.composed {
+            arena.outermost_of(id)
+        } else {
+            arena.root_of(id)
+        }))
     }
 
     fn has_child_nodes(&mut self, this: H<host::Node>) -> R<bool> {

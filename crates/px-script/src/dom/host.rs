@@ -241,6 +241,35 @@ impl ScrollLogicalPosition {
     }
 }
 
+/// IDL enum `ShadowRootMode`.
+#[allow(non_camel_case_types)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ShadowRootMode {
+    Open,
+    Closed,
+}
+impl ShadowRootMode {
+    pub const ALL: &'static [ShadowRootMode] = &[
+        ShadowRootMode::Open,
+        ShadowRootMode::Closed,
+    ];
+    /// The IDL string for this value.
+    pub fn as_idl_str(self) -> &'static str {
+        match self {
+            ShadowRootMode::Open => "open",
+            ShadowRootMode::Closed => "closed",
+        }
+    }
+    /// Exact, case-sensitive match; `None` means the script layer throws a `TypeError`.
+    pub fn from_idl_str(s: &str) -> ::std::option::Option<ShadowRootMode> {
+        match s {
+            "open" => ::std::option::Option::Some(ShadowRootMode::Open),
+            "closed" => ::std::option::Option::Some(ShadowRootMode::Closed),
+            _ => ::std::option::Option::None,
+        }
+    }
+}
+
 /// IDL enum `RequestDestination`.
 #[allow(non_camel_case_types)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -1225,6 +1254,17 @@ impl ::std::default::Default for ElementCreationOptions {
     }
 }
 
+/// IDL dictionary `ShadowRootInit`.
+/// Script-object conversion order: ShadowRootInit.delegatesFocus, ShadowRootInit.mode.
+#[allow(non_camel_case_types)]
+#[derive(Debug, Clone, PartialEq)]
+pub struct ShadowRootInit {
+    /// `mode`
+    pub mode: ShadowRootMode,
+    /// `delegatesFocus`
+    pub delegates_focus: bool,
+}
+
 /// IDL dictionary `TextDecoderOptions`.
 /// Script-object conversion order: TextDecoderOptions.fatal, TextDecoderOptions.ignoreBOM.
 #[allow(non_camel_case_types)]
@@ -1406,6 +1446,22 @@ impl ::std::default::Default for SubmitEventInit {
         SubmitEventInit {
             parent: ::std::default::Default::default(),
             submitter: ::std::option::Option::None,
+        }
+    }
+}
+
+/// IDL dictionary `AssignedNodesOptions`.
+/// Script-object conversion order: AssignedNodesOptions.flatten.
+#[allow(non_camel_case_types)]
+#[derive(Debug, Clone, PartialEq)]
+pub struct AssignedNodesOptions {
+    /// `flatten`
+    pub flatten: bool,
+}
+impl ::std::default::Default for AssignedNodesOptions {
+    fn default() -> Self {
+        AssignedNodesOptions {
+            flatten: false,
         }
     }
 }
@@ -2670,6 +2726,35 @@ pub trait DocumentFragmentHost: NodeHost {
     fn query_selector_all(&mut self, this: rt::Handle<DocumentFragment>, selectors: DOMString) -> rt::HostResult<rt::Handle<NodeList>>;
 }
 
+/// Interface `ShadowRoot`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum ShadowRoot {}
+impl ShadowRoot {
+    pub const NAME: &'static str = "ShadowRoot";
+}
+impl rt::Upcast<DocumentFragment> for ShadowRoot {}
+impl rt::Upcast<Node> for ShadowRoot {}
+impl rt::Upcast<EventTarget> for ShadowRoot {}
+
+/// What the host implements for `ShadowRoot`.
+#[allow(non_camel_case_types)]
+pub trait ShadowRootHost: DocumentFragmentHost {
+    /// Getter for `mode`.
+    fn mode(&mut self, this: rt::Handle<ShadowRoot>) -> rt::HostResult<ShadowRootMode>;
+    /// Getter for `delegatesFocus`.
+    fn delegates_focus(&mut self, this: rt::Handle<ShadowRoot>) -> rt::HostResult<bool>;
+    /// Getter for `host`.
+    fn host(&mut self, this: rt::Handle<ShadowRoot>) -> rt::HostResult<rt::Handle<Element>>;
+    /// Getter for `innerHTML`.
+    fn inner_html(&mut self, this: rt::Handle<ShadowRoot>) -> rt::HostResult<DOMString>;
+    /// Setter for `innerHTML`.
+    fn set_inner_html(&mut self, this: rt::Handle<ShadowRoot>, value: DOMString) -> rt::HostResult<()>;
+    /// Getter for `activeElement`.
+    fn active_element(&mut self, this: rt::Handle<ShadowRoot>) -> rt::HostResult<::std::option::Option<rt::Handle<Element>>>;
+    /// Operation.
+    fn element_from_point(&mut self, this: rt::Handle<ShadowRoot>, x: f64, y: f64) -> rt::HostResult<::std::option::Option<rt::Handle<Element>>>;
+}
+
 /// Interface `Element`, exposed in Window.
 #[allow(non_camel_case_types)]
 pub enum Element {}
@@ -2706,6 +2791,8 @@ pub trait ElementHost: NodeHost {
     fn set_slot(&mut self, this: rt::Handle<Element>, value: DOMString) -> rt::HostResult<()>;
     /// Getter for `attributes`. [SameObject]: return the same object each time
     fn attributes(&mut self, this: rt::Handle<Element>) -> rt::HostResult<rt::Handle<NamedNodeMap>>;
+    /// Getter for `shadowRoot`.
+    fn shadow_root(&mut self, this: rt::Handle<Element>) -> rt::HostResult<::std::option::Option<rt::Handle<ShadowRoot>>>;
     /// Getter for `scrollTop`.
     fn scroll_top(&mut self, this: rt::Handle<Element>) -> rt::HostResult<f64>;
     /// Setter for `scrollTop`.
@@ -2746,6 +2833,8 @@ pub trait ElementHost: NodeHost {
     fn previous_element_sibling(&mut self, this: rt::Handle<Element>) -> rt::HostResult<::std::option::Option<rt::Handle<Element>>>;
     /// Getter for `nextElementSibling`.
     fn next_element_sibling(&mut self, this: rt::Handle<Element>) -> rt::HostResult<::std::option::Option<rt::Handle<Element>>>;
+    /// Getter for `assignedSlot`.
+    fn assigned_slot(&mut self, this: rt::Handle<Element>) -> rt::HostResult<::std::option::Option<rt::Handle<HTMLSlotElement>>>;
     /// Operation.
     fn has_attributes(&mut self, this: rt::Handle<Element>) -> rt::HostResult<bool>;
     /// Operation.
@@ -2778,6 +2867,8 @@ pub trait ElementHost: NodeHost {
     fn set_attribute_node_ns(&mut self, this: rt::Handle<Element>, attr: rt::Handle<Attr>) -> rt::HostResult<::std::option::Option<rt::Handle<Attr>>>;
     /// Operation.
     fn remove_attribute_node(&mut self, this: rt::Handle<Element>, attr: rt::Handle<Attr>) -> rt::HostResult<rt::Handle<Attr>>;
+    /// Operation.
+    fn attach_shadow(&mut self, this: rt::Handle<Element>, init: ShadowRootInit) -> rt::HostResult<rt::Handle<ShadowRoot>>;
     /// Operation.
     fn closest(&mut self, this: rt::Handle<Element>, selectors: DOMString) -> rt::HostResult<::std::option::Option<rt::Handle<Element>>>;
     /// Operation.
@@ -2959,6 +3050,8 @@ pub trait TextHost: CharacterDataHost {
     fn construct(&mut self, data: DOMString) -> rt::HostResult<rt::Handle<Text>>;
     /// Getter for `wholeText`.
     fn whole_text(&mut self, this: rt::Handle<Text>) -> rt::HostResult<DOMString>;
+    /// Getter for `assignedSlot`.
+    fn assigned_slot(&mut self, this: rt::Handle<Text>) -> rt::HostResult<::std::option::Option<rt::Handle<HTMLSlotElement>>>;
     /// Operation. [NewObject]: returns a fresh object.
     fn split_text(&mut self, this: rt::Handle<Text>, offset: u32) -> rt::HostResult<rt::Handle<Text>>;
 }
@@ -5053,6 +5146,26 @@ impl rt::Upcast<EventTarget> for HTMLTemplateElement {}
 pub trait HTMLTemplateElementHost: HTMLElementHost {
     /// Getter for `content`.
     fn content(&mut self, this: rt::Handle<HTMLTemplateElement>) -> rt::HostResult<rt::Handle<DocumentFragment>>;
+}
+
+/// Interface `HTMLSlotElement`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum HTMLSlotElement {}
+impl HTMLSlotElement {
+    pub const NAME: &'static str = "HTMLSlotElement";
+}
+impl rt::Upcast<HTMLElement> for HTMLSlotElement {}
+impl rt::Upcast<Element> for HTMLSlotElement {}
+impl rt::Upcast<Node> for HTMLSlotElement {}
+impl rt::Upcast<EventTarget> for HTMLSlotElement {}
+
+/// What the host implements for `HTMLSlotElement`.
+#[allow(non_camel_case_types)]
+pub trait HTMLSlotElementHost: HTMLElementHost {
+    /// Operation.
+    fn assigned_nodes(&mut self, this: rt::Handle<HTMLSlotElement>, options: AssignedNodesOptions) -> rt::HostResult<::std::vec::Vec<rt::Handle<Node>>>;
+    /// Operation.
+    fn assigned_elements(&mut self, this: rt::Handle<HTMLSlotElement>, options: AssignedNodesOptions) -> rt::HostResult<::std::vec::Vec<rt::Handle<Element>>>;
 }
 
 /// Interface `HTMLCanvasElement`, exposed in Window.

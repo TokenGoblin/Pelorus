@@ -86,10 +86,9 @@ fn slots_take_children_by_name() {
 
 #[test]
 fn the_flat_tree_is_what_a_reader_sees() {
-    let mut a = px_dom::parse(
-        "<div id=h>t<p id=1></p><p id=2 slot=x></p><p id=3 slot=none></p></div><hr>",
-    )
-    .arena;
+    let mut a =
+        px_dom::parse("<div id=h>t<p id=1></p><p id=2 slot=x></p><p id=3 slot=none></p></div><hr>")
+            .arena;
     let root = hang(
         &mut a,
         "h",
@@ -132,4 +131,43 @@ fn a_document_without_any_is_flat_already() {
     let before = body(&a);
     assert!(a.flatten().is_empty());
     assert_eq!(body(&a), before);
+}
+
+#[test]
+fn controls_belong_to_the_form_and_the_label_of_their_own_tree() {
+    let mut a = px_dom::parse(
+        "<form id=f><fieldset disabled><div id=h><input id=light name=l><input type=hidden id=lost slot=none name=w></div></fieldset>\
+         <input type=radio name=r id=r1 checked></form><label id=lab for=in><i id=t></i></label>",
+    )
+    .arena;
+    hang(
+        &mut a,
+        "h",
+        "<label id=lin for=in><i id=tin></i></label><input id=in><slot></slot><form id=g><button id=b><u id=u></u></button></form>\
+         <input form=f id=no><input form=g id=yes><input type=radio name=r id=r2 checked>",
+    );
+    let forms = px_dom::form::Forms::read(&a, &[]);
+    let form = |id: &str| forms.get(find(&a, id)).unwrap().form;
+    let (f, g) = (Some(find(&a, "f")), Some(find(&a, "g")));
+    assert_eq!(
+        [form("light"), form("lost"), form("b"), form("yes")],
+        [f, f, g, g]
+    );
+    assert_eq!([form("in"), form("no")], [None, None]);
+    let is_off = |id: &str| forms.get(find(&a, id)).unwrap().disabled;
+    assert!(
+        is_off("light") && !is_off("in"),
+        "a fieldset is over its own tree"
+    );
+    assert_eq!(forms.touched_by(find(&a, "tin")), Some(find(&a, "in")));
+    assert_eq!(forms.touched_by(find(&a, "t")), None);
+    assert_eq!(forms.touched_by(find(&a, "u")), Some(find(&a, "b")));
+    let on = |id: &str| forms.get(find(&a, id)).unwrap().checked;
+    assert!(on("r1") && on("r2"), "two groups");
+    let stops: Vec<&str> = forms
+        .stops()
+        .iter()
+        .filter_map(|n| a.attribute(*n, "id"))
+        .collect();
+    assert_eq!(stops, ["in", "b", "no", "yes", "r2", "r1"]);
 }

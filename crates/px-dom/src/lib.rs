@@ -51,11 +51,11 @@ pub use iter::{Ancestors, Children, Descendants};
 pub use make::{HTML, MATHML, SVG, is_named, name_of, qualified};
 pub use node::{Node, NodeData};
 pub use range::{BoundaryPoint, Position, Range, RangeId};
+pub use shadow::{Flat, Shadow};
 pub use sink::{
     Dom, MAX_RECORDED_ERRORS, MAX_REFUSALS_BEFORE_ABANDONING, ParseOptions, Pause, Reader, Sink,
     parse, parse_fragment, parse_with,
 };
-pub use shadow::{Flat, Shadow};
 pub use snapshot::ElementSnapshot;
 pub use write::{html_of, outer_html_of, text_of};
 

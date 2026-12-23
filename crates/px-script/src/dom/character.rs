@@ -112,6 +112,10 @@ impl host::TextHost for Page {
         Ok(on(self.new_text(&data)?))
     }
 
+    fn assigned_slot(&mut self, this: H<host::Text>) -> R<Option<H<host::HTMLSlotElement>>> {
+        self.slot_of_text(this)
+    }
+
     fn whole_text(&mut self, this: H<host::Text>) -> R<String> {
         let id = self.node(this)?;
         let arena = self.arena.borrow();

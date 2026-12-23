@@ -193,6 +193,11 @@ partial interface Window {
   readonly attribute CustomElementRegistry customElements;
 };
 
+// Not in CSSOM View's text yet, and in every browser.
+partial interface ShadowRoot {
+  Element? elementFromPoint(double x, double y);
+};
+
 // requestIdleCallback (https://w3c.github.io/requestidlecallback/).
 partial interface Window {
   [PxEngine] unsigned long requestIdleCallback(IdleRequestCallback callback, optional IdleRequestOptions options = {});

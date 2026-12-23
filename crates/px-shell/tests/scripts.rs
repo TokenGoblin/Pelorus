@@ -846,3 +846,62 @@ fn a_page_is_told_when_a_box_is_another_size() {
         "{said}"
     );
 }
+
+#[test]
+fn a_component_works_from_the_inside() {
+    let mut w = open(
+        &[
+            (
+                "/",
+                "",
+                "<!doctype html><title></title><style>body{margin:0;font:16px/20px 'Noto Sans'}\
+                 a,button,input,b{display:block;width:200px;height:30px;box-sizing:border-box;margin:0}</style>\
+                 <script>\
+                 class Box extends HTMLElement {\
+                   constructor() { super(); let r = this.attachShadow({mode: 'open', delegatesFocus: true});\
+                     r.innerHTML = '<style>:host{display:block;height:120px} button,input,a{display:block;width:200px;height:30px;box-sizing:border-box;margin:0}</style>\
+                       <button>Go</button><input><a href=/inside>in</a><slot></slot>';\
+                     r.querySelector('button').onclick = () => this.dispatchEvent(new CustomEvent('go', {bubbles: true, detail: r.querySelector('input').value}));\
+                     r.addEventListener('focusin', e => this.told = e.target.localName + ' in ' + r.activeElement?.localName) } }\
+                 customElements.define('search-box', Box)</script>\
+                 <search-box id=s><a href=/light id=l>light</a></search-box><b onclick='s.focus()'>to it</b>\
+                 <script>\
+                 var said = [];\
+                 document.addEventListener('go', e => document.title = 'went for ' + e.detail);\
+                 document.addEventListener('click', e => said.push(e.target.id + ':' + e.composedPath()[0].localName));\
+                 document.addEventListener('focusin', e => document.title = [e.target.id, document.activeElement.id, s.told]);\
+                 document.addEventListener('input', e => document.title = said + ' ' + e.target.id);\
+                 </script>",
+            ),
+            ("/inside", "", "<title>inside</title>"),
+            ("/light", "", "<title>light</title>"),
+        ],
+        "/",
+    );
+    w.click(20, 45);
+    assert_eq!(w.title(), "s,s,input in input");
+    w.write("cat");
+    assert_eq!(w.title(), "s:input s");
+    w.click(20, 15);
+    assert_eq!(w.title(), "went for cat");
+    // Tab goes in and out of it as it is seen.
+    w.key(Key::Tab);
+    assert_eq!(w.title(), "went for cat", "that is its own affair");
+    w.write("s");
+    assert_eq!(w.title(), "s:input,s:button s");
+    w.key(Key::Tab);
+    w.key(Key::Tab);
+    assert_eq!(w.title(), "l,l,a in undefined");
+    w.key(Key::Enter);
+    assert_eq!(w.title(), "light");
+    w.turn(AppRequest::Back);
+    w.click(20, 75);
+    assert_eq!(w.title(), "inside");
+    w.turn(AppRequest::Back);
+    w.click(20, 135);
+    assert_eq!(
+        w.title(),
+        "s,s,button in button",
+        "it passes the keyboard on"
+    );
+}
