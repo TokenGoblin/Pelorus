@@ -15,11 +15,11 @@
 //! a fake environment (this build was made on Linux).
 
 use std::fs;
-use std::io::{self, Read};
+use std::io::{self, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
 use px_text::sysfonts::{
-    DirReader, EntryKind, Meta, Platform, ScanLimits, SystemFonts, default_roots,
+    DirReader, EntryKind, FontFile, Meta, Platform, ScanLimits, SystemFonts, default_roots,
 };
 
 /// [`DirReader`] over `std::fs`.
@@ -62,6 +62,21 @@ impl DirReader for FsReader {
         if out.len() as u64 > max_len {
             return Err(io::Error::from(io::ErrorKind::InvalidData));
         }
+        Ok(out)
+    }
+
+    fn open(&self, path: &Path) -> io::Result<Box<dyn FontFile>> {
+        Ok(Box::new(Opened(fs::File::open(path)?)))
+    }
+}
+
+struct Opened(fs::File);
+
+impl FontFile for Opened {
+    fn read_at(&mut self, offset: u64, len: usize) -> io::Result<Vec<u8>> {
+        self.0.seek(SeekFrom::Start(offset))?;
+        let mut out = Vec::new();
+        self.0.by_ref().take(len as u64).read_to_end(&mut out)?;
         Ok(out)
     }
 }
