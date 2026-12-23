@@ -235,10 +235,7 @@ impl Shell {
 
     /// Tell every page how it is to be drawn now: those of the active tab at the size of
     /// the page area, and the others not at all.
-    fn tell_looks(&mut self) {
-        let v = self.view();
-        let edge = |n: i32| u16::try_from(n.clamp(1, i32::from(px_ipc::page::MAX_EDGE)));
-        let size = (edge(v.w).unwrap_or(1), edge(v.h).unwrap_or(1));
+    pub(super) fn tell_looks(&mut self) {
         let typed = self.is_active();
         let zooms: Vec<(DocId, Look)> = self
             .tabs
@@ -253,12 +250,7 @@ impl Shell {
                     Some((l.doc?, at, false))
                 });
                 let shown = t.doc.map(|d| (d, t.loc(), typed));
-                let look = |(d, at, active)| {
-                    // To a page the scale of the screen is no more than zoom.
-                    let zoom = i32::try_from(self.zoom_of(at)).unwrap_or(100);
-                    let zoom = u16::try_from(zoom * self.chrome.scale()).unwrap_or(100);
-                    (d, Look { size, zoom, active })
-                };
+                let look = |(d, at, active)| (d, self.look_at(at, active));
                 // What is shown and still loading is both, and is what is shown.
                 coming.into_iter().chain(shown).map(look).collect()
             })
@@ -288,6 +280,32 @@ impl Shell {
                     look,
                 });
             }
+        }
+    }
+
+    /// Tell a page that nobody looks at how large it will be when somebody does.
+    fn tell_size(&mut self, id: DocId) {
+        if self.docs.get(&id).is_none_or(|d| d.look.is_some()) {
+            return;
+        }
+        let at = self.docs.get(&id).and_then(|d| d.at.as_ref());
+        let look = self.look_at(at.map(|t| &t.loc), false);
+        for look in [Some(look), None] {
+            let page = id.page();
+            self.pages.tell(ToPage::Show { page, look });
+        }
+    }
+
+    /// How a page at this address is shown in the whole page area.
+    fn look_at(&self, at: Option<&Location>, active: bool) -> Look {
+        let v = self.view();
+        let edge = |n: i32| u16::try_from(n.clamp(1, i32::from(px_ipc::page::MAX_EDGE)));
+        // To a page the scale of the screen is no more than zoom.
+        let zoom = i32::try_from(self.zoom_of(at)).unwrap_or(100);
+        Look {
+            size: (edge(v.w).unwrap_or(1), edge(v.h).unwrap_or(1)),
+            zoom: u16::try_from(zoom * self.chrome.scale()).unwrap_or(100),
+            active,
         }
     }
 
@@ -325,6 +343,9 @@ impl Shell {
         let (opening, body) = (page.opening.clone(), page.body.clone());
         self.docs.insert(id, Doc::new(of, page, load));
         self.pages.open(id.page(), &home, opening);
+        // Its scripts ask how large the window is as soon as they run.
+        self.tell_looks();
+        self.tell_size(id);
         self.place(id, at, fragment);
         self.send_body(id, &body);
     }

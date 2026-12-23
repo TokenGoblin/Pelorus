@@ -103,6 +103,30 @@ impl Motion {
         }
     }
 
+    /// Whether nothing moves, and nothing began to.
+    #[cfg(feature = "checked")]
+    pub(crate) fn is_still(&self) -> bool {
+        self.sets.sets.read().is_empty() && self.played.is_empty()
+    }
+
+    /// Stop the clock, and set it going again.
+    #[cfg(feature = "checked")]
+    pub(crate) fn stop(&self) -> Option<f64> {
+        self.now.take()
+    }
+
+    #[cfg(feature = "checked")]
+    pub(crate) fn start_again(&self, now: Option<f64>) {
+        self.now.set(now);
+        self.sets.sets.write().clear();
+    }
+
+    /// The elements that anything is on its way of.
+    pub(crate) fn on_the_move(&self) -> Vec<NodeId> {
+        let sets = self.sets.sets.read();
+        sets.keys().filter_map(whose).collect()
+    }
+
     /// Take away the animations that an element has no more. Stylo leaves what they made of
     /// it: whether there was any, and styles are to be worked out once more.
     pub(crate) fn end_canceled(&self) -> bool {
@@ -153,9 +177,10 @@ impl Motion {
             shown
         });
         drop(sets);
-        if moves {
-            *self.before.borrow_mut() = before;
+        if !moves {
+            before.clear();
         }
+        *self.before.borrow_mut() = before;
     }
 
     fn tell(&self, key: &AnimationSetKey, event: &'static str, name: String, elapsed: f64) {

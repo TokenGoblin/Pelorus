@@ -356,7 +356,7 @@ impl Live {
             boards: &boards,
         };
         // What was worked out the last time goes first: it holds on to the rules.
-        let had = self.laid.take().map(|l| l.engine);
+        let had = self.laid.take().map(|l| (Some(l.kept), l.engine));
         let doc = self.doc.as_ref()?;
         match page::lay_out(doc, copy, filling.forms(), &self.res, size, used, had) {
             Ok(laid) => Some(laid),
@@ -378,9 +378,8 @@ impl Live {
         let (w, h) = self.sight_size();
         let on = (f64::from(w), f64::from(h));
         let seen = |node: NodeId| {
-            let Some(b) = laid.kept.as_ref().and_then(|_| self.boxed(node)) else {
-                // Nothing is known of where it is, or it has no box of its own.
-                return laid.kept.is_none();
+            let Some(b) = self.boxed(node) else {
+                return false;
             };
             let zoom = self.zoom();
             let [x, y, width, height] = b.placed.map(|v| v * zoom);

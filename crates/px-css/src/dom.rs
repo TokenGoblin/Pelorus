@@ -687,7 +687,17 @@ impl<'a> selectors::Element for StyleElement<'a> {
     }
 
     fn apply_selector_flags(&self, flags: selectors::matching::ElementSelectorFlags) {
-        self.data().insert_selector_flags(self.node.id(), flags);
+        // Some say what is asked about this element, and some about all that are in what it
+        // is in.
+        let own = flags.for_self();
+        if !own.is_empty() {
+            self.data().insert_selector_flags(self.node.id(), own);
+        }
+        let around = flags.for_parent();
+        let parent = self.arena_node().parent();
+        if let Some(parent) = parent.filter(|_| !around.is_empty()) {
+            self.data().insert_selector_flags(parent, around);
+        }
     }
 
     fn attr_matches(

@@ -41,6 +41,10 @@ use crate::geom::LogicalSize;
 pub struct FragmentId(u32);
 
 impl FragmentId {
+    pub(crate) fn at(index: usize) -> Self {
+        Self(u32::try_from(index).unwrap_or(u32::MAX))
+    }
+
     /// The index this handle names.
     #[must_use]
     pub fn index(self) -> usize {
@@ -134,6 +138,17 @@ impl Fragment {
             child_count: 0,
             first_text_run: 0,
             text_run_count: 0,
+        }
+    }
+
+    /// The same box, with nothing in it yet.
+    pub(crate) fn bare(self) -> Self {
+        Self {
+            first_child: 0,
+            child_count: 0,
+            first_text_run: 0,
+            text_run_count: 0,
+            ..self
         }
     }
 
@@ -354,12 +369,102 @@ impl FragmentTree {
     /// The children of a fragment, in layout order.
     #[must_use]
     pub fn children(&self, id: FragmentId) -> &[FragmentId] {
-        let Some(fragment) = self.get(id) else {
-            return &[];
-        };
+        self.get(id).map_or(&[], |f| self.kids_of(f))
+    }
+
+    /// The children of a fragment of this tree, or of a copy that was made of one.
+    pub(crate) fn kids_of(&self, fragment: &Fragment) -> &[FragmentId] {
         let start = fragment.first_child as usize;
         let end = start + fragment.child_count as usize;
         self.children.get(start..end).unwrap_or(&[])
+    }
+
+    /// Where another tree is first unlike this one, and what that stands in.
+    #[cfg(any(test, feature = "checked"))]
+    #[must_use]
+    pub fn unlike(&self, other: &Self) -> Option<String> {
+        let (a, b) = (self.told(), other.told());
+        let (all, others): (Vec<_>, Vec<_>) = (a.lines().collect(), b.lines().collect());
+        let at = (0..all.len().max(others.len())).find(|i| all.get(*i) != others.get(*i))?;
+        let deep = |l: &str| l.len() - l.trim_start().len();
+        let mut around = vec![format!("{:?}\n{:?}", all.get(at), others.get(at))];
+        let mut inside = all.get(at).map_or(0, |l| deep(l));
+        for line in all.iter().take(at).rev() {
+            if deep(line) < inside {
+                inside = deep(line);
+                around.push(line.chars().take(200).collect());
+            }
+        }
+        around.reverse();
+        Some(around.join("\n"))
+    }
+
+    /// All there is to know of the tree, one line for each fragment, the same for trees that
+    /// were made in another order.
+    #[cfg(any(test, feature = "checked"))]
+    #[must_use]
+    pub fn told(&self) -> String {
+        use std::fmt::Write as _;
+        let order = self.in_layout_order();
+        let at: std::collections::HashMap<FragmentId, usize> = order
+            .iter()
+            .enumerate()
+            .map(|(i, (_, f))| (*f, i))
+            .collect();
+        let mut out = String::new();
+        for (depth, id) in &order {
+            let Some(f) = self.get(*id) else { continue };
+            let _ = write!(
+                out,
+                "{:depth$}{:?} {:?} {},{} {}x{} base {} {:?} {:?}",
+                "",
+                f.kind,
+                f.node,
+                f.inline_offset.0,
+                f.block_offset.0,
+                f.size.inline.0,
+                f.size.block.0,
+                f.baseline.0,
+                f.fill,
+                self.scroll.told(*id, &at),
+            );
+            for run in self.text_runs(*id) {
+                let run = TextRun {
+                    glyph_start: 0,
+                    ..*run
+                };
+                let _ = write!(out, " {run:?}");
+            }
+            for run in self.text_runs(*id) {
+                let _ = write!(out, " {:?}", self.glyphs(run));
+            }
+            if let Some(t) = self.line_text(*id) {
+                let atomics: Vec<_> = t.atomics.iter().map(|(n, f)| (n, at.get(f))).collect();
+                let text = self.paragraph(t.paragraph);
+                let _ = write!(
+                    out,
+                    " {:?} {text:?} {:?} {atomics:?}",
+                    t.start..t.next,
+                    t.cells
+                );
+            }
+            out.push('\n');
+        }
+        let _ = write!(out, "{:?}", self.scroll.document());
+        out
+    }
+
+    /// Make room for as much as another tree has.
+    pub(crate) fn reserve_as(&mut self, other: &FragmentTree) {
+        self.fragments.reserve(other.fragments.len());
+        self.children.reserve(other.children.len());
+        self.text_runs.reserve(other.text_runs.len());
+        self.glyphs.reserve(other.glyphs.len());
+    }
+
+    /// Every fragment as it is now.
+    pub(crate) fn snapshot(&self) -> Vec<Fragment> {
+        self.fragments.clone()
     }
 
     /// Add a fragment with no children, returning its handle.

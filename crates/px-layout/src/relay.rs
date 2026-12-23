@@ -13,11 +13,11 @@
 //! give its items before it lays them out, and a box inside many others is not laid out
 //! twice for every one of them.
 
-use std::collections::{HashMap, HashSet};
-
 use app_units::Au;
 use px_dom::NodeId;
 use style::properties::ComputedValues;
+
+use crate::quick::{Map, Set};
 
 /// The height of a content box that was decided from outside.
 #[derive(Clone, Copy, Debug)]
@@ -47,9 +47,9 @@ pub(crate) enum Who {
 
 #[derive(Default)]
 pub(crate) struct Relay {
-    stated: HashMap<NodeId, Stated>,
-    natural: HashMap<(Who, Au), Natural>,
-    minds: HashSet<NodeId>,
+    stated: Map<NodeId, Stated>,
+    natural: Map<(Who, Au), Natural>,
+    minds: Set<NodeId>,
 }
 
 impl Relay {
@@ -75,6 +75,11 @@ impl Relay {
     /// There is something in `node` whose height or place is a share of its height.
     pub(crate) fn mind(&mut self, node: NodeId) {
         self.minds.insert(node);
+    }
+
+    /// The elements that [`Relay::mind`] was told of.
+    pub(crate) fn into_minds(self) -> Set<NodeId> {
+        self.minds
     }
 
     /// Whether `node`, laid out `had` tall and now `given`, has to be laid out again.

@@ -62,6 +62,11 @@ pub(crate) struct Played {
 }
 
 impl Played {
+    #[cfg(feature = "checked")]
+    pub(crate) fn is_empty(&self) -> bool {
+        self.all.is_empty() && self.gone.is_empty()
+    }
+
     /// Put these in the place of those before. The later ones count for more.
     pub(crate) fn set(&mut self, all: Vec<Scripted>) {
         let on: HashSet<NodeId> = all.iter().map(|s| s.node).collect();

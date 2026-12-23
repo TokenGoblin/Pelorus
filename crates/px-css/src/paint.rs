@@ -519,6 +519,25 @@ fn turned(style: &ComputedValues) -> Option<Turned> {
     })
 }
 
+/// Whether an element that has been styled is turned or stretched.
+#[must_use]
+pub fn is_turned(root: &crate::view::StyleRoot, id: NodeId) -> bool {
+    let data = root.data().borrow(id);
+    let style = data.as_ref().and_then(|d| d.styles.get_primary());
+    style.is_some_and(|s| turned(s).is_some())
+}
+
+/// The widths of the borders of an element that has been styled: top, right, bottom, left.
+#[must_use]
+pub fn border_widths(root: &crate::view::StyleRoot, id: NodeId) -> Option<[Au; 4]> {
+    let data = root.data().borrow(id)?;
+    Some(
+        paint_style_of(data.styles.get_primary()?)
+            .borders
+            .map(|b| b.width),
+    )
+}
+
 /// Read the paint-relevant parts of `style`.
 #[must_use]
 pub fn paint_style_of(style: &ComputedValues) -> PaintStyle {

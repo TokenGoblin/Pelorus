@@ -420,6 +420,25 @@ impl StyleData {
         }
     }
 
+    /// What the rules ask about the children of this element.
+    pub(crate) fn selector_flags(&self, id: NodeId) -> selectors::matching::ElementSelectorFlags {
+        let none = selectors::matching::ElementSelectorFlags::empty();
+        self.slot(id).map_or(none, |s| s.flags.selector_flags.get())
+    }
+
+    /// Give an element the style it has in another table, if it has one there.
+    pub(crate) fn take_over(&self, from: &StyleData, id: NodeId) -> bool {
+        let Some(had) = from.borrow(id).filter(|d| d.has_styles()) else {
+            return false;
+        };
+        let Some(mut data) = self.ensure(id) else {
+            return false;
+        };
+        data.styles = had.styles.clone();
+        self.insert_selector_flags(id, from.selector_flags(id));
+        true
+    }
+
     /// `TElement::has_selector_flags`.
     #[must_use]
     pub fn has_selector_flags(

@@ -62,3 +62,7 @@ px-dom = { path = "../px-dom", version = "0.0.0" }
 # unsafe lines to the audit surface for a test helper. Matching the existing
 # version adds nothing at all.
 toml = "1.1"
+
+[features]
+# Test-only: every style that is taken from the last time is compared with one that is not.
+checked = []

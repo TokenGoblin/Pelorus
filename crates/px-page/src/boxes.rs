@@ -10,6 +10,7 @@ use std::collections::HashMap;
 use px_css::engine::StyleEngine;
 use px_css::view::StyleRoot;
 use px_dom::{Arena, NodeId};
+use px_layout::block::Memo;
 use px_layout::fragment::{FragmentId, FragmentKind, FragmentTree};
 use px_layout::geom::{Au, LogicalSize};
 use px_layout::scroll::{Area, Moves, Positions, SpaceId};
@@ -35,6 +36,8 @@ pub(crate) struct Kept {
     /// The copy of the document that was laid out, with what was generated in it.
     pub arena: Arena,
     pub tree: FragmentTree,
+    /// What the next layout can go by.
+    pub memo: Option<Memo>,
     places: OnceCell<HashMap<NodeId, Vec<Piece>>>,
 }
 
@@ -48,11 +51,12 @@ fn around(a: Area, b: Area) -> Area {
 }
 
 impl Kept {
-    pub fn new(root: StyleRoot, arena: Arena, tree: FragmentTree) -> Kept {
+    pub fn new(root: StyleRoot, arena: Arena, (tree, memo): (FragmentTree, Option<Memo>)) -> Kept {
         Kept {
             root,
             arena,
             tree,
+            memo,
             places: OnceCell::new(),
         }
     }
@@ -165,12 +169,8 @@ impl Kept {
 
     /// The border widths of an element: top, right, bottom, left.
     fn borders(&self, node: NodeId) -> [Au; 4] {
-        let style = px_css::view::with_dom(&self.arena, &self.root, |dom| {
-            px_css::paint::paint_style(dom, node)
-        });
-        style
-            .flatten()
-            .map_or([Au(0); 4], |s| s.borders.map(|b| b.width))
+        let widths = px_css::paint::border_widths(&self.root, node);
+        widths.unwrap_or_default()
     }
 
     /// The furthest that anything in a box goes, right and down.
@@ -191,10 +191,10 @@ impl Kept {
 
     /// See [`Boxed`]. `view` is the size of the page area, and `zoom` how large the page
     /// is shown, in percent.
-    pub fn boxed(
+    pub fn boxed<'s>(
         &self,
         engine: &StyleEngine,
-        scene: &Scene,
+        scene: impl FnOnce() -> &'s Scene,
         node: NodeId,
         at: &Positions,
         view: LogicalSize,
@@ -259,8 +259,13 @@ impl Kept {
             width: wide,
             height: high,
         };
-        let around = std::iter::once(node).chain(self.arena.ancestors(node));
-        let placed = scene.turned_around(around, border, &offsets);
+        let around = || std::iter::once(node).chain(self.arena.ancestors(node));
+        let turned = |n: NodeId| px_css::paint::is_turned(&self.root, n);
+        let placed = if around().any(turned) {
+            scene().turned_around(around(), border, &offsets)
+        } else {
+            border
+        };
         let out = |r: Rect| [r.x, r.y, r.width, r.height].map(own);
         Some(Boxed {
             border: out(border),

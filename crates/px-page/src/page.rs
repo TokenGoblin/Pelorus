@@ -5,7 +5,7 @@
 //! ([`crate::load`]) and is in [`Resources`]. It changes nothing either: it works on a
 //! copy of the [`Document`], and what it generates goes into the copy.
 
-use std::cell::RefCell;
+use std::cell::{OnceCell, RefCell};
 use std::collections::hash_map::DefaultHasher;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::hash::{Hash as _, Hasher as _};
@@ -21,6 +21,7 @@ use px_css::font_face::FontFaceDecl;
 use px_css::shadow::{Shadows, Sheet};
 use px_css::view::StyleRoot;
 use px_dom::form::Forms;
+use px_layout::block::Before;
 use px_layout::geom::{Au, LogicalSize, px};
 use px_layout::prose::{PageText, Piece};
 use px_layout::scroll::{Moves, Positions, SpaceId};
@@ -137,23 +138,13 @@ pub struct Laid {
     /// Document height in CSS px (the lowest edge of what scrolls with it).
     pub height: i32,
     pub title: String,
-    anchors: Vec<Anchor>,
-    scene: Scene,
-    /// Where each node inside an `<a href>` leads.
-    links: HashMap<px_dom::NodeId, Rc<Link>>,
     /// The controls of the page as its markup leaves them, where nobody had them already.
     pub forms: Forms,
-    /// What Tab can stop at that is rendered: where it is on the unscrolled page.
-    stops: HashMap<px_dom::NodeId, (Rect, SpaceId)>,
     /// Whether a stylesheet of the page asks what a control holds (`:checked`,
     /// `:invalid`, ...), so that a change in one is a change in how the page looks.
     pub(crate) reacts: bool,
-    /// Its text, for selecting, copying and finding.
-    pub text: PageText,
     /// The dialog that has to be answered before anything else.
     modal: Option<px_dom::NodeId>,
-    /// The element around each.
-    parents: HashMap<px_dom::NodeId, px_dom::NodeId>,
     /// How large it is shown, in percent.
     pub zoom: u32,
     /// The pictures it would show and does not have, as keys ([`Resources::key`]).
@@ -164,12 +155,32 @@ pub struct Laid {
     pub(crate) faces: Vec<FontFaceDecl>,
     /// Elements that are in the layout and not in the document.
     made: HashSet<px_dom::NodeId>,
-    /// All of it, for a page whose scripts may ask.
-    pub(crate) kept: Option<Kept>,
+    /// All of it.
+    pub(crate) kept: Kept,
+    /// What it takes to show it, once it is asked for: a script may have a page laid out
+    /// many times before anybody sees it.
+    drawn: OnceCell<Drawn>,
+    images: px_paint::ImageSet,
+    /// What Tab can stop at, if it is rendered.
+    can_stop: Vec<px_dom::NodeId>,
+    fonts: Arc<px_layout::fontset::PageFonts>,
     /// What its canvases show.
     boards: HashMap<px_dom::NodeId, Arc<px_paint::ImageData>>,
     /// What its style was worked out with, for the next time.
     pub(crate) engine: Engine,
+}
+
+/// What a laid-out document looks like, and what is found in it by looking.
+#[derive(Default)]
+struct Drawn {
+    scene: Scene,
+    anchors: Vec<Anchor>,
+    /// Where each node inside an `<a href>` leads.
+    links: HashMap<px_dom::NodeId, Rc<Link>>,
+    /// Where each thing Tab can stop at is on the unscrolled page.
+    stops: HashMap<px_dom::NodeId, (Rect, SpaceId)>,
+    /// Its text, for selecting, copying and finding.
+    text: PageText,
 }
 
 /// The stylesheets of a document, read.
@@ -470,11 +481,12 @@ fn number_of_sheets(res: &Resources, arena: &px_dom::Arena, h: &mut DefaultHashe
 
 impl Engine {
     /// The stylesheets of a document in a window of this size, showing it this large:
-    /// `had`, if it is that.
+    /// `had`, if it is that. What is `kept` of the last layout is of no use without.
     fn of(
         doc: &Document,
         res: &Resources,
         (width, height, zoom): (u32, u32, u32),
+        kept: &mut Option<Kept>,
         had: Option<Engine>,
     ) -> Engine {
         let arena = &*doc.arena.borrow();
@@ -490,6 +502,8 @@ impl Engine {
                 return had;
             }
             Some(had) => {
+                // It holds on to the rules that go now.
+                *kept = None;
                 let mut m = had.style.motion;
                 m.forget_styles();
                 m
@@ -666,7 +680,7 @@ pub(crate) fn lay_out(
     page: &Resources,
     size: (u32, u32),
     used: Use<'_>,
-    had: Option<Engine>,
+    had: Option<(Option<Kept>, Engine)>,
 ) -> Result<Laid, String> {
     let fonts = page.fonts.clone();
     catch_unwind(AssertUnwindSafe(|| {
@@ -701,10 +715,10 @@ fn reacts(res: &Resources, all: &[Sheet]) -> bool {
 /// Where the things Tab stops at are: around everything of each that shows.
 fn stops_of(
     arena: &px_dom::Arena,
-    forms: &Forms,
+    stops: &[px_dom::NodeId],
     scene: &Scene,
 ) -> HashMap<px_dom::NodeId, (Rect, SpaceId)> {
-    let stops: HashSet<px_dom::NodeId> = forms.all_stops().iter().copied().collect();
+    let stops: HashSet<px_dom::NodeId> = stops.iter().copied().collect();
     let mut out: HashMap<px_dom::NodeId, (Rect, SpaceId)> = HashMap::new();
     if stops.is_empty() {
         return out;
@@ -746,7 +760,7 @@ fn layout_inner(
     page: &Resources,
     (width, height): (u32, u32),
     used: Use<'_>,
-    had: Option<Engine>,
+    had: Option<(Option<Kept>, Engine)>,
 ) -> Result<Laid, String> {
     let width = width.max(1);
     let height = height.max(1);
@@ -757,7 +771,8 @@ fn layout_inner(
         mut made,
         ..
     } = copy;
-    let mut engine = Engine::of(doc, page, (width, height, zoom), had);
+    let (mut kept, had) = had.map_or((None, None), |(k, e)| (k, Some(e)));
+    let mut engine = Engine::of(doc, page, (width, height, zoom), &mut kept, had);
     if let Some(now) = used.now {
         engine.style.motion.set_now(now);
     }
@@ -769,13 +784,17 @@ fn layout_inner(
     // more round for each container in another whose style depends on it, and a page that is
     // drawn again starts with what the last time came to.
     let mut round = 0;
-    let (style_root, images, wants, lazy, tree) = loop {
+    let (style_root, images, wants, lazy, tree, memo) = loop {
         round += 1;
         let before = arena.len();
         let mut new = Vec::new();
+        let was = kept.as_ref().map(|k| px_css::restyle::Was {
+            arena: &k.arena,
+            root: &k.root,
+        });
         let style_root = engine
             .style
-            .style_flat_document(&mut arena, forms, used.on, shadows.clone())
+            .style_flat_document(&mut arena, forms, used.on, shadows.clone(), was)
             .ok_or("style resolve failed")?;
         if arena.len() != before {
             let live = doc.arena.borrow();
@@ -811,103 +830,65 @@ fn layout_inner(
             .descendants(arena.document())
             .filter(|n| arena.get(*n).is_some_and(|n| n.is_html("iframe")))
             .collect();
-        let tree = px_layout::replaced::layout_document_with_frames(
-            &arena,
-            &style_root,
-            (px(width as i32), Some(px(height as i32))),
-            (&sizes, &ratio_only),
-            controls,
-            images.frames.clone(),
-        )
-        .ok_or("layout failed")?;
+        let before = kept.as_ref().and_then(|k| {
+            Some(Before {
+                arena: &k.arena,
+                root: &k.root,
+                tree: &k.tree,
+                memo: k.memo.as_ref()?,
+            })
+        });
+        let lay = |keep| {
+            px_layout::replaced::layout_page(
+                &arena,
+                &style_root,
+                (px(width as i32), Some(px(height as i32))),
+                (&sizes, &ratio_only),
+                controls.clone(),
+                images.frames.clone(),
+                keep,
+            )
+        };
+        // One that is only looked at once has no next time.
+        let keep = used.asked || used.now.is_some();
+        let (tree, memo) = lay((keep, before)).ok_or("layout failed")?;
+        #[cfg(feature = "checked")]
+        if before.is_some()
+            && let Some((fresh, _)) = lay((false, None))
+            && let Some(what) = tree.unlike(&fresh)
+        {
+            panic!("laid out with a past: {what}");
+        }
         let sizes = px_layout::block::containers(&arena, &style_root, &tree, zoom);
         if engine.style.set_containers(sizes.into()) && round < MAX_ROUNDS {
             continue;
         }
         made.extend(new);
-        break (style_root, images, wants, lazy, tree);
+        break (style_root, images, wants, lazy, tree, memo);
     };
 
-    let mut tops: HashMap<px_dom::NodeId, Start> = HashMap::new();
-    let mut starts = |node: Option<px_dom::NodeId>, at: Start| {
-        if let Some(n) = node {
-            tops.entry(n)
-                .and_modify(|t| {
-                    if at.y < t.y {
-                        *t = at;
-                    }
-                })
-                .or_insert(at);
-        }
-    };
-    for (_, id) in tree.in_layout_order() {
-        let Some(f) = tree.get(id) else { continue };
-        let at = Start {
-            x: px_of(f.inline_offset),
-            y: px_of(f.block_offset),
-            space: tree.scroll().space_of(id),
-        };
-        if !matches!(f.kind, px_layout::fragment::FragmentKind::Line) {
-            starts(f.node, at);
-        }
-        for run in tree.text_runs(id) {
-            starts(run.node, at);
-        }
-    }
     let size = tree.scroll().document();
-    let (doc_w, doc_h) = (ceil_px(size.inline).max(0), ceil_px(size.block).max(0));
-
-    let scene = px_paint::build_scene(
-        &arena,
-        &style_root,
-        &tree,
-        px(doc_w.max(width as i32)),
-        px(doc_h.max(height as i32)),
-        &images,
-    );
-    let bottom = Start {
-        x: 0,
-        y: doc_h,
-        space: SpaceId::DOCUMENT,
-    };
-    let above = |node, name: &str, high| {
-        let text = engine.style.computed(&arena, &style_root, node, name);
-        long_of(&text, high, zoom)
-    };
-    let first = arena.children(arena.document()).unwrap_or_default();
-    let html = first
-        .into_iter()
-        .find(|n| arena.get(*n).is_some_and(|n| n.is_html("html")));
-    let kept_clear = html.map_or(0, |n| above(n, "scroll-padding-top", height as i32));
-    let anchors = anchors_of(&arena, &style_root, &tops, bottom, |n| {
-        above(n, "scroll-margin-top", 0) + kept_clear
-    });
     Ok(Laid {
-        stops: stops_of(&arena, forms, &scene),
         reacts: engine.reacts || engine.reacts_inside,
         forms: Forms::default(),
-        anchors,
         width,
         view: (width, height),
-        height: doc_h,
+        height: ceil_px(size.block).max(0),
         title: title_of(&arena),
-        links: links_of(&arena),
-        text: PageText::read(&arena, &tree),
-        parents: arena
-            .descendants(arena.document())
-            .filter_map(|n| Some((n, arena.get(n)?.parent()?)))
-            .collect(),
         modal: arena
             .top_layer()
             .filter(|t| t.1 == px_dom::top::Top::Modal)
             .last()
             .map(|t| t.0),
         zoom,
-        scene,
         wants,
         faces: faces_of(&arena, &style_root, engine.style.font_faces()),
         made,
-        kept: (used.asked || !lazy.is_empty()).then(|| Kept::new(style_root, arena, tree)),
+        kept: Kept::new(style_root, arena, (tree, memo)),
+        drawn: OnceCell::new(),
+        images,
+        can_stop: forms.all_stops().to_vec(),
+        fonts: page.fonts.clone(),
         lazy,
         boards: used.boards.iter().cloned().collect(),
         engine,
@@ -1090,7 +1071,7 @@ pub fn image_plan(source: &str, res: &Resources) -> Vec<String> {
 /// it, in document order.
 pub(crate) fn plan_of(doc: &Document, res: &Resources) -> (Vec<String>, Vec<FontFaceDecl>) {
     let size = (crate::images::PLAN_WIDTH, 768, 100);
-    let mut engine = Engine::of(doc, res, size, None);
+    let mut engine = Engine::of(doc, res, size, &mut None, None);
     let mut arena = doc.arena.borrow().clone();
     let shadows = engine.shadows(doc, res, arena.flatten());
     let (arena, engine) = (&arena, engine.style);
@@ -1137,7 +1118,105 @@ fn view_size(w: i32, h: i32) -> LogicalSize {
     LogicalSize::new(px(w), px(h))
 }
 
+impl Drawn {
+    fn of(laid: &Laid) -> Drawn {
+        let Kept {
+            root, arena, tree, ..
+        } = &laid.kept;
+        let (images, style, zoom) = (&laid.images, &laid.engine.style, laid.zoom);
+        let (width, height) = (laid.view.0 as i32, laid.view.1 as i32);
+        let mut tops: HashMap<px_dom::NodeId, Start> = HashMap::new();
+        let mut starts = |node: Option<px_dom::NodeId>, at: Start| {
+            if let Some(n) = node {
+                tops.entry(n)
+                    .and_modify(|t| {
+                        if at.y < t.y {
+                            *t = at;
+                        }
+                    })
+                    .or_insert(at);
+            }
+        };
+        for (_, id) in tree.in_layout_order() {
+            let Some(f) = tree.get(id) else { continue };
+            let at = Start {
+                x: px_of(f.inline_offset),
+                y: px_of(f.block_offset),
+                space: tree.scroll().space_of(id),
+            };
+            if !matches!(f.kind, px_layout::fragment::FragmentKind::Line) {
+                starts(f.node, at);
+            }
+            for run in tree.text_runs(id) {
+                starts(run.node, at);
+            }
+        }
+        let size = tree.scroll().document();
+        let (doc_w, doc_h) = (ceil_px(size.inline).max(0), ceil_px(size.block).max(0));
+
+        let scene = px_paint::build_scene(
+            arena,
+            root,
+            tree,
+            px(doc_w.max(width)),
+            px(doc_h.max(height)),
+            images,
+        );
+        let bottom = Start {
+            x: 0,
+            y: doc_h,
+            space: SpaceId::DOCUMENT,
+        };
+        let above = |node, name: &str, high| {
+            let text = style.computed(arena, root, node, name);
+            long_of(&text, high, zoom)
+        };
+        let first = arena.children(arena.document()).unwrap_or_default();
+        let html = first
+            .into_iter()
+            .find(|n| arena.get(*n).is_some_and(|n| n.is_html("html")));
+        let kept_clear = html.map_or(0, |n| above(n, "scroll-padding-top", height));
+        let anchors = anchors_of(arena, root, &tops, bottom, |n| {
+            above(n, "scroll-margin-top", 0) + kept_clear
+        });
+        Drawn {
+            stops: stops_of(arena, &laid.can_stop, &scene),
+            anchors,
+            links: links_of(arena),
+            text: PageText::read(arena, tree),
+            scene,
+        }
+    }
+}
+
 impl Laid {
+    fn drawn(&self) -> &Drawn {
+        self.drawn.get_or_init(|| {
+            let fonts = self.fonts.clone();
+            catch_unwind(AssertUnwindSafe(|| {
+                px_layout::fontset::with_page_fonts(fonts, || Drawn::of(self))
+            }))
+            // A page that cannot be drawn shows nothing.
+            .unwrap_or_default()
+        })
+    }
+
+    /// Its text, for selecting, copying and finding.
+    #[must_use]
+    pub fn text(&self) -> &PageText {
+        &self.drawn().text
+    }
+
+    /// What scrolls with what.
+    fn moves(&self) -> &px_layout::scroll::ScrollTree {
+        self.kept.tree.scroll()
+    }
+
+    /// The element around a node.
+    fn parent(&self, node: px_dom::NodeId) -> Option<px_dom::NodeId> {
+        self.kept.arena.get(node)?.parent()
+    }
+
     /// Show something else on a canvas. Whether that could be done: not when it is another
     /// size than it was, or showed nothing.
     pub(crate) fn show_board(
@@ -1146,12 +1225,14 @@ impl Laid {
         now: &Arc<px_paint::ImageData>,
     ) -> bool {
         let Some(had) = self.boards.get_mut(&node) else {
-            return !self.parents.contains_key(&node);
+            return self.kept.arena.get(node).is_none();
         };
         if (had.width, had.height) != (now.width, now.height) {
             return false;
         }
-        for shown in &mut self.scene.list.images {
+        let elements = self.images.elements.values_mut();
+        let drawn = self.drawn.get_mut().map(|d| &mut d.scene.list.images);
+        for shown in elements.chain(drawn.into_iter().flatten()) {
             if Arc::ptr_eq(shown, had) {
                 *shown = Arc::clone(now);
             }
@@ -1163,7 +1244,7 @@ impl Laid {
     /// Where the page's links are, bottom first.
     #[must_use]
     pub fn links(&self) -> Vec<LinkBox> {
-        let hits = self.scene.hits().iter();
+        let hits = self.drawn().scene.hits().iter();
         hits.filter_map(|h| {
             let (x, y) = (px_of(h.rect.x), px_of(h.rect.y));
             Some(LinkBox {
@@ -1192,7 +1273,10 @@ impl Laid {
         at: &Positions,
         view: (i32, i32),
     ) -> Option<px_dom::NodeId> {
-        let hit = self.scene.hit(point, at, view_size(view.0, view.1))?;
+        let hit = self
+            .drawn()
+            .scene
+            .hit(point, at, view_size(view.0, view.1))?;
         Some(hit.node)
     }
 
@@ -1200,13 +1284,13 @@ impl Laid {
     /// what it was generated for.
     #[must_use]
     pub(crate) fn live(&self, node: px_dom::NodeId) -> Option<px_dom::NodeId> {
-        let up = |n: &px_dom::NodeId| self.parents.get(n).copied();
+        let up = |n: &px_dom::NodeId| self.parent(*n);
         std::iter::successors(Some(node), up).find(|n| !self.made.contains(n))
     }
 
     #[must_use]
     pub(crate) fn scene(&self) -> &Scene {
-        &self.scene
+        &self.drawn().scene
     }
 
     /// Whether a dialog is shown that has to be answered first.
@@ -1218,7 +1302,7 @@ impl Laid {
     /// Whether a dialog that has to be answered first leaves `node` to the reader.
     #[must_use]
     pub fn is_within_modal(&self, node: px_dom::NodeId) -> bool {
-        let up = |n: &px_dom::NodeId| self.parents.get(n).copied();
+        let up = |n: &px_dom::NodeId| self.parent(*n);
         let mut around = std::iter::successors(Some(node), up);
         self.modal.is_none_or(|m| around.any(|n| n == m))
     }
@@ -1226,25 +1310,27 @@ impl Laid {
     /// Where the link around `node` leads.
     #[must_use]
     pub fn link(&self, node: px_dom::NodeId) -> Option<&Link> {
-        self.links.get(&node).map(Rc::as_ref)
+        self.drawn().links.get(&node).map(Rc::as_ref)
     }
 
     /// Whether Tab can stop at `node`: there is something of it to see.
     #[must_use]
     pub fn is_stop(&self, node: px_dom::NodeId) -> bool {
-        self.stops.contains_key(&node)
+        self.drawn().stops.contains_key(&node)
     }
 
     /// The inside of the control `node`, where it is in the page area.
     #[must_use]
     pub fn slot(&self, node: px_dom::NodeId, at: &Positions, view: (i32, i32)) -> Option<Slot> {
-        self.scene.control(node, at, view_size(view.0, view.1))
+        self.drawn()
+            .scene
+            .control(node, at, view_size(view.0, view.1))
     }
 
     /// Scroll no further than it takes to have the stop `node` in sight, with a little
     /// room around it.
     pub fn reveal(&self, node: px_dom::NodeId, at: &mut Positions, view: (i32, i32)) {
-        if let Some((rect, space)) = self.stops.get(&node) {
+        if let Some((rect, space)) = self.drawn().stops.get(&node) {
             self.reveal_rect(*rect, *space, ([12; 4], [Stand::Nearest; 2]), at, view);
         }
     }
@@ -1252,7 +1338,7 @@ impl Laid {
     /// Scroll no further than it takes to have a stretch of the text in sight, clear of
     /// what a page may keep at its edges.
     pub fn reveal_text(&self, range: &Range<usize>, at: &mut Positions, view: (i32, i32)) {
-        let place = self.text.pieces().iter().find_map(|p| {
+        let place = self.text().pieces().iter().find_map(|p| {
             let (x0, x1) = p.boxes(range).first().copied()?;
             let rect = Rect {
                 x: x0,
@@ -1272,10 +1358,10 @@ impl Laid {
     /// the point that has any text.
     #[must_use]
     pub fn text_at(&self, point: (i32, i32), at: &Positions, view: (i32, i32)) -> Option<usize> {
-        let offsets = self.scene.scroll().offsets(at, view_size(view.0, view.1));
+        let offsets = self.moves().offsets(at, view_size(view.0, view.1));
         let moved = |s: SpaceId| offsets.get(s.index()).copied().unwrap_or_default();
         let to = (px(point.0), px(point.1));
-        let up = |n: px_dom::NodeId| self.parents.get(&n).copied();
+        let up = |n: px_dom::NodeId| self.parent(n);
         let mut inside = self.node_at(point, at, view);
         while let Some(node) = inside {
             // Pieces share blocks, and blocks share what is around them.
@@ -1286,12 +1372,12 @@ impl Laid {
                     std::iter::successors(Some(block), |n| up(*n)).any(|n| n == node)
                 })
             };
-            if let Some(found) = self.text.nearest(to, &moved, &within) {
+            if let Some(found) = self.text().nearest(to, &moved, &within) {
                 return Some(found);
             }
             inside = up(node);
         }
-        self.text.nearest(to, &moved, &|_| true)
+        self.text().nearest(to, &moved, &|_| true)
     }
 
     /// Whether a point is on a line of text that the reader sees there.
@@ -1300,9 +1386,9 @@ impl Laid {
         let Some(node) = self.node_at(point, at, view) else {
             return false;
         };
-        let offsets = self.scene.scroll().offsets(at, view_size(view.0, view.1));
+        let offsets = self.moves().offsets(at, view_size(view.0, view.1));
         let (x, y) = (px(point.0), px(point.1));
-        self.text.pieces().iter().any(|p| {
+        self.text().pieces().iter().any(|p| {
             let d = offsets.get(p.space.index()).copied().unwrap_or_default();
             let top = p.y + d.1;
             if y < top || y >= top + p.height {
@@ -1311,16 +1397,15 @@ impl Laid {
             let (left, right) = p.span();
             x >= left + d.0
                 && x < right + d.0
-                && std::iter::successors(Some(node), |n| self.parents.get(n).copied())
-                    .any(|n| Some(n) == p.node)
+                && std::iter::successors(Some(node), |n| self.parent(*n)).any(|n| Some(n) == p.node)
         })
     }
 
     /// The first byte of the page's text that is in sight.
     #[must_use]
     pub fn first_in_sight(&self, at: &Positions, view: (i32, i32)) -> usize {
-        let offsets = self.scene.scroll().offsets(at, view_size(view.0, view.1));
-        self.text
+        let offsets = self.moves().offsets(at, view_size(view.0, view.1));
+        self.text()
             .pieces()
             .iter()
             .find(|p| {
@@ -1339,7 +1424,7 @@ impl Laid {
         view: (i32, i32),
     ) {
         let view = view_size(view.0, view.1);
-        let tree = self.scene.scroll();
+        let tree = self.moves();
         let (mut x, mut y) = (px_of(rect.x) - room[3], px_of(rect.y) - room[0]);
         let w = ceil_px(rect.width) + room[1] + room[3];
         let h = ceil_px(rect.height) + room[0] + room[2];
@@ -1382,7 +1467,7 @@ impl Laid {
                 }
                 Moves::Document => {
                     let port = (px_of(view.inline), px_of(view.block));
-                    let root = self.kept.as_ref().and_then(|k| k.root_element());
+                    let root = self.kept.root_element();
                     let pads = pads(root, port);
                     at.document = (
                         go(across, (x, w), now.0, port.0, pads.0).clamp(0, limit.0),
@@ -1410,7 +1495,8 @@ impl Laid {
         }
         let find = |name: &str| {
             let named = |by_id: bool| {
-                self.anchors
+                self.drawn()
+                    .anchors
                     .iter()
                     .find(|a| a.by_id == by_id && a.name == name)
             };
@@ -1433,7 +1519,7 @@ impl Laid {
             return;
         };
         let view = view_size(view.0, view.1);
-        let tree = self.scene.scroll();
+        let tree = self.moves();
         let (mut x, mut y) = (to.x, to.y);
         let mut space = Some(to.space);
         while let Some(s) = space {
@@ -1473,7 +1559,7 @@ impl Laid {
     /// Bring every scroll position within what this layout allows.
     pub fn clamp(&self, at: &mut Positions, view: (i32, i32)) {
         let view = view_size(view.0, view.1);
-        let tree = self.scene.scroll();
+        let tree = self.moves();
         at.document = tree.position(SpaceId::DOCUMENT, at, view);
         let mut kept = BTreeMap::new();
         if !at.boxes.is_empty() {
@@ -1504,8 +1590,9 @@ impl Laid {
     /// The innermost thing that scrolls under a point: a box's content or the page.
     #[must_use]
     pub fn scroller_at(&self, point: (i32, i32), at: &Positions, view: (i32, i32)) -> SpaceId {
-        let tree = self.scene.scroll();
-        self.scene
+        let tree = self.moves();
+        self.drawn()
+            .scene
             .hit(point, at, view_size(view.0, view.1))
             .and_then(|h| {
                 // On the box itself (its border, its background) counts as in it.
@@ -1527,7 +1614,7 @@ impl Laid {
         view: (i32, i32),
     ) -> bool {
         let size = view_size(view.0, view.1);
-        let tree = self.scene.scroll();
+        let tree = self.moves();
         let mut next = Some(from);
         // Something fixed has nothing outside it that scrolls: the page does.
         let mut page = from == SpaceId::DOCUMENT;
@@ -1564,7 +1651,7 @@ impl Laid {
     /// The box whose content a scrolling space is; none for the page.
     #[must_use]
     pub(crate) fn box_of(&self, space: SpaceId) -> Option<px_dom::NodeId> {
-        self.scene.scroll().scroller(space).map(|b| b.node)
+        self.moves().scroller(space).map(|b| b.node)
     }
 
     /// The space of what scrolls in a box, or of the page.
@@ -1573,7 +1660,7 @@ impl Laid {
         let Some(node) = of else {
             return Some(SpaceId::DOCUMENT);
         };
-        let tree = self.scene.scroll();
+        let tree = self.moves();
         (0..tree.spaces().len()).find_map(|i| match tree.nth(i) {
             Some((id, Moves::Scroller(b))) if b.node == node => Some(id),
             _ => None,
@@ -1588,9 +1675,11 @@ impl Laid {
         at: &mut Positions,
         view: (i32, i32),
     ) {
-        let place = self.kept.as_ref().and_then(|k| k.area(node));
-        let hits = self.scene.hits().iter();
-        let hit = || hits.rev().find(|h| h.node == node);
+        let place = self.kept.area(node);
+        let hit = || {
+            let hits = self.drawn().scene.hits().iter();
+            hits.rev().find(|h| h.node == node)
+        };
         if let Some((rect, space)) = place.or_else(|| hit().map(|h| (h.rect, h.space))) {
             let room = self.room_of(node, "scroll-margin", (0, 0));
             self.reveal_rect(rect, space, (room, how), at, view);
@@ -1600,9 +1689,7 @@ impl Laid {
     /// The room that an element asks for around it or in it when something is scrolled to:
     /// top, right, bottom and left. `size` is what a percentage is of.
     fn room_of(&self, node: px_dom::NodeId, kind: &str, size: (i32, i32)) -> [i32; 4] {
-        let Some(kept) = &self.kept else {
-            return [0; 4];
-        };
+        let kept = &self.kept;
         let style = &self.engine.style;
         let of = |(side, size): (&str, i32)| {
             let name = format!("{kind}-{side}");
@@ -1616,13 +1703,13 @@ impl Laid {
     /// Where something that is scrolled to `to` comes to rest: at the nearest of the places
     /// that a page says its parts are to stand at (CSS Scroll Snap 1).
     pub(crate) fn snapped(&self, space: SpaceId, to: (i32, i32), view: (i32, i32)) -> (i32, i32) {
-        let Some(kept) = &self.kept else { return to };
+        let kept = &self.kept;
         let value = |node, name: &str| {
             let style = &self.engine.style;
             let text = style.computed(&kept.arena, &kept.root, node, name);
             text.to_ascii_lowercase()
         };
-        let tree = self.scene.scroll();
+        let tree = self.moves();
         let port = tree.scroller(space);
         let Some(node) = port.map(|b| b.node).or_else(|| kept.root_element()) else {
             return to;
@@ -1702,7 +1789,7 @@ impl Laid {
     pub fn put(&self, space: SpaceId, to: (i32, i32), at: &mut Positions) {
         if space == SpaceId::DOCUMENT {
             at.document = to;
-        } else if let Some(b) = self.scene.scroll().scroller(space) {
+        } else if let Some(b) = self.moves().scroller(space) {
             at.boxes.insert(b.node, to);
         }
     }
@@ -1710,7 +1797,8 @@ impl Laid {
     /// The scroll position of a scrolling space.
     #[must_use]
     pub fn position(&self, space: SpaceId, at: &Positions, view: (i32, i32)) -> (i32, i32) {
-        self.scene
+        self.drawn()
+            .scene
             .scroll()
             .position(space, at, view_size(view.0, view.1))
     }
@@ -1721,7 +1809,7 @@ impl Laid {
     #[must_use]
     pub fn main_scroller(&self, view: (i32, i32)) -> SpaceId {
         let size = view_size(view.0, view.1);
-        let tree = self.scene.scroll();
+        let tree = self.moves();
         if tree.limit(SpaceId::DOCUMENT, size).1 > 0 {
             return SpaceId::DOCUMENT;
         }
@@ -1740,7 +1828,9 @@ impl Laid {
     /// The scrollbar under a point of the page area.
     #[must_use]
     pub fn bar_at(&self, point: (i32, i32), at: &Positions, view: (i32, i32)) -> Option<Bar> {
-        self.scene.bar_at(point, at, view_size(view.0, view.1))
+        self.drawn()
+            .scene
+            .bar_at(point, at, view_size(view.0, view.1))
     }
 
     /// The largest useful scroll offset of the page for a viewport `view_h` tall.
@@ -1750,7 +1840,7 @@ impl Laid {
 
     /// Scroll the box whose element has this number, if there is one that scrolls.
     pub fn put_box(&self, number: u32, to: (i32, i32), at: &mut Positions) {
-        let tree = self.scene.scroll();
+        let tree = self.moves();
         for i in 0..tree.spaces().len() {
             if let Some((_, Moves::Scroller(b))) = tree.nth(i)
                 && b.node.index() == number
@@ -1779,7 +1869,7 @@ impl Laid {
     ) -> Result<(Canvas, Vec<Framed>), String> {
         let view = (width as i32, view_h as i32);
         let mut frames = Vec::new();
-        let mut list = self.scene.draw(
+        let mut list = self.drawn().scene.draw(
             at,
             view_size(view.0, view.1),
             &mut |list, place| match place {
@@ -1787,7 +1877,7 @@ impl Laid {
                 Place::Frame(slot) => {
                     frames.push(px_paint::frame::shown(list, slot, (width, view_h)));
                 }
-                Place::Line(line, d) => marks.draw(list, &self.text, line, d),
+                Place::Line(line, d) => marks.draw(list, self.text(), line, d),
             },
         );
         filling.draw_over(&mut list, self, at, view);
@@ -1842,8 +1932,8 @@ impl Laid {
                 h: ceil_px(r.y + r.height) - y,
             }
         };
-        let front = self.scene.in_front_of(node, at, size);
-        let bars = self.scene.bars(at, size);
+        let front = self.drawn().scene.in_front_of(node, at, size);
+        let bars = self.drawn().scene.bars(at, size);
         // As far as one can be taken hold of.
         let bars = bars.iter().map(|b| {
             let mut a = area(&b.thumb);

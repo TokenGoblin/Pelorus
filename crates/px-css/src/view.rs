@@ -56,6 +56,7 @@ use std::rc::Rc;
 use app_units::Au;
 use px_dom::{Arena, NodeId};
 use style::context::QuirksMode;
+use style::selector_parser::SnapshotMap;
 use style::shared_lock::SharedRwLock;
 
 use crate::container::{Queries, Sizes};
@@ -85,6 +86,7 @@ pub struct StyleRoot {
     shadows: Shadows,
     /// How large the boxes are that `@container` asks about, and what answers it.
     containers: Sizes,
+    snapshots: SnapshotMap,
     queries: Option<Rc<Queries>>,
 }
 
@@ -115,6 +117,7 @@ impl StyleRoot {
             shadows: Shadows::default(),
             containers: Sizes::default(),
             queries: None,
+            snapshots: SnapshotMap::new(),
         }
     }
 
@@ -137,6 +140,7 @@ impl StyleRoot {
             shadows: Shadows::default(),
             containers: Sizes::default(),
             queries: None,
+            snapshots: SnapshotMap::new(),
         }
     }
 
@@ -173,6 +177,30 @@ impl StyleRoot {
     #[must_use]
     pub fn with_states(self, states: States) -> Self {
         Self { states, ..self }
+    }
+
+    /// What the elements that have changed were.
+    pub(crate) fn snapshots(&self) -> &SnapshotMap {
+        &self.snapshots
+    }
+
+    pub(crate) fn set_snapshots(&mut self, all: SnapshotMap) {
+        self.snapshots = all;
+    }
+
+    /// See [`StyleData::take_over`].
+    pub(crate) fn take_over(&self, from: &StyleRoot, id: NodeId) -> bool {
+        self.data.take_over(&from.data, id)
+    }
+
+    /// What lengths in `rem` and `rlh` are of: the font of the root element.
+    pub(crate) fn rem(&self, arena: &Arena) -> Option<(Au, String)> {
+        let element = |id: &NodeId| arena.get(*id).is_some_and(|n| n.element_name().is_some());
+        let html = arena.child_ids(arena.document()).find(element)?;
+        let data = self.data.borrow(html)?;
+        let style = data.styles.get_primary()?;
+        let line = format!("{:?}", style.clone_line_height());
+        Some((style.clone_font_size().used_size().into(), line))
     }
 
     pub(crate) fn state(&self, id: NodeId) -> stylo_dom::ElementState {

@@ -25,3 +25,7 @@ stylo = { version = "0.21.0", default-features = false, features = ["servo"] }
 # The reftest harness reads <style> elements out of the corpus, which means
 # naming html5ever's local_name! macro. Same version px-dom resolves.
 html5ever = "0.39.0"
+
+[features]
+# Test-only: a layout that goes by the last one can be told apart from one that does not.
+checked = ["px-css/checked"]

@@ -43,6 +43,7 @@ use style::servo_arc::Arc;
 use crate::controls::{Attention, States};
 use crate::dom::StyleElement;
 use crate::engine::StyleEngine;
+use crate::restyle::Was;
 use crate::shadow::Shadows;
 use crate::view::{Dom, StyleRoot};
 
@@ -125,31 +126,41 @@ impl StyleEngine {
         forms: &Forms,
         on: Attention,
     ) -> Option<StyleRoot> {
-        self.style_flat_document(arena, forms, on, Shadows::default())
+        self.style_flat_document(arena, forms, on, Shadows::default(), None)
     }
 
-    /// [`Self::style_document_with`], for the flat tree of a document that has shadow trees.
+    /// [`Self::style_document_with`], for the flat tree of a document that has shadow trees,
+    /// and for one that this engine has styled before.
     pub fn style_flat_document(
         &self,
         arena: &mut Arena,
         forms: &Forms,
         on: Attention,
         shadows: Shadows,
+        was: Option<Was<'_>>,
     ) -> Option<StyleRoot> {
         strip_generated(arena);
+        #[cfg(feature = "checked")]
+        let copy =
+            (was.is_some() && self.motion.is_still()).then(|| (arena.clone(), shadows.clone()));
         let states = States::of(arena, forms, on);
         let root = self.style_root_for(arena).with_states(states);
         let mut root = root.with_shadows(shadows);
-        self.motion.seed(&root);
         let known = self.knows_what_is_played_on();
         if known {
             root.set_played(self.played(&root));
         }
+        let was = was.filter(|w| crate::restyle::seed(self, arena, &mut root, *w));
+        if was.is_none() {
+            self.motion.seed(&root);
+        }
         self.resolve(arena, &root)?;
+        // Lengths in `rem` are of the root element's font, wherever they are.
+        let rem = was.is_some_and(|w| w.root.rem(w.arena) != root.rem(arena));
         if !known {
             root.set_played(self.played(&root));
         }
-        if self.motion.end_canceled() || !known {
+        if self.motion.end_canceled() || !known || rem {
             for id in arena.descendants(arena.document()) {
                 if let Some(mut data) = root.data().mutate(id) {
                     data.hint = RestyleHint::restyle_subtree();
@@ -159,6 +170,16 @@ impl StyleEngine {
         }
         self.motion
             .learn(&root, arena.descendants(arena.document()));
+        #[cfg(feature = "checked")]
+        if let Some((mut copy, shadows)) = copy.filter(|_| was.is_some() && self.motion.is_still())
+        {
+            let now = self.motion.stop();
+            let fresh = self.style_flat_document(&mut copy, forms, on, shadows, None);
+            self.motion.start_again(now);
+            if let Some(fresh) = fresh {
+                crate::restyle::same(arena, &root, &fresh);
+            }
+        }
         let placeholders = self.placeholders(arena, &root, forms);
         root.set_placeholders(placeholders);
         root.set_sliders(self.sliders(arena, &root, forms));

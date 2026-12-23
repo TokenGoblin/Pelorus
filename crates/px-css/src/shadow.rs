@@ -29,6 +29,10 @@ pub struct Shadows {
 }
 
 impl Shadows {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.flat.is_empty() && self.styles.is_empty()
+    }
+
     pub(crate) fn styles(&self, root: NodeId) -> Option<&CascadeData> {
         self.styles.get(&root).map(|d| &**d)
     }

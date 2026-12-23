@@ -629,6 +629,7 @@ impl Shell {
         doc.ended = None;
         self.docs.insert(id, doc);
         self.pages.open(id.page(), &home, opening);
+        self.tell_looks();
         self.place(id, None, None);
         self.send_body(id, &body);
     }
