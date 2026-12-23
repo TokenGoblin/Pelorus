@@ -168,3 +168,19 @@ partial interface Document {
 partial interface Window {
   undefined postMessage(any message, optional (WindowPostMessageOptions or USVString) options = {}, optional sequence<object> transfer = []);
 };
+
+// Web Cryptography (https://w3c.github.io/webcrypto/), the part that is not ciphers.
+[Exposed=Window]
+interface Crypto {
+  [PxEngine] object getRandomValues(object array);
+  DOMString randomUUID();
+};
+
+partial interface Window {
+  [SameObject] readonly attribute Crypto crypto;
+};
+
+// Referrer Policy (https://w3c.github.io/webappsec-referrer-policy/).
+enum ReferrerPolicy {
+  "", "no-referrer", "no-referrer-when-downgrade", "same-origin", "origin", "strict-origin", "origin-when-cross-origin", "strict-origin-when-cross-origin", "unsafe-url"
+};

@@ -1,0 +1,890 @@
+//! `fetch()`, `Request` and `Response` (Fetch).
+//!
+//! What a page asks for goes out as [`Ask::Fetch`] and comes back by
+//! [`crate::Host::answered`], whole: a body is never read while it still arrives. Whether
+//! it may ask, and what it is told of the answer, is for the network to say; nothing here
+//! is trusted with that.
+
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use boa_engine::object::builtins::JsPromise;
+use boa_engine::{Context, JsError, JsNativeError, JsResult, JsString, JsValue};
+use px_dom::encoding::utf8;
+use px_websec::cors::{
+    CredentialsMode, RequestMode, is_forbidden_method, is_safelisted_method, normalize_method,
+};
+use px_websec::referrer::ReferrerPolicy;
+use url::Url;
+
+use super::blob::Blob;
+use super::form_data::{multipart, read_multipart, read_urlencoded};
+use super::headers::{self, Guard, Header, HeaderList, token};
+use super::host::{self, rt};
+use super::things::Thing;
+use super::{Ask, H, Key, Page, R, boa, cast, from_key, key};
+
+/// Whose address a request says it comes from.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum Referrer {
+    /// The page's, as its policy has it.
+    #[default]
+    Page,
+    Nobody,
+    /// Another one of its site.
+    Address(String),
+}
+
+/// What to do when the answer is to look elsewhere.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Redirect {
+    #[default]
+    Follow,
+    Error,
+    /// Say that it was, and no more.
+    Manual,
+}
+
+/// What a page asks for.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Asked {
+    /// What the answer is known by.
+    pub id: u32,
+    pub method: String,
+    pub address: String,
+    pub headers: Vec<Header>,
+    pub body: Vec<u8>,
+    pub mode: RequestMode,
+    pub credentials: CredentialsMode,
+    pub redirect: Redirect,
+    pub referrer: Referrer,
+    pub policy: Option<ReferrerPolicy>,
+    pub integrity: String,
+    /// The page is told how much of the body has gone, so another site is asked first
+    /// whether it may send it.
+    pub watched: bool,
+}
+
+/// How much of an answer a page may see.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AnswerKind {
+    Basic,
+    Cors,
+    Opaque,
+    OpaqueRedirect,
+}
+
+/// What came back.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Answer {
+    pub kind: AnswerKind,
+    pub status: u16,
+    pub status_text: Vec<u8>,
+    /// Where it came from in the end.
+    pub address: String,
+    pub redirected: bool,
+    pub headers: Vec<Header>,
+    pub body: Vec<u8>,
+}
+
+/// Something on its way to script.
+pub(crate) struct Fetching {
+    signal: Option<Key>,
+    pub by: By,
+}
+
+/// Who waits for it.
+pub(crate) enum By {
+    /// The two functions of a promise.
+    Promise(u64, u64),
+    Xhr(Key),
+}
+
+impl Fetching {
+    pub fn held(&self, held: &mut dyn FnMut(u64)) {
+        if let By::Promise(resolve, reject) = self.by {
+            held(resolve);
+            held(reject);
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Body {
+    /// `None` is no body, which cannot be used up.
+    pub bytes: Option<Rc<[u8]>>,
+    pub used: bool,
+}
+
+/// A `Headers` of its own that a request or an answer has.
+#[derive(Clone, Debug)]
+pub(crate) struct Own {
+    pub list: headers::Shared,
+    shown: Option<Key>,
+}
+
+impl Own {
+    fn new(list: headers::Shared) -> Own {
+        Own { list, shown: None }
+    }
+
+    /// Its own again, with nothing shared.
+    fn copied(&self) -> Own {
+        let list = self.list.borrow().clone();
+        Own::new(Rc::new(RefCell::new(list)))
+    }
+}
+
+pub(crate) struct Request {
+    method: String,
+    url: Url,
+    headers: Own,
+    body: Body,
+    mode: host::RequestMode,
+    credentials: host::RequestCredentials,
+    cache: host::RequestCache,
+    redirect: host::RequestRedirect,
+    referrer: Referrer,
+    policy: host::ReferrerPolicy,
+    integrity: String,
+    keepalive: bool,
+    signal: Option<Key>,
+}
+
+pub(crate) struct Response {
+    kind: host::ResponseType,
+    /// Nothing when script made it.
+    address: String,
+    redirected: bool,
+    status: u16,
+    status_text: Vec<u8>,
+    headers: Own,
+    body: Body,
+}
+
+pub(crate) type BodyInit = host::BlobOrBufferSourceOrFormDataOrURLSearchParamsOrUsvString;
+
+fn wrong<T>(why: &str) -> R<T> {
+    Err(rt::HostError::Type(why.to_owned()))
+}
+
+/// What the header of a body that says nothing of its type is.
+fn say_kind(list: &headers::Shared, kind: Option<String>) -> R<()> {
+    match kind {
+        Some(kind) if !list.borrow().has("content-type") => {
+            let mut list = list.borrow_mut();
+            list.append(b"Content-Type", kind.as_bytes())
+        }
+        _ => Ok(()),
+    }
+}
+
+impl Page {
+    /// Fetch, "extract a body": the bytes, and their type.
+    pub fn body_from(&mut self, init: BodyInit) -> R<(Rc<[u8]>, Option<String>)> {
+        Ok(match init {
+            BodyInit::Blob(b) => {
+                let b = self.blob(b)?;
+                let kind = Some(b.kind.clone()).filter(|k| !k.is_empty());
+                (Rc::clone(&b.bytes), kind)
+            }
+            BodyInit::BufferSource(b) => (b.0.into(), None),
+            BodyInit::FormData(f) => {
+                let (kind, bytes) = multipart(self.entries_of(f)?);
+                (bytes.into(), Some(kind))
+            }
+            BodyInit::URLSearchParams(p) => {
+                let text = host::URLSearchParamsHost::stringifier(self, p)?;
+                let kind = "application/x-www-form-urlencoded;charset=UTF-8";
+                (text.into_bytes().into(), Some(kind.to_owned()))
+            }
+            BodyInit::UsvString(t) => {
+                let kind = "text/plain;charset=UTF-8";
+                (t.into_bytes().into(), Some(kind.to_owned()))
+            }
+        })
+    }
+
+    fn request<T>(&mut self, this: H<T>) -> R<&mut Request> {
+        match self.things.get_mut(key(this)) {
+            Some(Thing::Request(r)) => Ok(r),
+            _ => Err(rt::HostError::Stale),
+        }
+    }
+
+    fn response<T>(&mut self, this: H<T>) -> R<&mut Response> {
+        match self.things.get_mut(key(this)) {
+            Some(Thing::Response(r)) => Ok(r),
+            _ => Err(rt::HostError::Stale),
+        }
+    }
+
+    fn body_and_headers(&mut self, of: Key) -> R<(&mut Body, &mut Own)> {
+        match self.things.get_mut(of) {
+            Some(Thing::Request(r)) => Ok((&mut r.body, &mut r.headers)),
+            Some(Thing::Response(r)) => Ok((&mut r.body, &mut r.headers)),
+            _ => Err(rt::HostError::Stale),
+        }
+    }
+
+    /// The `Headers` of one of them.
+    fn headers_of(&mut self, of: Key) -> R<H<host::Headers>> {
+        let own = self.body_and_headers(of)?.1.clone();
+        if let Some(k) = own.shown
+            && self.things.get(k).is_some()
+        {
+            return Ok(from_key(k));
+        }
+        let k = self.things.add(Thing::Headers(own.list));
+        self.body_and_headers(of)?.1.shown = Some(k);
+        Ok(from_key(k))
+    }
+
+    /// Fetch, "`new Request(input, init)`".
+    fn make_request(
+        &mut self,
+        input: host::RequestOrUsvString,
+        init: host::RequestInit,
+    ) -> R<Request> {
+        let given = init.body.is_some();
+        let mut r = match input {
+            host::RequestOrUsvString::UsvString(address) => {
+                let Some(url) = self.resolve_url(&address) else {
+                    return wrong("that is not an address");
+                };
+                if !url.username().is_empty() || url.password().is_some() {
+                    return wrong("an address with a password in it is not asked for");
+                }
+                Request {
+                    method: "GET".to_owned(),
+                    url,
+                    headers: Own::new(HeaderList::new(Guard::Request)),
+                    body: Body::default(),
+                    mode: host::RequestMode::Cors,
+                    credentials: host::RequestCredentials::SameOrigin,
+                    cache: host::RequestCache::Default,
+                    redirect: host::RequestRedirect::Follow,
+                    referrer: Referrer::Page,
+                    policy: host::ReferrerPolicy::Empty,
+                    integrity: String::new(),
+                    keepalive: false,
+                    signal: None,
+                }
+            }
+            host::RequestOrUsvString::Request(from) => {
+                let from = self.request(from)?;
+                if from.body.used && !given {
+                    return wrong("the body of that request has been used");
+                }
+                from.copied(!given)
+            }
+        };
+        if let Some(says) = init.referrer {
+            r.referrer = self.referrer_from(&says)?;
+        }
+        r.policy = init.referrer_policy.unwrap_or(r.policy);
+        if init.mode == Some(host::RequestMode::Navigate) {
+            return wrong("a script does not navigate this way");
+        }
+        r.mode = init.mode.unwrap_or(r.mode);
+        r.credentials = init.credentials.unwrap_or(r.credentials);
+        r.cache = init.cache.unwrap_or(r.cache);
+        if r.cache == host::RequestCache::OnlyIfCached && r.mode != host::RequestMode::SameOrigin {
+            return wrong("only what is of the same origin can be had from a cache alone");
+        }
+        r.redirect = init.redirect.unwrap_or(r.redirect);
+        r.integrity = init.integrity.unwrap_or(r.integrity);
+        r.keepalive = init.keepalive.unwrap_or(r.keepalive);
+        if let Some(method) = init.method {
+            let Some(method) = token(&method).filter(|m| !is_forbidden_method(m)) else {
+                return wrong("that method is not one for a script");
+            };
+            r.method = normalize_method(method);
+        }
+        if let Some(signal) = init.signal {
+            r.signal = signal.map(key);
+        }
+        if r.mode == host::RequestMode::NoCors {
+            if !is_safelisted_method(&r.method) {
+                return wrong("without CORS there are only GET, HEAD and POST");
+            }
+            r.headers.list.borrow_mut().guard = Guard::Quiet;
+        }
+        if let Some(init) = init.headers {
+            let mut list = r.headers.list.borrow_mut();
+            list.list.clear();
+            list.fill(init)?;
+        }
+        let body = init.body.flatten();
+        let bare = matches!(r.method.as_str(), "GET" | "HEAD");
+        if bare && (body.is_some() || r.body.bytes.is_some()) {
+            return wrong("GET and HEAD have no body");
+        }
+        if let Some(body) = body {
+            let (bytes, kind) = self.body_from(body)?;
+            r.body.bytes = Some(bytes);
+            say_kind(&r.headers.list, kind)?;
+        }
+        Ok(r)
+    }
+
+    fn referrer_from(&self, says: &str) -> R<Referrer> {
+        if says.is_empty() {
+            return Ok(Referrer::Nobody);
+        }
+        let Some(url) = self.resolve_url(says) else {
+            return wrong("that referrer is not an address");
+        };
+        let own = Url::parse(&self.address).is_ok_and(|a| a.origin() == url.origin());
+        if url.scheme() == "about" && url.path() == "client" || !own {
+            return Ok(Referrer::Page);
+        }
+        Ok(Referrer::Address(url.into()))
+    }
+
+    /// Why a signal says stop, if it does.
+    pub fn stopped_by(&self, signal: Option<Key>) -> Option<rt::ScriptValue> {
+        match self.things.get(signal?) {
+            Some(Thing::Signal {
+                aborted: true,
+                reason,
+            }) => Some(reason.clone()),
+            _ => None,
+        }
+    }
+
+    /// Have something fetched, and remember for whom.
+    pub fn send(&mut self, signal: Option<Key>, by: By, asked: Asked) -> u32 {
+        let id = self.next_fetch;
+        self.next_fetch = self.next_fetch.wrapping_add(1);
+        self.fetches.insert(id, Fetching { signal, by });
+        self.ask(Ask::Fetch(Box::new(Asked { id, ..asked })));
+        id
+    }
+
+    /// Nobody waits for it any more.
+    pub fn forget(&mut self, id: u32) {
+        if self.fetches.remove(&id).is_some() {
+            self.ask(Ask::Forget { id });
+        }
+    }
+
+    pub fn new_response(&mut self, answer: Answer) -> H<host::Response> {
+        let (kind, hidden) = match answer.kind {
+            AnswerKind::Basic => (host::ResponseType::Basic, false),
+            AnswerKind::Cors => (host::ResponseType::Cors, false),
+            AnswerKind::Opaque => (host::ResponseType::Opaque, true),
+            AnswerKind::OpaqueRedirect => (host::ResponseType::Opaqueredirect, true),
+        };
+        let empty = matches!(answer.status, 101 | 103 | 204 | 205 | 304);
+        let r = Response {
+            kind,
+            address: if kind == host::ResponseType::Opaque {
+                String::new()
+            } else {
+                answer.address
+            },
+            redirected: answer.redirected,
+            status: if hidden { 0 } else { answer.status },
+            status_text: if hidden {
+                Vec::new()
+            } else {
+                answer.status_text
+            },
+            headers: Own::new(HeaderList::with(
+                if hidden { Vec::new() } else { answer.headers },
+                Guard::Immutable,
+            )),
+            body: Body {
+                bytes: (!hidden && !empty).then(|| answer.body.into()),
+                used: false,
+            },
+        };
+        from_key(self.things.add(Thing::Response(Box::new(r))))
+    }
+}
+
+impl Request {
+    /// Another like it. One that takes the body leaves this one without.
+    fn copied(&mut self, takes_body: bool) -> Request {
+        let body = Body {
+            bytes: self.body.bytes.clone().filter(|_| takes_body),
+            used: false,
+        };
+        self.body.used |= body.bytes.is_some();
+        Request {
+            method: self.method.clone(),
+            url: self.url.clone(),
+            headers: self.headers.copied(),
+            body,
+            mode: self.mode,
+            credentials: self.credentials,
+            cache: self.cache,
+            redirect: self.redirect,
+            referrer: self.referrer.clone(),
+            policy: self.policy,
+            integrity: self.integrity.clone(),
+            keepalive: self.keepalive,
+            signal: self.signal,
+        }
+    }
+
+    fn asked(&self) -> Asked {
+        let mut url = self.url.clone();
+        url.set_fragment(None);
+        Asked {
+            id: 0,
+            method: self.method.clone(),
+            address: url.into(),
+            headers: self.headers.list.borrow().list.clone(),
+            body: self.body.bytes.as_deref().unwrap_or_default().to_vec(),
+            mode: match self.mode {
+                host::RequestMode::NoCors => RequestMode::NoCors,
+                host::RequestMode::SameOrigin => RequestMode::SameOrigin,
+                host::RequestMode::Cors | host::RequestMode::Navigate => RequestMode::Cors,
+            },
+            credentials: match self.credentials {
+                host::RequestCredentials::Omit => CredentialsMode::Omit,
+                host::RequestCredentials::SameOrigin => CredentialsMode::SameOrigin,
+                host::RequestCredentials::Include => CredentialsMode::Include,
+            },
+            redirect: match self.redirect {
+                host::RequestRedirect::Follow => Redirect::Follow,
+                host::RequestRedirect::Error => Redirect::Error,
+                host::RequestRedirect::Manual => Redirect::Manual,
+            },
+            referrer: self.referrer.clone(),
+            policy: match self.policy {
+                host::ReferrerPolicy::Empty => None,
+                p => px_websec::referrer::parse_header(p.as_idl_str()),
+            },
+            integrity: self.integrity.clone(),
+            watched: false,
+        }
+    }
+}
+
+/// `fetch(input, init)`.
+pub(crate) fn begin(
+    ctx: &mut Context,
+    page: &Rc<RefCell<Page>>,
+    input: host::RequestOrUsvString,
+    init: host::RequestInit,
+) -> JsResult<JsValue> {
+    let request = page.borrow_mut().make_request(input, init);
+    let request = request.map_err(|e| boa::host_error(ctx, e))?;
+    let stopped = page.borrow().stopped_by(request.signal);
+    if let Some(reason) = stopped {
+        return Err(JsError::from_opaque(boa::script_value(ctx, reason)?));
+    }
+    if request.cache == host::RequestCache::OnlyIfCached {
+        // There is no cache for it to be in.
+        return Err(failed());
+    }
+    let (promise, f) = JsPromise::new_pending(ctx);
+    let resolve = boa::keep(ctx, &f.resolve.into())?;
+    let reject = boa::keep(ctx, &f.reject.into())?;
+    let by = By::Promise(resolve, reject);
+    page.borrow_mut().send(request.signal, by, request.asked());
+    Ok(promise.into())
+}
+
+fn failed() -> JsError {
+    let e = JsNativeError::typ().with_message("it could not be fetched");
+    e.into()
+}
+
+/// An answer has come, or there is none.
+pub(crate) fn answered(
+    ctx: &mut Context,
+    page: &Rc<RefCell<Page>>,
+    id: u32,
+    answer: Option<Answer>,
+) -> JsResult<()> {
+    let Some(fetching) = page.borrow_mut().fetches.remove(&id) else {
+        return Ok(());
+    };
+    match (fetching.by, answer) {
+        (By::Xhr(at), answer) => super::xhr::answered(ctx, page, at, id, answer),
+        (By::Promise(resolve, _), Some(answer)) => {
+            let response = page.borrow_mut().new_response(answer);
+            let response = boa::wrap::<Page, host::Response>(ctx, "Response", response)?;
+            settle(ctx, resolve, response)
+        }
+        (By::Promise(_, reject), None) => {
+            let error = failed().into_opaque(ctx)?;
+            settle(ctx, reject, error)
+        }
+    }
+}
+
+fn settle(ctx: &mut Context, with: u64, value: JsValue) -> JsResult<()> {
+    if let Some(f) = boa::kept_value(ctx, with)?.as_object() {
+        f.call(&JsValue::undefined(), &[value], ctx)?;
+    }
+    Ok(())
+}
+
+/// A signal says stop.
+pub(crate) fn aborted(
+    ctx: &mut Context,
+    page: &Rc<RefCell<Page>>,
+    signal: Key,
+    reason: &JsValue,
+) -> JsResult<()> {
+    let gone: Vec<(u32, u64)> = {
+        let mut p = page.borrow_mut();
+        let all = p.fetches.iter().filter(|(_, f)| f.signal == Some(signal));
+        let gone: Vec<(u32, u64)> = all
+            .filter_map(|(id, f)| match f.by {
+                By::Promise(_, reject) => Some((*id, reject)),
+                By::Xhr(_) => None,
+            })
+            .collect();
+        gone.iter().for_each(|(id, _)| p.forget(*id));
+        gone
+    };
+    for (_, reject) in gone {
+        settle(ctx, reject, reason.clone())?;
+    }
+    Ok(())
+}
+
+/// What a body is read as.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum As {
+    Buffer,
+    Blob,
+    Bytes,
+    Form,
+    Json,
+    Text,
+}
+
+/// `response.json()` and the others.
+pub(crate) fn consume(
+    ctx: &mut Context,
+    page: &Rc<RefCell<Page>>,
+    of: Key,
+    what: As,
+) -> JsResult<JsValue> {
+    let taken = {
+        let mut p = page.borrow_mut();
+        p.body_and_headers(of).and_then(|(body, headers)| {
+            if body.used {
+                return wrong("the body has been read already");
+            }
+            body.used = body.bytes.is_some();
+            let bytes = body.bytes.take().unwrap_or_else(|| Rc::from([]));
+            Ok((bytes, headers.list.borrow().get("content-type")))
+        })
+    };
+    let (bytes, kind) = taken.map_err(|e| boa::host_error(ctx, e))?;
+    let value = match what {
+        As::Buffer => boa::bytes_out(ctx, rt::Bytes(bytes.to_vec()), "ArrayBuffer")?,
+        As::Bytes => boa::bytes_out(ctx, rt::Bytes(bytes.to_vec()), "Uint8Array")?,
+        As::Text => JsString::from(utf8(&bytes).as_str()).into(),
+        As::Json => json(ctx, page, &utf8(&bytes))?,
+        As::Blob => {
+            let kind = kind.and_then(|k| {
+                headers::kind_and_charset(&k)?;
+                Some(String::from_utf8_lossy(&k).to_ascii_lowercase())
+            });
+            let blob = page.borrow_mut().new_blob::<host::Blob>(Blob {
+                bytes,
+                kind: kind.unwrap_or_default(),
+                file: None,
+            });
+            boa::wrap::<Page, host::Blob>(ctx, "Blob", blob)?
+        }
+        As::Form => {
+            let whole = kind.unwrap_or_default();
+            let whole = String::from_utf8_lossy(&whole).into_owned();
+            let kind = headers::kind_and_charset(whole.as_bytes()).map(|k| k.0);
+            let entries = {
+                let p = page.borrow();
+                match kind.as_deref() {
+                    Some("multipart/form-data") => read_multipart(&whole, &bytes, p.time_now()),
+                    Some("application/x-www-form-urlencoded") => Some(read_urlencoded(&bytes)),
+                    _ => None,
+                }
+            };
+            let Some(entries) = entries else {
+                let e = JsNativeError::typ().with_message("that is no form");
+                return Err(e.into());
+            };
+            let form = page.borrow_mut().new_form_data(entries);
+            boa::wrap::<Page, host::FormData>(ctx, "FormData", form)?
+        }
+    };
+    Ok(JsPromise::resolve(value, ctx)?.into())
+}
+
+/// The value that a text of JSON is of.
+pub(crate) fn json(ctx: &mut Context, page: &Rc<RefCell<Page>>, text: &str) -> JsResult<JsValue> {
+    let parse = page.borrow().json.0;
+    let text = JsValue::from(JsString::from(text));
+    match boa::kept_value(ctx, parse)?.as_object() {
+        Some(f) => f.call(&JsValue::undefined(), &[text], ctx),
+        None => Ok(JsValue::undefined()),
+    }
+}
+
+/// `Response.json(data, init)`.
+pub(crate) fn from_json(
+    ctx: &mut Context,
+    page: &Rc<RefCell<Page>>,
+    data: JsValue,
+    init: host::ResponseInit,
+) -> JsResult<H<host::Response>> {
+    let stringify = page.borrow().json.1;
+    let text = match boa::kept_value(ctx, stringify)?.as_object() {
+        Some(f) => f.call(&JsValue::undefined(), &[data], ctx)?,
+        None => JsValue::undefined(),
+    };
+    let Some(text) = text.as_string().map(|s| s.to_std_string_lossy()) else {
+        let e = JsNativeError::typ().with_message("that is nothing in JSON");
+        return Err(e.into());
+    };
+    let body = (Rc::from(text.into_bytes()), "application/json".to_owned());
+    let made = page.borrow_mut().make_response(Some(body), init);
+    made.map_err(|e| boa::host_error(ctx, e))
+}
+
+impl Page {
+    /// Fetch, "initialize a response".
+    fn make_response(
+        &mut self,
+        body: Option<(Rc<[u8]>, String)>,
+        init: host::ResponseInit,
+    ) -> R<H<host::Response>> {
+        if !(200..=599).contains(&init.status) {
+            return Err(rt::HostError::Range(format!(
+                "{} is no status of an answer",
+                init.status
+            )));
+        }
+        let plain = |b: &u8| matches!(b, b'\t' | b' '..=b'~' | 0x80..);
+        if !init.status_text.iter().all(plain) {
+            return wrong("that is no status text");
+        }
+        let list = HeaderList::new(Guard::Response);
+        if let Some(headers) = init.headers {
+            list.borrow_mut().fill(headers)?;
+        }
+        let bytes = match body {
+            Some(_) if matches!(init.status, 204 | 205 | 304) => {
+                return wrong("an answer with that status has no body");
+            }
+            Some((bytes, kind)) => {
+                say_kind(&list, Some(kind).filter(|k| !k.is_empty()))?;
+                Some(bytes)
+            }
+            None => None,
+        };
+        let r = Response {
+            kind: host::ResponseType::Default,
+            address: String::new(),
+            redirected: false,
+            status: init.status,
+            status_text: init.status_text,
+            headers: Own::new(list),
+            body: Body { bytes, used: false },
+        };
+        Ok(from_key(self.things.add(Thing::Response(Box::new(r)))))
+    }
+
+    fn is_used(&mut self, of: Key) -> R<bool> {
+        Ok(self.body_and_headers(of)?.0.used)
+    }
+}
+
+impl host::RequestHost for Page {
+    fn construct(
+        &mut self,
+        input: host::RequestOrUsvString,
+        init: host::RequestInit,
+    ) -> R<H<host::Request>> {
+        let r = self.make_request(input, init)?;
+        Ok(from_key(self.things.add(Thing::Request(Box::new(r)))))
+    }
+
+    fn method(&mut self, this: H<host::Request>) -> R<Vec<u8>> {
+        Ok(self.request(this)?.method.clone().into_bytes())
+    }
+
+    fn url(&mut self, this: H<host::Request>) -> R<String> {
+        Ok(self.request(this)?.url.to_string())
+    }
+
+    fn headers(&mut self, this: H<host::Request>) -> R<H<host::Headers>> {
+        self.headers_of(key(this))
+    }
+
+    fn destination(&mut self, _: H<host::Request>) -> R<host::RequestDestination> {
+        Ok(host::RequestDestination::Empty)
+    }
+
+    fn referrer(&mut self, this: H<host::Request>) -> R<String> {
+        Ok(match &self.request(this)?.referrer {
+            Referrer::Page => "about:client".to_owned(),
+            Referrer::Nobody => String::new(),
+            Referrer::Address(a) => a.clone(),
+        })
+    }
+
+    fn referrer_policy(&mut self, this: H<host::Request>) -> R<host::ReferrerPolicy> {
+        Ok(self.request(this)?.policy)
+    }
+
+    fn mode(&mut self, this: H<host::Request>) -> R<host::RequestMode> {
+        Ok(self.request(this)?.mode)
+    }
+
+    fn credentials(&mut self, this: H<host::Request>) -> R<host::RequestCredentials> {
+        Ok(self.request(this)?.credentials)
+    }
+
+    fn cache(&mut self, this: H<host::Request>) -> R<host::RequestCache> {
+        Ok(self.request(this)?.cache)
+    }
+
+    fn redirect(&mut self, this: H<host::Request>) -> R<host::RequestRedirect> {
+        Ok(self.request(this)?.redirect)
+    }
+
+    fn integrity(&mut self, this: H<host::Request>) -> R<String> {
+        Ok(self.request(this)?.integrity.clone())
+    }
+
+    fn keepalive(&mut self, this: H<host::Request>) -> R<bool> {
+        Ok(self.request(this)?.keepalive)
+    }
+
+    fn signal(&mut self, this: H<host::Request>) -> R<H<host::AbortSignal>> {
+        if let Some(signal) = self.request(this)?.signal {
+            return Ok(from_key(signal));
+        }
+        let signal = self.new_signal();
+        self.request(this)?.signal = Some(signal);
+        Ok(from_key(signal))
+    }
+
+    fn duplex(&mut self, _: H<host::Request>) -> R<host::RequestDuplex> {
+        Ok(host::RequestDuplex::Half)
+    }
+
+    fn body_used(&mut self, this: H<host::Request>) -> R<bool> {
+        self.is_used(key(this))
+    }
+
+    fn clone(&mut self, this: H<host::Request>) -> R<H<host::Request>> {
+        let r = self.request(this)?;
+        if r.body.used {
+            return wrong("the body has been used");
+        }
+        let copy = r.copied(true);
+        r.body.used = false;
+        Ok(from_key(self.things.add(Thing::Request(Box::new(copy)))))
+    }
+}
+
+impl host::ResponseHost for Page {
+    fn construct(
+        &mut self,
+        body: Option<BodyInit>,
+        init: host::ResponseInit,
+    ) -> R<H<host::Response>> {
+        let body = match body {
+            Some(b) => {
+                let (bytes, kind) = self.body_from(b)?;
+                Some((bytes, kind.unwrap_or_default()))
+            }
+            None => None,
+        };
+        self.make_response(body, init)
+    }
+
+    fn r#type(&mut self, this: H<host::Response>) -> R<host::ResponseType> {
+        Ok(self.response(this)?.kind)
+    }
+
+    fn url(&mut self, this: H<host::Response>) -> R<String> {
+        Ok(self.response(this)?.address.clone())
+    }
+
+    fn redirected(&mut self, this: H<host::Response>) -> R<bool> {
+        Ok(self.response(this)?.redirected)
+    }
+
+    fn status(&mut self, this: H<host::Response>) -> R<u16> {
+        Ok(self.response(this)?.status)
+    }
+
+    fn ok(&mut self, this: H<host::Response>) -> R<bool> {
+        Ok((200..300).contains(&self.response(this)?.status))
+    }
+
+    fn status_text(&mut self, this: H<host::Response>) -> R<Vec<u8>> {
+        Ok(self.response(this)?.status_text.clone())
+    }
+
+    fn headers(&mut self, this: H<host::Response>) -> R<H<host::Headers>> {
+        self.headers_of(key(this))
+    }
+
+    fn body_used(&mut self, this: H<host::Response>) -> R<bool> {
+        self.is_used(key(this))
+    }
+
+    fn error(&mut self) -> R<H<host::Response>> {
+        let r = Response {
+            kind: host::ResponseType::Error,
+            address: String::new(),
+            redirected: false,
+            status: 0,
+            status_text: Vec::new(),
+            headers: Own::new(HeaderList::new(Guard::Immutable)),
+            body: Body::default(),
+        };
+        Ok(from_key(self.things.add(Thing::Response(Box::new(r)))))
+    }
+
+    fn redirect(&mut self, address: String, status: u16) -> R<H<host::Response>> {
+        let Some(url) = self.resolve_url(&address) else {
+            return wrong("that is not an address");
+        };
+        if !matches!(status, 301 | 302 | 303 | 307 | 308) {
+            return Err(rt::HostError::Range(format!("{status} leads nowhere")));
+        }
+        let to = ("Location".to_owned(), String::from(url).into_bytes());
+        let r = Response {
+            kind: host::ResponseType::Default,
+            address: String::new(),
+            redirected: false,
+            status,
+            status_text: Vec::new(),
+            headers: Own::new(HeaderList::with(vec![to], Guard::Immutable)),
+            body: Body::default(),
+        };
+        Ok(from_key(self.things.add(Thing::Response(Box::new(r)))))
+    }
+
+    fn clone(&mut self, this: H<host::Response>) -> R<H<host::Response>> {
+        let r = self.response(this)?;
+        if r.body.used {
+            return wrong("the body has been read already");
+        }
+        let copy = Response {
+            kind: r.kind,
+            address: r.address.clone(),
+            redirected: r.redirected,
+            status: r.status,
+            status_text: r.status_text.clone(),
+            headers: r.headers.copied(),
+            body: r.body.clone(),
+        };
+        let k: Key = self.things.add(Thing::Response(Box::new(copy)));
+        Ok(cast(from_key::<host::Response>(k)))
+    }
+}

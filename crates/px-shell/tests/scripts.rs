@@ -67,6 +67,13 @@ fn site(routes: &'static [Route]) -> Window {
             let n = s.read(&mut buf).unwrap_or(0);
             let req = String::from_utf8_lossy(&buf[..n]).into_owned();
             let path = req.split(' ').nth(1).unwrap_or("/").to_string();
+            if path == "/slow" {
+                std::thread::spawn(move || {
+                    std::thread::sleep(Duration::from_secs(15));
+                    drop(s);
+                });
+                continue;
+            }
             let cookie = req.lines().find_map(|l| l.strip_prefix("Cookie: "));
             let cookie = cookie.unwrap_or("").to_string();
             log.lock().unwrap().push((path.clone(), cookie));
@@ -522,6 +529,7 @@ fn pictures_and_styles_that_a_script_adds_are_fetched() {
     assert_eq!(said, ["2,", "3)", "7", "none", "rgb(1,", "script"]);
     assert_eq!(w.s.picture_count(), 1);
 }
+
 #[test]
 fn a_page_shows_what_it_has_from_other_sites() {
     let w = open(
@@ -550,4 +558,96 @@ fn a_page_shows_what_it_has_from_other_sites() {
     );
     assert_eq!(w.title(), "x ran rgb(1, 2, 3)");
     assert_eq!(w.s.picture_count(), 1);
+}
+
+#[test]
+fn a_page_fetches_what_it_shows() {
+    let w = open(
+        &[
+            (
+                "/",
+                "Set-Cookie: a=1\r\n",
+                "<!doctype html><title></title><ul id=list></ul><script>\
+                 const log = x => document.title += ' ' + x;\
+                 onload = () => log('load');\
+                 (async () => {\
+                   const r = await fetch('/api/items', { headers: { 'X-Own': '1' } });\
+                   for (const i of (await r.json()).items) {\
+                     const li = document.createElement('li'); li.textContent = i; list.append(li) }\
+                   log(r.status + r.headers.get('X-More')); log(document.cookie);\
+                   log((await fetch('/none')).ok);\
+                   await fetch('http://other.test/shut').catch(e => log(e.name));\
+                   log(await (await fetch('http://other.test/open')).text());\
+                   log(await (await fetch('data:text/plain;base64,aGk=')).text());\
+                   const x = new XMLHttpRequest; x.open('POST', '/save');\
+                   x.onload = () => log(x.responseText); x.send(new URLSearchParams({ q: 'a b' }));\
+                 })()</script>",
+            ),
+            (
+                "/api/items",
+                "Content-Type: application/json\r\nX-More: 7\r\nSet-Cookie: b=2\r\n",
+                "{\"items\":[\"one\",\"two\"]}",
+            ),
+            ("/shut", "", "secret"),
+            ("/open", "Access-Control-Allow-Origin: *\r\n", "shared"),
+            ("/save", "", "saved"),
+        ],
+        "/",
+    );
+    assert_eq!(
+        w.title(),
+        "load 2007 a=1; b=2 true TypeError shared hi saved"
+    );
+    assert!(w.look(|v| v.markup().contains("<li>one</li><li>two</li>")));
+    let seen = w.seen.lock().unwrap();
+    let to = |path: &str| seen.iter().find(|r| r.0 == path).map(|r| r.1.clone());
+    assert_eq!(to("/api/items").as_deref(), Some("a=1"));
+    assert_eq!(to("/open").as_deref(), Some(""));
+}
+
+#[test]
+fn a_page_that_is_put_aside_hears_of_it_when_the_reader_is_back() {
+    let mut w = open(
+        &[
+            (
+                "/",
+                "",
+                "<!doctype html><title>x</title><style>a,button{position:absolute;left:0;\
+                 width:200px;height:30px}body{margin:0}</style>\
+                 <a style='top:0' href=/other>other</a><script>\
+                 document.querySelector('a').addEventListener('click', () => {\
+                   fetch('/data').then(r => r.text()).then(t => { document.title = t }) })\
+                 </script>",
+            ),
+            ("/data", "", "here"),
+            ("/other", "", "<title>other</title>"),
+        ],
+        "/",
+    );
+    w.click(10, 10);
+    assert_eq!(w.title(), "other");
+    w.turn(AppRequest::Back);
+    assert!(["here", "x"].contains(&w.title().as_str()), "{}", w.title());
+}
+
+#[test]
+fn a_page_lets_go_of_what_it_no_longer_waits_for() {
+    // More of them than are fetched at a time, and none is ever answered.
+    let mut w = site(&[
+        (
+            "/",
+            "",
+            "<!doctype html><title></title><script>\
+         const c = new AbortController; let gone = 0;\
+         for (let i = 0; i < 12; i++) fetch('http://slow.test/slow', { signal: c.signal })\
+           .catch(e => { if (e.name == 'AbortError') gone++ });\
+         setTimeout(() => { c.abort(); fetch('/data').then(r => r.text())\
+           .then(t => document.title = gone + t) }, 100)</script>",
+        ),
+        ("/data", "", " here"),
+    ]);
+    let begun = Instant::now();
+    w.go("/");
+    assert_eq!(w.title(), "12 here");
+    assert!(begun.elapsed() < Duration::from_secs(10));
 }

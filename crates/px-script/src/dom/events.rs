@@ -218,6 +218,17 @@ impl Listening {
         }
     }
 
+    /// Whether anybody listens to it.
+    pub fn has_any(&self, at: Key) -> bool {
+        self.by.get(&at).is_some_and(|l| !l.is_empty())
+    }
+
+    /// Nothing is told of anything any more.
+    pub fn forget(&mut self, at: Key) {
+        self.by.remove(&at);
+        self.handlers.retain(|(k, _), _| *k != at);
+    }
+
     pub fn held(&self, held: &mut dyn FnMut(u64)) {
         for l in self.by.values().flatten() {
             if let Callee::Callback(id) = l.callee {
@@ -882,7 +893,7 @@ pub(crate) fn throw_if_aborted(
 }
 
 impl Page {
-    fn new_signal(&mut self) -> Key {
+    pub fn new_signal(&mut self) -> Key {
         self.things.add(Thing::Signal {
             aborted: false,
             reason: rt::ScriptValue::Undefined,
@@ -915,6 +926,7 @@ pub(crate) fn signal_abort(
         *reason = kept;
         p.events.aborted(signal);
     }
+    super::fetch::aborted(ctx, page, signal, &reason)?;
     fire(ctx, page, signal, &Fired::plain("abort"), true)?;
     Ok(())
 }

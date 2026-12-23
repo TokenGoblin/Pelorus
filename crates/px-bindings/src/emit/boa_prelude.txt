@@ -1,4 +1,6 @@
-use ::boa_engine::object::builtins::{JsArray, JsProxyBuilder};
+use ::boa_engine::object::builtins::{
+    JsArray, JsArrayBuffer, JsDataView, JsPromise, JsProxyBuilder, JsTypedArray, JsUint8Array,
+};
 use ::boa_engine::object::{FunctionObjectBuilder, ObjectInitializer};
 use ::boa_engine::property::{Attribute, PropertyDescriptor, PropertyKey};
 use ::boa_engine::{
@@ -361,6 +363,16 @@ pub fn with_host<H: 'static, R>(
         f(&mut guard)
     };
     result.map_err(|e| host_error(ctx, e))
+}
+
+/// What an operation that gives a promise gives when it cannot begin.
+#[allow(dead_code)]
+fn or_reject(ctx: &mut Context, done: JsResult<JsValue>) -> JsResult<JsValue> {
+    match done {
+        // What stops script for good is not script's to handle.
+        Err(e) if e.as_engine().is_none() => Ok(JsPromise::reject(e, ctx)?.into()),
+        other => other,
+    }
 }
 
 /// See to what the last call left.
@@ -1275,6 +1287,64 @@ fn conv_byte_string(v: &JsValue, ctx: &mut Context) -> JsResult<Vec<u8>> {
         .into_iter()
         .map(|u| u8::try_from(u).map_err(|_| type_error("not a ByteString")))
         .collect()
+}
+
+/// Whether a value is a buffer, or a view of one, of this type.
+#[allow(dead_code)]
+fn is_bytes(v: &JsValue, kind: &str) -> bool {
+    let Some(o) = v.as_object() else { return false };
+    let buffer = matches!(kind, "BufferSource" | "ArrayBuffer")
+        && JsArrayBuffer::from_object(o.clone()).is_ok();
+    let view = matches!(kind, "BufferSource" | "ArrayBufferView" | "DataView")
+        && JsDataView::from_object(o.clone()).is_ok();
+    buffer || view || {
+        let array = JsTypedArray::from_object(o).ok().and_then(|a| a.kind());
+        array.is_some_and(|k| {
+            matches!(kind, "BufferSource" | "ArrayBufferView")
+                || format!("{k:?}Array") == kind
+        })
+    }
+}
+
+/// A copy of what it holds.
+#[allow(dead_code)]
+fn conv_bytes(ctx: &mut Context, v: &JsValue, kind: &str) -> JsResult<rt::Bytes> {
+    let Some(o) = v.as_object().filter(|_| is_bytes(v, kind)) else {
+        return Err(type_error("not a buffer"));
+    };
+    if let Ok(b) = JsArrayBuffer::from_object(o.clone()) {
+        return Ok(rt::Bytes(b.to_vec().unwrap_or_default()));
+    }
+    let (of, from, len) = if let Ok(a) = JsTypedArray::from_object(o.clone()) {
+        (a.buffer(ctx)?, a.byte_offset(ctx)?, a.byte_length(ctx)?)
+    } else {
+        let d = JsDataView::from_object(o)?;
+        let whole = |n: u64| usize::try_from(n).unwrap_or(usize::MAX);
+        let (from, len) = (d.byte_offset(ctx)?, d.byte_length(ctx)?);
+        (d.buffer(ctx)?, whole(from), whole(len))
+    };
+    // One that is shared, or has been given away, has nothing for a host.
+    let of = of.as_object().and_then(|o| JsArrayBuffer::from_object(o).ok());
+    let held = of.as_ref().and_then(|b| {
+        let all = b.data()?;
+        Some(all.get(from..from.checked_add(len)?)?.to_vec())
+    });
+    Ok(rt::Bytes(held.unwrap_or_default()))
+}
+
+/// A new buffer, or a view of one, that holds these.
+#[allow(dead_code)]
+pub fn bytes_out(ctx: &mut Context, bytes: rt::Bytes, kind: &str) -> JsResult<JsValue> {
+    let buffer = JsArrayBuffer::new(bytes.0.len(), ctx)?;
+    if let Some(mut to) = buffer.data_mut()
+        && to.len() == bytes.0.len()
+    {
+        to.copy_from_slice(&bytes.0);
+    }
+    if kind == "Uint8Array" {
+        return Ok(JsUint8Array::from_array_buffer(buffer, ctx)?.into());
+    }
+    Ok(buffer.into())
 }
 
 #[allow(dead_code)]

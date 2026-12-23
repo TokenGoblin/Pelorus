@@ -351,6 +351,10 @@ impl host::WindowHost for Page {
         Ok(self.computed_style(id))
     }
 
+    fn crypto(&mut self, _: H<Window>) -> R<H<host::Crypto>> {
+        Ok(Kind::Crypto.only())
+    }
+
     fn post_message(
         &mut self,
         _: H<Window>,
@@ -414,7 +418,7 @@ impl host::WindowHost for Page {
 
 const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
-fn encode64(bytes: &[u8]) -> String {
+pub(super) fn encode64(bytes: &[u8]) -> String {
     let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
     for part in bytes.chunks(3) {
         let at = |i: usize| u32::from(part.get(i).copied().unwrap_or(0));

@@ -29,6 +29,9 @@ px-script = { path = "../px-script", version = "0.0.0" }
 # second stage of the profile `px-sandbox` owns. A workspace path, not a new
 # third-party crate; the unsafe stays in that crate.
 px-sandbox = { path = "../px-sandbox", version = "0.0.0" }
+# ADR 060: what `crypto.getRandomValues` gives comes from the system, inside the process
+# that asks. The version is the one the script engine brings already.
+getrandom = "0.4.3"
 
 [dev-dependencies]
 # The crash-and-restart gate needs both a real broker and a real content

@@ -72,6 +72,7 @@ fn hold<W: Write + Send + 'static>(
     fonts: Fonts<W>,
 ) -> Result<(), IpcError> {
     let mut host = Host::default();
+    host.draw_from(|bytes| getrandom::fill(bytes).is_ok());
     // A script that does not end takes this process with it, and the window says so.
     crate::watchdog::spawn(host.heartbeat(), crate::watchdog::default_limit())
         .map_err(IpcError::Io)?;

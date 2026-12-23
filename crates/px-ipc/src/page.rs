@@ -53,6 +53,8 @@ pub const MAX_TITLE_BYTES: usize = 4 << 10;
 pub const MAX_COOKIE_BYTES: usize = 8 << 10;
 /// Longest thing that is looked for in a page, and longest selection reported.
 pub const MAX_FIND_BYTES: usize = 1 << 10;
+/// Longest the headers of a request or an answer are together.
+pub const MAX_HEADERS_BYTES: usize = 64 << 10;
 /// Most boxes of a page whose scroll positions are remembered.
 pub const MAX_BOXES: usize = 1024;
 
@@ -146,6 +148,43 @@ pub type TitleText = BoundedStr<MAX_TITLE_BYTES>;
 pub type CookieText = BoundedStr<MAX_COOKIE_BYTES>;
 /// What is looked for, or selected.
 pub type ShortText = BoundedStr<MAX_FIND_BYTES>;
+
+/// The headers of a request or an answer: `name:value` and a line feed for each. Neither
+/// has one of those in it.
+pub type HeaderLines = Raw<MAX_HEADERS_BYTES>;
+
+impl HeaderLines {
+    /// Nothing when they are too long together, or one of them cannot be a header.
+    #[must_use]
+    pub fn of(headers: &[(String, Vec<u8>)]) -> Option<HeaderLines> {
+        let mut out = Vec::new();
+        for (name, value) in headers {
+            let odd = |b: &u8| matches!(b, 0 | b'\r' | b'\n');
+            if name.contains([':', '\0', '\r', '\n']) || value.iter().any(odd) {
+                return None;
+            }
+            out.extend_from_slice(name.as_bytes());
+            out.push(b':');
+            out.extend_from_slice(value);
+            out.push(b'\n');
+        }
+        Raw::new(out).ok()
+    }
+
+    /// Each of them. What is no header is left out.
+    #[must_use]
+    pub fn headers(&self) -> Vec<(String, Vec<u8>)> {
+        let lines = self.as_slice().split(|b| *b == b'\n');
+        lines
+            .filter_map(|line| {
+                let at = line.iter().position(|b| *b == b':')?;
+                let (name, value) = line.split_at_checked(at)?;
+                let name = String::from_utf8(name.to_vec()).ok()?;
+                Some((name, value.get(1..)?.to_vec()))
+            })
+            .collect()
+    }
+}
 
 /// The number of a page, chosen by the window.
 #[derive(Serialize, Deserialize, Copy, Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -352,6 +391,16 @@ pub enum ToPage {
         /// yes.
         last: bool,
     },
+    /// The beginning of what a script of it asked for ([`Need::Fetch`]). The body follows
+    /// as [`ToPage::Part`], even when there is none.
+    Head {
+        /// The page.
+        page: PageId,
+        /// What it asked for.
+        need: NeedId,
+        /// What there is to say of it.
+        head: Box<Head>,
+    },
     /// It cannot have that.
     Missing {
         /// The page.
@@ -451,9 +500,103 @@ pub enum ToPage {
     },
 }
 
+/// How much of an answer a script may see. The other side has taken the rest away.
+#[derive(Serialize, Deserialize, Copy, Clone, Debug, PartialEq, Eq)]
+pub enum Seen {
+    /// Its own site's.
+    Own,
+    /// What another site lets it see.
+    Shared,
+    /// That there was one.
+    Nothing,
+    /// That it leads elsewhere, which it asked not to be taken to.
+    Elsewhere,
+}
+
+/// What a script is told of an answer.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct Head {
+    /// How much of it that is.
+    pub seen: Seen,
+    /// The status.
+    pub status: u16,
+    /// The address it came from in the end.
+    pub url: UrlText,
+    /// It is not the one that was asked.
+    pub redirected: bool,
+    /// The headers.
+    pub headers: HeaderLines,
+}
+
+/// Whom a script asks (Fetch, "request mode").
+#[derive(Serialize, Deserialize, Copy, Clone, Debug, PartialEq, Eq)]
+#[allow(missing_docs)]
+pub enum FetchMode {
+    SameOrigin,
+    NoCors,
+    Cors,
+}
+
+/// Whether cookies go with it.
+#[derive(Serialize, Deserialize, Copy, Clone, Debug, PartialEq, Eq)]
+#[allow(missing_docs)]
+pub enum FetchCredentials {
+    Omit,
+    SameOrigin,
+    Include,
+}
+
+/// What to do when the answer is elsewhere.
+#[derive(Serialize, Deserialize, Copy, Clone, Debug, PartialEq, Eq)]
+#[allow(missing_docs)]
+pub enum FetchRedirect {
+    Follow,
+    Error,
+    Manual,
+}
+
+/// Where a request says it comes from. The other side has the last word.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub enum FetchReferrer {
+    /// The page, as its policy has it.
+    Page,
+    /// Nowhere.
+    Nobody,
+    /// Another address of its site.
+    Address(UrlText),
+}
+
+/// What a script asks for.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct Fetch {
+    /// `GET` and the like.
+    pub method: ShortText,
+    /// The address.
+    pub url: UrlText,
+    /// The headers the script gave it.
+    pub headers: HeaderLines,
+    /// The body.
+    pub body: Raw<MAX_BODY_BYTES>,
+    /// Whom it asks.
+    pub mode: FetchMode,
+    /// Whether with cookies.
+    pub credentials: FetchCredentials,
+    /// What a redirect does.
+    pub redirect: FetchRedirect,
+    /// Where it says it comes from.
+    pub referrer: FetchReferrer,
+    /// A referrer policy of its own; empty for the page's.
+    pub policy: ShortText,
+    /// What the body has to add up to; empty for anything.
+    pub integrity: ShortText,
+    /// The script is told how the sending goes, which a site of its own may let it know
+    /// only when it says so first.
+    pub watched: bool,
+}
+
 /// What a page may need.
 ///
-/// The first four are fetched. The others are questions about the document, which whoever
+/// The first five are fetched. The others are questions about the document, which whoever
 /// loaded it answers.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 pub enum Need {
@@ -477,6 +620,8 @@ pub enum Need {
         /// It was in the markup, not put there by another script.
         parsed: bool,
     },
+    /// What a script of the page asked for. Answered with a [`ToPage::Head`] first.
+    Fetch(Box<Fetch>),
     /// What the site lets this document use: its `Content-Security-Policy`, one policy
     /// to a line. The process follows it for what it has in itself already (an inline
     /// style, a `data:` picture). What it asks for is checked again on the other side,
@@ -534,6 +679,13 @@ pub enum FromPage {
         id: NeedId,
         /// What.
         need: Need,
+    },
+    /// It does not need that any more.
+    Forget {
+        /// The page.
+        page: PageId,
+        /// What it asked for.
+        need: NeedId,
     },
     /// It can be read now, and has been drawn if it is shown.
     Ready {
@@ -706,6 +858,7 @@ impl FromPage {
     pub fn page(&self) -> Option<PageId> {
         match self {
             Self::Needs { page, .. }
+            | Self::Forget { page, .. }
             | Self::Ready { page }
             | Self::Whole { page, .. }
             | Self::Title { page, .. }
@@ -785,6 +938,7 @@ impl ToPage {
             Self::Open { page, .. }
             | Self::Body { page, .. }
             | Self::Part { page, .. }
+            | Self::Head { page, .. }
             | Self::Missing { page, .. }
             | Self::Stop { page }
             | Self::Show { page, .. }
@@ -804,7 +958,7 @@ impl ToPage {
 
 impl Message for FromPage {
     const TAG: u8 = 0xE2;
-    const MAX_BYTES: usize = MAX_BODY_BYTES + (128 << 10);
+    const MAX_BYTES: usize = MAX_BODY_BYTES + (256 << 10);
 }
 
 #[cfg(test)]
@@ -843,6 +997,51 @@ mod tests {
         };
         let frame = encode_frame(&form).unwrap();
         assert_eq!(decode_frame::<FromPage>(&frame).unwrap(), form);
+        let url = UrlText::new("x".repeat(MAX_URL_BYTES)).unwrap();
+        let short = ShortText::new("t".repeat(MAX_FIND_BYTES)).unwrap();
+        let headers = HeaderLines::new(vec![b'h'; MAX_HEADERS_BYTES]).unwrap();
+        let fetch = FromPage::Needs {
+            page,
+            id: NeedId(u32::MAX),
+            need: Need::Fetch(Box::new(Fetch {
+                method: short.clone(),
+                url: url.clone(),
+                headers,
+                body: Raw::new(vec![1; MAX_BODY_BYTES]).unwrap(),
+                mode: FetchMode::Cors,
+                credentials: FetchCredentials::Include,
+                redirect: FetchRedirect::Manual,
+                referrer: FetchReferrer::Address(url),
+                policy: short.clone(),
+                integrity: short,
+                watched: true,
+            })),
+        };
+        let frame = encode_frame(&fetch).unwrap();
+        assert_eq!(decode_frame::<FromPage>(&frame).unwrap(), fetch);
+    }
+
+    #[test]
+    fn headers_come_out_as_they_went_in() {
+        let all = vec![
+            ("X-Own".to_owned(), b"a: b\xFF".to_vec()),
+            ("Empty".to_owned(), Vec::new()),
+        ];
+        assert_eq!(HeaderLines::of(&all).unwrap().headers(), all);
+        for (name, value) in [
+            ("a:b", &b"c"[..]),
+            ("a\n", b""),
+            ("a", b"b\nc: d"),
+            ("a", b"\r"),
+        ] {
+            let all = [(name.to_owned(), value.to_vec())];
+            assert_eq!(HeaderLines::of(&all), None, "{name:?}");
+        }
+        let long = [("a".to_owned(), vec![b'x'; MAX_HEADERS_BYTES])];
+        assert_eq!(HeaderLines::of(&long), None);
+        // What nobody would write is nothing.
+        let odd = HeaderLines::new(b"none\n\xFF:x\n:y\n".to_vec()).unwrap();
+        assert_eq!(odd.headers(), [(String::new(), b"y".to_vec())]);
     }
 
     #[test]

@@ -14,8 +14,8 @@ use std::time::{Duration, Instant};
 use px_dom::NodeId;
 use px_ipc::gpu::Bounded;
 use px_ipc::page::{
-    Cursor, FromPage, Input, LongText, Look, MAX_CHUNK_BYTES, MAX_FIND_BYTES, Mods, Opening,
-    PageId, Pointer, Raw, Scrolled, SendAs, ShortText, TitleText, UrlText,
+    Cursor, FromPage, Head, Input, LongText, Look, MAX_CHUNK_BYTES, MAX_FIND_BYTES, Mods, NeedId,
+    Opening, PageId, Pointer, Raw, Scrolled, SendAs, ShortText, TitleText, UrlText,
 };
 use px_paint::raster::Canvas;
 use px_paint::scene::Bar;
@@ -60,6 +60,13 @@ struct Selecting {
     last: P,
     /// When it last went on by itself.
     on: Instant,
+}
+
+/// Something it needed that came while nothing of it went on.
+enum Late {
+    Head(NeedId, Head),
+    Part(NeedId, Vec<u8>, bool),
+    Missing(NeedId),
 }
 
 /// The last press, to tell a double one by.
@@ -116,6 +123,8 @@ pub struct View {
     beat: Instant,
     /// It was put aside, for the reader to come back to: nothing of it goes on.
     asleep: bool,
+    /// What came for it meanwhile.
+    late: Vec<Late>,
     /// The window has been told that something is going on in it.
     astir: bool,
     /// What its scripts have been told of the pointer.
@@ -187,6 +196,7 @@ impl View {
             mark: None,
             beat: Instant::now(),
             asleep: false,
+            late: Vec::new(),
             astir: false,
             acts: Acts::default(),
             told: Told::default(),
@@ -253,11 +263,27 @@ impl View {
         self.loading(|l, cx| l.body(bytes, last, cx));
     }
 
-    pub(crate) fn part(&mut self, need: px_ipc::page::NeedId, bytes: &[u8], last: bool) {
+    pub(crate) fn part(&mut self, need: NeedId, bytes: &[u8], last: bool) {
+        if self.asleep {
+            self.late.push(Late::Part(need, bytes.to_vec(), last));
+            return;
+        }
         self.loading(|l, cx| l.part(need, bytes, last, cx));
     }
 
-    pub(crate) fn missing(&mut self, need: px_ipc::page::NeedId) {
+    pub(crate) fn head(&mut self, need: NeedId, head: Head) {
+        if self.asleep {
+            self.late.push(Late::Head(need, head));
+            return;
+        }
+        self.loading(|l, _| l.head(need, head));
+    }
+
+    pub(crate) fn missing(&mut self, need: NeedId) {
+        if self.asleep {
+            self.late.push(Late::Missing(need));
+            return;
+        }
         self.loading(|l, cx| l.missing(need, cx));
     }
 
@@ -345,6 +371,15 @@ impl View {
         let event = event.with("persisted", px_script::Member::Flag(true));
         self.with_scripts(|h| h.fire(px_script::Target::Window, &event));
         self.asleep = asleep;
+        if !asleep {
+            for late in std::mem::take(&mut self.late) {
+                match late {
+                    Late::Head(need, head) => self.head(need, head),
+                    Late::Part(need, bytes, last) => self.part(need, &bytes, last),
+                    Late::Missing(need) => self.missing(need),
+                }
+            }
+        }
     }
 
     pub(crate) fn set_cookies(&mut self, cookies: String) {

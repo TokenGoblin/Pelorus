@@ -73,6 +73,8 @@ pub(crate) struct Shared {
     pub coarse: Rc<HostCoarse>,
     /// `Math.random`'s state, seeded from the broker's seed.
     rng: Cell<u64>,
+    /// Unix milliseconds when it began.
+    pub wall_epoch_ms: Cell<i64>,
     /// Bumped at every task and microtask boundary; read by the watchdog.
     pub heartbeat: Arc<Heartbeat>,
     uncaught: RefCell<Vec<String>>,
@@ -93,6 +95,7 @@ impl Shared {
             page: RefCell::new(None),
             coarse: Rc::new(CoarseClock::new(raw, seed)),
             rng: Cell::new(mix(seed ^ RANDOM_DOMAIN)),
+            wall_epoch_ms: Cell::new(0),
             heartbeat,
             uncaught: RefCell::new(Vec::new()),
             uncaught_count: Cell::new(0),
@@ -106,6 +109,12 @@ impl Shared {
     /// The coarse time, in nanoseconds.
     pub fn now_ns(&self) -> u64 {
         self.coarse.now_ns()
+    }
+
+    /// Unix milliseconds now, as `Date.now()` has it.
+    pub fn wall_ms(&self) -> i64 {
+        let since = i64::try_from(self.now_ns() / 1_000_000).unwrap_or(i64::MAX);
+        self.wall_epoch_ms.get().saturating_add(since)
     }
 
     /// Wait until the coarse time reaches `target_ns`.
@@ -328,6 +337,31 @@ pub(crate) fn after(page: &Rc<RefCell<Page>>, delay_ms: u64, callback: JsObject)
             .borrow_mut()
             .add_timer(now, delay_ms, false, call);
     }
+}
+
+/// As [`after`], for something of ours.
+pub(crate) fn later(
+    ctx: &mut Context,
+    page: &Rc<RefCell<Page>>,
+    delay_ms: u64,
+    f: impl Fn(&mut Context, &Rc<RefCell<Page>>) -> JsResult<()> + Copy + 'static,
+) {
+    let f = NativeFunction::from_copy_closure(move |_, _, ctx| {
+        let page = crate::dom::boa::host_of::<Page>(ctx)?;
+        f(ctx, &page)?;
+        Ok(JsValue::undefined())
+    });
+    let f = FunctionObjectBuilder::new(ctx.realm(), f).build();
+    after(page, delay_ms, f.into());
+}
+
+/// Once everything before it is done.
+pub(crate) fn soon(
+    ctx: &mut Context,
+    page: &Rc<RefCell<Page>>,
+    f: impl Fn(&mut Context, &Rc<RefCell<Page>>) -> JsResult<()> + Copy + 'static,
+) {
+    later(ctx, page, 0, f);
 }
 
 /// Tell the observers once script is done.

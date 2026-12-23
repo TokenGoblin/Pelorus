@@ -92,8 +92,13 @@ fn every_host_call_names_a_method_of_that_trait() {
                 break;
             };
             let name = tail.split('(').next().unwrap_or_default();
-            let body = trait_body(&host, tr);
-            let sig = format!("fn {name}(&mut self");
+            // What needs the engine is a method of the glue's own trait.
+            let (of, sig) = if tr == "ScriptHost" {
+                (&boa, format!("fn {name}("))
+            } else {
+                (&host, format!("fn {name}(&mut self"))
+            };
+            let body = trait_body(of, tr);
             assert!(body.contains(&sig), "{tr} has no `{name}` in:\n{line}");
             calls += 1;
             rest = tail;

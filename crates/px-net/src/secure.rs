@@ -261,6 +261,18 @@ impl Destination {
     }
 }
 
+/// Fetch's *redirect mode*.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum RedirectMode {
+    /// Go there.
+    #[default]
+    Follow,
+    /// That is an error.
+    Error,
+    /// Stop, and say no more than that ([`FetchOutcome::elsewhere`]).
+    Manual,
+}
+
 /// Everything the checks need, as data supplied by the caller. See the module
 /// documentation for why none of it may come from a response.
 #[derive(Debug, Clone)]
@@ -312,6 +324,13 @@ pub struct FetchContext {
     /// A navigation that sends a form: the document's `form-action` decides where to,
     /// and its sandbox whether at all.
     pub form: bool,
+    /// What to do when the answer is to look elsewhere (Fetch, "redirect mode").
+    pub redirect: RedirectMode,
+    /// Another address of the document's site that it says it comes from, in place of its
+    /// own.
+    pub referrer: Option<WUrl>,
+    /// Whether this one is still wanted, where it can be given up by itself.
+    pub cancel: Option<Cancel>,
     /// For a navigation: who may take the answer to save it.
     pub taker: Option<Arc<dyn Taker>>,
 }
@@ -323,6 +342,15 @@ impl std::fmt::Debug for dyn Taker {
 }
 
 impl FetchContext {
+    /// The address that a `Referer` is made of. Another than the document's is one of the
+    /// same origin, or it is not believed.
+    fn referrer_url(&self) -> &WUrl {
+        let own = WOrigin::from_url(&self.document_url);
+        let said = self.referrer.as_ref();
+        said.filter(|r| WOrigin::from_url(r).same_origin(&own))
+            .unwrap_or(&self.document_url)
+    }
+
     /// A top-level document at `document_url` making a `destination` request
     /// with the defaults a plain element load would have: `no-cors` for
     /// subresources, `cors` for `fetch()`, `navigate` for navigations;
@@ -371,6 +399,9 @@ impl FetchContext {
             iframe_sandbox: None,
             by_user: false,
             form: false,
+            redirect: RedirectMode::Follow,
+            referrer: None,
+            cancel: None,
             taker: None,
         })
     }
@@ -510,6 +541,8 @@ pub struct FetchOutcome {
     pub preflight_cache_hits: usize,
     /// The body went, whole, to what [`FetchContext::taker`] gave for it.
     pub taken: bool,
+    /// The answer was a redirect, which the request asked not to be taken along.
+    pub elsewhere: bool,
     /// For a navigation: what the response establishes for the new document.
     pub document: Option<DocumentFacts>,
     /// A transport failure, if that is why there is no response.
@@ -527,6 +560,7 @@ impl FetchOutcome {
             preflights_sent: 0,
             preflight_cache_hits: 0,
             taken: false,
+            elsewhere: false,
             document: None,
             error: None,
         }
@@ -1206,7 +1240,7 @@ impl<'a> SecureFetcher<'a> {
         if let Some(o) = cors::origin_header_value(&creq, taint, policy) {
             wire.push(("Origin".to_string(), o));
         }
-        if let Some(r) = referrer::compute(Some(&ctx.document_url), policy, &url) {
+        if let Some(r) = referrer::compute(Some(ctx.referrer_url()), policy, &url) {
             wire.push(("Referer".to_string(), r));
         }
         let send_credentials = ctx.credentials == CredentialsMode::Include
@@ -1232,7 +1266,7 @@ impl<'a> SecureFetcher<'a> {
         if !wire.iter().any(|(n, _)| n.eq_ignore_ascii_case("accept")) {
             wire.push(("Accept".to_string(), ctx.destination.accept().to_string()));
         }
-        let mut spec = self.spec(state, &target, wire);
+        let mut spec = self.spec(ctx, state, &target, wire);
         if let Some(by) = &ctx.taker
             && ctx.destination == Destination::Navigation
         {
@@ -1282,6 +1316,22 @@ impl<'a> SecureFetcher<'a> {
                     format!("redirect response: {e:?}"),
                 );
                 return HopResult::Denied;
+            }
+            match ctx.redirect {
+                RedirectMode::Follow => {}
+                RedirectMode::Error => {
+                    out.deny(
+                        "fetch::redirect_mode",
+                        ViolationKind::Redirect(RefusedRedirect::Unresolvable("not wanted")),
+                        &url,
+                        "the request does not follow redirects",
+                    );
+                    return HopResult::Denied;
+                }
+                RedirectMode::Manual => {
+                    out.elsewhere = true;
+                    return HopResult::Final;
+                }
             }
             if let Some(p) = header_strs(&headers, "referrer-policy")
                 .and_then(|v| v.last().copied().and_then(referrer::parse_header))
@@ -1365,6 +1415,7 @@ impl<'a> SecureFetcher<'a> {
     /// on every request from everyone (ADR 053).
     fn spec(
         &self,
+        ctx: &FetchContext,
         state: &HopState,
         target: &str,
         mut headers: Vec<(String, String)>,
@@ -1383,7 +1434,7 @@ impl<'a> SecureFetcher<'a> {
             path: target.to_string(),
             headers,
             body: state.body.clone(),
-            cancel: self.cancel.clone(),
+            cancel: ctx.cancel.as_ref().unwrap_or(&self.cancel).clone(),
             take: None,
             #[cfg(feature = "testing")]
             connect_to: self.connect_to,
@@ -1532,7 +1583,7 @@ impl<'a> SecureFetcher<'a> {
         }
         wire.push(("Origin".to_string(), pre.origin_header.clone()));
         let policy = self.referrer_policy(ctx, state, &creq.url);
-        if let Some(r) = referrer::compute(Some(&ctx.document_url), policy, &creq.url) {
+        if let Some(r) = referrer::compute(Some(ctx.referrer_url()), policy, &creq.url) {
             wire.push(("Referer".to_string(), r));
         }
         let probe = HopState {
@@ -1544,7 +1595,7 @@ impl<'a> SecureFetcher<'a> {
             redirect_count: 0,
             redirect_referrer_policy: None,
         };
-        let spec = self.spec(&probe, &target_of(&creq.url), wire);
+        let spec = self.spec(ctx, &probe, &target_of(&creq.url), wire);
         out.preflights_sent += 1;
         let response = match self.state.connections.request(key, &spec, self.preload) {
             Ok(r) => r,

@@ -10,7 +10,7 @@ use px_ipc::page::{FromPage, Home, News, Opening, PageId, Pages, ToPage};
 use px_script::Heartbeat;
 use px_ui::input::PrimaryModifier;
 
-use crate::run::Means;
+use crate::run::{Entropy, Means};
 use crate::view::View;
 
 /// The window said something that makes no sense, so there is no telling what it thinks
@@ -26,6 +26,7 @@ pub struct Host {
     /// What the window gave to draw random numbers from, and the time, with when that was.
     begun: Option<(u64, i64, Instant)>,
     heartbeat: Arc<Heartbeat>,
+    entropy: Option<Entropy>,
 }
 
 /// The next number drawn from a seed, which moves on.
@@ -46,10 +47,16 @@ impl Host {
         Arc::clone(&self.heartbeat)
     }
 
+    /// Have pages that ask for something nobody can guess get it from here.
+    pub fn draw_from(&mut self, entropy: Entropy) {
+        self.entropy = Some(entropy);
+    }
+
     /// What a new page gets.
     fn means(&mut self) -> Means {
         let mut means = Means {
             heartbeat: Arc::clone(&self.heartbeat),
+            entropy: self.entropy,
             ..Means::default()
         };
         if let Some((seed, then, at)) = &mut self.begun {
@@ -114,6 +121,7 @@ impl Host {
                 bytes,
                 last,
             } => on(page, &mut |v| v.part(need, bytes.as_slice(), last)),
+            ToPage::Head { page, need, head } => on(page, &mut |v| v.head(need, *head.clone())),
             ToPage::Missing { page, need } => on(page, &mut |v| v.missing(need)),
             ToPage::Stop { page } => on(page, &mut View::stop),
             ToPage::Show { page, look } => on(page, &mut |v| v.show(look)),

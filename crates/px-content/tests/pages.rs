@@ -230,6 +230,26 @@ fn sandbox_pages_a_page_in_a_process_is_the_page_it_would_be_here() {
     same(&mut here, &mut there, "narrower");
 }
 
+/// What nobody can guess is to be had from inside, and is another every time.
+#[test]
+fn sandbox_pages_a_page_gets_random_bytes_from_the_system() {
+    if !can_sandbox() {
+        return;
+    }
+    let html = "<title>none</title><script>const a = crypto.getRandomValues(new Uint32Array(4));\
+                document.title = crypto.randomUUID() + ' ' + a.join('')</script>";
+    let mut seen = std::collections::BTreeSet::new();
+    for name in ["dice-a", "dice-b"] {
+        let mut w = Mock::default();
+        let (mut s, _) = over(content(), &[page(name, html)]);
+        settle(&mut s, &mut w);
+        let title = s.tab_titles()[0].clone();
+        assert_eq!(title.as_bytes()[14], b'4', "{title}");
+        assert!(title.len() > 60 && title.starts_with(|c: char| c.is_ascii_hexdigit()));
+        assert!(seen.insert(title));
+    }
+}
+
 /// Each site has its own process and every one is shut in. A closed page's is gone.
 #[test]
 fn sandbox_pages_sites_do_not_share_a_process_and_a_closed_one_leaves_none() {

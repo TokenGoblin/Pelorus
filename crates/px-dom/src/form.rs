@@ -1443,7 +1443,8 @@ impl Forms {
     }
 
     /// The names of a form's file fields, which send an empty file.
-    fn files(&self, form: NodeId) -> BTreeSet<String> {
+    #[must_use]
+    pub fn files(&self, form: NodeId) -> BTreeSet<String> {
         self.controls
             .iter()
             .filter(|c| c.form == Some(form) && c.kind == Kind::File)

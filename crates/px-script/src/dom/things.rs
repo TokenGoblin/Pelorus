@@ -64,6 +64,18 @@ pub(crate) enum Thing {
     Media(String),
     /// `getComputedStyle`.
     Computed(NodeId),
+    Headers(super::headers::Shared),
+    Request(Box<super::fetch::Request>),
+    Response(Box<super::fetch::Response>),
+    Blob(Box<super::blob::Blob>),
+    Form(Vec<super::form_data::Entry>),
+    Xhr(Box<super::xhr::Xhr>),
+    /// The other side of one, which is there for as long as it is.
+    Upload,
+    Reader(Box<super::blob::Reader>),
+    /// A `TextDecoder`, and a `TextEncoder`.
+    Reading(Box<super::blob::Reading>),
+    Writing,
     Parser,
     Serializer,
 }
@@ -77,6 +89,7 @@ impl Thing {
             Thing::Media(_) => "MediaQueryList",
             Thing::Range(_) => "Range",
             Thing::Attr { .. } => "Attr",
+            Thing::Blob(b) if b.file.is_some() => "File",
             _ => return None,
         })
     }
@@ -172,6 +185,7 @@ impl Things {
                 Thing::Iterator(i) => i.filter.iter().for_each(|f| held(*f)),
                 Thing::Walker(w) => w.filter.iter().for_each(|f| held(*f)),
                 Thing::Observer(callback) => held(*callback),
+                Thing::Xhr(x) => x.shown.iter().for_each(|id| held(*id)),
                 _ => {}
             }
         }

@@ -21,11 +21,15 @@
 #[allow(warnings, clippy::all)]
 #[rustfmt::skip]
 pub(crate) mod boa;
+mod blob;
 mod character;
 mod collections;
 mod document;
 mod element;
 pub(crate) mod events;
+mod fetch;
+mod form_data;
+mod headers;
 #[allow(warnings, clippy::all)]
 #[rustfmt::skip]
 pub(crate) mod host;
@@ -39,6 +43,7 @@ mod things;
 mod url;
 mod walk;
 mod window;
+mod xhr;
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -55,6 +60,7 @@ use host::{DOMTokenList, Element, Event, EventTarget, rt};
 use things::{Thing, Things};
 
 pub use events::{Fired, Member};
+pub use fetch::{Answer, AnswerKind, Asked, Redirect, Referrer};
 pub(crate) use observe::notify;
 pub(crate) use scripts::close;
 pub use scripts::{ScriptKind, Target, kind_of_script};
@@ -82,6 +88,7 @@ pub(crate) enum Kind {
     Navigator,
     Screen,
     Implementation,
+    Crypto,
     // What belongs to a node.
     ChildNodes,
     Children,
@@ -118,6 +125,7 @@ const KINDS: &[Kind] = &[
     Kind::Navigator,
     Kind::Screen,
     Kind::Implementation,
+    Kind::Crypto,
     Kind::ChildNodes,
     Kind::Children,
     Kind::Attributes,
@@ -312,6 +320,11 @@ pub trait Outside {
     /// What has the keyboard, and giving it to something else.
     fn focused(&mut self) -> Option<NodeId>;
     fn focus(&mut self, node: Option<NodeId>) -> bool;
+    /// What a form would send if it went now, by this button: names, and values but for a
+    /// file that nobody has chosen.
+    fn entries(&mut self, form: NodeId, by: Option<NodeId>) -> Vec<(String, Option<String>)>;
+    /// Fill this with what nobody can guess. Whether there is any to be had.
+    fn random(&mut self, bytes: &mut [u8]) -> bool;
     fn cookies(&mut self) -> String;
     fn set_cookie(&mut self, cookie: &str);
     /// The names the browser goes by: user agent and language.
@@ -353,6 +366,12 @@ pub enum Ask {
         /// What [`crate::Host::travel`] knows it by.
         mark: u32,
     },
+    /// Get something for a script, which waits for [`crate::Host::answered`].
+    Fetch(Box<Asked>),
+    /// It does not any more.
+    Forget {
+        id: u32,
+    },
     /// Fire a plain event.
     Fire {
         node: NodeId,
@@ -379,6 +398,33 @@ pub(crate) fn settle(ctx: &mut Context, page: &Rc<RefCell<Page>>) -> JsResult<()
         return <Page as ScriptHost>::settle(ctx, page);
     }
     Ok(())
+}
+
+/// Most of what has nothing more to tell that is kept with those who listen to it.
+const MAX_RESTED: usize = 256;
+
+/// Something is on its way to `at`, so script finds it as it left it, whether or not it
+/// still knows of it.
+fn hold(ctx: &mut Context, page: &Rc<RefCell<Page>>, at: Key) -> JsResult<()> {
+    let object = events::wrap_target(ctx, at)?;
+    let id = boa::keep(ctx, &object)?;
+    let mut p = page.borrow_mut();
+    p.busy.insert(at, id);
+    p.rested.retain(|k| *k != at);
+    Ok(())
+}
+
+/// Nothing more comes to `at` by itself. What listens to it mostly knows of it, and would
+/// keep it for ever: the oldest are told nothing any more, unless they are used again.
+fn rest(page: &Rc<RefCell<Page>>, at: Key) {
+    let mut p = page.borrow_mut();
+    p.busy.remove(&at);
+    p.rested.push_back(at);
+    if p.rested.len() > MAX_RESTED
+        && let Some(old) = p.rested.pop_front()
+    {
+        p.events.forget(old);
+    }
 }
 
 /// Something script gave, to be run by the engine at the next chance.
@@ -438,6 +484,15 @@ pub(crate) struct Page {
     /// Scripts made by script, which do not wait for one another.
     pub eager: HashSet<NodeId>,
     pub media: HashMap<NodeId, html::Media>,
+    /// What is on its way to script.
+    pub fetches: std::collections::BTreeMap<u32, fetch::Fetching>,
+    next_fetch: u32,
+    /// `JSON.parse` and `JSON.stringify` as the engine has them.
+    pub json: (u64, u64),
+    /// The objects of what has something to tell script, by it.
+    busy: HashMap<Key, u64>,
+    /// Those that had, oldest first.
+    rested: std::collections::VecDeque<Key>,
     pub now_ms: Rc<dyn Fn() -> f64>,
     pub shared: Weak<Shared>,
 }
@@ -493,6 +548,11 @@ impl Page {
             answers: HashMap::new(),
             eager: HashSet::new(),
             media: HashMap::new(),
+            fetches: std::collections::BTreeMap::new(),
+            next_fetch: 0,
+            json: (0, 0),
+            busy: HashMap::new(),
+            rested: std::collections::VecDeque::new(),
             now_ms,
             shared: Rc::downgrade(shared),
         }
@@ -592,6 +652,19 @@ impl Page {
     }
 }
 
+/// The ways the body of a request or an answer is read.
+macro_rules! read_body {
+    ($t:ident, $($name:ident $what:ident;)*) => {
+        $(fn $name(
+            ctx: &mut Context,
+            page: &Rc<RefCell<Self>>,
+            this: H<host::$t>,
+        ) -> JsResult<JsValue> {
+            fetch::consume(ctx, page, key(this), fetch::As::$what)
+        })*
+    };
+}
+
 impl ScriptHost for Page {
     fn dynamic_interface(
         &mut self,
@@ -627,6 +700,10 @@ impl ScriptHost for Page {
             return;
         };
         self.lists.remove(&(index, g));
+        if matches!(self.things.get((index, g)), Some(Thing::Upload)) {
+            // It goes with what it is the other side of.
+            return;
+        }
         match self.things.remove((index, g)) {
             Some(Thing::Range(id)) => {
                 self.arena.borrow_mut().drop_range(id);
@@ -641,6 +718,12 @@ impl ScriptHost for Page {
             Some(Thing::Live { root, which, nodes }) => {
                 self.lives.remove(&(root, which, nodes));
             }
+            Some(Thing::Xhr(x)) => {
+                self.events.forget((index, g));
+                self.events.forget(x.upload);
+                self.things.remove(x.upload);
+            }
+            Some(Thing::Reader(_)) => self.events.forget((index, g)),
             _ => {}
         }
     }
@@ -654,6 +737,10 @@ impl ScriptHost for Page {
             .for_each(|m| things::value_held(m, held));
         things::value_held(&self.history_state, held);
         self.states.iter().for_each(|s| things::value_held(s, held));
+        self.fetches.values().for_each(|f| f.held(held));
+        self.busy.values().for_each(|id| held(*id));
+        held(self.json.0);
+        held(self.json.1);
     }
 
     fn unsettled(&self) -> bool {
@@ -1038,5 +1125,188 @@ impl ScriptHost for Page {
     ) -> JsResult<()> {
         events::report(ctx, page, e);
         Ok(())
+    }
+
+    fn window_fetch(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        _: H<host::Window>,
+        input: host::RequestOrUsvString,
+        init: host::RequestInit,
+    ) -> JsResult<JsValue> {
+        fetch::begin(ctx, page, input, init)
+    }
+
+    fn response_static_json(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        data: JsValue,
+        init: host::ResponseInit,
+    ) -> JsResult<H<host::Response>> {
+        fetch::from_json(ctx, page, data, init)
+    }
+
+    read_body! { Request,
+        request_arraybuffer Buffer; request_blob Blob; request_bytes Bytes;
+        request_formdata Form; request_json Json; request_text Text;
+    }
+
+    read_body! { Response,
+        response_arraybuffer Buffer; response_blob Blob; response_bytes Bytes;
+        response_formdata Form; response_json Json; response_text Text;
+    }
+
+    fn blob_text(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::Blob>,
+    ) -> JsResult<JsValue> {
+        blob::read_all(ctx, page, this, fetch::As::Text)
+    }
+
+    fn blob_arraybuffer(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::Blob>,
+    ) -> JsResult<JsValue> {
+        blob::read_all(ctx, page, this, fetch::As::Buffer)
+    }
+
+    fn blob_bytes(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::Blob>,
+    ) -> JsResult<JsValue> {
+        blob::read_all(ctx, page, this, fetch::As::Bytes)
+    }
+
+    fn filereader_get_result(
+        _: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::FileReader>,
+    ) -> JsResult<Option<host::DomStringOrArrayBuffer>> {
+        Ok(blob::result_of(page, this))
+    }
+
+    // What is read is here already, so nothing goes wrong with it.
+    fn filereader_get_error(
+        _: &mut Context,
+        _: &Rc<RefCell<Self>>,
+        _: H<host::FileReader>,
+    ) -> JsResult<JsValue> {
+        Ok(JsValue::null())
+    }
+
+    fn filereader_readasarraybuffer(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::FileReader>,
+        blob: H<host::Blob>,
+    ) -> JsResult<()> {
+        blob::read(ctx, page, this, blob, blob::ReadAs::Buffer, None)
+    }
+
+    fn filereader_readasbinarystring(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::FileReader>,
+        blob: H<host::Blob>,
+    ) -> JsResult<()> {
+        blob::read(ctx, page, this, blob, blob::ReadAs::Binary, None)
+    }
+
+    fn filereader_readastext(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::FileReader>,
+        blob: H<host::Blob>,
+        encoding: Option<String>,
+    ) -> JsResult<()> {
+        blob::read(ctx, page, this, blob, blob::ReadAs::Text, encoding)
+    }
+
+    fn filereader_readasdataurl(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::FileReader>,
+        blob: H<host::Blob>,
+    ) -> JsResult<()> {
+        blob::read(ctx, page, this, blob, blob::ReadAs::Address, None)
+    }
+
+    fn filereader_abort(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::FileReader>,
+    ) -> JsResult<()> {
+        blob::give_up(ctx, page, this)
+    }
+
+    fn crypto_getrandomvalues(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        _: H<host::Crypto>,
+        array: JsValue,
+    ) -> JsResult<JsValue> {
+        blob::random_values(ctx, page, array)
+    }
+
+    fn textencoder_encodeinto(
+        ctx: &mut Context,
+        _: &Rc<RefCell<Self>>,
+        _: H<host::TextEncoder>,
+        text: String,
+        into: JsValue,
+    ) -> JsResult<JsValue> {
+        blob::encode_into(ctx, &text, &into)
+    }
+
+    fn xmlhttprequest_get_response(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::XMLHttpRequest>,
+    ) -> JsResult<JsValue> {
+        xhr::response(ctx, page, this)
+    }
+
+    fn xmlhttprequest_open(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::XMLHttpRequest>,
+        method: Vec<u8>,
+        address: String,
+    ) -> JsResult<()> {
+        xhr::open(ctx, page, this, &method, &address, false)
+    }
+
+    // A name and a password are for the reader to give, not for a script.
+    fn xmlhttprequest_open_1(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::XMLHttpRequest>,
+        method: Vec<u8>,
+        address: String,
+        later: bool,
+        _: Option<String>,
+        _: Option<String>,
+    ) -> JsResult<()> {
+        xhr::open(ctx, page, this, &method, &address, !later)
+    }
+
+    fn xmlhttprequest_send(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::XMLHttpRequest>,
+        body: Option<xhr::XhrBody>,
+    ) -> JsResult<()> {
+        xhr::send(ctx, page, this, body)
+    }
+
+    fn xmlhttprequest_abort(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::XMLHttpRequest>,
+    ) -> JsResult<()> {
+        xhr::give_up(ctx, page, this)
     }
 }

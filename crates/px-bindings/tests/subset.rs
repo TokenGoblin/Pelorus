@@ -55,7 +55,7 @@ fn model() -> Model {
 #[test]
 fn subset_contains_the_gate_interfaces() {
     let names: Vec<_> = sources().into_iter().map(|(n, _)| n).collect();
-    assert_eq!(names.len(), 7, "{names:?}");
+    assert_eq!(names.len(), 11, "{names:?}");
     let m = model();
     for n in [
         "EventTarget",
@@ -207,7 +207,7 @@ fn every_host_method_is_fallible() {
         }
     }
     assert!(methods > 100, "only {methods} methods");
-    assert!(!text.contains("unwrap") && !text.contains("panic!") && !text.contains("unsafe"));
+    assert!(!text.contains("unwrap") && !text.contains("panic!") && !text.contains("unsafe "));
 }
 
 #[test]
