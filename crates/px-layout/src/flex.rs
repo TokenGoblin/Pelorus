@@ -792,8 +792,9 @@ impl FlexState {
             ) else {
                 continue;
             };
-            frag.inline_offset = origin.0 + spot.at.0;
-            frag.block_offset = origin.1 + spot.at.1;
+            let ((left, top), (x, y)) = (origin, spot.at);
+            frag.inline_offset = left + x;
+            frag.block_offset = top + y;
             if let Some((w, h)) = spot.size {
                 frag.size.inline = w;
                 frag.size.block = h;
