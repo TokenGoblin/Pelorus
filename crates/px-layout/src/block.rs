@@ -977,6 +977,8 @@ fn lay_out(
                     tables.clear_sides[fragment.index()] =
                         clear_side(&style).filter(|_| !table_part);
                     tables.formatting_context_roots[fragment.index()] = table_part
+                        // The margins of the root element do not collapse (§8.3.1).
+                        || parent == icb
                         || table_plan.is_some()
                         || absolute
                         || (viewport_overflow != Some(node)
@@ -4971,14 +4973,14 @@ mod tests {
         );
         assert_eq!(
             count_rect(&tree, (px(0), px(20), px(800), px(10))),
-            4,
-            "html, body, outer and inner all sit below the margin: {:?}",
+            3,
+            "body, outer and inner all sit below the margin: {:?}",
             rects_of(&tree, FragmentKind::Block)
         );
         assert_eq!(
             count_rect(&tree, (px(0), px(0), px(800), px(30))),
-            1,
-            "only the initial containing block contains the margin: {:?}",
+            2,
+            "the root element contains the margin, and what contains it: {:?}",
             rects_of(&tree, FragmentKind::Block)
         );
     }
@@ -5096,12 +5098,12 @@ mod tests {
             .filter(|r| **r == (px(0), px(20), px(800), px(10)))
             .count();
         assert_eq!(
-            stacked, 5,
-            "html, body and all three divs start at 20 and are 10 tall: {blocks:?}"
+            stacked, 4,
+            "body and all three divs start at 20 and are 10 tall: {blocks:?}"
         );
         assert!(
             blocks.contains(&(px(0), px(0), px(800), px(30))),
-            "the initial containing block stops the collapse: {blocks:?}"
+            "the root element stops the collapse: {blocks:?}"
         );
     }
 
