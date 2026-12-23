@@ -1400,10 +1400,17 @@ version = "0.0.0"
 name = "px-content"
 version = "0.0.0"
 dependencies = [
+ "px-brand",
  "px-broker",
  "px-ipc",
+ "px-layout",
+ "px-page",
+ "px-paint",
  "px-sandbox",
  "px-script",
+ "px-shell",
+ "px-text",
+ "px-ui",
 ]
 
 [[package]]
@@ -1498,6 +1505,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "px-page"
+version = "0.0.0"
+dependencies = [
+ "px-brand",
+ "px-css",
+ "px-dom",
+ "px-image",
+ "px-ipc",
+ "px-layout",
+ "px-paint",
+ "px-text",
+ "px-ui",
+ "px-websec",
+]
+
+[[package]]
 name = "px-pages"
 version = "0.0.0"
 dependencies = [
@@ -1538,17 +1561,18 @@ version = "0.0.0"
 dependencies = [
  "px-brand",
  "px-broker",
- "px-css",
  "px-display",
  "px-dom",
- "px-image",
+ "px-ipc",
  "px-layout",
  "px-net",
+ "px-page",
  "px-pages",
  "px-paint",
  "px-store",
  "px-text",
  "px-ui",
+ "px-websec",
 ]
 
 [[package]]

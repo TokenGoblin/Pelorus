@@ -15,13 +15,13 @@ sent, so searching and signing in work on sites that need no script for it.
 
 It is a viewer of static pages. In the shell today:
 
-- **No page script runs.** Boa and its test262 score live in `px-content`, which the
-  shell does not use, and there is no `document` or `window` for a script to see.
+- **No page script runs.** Boa and its test262 score live in `px-content` beside the
+  pages, and there is no `document` or `window` for a script to see.
 - **Cookies and history are remembered only if that is turned on.** Bookmarks are kept
   when they are made. Nothing a script would store is, since no script runs.
-- **One process, no sandbox.** The broker, the sandbox and the IPC are built and
-  tested, and the shell uses none of them: hostile bytes are parsed with the user's
-  full rights.
+- **The network has the user's full rights.** Pages are read and drawn in sandboxed
+  processes, one for each site in a tab (ADR 057). What fetches them, with TLS, HTTP and
+  the cookies, is still in the window's process.
 - `px-block`, `px-update` and `px-a11y` are libraries nobody calls. `px-mcp` is empty.
 
 ## The order
@@ -46,7 +46,7 @@ owns the window and the user's files is the one thing not to do on the way.
 
 | # | Work | Size |
 |---|---|---|
-| 9 | Parse, style, lay out and paint in the sandboxed content process; network in its own | L |
+| 9 | Parse, style, lay out and paint in the sandboxed content process (done, ADR 057); network in its own | L |
 | 10 | Content blocking and tracking protection switched on (`px-block`) | S |
 
 ### C. Pages that are programs

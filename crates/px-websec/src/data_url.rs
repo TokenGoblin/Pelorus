@@ -1,9 +1,8 @@
 //! `data:` URLs: the "data: URL processor" of the Fetch Standard.
 //!
 //! The bytes are in the address, so nothing here touches the network, a cookie or
-//! a partition. It lives next to the loaders because what they do with the
-//! result is the same: the document's Content-Security-Policy decides first
-//! ([`crate::browse::Loader`]), then the type and the signature are checked.
+//! a partition. A page's Content-Security-Policy still decides whether it may be used,
+//! which is for the caller to have asked.
 //!
 //! The input is whatever a page wrote. Both the address and the decoded body are
 //! bounded by the caller's limit before anything is allocated for them.

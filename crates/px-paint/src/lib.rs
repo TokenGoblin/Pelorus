@@ -11,6 +11,7 @@ mod border;
 pub mod build;
 pub mod control;
 pub mod display_list;
+pub mod fonts;
 pub mod glyph;
 pub mod gradient;
 pub mod image;

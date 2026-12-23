@@ -1605,8 +1605,7 @@ sites showed, none of it fixed here:
   after load falls back on what was fetched for the plan width (1024 px).
   `loading=lazy`, `decoding`, `crossorigin`, `referrerpolicy` and `image-set()` are
   not honoured; `<img>` with `usemap` and `<input type=image>` are not images.
-- **Images are fetched one after another** on the UI thread, before the first
-  frame (Phase 19 moves the loader off it). There is no image cache across loads.
+- There is no image cache across loads.
 - **Background images.** `background-origin: content-box` and
   `background-clip: content-box` are treated as the padding box (padding is not in
   `PaintStyle`); a layer that
@@ -1828,8 +1827,8 @@ translate-only `transform`, `z-index` on flex/grid items. Still open:
 What an address answers with is saved when the engine cannot show it or its site says so
 (`px_net::save`, `px_shell::saving`, `px_store::downloads`; Ctrl+J). Not done:
 
-- **The broker does not write them.** The build spec has it do so; until the process split
-  (Phase 19) `px-store` writes from the browser process. `Part` is what moves.
+- **The broker does not write them.** The build spec has it do so; `px-store` writes from
+  the window's process, where the network is too until it has its own. `Part` is what moves.
 - **On Linux a saved file carries no mark.** The spec asks for the xattr equivalent of
   Windows' mark. `user.xdg.origin.url` holds the address, which is what the reader was
   doing and not only where the file is from, and setting any takes a system call that no
@@ -1857,3 +1856,25 @@ Ctrl+Shift+O, Ctrl+H; ADR 056). Not done:
   panel and in Settings change when they are.
 - The address bar offers nothing before something is typed, and never searches. Which
   search service, if any, is the owner's to say.
+
+## Pages in processes of their own (ADR 057)
+
+`px_broker::page`, `px_shell::remote`, `px_content::page`, `px_page`. Not done:
+
+- **The network process.** `px-net`, the cookies and the profile are in the window's
+  process. The loader already speaks in messages (`px_shell::loads`), which is where the
+  cut goes.
+- **Pixels go through the pipe.** A page that changes everywhere sends about 2.5 MB for
+  each frame of a 1000 by 640 window, copied four times. Measure on a real display before
+  choosing shared memory.
+- **Windows has no second stage** (ADR 048), so the check before the first page is Linux
+  only.
+- **The seccomp list was written for script.** Drawing pages passes under it as it is; it
+  has not been made narrower for what pages do not need.
+- **A page that is slow holds its own frame.** Scrolling is drawn by the process, so a
+  page that is being laid out again does not scroll until that is done.
+- The number of processes is limited and not weighed: a hidden tab keeps its process
+  until the tab goes. Memory pressure is not looked at.
+- The other sites in a page are not apart from it: there are no frames yet (step 14).
+- `px-page` is not in the fuzz targets as a whole; the parsers it calls are. A target that
+  speaks `ToPage` to a `Host` would find what falls between them.

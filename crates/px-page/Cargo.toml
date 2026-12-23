@@ -1,0 +1,23 @@
+[package]
+name = "px-page"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+# A page from its bytes to its pixels, and everything a reader does with it (ADR 057).
+# Linked by the content process and by tests, never by the window. No crate here can open
+# a file or a socket: what a page needs it asks for (`px_ipc::page`).
+[dependencies]
+px-brand = { path = "../px-brand", version = "0.0.0" }
+px-css = { path = "../px-css", version = "0.0.0" }
+px-dom = { path = "../px-dom", version = "0.0.0" }
+px-image = { path = "../px-image", version = "0.0.0" }
+px-ipc = { path = "../px-ipc", version = "0.0.0" }
+px-layout = { path = "../px-layout", version = "0.0.0" }
+px-paint = { path = "../px-paint", version = "0.0.0" }
+px-text = { path = "../px-text", version = "0.0.0" }
+# Keys, text editing and the glyphs of the registry; nothing of the window's.
+px-ui = { path = "../px-ui", version = "0.0.0" }
+# What an address refers to, and `data:` ones. Pure text.
+px-websec = { path = "../px-websec", version = "0.0.0" }

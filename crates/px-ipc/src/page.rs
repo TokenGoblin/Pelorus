@@ -1,0 +1,750 @@
+//! The page vocabulary (ADR 057): what the window asks of the process that holds a
+//! page, and what comes back.
+//!
+//! [`ToPage`] travels broker to content process, [`FromPage`] back, each under its own
+//! direction tag.
+//!
+//! # Whose bytes are hostile
+//!
+//! Everything in a [`FromPage`] was written by a process that has read a site's markup,
+//! styles, pictures and fonts, and may be the site's by now. So it can only ever *ask*
+//! (for a subresource, for a link to be followed, for the clipboard's text) or *show*
+//! (pixels, a title, a cursor). It names no address it is at, no site and no tab. What
+//! is asked for is decided on the other side, with facts that side has: which document
+//! the network answered with, and that document's policy.
+//!
+//! Every variable field checks its declared length against its own cap before a byte of
+//! it is stored, like the rest of this crate.
+//!
+//! # A page number is a reference
+//!
+//! One process may hold several documents (a tab's history), so messages say which.
+//! The number was chosen by the window. The receiver of a [`FromPage`] checks that the
+//! channel it came from holds that page, and ends a process that names another's.
+//!
+//! # In step
+//!
+//! The window ends what it has to say with a [`ToPage::Tick`]; the process answers with
+//! [`FromPage::Tock`] once it has done all of that and shown what came of it. The window
+//! has one tick on its way at a time, so a slow page is asked for less, not for more.
+
+use std::fmt;
+
+use serde::de::{SeqAccess, Visitor};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+use crate::Message;
+use crate::gpu::Bounded;
+use crate::script::BoundedStr;
+
+/// Most bytes in one [`Raw`]: longer things arrive in several.
+pub const MAX_CHUNK_BYTES: usize = 1 << 20;
+/// Most pixels, along either edge, that a page is asked to draw.
+pub const MAX_EDGE: u16 = 16_384;
+/// Longest address a page may ask for.
+pub const MAX_URL_BYTES: usize = 64 << 10;
+/// Longest text that is copied, pasted or typed at once.
+pub const MAX_TEXT_BYTES: usize = 1 << 20;
+/// Longest body of a form.
+pub const MAX_BODY_BYTES: usize = 2 << 20;
+/// Longest title.
+pub const MAX_TITLE_BYTES: usize = 4 << 10;
+/// Longest thing that is looked for in a page, and longest selection reported.
+pub const MAX_FIND_BYTES: usize = 1 << 10;
+/// Most boxes of a page whose scroll positions are remembered.
+pub const MAX_BOXES: usize = 1024;
+
+/// Bytes that travel as they are.
+///
+/// `Bounded<u8, MAX>` means the same and encodes the same; this one is copied whole and
+/// not element by element, which matters for the pixels of a window.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Raw<const MAX: usize>(Vec<u8>);
+
+impl<const MAX: usize> Raw<MAX> {
+    /// Wrap bytes, or hand them back if there are more than `MAX`.
+    pub fn new(bytes: Vec<u8>) -> Result<Self, Vec<u8>> {
+        if bytes.len() > MAX {
+            Err(bytes)
+        } else {
+            Ok(Self(bytes))
+        }
+    }
+
+    /// The bytes.
+    pub fn as_slice(&self) -> &[u8] {
+        &self.0
+    }
+
+    /// Take them.
+    pub fn into_vec(self) -> Vec<u8> {
+        self.0
+    }
+}
+
+impl<const MAX: usize> fmt::Debug for Raw<MAX> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "Raw({} bytes)", self.0.len())
+    }
+}
+
+impl<const MAX: usize> Serialize for Raw<MAX> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        if self.0.len() > MAX {
+            return Err(serde::ser::Error::custom("bytes exceed their bound"));
+        }
+        serializer.serialize_bytes(&self.0)
+    }
+}
+
+struct RawVisitor<const MAX: usize>;
+
+impl<'de, const MAX: usize> Visitor<'de> for RawVisitor<MAX> {
+    type Value = Raw<MAX>;
+
+    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "at most {MAX} bytes")
+    }
+
+    fn visit_bytes<E: serde::de::Error>(self, bytes: &[u8]) -> Result<Self::Value, E> {
+        if bytes.len() > MAX {
+            return Err(E::custom("bytes exceed their bound"));
+        }
+        Ok(Raw(bytes.to_vec()))
+    }
+
+    // A self-describing format may hand them over as a sequence.
+    fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+        let mut out = Vec::new();
+        while let Some(b) = seq.next_element()? {
+            if out.len() >= MAX {
+                return Err(serde::de::Error::custom("bytes exceed their bound"));
+            }
+            out.push(b);
+        }
+        Ok(Raw(out))
+    }
+}
+
+impl<'de, const MAX: usize> Deserialize<'de> for Raw<MAX> {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        deserializer.deserialize_bytes(RawVisitor::<MAX>)
+    }
+}
+
+/// A piece of something longer.
+pub type Chunk = Raw<MAX_CHUNK_BYTES>;
+/// An address, a reference to one, or something else a page wrote about that long.
+pub type UrlText = BoundedStr<MAX_URL_BYTES>;
+/// Text the reader types, copies or pastes.
+pub type LongText = BoundedStr<MAX_TEXT_BYTES>;
+/// The title of a page.
+pub type TitleText = BoundedStr<MAX_TITLE_BYTES>;
+/// What is looked for, or selected.
+pub type ShortText = BoundedStr<MAX_FIND_BYTES>;
+
+/// The number of a page, chosen by the window.
+#[derive(Serialize, Deserialize, Copy, Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct PageId(pub u64);
+
+/// The number of something a page needs, chosen by the page.
+#[derive(Serialize, Deserialize, Copy, Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct NeedId(pub u32);
+
+/// How the bytes of a document are shown.
+#[derive(Serialize, Deserialize, Copy, Clone, Debug, PartialEq, Eq)]
+pub enum Shown {
+    /// HTML.
+    Page,
+    /// Text in lines, as it is.
+    Text,
+    /// A picture and nothing else.
+    Picture,
+}
+
+/// What references in a document are relative to, and who is asked for them.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub enum Base {
+    /// Nothing: a page of ours, whole as it is.
+    None,
+    /// An http(s) address. The document has a policy, so what it wants to use of its own
+    /// (an inline style, a `data:` picture) is asked about too.
+    Web(UrlText),
+    /// The path of a file on this computer.
+    File(UrlText),
+}
+
+/// The beginning of a document. Its bytes follow as [`ToPage::Body`].
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct Opening {
+    /// How it is shown.
+    pub shown: Shown,
+    /// The `Content-Type` it came with, for its character set.
+    pub content_type: Option<ShortText>,
+    /// What it is relative to.
+    pub base: Base,
+    /// What it is called if it does not say.
+    pub name: TitleText,
+}
+
+/// How far everything in a page is scrolled: the page, and each box in it by the number
+/// of its element.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct Scrolled {
+    /// The page, across and down.
+    pub document: (i32, i32),
+    /// The boxes that were scrolled.
+    pub boxes: Bounded<(u32, i32, i32), MAX_BOXES>,
+}
+
+impl Default for Scrolled {
+    fn default() -> Self {
+        Self {
+            document: (0, 0),
+            boxes: Bounded::truncated(Vec::new()),
+        }
+    }
+}
+
+/// Held modifiers.
+#[derive(Serialize, Deserialize, Copy, Clone, Debug, Default, PartialEq, Eq)]
+pub struct Mods {
+    /// Shift.
+    pub shift: bool,
+    /// Alt.
+    pub alt: bool,
+    /// Control.
+    pub ctrl: bool,
+    /// The Windows or Command key.
+    pub meta: bool,
+}
+
+/// A key.
+#[derive(Serialize, Deserialize, Copy, Clone, Debug, PartialEq, Eq)]
+#[allow(missing_docs)]
+pub enum Key {
+    Char(char),
+    Enter,
+    Escape,
+    Backspace,
+    Delete,
+    Tab,
+    Left,
+    Right,
+    Up,
+    Down,
+    Home,
+    End,
+    PageUp,
+    PageDown,
+    F(u8),
+}
+
+/// What the pointer did.
+#[derive(Serialize, Deserialize, Copy, Clone, Debug, PartialEq, Eq)]
+pub enum Pointer {
+    /// It moved.
+    Move,
+    /// The first button was pressed.
+    Down,
+    /// It was let go.
+    Up,
+    /// The pointer left the page.
+    Leave,
+}
+
+/// Something the reader did in the page. Points are pixels from its top left.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub enum Input {
+    /// A key was pressed.
+    Key(Key, Mods),
+    /// Text was typed.
+    Text(LongText),
+    /// An input method is composing, or has stopped.
+    Compose(Option<ShortText>),
+    /// The clipboard's text, which the page asked for.
+    Paste(LongText),
+    /// The pointer.
+    Pointer(Pointer, (i32, i32), Mods),
+    /// The wheel, at a point, by so many pixels across and down.
+    Wheel((i32, i32), (i32, i32), Mods),
+    /// The reader pressed somewhere outside of the page.
+    Elsewhere,
+}
+
+/// How a page is to be drawn.
+#[derive(Serialize, Deserialize, Copy, Clone, Debug, PartialEq, Eq)]
+pub struct Look {
+    /// The size of the page area.
+    pub size: (u16, u16),
+    /// How large the page is shown, in percent.
+    pub zoom: u16,
+    /// What the reader types goes to it.
+    pub active: bool,
+}
+
+/// One of the fonts of this computer, by the number the broker gave it.
+#[derive(Serialize, Deserialize, Copy, Clone, Debug, PartialEq, Eq, Hash)]
+pub struct FaceId(pub u32);
+
+/// A face a generic family has on this computer.
+#[derive(Serialize, Deserialize, Copy, Clone, Debug, PartialEq, Eq)]
+pub struct GenericFace {
+    /// Which of the six generic families, in the order of `px_layout::fontset`.
+    pub family: u8,
+    /// Thousandths of the CSS weight.
+    pub weight: i32,
+    /// Whether it slants.
+    pub italic: bool,
+    /// The face.
+    pub face: FaceId,
+}
+
+/// Broker to content process.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub enum ToPage {
+    /// The first message, and only the first.
+    Begin {
+        /// The generic families of this computer. None in tests, which draw with the
+        /// fonts that are built in.
+        generics: Bounded<GenericFace, 64>,
+        /// There are other fonts to ask for ([`FromPage::FindFace`]).
+        others: bool,
+        /// The key that carries shortcuts is Command and not Control.
+        command: bool,
+    },
+    /// A new page. Nothing of it is shown until it can be read.
+    Open {
+        /// Its number.
+        page: PageId,
+        /// What it is.
+        opening: Opening,
+    },
+    /// More of its bytes.
+    Body {
+        /// The page.
+        page: PageId,
+        /// The bytes.
+        bytes: Chunk,
+        /// They are the last.
+        last: bool,
+    },
+    /// More of something it needed.
+    Part {
+        /// The page.
+        page: PageId,
+        /// What it asked for.
+        need: NeedId,
+        /// The bytes.
+        bytes: Chunk,
+        /// They are the last. For a question (see [`Need`]) an answer without bytes is a
+        /// yes.
+        last: bool,
+    },
+    /// It cannot have that.
+    Missing {
+        /// The page.
+        page: PageId,
+        /// What it asked for.
+        need: NeedId,
+    },
+    /// Make do with what is here: the reader stopped it.
+    Stop {
+        /// The page.
+        page: PageId,
+    },
+    /// Draw it like this from now on, or, with `None`, not at all until told.
+    Show {
+        /// The page.
+        page: PageId,
+        /// How.
+        look: Option<Look>,
+    },
+    /// Put it at this place, and then where `fragment` points, if anywhere.
+    Place {
+        /// The page.
+        page: PageId,
+        /// How far things are scrolled; `None` leaves them.
+        scrolled: Option<Scrolled>,
+        /// The part of an address after `#`.
+        fragment: Option<UrlText>,
+    },
+    /// The reader did something in it.
+    Input {
+        /// The page.
+        page: PageId,
+        /// What.
+        input: Input,
+    },
+    /// Look for this in it.
+    Find {
+        /// The page.
+        page: PageId,
+        /// What; empty for nothing.
+        what: ShortText,
+    },
+    /// Go to the next place, or the one before.
+    FindStep {
+        /// The page.
+        page: PageId,
+        /// The one before.
+        back: bool,
+    },
+    /// Stop looking.
+    FindEnd {
+        /// The page.
+        page: PageId,
+        /// Leave the place that was shown selected.
+        select: bool,
+    },
+    /// The page is not coming back.
+    Close {
+        /// The page.
+        page: PageId,
+    },
+    /// That is all for now. See the module documentation.
+    Tick(u32),
+    /// The answer to [`FromPage::FindFace`].
+    Face(Option<FaceId>),
+    /// The answer to [`FromPage::ReadFace`]: more of the file, and whether it is the end.
+    FaceBytes {
+        /// The bytes; none at all for a face there is not.
+        bytes: Chunk,
+        /// They are the last.
+        last: bool,
+    },
+}
+
+/// What a page may need.
+///
+/// The first three are fetched. The others are questions about what the page has
+/// already, which its policy answers: yes is an empty [`ToPage::Part`], no is a
+/// [`ToPage::Missing`].
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub enum Need {
+    /// The stylesheet at this address.
+    Sheet(UrlText),
+    /// The picture.
+    Picture(UrlText),
+    /// The font.
+    Font(UrlText),
+    /// May it use this inline style?
+    InlineStyle(LongText),
+    /// May it use `data:` stylesheets, pictures, fonts?
+    InlineSheets,
+    /// See above.
+    InlinePictures,
+    /// See above.
+    InlineFonts,
+    /// What are its references relative to, if its `<base>` says this? The answer is the
+    /// address.
+    Base(UrlText),
+}
+
+/// The shape of the pointer.
+#[derive(Serialize, Deserialize, Copy, Clone, Debug, PartialEq, Eq)]
+#[allow(missing_docs)]
+pub enum Cursor {
+    Default,
+    Text,
+    Hand,
+}
+
+/// Where a form's content goes.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub enum SendAs {
+    /// In the address.
+    Query(LongText),
+    /// In the body.
+    Body {
+        /// Its type.
+        content_type: ShortText,
+        /// The body.
+        bytes: Raw<MAX_BODY_BYTES>,
+    },
+}
+
+/// What the find bar says.
+#[derive(Serialize, Deserialize, Copy, Clone, Debug, PartialEq, Eq)]
+pub struct Found {
+    /// Which one is shown, from 1; 0 for none.
+    pub at: u32,
+    /// How many there are.
+    pub of: u32,
+    /// There are more than were counted.
+    pub more: bool,
+}
+
+/// Content process to broker.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub enum FromPage {
+    /// It needs something.
+    Needs {
+        /// The page.
+        page: PageId,
+        /// The number the answer is to carry.
+        id: NeedId,
+        /// What.
+        need: Need,
+    },
+    /// It can be read now, and has been drawn if it is shown.
+    Ready {
+        /// The page.
+        page: PageId,
+    },
+    /// It has everything it asked for, or knows that it will not get it.
+    Whole {
+        /// The page.
+        page: PageId,
+        /// How many pictures it has.
+        pictures: u32,
+    },
+    /// What it is called.
+    Title {
+        /// The page.
+        page: PageId,
+        /// The title; empty for none.
+        title: TitleText,
+    },
+    /// Rows of the picture of it, top to bottom, four bytes a pixel.
+    Rows {
+        /// The page.
+        page: PageId,
+        /// The first row.
+        y: u16,
+        /// The pixels, whole rows of [`Look::size`]'s width.
+        pixels: Chunk,
+    },
+    /// The rows sent since the last of these are a picture of this size. Those that were
+    /// not sent are as they were; after a change of size all are.
+    Drawn {
+        /// The page.
+        page: PageId,
+        /// Its width and height.
+        size: (u16, u16),
+    },
+    /// How far things are scrolled.
+    At {
+        /// The page.
+        page: PageId,
+        /// How far.
+        scrolled: Scrolled,
+    },
+    /// The pointer looks like this over it.
+    Cursor {
+        /// The page.
+        page: PageId,
+        /// The shape.
+        cursor: Cursor,
+    },
+    /// Whether text is typed in it, and where the caret is: x, y and height.
+    Typing {
+        /// The page.
+        page: PageId,
+        /// The caret.
+        caret: Option<(i32, i32, i32)>,
+    },
+    /// Whether any of its text is selected, and what, if that is short.
+    Selected {
+        /// The page.
+        page: PageId,
+        /// Something is.
+        any: bool,
+        /// What.
+        text: Option<ShortText>,
+    },
+    /// What came of looking; `None` when nothing is looked for.
+    Found {
+        /// The page.
+        page: PageId,
+        /// How many.
+        found: Option<Found>,
+    },
+    /// The reader copied this.
+    Copy {
+        /// The page.
+        page: PageId,
+        /// The text.
+        text: LongText,
+    },
+    /// The reader pasted: the page would have the clipboard's text.
+    Paste {
+        /// The page.
+        page: PageId,
+    },
+    /// The reader followed a link.
+    Follow {
+        /// The page.
+        page: PageId,
+        /// The link as it is written.
+        href: UrlText,
+    },
+    /// The reader sent a form.
+    Submit {
+        /// The page.
+        page: PageId,
+        /// Where to, as it is written; empty for the page itself.
+        action: UrlText,
+        /// What.
+        send: SendAs,
+    },
+    /// The answer to [`ToPage::Tick`].
+    Tock(u32),
+    /// Which face has this character? The process waits for [`ToPage::Face`].
+    FindFace {
+        /// The character.
+        c: char,
+        /// It is to be bold.
+        bold: bool,
+        /// It is to slant.
+        italic: bool,
+    },
+    /// The file of a face. The process waits for [`ToPage::FaceBytes`].
+    ReadFace(FaceId),
+}
+
+impl FromPage {
+    /// The page it is about, if it is about one.
+    #[must_use]
+    pub fn page(&self) -> Option<PageId> {
+        match self {
+            Self::Needs { page, .. }
+            | Self::Ready { page }
+            | Self::Whole { page, .. }
+            | Self::Title { page, .. }
+            | Self::Rows { page, .. }
+            | Self::Drawn { page, .. }
+            | Self::At { page, .. }
+            | Self::Cursor { page, .. }
+            | Self::Typing { page, .. }
+            | Self::Selected { page, .. }
+            | Self::Found { page, .. }
+            | Self::Copy { page, .. }
+            | Self::Paste { page }
+            | Self::Follow { page, .. }
+            | Self::Submit { page, .. } => Some(*page),
+            Self::Tock(_) | Self::FindFace { .. } | Self::ReadFace(_) => None,
+        }
+    }
+}
+
+/// Which process a page goes to: pages of one site opened from one tab share one, and
+/// no others do. The window works it out from the address that answered.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Home {
+    /// The tab.
+    pub group: u64,
+    /// The site; empty for pages of ours.
+    pub site: String,
+}
+
+/// What became of the pages.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum News {
+    /// A page said this. It is about a page that its process holds.
+    Said(FromPage),
+    /// The process of this page is gone, and the page with it.
+    Gone(PageId),
+}
+
+/// The window's end of the processes that hold its pages.
+///
+/// Nothing here waits for a page but [`Pages::wait`], which has a limit.
+pub trait Pages {
+    /// Begin a page. Its bytes are to follow.
+    fn open(&mut self, page: PageId, home: &Home, opening: Opening);
+    /// Say something about a page to the process that has it.
+    fn tell(&mut self, message: ToPage);
+    /// That is all for now: have it done.
+    fn flush(&mut self);
+    /// What came back since the last time.
+    fn news(&mut self) -> Vec<News>;
+    /// Whether a page has done everything it was told, and that has been handed over.
+    fn is_settled(&self, page: PageId) -> bool;
+    /// Wait until something comes back, but no longer than this.
+    fn wait(&mut self, at_most: std::time::Duration);
+    /// Why no page can be shown on this computer, if that is so.
+    fn trouble(&self) -> Option<String> {
+        None
+    }
+}
+
+impl Message for ToPage {
+    const TAG: u8 = 0xE1;
+    const MAX_BYTES: usize = MAX_CHUNK_BYTES + (64 << 10);
+}
+
+impl ToPage {
+    /// The page it is about, if it is about one.
+    #[must_use]
+    pub fn page(&self) -> Option<PageId> {
+        match self {
+            Self::Open { page, .. }
+            | Self::Body { page, .. }
+            | Self::Part { page, .. }
+            | Self::Missing { page, .. }
+            | Self::Stop { page }
+            | Self::Show { page, .. }
+            | Self::Place { page, .. }
+            | Self::Input { page, .. }
+            | Self::Find { page, .. }
+            | Self::FindStep { page, .. }
+            | Self::FindEnd { page, .. }
+            | Self::Close { page } => Some(*page),
+            Self::Begin { .. } | Self::Tick(_) | Self::Face(_) | Self::FaceBytes { .. } => None,
+        }
+    }
+}
+
+impl Message for FromPage {
+    const TAG: u8 = 0xE2;
+    const MAX_BYTES: usize = MAX_BODY_BYTES + (128 << 10);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{IpcError, decode_frame, encode_frame};
+
+    #[test]
+    fn raw_bytes_encode_as_a_bounded_sequence_does() {
+        let bytes = vec![0, 1, 200, 255];
+        let raw = postcard::to_allocvec(&Raw::<8>::new(bytes.clone()).unwrap()).unwrap();
+        let seq = postcard::to_allocvec(&Bounded::<u8, 8>::new(bytes).unwrap()).unwrap();
+        assert_eq!(raw, seq);
+        assert!(postcard::from_bytes::<Raw<3>>(&raw).is_err());
+        assert!(Raw::<3>::new(vec![0; 4]).is_err());
+    }
+
+    #[test]
+    fn the_largest_pieces_fit_in_a_message() {
+        let page = PageId(u64::MAX);
+        let full = ToPage::Part {
+            page,
+            need: NeedId(u32::MAX),
+            bytes: Raw::new(vec![255; MAX_CHUNK_BYTES]).unwrap(),
+            last: true,
+        };
+        let frame = encode_frame(&full).unwrap();
+        assert_eq!(decode_frame::<ToPage>(&frame).unwrap(), full);
+        let form = FromPage::Submit {
+            page,
+            action: UrlText::new("x".repeat(MAX_URL_BYTES)).unwrap(),
+            send: SendAs::Body {
+                content_type: ShortText::new("t".repeat(MAX_FIND_BYTES)).unwrap(),
+                bytes: Raw::new(vec![1; MAX_BODY_BYTES]).unwrap(),
+            },
+        };
+        let frame = encode_frame(&form).unwrap();
+        assert_eq!(decode_frame::<FromPage>(&frame).unwrap(), form);
+    }
+
+    #[test]
+    fn neither_direction_is_taken_for_the_other() {
+        let frame = encode_frame(&ToPage::Tick(1)).unwrap();
+        assert!(matches!(
+            decode_frame::<FromPage>(&frame),
+            Err(IpcError::Malformed)
+        ));
+    }
+}

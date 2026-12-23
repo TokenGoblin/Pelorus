@@ -40,6 +40,8 @@ use crate::secure::{
     ViolationKind,
 };
 use crate::transport::Cancel;
+pub use px_websec::reference::resolve;
+use px_websec::reference::starts_with_scheme;
 
 const PSL_TEXT: &str = include_str!("../../../data/public_suffix_list.dat");
 const HSTS_TEXT: &str = include_str!("../../../data/hsts_preload.txt");
@@ -476,6 +478,22 @@ impl Loader<'_> {
         )
     }
 
+    /// Whether the document's Content-Security-Policy lets it use a `data:` URL as a
+    /// `destination` (fail closed when there is no document).
+    #[must_use]
+    pub fn allows_data_url(&self, destination: Destination) -> bool {
+        let Some(doc) = self.document.as_ref() else {
+            return false;
+        };
+        let Some(mut ctx) = FetchContext::top_level_document(&doc.url, destination) else {
+            return false;
+        };
+        if let Some(f) = &doc.facts {
+            ctx.csp = f.csp.clone();
+        }
+        self.fetcher.data_url_blocked_by(&ctx).is_none()
+    }
+
     /// Decode a `data:` subresource of the current document. Nothing is
     /// requested, so no referrer, cookie or partition is involved, but the
     /// document's CSP still decides: `img-src 'self'` refuses an inline picture
@@ -505,7 +523,9 @@ impl Loader<'_> {
     /// Fetch a stylesheet for the current document. `href` is resolved against
     /// the document's URL. The request carries the document's CSP and
     /// referrer policy; the result is the body bytes (at most
-    /// [`MAX_STYLESHEET_BYTES`]). A `data:` sheet must say `text/css`.
+    /// [`MAX_STYLESHEET_BYTES`]). A `data:` sheet must say `text/css`, and so must one
+    /// from another origin if it says anything: whoever reads the result may not be
+    /// trusted with another site's page.
     pub fn stylesheet(&self, href: &str) -> Result<Vec<u8>, LoadError> {
         if data_url::is_data_url(href) {
             let d = self.inline_resource(Destination::Style, href, MAX_STYLESHEET_BYTES)?;
@@ -527,6 +547,11 @@ impl Loader<'_> {
             return Err(failure(out));
         };
         if !(200..300).contains(&resp.status) {
+            return Err(LoadError::NoResponse);
+        }
+        let same = WUrl::parse(&doc.url)
+            .is_some_and(|d| WOrigin::from_url(&d) == WOrigin::from_url(&resp.url));
+        if !same && !says_css(&resp.headers) {
             return Err(LoadError::NoResponse);
         }
         let body = resp.embedder_body();
@@ -683,130 +708,16 @@ fn checked_inline_image(d: DataUrl) -> Option<FetchedImage> {
     })
 }
 
-// -- URL reference resolution ------------------------------------------------
-
-fn encode_path_char(c: char, out: &mut String) {
-    if c <= ' '
-        || c == '"'
-        || c == '<'
-        || c == '>'
-        || c == '`'
-        || c == '{'
-        || c == '}'
-        || c == '\u{7f}'
-    {
-        let mut buf = [0u8; 4];
-        for b in c.encode_utf8(&mut buf).bytes() {
-            out.push_str(&format!("%{b:02X}"));
-        }
-    } else if c.is_ascii() {
-        out.push(c);
-    } else {
-        let mut buf = [0u8; 4];
-        for b in c.encode_utf8(&mut buf).bytes() {
-            out.push_str(&format!("%{b:02X}"));
-        }
-    }
+/// Whether an answer calls itself a stylesheet, or nothing at all.
+fn says_css(headers: &[px_websec::cors::Header]) -> bool {
+    let said = headers
+        .iter()
+        .find(|h| h.name.eq_ignore_ascii_case("content-type"))
+        .map(|h| String::from_utf8_lossy(&h.value).to_ascii_lowercase());
+    said.is_none_or(|t| t.split(';').next().unwrap_or("").trim() == "text/css")
 }
 
-fn remove_dot_segments(path: &str) -> String {
-    let mut stack: Vec<&str> = Vec::new();
-    let mut trailing = false;
-    for seg in path.split('/').skip(1) {
-        trailing = false;
-        match seg {
-            "." => trailing = true,
-            ".." => {
-                stack.pop();
-                trailing = true;
-            }
-            s => stack.push(s),
-        }
-    }
-    let mut out = String::new();
-    for s in &stack {
-        out.push('/');
-        out.push_str(s);
-    }
-    if out.is_empty() || trailing {
-        out.push('/');
-    }
-    out
-}
-
-/// Resolve `reference` against the absolute http(s) URL `base` (RFC 3986 §5,
-/// for the forms a page uses). `None` for anything that is not an http(s)
-/// result. The fragment is kept so the caller can decide what to do with it.
-#[must_use]
-pub fn resolve(base: &str, reference: &str) -> Option<String> {
-    let base = WUrl::parse(base)?;
-    if !matches!(base.scheme(), "http" | "https") {
-        return None;
-    }
-    let mut encoded = String::new();
-    for c in reference.trim().chars() {
-        if matches!(c, '\t' | '\n' | '\r') {
-            continue;
-        }
-        encode_path_char(c, &mut encoded);
-    }
-    let r = encoded.as_str();
-    let origin = WOrigin::from_url(&base).serialize();
-    let (r_no_frag, frag) = match r.split_once('#') {
-        Some((a, f)) => (a, Some(f)),
-        None => (r, None),
-    };
-    let base_query = base.query().map(|q| format!("?{q}")).unwrap_or_default();
-    let mut s = if r.is_empty() || r.starts_with('#') {
-        format!("{origin}{}{base_query}", base.path())
-    } else if let Some(rest) = r_no_frag.strip_prefix("//") {
-        format!("{}://{rest}", base.scheme())
-    } else if r_no_frag.starts_with('/') {
-        let (p, q) = r_no_frag.split_once('?').unwrap_or((r_no_frag, ""));
-        let q = if r_no_frag.contains('?') {
-            format!("?{q}")
-        } else {
-            String::new()
-        };
-        format!("{origin}{}{q}", remove_dot_segments(p))
-    } else if r_no_frag.starts_with('?') {
-        format!("{origin}{}{r_no_frag}", base.path())
-    } else if WUrl::parse(r_no_frag).is_some_and(|u| !u.scheme().is_empty())
-        && starts_with_scheme(r_no_frag)
-    {
-        r_no_frag.to_string()
-    } else {
-        let (p, q) = match r_no_frag.split_once('?') {
-            Some((p, q)) => (p, format!("?{q}")),
-            None => (r_no_frag, String::new()),
-        };
-        let dir = match base.path().rfind('/') {
-            Some(i) => base.path().get(..=i).unwrap_or("/"),
-            None => "/",
-        };
-        format!("{origin}{}{q}", remove_dot_segments(&format!("{dir}{p}")))
-    };
-    if let Some(f) = frag {
-        s.push('#');
-        s.push_str(f);
-    }
-    let parsed = WUrl::parse(&s)?;
-    if !matches!(parsed.scheme(), "http" | "https") {
-        return None;
-    }
-    Some(parsed.serialize(false))
-}
-
-fn starts_with_scheme(s: &str) -> bool {
-    let Some((head, _)) = s.split_once(':') else {
-        return false;
-    };
-    !head.is_empty()
-        && head.starts_with(|c: char| c.is_ascii_alphabetic())
-        && head
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'))
-}
+// -- typed addresses ---------------------------------------------------------
 
 /// An absolute http(s) URL from user-typed text: adds `https://` to a bare
 /// host. `None` if the result is not a fetchable address.

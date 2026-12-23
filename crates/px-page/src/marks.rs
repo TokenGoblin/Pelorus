@@ -117,8 +117,8 @@ pub struct Finding {
     pub found: Vec<Range<usize>>,
     /// The one shown, an index into `found`.
     pub at: Option<usize>,
-    /// The page it was looked for in, and how long its text was.
-    page: Option<(u64, usize)>,
+    /// How long the text was that it was looked for in.
+    page: Option<usize>,
 }
 
 impl Finding {
@@ -130,10 +130,10 @@ impl Finding {
         }
     }
 
-    /// Look in this page unless that is done. The first place at or after `from` is the
+    /// Look in this text unless that is done. The first place at or after `from` is the
     /// one to show; past the last, the first of all. Returns whether it looked.
-    pub fn look(&mut self, page: u64, text: &PageText, from: usize) -> bool {
-        let page = Some((page, text.text().len()));
+    pub fn look(&mut self, text: &PageText, from: usize) -> bool {
+        let page = Some(text.text().len());
         if self.page == page {
             return false;
         }
@@ -165,22 +165,21 @@ impl Finding {
 
     /// For the find bar; `None` while nothing is looked for.
     #[must_use]
-    pub fn count(&self) -> Option<px_ui::find::Found> {
-        (!self.what.trim().is_empty()).then(|| px_ui::find::Found {
-            at: self.at.map_or(0, |i| i + 1),
-            of: self.found.len(),
+    pub fn count(&self) -> Option<px_ipc::page::Found> {
+        let number = |n: usize| u32::try_from(n).unwrap_or(u32::MAX);
+        (!self.what.trim().is_empty()).then(|| px_ipc::page::Found {
+            at: self.at.map_or(0, |i| number(i + 1)),
+            of: number(self.found.len()),
             more: self.found.len() == MOST,
         })
     }
 }
 
-/// What to draw under the text of a page, and over it.
+/// What to draw under the text of a page.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Marks<'a> {
     pub chosen: Option<(usize, usize)>,
     pub finding: Option<&'a Finding>,
-    /// Something the reader is told.
-    pub words: Option<&'a str>,
 }
 
 impl Marks<'_> {

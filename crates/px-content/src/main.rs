@@ -12,18 +12,22 @@
 //! on, so a design where the broker asks and the content process answers has
 //! no place to apply it.
 //!
-//! After that exchange it is the script host (Phase 10, ADR 040): the only
-//! process in the product that links the engine.
+//! After that exchange it holds pages (ADR 057, [`page`]), or it is the script host
+//! (Phase 10, ADR 040): the only process in the product that links the script engine, and
+//! the only one that links what reads HTML, CSS, pictures and a site's fonts. The two
+//! meet when scripts get a document (roadmap 11).
 //!
 //! It holds no handle it was not passed. Its stdin and stdout were handed to
 //! it by the broker at spawn and are the entirety of its authority; it opens
 //! no file, makes no connection, and never states who it is (invariant 9).
 
-use std::io::{BufReader, BufWriter, stdin, stdout};
+use std::io::{BufReader, BufWriter, Cursor, ErrorKind, Read, stdin, stdout};
 use std::process::ExitCode;
 
-use px_ipc::{Channel, FrameId, IpcError, Request, Response};
+use px_ipc::page::ToPage;
+use px_ipc::{Channel, FrameId, IpcError, Message, Request, Response};
 
+mod page;
 mod script;
 mod watchdog;
 
@@ -59,7 +63,7 @@ fn main() -> ExitCode {
 fn run<R, W>(mut channel: Channel<R, W>) -> Result<(), IpcError>
 where
     R: std::io::Read + Send + 'static,
-    W: std::io::Write,
+    W: std::io::Write + Send + 'static,
 {
     channel.send(&Request::Ping)?;
     expect(&channel.recv::<Response>()?, &Response::Pong)?;
@@ -77,12 +81,23 @@ where
     })?;
     expect(&channel.recv::<Response>()?, &Response::Denied)?;
 
-    // Then serve script until the broker drops the pipe. A content process that
+    // Then hold pages, or serve script, until the broker drops the pipe: the first
+    // message says which, by the tag of its direction. A content process that
     // exits immediately cannot be killed by a test, and a process that goes
     // quiet is exactly the shape the broker's deadline exists for: before the
     // broker sends its seed, this waits silently.
-    let (reader, writer) = channel.into_parts();
-    script::serve(reader, writer)
+    let (mut reader, writer) = channel.into_parts();
+    let mut head = [0u8; 5];
+    match reader.read_exact(&mut head) {
+        Err(e) if e.kind() == ErrorKind::UnexpectedEof => return Ok(()),
+        done => done?,
+    }
+    let reader = Cursor::new(head).chain(reader);
+    if head.last() == Some(&<ToPage as Message>::TAG) {
+        page::serve(reader, writer)
+    } else {
+        script::serve(reader, writer)
+    }
 }
 
 fn expect(actual: &Response, wanted: &Response) -> Result<(), IpcError> {

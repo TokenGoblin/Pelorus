@@ -21,7 +21,6 @@
 
 pub mod coding;
 pub mod cookie;
-pub mod data_url;
 pub mod disposition;
 pub mod dns;
 pub mod fetch;
@@ -38,5 +37,6 @@ pub mod tls;
 pub mod transport;
 
 pub mod browse;
+pub use px_websec::data_url;
 #[cfg(feature = "testing")]
 pub mod testing_proxy;

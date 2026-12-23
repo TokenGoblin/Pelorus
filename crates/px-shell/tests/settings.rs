@@ -5,6 +5,7 @@
 
 use std::path::{Path, PathBuf};
 
+use px_page::Local;
 use px_paint::raster::Canvas;
 use px_shell::Shell;
 use px_shell::web::Net;
@@ -51,12 +52,13 @@ fn window(profile: Option<&Path>) -> (Shell, Mock) {
         Some(p) => Net::default().with_profile(p.to_path_buf()),
         None => Net::default(),
     };
-    let s = Shell::with_net(
+    let s = Shell::new(
         Size::new(900, 600),
         PlatformConfig::desktop(),
         Theme::Light,
         &[],
         net,
+        Box::new(Local::default()),
     );
     (s, Mock::default())
 }

@@ -16,6 +16,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use px_brand::ui as say;
+use px_ipc::page::Shown;
 use px_net::browse::LoadError;
 use px_net::disposition::can_run;
 use px_net::fetch::FetchError;
@@ -43,14 +44,6 @@ impl Saving {
     pub fn done(&self) -> u64 {
         self.done.load(Ordering::Relaxed)
     }
-}
-
-/// How a page of this type is shown.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Shown {
-    Page,
-    Text,
-    Picture,
 }
 
 /// How the engine shows what is sent as `content_type`, if it can. What says nothing is

@@ -26,5 +26,9 @@ Full specification: `docs/build-spec.md`. Root working agreement:
 - What a peer is told about a refusal is not what the log records. Response
   carries a bare Denied; DenyReason lives in Decision.audit. Distinguishing
   "gone" from "not yours" on the wire let one site enumerate another's frames.
+- `page` starts and hears the processes that hold pages (ADR 057). Order matters there:
+  spawned under the policy, the opening exchange, `verify_stage_two`, and only then
+  anything of a page. It answers font questions itself and passes everything else on; a
+  message about a page the process was not given ends it.
 - Ships as the `px-browser` binary. The name is neutral so that no compiled
   artifact carries the brand; packaging/ renames it (§2.1).

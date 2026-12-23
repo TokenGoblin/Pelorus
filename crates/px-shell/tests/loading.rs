@@ -8,6 +8,7 @@ use std::net::TcpListener;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
+use px_page::Local;
 use px_paint::raster::Canvas;
 use px_shell::web::Net;
 use px_shell::{Shell, Target};
@@ -138,12 +139,13 @@ fn site(gate: &Arc<Gate>) -> (Shell, Mock) {
     });
     let mut net = Net::default();
     net.connect_to = Some(addr);
-    let mut s = Shell::with_net(
+    let mut s = Shell::new(
         Size::new(900, 600),
         PlatformConfig::desktop(),
         Theme::Light,
         &[Target::web("http://site.test/a")],
         net,
+        Box::new(Local::default()),
     );
     s.frame();
     (s, Mock::default())

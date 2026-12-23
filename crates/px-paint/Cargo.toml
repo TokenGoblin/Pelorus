@@ -18,10 +18,7 @@ px-dom = { path = "../px-dom", version = "0.0.0" }
 # Inline `<svg>` is drawn by the first-party static SVG renderer (ADR 049).
 # A workspace crate, std only: no third-party crate is added.
 px-image = { path = "../px-image", version = "0.0.0" }
-
-[dev-dependencies]
-# Glyph-run tests draw real Ahem glyphs. px-text is a workspace path: no
-# third-party crate is added, and px-text does not depend on px-paint, so there
-# is no cycle. The library itself does not depend on it (it reads outlines
-# through `raster::GlyphSource`).
+# Outlines of the faces layout shapes with (`fonts::LayoutFonts`), for the two
+# processes that draw text. The rasterizer itself reads them through
+# `raster::GlyphSource`. A workspace crate, and it does not depend on this one.
 px-text = { path = "../px-text", version = "0.0.0" }

@@ -13,6 +13,17 @@ pub const NEW_TAB_TITLE: &str = "New tab";
 /// Typographic ellipsis appended to a truncated title.
 pub const ELLIPSIS: &str = "\u{2026}";
 
+/// Said where a page was, when the process that held it is gone.
+pub const PAGE_LOST: &str = "This page stopped working, so it was closed. Reload to open it \
+     again.";
+/// Why no page can be shown at all.
+pub const NO_READER: &str = "Pages cannot be shown, because a part of the browser is missing. \
+     Installing it again brings that back.";
+pub const NO_SANDBOX: &str = "Pages are not opened, because this computer does not let them be \
+     kept away from your files.";
+pub const TOO_MANY_PAGES: &str = "Too many pages are open to show another. Closing a tab makes \
+     room.";
+
 /// The find bar and the overflow menu.
 pub const FIND: &str = "Find in page";
 /// What opens a folded section of a page that does not say itself.
