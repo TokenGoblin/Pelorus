@@ -25,7 +25,8 @@
 //! bracketed with [`Item::PushTurn`] and [`Item::PopTurn`]. The clips around it are opened
 //! before that, and those in it are as the box is.
 //!
-//! Not done, and not approximated: `text-shadow`, filters, blend modes, masks. A page using them paints without them.
+//! What is done to a box once it is drawn (filters, blend modes, masks, clips of a shape) is
+//! an [`Item::PushEffect`] around it, or a clip where that is all it is ([`effects`]).
 //!
 //! # Opacity
 //!
@@ -102,6 +103,8 @@ use px_layout::fragment::{FragmentId, FragmentKind, FragmentTree};
 use px_layout::geom::{Au, px};
 use px_layout::scroll::SpaceId;
 use px_layout::turn::Turn;
+
+mod effects;
 
 use crate::control::Slot;
 use crate::display_list::{
@@ -186,6 +189,9 @@ enum Job {
     EndGroup,
     /// The end of a turned box: the clips that were open around the one that it is in.
     EndTurn(Vec<FragmentId>),
+    /// The end of a box that something is done to: whether it has an effect and a clip of
+    /// its own, and the clips as in `EndTurn`.
+    EndEffect(bool, bool, Vec<FragmentId>),
 }
 
 /// Per-fragment facts gathered once, top-down.
@@ -428,6 +434,15 @@ fn emit(
             Job::Ops(ops) => emit_ops(scene, tree, facts, &outer, &ops, propagated, styles),
             Job::Bars(boxes) => emit_bars(scene, tree, facts, &outer, &boxes),
             Job::EndGroup => scene.list.push(Item::PopOpacity),
+            Job::EndEffect(effect, clip, before) => {
+                if effect {
+                    scene.list.push(Item::PopEffect);
+                }
+                if clip {
+                    scene.list.push(Item::PopClip);
+                }
+                set_clips(scene, tree, facts, &mut outer, &before);
+            }
             Job::EndTurn(before) => {
                 scene.list.push(Item::PopTurn);
                 scene.turn_back();
@@ -478,7 +493,42 @@ fn emit(
                     scene.turn(turn, space, node);
                     jobs.push(Job::EndTurn(before));
                 }
-                if let Some(alpha) = unit.opacity {
+                let mut alpha = unit.opacity;
+                let done = unit.root_box.and_then(|r| {
+                    Some((
+                        r,
+                        effects::of(tree, facts, r, alpha.unwrap_or(255), styles)?,
+                    ))
+                });
+                if let Some((root, done)) = done {
+                    let before = outer.clone();
+                    set_clips(scene, tree, facts, &mut outer, &clips(tree, root, &before));
+                    if let Some(clip) = done.clip {
+                        scene.list.push(clip);
+                    }
+                    if !done.behind.is_empty()
+                        && let Some(effect) = scene.list.add_effect(crate::effects::Effect {
+                            filters: done.behind,
+                            ..crate::effects::Effect::default()
+                        })
+                    {
+                        scene.list.push(Item::Behind {
+                            shape: done.shape,
+                            effect,
+                        });
+                    }
+                    let effect = done.effect.and_then(|(effect, at)| {
+                        let effect = scene.list.add_effect(effect)?;
+                        scene.list.push(Item::PushEffect { effect, at });
+                        // That is one of them.
+                        alpha = None;
+                        Some(effect)
+                    });
+                    scene.mark(tree.scroll().space_of(root));
+                    let end = (effect.is_some(), done.clip.is_some());
+                    jobs.push(Job::EndEffect(end.0, end.1, before));
+                }
+                if let Some(alpha) = alpha {
                     scene.list.push(Item::PushOpacity { alpha });
                     jobs.push(Job::EndGroup);
                 }
@@ -527,7 +577,7 @@ fn emit_ops(
     styles: &Styles<'_, '_>,
 ) {
     let mut open: Vec<FragmentId> = outer.to_vec();
-    for op in ops {
+    for (at, op) in ops.iter().enumerate() {
         let (Op::Boxed(id) | Op::Text(id) | Op::Outline(id) | Op::Backdrop(id)) = *op;
         let Some(fragment) = tree.get(id) else {
             continue;
@@ -544,7 +594,7 @@ fn emit_ops(
         let list = &mut scene.list;
         let rect = frag_rect(fragment);
         match *op {
-            Op::Text(_) => emit_line(list, tree, facts, id, styles),
+            Op::Text(_) => emit_line(list, tree, facts, id, styles, Ink::Own),
             Op::Backdrop(_) => {}
             Op::Outline(_) => {
                 if let Some(style) = facts.style[id.index()].filter(|s| s.visible) {
@@ -592,6 +642,41 @@ fn emit_ops(
                         true,
                         shape.inset(border_widths(&style)),
                     );
+                    if style.background_on_text && !skip_bg {
+                        // Only what is behind its letters is left of its background.
+                        let line = matches!(fragment.kind, FragmentKind::Inline { .. })
+                            .then(|| {
+                                ops.iter().skip(at).find_map(|o| match o {
+                                    Op::Text(l) => Some(*l),
+                                    _ => None,
+                                })
+                            })
+                            .flatten();
+                        let picture = effects::letters(tree, facts, id, line, styles);
+                        let mask = crate::effects::MaskPart {
+                            picture,
+                            composite: crate::effects::Composite::Add,
+                            luminance: false,
+                        };
+                        let effect = list.add_effect(crate::effects::Effect {
+                            mask: vec![mask],
+                            alpha: 255,
+                            ..crate::effects::Effect::default()
+                        });
+                        if let Some(effect) = effect {
+                            let none = (Au(0), Au(0));
+                            list.push(Item::PushEffect { effect, at: none });
+                            let mut plain = style;
+                            plain.borders = plain.borders.map(|mut b| {
+                                b.width = Au(0);
+                                b
+                            });
+                            paint_box(list, rect, &plain, false, (left, right), &layers);
+                            list.push(Item::PopEffect);
+                        }
+                        style.background[3] = 0;
+                        layers.clear();
+                    }
                     layers.extend(inset.items);
                     paint_box(list, rect, &style, skip_bg, (left, right), &layers);
                     list.items.extend(content);
@@ -1329,12 +1414,21 @@ fn decorate(list: &mut DisplayList, rect: Rect, style: Decoration, color: Color)
 /// right-to-left run needs no special handling here. The colour and visibility
 /// are those of the run's `node`; a run without a styled node takes what the line
 /// inherits.
+/// What the letters of a line are drawn in.
+#[derive(Clone, Copy)]
+enum Ink {
+    Own,
+    /// Black, whatever they are, and only those in this element: their shape is wanted.
+    Shape(Option<NodeId>),
+}
+
 fn emit_line(
     list: &mut DisplayList,
     tree: &FragmentTree,
     facts: &Facts,
     line: FragmentId,
     styles: &Styles<'_, '_>,
+    ink: Ink,
 ) {
     let Some(fragment) = tree.get(line) else {
         return;
@@ -1347,8 +1441,22 @@ fn emit_line(
             None => (inherited.color, inherited.visible),
         };
         let alpha = run.node.map_or(255, |n| styles.inline_alpha(n));
-        let rgba = fade(rgba, alpha);
-        if !visible || rgba[3] == 0 {
+        let rgba = match ink {
+            Ink::Own => fade(rgba, alpha),
+            Ink::Shape(within) => {
+                let up = |n: &NodeId| styles.dom.arena().get(*n).and_then(|x| x.parent());
+                let inside =
+                    within.is_none_or(|w| std::iter::successors(run.node, up).any(|n| n == w));
+                if inside { [0, 0, 0, 255] } else { [0; 4] }
+            }
+        };
+        let shadows = match (ink, run.node) {
+            (Ink::Own, Some(n)) if styles.get(n).is_some_and(|s| s.has_text_shadows) => {
+                px_css::effects::text_shadows(styles.dom, n)
+            }
+            _ => Vec::new(),
+        };
+        if !visible || (rgba[3] == 0 && shadows.is_empty()) {
             continue;
         }
         let origin_x = add(fragment.inline_offset, run.inline_offset);
@@ -1370,6 +1478,12 @@ fn emit_line(
         for g in tree.glyphs(run) {
             from = from.min(g.x);
             to = to.max(add(g.x, g.advance));
+        }
+        if !shadows.is_empty()
+            && list.push_glyph_run(FontId(run.font.0), run.font_size, color(rgba), &glyphs)
+            && let Some(run) = list.items.pop()
+        {
+            effects::text_shadows(list, &shadows, run, alpha);
         }
         let line = |list: &mut DisplayList, node: Option<NodeId>, top: Au| {
             let Some(style) = node.and_then(|n| styles.get(n)) else {

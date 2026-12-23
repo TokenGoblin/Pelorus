@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<title>filter, clip-path, mask, mix-blend-mode, text-shadow, background-clip: text</title>
+<style>
+body { margin: 8px; font: 14px/1.2 "Noto Sans"; color: #222 }
+.b { float: left; position: relative; width: 104px; height: 72px; margin: 0 8px 8px 0; background: #eef }
+.p { width: 80px; height: 48px; margin: 8px; background: linear-gradient(90deg, #d33 50%, #37c 50%); border: 4px solid #fc3; box-sizing: border-box }
+.t { font-size: 24px }
+.m { mask: url(img/alpha.png) 0 0 / 24px 20px round }
+</style>
+<div class="b"><div class="p" style="filter: grayscale(1)"></div></div>
+<div class="b"><div class="p" style="filter: sepia(.8) brightness(1.2)"></div></div>
+<div class="b"><div class="p" style="filter: hue-rotate(90deg) saturate(.6)"></div></div>
+<div class="b"><div class="p" style="filter: invert(1) contrast(.7)"></div></div>
+<div class="b"><div class="p" style="filter: blur(3px)"></div></div>
+<div class="b"><div class="p" style="filter: drop-shadow(6px 5px 2px #000a); border-radius: 12px"></div></div>
+<div class="b"><div class="p" style="filter: opacity(.5); opacity: .5"></div></div>
+<div class="b"><div class="p" style="clip-path: circle(20px at 40px 24px)"></div></div>
+<div class="b"><div class="p" style="clip-path: ellipse(closest-side farthest-side)"></div></div>
+<div class="b"><div class="p" style="clip-path: inset(4px 10px 8px 0 round 10px)"></div></div>
+<div class="b"><div class="p" style="clip-path: polygon(50% 0, 100% 100%, 0 40%, 100% 40%, 0 100%)"></div></div>
+<div class="b"><div class="p" style="clip-path: polygon(evenodd, 50% 0, 100% 100%, 0 40%, 100% 40%, 0 100%)"></div></div>
+<div class="b"><div class="p" style="mask-image: linear-gradient(#000, transparent)"></div></div>
+<div class="b"><div class="p m"></div></div>
+<div class="b"><div class="p" style="mask: linear-gradient(#000, #000) 0 0 / 40px 30px no-repeat, linear-gradient(#000, #000) 20px 10px / 40px 30px no-repeat; mask-composite: exclude"></div></div>
+<div class="b"><div class="p" style="mask: linear-gradient(90deg, #000, #fff) luminance"></div></div>
+<div class="b" style="background: #fd8"><div class="p" style="mix-blend-mode: multiply"></div></div>
+<div class="b" style="background: #369"><div class="p" style="mix-blend-mode: screen"></div></div>
+<div class="b" style="background: #369"><div class="p" style="mix-blend-mode: difference; opacity: .8"></div></div>
+<div class="b" style="background: #a63"><div class="p" style="mix-blend-mode: luminosity"></div></div>
+<div class="b"><div class="p"></div><div style="position: absolute; inset: 20px 30px; border-radius: 8px; background: #fff6; backdrop-filter: blur(4px)"></div></div>
+<div class="b t" style="text-shadow: 2px 2px #7bd, 0 0 4px #d00">Text</div>
+<div class="b t"><span style="background: linear-gradient(90deg, #e22, #22e); background-clip: text; color: transparent">Clipped</span> no</div>
+<div class="b" style="overflow: hidden"><div class="p" style="position: absolute; clip: rect(4px, 40px, 30px, 0); left: 30px; top: 30px"></div></div>
+<div class="b" style="transform: rotate(10deg)"><div class="p" style="filter: blur(2px); clip-path: polygon(0 0, 100% 0, 50% 100%)"></div></div>
+<div class="b" style="transform: scale(.7)"><div class="p" style="mask-image: linear-gradient(90deg, #000, transparent); filter: drop-shadow(8px 8px 0 #080)"></div></div>

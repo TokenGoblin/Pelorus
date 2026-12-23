@@ -103,8 +103,8 @@ pub struct Fragment {
     /// `Option<NodeId>` and `NodeId` is `Copy`, so `Fragment` stays `Copy` and
     /// `Drop` still cannot recurse. Layout itself never reads it.
     pub node: Option<px_dom::NodeId>,
-    /// For a line fragment: the baseline, from its block start edge. Zero for
-    /// every other kind. An inline-block's own baseline is found from this.
+    /// For a line fragment: the baseline, from its block start edge; for a form control
+    /// or a flex container, its first one. Zero for every other. An inline-block's own baseline is found from this.
     pub baseline: Au,
     /// A solid colour this fragment paints over its whole border box, for boxes
     /// that have no element to take a background from (collapsed table borders).

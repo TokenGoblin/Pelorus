@@ -10,16 +10,23 @@
 //! [`crate::cff`]). A `ttcf` collection reads as its first face; use
 //! [`crate::woff::to_sfnt_face`] to pick another.
 
+use std::fmt;
 use std::sync::Arc;
+
+use skrifa::{GlyphId, Tag};
 
 use crate::cff::Cff;
 use crate::cmap::Cmap;
 use crate::glyf::{GlyfTables, Outline};
 use crate::sfnt::{Directory, FontError, Span, i16_at, u16_at, u32_at};
+use crate::variation::{Moves, slant, thicken};
 
 /// Identifies a font within a [`crate::registry::FontRegistry`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct FontId(pub u32);
+
+/// Most axes of a font that are looked at.
+const MAX_AXES: usize = 32;
 
 /// `head.magicNumber`.
 const HEAD_MAGIC: u32 = 0x5F0F_3CF5;
@@ -35,6 +42,43 @@ enum Outlines {
     Cff(Cff),
 }
 
+/// An axis of a variable font. Values are in thousandths.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Axis {
+    pub tag: [u8; 4],
+    pub min: i32,
+    pub default: i32,
+    pub max: i32,
+}
+
+/// What is asked of a font beyond the file it came in.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Cut {
+    /// Where on which axis, in thousandths. An axis that is not named, or that the font
+    /// does not have, is left where the font has it.
+    pub axes: Vec<([u8; 4], i32)>,
+    /// Thicken the letters, for a font without a bold.
+    pub bold: bool,
+    /// Lean them over, for one without an italic.
+    pub slant: bool,
+}
+
+/// A place on the axes of a variable font.
+#[derive(Clone)]
+struct Place {
+    /// F2Dot14, in the order of the axes.
+    at: Vec<i16>,
+    gvar: Option<Span>,
+    /// The reader the shaper has, at that place, for what depends on it but the outlines.
+    reader: skrifa::Font,
+}
+
+impl fmt::Debug for Place {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.at.fmt(f)
+    }
+}
+
 /// A parsed TrueType or CFF/OpenType font. Cloning shares the bytes.
 #[derive(Clone, Debug)]
 pub struct Font {
@@ -48,6 +92,26 @@ pub struct Font {
     line_gap: i16,
     num_glyphs: u16,
     num_hmetrics: u16,
+    place: Option<Place>,
+    bold: bool,
+    slant: bool,
+}
+
+/// The font reader over `data`, set to these places on its axes.
+pub(crate) fn reader(
+    data: &Arc<[u8]>,
+    index: u32,
+    axes: &[([u8; 4], i32)],
+) -> Option<skrifa::Font> {
+    let shared: Arc<dyn AsRef<[u8]> + Send + Sync> = Arc::new(Arc::clone(data));
+    let font = skrifa::Font::new(shared, index)?;
+    if axes.is_empty() {
+        return Some(font);
+    }
+    let axes = axes
+        .iter()
+        .map(|(tag, v)| (Tag::new(tag), *v as f32 / 1000.0));
+    Some(font.instance_builder().variations(axes).build())
 }
 
 impl Font {
@@ -126,7 +190,46 @@ impl Font {
             line_gap,
             num_glyphs,
             num_hmetrics,
+            place: None,
+            bold: false,
+            slant: false,
         })
+    }
+
+    /// The axes of a variable font; none of any other.
+    pub fn axes(&self) -> Vec<Axis> {
+        let Some(reader) = reader(&self.data, 0, &[]) else {
+            return Vec::new();
+        };
+        let milli = |v: f32| (v * 1000.0).round() as i32;
+        let axes = reader.axes();
+        let axes = axes.iter().take(MAX_AXES).map(|a| Axis {
+            tag: a.tag().to_be_bytes(),
+            min: milli(a.min_value()),
+            default: milli(a.default_value()),
+            max: milli(a.max_value()),
+        });
+        axes.collect()
+    }
+
+    /// This font, cut another way. The bytes are shared.
+    #[must_use]
+    pub fn cut(&self, cut: &Cut) -> Font {
+        let mut out = self.clone();
+        out.bold = cut.bold;
+        out.slant = cut.slant;
+        out.place = reader(&self.data, 0, &cut.axes).and_then(|reader| {
+            let at: Vec<i16> = reader
+                .normalized_coords()
+                .iter()
+                .map(|c| c.to_bits())
+                .collect();
+            let gvar = Directory::parse(&self.data).ok()?.find(b"gvar");
+            at.iter()
+                .any(|v| *v != 0)
+                .then_some(Place { at, gvar, reader })
+        });
+        out
     }
 
     /// The raw font bytes.
@@ -172,6 +275,12 @@ impl Font {
         if glyph >= self.num_glyphs {
             return None;
         }
+        if let Some(place) = &self.place {
+            let metrics = place.reader.glyph_metrics();
+            let width = metrics.h_advance(GlyphId::from(glyph));
+            // The shaper rounds in the same way.
+            return Some((width + 0.5).floor() as u16);
+        }
         let hmtx = self.hmtx.slice(&self.data);
         let index = glyph.min(self.num_hmetrics.checked_sub(1)?);
         u16_at(hmtx, usize::from(index) * 4)
@@ -180,6 +289,17 @@ impl Font {
     /// The outline of `glyph` in font units. CFF cubics come back as the
     /// quadratics [`crate::cff`] documents.
     pub fn outline(&self, glyph: u16) -> Result<Outline, FontError> {
+        let mut outline = self.drawn(glyph)?;
+        if self.bold {
+            thicken(&mut outline, i32::from(self.units_per_em) / 56);
+        }
+        if self.slant {
+            slant(&mut outline);
+        }
+        Ok(outline)
+    }
+
+    fn drawn(&self, glyph: u16) -> Result<Outline, FontError> {
         match &self.outlines {
             Outlines::Glyf {
                 glyf,
@@ -190,6 +310,12 @@ impl Font {
                 loca: loca.slice(&self.data),
                 long_loca: *long_loca,
                 num_glyphs: self.num_glyphs,
+                moves: self.place.as_ref().and_then(|p| {
+                    Some(Moves {
+                        gvar: p.gvar?.slice(&self.data),
+                        place: &p.at,
+                    })
+                }),
             }
             .outline(glyph),
             Outlines::Cff(cff) => {

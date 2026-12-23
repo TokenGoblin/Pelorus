@@ -116,6 +116,11 @@ pub fn shown(list: &DisplayList, slot: &FrameSlot, view: (u32, u32)) -> Shown {
             }
             Item::PushTurn { turn } => turns.push(turn),
             Item::PushOpacity { alpha: a } => alpha = (alpha * u32::from(a) + 127) / 255,
+            // Of what is done to it only this is done to a frame.
+            Item::PushEffect { effect, .. } => {
+                let a = list.effects.get(effect as usize).map_or(255, |e| e.alpha);
+                alpha = (alpha * u32::from(a) + 127) / 255;
+            }
             _ => {}
         }
     }
@@ -139,10 +144,11 @@ fn open_at(list: &DisplayList, at: usize) -> Vec<Item> {
             Item::PushClip { .. }
             | Item::PushRoundedClip { .. }
             | Item::PushOpacity { .. }
-            | Item::PushTurn { .. } => {
+            | Item::PushTurn { .. }
+            | Item::PushEffect { .. } => {
                 open.push(*item);
             }
-            Item::PopClip | Item::PopOpacity | Item::PopTurn => {
+            Item::PopClip | Item::PopOpacity | Item::PopTurn | Item::PopEffect => {
                 open.pop();
             }
             _ => {}
@@ -182,11 +188,11 @@ pub fn over(
         .chain(later.iter().copied())
         .filter(|item| {
             match item {
-                Item::PushTurn { .. } => turned += 1,
-                Item::PopTurn => turned = turned.saturating_sub(1),
+                Item::PushTurn { .. } | Item::PushEffect { .. } => turned += 1,
+                Item::PopTurn | Item::PopEffect => turned = turned.saturating_sub(1),
                 _ => {}
             }
-            // Where things in a turned box are is not known here.
+            // Where things in a turned box, or one with an effect, are is not known here.
             let there =
                 turned > 0 || item_extent(list, item).is_none_or(|r| !r.intersect(seen).is_empty());
             any |= there && item_extent(list, item).is_some();
@@ -247,7 +253,7 @@ pub(crate) fn on_nothing(
 }
 
 impl Layer {
-    fn at(&self, x: i64, y: i64) -> [u8; 4] {
+    pub(crate) fn at(&self, x: i64, y: i64) -> [u8; 4] {
         let (Ok(x), Ok(y)) = (u32::try_from(x), u32::try_from(y)) else {
             return [0; 4];
         };

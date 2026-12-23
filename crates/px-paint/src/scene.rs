@@ -608,7 +608,8 @@ fn shift(item: &mut Item, glyphs: &mut [crate::display_list::PositionedGlyph], (
         | Item::PushClip { rect } => by(rect),
         Item::FillRoundedRect { shape, .. }
         | Item::RoundedBorder { shape, .. }
-        | Item::PushRoundedClip { shape } => by(&mut shape.rect),
+        | Item::PushRoundedClip { shape }
+        | Item::Behind { shape, .. } => by(&mut shape.rect),
         Item::Shadow { shape, edge, .. } => {
             by(&mut shape.rect);
             by(&mut edge.rect);
@@ -625,7 +626,15 @@ fn shift(item: &mut Item, glyphs: &mut [crate::display_list::PositionedGlyph], (
             turn.at.0 = Au(turn.at.0.0.saturating_add(dx.0));
             turn.at.1 = Au(turn.at.1.0.saturating_add(dy.0));
         }
-        Item::PopClip | Item::PushOpacity { .. } | Item::PopOpacity | Item::PopTurn => {}
+        Item::PushEffect { at, .. } => {
+            at.0 = Au(at.0.0.saturating_add(dx.0));
+            at.1 = Au(at.1.0.saturating_add(dy.0));
+        }
+        Item::PopClip
+        | Item::PushOpacity { .. }
+        | Item::PopOpacity
+        | Item::PopTurn
+        | Item::PopEffect => {}
     }
 }
 

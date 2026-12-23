@@ -1075,3 +1075,93 @@ fn layout_flex_deep_nesting_does_not_overflow_the_stack() {
         .expect("the thread spawns");
     handle.join().expect("no stack overflow, no panic");
 }
+
+// ---------------------------------------------------------------------------
+// 8.3: baselines. Ahem is .8em above its baseline and .2em below it, so a line `h` tall
+// of text `s` tall has its baseline at (h - s) / 2 + .8 s.
+// ---------------------------------------------------------------------------
+
+/// Text of 5px in 20px is at 7.5 + 4 = 11.5, and of 20px in 40px at 10 + 16 = 26: the
+/// small one starts 14.5 lower. The line is as tall as the big one.
+#[test]
+fn items_share_their_first_baseline() {
+    let css = "#f { align-items: baseline } .b { font: 20px/40px Ahem }";
+    let items = "<div>aa</div><div class=b>b<br>b</div>";
+    assert_eq!(
+        run(items, css),
+        vec![p(0, 0, 800, 80), q(0, 58, 40, 80), p(10, 0, 20, 80)]
+    );
+}
+
+/// What is above the shared baseline and what is below it may come from different items:
+/// 26 of the first, and of the second 28.5 of its 40. Its margins count.
+#[test]
+fn a_line_is_as_tall_as_what_shares_a_baseline() {
+    let css = "#f { align-items: baseline } .b { font: 20px/40px Ahem } \
+               .c { height: 30px; margin-bottom: 10px }";
+    let items = "<div class=b>b</div><div class=c>c</div><p>";
+    let got = run(items, css);
+    // 11.5 above, so 28.5 below: 26 + 28.5.
+    assert_eq!(got[0], q(0, 0, 3200, 218));
+    assert_eq!(got[2], q(80, 58, 20, 120));
+}
+
+/// Only an item with text has a baseline of its own: the bottom of any other is used, and
+/// it is found through the boxes that the text is in.
+#[test]
+fn a_box_without_text_stands_on_the_baseline() {
+    let css = "#f { align-items: baseline } .i { width: 10px; height: 30px } \
+               .in { padding-top: 5px } .fl { float: left; font: 40px/40px Ahem }";
+    let items = "<div class=i></div><div class=in><div class=fl>x</div><div>t</div></div>";
+    let got = run(items, css);
+    assert_eq!(got[1], p(0, 0, 10, 30));
+    // Its text is at 5 + 11.5, so it starts at 13.5.
+    assert_eq!((got[2].0, got[2].1), (600, 13 * 60 + 30));
+}
+
+/// `align-self` alone, auto margins, a column and `wrap-reverse`.
+#[test]
+fn only_those_that_ask_share_it() {
+    let css = ".b { font: 20px/40px Ahem } .s { align-self: baseline }";
+    let got = run(
+        "<div class='b s'>b</div><div>a</div><div class=s>c</div>",
+        css,
+    );
+    assert_eq!(got[2], p(20, 0, 5, 40));
+    assert_eq!(got[3], q(100, 58, 20, 80));
+    let auto = "#f { align-items: baseline } .b { font: 20px/40px Ahem } \
+                .m { margin-top: auto }";
+    let got = run("<div class=b>b</div><div class=m>a</div>", auto);
+    assert_eq!(got[2], p(20, 20, 5, 20));
+    let column = "#f { align-items: baseline; flex-direction: column }";
+    let got = run("<div>b</div><div>aa</div>", column);
+    assert_eq!((got[1], got[2]), (p(0, 0, 5, 20), p(0, 20, 10, 20)));
+    let back = "#f { align-items: baseline; flex-wrap: wrap-reverse; height: 100px; \
+                align-content: flex-start } .b { font: 20px/40px Ahem }";
+    let got = run("<div class=b>b</div><div>a</div>", back);
+    // The line is at the bottom, and what is lowest in it on its floor.
+    assert_eq!((got[1].1, got[2].1), (60 * 60, 74 * 60 + 30));
+}
+
+/// Section 8.5: an inline container is on the line by its first item, and one in another
+/// gives its own.
+#[test]
+fn a_container_has_the_baseline_of_its_first_item() {
+    let css = "#f { align-items: baseline } .g { display: flex } \
+               .i { width: 10px; height: 30px }";
+    let got = run(
+        "<div>a</div><div class=g><div class=i></div><div>t</div></div>",
+        css,
+    );
+    // On the bottom of the box, not on the text beside it: 30 - 11.5.
+    assert_eq!(got[1].1, 18 * 60 + 30);
+    let css = "#f { display: block } .g { display: inline-flex } \
+               .i { width: 10px; height: 30px }";
+    let got = run(
+        "a<div class=g><div class=i></div><div>t<br>t</div></div>",
+        css,
+    );
+    let g = got.iter().find(|r| r.2 == 15 * 60).expect("the container");
+    // The strut goes 8.5 below it and the second line of text 10, both from 30.
+    assert_eq!((g.1, got[0].3), (0, 40 * 60));
+}

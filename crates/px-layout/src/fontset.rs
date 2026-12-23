@@ -33,17 +33,25 @@
 //! both allows and maps it, so several faces with disjoint ranges compose into
 //! one family and a missing glyph in the best-weight face falls to the next.
 //! A generic family has up to four faces of its family on this machine, chosen among by
-//! the same rules. No synthetic bold or italic is made.
+//! the same rules.
+//!
+//! # Cuts
+//!
+//! What was chosen is then cut to what is asked for ([`wear`]): a font with axes is set to
+//! the weight, the width, the slant and the size, and one that has no bold or italic of
+//! its own is thickened and leant over (CSS Fonts 4 sections 2.5, 5 and 7). A cut is a face
+//! with an id like any other and shares its bytes; there are at most [`MAX_CUTS`].
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::cmp::Reverse;
+use std::collections::{BTreeSet, HashMap};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 
 pub use px_css::font_face::FaceStyle;
 use px_text::shaper::HarfrustShaper;
 use px_text::sysfonts::GenericFamily;
-use px_text::{Font, FontId};
+use px_text::{Axis, Cut, Font, FontId};
 
 /// The first id of a face outside the bundled registry.
 pub const WEB_BASE: u32 = 1 << 16;
@@ -51,6 +59,8 @@ pub const WEB_BASE: u32 = 1 << 16;
 pub const MAX_WEB_FONTS: usize = 256;
 /// Most unwrapped font bytes the process holds outside the bundled set.
 pub const MAX_WEB_BYTES: usize = 128 * 1024 * 1024;
+/// Most cuts of the faces there are.
+pub const MAX_CUTS: usize = 2048;
 /// Most distinct family chains interned.
 const MAX_CHAINS: usize = 4096;
 
@@ -72,13 +82,131 @@ pub struct Face {
 
 struct Entry {
     face: Face,
+    axes: Vec<Axis>,
+}
+
+/// The font of a style, whatever fonts there are.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Want {
+    /// In thousandths of the CSS number (400 is `400_000`).
+    pub weight: i32,
+    pub style: FaceStyle,
+    /// `font-stretch`, in thousandths of a percent.
+    pub stretch: i32,
+    /// The size to cut the letters for, in whole pixels, if the font may choose.
+    pub size: Option<i32>,
+    /// `font-variation-settings`, in thousandths.
+    pub settings: Vec<([u8; 4], i32)>,
+    /// Whether a bold or an italic may be made up.
+    pub synthesis: bool,
+}
+
+impl Want {
+    #[must_use]
+    pub fn new(weight: i32, style: FaceStyle) -> Self {
+        Self {
+            weight,
+            style,
+            stretch: 100_000,
+            size: None,
+            settings: Vec::new(),
+            synthesis: true,
+        }
+    }
+}
+
+/// From here on a weight is a bold one.
+const BOLD: i32 = 600_000;
+/// How far `oblique` leans, in degrees.
+const LEAN: i32 = 14_000;
+
+/// What `font`, a face for weights from `low` to `high` and for `style`, has to be cut to
+/// for `want`.
+fn cut_for(axes: &[Axis], (low, high): (i32, i32), style: FaceStyle, want: &Want) -> Cut {
+    let leans = want.style != FaceStyle::Normal;
+    let own = style != FaceStyle::Normal;
+    let mut set = vec![(*b"wght", want.weight.clamp(low, high.max(low)))];
+    if want.stretch != 100_000 {
+        set.push((*b"wdth", want.stretch));
+    }
+    if leans && own {
+        set.extend([(*b"ital", 1000), (*b"slnt", -LEAN)]);
+    }
+    if let Some(size) = want.size {
+        set.push((*b"opsz", size.saturating_mul(1000)));
+    }
+    set.extend(&want.settings);
+    let place = |a: &Axis| {
+        let (_, v) = set.iter().rfind(|(tag, _)| *tag == a.tag)?;
+        let v = (*v).max(a.min).min(a.max);
+        (v != a.default).then_some((a.tag, v))
+    };
+    Cut {
+        axes: axes.iter().filter_map(place).collect(),
+        bold: want.synthesis && want.weight >= BOLD && high < BOLD,
+        slant: want.synthesis && leans && !own,
+    }
+}
+
+/// The face to show `want` with, given that `font` was chosen for it, which is for
+/// weights from `low` to `high` and for `style`.
+#[must_use]
+pub fn wear(font: FontId, weights: (i32, i32), style: FaceStyle, want: &Want) -> FontId {
+    let entry = |s: &Store| {
+        let i = font.0.checked_sub(WEB_BASE)?;
+        s.entries.get(i as usize).copied()
+    };
+    let known = store().read().ok().and_then(|s| entry(&s));
+    let axes = known.map_or(&[][..], |e| &e.axes);
+    let cut = cut_for(axes, weights, style, want);
+    if cut == Cut::default() {
+        return font;
+    }
+    let key = (font, cut);
+    if let Ok(s) = store().read()
+        && let Some(i) = s.cuts.get(&key)
+    {
+        return FontId(WEB_BASE + i);
+    }
+    make_cut(key).unwrap_or(font)
+}
+
+fn make_cut(key: (FontId, Cut)) -> Option<FontId> {
+    let (from, cut) = &key;
+    let font = crate::text::font_of(*from)?.cut(cut);
+    let shaper = HarfrustShaper::cut(font.bytes().clone(), 0, &cut.axes).ok();
+    let mut s = store().write().ok()?;
+    if let Some(i) = s.cuts.get(&key) {
+        return Some(FontId(WEB_BASE + i));
+    }
+    if s.cuts.len() >= MAX_CUTS {
+        return None;
+    }
+    let i = s.push(font, shaper, Vec::new())?;
+    s.cuts.insert(key, i);
+    Some(FontId(WEB_BASE + i))
 }
 
 #[derive(Default)]
 struct Store {
     entries: Vec<&'static Entry>,
+    /// How many of them are files of their own, and how large those are.
+    files: usize,
     bytes: usize,
     by_hash: HashMap<u64, Vec<u32>>,
+    cuts: HashMap<(FontId, Cut), u32>,
+}
+
+impl Store {
+    fn push(&mut self, font: Font, shaper: Option<HarfrustShaper>, axes: Vec<Axis>) -> Option<u32> {
+        let i = u32::try_from(self.entries.len()).ok()?;
+        // Leaked deliberately; bounded by the caps on what is pushed.
+        let font: &'static Font = Box::leak(Box::new(font));
+        let shaper: Option<&'static HarfrustShaper> = shaper.map(|x| &*Box::leak(Box::new(x)));
+        let face = Face { font, shaper };
+        self.entries.push(Box::leak(Box::new(Entry { face, axes })));
+        Some(i)
+    }
 }
 
 fn store() -> &'static RwLock<Store> {
@@ -124,18 +252,13 @@ pub fn register_font_face(file: &[u8], index: u32) -> Result<FontId, RegisterErr
     let len = sfnt.len();
     let font = Font::from_bytes(sfnt).map_err(RegisterError::Invalid)?;
     let shaper = HarfrustShaper::new(font.bytes().clone(), 0).ok();
+    let axes = font.axes();
     let mut s = store().write().map_err(|_| RegisterError::Full)?;
-    if s.entries.len() >= MAX_WEB_FONTS || s.bytes.saturating_add(len) > MAX_WEB_BYTES {
+    if s.files >= MAX_WEB_FONTS || s.bytes.saturating_add(len) > MAX_WEB_BYTES {
         return Err(RegisterError::Full);
     }
-    let idx = u32::try_from(s.entries.len()).map_err(|_| RegisterError::Full)?;
-    // Leaked deliberately; bounded by the two caps above.
-    let font: &'static Font = Box::leak(Box::new(font));
-    let shaper: Option<&'static HarfrustShaper> = shaper.map(|x| &*Box::leak(Box::new(x)));
-    let entry: &'static Entry = Box::leak(Box::new(Entry {
-        face: Face { font, shaper },
-    }));
-    s.entries.push(entry);
+    let idx = s.push(font, shaper, axes).ok_or(RegisterError::Full)?;
+    s.files += 1;
     s.bytes += len;
     s.by_hash.entry(hash).or_default().push(idx);
     Ok(FontId(WEB_BASE + idx))
@@ -152,10 +275,7 @@ pub fn web_face(id: FontId) -> Option<Face> {
 /// How many faces and unwrapped bytes the store holds (for tests and limits).
 #[must_use]
 pub fn web_usage() -> (usize, usize) {
-    store()
-        .read()
-        .map(|s| (s.entries.len(), s.bytes))
-        .unwrap_or((0, 0))
+    store().read().map(|s| (s.files, s.bytes)).unwrap_or((0, 0))
 }
 
 // ------------------------------------------------------------------- generics
@@ -253,7 +373,7 @@ pub fn system_faces(family: GenericFamily) -> Vec<GenericFace> {
 /// The face installed for `family` that is nearest to a weight and a style, by the rules
 /// that choose among a page's own.
 #[must_use]
-pub fn system_generic(family: GenericFamily, weight: i32, style: FaceStyle) -> Option<FontId> {
+pub fn system_generic(family: GenericFamily, want: &Want) -> Option<FontId> {
     let i = generic_index(family);
     let mut all = system_generics().read().ok()?;
     if all.source.is_some() && all.asked.get(i) == Some(&false) {
@@ -278,11 +398,11 @@ pub fn system_generic(family: GenericFamily, weight: i32, style: FaceStyle) -> O
         .iter()
         .min_by_key(|f| {
             (
-                style_rank(style, f.style),
-                weight_rank(weight, f.weight, f.weight),
+                style_rank(want.style, f.style),
+                weight_rank(want.weight, f.weight, f.weight),
             )
         })
-        .map(|f| f.font)
+        .map(|f| wear(f.font, (f.weight, f.weight), f.style, want))
 }
 
 // ------------------------------------------------------------------ any other face
@@ -424,7 +544,8 @@ impl PageFonts {
     /// Every face declared under `family` (ASCII case-insensitive), best match
     /// first for the requested weight and style. Empty if the page declares none.
     #[must_use]
-    pub fn candidates(&self, family: &str, weight: i32, style: FaceStyle) -> Vec<Cand> {
+    pub fn candidates(&self, family: &str, want: &Want) -> Vec<Cand> {
+        let (weight, style) = (want.weight, want.style);
         let lc = family.to_ascii_lowercase();
         let mut hits: Vec<(usize, &PageFace)> = self
             .faces
@@ -449,7 +570,7 @@ impl PageFonts {
         });
         hits.into_iter()
             .map(|(_, f)| Cand {
-                font: f.font,
+                font: wear(f.font, f.weight, f.style, want),
                 ranges: if f.ranges.is_empty() {
                     None
                 } else {
@@ -469,17 +590,71 @@ impl PageFonts {
     /// The face a generic family resolves to on this page: the page's override,
     /// else the installed system face.
     #[must_use]
-    pub fn generic(&self, g: GenericFamily, weight: i32, style: FaceStyle) -> Option<FontId> {
+    pub fn generic(&self, g: GenericFamily, want: &Want) -> Option<FontId> {
         self.generics
             .get(generic_index(g))
             .copied()
             .flatten()
-            .or_else(|| system_generic(g, weight, style))
+            .or_else(|| system_generic(g, want))
     }
 }
 
 /// Most `@font-face` rules a page may have loaded; rules past it are ignored.
-pub const MAX_FACE_RULES: usize = 32;
+pub const MAX_FACE_RULES: usize = 64;
+
+/// The text that a page shows in one style.
+#[derive(Clone, Debug)]
+pub struct Use {
+    /// The names its `font-family` lists, lowercased.
+    pub families: Vec<String>,
+    pub want: Want,
+    pub chars: BTreeSet<char>,
+}
+
+/// Those of `decls` that some text needs: for each character the best face there is, of
+/// each family its style names (CSS Fonts 4 section 5.3 has a browser load no others). A
+/// family is often declared in dozens of files, one for each weight and script.
+#[must_use]
+pub fn needed(
+    decls: Vec<px_css::font_face::FontFaceDecl>,
+    uses: &[Use],
+) -> Vec<px_css::font_face::FontFaceDecl> {
+    let milli = |w: style::values::CSSFloat| (w * 1000.0).round() as i32;
+    let names: Vec<String> = decls
+        .iter()
+        .map(|d| d.family.to_ascii_lowercase())
+        .collect();
+    let mut keep = vec![false; decls.len()];
+    for of in uses {
+        for family in &of.families {
+            let mut hits: Vec<usize> = (0..decls.len())
+                .filter(|i| names.get(*i) == Some(family))
+                .collect();
+            let rank = |i: &usize| {
+                let d = decls.get(*i)?;
+                let weight = weight_rank(of.want.weight, milli(d.weight.0), milli(d.weight.1));
+                Some((style_rank(of.want.style, d.style), weight, Reverse(*i)))
+            };
+            hits.sort_by_key(rank);
+            let mut left = of.chars.clone();
+            for i in hits {
+                let Some(d) = decls.get(i) else { continue };
+                let had = left.len();
+                left.retain(|c| {
+                    let c = u32::from(*c);
+                    !d.ranges.is_empty() && !d.ranges.iter().any(|&(a, b)| (a..=b).contains(&c))
+                });
+                if left.len() < had
+                    && let Some(k) = keep.get_mut(i)
+                {
+                    *k = true;
+                }
+            }
+        }
+    }
+    let kept = decls.into_iter().zip(keep);
+    kept.filter(|(_, k)| *k).map(|(d, _)| d).collect()
+}
 
 /// Load a page's declared fonts.
 ///
@@ -565,10 +740,10 @@ pub fn current_page_fonts() -> Option<Arc<PageFonts>> {
 
 /// Resolve a generic family on the current page.
 #[must_use]
-pub fn resolve_generic(g: GenericFamily, weight: i32, style: FaceStyle) -> Option<FontId> {
+pub fn resolve_generic(g: GenericFamily, want: &Want) -> Option<FontId> {
     match current_page_fonts() {
-        Some(p) => p.generic(g, weight, style),
-        None => system_generic(g, weight, style),
+        Some(p) => p.generic(g, want),
+        None => system_generic(g, want),
     }
 }
 
@@ -636,6 +811,14 @@ mod tests {
         }
     }
 
+    /// With nothing made up, so that what is chosen can be told apart.
+    fn plain(weight: i32, style: FaceStyle) -> Want {
+        Want {
+            synthesis: false,
+            ..Want::new(weight, style)
+        }
+    }
+
     fn ids(c: &[Cand]) -> Vec<u32> {
         c.iter().map(|c| c.font.0).collect()
     }
@@ -653,27 +836,33 @@ mod tests {
         };
         // 400: exact, then (400..500 up) nothing, then below (300), then above.
         assert_eq!(
-            ids(&p.candidates("F", 400_000, FaceStyle::Normal)),
+            ids(&p.candidates("F", &plain(400_000, FaceStyle::Normal))),
             [2, 1, 3, 4]
         );
         // 500: nothing in 500..=500 up, below: 400 then 300, then above 500.
         assert_eq!(
-            ids(&p.candidates("f", 500_000, FaceStyle::Normal)),
+            ids(&p.candidates("f", &plain(500_000, FaceStyle::Normal))),
             [2, 1, 3, 4]
         );
         // 600: above first (700, 900), then below (400, 300).
         assert_eq!(
-            ids(&p.candidates("f", 600_000, FaceStyle::Normal)),
+            ids(&p.candidates("f", &plain(600_000, FaceStyle::Normal))),
             [3, 4, 2, 1]
         );
         // 200: below (none), then above ascending.
         assert_eq!(
-            ids(&p.candidates("f", 200_000, FaceStyle::Normal)),
+            ids(&p.candidates("f", &plain(200_000, FaceStyle::Normal))),
             [1, 2, 3, 4]
         );
         // 700 exact.
-        assert_eq!(ids(&p.candidates("f", 700_000, FaceStyle::Normal))[0], 3);
-        assert!(p.candidates("other", 400_000, FaceStyle::Normal).is_empty());
+        assert_eq!(
+            ids(&p.candidates("f", &plain(700_000, FaceStyle::Normal)))[0],
+            3
+        );
+        assert!(
+            p.candidates("other", &plain(400_000, FaceStyle::Normal))
+                .is_empty()
+        );
     }
 
     #[test]
@@ -685,12 +874,21 @@ mod tests {
             ],
             ..PageFonts::default()
         };
-        assert_eq!(ids(&p.candidates("v", 650_000, FaceStyle::Normal))[0], 1);
+        assert_eq!(
+            ids(&p.candidates("v", &plain(650_000, FaceStyle::Normal)))[0],
+            1
+        );
         // Asking for italic prefers the italic face even though the weight
         // range of the other holds 400 too.
-        assert_eq!(ids(&p.candidates("v", 400_000, FaceStyle::Italic))[0], 2);
+        assert_eq!(
+            ids(&p.candidates("v", &plain(400_000, FaceStyle::Italic)))[0],
+            2
+        );
         // Asking for oblique falls to italic before normal.
-        assert_eq!(ids(&p.candidates("v", 400_000, FaceStyle::Oblique))[0], 2);
+        assert_eq!(
+            ids(&p.candidates("v", &plain(400_000, FaceStyle::Oblique)))[0],
+            2
+        );
     }
 
     #[test]
@@ -715,7 +913,7 @@ mod tests {
             ],
             ..PageFonts::default()
         };
-        let c = p.candidates("x", 400_000, FaceStyle::Normal);
+        let c = p.candidates("x", &plain(400_000, FaceStyle::Normal));
         assert_eq!(ids(&c), [3, 2, 1]);
         assert!(c[0].allows('a'));
         assert!(c[1].allows('\u{e001}') && !c[1].allows('a'));
@@ -741,5 +939,135 @@ mod tests {
         let p = Arc::new(PageFonts::default());
         with_page_fonts(p, || assert!(current_page_fonts().is_some()));
         assert!(current_page_fonts().is_none());
+    }
+
+    fn axis(tag: &[u8; 4], min: i32, default: i32, max: i32) -> Axis {
+        Axis {
+            tag: *tag,
+            min,
+            default,
+            max,
+        }
+    }
+
+    #[test]
+    fn axes_are_set_to_what_is_asked_and_the_face_allows() {
+        let axes = [
+            axis(b"wght", 100_000, 100_000, 900_000),
+            axis(b"wdth", 75_000, 100_000, 100_000),
+            axis(b"slnt", -10_000, 0, 0),
+            axis(b"opsz", 14_000, 14_000, 32_000),
+        ];
+        let (all, normal) = ((100_000, 900_000), FaceStyle::Normal);
+        let cut = |want: &Want| cut_for(&axes, all, normal, want).axes;
+        // One that starts at its thinnest is not left there.
+        let regular = Want::new(400_000, normal);
+        assert_eq!(cut(&regular), [(*b"wght", 400_000)]);
+        let mut want = Want {
+            stretch: 50_000,
+            size: Some(100),
+            ..Want::new(950_000, normal)
+        };
+        let most = [(*b"wght", 900_000), (*b"wdth", 75_000), (*b"opsz", 32_000)];
+        assert_eq!(cut(&want), most);
+        // What the page says of an axis itself comes last.
+        want.settings = vec![(*b"wght", 150_000), (*b"opsz", 14_000), (*b"none", 1)];
+        assert_eq!(cut(&want), [(*b"wght", 150_000), (*b"wdth", 75_000)]);
+        // A face for one weight is at that weight, and is thickened if it is a thin one.
+        let bold = Want::new(700_000, normal);
+        let one = cut_for(&axes, (400_000, 400_000), normal, &bold);
+        assert_eq!((one.axes, one.bold), (vec![(*b"wght", 400_000)], true));
+        assert!(!cut_for(&axes, all, normal, &bold).bold);
+        // An axis for the slant is used by a face that says it is slanted, and by no other.
+        let italic = Want::new(100_000, FaceStyle::Italic);
+        let own = cut_for(&axes, all, FaceStyle::Oblique, &italic);
+        assert_eq!((own.axes, own.slant), (vec![(*b"slnt", -10_000)], false));
+        assert!(cut_for(&axes, all, normal, &italic).slant);
+    }
+
+    #[test]
+    fn a_cut_is_a_face_of_its_own_and_made_once() {
+        let file = include_bytes!("../../../tests/fonts/PxVar.ttf");
+        let id = register_font(file).unwrap();
+        let used = web_usage();
+        let all = (100_000, 900_000);
+        let at = |w| wear(id, all, FaceStyle::Normal, &Want::new(w, FaceStyle::Normal));
+        assert_eq!(at(100_000), id);
+        let heavy = at(900_000);
+        assert!(heavy != id && heavy == at(900_000) && heavy != at(500_000));
+        let width = |id: FontId| {
+            let f = web_face(id).unwrap().font;
+            f.advance(f.glyph_index('n').unwrap())
+        };
+        assert_eq!((width(id), width(heavy)), (Some(500), Some(800)));
+        assert_eq!(web_usage().1, used.1, "no bytes of its own");
+        // One that is not there is left alone.
+        let gone = FontId(WEB_BASE + 50_000);
+        let bold = Want::new(700_000, FaceStyle::Italic);
+        assert_eq!(
+            wear(gone, (400_000, 400_000), FaceStyle::Normal, &bold),
+            gone
+        );
+    }
+
+    #[test]
+    fn only_the_files_that_a_text_needs_are_loaded() {
+        use px_css::font_face::{FontDisplay, FontFaceDecl, FontSource, FormatHint};
+        let latin = vec![(0, 0xFF)];
+        let greek = vec![(0x370, 0x3FF)];
+        let decl = |family: &str,
+                    weight: style::values::CSSFloat,
+                    style,
+                    ranges: &[(u32, u32)],
+                    url: &str| {
+            let source = FontSource {
+                url: url.to_owned(),
+                format: FormatHint::Any,
+            };
+            FontFaceDecl {
+                family: family.to_owned(),
+                sources: vec![source],
+                weight: (weight, weight),
+                style,
+                ranges: ranges.to_vec(),
+                display: FontDisplay::Auto,
+            }
+        };
+        let mut all = Vec::new();
+        for (weight, name) in [(400.0, "regular"), (700.0, "bold")] {
+            for (script, ranges) in [("greek", &greek), ("latin", &latin)] {
+                let url = format!("{name}-{script}");
+                all.push(decl("Shop Sans", weight, FaceStyle::Normal, ranges, &url));
+            }
+        }
+        all.push(decl(
+            "Shop Sans",
+            400.0,
+            FaceStyle::Italic,
+            &latin,
+            "italic-latin",
+        ));
+        all.push(decl("Never Used", 400.0, FaceStyle::Normal, &[], "never"));
+        let of = |weight, style, text: &str| Use {
+            families: vec!["shop sans".to_owned(), "missing".to_owned()],
+            want: Want::new(weight, style),
+            chars: text.chars().collect(),
+        };
+        let urls = |uses: &[Use]| -> Vec<String> {
+            let needed = needed(all.clone(), uses);
+            needed.iter().map(|d| d.sources[0].url.clone()).collect()
+        };
+        let regular = of(400_000, FaceStyle::Normal, "Bike");
+        assert_eq!(urls(std::slice::from_ref(&regular)), ["regular-latin"]);
+        // The nearest weight, and each script that is there.
+        let bold = of(600_000, FaceStyle::Normal, "Bike \u{3B1}");
+        assert_eq!(
+            urls(&[regular, bold]),
+            ["regular-latin", "bold-greek", "bold-latin"]
+        );
+        // What the best face does not have comes from the next best.
+        let italic = of(400_000, FaceStyle::Italic, "Bike \u{3B1}");
+        assert_eq!(urls(&[italic]), ["regular-greek", "italic-latin"]);
+        assert!(urls(&[of(400_000, FaceStyle::Normal, "\u{4E00}")]).is_empty());
     }
 }

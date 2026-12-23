@@ -11,6 +11,7 @@ use libfuzzer_sys::fuzz_target;
 use px_text::shaper::{
     Direction, Feature, HarfrustShaper, MAX_RUN_BYTES, Script, ShapeInput, Shaper,
 };
+use px_text::{Cut, Font};
 use std::sync::Arc;
 
 fuzz_target!(|data: &[u8]| {
@@ -22,6 +23,20 @@ fuzz_target!(|data: &[u8]| {
     };
     let font_len = usize::from(u16::from_le_bytes([lo, hi])).min(rest.len());
     let (font_bytes, text_bytes) = rest.split_at(font_len);
+    // The same bytes at places on their axes, thickened and leant over: an outline or an
+    // error for each glyph.
+    if let Ok(font) = Font::from_bytes(font_bytes) {
+        let middle = |a: &px_text::Axis| (a.tag, a.min / 2 + a.max / 2);
+        let cut = font.cut(&Cut {
+            axes: font.axes().iter().map(middle).collect(),
+            bold: control & 2 != 0,
+            slant: control & 4 != 0,
+        });
+        for glyph in 0..font.num_glyphs().min(8) {
+            let _ = cut.outline(glyph);
+            let _ = cut.advance(glyph);
+        }
+    }
     let Ok(shaper) = HarfrustShaper::new(Arc::from(font_bytes), 0) else {
         return;
     };

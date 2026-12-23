@@ -34,6 +34,8 @@ pub(crate) struct Natural {
     pub(crate) height: Au,
     pub(crate) margin: (Au, Au),
     pub(crate) border_padding: Au,
+    /// Its first baseline, from the top of that box.
+    pub(crate) first: Option<Au>,
 }
 
 /// An item: an element, or the text in a slot of a container.

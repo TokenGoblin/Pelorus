@@ -16,6 +16,7 @@
 //!   [`FontError::TooComplex`]. Hostile bytes can therefore cost bounded work.
 
 use crate::sfnt::{FontError, i16_at, u8_at, u16_at};
+use crate::variation::{Fuel, Moves};
 
 /// Deepest composite nesting.
 pub const MAX_DEPTH: usize = 6;
@@ -89,6 +90,15 @@ struct Points {
     /// Exclusive end index of each contour in `pts`.
     ends: Vec<usize>,
     components: usize,
+    fuel: Fuel,
+    /// How far the point has moved that the left side of the whole glyph is measured from.
+    left: i32,
+}
+
+/// One part of a composite glyph.
+struct Part {
+    glyph: u16,
+    place: Transform,
 }
 
 /// The `glyf` and `loca` data of a font, borrowed for one outline extraction.
@@ -97,6 +107,8 @@ pub(crate) struct GlyfTables<'a> {
     pub loca: &'a [u8],
     pub long_loca: bool,
     pub num_glyphs: u16,
+    /// What a variable font does to the points.
+    pub moves: Option<Moves<'a>>,
 }
 
 impl GlyfTables<'_> {
@@ -125,6 +137,11 @@ impl GlyfTables<'_> {
     pub(crate) fn outline(&self, glyph: u16) -> Result<Outline, FontError> {
         let mut acc = Points::default();
         self.load(glyph, 0, &mut acc, None)?;
+        if acc.left != 0 {
+            for g in &mut acc.pts {
+                g.p.x = g.p.x.saturating_sub(acc.left);
+            }
+        }
         Ok(to_outline(&acc))
     }
 
@@ -144,16 +161,42 @@ impl GlyfTables<'_> {
         }
         let contours = i16_at(data, 0).ok_or(FontError::Truncated)?;
         if contours >= 0 {
-            self.simple(data, usize::try_from(contours).unwrap_or(0), acc, matrix)
+            let contours = usize::try_from(contours).unwrap_or(0);
+            self.simple(glyph, data, contours, depth, acc, matrix)
         } else {
-            self.composite(data, depth, acc, matrix)
+            self.composite(glyph, data, depth, acc, matrix)
         }
+    }
+
+    /// Move `points` as the font varies, and say how far each went.
+    fn vary(
+        &self,
+        glyph: u16,
+        points: &mut [Pt],
+        ends: &[usize],
+        depth: usize,
+        acc: &mut Points,
+    ) -> Result<(), FontError> {
+        let Some(moves) = &self.moves else {
+            return Ok(());
+        };
+        let (by, left) = moves.of(glyph, points, ends, &mut acc.fuel)?;
+        for (p, by) in points.iter_mut().zip(by) {
+            p.x = p.x.saturating_add(by.x);
+            p.y = p.y.saturating_add(by.y);
+        }
+        if depth == 0 {
+            acc.left = left.x;
+        }
+        Ok(())
     }
 
     fn simple(
         &self,
+        glyph: u16,
         data: &[u8],
         contours: usize,
+        depth: usize,
         acc: &mut Points,
         matrix: Option<Transform>,
     ) -> Result<(), FontError> {
@@ -204,9 +247,11 @@ impl GlyfTables<'_> {
             v = v.saturating_add(read_delta(data, &mut pos, f, 4)?);
             ys.push(v);
         }
+        let points = xs.iter().zip(&ys).map(|(&x, &y)| Pt { x, y });
+        let mut points: Vec<Pt> = points.collect();
+        self.vary(glyph, &mut points, &ends, depth, acc)?;
         let base = acc.pts.len();
-        for ((&f, &x), &y) in flags.iter().zip(&xs).zip(&ys) {
-            let p = Pt { x, y };
+        for (&f, &p) in flags.iter().zip(&points) {
             let p = matrix.map_or(p, |m| m.apply(p));
             acc.pts.push(GPoint { p, on: f & 1 != 0 });
         }
@@ -216,11 +261,32 @@ impl GlyfTables<'_> {
 
     fn composite(
         &self,
+        glyph: u16,
         data: &[u8],
         depth: usize,
         acc: &mut Points,
         matrix: Option<Transform>,
     ) -> Result<(), FontError> {
+        let mut parts = Self::parts(data, acc)?;
+        let mut places: Vec<Pt> = parts
+            .iter()
+            .map(|p| Pt {
+                x: p.place.dx,
+                y: p.place.dy,
+            })
+            .collect();
+        self.vary(glyph, &mut places, &[], depth, acc)?;
+        for (part, at) in parts.iter_mut().zip(places) {
+            (part.place.dx, part.place.dy) = (at.x, at.y);
+            // child point = place(child); then the parent's matrix applies on top.
+            let combined = Transform::then(part.place, matrix);
+            self.load(part.glyph, depth + 1, acc, Some(combined))?;
+        }
+        Ok(())
+    }
+
+    fn parts(data: &[u8], acc: &mut Points) -> Result<Vec<Part>, FontError> {
+        let mut parts = Vec::new();
         let mut pos = 10;
         loop {
             acc.components += 1;
@@ -261,19 +327,19 @@ impl GlyfTables<'_> {
                 yy = i32::from(i16_at(data, pos + 6).ok_or(FontError::Truncated)?);
                 pos += 8;
             }
-            let local = Transform {
-                xx,
-                xy,
-                yx,
-                yy,
-                dx,
-                dy,
-            };
-            // child point = local(child); then the parent's matrix applies on top.
-            let combined = Transform::then(local, matrix);
-            self.load(child, depth + 1, acc, Some(combined))?;
+            parts.push(Part {
+                glyph: child,
+                place: Transform {
+                    xx,
+                    xy,
+                    yx,
+                    yy,
+                    dx,
+                    dy,
+                },
+            });
             if flags & 0x0020 == 0 {
-                return Ok(());
+                return Ok(parts);
             }
         }
     }

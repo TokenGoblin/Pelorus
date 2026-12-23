@@ -1,0 +1,24 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>web fonts: one file for every weight, and what is made up</title>
+<style>
+  /* Px Var is thin at 100, where its file starts, and wide at 900. */
+  @font-face { font-family: 'All'; font-weight: 100 900; src: url(@fonts/PxVar.ttf) format('woff2-variations'), url(@fonts/PxVar.ttf); }
+  @font-face { font-family: 'All'; font-weight: 100 900; font-style: oblique 0deg 10deg; src: url(@fonts/PxVar.ttf); }
+  @font-face { font-family: 'Two'; font-weight: 200; src: url(@fonts/PxVar.ttf); }
+  @font-face { font-family: 'Px Text'; src: url(@fonts/PxText-Regular.ttf); }
+  @font-face { font-family: 'Noto'; src: url(@fonts/NotoSans-Regular.ttf); }
+  body { margin: 16px; font: 28px/1.4 'All', 'Noto Sans'; color: #1b1b1f; background: #fff; }
+  p { margin: 0; } b { font-weight: 700 } i { font-style: italic }
+  .k { font: 14px 'Noto Sans'; color: #555; }
+</style>
+<p style="font-weight:100">Hamburg 100 <span class="k">as the file is</span></p>
+<p>Hamburg 400 <span class="k">normal</span></p>
+<p><b>Hamburg 700</b> <span class="k">bold</span></p>
+<p style="font-weight:900">Hamburg 900 <span class="k">the heaviest</span></p>
+<p style="font-style:oblique">Hamburg <b>slant</b> <span class="k">leans by the font's own axis</span></p>
+<p style="font-variation-settings:'wght' 250, 'slnt' -5">Hamburg set <span class="k">said of the axes</span></p>
+<p style="font-family:Two;font-weight:900">Hamburg 200 <span class="k">a face for 200 alone, thickened</span></p>
+<p style="font-family:Two;font-weight:900;font-synthesis:none">Hamburg 200 <span class="k">and not, if the page says so</span></p>
+<p style="font-family:Px Text">Hamburg <b>bold</b> <i>italic</i> <b><i>both</i></b></p>
+<p style="font-family:Noto">Real letters <b>bold &amp; 8 rounds</b> <i>italic</i> <b><i>both</i></b></p>

@@ -27,7 +27,7 @@ type P = (Au, Au);
 
 /// `part` of a list with everything `times` larger, counted from `from`, which is put at
 /// `to`.
-fn resized(
+pub(crate) fn resized(
     list: &DisplayList,
     part: std::ops::Range<usize>,
     times: i32,
@@ -65,6 +65,20 @@ fn resized(
             b
         })
     };
+    let effects = |out: &mut DisplayList, effect: u32| {
+        let index = u32::try_from(out.effects.len()).unwrap_or(u32::MAX);
+        if let Some(own) = list.effects.get(effect as usize) {
+            out.effects.push(if times == ONE {
+                std::sync::Arc::clone(own)
+            } else {
+                // The picture of a mask is from the point it is put at.
+                let none = (Au(0), Au(0));
+                let whole = |l: &DisplayList| resized(l, 0..l.items.len(), times, none, none);
+                std::sync::Arc::new(own.resized(long, whole))
+            });
+        }
+        index
+    };
     let mut out = DisplayList::new();
     for item in list.items.get(part).unwrap_or_default() {
         let mut item = *item;
@@ -82,6 +96,14 @@ fn resized(
             }
             Item::FillRoundedRect { shape: r, .. } | Item::PushRoundedClip { shape: r } => {
                 *r = shape(*r);
+            }
+            Item::Behind { shape: r, effect } => {
+                *r = shape(*r);
+                *effect = effects(&mut out, *effect);
+            }
+            Item::PushEffect { effect, at } => {
+                *at = (place(at.0, from.0, to.0), place(at.1, from.1, to.1));
+                *effect = effects(&mut out, *effect);
             }
             Item::Shadow {
                 shape: s,
@@ -139,7 +161,11 @@ fn resized(
                     place(turn.at.1, from.1, to.1),
                 );
             }
-            Item::PopClip | Item::PushOpacity { .. } | Item::PopOpacity | Item::PopTurn => {}
+            Item::PopClip
+            | Item::PushOpacity { .. }
+            | Item::PopOpacity
+            | Item::PopTurn
+            | Item::PopEffect => {}
         }
         out.push(item);
     }

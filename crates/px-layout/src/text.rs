@@ -74,6 +74,7 @@
 //! prefix sums of per-glyph `Au` advances, so the measure of any byte range is
 //! one subtraction.
 
+use std::collections::BTreeSet;
 use std::rc::Rc;
 use std::sync::OnceLock;
 
@@ -86,7 +87,7 @@ use px_text::sysfonts::GenericFamily;
 use px_text::{Font, FontId, FontRegistry};
 use style::properties::ComputedValues;
 
-use crate::fontset::{self, Cand, ChainId, FaceStyle};
+use crate::fontset::{self, Cand, ChainId, FaceStyle, Want};
 use crate::fragment::GlyphPos;
 use crate::geom::{au, px};
 
@@ -134,7 +135,7 @@ pub fn resolve_font<'a>(families: impl IntoIterator<Item = &'a str>) -> FontId {
             return id;
         }
     }
-    if WEB_FALLBACK.load(std::sync::atomic::Ordering::Relaxed)
+    if web_fallback()
         && let Some(id) = f.registry.resolve("Noto Sans")
     {
         return id;
@@ -151,6 +152,10 @@ static WEB_FALLBACK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBo
 /// turns it on once at startup; it is process-wide.
 pub fn set_web_fallback(on: bool) {
     WEB_FALLBACK.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+fn web_fallback() -> bool {
+    WEB_FALLBACK.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 /// The generic family keyword as `px-text`'s enum, for the six this engine maps.
@@ -216,6 +221,96 @@ fn stands_for(name: &str) -> Option<GenericFamily> {
     }
 }
 
+/// What a style asks of whatever font it gets.
+fn want_of(style: &ComputedValues) -> Want {
+    use style::values::computed::font::FontStyle as S;
+    let milli = |v: style::values::CSSFloat| (v * 1000.0).round() as i32;
+    let slope = match style.clone_font_style() {
+        s if s == S::NORMAL => FaceStyle::Normal,
+        s if s == S::ITALIC => FaceStyle::Italic,
+        _ => FaceStyle::Oblique,
+    };
+    let settings = style.clone_font_variation_settings();
+    let auto =
+        style.clone_font_optical_sizing() == style::computed_values::font_optical_sizing::T::Auto;
+    Want {
+        stretch: milli(style.clone_font_stretch().to_percentage().0) * 100,
+        size: auto.then(|| style.clone_font_size().computed_size().px().round() as i32),
+        settings: settings
+            .0
+            .iter()
+            .map(|s| (s.tag.0.to_be_bytes(), milli(s.value)))
+            .collect(),
+        synthesis: style.clone_font_synthesis_weight()
+            == style::values::computed::font::FontSynthesis::Auto,
+        ..Want::new(milli(style.clone_font_weight().value()), slope)
+    }
+}
+
+/// What text a page has, by the fonts it asks for. A control counts as one with whatever
+/// can be typed on an English keyboard.
+#[must_use]
+pub fn font_uses(dom: px_css::view::Dom<'_>, arena: &px_dom::Arena) -> Vec<fontset::Use> {
+    let mut out: Vec<fontset::Use> = Vec::new();
+    for id in arena.descendants(arena.document()) {
+        let Some(node) = arena.get(id) else { continue };
+        let (of, text) = if let Some(text) = node.text() {
+            (node.parent(), Some(text))
+        } else if let Some(name) = node.element_name() {
+            if !matches!(&*name.local, "input" | "textarea" | "select") {
+                continue;
+            }
+            (Some(id), None)
+        } else {
+            continue;
+        };
+        if text.is_some_and(|t| t.trim_ascii().is_empty()) {
+            continue;
+        }
+        let Some(style) = of.and_then(|n| crate::block::computed_style(dom, n)) else {
+            continue;
+        };
+        if style.clone_display().is_none() {
+            continue;
+        }
+        let families: Vec<String> = style
+            .clone_font_family()
+            .families
+            .iter()
+            .filter_map(|f| match f {
+                style::values::computed::font::SingleFontFamily::FamilyName(n) => {
+                    Some(n.name.to_ascii_lowercase().to_string())
+                }
+                style::values::computed::font::SingleFontFamily::Generic(_) => None,
+            })
+            .collect();
+        if families.is_empty() {
+            continue;
+        }
+        let want = want_of(&style);
+        let same = |u: &&mut fontset::Use| {
+            (u.want.weight, u.want.style) == (want.weight, want.style) && u.families == families
+        };
+        let at = match out.iter_mut().find(same) {
+            Some(at) => at,
+            None => {
+                out.push(fontset::Use {
+                    families,
+                    want,
+                    chars: BTreeSet::new(),
+                });
+                let Some(at) = out.last_mut() else { continue };
+                at
+            }
+        };
+        match text {
+            Some(text) => at.chars.extend(text.chars().filter(|c| !c.is_control())),
+            None => at.chars.extend(' '..='~'),
+        }
+    }
+    out
+}
+
 /// Resolve `style`'s `font-family` list to the primary face and the chain.
 ///
 /// In list order, a family name is looked up first among the page's `@font-face`
@@ -230,17 +325,15 @@ fn stands_for(name: &str) -> Option<GenericFamily> {
 fn resolve_family(style: &ComputedValues) -> (FontId, ChainId) {
     use style::values::computed::font::SingleFontFamily as F;
     let family = style.clone_font_family();
-    let weight = (style.clone_font_weight().value() * 1000.0).round() as i32;
-    let fstyle = {
-        use style::values::computed::font::FontStyle as S;
-        let st = style.clone_font_style();
-        if st == S::NORMAL {
-            FaceStyle::Normal
-        } else if st == S::ITALIC {
-            FaceStyle::Italic
+    let want = want_of(style);
+    let own = |id: FontId| Cand {
+        // What is bundled is one weight, and tests rely on it being drawn as it is.
+        font: if web_fallback() {
+            fontset::wear(id, (400_000, 400_000), FaceStyle::Normal, &want)
         } else {
-            FaceStyle::Oblique
-        }
+            id
+        },
+        ranges: None,
     };
     let page = fontset::current_page_fonts();
     let f = fonts();
@@ -251,19 +344,16 @@ fn resolve_family(style: &ComputedValues) -> (FontId, ChainId) {
                 let name = n.name.to_string();
                 let web = page
                     .as_ref()
-                    .map(|p| p.candidates(&name, weight, fstyle))
+                    .map(|p| p.candidates(&name, &want))
                     .unwrap_or_default();
                 if !web.is_empty() {
                     chain.extend(web);
                 } else if let Some(id) = f.registry.resolve(&name) {
-                    chain.push(Cand {
-                        font: id,
-                        ranges: None,
-                    });
+                    chain.push(own(id));
                 }
             }
             F::Generic(g) => {
-                let id = generic_of(*g).and_then(|g| fontset::resolve_generic(g, weight, fstyle));
+                let id = generic_of(*g).and_then(|g| fontset::resolve_generic(g, &want));
                 if let Some(id) = id {
                     chain.push(Cand {
                         font: id,
@@ -280,12 +370,16 @@ fn resolve_family(style: &ComputedValues) -> (FontId, ChainId) {
             F::FamilyName(n) => stands_for(n.name.as_ref()),
             F::Generic(_) => None,
         });
-        if let Some(id) = like.and_then(|g| fontset::resolve_generic(g, weight, fstyle)) {
+        let like = like.or(web_fallback().then_some(GenericFamily::SansSerif));
+        if let Some(id) = like.and_then(|g| fontset::resolve_generic(g, &want)) {
             chain.push(Cand {
                 font: id,
                 ranges: None,
             });
         }
+    }
+    if chain.is_empty() && web_fallback() {
+        chain.push(own(resolve_font(std::iter::empty())));
     }
     let font = chain
         .first()

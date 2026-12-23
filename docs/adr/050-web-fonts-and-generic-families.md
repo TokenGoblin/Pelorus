@@ -17,6 +17,15 @@
 > there is no script to measure text with yet, and Phase 19 has to answer for it
 > together with the generic families once there is.
 
+> **Note, 2026-12-23:** the last sentence of decision 7 is superseded. A font with axes is
+> set to the weight, width, slant and size asked for (`fvar`, `gvar`; `px_text::variation`),
+> because one such file for every weight is how most web fonts are served now, and its
+> default may be its thinnest or its heaviest. A font with no bold or italic of its own is
+> thickened and leant over as in the other browsers, unless `font-synthesis` says not to.
+> Outlines stay ours and in integers, as ADR 052 has it; where a place on an axis is, and
+> how wide a letter is there, comes from the reader the shaper already uses. No dependency
+> is added. The bundled fonts are left as they are in tests and the render corpus.
+
 - **Status:** accepted for the interim single-process shell (Phase 18); the
   process placement in decision 9 is a Phase 19 obligation the user should
   confirm.

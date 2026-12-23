@@ -1473,7 +1473,9 @@ impl Load {
         let (wants, faces) = live.laid.as_mut().map_or_else(Default::default, |l| {
             (std::mem::take(&mut l.wants), std::mem::take(&mut l.faces))
         });
-        for key in wants {
+        // Without a script no picture is new, and those there are were asked for.
+        let scripted = cx.scripts.is_some();
+        for key in wants.into_iter().filter(|_| scripted) {
             if self.pictures.len() < images::MAX_IMAGES + MAX_LATER_PICTURES {
                 self.fetch_picture(key, cx);
             }

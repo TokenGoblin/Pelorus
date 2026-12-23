@@ -147,7 +147,14 @@ fn only_a_bounded_number_of_font_rules_is_loaded() {
         .unwrap();
         css.push_str(&format!("@font-face{{font-family:F{i};src:url(f{i}.ttf)}}"));
     }
-    std::fs::write(dir.join("p.html"), page_with(&css, "F0")).unwrap();
+    // Only what the text names is loaded, and not more than so many.
+    std::fs::write(dir.join("p.html"), page_with(&css, "F0,F3")).unwrap();
+    let loaded = common::file(dir.join("p.html"));
+    assert_eq!(loaded.res.fonts.faces.len(), 2);
+    let every: Vec<String> = (0..px_layout::fontset::MAX_FACE_RULES + 8)
+        .map(|i| format!("F{i}"))
+        .collect();
+    std::fs::write(dir.join("p.html"), page_with(&css, &every.join(","))).unwrap();
     let loaded = common::file(dir.join("p.html"));
     assert_eq!(
         loaded.res.fonts.faces.len(),
@@ -257,14 +264,27 @@ fn a_generic_family_has_its_bold_and_italic_where_the_machine_does() {
     };
     assert_eq!(faces.len(), 3, "no bold italic: {faces:?}");
     set_system_family(GenericFamily::Fantasy, faces.clone());
-    let of = |w: i32, s: FaceStyle| system_generic(GenericFamily::Fantasy, w * 1000, s).unwrap();
+    let of = |w: i32, s: FaceStyle| {
+        let want = px_layout::fontset::Want::new(w * 1000, s);
+        system_generic(GenericFamily::Fantasy, &want).unwrap()
+    };
     let (regular, bold, italic) = (faces[0].font, faces[1].font, faces[2].font);
     assert!(regular != bold && bold != italic && regular != italic);
     assert_eq!(of(400, FaceStyle::Normal), regular);
     assert_eq!(of(600, FaceStyle::Normal), bold);
     assert_eq!(of(900, FaceStyle::Normal), bold);
     assert_eq!(of(300, FaceStyle::Oblique), italic);
-    assert_eq!(of(700, FaceStyle::Italic), italic, "the slant comes first");
+    // The slant comes first, and what is missing is made up.
+    let both = of(700, FaceStyle::Italic);
+    assert!(both != italic && both != bold);
+    let points = |id| {
+        let f = px_layout::text::font_of(id).unwrap();
+        f.outline(f.glyph_index('A').unwrap())
+            .unwrap()
+            .commands
+            .len()
+    };
+    assert_eq!(points(both), points(italic));
     set_system_family(GenericFamily::Fantasy, Vec::new());
 }
 
@@ -469,7 +489,7 @@ mod web {
             @font-face{font-family:cors;src:url(http://other.test/cors.woff2)}\
             @font-face{font-family:nocors;src:url(http://other.test/nocors.woff2)}\
             @font-face{font-family:notfound;src:url(/gone.woff2)}\
-            </style><body>x";
+            body{font-family:same,cors,nocors,notfound}</style><body>x";
         let (addr, seen) = serve(vec![
             route("/p.html", HTML, page.as_bytes()),
             route("/same.woff2", FONT, &woff2),
@@ -490,8 +510,7 @@ mod web {
     #[test]
     fn csp_font_src_and_the_byte_cap_stop_a_font() {
         let woff2 = fixture("PxText-Regular.woff2");
-        let page =
-            "<!doctype html><style>@font-face{font-family:f;src:url(/f.woff2)}</style><body>x";
+        let page = "<!doctype html><style>@font-face{font-family:f;src:url(/f.woff2)}body{font-family:f}</style><body>x";
         let (addr, seen) = serve(vec![
             route(
                 "/p.html",

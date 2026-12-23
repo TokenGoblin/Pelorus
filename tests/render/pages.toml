@@ -437,3 +437,11 @@ source = "tests/render/pages/fit-boxes-in-lines.html"
 [[page]]
 id = "aligned-inline-boxes"
 source = "tests/render/pages/aligned-inline-boxes.html"
+
+[[page]]
+id = "effects"
+source = "tests/render/pages/effects.html"
+
+[[page]]
+id = "webfont-variable"
+source = "tests/render/pages/webfont-variable.html"
