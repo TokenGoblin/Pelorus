@@ -2551,6 +2551,22 @@ impl ::std::default::Default for ClipboardEventInit {
     }
 }
 
+/// IDL dictionary `EventSourceInit`.
+/// Script-object conversion order: EventSourceInit.withCredentials.
+#[allow(non_camel_case_types)]
+#[derive(Debug, Clone, PartialEq)]
+pub struct EventSourceInit {
+    /// `withCredentials`
+    pub with_credentials: bool,
+}
+impl ::std::default::Default for EventSourceInit {
+    fn default() -> Self {
+        EventSourceInit {
+            with_credentials: false,
+        }
+    }
+}
+
 /// IDL dictionary `PointerEventInit`.
 /// Script-object conversion order: EventInit.bubbles, EventInit.cancelable, EventInit.composed, UIEventInit.detail, UIEventInit.view, EventModifierInit.altKey, EventModifierInit.ctrlKey, EventModifierInit.metaKey, EventModifierInit.shiftKey, MouseEventInit.button, MouseEventInit.buttons, MouseEventInit.clientX, MouseEventInit.clientY, MouseEventInit.relatedTarget, MouseEventInit.screenX, MouseEventInit.screenY, PointerEventInit.height, PointerEventInit.isPrimary, PointerEventInit.pointerId, PointerEventInit.pointerType, PointerEventInit.pressure, PointerEventInit.tangentialPressure, PointerEventInit.tiltX, PointerEventInit.tiltY, PointerEventInit.twist, PointerEventInit.width.
 #[allow(non_camel_case_types)]
@@ -9558,6 +9574,30 @@ pub trait MediaErrorHost {
     fn code(&mut self, this: rt::Handle<MediaError>) -> rt::HostResult<u16>;
     /// Getter for `message`.
     fn message(&mut self, this: rt::Handle<MediaError>) -> rt::HostResult<DOMString>;
+}
+
+/// Interface `EventSource`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum EventSource {}
+impl EventSource {
+    pub const NAME: &'static str = "EventSource";
+    pub const CONNECTING: u16 = 0;
+    pub const OPEN: u16 = 1;
+    pub const CLOSED: u16 = 2;
+}
+impl rt::Upcast<EventTarget> for EventSource {}
+
+/// What the host implements for `EventSource`.
+#[allow(non_camel_case_types)]
+pub trait EventSourceHost: EventTargetHost {
+    /// Getter for `url`.
+    fn url(&mut self, this: rt::Handle<EventSource>) -> rt::HostResult<USVString>;
+    /// Getter for `withCredentials`.
+    fn with_credentials(&mut self, this: rt::Handle<EventSource>) -> rt::HostResult<bool>;
+    /// Getter for `readyState`.
+    fn ready_state(&mut self, this: rt::Handle<EventSource>) -> rt::HostResult<u16>;
+    /// Operation.
+    fn close(&mut self, this: rt::Handle<EventSource>) -> rt::HostResult<()>;
 }
 
 /// Interface `PointerEvent`, exposed in Window.

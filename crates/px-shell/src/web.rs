@@ -12,8 +12,9 @@
 //! its own. What a page needs is fetched [`AT_ONCE`] at a time.
 
 use std::collections::HashMap;
+use std::io::Write;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, Sender};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
@@ -26,13 +27,14 @@ use px_net::browse::{
     ScriptFetch, Source, WebSession,
 };
 use px_net::disposition::{Disposition, file_name};
+use px_net::live::{Begun, Live};
 use px_net::save::Taker;
 use px_net::secure::Keep;
 use px_net::talk::Wire;
 use px_net::transport::Cancel;
 use px_store::places::{Bookmarks, History};
 use px_store::profile::{Profile, ProfileError, Settings};
-use px_websec::cors::{CredentialsMode, Header, RequestMode};
+use px_websec::cors::{CredentialsMode, Header, RequestMode, Tainting};
 use px_websec::referrer::ReferrerPolicy;
 
 use crate::arrive::Arrived;
@@ -380,6 +382,8 @@ fn answer_wants(
         }
         one
     };
+    // Those that go on hold up nobody else.
+    let streams = Arc::new(AtomicUsize::new(0));
     // What the page's scripts have been told of its cookies, if they asked.
     let told: Mutex<Option<String>> = Mutex::default();
     let tell_cookies = || {
@@ -398,7 +402,16 @@ fn answer_wants(
                 let given = given.lock().unwrap_or_else(PoisonError::into_inner);
                 given.get(&need).cloned()
             };
-            let (head, bytes) = match answer(loader, &what, own.as_ref().unwrap_or(cancel)) {
+            let room = streams.load(Ordering::Relaxed) < MOST_LIVE;
+            let live = room.then(|| -> Arc<dyn Live> {
+                Arc::new(Telling {
+                    need,
+                    tell: Arc::clone(tell),
+                    all: Arc::clone(&streams),
+                })
+            });
+            let own_cancel = own.as_ref().unwrap_or(cancel);
+            let (head, bytes) = match answer(loader, &what, own_cancel, live) {
                 Ok((head, bytes)) => (head, Some(bytes)),
                 Err(LoadError::Tracker) => {
                     tell(Step::Tracker);
@@ -453,7 +466,7 @@ fn answer_wants(
             let more = {
                 let mut t = todo.lock().unwrap_or_else(PoisonError::into_inner);
                 t.0.push_back(want);
-                let more = t.1 < AT_ONCE;
+                let more = t.1 < AT_ONCE + streams.load(Ordering::Relaxed);
                 t.1 += usize::from(more);
                 more
             };
@@ -471,9 +484,13 @@ fn answer(
     loader: &Loader<'_>,
     need: &Need,
     cancel: &Cancel,
+    live: Option<Arc<dyn Live>>,
 ) -> Result<(Option<Box<Head>>, Vec<u8>), LoadError> {
     if let Need::Fetch(f) = need {
-        let got = loader.fetch(&asked(f), cancel)?;
+        let got = loader.fetch(&asked(f, live), cancel)?;
+        if got.went {
+            return Ok((None, Vec::new()));
+        }
         return Ok((Some(Box::new(head_of(&got))), got.body));
     }
     if let Need::Script {
@@ -535,12 +552,13 @@ fn plain_head(own: bool, url: String) -> Head {
         status: 200,
         url: UrlText::truncated(url),
         redirected: false,
+        goes_on: false,
         headers: HeaderLines::default(),
     }
 }
 
 /// What a script asks for, as the network is asked.
-fn asked(f: &Fetch) -> ScriptFetch<'_> {
+fn asked(f: &Fetch, live: Option<Arc<dyn Live>>) -> ScriptFetch<'_> {
     let headers = f.headers.headers().into_iter();
     ScriptFetch {
         method: f.method.as_str(),
@@ -559,6 +577,7 @@ fn asked(f: &Fetch) -> ScriptFetch<'_> {
             FetchCredentials::SameOrigin => CredentialsMode::SameOrigin,
             FetchCredentials::Include => CredentialsMode::Include,
         },
+        live: live.filter(|_| f.live),
         redirect: match f.redirect {
             FetchRedirect::Follow => RedirectMode::Follow,
             FetchRedirect::Error => RedirectMode::Error,
@@ -586,17 +605,7 @@ fn asked(f: &Fetch) -> ScriptFetch<'_> {
 /// What a script is told of an answer before its body. Headers that are too long for that
 /// are left out, the last first.
 fn head_of(got: &Fetched) -> Head {
-    let all = got.headers.iter();
-    let mut headers: Vec<(String, Vec<u8>)> =
-        all.map(|h| (h.name.clone(), h.value.clone())).collect();
-    let headers = loop {
-        match HeaderLines::of(&headers) {
-            Some(h) => break h,
-            None => {
-                headers.pop();
-            }
-        }
-    };
+    let headers = lines_of(&got.headers);
     Head {
         seen: match got.seen {
             browse::Seen::Own => Seen::Own,
@@ -608,6 +617,88 @@ fn head_of(got: &Fetched) -> Head {
         url: UrlText::truncated(got.url.clone()),
         redirected: got.redirected,
         headers,
+        goes_on: false,
+    }
+}
+
+fn lines_of(all: &[Header]) -> HeaderLines {
+    let all = all.iter();
+    let mut headers: Vec<(String, Vec<u8>)> =
+        all.map(|h| (h.name.clone(), h.value.clone())).collect();
+    loop {
+        match HeaderLines::of(&headers) {
+            Some(h) => return h,
+            None => {
+                headers.pop();
+            }
+        }
+    }
+}
+
+/// Most answers of one page that go on at a time.
+const MOST_LIVE: usize = 12;
+
+/// Hands a page what a server says while it says it.
+struct Telling {
+    need: NeedId,
+    tell: Tell,
+    /// How many there are.
+    all: Arc<AtomicUsize>,
+}
+
+/// Where one of those goes. It ends when the answer does.
+struct Pieces {
+    need: NeedId,
+    tell: Tell,
+    all: Arc<AtomicUsize>,
+}
+
+impl Live for Telling {
+    fn begins(&self, b: Begun) -> Box<dyn Write + Send> {
+        self.all.fetch_add(1, Ordering::Relaxed);
+        let head = Head {
+            seen: match b.tainting {
+                Tainting::Basic => Seen::Own,
+                Tainting::Cors => Seen::Shared,
+                Tainting::Opaque => Seen::Nothing,
+            },
+            status: b.status,
+            url: UrlText::truncated(b.url),
+            redirected: b.redirected,
+            headers: lines_of(&b.headers),
+            goes_on: true,
+        };
+        (self.tell)(Step::Goes {
+            need: self.need,
+            head: Some(Box::new(head)),
+            bytes: Vec::new(),
+        });
+        Box::new(Pieces {
+            need: self.need,
+            tell: Arc::clone(&self.tell),
+            all: Arc::clone(&self.all),
+        })
+    }
+}
+
+impl Write for Pieces {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        (self.tell)(Step::Goes {
+            need: self.need,
+            head: None,
+            bytes: bytes.to_vec(),
+        });
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl Drop for Pieces {
+    fn drop(&mut self) {
+        self.all.fetch_sub(1, Ordering::Relaxed);
     }
 }
 

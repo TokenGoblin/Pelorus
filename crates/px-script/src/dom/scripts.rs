@@ -478,6 +478,14 @@ impl Host {
         });
     }
 
+    /// An answer that goes on ([`super::fetch::Answer::goes_on`]) says more. `None` when it
+    /// broke off.
+    pub fn more(&mut self, id: u32, bytes: Option<Vec<u8>>, last: bool) {
+        self.task((), |ctx, page| {
+            super::fetch::more(ctx, page, id, bytes, last)
+        });
+    }
+
     /// Another page of the site, at `address`, changed what is kept. The page is told if it
     /// is one that goes on.
     pub fn storage_changed(&mut self, store: Store, change: &Change, address: &str, tell: bool) {

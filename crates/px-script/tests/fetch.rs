@@ -56,6 +56,7 @@ fn answer(body: &str) -> Answer {
             b"application/json; charset=utf-8".to_vec(),
         )],
         body: body.as_bytes().to_vec(),
+        goes_on: false,
     }
 }
 

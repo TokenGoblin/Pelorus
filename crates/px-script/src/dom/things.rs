@@ -88,6 +88,7 @@ pub(crate) enum Thing {
     Blob(Box<super::blob::Blob>),
     Form(Vec<super::form_data::Entry>),
     Xhr(Box<super::xhr::Xhr>),
+    Feed(Box<super::feed::Feed>),
     /// The other side of one, which is there for as long as it is.
     Upload,
     Reader(Box<super::blob::Reader>),
@@ -134,6 +135,7 @@ impl Thing {
             Thing::Signal { .. } => "AbortSignal",
             Thing::Media(_) => "MediaQueryList",
             Thing::Range(_) => "Range",
+            Thing::Feed(_) => "EventSource",
             Thing::Effect(_) => "KeyframeEffect",
             Thing::Timed(t) => t.interface(),
             Thing::Attr { .. } => "Attr",

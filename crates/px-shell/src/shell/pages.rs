@@ -149,12 +149,26 @@ impl Shell {
                 }
                 self.give(id, need, bytes);
             }
+            (Step::Goes { need, head, bytes }, Some((id, _))) => {
+                let page = id.page();
+                if let Some(head) = head {
+                    self.pages.tell(ToPage::Head { page, need, head });
+                }
+                for (bytes, _) in pieces(&bytes).into_iter().filter(|_| !bytes.is_empty()) {
+                    self.pages.tell(ToPage::Part {
+                        page,
+                        need,
+                        bytes,
+                        last: false,
+                    });
+                }
+            }
             (Step::Cookies(all), Some((id, _))) => self.pages.tell(ToPage::Cookies {
                 page: id.page(),
                 cookies: LongText::truncated(all),
             }),
             // It is gone.
-            (Step::Base(_) | Step::Got { .. } | Step::Cookies(_), None) => {}
+            (Step::Base(_) | Step::Got { .. } | Step::Goes { .. } | Step::Cookies(_), None) => {}
             (other, _) => return Some(other),
         }
         None

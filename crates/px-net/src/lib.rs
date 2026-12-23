@@ -28,6 +28,7 @@ pub mod dns;
 pub mod fetch;
 pub mod hsts;
 pub mod http1;
+pub mod live;
 pub mod partition;
 pub mod place;
 pub mod pool;

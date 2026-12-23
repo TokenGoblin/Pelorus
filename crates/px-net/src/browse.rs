@@ -38,6 +38,7 @@ use crate::fetch::FetchError;
 use px_block::known::Known;
 
 use crate::hsts::PreloadList;
+use crate::live::Live;
 use crate::psl::PublicSuffixList;
 use crate::save::Taker;
 pub use crate::secure::RedirectMode;
@@ -563,6 +564,8 @@ pub struct ScriptFetch<'a> {
     pub mode: RequestMode,
     pub credentials: CredentialsMode,
     pub redirect: RedirectMode,
+    /// Who reads an answer that goes on while it comes.
+    pub live: Option<Arc<dyn Live>>,
     pub referrer: Referrer,
     pub referrer_policy: Option<ReferrerPolicy>,
     pub integrity: &'a str,
@@ -593,6 +596,8 @@ pub struct Fetched {
     pub redirected: bool,
     pub headers: Vec<px_websec::cors::Header>,
     pub body: Vec<u8>,
+    /// It went to [`ScriptFetch::live`] as it came.
+    pub went: bool,
 }
 
 impl Fetched {
@@ -604,6 +609,7 @@ impl Fetched {
             redirected: false,
             headers: Vec::new(),
             body: Vec::new(),
+            went: false,
         }
     }
 }
@@ -882,6 +888,7 @@ impl Loader<'_> {
         ctx.redirect = ask.redirect;
         ctx.integrity = (!ask.integrity.is_empty()).then(|| ask.integrity.to_string());
         ctx.cancel = Some(cancel.clone());
+        ctx.live.clone_from(&ask.live);
         let quiet = |h: &px_websec::cors::Header| {
             px_websec::cors::is_safelisted_request_header(&h.name, &h.value)
         };
@@ -913,6 +920,7 @@ impl Loader<'_> {
             redirected,
             body: resp.script_body().unwrap_or_default().to_vec(),
             headers: resp.headers,
+            went: out.taken,
         })
     }
 

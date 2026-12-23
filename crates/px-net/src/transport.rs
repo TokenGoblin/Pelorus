@@ -46,6 +46,9 @@ use crate::talk::{Here, Line, Out, Tell, Turn, Wire};
 /// a write or a TLS handshake may take.
 const PATIENCE: Duration = Duration::from_secs(30);
 
+/// How long a server that has begun to say something bit by bit may be quiet.
+const LONG_PATIENCE: Duration = Duration::from_secs(15 * 60);
+
 /// How long one address of a host may take to answer.
 const CONNECT_PATIENCE: Duration = Duration::from_secs(10);
 
@@ -118,6 +121,17 @@ impl Conn {
         cancel: &Cancel,
         body: &mut dyn FnMut(Vec<u8>) -> Result<(), FetchError>,
     ) -> Result<Turn, FetchError> {
+        self.tell_for(PATIENCE, what, cancel, body)
+    }
+
+    /// The same, with this much patience for the next piece.
+    fn tell_for(
+        &mut self,
+        patience: Duration,
+        what: Tell<'_>,
+        cancel: &Cancel,
+        body: &mut dyn FnMut(Vec<u8>) -> Result<(), FetchError>,
+    ) -> Result<Turn, FetchError> {
         let socket = &self.socket;
         let mut out = |out| match out {
             Out::Send(bytes) => (&mut &*socket).write_all(&bytes).map_err(FetchError::Io),
@@ -126,7 +140,7 @@ impl Conn {
         let mut turn = self.line.tell(what, cancel, &mut out)?;
         let mut buffer = vec![0u8; PIECE];
         while turn == Turn::More {
-            let read = read_some(socket, cancel, &mut buffer)?;
+            let read = read_some(socket, patience, cancel, &mut buffer)?;
             let what = match buffer.get(..read) {
                 Some(bytes) if read > 0 => Tell::Came(bytes),
                 _ => Tell::Ended,
@@ -140,6 +154,7 @@ impl Conn {
 /// Wait for something to come, as long as it is still wanted.
 fn read_some(
     mut socket: &TcpStream,
+    patience: Duration,
     cancel: &Cancel,
     buffer: &mut [u8],
 ) -> Result<usize, FetchError> {
@@ -151,7 +166,7 @@ fn read_some(
             Err(e) if e.kind() == ErrorKind::Interrupted => {}
             Err(e)
                 if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut)
-                    && since.elapsed() < PATIENCE => {}
+                    && since.elapsed() < patience => {}
             Err(e) => return Err(FetchError::Io(e)),
         }
     }
@@ -229,6 +244,17 @@ impl Connections {
         spec: &RequestSpec,
         preload: Option<&PreloadList>,
     ) -> Result<Response, FetchError> {
+        self.request_early(key, spec, preload, None)
+    }
+
+    /// The same, and `early` may have the body of the answer as it comes.
+    pub fn request_early(
+        &self,
+        key: &PartitionKey,
+        spec: &RequestSpec,
+        preload: Option<&PreloadList>,
+        early: Option<&Early<'_>>,
+    ) -> Result<Response, FetchError> {
         let origin = key.origin();
 
         // Before anything is built or connected. A plaintext request to a
@@ -261,7 +287,7 @@ impl Connections {
                 if self.place(&conn, key, spec) > spec.nearest {
                     return Err(FetchError::TooNear);
                 }
-                match exchange(&mut conn, &request, spec) {
+                match exchange(&mut conn, &request, spec, early) {
                     Ok((mut response, reusable)) => {
                         response.place = self.place(&conn, key, spec);
                         self.put_back(key, conn, reusable);
@@ -277,13 +303,13 @@ impl Connections {
             }
         }
         let mut conn = self.open(key, spec)?;
-        let (mut response, reusable) = match exchange(&mut conn, &request, spec) {
+        let (mut response, reusable) = match exchange(&mut conn, &request, spec, early) {
             // What reads for us ended before the server said a thing, so it was not this
             // server that ended it: what was read for another page can have. There is
             // another by now, and it is asked once.
             Err(FetchError::Reader(_)) if repeatable && !conn.line.answered() => {
                 conn = self.open(key, spec)?;
-                exchange(&mut conn, &request, spec)?
+                exchange(&mut conn, &request, spec, early)?
             }
             other => other?,
         };
@@ -386,12 +412,17 @@ fn too_large(what: &'static str) -> FetchError {
     FetchError::Protocol(Http1Error::TooLarge { what })
 }
 
+/// Asked of an answer that has begun: where its body is to go piece by piece, if not into
+/// memory.
+pub type Early<'a> = dyn Fn(&ResponseHead) -> Option<Box<dyn Write + Send>> + 'a;
+
 /// Send the request and read the answer. The second part is whether the connection can
 /// carry another.
 fn exchange(
     conn: &mut Conn,
     request: &[u8],
     spec: &RequestSpec,
+    early: Option<&Early<'_>>,
 ) -> Result<(Response, bool), FetchError> {
     let cancel = &spec.cancel;
     cancel.check()?;
@@ -408,6 +439,12 @@ fn exchange(
         .as_ref()
         .filter(|_| !empty)
         .and_then(|take| take.offer(&head));
+    let live = early.filter(|_| !empty && sink.is_none());
+    let mut patience = PATIENCE;
+    if let Some(to) = live.and_then(|early| early(&head)) {
+        sink = Some(to);
+        patience = LONG_PATIENCE;
+    }
     let decode = match &sink {
         Some(_) => save::is_coded(&head),
         // Nobody reads what comes with these, so it need not make sense.
@@ -435,7 +472,9 @@ fn exchange(
         }
         Ok(())
     };
-    let Turn::Done { reusable } = conn.tell(Tell::Body { decode }, cancel, &mut take)? else {
+    let Turn::Done { reusable } =
+        conn.tell_for(patience, Tell::Body { decode }, cancel, &mut take)?
+    else {
         return Err(strange());
     };
     let taken = sink.is_some();

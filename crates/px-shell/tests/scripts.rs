@@ -94,6 +94,19 @@ fn site(routes: &'static [Route]) -> Window {
             } else {
                 "200 OK"
             };
+            if path.starts_with("/bits") {
+                std::thread::spawn(move || {
+                    let head = format!("HTTP/1.1 200 OK\r\n{more}Connection: close\r\n\r\n");
+                    let _ = s.write_all(head.as_bytes());
+                    for bit in body.split('|') {
+                        std::thread::sleep(Duration::from_millis(80));
+                        if s.write_all(bit.as_bytes()).is_err() {
+                            return;
+                        }
+                    }
+                });
+                continue;
+            }
             let answer = format!(
                 "HTTP/1.1 {status}\r\n{kind}{more}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
                 body.len()
@@ -1699,4 +1712,74 @@ fn a_page_spreads_a_code_that_is_pasted() {
     assert_eq!(w.title(), "true,0;bike");
     w.write("z");
     assert_eq!(w.title(), "text/html,<b>,true,,0,IndexSizeError,,0;bikez");
+}
+
+#[test]
+fn a_page_reads_an_answer_while_it_comes() {
+    const LINES: &str = "Content-Type: application/x-ndjson\r\n";
+    let w = open(
+        &[
+            (
+                "/",
+                "",
+                "<script>\
+                 var log = [], reader, stop = new AbortController();\
+                 var show = function (x) { log.push(x); document.title = log.join(' ') };\
+                 (async function () {\
+                   var r = await fetch('/bits');\
+                   show(r.status + r.headers.get('content-type').slice(-6));\
+                   reader = r.body.pipeThrough(new TextDecoderStream()).getReader();\
+                   for (;;) { var x = await reader.read(); if (x.done) break; show(x.value) }\
+                   show(await (await fetch('/bits')).text());\
+                   var two = await fetch('/bits'), too = two.clone();\
+                   show((await two.text() === await too.text()) + '');\
+                   var cut = await fetch('/bits2', { signal: stop.signal });\
+                   reader = cut.body.getReader(); await reader.read();\
+                   setTimeout(function () { stop.abort() }, 10);\
+                   try { await reader.read(); show('more') } catch (e) { show(e.name) }\
+                   var x = new XMLHttpRequest(); x.open('GET', '/bits');\
+                   x.onload = function () { show(x.responseText + '!') }; x.send()\
+                 })()</script>",
+            ),
+            ("/bits", LINES, "a|b|c"),
+            ("/bits2", LINES, "a|b|c|d|e|f|g|h|i|j|k|l|m|n|o|p"),
+        ],
+        "/",
+    );
+    assert_eq!(w.title(), "200ndjson a b c abc true AbortError abc!");
+}
+
+#[test]
+fn a_page_hears_what_a_server_has_to_say() {
+    let w = open(
+        &[
+            (
+                "/",
+                "",
+                "<script>\
+                 var log = [], times = 0, e = new EventSource('/bits?a#b', { withCredentials: true });\
+                 var show = function (x) { log.push(x); document.title = log.join(' ') };\
+                 show(e.readyState + e.url.slice(-7) + e.withCredentials);\
+                 e.onopen = function () { show('open' + e.readyState) };\
+                 e.onmessage = function (m) { show(m.data + m.lastEventId + m.origin.slice(-9)) };\
+                 e.addEventListener('price', function (m) { show(m.type + m.data) });\
+                 e.onerror = function () { show('over' + e.readyState);\
+                   if (++times == 2) { e.close(); show(e.readyState) } };\
+                 var no = new EventSource('/page');\
+                 no.onerror = function () { window.shut = no.readyState }\
+                 </script>",
+            ),
+            (
+                "/bits?a",
+                "Content-Type: text/event-stream; charset=utf-8\r\n",
+                "retry: 30\n\nda|ta: x\nid: 4\n\nevent: pri|ce\ndata: 5\n\n|data: lost",
+            ),
+            ("/page", "", "<p>no"),
+        ],
+        "/",
+    );
+    let once = "open1 x4site.test price5 over0";
+    let all = format!("0/bits?atrue {once} {} 2", once);
+    assert_eq!(w.title(), all);
+    assert_eq!(w.asked(), ["/", "/bits?a", "/page", "/bits?a"]);
 }

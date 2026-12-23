@@ -719,9 +719,10 @@ impl Shell {
             Some(SOON)
         } else if loads || self.held.is_some() {
             Some(POLL)
-        } else if shown
-            .iter()
-            .any(|d| self.docs.get(d).is_some_and(|d| d.astir))
+        } else if self.loads.is_listening()
+            || shown
+                .iter()
+                .any(|d| self.docs.get(d).is_some_and(|d| d.astir))
         {
             // One that moves is heard in time for its next picture.
             let lively = self.heard.elapsed() < LIVELY;
@@ -787,6 +788,7 @@ impl Shell {
                 | Step::Base(_)
                 | Step::Tracker
                 | Step::Got { .. }
+                | Step::Goes { .. }
                 | Step::Cookies(_) => {}
             }
         }

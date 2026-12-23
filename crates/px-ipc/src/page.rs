@@ -680,6 +680,8 @@ pub struct Head {
     pub redirected: bool,
     /// The headers.
     pub headers: HeaderLines,
+    /// Its body comes bit by bit, and nobody waits for the end of it.
+    pub goes_on: bool,
 }
 
 /// Whom a script asks (Fetch, "request mode").
@@ -760,6 +762,8 @@ pub struct Fetch {
     pub watched: bool,
     /// Whether an answer from before will do.
     pub cache: FetchCache,
+    /// The script can use an answer while it comes ([`Head::goes_on`]).
+    pub live: bool,
 }
 
 /// What a script that is fetched is to be.
@@ -1285,6 +1289,7 @@ mod tests {
                 integrity: short,
                 watched: true,
                 cache: FetchCache::NoCache,
+                live: true,
             })),
         };
         let frame = encode_frame(&fetch).unwrap();

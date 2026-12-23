@@ -100,8 +100,10 @@ use crate::redirect::{Chain, RefusedRedirect};
 use px_block::filter::ResourceType;
 use px_block::known::Known;
 
+use crate::http1::ResponseHead;
+use crate::live::{self, Begun, Live};
 use crate::save::{Take, Taker};
-use crate::transport::{Cancel, Connections};
+use crate::transport::{Cancel, Connections, Early};
 
 /// Maximum bytes of `Referer`-bearing or otherwise caller-supplied header
 /// value accepted by [`FetchContext::headers`]; larger is denied.
@@ -344,6 +346,8 @@ pub struct FetchContext {
     pub cancel: Option<Cancel>,
     /// For a navigation: who may take the answer to save it.
     pub taker: Option<Arc<dyn Taker>>,
+    /// Who reads an answer that goes on while it comes.
+    pub live: Option<Arc<dyn Live>>,
     /// Whether what the site was answered before will do.
     pub cache: CacheMode,
 }
@@ -440,6 +444,7 @@ impl FetchContext {
             referrer: None,
             cancel: None,
             taker: None,
+            live: None,
             cache: CacheMode::Default,
         })
     }
@@ -1335,7 +1340,43 @@ impl<'a> SecureFetcher<'a> {
             shared: taint == Tainting::Cors,
             known: send_credentials,
         };
-        let response = match self.answer(ctx, &key, &spec, manner) {
+        let to_cors = |head: &ResponseHead| -> Vec<cors::Header> {
+            let all = head.headers.iter();
+            all.map(|h| cors::Header::new(&h.name, &h.value)).collect()
+        };
+        let set_cookies = |headers: &[cors::Header]| {
+            for line in header_strs(headers, "set-cookie").unwrap_or_default() {
+                // A rejected cookie is dropped, never an error for the fetch.
+                self.state.set_cookie(self.psl, &key, line);
+            }
+        };
+        let redirected = out.urls.len() > 1;
+        let early = |head: &ResponseHead| -> Option<Box<dyn std::io::Write + Send>> {
+            let to = ctx.live.as_ref().filter(|_| live::goes_on(head))?;
+            if ctx.integrity.is_some() || taint == Tainting::Opaque {
+                return None;
+            }
+            let cresp = cors::CorsResponse {
+                status: head.status,
+                headers: to_cors(head),
+            };
+            // What is refused here is refused below, and said there.
+            if !self.may_see(ctx, &creq, taint, &cresp, &mut FetchOutcome::new()) {
+                return Some(Box::new(live::Nowhere));
+            }
+            if send_credentials {
+                set_cookies(&cresp.headers);
+            }
+            let filtered = cors::filter_response(&creq, taint, &cresp);
+            Some(to.begins(Begun {
+                tainting: taint,
+                status: filtered.status,
+                url: url.serialize(true),
+                redirected,
+                headers: filtered.headers,
+            }))
+        };
+        let response = match self.answer(ctx, &key, &spec, manner, &early) {
             Ok(r) => r,
             Err(e) => {
                 out.error = Some(e);
@@ -1345,17 +1386,9 @@ impl<'a> SecureFetcher<'a> {
         out.taken = response.taken;
         out.place = response.place;
         let status = response.head.status;
-        let headers: Vec<cors::Header> = response
-            .head
-            .headers
-            .iter()
-            .map(|h| cors::Header::new(&h.name, &h.value))
-            .collect();
+        let headers = to_cors(&response.head);
         if send_credentials {
-            for line in header_strs(&headers, "set-cookie").unwrap_or_default() {
-                // A rejected cookie is dropped, never an error for the fetch.
-                self.state.set_cookie(self.psl, &key, line);
-            }
+            set_cookies(&headers);
         }
         let cresp = cors::CorsResponse {
             status,
@@ -1454,8 +1487,12 @@ impl<'a> SecureFetcher<'a> {
         key: &PartitionKey,
         spec: &RequestSpec,
         manner: Manner,
+        early: &Early<'_>,
     ) -> Result<Response, FetchError> {
-        let ask = |s: &RequestSpec| self.state.connections.request(key, s, self.preload);
+        let ask = |s: &RequestSpec| {
+            let all = &self.state.connections;
+            all.request_early(key, s, self.preload, Some(early))
+        };
         let page = ctx.destination.is_navigation();
         // Bound here so that the cache is free again before the request goes out.
         let found = held(&self.state.cache).find(key, spec, manner, ctx.cache, page);
@@ -1540,10 +1577,19 @@ impl<'a> SecureFetcher<'a> {
         target: &str,
         mut headers: Vec<(String, String)>,
     ) -> RequestSpec {
+        // What is packed is unpacked once it is whole, which news never is.
+        let is_news = headers.iter().any(|(n, v)| {
+            n.eq_ignore_ascii_case("accept") && v.eq_ignore_ascii_case("text/event-stream")
+        });
+        let codings = if ctx.live.is_some() && is_news {
+            "identity"
+        } else {
+            coding::ACCEPT_ENCODING
+        };
         for (name, value) in [
             ("User-Agent", USER_AGENT),
             ("Accept-Language", ACCEPT_LANGUAGE),
-            ("Accept-Encoding", coding::ACCEPT_ENCODING),
+            ("Accept-Encoding", codings),
         ] {
             if !headers.iter().any(|(n, _)| n.eq_ignore_ascii_case(name)) {
                 headers.push((name.to_string(), value.to_string()));
@@ -1764,57 +1810,7 @@ impl<'a> SecureFetcher<'a> {
         out: &mut FetchOutcome,
     ) -> HopResult {
         let url = &creq.url;
-        // r0. mixed content on the final URL.
-        if ctx.destination.mixed_kind().is_some()
-            && mixed::check_response(&ctx.document, url) == mixed::Verdict::Block
-        {
-            out.deny(
-                "mixed::check_response",
-                ViolationKind::MixedContent,
-                url,
-                "the final response is mixed content",
-            );
-            return HopResult::Denied;
-        }
-        // r1. CORS.
-        if let Err(e) = cors::validate_response(creq, taint, &cresp) {
-            out.deny(
-                "cors::validate_response",
-                ViolationKind::Cors(e.clone()),
-                url,
-                format!("{e:?}"),
-            );
-            return HopResult::Denied;
-        }
-        // r2. CORP / COEP.
-        let corp_lines = header_strs(&cresp.headers, "cross-origin-resource-policy");
-        let Some(corp_lines) = corp_lines else {
-            out.deny(
-                "coop::parse_corp",
-                ViolationKind::Corp,
-                url,
-                "Cross-Origin-Resource-Policy is not text",
-            );
-            return HopResult::Denied;
-        };
-        let corp = coop::parse_corp(&corp_lines);
-        let cr = coop::CorpResponse {
-            url,
-            corp,
-            request_includes_credentials: ctx.credentials == CredentialsMode::Include,
-        };
-        let verdict = if ctx.destination == Destination::Iframe {
-            coop::corp_check(&ctx.initiator, ctx.embedder_policy, &cr, true, self.psl)
-        } else {
-            coop::coep_check_response(&ctx.initiator, ctx.embedder_policy, taint, &cr, self.psl)
-        };
-        if verdict == coop::CorpVerdict::Blocked {
-            out.deny(
-                "coop::corp_check",
-                ViolationKind::Corp,
-                url,
-                "blocked by Cross-Origin-Resource-Policy or COEP",
-            );
+        if !self.may_see(ctx, creq, taint, &cresp, out) {
             return HopResult::Denied;
         }
         // r3. SRI.
@@ -1857,6 +1853,73 @@ impl<'a> SecureFetcher<'a> {
             answered: (cresp.status, cresp.headers),
         });
         HopResult::Final
+    }
+
+    /// Whether the page may have the answer to `creq` that begins with `cresp`, as far as
+    /// that says. What is wrong with it is in `out`.
+    fn may_see(
+        &self,
+        ctx: &FetchContext,
+        creq: &cors::CorsRequest,
+        taint: Tainting,
+        cresp: &cors::CorsResponse,
+        out: &mut FetchOutcome,
+    ) -> bool {
+        let url = &creq.url;
+        // r0. mixed content on the final URL.
+        if ctx.destination.mixed_kind().is_some()
+            && mixed::check_response(&ctx.document, url) == mixed::Verdict::Block
+        {
+            out.deny(
+                "mixed::check_response",
+                ViolationKind::MixedContent,
+                url,
+                "the final response is mixed content",
+            );
+            return false;
+        }
+        // r1. CORS.
+        if let Err(e) = cors::validate_response(creq, taint, cresp) {
+            out.deny(
+                "cors::validate_response",
+                ViolationKind::Cors(e.clone()),
+                url,
+                format!("{e:?}"),
+            );
+            return false;
+        }
+        // r2. CORP / COEP.
+        let corp_lines = header_strs(&cresp.headers, "cross-origin-resource-policy");
+        let Some(corp_lines) = corp_lines else {
+            out.deny(
+                "coop::parse_corp",
+                ViolationKind::Corp,
+                url,
+                "Cross-Origin-Resource-Policy is not text",
+            );
+            return false;
+        };
+        let corp = coop::parse_corp(&corp_lines);
+        let cr = coop::CorpResponse {
+            url,
+            corp,
+            request_includes_credentials: ctx.credentials == CredentialsMode::Include,
+        };
+        let verdict = if ctx.destination == Destination::Iframe {
+            coop::corp_check(&ctx.initiator, ctx.embedder_policy, &cr, true, self.psl)
+        } else {
+            coop::coep_check_response(&ctx.initiator, ctx.embedder_policy, taint, &cr, self.psl)
+        };
+        if verdict == coop::CorpVerdict::Blocked {
+            out.deny(
+                "coop::corp_check",
+                ViolationKind::Corp,
+                url,
+                "blocked by Cross-Origin-Resource-Policy or COEP",
+            );
+            return false;
+        }
+        true
     }
 
     /// Framing checks (subframes only) and the new document's policies.

@@ -298,7 +298,7 @@ impl View {
             self.late.push(Late::Head(need, head));
             return;
         }
-        self.loading(|l, _| l.head(need, head));
+        self.loading(|l, cx| l.head(need, head, cx));
     }
 
     pub(crate) fn missing(&mut self, need: NeedId) {

@@ -1717,6 +1717,7 @@ pub static INTERFACES: &[Interface] = &[
     Interface { name: "DOMRect", chain: &["DOMRect", "DOMRectReadOnly"] },
     Interface { name: "DocumentTimeline", chain: &["DocumentTimeline", "AnimationTimeline"] },
     Interface { name: "ErrorEvent", chain: &["ErrorEvent", "Event"] },
+    Interface { name: "EventSource", chain: &["EventSource", "EventTarget"] },
     Interface { name: "File", chain: &["File", "Blob"] },
     Interface { name: "FileReader", chain: &["FileReader", "EventTarget"] },
     Interface { name: "FontFaceSet", chain: &["FontFaceSet", "EventTarget"] },
@@ -1873,7 +1874,7 @@ pub static UNSUPPORTED: &[&str] = &[
 
 /// Everything the glue needs from the embedder: all the host traits, what
 /// runs script, and the questions a handle cannot answer for itself.
-pub trait ScriptHost: AbortControllerHost + AbstractRangeHost + AnimationEffectHost + AnimationTimelineHost + BarPropHost + BlobHost + ByteLengthQueuingStrategyHost + CSSHost + CSSRuleHost + CSSRuleListHost + CSSStyleDeclarationHost + CanvasGradientHost + CanvasPatternHost + CanvasRenderingContext2DHost + CountQueuingStrategyHost + CryptoHost + CryptoKeyHost + CustomElementRegistryHost + CustomStateSetHost + DOMImplementationHost + DOMMatrixReadOnlyHost + DOMParserHost + DOMPointReadOnlyHost + DOMRectListHost + DOMRectReadOnlyHost + DOMStringMapHost + DOMTokenListHost + DataTransferHost + DataTransferItemHost + DataTransferItemListHost + ElementInternalsHost + EventHost + EventTargetHost + FileListHost + FontFaceHost + FormDataHost + FramedLocationHost + FramedWindowHost + HTMLCollectionHost + HeadersHost + HistoryHost + IdleDeadlineHost + ImageDataHost + IntersectionObserverHost + IntersectionObserverEntryHost + LocationHost + MediaErrorHost + MediaListHost + MessageChannelHost + MimeTypeHost + MimeTypeArrayHost + MutationObserverHost + MutationRecordHost + NamedNodeMapHost + NavigatorHost + NodeIteratorHost + NodeListHost + Path2DHost + PerformanceEntryHost + PerformanceNavigationHost + PerformanceObserverHost + PerformanceObserverEntryListHost + PerformanceTimingHost + PluginHost + PluginArrayHost + ReadableByteStreamControllerHost + ReadableStreamHost + ReadableStreamDefaultControllerHost + ReadableStreamDefaultReaderHost + RequestHost + ResizeObserverHost + ResizeObserverEntryHost + ResizeObserverSizeHost + ResponseHost + ScreenHost + SelectionHost + StorageHost + StyleSheetHost + StyleSheetListHost + SubtleCryptoHost + TextDecoderHost + TextDecoderStreamHost + TextEncoderHost + TextEncoderStreamHost + TextMetricsHost + TimeRangesHost + TransformStreamHost + TransformStreamDefaultControllerHost + TreeWalkerHost + URLHost + URLSearchParamsHost + ValidityStateHost + WritableStreamHost + WritableStreamDefaultControllerHost + WritableStreamDefaultWriterHost + XMLSerializerHost + XPathEvaluatorHost + XPathExpressionHost + XPathResultHost + ConsoleHost + AbortSignalHost + AnimationHost + AnimationEventHost + AnimationPlaybackEventHost + BeforeUnloadEventHost + CSSFontFaceRuleHost + CSSGroupingRuleHost + CSSImportRuleHost + CSSKeyframeRuleHost + CSSKeyframesRuleHost + CSSNamespaceRuleHost + CSSNestedDeclarationsHost + CSSStyleSheetHost + ClipboardEventHost + CommandEventHost + CustomEventHost + DOMMatrixHost + DOMPointHost + DOMRectHost + DocumentTimelineHost + ErrorEventHost + FileHost + FileReaderHost + FontFaceSetHost + HTMLFormControlsCollectionHost + HTMLOptionsCollectionHost + HashChangeEventHost + KeyframeEffectHost + MediaQueryListHost + MediaQueryListEventHost + MessageEventHost + MessagePortHost + NodeHost + NodeRangeHost + PageTransitionEventHost + PerformanceHost + PerformanceMarkHost + PerformanceMeasureHost + PerformanceNavigationTimingHost + PopStateEventHost + ProgressEventHost + PromiseRejectionEventHost + RadioNodeListHost + StorageEventHost + SubmitEventHost + TextTrackHost + ToggleEventHost + TransitionEventHost + UIEventHost + VisualViewportHost + WindowHost + XMLHttpRequestEventTargetHost + AttrHost + CSSConditionRuleHost + CSSLayerBlockRuleHost + CSSStartingStyleRuleHost + CSSStyleRuleHost + CharacterDataHost + CompositionEventHost + DocumentHost + DocumentFragmentHost + DocumentTypeHost + ElementHost + FocusEventHost + InputEventHost + KeyboardEventHost + MouseEventHost + RangeHost + XMLHttpRequestHost + XMLHttpRequestUploadHost + CSSContainerRuleHost + CSSMediaRuleHost + CSSSupportsRuleHost + CommentHost + HTMLElementHost + MathMLElementHost + PointerEventHost + ProcessingInstructionHost + SVGElementHost + ShadowRootHost + TextHost + WheelEventHost + XMLDocumentHost + CDATASectionHost + HTMLAnchorElementHost + HTMLAreaElementHost + HTMLBRElementHost + HTMLBaseElementHost + HTMLBodyElementHost + HTMLButtonElementHost + HTMLCanvasElementHost + HTMLDListElementHost + HTMLDataElementHost + HTMLDataListElementHost + HTMLDetailsElementHost + HTMLDialogElementHost + HTMLDirectoryElementHost + HTMLDivElementHost + HTMLEmbedElementHost + HTMLFieldSetElementHost + HTMLFontElementHost + HTMLFormElementHost + HTMLHRElementHost + HTMLHeadElementHost + HTMLHeadingElementHost + HTMLHtmlElementHost + HTMLIFrameElementHost + HTMLImageElementHost + HTMLInputElementHost + HTMLLIElementHost + HTMLLabelElementHost + HTMLLegendElementHost + HTMLLinkElementHost + HTMLMapElementHost + HTMLMediaElementHost + HTMLMenuElementHost + HTMLMetaElementHost + HTMLMeterElementHost + HTMLModElementHost + HTMLOListElementHost + HTMLObjectElementHost + HTMLOptGroupElementHost + HTMLOptionElementHost + HTMLOutputElementHost + HTMLParagraphElementHost + HTMLParamElementHost + HTMLPictureElementHost + HTMLPreElementHost + HTMLProgressElementHost + HTMLQuoteElementHost + HTMLScriptElementHost + HTMLSelectElementHost + HTMLSlotElementHost + HTMLSourceElementHost + HTMLSpanElementHost + HTMLStyleElementHost + HTMLTableCaptionElementHost + HTMLTableCellElementHost + HTMLTableColElementHost + HTMLTableElementHost + HTMLTableRowElementHost + HTMLTableSectionElementHost + HTMLTemplateElementHost + HTMLTextAreaElementHost + HTMLTimeElementHost + HTMLTitleElementHost + HTMLUListElementHost + HTMLUnknownElementHost + SVGGraphicsElementHost + HTMLAudioElementHost + HTMLVideoElementHost + SVGDefsElementHost + SVGGElementHost + SVGGeometryElementHost + SVGImageElementHost + SVGSVGElementHost + SVGTSpanElementHost + SVGTextElementHost + SVGUseElementHost + SVGCircleElementHost + SVGEllipseElementHost + SVGLineElementHost + SVGPathElementHost + SVGPolygonElementHost + SVGPolylineElementHost + SVGRectElementHost + AudioHost + ImageHost + OptionHost + Sized + 'static {
+pub trait ScriptHost: AbortControllerHost + AbstractRangeHost + AnimationEffectHost + AnimationTimelineHost + BarPropHost + BlobHost + ByteLengthQueuingStrategyHost + CSSHost + CSSRuleHost + CSSRuleListHost + CSSStyleDeclarationHost + CanvasGradientHost + CanvasPatternHost + CanvasRenderingContext2DHost + CountQueuingStrategyHost + CryptoHost + CryptoKeyHost + CustomElementRegistryHost + CustomStateSetHost + DOMImplementationHost + DOMMatrixReadOnlyHost + DOMParserHost + DOMPointReadOnlyHost + DOMRectListHost + DOMRectReadOnlyHost + DOMStringMapHost + DOMTokenListHost + DataTransferHost + DataTransferItemHost + DataTransferItemListHost + ElementInternalsHost + EventHost + EventTargetHost + FileListHost + FontFaceHost + FormDataHost + FramedLocationHost + FramedWindowHost + HTMLCollectionHost + HeadersHost + HistoryHost + IdleDeadlineHost + ImageDataHost + IntersectionObserverHost + IntersectionObserverEntryHost + LocationHost + MediaErrorHost + MediaListHost + MessageChannelHost + MimeTypeHost + MimeTypeArrayHost + MutationObserverHost + MutationRecordHost + NamedNodeMapHost + NavigatorHost + NodeIteratorHost + NodeListHost + Path2DHost + PerformanceEntryHost + PerformanceNavigationHost + PerformanceObserverHost + PerformanceObserverEntryListHost + PerformanceTimingHost + PluginHost + PluginArrayHost + ReadableByteStreamControllerHost + ReadableStreamHost + ReadableStreamDefaultControllerHost + ReadableStreamDefaultReaderHost + RequestHost + ResizeObserverHost + ResizeObserverEntryHost + ResizeObserverSizeHost + ResponseHost + ScreenHost + SelectionHost + StorageHost + StyleSheetHost + StyleSheetListHost + SubtleCryptoHost + TextDecoderHost + TextDecoderStreamHost + TextEncoderHost + TextEncoderStreamHost + TextMetricsHost + TimeRangesHost + TransformStreamHost + TransformStreamDefaultControllerHost + TreeWalkerHost + URLHost + URLSearchParamsHost + ValidityStateHost + WritableStreamHost + WritableStreamDefaultControllerHost + WritableStreamDefaultWriterHost + XMLSerializerHost + XPathEvaluatorHost + XPathExpressionHost + XPathResultHost + ConsoleHost + AbortSignalHost + AnimationHost + AnimationEventHost + AnimationPlaybackEventHost + BeforeUnloadEventHost + CSSFontFaceRuleHost + CSSGroupingRuleHost + CSSImportRuleHost + CSSKeyframeRuleHost + CSSKeyframesRuleHost + CSSNamespaceRuleHost + CSSNestedDeclarationsHost + CSSStyleSheetHost + ClipboardEventHost + CommandEventHost + CustomEventHost + DOMMatrixHost + DOMPointHost + DOMRectHost + DocumentTimelineHost + ErrorEventHost + EventSourceHost + FileHost + FileReaderHost + FontFaceSetHost + HTMLFormControlsCollectionHost + HTMLOptionsCollectionHost + HashChangeEventHost + KeyframeEffectHost + MediaQueryListHost + MediaQueryListEventHost + MessageEventHost + MessagePortHost + NodeHost + NodeRangeHost + PageTransitionEventHost + PerformanceHost + PerformanceMarkHost + PerformanceMeasureHost + PerformanceNavigationTimingHost + PopStateEventHost + ProgressEventHost + PromiseRejectionEventHost + RadioNodeListHost + StorageEventHost + SubmitEventHost + TextTrackHost + ToggleEventHost + TransitionEventHost + UIEventHost + VisualViewportHost + WindowHost + XMLHttpRequestEventTargetHost + AttrHost + CSSConditionRuleHost + CSSLayerBlockRuleHost + CSSStartingStyleRuleHost + CSSStyleRuleHost + CharacterDataHost + CompositionEventHost + DocumentHost + DocumentFragmentHost + DocumentTypeHost + ElementHost + FocusEventHost + InputEventHost + KeyboardEventHost + MouseEventHost + RangeHost + XMLHttpRequestHost + XMLHttpRequestUploadHost + CSSContainerRuleHost + CSSMediaRuleHost + CSSSupportsRuleHost + CommentHost + HTMLElementHost + MathMLElementHost + PointerEventHost + ProcessingInstructionHost + SVGElementHost + ShadowRootHost + TextHost + WheelEventHost + XMLDocumentHost + CDATASectionHost + HTMLAnchorElementHost + HTMLAreaElementHost + HTMLBRElementHost + HTMLBaseElementHost + HTMLBodyElementHost + HTMLButtonElementHost + HTMLCanvasElementHost + HTMLDListElementHost + HTMLDataElementHost + HTMLDataListElementHost + HTMLDetailsElementHost + HTMLDialogElementHost + HTMLDirectoryElementHost + HTMLDivElementHost + HTMLEmbedElementHost + HTMLFieldSetElementHost + HTMLFontElementHost + HTMLFormElementHost + HTMLHRElementHost + HTMLHeadElementHost + HTMLHeadingElementHost + HTMLHtmlElementHost + HTMLIFrameElementHost + HTMLImageElementHost + HTMLInputElementHost + HTMLLIElementHost + HTMLLabelElementHost + HTMLLegendElementHost + HTMLLinkElementHost + HTMLMapElementHost + HTMLMediaElementHost + HTMLMenuElementHost + HTMLMetaElementHost + HTMLMeterElementHost + HTMLModElementHost + HTMLOListElementHost + HTMLObjectElementHost + HTMLOptGroupElementHost + HTMLOptionElementHost + HTMLOutputElementHost + HTMLParagraphElementHost + HTMLParamElementHost + HTMLPictureElementHost + HTMLPreElementHost + HTMLProgressElementHost + HTMLQuoteElementHost + HTMLScriptElementHost + HTMLSelectElementHost + HTMLSlotElementHost + HTMLSourceElementHost + HTMLSpanElementHost + HTMLStyleElementHost + HTMLTableCaptionElementHost + HTMLTableCellElementHost + HTMLTableColElementHost + HTMLTableElementHost + HTMLTableRowElementHost + HTMLTableSectionElementHost + HTMLTemplateElementHost + HTMLTextAreaElementHost + HTMLTimeElementHost + HTMLTitleElementHost + HTMLUListElementHost + HTMLUnknownElementHost + SVGGraphicsElementHost + HTMLAudioElementHost + HTMLVideoElementHost + SVGDefsElementHost + SVGGElementHost + SVGGeometryElementHost + SVGImageElementHost + SVGSVGElementHost + SVGTSpanElementHost + SVGTextElementHost + SVGUseElementHost + SVGCircleElementHost + SVGEllipseElementHost + SVGLineElementHost + SVGPathElementHost + SVGPolygonElementHost + SVGPolylineElementHost + SVGRectElementHost + AudioHost + ImageHost + OptionHost + Sized + 'static {
     /// The most derived interface of the object `index`/`generation`, when it
     /// is more specific than the static type of the place it was returned
     /// from (a `Node` that is an `Element`). It must name `static_interface`
@@ -2136,6 +2137,7 @@ pub trait ScriptHost: AbortControllerHost + AbstractRangeHost + AnimationEffectH
     fn dommatrix_multiplyself(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<DOMMatrix>, other: JsValue) -> JsResult<JsValue>;
     fn dommatrix_premultiplyself(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<DOMMatrix>, other: JsValue) -> JsResult<JsValue>;
     fn dompoint_frompoint(ctx: &mut Context, host: &Rc<RefCell<Self>>, other: JsValue) -> JsResult<JsValue>;
+    fn eventsource_construct(ctx: &mut Context, host: &Rc<RefCell<Self>>, url: USVString, event_source_init_dict: EventSourceInit) -> JsResult<rt::Handle<EventSource>>;
     fn filereader_get_result(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<FileReader>) -> JsResult<::std::option::Option<DomStringOrArrayBuffer>>;
     fn filereader_get_error(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<FileReader>) -> JsResult<JsValue>;
     fn filereader_readasarraybuffer(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<FileReader>, blob: rt::Handle<Blob>) -> JsResult<()>;
@@ -3117,6 +3119,14 @@ fn dict_clipboardeventinit<H: ScriptHost>(ctx: &mut Context, v: &JsValue) -> JsR
 fn members_clipboardeventinit(d: ClipboardEventInit, out: &mut ::std::vec::Vec<(&'static str, rt::ScriptValue)>) {
     members_eventinit(d.parent, out);
     let x = d.clipboard_data; out.push(("clipboardData", match x { None => rt::ScriptValue::Null, Some(y) => rt::ScriptValue::Platform(y.index(), y.generation(), DataTransfer::NAME) }));
+}
+#[allow(dead_code)]
+fn dict_eventsourceinit<H: ScriptHost>(ctx: &mut Context, v: &JsValue) -> JsResult<EventSourceInit> {
+    must_be_dictionary(v)?;
+    let m0 = { let m = member(ctx, v, "withCredentials")?; if m.is_undefined() { false } else { (&m).to_boolean() } };
+    Ok(EventSourceInit {
+        with_credentials: m0,
+    })
 }
 #[allow(dead_code)]
 fn dict_pointereventinit<H: ScriptHost>(ctx: &mut Context, v: &JsValue) -> JsResult<PointerEventInit> {
@@ -11629,6 +11639,46 @@ fn errorevent_get_error<H: ScriptHost>(this: &JsValue, _: &[JsValue], ctx: &mut 
     let this = this_handle::<H, Event>(ctx, this, ErrorEvent::NAME)?;
     let v = with_host::<H, _>(ctx, |h| h.event_member(this, "error"))?;
     platform_value::<H>(ctx, v.unwrap_or_else(|| rt::ScriptValue::Undefined))
+}
+fn eventsource_construct<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    must_be_new(this)?;
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_string(v, ctx, false)? };
+    let a1 = match args.get(1) { Some(v) if !v.is_undefined() => dict_eventsourceinit::<H>(ctx, v)?, _ => ::std::default::Default::default() };
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::eventsource_construct(ctx, &host, a0, a1)?;
+    let r = wrap::<H, _>(ctx, EventSource::NAME, r)?;
+    subclass(ctx, this, &r)?;
+    Ok(r)
+}
+fn eventsource_get_url<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, EventSource>(ctx, this, EventSource::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as EventSourceHost>::url(h, this))?;
+    let r = JsValue::from(JsString::from(r.as_str()));
+    Ok(r)
+}
+fn eventsource_get_withcredentials<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, EventSource>(ctx, this, EventSource::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as EventSourceHost>::with_credentials(h, this))?;
+    let r = JsValue::from(r);
+    Ok(r)
+}
+fn eventsource_get_readystate<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, EventSource>(ctx, this, EventSource::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as EventSourceHost>::ready_state(h, this))?;
+    let r = JsValue::from(r as f64);
+    Ok(r)
+}
+fn eventsource_close<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, EventSource>(ctx, this, EventSource::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as EventSourceHost>::close(h, this))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
 }
 fn file_construct<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     must_be_new(this)?;
@@ -21874,6 +21924,25 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     def_accessor(ctx, &o_errorevent, "colno", Some(native(errorevent_get_colno::<H>)), None)?;
     def_accessor(ctx, &o_errorevent, "error", Some(native(errorevent_get_error::<H>)), None)?;
     ctx.register_global_property(js_string!("ErrorEvent"), o_errorevent_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
+    // EventSource
+    let o_eventsource = make_proto(ctx, "EventSource", protos.get("EventTarget").cloned())?;
+    let o_eventsource_ctor = make_constructor(ctx, "EventSource", eventsource_construct::<H>, 1, &o_eventsource, ctors.get("EventTarget").cloned())?;
+    protos.insert(EventSource::NAME, o_eventsource.clone());
+    ctors.insert(EventSource::NAME, o_eventsource_ctor.clone());
+    def_const(ctx, &o_eventsource_ctor, "CONNECTING", JsValue::from(0_f64))?;
+    def_const(ctx, &o_eventsource, "CONNECTING", JsValue::from(0_f64))?;
+    def_const(ctx, &o_eventsource_ctor, "OPEN", JsValue::from(1_f64))?;
+    def_const(ctx, &o_eventsource, "OPEN", JsValue::from(1_f64))?;
+    def_const(ctx, &o_eventsource_ctor, "CLOSED", JsValue::from(2_f64))?;
+    def_const(ctx, &o_eventsource, "CLOSED", JsValue::from(2_f64))?;
+    def_accessor(ctx, &o_eventsource, "url", Some(native(eventsource_get_url::<H>)), None)?;
+    def_accessor(ctx, &o_eventsource, "withCredentials", Some(native(eventsource_get_withcredentials::<H>)), None)?;
+    def_accessor(ctx, &o_eventsource, "readyState", Some(native(eventsource_get_readystate::<H>)), None)?;
+    def_handler::<H>(ctx, &o_eventsource, EventSource::NAME, "onopen", "open")?;
+    def_handler::<H>(ctx, &o_eventsource, EventSource::NAME, "onmessage", "message")?;
+    def_handler::<H>(ctx, &o_eventsource, EventSource::NAME, "onerror", "error")?;
+    def_method(ctx, &o_eventsource, "close", eventsource_close::<H>, 0)?;
+    ctx.register_global_property(js_string!("EventSource"), o_eventsource_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
     // File
     let o_file = make_proto(ctx, "File", protos.get("Blob").cloned())?;
     let o_file_ctor = make_constructor(ctx, "File", file_construct::<H>, 2, &o_file, ctors.get("Blob").cloned())?;

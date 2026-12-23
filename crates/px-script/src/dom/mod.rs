@@ -31,6 +31,7 @@ mod custom;
 mod document;
 mod element;
 pub(crate) mod events;
+mod feed;
 mod fetch;
 mod fonts;
 mod form_data;
@@ -1018,7 +1019,9 @@ impl ScriptHost for Page {
                 self.events.forget(x.upload);
                 self.things.remove(x.upload);
             }
-            Some(Thing::Reader(_) | Thing::Playing(_)) => self.events.forget((index, g)),
+            Some(Thing::Reader(_) | Thing::Playing(_) | Thing::Feed(_)) => {
+                self.events.forget((index, g))
+            }
             Some(Thing::Css(part)) => self.let_go_of_part(part),
             _ => {}
         }
@@ -3089,6 +3092,15 @@ impl ScriptHost for Page {
         this: H<host::Response>,
     ) -> JsResult<H<host::Response>> {
         fetch::cloned(ctx, page, this)
+    }
+
+    fn eventsource_construct(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        address: String,
+        init: host::EventSourceInit,
+    ) -> JsResult<H<host::EventSource>> {
+        feed::construct(ctx, page, &address, &init)
     }
 
     fn response_construct(

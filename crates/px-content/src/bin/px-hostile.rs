@@ -108,6 +108,7 @@ fn act<R: std::io::Read, W: std::io::Write>(
                     integrity: ShortText::truncated(String::new()),
                     watched: false,
                     cache: FetchCache::OnlyIfCached,
+                    live: true,
                 })),
             })?;
             c.send(&FromPage::Keep {

@@ -219,6 +219,8 @@ pub struct Load {
     stopped: bool,
     next: u32,
     waiting: BTreeMap<NeedId, Waiting>,
+    /// What scripts asked for and have the beginning of.
+    going_on: BTreeMap<NeedId, u32>,
     plan: Plan,
     /// The document, until it is known whether scripts are to run in it.
     ahead: Option<Document>,
@@ -390,6 +392,7 @@ fn need_of(asked: Asked) -> Option<Fetch> {
         policy: ShortText::truncated(asked.policy.map_or("", |p| p.as_str()).to_owned()),
         integrity: ShortText::new(asked.integrity).ok()?,
         watched: asked.watched,
+        live: asked.live,
         cache: match asked.cache {
             Cached::Default => FetchCache::Default,
             Cached::NoStore => FetchCache::NoStore,
@@ -416,6 +419,7 @@ fn answer_of(head: Head, body: Vec<u8>) -> Answer {
         redirected: head.redirected,
         headers: head.headers.headers(),
         body,
+        goes_on: false,
     }
 }
 
@@ -452,6 +456,7 @@ impl Load {
             stopped: false,
             next: 0,
             waiting: BTreeMap::new(),
+            going_on: BTreeMap::new(),
             plan: Plan::default(),
             ahead: None,
             below: Vec::new(),
@@ -509,6 +514,14 @@ impl Load {
 
     /// More of something it asked for.
     pub(crate) fn part(&mut self, id: NeedId, bytes: &[u8], last: bool, cx: &mut Around<'_>) {
+        if let Some(asked) = self.going_on.get(&id).copied() {
+            if last {
+                self.going_on.remove(&id);
+            }
+            let bytes = bytes.to_vec();
+            cx.script(|h| h.more(asked, Some(bytes), last));
+            return;
+        }
         // What nobody waits for any more is late.
         let Some(w) = self.waiting.get_mut(&id) else {
             return;
@@ -526,6 +539,10 @@ impl Load {
 
     /// Something it asked for is not to be had.
     pub(crate) fn missing(&mut self, id: NeedId, cx: &mut Around<'_>) {
+        if let Some(asked) = self.going_on.remove(&id) {
+            cx.script(|h| h.more(asked, None, true));
+            return;
+        }
         if let Some(w) = self.waiting.remove(&id) {
             self.take(w.what, None, w.since, cx);
             self.advance(cx);
@@ -1039,6 +1056,7 @@ impl Load {
                 redirected: false,
                 headers: vec![("content-type".to_owned(), d.essence.into_bytes())],
                 body: d.body,
+                goes_on: false,
             });
             cx.script(|h| h.answered(id, answer));
             return;
@@ -1055,16 +1073,27 @@ impl Load {
     pub(crate) fn forget(&mut self, id: u32, cx: &mut Around<'_>) {
         let is = |w: &Waiting| matches!(w.what, What::Data(d, _) if d == id);
         let need = self.waiting.iter().find(|(_, w)| is(w)).map(|(n, _)| *n);
-        if let Some(need) = need {
+        let on = || self.going_on.iter().find(|(_, d)| **d == id);
+        if let Some(need) = need.or_else(|| on().map(|(n, _)| *n)) {
             self.waiting.remove(&need);
+            self.going_on.remove(&need);
             let page = self.page;
             cx.out.push(FromPage::Forget { page, need });
         }
     }
 
     /// The beginning of what a script asked for.
-    pub(crate) fn head(&mut self, need: NeedId, head: Head) {
-        if let Some(w) = self.waiting.get_mut(&need)
+    pub(crate) fn head(&mut self, need: NeedId, head: Head, cx: &mut Around<'_>) {
+        if head.goes_on
+            && let Some(What::Data(id, _)) = self.waiting.get(&need).map(|w| &w.what)
+        {
+            let id = *id;
+            self.waiting.remove(&need);
+            self.going_on.insert(need, id);
+            let mut answer = answer_of(head, Vec::new());
+            answer.goes_on = true;
+            cx.script(|h| h.answered(id, Some(answer)));
+        } else if let Some(w) = self.waiting.get_mut(&need)
             && let What::Data(_, here) = &mut w.what
         {
             *here = Some(head);
@@ -1211,6 +1240,7 @@ impl Load {
         // Those who asked for these are gone.
         self.waiting
             .retain(|_, w| !matches!(w.what, What::Data(..) | What::Module(..)));
+        self.going_on.clear();
         self.start_reading(cx);
         self.stage = Stage::Reading;
         self.advance(cx);
