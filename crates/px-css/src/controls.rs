@@ -365,6 +365,35 @@ fn part(style: Option<&ComputedValues>, room: Au) -> Option<Part> {
     })
 }
 
+/// How large an element is drawn, in hundredths: what the page's zoom, the screen's scale and
+/// the CSS `zoom` around it come to. CSS lengths have it in them already; this is for ours.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Zoom(pub u32);
+
+impl Default for Zoom {
+    fn default() -> Self {
+        Self::ONE
+    }
+}
+
+impl Zoom {
+    pub const ONE: Self = Self(100);
+
+    #[must_use]
+    pub fn of(style: &ComputedValues) -> Self {
+        let zoom = (style.effective_zoom.value() * 100.0).round();
+        Self(zoom.clamp(1.0, 10_000.0) as u32)
+    }
+
+    /// `n` px at this size, in whole pixels: a line is never lost, and never blurred.
+    #[must_use]
+    pub fn px(self, n: i32) -> Au {
+        let long = i64::from(n) * i64::from(self.0) / 100;
+        let long = i32::try_from(long).unwrap_or(n);
+        Au::from_px(if n > 0 { long.max(1) } else { long })
+    }
+}
+
 /// What a control's text and its native parts are drawn with.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ControlStyle {
@@ -381,6 +410,7 @@ pub struct ControlStyle {
     /// Of a range, what the page draws itself.
     pub thumb: Option<Part>,
     pub track: Option<Part>,
+    pub zoom: Zoom,
 }
 
 /// The [`ControlStyle`] of an element that has been styled, `room` wide inside.
@@ -415,5 +445,6 @@ pub fn control_style(dom: Dom<'_>, id: NodeId, room: Au) -> Option<ControlStyle>
         visible: style.clone_visibility() == Visibility::Visible,
         thumb,
         track,
+        zoom: Zoom::of(&style),
     })
 }

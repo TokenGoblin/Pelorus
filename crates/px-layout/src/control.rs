@@ -17,13 +17,13 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 
 use app_units::Au;
+use px_css::controls::Zoom;
 use px_dom::NodeId;
 use px_dom::form::{Forms, Kind, Row, TextKind};
 use px_text::linebreak::{OverflowWrap, WhiteSpace};
 use style::properties::ComputedValues;
 use style::values::computed::{Appearance, Size};
 
-use crate::geom::px;
 use crate::prose::{Cell, caret_in, cells_of};
 use crate::replaced::Inputs;
 use crate::text::{Align, LineContent, LineRun, Prepared, TextStyle, font_of};
@@ -173,14 +173,17 @@ fn natural_size(natural: &Natural, style: &ComputedValues) -> (Au, Au) {
             let beside = if style.clone_appearance() == Appearance::None {
                 Au(0)
             } else {
-                px(*beside)
+                Zoom::of(style).px(*beside)
             };
             (
                 widest + beside,
                 t.line_height * i32::try_from(*rows).unwrap_or(1),
             )
         }
-        Natural::Fixed { w, h } => (px(*w), px(*h)),
+        Natural::Fixed { w, h } => {
+            let zoom = Zoom::of(style);
+            (zoom.px(*w), zoom.px(*h))
+        }
     }
 }
 

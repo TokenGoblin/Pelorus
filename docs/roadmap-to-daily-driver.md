@@ -63,7 +63,7 @@ owns the window and the user's files is the one thing not to do on the way.
 |---|---|---|
 | 16 | Signed updates and releases, Windows code signing (Phase 20; nothing ships before it) | M |
 | 17 | The MCP subsystem, off by default (Phase 21) | M |
-| 18 | Screen readers, input methods on Linux, high-DPI on Windows | L |
+| 18 | Screen readers, input methods on Linux. Screens that draw larger are done, without telling pages of it (ADR 071): photos are those for ordinary screens | L |
 | 19 | Dark mode, animation, transforms, the long tail of CSS | L |
 | 20 | The forty sites, fixed one at a time; then the thirty days | XL |
 

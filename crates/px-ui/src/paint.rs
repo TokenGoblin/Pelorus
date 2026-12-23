@@ -8,7 +8,7 @@
 //! rasterizer.
 //!
 //! **Scale.** Layout is in logical pixels; the painter multiplies by the
-//! chrome's integer scale (1, 2 or 3) and draws in physical pixels, `origin`
+//! chrome's [`Scale`] (1.25 or 2, say) and draws in physical pixels, `origin`
 //! included. Shape sizes, stroke widths, radii, font sizes and baselines are all
 //! computed at the physical size, so 2x is not a blown-up 1x: a 1 px hairline is
 //! 2 device pixels, text is shaped at 26 px and its baseline is placed from the
@@ -25,7 +25,7 @@ use crate::address::Emphasis;
 use crate::chrome::{Chrome, ControlDots, Stop};
 use crate::downloads::{DownloadAct, DownloadPart, DownloadState};
 use crate::find::FindPart;
-use crate::geom::{Point, Rect};
+use crate::geom::{Point, Rect, Scale, Size};
 use crate::layout::{self as lay, Layout};
 use crate::menu::{Menu, MenuItem};
 use crate::places::{PlacesPart, PlacesTab};
@@ -43,7 +43,9 @@ struct Painter<'a> {
     list: &'a mut DisplayList,
     /// Physical pixels.
     origin: Point,
-    s: i32,
+    s: Scale,
+    /// The window in logical and in physical pixels, which the edges of what fills it go by.
+    size: (Size, Size),
     c: Colors,
     shaper: &'a dyn TextShaper,
 }
@@ -51,11 +53,20 @@ struct Painter<'a> {
 impl Painter<'_> {
     /// A logical rectangle in physical pixels, origin applied.
     fn at(&self, r: Rect) -> Rect {
+        let at = self.s.rect(r);
+        let (whole, frame) = self.size;
+        let ends = |v: i32, whole: i32, end: i32, is: i32| if v == whole { is } else { end };
+        let right = ends(r.right(), whole.w, at.right(), frame.w);
+        let bottom = ends(r.bottom(), whole.h, at.bottom(), frame.h);
+        // A line is as thick wherever it is.
+        let thick = |logical: i32, there: i32| {
+            if logical == 1 { self.s.line(1) } else { there }
+        };
         Rect::new(
-            r.x * self.s + self.origin.x,
-            r.y * self.s + self.origin.y,
-            r.w * self.s,
-            r.h * self.s,
+            at.x + self.origin.x,
+            at.y + self.origin.y,
+            thick(r.w, right - at.x),
+            thick(r.h, bottom - at.y),
         )
     }
 
@@ -86,7 +97,7 @@ impl Painter<'_> {
     }
 
     fn stroke(&mut self, r: Rect, radius: i32, width: i32, col: Color) {
-        let st = Squircle::new(self.at(r), radius * self.s).stroke(width * self.s);
+        let st = Squircle::new(self.at(r), radius * self.s).stroke(self.s.line(width));
         fill(self.list, &st, col);
     }
 
@@ -116,7 +127,7 @@ impl Painter<'_> {
         let oy = cy8 * self.s + self.origin.y * SUB;
         let abs: Vec<(i32, i32)> = pts
             .iter()
-            .map(|(x, y)| (ox + x * self.s, oy + y * self.s))
+            .map(|&(x, y)| (ox + x * self.s, oy + y * self.s))
             .collect();
         fill(self.list, &Path::polyline(&abs, half8 * self.s), col);
     }
@@ -177,6 +188,7 @@ pub fn paint(
         list,
         origin,
         s: chrome.scale(),
+        size: (chrome.size(), chrome.physical_size()),
         c: theme.colors(),
         shaper,
     };
@@ -221,6 +233,7 @@ pub fn paint_panels(
         list,
         origin,
         s: chrome.scale(),
+        size: (chrome.size(), chrome.physical_size()),
         c: theme.colors(),
         shaper,
     };
@@ -296,11 +309,19 @@ fn paint_find(p: &mut Painter, chrome: &Chrome) {
         text::push(p.list, &shaped, left, base + p.origin.y, rgb(c.text, 255));
     }
     if let Some((a, b)) = find.edit().preedit_range() {
-        let r = Rect::new(left + x_of(a), iy + ih - k, x_of(b) - x_of(a), k);
+        let r = Rect::new(
+            left + x_of(a),
+            iy + ih - k.line(1),
+            x_of(b) - x_of(a),
+            k.line(1),
+        );
         p.rect_px(r, rgb(c.text, 255));
     }
     if find.is_focused() && find.edit().selection().is_none() {
-        p.rect_px(Rect::new(left + x_of(caret), iy, k, ih), rgb(c.text, 255));
+        p.rect_px(
+            Rect::new(left + x_of(caret), iy, k.line(1), ih),
+            rgb(c.text, 255),
+        );
     }
     p.pop();
     if let Some(f) = find.found() {
@@ -622,8 +643,8 @@ pub fn paint_preview(
     margin: Point,
 ) -> (DisplayList, crate::geom::Size) {
     let k = chrome.scale();
-    let size = chrome.size();
-    let canvas = crate::geom::Size::new((size.w + 2 * margin.x) * k, (size.h + 2 * margin.y) * k);
+    let frame = chrome.physical_size();
+    let canvas = Size::new(frame.w + 2 * margin.x * k, frame.h + 2 * margin.y * k);
     let mut list = DisplayList::new();
     let c = theme.colors();
     list.push(Item::FillRect {
@@ -635,7 +656,7 @@ pub fn paint_preview(
         },
         color: rgb(c.surfaces.backdrop, 255),
     });
-    let win = Rect::new(margin.x * k, margin.y * k, size.w * k, size.h * k);
+    let win = Rect::new(margin.x * k, margin.y * k, frame.w, frame.h);
     let radius = chrome.config().window_radius * k;
     let peak = u32::from(c.surfaces.shadow_alpha);
     // Two layers: a wide, low key shadow that falls away from the window, and
@@ -915,12 +936,12 @@ fn paint_address(p: &mut Painter, chrome: &Chrome, layout: &Layout) {
         if let Some((a0, a1)) = a.preedit_range() {
             let (x0, x1) = (x_of(a0), x_of(a1));
             p.rect_px(
-                Rect::new(x0, (f.y + f.h - 9) * k + p.origin.y, x1 - x0, k),
+                Rect::new(x0, (f.y + f.h - 9) * k + p.origin.y, x1 - x0, k.line(1)),
                 rgb(c.text, 255),
             );
         }
         if chrome.window_focused() {
-            p.rect_px(Rect::new(x_of(caret), iy, k, ih), rgb(c.text, 255));
+            p.rect_px(Rect::new(x_of(caret), iy, k.line(1), ih), rgb(c.text, 255));
         }
     } else if a.display().is_empty() {
         p.text(
@@ -965,7 +986,7 @@ mod tests {
 
     fn chrome(scale: u32) -> Chrome {
         let mut c = Chrome::new(PlatformConfig::desktop(), Size::new(920, 568));
-        c.set_scale(scale);
+        c.set_scale(Scale::from_dpi(scale * 96));
         c.set_tabs(vec![Tab::new(TabId(1), "One", false)], Some(TabId(1)));
         c
     }
@@ -980,7 +1001,8 @@ mod tests {
             let p = Painter {
                 list: &mut list,
                 origin: Point::default(),
-                s: k,
+                s: Scale::from_dpi(96 * k as u32),
+                size: Default::default(),
                 c: Theme::Dark.colors(),
                 shaper: &Mono,
             };
@@ -1015,6 +1037,34 @@ mod tests {
                 assert_eq!(canvas.pixel(x, y0 + dy), Some(want), "scale {k} row {dy}");
             }
             assert_ne!(canvas.pixel(x, y0 + k), Some(want));
+        }
+    }
+
+    /// A screen between two whole scales: what is straight is as sharp, and the window goes
+    /// to its last pixel.
+    #[test]
+    fn lines_are_whole_pixels_at_every_scale() {
+        for (dpi, thick) in [(120, 1), (144, 1), (168, 1), (216, 2)] {
+            let mut c = chrome(1);
+            let k = Scale::from_dpi(dpi);
+            let frame = Size::new(920 * k + 1, 568 * k - 1);
+            c.fit(k, frame);
+            let mut list = DisplayList::new();
+            paint(&c, &Mono, Theme::Dark, Point::default(), &mut list);
+            let canvas = px_paint::rasterize(&list, frame.w as u32, frame.h as u32).unwrap();
+            let hair = Theme::Dark.colors().surfaces.hairline;
+            let hair = Some([hair.0, hair.1, hair.2, 255]);
+            let x = (600 * k) as u32;
+            let y = ((lay::CHROME_H - 1) * k) as u32;
+            for dy in 0..thick {
+                assert_eq!(canvas.pixel(x, y + dy), hair, "{dpi} row {dy}");
+            }
+            assert_ne!(canvas.pixel(x, y - 1), hair);
+            assert_ne!(canvas.pixel(x, y + thick), hair);
+            // The line round the window is at its very edges.
+            let (right, bottom) = (frame.w as u32 - 1, frame.h as u32 - 1);
+            assert_eq!(canvas.pixel(right, bottom / 2), hair, "{dpi}");
+            assert_eq!(canvas.pixel(x, bottom), hair, "{dpi}");
         }
     }
 

@@ -179,8 +179,8 @@ pub enum Event {
     WindowFocus(bool),
     /// Client area resized, logical pixels.
     Resize(Size),
-    /// The display's integer scale factor changed (1, 2 or 3; others are
-    /// clamped). Every other event stays in logical pixels.
+    /// The dots per inch that the reader has set the screen to have changed (96 is one
+    /// logical pixel to one of the screen). Every other event stays in logical pixels.
     Scale(u32),
     /// Wheel or touchpad scroll.
     Wheel(WheelEvent),

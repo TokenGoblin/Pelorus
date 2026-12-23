@@ -20,6 +20,7 @@
 
 use std::collections::BTreeMap;
 
+use px_css::controls::Zoom;
 use px_dom::NodeId;
 use px_layout::fragment::FragmentId;
 use px_layout::geom::{Au, LogicalSize, px};
@@ -130,12 +131,16 @@ pub struct Scene {
     turns: Vec<Turned>,
     /// The turned box that what is added is in.
     inner: Option<usize>,
+    /// How large scrollbars are.
+    zoom: Zoom,
 }
 
 impl Scene {
-    pub(crate) fn new(scroll: ScrollTree) -> Self {
+    pub(crate) fn new(scroll: ScrollTree, zoom: u32) -> Self {
         Self {
             scroll,
+            // Those of a page made small are as easy to take hold of as ever.
+            zoom: Zoom(zoom.clamp(100, 400)),
             ..Self::default()
         }
     }
@@ -442,6 +447,7 @@ impl Scene {
     #[must_use]
     pub fn bars(&self, positions: &Positions, viewport: LogicalSize) -> Vec<Bar> {
         let offsets = self.scroll.offsets(positions, viewport);
+        let k = |n| self.zoom.px(n);
         let mut out = Vec::new();
         let mut add = |space: SpaceId, port: Rect| {
             let limit = self.scroll.limit(space, viewport);
@@ -450,11 +456,11 @@ impl Scene {
             let show = (hand.0 && limit.0 > 0, hand.1 && limit.1 > 0);
             // Where both show, neither reaches into the corner.
             let corner = if show.0 && show.1 {
-                px(BAR + BAR_GAP)
+                k(BAR + BAR_GAP)
             } else {
                 Au(0)
             };
-            let (thick, gap) = (px(BAR), px(BAR_GAP));
+            let (thick, gap) = (k(BAR), k(BAR_GAP));
             for vertical in [true, false] {
                 let ((shown, limit, at), length) = if vertical {
                     ((show.1, limit.1, at.1), port.height)
@@ -462,13 +468,13 @@ impl Scene {
                     ((show.0, limit.0, at.0), port.width)
                 };
                 let length = length - corner - gap - gap;
-                if !shown || length < px(BAR_MIN) || port.width < px(16) || port.height < px(16) {
+                if !shown || length < k(BAR_MIN) || port.width < k(16) || port.height < k(16) {
                     continue;
                 }
                 let whole = i64::from(length.0) + i64::from(limit) * i64::from(px(1).0);
                 let size = i64::from(length.0) * i64::from(length.0) / whole.max(1);
                 let size = Au(i32::try_from(size).unwrap_or(length.0))
-                    .max(px(BAR_MIN))
+                    .max(k(BAR_MIN))
                     .min(length);
                 let travel = length - size;
                 let start = i64::from(travel.0) * i64::from(at) / i64::from(limit.max(1));
@@ -547,7 +553,7 @@ impl Scene {
         let on = |b: &&Bar| {
             // Wider than it looks: nobody aims at six pixels, and a frameless window
             // keeps the outermost ones for resizing.
-            let (inner, outer) = (px(BAR_REACH), px(BAR_GAP));
+            let (inner, outer) = (self.zoom.px(BAR_REACH), self.zoom.px(BAR_GAP));
             let t = b.thumb;
             let (dx, dy) = if b.vertical {
                 (inner, Au(0))
@@ -577,7 +583,7 @@ impl Scene {
 }
 
 fn thumb_item(rect: Rect) -> Item {
-    let r = Au(px(BAR).0 / 2);
+    let r = rect.width.min(rect.height) / 2;
     Item::FillRoundedRect {
         shape: RoundedRect::new(
             rect,

@@ -40,6 +40,7 @@ fn key_of(k: Key) -> WireKey {
 
 impl Shell {
     pub fn handle(&mut self, window: &mut dyn PlatformWindow, ev: Event) {
+        self.fit(window);
         self.input(window, &ev);
         self.turn();
         self.run_errands(window);
@@ -101,10 +102,15 @@ impl Shell {
         self.pages.tell(ToPage::Input { page, input });
     }
 
+    /// Where in the page area a point of the window is.
+    fn in_view(&self, at: Point) -> (i32, i32) {
+        let (v, at) = (self.view(), self.chrome.scale().point(at));
+        (at.x - v.x, at.y - v.y)
+    }
+
     pub(super) fn tell_pointer(&mut self, doc: DocId, kind: Pointer, at: Point, mods: Modifiers) {
-        let v = self.view();
-        let corner = self.corner_of(doc);
-        let at = (at.x - v.x - corner.0, at.y - v.y - corner.1);
+        let (at, corner) = (self.in_view(at), self.corner_of(doc));
+        let at = (at.0 - corner.0, at.1 - corner.1);
         self.tell_input(doc, Input::Pointer(kind, at, mods_of(mods)));
     }
 
@@ -138,7 +144,6 @@ impl Shell {
                 self.tell_input(doc, Input::Compose(text));
             }
             Event::Wheel(w) => {
-                let v = self.view();
                 if w.mods.primary(self.chrome.config().primary) {
                     if w.dy != 0 {
                         self.change_zoom(if w.dy < 0 {
@@ -149,11 +154,11 @@ impl Shell {
                     }
                     return;
                 }
-                let at = (w.pos.x - v.x, w.pos.y - v.y);
+                let (at, scale) = (self.in_view(w.pos), self.chrome.scale());
                 let mods = mods_of(w.mods);
                 self.wheel_at = Some((at, mods));
                 let (doc, at) = self.page_at(top, at);
-                self.turn_wheel(doc, at, (w.dx, w.dy), mods);
+                self.turn_wheel(doc, at, (w.dx * scale, w.dy * scale), mods);
             }
             Event::Pointer(p) => {
                 let inside = p.kind != PointerKind::Leave && self.chrome.is_page_point(p.pos);
@@ -161,8 +166,7 @@ impl Shell {
                     self.is_over(None, p.pos);
                     return;
                 }
-                let v = self.view();
-                let (doc, _) = self.page_at(top, (p.pos.x - v.x, p.pos.y - v.y));
+                let (doc, _) = self.page_at(top, self.in_view(p.pos));
                 self.is_over(Some(doc), p.pos);
                 match p.kind {
                     PointerKind::Move => {
