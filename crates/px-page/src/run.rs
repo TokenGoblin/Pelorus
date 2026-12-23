@@ -222,6 +222,36 @@ impl Live {
             .boxed(&laid.engine.style, node, &self.scroll, view, laid.zoom)
     }
 
+    /// From where to where an element is, down from the top of what is seen of the page.
+    /// One that takes up no room itself, as a picture that is not there yet, is where what
+    /// is before it ends, or where what is around it begins. `None` for what is not shown.
+    pub(crate) fn stands_at(&self, node: NodeId) -> Option<(f64, f64)> {
+        let laid = self.laid.as_ref()?;
+        let kept = laid.kept.as_ref()?;
+        let link = |n: NodeId, up: bool| {
+            let n = kept.arena.get(n)?;
+            if up { n.parent() } else { n.prev_sibling() }
+        };
+        let place = |n: NodeId| {
+            let [_, y, _, high] = self.boxed(n)?.border;
+            Some((y, y + high))
+        };
+        for (i, n) in std::iter::successors(Some(node), |n| link(*n, true)).enumerate() {
+            if let Some((top, bottom)) = place(n) {
+                return Some((top, if i == 0 { bottom } else { top }));
+            }
+            let style = &laid.engine.style;
+            if style.computed(&kept.arena, &kept.root, n, "display") == "none" {
+                return None;
+            }
+            let mut before = std::iter::successors(link(n, false), |n| link(*n, false));
+            if let Some((_, end)) = before.find_map(place) {
+                return Some((end, end));
+            }
+        }
+        None
+    }
+
     fn held(&mut self, node: NodeId, what: Holds) -> Option<Held> {
         let filling = self.controls()?;
         let c = filling.forms().get(node)?;
@@ -480,7 +510,7 @@ impl Outside for Around {
             let arena = p.doc.as_ref()?.arena.borrow();
             let all = crate::images::candidates(&arena, node, wide).into_iter();
             all.filter_map(|raw| p.res.images.get(&p.res.key(&raw)?))
-                .map(|i| (i.width, i.height))
+                .map(|i| i.natural)
                 .next()
         })
     }

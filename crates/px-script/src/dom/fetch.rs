@@ -65,6 +65,20 @@ pub struct Asked {
     /// The page is told how much of the body has gone, so another site is asked first
     /// whether it may send it.
     pub watched: bool,
+    /// Whether what the site was answered before will do.
+    pub cache: Cached,
+}
+
+/// Fetch's "cache mode".
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Cached {
+    #[default]
+    Default,
+    NoStore,
+    Reload,
+    NoCache,
+    ForceCache,
+    OnlyIfCached,
 }
 
 /// How much of an answer a page may see.
@@ -527,6 +541,14 @@ impl Request {
             },
             integrity: self.integrity.clone(),
             watched: false,
+            cache: match self.cache {
+                host::RequestCache::Default => Cached::Default,
+                host::RequestCache::NoStore => Cached::NoStore,
+                host::RequestCache::Reload => Cached::Reload,
+                host::RequestCache::NoCache => Cached::NoCache,
+                host::RequestCache::ForceCache => Cached::ForceCache,
+                host::RequestCache::OnlyIfCached => Cached::OnlyIfCached,
+            },
         }
     }
 }
@@ -587,10 +609,6 @@ pub(crate) fn begin(
     let stopped = page.borrow().stopped_by(request.signal);
     if let Some(reason) = stopped {
         return Err(JsError::from_opaque(boa::script_value(ctx, reason)?));
-    }
-    if request.cache == host::RequestCache::OnlyIfCached {
-        // There is no cache for it to be in.
-        return Err(failed());
     }
     let (promise, f) = JsPromise::new_pending(ctx);
     let resolve = boa::keep(ctx, &f.resolve.into())?;

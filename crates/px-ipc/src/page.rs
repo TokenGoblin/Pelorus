@@ -709,6 +709,18 @@ pub enum FetchRedirect {
     Manual,
 }
 
+/// Whether what the site was answered before will do.
+#[derive(Serialize, Deserialize, Copy, Clone, Debug, PartialEq, Eq)]
+#[allow(missing_docs)]
+pub enum FetchCache {
+    Default,
+    NoStore,
+    Reload,
+    NoCache,
+    ForceCache,
+    OnlyIfCached,
+}
+
 /// Where a request says it comes from. The other side has the last word.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 pub enum FetchReferrer {
@@ -746,6 +758,8 @@ pub struct Fetch {
     /// The script is told how the sending goes, which a site of its own may let it know
     /// only when it says so first.
     pub watched: bool,
+    /// Whether an answer from before will do.
+    pub cache: FetchCache,
 }
 
 /// What a script that is fetched is to be.
@@ -1270,6 +1284,7 @@ mod tests {
                 policy: short.clone(),
                 integrity: short,
                 watched: true,
+                cache: FetchCache::NoCache,
             })),
         };
         let frame = encode_frame(&fetch).unwrap();

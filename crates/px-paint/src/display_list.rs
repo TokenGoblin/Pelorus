@@ -337,6 +337,8 @@ impl std::error::Error for ListError {}
 pub struct ImageData {
     pub width: u32,
     pub height: u32,
+    /// The size it has in a page, which is more where there were too many pixels to keep.
+    pub natural: (u32, u32),
     pub rgba: Vec<u8>,
 }
 
@@ -405,7 +407,7 @@ pub struct GradientFill {
 pub const MAX_GRADIENTS: usize = 4096;
 
 /// Most distinct images one list may carry.
-pub const MAX_IMAGES: usize = 1024;
+pub const MAX_IMAGES: usize = 4096;
 
 /// One paint operation. `Copy`, so a list never owns another list and dropping or
 /// walking one cannot recurse over nesting depth.

@@ -35,10 +35,16 @@ pub(crate) struct Sheets {
     adopted: HashMap<NodeId, Vec<u32>>,
 }
 
+/// An element that holds a stylesheet. One in an `<svg>` is for the whole page too.
+fn is_style(node: &px_dom::Node) -> bool {
+    let svg = |q: &px_dom::QualName| &*q.ns == "http://www.w3.org/2000/svg" && &*q.local == "style";
+    node.is_html("style") || node.element_name().is_some_and(svg)
+}
+
 /// The sheet of an element, as it is in the page or came from its address.
 pub(crate) fn sheet_of(res: &Resources, arena: &Arena, id: NodeId) -> Option<SheetText> {
     let node = arena.get(id)?;
-    if node.is_html("style") {
+    if is_style(node) {
         return Some(SheetText {
             css: inline_style(res, arena, id)?,
             base: res.sheet_base(),
@@ -65,7 +71,7 @@ pub(crate) fn sheets_in(res: &Resources, arena: &Arena, root: NodeId) -> Vec<Nod
         let Some(node) = arena.get(*id) else {
             return false;
         };
-        if node.is_html("style") {
+        if is_style(node) {
             return inline_style(res, arena, *id).is_some();
         }
         let key = Some(node).filter(|n| n.is_html("link"));

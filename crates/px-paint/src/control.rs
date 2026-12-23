@@ -256,6 +256,7 @@ fn mark(list: &mut DisplayList, path: &'static str, rect: Rect, c: Color) {
                 Some(Arc::new(ImageData {
                     width: img.width,
                     height: img.height,
+                    natural: (img.width, img.height),
                     rgba: img.rgba,
                 }))
             })

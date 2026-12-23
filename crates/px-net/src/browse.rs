@@ -10,8 +10,9 @@
 //! # State
 //!
 //! A [`WebSession`] lives as long as the window. It holds what loads leave for
-//! each other: the cookie jar and the open connections, both filed by partition, so
-//! a site finds its own cookies on the next page and no site finds another's. All
+//! each other: the cookie jar, the open connections and what was fetched before, all
+//! filed by partition, so a site finds its own on the next page and no site finds
+//! another's. All
 //! of it is in memory and gone when the browser closes. A [`Loader`] is one page
 //! load over that session; its subresource methods take `&self`, so several can be
 //! fetched at once.
@@ -31,6 +32,7 @@ use px_websec::mixed::ContextNode;
 use px_websec::origin::{Origin as WOrigin, Url as WUrl};
 use px_websec::referrer::ReferrerPolicy;
 
+pub use crate::cache::CacheMode;
 use crate::data_url::{self, DataUrl};
 use crate::fetch::FetchError;
 use px_block::known::Known;
@@ -189,6 +191,7 @@ impl LoadError {
                 FetchError::Save(e) => format!("The file could not be saved ({e})."),
                 FetchError::BadRequest(_) => "The address could not be turned into a request."
                     .to_string(),
+                FetchError::NotHere => "It is not here.".to_string(),
                 FetchError::TooNear => {
                     "This goes to a device on your own network, and a website may not send it anything. You can open its address yourself."
                         .to_string()
@@ -383,6 +386,9 @@ pub struct Ask {
     /// Who may take the answer to save it. One that is taken comes back with no body and
     /// [`Document::taken`].
     pub taker: Option<Arc<dyn Taker>>,
+    /// The reader wants it as it is now: the server is asked, however good what is here
+    /// already may be.
+    pub anew: bool,
 }
 
 impl Ask {
@@ -560,6 +566,7 @@ pub struct ScriptFetch<'a> {
     pub integrity: &'a str,
     /// The script is told how the sending goes, so another site is asked first.
     pub watched: bool,
+    pub cache: CacheMode,
 }
 
 /// How much of an answer a script may see.
@@ -703,6 +710,9 @@ impl Loader<'_> {
             ));
         }
         ctx.taker.clone_from(&ask.taker);
+        if ask.anew {
+            ctx.cache = CacheMode::NoCache;
+        }
         let mut out = self.fetcher.fetch(&ctx, url);
         let Some(resp) = out.response.take() else {
             return Err(failure(out));
@@ -866,6 +876,7 @@ impl Loader<'_> {
         ctx.headers.clone_from(&ask.headers);
         ctx.body = ask.body.to_vec();
         ctx.use_cors_preflight = ask.watched;
+        ctx.cache = ask.cache;
         ctx.redirect = ask.redirect;
         ctx.integrity = (!ask.integrity.is_empty()).then(|| ask.integrity.to_string());
         ctx.cancel = Some(cancel.clone());

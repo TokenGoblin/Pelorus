@@ -1161,6 +1161,7 @@ impl View {
         let drawn = laid.render_with(&self.live.scroll, (w, h), filling, how, marks);
         let Ok((canvas, frames)) = drawn else { return };
         self.place_frames(frames, self.live.view());
+        self.fetch_what_is_near();
         let page = self.id;
         let row = canvas.width as usize * 4;
         let old = self

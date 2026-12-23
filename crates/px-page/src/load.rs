@@ -27,13 +27,13 @@ use px_css::font_face::{FontDisplay, FontFaceDecl, FontSource};
 use px_css::import::import_urls;
 use px_dom::{Arena, Node, NodeId, Pause, Reader};
 use px_ipc::page::{
-    Base, Fetch, FetchCredentials, FetchMode, FetchRedirect, FetchReferrer, FromPage, Head,
-    HeaderLines, Need, NeedId, Opening, PageId, Raw, ReadAs, Seen, ShortText, Shown, UrlText,
+    Base, Fetch, FetchCache, FetchCredentials, FetchMode, FetchRedirect, FetchReferrer, FromPage,
+    Head, HeaderLines, Need, NeedId, Opening, PageId, Raw, ReadAs, Seen, ShortText, Shown, UrlText,
     Within,
 };
 use px_layout::fontset::build_page_fonts;
 use px_script::{
-    Answer, AnswerKind, Asked, Fired, Host, Import, Redirect, Referrer, ScriptKind, Target,
+    Answer, AnswerKind, Asked, Cached, Fired, Host, Import, Redirect, Referrer, ScriptKind, Target,
     kind_of_script,
 };
 use px_websec::cors::{CredentialsMode, RequestMode};
@@ -62,7 +62,7 @@ pub const MAX_SCRIPT_BYTES: usize = 8 << 20;
 /// The longest page.
 pub const MAX_PAGE_BYTES: usize = 64 << 20;
 /// The most stylesheets of one page, imported ones included.
-pub const MAX_SHEETS: usize = 32;
+pub const MAX_SHEETS: usize = 512;
 /// The most scripts it may have fetched.
 pub const MAX_SCRIPTS: usize = 512;
 /// The most pictures its scripts may have fetched, beyond those it came with.
@@ -242,6 +242,8 @@ pub struct Load {
     whenever: Vec<Due>,
     // Pictures and fonts.
     pictures: HashSet<String>,
+    /// Those of them that the page does not wait for.
+    unhurried: HashSet<String>,
     /// Those there are none of.
     lost: HashSet<String>,
     /// Pictures that script made and put nowhere yet.
@@ -386,6 +388,14 @@ fn need_of(asked: Asked) -> Option<Fetch> {
         policy: ShortText::truncated(asked.policy.map_or("", |p| p.as_str()).to_owned()),
         integrity: ShortText::new(asked.integrity).ok()?,
         watched: asked.watched,
+        cache: match asked.cache {
+            Cached::Default => FetchCache::Default,
+            Cached::NoStore => FetchCache::NoStore,
+            Cached::Reload => FetchCache::Reload,
+            Cached::NoCache => FetchCache::NoCache,
+            Cached::ForceCache => FetchCache::ForceCache,
+            Cached::OnlyIfCached => FetchCache::OnlyIfCached,
+        },
     })
 }
 
@@ -452,6 +462,7 @@ impl Load {
             ordered: VecDeque::new(),
             whenever: Vec::new(),
             pictures: HashSet::new(),
+            unhurried: HashSet::new(),
             lost: HashSet::new(),
             loose: Vec::new(),
             told: HashMap::new(),
@@ -759,6 +770,8 @@ impl Load {
         )>,
         live: &mut Live,
     ) {
+        let room = images::room_for(self.pixels);
+        let picture = picture.map(|(image, vector)| (images::fit(image, room), vector));
         let picture = picture.filter(|(image, _)| {
             self.pixels = self.pixels.saturating_add(image.rgba.len());
             self.pixels <= images::MAX_TOTAL_BYTES
@@ -821,8 +834,11 @@ impl Load {
                     self.ask_for_sheets(cx);
                     let due = !self.whenever.is_empty() || !self.ordered.is_empty();
                     // What scripts wait for is nothing the page waits for.
-                    let waits =
-                        self.is_waiting(|w| !matches!(w, What::Data(..) | What::Module(..)));
+                    let waits = self.is_waiting(|w| match w {
+                        What::Data(..) | What::Module(..) => false,
+                        What::Picture(key) => !self.unhurried.contains(key),
+                        _ => true,
+                    });
                     let frames = cx.live.frames_old || cx.live.frames.are_awaited();
                     if due || waits || self.ask_for_fonts(cx) || frames && !self.stopped {
                         self.tell_of_pictures(cx);
@@ -1467,9 +1483,26 @@ impl Load {
         self.advance(cx);
     }
 
+    /// These could wait, and are nearly in sight now. Nothing waits for them.
+    pub(crate) fn fetch_near(&mut self, keys: Vec<String>, cx: &mut Around<'_>) {
+        for key in keys {
+            if self.stopped || self.pictures.len() >= images::MAX_IMAGES + MAX_LATER_PICTURES {
+                return;
+            }
+            if !self.pictures.contains(&key) {
+                self.unhurried.insert(key.clone());
+            }
+            self.fetch_picture(key, cx);
+        }
+    }
+
     /// A script gave a picture an address, wherever the picture is.
     pub(crate) fn picture_changed(&mut self, node: NodeId, cx: &mut Around<'_>) {
         self.told.remove(&node);
+        let lazy = |d: &Document| images::is_lazy(&d.arena.borrow(), node);
+        if cx.live.doc.as_ref().is_some_and(lazy) {
+            return;
+        }
         let Some(key) = key_of_picture(cx.live, node) else {
             return;
         };

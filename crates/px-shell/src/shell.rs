@@ -684,6 +684,7 @@ impl Shell {
                     entry.warned = false;
                     Some(Ask {
                         post: entry.post.clone(),
+                        anew: to == here,
                         ..Ask::for_url(url)
                     })
                 }

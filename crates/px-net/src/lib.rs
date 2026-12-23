@@ -20,6 +20,7 @@
 //! response-splitting bug.
 
 pub mod apart;
+pub mod cache;
 pub mod coding;
 pub mod cookie;
 pub mod disposition;

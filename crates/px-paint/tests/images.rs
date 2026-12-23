@@ -23,6 +23,7 @@ fn image(w: u32, h: u32, px_: &[[u8; 4]]) -> Arc<ImageData> {
     Arc::new(ImageData {
         width: w,
         height: h,
+        natural: (w, h),
         rgba: px_.iter().flatten().copied().collect(),
     })
 }
@@ -260,6 +261,7 @@ fn the_table_is_validated_and_deduplicated() {
     bad.images.push(Arc::new(ImageData {
         width: 2,
         height: 2,
+        natural: (2, 2),
         rgba: vec![0; 3],
     }));
     assert_eq!(bad.validate(), Err(ListError::BadImage));
@@ -590,6 +592,7 @@ fn svg_page(svg: &str, css: &str, w: u32, h: u32) -> (DisplayList, Canvas) {
         Arc::new(ImageData {
             width: raster.width,
             height: raster.height,
+            natural: (raster.width, raster.height),
             rgba: raster.rgba,
         }),
     );

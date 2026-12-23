@@ -145,6 +145,7 @@ fn picture_with_vector(
         std::sync::Arc::new(px_paint::ImageData {
             width: img.width,
             height: img.height,
+            natural: (img.width, img.height),
             rgba: img.rgba,
         }),
         vector,
@@ -158,7 +159,6 @@ fn pictures(
     page: &Path,
     arena: &px_dom::Arena,
     style_root: &px_css::view::StyleRoot,
-    page_css: &str,
 ) -> (
     px_paint::ImageSet,
     std::collections::BTreeMap<px_dom::NodeId, (u32, u32)>,
@@ -193,9 +193,9 @@ fn pictures(
         for item in px_paint::svg::inline_images(
             arena,
             &|n| px_css::image_style::text_color(dom, n),
-            page_css,
+            &|n, outermost| px_css::svg_style::declarations(dom, n, outermost),
         ) {
-            sizes.insert(item.node, (item.image.width, item.image.height));
+            sizes.insert(item.node, item.image.natural);
             if item.ratio_only {
                 ratio_only.insert(item.node);
             }
@@ -293,12 +293,7 @@ fn render(root: &Path, path: &Path, dark: bool) -> Result<px_paint::Canvas, Stri
     // around it, which does not place those boxes yet; it rendered picture-less
     // (test and reference alike) before pictures existed, and still does.
     let (mut images, sizes, ratio_only) = if own {
-        let page_css = stylesheets(root, path, &arena)
-            .into_iter()
-            .map(|(css, _media)| css)
-            .collect::<Vec<_>>()
-            .join("\n");
-        pictures(path, &arena, &style_root, &page_css)
+        pictures(path, &arena, &style_root)
     } else {
         Default::default()
     };

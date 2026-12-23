@@ -9,7 +9,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use px_net::browse::{
-    Ask, Fetched, LoadError, Loader, Post, RedirectMode, Referrer, ScriptFetch, Seen, WebSession,
+    Ask, CacheMode, Fetched, LoadError, Loader, Post, RedirectMode, Referrer, ScriptFetch, Seen,
+    WebSession,
 };
 use px_net::fetch::FetchError;
 use px_net::transport::Cancel;
@@ -113,6 +114,7 @@ fn ask(url: &str) -> ScriptFetch<'_> {
         referrer_policy: None,
         integrity: "",
         watched: false,
+        cache: CacheMode::Default,
     }
 }
 
