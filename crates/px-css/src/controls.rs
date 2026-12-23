@@ -372,6 +372,8 @@ pub struct ControlStyle {
     /// The placeholder's, with its opacity in it.
     pub placeholder: [u8; 4],
     pub caret: [u8; 4],
+    /// `accent-color`, if the page says one.
+    pub accent: Option<[u8; 4]>,
     /// `appearance` is not `none`: draw the parts CSS has no words for.
     pub native: bool,
     /// `visibility` is `visible`.
@@ -408,6 +410,7 @@ pub fn control_style(dom: Dom<'_>, id: NodeId, room: Au) -> Option<ControlStyle>
             }
             style::values::generics::color::GenericColorOrAuto::Auto => color,
         },
+        accent: crate::lacking::accent(&style).map(crate::paint::rgba),
         native: style.clone_appearance() != Appearance::None,
         visible: style.clone_visibility() == Visibility::Visible,
         thumb,

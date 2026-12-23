@@ -344,6 +344,16 @@ pub struct Boxed {
     pub offset: (f64, f64),
 }
 
+/// Where something is to come to stand that is scrolled into sight.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stand {
+    Start,
+    Center,
+    End,
+    /// Where it takes the least scrolling.
+    Nearest,
+}
+
 /// The window, as a page knows it.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Sight {
@@ -423,7 +433,8 @@ pub trait Outside: Easel {
     fn sight(&mut self) -> Sight;
     /// Scroll a box, or the page.
     fn scroll(&mut self, node: Option<NodeId>, x: f64, y: f64);
-    fn scroll_to_show(&mut self, node: NodeId);
+    /// Scroll what an element is in until it is where `how` says, down and across.
+    fn scroll_to_show(&mut self, node: NodeId, how: [Stand; 2]);
     /// These animations of scripts show now, in the place of those before. The later ones
     /// count for more.
     fn play(&mut self, all: Vec<Animated>);

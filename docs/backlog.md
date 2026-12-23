@@ -1718,8 +1718,7 @@ translate-only `transform`, `z-index` on flex/grid items. Still open:
 - A redirect whose `Location` has its own `#fragment` loses it (`Loader::navigate`
   serializes without one); the fragment asked for is kept, as Fetch says when the redirect
   has none.
-- `:target` does not match: the style engine is not told the fragment. `scroll-margin` and
-  `scroll-padding` are not honoured when scrolling to one.
+- `:target` does not match: the style engine is not told the fragment.
 - Text that is no address gets a page saying so. Searching from the address bar needs a
   search service, which is the owner's choice and not made yet.
 
@@ -1732,10 +1731,11 @@ translate-only `transform`, `z-index` on flex/grid items. Still open:
 - `overflow-y: hidden` on the root or `<body>` does not stop the page from scrolling. That
   was so that a page that starts so could be read without scripts. They run now, and a page
   still uses it to keep the reader from what is behind a demand; decide with ADR 055.
-- `scrollbar-width`, `scrollbar-gutter`, `scrollbar-color`, `overscroll-behavior`,
-  `scroll-behavior`, `scroll-snap-*`, `scroll-margin-*` and `scroll-padding-*` are not in
-  stylo's servo build, so nothing honours them. Bars take no room, which is what
-  `scrollbar-gutter: auto` means for overlay bars.
+- `scrollbar-gutter`, `scrollbar-color`, `overscroll-behavior` and `scroll-behavior` do
+  nothing. Bars take no room, which is what `scrollbar-gutter: auto` means for overlay bars,
+  and a smooth scroll arrives at once.
+- `scroll-snap-*` counts for what scripts scroll and not for the wheel, whose steps are
+  shorter than a card: it would never get to the next one. `scroll-snap-stop` is not read.
 - `background-attachment: fixed` scrolls with its box.
 - Every frame copies the page's whole display list and rasterizes it again. A very long
   page scrolls slowly before it scrolls wrongly; keep the raster of what did not move when
@@ -1944,8 +1944,7 @@ that sites miss most first:
   shows what they were rewritten to.
 - `scrollbar-width` says `thin` is `auto`, and that the page itself has no scrollbar is not
   heeded: the reader would not know that there is more.
-- `scroll-snap-*`, `scroll-margin`, `scroll-padding`, `columns`,
-  `text-wrap: balance`, `accent-color`, `subgrid` and anchors are not read.
+- `columns`, `subgrid` and anchors are not read, and `text-wrap: balance` is `wrap`.
 
 ## Turned boxes (px-layout `turn`, px-paint `turned`)
 

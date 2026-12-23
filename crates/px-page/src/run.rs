@@ -14,7 +14,8 @@ use px_dom::form::{Flaw, Kind};
 use px_dom::{Node, NodeId};
 use px_layout::geom::{LogicalSize, px};
 use px_script::{
-    Boxed, Heartbeat, Held, Holds, Host, HostOptions, Limits, Outside, PageOptions, Sight, Within,
+    Boxed, Heartbeat, Held, Holds, Host, HostOptions, Limits, Outside, PageOptions, Sight, Stand,
+    Within,
 };
 use px_websec::names::{LANGUAGE, USER_AGENT};
 
@@ -485,18 +486,19 @@ impl Outside for Around {
             p.lay_out();
             let zoom = p.zoom();
             let to = |v: f64| (v * zoom).round() as i32;
-            p.scroll_with(|laid, at, _| {
+            p.scroll_with(|laid, at, view| {
                 if let Some(space) = laid.space_of(node) {
-                    laid.put(space, (to(x), to(y)), at);
+                    let to = laid.snapped(space, (to(x), to(y)), view);
+                    laid.put(space, to, at);
                 }
             });
         });
     }
 
-    fn scroll_to_show(&mut self, node: NodeId) {
+    fn scroll_to_show(&mut self, node: NodeId, how: [Stand; 2]) {
         self.page((), |p| {
             p.lay_out();
-            p.scroll_with(|laid, at, view| laid.reveal_box(node, at, view));
+            p.scroll_with(|laid, at, view| laid.reveal_box(node, how, at, view));
         });
     }
 
@@ -601,7 +603,9 @@ impl Outside for Around {
             p.restyle();
             if let Some(node) = node {
                 p.lay_out();
-                p.scroll_with(|laid, at, view| laid.reveal_box(node, at, view));
+                p.scroll_with(|laid, at, view| {
+                    laid.reveal_box(node, [Stand::Nearest; 2], at, view);
+                });
             }
             true
         })

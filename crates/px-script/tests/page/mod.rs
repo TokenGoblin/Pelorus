@@ -241,7 +241,7 @@ impl Outside for Around {
         }
     }
     fn scroll(&mut self, _: Option<NodeId>, _: f64, _: f64) {}
-    fn scroll_to_show(&mut self, _: NodeId) {}
+    fn scroll_to_show(&mut self, _: NodeId, _: [px_script::Stand; 2]) {}
     fn media(&mut self, query: &str) -> bool {
         query == "screen"
     }

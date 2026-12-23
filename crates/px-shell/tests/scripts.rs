@@ -1508,3 +1508,61 @@ fn pictures_on_a_line_say_how_large_they_are_inside() {
     let title = title.rsplit_once(' ').unwrap().0;
     assert_eq!(title, "50,40,2,54,50 20,10,0,20,20 9,8,0,,9");
 }
+
+/// What a script brings into sight comes to stand where it says, with the room that the
+/// page asks for under a header that stays.
+#[test]
+fn what_is_brought_into_sight_stands_where_it_should() {
+    let w = open(
+        &[(
+            "/",
+            "",
+            "<!doctype html><title></title><style>body { margin: 0 } html { scroll-padding: 50px 0 0 }\
+             #a { height: 100px; margin: 2000px 0; scroll-margin-block: 1em 0; font-size: 20px }\
+             #r { width: 300px; overflow: auto; white-space: nowrap; height: 60px }\
+             #r i { display: inline-block; width: 100px; height: 40px }</style>\
+             <div id=a></div><div id=r><i></i><i></i><i></i><i></i><i id=n></i><i></i><i></i></div>\
+             <div style='height: 3000px'></div><script>\
+             let out = [], top = () => Math.round(a.getBoundingClientRect().top);\
+             a.scrollIntoView(); out.push(top());\
+             a.scrollIntoView(false); out.push(innerHeight - top());\
+             a.scrollIntoView({ block: 'center' }); out.push(innerHeight - 2 * top());\
+             let y = scrollY; a.scrollIntoView({ block: 'nearest' }); out.push(scrollY == y);\
+             n.scrollIntoView({ block: 'nearest', inline: 'center' }); out.push(r.scrollLeft);\
+             n.scrollIntoView({ inline: 'start' }); out.push(r.scrollLeft);\
+             n.scrollIntoView({ inline: 'end' }); out.push(r.scrollLeft);\
+             document.title = out.join(' ')</script>",
+        )],
+        "/",
+    );
+    // Half of what is over the middle: 50 px of padding and 20 px of margin.
+    assert_eq!(w.title(), "70 100 30 true 300 400 200");
+}
+
+/// A row of cards that a page moves by about one card comes to rest at one.
+#[test]
+fn a_row_of_cards_stops_at_a_card() {
+    let w = open(
+        &[(
+            "/",
+            "",
+            "<!doctype html><title></title><style>body { margin: 0 }\
+             .r { display: flex; width: 300px; overflow: auto; gap: 10px }\
+             .r b { flex: none; width: 140px; height: 40px; scroll-snap-align: start }\
+             #a { scroll-snap-type: x mandatory; scroll-padding-left: 20px }\
+             #b { scroll-snap-type: x } #c b { scroll-snap-align: center }\
+             #c { scroll-snap-type: both mandatory }</style>\
+             <div class=r id=a><b></b><b></b><b></b><b></b><b></b></div>\
+             <div class=r id=b><b></b><b></b><b></b><b></b><b></b></div>\
+             <div class=r id=c><b></b><b></b><b></b><b></b><b></b></div>\
+             <div class=r id=d><b></b><b></b><b></b><b></b><b></b></div><script>\
+             let out = [], go = (e, x) => { e.scrollTo({ left: x, behavior: 'smooth' });\
+             out.push(e.scrollLeft) };\
+             go(a, 100); a.scrollBy(170, 0); out.push(a.scrollLeft); go(a, 9999);\
+             go(b, 130); go(b, 70); go(c, 200); go(d, 100);\
+             document.title = out.join(' ')</script>",
+        )],
+        "/",
+    );
+    assert_eq!(w.title(), "130 280 440 150 0 220 100");
+}

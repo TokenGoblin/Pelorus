@@ -206,3 +206,13 @@ fn text_of_elements_nobody_sees_is_not_there() {
     );
     assert_eq!(page.text.text().trim(), "\u{201c}said\u{201d}");
 }
+
+/// A page with a header that stays says how much room to leave over what an address names.
+#[test]
+fn what_an_address_names_is_not_under_the_header() {
+    let body = "<style>html { scroll-padding-top: 40px } #b { scroll-margin: 2em 0 0 }</style>\
+                <div style='height: 1000px'></div><p id=a>a</p><p id=b>b</p>\
+                <div style='height: 3000px'></div>";
+    assert_eq!(open("header-a", "#a", body).s.scroll(), 960);
+    assert_eq!(open("header-b", "#b", body).s.scroll(), 1020 - 40 - 20);
+}
