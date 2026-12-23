@@ -18,6 +18,7 @@ use std::sync::Arc;
 use px_css::controls::Focus;
 use px_css::engine::{QuirksMode, StyleEngine};
 use px_css::font_face::FontFaceDecl;
+use px_css::shadow::{Shadows, Sheet};
 use px_css::view::StyleRoot;
 use px_dom::form::Forms;
 use px_layout::geom::{Au, LogicalSize, px};
@@ -64,6 +65,7 @@ impl Document {
     pub(crate) fn copy(&self) -> Copied {
         let live = self.arena.borrow();
         let mut arena = live.clone();
+        let flat = arena.flatten();
         px_dom::fold::arrange(&mut arena, px_brand::ui::DETAILS);
         let made = if arena.len() == live.len() {
             HashSet::new()
@@ -71,14 +73,21 @@ impl Document {
             let all = arena.descendants(arena.document());
             all.filter(|n| !live.contains(*n)).collect()
         };
-        let forms = Forms::read(&arena, &self.owners);
-        Copied { arena, made, forms }
+        let forms = Forms::read_flat(&arena, &live, &self.owners);
+        Copied {
+            arena,
+            flat,
+            made,
+            forms,
+        }
     }
 }
 
 /// See [`Document::copy`].
 pub(crate) struct Copied {
+    /// The flat tree: see [`px_dom::shadow`].
     arena: px_dom::Arena,
+    flat: px_dom::Flat,
     /// What is in it and not in the document.
     made: HashSet<px_dom::NodeId>,
     pub forms: Forms,
@@ -155,6 +164,8 @@ pub(crate) struct Engine {
     of: u64,
     pub style: StyleEngine,
     reacts: bool,
+    /// The same, for its shadow trees.
+    reacts_inside: bool,
 }
 
 /// How a page somebody is using is laid out.
@@ -258,6 +269,11 @@ impl Resources {
         Some((css, self.base_of_sheet(key)))
     }
 
+    /// The text of a stylesheet that another one imports from this address.
+    fn imported(&self, url: &str) -> Option<String> {
+        Some(self.sheet(&self.sheet_key(url)?)?.0)
+    }
+
     /// What references in the stylesheet that goes by `key` are relative to.
     pub(crate) fn base_of_sheet(&self, key: &str) -> String {
         if self.base.is_some() || px_websec::data_url::is_data_url(key) {
@@ -314,7 +330,7 @@ pub(crate) fn stylesheet_href(node: &px_dom::Node) -> Option<&str> {
 /// it holds that apply, in order.
 pub(crate) fn sheets_of(res: &Resources, arena: &px_dom::Arena) -> (Vec<String>, Vec<String>) {
     let (mut links, mut styles) = (Vec::new(), Vec::new());
-    for id in arena.descendants(arena.document()) {
+    for id in arena.with_shadows(arena.document()) {
         let Some(node) = arena.get(id) else { continue };
         match node.element_name().map(|n| n.local.as_ref()) {
             Some("style") => styles.extend(inline_style(res, arena, id)),
@@ -323,15 +339,6 @@ pub(crate) fn sheets_of(res: &Resources, arena: &px_dom::Arena) -> (Vec<String>,
         }
     }
     (links, styles)
-}
-
-/// One stylesheet to apply: its text, the URL its relative references resolve
-/// against, and the `media` attribute of its `<style>` or `<link>` (empty when
-/// absent, which matches always).
-struct Sheet {
-    css: String,
-    base: String,
-    media: String,
 }
 
 /// The text of a `data:text/css` stylesheet.
@@ -351,15 +358,16 @@ fn add_ua_sheets(engine: &mut StyleEngine, scripting: bool) {
 
 fn add_sheets(engine: &mut StyleEngine, res: &Resources, all: &[Sheet]) {
     for sheet in all {
-        engine.add_author_stylesheet_with_imports(&sheet.css, &sheet.base, &sheet.media, &|u| {
-            Some(res.sheet(&res.sheet_key(u)?)?.0)
+        engine.add_author_stylesheet_with_imports(&sheet.css, &sheet.url, &sheet.media, &|u| {
+            res.imported(u)
         });
     }
 }
 
-fn stylesheets(res: &Resources, arena: &px_dom::Arena) -> Vec<Sheet> {
+/// The stylesheets of the document, or of the shadow tree with this root.
+fn stylesheets(res: &Resources, arena: &px_dom::Arena, root: px_dom::NodeId) -> Vec<Sheet> {
     let mut out = Vec::new();
-    for id in arena.descendants(arena.document()) {
+    for id in arena.descendants(root) {
         let Some(node) = arena.get(id) else { continue };
         let Some(name) = node.element_name() else {
             continue;
@@ -367,7 +375,7 @@ fn stylesheets(res: &Resources, arena: &px_dom::Arena) -> Vec<Sheet> {
         match name.local.as_ref() {
             "style" => out.extend(inline_style(res, arena, id).map(|css| Sheet {
                 css,
-                base: res.sheet_base(),
+                url: res.sheet_base(),
                 media: attr(node, "media").unwrap_or("").to_string(),
             })),
             "link" => {
@@ -376,9 +384,9 @@ fn stylesheets(res: &Resources, arena: &px_dom::Arena) -> Vec<Sheet> {
                 };
                 let css = res.sheet_key(href).and_then(|k| res.sheet(&k));
                 let media = attr(node, "media").unwrap_or("");
-                out.extend(css.map(|(css, base)| Sheet {
+                out.extend(css.map(|(css, url)| Sheet {
                     css,
-                    base,
+                    url,
                     media: media.to_string(),
                 }));
             }
@@ -416,10 +424,10 @@ impl Engine {
     fn of(
         doc: &Document,
         res: &Resources,
-        arena: &px_dom::Arena,
         (width, height, zoom): (u32, u32, u32),
         had: Option<Engine>,
     ) -> Engine {
+        let arena = &*doc.arena.borrow();
         let mut h = DefaultHasher::new();
         (width, height, zoom, doc.scripting).hash(&mut h);
         core::mem::discriminant(&doc.quirks).hash(&mut h);
@@ -437,10 +445,24 @@ impl Engine {
             let sheet = format!(":root {{ zoom: {zoom}% }}");
             style.add_user_agent_stylesheet(&sheet, "about:zoom");
         }
-        let all = stylesheets(res, arena);
+        let all = stylesheets(res, arena, arena.document());
         add_sheets(&mut style, res, &all);
         let reacts = reacts(res, &all);
-        Engine { of, style, reacts }
+        Engine {
+            of,
+            style,
+            reacts,
+            reacts_inside: false,
+        }
+    }
+
+    /// The rules of the shadow trees that a document was made flat of.
+    fn shadows(&mut self, doc: &Document, res: &Resources, flat: px_dom::Flat) -> Shadows {
+        let arena = &*doc.arena.borrow();
+        let roots = flat.hosts.keys();
+        let all: Vec<_> = roots.map(|r| (*r, stylesheets(res, arena, *r))).collect();
+        self.reacts_inside = all.iter().any(|(_, s)| reacts(res, s));
+        self.style.style_shadows(flat, all, &|u| res.imported(u))
     }
 }
 
@@ -629,16 +651,18 @@ fn layout_inner(
     let zoom = if used.zoom == 0 { 100 } else { used.zoom };
     let Copied {
         mut arena,
+        flat,
         mut made,
         ..
     } = copy;
-    let engine = Engine::of(doc, page, &arena, (width, height, zoom), had);
+    let mut engine = Engine::of(doc, page, (width, height, zoom), had);
+    let shadows = engine.shadows(doc, page, flat);
     // After the stylesheets: a closed section hides what is in it, not what it says.
     forms.folds.apply(&mut arena);
     let before = arena.len();
     let style_root = engine
         .style
-        .style_document_with(&mut arena, forms, used.focus)
+        .style_flat_document(&mut arena, forms, used.focus, shadows)
         .ok_or("style resolve failed")?;
     if arena.len() != before {
         let live = doc.arena.borrow();
@@ -722,7 +746,7 @@ fn layout_inner(
     let anchors = anchors_of(&arena, &style_root, &tops, bottom);
     Ok(Laid {
         stops: stops_of(&arena, forms, &scene),
-        reacts: engine.reacts,
+        reacts: engine.reacts || engine.reacts_inside,
         forms: Forms::default(),
         anchors,
         width,
@@ -797,7 +821,7 @@ fn image_tables(arena: &px_dom::Arena, root: &StyleRoot, res: &Resources, width:
             .is_some_and(|q| &*q.local == "svg")
     });
     let page_css = if has_svg {
-        stylesheets(res, arena)
+        stylesheets(res, arena, arena.document())
             .into_iter()
             .map(|sheet| sheet.css)
             .collect::<Vec<_>>()
@@ -882,11 +906,13 @@ pub fn image_plan(source: &str, res: &Resources) -> Vec<String> {
 /// What a document needs once its stylesheets are here, before it is laid out: its
 /// pictures, and the `@font-face` rules that have a usable `url()`, in document order.
 pub(crate) fn plan_of(doc: &Document, res: &Resources) -> (Vec<String>, Vec<FontFaceDecl>) {
-    let arena = &*doc.arena.borrow();
     let size = (crate::images::PLAN_WIDTH, 768, 100);
-    let engine = Engine::of(doc, res, arena, size, None).style;
+    let mut engine = Engine::of(doc, res, size, None);
+    let mut arena = doc.arena.borrow().clone();
+    let shadows = engine.shadows(doc, res, arena.flatten());
+    let (arena, engine) = (&arena, engine.style);
     let faces = engine.font_faces();
-    let style_root = engine.style_root_for(arena);
+    let style_root = engine.style_root_for(arena).with_shadows(shadows);
     if engine.resolve(arena, &style_root).is_none() {
         return (Vec::new(), faces);
     }

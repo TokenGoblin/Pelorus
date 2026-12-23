@@ -25,6 +25,7 @@ mod blob;
 mod character;
 mod clone;
 mod collections;
+mod custom;
 mod document;
 mod element;
 pub(crate) mod events;
@@ -41,6 +42,7 @@ mod observe;
 mod ports;
 mod range;
 mod scripts;
+mod shadow;
 mod sight;
 mod storage;
 mod style;
@@ -98,6 +100,7 @@ pub(crate) enum Kind {
     Screen,
     Implementation,
     Crypto,
+    Registry,
     TabStore,
     SiteStore,
     // What belongs to a node.
@@ -137,6 +140,7 @@ const KINDS: &[Kind] = &[
     Kind::Screen,
     Kind::Implementation,
     Kind::Crypto,
+    Kind::Registry,
     Kind::TabStore,
     Kind::SiteStore,
     Kind::ChildNodes,
@@ -465,6 +469,8 @@ enum Due {
     Observers,
     /// Tell what waits at a port.
     Port(Key),
+    /// Tell an element that script gave its meaning.
+    React(NodeId, custom::Reaction),
 }
 
 /// One page, as its scripts know it.
@@ -502,6 +508,7 @@ pub(crate) struct Page {
     /// What the page sent itself and has not got yet.
     pub messages: std::collections::VecDeque<ports::Message>,
     pub sights: sight::Sights,
+    pub custom: custom::Registry,
     /// What waits for the page to have nothing better to do.
     pub idle: Vec<(u32, u64)>,
     /// What controls hold that nothing outside knows of, because they are not in the page.
@@ -576,6 +583,7 @@ impl Page {
             frames: Vec::new(),
             messages: std::collections::VecDeque::new(),
             sights: sight::Sights::default(),
+            custom: custom::Registry::default(),
             idle: Vec::new(),
             loose: HashMap::new(),
             ids: None,
@@ -642,7 +650,7 @@ impl Page {
     /// The document a node is in or was made for.
     pub fn document_of(&self, id: NodeId) -> NodeId {
         let arena = self.arena.borrow();
-        let top = arena.ancestors(id).last().unwrap_or(id);
+        let top = arena.outermost_of(id);
         if self.others.contains_key(&top) {
             top
         } else {
@@ -653,14 +661,13 @@ impl Page {
     /// Whether a node is in a document.
     pub fn is_connected_node(&self, id: NodeId) -> bool {
         let arena = self.arena.borrow();
-        let top = arena.ancestors(id).last().unwrap_or(id);
+        let top = arena.outermost_of(id);
         top == arena.document() || self.others.contains_key(&top)
     }
 
-    /// Whether it is in the page's own document.
+    /// Whether it is in the page's own document, or in a shadow tree there.
     pub fn is_shown(&self, id: NodeId) -> bool {
-        let arena = self.arena.borrow();
-        arena.ancestors(id).last().unwrap_or(id) == arena.document()
+        self.arena.borrow().is_in_page(id)
     }
 
     fn later(&mut self, due: Due) {
@@ -678,6 +685,7 @@ impl Page {
         let node = arena.get(id)?;
         Some(match node.data() {
             NodeData::Document => "Document",
+            NodeData::Fragment if arena.host_of(id).is_some() => "ShadowRoot",
             NodeData::Fragment => "DocumentFragment",
             NodeData::Doctype { .. } => "DocumentType",
             NodeData::Text { .. } => "Text",
@@ -775,6 +783,7 @@ impl ScriptHost for Page {
         self.frames.iter().for_each(|(_, id)| held(*id));
         self.messages.iter().for_each(|m| m.held(held));
         self.idle.iter().for_each(|(_, id)| held(*id));
+        self.custom.held(held);
         things::value_held(&self.history_state, held);
         self.states.iter().for_each(|s| things::value_held(s, held));
         self.fetches.values().for_each(|f| f.held(held));
@@ -788,18 +797,21 @@ impl ScriptHost for Page {
     }
 
     fn settle(ctx: &mut Context, page: &Rc<RefCell<Self>>) -> JsResult<()> {
-        // What one of them leads to comes after the rest.
-        while let Some(due) = {
-            let mut p = page.borrow_mut();
-            (!p.due.is_empty()).then(|| p.due.remove(0))
-        } {
-            match due {
-                Due::Script(node) => scripts::inserted(ctx, page, node)?,
-                Due::Observers => crate::runtime::notify_soon(page),
-                Due::Port(at) => ports::deliver(ctx, page, at),
+        // What one of them leads to is done before it is over, and never the rest of these.
+        loop {
+            let all = std::mem::take(&mut page.borrow_mut().due);
+            if all.is_empty() {
+                return Ok(());
+            }
+            for due in all {
+                match due {
+                    Due::Script(node) => scripts::inserted(ctx, page, node)?,
+                    Due::Observers => crate::runtime::notify_soon(page),
+                    Due::Port(at) => ports::deliver(ctx, page, at),
+                    Due::React(node, what) => custom::react(ctx, page, node, what),
+                }
             }
         }
-        Ok(())
     }
 
     fn reflected(&mut self, this: H<Element>, name: &'static str) -> R<Option<String>> {
@@ -1173,6 +1185,54 @@ impl ScriptHost for Page {
     ) -> JsResult<()> {
         events::report(ctx, page, e);
         Ok(())
+    }
+
+    fn html_constructor(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        new_target: &JsValue,
+        interface: &'static str,
+    ) -> JsResult<JsValue> {
+        custom::construct(ctx, page, new_target, interface)
+    }
+
+    fn customelementregistry_define(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        _: H<host::CustomElementRegistry>,
+        name: String,
+        constructor: JsValue,
+        options: JsValue,
+    ) -> JsResult<()> {
+        custom::define(ctx, page, name, &constructor, &options)
+    }
+
+    fn customelementregistry_get(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        _: H<host::CustomElementRegistry>,
+        name: String,
+    ) -> JsResult<JsValue> {
+        let found = page.borrow().custom.constructor(&name);
+        found.map_or(Ok(JsValue::undefined()), |id| boa::kept_value(ctx, id))
+    }
+
+    fn customelementregistry_getname(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        _: H<host::CustomElementRegistry>,
+        constructor: JsValue,
+    ) -> JsResult<Option<String>> {
+        custom::name_of(ctx, page, &constructor)
+    }
+
+    fn customelementregistry_whendefined(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        _: H<host::CustomElementRegistry>,
+        name: String,
+    ) -> JsResult<JsValue> {
+        custom::when_defined(ctx, page, name)
     }
 
     fn window_structuredclone(

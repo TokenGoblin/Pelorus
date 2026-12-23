@@ -116,7 +116,9 @@ pub(crate) mod facts {
             // Whatever nobody can write in.
             P::ReadOnly => !state.intersects(ElementState::READWRITE),
             // An element with a dash in its name is defined by a script, if at all.
-            P::Defined => node.element_name().is_none_or(|n| !n.local.contains('-')),
+            P::Defined => {
+                node.is_defined() || node.element_name().is_none_or(|n| !n.local.contains('-'))
+            }
             _ => {
                 let flag = pc.state_flag();
                 !flag.is_empty() && state.intersects(flag)

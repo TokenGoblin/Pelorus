@@ -89,6 +89,8 @@ interface mixin DocumentOrShadowRoot {
 
 Document includes DocumentOrShadowRoot;
 
+ShadowRoot includes DocumentOrShadowRoot;
+
 interface mixin ParentNode {
   [SameObject] readonly attribute HTMLCollection children;
   readonly attribute Element? firstElementChild;
@@ -128,6 +130,14 @@ DocumentType includes ChildNode;
 Element includes ChildNode;
 
 CharacterData includes ChildNode;
+
+interface mixin Slottable {
+  readonly attribute HTMLSlotElement? assignedSlot;
+};
+
+Element includes Slottable;
+
+Text includes Slottable;
 
 [Exposed=Window] interface NodeList {
   getter Node? item(unsigned long index);
@@ -283,6 +293,15 @@ dictionary ElementCreationOptions {
   constructor();
 };
 
+[Exposed=Window] interface ShadowRoot : DocumentFragment {
+  readonly attribute ShadowRootMode mode;
+  readonly attribute boolean delegatesFocus;
+  readonly attribute Element host;
+  attribute EventHandler onslotchange;
+};
+
+enum ShadowRootMode { "open", "closed" };
+
 [Exposed=Window] interface Element : Node {
   readonly attribute DOMString? namespaceURI;
   readonly attribute DOMString? prefix;
@@ -309,6 +328,8 @@ dictionary ElementCreationOptions {
   [CEReactions] Attr? setAttributeNode(Attr attr);
   [CEReactions] Attr? setAttributeNodeNS(Attr attr);
   [CEReactions] Attr removeAttributeNode(Attr attr);
+  ShadowRoot attachShadow(ShadowRootInit init);
+  readonly attribute ShadowRoot? shadowRoot;
   Element? closest(DOMString selectors);
   boolean matches(DOMString selectors);
   boolean webkitMatchesSelector(DOMString selectors);
@@ -317,6 +338,11 @@ dictionary ElementCreationOptions {
   HTMLCollection getElementsByClassName(DOMString classNames);
   [CEReactions] Element? insertAdjacentElement(DOMString where, Element element);
   undefined insertAdjacentText(DOMString where, DOMString data);
+};
+
+dictionary ShadowRootInit {
+  required ShadowRootMode mode;
+  boolean delegatesFocus = false;
 };
 
 [Exposed=Window, LegacyUnenumerableNamedProperties] interface NamedNodeMap {

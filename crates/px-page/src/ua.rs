@@ -16,6 +16,7 @@ legend { display: block }
 
 area, base, basefont, datalist, head, link, meta, noembed, noframes, param, rp, script,
 style, template, title, source, track, iframe, frameset { display: none }
+slot { display: contents }
 [hidden]:not([hidden=until-found i]) { display: none }
 
 html { font-family: sans-serif; font-size: 16px; color: #1b1b1f }

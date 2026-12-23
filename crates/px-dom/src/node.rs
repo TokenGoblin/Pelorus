@@ -81,6 +81,8 @@ pub struct Node {
     pub(crate) prev_sibling: Option<NodeId>,
     pub(crate) next_sibling: Option<NodeId>,
     pub(crate) data: NodeData,
+    /// See [`Node::is_defined`].
+    pub(crate) defined: bool,
 }
 
 impl Node {
@@ -92,6 +94,7 @@ impl Node {
             prev_sibling: None,
             next_sibling: None,
             data,
+            defined: false,
         }
     }
 
@@ -184,6 +187,16 @@ impl Node {
             } => *script_already_started,
             _ => false,
         }
+    }
+
+    /// Whether a script has given this element, whose name has no meaning of its own, one
+    /// (HTML, a custom element's state "custom").
+    pub fn is_defined(&self) -> bool {
+        self.defined
+    }
+
+    pub(crate) fn set_defined(&mut self) {
+        self.defined = true;
     }
 
     /// This node's payload, for mutation.

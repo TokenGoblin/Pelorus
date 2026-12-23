@@ -77,8 +77,7 @@ Mechanical, everywhere:
     under a page. `HTMLScriptElement` stands for `HTMLOrSVGScriptElement`.
   * A block that is commented out in the source is left out.
   * Members and dictionary entries that name a type that is not here are left
-    out. So are whole interfaces: frames, slots, custom elements, shadow trees,
-    media tracks, canvas contexts, workers.
+    out. So are whole interfaces: frames, media tracks, canvas contexts, workers.
 
 Chosen, because something behind them is not built yet (docs/backlog.md has what
 is to come): streams, what is in the body of a request while it is read, addresses of

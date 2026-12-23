@@ -1369,7 +1369,7 @@ fn must_be_new(new_target: &JsValue) -> JsResult<()> {
 
 /// What a class that extends an interface makes is one of its own.
 #[allow(dead_code)]
-fn subclass(ctx: &mut Context, new_target: &JsValue, made: &JsValue) -> JsResult<()> {
+pub fn subclass(ctx: &mut Context, new_target: &JsValue, made: &JsValue) -> JsResult<()> {
     let (Some(target), Some(made)) = (new_target.as_object(), made.as_object()) else {
         return Ok(());
     };

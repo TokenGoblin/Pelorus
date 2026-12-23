@@ -15,6 +15,7 @@
 //! traversal coexist.
 
 use px_dom::NodeId;
+use px_dom::shadow::Links;
 
 use crate::select::facts;
 use crate::view::{Dom, StyleNode};
@@ -129,27 +130,22 @@ impl core::fmt::Debug for StyleDocument<'_> {
     }
 }
 
-/// A shadow root — **uninhabited in Phase 5**.
+/// A shadow root: the fragment that hangs on an element, its host.
 ///
-/// `px-dom` cannot construct a shadow tree and §9 puts shadow DOM well after
-/// style, but `TNode` requires `ConcreteShadowRoot` to name a type that
-/// implements `TShadowRoot`, whose methods return hosts and cascade data
-/// infallibly.
-///
-/// The usual way to fill that in is `unreachable!()`. This does it in the type
-/// system instead: the `Infallible` field means no value of this type can ever
-/// exist, so every method body is `match self.never {}` — an exhaustive match
-/// over zero variants, which the compiler accepts and which cannot panic at
-/// runtime because it cannot be reached at runtime. A `todo!()` here would be a
-/// live panic path inside a style traversal, waiting for the first page with a
-/// shadow root.
-///
-/// When shadow DOM arrives, this field becomes a `StyleNode` and the bodies stop
-/// compiling one at a time — which is the right way to find them.
+/// It is in the document as selectors see it, and in no box: a style pass is over the flat
+/// tree ([`px_dom::shadow`]), where what is in it is in the host.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct StyleShadowRoot<'a> {
-    never: core::convert::Infallible,
-    _dom: core::marker::PhantomData<Dom<'a>>,
+    node: StyleNode<'a>,
+    host: StyleElement<'a>,
+}
+
+impl<'a> StyleShadowRoot<'a> {
+    fn new(node: StyleNode<'a>) -> Option<Self> {
+        let host = node.dom().root().shadows().flat.hosts.get(&node.id())?;
+        let host = StyleElement::new(node.resolve(*host)?)?;
+        Some(Self { node, host })
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -206,22 +202,19 @@ impl<'a> style::dom::TDocument for StyleDocument<'a> {
 impl<'a> style::dom::TShadowRoot for StyleShadowRoot<'a> {
     type ConcreteNode = StyleNode<'a>;
 
-    // Every body here is an exhaustive match over an uninhabited type. See the
-    // type's own documentation: this is Phase 5 having no shadow DOM, expressed
-    // so that it cannot panic rather than so that it panics with a good message.
     fn as_node(&self) -> Self::ConcreteNode {
-        match self.never {}
+        self.node
     }
 
     fn host(&self) -> StyleElement<'a> {
-        match self.never {}
+        self.host
     }
 
     fn style_data<'b>(&self) -> Option<&'b style::stylist::CascadeData>
     where
         Self: 'b,
     {
-        match self.never {}
+        self.node.dom().root().shadows().styles(self.node.id())
     }
 }
 
@@ -238,24 +231,27 @@ impl<'a> style::dom::TNode for StyleNode<'a> {
     // `?` on the arena lookup, then `?` on the link, then a re-resolve. The
     // re-resolve cannot fail while the borrow is held; it is written rather than
     // asserted because that is what §4.1 asks for.
+    //
+    // These are the document's links, not the flat tree's: what stylo inherits from and
+    // walks over is `traversal_parent` and `traversal_children`.
     fn parent_node(&self) -> Option<Self> {
-        self.resolve(self.arena().get(self.id())?.parent()?)
+        self.resolve(self.links()?.parent?)
     }
 
     fn first_child(&self) -> Option<Self> {
-        self.resolve(self.arena().get(self.id())?.first_child()?)
+        self.resolve(self.links()?.first?)
     }
 
     fn last_child(&self) -> Option<Self> {
-        self.resolve(self.arena().get(self.id())?.last_child()?)
+        self.resolve(self.links()?.last?)
     }
 
     fn prev_sibling(&self) -> Option<Self> {
-        self.resolve(self.arena().get(self.id())?.prev_sibling()?)
+        self.resolve(self.links()?.prev?)
     }
 
     fn next_sibling(&self) -> Option<Self> {
-        self.resolve(self.arena().get(self.id())?.next_sibling()?)
+        self.resolve(self.links()?.next?)
     }
 
     fn owner_doc(&self) -> StyleDocument<'a> {
@@ -279,21 +275,17 @@ impl<'a> style::dom::TNode for StyleNode<'a> {
             if current.id() == document {
                 return true;
             }
-            let Some(parent) = style::dom::TNode::parent_node(&current) else {
+            let Some(parent) = current.flat_parent() else {
                 return false;
             };
             current = parent;
         }
     }
 
-    /// The parent for traversal purposes.
-    ///
-    /// Identical to the element parent while there is no shadow DOM. Servo's
-    /// version differs here because it crosses shadow boundaries; when Phase 14
-    /// brings those, this is one of the places that has to change, and it is
-    /// called out rather than left looking like a synonym for `parent_node`.
+    /// The parent in the flat tree: a slot for what is in one, and the host for what is at
+    /// the top of its shadow tree.
     fn traversal_parent(&self) -> Option<StyleElement<'a>> {
-        style::dom::TNode::parent_node(self).and_then(StyleElement::new)
+        self.flat_parent().and_then(StyleElement::new)
     }
 
     /// The opaque identity stylo uses to compare nodes it cannot dereference.
@@ -324,13 +316,38 @@ impl<'a> style::dom::TNode for StyleNode<'a> {
         (self.id() == document.id()).then(|| StyleDocument::from_document_node(document))
     }
 
-    /// Always `None`: Phase 5 has no shadow DOM.
-    ///
-    /// Not a stub. `StyleShadowRoot` is uninhabited, so `None` is the only value
-    /// this function *can* return -- the type system says what a comment would
-    /// otherwise have to.
     fn as_shadow_root(&self) -> Option<StyleShadowRoot<'a>> {
-        None
+        StyleShadowRoot::new(*self)
+    }
+}
+
+impl<'a> StyleNode<'a> {
+    /// How the node is linked in the document.
+    fn links(self) -> Option<Links> {
+        let flat = &self.dom().root().shadows().flat;
+        if let Some(l) = flat.links.get(&self.id()).filter(|_| !flat.is_empty()) {
+            return Some(*l);
+        }
+        let n = self.arena().get(self.id())?;
+        Some(Links {
+            parent: n.parent(),
+            prev: n.prev_sibling(),
+            next: n.next_sibling(),
+            first: n.first_child(),
+            last: n.last_child(),
+        })
+    }
+
+    pub(crate) fn flat_parent(self) -> Option<Self> {
+        self.resolve(self.arena().get(self.id())?.parent()?)
+    }
+
+    pub(crate) fn flat_first_child(self) -> Option<Self> {
+        self.resolve(self.arena().get(self.id())?.first_child()?)
+    }
+
+    pub(crate) fn flat_next_sibling(self) -> Option<Self> {
+        self.resolve(self.arena().get(self.id())?.next_sibling()?)
     }
 }
 
@@ -428,12 +445,27 @@ impl<'a> StyleElement<'a> {
         })
     }
 
+    /// What the `part` attribute says.
+    pub(crate) fn parts(self) -> impl Iterator<Item = &'a str> {
+        let part = self.attr_no_ns(&web_atoms::LocalName::from("part"));
+        part.unwrap_or_default().split_ascii_whitespace()
+    }
+
+    /// What `exportparts` says: the name inside, and the one outside.
+    pub(crate) fn exported(self) -> impl Iterator<Item = (&'a str, &'a str)> {
+        let all = self.attr_no_ns(&web_atoms::LocalName::from("exportparts"));
+        all.unwrap_or_default().split(',').filter_map(|one| {
+            let (inner, outer) = one.split_once(':').unwrap_or((one, one));
+            let (inner, outer) = (inner.trim(), outer.trim());
+            (!inner.is_empty() && !outer.is_empty()).then_some((inner, outer))
+        })
+    }
+
     /// The nearest preceding sibling that is an element.
     pub(crate) fn prev_element(self) -> Option<Self> {
         let mut cursor = self.node;
         loop {
-            let prev = cursor.arena().get(cursor.id())?.prev_sibling()?;
-            cursor = cursor.resolve(prev)?;
+            cursor = cursor.resolve(cursor.links()?.prev?)?;
             if let Some(el) = Self::selectable(cursor) {
                 return Some(el);
             }
@@ -444,8 +476,7 @@ impl<'a> StyleElement<'a> {
     pub(crate) fn next_element(self) -> Option<Self> {
         let mut cursor = self.node;
         loop {
-            let next = cursor.arena().get(cursor.id())?.next_sibling()?;
-            cursor = cursor.resolve(next)?;
+            cursor = cursor.resolve(cursor.links()?.next?)?;
             if let Some(el) = Self::selectable(cursor) {
                 return Some(el);
             }
@@ -483,13 +514,25 @@ impl<'a> selectors::Element for StyleElement<'a> {
         self.node.parent_node().and_then(Self::new)
     }
 
-    /// Phase 5 has no shadow DOM, so no node's parent is a shadow root.
     fn parent_node_is_shadow_root(&self) -> bool {
-        false
+        use style::dom::TNode as _;
+        let flat = &self.node.dom().root().shadows().flat;
+        !flat.is_empty()
+            && self
+                .node
+                .parent_node()
+                .is_some_and(|p| flat.hosts.contains_key(&p.id()))
     }
 
     fn containing_shadow_host(&self) -> Option<Self> {
-        None
+        let flat = &self.node.dom().root().shadows().flat;
+        let host = flat.hosts.get(flat.within.get(&self.id())?)?;
+        Self::new(self.node.resolve(*host)?)
+    }
+
+    fn assigned_slot(&self) -> Option<Self> {
+        let flat = &self.node.dom().root().shadows().flat;
+        Self::new(self.node.resolve(*flat.slots.get(&self.id())?)?)
     }
 
     /// This engine never constructs an element *for* a pseudo-element.
@@ -582,15 +625,18 @@ impl<'a> selectors::Element for StyleElement<'a> {
         false
     }
 
+    /// The name inside of what a rule outside calls `name` (`exportparts`).
     fn imported_part(
         &self,
-        _name: &<Self::Impl as selectors::parser::SelectorImpl>::Identifier,
+        name: &<Self::Impl as selectors::parser::SelectorImpl>::Identifier,
     ) -> Option<<Self::Impl as selectors::parser::SelectorImpl>::Identifier> {
-        None
+        let mut all = self.exported();
+        let found = all.find(|(_, outer)| **name == **outer)?.0;
+        Some(style::values::AtomIdent::from(found))
     }
 
-    fn is_part(&self, _name: &<Self::Impl as selectors::parser::SelectorImpl>::Identifier) -> bool {
-        false
+    fn is_part(&self, name: &<Self::Impl as selectors::parser::SelectorImpl>::Identifier) -> bool {
+        self.parts().any(|p| **name == *p)
     }
 
     /// `:empty` — no child elements and no non-empty text.

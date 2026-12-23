@@ -160,6 +160,8 @@ pub struct Control {
     pub name: String,
     /// The form it belongs to.
     pub form: Option<NodeId>,
+    /// The root of the shadow tree it is in, if it is in one.
+    pub tree: Option<NodeId>,
     pub disabled: bool,
     pub read_only: bool,
     pub required: bool,
@@ -767,12 +769,27 @@ impl Forms {
     /// are not inside them (see [`crate::Dom::form_owners`]).
     #[must_use]
     pub fn read(arena: &Arena, owners: &[(NodeId, NodeId)]) -> Forms {
+        if !arena.has_shadows() {
+            return Forms::read_flat(arena, arena, owners);
+        }
+        let mut flat = arena.clone();
+        flat.flatten();
+        Forms::read_flat(&flat, arena, owners)
+    }
+
+    /// [`Self::read`], where the flat tree of the document is there already. What a control
+    /// is in, as the reader sees it, is told by that tree, but which form and which label
+    /// it has only by the tree of its own.
+    #[must_use]
+    pub fn read_flat(arena: &Arena, whole: &Arena, owners: &[(NodeId, NodeId)]) -> Forms {
         let mut out = Forms {
             folds: Folds::read(arena),
             ..Forms::default()
         };
         let owners: BTreeMap<NodeId, NodeId> = owners.iter().copied().collect();
-        let mut ids: BTreeMap<String, NodeId> = BTreeMap::new();
+        let has_shadows = whole.has_shadows();
+        let tree_of = |id: NodeId| has_shadows.then(|| whole.shadow_around(id)).flatten();
+        let mut ids: BTreeMap<(Option<NodeId>, String), NodeId> = BTreeMap::new();
         let mut above: BTreeMap<NodeId, Above> = BTreeMap::new();
         // Labels, with the `for` each has.
         let mut labels: Vec<(NodeId, Option<String>)> = Vec::new();
@@ -781,12 +798,20 @@ impl Forms {
         let mut named_forms: Vec<(usize, String)> = Vec::new();
         let mut stops: Vec<(i32, NodeId)> = Vec::new();
 
-        for id in arena.descendants(arena.document()) {
+        // What is in no slot is not shown, but it is there, and may be sent with a form.
+        let unseen = |id: &NodeId| arena.is_in_page(*id);
+        let unseen = whole
+            .descendants(whole.document())
+            .filter(|id| has_shadows && !unseen(id));
+        for id in arena.descendants(arena.document()).chain(unseen) {
             let Some(node) = arena.get(id) else { continue };
-            let up = node
-                .parent()
-                .and_then(|p| above.get(&p).copied())
-                .unwrap_or_default();
+            let is_under = |p: NodeId| above.get(&p).copied();
+            let mut up = node.parent().and_then(is_under).unwrap_or_default();
+            if has_shadows && let Some(own) = whole.get(id) {
+                let own = own.parent().and_then(is_under).unwrap_or_default();
+                (up.form, up.label) = (own.form, own.label);
+                up.disabled = own.disabled;
+            }
             let mut here = up;
             if let Some(control) = up.control {
                 out.touch.insert(id, Touch::Control(control));
@@ -800,7 +825,7 @@ impl Forms {
                 continue;
             };
             if let Some(i) = attr(node, "id").filter(|i| !i.is_empty()) {
-                ids.entry(i.to_string()).or_insert(id);
+                ids.entry((tree_of(id), i.to_string())).or_insert(id);
             }
             let tab_index = attr(node, "tabindex").and_then(|t| t.trim().parse::<i32>().ok());
             let kind = kind_of(node);
@@ -888,6 +913,7 @@ impl Forms {
                 }
                 out.controls.push(Control {
                     form: owner,
+                    tree: tree_of(id),
                     ..control
                 });
             } else if let Some(t) = tab_index {
@@ -903,12 +929,9 @@ impl Forms {
         }
 
         for (i, form) in named_forms {
-            let form = ids
-                .get(&form)
-                .copied()
-                .filter(|f| out.forms.contains_key(f));
             if let Some(c) = out.controls.get_mut(i) {
-                c.form = form;
+                let form = ids.get(&(c.tree, form)).copied();
+                c.form = form.filter(|f| out.forms.contains_key(f));
             }
         }
         for c in &mut out.controls {
@@ -919,7 +942,7 @@ impl Forms {
         for (label, wants) in labels {
             let to = match wants {
                 Some(i) => ids
-                    .get(&i)
+                    .get(&(tree_of(label), i))
                     .copied()
                     .filter(|n| out.get(*n).is_some_and(|c| c.kind != Kind::Hidden)),
                 None => first_in_label.get(&label).copied(),
@@ -1088,9 +1111,10 @@ impl Forms {
         if me.name.is_empty() {
             return vec![node];
         }
+        let of = |c: &Control| (c.form, c.tree);
         self.controls
             .iter()
-            .filter(|c| c.kind == Kind::Radio && c.name == me.name && c.form == me.form)
+            .filter(|c| c.kind == Kind::Radio && c.name == me.name && of(c) == of(me))
             .map(|c| c.node)
             .collect()
     }
@@ -1503,6 +1527,7 @@ fn new_control(
         is_input: element == "input",
         name: own("name").unwrap_or_default(),
         form: None,
+        tree: None,
         disabled: has("disabled") || up.disabled,
         read_only: has("readonly") && kind.is_text(),
         required: has("required"),

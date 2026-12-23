@@ -1,6 +1,7 @@
 //! `MutationObserver`.
 
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use boa_engine::object::builtins::JsArray;
@@ -74,6 +75,10 @@ impl Watch {
 
 #[derive(Default)]
 pub(crate) struct Observers {
+    /// The hosts whose slots may have something else in them now.
+    pub(super) hosts: Vec<NodeId>,
+    /// What each slot had when it was last looked at.
+    pub(super) slots: HashMap<NodeId, Vec<NodeId>>,
     watches: Vec<Watch>,
     waiting: Vec<(Key, Vec<Key>)>,
     said: bool,
@@ -115,9 +120,14 @@ impl Page {
                 Some(w) => w.1.push(record),
                 None => self.observers.waiting.push((observer, vec![record])),
             }
-            if !std::mem::replace(&mut self.observers.said, true) {
-                self.later(Due::Observers);
-            }
+            self.tell_observers();
+        }
+    }
+
+    /// See to it that those who watch are told, once script is done.
+    pub(super) fn tell_observers(&mut self) {
+        if !std::mem::replace(&mut self.observers.said, true) {
+            self.later(Due::Observers);
         }
     }
 
@@ -177,7 +187,7 @@ pub(crate) fn notify(ctx: &mut Context, page: &Rc<RefCell<Page>>) -> JsResult<()
             crate::runtime::caught(ctx, page, e);
         }
     }
-    Ok(())
+    super::shadow::tell_slots(ctx, page)
 }
 
 impl host::MutationObserverHost for Page {

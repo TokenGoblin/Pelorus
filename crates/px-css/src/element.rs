@@ -34,9 +34,8 @@ impl<'a> Iterator for StyleChildren<'a> {
     type Item = StyleNode<'a>;
 
     fn next(&mut self) -> Option<Self::Item> {
-        use style::dom::TNode as _;
         let current = self.next?;
-        self.next = current.next_sibling();
+        self.next = current.flat_next_sibling();
         Some(current)
     }
 }
@@ -51,12 +50,15 @@ impl<'a> style::dom::TElement for StyleElement<'a> {
 
     /// The children stylo should traverse for style.
     ///
-    /// The DOM children, because there is no shadow DOM to flatten and no slot
-    /// assignment to follow. `LayoutIterator` is stylo's own wrapper, which skips
+    /// Those in the flat tree. `LayoutIterator` is stylo's own wrapper, which skips
     /// nodes that need no layout.
     fn traversal_children(&self) -> style::dom::LayoutIterator<StyleChildren<'a>> {
-        use style::dom::TNode as _;
-        style::dom::LayoutIterator(StyleChildren::starting_at(self.node().first_child()))
+        style::dom::LayoutIterator(StyleChildren::starting_at(self.node().flat_first_child()))
+    }
+
+    /// What is in a slot inherits from it, and not from the element it is a child of.
+    fn inheritance_parent(&self) -> Option<Self> {
+        self.traversal_parent()
     }
 
     fn is_html_element(&self) -> bool {
@@ -133,11 +135,29 @@ impl<'a> style::dom::TElement for StyleElement<'a> {
     }
 
     fn has_part_attr(&self) -> bool {
-        false
+        self.parts().next().is_some()
     }
 
     fn exports_any_part(&self) -> bool {
-        false
+        self.exported().next().is_some()
+    }
+
+    fn each_part<F>(&self, mut callback: F)
+    where
+        F: FnMut(&style::values::AtomIdent),
+    {
+        for p in self.parts() {
+            callback(&style::values::AtomIdent::from(p));
+        }
+    }
+
+    fn each_exported_part<F>(&self, name: &style::values::AtomIdent, mut callback: F)
+    where
+        F: FnMut(&style::values::AtomIdent),
+    {
+        for (_, outer) in self.exported().filter(|(inner, _)| **name == **inner) {
+            callback(&style::values::AtomIdent::from(outer));
+        }
     }
 
     /// The interned `id`.
@@ -278,11 +298,17 @@ impl<'a> style::dom::TElement for StyleElement<'a> {
     }
 
     fn shadow_root(&self) -> Option<StyleShadowRoot<'a>> {
-        None
+        use style::dom::TNode as _;
+        let flat = &self.node().dom().root().shadows().flat;
+        let root = flat.roots.get(&self.node().id())?;
+        self.node().resolve(*root)?.as_shadow_root()
     }
 
     fn containing_shadow(&self) -> Option<StyleShadowRoot<'a>> {
-        None
+        use style::dom::TNode as _;
+        let flat = &self.node().dom().root().shadows().flat;
+        let root = flat.within.get(&self.node().id())?;
+        self.node().resolve(*root)?.as_shadow_root()
     }
 
     fn lang_attr(&self) -> Option<style::values::AtomString> {
@@ -302,8 +328,6 @@ impl<'a> style::dom::TElement for StyleElement<'a> {
         override_lang: Option<Option<style::values::AtomString>>,
         value: &std::boxed::Box<str>,
     ) -> bool {
-        use style::dom::TNode as _;
-
         let lang = match override_lang {
             Some(overridden) => overridden,
             None => {
@@ -314,7 +338,7 @@ impl<'a> style::dom::TElement for StyleElement<'a> {
                         found = Some(l);
                         break;
                     }
-                    cursor = el.node().parent_node().and_then(StyleElement::new);
+                    cursor = el.node().flat_parent().and_then(StyleElement::new);
                 }
                 found
             }

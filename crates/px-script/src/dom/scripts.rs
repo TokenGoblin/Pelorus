@@ -75,7 +75,9 @@ fn run(
     text: &str,
     at: Option<&str>,
 ) -> JsResult<JsValue> {
-    let before = std::mem::replace(&mut page.borrow_mut().script, node);
+    // A script in a shadow tree is nobody's to know of.
+    let known = node.filter(|n| !page.borrow().is_under_shadow(Page::target_of(*n)));
+    let before = std::mem::replace(&mut page.borrow_mut().script, known);
     let source = Source::from_bytes(text);
     let script = match at {
         Some(at) => Script::parse(source.with_path(Path::new(at)), None, ctx),
@@ -518,7 +520,10 @@ impl Host {
     /// The document has changed, and not by script.
     pub fn changed(&mut self) {
         if let Some(p) = self.page() {
-            p.borrow_mut().changed();
+            let mut p = p.borrow_mut();
+            p.changed();
+            let top = p.document_node();
+            p.may_upgrade_all(top);
         }
     }
 

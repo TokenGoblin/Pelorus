@@ -121,6 +121,7 @@ impl Page {
         if script {
             self.eager.insert(id);
         }
+        self.may_upgrade(id);
         Ok(id)
     }
 
@@ -144,7 +145,7 @@ impl Page {
             Some(NodeData::Document | NodeData::Fragment | NodeData::Element { .. }) => {}
             _ => return hierarchy("the node cannot have children"),
         }
-        if self.is_in(parent, node) {
+        if arena.holds(node, parent) {
             return hierarchy("a node cannot be in itself");
         }
         let at = replacing.or(before);
@@ -281,9 +282,11 @@ impl Page {
                 },
             );
         }
+        self.slots_may_change(parent, &nodes);
         if self.is_shown(parent) {
             for n in &nodes {
                 self.shown(*n);
+                self.tell_of_coming(*n);
             }
         }
         self.child_text_changed(parent);
@@ -295,7 +298,7 @@ impl Page {
         let scripts: Vec<NodeId> = {
             let arena = self.arena.borrow();
             arena
-                .descendants(top)
+                .with_shadows(top)
                 .filter(|n| {
                     arena
                         .get(*n)
@@ -326,9 +329,14 @@ impl Page {
             return Ok(());
         };
         self.leaving(id);
+        let was_shown = self.is_shown(id);
         let (previous, next) = self.look(id, |n| (n.prev_sibling(), n.next_sibling()))?;
         self.arena.borrow_mut().detach(id).map_err(refused)?;
         self.changed();
+        self.slots_may_change(parent, &[id]);
+        if was_shown {
+            self.tell_of_going(id);
+        }
         if tell {
             self.record(
                 parent,
@@ -736,13 +744,17 @@ impl host::NodeHost for Page {
     fn get_root_node(
         &mut self,
         this: H<host::Node>,
-        _: host::GetRootNodeOptions,
+        o: host::GetRootNodeOptions,
     ) -> R<H<host::Node>> {
         let Ok(id) = self.node(this) else {
             return Ok(this);
         };
         let arena = self.arena.borrow();
-        Ok(on(arena.ancestors(id).last().unwrap_or(id)))
+        Ok(on(if o.composed {
+            arena.outermost_of(id)
+        } else {
+            arena.root_of(id)
+        }))
     }
 
     fn has_child_nodes(&mut self, this: H<host::Node>) -> R<bool> {
@@ -808,13 +820,21 @@ impl host::NodeHost for Page {
             }
             return Ok(on(copy));
         }
-        let mut arena = self.arena.borrow_mut();
-        let copy = if subtree {
-            arena.clone_subtree(id)
-        } else {
-            arena.clone_node(id, &mut Vec::new())
+        let copy = {
+            let mut arena = self.arena.borrow_mut();
+            let copy = if subtree {
+                arena.clone_subtree(id)
+            } else {
+                arena.clone_node(id, &mut Vec::new())
+            };
+            copy.map_err(refused)?
         };
-        Ok(on(copy.map_err(refused)?))
+        // What is in a template has no meaning until it is out of it, and neither has a copy.
+        let top = self.arena.borrow().ancestors(id).last().unwrap_or(id);
+        if !self.is_fragment(top) {
+            self.may_upgrade_all(copy);
+        }
+        Ok(on(copy))
     }
 
     fn is_equal_node(&mut self, this: H<host::Node>, other: Option<H<host::Node>>) -> R<bool> {

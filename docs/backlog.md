@@ -1897,7 +1897,15 @@ Ctrl+Shift+O, Ctrl+H; ADR 056). Not done:
 `px_script::dom`, `px_page::{live,run,load,acts}`, `px_shell::shell::going`. Not done, the
 ones that sites miss most first:
 
-- **Custom elements and shadow DOM, the stylesheet objects, `<canvas>`**: step 12.
+- **The stylesheet objects, `<canvas>`**: step 12.
+- Custom elements (`px_script::dom::custom`): none that extend a built-in one (`is`), no
+  `attachInternals`, and `adoptedCallback` is never called.
+- Shadow trees (`px_dom::shadow`): slots are filled by name only (no `slotAssignment`), a
+  tree is not copied with its host (`shadowrootclonable`), and there is no
+  `setHTMLUnsafe` or `getHTML`. A click in one with `delegatesFocus` gives the
+  keyboard to nothing. `:host` rules
+  go for the host, but `:host-context()` is not known. Every tree with sheets of its own
+  has its own rules; pages with thousands of different ones will be slow.
 - Observers (`px_script::dom::sight`): an `SVGElement` has no size of its own, a sheet
   that is `vertical` is measured as if it were not, and a clip by `clip-path` or a corner
   that is round is not one. A page nobody sees is told nothing until somebody does.

@@ -138,6 +138,9 @@ pub struct Sink {
     void: NodeId,
     /// See [`Dom::form_owners`].
     form_owners: RefCell<Vec<(NodeId, NodeId)>>,
+    /// Whether a `<template shadowrootmode>` makes a shadow tree: only in a document that is
+    /// read, and not in markup that a script gives.
+    shadows: bool,
 }
 
 impl Sink {
@@ -165,6 +168,7 @@ impl Sink {
             document,
             void,
             form_owners: RefCell::new(Vec::new()),
+            shadows: true,
         }
     }
 
@@ -376,6 +380,41 @@ impl TreeSink for Sink {
         {
             *script_already_started = true;
         }
+    }
+
+    fn allow_declarative_shadow_roots(&self, _: &NodeId) -> bool {
+        self.shadows
+    }
+
+    /// The template goes on as the parser's name for the shadow root, and is in no tree.
+    fn attach_declarative_shadow(
+        &self,
+        host: &NodeId,
+        template: &NodeId,
+        attrs: &[Attribute],
+    ) -> bool {
+        let has = |name: &str| attrs.iter().any(|a| &*a.name.local == name);
+        let mode = attrs.iter().find(|a| &*a.name.local == "shadowrootmode");
+        let mut arena = self.arena.borrow_mut();
+        if !arena.takes_shadow(*host) {
+            return false;
+        }
+        let shadow = crate::Shadow {
+            root: *host,
+            open: mode.is_some_and(|m| m.value.eq_ignore_ascii_case("open")),
+            delegates_focus: has("shadowrootdelegatesfocus"),
+            declared: true,
+        };
+        let Ok(root) = arena.attach_shadow(*host, shadow) else {
+            return false;
+        };
+        if let Some(NodeData::Element {
+            template_contents, ..
+        }) = arena.get_mut(*template).map(Node::data_mut)
+        {
+            *template_contents = Some(root);
+        }
+        true
     }
 
     /// A `<template>`'s contents fragment.
@@ -802,7 +841,8 @@ pub fn parse_fragment(
     context_attrs: Vec<Attribute>,
     scripting: bool,
 ) -> Dom {
-    let sink = Sink::new();
+    let mut sink = Sink::new();
+    sink.shadows = false;
     let truncated = Rc::clone(&sink.truncated);
     let mut opts = html5ever::ParseOpts::default();
     opts.tree_builder.scripting_enabled = scripting;
