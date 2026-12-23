@@ -392,6 +392,14 @@ enum CanPlayTypeResult { "" , "maybe", "probably" };
   [CEReactions] attribute DOMString loading;
 };
 
+[Exposed=Window] interface TextTrack : EventTarget {
+  readonly attribute DOMString label;
+  readonly attribute DOMString language;
+  readonly attribute DOMString id;
+  readonly attribute DOMString inBandMetadataTrackDispatchType;
+  attribute EventHandler oncuechange;
+};
+
 [Exposed=Window] interface HTMLMapElement : HTMLElement {
   [HTMLConstructor] constructor();
   [CEReactions, Reflect] attribute DOMString name;

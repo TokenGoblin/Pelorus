@@ -42,12 +42,14 @@ mod streams;
 #[rustfmt::skip]
 pub(crate) mod host;
 mod html;
+mod internals;
 mod intl;
 mod modules;
 mod node;
 mod observe;
 mod over;
 mod parcel;
+mod pictures;
 mod play;
 mod ports;
 mod range;
@@ -59,6 +61,7 @@ mod sight;
 mod storage;
 mod style;
 mod subtle;
+mod svg;
 mod things;
 mod timing;
 mod url;
@@ -177,6 +180,9 @@ pub(crate) enum Kind {
     Part,
     /// The 2D context of a canvas.
     Drawing,
+    /// What a script keeps of an element of its own, and the states that is in.
+    Internals,
+    States,
 }
 
 const KINDS: &[Kind] = &[
@@ -236,6 +242,8 @@ const KINDS: &[Kind] = &[
     Kind::Subtle,
     Kind::Part,
     Kind::Drawing,
+    Kind::Internals,
+    Kind::States,
 ];
 
 /// The attributes that are lists of words, and the kinds of their lists.
@@ -343,6 +351,16 @@ pub struct Boxed {
     pub offset: (f64, f64),
 }
 
+/// Where something is to come to stand that is scrolled into sight.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stand {
+    Start,
+    Center,
+    End,
+    /// Where it takes the least scrolling.
+    Nearest,
+}
+
 /// The window, as a page knows it.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Sight {
@@ -422,7 +440,8 @@ pub trait Outside: Easel {
     fn sight(&mut self) -> Sight;
     /// Scroll a box, or the page.
     fn scroll(&mut self, node: Option<NodeId>, x: f64, y: f64);
-    fn scroll_to_show(&mut self, node: NodeId);
+    /// Scroll what an element is in until it is where `how` says, down and across.
+    fn scroll_to_show(&mut self, node: NodeId, how: [Stand; 2]);
     /// These animations of scripts show now, in the place of those before. The later ones
     /// count for more.
     fn play(&mut self, all: Vec<Animated>);
@@ -430,7 +449,7 @@ pub trait Outside: Easel {
     fn supports(&mut self, condition: &str) -> bool;
     /// Whether a media query matches.
     fn media(&mut self, query: &str) -> bool;
-    /// A picture's own size, once it is there.
+    /// A picture's own size, once it is there; no size at all when it will not come.
     fn picture(&mut self, node: NodeId) -> Option<(u32, u32)>;
     /// What a control holds. `None` when it is no control.
     fn held(&mut self, node: NodeId, what: Holds) -> Option<Held>;
@@ -451,6 +470,8 @@ pub trait Outside: Easel {
     /// file that nobody has chosen.
     fn entries(&mut self, form: NodeId, by: Option<NodeId>) -> Vec<(String, Option<String>)>;
     /// Fill this with what nobody can guess. Whether there is any to be had.
+    /// These bytes, of this kind, can be had at an address; or no longer, with `None`.
+    fn made(&mut self, address: String, what: Option<(String, Rc<[u8]>)>);
     fn random(&mut self, bytes: &mut [u8]) -> bool;
     fn cookies(&mut self) -> String;
     fn set_cookie(&mut self, cookie: &str);
@@ -612,6 +633,9 @@ pub(crate) struct Page {
     pub events: events::Listening,
     /// Counts the changes to the document.
     pub version: u64,
+    /// And the addresses that it has made.
+    pub made: u64,
+    pub awaited: Vec<pictures::Awaited>,
     pub address: String,
     pub(super) origin: Option<String>,
     /// What addresses are relative to when the page's own leads nowhere.
@@ -742,6 +766,8 @@ impl Page {
             things: Things::default(),
             events: events::Listening::default(),
             version: 0,
+            made: 0,
+            awaited: Vec::new(),
             address: o.address,
             origin: o.origin,
             fallback: o.base,
@@ -891,7 +917,7 @@ impl Page {
             NodeData::ProcessingInstruction { .. } => "ProcessingInstruction",
             NodeData::Element { name, .. } => match &*name.ns {
                 HTML => html::interface_of(&name.local),
-                SVG => "SVGElement",
+                SVG => svg::interface_of(&name.local),
                 MATHML => "MathMLElement",
                 _ => "Element",
             },
@@ -1004,6 +1030,7 @@ impl ScriptHost for Page {
         things::value_held(&self.history_state, held);
         self.states.iter().for_each(|s| things::value_held(s, held));
         self.fetches.values().for_each(|f| f.held(held));
+        self.awaited.iter().for_each(|a| a.held(held));
         self.busy.values().for_each(|id| held(*id));
         held(self.json.0);
         held(self.json.1);
@@ -1723,6 +1750,22 @@ impl ScriptHost for Page {
         geometry::point_through(ctx, page, this, &matrix)
     }
 
+    fn elementinternals_checkvalidity(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::ElementInternals>,
+    ) -> JsResult<bool> {
+        internals::check(ctx, page, this, false)
+    }
+
+    fn elementinternals_reportvalidity(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::ElementInternals>,
+    ) -> JsResult<bool> {
+        internals::check(ctx, page, this, true)
+    }
+
     fn htmlbuttonelement_checkvalidity(
         ctx: &mut Context,
         page: &Rc<RefCell<Self>>,
@@ -1922,10 +1965,10 @@ impl ScriptHost for Page {
 
     fn htmlimageelement_decode(
         ctx: &mut Context,
-        _: &Rc<RefCell<Self>>,
-        _: H<host::HTMLImageElement>,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::HTMLImageElement>,
     ) -> JsResult<JsValue> {
-        Ok(boa_engine::object::builtins::JsPromise::resolve(JsValue::undefined(), ctx)?.into())
+        pictures::decode(ctx, page, this)
     }
 
     fn htmlmediaelement_play(

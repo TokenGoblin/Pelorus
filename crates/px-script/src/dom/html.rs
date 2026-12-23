@@ -416,7 +416,7 @@ impl Page {
     }
 
     /// The labels of a control.
-    fn labels_of<T>(&mut self, this: H<T>) -> R<H<host::NodeList>> {
+    pub(super) fn labels_of<T>(&mut self, this: H<T>) -> R<H<host::NodeList>> {
         let id = self.node(this)?;
         let labels: Vec<NodeId> = {
             let arena = self.arena.borrow();
@@ -437,6 +437,9 @@ impl Page {
     pub fn labelled(&self, label: NodeId) -> Option<NodeId> {
         let arena = self.arena.borrow();
         let can = |id: &NodeId| {
+            if arena.own(*id).is_some_and(|o| o.for_forms) {
+                return true;
+            }
             arena.get(*id).is_some_and(|n| {
                 let hidden = n
                     .attribute("type")
@@ -823,6 +826,9 @@ pub(crate) fn reset(
     for c in p.controls_of(form) {
         p.loose.retain(|k, _| k.0 != c);
     }
+    for id in p.own_for(form) {
+        p.tell_of_reset(id);
+    }
     if p.is_shown(form) {
         p.outside.reset(form);
     }
@@ -833,6 +839,10 @@ pub(crate) fn reset(
 // ---- what every element has -------------------------------------------------
 
 impl host::HTMLElementHost for Page {
+    fn attach_internals(&mut self, this: H<HTMLElement>) -> R<H<host::ElementInternals>> {
+        self.attach_internals(this)
+    }
+
     fn translate(&mut self, this: H<HTMLElement>) -> R<bool> {
         let mut at = Some(self.node(this)?);
         while let Some(id) = at {
@@ -1034,10 +1044,31 @@ impl host::HTMLElementHost for Page {
     }
 }
 
+/// There is no such thing to ask yet.
+impl host::TextTrackHost for Page {
+    fn label(&mut self, _: H<host::TextTrack>) -> R<String> {
+        Err(host::rt::HostError::Stale)
+    }
+
+    fn language(&mut self, _: H<host::TextTrack>) -> R<String> {
+        Err(host::rt::HostError::Stale)
+    }
+
+    fn id(&mut self, _: H<host::TextTrack>) -> R<String> {
+        Err(host::rt::HostError::Stale)
+    }
+
+    fn in_band_metadata_track_dispatch_type(&mut self, _: H<host::TextTrack>) -> R<String> {
+        Err(host::rt::HostError::Stale)
+    }
+}
+
 /// Those members again, for the elements of other languages.
 macro_rules! foreign {
-    ($host:ident, $t:ident) => {
+    ($host:ident, $t:ident, { $($more:item)* }) => {
         impl host::$host for Page {
+            $($more)*
+
             fn style(&mut self, this: H<host::$t>) -> R<H<host::CSSStyleDeclaration>> {
                 Ok(Kind::Style.on(self.node(this)?))
             }
@@ -1060,8 +1091,19 @@ macro_rules! foreign {
         }
     };
 }
-foreign!(SVGElementHost, SVGElement);
-foreign!(MathMLElementHost, MathMLElement);
+foreign!(SVGElementHost, SVGElement, {
+    fn owner_svg_element(
+        &mut self,
+        this: H<host::SVGElement>,
+    ) -> R<Option<H<host::SVGSVGElement>>> {
+        self.owner_svg(this)
+    }
+
+    fn viewport_element(&mut self, this: H<host::SVGElement>) -> R<Option<H<host::SVGElement>>> {
+        self.owner_svg(this)
+    }
+});
+foreign!(MathMLElementHost, MathMLElement, {});
 
 /// A step of a walk for `innerText`.
 enum Say {
@@ -1450,7 +1492,8 @@ impl host::HTMLImageElementHost for Page {
 
     fn complete(&mut self, this: H<host::HTMLImageElement>) -> R<bool> {
         let none = self.plain(this, "src")?.is_empty() && self.plain(this, "srcset")?.is_empty();
-        Ok(none || self.picture_size(this)? != (0, 0))
+        let id = self.node(this)?;
+        Ok(none || self.outside.picture(id).is_some())
     }
 
     fn current_src(&mut self, this: H<host::HTMLImageElement>) -> R<String> {

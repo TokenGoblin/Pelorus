@@ -1718,8 +1718,7 @@ translate-only `transform`, `z-index` on flex/grid items. Still open:
 - A redirect whose `Location` has its own `#fragment` loses it (`Loader::navigate`
   serializes without one); the fragment asked for is kept, as Fetch says when the redirect
   has none.
-- `:target` does not match: the style engine is not told the fragment. `scroll-margin` and
-  `scroll-padding` are not honoured when scrolling to one.
+- `:target` does not match: the style engine is not told the fragment.
 - Text that is no address gets a page saying so. Searching from the address bar needs a
   search service, which is the owner's choice and not made yet.
 
@@ -1732,10 +1731,11 @@ translate-only `transform`, `z-index` on flex/grid items. Still open:
 - `overflow-y: hidden` on the root or `<body>` does not stop the page from scrolling. That
   was so that a page that starts so could be read without scripts. They run now, and a page
   still uses it to keep the reader from what is behind a demand; decide with ADR 055.
-- `scrollbar-width`, `scrollbar-gutter`, `scrollbar-color`, `overscroll-behavior`,
-  `scroll-behavior`, `scroll-snap-*`, `scroll-margin-*` and `scroll-padding-*` are not in
-  stylo's servo build, so nothing honours them. Bars take no room, which is what
-  `scrollbar-gutter: auto` means for overlay bars.
+- `scrollbar-gutter`, `scrollbar-color`, `overscroll-behavior` and `scroll-behavior` do
+  nothing. Bars take no room, which is what `scrollbar-gutter: auto` means for overlay bars,
+  and a smooth scroll arrives at once.
+- `scroll-snap-*` counts for what scripts scroll and not for the wheel, whose steps are
+  shorter than a card: it would never get to the next one. `scroll-snap-stop` is not read.
 - `background-attachment: fixed` scrolls with its box.
 - Every frame copies the page's whole display list and rasterizes it again. A very long
   page scrolls slowly before it scrolls wrongly; keep the raster of what did not move when
@@ -1944,8 +1944,7 @@ that sites miss most first:
   shows what they were rewritten to.
 - `scrollbar-width` says `thin` is `auto`, and that the page itself has no scrollbar is not
   heeded: the reader would not know that there is more.
-- `scroll-snap-*`, `scroll-margin`, `scroll-padding`, `columns`,
-  `text-wrap: balance`, `accent-color`, `subgrid` and anchors are not read.
+- `columns`, `subgrid` and anchors are not read, and `text-wrap: balance` is `wrap`.
 
 ## Turned boxes (px-layout `turn`, px-paint `turned`)
 
@@ -1986,8 +1985,12 @@ ones that sites miss most first:
   `CSSRule`s with a text, and fonts are only read. A property put into an array of adopted
   sheets with `defineProperty` is not seen. A sheet that a script made stays for as long as
   the page. A sheet of a file is never readable, as nobody says whose it is.
-- Custom elements (`px_script::dom::custom`): none that extend a built-in one (`is`), no
-  `attachInternals`, and `adoptedCallback` is never called.
+- Custom elements (`px_script::dom::custom`): none that extend a built-in one (`is`), and
+  `adoptedCallback`, `formAssociatedCallback` and `formStateRestoreCallback` are never called.
+- What `attachInternals` gives (`px_script::dom::internals`): what is set of `ARIAMixin` is a
+  property of the object and tells nobody anything, `states` cannot be gone through, a file
+  as the value for a form sends nothing, values go after those of the form's own controls
+  and not in the order of the page, and a click on a label does not reach the element.
 - Shadow trees (`px_dom::shadow`): slots are filled by name only (no `slotAssignment`), a
   tree is not copied with its host (`shadowrootclonable`), and there is no
   `setHTMLUnsafe` or `getHTML`. A click in one with `delegatesFocus` gives the
@@ -2011,8 +2014,13 @@ ones that sites miss most first:
 - `performance` says nothing of what was fetched, nor when anything was drawn. A
   `FontFace` that script makes says it has loaded before it is here.
 - **Answers are not read while they arrive** (ADR 060): no `ReadableStream`, no
-  `EventSource`, no `WebSocket`, and progress is told once. `URL.createObjectURL` is not
-  there; `keepalive`, and what `sendBeacon` says, ends with its page.
+  `EventSource`, no `WebSocket`, and progress is told once. An
+  address from `URL.createObjectURL` cannot be saved to a file or opened in a tab or a
+  frame; `keepalive`, and what `sendBeacon` says, ends with its page.
+- **A page cannot put text on the clipboard** (`navigator.clipboard`, `execCommand('copy')`),
+  so a "copy the code" button says that it failed. A press could allow it once, as Ctrl+C
+  does (`Grants::copy`), but a page may then swap what the reader meant to copy: it needs a
+  word in the window that says so.
 - A site cannot be let into the reader's own network (ADR 061); a switch for one site
   belongs with those for trackers and scripts.
 - Nothing is kept from one request to the next (there is no HTTP cache), so `cache` only

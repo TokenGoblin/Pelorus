@@ -84,10 +84,15 @@ impl Rules {
         self.set.sandbox_flags().is_none_or(|f| f.allows_scripts())
     }
 
-    /// Whether `data:` addresses may be used as this.
+    /// Whether an address that reaches nothing (`data:`, `blob:`) may be used as this.
     #[must_use]
-    pub fn allows_data(&self, kind: RequestKind) -> bool {
-        self.set.is_empty() || self.allows("data:,", kind, "", None, true)
+    pub fn allows_inside(&self, key: &str, kind: RequestKind) -> bool {
+        let url = if px_websec::data_url::is_data_url(key) {
+            "data:,"
+        } else {
+            key
+        };
+        self.set.is_empty() || self.allows(url, kind, "", None, true)
     }
 
     /// Whether what `<meta>` elements say lets the page at `document` ask for `url`. What
@@ -137,7 +142,9 @@ mod tests {
     fn a_page_with_no_policy_may_use_what_it_has() {
         let r = Rules::read("");
         assert!(r.allows_style("a{}", None) && r.allows_script("1", None));
-        assert!(r.allows_eval() && r.runs_scripts() && r.allows_data(RequestKind::Image));
+        assert!(
+            r.allows_eval() && r.runs_scripts() && r.allows_inside("data:,a", RequestKind::Image)
+        );
     }
 
     #[test]
@@ -147,14 +154,17 @@ mod tests {
         assert!(!r.allows_script("1", Some("other")) && !r.allows_script("1", None));
         assert!(!r.allows_handler("1") && !r.allows_address("1") && !r.allows_eval());
         assert!(r.allows_style("a{}", None));
-        assert!(!r.allows_data(RequestKind::Image) && r.allows_data(RequestKind::Font));
+        assert!(
+            !r.allows_inside("data:,a", RequestKind::Image)
+                && r.allows_inside("data:,a", RequestKind::Font)
+        );
     }
 
     #[test]
     fn what_nobody_answers_for_is_forbidden() {
         let r = Rules::none_known();
         assert!(!r.allows_script("1", None) && !r.allows_style("a{}", None));
-        assert!(!r.allows_data(RequestKind::Image));
+        assert!(!r.allows_inside("data:,a", RequestKind::Image));
     }
 
     #[test]

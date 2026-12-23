@@ -479,6 +479,16 @@ fn bar(list: &mut DisplayList, room: Rect, whole: Au, at: Au) {
     );
 }
 
+/// What a control that is on is drawn in, and what is drawn on that.
+fn accent(slot: &Slot) -> (Color, Color) {
+    let Some(c) = slot.style.accent.map(color) else {
+        return (ACCENT, PAPER);
+    };
+    // As bright as it looks, in thousandths of 255.
+    let bright = u32::from(c.r) * 299 + u32::from(c.g) * 587 + u32::from(c.b) * 114;
+    (c, if bright > 170_000 { INK } else { PAPER })
+}
+
 fn draw_check(list: &mut DisplayList, slot: &Slot, control: &Control) {
     // Square, in the middle of whatever size the page gave it.
     let c = slot.content;
@@ -499,8 +509,9 @@ fn draw_check(list: &mut DisplayList, slot: &Slot, control: &Control) {
     let (on, edge) = if control.disabled {
         (FAINT, FAINT)
     } else {
-        (ACCENT, EDGE)
+        (accent(slot).0, EDGE)
     };
+    let mark_ink = accent(slot).1;
     if !control.checked {
         let paper = if control.disabled { DULL } else { PAPER };
         fill(list, shape(rect), paper);
@@ -512,9 +523,9 @@ fn draw_check(list: &mut DisplayList, slot: &Slot, control: &Control) {
     }
     fill(list, shape(rect), on);
     if control.kind == Kind::Radio {
-        fill(list, round(inset(rect, size * 3 / 10)), PAPER);
+        fill(list, round(inset(rect, size * 3 / 10)), mark_ink);
     } else {
-        mark(list, TICK, inset(rect, size / 13), PAPER);
+        mark(list, TICK, inset(rect, size / 13), mark_ink);
     }
 }
 
@@ -583,7 +594,7 @@ fn draw_bar(list: &mut DisplayList, slot: &Slot, bar: Bar) {
         },
     };
     let tone = match bar.tone {
-        Tone::Plain => ACCENT,
+        Tone::Plain => accent(slot).0,
         Tone::Good => GOOD,
         Tone::Fair => FAIR,
         Tone::Poor => POOR,
@@ -616,7 +627,11 @@ fn draw_range(list: &mut DisplayList, slot: &Slot, control: &Control) {
     let travel = (c.width - wide).max(Au(0));
     let far = i64::from(travel.to_nearest_px()) * i64::from(control.permille()) / 1000;
     let far = px(i32::try_from(far).unwrap_or(0));
-    let on = if control.disabled { FAINT } else { ACCENT };
+    let on = if control.disabled {
+        FAINT
+    } else {
+        accent(slot).0
+    };
     // The thumb is in the track, at its top, and the track in the middle of the range.
     let mut top = c.y + centred(c.height, high);
     if let Some(part) = &slot.style.track {

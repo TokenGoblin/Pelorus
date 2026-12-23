@@ -7,7 +7,7 @@ use super::host::{self, Attr, Element, NodeOrDomString, rt};
 use super::node::length;
 use super::observe::Change;
 use super::things::{Thing, Which};
-use super::{Boxed, H, Key, Kind, Page, R, dom, key, on, refused};
+use super::{Boxed, H, Key, Kind, Page, R, Stand, dom, key, on, refused};
 use px_dom::{HTML, NodeId, StrTendril};
 
 const XML_NS: &str = "http://www.w3.org/XML/1998/namespace";
@@ -844,11 +844,23 @@ impl host::ElementHost for Page {
     fn scroll_into_view(
         &mut self,
         this: H<Element>,
-        _: host::BooleanOrScrollIntoViewOptions,
+        o: host::BooleanOrScrollIntoViewOptions,
     ) -> R<()> {
+        use host::{BooleanOrScrollIntoViewOptions as Given, ScrollLogicalPosition as At};
+        let stand = |at: At| match at {
+            At::Start => Stand::Start,
+            At::Center => Stand::Center,
+            At::End => Stand::End,
+            At::Nearest => Stand::Nearest,
+        };
+        let how = match o {
+            Given::Boolean(true) => [Stand::Start, Stand::Nearest],
+            Given::Boolean(false) => [Stand::End, Stand::Nearest],
+            Given::ScrollIntoViewOptions(o) => [stand(o.block), stand(o.inline)],
+        };
         let id = self.node(this)?;
         if self.is_shown(id) {
-            self.outside.scroll_to_show(id);
+            self.outside.scroll_to_show(id, how);
         }
         Ok(())
     }

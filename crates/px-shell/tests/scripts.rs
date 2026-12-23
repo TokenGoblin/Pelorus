@@ -1454,3 +1454,212 @@ fn canvases_and_videos_have_boxes() {
     );
     assert_eq!(w.title(), "80x40 120x60 60x30 0x0 160x90 400x200 200x50");
 }
+
+/// Maps, charts and icons ask their shapes how large they are, and where.
+#[test]
+fn shapes_say_how_large_they_are() {
+    let w = open(
+        &[(
+            "/",
+            "",
+            "<!doctype html><title></title><style>body { margin: 0 }</style>\
+             <svg id=s width=200 height=100 viewBox='0 0 100 100' style='margin: 10px; \
+             display: block; border: 1px solid'><g id=g transform='translate(5 5)'>\
+             <rect id=r x=1 y=2 width=30 height=40 /><circle id=c cx=50 cy=50 r=10 \
+             transform='scale(.5)' /></g><path id=p d='M0 0L30 0L30 40' />\
+             <path id=q d='M0 0C0 40 40 40 40 0' /><defs id=d><rect width=900 height=900 /></defs>\
+             <text id=t x=10 y=50>words</text></svg><script>\
+             let b = e => { let b = e.getBBox(); return [b.x, b.y, b.width, b.height].join() };\
+             let out = [r, c, g, p, q, d].map(b); let words = t.getBBox();\
+             out.push(words.width > 10 && words.x == 10 && words.y < 50);\
+             out.push(p.getTotalLength(), p.getPointAtLength(40).y);\
+             let m = r.getScreenCTM(); out.push([m.a, m.e, m.f].join());\
+             let at = s.createSVGPoint(); at.x = 66; at.y = 16; at = at.matrixTransform(m.inverse());\
+             out.push([at.x, at.y].join(), r.getCTM().e, s.getScreenCTM().e);\
+             out.push('createSVGRect' in s, r.ownerSVGElement == s, s.ownerSVGElement === null);\
+             out.push(r instanceof SVGGraphicsElement, r.constructor.name);\
+             document.title = out.join(' ')</script>",
+        )],
+        "/",
+    );
+    assert_eq!(
+        w.title(),
+        "1,2,30,40 40,40,20,20 1,2,30,40 0,0,30,40 0,0,40,30 0,0,0,0 true 70 10 1,66,16 0,0 55 61 \
+         true true true true SVGRectElement"
+    );
+}
+
+/// A picture on a line has an inside, which the magnifiers of shops go by; text has none.
+#[test]
+fn pictures_on_a_line_say_how_large_they_are_inside() {
+    let w = open(
+        &[(
+            "/",
+            "",
+            "<!doctype html><title></title><img id=i width=40 height=30 style='padding: 5px; \
+             border: 2px solid'><canvas id=c width=20 height=10></canvas>\
+             <svg id=v width=9 height=8></svg><span id=s style='padding: 3px'>words</span><script>\
+             document.title = [i, c, v, s].map(e => [e.clientWidth, e.clientHeight, e.clientLeft,\
+             e.offsetWidth, e.scrollWidth].join()).join(' ')</script>",
+        )],
+        "/",
+    );
+    let title = w.title();
+    let title = title.rsplit_once(' ').unwrap().0;
+    assert_eq!(title, "50,40,2,54,50 20,10,0,20,20 9,8,0,,9");
+}
+
+/// What a script brings into sight comes to stand where it says, with the room that the
+/// page asks for under a header that stays.
+#[test]
+fn what_is_brought_into_sight_stands_where_it_should() {
+    let w = open(
+        &[(
+            "/",
+            "",
+            "<!doctype html><title></title><style>body { margin: 0 } html { scroll-padding: 50px 0 0 }\
+             #a { height: 100px; margin: 2000px 0; scroll-margin-block: 1em 0; font-size: 20px }\
+             #r { width: 300px; overflow: auto; white-space: nowrap; height: 60px }\
+             #r i { display: inline-block; width: 100px; height: 40px }</style>\
+             <div id=a></div><div id=r><i></i><i></i><i></i><i></i><i id=n></i><i></i><i></i></div>\
+             <div style='height: 3000px'></div><script>\
+             let out = [], top = () => Math.round(a.getBoundingClientRect().top);\
+             a.scrollIntoView(); out.push(top());\
+             a.scrollIntoView(false); out.push(innerHeight - top());\
+             a.scrollIntoView({ block: 'center' }); out.push(innerHeight - 2 * top());\
+             let y = scrollY; a.scrollIntoView({ block: 'nearest' }); out.push(scrollY == y);\
+             n.scrollIntoView({ block: 'nearest', inline: 'center' }); out.push(r.scrollLeft);\
+             n.scrollIntoView({ inline: 'start' }); out.push(r.scrollLeft);\
+             n.scrollIntoView({ inline: 'end' }); out.push(r.scrollLeft);\
+             document.title = out.join(' ')</script>",
+        )],
+        "/",
+    );
+    // Half of what is over the middle: 50 px of padding and 20 px of margin.
+    assert_eq!(w.title(), "70 100 30 true 300 400 200");
+}
+
+/// A row of cards that a page moves by about one card comes to rest at one.
+#[test]
+fn a_row_of_cards_stops_at_a_card() {
+    let w = open(
+        &[(
+            "/",
+            "",
+            "<!doctype html><title></title><style>body { margin: 0 }\
+             .r { display: flex; width: 300px; overflow: auto; gap: 10px }\
+             .r b { flex: none; width: 140px; height: 40px; scroll-snap-align: start }\
+             #a { scroll-snap-type: x mandatory; scroll-padding-left: 20px }\
+             #b { scroll-snap-type: x } #c b { scroll-snap-align: center }\
+             #c { scroll-snap-type: both mandatory }</style>\
+             <div class=r id=a><b></b><b></b><b></b><b></b><b></b></div>\
+             <div class=r id=b><b></b><b></b><b></b><b></b><b></b></div>\
+             <div class=r id=c><b></b><b></b><b></b><b></b><b></b></div>\
+             <div class=r id=d><b></b><b></b><b></b><b></b><b></b></div><script>\
+             let out = [], go = (e, x) => { e.scrollTo({ left: x, behavior: 'smooth' });\
+             out.push(e.scrollLeft) };\
+             go(a, 100); a.scrollBy(170, 0); out.push(a.scrollLeft); go(a, 9999);\
+             go(b, 130); go(b, 70); go(c, 200); go(d, 100);\
+             document.title = out.join(' ')</script>",
+        )],
+        "/",
+    );
+    assert_eq!(w.title(), "130 280 440 150 0 220 100");
+}
+
+/// A field that a script made is part of a form like any other.
+#[test]
+fn a_field_of_a_script_goes_with_its_form() {
+    let mut w = open(
+        &[
+            (
+                "/",
+                "",
+                "<!doctype html><title></title><style>body { margin: 0 }\
+                 x-size { display: block; width: 100px; height: 40px }\
+                 x-size:state(big) { width: 200px } x-size:invalid { height: 50px }\
+                 button { display: block; width: 100px; height: 40px }</style>\
+                 <form action=/sent><x-size name=size></x-size><button>Go</button></form>\
+                 <script>\
+                 customElements.define('x-size', class extends HTMLElement {\
+                 static formAssociated = true;\
+                 constructor() { super(); this.i = this.attachInternals();\
+                 this.i.setValidity({ valueMissing: true }, 'Pick a size.');\
+                 this.onclick = () => { this.i.setFormValue('XL'); this.i.setValidity({});\
+                 this.i.states.add('big'); this.say() } }\
+                 say() { document.title = this.offsetWidth + 'x' + this.offsetHeight +\
+                 (this.matches(':state(big):valid') ? ' big' : '') } });\
+                 let e = document.querySelector('x-size'), f = e.parentNode;\
+                 let all = () => [...new FormData(f)].join('|'), out = [all()];\
+                 e.i.setFormValue('v'); out.push(all());\
+                 let d = new FormData; d.append('x', 1); d.append('y', 2);\
+                 e.i.setFormValue(d); out.push(all());\
+                 e.setAttribute('disabled', ''); out.push(all()); e.removeAttribute('disabled');\
+                 if (out.join() != ',size,v,x,1|y,2,') throw out; e.say();\
+                 e.addEventListener('invalid', () => { document.title += ' told' })</script>",
+            ),
+            ("/sent?size=XL", "", "<title>sent</title>"),
+        ],
+        "/",
+    );
+    assert_eq!(w.title(), "100x50");
+    w.click(10, 60);
+    assert_eq!(w.title(), "100x50 told");
+    w.click(10, 10);
+    assert_eq!(w.title(), "200x40 big");
+    w.click(10, 60);
+    assert_eq!(w.title(), "sent");
+}
+
+/// What a script has in its hands gets an address, for as long as it wants.
+#[test]
+fn what_a_script_has_can_have_an_address() {
+    let mut w = open(
+        &[(
+            "/",
+            "Content-Security-Policy: font-src 'self'\r\n",
+            "<!doctype html><title></title><img id=i><link id=l rel=stylesheet>\
+             <p id=p>text</p><script type=module>\
+             let out = [], put = (kind, text) => URL.createObjectURL(new Blob([text], { type: kind }));\
+             let svg = '<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"30\" height=\"20\"/>';\
+             let a = put('image/svg+xml', svg);\
+             out.push(/^blob:http:\\/\\/site.test\\/[-0-9a-f]{36}$/.test(a), new URL(a).origin);\
+             i.src = a; await i.decode(); out.push(i.naturalWidth);\
+             let c = document.createElement('canvas'); c.width = 7;\
+             let b = URL.createObjectURL(await new Promise(r => c.toBlob(r)));\
+             i.src = b; await i.decode(); out.push(i.naturalWidth);\
+             URL.revokeObjectURL(b);\
+             out.push(await (await fetch(a)).text() == svg);\
+             URL.revokeObjectURL(a); out.push(await fetch(a).catch(e => e.name));\
+             i.src = '/none.png'; let d = i.decode();\
+             out.push(await d.catch(e => e.name + i.complete + i.naturalWidth));\
+             out.push((await import(put('text/javascript', 'export let x = 5'))).x);\
+             l.onload = () => { out.push(getComputedStyle(p).color); document.title = out.join(' ') };\
+             l.href = put('text/css', 'p { color: rgb(1, 2, 3) }')</script>",
+        )],
+        "/",
+    );
+    w.settle();
+    assert_eq!(
+        w.title(),
+        "true http://site.test 30 7 true TypeError EncodingErrortrue0 5 rgb(1, 2, 3)"
+    );
+}
+
+/// A site that wants no such addresses gets none.
+#[test]
+fn a_policy_goes_for_addresses_that_a_script_made() {
+    let w = open(
+        &[(
+            "/",
+            "Content-Security-Policy: img-src data: 'self'\r\n",
+            "<!doctype html><title></title><img id=i><script>\
+             i.onload = () => document.title = 'shown'; i.onerror = () => document.title = 'none';\
+             i.src = URL.createObjectURL(new Blob(\
+             ['<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"30\" height=\"20\"/>'],\
+             { type: 'image/svg+xml' }))</script>",
+        )],
+        "/",
+    );
+    assert_eq!(w.title(), "none");
+}

@@ -28,6 +28,7 @@ use px_paint::Rect;
 use px_paint::control::Slot;
 use px_paint::raster::Canvas;
 use px_paint::scene::{Bar, Place, Scene};
+use px_script::Stand;
 
 use crate::boxes::Kept;
 use crate::forms::Filling;
@@ -37,6 +38,8 @@ use crate::policy::Rules;
 use crate::sheets::Sheets;
 use px_paint::fonts::LayoutFonts;
 use px_paint::frame::Area;
+use px_websec::csp::RequestKind;
+use px_websec::data_url::DataUrl;
 use px_websec::reference::{drive_path, file_url, percent_decode};
 
 const AU_PER_PX: i64 = 60;
@@ -242,9 +245,35 @@ pub struct Resources {
     /// when it declares none or none arrived. Layout reads them through
     /// `px_layout::fontset::with_page_fonts`.
     pub fonts: Arc<px_layout::fontset::PageFonts>,
+    /// What scripts have given addresses of its own (`URL.createObjectURL`): the kind and
+    /// the bytes. Nothing outside the page can be had by one, and nobody else has them.
+    pub made: HashMap<String, (String, Rc<[u8]>)>,
+}
+
+/// Whether what an address stands for is in it or in the page already.
+pub(crate) fn is_inside(key: &str) -> bool {
+    let is_made = |k: &str| k.get(..5).is_some_and(|s| s.eq_ignore_ascii_case("blob:"));
+    px_websec::data_url::is_data_url(key) || is_made(key.trim_start())
 }
 
 impl Resources {
+    /// What an address that reaches nothing stands for, if the site lets the page use it as
+    /// this and it is not longer than `most`.
+    #[must_use]
+    pub fn inside(&self, key: &str, kind: RequestKind, most: usize) -> Option<DataUrl> {
+        if !self.rules.allows_inside(key, kind) {
+            return None;
+        }
+        if px_websec::data_url::is_data_url(key) {
+            return px_websec::data_url::decode(key, most);
+        }
+        let (essence, bytes) = self.made.get(key.split('#').next()?)?;
+        (bytes.len() <= most).then(|| DataUrl {
+            essence: essence.clone(),
+            body: bytes.to_vec(),
+        })
+    }
+
     /// The key a reference to an image goes by: the absolute URL (fragment
     /// dropped) for a web page; for a local page the path of a file at or below
     /// the page's directory, as a string. `None` for anything else: a local page
@@ -253,7 +282,7 @@ impl Resources {
     /// its bytes are in the address, so it reaches nothing.
     #[must_use]
     pub fn key(&self, raw: &str) -> Option<String> {
-        if px_websec::data_url::is_data_url(raw) {
+        if is_inside(raw) {
             return Some(raw.trim().to_string());
         }
         if let Some(base) = &self.base {
@@ -288,9 +317,7 @@ impl Resources {
     #[must_use]
     pub fn sheet_key(&self, href: &str) -> Option<String> {
         match &self.base {
-            Some(base) if !px_websec::data_url::is_data_url(href) => {
-                px_websec::reference::resolve(base, href)
-            }
+            Some(base) if !is_inside(href) => px_websec::reference::resolve(base, href),
             _ => self.key(href),
         }
     }
@@ -310,7 +337,7 @@ impl Resources {
     /// Whether the scripts of the page may read the pixels of the picture that goes by
     /// `key`. One that is written into its address is the page's own.
     pub(crate) fn is_own_picture(&self, key: &str) -> bool {
-        px_websec::data_url::is_data_url(key) || self.own_pictures.contains(key)
+        is_inside(key) || self.own_pictures.contains(key)
     }
 
     /// The text of a stylesheet that another one imports from this address.
@@ -323,7 +350,7 @@ impl Resources {
         if let Some((at, _)) = self.came_from.get(key) {
             return at.clone();
         }
-        if self.base.is_some() || px_websec::data_url::is_data_url(key) {
+        if self.base.is_some() || is_inside(key) {
             key.to_string()
         } else {
             file_url(key)
@@ -396,9 +423,9 @@ pub(crate) fn sheets_of(res: &Resources, doc: &Document) -> (Vec<String>, Vec<St
     (links, styles)
 }
 
-/// The text of a `data:text/css` stylesheet.
-pub(crate) fn inline_sheet(href: &str) -> Option<String> {
-    let d = px_websec::data_url::decode(href, crate::load::MAX_SHEET_BYTES)?;
+/// The text of a stylesheet whose address reaches nothing.
+pub(crate) fn inline_sheet(res: &Resources, href: &str) -> Option<String> {
+    let d = res.inside(href, RequestKind::Style, crate::load::MAX_SHEET_BYTES)?;
     (d.essence == "text/css").then(|| crate::decode::decode_html(&d.body, None))
 }
 
@@ -565,6 +592,7 @@ fn anchors_of(
     root: &StyleRoot,
     tops: &HashMap<px_dom::NodeId, Start>,
     bottom: Start,
+    above: impl Fn(px_dom::NodeId) -> i32,
 ) -> Vec<Anchor> {
     px_css::view::with_dom(arena, root, |dom| {
         let mut out = Vec::new();
@@ -580,7 +608,10 @@ fn anchors_of(
                     out.push(Anchor {
                         name: name.to_string(),
                         by_id,
-                        at: px_css::paint::is_rendered(dom, id).then_some(next),
+                        at: px_css::paint::is_rendered(dom, id).then(|| Start {
+                            y: next.y - above(id),
+                            ..next
+                        }),
                     });
                 }
             };
@@ -593,6 +624,15 @@ fn anchors_of(
         out
     })
     .unwrap_or_default()
+}
+
+/// How many px of the screen a computed length or a part of `size` is.
+fn long_of(text: &str, size: i32, zoom: u32) -> i32 {
+    let part = text.strip_suffix('%').and_then(|t| t.parse::<f64>().ok());
+    let long = text.strip_suffix("px").and_then(|t| t.parse::<f64>().ok());
+    let long = long.map(|n| n * f64::from(zoom) / 100.0);
+    let n = part.map(|p| p * f64::from(size) / 100.0).or(long);
+    n.unwrap_or(0.0).round() as i32
 }
 
 pub(crate) fn px_of(a: Au) -> i32 {
@@ -830,7 +870,18 @@ fn layout_inner(
         y: doc_h,
         space: SpaceId::DOCUMENT,
     };
-    let anchors = anchors_of(&arena, &style_root, &tops, bottom);
+    let above = |node, name: &str, high| {
+        let text = engine.style.computed(&arena, &style_root, node, name);
+        long_of(&text, high, zoom)
+    };
+    let first = arena.children(arena.document()).unwrap_or_default();
+    let html = first
+        .into_iter()
+        .find(|n| arena.get(*n).is_some_and(|n| n.is_html("html")));
+    let kept_clear = html.map_or(0, |n| above(n, "scroll-padding-top", height as i32));
+    let anchors = anchors_of(&arena, &style_root, &tops, bottom, |n| {
+        above(n, "scroll-margin-top", 0) + kept_clear
+    });
     Ok(Laid {
         stops: stops_of(&arena, forms, &scene),
         reacts: engine.reacts || engine.reacts_inside,
@@ -1194,7 +1245,7 @@ impl Laid {
     /// room around it.
     pub fn reveal(&self, node: px_dom::NodeId, at: &mut Positions, view: (i32, i32)) {
         if let Some((rect, space)) = self.stops.get(&node) {
-            self.reveal_rect(*rect, *space, 12, at, view);
+            self.reveal_rect(*rect, *space, ([12; 4], [Stand::Nearest; 2]), at, view);
         }
     }
 
@@ -1212,7 +1263,8 @@ impl Laid {
             Some((rect, p.space))
         });
         if let Some((rect, space)) = place {
-            self.reveal_rect(rect, space, (view.1 / 5).clamp(12, 120), at, view);
+            let room = [(view.1 / 5).clamp(12, 120); 4];
+            self.reveal_rect(rect, space, (room, [Stand::Nearest; 2]), at, view);
         }
     }
 
@@ -1282,20 +1334,31 @@ impl Laid {
         &self,
         rect: Rect,
         space: SpaceId,
-        room: i32,
+        (room, [down, across]): ([i32; 4], [Stand; 2]),
         at: &mut Positions,
         view: (i32, i32),
     ) {
         let view = view_size(view.0, view.1);
         let tree = self.scene.scroll();
-        let (mut x, mut y) = (px_of(rect.x), px_of(rect.y));
-        let (w, h) = (ceil_px(rect.width), ceil_px(rect.height));
-        let nearest = |from: i32, long: i32, now: i32, port: i32| {
-            // The start wins over the end when both do not fit.
-            if from >= now + room && from + long + room <= now + port {
-                return now;
+        let (mut x, mut y) = (px_of(rect.x) - room[3], px_of(rect.y) - room[0]);
+        let w = ceil_px(rect.width) + room[1] + room[3];
+        let h = ceil_px(rect.height) + room[0] + room[2];
+        // `pads` is what is not to be used of the port, at its start and at its end.
+        let go = |how: Stand, (from, long): (i32, i32), now: i32, port: i32, pads: (i32, i32)| {
+            let (first, last) = (from - pads.0, from + long + pads.1 - port);
+            match how {
+                Stand::Start => first,
+                Stand::End => last,
+                Stand::Center => (first + last) / 2,
+                Stand::Nearest if now <= first && now >= last => now,
+                // The start wins over the end when both do not fit.
+                Stand::Nearest => now.max(last).min(first),
             }
-            now.max(from + long + room - port).min(from - room)
+        };
+        let pads = |node: Option<px_dom::NodeId>, size: (i32, i32)| {
+            let all = node.map(|n| self.room_of(n, "scroll-padding", size));
+            let [top, right, bottom, left] = all.unwrap_or_default();
+            ((left, right), (top, bottom))
         };
         let mut next = Some(space);
         while let Some(s) = next {
@@ -1308,19 +1371,22 @@ impl Laid {
                 Moves::Scroller(b) => {
                     let (left, top) = (px_of(b.port.left), px_of(b.port.top));
                     let (wide, high) = (px_of(b.port.right) - left, px_of(b.port.bottom) - top);
-                    let go = (
-                        nearest(x - left, w, now.0, wide).clamp(0, limit.0),
-                        nearest(y - top, h, now.1, high).clamp(0, limit.1),
+                    let pads = pads(Some(b.node), (wide, high));
+                    let to = (
+                        go(across, (x - left, w), now.0, wide, pads.0).clamp(0, limit.0),
+                        go(down, (y - top, h), now.1, high, pads.1).clamp(0, limit.1),
                     );
-                    at.boxes.insert(b.node, go);
-                    x -= go.0;
-                    y -= go.1;
+                    at.boxes.insert(b.node, to);
+                    x -= to.0;
+                    y -= to.1;
                 }
                 Moves::Document => {
                     let port = (px_of(view.inline), px_of(view.block));
+                    let root = self.kept.as_ref().and_then(|k| k.root_element());
+                    let pads = pads(root, port);
                     at.document = (
-                        nearest(x, w, now.0, port.0).clamp(0, limit.0),
-                        nearest(y, h, now.1, port.1).clamp(0, limit.1),
+                        go(across, (x, w), now.0, port.0, pads.0).clamp(0, limit.0),
+                        go(down, (y, h), now.1, port.1, pads.1).clamp(0, limit.1),
                     );
                 }
                 Moves::Sticky(_) | Moves::Viewport => {}
@@ -1515,11 +1581,121 @@ impl Laid {
     }
 
     /// Scroll no further than it takes to have an element in sight.
-    pub(crate) fn reveal_box(&self, node: px_dom::NodeId, at: &mut Positions, view: (i32, i32)) {
+    pub(crate) fn reveal_box(
+        &self,
+        node: px_dom::NodeId,
+        how: [Stand; 2],
+        at: &mut Positions,
+        view: (i32, i32),
+    ) {
+        let place = self.kept.as_ref().and_then(|k| k.area(node));
         let hits = self.scene.hits().iter();
-        if let Some(h) = hits.rev().find(|h| h.node == node) {
-            self.reveal_rect(h.rect, h.space, 0, at, view);
+        let hit = || hits.rev().find(|h| h.node == node);
+        if let Some((rect, space)) = place.or_else(|| hit().map(|h| (h.rect, h.space))) {
+            let room = self.room_of(node, "scroll-margin", (0, 0));
+            self.reveal_rect(rect, space, (room, how), at, view);
         }
+    }
+
+    /// The room that an element asks for around it or in it when something is scrolled to:
+    /// top, right, bottom and left. `size` is what a percentage is of.
+    fn room_of(&self, node: px_dom::NodeId, kind: &str, size: (i32, i32)) -> [i32; 4] {
+        let Some(kept) = &self.kept else {
+            return [0; 4];
+        };
+        let style = &self.engine.style;
+        let of = |(side, size): (&str, i32)| {
+            let name = format!("{kind}-{side}");
+            let text = style.computed(&kept.arena, &kept.root, node, &name);
+            long_of(&text, size, self.zoom)
+        };
+        let (w, h) = size;
+        [("top", h), ("right", w), ("bottom", h), ("left", w)].map(of)
+    }
+
+    /// Where something that is scrolled to `to` comes to rest: at the nearest of the places
+    /// that a page says its parts are to stand at (CSS Scroll Snap 1).
+    pub(crate) fn snapped(&self, space: SpaceId, to: (i32, i32), view: (i32, i32)) -> (i32, i32) {
+        let Some(kept) = &self.kept else { return to };
+        let value = |node, name: &str| {
+            let style = &self.engine.style;
+            let text = style.computed(&kept.arena, &kept.root, node, name);
+            text.to_ascii_lowercase()
+        };
+        let tree = self.scene.scroll();
+        let port = tree.scroller(space);
+        let Some(node) = port.map(|b| b.node).or_else(|| kept.root_element()) else {
+            return to;
+        };
+        let kind = value(node, "scroll-snap-type");
+        let mut words = kind.split_ascii_whitespace();
+        let axis = match words.next() {
+            Some("x" | "inline") => (true, false),
+            Some("y" | "block") => (false, true),
+            Some("both") => (true, true),
+            _ => return to,
+        };
+        let must = words.next() == Some("mandatory");
+        let (left, top, size) = port.map_or((0, 0, view), |b| {
+            let (left, top) = (px_of(b.port.left), px_of(b.port.top));
+            let size = (px_of(b.port.right) - left, px_of(b.port.bottom) - top);
+            (left, top, size)
+        });
+        let limit = tree.limit(space, view_size(view.0, view.1));
+        let pads = self.room_of(node, "scroll-padding", size);
+        let mut best: [Option<i32>; 2] = [None; 2];
+        for part in kept.arena.descendants(node) {
+            let align = value(part, "scroll-snap-align");
+            if align.is_empty() || align == "none" {
+                continue;
+            }
+            let Some((rect, _)) = kept.area(part).filter(|a| a.1 == space) else {
+                continue;
+            };
+            let room = self.room_of(part, "scroll-margin", (0, 0));
+            let mut both = align.split_ascii_whitespace();
+            let down = both.next().unwrap_or("none");
+            let across = both.next().unwrap_or(down);
+            // From where to where it goes, and what of the port that is to be in.
+            let places = [
+                (
+                    across,
+                    px_of(rect.x) - left - room[3],
+                    px_of(rect.x + rect.width) - left + room[1],
+                    (pads[3], size.0 - pads[1]),
+                    limit.0,
+                    to.0,
+                ),
+                (
+                    down,
+                    px_of(rect.y) - top - room[0],
+                    px_of(rect.y + rect.height) - top + room[2],
+                    (pads[0], size.1 - pads[2]),
+                    limit.1,
+                    to.1,
+                ),
+            ];
+            for (best, (how, from, end, port, limit, to)) in best.iter_mut().zip(places) {
+                let at = match how {
+                    "start" => from - port.0,
+                    "end" => end - port.1,
+                    "center" => (from + end - port.0 - port.1) / 2,
+                    _ => continue,
+                };
+                let at = at.clamp(0, limit.max(0));
+                if best.is_none_or(|b| (at - to).abs() < (b - to).abs()) {
+                    *best = Some(at);
+                }
+            }
+        }
+        let pick = |on: bool, best: Option<i32>, to: i32, size: i32| match best {
+            Some(at) if on && (must || (at - to).abs() * 3 < size) => at,
+            _ => to,
+        };
+        (
+            pick(axis.0, best[0], to.0, size.0),
+            pick(axis.1, best[1], to.1, size.1),
+        )
     }
 
     /// Put a scrolling space at a position.

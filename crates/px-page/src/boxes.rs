@@ -141,6 +141,28 @@ impl Kept {
             .collect()
     }
 
+    /// Where an element is on the unscrolled page, and what it moves with.
+    pub fn area(&self, node: NodeId) -> Option<(Rect, SpaceId)> {
+        let p = self.place(node)?;
+        let rect = Rect {
+            x: p.area.left,
+            y: p.area.top,
+            width: p.area.right - p.area.left,
+            height: p.area.bottom - p.area.top,
+        };
+        Some((rect, p.space))
+    }
+
+    pub fn root_element(&self) -> Option<NodeId> {
+        let all = self.arena.children(self.arena.document())?;
+        let is_element = |n: &NodeId| {
+            self.arena
+                .get(*n)
+                .is_some_and(|n| n.element_name().is_some())
+        };
+        all.into_iter().find(is_element)
+    }
+
     /// The border widths of an element: top, right, bottom, left.
     fn borders(&self, node: NodeId) -> [Au; 4] {
         let style = px_css::view::with_dom(&self.arena, &self.root, |dom| {
@@ -214,8 +236,9 @@ impl Kept {
             }
             (None, None) => ((0, 0), client),
         };
-        // Text on a line has no box that could have an inside.
-        let inline = engine.computed(&self.arena, &self.root, node, "display") == "inline";
+        // Text on a line has no box that could have an inside; a picture there has one.
+        let inline =
+            p.of.is_none() && engine.computed(&self.arena, &self.root, node, "display") == "inline";
         if inline {
             client = (Au(0), Au(0));
         }

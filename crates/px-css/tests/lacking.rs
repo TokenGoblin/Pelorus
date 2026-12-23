@@ -33,6 +33,11 @@ fn a_page_can_ask_for_them() {
         "position:-webkit-sticky",
         "(-webkit-text-fill-color: red)",
         "word-break:break-word",
+        "text-wrap:nowrap",
+        "text-wrap: balance",
+        "accent-color: #123",
+        "content: \"\\2192\" / \"Next\"",
+        "-webkit-backdrop-filter: blur(2px)",
     ] {
         assert!(supports(yes), "{yes}");
     }
@@ -120,4 +125,42 @@ fn selectors_of_other_browsers_take_no_rule_with_them() {
     assert!(supports("selector(a > b)") && !supports("selector(::nothing)"));
     assert!(supports("selector(::-webkit-scrollbar)"));
     assert!(of(".a::-webkit-scrollbar,.b > ::-webkit-scrollbar{width:0}").contains(".a, .b > *"));
+}
+
+#[test]
+fn icons_with_words_for_those_who_hear_them_show() {
+    let content = |css: &str| Declarations::parse(css).get("content").0;
+    assert_eq!(
+        content("content: \"a;/b\" / \"Next; page\"; color: red"),
+        "\"a;/b\""
+    );
+    assert_eq!(content("content: attr(x) / \"\" !important"), "attr(x)");
+    assert_eq!(content("content: \"a/b\""), "\"a/b\"");
+    let d = Declarations::parse("content: var(--fa) / \"\"; color: red");
+    assert_eq!(d.get("content").0, "var(--fa)");
+    assert_eq!(d.get("color").0, "red");
+}
+
+#[test]
+fn text_can_be_told_to_stay_on_one_line() {
+    let d = Declarations::parse("text-wrap: nowrap");
+    assert_eq!(d.get("text-wrap-mode").0, "nowrap");
+}
+
+#[test]
+fn room_for_what_is_scrolled_to_can_be_said_in_short() {
+    let four = |css: &str| {
+        let d = Declarations::parse(css);
+        ["top", "right", "bottom", "left"]
+            .map(|s| d.get(&format!("scroll-margin-{s}")).0)
+            .join(" ")
+    };
+    assert_eq!(four("scroll-margin: 1px"), "1px 1px 1px 1px");
+    assert_eq!(four("scroll-margin: 1px 2px"), "1px 2px 1px 2px");
+    assert_eq!(four("scroll-margin: 1px 2px 3px"), "1px 2px 3px 2px");
+    assert_eq!(
+        four("scroll-margin-block: calc(1px + 2px) 4px"),
+        "calc(1px + 2px)  4px "
+    );
+    assert_eq!(four("scroll-margin-top: var(--a, 5px)"), "var(--a, 5px)   ");
 }

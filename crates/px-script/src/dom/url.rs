@@ -245,6 +245,23 @@ fn no_url<T>(text: &str) -> R<T> {
 }
 
 impl host::URLHost for Page {
+    fn create_object_url(&mut self, obj: H<host::Blob>) -> R<String> {
+        let blob = self.blob(obj)?.clone();
+        // Nothing but this page can use it, so nobody has to be kept from guessing it.
+        self.made = self.made.wrapping_add(1);
+        let name = format!("00000000-0000-4000-8000-{:012x}", self.made);
+        let address = format!("blob:{}/{name}", self.origin_text());
+        let kind = blob.kind.split(';').next().unwrap_or_default().trim();
+        let what = (kind.to_owned(), blob.bytes);
+        self.outside.made(address.clone(), Some(what));
+        Ok(address)
+    }
+
+    fn revoke_object_url(&mut self, url: String) -> R<()> {
+        self.outside.made(url, None);
+        Ok(())
+    }
+
     fn construct(&mut self, text: String, base: Option<String>) -> R<H<host::URL>> {
         match self.new_url(&text, base.as_deref()) {
             Some(k) => Ok(from_key(k)),

@@ -241,7 +241,7 @@ impl Outside for Around {
         }
     }
     fn scroll(&mut self, _: Option<NodeId>, _: f64, _: f64) {}
-    fn scroll_to_show(&mut self, _: NodeId) {}
+    fn scroll_to_show(&mut self, _: NodeId, _: [px_script::Stand; 2]) {}
     fn media(&mut self, query: &str) -> bool {
         query == "screen"
     }
@@ -291,6 +291,8 @@ impl Outside for Around {
         all.filter_map(|n| Some((get(n, "name")?, get(n, "value"))))
             .collect()
     }
+    fn made(&mut self, _: String, _: Option<(String, std::rc::Rc<[u8]>)>) {}
+
     fn random(&mut self, bytes: &mut [u8]) -> bool {
         // Not at all: a test has to know what comes.
         bytes.fill(0xAB);

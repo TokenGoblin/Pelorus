@@ -14,6 +14,9 @@ use super::{H, Held, Holds, Kind, Page, R, boa};
 impl Page {
     /// What is wrong with a control, and what to say of it. `None` when nobody checks it.
     pub(crate) fn flaws_of(&mut self, id: NodeId) -> Option<(Vec<Flaw>, String)> {
+        if self.arena.borrow().own(id).is_some() {
+            return self.arena.borrow().own_flaws(id);
+        }
         if self.is_shown(id) {
             self.hand_over();
             return self.outside.flaws(id);
@@ -85,7 +88,9 @@ impl Page {
     /// The controls to look at for `checkValidity()` on this element.
     fn checked_for(&mut self, id: NodeId) -> Vec<NodeId> {
         if self.is_html(id, "form") {
-            return self.controls_of(id);
+            let mut all = self.controls_of(id);
+            all.extend(self.own_for(id));
+            return all;
         }
         vec![id]
     }

@@ -27,47 +27,61 @@ struct Lacking {
     name: &'static str,
     inherits: bool,
     initial: &'static str,
+    /// What `@property` says of its values.
+    syntax: &'static str,
 }
 
 const BOX_ORIENT: &str = "-webkit-box-orient";
 const LINE_CLAMP: &str = "-webkit-line-clamp";
 const TEXT_FILL: &str = "-webkit-text-fill-color";
 const BARS: &str = "scrollbar-width";
+const ACCENT: &str = "accent-color";
 
-const ALL: [Lacking; 4] = [
-    Lacking {
-        name: BOX_ORIENT,
-        inherits: false,
-        initial: "horizontal",
-    },
-    Lacking {
-        name: LINE_CLAMP,
-        inherits: false,
-        initial: "none",
-    },
-    Lacking {
-        name: TEXT_FILL,
-        inherits: true,
-        initial: "currentcolor",
-    },
-    Lacking {
-        name: BARS,
-        inherits: false,
-        initial: "auto",
-    },
+const ALL: [Lacking; 15] = [
+    any(BOX_ORIENT, false, "horizontal"),
+    any(LINE_CLAMP, false, "none"),
+    any(TEXT_FILL, true, "currentcolor"),
+    any(BARS, false, "auto"),
+    any(ACCENT, true, "auto"),
+    any("scroll-snap-type", false, "none"),
+    any("scroll-snap-align", false, "none"),
+    room("scroll-margin-top"),
+    room("scroll-margin-right"),
+    room("scroll-margin-bottom"),
+    room("scroll-margin-left"),
+    room("scroll-padding-top"),
+    room("scroll-padding-right"),
+    room("scroll-padding-bottom"),
+    room("scroll-padding-left"),
 ];
 
+/// One whose value is only read here.
+const fn any(name: &'static str, inherits: bool, initial: &'static str) -> Lacking {
+    Lacking {
+        name,
+        inherits,
+        initial,
+        syntax: "*",
+    }
+}
+
+/// One that is a length, which stylo then works out.
+const fn room(name: &'static str) -> Lacking {
+    Lacking {
+        name,
+        inherits: false,
+        initial: "0px",
+        syntax: "<length-percentage>",
+    }
+}
+
 /// `background-clip: text`, which no page asks for by this name.
-const ON_TEXT: Lacking = Lacking {
-    name: "background-on-text",
-    inherits: false,
-    initial: "no",
-};
+const ON_TEXT: Lacking = any("background-on-text", false, "no");
 
 /// Values that stylo does not know, and what they come to where they are used today: a
 /// `-webkit-box` is a block whose lines are counted, `break-word` breaks as `anywhere`
 /// does (CSS Text 3, section 5.2), and `sticky` once had a prefix.
-const VALUES: [(&str, &str, &str); 6] = [
+const VALUES: [(&str, &str, &str); 14] = [
     ("display", "-webkit-box", "display:flow-root"),
     ("display", "-webkit-inline-box", "display:inline-block"),
     ("position", "-webkit-sticky", "position:sticky"),
@@ -82,15 +96,33 @@ const VALUES: [(&str, &str, &str); 6] = [
         "text",
         "--\u{F8FF}background-on-text:yes",
     ),
+    // Where the lines of a text break is not looked at twice here, so what is about how even
+    // they are comes to the same.
+    ("text-wrap", "wrap", "text-wrap-mode:wrap"),
+    ("text-wrap", "nowrap", "text-wrap-mode:nowrap"),
+    ("text-wrap", "auto", "text-wrap-mode:wrap"),
+    ("text-wrap", "balance", "text-wrap-mode:wrap"),
+    ("text-wrap", "stable", "text-wrap-mode:wrap"),
+    ("text-wrap", "pretty", "text-wrap-mode:wrap"),
+    ("text-wrap", "initial", "text-wrap-mode:initial"),
+    ("text-wrap", "inherit", "text-wrap-mode:inherit"),
+];
+
+/// Names from before a property had one of its own.
+const OLD_NAMES: [(&str, &str); 2] = [
+    ("-webkit-backdrop-filter", "backdrop-filter"),
+    ("-moz-tab-size", "tab-size"),
 ];
 
 /// Say to stylo which of them are not inherited.
 pub(crate) fn registrations() -> String {
     let one = |p: &Lacking| {
-        format!(
-            "@property {MARK}{}{{syntax:\"*\";inherits:{}}}",
-            p.name, p.inherits
-        )
+        let (name, syntax, inherits) = (p.name, p.syntax, p.inherits);
+        let initial = match syntax {
+            "*" => String::new(),
+            _ => format!(";initial-value:{}", p.initial),
+        };
+        format!("@property {MARK}{name}{{syntax:\"{syntax}\";inherits:{inherits}{initial}}}")
     };
     ALL.iter().chain([&ON_TEXT]).map(one).collect()
 }
@@ -552,6 +584,8 @@ pub(crate) fn readable(css: &str) -> Cow<'_, str> {
             if ALL.iter().any(|p| p.name.eq_ignore_ascii_case(name)) {
                 let name = format!("{MARK}{}", name.to_ascii_lowercase());
                 to.put(at, end, &name);
+            } else if let Some(now) = OLD_NAMES.iter().find(|o| o.0.eq_ignore_ascii_case(name)) {
+                to.put(at, end, now.1);
             } else if let Some((now, until)) = value_at(css, name, colon + 1) {
                 to.put(at, until, &now);
                 at = until;
@@ -647,11 +681,20 @@ fn value_at(css: &str, name: &str, at: usize) -> Option<(Cow<'static, str>, usiz
         .iter()
         .filter(|v| v.0.eq_ignore_ascii_case(name))
         .peekable();
+    if name.eq_ignore_ascii_case("content") {
+        return without_words(css, at);
+    }
+    let rooms = sides_of(name);
     let both = name.eq_ignore_ascii_case("container");
-    if of.peek().is_none() && !both {
+    if of.peek().is_none() && !both && rooms.is_none() {
         return None;
     }
     let rest = css.get(at..)?;
+    if let Some((kind, sides)) = rooms {
+        let end = end_of_value(css, at);
+        let value = css.get(at..end)?.trim();
+        return Some((four(kind, sides, value).into(), end));
+    }
     let end = rest.find([';', '}', ')', '!', '{']).unwrap_or(rest.len());
     let value = rest.get(..end)?.trim();
     if both {
@@ -662,6 +705,97 @@ fn value_at(css: &str, name: &str, at: usize) -> Option<(Cow<'static, str>, usiz
     }
     let known = of.find(|v| v.1.eq_ignore_ascii_case(value))?;
     Some((known.2.into(), at + end))
+}
+
+/// `content: "\2192" / "Next"` without the words for those who hear the page, which stylo
+/// has only in its other half. Icons are written so.
+fn without_words(css: &str, at: usize) -> Option<(Cow<'static, str>, usize)> {
+    let mut slash = None;
+    let end = scan(css, at, |i, b| {
+        if b == b'/' {
+            slash = slash.or(Some(i));
+        }
+    });
+    let shown = css.get(at..slash?)?.trim();
+    Some((format!("content:{shown}").into(), end))
+}
+
+/// Where the value that starts here ends. What is in it and not in brackets, a string or
+/// an address is for `see`.
+fn scan(css: &str, at: usize, mut see: impl FnMut(usize, u8)) -> usize {
+    let bytes = css.as_bytes();
+    let (mut i, mut deep) = (at, 0_usize);
+    while let Some(b) = bytes.get(i) {
+        if let Some(next) = past(bytes, i) {
+            i = next;
+            continue;
+        }
+        match b {
+            b'(' => deep += 1,
+            b')' if deep > 0 => deep -= 1,
+            b';' | b'}' | b'{' | b')' | b'!' if deep == 0 => break,
+            b if deep == 0 => see(i, *b),
+            _ => {}
+        }
+        i += 1;
+    }
+    i
+}
+
+fn end_of_value(css: &str, at: usize) -> usize {
+    scan(css, at, |_, _| {})
+}
+
+/// The sides that a shorthand of the room for scrolling is for, in the order that it has
+/// its values. The start of a line counts as the left.
+fn sides_of(name: &str) -> Option<(&'static str, &'static [&'static str])> {
+    let name = name.to_ascii_lowercase();
+    let (kind, rest) = ["scroll-margin", "scroll-padding"]
+        .into_iter()
+        .find_map(|k| Some((k, name.strip_prefix(k)?)))?;
+    let sides: &[&str] = match rest {
+        "" => &["top", "right", "bottom", "left"],
+        "-block" => &["top", "bottom"],
+        "-inline" => &["left", "right"],
+        "-block-start" => &["top"],
+        "-block-end" => &["bottom"],
+        "-inline-start" => &["left"],
+        "-inline-end" => &["right"],
+        _ => return None,
+    };
+    Some((kind, sides))
+}
+
+/// The longhands of such a shorthand.
+fn four(kind: &str, sides: &[&str], value: &str) -> String {
+    let mut parts = vec![0];
+    scan(value, 0, |i, b| {
+        if b.is_ascii_whitespace() {
+            parts.push(i);
+        }
+    });
+    parts.push(value.len());
+    let parts: Vec<&str> = parts
+        .windows(2)
+        .filter_map(|w| Some(value.get(*w.first()?..*w.get(1)?)?.trim()))
+        .filter(|p| !p.is_empty())
+        .collect();
+    let of = |i: usize| {
+        // What is not said is as the other side is, or as the first.
+        let found = parts.get(i).or_else(|| parts.get(i.checked_sub(2)?));
+        found.or(parts.first()).copied().unwrap_or("0px")
+    };
+    let one = |(i, side): (usize, &&str)| {
+        let v = of(i);
+        let v = if v.eq_ignore_ascii_case("auto") {
+            "0px"
+        } else {
+            v
+        };
+        format!("{MARK}{kind}-{side}:{v}")
+    };
+    let all: Vec<String> = sides.iter().enumerate().map(one).collect();
+    all.join(";")
 }
 
 /// What the cascade gives a property that is ours, as text.
@@ -705,7 +839,17 @@ pub fn line_clamp(style: &ComputedValues) -> Option<usize> {
 /// `-webkit-text-fill-color` where it is another than `color` (Compatibility Standard).
 #[must_use]
 pub fn text_fill(style: &ComputedValues) -> Option<style::color::AbsoluteColor> {
-    let text = value(style, TEXT_FILL)?;
+    color(style, TEXT_FILL)
+}
+
+/// `accent-color`: what the parts of controls that a page does not draw are drawn in.
+#[must_use]
+pub fn accent(style: &ComputedValues) -> Option<style::color::AbsoluteColor> {
+    color(style, ACCENT)
+}
+
+fn color(style: &ComputedValues, name: &str) -> Option<style::color::AbsoluteColor> {
+    let text = value(style, name)?;
     let url = crate::script::nowhere();
     let context = style::parser::ParserContext::new(
         style::stylesheets::Origin::Author,

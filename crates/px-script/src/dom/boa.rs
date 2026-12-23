@@ -1614,6 +1614,7 @@ pub static INTERFACES: &[Interface] = &[
     Interface { name: "Crypto", chain: &["Crypto"] },
     Interface { name: "CryptoKey", chain: &["CryptoKey"] },
     Interface { name: "CustomElementRegistry", chain: &["CustomElementRegistry"] },
+    Interface { name: "CustomStateSet", chain: &["CustomStateSet"] },
     Interface { name: "DOMImplementation", chain: &["DOMImplementation"] },
     Interface { name: "DOMMatrixReadOnly", chain: &["DOMMatrixReadOnly"] },
     Interface { name: "DOMParser", chain: &["DOMParser"] },
@@ -1622,6 +1623,7 @@ pub static INTERFACES: &[Interface] = &[
     Interface { name: "DOMRectReadOnly", chain: &["DOMRectReadOnly"] },
     Interface { name: "DOMStringMap", chain: &["DOMStringMap"] },
     Interface { name: "DOMTokenList", chain: &["DOMTokenList"] },
+    Interface { name: "ElementInternals", chain: &["ElementInternals"] },
     Interface { name: "Event", chain: &["Event"] },
     Interface { name: "EventTarget", chain: &["EventTarget"] },
     Interface { name: "FontFace", chain: &["FontFace"] },
@@ -1732,6 +1734,7 @@ pub static INTERFACES: &[Interface] = &[
     Interface { name: "RadioNodeList", chain: &["RadioNodeList", "NodeList"] },
     Interface { name: "StorageEvent", chain: &["StorageEvent", "Event"] },
     Interface { name: "SubmitEvent", chain: &["SubmitEvent", "Event"] },
+    Interface { name: "TextTrack", chain: &["TextTrack", "EventTarget"] },
     Interface { name: "ToggleEvent", chain: &["ToggleEvent", "Event"] },
     Interface { name: "TransitionEvent", chain: &["TransitionEvent", "Event"] },
     Interface { name: "UIEvent", chain: &["UIEvent", "Event"] },
@@ -1834,8 +1837,24 @@ pub static INTERFACES: &[Interface] = &[
     Interface { name: "HTMLTitleElement", chain: &["HTMLTitleElement", "HTMLElement", "Element", "Node", "EventTarget"] },
     Interface { name: "HTMLUListElement", chain: &["HTMLUListElement", "HTMLElement", "Element", "Node", "EventTarget"] },
     Interface { name: "HTMLUnknownElement", chain: &["HTMLUnknownElement", "HTMLElement", "Element", "Node", "EventTarget"] },
+    Interface { name: "SVGGraphicsElement", chain: &["SVGGraphicsElement", "SVGElement", "Element", "Node", "EventTarget"] },
     Interface { name: "HTMLAudioElement", chain: &["HTMLAudioElement", "HTMLMediaElement", "HTMLElement", "Element", "Node", "EventTarget"] },
     Interface { name: "HTMLVideoElement", chain: &["HTMLVideoElement", "HTMLMediaElement", "HTMLElement", "Element", "Node", "EventTarget"] },
+    Interface { name: "SVGDefsElement", chain: &["SVGDefsElement", "SVGGraphicsElement", "SVGElement", "Element", "Node", "EventTarget"] },
+    Interface { name: "SVGGElement", chain: &["SVGGElement", "SVGGraphicsElement", "SVGElement", "Element", "Node", "EventTarget"] },
+    Interface { name: "SVGGeometryElement", chain: &["SVGGeometryElement", "SVGGraphicsElement", "SVGElement", "Element", "Node", "EventTarget"] },
+    Interface { name: "SVGImageElement", chain: &["SVGImageElement", "SVGGraphicsElement", "SVGElement", "Element", "Node", "EventTarget"] },
+    Interface { name: "SVGSVGElement", chain: &["SVGSVGElement", "SVGGraphicsElement", "SVGElement", "Element", "Node", "EventTarget"] },
+    Interface { name: "SVGTSpanElement", chain: &["SVGTSpanElement", "SVGGraphicsElement", "SVGElement", "Element", "Node", "EventTarget"] },
+    Interface { name: "SVGTextElement", chain: &["SVGTextElement", "SVGGraphicsElement", "SVGElement", "Element", "Node", "EventTarget"] },
+    Interface { name: "SVGUseElement", chain: &["SVGUseElement", "SVGGraphicsElement", "SVGElement", "Element", "Node", "EventTarget"] },
+    Interface { name: "SVGCircleElement", chain: &["SVGCircleElement", "SVGGeometryElement", "SVGGraphicsElement", "SVGElement", "Element", "Node", "EventTarget"] },
+    Interface { name: "SVGEllipseElement", chain: &["SVGEllipseElement", "SVGGeometryElement", "SVGGraphicsElement", "SVGElement", "Element", "Node", "EventTarget"] },
+    Interface { name: "SVGLineElement", chain: &["SVGLineElement", "SVGGeometryElement", "SVGGraphicsElement", "SVGElement", "Element", "Node", "EventTarget"] },
+    Interface { name: "SVGPathElement", chain: &["SVGPathElement", "SVGGeometryElement", "SVGGraphicsElement", "SVGElement", "Element", "Node", "EventTarget"] },
+    Interface { name: "SVGPolygonElement", chain: &["SVGPolygonElement", "SVGGeometryElement", "SVGGraphicsElement", "SVGElement", "Element", "Node", "EventTarget"] },
+    Interface { name: "SVGPolylineElement", chain: &["SVGPolylineElement", "SVGGeometryElement", "SVGGraphicsElement", "SVGElement", "Element", "Node", "EventTarget"] },
+    Interface { name: "SVGRectElement", chain: &["SVGRectElement", "SVGGeometryElement", "SVGGraphicsElement", "SVGElement", "Element", "Node", "EventTarget"] },
     Interface { name: "Audio", chain: &["Audio"] },
     Interface { name: "Image", chain: &["Image"] },
     Interface { name: "Option", chain: &["Option"] },
@@ -1847,7 +1866,7 @@ pub static UNSUPPORTED: &[&str] = &[
 
 /// Everything the glue needs from the embedder: all the host traits, what
 /// runs script, and the questions a handle cannot answer for itself.
-pub trait ScriptHost: AbortControllerHost + AbstractRangeHost + AnimationEffectHost + AnimationTimelineHost + BarPropHost + BlobHost + ByteLengthQueuingStrategyHost + CSSHost + CSSRuleHost + CSSRuleListHost + CSSStyleDeclarationHost + CanvasGradientHost + CanvasPatternHost + CanvasRenderingContext2DHost + CountQueuingStrategyHost + CryptoHost + CryptoKeyHost + CustomElementRegistryHost + DOMImplementationHost + DOMMatrixReadOnlyHost + DOMParserHost + DOMPointReadOnlyHost + DOMRectListHost + DOMRectReadOnlyHost + DOMStringMapHost + DOMTokenListHost + EventHost + EventTargetHost + FontFaceHost + FormDataHost + FramedLocationHost + FramedWindowHost + HTMLCollectionHost + HeadersHost + HistoryHost + IdleDeadlineHost + ImageDataHost + IntersectionObserverHost + IntersectionObserverEntryHost + LocationHost + MediaListHost + MessageChannelHost + MimeTypeHost + MimeTypeArrayHost + MutationObserverHost + MutationRecordHost + NamedNodeMapHost + NavigatorHost + NodeIteratorHost + NodeListHost + Path2DHost + PerformanceEntryHost + PerformanceNavigationHost + PerformanceObserverHost + PerformanceObserverEntryListHost + PerformanceTimingHost + PluginHost + PluginArrayHost + ReadableByteStreamControllerHost + ReadableStreamHost + ReadableStreamDefaultControllerHost + ReadableStreamDefaultReaderHost + RequestHost + ResizeObserverHost + ResizeObserverEntryHost + ResizeObserverSizeHost + ResponseHost + ScreenHost + SelectionHost + StorageHost + StyleSheetHost + StyleSheetListHost + SubtleCryptoHost + TextDecoderHost + TextDecoderStreamHost + TextEncoderHost + TextEncoderStreamHost + TextMetricsHost + TransformStreamHost + TransformStreamDefaultControllerHost + TreeWalkerHost + URLHost + URLSearchParamsHost + ValidityStateHost + WritableStreamHost + WritableStreamDefaultControllerHost + WritableStreamDefaultWriterHost + XMLSerializerHost + XPathEvaluatorHost + XPathExpressionHost + XPathResultHost + ConsoleHost + AbortSignalHost + AnimationHost + AnimationEventHost + AnimationPlaybackEventHost + BeforeUnloadEventHost + CSSFontFaceRuleHost + CSSGroupingRuleHost + CSSImportRuleHost + CSSKeyframeRuleHost + CSSKeyframesRuleHost + CSSNamespaceRuleHost + CSSNestedDeclarationsHost + CSSStyleSheetHost + CommandEventHost + CustomEventHost + DOMMatrixHost + DOMPointHost + DOMRectHost + DocumentTimelineHost + ErrorEventHost + FileHost + FileReaderHost + FontFaceSetHost + HTMLFormControlsCollectionHost + HTMLOptionsCollectionHost + HashChangeEventHost + KeyframeEffectHost + MediaQueryListHost + MediaQueryListEventHost + MessageEventHost + MessagePortHost + NodeHost + NodeRangeHost + PageTransitionEventHost + PerformanceHost + PerformanceMarkHost + PerformanceMeasureHost + PerformanceNavigationTimingHost + PopStateEventHost + ProgressEventHost + PromiseRejectionEventHost + RadioNodeListHost + StorageEventHost + SubmitEventHost + ToggleEventHost + TransitionEventHost + UIEventHost + VisualViewportHost + WindowHost + XMLHttpRequestEventTargetHost + AttrHost + CSSConditionRuleHost + CSSLayerBlockRuleHost + CSSStartingStyleRuleHost + CSSStyleRuleHost + CharacterDataHost + CompositionEventHost + DocumentHost + DocumentFragmentHost + DocumentTypeHost + ElementHost + FocusEventHost + InputEventHost + KeyboardEventHost + MouseEventHost + RangeHost + XMLHttpRequestHost + XMLHttpRequestUploadHost + CSSContainerRuleHost + CSSMediaRuleHost + CSSSupportsRuleHost + CommentHost + HTMLElementHost + MathMLElementHost + PointerEventHost + ProcessingInstructionHost + SVGElementHost + ShadowRootHost + TextHost + WheelEventHost + XMLDocumentHost + CDATASectionHost + HTMLAnchorElementHost + HTMLAreaElementHost + HTMLBRElementHost + HTMLBaseElementHost + HTMLBodyElementHost + HTMLButtonElementHost + HTMLCanvasElementHost + HTMLDListElementHost + HTMLDataElementHost + HTMLDataListElementHost + HTMLDetailsElementHost + HTMLDialogElementHost + HTMLDirectoryElementHost + HTMLDivElementHost + HTMLEmbedElementHost + HTMLFieldSetElementHost + HTMLFontElementHost + HTMLFormElementHost + HTMLHRElementHost + HTMLHeadElementHost + HTMLHeadingElementHost + HTMLHtmlElementHost + HTMLIFrameElementHost + HTMLImageElementHost + HTMLInputElementHost + HTMLLIElementHost + HTMLLabelElementHost + HTMLLegendElementHost + HTMLLinkElementHost + HTMLMapElementHost + HTMLMediaElementHost + HTMLMenuElementHost + HTMLMetaElementHost + HTMLMeterElementHost + HTMLModElementHost + HTMLOListElementHost + HTMLObjectElementHost + HTMLOptGroupElementHost + HTMLOptionElementHost + HTMLOutputElementHost + HTMLParagraphElementHost + HTMLParamElementHost + HTMLPictureElementHost + HTMLPreElementHost + HTMLProgressElementHost + HTMLQuoteElementHost + HTMLScriptElementHost + HTMLSelectElementHost + HTMLSlotElementHost + HTMLSourceElementHost + HTMLSpanElementHost + HTMLStyleElementHost + HTMLTableCaptionElementHost + HTMLTableCellElementHost + HTMLTableColElementHost + HTMLTableElementHost + HTMLTableRowElementHost + HTMLTableSectionElementHost + HTMLTemplateElementHost + HTMLTextAreaElementHost + HTMLTimeElementHost + HTMLTitleElementHost + HTMLUListElementHost + HTMLUnknownElementHost + HTMLAudioElementHost + HTMLVideoElementHost + AudioHost + ImageHost + OptionHost + Sized + 'static {
+pub trait ScriptHost: AbortControllerHost + AbstractRangeHost + AnimationEffectHost + AnimationTimelineHost + BarPropHost + BlobHost + ByteLengthQueuingStrategyHost + CSSHost + CSSRuleHost + CSSRuleListHost + CSSStyleDeclarationHost + CanvasGradientHost + CanvasPatternHost + CanvasRenderingContext2DHost + CountQueuingStrategyHost + CryptoHost + CryptoKeyHost + CustomElementRegistryHost + CustomStateSetHost + DOMImplementationHost + DOMMatrixReadOnlyHost + DOMParserHost + DOMPointReadOnlyHost + DOMRectListHost + DOMRectReadOnlyHost + DOMStringMapHost + DOMTokenListHost + ElementInternalsHost + EventHost + EventTargetHost + FontFaceHost + FormDataHost + FramedLocationHost + FramedWindowHost + HTMLCollectionHost + HeadersHost + HistoryHost + IdleDeadlineHost + ImageDataHost + IntersectionObserverHost + IntersectionObserverEntryHost + LocationHost + MediaListHost + MessageChannelHost + MimeTypeHost + MimeTypeArrayHost + MutationObserverHost + MutationRecordHost + NamedNodeMapHost + NavigatorHost + NodeIteratorHost + NodeListHost + Path2DHost + PerformanceEntryHost + PerformanceNavigationHost + PerformanceObserverHost + PerformanceObserverEntryListHost + PerformanceTimingHost + PluginHost + PluginArrayHost + ReadableByteStreamControllerHost + ReadableStreamHost + ReadableStreamDefaultControllerHost + ReadableStreamDefaultReaderHost + RequestHost + ResizeObserverHost + ResizeObserverEntryHost + ResizeObserverSizeHost + ResponseHost + ScreenHost + SelectionHost + StorageHost + StyleSheetHost + StyleSheetListHost + SubtleCryptoHost + TextDecoderHost + TextDecoderStreamHost + TextEncoderHost + TextEncoderStreamHost + TextMetricsHost + TransformStreamHost + TransformStreamDefaultControllerHost + TreeWalkerHost + URLHost + URLSearchParamsHost + ValidityStateHost + WritableStreamHost + WritableStreamDefaultControllerHost + WritableStreamDefaultWriterHost + XMLSerializerHost + XPathEvaluatorHost + XPathExpressionHost + XPathResultHost + ConsoleHost + AbortSignalHost + AnimationHost + AnimationEventHost + AnimationPlaybackEventHost + BeforeUnloadEventHost + CSSFontFaceRuleHost + CSSGroupingRuleHost + CSSImportRuleHost + CSSKeyframeRuleHost + CSSKeyframesRuleHost + CSSNamespaceRuleHost + CSSNestedDeclarationsHost + CSSStyleSheetHost + CommandEventHost + CustomEventHost + DOMMatrixHost + DOMPointHost + DOMRectHost + DocumentTimelineHost + ErrorEventHost + FileHost + FileReaderHost + FontFaceSetHost + HTMLFormControlsCollectionHost + HTMLOptionsCollectionHost + HashChangeEventHost + KeyframeEffectHost + MediaQueryListHost + MediaQueryListEventHost + MessageEventHost + MessagePortHost + NodeHost + NodeRangeHost + PageTransitionEventHost + PerformanceHost + PerformanceMarkHost + PerformanceMeasureHost + PerformanceNavigationTimingHost + PopStateEventHost + ProgressEventHost + PromiseRejectionEventHost + RadioNodeListHost + StorageEventHost + SubmitEventHost + TextTrackHost + ToggleEventHost + TransitionEventHost + UIEventHost + VisualViewportHost + WindowHost + XMLHttpRequestEventTargetHost + AttrHost + CSSConditionRuleHost + CSSLayerBlockRuleHost + CSSStartingStyleRuleHost + CSSStyleRuleHost + CharacterDataHost + CompositionEventHost + DocumentHost + DocumentFragmentHost + DocumentTypeHost + ElementHost + FocusEventHost + InputEventHost + KeyboardEventHost + MouseEventHost + RangeHost + XMLHttpRequestHost + XMLHttpRequestUploadHost + CSSContainerRuleHost + CSSMediaRuleHost + CSSSupportsRuleHost + CommentHost + HTMLElementHost + MathMLElementHost + PointerEventHost + ProcessingInstructionHost + SVGElementHost + ShadowRootHost + TextHost + WheelEventHost + XMLDocumentHost + CDATASectionHost + HTMLAnchorElementHost + HTMLAreaElementHost + HTMLBRElementHost + HTMLBaseElementHost + HTMLBodyElementHost + HTMLButtonElementHost + HTMLCanvasElementHost + HTMLDListElementHost + HTMLDataElementHost + HTMLDataListElementHost + HTMLDetailsElementHost + HTMLDialogElementHost + HTMLDirectoryElementHost + HTMLDivElementHost + HTMLEmbedElementHost + HTMLFieldSetElementHost + HTMLFontElementHost + HTMLFormElementHost + HTMLHRElementHost + HTMLHeadElementHost + HTMLHeadingElementHost + HTMLHtmlElementHost + HTMLIFrameElementHost + HTMLImageElementHost + HTMLInputElementHost + HTMLLIElementHost + HTMLLabelElementHost + HTMLLegendElementHost + HTMLLinkElementHost + HTMLMapElementHost + HTMLMediaElementHost + HTMLMenuElementHost + HTMLMetaElementHost + HTMLMeterElementHost + HTMLModElementHost + HTMLOListElementHost + HTMLObjectElementHost + HTMLOptGroupElementHost + HTMLOptionElementHost + HTMLOutputElementHost + HTMLParagraphElementHost + HTMLParamElementHost + HTMLPictureElementHost + HTMLPreElementHost + HTMLProgressElementHost + HTMLQuoteElementHost + HTMLScriptElementHost + HTMLSelectElementHost + HTMLSlotElementHost + HTMLSourceElementHost + HTMLSpanElementHost + HTMLStyleElementHost + HTMLTableCaptionElementHost + HTMLTableCellElementHost + HTMLTableColElementHost + HTMLTableElementHost + HTMLTableRowElementHost + HTMLTableSectionElementHost + HTMLTemplateElementHost + HTMLTextAreaElementHost + HTMLTimeElementHost + HTMLTitleElementHost + HTMLUListElementHost + HTMLUnknownElementHost + SVGGraphicsElementHost + HTMLAudioElementHost + HTMLVideoElementHost + SVGDefsElementHost + SVGGElementHost + SVGGeometryElementHost + SVGImageElementHost + SVGSVGElementHost + SVGTSpanElementHost + SVGTextElementHost + SVGUseElementHost + SVGCircleElementHost + SVGEllipseElementHost + SVGLineElementHost + SVGPathElementHost + SVGPolygonElementHost + SVGPolylineElementHost + SVGRectElementHost + AudioHost + ImageHost + OptionHost + Sized + 'static {
     /// The most derived interface of the object `index`/`generation`, when it
     /// is more specific than the static type of the place it was returned
     /// from (a `Node` that is an `Element`). It must name `static_interface`
@@ -1954,6 +1973,8 @@ pub trait ScriptHost: AbortControllerHost + AbstractRangeHost + AnimationEffectH
     fn dompointreadonly_matrixtransform(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<DOMPointReadOnly>, matrix: JsValue) -> JsResult<JsValue>;
     /// The supported property names of a `DOMStringMap`, which also say what it has.
     fn domstringmap_supported_names(&mut self, this: rt::Handle<DOMStringMap>) -> rt::HostResult<::std::vec::Vec<DOMString>>;
+    fn elementinternals_checkvalidity(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<ElementInternals>) -> JsResult<bool>;
+    fn elementinternals_reportvalidity(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<ElementInternals>) -> JsResult<bool>;
     fn eventtarget_dispatchevent(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<EventTarget>, event: rt::Handle<Event>) -> JsResult<bool>;
     fn fontface_get_loaded(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<FontFace>) -> JsResult<JsValue>;
     fn fontface_load(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<FontFace>) -> JsResult<JsValue>;
@@ -2907,6 +2928,32 @@ fn members_compositioneventinit(d: CompositionEventInit, out: &mut ::std::vec::V
     let x = d.data; out.push(("data", rt::ScriptValue::String(x)));
 }
 #[allow(dead_code)]
+fn dict_validitystateflags<H: ScriptHost>(ctx: &mut Context, v: &JsValue) -> JsResult<ValidityStateFlags> {
+    must_be_dictionary(v)?;
+    let m8 = { let m = member(ctx, v, "badInput")?; if m.is_undefined() { false } else { (&m).to_boolean() } };
+    let m9 = { let m = member(ctx, v, "customError")?; if m.is_undefined() { false } else { (&m).to_boolean() } };
+    let m2 = { let m = member(ctx, v, "patternMismatch")?; if m.is_undefined() { false } else { (&m).to_boolean() } };
+    let m6 = { let m = member(ctx, v, "rangeOverflow")?; if m.is_undefined() { false } else { (&m).to_boolean() } };
+    let m5 = { let m = member(ctx, v, "rangeUnderflow")?; if m.is_undefined() { false } else { (&m).to_boolean() } };
+    let m7 = { let m = member(ctx, v, "stepMismatch")?; if m.is_undefined() { false } else { (&m).to_boolean() } };
+    let m3 = { let m = member(ctx, v, "tooLong")?; if m.is_undefined() { false } else { (&m).to_boolean() } };
+    let m4 = { let m = member(ctx, v, "tooShort")?; if m.is_undefined() { false } else { (&m).to_boolean() } };
+    let m1 = { let m = member(ctx, v, "typeMismatch")?; if m.is_undefined() { false } else { (&m).to_boolean() } };
+    let m0 = { let m = member(ctx, v, "valueMissing")?; if m.is_undefined() { false } else { (&m).to_boolean() } };
+    Ok(ValidityStateFlags {
+        value_missing: m0,
+        type_mismatch: m1,
+        pattern_mismatch: m2,
+        too_long: m3,
+        too_short: m4,
+        range_underflow: m5,
+        range_overflow: m6,
+        step_mismatch: m7,
+        bad_input: m8,
+        custom_error: m9,
+    })
+}
+#[allow(dead_code)]
 fn dict_idlerequestoptions<H: ScriptHost>(ctx: &mut Context, v: &JsValue) -> JsResult<IdleRequestOptions> {
     must_be_dictionary(v)?;
     let m0 = { let m = member(ctx, v, "timeout")?; if m.is_undefined() { None } else { Some(conv_int((&m), ctx, 32, false, ConvMode::Wrap)? as u32) } };
@@ -3275,6 +3322,13 @@ fn union_eventlisteneroptionsorboolean<H: ScriptHost>(ctx: &mut Context, v: &JsV
     if v.is_object() { return Ok(EventListenerOptionsOrBoolean::EventListenerOptions(dict_eventlisteneroptions::<H>(ctx, v)?)); }
     if v.is_boolean() { return Ok(EventListenerOptionsOrBoolean::Boolean(v.to_boolean())); }
     Ok(EventListenerOptionsOrBoolean::Boolean(v.to_boolean()))
+}
+#[allow(dead_code, unreachable_code)]
+fn union_fileorusvstringorformdata<H: ScriptHost>(ctx: &mut Context, v: &JsValue) -> JsResult<FileOrUsvStringOrFormData> {
+    let _ = &ctx;
+    if handle_of::<H>(ctx, v, File::NAME)?.is_some() { return Ok(FileOrUsvStringOrFormData::File(arg_handle::<H, File>(ctx, v, File::NAME)?)); }
+    if handle_of::<H>(ctx, v, FormData::NAME)?.is_some() { return Ok(FileOrUsvStringOrFormData::FormData(arg_handle::<H, FormData>(ctx, v, FormData::NAME)?)); }
+    Ok(FileOrUsvStringOrFormData::UsvString(conv_string(v, ctx, false)?))
 }
 #[allow(dead_code, unreachable_code)]
 fn union_htmlelementorlong<H: ScriptHost>(ctx: &mut Context, v: &JsValue) -> JsResult<HTMLElementOrLong> {
@@ -4674,6 +4728,48 @@ fn customelementregistry_whendefined<H: ScriptHost>(this: &JsValue, args: &[JsVa
     settle::<H>(ctx)?;
     Ok(r)
 }
+fn customstateset_get_size<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, CustomStateSet>(ctx, this, CustomStateSet::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as CustomStateSetHost>::size(h, this))?;
+    let r = JsValue::from(r as f64);
+    Ok(r)
+}
+fn customstateset_add<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, CustomStateSet>(ctx, this, CustomStateSet::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_string(v, ctx, false)? };
+    let r = with_host::<H, _>(ctx, |h| <H as CustomStateSetHost>::add(h, this, a0))?;
+    let r = wrap::<H, _>(ctx, CustomStateSet::NAME, r)?;
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn customstateset_has<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, CustomStateSet>(ctx, this, CustomStateSet::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_string(v, ctx, false)? };
+    let r = with_host::<H, _>(ctx, |h| <H as CustomStateSetHost>::has(h, this, a0))?;
+    let r = JsValue::from(r);
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn customstateset_delete<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, CustomStateSet>(ctx, this, CustomStateSet::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_string(v, ctx, false)? };
+    let r = with_host::<H, _>(ctx, |h| <H as CustomStateSetHost>::delete(h, this, a0))?;
+    let r = JsValue::from(r);
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn customstateset_clear<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, CustomStateSet>(ctx, this, CustomStateSet::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as CustomStateSetHost>::clear(h, this))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
 fn domimplementation_createdocumenttype<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     if args.len() < 3 { return Err(type_error("not enough arguments")); }
     let this = this_handle::<H, DOMImplementation>(ctx, this, DOMImplementation::NAME)?;
@@ -5325,6 +5421,93 @@ fn domtokenlist_supports<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &
     let this = this_handle::<H, DOMTokenList>(ctx, this, DOMTokenList::NAME)?;
     let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_string(v, ctx, false)? };
     let r = with_host::<H, _>(ctx, |h| <H as DOMTokenListHost>::supports(h, this, a0))?;
+    let r = JsValue::from(r);
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn elementinternals_get_shadowroot<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, ElementInternals>(ctx, this, ElementInternals::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as ElementInternalsHost>::shadow_root(h, this))?;
+    let r = match r { None => JsValue::null(), Some(x0) => wrap::<H, _>(ctx, ShadowRoot::NAME, x0)? };
+    Ok(r)
+}
+fn elementinternals_get_form<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, ElementInternals>(ctx, this, ElementInternals::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as ElementInternalsHost>::form(h, this))?;
+    let r = match r { None => JsValue::null(), Some(x0) => wrap::<H, _>(ctx, HTMLFormElement::NAME, x0)? };
+    Ok(r)
+}
+fn elementinternals_get_willvalidate<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, ElementInternals>(ctx, this, ElementInternals::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as ElementInternalsHost>::will_validate(h, this))?;
+    let r = JsValue::from(r);
+    Ok(r)
+}
+fn elementinternals_get_validity<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, ElementInternals>(ctx, this, ElementInternals::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as ElementInternalsHost>::validity(h, this))?;
+    let r = wrap::<H, _>(ctx, ValidityState::NAME, r)?;
+    Ok(r)
+}
+fn elementinternals_get_validationmessage<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, ElementInternals>(ctx, this, ElementInternals::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as ElementInternalsHost>::validation_message(h, this))?;
+    let r = JsValue::from(JsString::from(r.as_str()));
+    Ok(r)
+}
+fn elementinternals_get_labels<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, ElementInternals>(ctx, this, ElementInternals::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as ElementInternalsHost>::labels(h, this))?;
+    let r = wrap::<H, _>(ctx, NodeList::NAME, r)?;
+    Ok(r)
+}
+fn elementinternals_get_states<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, ElementInternals>(ctx, this, ElementInternals::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as ElementInternalsHost>::states(h, this))?;
+    let r = wrap::<H, _>(ctx, CustomStateSet::NAME, r)?;
+    Ok(r)
+}
+fn elementinternals_setformvalue<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, ElementInternals>(ctx, this, ElementInternals::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; if v.is_null_or_undefined() { None } else { Some(union_fileorusvstringorformdata::<H>(ctx, v)?) } };
+    let a1 = match args.get(1) { Some(v) if !v.is_undefined() => Some(if v.is_null_or_undefined() { None } else { Some(union_fileorusvstringorformdata::<H>(ctx, v)?) }), _ => None };
+    let r = with_host::<H, _>(ctx, |h| <H as ElementInternalsHost>::set_form_value(h, this, a0, a1))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn elementinternals_setvalidity<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let this = this_handle::<H, ElementInternals>(ctx, this, ElementInternals::NAME)?;
+    let a0 = match args.get(0) { Some(v) if !v.is_undefined() => dict_validitystateflags::<H>(ctx, v)?, _ => ::std::default::Default::default() };
+    let a1 = match args.get(1) { Some(v) if !v.is_undefined() => Some(conv_string(v, ctx, false)?), _ => None };
+    let a2 = match args.get(2) { Some(v) if !v.is_undefined() => Some(arg_handle::<H, HTMLElement>(ctx, v, HTMLElement::NAME)?), _ => None };
+    let r = with_host::<H, _>(ctx, |h| <H as ElementInternalsHost>::set_validity(h, this, a0, a1, a2))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn elementinternals_checkvalidity<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, ElementInternals>(ctx, this, ElementInternals::NAME)?;
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::elementinternals_checkvalidity(ctx, &host, this)?;
+    let r = JsValue::from(r);
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn elementinternals_reportvalidity<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, ElementInternals>(ctx, this, ElementInternals::NAME)?;
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::elementinternals_reportvalidity(ctx, &host, this)?;
     let r = JsValue::from(r);
     settle::<H>(ctx)?;
     Ok(r)
@@ -9269,6 +9452,24 @@ fn url_tojson<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context
     settle::<H>(ctx)?;
     Ok(r)
 }
+fn url_revokeobjecturl<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let _ = this;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_string(v, ctx, false)? };
+    let r = with_host::<H, _>(ctx, |h| <H as URLHost>::revoke_object_url(h, a0))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn url_createobjecturl<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let _ = this;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; arg_handle::<H, Blob>(ctx, v, Blob::NAME)? };
+    let r = with_host::<H, _>(ctx, |h| <H as URLHost>::create_object_url(h, a0))?;
+    let r = JsValue::from(JsString::from(r.as_str()));
+    settle::<H>(ctx)?;
+    Ok(r)
+}
 fn urlsearchparams_construct<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     must_be_new(this)?;
     let a0 = match args.get(0) { Some(v) if !v.is_undefined() => union_sequenceofsequenceofusvstringorrecordofusvstringorusvstring::<H>(ctx, v)?, _ => SequenceOfSequenceOfUsvStringOrRecordOfUsvStringOrUsvString::UsvString(::std::string::String::from("")) };
@@ -12272,6 +12473,34 @@ fn submitevent_get_submitter<H: ScriptHost>(this: &JsValue, _: &[JsValue], ctx: 
     let this = this_handle::<H, Event>(ctx, this, SubmitEvent::NAME)?;
     let v = with_host::<H, _>(ctx, |h| h.event_member(this, "submitter"))?;
     platform_value::<H>(ctx, v.unwrap_or_else(|| rt::ScriptValue::Null))
+}
+fn texttrack_get_label<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, TextTrack>(ctx, this, TextTrack::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as TextTrackHost>::label(h, this))?;
+    let r = JsValue::from(JsString::from(r.as_str()));
+    Ok(r)
+}
+fn texttrack_get_language<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, TextTrack>(ctx, this, TextTrack::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as TextTrackHost>::language(h, this))?;
+    let r = JsValue::from(JsString::from(r.as_str()));
+    Ok(r)
+}
+fn texttrack_get_id<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, TextTrack>(ctx, this, TextTrack::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as TextTrackHost>::id(h, this))?;
+    let r = JsValue::from(JsString::from(r.as_str()));
+    Ok(r)
+}
+fn texttrack_get_inbandmetadatatrackdispatchtype<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, TextTrack>(ctx, this, TextTrack::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as TextTrackHost>::in_band_metadata_track_dispatch_type(h, this))?;
+    let r = JsValue::from(JsString::from(r.as_str()));
+    Ok(r)
 }
 fn toggleevent_construct<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     must_be_new(this)?;
@@ -15948,6 +16177,14 @@ fn htmlelement_click<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut 
     settle::<H>(ctx)?;
     Ok(r)
 }
+fn htmlelement_attachinternals<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, HTMLElement>(ctx, this, HTMLElement::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as HTMLElementHost>::attach_internals(h, this))?;
+    let r = wrap::<H, _>(ctx, ElementInternals::NAME, r)?;
+    settle::<H>(ctx)?;
+    Ok(r)
+}
 fn htmlelement_showpopover<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     let this = this_handle::<H, HTMLElement>(ctx, this, HTMLElement::NAME)?;
     let a0 = args.get(0).cloned().unwrap_or_default();
@@ -16138,6 +16375,20 @@ fn processinginstruction_get_sheet<H: ScriptHost>(this: &JsValue, args: &[JsValu
     let this = this_handle::<H, ProcessingInstruction>(ctx, this, ProcessingInstruction::NAME)?;
     let r = with_host::<H, _>(ctx, |h| <H as ProcessingInstructionHost>::sheet(h, this))?;
     let r = match r { None => JsValue::null(), Some(x0) => wrap::<H, _>(ctx, CSSStyleSheet::NAME, x0)? };
+    Ok(r)
+}
+fn svgelement_get_ownersvgelement<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, SVGElement>(ctx, this, SVGElement::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as SVGElementHost>::owner_svg_element(h, this))?;
+    let r = match r { None => JsValue::null(), Some(x0) => wrap::<H, _>(ctx, SVGSVGElement::NAME, x0)? };
+    Ok(r)
+}
+fn svgelement_get_viewportelement<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, SVGElement>(ctx, this, SVGElement::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as SVGElementHost>::viewport_element(h, this))?;
+    let r = match r { None => JsValue::null(), Some(x0) => wrap::<H, _>(ctx, SVGElement::NAME, x0)? };
     Ok(r)
 }
 fn svgelement_get_style<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
@@ -19545,6 +19796,30 @@ fn htmlulistelement_construct<H: ScriptHost>(this: &JsValue, _args: &[JsValue], 
     let host = host_of::<H>(ctx)?;
     H::html_constructor(ctx, &host, this, HTMLUListElement::NAME)
 }
+fn svggraphicselement_getbbox<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, SVGGraphicsElement>(ctx, this, SVGGraphicsElement::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as SVGGraphicsElementHost>::get_b_box(h, this))?;
+    let r = wrap::<H, _>(ctx, DOMRect::NAME, r)?;
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn svggraphicselement_getctm<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, SVGGraphicsElement>(ctx, this, SVGGraphicsElement::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as SVGGraphicsElementHost>::get_ctm(h, this))?;
+    let r = match r { None => JsValue::null(), Some(x0) => wrap::<H, _>(ctx, DOMMatrix::NAME, x0)? };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn svggraphicselement_getscreenctm<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, SVGGraphicsElement>(ctx, this, SVGGraphicsElement::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as SVGGraphicsElementHost>::get_screen_ctm(h, this))?;
+    let r = match r { None => JsValue::null(), Some(x0) => wrap::<H, _>(ctx, DOMMatrix::NAME, x0)? };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
 fn htmlaudioelement_construct<H: ScriptHost>(this: &JsValue, _args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     must_be_new(this)?;
     let host = host_of::<H>(ctx)?;
@@ -19567,6 +19842,47 @@ fn htmlvideoelement_get_videoheight<H: ScriptHost>(this: &JsValue, args: &[JsVal
     let this = this_handle::<H, HTMLVideoElement>(ctx, this, HTMLVideoElement::NAME)?;
     let r = with_host::<H, _>(ctx, |h| <H as HTMLVideoElementHost>::video_height(h, this))?;
     let r = JsValue::from(r as f64);
+    Ok(r)
+}
+fn svggeometryelement_gettotallength<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, SVGGeometryElement>(ctx, this, SVGGeometryElement::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as SVGGeometryElementHost>::get_total_length(h, this))?;
+    let r = JsValue::from(r as f64);
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn svggeometryelement_getpointatlength<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, SVGGeometryElement>(ctx, this, SVGGeometryElement::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, true, true)? };
+    let r = with_host::<H, _>(ctx, |h| <H as SVGGeometryElementHost>::get_point_at_length(h, this, a0))?;
+    let r = wrap::<H, _>(ctx, DOMPoint::NAME, r)?;
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn svgsvgelement_createsvgpoint<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, SVGSVGElement>(ctx, this, SVGSVGElement::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as SVGSVGElementHost>::create_svg_point(h, this))?;
+    let r = wrap::<H, _>(ctx, DOMPoint::NAME, r)?;
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn svgsvgelement_createsvgmatrix<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, SVGSVGElement>(ctx, this, SVGSVGElement::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as SVGSVGElementHost>::create_svg_matrix(h, this))?;
+    let r = wrap::<H, _>(ctx, DOMMatrix::NAME, r)?;
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn svgsvgelement_createsvgrect<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, SVGSVGElement>(ctx, this, SVGSVGElement::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as SVGSVGElementHost>::create_svg_rect(h, this))?;
+    let r = wrap::<H, _>(ctx, DOMRect::NAME, r)?;
+    settle::<H>(ctx)?;
     Ok(r)
 }
 fn audio_construct<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
@@ -19852,6 +20168,17 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     def_method(ctx, &o_customelementregistry, "getName", customelementregistry_getname::<H>, 1)?;
     def_method(ctx, &o_customelementregistry, "whenDefined", customelementregistry_whendefined::<H>, 1)?;
     ctx.register_global_property(js_string!("CustomElementRegistry"), o_customelementregistry_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
+    // CustomStateSet
+    let o_customstateset = make_proto(ctx, "CustomStateSet", None)?;
+    let o_customstateset_ctor = make_constructor(ctx, "CustomStateSet", illegal_constructor, 0, &o_customstateset, None)?;
+    protos.insert(CustomStateSet::NAME, o_customstateset.clone());
+    ctors.insert(CustomStateSet::NAME, o_customstateset_ctor.clone());
+    def_accessor(ctx, &o_customstateset, "size", Some(native(customstateset_get_size::<H>)), None)?;
+    def_method(ctx, &o_customstateset, "add", customstateset_add::<H>, 1)?;
+    def_method(ctx, &o_customstateset, "has", customstateset_has::<H>, 1)?;
+    def_method(ctx, &o_customstateset, "delete", customstateset_delete::<H>, 1)?;
+    def_method(ctx, &o_customstateset, "clear", customstateset_clear::<H>, 0)?;
+    ctx.register_global_property(js_string!("CustomStateSet"), o_customstateset_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
     // DOMImplementation
     let o_domimplementation = make_proto(ctx, "DOMImplementation", None)?;
     let o_domimplementation_ctor = make_constructor(ctx, "DOMImplementation", illegal_constructor, 0, &o_domimplementation, None)?;
@@ -19979,6 +20306,23 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     def_method(ctx, &o_domtokenlist, "supports", domtokenlist_supports::<H>, 1)?;
     def_array_methods(ctx, &o_domtokenlist, &["@@iterator", "entries", "keys", "values", "forEach"])?;
     ctx.register_global_property(js_string!("DOMTokenList"), o_domtokenlist_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
+    // ElementInternals
+    let o_elementinternals = make_proto(ctx, "ElementInternals", None)?;
+    let o_elementinternals_ctor = make_constructor(ctx, "ElementInternals", illegal_constructor, 0, &o_elementinternals, None)?;
+    protos.insert(ElementInternals::NAME, o_elementinternals.clone());
+    ctors.insert(ElementInternals::NAME, o_elementinternals_ctor.clone());
+    def_accessor(ctx, &o_elementinternals, "shadowRoot", Some(native(elementinternals_get_shadowroot::<H>)), None)?;
+    def_accessor(ctx, &o_elementinternals, "form", Some(native(elementinternals_get_form::<H>)), None)?;
+    def_accessor(ctx, &o_elementinternals, "willValidate", Some(native(elementinternals_get_willvalidate::<H>)), None)?;
+    def_accessor(ctx, &o_elementinternals, "validity", Some(native(elementinternals_get_validity::<H>)), None)?;
+    def_accessor(ctx, &o_elementinternals, "validationMessage", Some(native(elementinternals_get_validationmessage::<H>)), None)?;
+    def_accessor(ctx, &o_elementinternals, "labels", Some(native(elementinternals_get_labels::<H>)), None)?;
+    def_accessor(ctx, &o_elementinternals, "states", Some(native(elementinternals_get_states::<H>)), None)?;
+    def_method(ctx, &o_elementinternals, "setFormValue", elementinternals_setformvalue::<H>, 1)?;
+    def_method(ctx, &o_elementinternals, "setValidity", elementinternals_setvalidity::<H>, 0)?;
+    def_method(ctx, &o_elementinternals, "checkValidity", elementinternals_checkvalidity::<H>, 0)?;
+    def_method(ctx, &o_elementinternals, "reportValidity", elementinternals_reportvalidity::<H>, 0)?;
+    ctx.register_global_property(js_string!("ElementInternals"), o_elementinternals_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
     // Event
     let o_event = make_proto(ctx, "Event", None)?;
     let o_event_ctor = make_constructor(ctx, "Event", event_construct::<H>, 1, &o_event, None)?;
@@ -20763,6 +21107,8 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     def_method(ctx, &o_url_ctor, "parse", url_parse::<H>, 1)?;
     def_method(ctx, &o_url_ctor, "canParse", url_canparse::<H>, 1)?;
     def_method(ctx, &o_url, "toJSON", url_tojson::<H>, 0)?;
+    def_method(ctx, &o_url_ctor, "revokeObjectURL", url_revokeobjecturl::<H>, 1)?;
+    def_method(ctx, &o_url_ctor, "createObjectURL", url_createobjecturl::<H>, 1)?;
     ctx.register_global_property(js_string!("URL"), o_url_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
     ctx.register_global_property(js_string!("webkitURL"), o_url_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
     // URLSearchParams
@@ -21461,6 +21807,17 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     ctors.insert(SubmitEvent::NAME, o_submitevent_ctor.clone());
     def_accessor(ctx, &o_submitevent, "submitter", Some(native(submitevent_get_submitter::<H>)), None)?;
     ctx.register_global_property(js_string!("SubmitEvent"), o_submitevent_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
+    // TextTrack
+    let o_texttrack = make_proto(ctx, "TextTrack", protos.get("EventTarget").cloned())?;
+    let o_texttrack_ctor = make_constructor(ctx, "TextTrack", illegal_constructor, 0, &o_texttrack, ctors.get("EventTarget").cloned())?;
+    protos.insert(TextTrack::NAME, o_texttrack.clone());
+    ctors.insert(TextTrack::NAME, o_texttrack_ctor.clone());
+    def_accessor(ctx, &o_texttrack, "label", Some(native(texttrack_get_label::<H>)), None)?;
+    def_accessor(ctx, &o_texttrack, "language", Some(native(texttrack_get_language::<H>)), None)?;
+    def_accessor(ctx, &o_texttrack, "id", Some(native(texttrack_get_id::<H>)), None)?;
+    def_accessor(ctx, &o_texttrack, "inBandMetadataTrackDispatchType", Some(native(texttrack_get_inbandmetadatatrackdispatchtype::<H>)), None)?;
+    def_handler::<H>(ctx, &o_texttrack, TextTrack::NAME, "oncuechange", "cuechange")?;
+    ctx.register_global_property(js_string!("TextTrack"), o_texttrack_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
     // ToggleEvent
     let o_toggleevent = make_proto(ctx, "ToggleEvent", protos.get("Event").cloned())?;
     let o_toggleevent_ctor = make_constructor(ctx, "ToggleEvent", toggleevent_construct::<H>, 1, &o_toggleevent, ctors.get("Event").cloned())?;
@@ -22466,6 +22823,7 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     def_mirror::<H>(ctx, &o_htmlelement, HTMLElement::NAME, "autofocus", "autofocus", Mirror::Flag, true)?;
     def_accessor(ctx, &o_htmlelement, "tabIndex", Some(native(htmlelement_get_tabindex::<H>)), Some(mirror_setter::<H>(HTMLElement::NAME, "tabindex", Mirror::Long { or: 0, least: i32::MIN })))?;
     def_method(ctx, &o_htmlelement, "click", htmlelement_click::<H>, 0)?;
+    def_method(ctx, &o_htmlelement, "attachInternals", htmlelement_attachinternals::<H>, 0)?;
     def_method(ctx, &o_htmlelement, "showPopover", htmlelement_showpopover::<H>, 0)?;
     def_method(ctx, &o_htmlelement, "hidePopover", htmlelement_hidepopover::<H>, 0)?;
     def_method(ctx, &o_htmlelement, "togglePopover", htmlelement_togglepopover::<H>, 0)?;
@@ -22612,6 +22970,8 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     let o_svgelement_ctor = make_constructor(ctx, "SVGElement", illegal_constructor, 0, &o_svgelement, ctors.get("Element").cloned())?;
     protos.insert(SVGElement::NAME, o_svgelement.clone());
     ctors.insert(SVGElement::NAME, o_svgelement_ctor.clone());
+    def_accessor(ctx, &o_svgelement, "ownerSVGElement", Some(native(svgelement_get_ownersvgelement::<H>)), None)?;
+    def_accessor(ctx, &o_svgelement, "viewportElement", Some(native(svgelement_get_viewportelement::<H>)), None)?;
     def_accessor(ctx, &o_svgelement, "style", Some(native(svgelement_get_style::<H>)), None)?;
     def_forward(ctx, &o_svgelement, "style", "cssText")?;
     def_handler::<H>(ctx, &o_svgelement, SVGElement::NAME, "onabort", "abort")?;
@@ -23723,6 +24083,15 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     protos.insert(HTMLUnknownElement::NAME, o_htmlunknownelement.clone());
     ctors.insert(HTMLUnknownElement::NAME, o_htmlunknownelement_ctor.clone());
     ctx.register_global_property(js_string!("HTMLUnknownElement"), o_htmlunknownelement_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
+    // SVGGraphicsElement
+    let o_svggraphicselement = make_proto(ctx, "SVGGraphicsElement", protos.get("SVGElement").cloned())?;
+    let o_svggraphicselement_ctor = make_constructor(ctx, "SVGGraphicsElement", illegal_constructor, 0, &o_svggraphicselement, ctors.get("SVGElement").cloned())?;
+    protos.insert(SVGGraphicsElement::NAME, o_svggraphicselement.clone());
+    ctors.insert(SVGGraphicsElement::NAME, o_svggraphicselement_ctor.clone());
+    def_method(ctx, &o_svggraphicselement, "getBBox", svggraphicselement_getbbox::<H>, 0)?;
+    def_method(ctx, &o_svggraphicselement, "getCTM", svggraphicselement_getctm::<H>, 0)?;
+    def_method(ctx, &o_svggraphicselement, "getScreenCTM", svggraphicselement_getscreenctm::<H>, 0)?;
+    ctx.register_global_property(js_string!("SVGGraphicsElement"), o_svggraphicselement_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
     // HTMLAudioElement
     let o_htmlaudioelement = make_proto(ctx, "HTMLAudioElement", protos.get("HTMLMediaElement").cloned())?;
     let o_htmlaudioelement_ctor = make_constructor(ctx, "HTMLAudioElement", htmlaudioelement_construct::<H>, 0, &o_htmlaudioelement, ctors.get("HTMLMediaElement").cloned())?;
@@ -23741,6 +24110,101 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     def_mirror::<H>(ctx, &o_htmlvideoelement, HTMLVideoElement::NAME, "poster", "poster", Mirror::Address, true)?;
     def_mirror::<H>(ctx, &o_htmlvideoelement, HTMLVideoElement::NAME, "playsInline", "playsinline", Mirror::Flag, true)?;
     ctx.register_global_property(js_string!("HTMLVideoElement"), o_htmlvideoelement_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
+    // SVGDefsElement
+    let o_svgdefselement = make_proto(ctx, "SVGDefsElement", protos.get("SVGGraphicsElement").cloned())?;
+    let o_svgdefselement_ctor = make_constructor(ctx, "SVGDefsElement", illegal_constructor, 0, &o_svgdefselement, ctors.get("SVGGraphicsElement").cloned())?;
+    protos.insert(SVGDefsElement::NAME, o_svgdefselement.clone());
+    ctors.insert(SVGDefsElement::NAME, o_svgdefselement_ctor.clone());
+    ctx.register_global_property(js_string!("SVGDefsElement"), o_svgdefselement_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
+    // SVGGElement
+    let o_svggelement = make_proto(ctx, "SVGGElement", protos.get("SVGGraphicsElement").cloned())?;
+    let o_svggelement_ctor = make_constructor(ctx, "SVGGElement", illegal_constructor, 0, &o_svggelement, ctors.get("SVGGraphicsElement").cloned())?;
+    protos.insert(SVGGElement::NAME, o_svggelement.clone());
+    ctors.insert(SVGGElement::NAME, o_svggelement_ctor.clone());
+    ctx.register_global_property(js_string!("SVGGElement"), o_svggelement_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
+    // SVGGeometryElement
+    let o_svggeometryelement = make_proto(ctx, "SVGGeometryElement", protos.get("SVGGraphicsElement").cloned())?;
+    let o_svggeometryelement_ctor = make_constructor(ctx, "SVGGeometryElement", illegal_constructor, 0, &o_svggeometryelement, ctors.get("SVGGraphicsElement").cloned())?;
+    protos.insert(SVGGeometryElement::NAME, o_svggeometryelement.clone());
+    ctors.insert(SVGGeometryElement::NAME, o_svggeometryelement_ctor.clone());
+    def_method(ctx, &o_svggeometryelement, "getTotalLength", svggeometryelement_gettotallength::<H>, 0)?;
+    def_method(ctx, &o_svggeometryelement, "getPointAtLength", svggeometryelement_getpointatlength::<H>, 1)?;
+    ctx.register_global_property(js_string!("SVGGeometryElement"), o_svggeometryelement_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
+    // SVGImageElement
+    let o_svgimageelement = make_proto(ctx, "SVGImageElement", protos.get("SVGGraphicsElement").cloned())?;
+    let o_svgimageelement_ctor = make_constructor(ctx, "SVGImageElement", illegal_constructor, 0, &o_svgimageelement, ctors.get("SVGGraphicsElement").cloned())?;
+    protos.insert(SVGImageElement::NAME, o_svgimageelement.clone());
+    ctors.insert(SVGImageElement::NAME, o_svgimageelement_ctor.clone());
+    ctx.register_global_property(js_string!("SVGImageElement"), o_svgimageelement_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
+    // SVGSVGElement
+    let o_svgsvgelement = make_proto(ctx, "SVGSVGElement", protos.get("SVGGraphicsElement").cloned())?;
+    let o_svgsvgelement_ctor = make_constructor(ctx, "SVGSVGElement", illegal_constructor, 0, &o_svgsvgelement, ctors.get("SVGGraphicsElement").cloned())?;
+    protos.insert(SVGSVGElement::NAME, o_svgsvgelement.clone());
+    ctors.insert(SVGSVGElement::NAME, o_svgsvgelement_ctor.clone());
+    def_method(ctx, &o_svgsvgelement, "createSVGPoint", svgsvgelement_createsvgpoint::<H>, 0)?;
+    def_method(ctx, &o_svgsvgelement, "createSVGMatrix", svgsvgelement_createsvgmatrix::<H>, 0)?;
+    def_method(ctx, &o_svgsvgelement, "createSVGRect", svgsvgelement_createsvgrect::<H>, 0)?;
+    ctx.register_global_property(js_string!("SVGSVGElement"), o_svgsvgelement_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
+    // SVGTSpanElement
+    let o_svgtspanelement = make_proto(ctx, "SVGTSpanElement", protos.get("SVGGraphicsElement").cloned())?;
+    let o_svgtspanelement_ctor = make_constructor(ctx, "SVGTSpanElement", illegal_constructor, 0, &o_svgtspanelement, ctors.get("SVGGraphicsElement").cloned())?;
+    protos.insert(SVGTSpanElement::NAME, o_svgtspanelement.clone());
+    ctors.insert(SVGTSpanElement::NAME, o_svgtspanelement_ctor.clone());
+    ctx.register_global_property(js_string!("SVGTSpanElement"), o_svgtspanelement_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
+    // SVGTextElement
+    let o_svgtextelement = make_proto(ctx, "SVGTextElement", protos.get("SVGGraphicsElement").cloned())?;
+    let o_svgtextelement_ctor = make_constructor(ctx, "SVGTextElement", illegal_constructor, 0, &o_svgtextelement, ctors.get("SVGGraphicsElement").cloned())?;
+    protos.insert(SVGTextElement::NAME, o_svgtextelement.clone());
+    ctors.insert(SVGTextElement::NAME, o_svgtextelement_ctor.clone());
+    ctx.register_global_property(js_string!("SVGTextElement"), o_svgtextelement_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
+    // SVGUseElement
+    let o_svguseelement = make_proto(ctx, "SVGUseElement", protos.get("SVGGraphicsElement").cloned())?;
+    let o_svguseelement_ctor = make_constructor(ctx, "SVGUseElement", illegal_constructor, 0, &o_svguseelement, ctors.get("SVGGraphicsElement").cloned())?;
+    protos.insert(SVGUseElement::NAME, o_svguseelement.clone());
+    ctors.insert(SVGUseElement::NAME, o_svguseelement_ctor.clone());
+    ctx.register_global_property(js_string!("SVGUseElement"), o_svguseelement_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
+    // SVGCircleElement
+    let o_svgcircleelement = make_proto(ctx, "SVGCircleElement", protos.get("SVGGeometryElement").cloned())?;
+    let o_svgcircleelement_ctor = make_constructor(ctx, "SVGCircleElement", illegal_constructor, 0, &o_svgcircleelement, ctors.get("SVGGeometryElement").cloned())?;
+    protos.insert(SVGCircleElement::NAME, o_svgcircleelement.clone());
+    ctors.insert(SVGCircleElement::NAME, o_svgcircleelement_ctor.clone());
+    ctx.register_global_property(js_string!("SVGCircleElement"), o_svgcircleelement_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
+    // SVGEllipseElement
+    let o_svgellipseelement = make_proto(ctx, "SVGEllipseElement", protos.get("SVGGeometryElement").cloned())?;
+    let o_svgellipseelement_ctor = make_constructor(ctx, "SVGEllipseElement", illegal_constructor, 0, &o_svgellipseelement, ctors.get("SVGGeometryElement").cloned())?;
+    protos.insert(SVGEllipseElement::NAME, o_svgellipseelement.clone());
+    ctors.insert(SVGEllipseElement::NAME, o_svgellipseelement_ctor.clone());
+    ctx.register_global_property(js_string!("SVGEllipseElement"), o_svgellipseelement_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
+    // SVGLineElement
+    let o_svglineelement = make_proto(ctx, "SVGLineElement", protos.get("SVGGeometryElement").cloned())?;
+    let o_svglineelement_ctor = make_constructor(ctx, "SVGLineElement", illegal_constructor, 0, &o_svglineelement, ctors.get("SVGGeometryElement").cloned())?;
+    protos.insert(SVGLineElement::NAME, o_svglineelement.clone());
+    ctors.insert(SVGLineElement::NAME, o_svglineelement_ctor.clone());
+    ctx.register_global_property(js_string!("SVGLineElement"), o_svglineelement_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
+    // SVGPathElement
+    let o_svgpathelement = make_proto(ctx, "SVGPathElement", protos.get("SVGGeometryElement").cloned())?;
+    let o_svgpathelement_ctor = make_constructor(ctx, "SVGPathElement", illegal_constructor, 0, &o_svgpathelement, ctors.get("SVGGeometryElement").cloned())?;
+    protos.insert(SVGPathElement::NAME, o_svgpathelement.clone());
+    ctors.insert(SVGPathElement::NAME, o_svgpathelement_ctor.clone());
+    ctx.register_global_property(js_string!("SVGPathElement"), o_svgpathelement_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
+    // SVGPolygonElement
+    let o_svgpolygonelement = make_proto(ctx, "SVGPolygonElement", protos.get("SVGGeometryElement").cloned())?;
+    let o_svgpolygonelement_ctor = make_constructor(ctx, "SVGPolygonElement", illegal_constructor, 0, &o_svgpolygonelement, ctors.get("SVGGeometryElement").cloned())?;
+    protos.insert(SVGPolygonElement::NAME, o_svgpolygonelement.clone());
+    ctors.insert(SVGPolygonElement::NAME, o_svgpolygonelement_ctor.clone());
+    ctx.register_global_property(js_string!("SVGPolygonElement"), o_svgpolygonelement_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
+    // SVGPolylineElement
+    let o_svgpolylineelement = make_proto(ctx, "SVGPolylineElement", protos.get("SVGGeometryElement").cloned())?;
+    let o_svgpolylineelement_ctor = make_constructor(ctx, "SVGPolylineElement", illegal_constructor, 0, &o_svgpolylineelement, ctors.get("SVGGeometryElement").cloned())?;
+    protos.insert(SVGPolylineElement::NAME, o_svgpolylineelement.clone());
+    ctors.insert(SVGPolylineElement::NAME, o_svgpolylineelement_ctor.clone());
+    ctx.register_global_property(js_string!("SVGPolylineElement"), o_svgpolylineelement_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
+    // SVGRectElement
+    let o_svgrectelement = make_proto(ctx, "SVGRectElement", protos.get("SVGGeometryElement").cloned())?;
+    let o_svgrectelement_ctor = make_constructor(ctx, "SVGRectElement", illegal_constructor, 0, &o_svgrectelement, ctors.get("SVGGeometryElement").cloned())?;
+    protos.insert(SVGRectElement::NAME, o_svgrectelement.clone());
+    ctors.insert(SVGRectElement::NAME, o_svgrectelement_ctor.clone());
+    ctx.register_global_property(js_string!("SVGRectElement"), o_svgrectelement_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
     // Audio
     if let Some(of) = protos.get("HTMLAudioElement").cloned() {
         let made = make_function_object(ctx, "Audio", audio_construct::<H>, 0, &of)?;
