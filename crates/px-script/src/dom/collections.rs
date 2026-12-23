@@ -184,6 +184,11 @@ impl Page {
             Kind::Scripts => inside(&["script"]),
             Kind::Areas => inside(&["area"]),
             Kind::DataOptions => inside(&["option"]),
+            Kind::Anchors => {
+                let mut l = inside(&["a"]);
+                l.retain(|n| arena.attribute(*n, "name").is_some());
+                l
+            }
             Kind::Links => {
                 let mut l = inside(&["a", "area"]);
                 l.retain(|n| arena.attribute(*n, "href").is_some());

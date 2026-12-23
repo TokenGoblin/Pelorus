@@ -64,6 +64,7 @@ mod subtle;
 mod svg;
 mod things;
 mod timing;
+mod transfer;
 mod url;
 mod validity;
 mod walk;
@@ -138,6 +139,7 @@ pub(crate) enum Kind {
     Dataset,
     Images,
     Embeds,
+    Anchors,
     Links,
     Forms,
     Scripts,
@@ -183,6 +185,10 @@ pub(crate) enum Kind {
     /// What a script keeps of an element of its own, and the states that is in.
     Internals,
     States,
+    /// The times that a video has, which are none, why it cannot be played, and no files.
+    Times,
+    NotPlayed,
+    NoFiles,
 }
 
 const KINDS: &[Kind] = &[
@@ -205,6 +211,7 @@ const KINDS: &[Kind] = &[
     Kind::Dataset,
     Kind::Images,
     Kind::Embeds,
+    Kind::Anchors,
     Kind::Links,
     Kind::Forms,
     Kind::Scripts,
@@ -244,6 +251,9 @@ const KINDS: &[Kind] = &[
     Kind::Drawing,
     Kind::Internals,
     Kind::States,
+    Kind::Times,
+    Kind::NotPlayed,
+    Kind::NoFiles,
 ];
 
 /// The attributes that are lists of words, and the kinds of their lists.
@@ -1388,6 +1398,15 @@ impl ScriptHost for Page {
         this: H<host::MathMLElement>,
     ) -> JsResult<()> {
         html::focus(ctx, page, key(this), false)
+    }
+
+    fn datatransferitem_getasstring(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::DataTransferItem>,
+        callback: Option<rt::Callback<host::FunctionStringCallback>>,
+    ) -> JsResult<()> {
+        transfer::tell(ctx, page, this, callback)
     }
 
     fn htmlcanvaselement_getcontext(

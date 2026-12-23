@@ -1663,3 +1663,40 @@ fn a_policy_goes_for_addresses_that_a_script_made() {
     );
     assert_eq!(w.title(), "none");
 }
+
+#[test]
+fn a_page_spreads_a_code_that_is_pasted() {
+    const PAGE: &str = "<title></title><input maxlength=1><input maxlength=1><input maxlength=1><input id=p style='position:absolute;left:0;top:100px'>\
+             <script>const all = [...document.querySelectorAll('[maxlength]')]; let kept;\
+             all.forEach(i => i.onpaste = e => { e.preventDefault(); kept = e.clipboardData;\
+               const t = kept.getData('text'); [...t].forEach((c, i) => all[i].value = c);\
+               kept.setData('text', 'other');\
+               document.title = [e.type, e.isTrusted, e instanceof ClipboardEvent, kept.types, kept.items.length, kept.items[0].kind, kept.items[0].type, kept.files.length, kept.getData('Text'), ...all.map(i => i.value)].join();\
+               kept.items[0].getAsString(s => document.title += ';' + s) });\
+             p.onpaste = e => document.title = [kept.getData('text') === '', kept.types.length];\
+             p.oninput = e => document.title += ';' + p.value;\
+             onkeydown = e => { if (e.key == 'z') { const d = new DataTransfer(); d.setData('text', 'a'); d.setData('text/html', '<b>'); d.clearData('text'); const v = document.createElement('video');\
+               let w; try { v.buffered.end(0) } catch (e) { w = e.name }\
+               document.title = [d.types, d.getData('text/html'), new ClipboardEvent('copy', {clipboardData: d}).clipboardData === d, v.error, v.buffered.length, w, p.files, document.anchors.length] } }\
+             </script>";
+    let mut w = open(&[("/", "", PAGE)], "/");
+    let paste = |w: &mut Window, text: &str| {
+        let mut key = KeyEvent::new(Key::Char('v'));
+        key.mods.ctrl = true;
+        w.s.handle(&mut Mock, Event::Key(key));
+        w.settle();
+        w.s.handle(&mut Mock, Event::Clipboard(text.to_owned()));
+        w.settle();
+    };
+    w.click(20, 15);
+    paste(&mut w, "493");
+    assert_eq!(
+        w.title(),
+        "paste,true,true,text/plain,1,string,text/plain,0,493,4,9,3;493"
+    );
+    w.click(20, 110);
+    paste(&mut w, "bike");
+    assert_eq!(w.title(), "true,0;bike");
+    w.write("z");
+    assert_eq!(w.title(), "text/html,<b>,true,,0,IndexSizeError,,0;bikez");
+}

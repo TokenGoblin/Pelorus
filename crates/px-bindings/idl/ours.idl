@@ -1313,3 +1313,79 @@ interface DOMMatrix : DOMMatrixReadOnly {
 partial interface URL {
   static DOMString createObjectURL(Blob obj);
 };
+
+// HTML, "The DataTransfer interface", and Clipboard API and events: what the reader pastes.
+// There is nothing here of what a page would put on the clipboard.
+callback FunctionStringCallback = undefined (DOMString data);
+
+[Exposed=Window]
+interface DataTransfer {
+  constructor();
+  attribute DOMString dropEffect;
+  attribute DOMString effectAllowed;
+  readonly attribute DataTransferItemList items;
+  undefined setDragImage(Element image, long x, long y);
+  readonly attribute FrozenArray<DOMString> types;
+  DOMString getData(DOMString format);
+  undefined setData(DOMString format, DOMString data);
+  undefined clearData(optional DOMString format);
+  readonly attribute FileList files;
+};
+
+[Exposed=Window]
+interface DataTransferItemList {
+  readonly attribute unsigned long length;
+  getter DataTransferItem? (unsigned long index);
+  undefined remove(unsigned long index);
+  undefined clear();
+};
+
+[Exposed=Window]
+interface DataTransferItem {
+  readonly attribute DOMString kind;
+  readonly attribute DOMString type;
+  [PxEngine] undefined getAsString(FunctionStringCallback? _callback);
+  File? getAsFile();
+};
+
+[Exposed=Window]
+interface FileList {
+  getter File? item(unsigned long index);
+  readonly attribute unsigned long length;
+};
+
+partial interface HTMLInputElement {
+  readonly attribute FileList? files;
+};
+
+[Exposed=Window]
+interface ClipboardEvent : Event {
+  constructor(DOMString type, optional ClipboardEventInit eventInitDict = {});
+  readonly attribute DataTransfer? clipboardData;
+};
+
+dictionary ClipboardEventInit : EventInit {
+  DataTransfer? clipboardData = null;
+};
+
+// HTML, "Media elements". Nothing is played, so no time of anything is there.
+[Exposed=Window]
+interface TimeRanges {
+  readonly attribute unsigned long length;
+  double start(unsigned long index);
+  double end(unsigned long index);
+};
+
+[Exposed=Window]
+interface MediaError {
+  const unsigned short MEDIA_ERR_ABORTED = 1;
+  const unsigned short MEDIA_ERR_NETWORK = 2;
+  const unsigned short MEDIA_ERR_DECODE = 3;
+  const unsigned short MEDIA_ERR_SRC_NOT_SUPPORTED = 4;
+  readonly attribute unsigned short code;
+  readonly attribute DOMString message;
+};
+
+partial interface Document {
+  [SameObject] readonly attribute HTMLCollection anchors;
+};

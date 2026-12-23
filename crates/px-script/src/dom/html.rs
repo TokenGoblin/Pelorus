@@ -1629,6 +1629,25 @@ impl host::HTMLMediaElementHost for Page {
         Ok(host::HTMLMediaElement::NETWORK_NO_SOURCE)
     }
 
+    fn error(&mut self, this: H<host::HTMLMediaElement>) -> R<Option<H<host::MediaError>>> {
+        let id = self.node(this)?;
+        let from =
+            self.attribute_of(id, "src").is_some() || self.child_named(id, "source").is_some();
+        Ok(from.then(|| Kind::NotPlayed.only()))
+    }
+
+    fn buffered(&mut self, _: H<host::HTMLMediaElement>) -> R<H<host::TimeRanges>> {
+        Ok(Kind::Times.only())
+    }
+
+    fn played(&mut self, _: H<host::HTMLMediaElement>) -> R<H<host::TimeRanges>> {
+        Ok(Kind::Times.only())
+    }
+
+    fn seekable(&mut self, _: H<host::HTMLMediaElement>) -> R<H<host::TimeRanges>> {
+        Ok(Kind::Times.only())
+    }
+
     fn seeking(&mut self, _: H<host::HTMLMediaElement>) -> R<bool> {
         Ok(false)
     }
@@ -1711,6 +1730,30 @@ impl host::HTMLMediaElementHost for Page {
 
     fn pause(&mut self, _: H<host::HTMLMediaElement>) -> R<()> {
         Ok(())
+    }
+}
+
+impl host::TimeRangesHost for Page {
+    fn length(&mut self, _: H<host::TimeRanges>) -> R<u32> {
+        Ok(0)
+    }
+
+    fn start(&mut self, _: H<host::TimeRanges>, _: u32) -> R<f64> {
+        dom("IndexSizeError", "there is no such range")
+    }
+
+    fn end(&mut self, _: H<host::TimeRanges>, _: u32) -> R<f64> {
+        dom("IndexSizeError", "there is no such range")
+    }
+}
+
+impl host::MediaErrorHost for Page {
+    fn code(&mut self, _: H<host::MediaError>) -> R<u16> {
+        Ok(host::MediaError::MEDIA_ERR_SRC_NOT_SUPPORTED)
+    }
+
+    fn message(&mut self, _: H<host::MediaError>) -> R<String> {
+        Ok("video and sound are not played here".to_owned())
     }
 }
 
@@ -2174,6 +2217,15 @@ impl Page {
 
 impl host::HTMLInputElementHost for Page {
     range_text!(host::HTMLInputElement, must_select);
+
+    // No file can be chosen yet.
+    fn files(&mut self, this: H<Input>) -> R<Option<H<host::FileList>>> {
+        let id = self.node(this)?;
+        let kind = self.attribute_of(id, "type").unwrap_or_default();
+        Ok(kind
+            .eq_ignore_ascii_case("file")
+            .then(|| Kind::NoFiles.only()))
+    }
 
     fn list(&mut self, this: H<Input>) -> R<Option<H<host::HTMLDataListElement>>> {
         let id = self.node(this)?;

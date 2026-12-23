@@ -747,6 +747,16 @@ impl View {
         })
     }
 
+    /// Tell the page of what the reader pastes into a field. Returns whether it goes there.
+    pub(crate) fn tell_paste(&mut self, text: &str) -> bool {
+        let Some(node) = self.keyed() else {
+            return true;
+        };
+        let e = Fired::of("ClipboardEvent", "paste")
+            .with("clipboardData", Member::Pasted(text.to_owned()));
+        self.with_scripts(|h| h.fire(Target::Node(node), &e)) != Some(false)
+    }
+
     /// Tell the page of a key. Returns whether it leaves what that does to us.
     pub(crate) fn tell_key(&mut self, kind: &str, key: Key, mods: Mods) -> bool {
         self.acts.quiet = false;

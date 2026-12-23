@@ -119,6 +119,10 @@ pub(crate) enum Thing {
     Gradient(Rc<RefCell<super::canvas::Gradient>>),
     Pattern(Rc<RefCell<super::canvas::Pattern>>),
     Pixels(super::canvas::Pixels),
+    /// A `DataTransfer`, the list of what is in it, and one of that.
+    Transfer(Box<super::transfer::Transfer>),
+    Carried(Key),
+    Carries(super::transfer::Carries),
     Lettering(Box<super::canvas::Lettering>),
 }
 
@@ -155,6 +159,7 @@ impl Thing {
                 | Thing::Watcher(_)
                 | Thing::Face(_)
                 | Thing::Playing(_)
+                | Thing::Transfer(_)
         )
     }
 }

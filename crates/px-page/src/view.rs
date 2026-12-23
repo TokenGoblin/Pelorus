@@ -710,6 +710,7 @@ impl View {
             Input::KeyUp(key, mods) => {
                 self.tell_key("keyup", key, mods);
             }
+            Input::Paste(t) if !self.tell_paste(t.as_str()) => {}
             Input::Text(t) | Input::Paste(t) => {
                 self.fill_in(|f, at| f.insert(t.as_str(), at));
             }
