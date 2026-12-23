@@ -638,7 +638,14 @@ fn lay_out(
                     // number only when the parent is the containing block and has
                     // no padding, which is why they are separate tables.
                     let fixed = absolute && is_fixed(&style);
-                    let containing_block = if fixed { blocks.fixed } else { blocks.absolute };
+                    let containing_block = if absolute && arena.raised(node).is_some() {
+                        // Whatever is around it (CSS Positioned Layout 4, section 3.1).
+                        icb
+                    } else if fixed {
+                        blocks.fixed
+                    } else {
+                        blocks.absolute
+                    };
                     let containing = if absolute {
                         tables
                             .padding_box_inline

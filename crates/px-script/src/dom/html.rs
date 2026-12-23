@@ -935,6 +935,57 @@ impl host::HTMLElementHost for Page {
         Ok(Kind::Style.on(self.node(this)?))
     }
 
+    fn popover(&mut self, this: H<HTMLElement>) -> R<Option<String>> {
+        let id = self.node(this)?;
+        Ok(self.popover_kind(id).map(str::to_owned))
+    }
+
+    fn set_popover(&mut self, this: H<HTMLElement>, value: Option<String>) -> R<()> {
+        match value {
+            Some(v) => self.set_plain(this, "popover", &v),
+            None => self.drop_plain(this, "popover"),
+        }
+    }
+
+    fn enter_key_hint(&mut self, this: H<HTMLElement>) -> R<String> {
+        let known = &["enter", "done", "go", "next", "previous", "search", "send"];
+        self.choice(this, "enterkeyhint", known, "", "")
+    }
+
+    fn set_enter_key_hint(&mut self, this: H<HTMLElement>, value: String) -> R<()> {
+        self.set_plain(this, "enterkeyhint", &value)
+    }
+
+    fn is_content_editable(&mut self, this: H<HTMLElement>) -> R<bool> {
+        let id = self.node(this)?;
+        let around: Vec<NodeId> = {
+            let arena = self.arena.borrow();
+            std::iter::once(id).chain(arena.ancestors(id)).collect()
+        };
+        for id in around {
+            match self.attribute_of(id, "contenteditable").as_deref() {
+                Some("false") => return Ok(false),
+                Some("" | "true" | "plaintext-only") => return Ok(true),
+                _ => {}
+            }
+        }
+        Ok(false)
+    }
+
+    fn outer_text(&mut self, this: H<HTMLElement>) -> R<String> {
+        host::HTMLElementHost::inner_text(self, this)
+    }
+
+    fn set_outer_text(&mut self, this: H<HTMLElement>, value: String) -> R<()> {
+        let id = self.node(this)?;
+        if self.parent_of(id).is_none() {
+            return dom("NoModificationAllowedError", "the element is in nothing");
+        }
+        let text = value.replace('&', "&amp;").replace('<', "&lt;");
+        let text = text.replace("\r\n", "\n").replace(['\r', '\n'], "<br>");
+        host::ElementHost::set_outer_html(self, on(id), text)
+    }
+
     fn content_editable(&mut self, this: H<HTMLElement>) -> R<String> {
         let id = self.node(this)?;
         let value = self.attribute_of(id, "contenteditable");
@@ -2097,6 +2148,34 @@ impl host::HTMLInputElementHost for Page {
 
     constraints!(host::HTMLInputElement);
 
+    fn popover_target_element(
+        &mut self,
+        this: H<host::HTMLInputElement>,
+    ) -> R<Option<H<host::Element>>> {
+        self.button_target(this, "popovertarget")
+    }
+
+    fn set_popover_target_element(
+        &mut self,
+        this: H<host::HTMLInputElement>,
+        value: Option<H<host::Element>>,
+    ) -> R<()> {
+        self.set_button_target(this, "popovertarget", value)
+    }
+
+    fn popover_target_action(&mut self, this: H<host::HTMLInputElement>) -> R<String> {
+        let known = &["toggle", "show", "hide"];
+        self.choice(this, "popovertargetaction", known, "toggle", "toggle")
+    }
+
+    fn set_popover_target_action(
+        &mut self,
+        this: H<host::HTMLInputElement>,
+        value: String,
+    ) -> R<()> {
+        self.set_plain(this, "popovertargetaction", &value)
+    }
+
     fn autocomplete(&mut self, this: H<Input>) -> R<String> {
         Ok(self.plain(this, "autocomplete")?.to_ascii_lowercase())
     }
@@ -2292,6 +2371,48 @@ type Button = host::HTMLButtonElement;
 
 impl host::HTMLButtonElementHost for Page {
     constraints!(host::HTMLButtonElement);
+
+    fn popover_target_element(&mut self, this: H<Button>) -> R<Option<H<host::Element>>> {
+        self.button_target(this, "popovertarget")
+    }
+
+    fn set_popover_target_element(
+        &mut self,
+        this: H<Button>,
+        value: Option<H<host::Element>>,
+    ) -> R<()> {
+        self.set_button_target(this, "popovertarget", value)
+    }
+
+    fn popover_target_action(&mut self, this: H<Button>) -> R<String> {
+        let known = &["toggle", "show", "hide"];
+        self.choice(this, "popovertargetaction", known, "toggle", "toggle")
+    }
+
+    fn set_popover_target_action(&mut self, this: H<Button>, value: String) -> R<()> {
+        self.set_plain(this, "popovertargetaction", &value)
+    }
+
+    fn command(&mut self, this: H<Button>) -> R<String> {
+        let id = self.node(this)?;
+        Ok(self.command_of(id).unwrap_or_default())
+    }
+
+    fn set_command(&mut self, this: H<Button>, value: String) -> R<()> {
+        self.set_plain(this, "command", &value)
+    }
+
+    fn command_for_element(&mut self, this: H<Button>) -> R<Option<H<host::Element>>> {
+        self.button_target(this, "commandfor")
+    }
+
+    fn set_command_for_element(
+        &mut self,
+        this: H<Button>,
+        value: Option<H<host::Element>>,
+    ) -> R<()> {
+        self.set_button_target(this, "commandfor", value)
+    }
 
     fn form(&mut self, this: H<Button>) -> R<Option<H<HTMLFormElement>>> {
         self.form_handle(this)
@@ -2703,13 +2824,139 @@ impl host::HTMLOutputElementHost for Page {
     }
 }
 
+/// What a `<progress>` or a `<meter>` shows, made to fit together (HTML).
+#[derive(Default)]
+struct Gauge {
+    min: f64,
+    max: f64,
+    value: f64,
+    low: f64,
+    high: f64,
+    optimum: f64,
+}
+
+/// A number as an attribute has it.
+fn figure(n: f64) -> String {
+    n.to_string()
+}
+
+impl Page {
+    fn gauge(&self, id: NodeId) -> Gauge {
+        let read = |name: &str| {
+            let text = self.attribute_of(id, name)?;
+            text.trim().parse::<f64>().ok().filter(|n| n.is_finite())
+        };
+        if self.is_html(id, "progress") {
+            let max = read("max").filter(|m| *m > 0.0).unwrap_or(1.0);
+            let value = read("value").unwrap_or(0.0).clamp(0.0, max);
+            return Gauge {
+                max,
+                value,
+                ..Gauge::default()
+            };
+        }
+        let min = read("min").unwrap_or(0.0);
+        let max = read("max").unwrap_or(1.0).max(min);
+        let low = read("low").unwrap_or(min).clamp(min, max);
+        Gauge {
+            min,
+            max,
+            value: read("value").unwrap_or(0.0).clamp(min, max),
+            low,
+            high: read("high").unwrap_or(max).clamp(low, max),
+            optimum: read("optimum").unwrap_or((min + max) / 2.0).clamp(min, max),
+        }
+    }
+}
+
 impl host::HTMLProgressElementHost for Page {
+    fn value(&mut self, this: H<host::HTMLProgressElement>) -> R<f64> {
+        let id = self.node(this)?;
+        Ok(self.gauge(id).value)
+    }
+
+    fn set_value(&mut self, this: H<host::HTMLProgressElement>, value: f64) -> R<()> {
+        self.set_plain(this, "value", &figure(value))
+    }
+
+    fn max(&mut self, this: H<host::HTMLProgressElement>) -> R<f64> {
+        let id = self.node(this)?;
+        Ok(self.gauge(id).max)
+    }
+
+    fn set_max(&mut self, this: H<host::HTMLProgressElement>, value: f64) -> R<()> {
+        self.set_plain(this, "max", &figure(value))
+    }
+
+    fn position(&mut self, this: H<host::HTMLProgressElement>) -> R<f64> {
+        let id = self.node(this)?;
+        let g = self.gauge(id);
+        Ok(match self.attribute_of(id, "value") {
+            Some(_) => g.value / g.max,
+            None => -1.0,
+        })
+    }
+
     fn labels(&mut self, this: H<host::HTMLProgressElement>) -> R<H<host::NodeList>> {
         self.labels_of(this)
     }
 }
 
 impl host::HTMLMeterElementHost for Page {
+    fn value(&mut self, this: H<host::HTMLMeterElement>) -> R<f64> {
+        let id = self.node(this)?;
+        Ok(self.gauge(id).value)
+    }
+
+    fn set_value(&mut self, this: H<host::HTMLMeterElement>, value: f64) -> R<()> {
+        self.set_plain(this, "value", &figure(value))
+    }
+
+    fn min(&mut self, this: H<host::HTMLMeterElement>) -> R<f64> {
+        let id = self.node(this)?;
+        Ok(self.gauge(id).min)
+    }
+
+    fn set_min(&mut self, this: H<host::HTMLMeterElement>, value: f64) -> R<()> {
+        self.set_plain(this, "min", &figure(value))
+    }
+
+    fn max(&mut self, this: H<host::HTMLMeterElement>) -> R<f64> {
+        let id = self.node(this)?;
+        Ok(self.gauge(id).max)
+    }
+
+    fn set_max(&mut self, this: H<host::HTMLMeterElement>, value: f64) -> R<()> {
+        self.set_plain(this, "max", &figure(value))
+    }
+
+    fn low(&mut self, this: H<host::HTMLMeterElement>) -> R<f64> {
+        let id = self.node(this)?;
+        Ok(self.gauge(id).low)
+    }
+
+    fn set_low(&mut self, this: H<host::HTMLMeterElement>, value: f64) -> R<()> {
+        self.set_plain(this, "low", &figure(value))
+    }
+
+    fn high(&mut self, this: H<host::HTMLMeterElement>) -> R<f64> {
+        let id = self.node(this)?;
+        Ok(self.gauge(id).high)
+    }
+
+    fn set_high(&mut self, this: H<host::HTMLMeterElement>, value: f64) -> R<()> {
+        self.set_plain(this, "high", &figure(value))
+    }
+
+    fn optimum(&mut self, this: H<host::HTMLMeterElement>) -> R<f64> {
+        let id = self.node(this)?;
+        Ok(self.gauge(id).optimum)
+    }
+
+    fn set_optimum(&mut self, this: H<host::HTMLMeterElement>, value: f64) -> R<()> {
+        self.set_plain(this, "optimum", &figure(value))
+    }
+
     fn labels(&mut self, this: H<host::HTMLMeterElement>) -> R<H<host::NodeList>> {
         self.labels_of(this)
     }
@@ -2755,35 +3002,13 @@ impl host::HTMLDialogElementHost for Page {
         Ok(())
     }
 
-    fn show(&mut self, this: H<Dialog>) -> R<()> {
-        self.set_flag(this, "open", true)
+    fn closed_by(&mut self, this: H<Dialog>) -> R<String> {
+        let id = self.node(this)?;
+        Ok(Page::closed_by(self, id).to_owned())
     }
 
-    fn show_modal(&mut self, this: H<Dialog>) -> R<()> {
-        let id = self.node(this)?;
-        if self.attribute_of(id, "open").is_some() || !self.is_connected_node(id) {
-            return dom(
-                "InvalidStateError",
-                "it is open already, or not in the page",
-            );
-        }
-        self.set_flag(this, "open", true)
-    }
-
-    fn close(&mut self, this: H<Dialog>, value: Option<String>) -> R<()> {
-        let id = self.node(this)?;
-        if self.attribute_of(id, "open").is_none() {
-            return Ok(());
-        }
-        self.set_flag(this, "open", false)?;
-        if let Some(v) = value {
-            self.answers.insert(id, v);
-        }
-        self.ask(Ask::Fire {
-            node: id,
-            event: "close",
-        });
-        Ok(())
+    fn set_closed_by(&mut self, this: H<Dialog>, value: String) -> R<()> {
+        self.set_plain(this, "closedby", &value)
     }
 }
 

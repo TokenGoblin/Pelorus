@@ -209,6 +209,8 @@ pub struct Arena {
     recording_snapshots: bool,
     /// See [`crate::shadow`].
     pub(crate) shadows: crate::shadow::Shadows,
+    /// See [`crate::top`].
+    pub(crate) top: Vec<(NodeId, crate::top::Top)>,
 }
 
 #[derive(Clone)]
@@ -234,6 +236,7 @@ impl Arena {
             snapshots: Vec::new(),
             recording_snapshots: false,
             shadows: crate::shadow::Shadows::default(),
+            top: Vec::new(),
         };
         if let Ok(id) = arena.create(NodeData::Document) {
             arena.document = id;
@@ -526,6 +529,7 @@ impl Arena {
         // place: it asks for the node index and for which boundary points sit
         // inside its subtree, and neither question survives the unlink.
         self.ranges_before_remove(id);
+        self.lower_within(id);
 
         match previous {
             Some(previous) => {

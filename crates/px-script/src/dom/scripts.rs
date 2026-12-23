@@ -11,7 +11,7 @@ use px_websec::storage::{Change, Store};
 use super::events::{self, Fired, Member};
 use super::host::{self, EventTarget, rt};
 use super::things::Thing;
-use super::{Ask, Key, Kind, Page, PageOptions, Whom, boa, html, key, modules};
+use super::{Ask, Key, Kind, Page, PageOptions, Whom, boa, html, key, modules, over};
 use crate::{Host, HostError, Outcome};
 
 /// What a `<script>` holds (HTML, "prepare the script element").
@@ -339,6 +339,42 @@ impl Host {
             let made = events::make(page, event);
             let at = Page::target_of(at);
             html::send_click(ctx, page, at, made, false).map(|(_, does)| does)
+        })
+    }
+
+    /// Do what a button that was clicked says of a dialog or a popover. Returns whether it
+    /// says anything.
+    pub fn command(&mut self, button: NodeId) -> bool {
+        self.task(false, |ctx, page| over::act(ctx, page, button))
+    }
+
+    /// The reader pressed something, or nothing: a popover that it is not in goes.
+    pub fn touched(&mut self, at: Option<NodeId>, point: (f64, f64)) {
+        self.task((), |ctx, page| over::touched(ctx, page, at, point));
+    }
+
+    /// The reader pressed Escape. Returns whether that was for a dialog or a popover.
+    pub fn escape(&mut self) -> bool {
+        self.task(false, over::escape)
+    }
+
+    /// Close the dialog that a form is in, with what the button says that sent it. Returns
+    /// whether it is in one.
+    pub fn answer_dialog(&mut self, form: NodeId, by: Option<NodeId>) -> bool {
+        self.task(false, |ctx, page| {
+            let (dialog, value) = {
+                let p = page.borrow();
+                let arena = p.arena.borrow();
+                let mut up = arena.ancestors(form);
+                let open =
+                    |n: &NodeId| p.is_html(*n, "dialog") && p.attribute_of(*n, "open").is_some();
+                (up.find(open), by.and_then(|b| p.attribute_of(b, "value")))
+            };
+            let Some(dialog) = dialog else {
+                return Ok(false);
+            };
+            over::close_dialog(ctx, page, dialog, value)?;
+            Ok(true)
         })
     }
 

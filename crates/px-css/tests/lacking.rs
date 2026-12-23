@@ -94,3 +94,28 @@ fn units_of_a_container_come_back_as_they_were() {
     assert!(d.text().contains("min(5cqmin,3px)"), "{}", d.text());
     assert_eq!(Declarations::parse(&d.text()).text(), d.text());
 }
+
+#[test]
+fn selectors_of_other_browsers_take_no_rule_with_them() {
+    let of = |css: &str| format!("{:?}", px_css::rules::rules_of(css, "about:blank"));
+    for kept in [
+        "a::-webkit-search-cancel-button,a{color:red}",
+        "::-webkit-scrollbar-thumb:vertical:hover,a{color:red}",
+        "p::first-line,a{color:red}",
+        "video:paused,a{color:red}",
+        "@media all{::view-transition-old(root),a{color:red}}",
+        "input::-webkit-input-placeholder{color:red}",
+        ":-webkit-any(a,b){color:red}",
+        "input:in-range,p:dir(rtl) b{color:red}",
+        ".x\\:first-line{color:red}",
+        "b{&::-webkit-details-marker,&:hover{color:red}}",
+    ] {
+        assert!(of(kept).contains("red"), "{kept}: {}", of(kept));
+    }
+    // What nobody has takes its rule with it as ever.
+    assert!(!of("a::-moz-nothing,a{color:red}").contains("red"));
+    assert!(of(".x\\:paused{color:red}").contains("x\\\\:paused"));
+    assert!(supports("selector(a > b)") && !supports("selector(::nothing)"));
+    assert!(supports("selector(::-webkit-scrollbar)"));
+    assert!(of(".a::-webkit-scrollbar,.b > ::-webkit-scrollbar{width:0}").contains(".a, .b > *"));
+}

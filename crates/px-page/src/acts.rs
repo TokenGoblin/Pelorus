@@ -300,6 +300,9 @@ impl View {
             Ask::Fire { node, event } => {
                 self.with_scripts(|h| h.fire(Target::Node(node), &Fired::plain(event)));
             }
+            Ask::Tell { node, event } => {
+                self.with_scripts(|h| h.fire(Target::Node(node), &event));
+            }
             Ask::Message => {
                 self.with_scripts(px_script::Host::message);
             }
@@ -380,6 +383,8 @@ impl View {
         let control = control.map(|c| (c.kind, c.form, c.disabled));
         match control {
             Some((_, _, true)) => {}
+            Some((Kind::Button, ..) | (Kind::Submit | Kind::Image, None, _))
+                if self.with_scripts(|h| h.command(node)) == Some(true) => {}
             Some((Kind::Submit | Kind::Image, Some(form), _)) => {
                 let at = self.within(node, point);
                 self.submit(form, Some(node), at);
@@ -430,7 +435,9 @@ impl View {
         }
         self.live.controls();
         let filling = self.live.filling.as_ref();
-        if let Some(s) = filling.and_then(|f| f.sending(form, by, at)) {
+        if filling.is_some_and(|f| f.forms().answers_dialog(form, by)) {
+            self.with_scripts(|h| h.answer_dialog(form, by));
+        } else if let Some(s) = filling.and_then(|f| f.sending(form, by, at)) {
             self.send(s);
         }
     }
@@ -513,9 +520,14 @@ impl View {
         self.live.element_at(self.live.node_at(point)?)
     }
 
-    fn mouse(&self, e: Fired, (x, y): P, mods: Mods, pressed: bool) -> Fired {
+    /// A point of the window as the page counts.
+    fn in_page(&self, (x, y): P) -> (f64, f64) {
         let zoom = f64::from(self.live.sight().zoom.max(1)) / 100.0;
-        let (x, y) = (f64::from(x) / zoom, f64::from(y) / zoom);
+        (f64::from(x) / zoom, f64::from(y) / zoom)
+    }
+
+    fn mouse(&self, e: Fired, (x, y): P, mods: Mods, pressed: bool) -> Fired {
+        let (x, y) = self.in_page((x, y));
         let mut e = with_mods(e, mods)
             .with("composed", Member::Flag(true))
             .with("clientX", Member::Number(x))
@@ -601,6 +613,10 @@ impl View {
                 _ => 1,
             };
             self.acts.last = Some((point, Instant::now(), times));
+        }
+        if kind == Pointer::Down {
+            let at = self.in_page(point);
+            self.with_scripts(|h| h.touched(now, at));
         }
         let Some(node) = now else { return true };
         let mut left = true;

@@ -147,6 +147,8 @@ pub struct Laid {
     pub(crate) reacts: bool,
     /// Its text, for selecting, copying and finding.
     pub text: PageText,
+    /// The dialog that has to be answered before anything else.
+    modal: Option<px_dom::NodeId>,
     /// The element around each.
     parents: HashMap<px_dom::NodeId, px_dom::NodeId>,
     /// How large it is shown, in percent.
@@ -826,6 +828,11 @@ fn layout_inner(
             .descendants(arena.document())
             .filter_map(|n| Some((n, arena.get(n)?.parent()?)))
             .collect(),
+        modal: arena
+            .top_layer()
+            .filter(|t| t.1 == px_dom::top::Top::Modal)
+            .last()
+            .map(|t| t.0),
         zoom,
         scene,
         wants,
@@ -1049,6 +1056,20 @@ impl Laid {
     pub(crate) fn live(&self, node: px_dom::NodeId) -> Option<px_dom::NodeId> {
         let up = |n: &px_dom::NodeId| self.parents.get(n).copied();
         std::iter::successors(Some(node), up).find(|n| !self.made.contains(n))
+    }
+
+    /// Whether a dialog is shown that has to be answered first.
+    #[must_use]
+    pub fn has_modal(&self) -> bool {
+        self.modal.is_some()
+    }
+
+    /// Whether a dialog that has to be answered first leaves `node` to the reader.
+    #[must_use]
+    pub fn is_within_modal(&self, node: px_dom::NodeId) -> bool {
+        let up = |n: &px_dom::NodeId| self.parents.get(n).copied();
+        let mut around = std::iter::successors(Some(node), up);
+        self.modal.is_none_or(|m| around.any(|n| n == m))
     }
 
     /// Where the link around `node` leads.

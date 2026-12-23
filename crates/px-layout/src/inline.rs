@@ -749,7 +749,11 @@ pub(crate) fn layout_lines(
         let indent_left = if style.rtl { Au(0) } else { line_indent };
         // The last line that is shown of more: its mark is part of it.
         let ends = context.clamp == Some(lines.len() + 1) && !prepared.is_done(from);
-        let more = ends.then(|| mark_width(ELLIPSIS, style)).unwrap_or(Au(0));
+        let more = if ends {
+            mark_width(ELLIPSIS, style)
+        } else {
+            Au(0)
+        };
         let line_width = if ends {
             (line.width + more).min((room - line_indent).max(line.width))
         } else {

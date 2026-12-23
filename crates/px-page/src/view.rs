@@ -740,6 +740,14 @@ impl View {
 
     fn key(&mut self, k: KeyEvent) {
         let primary = self.primary;
+        let plain = !k.mods.ctrl && !k.mods.alt && !k.mods.meta;
+        let menu = self.fill(|f, _| f.has_menu()) == Some(true);
+        if k.key == Key::Escape && plain && !menu {
+            let over = self.with_scripts(px_script::Host::escape);
+            if over == Some(true) {
+                return;
+            }
+        }
         if self.fill_in(|f, at| f.key(k, primary, at)) || self.reading_key(k) {
             return;
         }

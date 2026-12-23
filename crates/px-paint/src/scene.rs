@@ -408,6 +408,9 @@ impl Scene {
                 continue;
             };
             let d = offsets.get(outer.index()).copied().unwrap_or_default();
+            if b.bare {
+                continue;
+            }
             let port = b.port.shifted(d);
             add(
                 *space,

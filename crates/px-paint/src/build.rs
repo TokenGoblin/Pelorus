@@ -133,6 +133,8 @@ enum Op {
     Text(FragmentId),
     /// A box's outline.
     Outline(FragmentId),
+    /// What is behind a box of the top layer.
+    Backdrop(FragmentId),
 }
 
 /// A unit of Appendix E painting: a real stacking context, or a *pseudo* one (a
@@ -160,6 +162,10 @@ struct Unit {
     zero: Vec<usize>,
     /// Child contexts with positive `z-index` (step 7).
     positive: Vec<(i32, usize)>,
+    /// The top layer, over all the page, by the place of each in it. Only in the root.
+    top: Vec<(usize, usize)>,
+    /// It is in the top layer, and has something behind it.
+    backdrop: bool,
     /// Outlines of this unit's boxes (step 10).
     outlines: Vec<Op>,
     /// The group alpha when the unit is an `opacity` context.
@@ -238,7 +244,7 @@ fn gather(
 /// context (it gets its own walk, off the work list). Positioned descendants of a
 /// pseudo unit are registered with the enclosing real context, so tree order among
 /// them survives.
-fn build_units(tree: &FragmentTree, facts: &Facts, root: FragmentId) -> Vec<Unit> {
+fn build_units(tree: &FragmentTree, facts: &Facts, root: FragmentId, top: &[NodeId]) -> Vec<Unit> {
     let mut units: Vec<Unit> = vec![Unit::default()];
     units[0].root_box = facts.style[root.index()].map(|_| root);
     let faded = |s: &PaintStyle| (s.opacity < 255).then_some(s.opacity);
@@ -287,6 +293,20 @@ fn build_units(tree: &FragmentTree, facts: &Facts, root: FragmentId) -> Vec<Unit
                         stack.push((*kid, carried, true));
                     }
                 }
+                continue;
+            } else if let Some(place) = fragment.node.and_then(|n| {
+                let block = fragment.kind == FragmentKind::Block;
+                top.iter().position(|t| *t == n).filter(|_| block)
+            }) {
+                let u = units.len();
+                units.push(Unit {
+                    root_box: Some(id),
+                    opacity: facts.style[id.index()].as_ref().and_then(faded),
+                    backdrop: true,
+                    ..Unit::default()
+                });
+                units[0].top.push((place, u));
+                contexts.push((u, id));
                 continue;
             } else if let Some(s) = facts.style[id.index()]
                 && let Some(alpha) = faded(&s)
@@ -381,6 +401,16 @@ fn emit(
                 let Some(unit) = units.get_mut(u).map(std::mem::take) else {
                     continue;
                 };
+                let mut top = unit.top;
+                top.sort_by_key(|(place, _)| *place);
+                for (_, c) in top.into_iter().rev() {
+                    jobs.push(Job::Unit(c));
+                }
+                if unit.backdrop
+                    && let Some(r) = unit.root_box
+                {
+                    emit_ops(scene, tree, facts, &[Op::Backdrop(r)], propagated, styles);
+                }
                 match unit.opacity {
                     Some(0) => continue,
                     Some(alpha) => {
@@ -434,10 +464,15 @@ fn emit_ops(
 ) {
     let mut open: Vec<FragmentId> = Vec::new();
     for op in ops {
-        let (Op::Boxed(id) | Op::Text(id) | Op::Outline(id)) = *op;
+        let (Op::Boxed(id) | Op::Text(id) | Op::Outline(id) | Op::Backdrop(id)) = *op;
         let Some(fragment) = tree.get(id) else {
             continue;
         };
+        if let Op::Backdrop(_) = *op {
+            set_clips(scene, tree, facts, &mut open, &[]);
+            emit_backdrop(scene, tree, id, styles);
+            continue;
+        }
         set_clips(scene, tree, facts, &mut open, &clips(tree, id));
         if let Op::Text(_) = *op {
             scene.line(id);
@@ -446,6 +481,7 @@ fn emit_ops(
         let rect = frag_rect(fragment);
         match *op {
             Op::Text(_) => emit_line(list, tree, facts, id, styles),
+            Op::Backdrop(_) => {}
             Op::Outline(_) => {
                 if let Some(style) = facts.style[id.index()].filter(|s| s.visible) {
                     emit_outline(list, fragment, rect, &style, styles);
@@ -614,6 +650,34 @@ fn emit_bars(scene: &mut Scene, tree: &FragmentTree, facts: &Facts, boxes: &[Fra
     set_clips(scene, tree, facts, &mut open, &[]);
 }
 
+/// How far what is behind a box of the top layer goes: past the end of any window.
+const BACKDROP: Au = Au(16_384 * 60);
+
+/// Cover all that is seen of the page behind a box of the top layer. Under a dialog that
+/// has to be answered nothing can be touched: what is, is the dialog.
+fn emit_backdrop(scene: &mut Scene, tree: &FragmentTree, id: FragmentId, styles: &Styles<'_, '_>) {
+    let Some(node) = tree.get(id).and_then(|f| f.node) else {
+        return;
+    };
+    let all = Rect {
+        x: Au(0),
+        y: Au(0),
+        width: BACKDROP,
+        height: BACKDROP,
+    };
+    let c = px_css::paint::backdrop(styles.dom, node);
+    if c[3] > 0 {
+        scene.list.push(Item::FillRect {
+            rect: all,
+            color: color(c),
+        });
+        scene.mark(tree.scroll().space_of(id));
+    }
+    if styles.dom.arena().raised(node) == Some(px_dom::top::Top::Modal) {
+        scene.add_hit(id, all, node);
+    }
+}
+
 /// What the reader touches where `op` painted, whether or not it drew anything.
 fn add_hits(
     scene: &mut Scene,
@@ -624,7 +688,7 @@ fn add_hits(
     styles: &Styles<'_, '_>,
 ) {
     match op {
-        Op::Outline(_) => {}
+        Op::Outline(_) | Op::Backdrop(_) => {}
         Op::Boxed(id) => {
             if facts.style[id.index()].is_some_and(|s| s.visible && s.touchable)
                 && let Some(node) = tree.get(id).and_then(|f| f.node)
@@ -909,7 +973,8 @@ pub fn build_scene(
         scene.mark(SpaceId::DOCUMENT);
 
         let facts = gather(tree, root, |n| paint_style(dom, n));
-        let units = build_units(tree, &facts, root);
+        let top: Vec<NodeId> = dom.arena().top_layer().map(|t| t.0).collect();
+        let units = build_units(tree, &facts, root, &top);
         let style_of = |n| paint_style(dom, n);
         let styles = Styles::new(&style_of, dom, images);
         emit(&mut scene, tree, &facts, units, propagated, &styles);

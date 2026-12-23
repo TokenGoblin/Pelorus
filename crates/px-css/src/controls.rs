@@ -13,6 +13,7 @@
 use std::collections::BTreeMap;
 
 use px_dom::form::Forms;
+use px_dom::top::Top;
 use px_dom::{Arena, NodeId};
 use style::properties::ComputedValues;
 use style::selector_parser::PseudoElement;
@@ -116,6 +117,12 @@ impl States {
                 }
             }
             out.insert(id, s);
+        }
+        for (id, why) in arena.top_layer() {
+            *out.entry(id).or_insert(E::empty()) |= match why {
+                Top::Modal => E::MODAL,
+                Top::Popover => E::POPOVER_OPEN,
+            };
         }
         if let Some(f) = on.focus.filter(|f| arena.contains(f.node)) {
             let own = if f.visible {
@@ -228,7 +235,29 @@ impl StyleEngine {
         .unwrap_or_default()
     }
 
+    /// What is drawn behind each element of the top layer, over all that is under it.
+    pub(crate) fn backdrops(&self, arena: &Arena, root: &StyleRoot) -> Placeholders {
+        let all: Vec<NodeId> = arena.top_layer().map(|t| t.0).collect();
+        if all.is_empty() {
+            return Placeholders::new();
+        }
+        crate::view::with_dom(arena, root, |dom| {
+            let of = |id| Some((id, self.pseudo_of(dom, id, &PseudoElement::Backdrop)?));
+            all.into_iter().filter_map(of).collect()
+        })
+        .unwrap_or_default()
+    }
+
     fn placeholder(&self, dom: Dom<'_>, id: NodeId) -> Option<Arc<ComputedValues>> {
+        self.pseudo_of(dom, id, &PseudoElement::Placeholder)
+    }
+
+    fn pseudo_of(
+        &self,
+        dom: Dom<'_>,
+        id: NodeId,
+        pseudo: &PseudoElement,
+    ) -> Option<Arc<ComputedValues>> {
         use style::dom::TElement as _;
         let element = crate::dom::StyleElement::new(dom.node(id)?)?;
         let style = element.borrow_data()?.styles.get_primary()?.clone();
@@ -236,7 +265,7 @@ impl StyleEngine {
         self.stylist().lazily_compute_pseudo_element_style(
             &style::shared_lock::StylesheetGuards::same(&guard),
             element,
-            &PseudoElement::Placeholder,
+            pseudo,
             style::stylist::RuleInclusion::All,
             &style,
             false,

@@ -1748,7 +1748,6 @@ translate-only `transform`, `z-index` on flex/grid items. Still open:
 - `text-overflow` marks only the end edge of left-to-right lines. An overflowing
   right-to-left line is clipped without a mark, and a first value (`ellipsis clip`) is
   ignored. The background of an inline box that is cut still reaches as far as it did.
-- `-webkit-line-clamp` does nothing: the block shows every line.
 
 ## Forms (px-dom `form`, px-layout and px-paint `control`, px-shell `forms`)
 
@@ -1821,9 +1820,8 @@ translate-only `transform`, `z-index` on flex/grid items. Still open:
 - Text in the window's own frame (tab titles, the address) finds characters in other fonts
   and is not shaped: Arabic there is not joined, and nothing runs right to left.
 - A word that is in a closed `<details>` is not found by the find bar.
-- `-webkit-line-clamp`, `::first-letter`, `text-decoration-thickness` and
-  `text-underline-offset` do nothing: the first two are not in stylo's Servo half, the
-  others are behind a preference that turns on much else. `transform` moves a box and
+- `::first-letter`, `text-decoration-thickness` and `text-underline-offset` do nothing: the
+  first is not in stylo's Servo half, the others are behind a preference that turns on much else. `transform` moves a box and
   does not turn or scale it.
 - `<pre>` and `<code>` are 16px where other browsers make a font that is only
   `monospace` 13px.
@@ -1930,6 +1928,29 @@ that sites miss most first:
   The tracker has its cookies only for itself, but it does see the visit.
 - The Settings panel does not scroll. Three switches fit in a window 560 high; a fourth
   will not.
+
+## What stylo's Servo half lacks (px-css `lacking`, `container`)
+
+- `@container` is rewritten into rules for elements with a state of ours, so
+  `CSSContainerRule` is a `CSSMediaRule` to script, and one nested in a style rule that has
+  rules of its own goes by the element of the outer rule, not by theirs. `style()` and
+  `scroll-state()` queries are never so.
+- `:dir()` goes by the nearest `dir=rtl` around, whatever says `ltr` in between.
+  `::first-line`, `:paused` and the like match nothing (`selectors`), and `selectorText`
+  shows what they were rewritten to.
+- `scrollbar-width` says `thin` is `auto`, and that the page itself has no scrollbar is not
+  heeded: the reader would not know that there is more.
+- `scroll-snap-*`, `scroll-margin`, `scroll-padding`, `columns`, `background-clip: text`,
+  `text-wrap: balance`, `accent-color`, `subgrid` and anchors are not read.
+
+## Over the page (px-dom `top`, px-script `dom::over`)
+
+- What is under a modal dialog is not `inert`: the pointer and Tab do not get to it, but a
+  script that puts the focus there does. `inert` itself does nothing.
+- `::backdrop` is a color over the whole window: no picture, filter or transition.
+- A page whose policy forbids scripts has dialogs and popovers that never open.
+- `getSelection()` is what the page selected. What the reader selects is not told to it, and
+  what it selects is not shown.
 
 ## Scripts (ADR 059)
 

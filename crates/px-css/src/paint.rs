@@ -612,3 +612,19 @@ pub fn is_high_container(style: &ComputedValues) -> bool {
     use style::values::computed::ContainerType;
     style.clone_container_type().contains(ContainerType::SIZE)
 }
+
+/// What is between an element of the top layer and all that is under it (`::backdrop`): a
+/// color over the whole of what is seen of the page.
+#[must_use]
+pub fn backdrop(dom: Dom<'_>, node: NodeId) -> Rgba {
+    let Some(style) = dom.root().backdrop(node) else {
+        return [0; 4];
+    };
+    if style.clone_display().is_none() {
+        return [0; 4];
+    }
+    let mut c = rgba(style.resolve_color(&style.get_background().clone_background_color()));
+    let opacity = style.get_effects().clone_opacity().clamp(0.0, 1.0);
+    c[3] = (f32::from(c[3]) * opacity).round() as u8;
+    c
+}

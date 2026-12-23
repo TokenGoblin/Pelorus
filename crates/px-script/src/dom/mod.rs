@@ -44,10 +44,12 @@ mod intl;
 mod modules;
 mod node;
 mod observe;
+mod over;
 mod parcel;
 mod ports;
 mod range;
 mod scripts;
+mod selection;
 mod shadow;
 mod sheets;
 mod sight;
@@ -155,6 +157,10 @@ pub(crate) enum Kind {
     Viewport,
     /// What is wrong with a control.
     Validity,
+    Selection,
+    Bar,
+    Plugins,
+    Mimes,
 }
 
 const KINDS: &[Kind] = &[
@@ -206,6 +212,10 @@ const KINDS: &[Kind] = &[
     Kind::Fonts,
     Kind::Viewport,
     Kind::Validity,
+    Kind::Selection,
+    Kind::Bar,
+    Kind::Plugins,
+    Kind::Mimes,
 ];
 
 /// The attributes that are lists of words, and the kinds of their lists.
@@ -268,6 +278,16 @@ pub(crate) fn dom<T>(name: &str, message: &str) -> R<T> {
         name: name.to_owned(),
         message: message.to_owned(),
     })
+}
+
+/// The `source` member of an options object: an element of the page.
+fn source_of(ctx: &mut Context, options: &JsValue) -> JsResult<Option<NodeId>> {
+    let Some(o) = options.as_object() else {
+        return Ok(None);
+    };
+    let v = o.get(boa_engine::js_string!("source"), ctx)?;
+    let at = boa::handle_of::<Page>(ctx, &v, "Element")?;
+    Ok(at.and_then(|(index, generation)| node_id(index, generation)))
 }
 
 fn refused(e: TreeError) -> rt::HostError {
@@ -483,6 +503,11 @@ pub enum Ask {
         node: NodeId,
         event: &'static str,
     },
+    /// Fire this one.
+    Tell {
+        node: NodeId,
+        event: Box<Fired>,
+    },
     /// Give the page the first message it has sent itself.
     Message,
     /// The page wrote after it was read, so it starts again with what it writes.
@@ -618,6 +643,16 @@ pub(crate) struct Page {
     pub undecided: HashSet<NodeId>,
     /// What dialogs were closed with.
     pub answers: HashMap<NodeId, String>,
+    /// What had the keyboard before a dialog or a popover was opened.
+    pub before: HashMap<NodeId, NodeId>,
+    /// The elements that script gave to attributes that name one.
+    pub targets: HashMap<(NodeId, &'static str), NodeId>,
+    /// What script has selected of the text, and what it reads of it.
+    pub selected: Option<selection::Selected>,
+    /// The event that is being told of now, for `window.event`.
+    pub telling: Option<Key>,
+    pub opener: Option<rt::ScriptValue>,
+    pub status: String,
     /// Scripts made by script, which do not wait for one another.
     pub eager: HashSet<NodeId>,
     pub media: HashMap<NodeId, html::Media>,
@@ -721,6 +756,12 @@ impl Page {
             lives: HashMap::new(),
             undecided: HashSet::new(),
             answers: HashMap::new(),
+            before: HashMap::new(),
+            targets: HashMap::new(),
+            selected: None,
+            telling: None,
+            opener: None,
+            status: String::new(),
             eager: HashSet::new(),
             media: HashMap::new(),
             fetches: std::collections::BTreeMap::new(),
@@ -1166,6 +1207,94 @@ impl ScriptHost for Page {
         this: H<host::HTMLElement>,
     ) -> JsResult<()> {
         html::focus(ctx, page, key(this), false)
+    }
+
+    fn htmlelement_showpopover(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::HTMLElement>,
+        options: JsValue,
+    ) -> JsResult<()> {
+        let id = page.borrow().node(this);
+        let id = id.map_err(|e| boa::host_error(ctx, e))?;
+        let by = source_of(ctx, &options)?;
+        over::show(ctx, page, id, by)
+    }
+
+    fn htmlelement_hidepopover(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::HTMLElement>,
+    ) -> JsResult<()> {
+        over::turn(ctx, page, this, Some(false)).map(|_| ())
+    }
+
+    fn htmlelement_togglepopover(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::HTMLElement>,
+        options: JsValue,
+    ) -> JsResult<bool> {
+        let force = match options.as_object() {
+            Some(o) => o.get(boa_engine::js_string!("force"), ctx)?,
+            None => options,
+        };
+        let force = (!force.is_undefined()).then(|| force.to_boolean());
+        over::turn(ctx, page, this, force)
+    }
+
+    fn htmldialogelement_show(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::HTMLDialogElement>,
+    ) -> JsResult<()> {
+        over::show_dialog(ctx, page, this, false)
+    }
+
+    fn htmldialogelement_showmodal(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::HTMLDialogElement>,
+    ) -> JsResult<()> {
+        over::show_dialog(ctx, page, this, true)
+    }
+
+    fn htmldialogelement_close(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::HTMLDialogElement>,
+        value: Option<String>,
+    ) -> JsResult<()> {
+        let id = page.borrow().node(this);
+        let id = id.map_err(|e| boa::host_error(ctx, e))?;
+        over::close_dialog(ctx, page, id, value)
+    }
+
+    fn htmldialogelement_requestclose(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::HTMLDialogElement>,
+        value: JsValue,
+    ) -> JsResult<()> {
+        let id = page.borrow().node(this);
+        let id = id.map_err(|e| boa::host_error(ctx, e))?;
+        let value = match value.is_undefined() {
+            true => None,
+            false => Some(value.to_string(ctx)?.to_std_string_lossy()),
+        };
+        over::request_close(ctx, page, id, value)
+    }
+
+    fn pluginarray_supported_names(&mut self, _: H<host::PluginArray>) -> R<Vec<String>> {
+        Ok(Vec::new())
+    }
+
+    fn plugin_supported_names(&mut self, _: H<host::Plugin>) -> R<Vec<String>> {
+        Ok(Vec::new())
+    }
+
+    fn mimetypearray_supported_names(&mut self, _: H<host::MimeTypeArray>) -> R<Vec<String>> {
+        Ok(Vec::new())
     }
 
     fn svgelement_focus(

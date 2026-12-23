@@ -160,7 +160,8 @@ fn shorthand(style: &ComputedValues, id: ShorthandId) -> String {
 #[must_use]
 pub fn supports(condition: &str) -> bool {
     crate::engine::enable_the_css_this_engine_claims_to_support();
-    let condition = lacking::readable(condition);
+    let condition = lacking::selectors(condition);
+    let condition = lacking::readable(&condition);
     let url = nowhere();
     let context = ParserContext::new(
         Origin::Author,

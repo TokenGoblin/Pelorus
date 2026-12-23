@@ -77,6 +77,8 @@ pub struct StyleRoot {
     data: StyleData,
     states: States,
     placeholders: Placeholders,
+    /// What is behind each element of the top layer.
+    backdrops: Placeholders,
     shadows: Shadows,
     /// How large the boxes are that `@container` asks about, and what answers it.
     containers: Sizes,
@@ -104,6 +106,7 @@ impl StyleRoot {
             data: StyleData::for_arena(arena),
             states: States::default(),
             placeholders: Placeholders::new(),
+            backdrops: Placeholders::new(),
             shadows: Shadows::default(),
             containers: Sizes::default(),
             queries: None,
@@ -123,6 +126,7 @@ impl StyleRoot {
             data,
             states: States::default(),
             placeholders: Placeholders::new(),
+            backdrops: Placeholders::new(),
             shadows: Shadows::default(),
             containers: Sizes::default(),
             queries: None,
@@ -170,6 +174,14 @@ impl StyleRoot {
 
     pub(crate) fn set_placeholders(&mut self, styles: Placeholders) {
         self.placeholders = styles;
+    }
+
+    pub(crate) fn set_backdrops(&mut self, styles: Placeholders) {
+        self.backdrops = styles;
+    }
+
+    pub(crate) fn backdrop(&self, id: NodeId) -> Option<&style::properties::ComputedValues> {
+        self.backdrops.get(&id).map(|s| &**s)
     }
 
     pub(crate) fn placeholder(&self, id: NodeId) -> Option<&style::properties::ComputedValues> {

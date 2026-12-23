@@ -1,0 +1,34 @@
+//! Boxes that scroll and do not show it.
+
+use px_page::page::{Resources, layout};
+
+/// How many scrollbars the box of a page shows, which scrolls.
+fn bars(css: &str) -> usize {
+    let page = format!(
+        "<!doctype html><style>body{{margin:0}}div{{overflow:auto;width:100px;height:100px}}p{{width:900px}}\
+         {css}</style><div class=a><p>text</div>"
+    );
+    let laid = layout(&page, &Resources::default(), 400, 400).expect("laid out");
+    // Along the bottom of the box.
+    let at = |x| {
+        laid.bar_at(
+            (x, 96),
+            &px_layout::scroll::Positions::default(),
+            (400, 400),
+        )
+    };
+    usize::from((0..100).any(|x| at(x).is_some()))
+}
+
+#[test]
+fn a_box_can_do_without_its_scrollbars() {
+    assert_eq!(bars(""), 1);
+    assert_eq!(bars(".a{scrollbar-width:none}"), 0);
+    assert_eq!(bars(".a::-webkit-scrollbar{display:none}"), 0);
+    assert_eq!(bars("::-webkit-scrollbar{width:0;height:0}"), 0);
+    assert_eq!(bars("@media print{.a::-webkit-scrollbar{display:none}}"), 1);
+    assert_eq!(bars(".a::-webkit-scrollbar{width:8px}"), 1);
+    // The later one counts.
+    let css = ".a::-webkit-scrollbar{display:none}.a{scrollbar-width:thin}";
+    assert_eq!(bars(css), 1);
+}

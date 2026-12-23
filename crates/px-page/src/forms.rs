@@ -349,7 +349,7 @@ impl Filling {
             .forms
             .stops()
             .into_iter()
-            .filter(|n| at.laid.is_stop(*n))
+            .filter(|n| at.laid.is_stop(*n) && at.laid.is_within_modal(*n))
             .collect();
         let here = self
             .focus
@@ -360,7 +360,12 @@ impl Filling {
             (None, false) => Some(0),
             (None, true) => stops.len().checked_sub(1),
         };
-        let next = next.and_then(|i| stops.get(i)).copied();
+        let mut next = next.and_then(|i| stops.get(i)).copied();
+        // Out of a dialog that has to be answered there is only the way around in it.
+        if at.laid.has_modal() {
+            let end = if back { stops.last() } else { stops.first() };
+            next = next.or(end.copied());
+        }
         if self.focus_on(next, true) {
             Did::Restyle
         } else {

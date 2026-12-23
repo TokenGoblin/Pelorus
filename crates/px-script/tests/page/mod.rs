@@ -21,6 +21,11 @@ pub struct Around {
 }
 
 fn simple(arena: &Arena, id: NodeId, one: &str) -> bool {
+    match one {
+        ":modal" => return arena.raised(id) == Some(px_dom::top::Top::Modal),
+        ":popover-open" => return arena.raised(id) == Some(px_dom::top::Top::Popover),
+        _ => {}
+    }
     let Some(node) = arena.get(id).filter(|n| n.is_element()) else {
         return false;
     };

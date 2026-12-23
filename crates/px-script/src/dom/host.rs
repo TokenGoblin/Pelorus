@@ -1488,6 +1488,53 @@ impl ::std::default::Default for AssignedNodesOptions {
     }
 }
 
+/// IDL dictionary `ToggleEventInit`.
+/// Script-object conversion order: EventInit.bubbles, EventInit.cancelable, EventInit.composed, ToggleEventInit.newState, ToggleEventInit.oldState, ToggleEventInit.source.
+#[allow(non_camel_case_types)]
+#[derive(Debug, Clone, PartialEq)]
+pub struct ToggleEventInit {
+    /// Members inherited from `EventInit`.
+    pub parent: EventInit,
+    /// `oldState`
+    pub old_state: DOMString,
+    /// `newState`
+    pub new_state: DOMString,
+    /// `source`
+    pub source: ::std::option::Option<rt::Handle<Element>>,
+}
+impl ::std::default::Default for ToggleEventInit {
+    fn default() -> Self {
+        ToggleEventInit {
+            parent: ::std::default::Default::default(),
+            old_state: ::std::string::String::from(""),
+            new_state: ::std::string::String::from(""),
+            source: ::std::option::Option::None,
+        }
+    }
+}
+
+/// IDL dictionary `CommandEventInit`.
+/// Script-object conversion order: EventInit.bubbles, EventInit.cancelable, EventInit.composed, CommandEventInit.command, CommandEventInit.source.
+#[allow(non_camel_case_types)]
+#[derive(Debug, Clone, PartialEq)]
+pub struct CommandEventInit {
+    /// Members inherited from `EventInit`.
+    pub parent: EventInit,
+    /// `source`
+    pub source: ::std::option::Option<rt::Handle<Element>>,
+    /// `command`
+    pub command: DOMString,
+}
+impl ::std::default::Default for CommandEventInit {
+    fn default() -> Self {
+        CommandEventInit {
+            parent: ::std::default::Default::default(),
+            source: ::std::option::Option::None,
+            command: ::std::string::String::from(""),
+        }
+    }
+}
+
 /// IDL dictionary `FocusOptions`.
 /// Script-object conversion order: FocusOptions.focusVisible, FocusOptions.preventScroll.
 #[allow(non_camel_case_types)]
@@ -3010,6 +3057,18 @@ pub trait DocumentHost: NodeHost {
     fn visibility_state(&mut self, this: rt::Handle<Document>) -> rt::HostResult<DocumentVisibilityState>;
     /// Getter for `fonts`. [SameObject]: return the same object each time
     fn fonts(&mut self, this: rt::Handle<Document>) -> rt::HostResult<rt::Handle<FontFaceSet>>;
+    /// Getter for `domain`.
+    fn domain(&mut self, this: rt::Handle<Document>) -> rt::HostResult<USVString>;
+    /// Setter for `domain`.
+    fn set_domain(&mut self, this: rt::Handle<Document>, value: USVString) -> rt::HostResult<()>;
+    /// Getter for `designMode`.
+    fn design_mode(&mut self, this: rt::Handle<Document>) -> rt::HostResult<DOMString>;
+    /// Setter for `designMode`.
+    fn set_design_mode(&mut self, this: rt::Handle<Document>, value: DOMString) -> rt::HostResult<()>;
+    /// Getter for `fullscreenEnabled`.
+    fn fullscreen_enabled(&mut self, this: rt::Handle<Document>) -> rt::HostResult<bool>;
+    /// Getter for `fullscreenElement`.
+    fn fullscreen_element(&mut self, this: rt::Handle<Document>) -> rt::HostResult<::std::option::Option<rt::Handle<Element>>>;
     /// Getter for `styleSheets`. [SameObject]: return the same object each time
     fn style_sheets(&mut self, this: rt::Handle<Document>) -> rt::HostResult<rt::Handle<StyleSheetList>>;
     /// Getter for `activeElement`.
@@ -3080,6 +3139,10 @@ pub trait DocumentHost: NodeHost {
     fn query_command_supported(&mut self, this: rt::Handle<Document>, command_id: DOMString) -> rt::HostResult<bool>;
     /// Operation. [NewObject]: returns a fresh object.
     fn import_node(&mut self, this: rt::Handle<Document>, node: rt::Handle<Node>, options: bool) -> rt::HostResult<rt::Handle<Node>>;
+    /// Operation.
+    fn get_selection(&mut self, this: rt::Handle<Document>) -> rt::HostResult<::std::option::Option<rt::Handle<Selection>>>;
+    /// Operation.
+    fn elements_from_point(&mut self, this: rt::Handle<Document>, x: f64, y: f64) -> rt::HostResult<::std::vec::Vec<rt::Handle<Element>>>;
     /// Operation.
     fn get_element_by_id(&mut self, this: rt::Handle<Document>, element_id: DOMString) -> rt::HostResult<::std::option::Option<rt::Handle<Element>>>;
     /// Operation.
@@ -3379,6 +3442,10 @@ pub trait ElementHost: NodeHost {
     fn scroll_by_1(&mut self, this: rt::Handle<Element>, x: f64, y: f64) -> rt::HostResult<()>;
     /// Operation.
     fn insert_adjacent_html(&mut self, this: rt::Handle<Element>, position: DOMString, string: DOMString) -> rt::HostResult<()>;
+    /// Operation.
+    fn get_html(&mut self, this: rt::Handle<Element>, options: ::std::option::Option<rt::ScriptValue>) -> rt::HostResult<DOMString>;
+    /// Operation.
+    fn set_html_unsafe(&mut self, this: rt::Handle<Element>, html: DOMString) -> rt::HostResult<()>;
     /// Operation.
     fn set_pointer_capture(&mut self, this: rt::Handle<Element>, pointer_id: i32) -> rt::HostResult<()>;
     /// Operation.
@@ -4190,6 +4257,20 @@ pub trait HTMLElementHost: ElementHost {
     fn offset_width(&mut self, this: rt::Handle<HTMLElement>) -> rt::HostResult<i32>;
     /// Getter for `offsetHeight`.
     fn offset_height(&mut self, this: rt::Handle<HTMLElement>) -> rt::HostResult<i32>;
+    /// Getter for `popover`.
+    fn popover(&mut self, this: rt::Handle<HTMLElement>) -> rt::HostResult<::std::option::Option<DOMString>>;
+    /// Setter for `popover`.
+    fn set_popover(&mut self, this: rt::Handle<HTMLElement>, value: ::std::option::Option<DOMString>) -> rt::HostResult<()>;
+    /// Getter for `enterKeyHint`.
+    fn enter_key_hint(&mut self, this: rt::Handle<HTMLElement>) -> rt::HostResult<DOMString>;
+    /// Setter for `enterKeyHint`.
+    fn set_enter_key_hint(&mut self, this: rt::Handle<HTMLElement>, value: DOMString) -> rt::HostResult<()>;
+    /// Getter for `isContentEditable`.
+    fn is_content_editable(&mut self, this: rt::Handle<HTMLElement>) -> rt::HostResult<bool>;
+    /// Getter for `outerText`.
+    fn outer_text(&mut self, this: rt::Handle<HTMLElement>) -> rt::HostResult<DOMString>;
+    /// Setter for `outerText`.
+    fn set_outer_text(&mut self, this: rt::Handle<HTMLElement>, value: DOMString) -> rt::HostResult<()>;
     /// Getter for `style`. [SameObject]: return the same object each time
     fn style(&mut self, this: rt::Handle<HTMLElement>) -> rt::HostResult<rt::Handle<CSSStyleDeclaration>>;
     /// Getter for `contentEditable`.
@@ -5386,6 +5467,14 @@ pub trait HTMLInputElementHost: HTMLElementHost {
     fn selection_direction(&mut self, this: rt::Handle<HTMLInputElement>) -> rt::HostResult<::std::option::Option<DOMString>>;
     /// Setter for `selectionDirection`.
     fn set_selection_direction(&mut self, this: rt::Handle<HTMLInputElement>, value: ::std::option::Option<DOMString>) -> rt::HostResult<()>;
+    /// Getter for `popoverTargetElement`.
+    fn popover_target_element(&mut self, this: rt::Handle<HTMLInputElement>) -> rt::HostResult<::std::option::Option<rt::Handle<Element>>>;
+    /// Setter for `popoverTargetElement`.
+    fn set_popover_target_element(&mut self, this: rt::Handle<HTMLInputElement>, value: ::std::option::Option<rt::Handle<Element>>) -> rt::HostResult<()>;
+    /// Getter for `popoverTargetAction`.
+    fn popover_target_action(&mut self, this: rt::Handle<HTMLInputElement>) -> rt::HostResult<DOMString>;
+    /// Setter for `popoverTargetAction`.
+    fn set_popover_target_action(&mut self, this: rt::Handle<HTMLInputElement>, value: DOMString) -> rt::HostResult<()>;
     /// Operation.
     fn step_up(&mut self, this: rt::Handle<HTMLInputElement>, n: i32) -> rt::HostResult<()>;
     /// Operation.
@@ -5438,6 +5527,22 @@ pub trait HTMLButtonElementHost: HTMLElementHost {
     fn validation_message(&mut self, this: rt::Handle<HTMLButtonElement>) -> rt::HostResult<DOMString>;
     /// Getter for `labels`.
     fn labels(&mut self, this: rt::Handle<HTMLButtonElement>) -> rt::HostResult<rt::Handle<NodeList>>;
+    /// Getter for `command`.
+    fn command(&mut self, this: rt::Handle<HTMLButtonElement>) -> rt::HostResult<DOMString>;
+    /// Setter for `command`.
+    fn set_command(&mut self, this: rt::Handle<HTMLButtonElement>, value: DOMString) -> rt::HostResult<()>;
+    /// Getter for `commandForElement`.
+    fn command_for_element(&mut self, this: rt::Handle<HTMLButtonElement>) -> rt::HostResult<::std::option::Option<rt::Handle<Element>>>;
+    /// Setter for `commandForElement`.
+    fn set_command_for_element(&mut self, this: rt::Handle<HTMLButtonElement>, value: ::std::option::Option<rt::Handle<Element>>) -> rt::HostResult<()>;
+    /// Getter for `popoverTargetElement`.
+    fn popover_target_element(&mut self, this: rt::Handle<HTMLButtonElement>) -> rt::HostResult<::std::option::Option<rt::Handle<Element>>>;
+    /// Setter for `popoverTargetElement`.
+    fn set_popover_target_element(&mut self, this: rt::Handle<HTMLButtonElement>, value: ::std::option::Option<rt::Handle<Element>>) -> rt::HostResult<()>;
+    /// Getter for `popoverTargetAction`.
+    fn popover_target_action(&mut self, this: rt::Handle<HTMLButtonElement>) -> rt::HostResult<DOMString>;
+    /// Setter for `popoverTargetAction`.
+    fn set_popover_target_action(&mut self, this: rt::Handle<HTMLButtonElement>, value: DOMString) -> rt::HostResult<()>;
     /// Operation.
     fn set_custom_validity(&mut self, this: rt::Handle<HTMLButtonElement>, error: DOMString) -> rt::HostResult<()>;
 }
@@ -5683,6 +5788,16 @@ impl rt::Upcast<EventTarget> for HTMLProgressElement {}
 pub trait HTMLProgressElementHost: HTMLElementHost {
     /// Getter for `labels`.
     fn labels(&mut self, this: rt::Handle<HTMLProgressElement>) -> rt::HostResult<rt::Handle<NodeList>>;
+    /// Getter for `value`.
+    fn value(&mut self, this: rt::Handle<HTMLProgressElement>) -> rt::HostResult<f64>;
+    /// Setter for `value`.
+    fn set_value(&mut self, this: rt::Handle<HTMLProgressElement>, value: f64) -> rt::HostResult<()>;
+    /// Getter for `max`.
+    fn max(&mut self, this: rt::Handle<HTMLProgressElement>) -> rt::HostResult<f64>;
+    /// Setter for `max`.
+    fn set_max(&mut self, this: rt::Handle<HTMLProgressElement>, value: f64) -> rt::HostResult<()>;
+    /// Getter for `position`.
+    fn position(&mut self, this: rt::Handle<HTMLProgressElement>) -> rt::HostResult<f64>;
 }
 
 /// Interface `HTMLMeterElement`, exposed in Window.
@@ -5701,6 +5816,30 @@ impl rt::Upcast<EventTarget> for HTMLMeterElement {}
 pub trait HTMLMeterElementHost: HTMLElementHost {
     /// Getter for `labels`.
     fn labels(&mut self, this: rt::Handle<HTMLMeterElement>) -> rt::HostResult<rt::Handle<NodeList>>;
+    /// Getter for `value`.
+    fn value(&mut self, this: rt::Handle<HTMLMeterElement>) -> rt::HostResult<f64>;
+    /// Setter for `value`.
+    fn set_value(&mut self, this: rt::Handle<HTMLMeterElement>, value: f64) -> rt::HostResult<()>;
+    /// Getter for `min`.
+    fn min(&mut self, this: rt::Handle<HTMLMeterElement>) -> rt::HostResult<f64>;
+    /// Setter for `min`.
+    fn set_min(&mut self, this: rt::Handle<HTMLMeterElement>, value: f64) -> rt::HostResult<()>;
+    /// Getter for `max`.
+    fn max(&mut self, this: rt::Handle<HTMLMeterElement>) -> rt::HostResult<f64>;
+    /// Setter for `max`.
+    fn set_max(&mut self, this: rt::Handle<HTMLMeterElement>, value: f64) -> rt::HostResult<()>;
+    /// Getter for `low`.
+    fn low(&mut self, this: rt::Handle<HTMLMeterElement>) -> rt::HostResult<f64>;
+    /// Setter for `low`.
+    fn set_low(&mut self, this: rt::Handle<HTMLMeterElement>, value: f64) -> rt::HostResult<()>;
+    /// Getter for `high`.
+    fn high(&mut self, this: rt::Handle<HTMLMeterElement>) -> rt::HostResult<f64>;
+    /// Setter for `high`.
+    fn set_high(&mut self, this: rt::Handle<HTMLMeterElement>, value: f64) -> rt::HostResult<()>;
+    /// Getter for `optimum`.
+    fn optimum(&mut self, this: rt::Handle<HTMLMeterElement>) -> rt::HostResult<f64>;
+    /// Setter for `optimum`.
+    fn set_optimum(&mut self, this: rt::Handle<HTMLMeterElement>, value: f64) -> rt::HostResult<()>;
 }
 
 /// Interface `HTMLFieldSetElement`, exposed in Window.
@@ -5834,12 +5973,10 @@ pub trait HTMLDialogElementHost: HTMLElementHost {
     fn return_value(&mut self, this: rt::Handle<HTMLDialogElement>) -> rt::HostResult<DOMString>;
     /// Setter for `returnValue`.
     fn set_return_value(&mut self, this: rt::Handle<HTMLDialogElement>, value: DOMString) -> rt::HostResult<()>;
-    /// Operation.
-    fn show(&mut self, this: rt::Handle<HTMLDialogElement>) -> rt::HostResult<()>;
-    /// Operation.
-    fn show_modal(&mut self, this: rt::Handle<HTMLDialogElement>) -> rt::HostResult<()>;
-    /// Operation.
-    fn close(&mut self, this: rt::Handle<HTMLDialogElement>, return_value: ::std::option::Option<DOMString>) -> rt::HostResult<()>;
+    /// Getter for `closedBy`.
+    fn closed_by(&mut self, this: rt::Handle<HTMLDialogElement>) -> rt::HostResult<DOMString>;
+    /// Setter for `closedBy`.
+    fn set_closed_by(&mut self, this: rt::Handle<HTMLDialogElement>, value: DOMString) -> rt::HostResult<()>;
 }
 
 /// Interface `HTMLScriptElement`, exposed in Window.
@@ -5960,6 +6097,34 @@ pub trait CustomElementRegistryHost {
     fn upgrade(&mut self, this: rt::Handle<CustomElementRegistry>, root: rt::Handle<Node>) -> rt::HostResult<()>;
 }
 
+/// Interface `ToggleEvent`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum ToggleEvent {}
+impl ToggleEvent {
+    pub const NAME: &'static str = "ToggleEvent";
+}
+impl rt::Upcast<Event> for ToggleEvent {}
+
+/// What the host implements for `ToggleEvent`.
+#[allow(non_camel_case_types)]
+pub trait ToggleEventHost: EventHost {
+}
+impl<T: EventHost> ToggleEventHost for T {}
+
+/// Interface `CommandEvent`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum CommandEvent {}
+impl CommandEvent {
+    pub const NAME: &'static str = "CommandEvent";
+}
+impl rt::Upcast<Event> for CommandEvent {}
+
+/// What the host implements for `CommandEvent`.
+#[allow(non_camel_case_types)]
+pub trait CommandEventHost: EventHost {
+}
+impl<T: EventHost> CommandEventHost for T {}
+
 /// Interface `Window`, exposed in Window.
 #[allow(non_camel_case_types)]
 pub enum Window {}
@@ -6037,6 +6202,30 @@ pub trait WindowHost: EventTargetHost {
     fn custom_elements(&mut self, this: rt::Handle<Window>) -> rt::HostResult<rt::Handle<CustomElementRegistry>>;
     /// Getter for `performance`.
     fn performance(&mut self, this: rt::Handle<Window>) -> rt::HostResult<rt::Handle<Performance>>;
+    /// Getter for `event`.
+    fn event(&mut self, this: rt::Handle<Window>) -> rt::HostResult<rt::ScriptValue>;
+    /// Getter for `opener`.
+    fn opener(&mut self, this: rt::Handle<Window>) -> rt::HostResult<rt::ScriptValue>;
+    /// Setter for `opener`.
+    fn set_opener(&mut self, this: rt::Handle<Window>, value: rt::ScriptValue) -> rt::HostResult<()>;
+    /// Getter for `status`.
+    fn status(&mut self, this: rt::Handle<Window>) -> rt::HostResult<DOMString>;
+    /// Setter for `status`.
+    fn set_status(&mut self, this: rt::Handle<Window>, value: DOMString) -> rt::HostResult<()>;
+    /// Getter for `originAgentCluster`.
+    fn origin_agent_cluster(&mut self, this: rt::Handle<Window>) -> rt::HostResult<bool>;
+    /// Getter for `locationbar`.
+    fn locationbar(&mut self, this: rt::Handle<Window>) -> rt::HostResult<rt::Handle<BarProp>>;
+    /// Getter for `menubar`.
+    fn menubar(&mut self, this: rt::Handle<Window>) -> rt::HostResult<rt::Handle<BarProp>>;
+    /// Getter for `personalbar`.
+    fn personalbar(&mut self, this: rt::Handle<Window>) -> rt::HostResult<rt::Handle<BarProp>>;
+    /// Getter for `scrollbars`.
+    fn scrollbars(&mut self, this: rt::Handle<Window>) -> rt::HostResult<rt::Handle<BarProp>>;
+    /// Getter for `statusbar`.
+    fn statusbar(&mut self, this: rt::Handle<Window>) -> rt::HostResult<rt::Handle<BarProp>>;
+    /// Getter for `toolbar`.
+    fn toolbar(&mut self, this: rt::Handle<Window>) -> rt::HostResult<rt::Handle<BarProp>>;
     /// Getter for `origin`.
     fn origin(&mut self, this: rt::Handle<Window>) -> rt::HostResult<USVString>;
     /// Getter for `isSecureContext`.
@@ -6088,6 +6277,16 @@ pub trait WindowHost: EventTargetHost {
     /// Operation.
     fn cancel_idle_callback(&mut self, this: rt::Handle<Window>, handle: u32) -> rt::HostResult<()>;
     /// Operation.
+    fn get_selection(&mut self, this: rt::Handle<Window>) -> rt::HostResult<::std::option::Option<rt::Handle<Selection>>>;
+    /// Operation.
+    fn move_to(&mut self, this: rt::Handle<Window>, x: i32, y: i32) -> rt::HostResult<()>;
+    /// Operation.
+    fn move_by(&mut self, this: rt::Handle<Window>, x: i32, y: i32) -> rt::HostResult<()>;
+    /// Operation.
+    fn resize_to(&mut self, this: rt::Handle<Window>, width: i32, height: i32) -> rt::HostResult<()>;
+    /// Operation.
+    fn resize_by(&mut self, this: rt::Handle<Window>, x: i32, y: i32) -> rt::HostResult<()>;
+    /// Operation.
     fn btoa(&mut self, this: rt::Handle<Window>, data: DOMString) -> rt::HostResult<DOMString>;
     /// Operation.
     fn atob(&mut self, this: rt::Handle<Window>, data: DOMString) -> rt::HostResult<ByteString>;
@@ -6095,6 +6294,20 @@ pub trait WindowHost: EventTargetHost {
     fn request_animation_frame(&mut self, this: rt::Handle<Window>, callback: rt::Callback<FrameRequestCallback>) -> rt::HostResult<u32>;
     /// Operation.
     fn cancel_animation_frame(&mut self, this: rt::Handle<Window>, handle: u32) -> rt::HostResult<()>;
+}
+
+/// Interface `BarProp`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum BarProp {}
+impl BarProp {
+    pub const NAME: &'static str = "BarProp";
+}
+
+/// What the host implements for `BarProp`.
+#[allow(non_camel_case_types)]
+pub trait BarPropHost {
+    /// Getter for `visible`.
+    fn visible(&mut self, this: rt::Handle<BarProp>) -> rt::HostResult<bool>;
 }
 
 /// Interface `Location`, exposed in Window.
@@ -6306,6 +6519,10 @@ impl Navigator {
 pub trait NavigatorHost {
     /// Getter for `webdriver`.
     fn webdriver(&mut self, this: rt::Handle<Navigator>) -> rt::HostResult<bool>;
+    /// Getter for `plugins`. [SameObject]: return the same object each time
+    fn plugins(&mut self, this: rt::Handle<Navigator>) -> rt::HostResult<rt::Handle<PluginArray>>;
+    /// Getter for `mimeTypes`. [SameObject]: return the same object each time
+    fn mime_types(&mut self, this: rt::Handle<Navigator>) -> rt::HostResult<rt::Handle<MimeTypeArray>>;
     /// Getter for `maxTouchPoints`.
     fn max_touch_points(&mut self, this: rt::Handle<Navigator>) -> rt::HostResult<i32>;
     /// Getter for `appCodeName`.
@@ -6342,6 +6559,88 @@ pub trait NavigatorHost {
     fn send_beacon(&mut self, this: rt::Handle<Navigator>, url: USVString, data: ::std::option::Option<BlobOrBufferSourceOrFormDataOrURLSearchParamsOrUsvString>) -> rt::HostResult<bool>;
     /// Operation.
     fn java_enabled(&mut self, this: rt::Handle<Navigator>) -> rt::HostResult<bool>;
+}
+
+/// Interface `PluginArray`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum PluginArray {}
+impl PluginArray {
+    pub const NAME: &'static str = "PluginArray";
+}
+
+/// What the host implements for `PluginArray`.
+#[allow(non_camel_case_types)]
+pub trait PluginArrayHost {
+    /// Getter for `length`.
+    fn length(&mut self, this: rt::Handle<PluginArray>) -> rt::HostResult<u32>;
+    /// Operation.
+    fn refresh(&mut self, this: rt::Handle<PluginArray>) -> rt::HostResult<()>;
+    /// Special operation: getter.
+    fn item(&mut self, this: rt::Handle<PluginArray>, index: u32) -> rt::HostResult<::std::option::Option<rt::Handle<Plugin>>>;
+    /// Special operation: getter.
+    fn named_item(&mut self, this: rt::Handle<PluginArray>, name: DOMString) -> rt::HostResult<::std::option::Option<rt::Handle<Plugin>>>;
+}
+
+/// Interface `MimeTypeArray`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum MimeTypeArray {}
+impl MimeTypeArray {
+    pub const NAME: &'static str = "MimeTypeArray";
+}
+
+/// What the host implements for `MimeTypeArray`.
+#[allow(non_camel_case_types)]
+pub trait MimeTypeArrayHost {
+    /// Getter for `length`.
+    fn length(&mut self, this: rt::Handle<MimeTypeArray>) -> rt::HostResult<u32>;
+    /// Special operation: getter.
+    fn item(&mut self, this: rt::Handle<MimeTypeArray>, index: u32) -> rt::HostResult<::std::option::Option<rt::Handle<MimeType>>>;
+    /// Special operation: getter.
+    fn named_item(&mut self, this: rt::Handle<MimeTypeArray>, name: DOMString) -> rt::HostResult<::std::option::Option<rt::Handle<MimeType>>>;
+}
+
+/// Interface `Plugin`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum Plugin {}
+impl Plugin {
+    pub const NAME: &'static str = "Plugin";
+}
+
+/// What the host implements for `Plugin`.
+#[allow(non_camel_case_types)]
+pub trait PluginHost {
+    /// Getter for `name`.
+    fn name(&mut self, this: rt::Handle<Plugin>) -> rt::HostResult<DOMString>;
+    /// Getter for `description`.
+    fn description(&mut self, this: rt::Handle<Plugin>) -> rt::HostResult<DOMString>;
+    /// Getter for `filename`.
+    fn filename(&mut self, this: rt::Handle<Plugin>) -> rt::HostResult<DOMString>;
+    /// Getter for `length`.
+    fn length(&mut self, this: rt::Handle<Plugin>) -> rt::HostResult<u32>;
+    /// Special operation: getter.
+    fn item(&mut self, this: rt::Handle<Plugin>, index: u32) -> rt::HostResult<::std::option::Option<rt::Handle<MimeType>>>;
+    /// Special operation: getter.
+    fn named_item(&mut self, this: rt::Handle<Plugin>, name: DOMString) -> rt::HostResult<::std::option::Option<rt::Handle<MimeType>>>;
+}
+
+/// Interface `MimeType`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum MimeType {}
+impl MimeType {
+    pub const NAME: &'static str = "MimeType";
+}
+
+/// What the host implements for `MimeType`.
+#[allow(non_camel_case_types)]
+pub trait MimeTypeHost {
+    /// Getter for `type`.
+    fn r#type(&mut self, this: rt::Handle<MimeType>) -> rt::HostResult<DOMString>;
+    /// Getter for `description`.
+    fn description(&mut self, this: rt::Handle<MimeType>) -> rt::HostResult<DOMString>;
+    /// Getter for `suffixes`.
+    fn suffixes(&mut self, this: rt::Handle<MimeType>) -> rt::HostResult<DOMString>;
+    /// Getter for `enabledPlugin`.
+    fn enabled_plugin(&mut self, this: rt::Handle<MimeType>) -> rt::HostResult<rt::Handle<Plugin>>;
 }
 
 /// Interface `MessageEvent`, exposed in AudioWorklet, Window, Worker.
@@ -6551,6 +6850,8 @@ impl rt::Upcast<Event> for UIEvent {}
 pub trait UIEventHost: EventHost {
     /// Getter for `which`.
     fn which(&mut self, this: rt::Handle<UIEvent>) -> rt::HostResult<u32>;
+    /// Operation.
+    fn init_ui_event(&mut self, this: rt::Handle<UIEvent>, type_arg: DOMString, bubbles_arg: bool, cancelable_arg: bool, view_arg: ::std::option::Option<rt::Handle<Window>>, detail_arg: i32) -> rt::HostResult<()>;
 }
 
 /// Interface `FocusEvent`, exposed in Window.
@@ -7539,6 +7840,66 @@ pub trait CountQueuingStrategyHost {
     fn high_water_mark(&mut self, this: rt::Handle<CountQueuingStrategy>) -> rt::HostResult<f64>;
 }
 
+/// Interface `Selection`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum Selection {}
+impl Selection {
+    pub const NAME: &'static str = "Selection";
+}
+
+/// What the host implements for `Selection`.
+#[allow(non_camel_case_types)]
+pub trait SelectionHost {
+    /// Getter for `anchorNode`.
+    fn anchor_node(&mut self, this: rt::Handle<Selection>) -> rt::HostResult<::std::option::Option<rt::Handle<Node>>>;
+    /// Getter for `anchorOffset`.
+    fn anchor_offset(&mut self, this: rt::Handle<Selection>) -> rt::HostResult<u32>;
+    /// Getter for `focusNode`.
+    fn focus_node(&mut self, this: rt::Handle<Selection>) -> rt::HostResult<::std::option::Option<rt::Handle<Node>>>;
+    /// Getter for `focusOffset`.
+    fn focus_offset(&mut self, this: rt::Handle<Selection>) -> rt::HostResult<u32>;
+    /// Getter for `isCollapsed`.
+    fn is_collapsed(&mut self, this: rt::Handle<Selection>) -> rt::HostResult<bool>;
+    /// Getter for `rangeCount`.
+    fn range_count(&mut self, this: rt::Handle<Selection>) -> rt::HostResult<u32>;
+    /// Getter for `type`.
+    fn r#type(&mut self, this: rt::Handle<Selection>) -> rt::HostResult<DOMString>;
+    /// Getter for `direction`.
+    fn direction(&mut self, this: rt::Handle<Selection>) -> rt::HostResult<DOMString>;
+    /// `stringifier;`
+    fn stringifier(&mut self, this: rt::Handle<Selection>) -> rt::HostResult<DOMString>;
+    /// Operation.
+    fn get_range_at(&mut self, this: rt::Handle<Selection>, index: u32) -> rt::HostResult<rt::Handle<Range>>;
+    /// Operation.
+    fn add_range(&mut self, this: rt::Handle<Selection>, range: rt::Handle<Range>) -> rt::HostResult<()>;
+    /// Operation.
+    fn remove_range(&mut self, this: rt::Handle<Selection>, range: rt::Handle<Range>) -> rt::HostResult<()>;
+    /// Operation.
+    fn remove_all_ranges(&mut self, this: rt::Handle<Selection>) -> rt::HostResult<()>;
+    /// Operation.
+    fn empty(&mut self, this: rt::Handle<Selection>) -> rt::HostResult<()>;
+    /// Operation.
+    fn collapse(&mut self, this: rt::Handle<Selection>, node: ::std::option::Option<rt::Handle<Node>>, offset: u32) -> rt::HostResult<()>;
+    /// Operation.
+    fn set_position(&mut self, this: rt::Handle<Selection>, node: ::std::option::Option<rt::Handle<Node>>, offset: u32) -> rt::HostResult<()>;
+    /// Operation.
+    fn collapse_to_start(&mut self, this: rt::Handle<Selection>) -> rt::HostResult<()>;
+    /// Operation.
+    fn collapse_to_end(&mut self, this: rt::Handle<Selection>) -> rt::HostResult<()>;
+    /// Operation.
+    fn extend(&mut self, this: rt::Handle<Selection>, node: rt::Handle<Node>, offset: u32) -> rt::HostResult<()>;
+    /// Operation.
+    fn set_base_and_extent(&mut self, this: rt::Handle<Selection>, anchor_node: rt::Handle<Node>, anchor_offset: u32, focus_node: rt::Handle<Node>, focus_offset: u32) -> rt::HostResult<()>;
+    /// Operation.
+    fn select_all_children(&mut self, this: rt::Handle<Selection>, node: rt::Handle<Node>) -> rt::HostResult<()>;
+    /// Operation.
+    fn modify(&mut self, this: rt::Handle<Selection>, alter: ::std::option::Option<DOMString>, direction: ::std::option::Option<DOMString>, granularity: ::std::option::Option<DOMString>) -> rt::HostResult<()>;
+    /// Operation.
+    fn delete_from_document(&mut self, this: rt::Handle<Selection>) -> rt::HostResult<()>;
+    /// Operation.
+    fn contains_node(&mut self, this: rt::Handle<Selection>, node: rt::Handle<Node>, allow_partial_containment: bool) -> rt::HostResult<bool>;
+}
+
 /// Interface `PointerEvent`, exposed in Window.
 #[allow(non_camel_case_types)]
 pub enum PointerEvent {}
@@ -7552,8 +7913,11 @@ impl rt::Upcast<Event> for PointerEvent {}
 /// What the host implements for `PointerEvent`.
 #[allow(non_camel_case_types)]
 pub trait PointerEventHost: MouseEventHost {
+    /// Operation.
+    fn get_coalesced_events(&mut self, this: rt::Handle<PointerEvent>) -> rt::HostResult<::std::vec::Vec<rt::Handle<PointerEvent>>>;
+    /// Operation.
+    fn get_predicted_events(&mut self, this: rt::Handle<PointerEvent>) -> rt::HostResult<::std::vec::Vec<rt::Handle<PointerEvent>>>;
 }
-impl<T: MouseEventHost> PointerEventHost for T {}
 
 /// Interface `MouseEvent`, exposed in Window.
 #[allow(non_camel_case_types)]
@@ -7579,8 +7943,14 @@ pub trait MouseEventHost: UIEventHost {
     fn offset_x(&mut self, this: rt::Handle<MouseEvent>) -> rt::HostResult<f64>;
     /// Getter for `offsetY`.
     fn offset_y(&mut self, this: rt::Handle<MouseEvent>) -> rt::HostResult<f64>;
+    /// Getter for `layerX`.
+    fn layer_x(&mut self, this: rt::Handle<MouseEvent>) -> rt::HostResult<i32>;
+    /// Getter for `layerY`.
+    fn layer_y(&mut self, this: rt::Handle<MouseEvent>) -> rt::HostResult<i32>;
     /// Operation.
     fn get_modifier_state(&mut self, this: rt::Handle<MouseEvent>, key_arg: DOMString) -> rt::HostResult<bool>;
+    /// Operation.
+    fn init_mouse_event(&mut self, this: rt::Handle<MouseEvent>, type_arg: DOMString, bubbles_arg: bool, cancelable_arg: bool, view_arg: ::std::option::Option<rt::Handle<Window>>, detail_arg: i32, screen_x_arg: i32, screen_y_arg: i32, client_x_arg: i32, client_y_arg: i32, ctrl_key_arg: bool, alt_key_arg: bool, shift_key_arg: bool, meta_key_arg: bool, button_arg: i16, related_target_arg: ::std::option::Option<rt::Handle<EventTarget>>) -> rt::HostResult<()>;
 }
 
 /// Interface `WheelEvent`, exposed in Window.

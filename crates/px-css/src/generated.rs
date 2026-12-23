@@ -154,6 +154,7 @@ impl StyleEngine {
             .learn(&root, arena.descendants(arena.document()));
         let placeholders = self.placeholders(arena, &root, forms);
         root.set_placeholders(placeholders);
+        root.set_backdrops(self.backdrops(arena, &root));
 
         let plan = crate::view::with_dom(arena, &root, |dom| Planner::new(self, dom).run())?;
         if plan.is_empty() {

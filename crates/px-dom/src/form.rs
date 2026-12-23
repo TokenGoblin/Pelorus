@@ -1460,6 +1460,17 @@ impl Forms {
         out
     }
 
+    /// Whether sending a form with `button` answers the dialog it is in, and goes nowhere.
+    #[must_use]
+    pub fn answers_dialog(&self, form: NodeId, button: Option<NodeId>) -> bool {
+        let own = self.forms.get(&form).map(|f| f.method.clone());
+        let button = button
+            .and_then(|b| self.get(b))
+            .filter(|b| b.kind.submits());
+        let method = button.and_then(|b| b.over.method.clone()).or(own);
+        method.is_some_and(|m| m.eq_ignore_ascii_case("dialog"))
+    }
+
     /// What sending a form with `button` amounts to (HTML "form submission algorithm").
     /// `None` when it goes nowhere: `method=dialog`, or no such form.
     #[must_use]

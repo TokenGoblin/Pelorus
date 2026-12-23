@@ -1160,3 +1160,133 @@ fn a_picture_that_can_wait_comes_when_it_is_nearly_in_sight() {
     let w = open(ROUTES, "/still");
     assert_eq!(w.asked(), ["/still", "/far.svg"]);
 }
+
+macro_rules! over {
+    ($body:literal) => {
+        concat!(
+            "<!doctype html><title></title><style>* {margin: 0} body {font: 16px/20px 'Noto Sans'}\
+             button {position: absolute; left: 0; width: 100px; height: 30px} \
+             dialog, [popover] {inset: auto; left: 200px; top: 200px; width: 200px; height: 100px; \
+             padding: 0; border: 0}</style>",
+            $body
+        )
+    };
+}
+
+#[test]
+fn a_dialog_is_over_the_page_until_it_is_answered() {
+    let mut w = open(
+        &[(
+            "/",
+            "",
+            over!(
+                "<button id=a style='top: 0'>under</button>\
+             <button id=b style='top: 40px'>show</button>\
+             <dialog id=d><form method=dialog><button value=yes style='top: 0'>Yes</button></form>\
+             <button id=no style='top: 40px'>No</button></dialog><script>\
+             const log = x => document.title += ' ' + x;\
+             a.onclick = () => log('a'); b.onclick = () => d.showModal();\
+             no.onclick = () => d.close('no');\
+             d.oncancel = e => log(e.type); d.onclose = () => log(d.returnValue + d.open);\
+             </script>"
+            ),
+        )],
+        "/",
+    );
+    w.click(10, 10);
+    w.click(10, 50);
+    assert_eq!(w.title(), "a");
+    // What is under it is not to be had, by the pointer or the keyboard.
+    w.click(10, 10);
+    for _ in 0..3 {
+        w.key(Key::Tab);
+    }
+    w.key(Key::Enter);
+    assert_eq!(w.title(), "a yesfalse");
+    w.click(10, 10);
+    w.click(10, 50);
+    w.click(210, 250);
+    assert_eq!(w.title(), "a yesfalse a nofalse");
+    w.click(10, 50);
+    w.key(Key::Escape);
+    assert_eq!(w.title(), "a yesfalse a nofalse cancel nofalse");
+    w.click(10, 10);
+    assert_eq!(w.title(), "a yesfalse a nofalse cancel nofalse a");
+}
+
+#[test]
+fn a_dialog_closes_for_a_press_beside_it_if_it_says_so() {
+    let mut w = open(
+        &[(
+            "/",
+            "",
+            over!(
+                "<button command=show-modal commandfor=d>show</button>\
+                 <dialog id=d closedby=any>text</dialog><script>\
+                 d.onclose = () => document.title += 'closed';\
+                 d.addEventListener('command', e => document.title = e.command + e.source.tagName);\
+                 </script>"
+            ),
+        )],
+        "/",
+    );
+    w.click(10, 10);
+    assert_eq!(w.title(), "show-modalBUTTON");
+    w.click(300, 280);
+    assert_eq!(w.title(), "show-modalBUTTON");
+    w.click(100, 280);
+    assert_eq!(w.title(), "show-modalBUTTONclosed");
+}
+
+#[test]
+fn a_popover_goes_when_something_else_is_pressed() {
+    let mut w = open(
+        &[(
+            "/",
+            "",
+            over!(
+                "<button popovertarget=p>menu</button>\
+                 <div id=p popover><b>in</b></div><p id=q popover=manual>q</p><script>\
+                 const log = x => document.title += ' ' + x;\
+                 p.ontoggle = e => log(e.newState + (e.source ? 1 : 0));\
+                 p.onbeforetoggle = e => log(e.type + p.matches(':popover-open'));\
+                 window.keep = e => e.preventDefault();\
+                 </script>"
+            ),
+        )],
+        "/",
+    );
+    w.click(10, 10);
+    let shown = "beforetogglefalse open1";
+    assert_eq!(w.title(), shown);
+    // In it is not beside it.
+    w.click(210, 210);
+    assert_eq!(w.title(), shown);
+    // Its own button puts it away, and does not show it again.
+    w.click(10, 10);
+    let away = "beforetogglefalse open1 beforetoggletrue closed1";
+    assert_eq!(w.title(), away);
+    w.click(10, 10);
+    w.click(10, 400);
+    let twice = format!("{away} {shown} beforetoggletrue closed0");
+    assert_eq!(w.title(), twice);
+    w.click(10, 10);
+    w.key(Key::Escape);
+    assert_eq!(
+        w.title(),
+        format!("{twice} {shown} beforetoggletrue closed0")
+    );
+}
+
+#[test]
+fn a_dialog_needs_no_script_of_the_pages() {
+    let page = over!("<button command=show-modal commandfor=d>show</button><dialog id=d>text");
+    let routes: &[Route] = Box::leak(Box::new([("/", "", page)]));
+    let mut w = open(routes, "/");
+    let is_open = |w: &Window| w.look(|v| v.markup().contains(" open=\"\""));
+    assert!(!is_open(&w));
+    w.click(10, 10);
+    assert!(is_open(&w));
+    w.key(Key::Escape);
+    assert!(!is_open(&w));
+}
