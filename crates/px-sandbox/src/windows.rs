@@ -1175,14 +1175,25 @@ mod tests {
                 return;
             }
         }
-        let after = handle_count();
+
+        // The tests beside this one run in the same process and hold handles of
+        // their own for a while. Those go; a leaked one never does.
+        let mut after = handle_count();
+        for _ in 0..100 {
+            if after <= before + 8 {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            after = handle_count();
+        }
 
         // A small allowance rather than an exact match: the runtime may open
         // handles of its own between the two readings. A leak of one per spawn
         // would be forty.
         assert!(
             after <= before + 8,
-            "handles grew from {before} to {after} across 40 spawns;              the spawn path leaks roughly {} per launch",
+            "handles grew from {before} to {after} across 40 spawns and stayed; \
+             the spawn path leaks roughly {} per launch",
             (after - before) / 40
         );
     }
