@@ -121,6 +121,7 @@ interface DOMRectList {
 interface SVGElement : Element {
   readonly attribute SVGSVGElement? ownerSVGElement;
   readonly attribute SVGElement? viewportElement;
+  readonly attribute SVGAnimatedString className;
 };
 SVGElement includes GlobalEventHandlers;
 SVGElement includes ElementCSSInlineStyle;
@@ -133,12 +134,14 @@ interface SVGGraphicsElement : SVGElement {
   DOMRect getBBox();
   DOMMatrix? getCTM();
   DOMMatrix? getScreenCTM();
+  readonly attribute SVGAnimatedTransformList transform;
 };
 
 [Exposed=Window]
 interface SVGGeometryElement : SVGGraphicsElement {
   unrestricted double getTotalLength();
   DOMPoint getPointAtLength(unrestricted double distance);
+  readonly attribute SVGAnimatedNumber pathLength;
 };
 
 [Exposed=Window]
@@ -146,28 +149,70 @@ interface SVGSVGElement : SVGGraphicsElement {
   DOMPoint createSVGPoint();
   DOMMatrix createSVGMatrix();
   DOMRect createSVGRect();
+  SVGLength createSVGLength();
+  SVGNumber createSVGNumber();
+  SVGTransform createSVGTransform();
+  SVGTransform createSVGTransformFromMatrix(DOMMatrixReadOnly matrix);
+  Element? getElementById(DOMString elementId);
+  readonly attribute SVGAnimatedLength x;
+  readonly attribute SVGAnimatedLength y;
+  readonly attribute SVGAnimatedLength width;
+  readonly attribute SVGAnimatedLength height;
+  readonly attribute SVGAnimatedRect viewBox;
+  // These do nothing, as the standard has it.
+  unsigned long suspendRedraw(unsigned long maxWaitMilliseconds);
+  undefined unsuspendRedraw(unsigned long suspendHandleID);
+  undefined unsuspendRedrawAll();
+  undefined forceRedraw();
 };
 
 [Exposed=Window]
 interface SVGPathElement : SVGGeometryElement {};
 
 [Exposed=Window]
-interface SVGRectElement : SVGGeometryElement {};
+interface SVGRectElement : SVGGeometryElement {
+  readonly attribute SVGAnimatedLength x;
+  readonly attribute SVGAnimatedLength y;
+  readonly attribute SVGAnimatedLength width;
+  readonly attribute SVGAnimatedLength height;
+  readonly attribute SVGAnimatedLength rx;
+  readonly attribute SVGAnimatedLength ry;
+};
 
 [Exposed=Window]
-interface SVGCircleElement : SVGGeometryElement {};
+interface SVGCircleElement : SVGGeometryElement {
+  readonly attribute SVGAnimatedLength cx;
+  readonly attribute SVGAnimatedLength cy;
+  readonly attribute SVGAnimatedLength r;
+};
 
 [Exposed=Window]
-interface SVGEllipseElement : SVGGeometryElement {};
+interface SVGEllipseElement : SVGGeometryElement {
+  readonly attribute SVGAnimatedLength cx;
+  readonly attribute SVGAnimatedLength cy;
+  readonly attribute SVGAnimatedLength rx;
+  readonly attribute SVGAnimatedLength ry;
+};
 
 [Exposed=Window]
-interface SVGLineElement : SVGGeometryElement {};
+interface SVGLineElement : SVGGeometryElement {
+  readonly attribute SVGAnimatedLength x1;
+  readonly attribute SVGAnimatedLength y1;
+  readonly attribute SVGAnimatedLength x2;
+  readonly attribute SVGAnimatedLength y2;
+};
 
 [Exposed=Window]
-interface SVGPolylineElement : SVGGeometryElement {};
+interface SVGPolylineElement : SVGGeometryElement {
+  readonly attribute SVGPointList points;
+  readonly attribute SVGPointList animatedPoints;
+};
 
 [Exposed=Window]
-interface SVGPolygonElement : SVGGeometryElement {};
+interface SVGPolygonElement : SVGGeometryElement {
+  readonly attribute SVGPointList points;
+  readonly attribute SVGPointList animatedPoints;
+};
 
 [Exposed=Window]
 interface SVGGElement : SVGGraphicsElement {};
@@ -176,16 +221,28 @@ interface SVGGElement : SVGGraphicsElement {};
 interface SVGDefsElement : SVGGraphicsElement {};
 
 [Exposed=Window]
-interface SVGUseElement : SVGGraphicsElement {};
+interface SVGUseElement : SVGGraphicsElement {
+  readonly attribute SVGAnimatedLength x;
+  readonly attribute SVGAnimatedLength y;
+  readonly attribute SVGAnimatedLength width;
+  readonly attribute SVGAnimatedLength height;
+  readonly attribute SVGAnimatedString href;
+};
 
 [Exposed=Window]
-interface SVGImageElement : SVGGraphicsElement {};
+interface SVGImageElement : SVGGraphicsElement {
+  readonly attribute SVGAnimatedLength x;
+  readonly attribute SVGAnimatedLength y;
+  readonly attribute SVGAnimatedLength width;
+  readonly attribute SVGAnimatedLength height;
+  readonly attribute SVGAnimatedString href;
+};
 
 [Exposed=Window]
-interface SVGTextElement : SVGGraphicsElement {};
+interface SVGTextElement : SVGTextPositioningElement {};
 
 [Exposed=Window]
-interface SVGTSpanElement : SVGGraphicsElement {};
+interface SVGTSpanElement : SVGTextPositioningElement {};
 
 [Exposed=Window]
 interface MathMLElement : Element {};
@@ -960,6 +1017,8 @@ partial interface Navigator {
 };
 
 partial interface MouseEvent {
+  readonly attribute long movementX;
+  readonly attribute long movementY;
   readonly attribute long layerX;
   readonly attribute long layerY;
   undefined initMouseEvent(DOMString typeArg, optional boolean bubblesArg = false, optional boolean cancelableArg = false, optional Window? viewArg = null, optional long detailArg = 0, optional long screenXArg = 0, optional long screenYArg = 0, optional long clientXArg = 0, optional long clientYArg = 0, optional boolean ctrlKeyArg = false, optional boolean altKeyArg = false, optional boolean shiftKeyArg = false, optional boolean metaKeyArg = false, optional short buttonArg = 0, optional EventTarget? relatedTargetArg = null);
@@ -1458,3 +1517,240 @@ interface BroadcastChannel : EventTarget {
   attribute EventHandler onmessage;
   attribute EventHandler onmessageerror;
 };
+
+// The elements of SVG 2 that this engine knows but for those that move by themselves, and
+// what their attributes are read through. Nothing here moves, so what is animated is what
+// is there.
+[Exposed=Window]
+interface SVGTextContentElement : SVGGraphicsElement {
+  long getNumberOfChars();
+  float getComputedTextLength();
+};
+
+[Exposed=Window]
+interface SVGTextPositioningElement : SVGTextContentElement {};
+
+[Exposed=Window]
+interface SVGTextPathElement : SVGTextContentElement {
+  readonly attribute SVGAnimatedString href;
+};
+
+[Exposed=Window]
+interface SVGAElement : SVGGraphicsElement {
+  readonly attribute SVGAnimatedString target;
+  readonly attribute SVGAnimatedString href;
+};
+
+[Exposed=Window]
+interface SVGSwitchElement : SVGGraphicsElement {};
+
+[Exposed=Window]
+interface SVGForeignObjectElement : SVGGraphicsElement {
+  readonly attribute SVGAnimatedLength x;
+  readonly attribute SVGAnimatedLength y;
+  readonly attribute SVGAnimatedLength width;
+  readonly attribute SVGAnimatedLength height;
+};
+
+[Exposed=Window]
+interface SVGSymbolElement : SVGGraphicsElement {
+  readonly attribute SVGAnimatedRect viewBox;
+};
+
+[Exposed=Window]
+interface SVGClipPathElement : SVGElement {};
+
+[Exposed=Window]
+interface SVGMaskElement : SVGElement {
+  readonly attribute SVGAnimatedLength x;
+  readonly attribute SVGAnimatedLength y;
+  readonly attribute SVGAnimatedLength width;
+  readonly attribute SVGAnimatedLength height;
+};
+
+[Exposed=Window]
+interface SVGPatternElement : SVGElement {
+  readonly attribute SVGAnimatedLength x;
+  readonly attribute SVGAnimatedLength y;
+  readonly attribute SVGAnimatedLength width;
+  readonly attribute SVGAnimatedLength height;
+  readonly attribute SVGAnimatedString href;
+};
+
+[Exposed=Window]
+interface SVGGradientElement : SVGElement {
+  readonly attribute SVGAnimatedString href;
+};
+
+[Exposed=Window]
+interface SVGLinearGradientElement : SVGGradientElement {
+  readonly attribute SVGAnimatedLength x1;
+  readonly attribute SVGAnimatedLength y1;
+  readonly attribute SVGAnimatedLength x2;
+  readonly attribute SVGAnimatedLength y2;
+};
+
+[Exposed=Window]
+interface SVGRadialGradientElement : SVGGradientElement {
+  readonly attribute SVGAnimatedLength cx;
+  readonly attribute SVGAnimatedLength cy;
+  readonly attribute SVGAnimatedLength r;
+  readonly attribute SVGAnimatedLength fx;
+  readonly attribute SVGAnimatedLength fy;
+  readonly attribute SVGAnimatedLength fr;
+};
+
+[Exposed=Window]
+interface SVGStopElement : SVGElement {};
+
+[Exposed=Window]
+interface SVGMarkerElement : SVGElement {};
+
+[Exposed=Window]
+interface SVGTitleElement : SVGElement {};
+
+[Exposed=Window]
+interface SVGDescElement : SVGElement {};
+
+[Exposed=Window]
+interface SVGMetadataElement : SVGElement {};
+
+[Exposed=Window]
+interface SVGStyleElement : SVGElement {};
+
+[Exposed=Window]
+interface SVGScriptElement : SVGElement {};
+
+[Exposed=Window]
+interface SVGAnimatedString {
+  attribute DOMString baseVal;
+  readonly attribute DOMString animVal;
+};
+
+[Exposed=Window]
+interface SVGAnimatedNumber {
+  attribute float baseVal;
+  readonly attribute float animVal;
+};
+
+[Exposed=Window]
+interface SVGAnimatedLength {
+  readonly attribute SVGLength baseVal;
+  readonly attribute SVGLength animVal;
+};
+
+[Exposed=Window]
+interface SVGAnimatedRect {
+  readonly attribute DOMRect? baseVal;
+  readonly attribute DOMRectReadOnly? animVal;
+};
+
+[Exposed=Window]
+interface SVGAnimatedTransformList {
+  readonly attribute SVGTransformList baseVal;
+  readonly attribute SVGTransformList animVal;
+};
+
+[Exposed=Window]
+interface SVGNumber {
+  attribute float value;
+};
+
+[Exposed=Window]
+interface SVGLength {
+  const unsigned short SVG_LENGTHTYPE_UNKNOWN = 0;
+  const unsigned short SVG_LENGTHTYPE_NUMBER = 1;
+  const unsigned short SVG_LENGTHTYPE_PERCENTAGE = 2;
+  const unsigned short SVG_LENGTHTYPE_EMS = 3;
+  const unsigned short SVG_LENGTHTYPE_EXS = 4;
+  const unsigned short SVG_LENGTHTYPE_PX = 5;
+  const unsigned short SVG_LENGTHTYPE_CM = 6;
+  const unsigned short SVG_LENGTHTYPE_MM = 7;
+  const unsigned short SVG_LENGTHTYPE_IN = 8;
+  const unsigned short SVG_LENGTHTYPE_PT = 9;
+  const unsigned short SVG_LENGTHTYPE_PC = 10;
+  readonly attribute unsigned short unitType;
+  attribute float value;
+  attribute float valueInSpecifiedUnits;
+  attribute DOMString valueAsString;
+  undefined newValueSpecifiedUnits(unsigned short unitType, float valueInSpecifiedUnits);
+  undefined convertToSpecifiedUnits(unsigned short unitType);
+};
+
+[Exposed=Window]
+interface SVGPointList {
+  readonly attribute unsigned long length;
+  readonly attribute unsigned long numberOfItems;
+  undefined clear();
+  DOMPoint initialize(DOMPoint newItem);
+  getter DOMPoint getItem(unsigned long index);
+  DOMPoint insertItemBefore(DOMPoint newItem, unsigned long index);
+  DOMPoint replaceItem(DOMPoint newItem, unsigned long index);
+  DOMPoint removeItem(unsigned long index);
+  DOMPoint appendItem(DOMPoint newItem);
+};
+
+[Exposed=Window]
+interface SVGTransform {
+  const unsigned short SVG_TRANSFORM_UNKNOWN = 0;
+  const unsigned short SVG_TRANSFORM_MATRIX = 1;
+  const unsigned short SVG_TRANSFORM_TRANSLATE = 2;
+  const unsigned short SVG_TRANSFORM_SCALE = 3;
+  const unsigned short SVG_TRANSFORM_ROTATE = 4;
+  const unsigned short SVG_TRANSFORM_SKEWX = 5;
+  const unsigned short SVG_TRANSFORM_SKEWY = 6;
+  readonly attribute unsigned short type;
+  readonly attribute DOMMatrix matrix;
+  readonly attribute float angle;
+  undefined setMatrix(DOMMatrixReadOnly matrix);
+  undefined setTranslate(float tx, float ty);
+  undefined setScale(float sx, float sy);
+  undefined setRotate(float angle, float cx, float cy);
+  undefined setSkewX(float angle);
+  undefined setSkewY(float angle);
+};
+
+[Exposed=Window]
+interface SVGTransformList {
+  readonly attribute unsigned long length;
+  readonly attribute unsigned long numberOfItems;
+  undefined clear();
+  SVGTransform initialize(SVGTransform newItem);
+  getter SVGTransform getItem(unsigned long index);
+  SVGTransform insertItemBefore(SVGTransform newItem, unsigned long index);
+  SVGTransform replaceItem(SVGTransform newItem, unsigned long index);
+  SVGTransform removeItem(unsigned long index);
+  SVGTransform appendItem(SVGTransform newItem);
+  SVGTransform createSVGTransformFromMatrix(DOMMatrixReadOnly matrix);
+  SVGTransform? consolidate();
+};
+
+// What every engine has beside `deltaX` and `deltaY`: three for one, and the other way.
+partial interface WheelEvent {
+  readonly attribute long wheelDelta;
+  readonly attribute long wheelDeltaX;
+  readonly attribute long wheelDeltaY;
+};
+
+partial dictionary MouseEventInit {
+  long movementX = 0;
+  long movementY = 0;
+};
+
+// HTML, "Web workers": the page's side of one. What a worker has around it is made of what
+// a window has (see `worker.rs`), so there is nothing of that here.
+[Exposed=Window]
+interface Worker : EventTarget {
+  [PxEngine] constructor(USVString scriptURL, optional WorkerOptions options = {});
+  undefined terminate();
+  [PxEngine] undefined postMessage(any message, optional any options);
+  attribute EventHandler onerror;
+};
+
+dictionary WorkerOptions {
+  DOMString name = "";
+  WorkerType type = "classic";
+  RequestCredentials credentials = "same-origin";
+};
+
+enum WorkerType { "classic", "module" };

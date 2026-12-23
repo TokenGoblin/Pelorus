@@ -10,7 +10,7 @@ use px_ipc::gpu::Bounded;
 use px_ipc::page::{
     CookieText, Fetch, FetchCache, FetchCredentials, FetchMode, FetchRedirect, FetchReferrer,
     FrameNo, FrameSaid, FromPage, Inside, ItemText, Keep, LongText, Need, NeedId, PageId, Placed,
-    Raw, ShortText, Store, ToPage, UrlText, Whom, Word,
+    Raw, ShortText, Store, ToPage, UrlText, Whom, Word, Work,
 };
 use px_ipc::{Channel, FrameId, IpcError, Request, Response};
 
@@ -202,11 +202,20 @@ fn act<R: std::io::Read, W: std::io::Write>(
                 covers: None,
             };
             for n in 0..600 {
+                // Among them workers of another site, and of its own without a script.
+                let inside = match n % 3 {
+                    0 => Inside::Work(Box::new(Work {
+                        url: url("https://bank.example/"),
+                        text: Some(ItemText::truncated("fetch('/')".to_string())),
+                        module: false,
+                    })),
+                    _ => Inside::Address(url("https://bank.example/")),
+                };
                 c.send(&FromPage::Frame {
                     page,
                     frame: FrameNo(n),
                     said: Box::new(FrameSaid {
-                        inside: Inside::Address(url("https://bank.example/")),
+                        inside,
                         sandbox: None,
                         policy: ShortText::truncated(String::new()),
                         name: ShortText::truncated("a".to_string()),

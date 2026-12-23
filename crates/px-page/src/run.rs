@@ -17,6 +17,7 @@ use px_script::{
     Boxed, Heartbeat, Held, Holds, Host, HostOptions, Limits, Outside, PageOptions, Sight, Stand,
     Within,
 };
+use px_websec::csp::RequestKind;
 use px_websec::names::{LANGUAGE, USER_AGENT};
 
 use crate::live::Live;
@@ -58,6 +59,7 @@ pub struct Place<'a> {
     pub base: Option<&'a String>,
     pub origin: Option<&'a String>,
     pub within: Option<&'a px_ipc::page::Within>,
+    pub is_worker: bool,
 }
 
 impl Scripts {
@@ -95,6 +97,7 @@ impl Scripts {
             charset,
             quirks: doc.quirks == px_css::engine::QuirksMode::Quirks,
             stores: live.kept.take(),
+            is_worker: place.is_worker,
         });
         opened.ok()?;
         Some(Scripts { host, lent })
@@ -638,6 +641,17 @@ impl Outside for Around {
 
     fn random(&mut self, bytes: &mut [u8]) -> bool {
         self.1.is_some_and(|fill| fill(bytes))
+    }
+
+    fn worker_at(&mut self, address: &str) -> Option<String> {
+        self.page(None, |p| {
+            let most = crate::load::MAX_SCRIPT_BYTES;
+            let found = p.res.inside(address, RequestKind::Worker, most)?;
+            Some(crate::decode::decode_html(
+                &found.body,
+                Some("text/plain; charset=utf-8"),
+            ))
+        })
     }
 
     fn cookies(&mut self) -> String {

@@ -65,6 +65,7 @@ mod storage;
 mod style;
 mod subtle;
 mod svg;
+mod svg_values;
 mod things;
 mod timing;
 mod transfer;
@@ -72,6 +73,7 @@ mod url;
 mod validity;
 mod walk;
 mod window;
+pub(crate) mod worker;
 mod xhr;
 mod xpath;
 
@@ -107,6 +109,7 @@ pub use scripts::{ScriptKind, Target, kind_of_script};
 pub use sheets::{Edit, SheetOf, SheetText};
 pub use socket::Word;
 pub use storage::Stores;
+pub use worker::{Began, Worked};
 
 /// What a member answers.
 pub(crate) type R<T> = rt::HostResult<T>;
@@ -487,6 +490,9 @@ pub trait Outside: Easel {
     /// These bytes, of this kind, can be had at an address; or no longer, with `None`.
     fn made(&mut self, address: String, what: Option<(String, Rc<[u8]>)>);
     fn random(&mut self, bytes: &mut [u8]) -> bool;
+    /// The text of a worker at an address that reaches nothing (`blob:`, `data:`), if the
+    /// page may have one there.
+    fn worker_at(&mut self, address: &str) -> Option<String>;
     fn cookies(&mut self) -> String;
     fn set_cookie(&mut self, cookie: &str);
     /// The names the browser goes by: user agent and language.
@@ -549,6 +555,12 @@ pub enum Ask {
     },
     /// Get something for a script, which waits for [`crate::Host::answered`].
     Fetch(Box<Asked>),
+    /// Begin a worker.
+    Work(Box<Worked>),
+    /// It is to end.
+    Unwork {
+        node: NodeId,
+    },
     /// Tell the other pages of the site ([`crate::Host::broadcast`]).
     Broadcast {
         name: String,
@@ -755,6 +767,10 @@ pub(crate) struct Page {
     busy: HashMap<Key, u64>,
     /// The open `BroadcastChannel`s, oldest first.
     channels: Vec<Key>,
+    /// Its workers, by the elements that stand for them.
+    workers: HashMap<NodeId, Key>,
+    /// What it is itself, when it is a worker.
+    work: Option<worker::Work>,
     /// What has been said on them and was not told yet, and to which.
     broadcast: std::collections::VecDeque<(Key, Rc<[u8]>)>,
     /// Those that had, oldest first.
@@ -790,6 +806,8 @@ pub struct PageOptions {
     pub quirks: bool,
     /// What the site's scripts have kept; `None` for a page of no site.
     pub stores: Option<Stores>,
+    /// It is a worker: a page without a document.
+    pub is_worker: bool,
 }
 
 impl Page {
@@ -867,6 +885,8 @@ impl Page {
             json: (0, 0),
             busy: HashMap::new(),
             channels: Vec::new(),
+            workers: HashMap::new(),
+            work: o.is_worker.then(worker::Work::default),
             broadcast: std::collections::VecDeque::new(),
             rested: std::collections::VecDeque::new(),
             now_ms,
@@ -1056,7 +1076,8 @@ impl ScriptHost for Page {
                 | Thing::Playing(_)
                 | Thing::Feed(_)
                 | Thing::Socket(_)
-                | Thing::Broadcast(_),
+                | Thing::Broadcast(_)
+                | Thing::Worker(_),
             ) => self.events.forget((index, g)),
             Some(Thing::Css(part)) => self.let_go_of_part(part),
             _ => {}
@@ -3152,6 +3173,25 @@ impl ScriptHost for Page {
         name: String,
     ) -> JsResult<H<host::BroadcastChannel>> {
         broadcast::construct(ctx, page, name)
+    }
+
+    fn worker_construct(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        address: String,
+        options: host::WorkerOptions,
+    ) -> JsResult<H<host::Worker>> {
+        worker::construct(ctx, page, &address, options)
+    }
+
+    fn worker_postmessage(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::Worker>,
+        message: JsValue,
+        options: JsValue,
+    ) -> JsResult<()> {
+        worker::post(ctx, page, this, &message, &options)
     }
 
     fn broadcastchannel_postmessage(

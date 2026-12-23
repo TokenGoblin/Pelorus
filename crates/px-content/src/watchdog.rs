@@ -39,6 +39,11 @@ use px_script::watch::Beat;
 /// it (`ScriptRequest::WatchdogMillis`), and a release build has no such knob.
 pub const WATCHDOG_LIMIT: Duration = Duration::from_secs(10);
 
+/// How many times as long a worker may take. It has a process of its own, and a page goes on
+/// without it. But one that never ends is not to take a processor for as long as its page
+/// is open.
+const PATIENCE: u32 = 12;
+
 /// The limit in force, shared between the thread that reads it and the testing
 /// knob that may change it. Milliseconds.
 pub type SharedLimit = Arc<AtomicU64>;
@@ -73,6 +78,7 @@ impl Tracker {
             last: Beat {
                 count: 0,
                 active: false,
+                busy: false,
             },
             since: now,
         }
@@ -91,6 +97,11 @@ impl Tracker {
             self.since = now;
             return Verdict::Fine;
         }
+        let limit = if beat.busy {
+            limit.saturating_mul(PATIENCE)
+        } else {
+            limit
+        };
         if now.saturating_sub(self.since) >= limit {
             Verdict::Stalled
         } else {
@@ -149,6 +160,7 @@ mod tests {
         Beat {
             count,
             active: true,
+            busy: false,
         }
     }
 
@@ -156,6 +168,7 @@ mod tests {
         Beat {
             count,
             active: false,
+            busy: false,
         }
     }
 
@@ -185,6 +198,18 @@ mod tests {
         assert_eq!(t.observe(ms(99), running(1), LIMIT), Verdict::Fine);
         assert_eq!(t.observe(ms(100), running(1), LIMIT), Verdict::Stalled);
         assert_eq!(t.observe(ms(500), running(1), LIMIT), Verdict::Stalled);
+    }
+
+    #[test]
+    fn script_limits_watchdog_a_worker_has_longer_but_not_for_ever() {
+        let mut t = Tracker::new(ms(0));
+        let at_work = Beat {
+            busy: true,
+            ..running(1)
+        };
+        assert_eq!(t.observe(ms(0), at_work, LIMIT), Verdict::Fine);
+        assert_eq!(t.observe(ms(1199), at_work, LIMIT), Verdict::Fine);
+        assert_eq!(t.observe(ms(1200), at_work, LIMIT), Verdict::Stalled);
     }
 
     #[test]

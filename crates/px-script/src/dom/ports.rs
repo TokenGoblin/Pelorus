@@ -145,6 +145,25 @@ fn tell_soon(ctx: &mut Context, page: &Rc<RefCell<Page>>, at: Key) {
     });
 }
 
+/// What `postMessage` is to give away.
+pub(super) fn given_away(ctx: &mut Context, options: &JsValue) -> JsResult<Vec<JsValue>> {
+    // A list of what to give away, or a dictionary that has one.
+    let Some(o) = options.as_object() else {
+        return Ok(Vec::new());
+    };
+    let iterator = boa_engine::JsSymbol::iterator();
+    let list = if o.get(iterator, ctx)?.is_null_or_undefined() {
+        boa::member(ctx, options, "transfer")?
+    } else {
+        options.clone()
+    };
+    if list.is_undefined() {
+        Ok(Vec::new())
+    } else {
+        boa::iterate(ctx, &list)
+    }
+}
+
 /// `port.postMessage`.
 pub(super) fn post(
     ctx: &mut Context,
@@ -153,23 +172,7 @@ pub(super) fn post(
     value: &JsValue,
     options: &JsValue,
 ) -> JsResult<()> {
-    // A list of what to give away, or a dictionary that has one.
-    let transfer = match options.as_object() {
-        None => Vec::new(),
-        Some(o) => {
-            let iterator = boa_engine::JsSymbol::iterator();
-            let list = if o.get(iterator, ctx)?.is_null_or_undefined() {
-                boa::member(ctx, options, "transfer")?
-            } else {
-                options.clone()
-            };
-            if list.is_undefined() {
-                Vec::new()
-            } else {
-                boa::iterate(ctx, &list)?
-            }
-        }
-    };
+    let transfer = given_away(ctx, options)?;
     let itself = boa::wrap::<Page, MessagePort>(ctx, "MessagePort", from_key(from))?;
     if transfer.contains(&itself) {
         return Err(clone::cannot(ctx, "a port cannot be sent through itself"));

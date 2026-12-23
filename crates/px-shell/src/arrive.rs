@@ -8,7 +8,7 @@
 use std::path::{Component, Path};
 use std::sync::Arc;
 
-use px_ipc::page::{Base, Home, Need, Opening, Shown, TitleText, UrlText};
+use px_ipc::page::{Base, Home, Need, Opening, Shown, TitleText, UrlText, Work};
 use px_net::browse::{
     MAX_FONT_BYTES, MAX_IMAGE_BYTES, MAX_SCRIPT_BYTES, MAX_STYLESHEET_BYTES, Source,
 };
@@ -118,6 +118,22 @@ impl Arrived {
         Arrived {
             from: Some(source),
             written: true,
+            ..page
+        }
+    }
+
+    /// The worker of a page, which is `source`. It has a process of its own.
+    #[must_use]
+    pub fn work(source: Arc<Source>, work: &Work) -> Arrived {
+        let text = work.text.as_ref().map(|t| t.as_str());
+        let url = Some(work.url.as_str().to_owned());
+        let mut page = Arrived::written(source, url, text.unwrap_or_default());
+        page.opening.shown = Shown::Work {
+            module: work.module,
+            here: text.is_some(),
+        };
+        Arrived {
+            site: "work".to_owned(),
             ..page
         }
     }

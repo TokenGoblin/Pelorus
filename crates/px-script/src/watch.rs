@@ -28,6 +28,8 @@ pub struct Beat {
     pub count: u64,
     /// Whether the script thread is inside script now.
     pub active: bool,
+    /// Whether what runs is there to be busy, and keeps nobody waiting: a worker.
+    pub busy: bool,
 }
 
 /// Written by the script thread, read by the watchdog.
@@ -35,6 +37,7 @@ pub struct Beat {
 pub struct Heartbeat {
     count: AtomicU64,
     active: AtomicBool,
+    busy: AtomicBool,
 }
 
 impl Heartbeat {
@@ -46,6 +49,11 @@ impl Heartbeat {
     /// A boundary passed.
     pub fn beat(&self) {
         self.count.fetch_add(1, Ordering::SeqCst);
+    }
+
+    /// What runs from here on is a worker's.
+    pub fn is_for_work(&self) {
+        self.busy.store(true, Ordering::SeqCst);
     }
 
     /// Script is about to run. Counts as a beat. Dropping the guard marks the
@@ -62,7 +70,12 @@ impl Heartbeat {
         // active with a stale count at worst, and the next sample corrects it.
         let active = self.active.load(Ordering::SeqCst);
         let count = self.count.load(Ordering::SeqCst);
-        Beat { count, active }
+        let busy = self.busy.load(Ordering::SeqCst);
+        Beat {
+            count,
+            active,
+            busy,
+        }
     }
 }
 
@@ -88,7 +101,8 @@ mod tests {
             h.snapshot(),
             Beat {
                 count: 0,
-                active: false
+                active: false,
+                busy: false
             }
         );
     }

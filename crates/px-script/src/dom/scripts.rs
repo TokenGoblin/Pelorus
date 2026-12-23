@@ -205,7 +205,13 @@ impl Host {
         let bare = boa_engine::js_string!("performance");
         let gone = global.delete_property_or_throw(bare, &mut self.context);
         gone.map_err(to_error)?;
+        let before = global.own_property_keys(&mut self.context);
         boa::install(&mut self.context, Rc::clone(&page)).map_err(to_error)?;
+        if page.borrow().work.is_some() {
+            self.heartbeat().is_for_work();
+            let before = before.map_err(to_error)?;
+            super::worker::have_its_own(&mut self.context, &before).map_err(to_error)?;
+        }
         super::intl::install(&mut self.context, &page).map_err(to_error)?;
         // Before a script can put others in their place.
         let ctx = &mut self.context;
@@ -546,6 +552,14 @@ impl Host {
     /// Give the page a message from another, whose origin is `origin`.
     pub fn posted(&mut self, by: Whom, origin: &str, data: &[u8]) {
         let origin = origin.to_owned();
+        if let Some(from) = self.page().and_then(|p| p.borrow().worker_that(by)) {
+            self.task((), |ctx, page| super::worker::said(ctx, page, from, data));
+            return;
+        }
+        // What is around a worker says what it is first, as the worker does.
+        let work = self.page().is_some_and(|p| p.borrow().work.is_some());
+        let data = data.get(usize::from(work)..).unwrap_or_default();
+        let origin = if work { String::new() } else { origin };
         let items = px_websec::parcel::from_bytes(data);
         self.task((), move |ctx, page| {
             let value = match &items {
@@ -663,7 +677,9 @@ impl Page {
         by: Whom,
     ) -> Key {
         members.push(("origin", rt::ScriptValue::String(origin)));
-        members.push(("source", self.sender(by)));
+        if self.work.is_none() {
+            members.push(("source", self.sender(by)));
+        }
         let kind = "message".to_owned();
         let mut e = events::Event::new("MessageEvent", kind, members, (self.now_ms)());
         e.trusted = true;

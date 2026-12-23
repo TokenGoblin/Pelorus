@@ -14,6 +14,7 @@ pub mod fragment;
 pub mod geom;
 pub mod grid;
 pub mod inline;
+mod multicol;
 mod pass;
 pub mod prose;
 mod quick;

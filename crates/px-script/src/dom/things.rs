@@ -65,6 +65,8 @@ pub(crate) enum Thing {
     Sizing(Box<super::sight::Sizing>),
     Sized(Box<super::sight::Measured>),
     Extent(f64, f64),
+    /// What an attribute of a drawing is read and written through.
+    Svg(Box<super::svg_values::Value>),
     Channel([Key; 2]),
     Port(super::ports::Port),
     /// Until when one that waited for the page to be idle may go on.
@@ -92,6 +94,8 @@ pub(crate) enum Thing {
     Socket(Box<super::socket::Socket>),
     /// A `BroadcastChannel`, by its name.
     Broadcast(String),
+    /// A `Worker`, by the element that stands for it.
+    Worker(NodeId),
     /// The other side of one, which is there for as long as it is.
     Upload,
     Reader(Box<super::blob::Reader>),
@@ -141,6 +145,7 @@ impl Thing {
             Thing::Feed(_) => "EventSource",
             Thing::Socket(_) => "WebSocket",
             Thing::Broadcast(_) => "BroadcastChannel",
+            Thing::Worker(_) => "Worker",
             Thing::Effect(_) => "KeyframeEffect",
             Thing::Timed(t) => t.interface(),
             Thing::Attr { .. } => "Attr",

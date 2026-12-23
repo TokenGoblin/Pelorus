@@ -234,6 +234,13 @@ pub enum Shown {
     Text,
     /// A picture and nothing else.
     Picture,
+    /// Nothing: it is the script of a worker, which runs with no document.
+    Work {
+        /// It is a module.
+        module: bool,
+        /// The bytes are it. Otherwise it is to be fetched from where the page is.
+        here: bool,
+    },
 }
 
 /// What references in a document are relative to, and who is asked for them.
@@ -311,6 +318,19 @@ pub enum Inside {
     Address(UrlText),
     /// This page, relative to what the page around it is (`srcdoc`).
     Written(LongText),
+    /// A worker, which nobody sees.
+    Work(Box<Work>),
+}
+
+/// A worker that a page wants.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct Work {
+    /// Where its script is, which is of the page's own origin.
+    pub url: UrlText,
+    /// The script, when the page has it already; it is then relative to `url`.
+    pub text: Option<ItemText>,
+    /// It is a module.
+    pub module: bool,
 }
 
 /// A frame, as the markup has it.
@@ -799,6 +819,8 @@ pub enum ReadAs {
     Module,
     /// A module that is data. The same holds, but that it is JSON.
     Json,
+    /// The script of a worker. Its server has to call it a script.
+    Work,
 }
 
 /// What a page may need.

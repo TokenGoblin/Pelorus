@@ -1260,6 +1260,8 @@ dictionary StructuredSerializeOptions {
   sequence<object> transfer = [];
 };
 
+Worker includes MessageEventTarget;
+
 interface mixin NavigatorConcurrentHardware {
   readonly attribute unsigned long long hardwareConcurrency;
 };

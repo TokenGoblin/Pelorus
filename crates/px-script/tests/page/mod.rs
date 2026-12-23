@@ -158,6 +158,10 @@ fn steps(o: &Outline) -> String {
 }
 
 impl Outside for Around {
+    fn worker_at(&mut self, _: &str) -> Option<String> {
+        None
+    }
+
     fn select(&mut self, root: NodeId, selector: &str, first: bool) -> Option<Vec<NodeId>> {
         if selector.is_empty() || selector.contains(['[', '!']) {
             return None;
@@ -333,6 +337,7 @@ impl Page {
             drawn: Rc::clone(&drawn),
         };
         host.open(PageOptions {
+            is_worker: false,
             arena: Rc::clone(&arena),
             outside: Box::new(outside),
             address: "https://example.com/dir/page?q=1#top".to_owned(),

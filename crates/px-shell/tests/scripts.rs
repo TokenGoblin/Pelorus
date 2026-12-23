@@ -1913,3 +1913,85 @@ fn a_page_talks_with_its_server() {
          over1006false"
     );
 }
+
+/// A worker does its work beside the page: with a script of its own, with others that it
+/// takes in, with one that the page wrote, and as a module.
+#[test]
+fn a_page_has_work_done_beside_it() {
+    let mut w = open(
+        &[
+            (
+                "/",
+                "",
+                "<script>\
+                 var log = [], show = function (x) { log.push(x); document.title = log.join(' ') };\
+                 var a = new Worker('/w.js', { name: 'adds' });\
+                 a.onmessage = function (e) { show(e.data.said || e.data);\
+                   if (e.data == 'last') { a.terminate(); a.postMessage(9); two() } };\
+                 a.postMessage([1, 2, 3]); a.postMessage(new Uint8Array([4, 5]));\
+                 function two() {\
+                   var u = URL.createObjectURL(new Blob([\"importScripts('http://site.test/lib.js');\
+                     onmessage = e => { postMessage(twice(e.data)); close() }\"]));\
+                   var b = new Worker(u); URL.revokeObjectURL(u); b.postMessage(21);\
+                   b.addEventListener('message', function (e) { show(e.data); three() }) }\
+                 function three() {\
+                   var c = new Worker('/m.js', { type: 'module' });\
+                   c.onmessage = function (e) { show(e.data); four() } }\
+                 function four() {\
+                   var d = new Worker('/bad.js');\
+                   d.onerror = function (e) { show(e.message);\
+                     var no = new Worker('/none');\
+                     no.onerror = function (e) { show(e.constructor.name);\
+                       try { new Worker('http://other.test/w.js') } catch (e) { show(e.name) } } } }\
+                 </script>",
+            ),
+            (
+                "/w.js",
+                "Content-Type: text/javascript\r\n",
+                "importScripts('/lib.js', 'more.js');\
+                 let kinds = [typeof window, typeof document, typeof HTMLElement, \
+                   typeof localStorage, typeof fetch, typeof setTimeout, name, more, \
+                   self instanceof WorkerGlobalScope, String(self), location.pathname];\
+                 postMessage({ said: kinds.join() });\
+                 let n = 0;\
+                 self.onmessage = e => { let sum = 0; for (let x of e.data) sum += x;\
+                   postMessage(e.data.constructor.name + twice(sum)); if (++n == 2) postMessage('last') }",
+            ),
+            (
+                "/lib.js",
+                "Content-Type: text/javascript\r\n",
+                "function twice(n) { return n * 2 }",
+            ),
+            (
+                "/more.js",
+                "Content-Type: text/javascript\r\n",
+                "var more = twice(4)",
+            ),
+            (
+                "/m.js",
+                "Content-Type: text/javascript\r\n",
+                "import { b } from './dep.js'; \
+                 let r = await fetch('/data'); postMessage(b + await r.text() + typeof importScripts)",
+            ),
+            (
+                "/dep.js",
+                "Content-Type: text/javascript\r\n",
+                "export let b = 'dep'",
+            ),
+            ("/data", "Content-Type: text/plain\r\n", "data"),
+            (
+                "/bad.js",
+                "Content-Type: text/javascript\r\n",
+                "setTimeout(() => { throw new TypeError('oh') }, 1)",
+            ),
+        ],
+        "/",
+    );
+    w.settle();
+    assert_eq!(
+        w.title(),
+        "undefined,undefined,undefined,undefined,function,function,adds,8,true,\
+         [object DedicatedWorkerGlobalScope],/w.js Array12 Uint8Array18 last 42 depdatafunction \
+         Uncaught TypeError: oh Event SecurityError"
+    );
+}

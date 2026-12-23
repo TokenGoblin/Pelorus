@@ -17,7 +17,6 @@ use std::time::{Duration, Instant};
 #[cfg(test)]
 mod h {
     use std::os::unix::net::UnixStream;
-    use std::path::Path;
     use std::process::{Child, Command, Stdio};
     use std::sync::atomic::{AtomicU32, Ordering};
     use std::time::{Duration, Instant};
@@ -55,7 +54,8 @@ mod h {
         let server = Server { child, number };
         let sock = format!("/tmp/.X11-unix/X{number}");
         let t = Instant::now();
-        while !Path::new(&sock).exists() {
+        // Its socket is there a moment before it listens.
+        while UnixStream::connect(&sock).is_err() {
             if t.elapsed() > Duration::from_secs(10) {
                 return None;
             }

@@ -40,6 +40,8 @@ pub(crate) struct Acts {
     last: Option<(P, Instant, u32)>,
     /// A script answered for the last key, so the text that comes of it goes nowhere.
     quiet: bool,
+    /// Where the page was last told that the pointer is.
+    told_at: Option<(f64, f64)>,
     scroll: Positions,
 }
 
@@ -206,6 +208,9 @@ impl View {
                 None => return,
             },
         };
+        if self.load.hears_later(data) {
+            return;
+        }
         self.with_scripts(|h| h.posted(by, of, data));
     }
 
@@ -235,6 +240,15 @@ impl View {
     fn do_what(&mut self, ask: Ask) {
         let page = self.id;
         let to = |address: String| UrlText::new(address).ok();
+        if self.load.is_work()
+            && matches!(
+                ask,
+                Ask::Go { .. } | Ask::Reload | Ask::Travel(_) | Ask::Rewrite
+            )
+        {
+            // A worker is where it is.
+            return;
+        }
         match ask {
             Ask::Script {
                 node,
@@ -324,6 +338,8 @@ impl View {
                     });
                 }
             }
+            Ask::Work(worked) => self.begin_work(*worked),
+            Ask::Unwork { node } => self.end_work(node),
             Ask::Broadcast { name, data } => {
                 if let (Ok(name), Ok(data)) = (ShortText::new(name), Raw::new(data)) {
                     self.out.push(FromPage::Broadcast { page, name, data });
@@ -622,7 +638,10 @@ impl View {
             Pointer::Move => "move",
             Pointer::Down => "down",
             Pointer::Up => "up",
-            Pointer::Leave => return true,
+            Pointer::Leave => {
+                self.acts.told_at = None;
+                return true;
+            }
         };
         let pressed = kind == Pointer::Down || kind == Pointer::Move && self.acts.down.is_some();
         let mut times = 0;
@@ -648,11 +667,20 @@ impl View {
                 "mouse"
             };
             let e = Fired::of(interface, &format!("{name}{what}"));
-            let e = self.mouse(e, point, mods, pressed);
-            let e = e.with("detail", Member::Number(f64::from(times)));
+            let mut e = self.mouse(e, point, mods, pressed);
+            e = e.with("detail", Member::Number(f64::from(times)));
+            if kind == Pointer::Move
+                && let Some(was) = self.acts.told_at
+            {
+                let now = self.in_page(point);
+                e = e
+                    .with("movementX", Member::Number(now.0 - was.0))
+                    .with("movementY", Member::Number(now.1 - was.1));
+            }
             // Only the mouse event's answer counts.
             left = self.with_scripts(|h| h.fire(Target::Node(node), &e)) != Some(false);
         }
+        self.acts.told_at = Some(self.in_page(point));
         left || kind != Pointer::Down
     }
 

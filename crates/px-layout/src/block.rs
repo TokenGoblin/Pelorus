@@ -43,8 +43,10 @@ use style::properties::ComputedValues;
 use crate::fragment::{Fragment, FragmentId, FragmentKind, FragmentTree};
 use crate::geom::{LogicalEdges, LogicalSize, au};
 use crate::grid;
+use crate::multicol::{Columns, Part, Sort};
 use crate::quick::Map;
 use crate::relay::{Had, Natural, Relay, Stated, Who};
+use px_css::lacking::Break;
 
 mod graft;
 
@@ -289,6 +291,8 @@ struct Tables {
     /// inline-block but takes no room, hanging left of the line start by its
     /// own width.
     outside_marker: Vec<bool>,
+    /// Whether what is in it may be cut, as it is in columns.
+    in_columns: Vec<bool>,
 }
 
 impl Tables {
@@ -320,6 +324,7 @@ impl Tables {
             edges: vec![Edges::ZERO],
             atomic: vec![None],
             outside_marker: vec![false],
+            in_columns: vec![false],
         }
     }
 
@@ -346,6 +351,7 @@ impl Tables {
         self.edges.reserve(rows);
         self.atomic.reserve(rows);
         self.outside_marker.reserve(rows);
+        self.in_columns.reserve(rows);
     }
 
     /// Extend every table so that `index` is addressable in all of them.
@@ -372,6 +378,7 @@ impl Tables {
             self.edges.push(Edges::ZERO);
             self.atomic.push(None);
             self.outside_marker.push(false);
+            self.in_columns.push(false);
         }
     }
 
@@ -419,6 +426,7 @@ impl Tables {
         copy(&mut self.edges, &from.edges, was, now);
         copy(&mut self.atomic, &from.atomic, was, now);
         copy(&mut self.outside_marker, &from.outside_marker, was, now);
+        copy(&mut self.in_columns, &from.in_columns, was, now);
     }
 }
 
@@ -721,6 +729,9 @@ fn lay_out(
     // Tables between their `Children` and `Exit` visits, and the sizes their
     // cells are forced to (CSS 2.1 chapter 17; see `crate::table`).
     let mut tstate = crate::table::State::new();
+    // Boxes whose content is in columns, until their `Exit`.
+    let mut multicol: std::collections::BTreeMap<usize, Columns> =
+        std::collections::BTreeMap::new();
     // Content of anonymous table cells, by fragment index: it is not any one
     // element's children, so `Children` takes it from here.
     let mut anon_items: std::collections::BTreeMap<usize, Vec<Content>> =
@@ -827,6 +838,15 @@ fn lay_out(
                     // its inline size and margins before the item was visited.
                     let grid_item = grids.get(&parent.index()).and_then(|g| g.item_inline(slot));
                     let containing = grid_item.map_or(containing, |g| g.containing);
+                    // What goes across the columns is as wide as all of them.
+                    let across = goes_across(&style) && multicol.contains_key(&parent.index());
+                    let containing = if across && !absolute {
+                        let around = tables.edges.get(parent.index()).map(|e| e.padding);
+                        let wide = tables.padding_box_inline.get(parent.index()).copied();
+                        wide.unwrap_or(containing) - around.map_or(Au(0), |p| p.inline_sum())
+                    } else {
+                        containing
+                    };
                     let mut resolved = resolve_edges(&style, containing);
                     if anon_table {
                         resolved = Edges::ZERO;
@@ -1027,6 +1047,14 @@ fn lay_out(
 
                     tables.grow_to(fragment.index());
                     tables.inline_sizes[fragment.index()] = content_inline;
+                    let columns = (table_plan.is_none() && replaced_size.is_none())
+                        .then(|| Columns::of(&style, content_inline))
+                        .flatten()
+                        .filter(|_| is_flow(&style));
+                    if let Some(c) = columns {
+                        tables.inline_sizes[fragment.index()] = c.width;
+                        multicol.insert(fragment.index(), c);
+                    }
                     tables.float_sides[fragment.index()] = side;
                     tables.outside_marker[fragment.index()] =
                         px_css::generated::is_outside_marker(arena, node);
@@ -1097,7 +1125,13 @@ fn lay_out(
                             && establishes_formatting_context(&style))
                         || inline_block
                         || flex.is_item(node)
-                        || grid_item.is_some();
+                        || grid_item.is_some()
+                        || across
+                        || columns.is_some();
+                    let columned = tables.in_columns.get(parent.index()).copied() == Some(true);
+                    // What is in one of its own is never cut.
+                    tables.in_columns[fragment.index()] = columns.is_some()
+                        || columned && !tables.formatting_context_roots[fragment.index()];
                     // A flex item's block size is the flex algorithm's to decide.
                     tables.outer_basis[fragment.index()] = basis;
                     if basis.is_none()
@@ -1195,6 +1229,7 @@ fn lay_out(
                             bounds: tables.block_bounds[fragment.index()],
                             edges: tables.edges[fragment.index()],
                             root: tables.formatting_context_roots[fragment.index()],
+                            columned,
                             item: flex.is_item(node),
                             clamp: clamp_of(dom, arena, node, &style),
                             around: [around(blocks.absolute), around(blocks.fixed)],
@@ -2121,6 +2156,14 @@ fn lay_out(
                         .get(fragment.index())
                         .copied()
                         .unwrap_or(None);
+                    if let Some(c) = multicol.remove(&fragment.index()) {
+                        let start = content_block_start;
+                        let end = start + cursor.max(floats.lowest_edge(None));
+                        let most = specified.map(|h| bounds.clamp(h)).or(bounds.max);
+                        let part = |tree: &FragmentTree, f| part_of(dom, &tables, tree, f);
+                        cursor = c.fill(&mut tree, &kids, (start, end), most, &part) - start;
+                        floats = crate::float::FloatContext::new();
+                    }
                     // §10.6.7: a box that establishes a block formatting context
                     // and has `height: auto` stretches to contain its own floats.
                     // A box that does *not* establish one leaves them to overflow,
@@ -4075,6 +4118,9 @@ fn intrinsic_walk(
                     let (_, max) = crate::inline::run_intrinsic(&run, style, &|n| size(n).max);
                     frame.add(min, max);
                 }
+                if let Some(style) = computed_style(dom, node).filter(|s| is_flow(s)) {
+                    frame.max = Columns::around(&style, frame.max);
+                }
                 let value = Intrinsic {
                     min: frame.min + frame.surround,
                     max: frame.max + frame.surround,
@@ -4298,6 +4344,61 @@ pub(crate) fn is_block_level(style: &ComputedValues) -> bool {
                 | DisplayInside::Grid
                 | DisplayInside::Table
         ))
+}
+
+/// Whether what is in a box stands below each other or in lines, and so may be in columns.
+fn is_flow(style: &ComputedValues) -> bool {
+    use style::values::specified::box_::DisplayInside;
+    let inside = style.clone_display().inside();
+    matches!(inside, DisplayInside::Flow | DisplayInside::FlowRoot)
+}
+
+/// `column-span: all`.
+fn goes_across(style: &ComputedValues) -> bool {
+    use style::computed_values::column_span::T as ColumnSpan;
+    style.clone_column_span() == ColumnSpan::All
+        && float_side(style).is_none()
+        && !is_absolutely_positioned(style)
+}
+
+/// How a box in columns may be cut.
+fn part_of(
+    dom: px_css::view::Dom<'_>,
+    tables: &Tables,
+    tree: &FragmentTree,
+    fragment: FragmentId,
+) -> Part {
+    let i = fragment.index();
+    let has = |list: &Vec<bool>| list.get(i).copied().unwrap_or(false);
+    let beside = has(&tables.outside_marker)
+        || tables.absolute.get(i).is_some_and(Option::is_some)
+        || tables.float_sides.get(i).is_some_and(Option::is_some);
+    let mut part = Part {
+        sort: if beside { Sort::Beside } else { Sort::Whole },
+        before: Break::Auto,
+        after: Break::Auto,
+    };
+    let Some(f) = tree.get(fragment).filter(|_| !beside) else {
+        return part;
+    };
+    if f.kind == FragmentKind::AnonymousBlock {
+        part.sort = Sort::Loose;
+    }
+    let Some(style) = f.node.and_then(|n| computed_style(dom, n)) else {
+        return part;
+    };
+    (part.before, part.after) = px_css::lacking::breaks(&style);
+    let surround = tables.edges.get(i).map_or(Au(0), Edges::block_surround);
+    let whole = has(&tables.formatting_context_roots)
+        || surround != Au(0)
+        || px_css::lacking::stays_whole(&style)
+        || px_css::paint::is_decorated(&style);
+    if goes_across(&style) {
+        part.sort = Sort::Across;
+    } else if !whole {
+        part.sort = Sort::Loose;
+    }
+    part
 }
 
 /// Whether this box establishes a block formatting context (§9.4.1).

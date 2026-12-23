@@ -209,7 +209,7 @@ impl Page {
     }
 
     /// The attribute script means by a name: in small letters on an HTML element.
-    fn find_attribute(&self, id: NodeId, qualified: &str) -> Option<QualName> {
+    pub(super) fn find_attribute(&self, id: NodeId, qualified: &str) -> Option<QualName> {
         let name = self.asked_name(id, qualified);
         let names = self.attribute_names_of(id);
         names.into_iter().find(|n| px_dom::qualified(n) == name)

@@ -411,6 +411,28 @@ pub(super) fn begin(
     Ok(u32::try_from(roots.len() - 1).ok())
 }
 
+/// Begin with a module that is from `at` and here.
+pub(super) fn begin_text(
+    ctx: &mut Context,
+    page: &Rc<RefCell<Page>>,
+    text: &str,
+    at: &str,
+) -> JsResult<u32> {
+    let shared = shared_of(page)?;
+    let how = How {
+        nonce: None,
+        cookies: false,
+        parsed: false,
+    };
+    let start = match read(ctx, page, &shared.modules, text, Some(at), &how) {
+        Ok((module, imports)) => Start::Here { module, imports },
+        Err(e) => Start::Bad(e.into()),
+    };
+    let mut roots = shared.modules.roots.borrow_mut();
+    roots.push(Root { start });
+    Ok(u32::try_from(roots.len() - 1).unwrap_or(u32::MAX))
+}
+
 /// A module that was asked for is here, from `at`, or cannot be had.
 pub(super) fn came(
     ctx: &mut Context,
