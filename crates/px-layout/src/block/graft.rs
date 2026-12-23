@@ -60,6 +60,8 @@ pub(super) struct Entry {
     pub(super) bounds: Bounds,
     pub(super) edges: Edges,
     pub(super) root: bool,
+    /// It is in columns, which may cut it anywhere.
+    pub(super) columned: bool,
     /// Its height is for the flex container around it to say.
     pub(super) item: bool,
     pub(super) clamp: Option<usize>,
@@ -415,6 +417,9 @@ impl<'a> Past<'a> {
         let Before {
             memo, tree: old, ..
         } = self.before;
+        if entry.columned {
+            return false;
+        }
         let Some(was) = self.was(node) else {
             return false;
         };

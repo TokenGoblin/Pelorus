@@ -1944,7 +1944,10 @@ that sites miss most first:
   shows what they were rewritten to.
 - `scrollbar-width` says `thin` is `auto`, and that the page itself has no scrollbar is not
   heeded: the reader would not know that there is more.
-- `columns`, `subgrid` and anchors are not read, and `text-wrap: balance` is `wrap`.
+- `subgrid` and anchors are not read, and `text-wrap: balance` is `wrap`.
+- Columns (px-layout `multicol`): a box with a border, a background or room around what is in
+  it is never cut, `column-rule` is not drawn, `column-fill` and `orphans`/`widows` are not
+  read, and `column-span: all` only counts for a child of the box with the columns.
 
 ## Turned boxes (px-layout `turn`, px-paint `turned`)
 

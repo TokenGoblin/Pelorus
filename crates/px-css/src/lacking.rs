@@ -37,7 +37,12 @@ const TEXT_FILL: &str = "-webkit-text-fill-color";
 const BARS: &str = "scrollbar-width";
 const ACCENT: &str = "accent-color";
 
-const ALL: [Lacking; 15] = [
+const INSIDE: &str = "break-inside";
+
+const ALL: [Lacking; 18] = [
+    any(INSIDE, false, "auto"),
+    any("break-before", false, "auto"),
+    any("break-after", false, "auto"),
     any(BOX_ORIENT, false, "horizontal"),
     any(LINE_CLAMP, false, "none"),
     any(TEXT_FILL, true, "currentcolor"),
@@ -109,7 +114,13 @@ const VALUES: [(&str, &str, &str); 14] = [
 ];
 
 /// Names from before a property had one of its own.
-const OLD_NAMES: [(&str, &str); 2] = [
+const OLD_NAMES: [(&str, &str); 8] = [
+    ("-webkit-columns", "columns"),
+    ("-webkit-column-count", "column-count"),
+    ("-webkit-column-width", "column-width"),
+    ("-webkit-column-gap", "column-gap"),
+    ("-webkit-column-break-inside", "break-inside"),
+    ("page-break-inside", "break-inside"),
     ("-webkit-backdrop-filter", "backdrop-filter"),
     ("-moz-tab-size", "tab-size"),
 ];
@@ -585,7 +596,7 @@ pub(crate) fn readable(css: &str) -> Cow<'_, str> {
                 let name = format!("{MARK}{}", name.to_ascii_lowercase());
                 to.put(at, end, &name);
             } else if let Some(now) = OLD_NAMES.iter().find(|o| o.0.eq_ignore_ascii_case(name)) {
-                to.put(at, end, now.1);
+                to.put(at, end, &name_of(now.1));
             } else if let Some((now, until)) = value_at(css, name, colon + 1) {
                 to.put(at, until, &now);
                 at = until;
@@ -834,6 +845,34 @@ pub fn line_clamp(style: &ComputedValues) -> Option<usize> {
     let boxed = style.clone_display().inside() == DisplayInside::FlowRoot;
     let vertical = value(style, BOX_ORIENT)?.eq_ignore_ascii_case("vertical");
     (lines > 0 && boxed && vertical).then_some(lines)
+}
+
+/// Whether columns may end at a place.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Break {
+    Auto,
+    /// Not if it can be helped.
+    Avoid,
+    /// One does.
+    Always,
+}
+
+/// `break-before` and `break-after`, as far as they are about columns.
+#[must_use]
+pub fn breaks(style: &ComputedValues) -> (Break, Break) {
+    let read = |name| match value(style, name).as_deref() {
+        Some("avoid" | "avoid-column") => Break::Avoid,
+        Some("column" | "always" | "all") => Break::Always,
+        _ => Break::Auto,
+    };
+    (read("break-before"), read("break-after"))
+}
+
+/// `break-inside`: whether a box is to be in one column.
+#[must_use]
+pub fn stays_whole(style: &ComputedValues) -> bool {
+    let said = value(style, INSIDE);
+    matches!(said.as_deref(), Some("avoid" | "avoid-column"))
 }
 
 /// `-webkit-text-fill-color` where it is another than `color` (Compatibility Standard).

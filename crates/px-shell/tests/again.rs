@@ -44,7 +44,8 @@ const PAGE: &str = "<!doctype html><title>-</title><style>\
      .first::first-letter { font-size: 2em } .roomy { flex: 0 0 60%; min-width: 0 }\
      .is:hover, .is:not(.big):nth-last-child(2) { padding: 3px } ul > li ~ li { top: 1px }\
      .big .big, .grid > .big ~ .line { letter-spacing: 1px } :root { --w: 45% }\
-     [hidden] { display: none }\
+     [hidden] { display: none } .columns { columns: 2 } .packed { columns: 60px; gap: 4px }\
+     .across { column-span: all } .whole { break-inside: avoid } .next { break-before: column }\
      </style><body><main id=m></main><script>";
 
 const SCRIPT: &str = "\
@@ -55,6 +56,7 @@ const SCRIPT: &str = "\
      box big line inline block none clear count after clamp tall auto move turn dim var use \
      table row cell rtl center pre places inflex areas area span shape low min mid \
      collapse sideways hold contents right cap first roomy is'.split(/\\s+/);\
+     if (seed >= 100000) names.push('columns', 'columns', 'packed', 'across', 'whole', 'next');\
      const tags = 'div div div p span em ul li section button table input img a textarea select'.split(' ');\
      const words = 'a bicycle with twelve gears and a rather long description of its frame'\
          .split(' ');\
