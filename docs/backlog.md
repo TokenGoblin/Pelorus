@@ -1765,8 +1765,15 @@ translate-only `transform`, `z-index` on flex/grid items. Still open:
 - A form is sent in UTF-8 whatever the page's encoding and `accept-charset` say.
 - A link is opened in a new tab only when it says so itself (`target`): there is no key or
   button for it yet.
-- `:hover` and `:active` never match. They need a style pass for each move of the pointer
-  over something that asks, which is worth doing once a pass is cheaper than the page.
+- `:hover` and `:active` lay the whole page out again when a rule may ask about what the
+  pointer came to or left (`StyleEngine::minds`), however little changes. The pointer on a
+  label is not on its control, and what is pressed with a key is not `:active`. `:target`
+  never matches. The pointer looks the way `cursor` says only over links and text.
+- What moves (`px_css::motion`) is styled and laid out as a whole page for every picture of
+  it, even an `opacity` alone; a page that takes long to lay out has fewer pictures and
+  never waits for them. `Element.animate`, `getAnimations`, scroll-driven animations and
+  `@starting-style` are not there. A hidden page's clock goes on. The reader's wish for
+  less movement (`prefers-reduced-motion`) is not asked of the system yet.
 - The caret moves by character and not by what the reader sees as one (an accent on its
   own, most emoji sequences). `px-text` has no grapheme segmentation yet.
 - A tab in a field is always eight spaces wide.
@@ -1979,7 +1986,7 @@ ones that sites miss most first:
 - **The whole page is laid out and styled again** whenever anything asks after a change.
   Step 13.
 - **There is no switch for scripts,** for one site or for all.
-- `getSelection`, `setTimeout` with text, `beforeinput` and `:hover` do nothing or are not there. `alert`,
+- `getSelection`, `setTimeout` with text, and `beforeinput` do nothing or are not there. `alert`,
   `confirm` and `prompt` show nothing.
 - `MutationObserver` is not told of what the parser adds, and has no transient observers.
 - A cookie that another tab, or the answer to another request, sets is seen by a page's

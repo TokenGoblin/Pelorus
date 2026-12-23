@@ -36,7 +36,7 @@ fn boxes(html: &str, ids: &[&str]) -> Vec<(i32, i32, i32, i32)> {
     }
     engine.add_author_stylesheet(&css, "about:css");
     let root = engine
-        .style_document_with(&mut arena, &forms, None)
+        .style_document_with(&mut arena, &forms, Default::default())
         .unwrap();
     let tree = px_layout::replaced::layout_document_with_controls(
         &arena,

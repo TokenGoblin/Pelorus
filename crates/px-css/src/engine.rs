@@ -88,6 +88,8 @@ pub struct StyleEngine {
     snapshots: style::selector_parser::SnapshotMap,
     painters: NoPainters,
     authored: crate::shadow::Authored,
+    /// What moves.
+    pub motion: crate::motion::Motion,
 }
 
 impl StyleEngine {
@@ -145,6 +147,7 @@ impl StyleEngine {
             snapshots: style::selector_parser::SnapshotMap::new(),
             painters: NoPainters,
             authored: Default::default(),
+            motion: crate::motion::Motion::default(),
         }
     }
 
@@ -328,14 +331,13 @@ impl StyleEngine {
             visited_styles_enabled: false,
             options: style::context::StyleSystemOptions::default(),
             guards: style::shared_lock::StylesheetGuards::same(guard),
-            // No animations, so no timeline. Zero rather than a wall-clock read:
-            // a style pass that varies with the clock is a style pass whose
-            // output is not reproducible, and invariant 7's habits are worth
-            // keeping even where they are not required.
-            current_time_for_animations: 0.0,
+            // Never a clock of its own: a style pass that varies with the clock is
+            // one whose output is not reproducible, so who shows the page says when
+            // it is.
+            current_time_for_animations: self.motion.seconds(),
             traversal_flags: style::traversal_flags::TraversalFlags::empty(),
             snapshot_map: &self.snapshots,
-            animations: Default::default(),
+            animations: self.motion.sets.clone(),
             registered_speculative_painters: &self.painters,
         }
     }
@@ -497,6 +499,11 @@ impl StyleEngine {
             );
             styles.primary
         })?
+    }
+
+    /// The rules of the shadow trees there are.
+    pub(crate) fn of_shadows(&self) -> impl Iterator<Item = &style::stylist::CascadeData> {
+        self.authored.values().map(|data| &**data)
     }
 
     /// The body of [`Self::resolve`], inside the `with_dom` scope.

@@ -2011,6 +2011,56 @@ impl ::std::default::Default for FontFaceDescriptors {
     }
 }
 
+/// IDL dictionary `AnimationEventInit`.
+/// Script-object conversion order: EventInit.bubbles, EventInit.cancelable, EventInit.composed, AnimationEventInit.animationName, AnimationEventInit.elapsedTime, AnimationEventInit.pseudoElement.
+#[allow(non_camel_case_types)]
+#[derive(Debug, Clone, PartialEq)]
+pub struct AnimationEventInit {
+    /// Members inherited from `EventInit`.
+    pub parent: EventInit,
+    /// `animationName`
+    pub animation_name: DOMString,
+    /// `elapsedTime`
+    pub elapsed_time: f64,
+    /// `pseudoElement`
+    pub pseudo_element: DOMString,
+}
+impl ::std::default::Default for AnimationEventInit {
+    fn default() -> Self {
+        AnimationEventInit {
+            parent: ::std::default::Default::default(),
+            animation_name: ::std::string::String::from(""),
+            elapsed_time: 0.0,
+            pseudo_element: ::std::string::String::from(""),
+        }
+    }
+}
+
+/// IDL dictionary `TransitionEventInit`.
+/// Script-object conversion order: EventInit.bubbles, EventInit.cancelable, EventInit.composed, TransitionEventInit.elapsedTime, TransitionEventInit.propertyName, TransitionEventInit.pseudoElement.
+#[allow(non_camel_case_types)]
+#[derive(Debug, Clone, PartialEq)]
+pub struct TransitionEventInit {
+    /// Members inherited from `EventInit`.
+    pub parent: EventInit,
+    /// `propertyName`
+    pub property_name: DOMString,
+    /// `elapsedTime`
+    pub elapsed_time: f64,
+    /// `pseudoElement`
+    pub pseudo_element: DOMString,
+}
+impl ::std::default::Default for TransitionEventInit {
+    fn default() -> Self {
+        TransitionEventInit {
+            parent: ::std::default::Default::default(),
+            property_name: ::std::string::String::from(""),
+            elapsed_time: 0.0,
+            pseudo_element: ::std::string::String::from(""),
+        }
+    }
+}
+
 /// IDL dictionary `PointerEventInit`.
 /// Script-object conversion order: EventInit.bubbles, EventInit.cancelable, EventInit.composed, UIEventInit.detail, UIEventInit.view, EventModifierInit.altKey, EventModifierInit.ctrlKey, EventModifierInit.metaKey, EventModifierInit.shiftKey, MouseEventInit.button, MouseEventInit.buttons, MouseEventInit.clientX, MouseEventInit.clientY, MouseEventInit.relatedTarget, MouseEventInit.screenX, MouseEventInit.screenY, PointerEventInit.height, PointerEventInit.isPrimary, PointerEventInit.pointerId, PointerEventInit.pointerType, PointerEventInit.pressure, PointerEventInit.tangentialPressure, PointerEventInit.tiltX, PointerEventInit.tiltY, PointerEventInit.twist, PointerEventInit.width.
 #[allow(non_camel_case_types)]
@@ -7250,6 +7300,34 @@ pub trait FontFaceHost {
     /// Getter for `status`.
     fn status(&mut self, this: rt::Handle<FontFace>) -> rt::HostResult<DOMString>;
 }
+
+/// Interface `AnimationEvent`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum AnimationEvent {}
+impl AnimationEvent {
+    pub const NAME: &'static str = "AnimationEvent";
+}
+impl rt::Upcast<Event> for AnimationEvent {}
+
+/// What the host implements for `AnimationEvent`.
+#[allow(non_camel_case_types)]
+pub trait AnimationEventHost: EventHost {
+}
+impl<T: EventHost> AnimationEventHost for T {}
+
+/// Interface `TransitionEvent`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum TransitionEvent {}
+impl TransitionEvent {
+    pub const NAME: &'static str = "TransitionEvent";
+}
+impl rt::Upcast<Event> for TransitionEvent {}
+
+/// What the host implements for `TransitionEvent`.
+#[allow(non_camel_case_types)]
+pub trait TransitionEventHost: EventHost {
+}
+impl<T: EventHost> TransitionEventHost for T {}
 
 /// Interface `PointerEvent`, exposed in Window.
 #[allow(non_camel_case_types)]

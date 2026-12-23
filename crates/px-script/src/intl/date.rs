@@ -580,12 +580,7 @@ mod tests {
             (Us, None, Some(Medium), "11:07:09 PM"),
             (Us, None, Some(Long), "11:07:09 PM UTC"),
             (Us, Some(Medium), Some(Short), "Dec 23, 2026, 11:07 PM"),
-            (
-                Us,
-                Some(Long),
-                Some(Short),
-                "December 23, 2026 at 11:07 PM",
-            ),
+            (Us, Some(Long), Some(Short), "December 23, 2026 at 11:07 PM"),
             (Britain, Some(Full), None, "Wednesday 23 December 2026"),
             (Britain, Some(Short), Some(Short), "23/12/2026, 23:07"),
             (

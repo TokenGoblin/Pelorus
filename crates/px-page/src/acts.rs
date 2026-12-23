@@ -533,6 +533,26 @@ impl View {
         e
     }
 
+    /// See what the pointer is on, for the rules that ask (`:hover`, `:active`).
+    pub(crate) fn see_pointer(&mut self, kind: Pointer, point: P) {
+        self.at = (kind != Pointer::Leave).then_some(point);
+        let over = self.at.and_then(|at| self.under(at));
+        self.held = match kind {
+            Pointer::Down => over,
+            Pointer::Move => self.held,
+            Pointer::Up | Pointer::Leave => None,
+        };
+        self.live.point(over, self.held);
+    }
+
+    /// The page has moved under the pointer, or been laid out anew.
+    pub(crate) fn see_pointer_again(&mut self) {
+        if let Some(at) = self.at {
+            let over = self.under(at);
+            self.live.point(over, self.held);
+        }
+    }
+
     /// Tell the page of the pointer. Returns whether it leaves what comes of it to us.
     pub(crate) fn tell_pointer(&mut self, kind: Pointer, point: P, mods: Mods) -> bool {
         if self.scripts.is_none() {

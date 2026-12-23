@@ -145,6 +145,14 @@ impl Window {
         self.settle();
     }
 
+    /// The pointer is there, and nothing pressed.
+    fn point(&mut self, x: i32, y: i32) {
+        let v = self.s.view();
+        let at = PointerEvent::new(v.x + x, v.y + y, PointerKind::Move);
+        self.s.handle(&mut Mock, Event::Pointer(at));
+        self.settle();
+    }
+
     fn click(&mut self, x: i32, y: i32) {
         let v = self.s.view();
         for kind in [
@@ -265,6 +273,72 @@ fn a_page_says_in_its_own_way_what_is_wrong_in_a_form() {
     w.write("me@x.yz");
     w.key(Key::Enter);
     assert_eq!(w.title(), "sent");
+}
+
+#[test]
+fn what_moves_gets_there_and_the_page_is_told() {
+    let mut w = open(
+        &[(
+            "/",
+            "",
+            "<!doctype html><style>body{margin:0;font:16px/20px 'Noto Sans'}\
+             @keyframes in{from{opacity:0}}\
+             #a{animation:in 60ms both;height:20px}\
+             #b{position:absolute;top:100px;left:0;width:100px;height:20px;\
+             transition:left 80ms linear}#b.on{left:200px}</style><title></title>\
+             <div id=a>A</div><div id=b>B</div><script>\
+             for (let t of ['animationstart', 'animationend', 'transitionrun',\
+                            'transitionstart', 'transitionend'])\
+               document.addEventListener(t, e => document.title +=\
+                 `${t} ${e.animationName ?? e.propertyName} ${e.elapsedTime};`);\
+             b.onclick = () => b.className = 'on';\
+             b.ontransitionend = () => document.title += b.offsetLeft;\
+             </script>",
+        )],
+        "/",
+    );
+    assert_eq!(w.title(), "animationstart in 0;animationend in 0.06;");
+    w.click(20, 110);
+    let all = w.title();
+    let told = all.strip_prefix("animationstart in 0;animationend in 0.06;");
+    assert_eq!(
+        told,
+        Some("transitionrun left 0;transitionstart left 0;200transitionend left 0.08;")
+    );
+}
+
+#[test]
+fn a_menu_opens_under_the_pointer_and_stays_while_it_is_in_it() {
+    let mut w = open(
+        &[(
+            "/",
+            "",
+            "<!doctype html><style>body{margin:0;font:16px/20px 'Noto Sans'}\
+             nav{position:absolute;top:10px;left:10px;width:100px;height:20px}\
+             nav div{display:none;position:absolute;top:20px;left:0;width:100px;height:60px}\
+             nav:hover div{display:block}\
+             b{position:absolute;top:200px;left:0;width:40px;height:20px}\
+             b:hover{left:300px}</style><title></title>\
+             <nav>Bikes<div id=d>Road</div></nav><b id=b>away</b><script>\
+             let said = () => document.title =\
+               `${d.offsetHeight} ${d.matches(':hover')} ${b.offsetLeft}`;\
+             document.onmousemove = said; d.onclick = () => document.title = 'Road';\
+             </script>",
+        )],
+        "/",
+    );
+    w.point(5, 150);
+    assert_eq!(w.title(), "0 false 0");
+    w.point(20, 20);
+    w.point(21, 60);
+    assert_eq!(w.title(), "60 true 0");
+    w.click(21, 60);
+    assert_eq!(w.title(), "Road");
+    w.point(5, 150);
+    assert_eq!(w.title(), "0 false 0");
+    // One that goes away from under the pointer goes once, and not to and fro for ever.
+    w.point(5, 210);
+    assert_eq!(w.title(), "0 false 300");
 }
 
 #[test]

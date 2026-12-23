@@ -152,7 +152,7 @@ fn number(text: &str) -> f64 {
 }
 
 impl Live {
-    fn zoom(&self) -> f64 {
+    pub(crate) fn zoom(&self) -> f64 {
         f64::from(self.sight().zoom.max(1)) / 100.0
     }
 
@@ -213,7 +213,7 @@ impl Live {
     }
 
     /// Where a box is, laid out as it is now.
-    fn boxed(&self, node: NodeId) -> Option<Boxed> {
+    pub(crate) fn boxed(&self, node: NodeId) -> Option<Boxed> {
         let laid = self.laid.as_ref()?;
         let (w, h) = self.sight_size();
         let view = LogicalSize::new(px(w), px(h));

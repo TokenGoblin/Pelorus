@@ -3,7 +3,7 @@
 //! The pseudo-classes that ask about controls and the keyboard, and what a control
 //! looks like by default.
 
-use px_css::controls::{Focus, SHEET, control_style};
+use px_css::controls::{Attention, Focus, SHEET, control_style};
 use px_css::engine::StyleEngine;
 use px_css::view::{StyleRoot, with_dom};
 use px_dom::form::Forms;
@@ -40,18 +40,33 @@ impl Page {
     }
 
     fn style(&mut self, focus: Option<Focus>) -> StyleRoot {
+        self.style_with(Attention {
+            focus,
+            ..Attention::default()
+        })
+    }
+
+    fn style_with(&mut self, on: Attention) -> StyleRoot {
         let mut engine = StyleEngine::new(800.0, 600.0, selectors::matching::QuirksMode::NoQuirks);
         engine.add_user_agent_stylesheet(SHEET, "about:ua");
         engine.add_author_stylesheet(&self.css, "https://e.invalid/a.css");
         engine
-            .style_document_with(&mut self.arena, &self.forms, focus)
+            .style_document_with(&mut self.arena, &self.forms, on)
             .expect("styled")
     }
 
     /// The ids of the elements `selector` matches.
     fn matched(&mut self, selector: &str, focus: Option<Focus>) -> Vec<String> {
+        let on = Attention {
+            focus,
+            ..Attention::default()
+        };
+        self.matched_with(selector, on)
+    }
+
+    fn matched_with(&mut self, selector: &str, on: Attention) -> Vec<String> {
         self.css = format!("{selector} {{ color: rgb(1, 2, 3) !important }}");
-        let root = self.style(focus);
+        let root = self.style_with(on);
         let arena = &self.arena;
         with_dom(arena, &root, |dom| {
             arena
@@ -98,6 +113,65 @@ fn selectors_see_what_controls_are_and_hold() {
     p.forms.get_mut(t).unwrap().set_text("hello");
     assert_eq!(p.matched("input:valid", None), ["t", "on"]);
     assert_eq!(p.matched("input:placeholder-shown", None), [""; 0]);
+}
+
+#[test]
+fn the_pointer_is_on_an_element_and_all_around_it() {
+    let mut p = page(
+        "<body id=body><ul id=menu class='Top x'><li id=a><b id=b>x</b><li id=c>y</ul>\
+         <p id=p>",
+        "",
+    );
+    let on = Attention {
+        over: Some(p.id("b")),
+        pressed: Some(p.id("a")),
+        focus: None,
+    };
+    for (selector, want) in [
+        (".x:hover", vec!["menu", "a", "b", "c"]),
+        ("li:hover, p:hover", vec!["a", "b"]),
+        ("li:active, b:active", vec!["a", "b"]),
+        ("#menu:hover > li:not(:hover)", vec!["c"]),
+        (
+            "p:has(:hover), ul:has(b:hover)",
+            vec!["menu", "a", "b", "c"],
+        ),
+    ] {
+        assert_eq!(p.matched_with(selector, on), want, "{selector}");
+    }
+}
+
+#[test]
+fn a_page_is_only_styled_again_for_what_a_rule_asks_about() {
+    let mut p = page(
+        "<body id=body><p id=a class='One two'><a id=b href=x>x</a>",
+        "",
+    );
+    let minds = |p: &mut Page, css: &str, id: &str, pressing: bool| {
+        let mut engine = StyleEngine::new(800.0, 600.0, selectors::matching::QuirksMode::NoQuirks);
+        engine.add_author_stylesheet(css, "https://e.invalid/a.css");
+        engine
+            .style_document_with(&mut p.arena, &p.forms, Attention::default())
+            .expect("styled");
+        engine.minds(&p.arena, &[p.id(id)], pressing)
+    };
+    for (css, id, over, pressed) in [
+        ("p, a, .two:focus {top:0}", "a", false, false),
+        (".two:hover {top:0}", "a", true, false),
+        (".two:hover {top:0}", "b", false, false),
+        (".Two:hover {top:0}", "a", false, false),
+        ("a:active {top:0}", "b", false, true),
+        ("#a:hover a {top:0}", "a", true, false),
+        ("#a:hover a {top:0}", "b", false, false),
+        ("body p:not(:hover) {top:0}", "a", true, false),
+        (":hover {top:0}", "b", true, false),
+        ("[href]:hover {top:0}", "b", true, false),
+        ("p:has(a:hover) {top:0}", "b", true, false),
+        ("p { &:hover {top:0} }", "a", true, false),
+    ] {
+        assert_eq!(minds(&mut p, css, id, false), over, "{css} over {id}");
+        assert_eq!(minds(&mut p, css, id, true), pressed, "{css} pressed {id}");
+    }
 }
 
 #[test]

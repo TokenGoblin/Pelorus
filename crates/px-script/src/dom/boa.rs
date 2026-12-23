@@ -1639,6 +1639,7 @@ pub static INTERFACES: &[Interface] = &[
     Interface { name: "XPathExpression", chain: &["XPathExpression"] },
     Interface { name: "XPathResult", chain: &["XPathResult"] },
     Interface { name: "AbortSignal", chain: &["AbortSignal", "EventTarget"] },
+    Interface { name: "AnimationEvent", chain: &["AnimationEvent", "Event"] },
     Interface { name: "BeforeUnloadEvent", chain: &["BeforeUnloadEvent", "Event"] },
     Interface { name: "CSSFontFaceRule", chain: &["CSSFontFaceRule", "CSSRule"] },
     Interface { name: "CSSGroupingRule", chain: &["CSSGroupingRule", "CSSRule"] },
@@ -1674,6 +1675,7 @@ pub static INTERFACES: &[Interface] = &[
     Interface { name: "RadioNodeList", chain: &["RadioNodeList", "NodeList"] },
     Interface { name: "StorageEvent", chain: &["StorageEvent", "Event"] },
     Interface { name: "SubmitEvent", chain: &["SubmitEvent", "Event"] },
+    Interface { name: "TransitionEvent", chain: &["TransitionEvent", "Event"] },
     Interface { name: "UIEvent", chain: &["UIEvent", "Event"] },
     Interface { name: "VisualViewport", chain: &["VisualViewport", "EventTarget"] },
     Interface { name: "Window", chain: &["Window", "EventTarget"] },
@@ -1787,7 +1789,7 @@ pub static UNSUPPORTED: &[&str] = &[
 
 /// Everything the glue needs from the embedder: all the host traits, what
 /// runs script, and the questions a handle cannot answer for itself.
-pub trait ScriptHost: AbortControllerHost + AbstractRangeHost + BlobHost + CSSHost + CSSRuleHost + CSSRuleListHost + CSSStyleDeclarationHost + CryptoHost + CustomElementRegistryHost + DOMImplementationHost + DOMParserHost + DOMRectListHost + DOMRectReadOnlyHost + DOMStringMapHost + DOMTokenListHost + EventHost + EventTargetHost + FontFaceHost + FormDataHost + FramedLocationHost + FramedWindowHost + HTMLCollectionHost + HeadersHost + HistoryHost + IdleDeadlineHost + IntersectionObserverHost + IntersectionObserverEntryHost + LocationHost + MediaListHost + MessageChannelHost + MutationObserverHost + MutationRecordHost + NamedNodeMapHost + NavigatorHost + NodeIteratorHost + NodeListHost + PerformanceEntryHost + PerformanceNavigationHost + PerformanceObserverHost + PerformanceObserverEntryListHost + PerformanceTimingHost + RequestHost + ResizeObserverHost + ResizeObserverEntryHost + ResizeObserverSizeHost + ResponseHost + ScreenHost + StorageHost + StyleSheetHost + StyleSheetListHost + TextDecoderHost + TextEncoderHost + TreeWalkerHost + URLHost + URLSearchParamsHost + ValidityStateHost + XMLSerializerHost + XPathEvaluatorHost + XPathExpressionHost + XPathResultHost + AbortSignalHost + BeforeUnloadEventHost + CSSFontFaceRuleHost + CSSGroupingRuleHost + CSSImportRuleHost + CSSKeyframeRuleHost + CSSKeyframesRuleHost + CSSNamespaceRuleHost + CSSNestedDeclarationsHost + CSSStyleSheetHost + CustomEventHost + DOMRectHost + ErrorEventHost + FileHost + FileReaderHost + FontFaceSetHost + HTMLFormControlsCollectionHost + HTMLOptionsCollectionHost + HashChangeEventHost + MediaQueryListHost + MediaQueryListEventHost + MessageEventHost + MessagePortHost + NodeHost + NodeRangeHost + PageTransitionEventHost + PerformanceHost + PerformanceMarkHost + PerformanceMeasureHost + PerformanceNavigationTimingHost + PopStateEventHost + ProgressEventHost + PromiseRejectionEventHost + RadioNodeListHost + StorageEventHost + SubmitEventHost + UIEventHost + VisualViewportHost + WindowHost + XMLHttpRequestEventTargetHost + AttrHost + CSSConditionRuleHost + CSSLayerBlockRuleHost + CSSStartingStyleRuleHost + CSSStyleRuleHost + CharacterDataHost + CompositionEventHost + DocumentHost + DocumentFragmentHost + DocumentTypeHost + ElementHost + FocusEventHost + InputEventHost + KeyboardEventHost + MouseEventHost + RangeHost + XMLHttpRequestHost + XMLHttpRequestUploadHost + CSSContainerRuleHost + CSSMediaRuleHost + CSSSupportsRuleHost + CommentHost + HTMLElementHost + MathMLElementHost + PointerEventHost + ProcessingInstructionHost + SVGElementHost + ShadowRootHost + TextHost + WheelEventHost + XMLDocumentHost + CDATASectionHost + HTMLAnchorElementHost + HTMLAreaElementHost + HTMLBRElementHost + HTMLBaseElementHost + HTMLBodyElementHost + HTMLButtonElementHost + HTMLCanvasElementHost + HTMLDListElementHost + HTMLDataElementHost + HTMLDataListElementHost + HTMLDetailsElementHost + HTMLDialogElementHost + HTMLDirectoryElementHost + HTMLDivElementHost + HTMLEmbedElementHost + HTMLFieldSetElementHost + HTMLFontElementHost + HTMLFormElementHost + HTMLHRElementHost + HTMLHeadElementHost + HTMLHeadingElementHost + HTMLHtmlElementHost + HTMLIFrameElementHost + HTMLImageElementHost + HTMLInputElementHost + HTMLLIElementHost + HTMLLabelElementHost + HTMLLegendElementHost + HTMLLinkElementHost + HTMLMapElementHost + HTMLMediaElementHost + HTMLMenuElementHost + HTMLMetaElementHost + HTMLMeterElementHost + HTMLModElementHost + HTMLOListElementHost + HTMLObjectElementHost + HTMLOptGroupElementHost + HTMLOptionElementHost + HTMLOutputElementHost + HTMLParagraphElementHost + HTMLParamElementHost + HTMLPictureElementHost + HTMLPreElementHost + HTMLProgressElementHost + HTMLQuoteElementHost + HTMLScriptElementHost + HTMLSelectElementHost + HTMLSlotElementHost + HTMLSourceElementHost + HTMLSpanElementHost + HTMLStyleElementHost + HTMLTableCaptionElementHost + HTMLTableCellElementHost + HTMLTableColElementHost + HTMLTableElementHost + HTMLTableRowElementHost + HTMLTableSectionElementHost + HTMLTemplateElementHost + HTMLTextAreaElementHost + HTMLTimeElementHost + HTMLTitleElementHost + HTMLUListElementHost + HTMLUnknownElementHost + HTMLAudioElementHost + HTMLVideoElementHost + AudioHost + ImageHost + OptionHost + Sized + 'static {
+pub trait ScriptHost: AbortControllerHost + AbstractRangeHost + BlobHost + CSSHost + CSSRuleHost + CSSRuleListHost + CSSStyleDeclarationHost + CryptoHost + CustomElementRegistryHost + DOMImplementationHost + DOMParserHost + DOMRectListHost + DOMRectReadOnlyHost + DOMStringMapHost + DOMTokenListHost + EventHost + EventTargetHost + FontFaceHost + FormDataHost + FramedLocationHost + FramedWindowHost + HTMLCollectionHost + HeadersHost + HistoryHost + IdleDeadlineHost + IntersectionObserverHost + IntersectionObserverEntryHost + LocationHost + MediaListHost + MessageChannelHost + MutationObserverHost + MutationRecordHost + NamedNodeMapHost + NavigatorHost + NodeIteratorHost + NodeListHost + PerformanceEntryHost + PerformanceNavigationHost + PerformanceObserverHost + PerformanceObserverEntryListHost + PerformanceTimingHost + RequestHost + ResizeObserverHost + ResizeObserverEntryHost + ResizeObserverSizeHost + ResponseHost + ScreenHost + StorageHost + StyleSheetHost + StyleSheetListHost + TextDecoderHost + TextEncoderHost + TreeWalkerHost + URLHost + URLSearchParamsHost + ValidityStateHost + XMLSerializerHost + XPathEvaluatorHost + XPathExpressionHost + XPathResultHost + AbortSignalHost + AnimationEventHost + BeforeUnloadEventHost + CSSFontFaceRuleHost + CSSGroupingRuleHost + CSSImportRuleHost + CSSKeyframeRuleHost + CSSKeyframesRuleHost + CSSNamespaceRuleHost + CSSNestedDeclarationsHost + CSSStyleSheetHost + CustomEventHost + DOMRectHost + ErrorEventHost + FileHost + FileReaderHost + FontFaceSetHost + HTMLFormControlsCollectionHost + HTMLOptionsCollectionHost + HashChangeEventHost + MediaQueryListHost + MediaQueryListEventHost + MessageEventHost + MessagePortHost + NodeHost + NodeRangeHost + PageTransitionEventHost + PerformanceHost + PerformanceMarkHost + PerformanceMeasureHost + PerformanceNavigationTimingHost + PopStateEventHost + ProgressEventHost + PromiseRejectionEventHost + RadioNodeListHost + StorageEventHost + SubmitEventHost + TransitionEventHost + UIEventHost + VisualViewportHost + WindowHost + XMLHttpRequestEventTargetHost + AttrHost + CSSConditionRuleHost + CSSLayerBlockRuleHost + CSSStartingStyleRuleHost + CSSStyleRuleHost + CharacterDataHost + CompositionEventHost + DocumentHost + DocumentFragmentHost + DocumentTypeHost + ElementHost + FocusEventHost + InputEventHost + KeyboardEventHost + MouseEventHost + RangeHost + XMLHttpRequestHost + XMLHttpRequestUploadHost + CSSContainerRuleHost + CSSMediaRuleHost + CSSSupportsRuleHost + CommentHost + HTMLElementHost + MathMLElementHost + PointerEventHost + ProcessingInstructionHost + SVGElementHost + ShadowRootHost + TextHost + WheelEventHost + XMLDocumentHost + CDATASectionHost + HTMLAnchorElementHost + HTMLAreaElementHost + HTMLBRElementHost + HTMLBaseElementHost + HTMLBodyElementHost + HTMLButtonElementHost + HTMLCanvasElementHost + HTMLDListElementHost + HTMLDataElementHost + HTMLDataListElementHost + HTMLDetailsElementHost + HTMLDialogElementHost + HTMLDirectoryElementHost + HTMLDivElementHost + HTMLEmbedElementHost + HTMLFieldSetElementHost + HTMLFontElementHost + HTMLFormElementHost + HTMLHRElementHost + HTMLHeadElementHost + HTMLHeadingElementHost + HTMLHtmlElementHost + HTMLIFrameElementHost + HTMLImageElementHost + HTMLInputElementHost + HTMLLIElementHost + HTMLLabelElementHost + HTMLLegendElementHost + HTMLLinkElementHost + HTMLMapElementHost + HTMLMediaElementHost + HTMLMenuElementHost + HTMLMetaElementHost + HTMLMeterElementHost + HTMLModElementHost + HTMLOListElementHost + HTMLObjectElementHost + HTMLOptGroupElementHost + HTMLOptionElementHost + HTMLOutputElementHost + HTMLParagraphElementHost + HTMLParamElementHost + HTMLPictureElementHost + HTMLPreElementHost + HTMLProgressElementHost + HTMLQuoteElementHost + HTMLScriptElementHost + HTMLSelectElementHost + HTMLSlotElementHost + HTMLSourceElementHost + HTMLSpanElementHost + HTMLStyleElementHost + HTMLTableCaptionElementHost + HTMLTableCellElementHost + HTMLTableColElementHost + HTMLTableElementHost + HTMLTableRowElementHost + HTMLTableSectionElementHost + HTMLTemplateElementHost + HTMLTextAreaElementHost + HTMLTimeElementHost + HTMLTitleElementHost + HTMLUListElementHost + HTMLUnknownElementHost + HTMLAudioElementHost + HTMLVideoElementHost + AudioHost + ImageHost + OptionHost + Sized + 'static {
     /// The most derived interface of the object `index`/`generation`, when it
     /// is more specific than the static type of the place it was returned
     /// from (a `Node` that is an `Element`). It must name `static_interface`
@@ -2704,6 +2706,48 @@ fn dict_fontfacedescriptors<H: ScriptHost>(ctx: &mut Context, v: &JsValue) -> Js
         descent_override: m8,
         line_gap_override: m9,
     })
+}
+#[allow(dead_code)]
+fn dict_animationeventinit<H: ScriptHost>(ctx: &mut Context, v: &JsValue) -> JsResult<AnimationEventInit> {
+    must_be_dictionary(v)?;
+    let p_parent = dict_eventinit::<H>(ctx, v)?;
+    let m0 = { let m = member(ctx, v, "animationName")?; if m.is_undefined() { ::std::string::String::from("") } else { conv_string((&m), ctx, false)? } };
+    let m1 = { let m = member(ctx, v, "elapsedTime")?; if m.is_undefined() { 0.0 } else { conv_float((&m), ctx, true, false)? } };
+    let m2 = { let m = member(ctx, v, "pseudoElement")?; if m.is_undefined() { ::std::string::String::from("") } else { conv_string((&m), ctx, false)? } };
+    Ok(AnimationEventInit {
+        parent: p_parent,
+        animation_name: m0,
+        elapsed_time: m1,
+        pseudo_element: m2,
+    })
+}
+#[allow(dead_code)]
+fn members_animationeventinit(d: AnimationEventInit, out: &mut ::std::vec::Vec<(&'static str, rt::ScriptValue)>) {
+    members_eventinit(d.parent, out);
+    let x = d.animation_name; out.push(("animationName", rt::ScriptValue::String(x)));
+    let x = d.elapsed_time; out.push(("elapsedTime", rt::ScriptValue::Number(x as f64)));
+    let x = d.pseudo_element; out.push(("pseudoElement", rt::ScriptValue::String(x)));
+}
+#[allow(dead_code)]
+fn dict_transitioneventinit<H: ScriptHost>(ctx: &mut Context, v: &JsValue) -> JsResult<TransitionEventInit> {
+    must_be_dictionary(v)?;
+    let p_parent = dict_eventinit::<H>(ctx, v)?;
+    let m1 = { let m = member(ctx, v, "elapsedTime")?; if m.is_undefined() { 0.0 } else { conv_float((&m), ctx, true, false)? } };
+    let m0 = { let m = member(ctx, v, "propertyName")?; if m.is_undefined() { ::std::string::String::from("") } else { conv_string((&m), ctx, false)? } };
+    let m2 = { let m = member(ctx, v, "pseudoElement")?; if m.is_undefined() { ::std::string::String::from("") } else { conv_string((&m), ctx, false)? } };
+    Ok(TransitionEventInit {
+        parent: p_parent,
+        property_name: m0,
+        elapsed_time: m1,
+        pseudo_element: m2,
+    })
+}
+#[allow(dead_code)]
+fn members_transitioneventinit(d: TransitionEventInit, out: &mut ::std::vec::Vec<(&'static str, rt::ScriptValue)>) {
+    members_eventinit(d.parent, out);
+    let x = d.property_name; out.push(("propertyName", rt::ScriptValue::String(x)));
+    let x = d.elapsed_time; out.push(("elapsedTime", rt::ScriptValue::Number(x as f64)));
+    let x = d.pseudo_element; out.push(("pseudoElement", rt::ScriptValue::String(x)));
 }
 #[allow(dead_code)]
 fn dict_pointereventinit<H: ScriptHost>(ctx: &mut Context, v: &JsValue) -> JsResult<PointerEventInit> {
@@ -6737,6 +6781,33 @@ fn abortsignal_throwifaborted<H: ScriptHost>(this: &JsValue, args: &[JsValue], c
     settle::<H>(ctx)?;
     Ok(r)
 }
+fn animationevent_construct<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    must_be_new(this)?;
+    let Some(kind) = args.first() else { return Err(type_error("not enough arguments")); };
+    let kind = conv_string(kind, ctx, false)?;
+    let init = dict_animationeventinit::<H>(ctx, &args.get(1).cloned().unwrap_or_default())?;
+    let mut members = ::std::vec::Vec::new();
+    members_animationeventinit(init, &mut members);
+    let (index, generation) = with_host::<H, _>(ctx, |h| h.new_event(AnimationEvent::NAME, kind, members))?;
+    let made = wrap::<H, AnimationEvent>(ctx, AnimationEvent::NAME, rt::Handle::new(index, generation))?;
+    subclass(ctx, this, &made)?;
+    Ok(made)
+}
+fn animationevent_get_animationname<H: ScriptHost>(this: &JsValue, _: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let this = this_handle::<H, Event>(ctx, this, AnimationEvent::NAME)?;
+    let v = with_host::<H, _>(ctx, |h| h.event_member(this, "animationName"))?;
+    platform_value::<H>(ctx, v.unwrap_or_else(|| rt::ScriptValue::String(::std::string::String::from(""))))
+}
+fn animationevent_get_elapsedtime<H: ScriptHost>(this: &JsValue, _: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let this = this_handle::<H, Event>(ctx, this, AnimationEvent::NAME)?;
+    let v = with_host::<H, _>(ctx, |h| h.event_member(this, "elapsedTime"))?;
+    platform_value::<H>(ctx, v.unwrap_or_else(|| rt::ScriptValue::Number(0.0)))
+}
+fn animationevent_get_pseudoelement<H: ScriptHost>(this: &JsValue, _: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let this = this_handle::<H, Event>(ctx, this, AnimationEvent::NAME)?;
+    let v = with_host::<H, _>(ctx, |h| h.event_member(this, "pseudoElement"))?;
+    platform_value::<H>(ctx, v.unwrap_or_else(|| rt::ScriptValue::String(::std::string::String::from(""))))
+}
 fn beforeunloadevent_get_returnvalue<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     let _ = args;
     let this = this_handle::<H, BeforeUnloadEvent>(ctx, this, BeforeUnloadEvent::NAME)?;
@@ -8115,6 +8186,33 @@ fn submitevent_get_submitter<H: ScriptHost>(this: &JsValue, _: &[JsValue], ctx: 
     let this = this_handle::<H, Event>(ctx, this, SubmitEvent::NAME)?;
     let v = with_host::<H, _>(ctx, |h| h.event_member(this, "submitter"))?;
     platform_value::<H>(ctx, v.unwrap_or_else(|| rt::ScriptValue::Null))
+}
+fn transitionevent_construct<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    must_be_new(this)?;
+    let Some(kind) = args.first() else { return Err(type_error("not enough arguments")); };
+    let kind = conv_string(kind, ctx, false)?;
+    let init = dict_transitioneventinit::<H>(ctx, &args.get(1).cloned().unwrap_or_default())?;
+    let mut members = ::std::vec::Vec::new();
+    members_transitioneventinit(init, &mut members);
+    let (index, generation) = with_host::<H, _>(ctx, |h| h.new_event(TransitionEvent::NAME, kind, members))?;
+    let made = wrap::<H, TransitionEvent>(ctx, TransitionEvent::NAME, rt::Handle::new(index, generation))?;
+    subclass(ctx, this, &made)?;
+    Ok(made)
+}
+fn transitionevent_get_propertyname<H: ScriptHost>(this: &JsValue, _: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let this = this_handle::<H, Event>(ctx, this, TransitionEvent::NAME)?;
+    let v = with_host::<H, _>(ctx, |h| h.event_member(this, "propertyName"))?;
+    platform_value::<H>(ctx, v.unwrap_or_else(|| rt::ScriptValue::String(::std::string::String::from(""))))
+}
+fn transitionevent_get_elapsedtime<H: ScriptHost>(this: &JsValue, _: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let this = this_handle::<H, Event>(ctx, this, TransitionEvent::NAME)?;
+    let v = with_host::<H, _>(ctx, |h| h.event_member(this, "elapsedTime"))?;
+    platform_value::<H>(ctx, v.unwrap_or_else(|| rt::ScriptValue::Number(0.0)))
+}
+fn transitionevent_get_pseudoelement<H: ScriptHost>(this: &JsValue, _: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let this = this_handle::<H, Event>(ctx, this, TransitionEvent::NAME)?;
+    let v = with_host::<H, _>(ctx, |h| h.event_member(this, "pseudoElement"))?;
+    platform_value::<H>(ctx, v.unwrap_or_else(|| rt::ScriptValue::String(::std::string::String::from(""))))
 }
 fn uievent_construct<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     must_be_new(this)?;
@@ -15555,6 +15653,15 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     def_method(ctx, &o_abortsignal_ctor, "any", abortsignal_any::<H>, 1)?;
     def_method(ctx, &o_abortsignal, "throwIfAborted", abortsignal_throwifaborted::<H>, 0)?;
     ctx.register_global_property(js_string!("AbortSignal"), o_abortsignal_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
+    // AnimationEvent
+    let o_animationevent = make_proto(ctx, "AnimationEvent", protos.get("Event").cloned())?;
+    let o_animationevent_ctor = make_constructor(ctx, "AnimationEvent", animationevent_construct::<H>, 1, &o_animationevent, ctors.get("Event").cloned())?;
+    protos.insert(AnimationEvent::NAME, o_animationevent.clone());
+    ctors.insert(AnimationEvent::NAME, o_animationevent_ctor.clone());
+    def_accessor(ctx, &o_animationevent, "animationName", Some(native(animationevent_get_animationname::<H>)), None)?;
+    def_accessor(ctx, &o_animationevent, "elapsedTime", Some(native(animationevent_get_elapsedtime::<H>)), None)?;
+    def_accessor(ctx, &o_animationevent, "pseudoElement", Some(native(animationevent_get_pseudoelement::<H>)), None)?;
+    ctx.register_global_property(js_string!("AnimationEvent"), o_animationevent_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
     // BeforeUnloadEvent
     let o_beforeunloadevent = make_proto(ctx, "BeforeUnloadEvent", protos.get("Event").cloned())?;
     let o_beforeunloadevent_ctor = make_constructor(ctx, "BeforeUnloadEvent", illegal_constructor, 0, &o_beforeunloadevent, ctors.get("Event").cloned())?;
@@ -15966,6 +16073,15 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     ctors.insert(SubmitEvent::NAME, o_submitevent_ctor.clone());
     def_accessor(ctx, &o_submitevent, "submitter", Some(native(submitevent_get_submitter::<H>)), None)?;
     ctx.register_global_property(js_string!("SubmitEvent"), o_submitevent_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
+    // TransitionEvent
+    let o_transitionevent = make_proto(ctx, "TransitionEvent", protos.get("Event").cloned())?;
+    let o_transitionevent_ctor = make_constructor(ctx, "TransitionEvent", transitionevent_construct::<H>, 1, &o_transitionevent, ctors.get("Event").cloned())?;
+    protos.insert(TransitionEvent::NAME, o_transitionevent.clone());
+    ctors.insert(TransitionEvent::NAME, o_transitionevent_ctor.clone());
+    def_accessor(ctx, &o_transitionevent, "propertyName", Some(native(transitionevent_get_propertyname::<H>)), None)?;
+    def_accessor(ctx, &o_transitionevent, "elapsedTime", Some(native(transitionevent_get_elapsedtime::<H>)), None)?;
+    def_accessor(ctx, &o_transitionevent, "pseudoElement", Some(native(transitionevent_get_pseudoelement::<H>)), None)?;
+    ctx.register_global_property(js_string!("TransitionEvent"), o_transitionevent_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
     // UIEvent
     let o_uievent = make_proto(ctx, "UIEvent", protos.get("Event").cloned())?;
     let o_uievent_ctor = make_constructor(ctx, "UIEvent", uievent_construct::<H>, 1, &o_uievent, ctors.get("Event").cloned())?;
@@ -16125,6 +16241,14 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     def_handler::<H>(ctx, &o_window, Window::NAME, "onwebkitanimationstart", "webkitanimationstart")?;
     def_handler::<H>(ctx, &o_window, Window::NAME, "onwebkittransitionend", "webkittransitionend")?;
     def_handler::<H>(ctx, &o_window, Window::NAME, "onwheel", "wheel")?;
+    def_handler::<H>(ctx, &o_window, Window::NAME, "onanimationstart", "animationstart")?;
+    def_handler::<H>(ctx, &o_window, Window::NAME, "onanimationiteration", "animationiteration")?;
+    def_handler::<H>(ctx, &o_window, Window::NAME, "onanimationend", "animationend")?;
+    def_handler::<H>(ctx, &o_window, Window::NAME, "onanimationcancel", "animationcancel")?;
+    def_handler::<H>(ctx, &o_window, Window::NAME, "ontransitionrun", "transitionrun")?;
+    def_handler::<H>(ctx, &o_window, Window::NAME, "ontransitionstart", "transitionstart")?;
+    def_handler::<H>(ctx, &o_window, Window::NAME, "ontransitionend", "transitionend")?;
+    def_handler::<H>(ctx, &o_window, Window::NAME, "ontransitioncancel", "transitioncancel")?;
     def_handler::<H>(ctx, &o_window, Window::NAME, "onpointerover", "pointerover")?;
     def_handler::<H>(ctx, &o_window, Window::NAME, "onpointerenter", "pointerenter")?;
     def_handler::<H>(ctx, &o_window, Window::NAME, "onpointerdown", "pointerdown")?;
@@ -16390,6 +16514,14 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     def_handler::<H>(ctx, &o_document, Document::NAME, "onwebkitanimationstart", "webkitanimationstart")?;
     def_handler::<H>(ctx, &o_document, Document::NAME, "onwebkittransitionend", "webkittransitionend")?;
     def_handler::<H>(ctx, &o_document, Document::NAME, "onwheel", "wheel")?;
+    def_handler::<H>(ctx, &o_document, Document::NAME, "onanimationstart", "animationstart")?;
+    def_handler::<H>(ctx, &o_document, Document::NAME, "onanimationiteration", "animationiteration")?;
+    def_handler::<H>(ctx, &o_document, Document::NAME, "onanimationend", "animationend")?;
+    def_handler::<H>(ctx, &o_document, Document::NAME, "onanimationcancel", "animationcancel")?;
+    def_handler::<H>(ctx, &o_document, Document::NAME, "ontransitionrun", "transitionrun")?;
+    def_handler::<H>(ctx, &o_document, Document::NAME, "ontransitionstart", "transitionstart")?;
+    def_handler::<H>(ctx, &o_document, Document::NAME, "ontransitionend", "transitionend")?;
+    def_handler::<H>(ctx, &o_document, Document::NAME, "ontransitioncancel", "transitioncancel")?;
     def_handler::<H>(ctx, &o_document, Document::NAME, "onpointerover", "pointerover")?;
     def_handler::<H>(ctx, &o_document, Document::NAME, "onpointerenter", "pointerenter")?;
     def_handler::<H>(ctx, &o_document, Document::NAME, "onpointerdown", "pointerdown")?;
@@ -16823,6 +16955,14 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     def_handler::<H>(ctx, &o_htmlelement, HTMLElement::NAME, "onwebkitanimationstart", "webkitanimationstart")?;
     def_handler::<H>(ctx, &o_htmlelement, HTMLElement::NAME, "onwebkittransitionend", "webkittransitionend")?;
     def_handler::<H>(ctx, &o_htmlelement, HTMLElement::NAME, "onwheel", "wheel")?;
+    def_handler::<H>(ctx, &o_htmlelement, HTMLElement::NAME, "onanimationstart", "animationstart")?;
+    def_handler::<H>(ctx, &o_htmlelement, HTMLElement::NAME, "onanimationiteration", "animationiteration")?;
+    def_handler::<H>(ctx, &o_htmlelement, HTMLElement::NAME, "onanimationend", "animationend")?;
+    def_handler::<H>(ctx, &o_htmlelement, HTMLElement::NAME, "onanimationcancel", "animationcancel")?;
+    def_handler::<H>(ctx, &o_htmlelement, HTMLElement::NAME, "ontransitionrun", "transitionrun")?;
+    def_handler::<H>(ctx, &o_htmlelement, HTMLElement::NAME, "ontransitionstart", "transitionstart")?;
+    def_handler::<H>(ctx, &o_htmlelement, HTMLElement::NAME, "ontransitionend", "transitionend")?;
+    def_handler::<H>(ctx, &o_htmlelement, HTMLElement::NAME, "ontransitioncancel", "transitioncancel")?;
     def_handler::<H>(ctx, &o_htmlelement, HTMLElement::NAME, "onpointerover", "pointerover")?;
     def_handler::<H>(ctx, &o_htmlelement, HTMLElement::NAME, "onpointerenter", "pointerenter")?;
     def_handler::<H>(ctx, &o_htmlelement, HTMLElement::NAME, "onpointerdown", "pointerdown")?;
@@ -16927,6 +17067,14 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     def_handler::<H>(ctx, &o_mathmlelement, MathMLElement::NAME, "onwebkitanimationstart", "webkitanimationstart")?;
     def_handler::<H>(ctx, &o_mathmlelement, MathMLElement::NAME, "onwebkittransitionend", "webkittransitionend")?;
     def_handler::<H>(ctx, &o_mathmlelement, MathMLElement::NAME, "onwheel", "wheel")?;
+    def_handler::<H>(ctx, &o_mathmlelement, MathMLElement::NAME, "onanimationstart", "animationstart")?;
+    def_handler::<H>(ctx, &o_mathmlelement, MathMLElement::NAME, "onanimationiteration", "animationiteration")?;
+    def_handler::<H>(ctx, &o_mathmlelement, MathMLElement::NAME, "onanimationend", "animationend")?;
+    def_handler::<H>(ctx, &o_mathmlelement, MathMLElement::NAME, "onanimationcancel", "animationcancel")?;
+    def_handler::<H>(ctx, &o_mathmlelement, MathMLElement::NAME, "ontransitionrun", "transitionrun")?;
+    def_handler::<H>(ctx, &o_mathmlelement, MathMLElement::NAME, "ontransitionstart", "transitionstart")?;
+    def_handler::<H>(ctx, &o_mathmlelement, MathMLElement::NAME, "ontransitionend", "transitionend")?;
+    def_handler::<H>(ctx, &o_mathmlelement, MathMLElement::NAME, "ontransitioncancel", "transitioncancel")?;
     def_handler::<H>(ctx, &o_mathmlelement, MathMLElement::NAME, "onpointerover", "pointerover")?;
     def_handler::<H>(ctx, &o_mathmlelement, MathMLElement::NAME, "onpointerenter", "pointerenter")?;
     def_handler::<H>(ctx, &o_mathmlelement, MathMLElement::NAME, "onpointerdown", "pointerdown")?;
@@ -17052,6 +17200,14 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     def_handler::<H>(ctx, &o_svgelement, SVGElement::NAME, "onwebkitanimationstart", "webkitanimationstart")?;
     def_handler::<H>(ctx, &o_svgelement, SVGElement::NAME, "onwebkittransitionend", "webkittransitionend")?;
     def_handler::<H>(ctx, &o_svgelement, SVGElement::NAME, "onwheel", "wheel")?;
+    def_handler::<H>(ctx, &o_svgelement, SVGElement::NAME, "onanimationstart", "animationstart")?;
+    def_handler::<H>(ctx, &o_svgelement, SVGElement::NAME, "onanimationiteration", "animationiteration")?;
+    def_handler::<H>(ctx, &o_svgelement, SVGElement::NAME, "onanimationend", "animationend")?;
+    def_handler::<H>(ctx, &o_svgelement, SVGElement::NAME, "onanimationcancel", "animationcancel")?;
+    def_handler::<H>(ctx, &o_svgelement, SVGElement::NAME, "ontransitionrun", "transitionrun")?;
+    def_handler::<H>(ctx, &o_svgelement, SVGElement::NAME, "ontransitionstart", "transitionstart")?;
+    def_handler::<H>(ctx, &o_svgelement, SVGElement::NAME, "ontransitionend", "transitionend")?;
+    def_handler::<H>(ctx, &o_svgelement, SVGElement::NAME, "ontransitioncancel", "transitioncancel")?;
     def_handler::<H>(ctx, &o_svgelement, SVGElement::NAME, "onpointerover", "pointerover")?;
     def_handler::<H>(ctx, &o_svgelement, SVGElement::NAME, "onpointerenter", "pointerenter")?;
     def_handler::<H>(ctx, &o_svgelement, SVGElement::NAME, "onpointerdown", "pointerdown")?;

@@ -1,6 +1,6 @@
 //! What script asks about style: selectors, declarations, computed values, media.
 
-use px_css::controls::{Focus, States};
+use px_css::controls::{Attention, Focus, States};
 use px_css::engine::{StyleEngine, quirks_mode_of};
 use px_css::script::{Declarations, properties};
 use px_css::select::Selectors;
@@ -20,7 +20,7 @@ fn found(html: &str, selector: &str, under: Option<&str>) -> String {
     let dom = px_dom::parse(html);
     let arena = &dom.arena;
     let root = under.map_or(arena.document(), |u| id(arena, u));
-    let states = States::of(arena, &Forms::read(arena, &[]), None);
+    let states = States::of(arena, &Forms::read(arena, &[]), Attention::default());
     let quirks = quirks_mode_of(&dom);
     let all = Selectors::default().all(arena, root, selector, usize::MAX, &states, quirks);
     let Some(all) = all else {
@@ -91,7 +91,11 @@ fn focus_is_a_state_that_script_can_ask_for() {
         node: e,
         visible: false,
     };
-    let states = States::of(&dom.arena, &Forms::read(&dom.arena, &[]), Some(focus));
+    let on = Attention {
+        focus: Some(focus),
+        ..Attention::default()
+    };
+    let states = States::of(&dom.arena, &Forms::read(&dom.arena, &[]), on);
     let mut s = Selectors::default();
     let quirks = quirks_mode_of(&dom);
     assert_eq!(

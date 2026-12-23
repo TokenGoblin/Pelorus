@@ -15,7 +15,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use px_css::controls::Focus;
+use px_css::controls::Attention;
 use px_css::engine::{QuirksMode, StyleEngine};
 use px_css::font_face::FontFaceDecl;
 use px_css::shadow::{Shadows, Sheet};
@@ -186,11 +186,13 @@ pub struct How {
 #[derive(Clone, Copy, Default)]
 pub struct Use {
     /// What has the keyboard.
-    pub focus: Option<Focus>,
+    pub on: Attention,
     /// How large it is shown, in percent of its own size. 0 is 100.
     pub zoom: u32,
     /// Its scripts may ask where things are.
     pub asked: bool,
+    /// What time it is on its clock, in seconds. Without one nothing in it moves.
+    pub now: Option<f64>,
 }
 
 pub(crate) fn attr<'a>(node: &'a px_dom::Node, local: &str) -> Option<&'a str> {
@@ -435,13 +437,22 @@ impl Engine {
         number_of_sheets(res, arena, &mut h);
         doc.sheets.version.hash(&mut h);
         let of = h.finish();
-        if let Some(had) = had.filter(|e| e.of == of) {
-            had.style.tidy();
-            return had;
-        }
+        let motion = match had {
+            Some(had) if had.of == of => {
+                had.style.tidy();
+                return had;
+            }
+            Some(had) => {
+                let mut m = had.style.motion;
+                m.forget_styles();
+                m
+            }
+            None => px_css::motion::Motion::default(),
+        };
         // A page shown larger is a page in a smaller window whose every length is longer.
         let media = |px: u32| px as f32 * 100.0 / zoom as f32;
         let mut style = StyleEngine::new(media(width), media(height), doc.quirks);
+        style.motion = motion;
         add_ua_sheets(&mut style, doc.scripting);
         if zoom != 100 {
             let sheet = format!(":root {{ zoom: {zoom}% }}");
@@ -684,13 +695,16 @@ fn layout_inner(
         ..
     } = copy;
     let mut engine = Engine::of(doc, page, (width, height, zoom), had);
+    if let Some(now) = used.now {
+        engine.style.motion.set_now(now);
+    }
     let shadows = engine.shadows(doc, page, flat);
     // After the stylesheets: a closed section hides what is in it, not what it says.
     forms.folds.apply(&mut arena);
     let before = arena.len();
     let style_root = engine
         .style
-        .style_flat_document(&mut arena, forms, used.focus, shadows)
+        .style_flat_document(&mut arena, forms, used.on, shadows)
         .ok_or("style resolve failed")?;
     if arena.len() != before {
         let live = doc.arena.borrow();

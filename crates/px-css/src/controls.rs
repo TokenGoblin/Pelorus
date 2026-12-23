@@ -7,8 +7,8 @@
 //! pseudo-classes. An element that is not in it has no state, which is right for
 //! everything but `:read-only`: that is whatever is not `:read-write`.
 //!
-//! `:hover` and `:active` stay unmatched: each would be a new layout of the page with
-//! every movement of the pointer until layout can redo a part of it.
+//! `:hover` and `:active` come with [`Attention`]. A page is laid out anew for them only
+//! when [`StyleEngine::minds`] says that one of its rules may ask.
 
 use std::collections::BTreeMap;
 
@@ -70,14 +70,24 @@ pub struct Focus {
     pub visible: bool,
 }
 
+/// Where the reader is: what has the keyboard, and what the pointer is on.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Attention {
+    pub focus: Option<Focus>,
+    /// The element under the pointer.
+    pub over: Option<NodeId>,
+    /// The one it is pressed on.
+    pub pressed: Option<NodeId>,
+}
+
 /// The state of each element that has any.
 #[derive(Clone, Debug, Default)]
 pub struct States(BTreeMap<NodeId, ElementState>);
 
 impl States {
-    /// The states that `forms` and the keyboard focus give the elements of `arena`.
+    /// The states that `forms` and the reader give the elements of `arena`.
     #[must_use]
-    pub fn of(arena: &Arena, forms: &Forms, focus: Option<Focus>) -> States {
+    pub fn of(arena: &Arena, forms: &Forms, on: Attention) -> States {
         use ElementState as E;
         let mut out = BTreeMap::new();
         for id in forms.known() {
@@ -107,7 +117,7 @@ impl States {
             }
             out.insert(id, s);
         }
-        if let Some(f) = focus.filter(|f| arena.contains(f.node)) {
+        if let Some(f) = on.focus.filter(|f| arena.contains(f.node)) {
             let own = if f.visible {
                 E::FOCUS | E::FOCUSRING
             } else {
@@ -116,6 +126,15 @@ impl States {
             *out.entry(f.node).or_insert(E::empty()) |= own;
             for id in std::iter::once(f.node).chain(arena.ancestors(f.node)) {
                 *out.entry(id).or_insert(E::empty()) |= E::FOCUS_WITHIN;
+            }
+        }
+        for (node, flag) in [(on.over, E::HOVER), (on.pressed, E::ACTIVE)] {
+            let Some(node) = node.filter(|n| arena.contains(*n)) else {
+                continue;
+            };
+            // The slots and shadow trees around it too: it is in them for the reader.
+            for id in std::iter::once(node).chain(arena.on_the_way(node)) {
+                *out.entry(id).or_insert(E::empty()) |= flag;
             }
         }
         States(out)
@@ -130,6 +149,60 @@ impl States {
 pub(crate) type Placeholders = BTreeMap<NodeId, Arc<ComputedValues>>;
 
 impl StyleEngine {
+    /// Whether any rule may go for one of these elements, or not any more, because the
+    /// pointer has come to it or left it, or was pressed on it or let go.
+    #[must_use]
+    pub fn minds(&self, arena: &Arena, nodes: &[NodeId], pressing: bool) -> bool {
+        use style::invalidation::element::invalidation_map::{InvalidationMap, StateDependency};
+        let state = if pressing {
+            ElementState::ACTIVE
+        } else {
+            ElementState::HOVER
+        };
+        let asks = |all: &[StateDependency]| all.iter().any(|d| d.state.intersects(state));
+        /// The rules in the bucket of an id or a class. Each is in one, by the rarest thing
+        /// that it asks of an element.
+        fn named<'a, V: AsRef<[StateDependency]> + 'static>(
+            hash: &'a style::selector_map::MaybeCaseInsensitiveHashMap<style::Atom, V>,
+            name: &str,
+            quirks: style::context::QuirksMode,
+        ) -> &'a [StateDependency] {
+            let found = hash.get(&style::Atom::from(name), quirks);
+            found.map_or(&[], AsRef::as_ref)
+        }
+        let quirks = self.stylist().quirks_mode();
+        let goes_for = |rules: &InvalidationMap, id: NodeId| {
+            let map = &rules.state_affecting_selectors;
+            let classes = arena.attribute(id, "class").unwrap_or_default();
+            let element = arena.get(id).and_then(px_dom::Node::element_name);
+            asks(&map.root)
+                || asks(&map.other)
+                || asks(&map.rare_pseudo_classes)
+                || map.attribute_hash.values().any(|v| asks(v))
+                || map.namespace_hash.values().any(|v| asks(v))
+                || arena
+                    .attribute(id, "id")
+                    .is_some_and(|v| asks(named(&map.id_hash, v, quirks)))
+                || classes
+                    .split_ascii_whitespace()
+                    .any(|c| asks(named(&map.class_hash, c, quirks)))
+                || element.is_some_and(|n| {
+                    let name = style::LocalName::from(&*n.local);
+                    map.local_name_hash.get(&name).is_some_and(|v| asks(v))
+                })
+        };
+        let of = |data: &style::stylist::CascadeData| {
+            let maps = [
+                data.invalidation_map(),
+                data.relative_selector_invalidation_map(),
+            ];
+            nodes
+                .iter()
+                .any(|id| maps.iter().any(|map| goes_for(map, *id)))
+        };
+        self.stylist().iter_origins().any(|(data, _)| of(data)) || self.of_shadows().any(of)
+    }
+
     /// The `::placeholder` styles of the controls that show one.
     pub(crate) fn placeholders(
         &self,

@@ -5,7 +5,9 @@
 //! ([`crate::run`]): a script that asks where something is has the page laid out there
 //! and then.
 
-use px_css::controls::States;
+use std::time::{Duration, Instant};
+
+use px_css::controls::{Attention, States};
 use px_css::select::Selectors;
 use px_dom::NodeId;
 use px_dom::form::Forms;
@@ -78,6 +80,20 @@ pub(crate) struct Live {
     pub frames_old: bool,
     /// The page could not be laid out, and says so.
     pub broken: bool,
+    /// What the pointer is on. What has the keyboard is not in it.
+    pointed: Attention,
+    /// The page was last laid out only because of that.
+    by_pointer: bool,
+    /// When the page was first shown, which its clock for what moves counts from.
+    begun: Option<Instant>,
+}
+
+/// Seconds on the clock of a page that was first shown then, or is now.
+fn seconds(begun: &mut Option<Instant>) -> f64 {
+    begun
+        .get_or_insert_with(Instant::now)
+        .elapsed()
+        .as_secs_f64()
 }
 
 impl Live {
@@ -118,6 +134,49 @@ impl Live {
         self.old = true;
         self.dirty = true;
         self.states = None;
+    }
+
+    /// The pointer is on this element now, or on none, and pressed on this one.
+    pub fn point(&mut self, over: Option<NodeId>, pressed: Option<NodeId>) {
+        let had = self.pointed;
+        self.pointed = Attention {
+            over,
+            pressed,
+            focus: None,
+        };
+        if self.pointed == had {
+            return;
+        }
+        self.states = None;
+        let (Some(doc), Some(laid)) = (&self.doc, &self.laid) else {
+            return;
+        };
+        let arena = doc.arena.borrow();
+        let minds = |was: Option<NodeId>, is: Option<NodeId>, pressing: bool| {
+            let around = |n: Option<NodeId>| -> Vec<NodeId> {
+                let n = n.filter(|n| arena.contains(*n));
+                let up = n.map(|n| std::iter::once(n).chain(arena.on_the_way(n)));
+                up.into_iter().flatten().collect()
+            };
+            let (was, is) = (around(was), around(is));
+            let mut all: Vec<NodeId> = was.iter().filter(|n| !is.contains(n)).copied().collect();
+            all.extend(is.iter().filter(|n| !was.contains(n)));
+            !all.is_empty() && laid.engine.style.minds(&arena, &all, pressing)
+        };
+        let minds = minds(had.over, over, false) || minds(had.pressed, pressed, true);
+        drop(arena);
+        if minds {
+            let already = self.old;
+            self.restyle();
+            self.by_pointer = !already;
+        }
+    }
+
+    /// Whether to see what is under the pointer now that the page is laid out anew. Not
+    /// when that was for the pointer: something that moves away from under it would come
+    /// and go for ever.
+    pub fn has_moved_under(&mut self) -> bool {
+        !std::mem::take(&mut self.by_pointer)
     }
 
     /// The document has changed.
@@ -168,7 +227,11 @@ impl Live {
         let states = self.states.get_or_insert_with(|| {
             let filling = self.filling.as_ref();
             filling.map_or_else(States::default, |f| {
-                States::of(&arena, f.forms(), f.focus())
+                let on = Attention {
+                    focus: f.focus(),
+                    ..self.pointed
+                };
+                States::of(&arena, f.forms(), on)
             })
         });
         Some(f(&mut self.selectors, &arena, states, doc.quirks))
@@ -272,9 +335,13 @@ impl Live {
         }
         let filling = self.filling.as_ref()?;
         let used = Use {
-            focus: filling.focus(),
+            on: Attention {
+                focus: filling.focus(),
+                ..self.pointed
+            },
             zoom,
             asked: self.asked,
+            now: self.look.map(|_| seconds(&mut self.begun)),
         };
         // What was worked out the last time goes first: it holds on to the rules.
         let had = self.laid.take().map(|l| l.engine);
@@ -289,6 +356,46 @@ impl Live {
                 None
             }
         }
+    }
+
+    /// Whether anything that can be seen looks another way from one moment to the next.
+    pub fn moves(&self) -> bool {
+        let Some(laid) = self.laid.as_ref().filter(|_| self.look.is_some()) else {
+            return false;
+        };
+        let (w, h) = self.sight_size();
+        let on = (f64::from(w), f64::from(h));
+        let seen = |node: NodeId| {
+            let Some(b) = laid.kept.as_ref().and_then(|_| self.boxed(node)) else {
+                // Nothing is known of where it is, or it has no box of its own.
+                return laid.kept.is_none();
+            };
+            let zoom = self.zoom();
+            let [x, y, width, height] = b.border.map(|v| v * zoom);
+            x < on.0 && y < on.1 && x + width >= 0.0 && y + height >= 0.0
+        };
+        laid.engine.style.motion.moving().into_iter().any(seen)
+    }
+
+    /// Go on with what moves. Returns what the page is to be told of it.
+    pub fn go_on(&mut self) -> Vec<px_css::motion::Told> {
+        let now = seconds(&mut self.begun);
+        let Some(laid) = &self.laid else {
+            return Vec::new();
+        };
+        let (told, changed) = laid.engine.style.motion.advance(now);
+        if changed {
+            self.restyle();
+        }
+        told
+    }
+
+    /// How long until something that moves begins or ends.
+    pub fn next_move(&self) -> Option<Duration> {
+        let laid = self.laid.as_ref().filter(|_| self.look.is_some())?;
+        let at = laid.engine.style.motion.next()?;
+        let now = self.begun.map_or(0.0, |b| b.elapsed().as_secs_f64());
+        Some(Duration::try_from_secs_f64(at - now).unwrap_or(Duration::ZERO))
     }
 
     /// Put the page where it is waiting to be put.
