@@ -167,6 +167,8 @@ pub(crate) enum Kind {
     /// The timeline of animations.
     Timeline,
     Subtle,
+    /// What rules of a style sheet outside call an element in a shadow tree.
+    Part,
 }
 
 const KINDS: &[Kind] = &[
@@ -224,11 +226,13 @@ const KINDS: &[Kind] = &[
     Kind::Mimes,
     Kind::Timeline,
     Kind::Subtle,
+    Kind::Part,
 ];
 
 /// The attributes that are lists of words, and the kinds of their lists.
 const TOKENS: &[(Kind, &str)] = &[
     (Kind::Classes, "class"),
+    (Kind::Part, "part"),
     (Kind::Rel, "rel"),
     (Kind::Sizes, "sizes"),
     (Kind::Sandbox, "sandbox"),

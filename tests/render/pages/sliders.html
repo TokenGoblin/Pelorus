@@ -1,0 +1,16 @@
+<!DOCTYPE html>
+<title>sliders</title>
+<style>
+body { margin: 20px }
+input { display: block; margin: 20px; width: 300px; font: 16px/20px "Noto Sans" }
+.line { -webkit-appearance: none; appearance: none; height: 15px; border-radius: 5px; background: #d3d3d3 }
+.line::-webkit-slider-thumb { -webkit-appearance: none; appearance: none; width: 25px; height: 25px; border-radius: 50%; background: #04aa6d }
+.knob { -webkit-appearance: none; background: transparent }
+.knob::-webkit-slider-runnable-track { -webkit-appearance: none; width: 100%; height: 8px; background: #3071a9; border-radius: 4px; border: 1px solid #010101 }
+.knob::-webkit-slider-thumb { -webkit-appearance: none; border: 1px solid #000; height: 36px; width: 16px; border-radius: 3px; background: #fff; margin-top: -14px }
+.bare { appearance: none; background: #eef }
+</style>
+<input type="range" class="line" value="70">
+<input type="range" class="knob" value="30">
+<input type="range">
+<input type="range" class="bare" value="100">

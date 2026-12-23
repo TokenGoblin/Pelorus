@@ -784,6 +784,7 @@ fn lay_out(
                             node: n,
                             style: &style,
                             containing,
+                            unsized_container: false,
                             containing_block: basis,
                             surround: (
                                 resolved.border.inline_sum() + resolved.padding.inline_sum(),
@@ -3679,46 +3680,40 @@ fn intrinsic_walk(
                 };
 
                 // A replaced element is as wide as its picture says, whatever
-                // is (not) inside it.
-                if let Some(arena_node) = arena.get(node)
-                    && let Some((w, _)) = crate::replaced::used_size(&crate::replaced::Inputs {
-                        node_id: node,
-                        node: arena_node,
-                        style: &style,
-                        containing: Au(0),
-                        containing_block: None,
-                        surround: (
-                            edges.border.inline_sum() + edges.padding.inline_sum(),
-                            edges.border.block_sum() + edges.padding.block_sum(),
-                        ),
-                        width_bounds: {
-                            let b = inline_bounds(
-                                &style,
-                                Au(0),
-                                edges.border.inline_sum() + edges.padding.inline_sum(),
-                            );
-                            (b.min, b.max)
-                        },
-                        height_bounds: {
-                            let b = block_bounds(
-                                &style,
-                                None,
-                                edges.border.block_sum() + edges.padding.block_sum(),
-                            );
-                            (b.min, b.max)
-                        },
-                    })
-                {
-                    let total = w + surround;
-                    contribute(
-                        &mut frames,
-                        &mut result,
-                        Intrinsic {
-                            min: total,
-                            max: total,
-                        },
+                // is (not) inside it. A width that is a percentage of the box being
+                // measured says nothing about how wide it would like to be, and that it
+                // can shrink to nothing (CSS Sizing 3, sections 5.2.1 and 5.2.2).
+                if let Some(arena_node) = arena.get(node) {
+                    let around = (
+                        edges.border.inline_sum() + edges.padding.inline_sum(),
+                        edges.border.block_sum() + edges.padding.block_sum(),
                     );
-                    continue;
+                    let wide = |unsized_container: bool| {
+                        let mut bounds = inline_bounds(&style, Au(0), around.0);
+                        if unsized_container && max_width_is_relative(&style) {
+                            bounds.max = None;
+                        }
+                        let tall = block_bounds(&style, None, around.1);
+                        crate::replaced::used_size(&crate::replaced::Inputs {
+                            node_id: node,
+                            node: arena_node,
+                            style: &style,
+                            containing: Au(0),
+                            unsized_container,
+                            containing_block: None,
+                            surround: around,
+                            width_bounds: (bounds.min, bounds.max),
+                            height_bounds: (tall.min, tall.max),
+                        })
+                    };
+                    if let (Some((least, _)), Some((most, _))) = (wide(false), wide(true)) {
+                        let value = Intrinsic {
+                            min: least + surround,
+                            max: most.max(least) + surround,
+                        };
+                        contribute(&mut frames, &mut result, value);
+                        continue;
+                    }
                 }
 
                 // Nothing inside says how wide a box is that what is inside asks about
@@ -3924,6 +3919,12 @@ pub(crate) fn inline_bounds(style: &ComputedValues, containing: Au, inner: Au) -
         _ => None,
     };
     Bounds { min, max }
+}
+
+/// Whether `max-width` asks how wide the containing block is.
+fn max_width_is_relative(style: &ComputedValues) -> bool {
+    use style::values::computed::MaxSize;
+    matches!(style.clone_max_width(), MaxSize::LengthPercentage(ref lp) if lp.0.maybe_to_used_value(None).is_none())
 }
 
 /// What `min-height` and `max-height` allow the block size to be (§10.7).

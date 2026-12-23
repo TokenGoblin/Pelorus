@@ -19660,6 +19660,8 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     def_accessor(ctx, &o_element, "clientHeight", Some(native(element_get_clientheight::<H>)), None)?;
     def_accessor(ctx, &o_element, "innerHTML", Some(native(element_get_innerhtml::<H>)), Some(native(element_set_innerhtml::<H>)))?;
     def_accessor(ctx, &o_element, "outerHTML", Some(native(element_get_outerhtml::<H>)), Some(native(element_set_outerhtml::<H>)))?;
+    def_mirror::<H>(ctx, &o_element, Element::NAME, "part", "part", Mirror::Tokens, false)?;
+    def_forward(ctx, &o_element, "part", "value")?;
     def_accessor(ctx, &o_element, "children", Some(native(element_get_children::<H>)), None)?;
     def_accessor(ctx, &o_element, "firstElementChild", Some(native(element_get_firstelementchild::<H>)), None)?;
     def_accessor(ctx, &o_element, "lastElementChild", Some(native(element_get_lastelementchild::<H>)), None)?;

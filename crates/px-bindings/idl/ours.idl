@@ -948,3 +948,7 @@ partial interface Document {
   readonly attribute DocumentTimeline timeline;
   sequence<Animation> getAnimations();
 };
+
+partial interface Element {
+  [SameObject, PutForwards=value, Reflect] readonly attribute DOMTokenList part;
+};

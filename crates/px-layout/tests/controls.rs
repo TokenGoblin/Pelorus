@@ -252,3 +252,14 @@ fn the_page_cannot_make_a_field_eat_spaces() {
     assert_eq!(space(false), W::Pre);
     assert_eq!(space(true), W::Pre);
 }
+
+#[test]
+fn a_field_as_wide_as_its_box_makes_a_box_that_fits_it() {
+    let b = boxes(
+        "<style>.f { display: inline-flex } .w { width: 100%; box-sizing: border-box }</style>\
+         <input id=own><br><div class=f id=box><input id=in class=w></div>",
+        &["own", "box", "in"],
+    );
+    assert_eq!(b[0].2, b[1].2);
+    assert_eq!(b[1].2, b[2].2);
+}

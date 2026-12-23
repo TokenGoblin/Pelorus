@@ -2052,3 +2052,7 @@ ones that sites miss most first:
   here, and nothing is sent piece by piece. There is no reading into the caller's own buffer
   (`getReader({mode: 'byob'})`), and a stream cannot be given to another window.
 - `console` has no place to be read in the window. The last 100 lines are kept for tests.
+- Of a slider's thumb and track (`::-webkit-slider-thumb`, `::slider-track`) the size, the
+  color, one border, one corner and `margin-top` are drawn: no pictures and no shadows. Of
+  two sliders on top of each other only the upper one can be moved, also where
+  `pointer-events` lets the thumb of the lower one through.

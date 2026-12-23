@@ -291,7 +291,7 @@ fn only_in(selectors: &str, states: &[String]) -> String {
 
 /// Names of pseudo-classes and pseudo-elements that other browsers have or had, and what
 /// they are called here.
-const NAMES: [(&str, &str); 9] = [
+const NAMES: [(&str, &str); 11] = [
     (":-webkit-any-link", ":any-link"),
     (":-webkit-autofill", ":autofill"),
     (":-webkit-any", ":is"),
@@ -303,6 +303,8 @@ const NAMES: [(&str, &str); 9] = [
     ),
     ("::-webkit-input-placeholder", "::placeholder"),
     ("::-webkit-file-upload-button", "::file-selector-button"),
+    ("::-webkit-slider-thumb", "::slider-thumb"),
+    ("::-webkit-slider-runnable-track", "::slider-track"),
     (":host-context", ":not(*):is"),
 ];
 
@@ -401,7 +403,9 @@ pub(crate) fn selectors(text: &str) -> Cow<'_, str> {
             at = end;
             continue;
         }
-        if let Some((_, now)) = NAMES.iter().find(|n| n.0 == name) {
+        // Nothing is said here of a thumb that the pointer is on.
+        let more = name.starts_with("::") && bytes.get(end) == Some(&b':');
+        if let Some((_, now)) = NAMES.iter().find(|n| n.0 == name && !more) {
             to.put(at, end, now);
         } else if name.starts_with("::-webkit-")
             || name.starts_with("::view-transition-")

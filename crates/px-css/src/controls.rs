@@ -12,12 +12,14 @@
 
 use std::collections::BTreeMap;
 
+use app_units::Au;
 use px_dom::form::Forms;
 use px_dom::top::Top;
 use px_dom::{Arena, NodeId};
 use style::properties::ComputedValues;
 use style::selector_parser::PseudoElement;
 use style::servo_arc::Arc;
+use style::values::computed::Appearance;
 use stylo_dom::ElementState;
 
 use crate::engine::StyleEngine;
@@ -55,6 +57,7 @@ pub const SHEET: &str = "input, button, select, textarea, meter, progress { \
      input:disabled, select:disabled, textarea:disabled, button:disabled { \
        color: #85858f; border-color: #c9c9d2 } \
      ::placeholder { color: #75757f } \
+     ::slider-thumb, ::slider-track { appearance: auto; box-sizing: border-box } \
      :focus-visible { outline: 2px solid #0b57d0; outline-offset: 1px } \
      fieldset { display: block; margin: 0 2px; padding: 0.35em 0.75em 0.625em; \
        border: 1px solid #c9c9d2; border-radius: 10px; corner-shape: squircle; \
@@ -235,6 +238,36 @@ impl StyleEngine {
         .unwrap_or_default()
     }
 
+    /// The styles of the thumbs and of the tracks of the ranges.
+    pub(crate) fn sliders(
+        &self,
+        arena: &Arena,
+        root: &StyleRoot,
+        forms: &Forms,
+    ) -> [Placeholders; 2] {
+        let is_range = |c: &&px_dom::form::Control| c.kind == px_dom::form::Kind::Range;
+        let ranges: Vec<NodeId> = forms
+            .controls()
+            .iter()
+            .filter(is_range)
+            .map(|c| c.node)
+            .collect();
+        if ranges.is_empty() {
+            return Default::default();
+        }
+        let of = |pseudo: PseudoElement| {
+            crate::view::with_dom(arena, root, |dom| {
+                let of = |id: &NodeId| Some((*id, self.pseudo_of(dom, *id, &pseudo)?));
+                ranges.iter().filter_map(of).collect()
+            })
+            .unwrap_or_default()
+        };
+        [
+            of(PseudoElement::SliderThumb),
+            of(PseudoElement::SliderTrack),
+        ]
+    }
+
     /// What is drawn behind each element of the top layer, over all that is under it.
     pub(crate) fn backdrops(&self, arena: &Arena, root: &StyleRoot) -> Placeholders {
         let all: Vec<NodeId> = arena.top_layer().map(|t| t.0).collect();
@@ -274,6 +307,64 @@ impl StyleEngine {
     }
 }
 
+/// The thumb or the track of a range as a page has it drawn.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Part {
+    /// Border and padding are in both of these. `None` where the page does not say.
+    pub width: Option<Au>,
+    pub height: Option<Au>,
+    pub background: [u8; 4],
+    /// How wide its border is on every side, and of what color.
+    pub border: (Au, [u8; 4]),
+    /// Of every corner.
+    pub radius: Au,
+    /// How far down it is moved.
+    pub margin_top: Au,
+}
+
+/// How a page has a part of a slider drawn that is `room` wide; `None` where it leaves
+/// that to the browser.
+fn part(style: Option<&ComputedValues>, room: Au) -> Option<Part> {
+    use style::values::computed::Size;
+    let style = style.filter(|s| s.clone_appearance() == Appearance::None)?;
+    let rgba = |c: &style::values::computed::Color| crate::paint::rgba(style.resolve_color(c));
+    let edge = style.get_border();
+    let border = if edge.border_top_style.none_or_hidden() {
+        Au(0)
+    } else {
+        edge.border_top_width.0
+    };
+    let padding = style.get_padding();
+    let around = |a: &style::values::computed::NonNegativeLengthPercentage,
+                  b: &style::values::computed::NonNegativeLengthPercentage| {
+        if style.clone_box_sizing() == style::computed_values::box_sizing::T::BorderBox {
+            Au(0)
+        } else {
+            a.0.to_used_value(room) + b.0.to_used_value(room) + border + border
+        }
+    };
+    let across = around(&padding.padding_left, &padding.padding_right);
+    let down = around(&padding.padding_top, &padding.padding_bottom);
+    let size = |s: &Size, basis: Option<Au>, around: Au| match s {
+        Size::LengthPercentage(lp) => Some(lp.0.maybe_to_used_value(basis)?.max(Au(0)) + around),
+        _ => None,
+    };
+    let width = size(&style.clone_width(), Some(room), across);
+    let height = size(&style.clone_height(), None, down);
+    let of = width.unwrap_or(room).min(height.unwrap_or(room));
+    Some(Part {
+        width,
+        height,
+        background: rgba(&style.get_background().clone_background_color()),
+        border: (border, rgba(&edge.border_top_color)),
+        radius: edge.border_top_left_radius.0.width.0.to_used_value(of),
+        margin_top: match style.clone_margin_top() {
+            style::values::computed::Margin::LengthPercentage(ref lp) => lp.to_used_value(room),
+            _ => Au(0),
+        },
+    })
+}
+
 /// What a control's text and its native parts are drawn with.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ControlStyle {
@@ -285,14 +376,16 @@ pub struct ControlStyle {
     pub native: bool,
     /// `visibility` is `visible`.
     pub visible: bool,
+    /// Of a range, what the page draws itself.
+    pub thumb: Option<Part>,
+    pub track: Option<Part>,
 }
 
-/// The [`ControlStyle`] of an element that has been styled.
+/// The [`ControlStyle`] of an element that has been styled, `room` wide inside.
 #[must_use]
-pub fn control_style(dom: Dom<'_>, id: NodeId) -> Option<ControlStyle> {
+pub fn control_style(dom: Dom<'_>, id: NodeId, room: Au) -> Option<ControlStyle> {
     use style::computed_values::visibility::T as Visibility;
     use style::dom::TElement as _;
-    use style::values::computed::Appearance;
     use style::values::generics::color::GenericCaretColor;
     let element = crate::dom::StyleElement::new(dom.node(id)?)?;
     let style = element.borrow_data()?.styles.get_primary()?.clone();
@@ -305,6 +398,7 @@ pub fn control_style(dom: Dom<'_>, id: NodeId) -> Option<ControlStyle> {
         c
     });
     let GenericCaretColor(caret) = style.clone_caret_color();
+    let [thumb, track] = dom.root().slider(id).map(|s| part(s, room));
     Some(ControlStyle {
         color,
         placeholder,
@@ -316,5 +410,7 @@ pub fn control_style(dom: Dom<'_>, id: NodeId) -> Option<ControlStyle> {
         },
         native: style.clone_appearance() != Appearance::None,
         visible: style.clone_visibility() == Visibility::Visible,
+        thumb,
+        track,
     })
 }

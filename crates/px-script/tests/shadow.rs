@@ -177,3 +177,13 @@ fn a_tree_has_its_own_elements_and_scripts() {
         "intrue,,out",
     );
 }
+
+#[test]
+fn a_part_is_named_by_scripts() {
+    check(
+        "<div id=h part='a b'></div>",
+        "h.part.add('c'); h.part.remove('a'); h.part.toggle('d'); let was = h.getAttribute('part'); h.part = 'e'; \
+         [was, h.part.contains('e'), h.part.length, h.part === h.part, h.classList.length].join()",
+        "b c d,true,1,true,0",
+    );
+}

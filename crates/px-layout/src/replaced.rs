@@ -250,6 +250,9 @@ pub(crate) struct Inputs<'a> {
     pub style: &'a ComputedValues,
     /// The containing block's inline size.
     pub containing: Au,
+    /// The containing block's inline size is what is being found out, so a `width` that is
+    /// a percentage of it is as good as `auto` (CSS Sizing 3, section 5.2.1).
+    pub unsized_container: bool,
     /// Its block size, where that is known.
     pub containing_block: Option<Au>,
     /// Border plus padding along each axis (inline, block).
@@ -287,6 +290,10 @@ pub(crate) fn used_size(i: &Inputs<'_>) -> Option<(Au, Au)> {
     };
 
     let mut w: Option<Au> = match i.style.clone_width() {
+        Size::LengthPercentage(ref lp) if i.unsized_container => {
+            lp.0.maybe_to_used_value(None)
+                .map(|v| content(v, i.surround.0))
+        }
         Size::LengthPercentage(ref lp) => {
             lp.0.maybe_to_used_value(Some(i.containing))
                 .map(|v| content(v, i.surround.0))
@@ -302,6 +309,7 @@ pub(crate) fn used_size(i: &Inputs<'_>) -> Option<(Au, Au)> {
     };
     if w.is_none()
         && let Some((n, pct)) = attr(i.node, "width").and_then(dimension)
+        && !(pct && i.unsized_container)
     {
         let v = if pct {
             au(((i64::from(i.containing.0) * n) / 100_000).clamp(0, i64::from(i32::MAX)) as i32)
