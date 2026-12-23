@@ -22,6 +22,7 @@
 #[rustfmt::skip]
 pub(crate) mod boa;
 mod blob;
+mod canvas;
 mod character;
 mod clone;
 mod collections;
@@ -34,6 +35,7 @@ mod fetch;
 mod fonts;
 mod form_data;
 mod framed;
+mod geometry;
 mod headers;
 mod streams;
 #[allow(warnings, clippy::all)]
@@ -82,9 +84,13 @@ use crate::runtime::Shared;
 use host::{DOMTokenList, Element, Event, EventTarget, rt};
 use things::{Thing, Things};
 
+pub use canvas::{
+    Bits, Cast, Clip, Drawing, Easel, Ink, Measured, Outline, Pen, Step, Stops, What, Words,
+};
 pub use events::{Fired, Member};
 pub use fetch::{Answer, AnswerKind, Asked, Cached, Redirect, Referrer};
 pub use framed::Whom;
+pub use host::{CanvasLineCap, CanvasLineJoin};
 pub use modules::{How, Import};
 pub(crate) use modules::{Loader, Modules};
 pub(crate) use observe::notify;
@@ -169,6 +175,8 @@ pub(crate) enum Kind {
     Subtle,
     /// What rules of a style sheet outside call an element in a shadow tree.
     Part,
+    /// The 2D context of a canvas.
+    Drawing,
 }
 
 const KINDS: &[Kind] = &[
@@ -227,6 +235,7 @@ const KINDS: &[Kind] = &[
     Kind::Timeline,
     Kind::Subtle,
     Kind::Part,
+    Kind::Drawing,
 ];
 
 /// The attributes that are lists of words, and the kinds of their lists.
@@ -365,7 +374,7 @@ pub enum Holds {
 }
 
 /// What a page asks of what is around it, and gets an answer to at once.
-pub trait Outside {
+pub trait Outside: Easel {
     /// The elements in `root` a selector matches, in order; the first only where one is
     /// enough. `None` when it is no selector.
     fn select(&mut self, root: NodeId, selector: &str, first: bool) -> Option<Vec<NodeId>>;
@@ -636,6 +645,7 @@ pub(crate) struct Page {
     pub sights: sight::Sights,
     pub timeline: timing::Timeline,
     pub fonts: fonts::Fonts,
+    pub canvases: canvas::Canvases,
     /// What its scripts play.
     pub(crate) stage: play::Stage,
     pub intl: intl::Intl,
@@ -758,6 +768,7 @@ impl Page {
             sights: sight::Sights::default(),
             timeline: timing::Timeline::default(),
             fonts: fonts::Fonts::default(),
+            canvases: canvas::Canvases::default(),
             stage: play::Stage::default(),
             intl: intl::Intl::default(),
             intl_protos: HashMap::new(),
@@ -1353,13 +1364,363 @@ impl ScriptHost for Page {
     }
 
     fn htmlcanvaselement_getcontext(
-        _: &mut Context,
-        _: &Rc<RefCell<Self>>,
-        _: H<host::HTMLCanvasElement>,
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::HTMLCanvasElement>,
+        context_id: String,
+        options: JsValue,
+    ) -> JsResult<JsValue> {
+        canvas::get_context(ctx, page, this, &context_id, &options)
+    }
+
+    fn htmlcanvaselement_todataurl(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::HTMLCanvasElement>,
         _: String,
         _: JsValue,
+    ) -> JsResult<String> {
+        canvas::to_data_url(ctx, page, this)
+    }
+
+    fn htmlcanvaselement_toblob(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::HTMLCanvasElement>,
+        callback: rt::Callback<host::BlobCallback>,
+        _: String,
+        _: JsValue,
+    ) -> JsResult<()> {
+        canvas::to_blob(ctx, page, this, callback.id)
+    }
+
+    fn canvaspattern_settransform(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::CanvasPattern>,
+        transform: JsValue,
+    ) -> JsResult<()> {
+        canvas::turn_pattern(ctx, page, this, &transform)
+    }
+
+    fn canvasrenderingcontext2d_get_strokestyle(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::CanvasRenderingContext2D>,
     ) -> JsResult<JsValue> {
-        Ok(JsValue::null())
+        canvas::style(ctx, page, this, true)
+    }
+
+    fn canvasrenderingcontext2d_set_strokestyle(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::CanvasRenderingContext2D>,
+        value: JsValue,
+    ) -> JsResult<()> {
+        canvas::set_style(ctx, page, this, &value, true)
+    }
+
+    fn canvasrenderingcontext2d_get_fillstyle(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::CanvasRenderingContext2D>,
+    ) -> JsResult<JsValue> {
+        canvas::style(ctx, page, this, false)
+    }
+
+    fn canvasrenderingcontext2d_set_fillstyle(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::CanvasRenderingContext2D>,
+        value: JsValue,
+    ) -> JsResult<()> {
+        canvas::set_style(ctx, page, this, &value, false)
+    }
+
+    fn canvasrenderingcontext2d_getcontextattributes(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::CanvasRenderingContext2D>,
+    ) -> JsResult<JsValue> {
+        canvas::attributes(ctx, page, this)
+    }
+
+    fn canvasrenderingcontext2d_settransform(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::CanvasRenderingContext2D>,
+        matrix: Vec<JsValue>,
+    ) -> JsResult<()> {
+        canvas::set_transform(ctx, page, this, &matrix)
+    }
+
+    fn canvasrenderingcontext2d_createpattern(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        _: H<host::CanvasRenderingContext2D>,
+        image: JsValue,
+        repetition: String,
+    ) -> JsResult<JsValue> {
+        canvas::create_pattern(ctx, page, &image, &repetition)
+    }
+
+    fn canvasrenderingcontext2d_fill(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::CanvasRenderingContext2D>,
+        path: JsValue,
+        fill_rule: JsValue,
+    ) -> JsResult<()> {
+        canvas::fill(ctx, page, this, &path, &fill_rule)
+    }
+
+    fn canvasrenderingcontext2d_stroke(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::CanvasRenderingContext2D>,
+        path: JsValue,
+    ) -> JsResult<()> {
+        canvas::stroke(ctx, page, this, &path)
+    }
+
+    fn canvasrenderingcontext2d_clip(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::CanvasRenderingContext2D>,
+        path: JsValue,
+        fill_rule: JsValue,
+    ) -> JsResult<()> {
+        canvas::clip(ctx, page, this, &path, &fill_rule)
+    }
+
+    fn canvasrenderingcontext2d_ispointinpath(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::CanvasRenderingContext2D>,
+        data: Vec<JsValue>,
+    ) -> JsResult<bool> {
+        canvas::holds(ctx, page, this, &data, false)
+    }
+
+    fn canvasrenderingcontext2d_ispointinstroke(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::CanvasRenderingContext2D>,
+        data: Vec<JsValue>,
+    ) -> JsResult<bool> {
+        canvas::holds(ctx, page, this, &data, true)
+    }
+
+    fn canvasrenderingcontext2d_drawimage(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::CanvasRenderingContext2D>,
+        image: JsValue,
+        at: Vec<f64>,
+    ) -> JsResult<()> {
+        canvas::draw_image(ctx, page, this, &image, &at)
+    }
+
+    fn canvasrenderingcontext2d_createimagedata(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        _: H<host::CanvasRenderingContext2D>,
+        sw: JsValue,
+        sh: JsValue,
+    ) -> JsResult<JsValue> {
+        canvas::create_image_data(ctx, page, &sw, &sh)
+    }
+
+    fn canvasrenderingcontext2d_getimagedata(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::CanvasRenderingContext2D>,
+        sx: i32,
+        sy: i32,
+        sw: i32,
+        sh: i32,
+        _: JsValue,
+    ) -> JsResult<JsValue> {
+        canvas::get_image_data(ctx, page, this, [sx, sy, sw, sh])
+    }
+
+    fn canvasrenderingcontext2d_putimagedata(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::CanvasRenderingContext2D>,
+        image_data: H<host::ImageData>,
+        at: Vec<i32>,
+    ) -> JsResult<()> {
+        canvas::put_image_data(ctx, page, this, image_data, &at)
+    }
+
+    fn canvasrenderingcontext2d_roundrect(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::CanvasRenderingContext2D>,
+        x: f64,
+        y: f64,
+        w: f64,
+        h: f64,
+        radii: JsValue,
+    ) -> JsResult<()> {
+        canvas::round_rect(ctx, page, this, [x, y, w, h], &radii)
+    }
+
+    fn path2d_roundrect(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::Path2D>,
+        x: f64,
+        y: f64,
+        w: f64,
+        h: f64,
+        radii: JsValue,
+    ) -> JsResult<()> {
+        canvas::round_rect(ctx, page, this, [x, y, w, h], &radii)
+    }
+
+    fn path2d_construct(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        path: JsValue,
+    ) -> JsResult<H<host::Path2D>> {
+        canvas::new_path(ctx, page, &path)
+    }
+
+    fn path2d_addpath(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::Path2D>,
+        path: H<host::Path2D>,
+        transform: JsValue,
+    ) -> JsResult<()> {
+        canvas::add_path(ctx, page, this, path, &transform)
+    }
+
+    fn imagedata_construct(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        data: Vec<JsValue>,
+    ) -> JsResult<H<host::ImageData>> {
+        canvas::new_image_data(ctx, page, &data)
+    }
+
+    fn imagedata_get_data(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::ImageData>,
+    ) -> JsResult<JsValue> {
+        canvas::image_bytes(ctx, page, this)
+    }
+
+    fn dommatrixreadonly_construct(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        init: JsValue,
+    ) -> JsResult<H<host::DOMMatrixReadOnly>> {
+        geometry::new_matrix(ctx, page, &init)
+    }
+
+    fn dommatrix_construct(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        init: JsValue,
+    ) -> JsResult<H<host::DOMMatrix>> {
+        geometry::new_matrix(ctx, page, &init)
+    }
+
+    fn dommatrixreadonly_frommatrix(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        other: JsValue,
+    ) -> JsResult<JsValue> {
+        geometry::from_matrix(ctx, page, &other, true)
+    }
+
+    fn dommatrix_frommatrix(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        other: JsValue,
+    ) -> JsResult<JsValue> {
+        geometry::from_matrix(ctx, page, &other, false)
+    }
+
+    fn dompointreadonly_frompoint(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        other: JsValue,
+    ) -> JsResult<JsValue> {
+        geometry::from_point(ctx, page, &other, true)
+    }
+
+    fn dompoint_frompoint(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        other: JsValue,
+    ) -> JsResult<JsValue> {
+        geometry::from_point(ctx, page, &other, false)
+    }
+
+    fn dommatrixreadonly_multiply(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::DOMMatrixReadOnly>,
+        other: JsValue,
+    ) -> JsResult<JsValue> {
+        geometry::multiply(ctx, page, this, &other)
+    }
+
+    fn dommatrix_multiplyself(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::DOMMatrix>,
+        other: JsValue,
+    ) -> JsResult<JsValue> {
+        geometry::multiply_self(ctx, page, this, &other, false)
+    }
+
+    fn dommatrix_premultiplyself(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::DOMMatrix>,
+        other: JsValue,
+    ) -> JsResult<JsValue> {
+        geometry::multiply_self(ctx, page, this, &other, true)
+    }
+
+    fn dommatrixreadonly_transformpoint(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::DOMMatrixReadOnly>,
+        point: JsValue,
+    ) -> JsResult<JsValue> {
+        geometry::transform_point(ctx, page, this, &point)
+    }
+
+    fn dommatrixreadonly_tofloat32array(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::DOMMatrixReadOnly>,
+    ) -> JsResult<JsValue> {
+        geometry::numbers(ctx, page, this, true)
+    }
+
+    fn dommatrixreadonly_tofloat64array(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::DOMMatrixReadOnly>,
+    ) -> JsResult<JsValue> {
+        geometry::numbers(ctx, page, this, false)
+    }
+
+    fn dompointreadonly_matrixtransform(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::DOMPointReadOnly>,
+        matrix: JsValue,
+    ) -> JsResult<JsValue> {
+        geometry::point_through(ctx, page, this, &matrix)
     }
 
     fn htmlbuttonelement_checkvalidity(

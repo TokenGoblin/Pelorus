@@ -176,6 +176,9 @@ impl Page {
             if matches!(&*name.local, "src" | "srcset") && self.is_html(id, "img") {
                 self.ask(super::Ask::Picture { node: id });
             }
+            if matches!(&*name.local, "width" | "height") {
+                self.canvas_resized(id);
+            }
             if &*name.local == "popover" {
                 self.popover_kind_changed(id, old.as_deref());
             }

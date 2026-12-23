@@ -443,7 +443,7 @@ fn covered(corners: &[(Au, Au)], even_odd: bool, width: u32, height: u32) -> Vec
 
 /// What a pixel of a picture comes to with what is under it, which is solid: a pixel that is
 /// put over it as any (compositing-1, section 10).
-fn blended(mode: Blend, px: [u8; 4], under: [u8; 3]) -> [u8; 4] {
+pub(crate) fn blended(mode: Blend, px: [u8; 4], under: [u8; 3]) -> [u8; 4] {
     let a = i32::from(px[3]);
     let own = [px[0], px[1], px[2]].map(|v| ((i32::from(v) * 255 + a / 2) / a.max(1)).min(255));
     let back = under.map(i32::from);

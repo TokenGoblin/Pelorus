@@ -1021,6 +1021,253 @@ impl CompositeOperation {
     }
 }
 
+/// IDL enum `CanvasFillRule`.
+#[allow(non_camel_case_types)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum CanvasFillRule {
+    Nonzero,
+    Evenodd,
+}
+impl CanvasFillRule {
+    pub const ALL: &'static [CanvasFillRule] = &[
+        CanvasFillRule::Nonzero,
+        CanvasFillRule::Evenodd,
+    ];
+    /// The IDL string for this value.
+    pub fn as_idl_str(self) -> &'static str {
+        match self {
+            CanvasFillRule::Nonzero => "nonzero",
+            CanvasFillRule::Evenodd => "evenodd",
+        }
+    }
+    /// Exact, case-sensitive match; `None` means the script layer throws a `TypeError`.
+    pub fn from_idl_str(s: &str) -> ::std::option::Option<CanvasFillRule> {
+        match s {
+            "nonzero" => ::std::option::Option::Some(CanvasFillRule::Nonzero),
+            "evenodd" => ::std::option::Option::Some(CanvasFillRule::Evenodd),
+            _ => ::std::option::Option::None,
+        }
+    }
+}
+
+/// IDL enum `ImageSmoothingQuality`.
+#[allow(non_camel_case_types)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ImageSmoothingQuality {
+    Low,
+    Medium,
+    High,
+}
+impl ImageSmoothingQuality {
+    pub const ALL: &'static [ImageSmoothingQuality] = &[
+        ImageSmoothingQuality::Low,
+        ImageSmoothingQuality::Medium,
+        ImageSmoothingQuality::High,
+    ];
+    /// The IDL string for this value.
+    pub fn as_idl_str(self) -> &'static str {
+        match self {
+            ImageSmoothingQuality::Low => "low",
+            ImageSmoothingQuality::Medium => "medium",
+            ImageSmoothingQuality::High => "high",
+        }
+    }
+    /// Exact, case-sensitive match; `None` means the script layer throws a `TypeError`.
+    pub fn from_idl_str(s: &str) -> ::std::option::Option<ImageSmoothingQuality> {
+        match s {
+            "low" => ::std::option::Option::Some(ImageSmoothingQuality::Low),
+            "medium" => ::std::option::Option::Some(ImageSmoothingQuality::Medium),
+            "high" => ::std::option::Option::Some(ImageSmoothingQuality::High),
+            _ => ::std::option::Option::None,
+        }
+    }
+}
+
+/// IDL enum `CanvasLineCap`.
+#[allow(non_camel_case_types)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum CanvasLineCap {
+    Butt,
+    Round,
+    Square,
+}
+impl CanvasLineCap {
+    pub const ALL: &'static [CanvasLineCap] = &[
+        CanvasLineCap::Butt,
+        CanvasLineCap::Round,
+        CanvasLineCap::Square,
+    ];
+    /// The IDL string for this value.
+    pub fn as_idl_str(self) -> &'static str {
+        match self {
+            CanvasLineCap::Butt => "butt",
+            CanvasLineCap::Round => "round",
+            CanvasLineCap::Square => "square",
+        }
+    }
+    /// Exact, case-sensitive match; `None` means the script layer throws a `TypeError`.
+    pub fn from_idl_str(s: &str) -> ::std::option::Option<CanvasLineCap> {
+        match s {
+            "butt" => ::std::option::Option::Some(CanvasLineCap::Butt),
+            "round" => ::std::option::Option::Some(CanvasLineCap::Round),
+            "square" => ::std::option::Option::Some(CanvasLineCap::Square),
+            _ => ::std::option::Option::None,
+        }
+    }
+}
+
+/// IDL enum `CanvasLineJoin`.
+#[allow(non_camel_case_types)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum CanvasLineJoin {
+    Round,
+    Bevel,
+    Miter,
+}
+impl CanvasLineJoin {
+    pub const ALL: &'static [CanvasLineJoin] = &[
+        CanvasLineJoin::Round,
+        CanvasLineJoin::Bevel,
+        CanvasLineJoin::Miter,
+    ];
+    /// The IDL string for this value.
+    pub fn as_idl_str(self) -> &'static str {
+        match self {
+            CanvasLineJoin::Round => "round",
+            CanvasLineJoin::Bevel => "bevel",
+            CanvasLineJoin::Miter => "miter",
+        }
+    }
+    /// Exact, case-sensitive match; `None` means the script layer throws a `TypeError`.
+    pub fn from_idl_str(s: &str) -> ::std::option::Option<CanvasLineJoin> {
+        match s {
+            "round" => ::std::option::Option::Some(CanvasLineJoin::Round),
+            "bevel" => ::std::option::Option::Some(CanvasLineJoin::Bevel),
+            "miter" => ::std::option::Option::Some(CanvasLineJoin::Miter),
+            _ => ::std::option::Option::None,
+        }
+    }
+}
+
+/// IDL enum `CanvasTextAlign`.
+#[allow(non_camel_case_types)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum CanvasTextAlign {
+    Start,
+    End,
+    Left,
+    Right,
+    Center,
+}
+impl CanvasTextAlign {
+    pub const ALL: &'static [CanvasTextAlign] = &[
+        CanvasTextAlign::Start,
+        CanvasTextAlign::End,
+        CanvasTextAlign::Left,
+        CanvasTextAlign::Right,
+        CanvasTextAlign::Center,
+    ];
+    /// The IDL string for this value.
+    pub fn as_idl_str(self) -> &'static str {
+        match self {
+            CanvasTextAlign::Start => "start",
+            CanvasTextAlign::End => "end",
+            CanvasTextAlign::Left => "left",
+            CanvasTextAlign::Right => "right",
+            CanvasTextAlign::Center => "center",
+        }
+    }
+    /// Exact, case-sensitive match; `None` means the script layer throws a `TypeError`.
+    pub fn from_idl_str(s: &str) -> ::std::option::Option<CanvasTextAlign> {
+        match s {
+            "start" => ::std::option::Option::Some(CanvasTextAlign::Start),
+            "end" => ::std::option::Option::Some(CanvasTextAlign::End),
+            "left" => ::std::option::Option::Some(CanvasTextAlign::Left),
+            "right" => ::std::option::Option::Some(CanvasTextAlign::Right),
+            "center" => ::std::option::Option::Some(CanvasTextAlign::Center),
+            _ => ::std::option::Option::None,
+        }
+    }
+}
+
+/// IDL enum `CanvasTextBaseline`.
+#[allow(non_camel_case_types)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum CanvasTextBaseline {
+    Top,
+    Hanging,
+    Middle,
+    Alphabetic,
+    Ideographic,
+    Bottom,
+}
+impl CanvasTextBaseline {
+    pub const ALL: &'static [CanvasTextBaseline] = &[
+        CanvasTextBaseline::Top,
+        CanvasTextBaseline::Hanging,
+        CanvasTextBaseline::Middle,
+        CanvasTextBaseline::Alphabetic,
+        CanvasTextBaseline::Ideographic,
+        CanvasTextBaseline::Bottom,
+    ];
+    /// The IDL string for this value.
+    pub fn as_idl_str(self) -> &'static str {
+        match self {
+            CanvasTextBaseline::Top => "top",
+            CanvasTextBaseline::Hanging => "hanging",
+            CanvasTextBaseline::Middle => "middle",
+            CanvasTextBaseline::Alphabetic => "alphabetic",
+            CanvasTextBaseline::Ideographic => "ideographic",
+            CanvasTextBaseline::Bottom => "bottom",
+        }
+    }
+    /// Exact, case-sensitive match; `None` means the script layer throws a `TypeError`.
+    pub fn from_idl_str(s: &str) -> ::std::option::Option<CanvasTextBaseline> {
+        match s {
+            "top" => ::std::option::Option::Some(CanvasTextBaseline::Top),
+            "hanging" => ::std::option::Option::Some(CanvasTextBaseline::Hanging),
+            "middle" => ::std::option::Option::Some(CanvasTextBaseline::Middle),
+            "alphabetic" => ::std::option::Option::Some(CanvasTextBaseline::Alphabetic),
+            "ideographic" => ::std::option::Option::Some(CanvasTextBaseline::Ideographic),
+            "bottom" => ::std::option::Option::Some(CanvasTextBaseline::Bottom),
+            _ => ::std::option::Option::None,
+        }
+    }
+}
+
+/// IDL enum `CanvasDirection`.
+#[allow(non_camel_case_types)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum CanvasDirection {
+    Ltr,
+    Rtl,
+    Inherit,
+}
+impl CanvasDirection {
+    pub const ALL: &'static [CanvasDirection] = &[
+        CanvasDirection::Ltr,
+        CanvasDirection::Rtl,
+        CanvasDirection::Inherit,
+    ];
+    /// The IDL string for this value.
+    pub fn as_idl_str(self) -> &'static str {
+        match self {
+            CanvasDirection::Ltr => "ltr",
+            CanvasDirection::Rtl => "rtl",
+            CanvasDirection::Inherit => "inherit",
+        }
+    }
+    /// Exact, case-sensitive match; `None` means the script layer throws a `TypeError`.
+    pub fn from_idl_str(s: &str) -> ::std::option::Option<CanvasDirection> {
+        match s {
+            "ltr" => ::std::option::Option::Some(CanvasDirection::Ltr),
+            "rtl" => ::std::option::Option::Some(CanvasDirection::Rtl),
+            "inherit" => ::std::option::Option::Some(CanvasDirection::Inherit),
+            _ => ::std::option::Option::None,
+        }
+    }
+}
+
 /// IDL enum `ResizeObserverBoxOptions`.
 #[allow(non_camel_case_types)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -2425,6 +2672,10 @@ pub enum IdleRequestCallback {}
 /// Marker for the callback `PerformanceObserverCallback`; script functions are `rt::Callback<PerformanceObserverCallback>`.
 #[allow(non_camel_case_types)]
 pub enum PerformanceObserverCallback {}
+
+/// Marker for the callback `BlobCallback`; script functions are `rt::Callback<BlobCallback>`.
+#[allow(non_camel_case_types)]
+pub enum BlobCallback {}
 
 /// Marker for the callback `ResizeObserverCallback`; script functions are `rt::Callback<ResizeObserverCallback>`.
 #[allow(non_camel_case_types)]
@@ -8177,6 +8428,531 @@ impl rt::Upcast<Event> for AnimationPlaybackEvent {}
 pub trait AnimationPlaybackEventHost: EventHost {
 }
 impl<T: EventHost> AnimationPlaybackEventHost for T {}
+
+/// Interface `CanvasRenderingContext2D`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum CanvasRenderingContext2D {}
+impl CanvasRenderingContext2D {
+    pub const NAME: &'static str = "CanvasRenderingContext2D";
+}
+
+/// What the host implements for `CanvasRenderingContext2D`.
+#[allow(non_camel_case_types)]
+pub trait CanvasRenderingContext2DHost {
+    /// Getter for `canvas`.
+    fn canvas(&mut self, this: rt::Handle<CanvasRenderingContext2D>) -> rt::HostResult<rt::Handle<HTMLCanvasElement>>;
+    /// Getter for `globalAlpha`.
+    fn global_alpha(&mut self, this: rt::Handle<CanvasRenderingContext2D>) -> rt::HostResult<f64>;
+    /// Setter for `globalAlpha`.
+    fn set_global_alpha(&mut self, this: rt::Handle<CanvasRenderingContext2D>, value: f64) -> rt::HostResult<()>;
+    /// Getter for `globalCompositeOperation`.
+    fn global_composite_operation(&mut self, this: rt::Handle<CanvasRenderingContext2D>) -> rt::HostResult<DOMString>;
+    /// Setter for `globalCompositeOperation`.
+    fn set_global_composite_operation(&mut self, this: rt::Handle<CanvasRenderingContext2D>, value: DOMString) -> rt::HostResult<()>;
+    /// Getter for `imageSmoothingEnabled`.
+    fn image_smoothing_enabled(&mut self, this: rt::Handle<CanvasRenderingContext2D>) -> rt::HostResult<bool>;
+    /// Setter for `imageSmoothingEnabled`.
+    fn set_image_smoothing_enabled(&mut self, this: rt::Handle<CanvasRenderingContext2D>, value: bool) -> rt::HostResult<()>;
+    /// Getter for `imageSmoothingQuality`.
+    fn image_smoothing_quality(&mut self, this: rt::Handle<CanvasRenderingContext2D>) -> rt::HostResult<ImageSmoothingQuality>;
+    /// Setter for `imageSmoothingQuality`.
+    fn set_image_smoothing_quality(&mut self, this: rt::Handle<CanvasRenderingContext2D>, value: ImageSmoothingQuality) -> rt::HostResult<()>;
+    /// Getter for `shadowOffsetX`.
+    fn shadow_offset_x(&mut self, this: rt::Handle<CanvasRenderingContext2D>) -> rt::HostResult<f64>;
+    /// Setter for `shadowOffsetX`.
+    fn set_shadow_offset_x(&mut self, this: rt::Handle<CanvasRenderingContext2D>, value: f64) -> rt::HostResult<()>;
+    /// Getter for `shadowOffsetY`.
+    fn shadow_offset_y(&mut self, this: rt::Handle<CanvasRenderingContext2D>) -> rt::HostResult<f64>;
+    /// Setter for `shadowOffsetY`.
+    fn set_shadow_offset_y(&mut self, this: rt::Handle<CanvasRenderingContext2D>, value: f64) -> rt::HostResult<()>;
+    /// Getter for `shadowBlur`.
+    fn shadow_blur(&mut self, this: rt::Handle<CanvasRenderingContext2D>) -> rt::HostResult<f64>;
+    /// Setter for `shadowBlur`.
+    fn set_shadow_blur(&mut self, this: rt::Handle<CanvasRenderingContext2D>, value: f64) -> rt::HostResult<()>;
+    /// Getter for `shadowColor`.
+    fn shadow_color(&mut self, this: rt::Handle<CanvasRenderingContext2D>) -> rt::HostResult<DOMString>;
+    /// Setter for `shadowColor`.
+    fn set_shadow_color(&mut self, this: rt::Handle<CanvasRenderingContext2D>, value: DOMString) -> rt::HostResult<()>;
+    /// Getter for `filter`.
+    fn filter(&mut self, this: rt::Handle<CanvasRenderingContext2D>) -> rt::HostResult<DOMString>;
+    /// Setter for `filter`.
+    fn set_filter(&mut self, this: rt::Handle<CanvasRenderingContext2D>, value: DOMString) -> rt::HostResult<()>;
+    /// Getter for `lineWidth`.
+    fn line_width(&mut self, this: rt::Handle<CanvasRenderingContext2D>) -> rt::HostResult<f64>;
+    /// Setter for `lineWidth`.
+    fn set_line_width(&mut self, this: rt::Handle<CanvasRenderingContext2D>, value: f64) -> rt::HostResult<()>;
+    /// Getter for `lineCap`.
+    fn line_cap(&mut self, this: rt::Handle<CanvasRenderingContext2D>) -> rt::HostResult<CanvasLineCap>;
+    /// Setter for `lineCap`.
+    fn set_line_cap(&mut self, this: rt::Handle<CanvasRenderingContext2D>, value: CanvasLineCap) -> rt::HostResult<()>;
+    /// Getter for `lineJoin`.
+    fn line_join(&mut self, this: rt::Handle<CanvasRenderingContext2D>) -> rt::HostResult<CanvasLineJoin>;
+    /// Setter for `lineJoin`.
+    fn set_line_join(&mut self, this: rt::Handle<CanvasRenderingContext2D>, value: CanvasLineJoin) -> rt::HostResult<()>;
+    /// Getter for `miterLimit`.
+    fn miter_limit(&mut self, this: rt::Handle<CanvasRenderingContext2D>) -> rt::HostResult<f64>;
+    /// Setter for `miterLimit`.
+    fn set_miter_limit(&mut self, this: rt::Handle<CanvasRenderingContext2D>, value: f64) -> rt::HostResult<()>;
+    /// Getter for `lineDashOffset`.
+    fn line_dash_offset(&mut self, this: rt::Handle<CanvasRenderingContext2D>) -> rt::HostResult<f64>;
+    /// Setter for `lineDashOffset`.
+    fn set_line_dash_offset(&mut self, this: rt::Handle<CanvasRenderingContext2D>, value: f64) -> rt::HostResult<()>;
+    /// Getter for `font`.
+    fn font(&mut self, this: rt::Handle<CanvasRenderingContext2D>) -> rt::HostResult<DOMString>;
+    /// Setter for `font`.
+    fn set_font(&mut self, this: rt::Handle<CanvasRenderingContext2D>, value: DOMString) -> rt::HostResult<()>;
+    /// Getter for `textAlign`.
+    fn text_align(&mut self, this: rt::Handle<CanvasRenderingContext2D>) -> rt::HostResult<CanvasTextAlign>;
+    /// Setter for `textAlign`.
+    fn set_text_align(&mut self, this: rt::Handle<CanvasRenderingContext2D>, value: CanvasTextAlign) -> rt::HostResult<()>;
+    /// Getter for `textBaseline`.
+    fn text_baseline(&mut self, this: rt::Handle<CanvasRenderingContext2D>) -> rt::HostResult<CanvasTextBaseline>;
+    /// Setter for `textBaseline`.
+    fn set_text_baseline(&mut self, this: rt::Handle<CanvasRenderingContext2D>, value: CanvasTextBaseline) -> rt::HostResult<()>;
+    /// Getter for `direction`.
+    fn direction(&mut self, this: rt::Handle<CanvasRenderingContext2D>) -> rt::HostResult<CanvasDirection>;
+    /// Setter for `direction`.
+    fn set_direction(&mut self, this: rt::Handle<CanvasRenderingContext2D>, value: CanvasDirection) -> rt::HostResult<()>;
+    /// Getter for `letterSpacing`.
+    fn letter_spacing(&mut self, this: rt::Handle<CanvasRenderingContext2D>) -> rt::HostResult<DOMString>;
+    /// Setter for `letterSpacing`.
+    fn set_letter_spacing(&mut self, this: rt::Handle<CanvasRenderingContext2D>, value: DOMString) -> rt::HostResult<()>;
+    /// Operation.
+    fn save(&mut self, this: rt::Handle<CanvasRenderingContext2D>) -> rt::HostResult<()>;
+    /// Operation.
+    fn restore(&mut self, this: rt::Handle<CanvasRenderingContext2D>) -> rt::HostResult<()>;
+    /// Operation.
+    fn reset(&mut self, this: rt::Handle<CanvasRenderingContext2D>) -> rt::HostResult<()>;
+    /// Operation.
+    fn is_context_lost(&mut self, this: rt::Handle<CanvasRenderingContext2D>) -> rt::HostResult<bool>;
+    /// Operation.
+    fn scale(&mut self, this: rt::Handle<CanvasRenderingContext2D>, x: f64, y: f64) -> rt::HostResult<()>;
+    /// Operation.
+    fn rotate(&mut self, this: rt::Handle<CanvasRenderingContext2D>, angle: f64) -> rt::HostResult<()>;
+    /// Operation.
+    fn translate(&mut self, this: rt::Handle<CanvasRenderingContext2D>, x: f64, y: f64) -> rt::HostResult<()>;
+    /// Operation.
+    fn transform(&mut self, this: rt::Handle<CanvasRenderingContext2D>, a: f64, b: f64, c: f64, d: f64, e: f64, f: f64) -> rt::HostResult<()>;
+    /// Operation. [NewObject]: returns a fresh object.
+    fn get_transform(&mut self, this: rt::Handle<CanvasRenderingContext2D>) -> rt::HostResult<rt::Handle<DOMMatrix>>;
+    /// Operation.
+    fn reset_transform(&mut self, this: rt::Handle<CanvasRenderingContext2D>) -> rt::HostResult<()>;
+    /// Operation.
+    fn create_linear_gradient(&mut self, this: rt::Handle<CanvasRenderingContext2D>, x0: f64, y0: f64, x1: f64, y1: f64) -> rt::HostResult<rt::Handle<CanvasGradient>>;
+    /// Operation.
+    fn create_radial_gradient(&mut self, this: rt::Handle<CanvasRenderingContext2D>, x0: f64, y0: f64, r0: f64, x1: f64, y1: f64, r1: f64) -> rt::HostResult<rt::Handle<CanvasGradient>>;
+    /// Operation.
+    fn create_conic_gradient(&mut self, this: rt::Handle<CanvasRenderingContext2D>, start_angle: f64, x: f64, y: f64) -> rt::HostResult<rt::Handle<CanvasGradient>>;
+    /// Operation.
+    fn clear_rect(&mut self, this: rt::Handle<CanvasRenderingContext2D>, x: f64, y: f64, w: f64, h: f64) -> rt::HostResult<()>;
+    /// Operation.
+    fn fill_rect(&mut self, this: rt::Handle<CanvasRenderingContext2D>, x: f64, y: f64, w: f64, h: f64) -> rt::HostResult<()>;
+    /// Operation.
+    fn stroke_rect(&mut self, this: rt::Handle<CanvasRenderingContext2D>, x: f64, y: f64, w: f64, h: f64) -> rt::HostResult<()>;
+    /// Operation.
+    fn begin_path(&mut self, this: rt::Handle<CanvasRenderingContext2D>) -> rt::HostResult<()>;
+    /// Operation.
+    fn draw_focus_if_needed(&mut self, this: rt::Handle<CanvasRenderingContext2D>, element: rt::Handle<Element>) -> rt::HostResult<()>;
+    /// Operation.
+    fn fill_text(&mut self, this: rt::Handle<CanvasRenderingContext2D>, text: DOMString, x: f64, y: f64, max_width: ::std::option::Option<f64>) -> rt::HostResult<()>;
+    /// Operation.
+    fn stroke_text(&mut self, this: rt::Handle<CanvasRenderingContext2D>, text: DOMString, x: f64, y: f64, max_width: ::std::option::Option<f64>) -> rt::HostResult<()>;
+    /// Operation.
+    fn measure_text(&mut self, this: rt::Handle<CanvasRenderingContext2D>, text: DOMString) -> rt::HostResult<rt::Handle<TextMetrics>>;
+    /// Operation.
+    fn set_line_dash(&mut self, this: rt::Handle<CanvasRenderingContext2D>, segments: ::std::vec::Vec<f64>) -> rt::HostResult<()>;
+    /// Operation.
+    fn get_line_dash(&mut self, this: rt::Handle<CanvasRenderingContext2D>) -> rt::HostResult<::std::vec::Vec<f64>>;
+    /// Operation.
+    fn close_path(&mut self, this: rt::Handle<CanvasRenderingContext2D>) -> rt::HostResult<()>;
+    /// Operation.
+    fn move_to(&mut self, this: rt::Handle<CanvasRenderingContext2D>, x: f64, y: f64) -> rt::HostResult<()>;
+    /// Operation.
+    fn line_to(&mut self, this: rt::Handle<CanvasRenderingContext2D>, x: f64, y: f64) -> rt::HostResult<()>;
+    /// Operation.
+    fn quadratic_curve_to(&mut self, this: rt::Handle<CanvasRenderingContext2D>, cpx: f64, cpy: f64, x: f64, y: f64) -> rt::HostResult<()>;
+    /// Operation.
+    fn bezier_curve_to(&mut self, this: rt::Handle<CanvasRenderingContext2D>, cp1x: f64, cp1y: f64, cp2x: f64, cp2y: f64, x: f64, y: f64) -> rt::HostResult<()>;
+    /// Operation.
+    fn arc_to(&mut self, this: rt::Handle<CanvasRenderingContext2D>, x1: f64, y1: f64, x2: f64, y2: f64, radius: f64) -> rt::HostResult<()>;
+    /// Operation.
+    fn rect(&mut self, this: rt::Handle<CanvasRenderingContext2D>, x: f64, y: f64, w: f64, h: f64) -> rt::HostResult<()>;
+    /// Operation.
+    fn arc(&mut self, this: rt::Handle<CanvasRenderingContext2D>, x: f64, y: f64, radius: f64, start_angle: f64, end_angle: f64, counterclockwise: bool) -> rt::HostResult<()>;
+    /// Operation.
+    fn ellipse(&mut self, this: rt::Handle<CanvasRenderingContext2D>, x: f64, y: f64, radius_x: f64, radius_y: f64, rotation: f64, start_angle: f64, end_angle: f64, counterclockwise: bool) -> rt::HostResult<()>;
+}
+
+/// Interface `CanvasGradient`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum CanvasGradient {}
+impl CanvasGradient {
+    pub const NAME: &'static str = "CanvasGradient";
+}
+
+/// What the host implements for `CanvasGradient`.
+#[allow(non_camel_case_types)]
+pub trait CanvasGradientHost {
+    /// Operation.
+    fn add_color_stop(&mut self, this: rt::Handle<CanvasGradient>, offset: f64, color: DOMString) -> rt::HostResult<()>;
+}
+
+/// Interface `CanvasPattern`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum CanvasPattern {}
+impl CanvasPattern {
+    pub const NAME: &'static str = "CanvasPattern";
+}
+
+/// What the host implements for `CanvasPattern`.
+#[allow(non_camel_case_types)]
+pub trait CanvasPatternHost {
+}
+impl<T> CanvasPatternHost for T {}
+
+/// Interface `TextMetrics`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum TextMetrics {}
+impl TextMetrics {
+    pub const NAME: &'static str = "TextMetrics";
+}
+
+/// What the host implements for `TextMetrics`.
+#[allow(non_camel_case_types)]
+pub trait TextMetricsHost {
+    /// Getter for `width`.
+    fn width(&mut self, this: rt::Handle<TextMetrics>) -> rt::HostResult<f64>;
+    /// Getter for `actualBoundingBoxLeft`.
+    fn actual_bounding_box_left(&mut self, this: rt::Handle<TextMetrics>) -> rt::HostResult<f64>;
+    /// Getter for `actualBoundingBoxRight`.
+    fn actual_bounding_box_right(&mut self, this: rt::Handle<TextMetrics>) -> rt::HostResult<f64>;
+    /// Getter for `fontBoundingBoxAscent`.
+    fn font_bounding_box_ascent(&mut self, this: rt::Handle<TextMetrics>) -> rt::HostResult<f64>;
+    /// Getter for `fontBoundingBoxDescent`.
+    fn font_bounding_box_descent(&mut self, this: rt::Handle<TextMetrics>) -> rt::HostResult<f64>;
+    /// Getter for `actualBoundingBoxAscent`.
+    fn actual_bounding_box_ascent(&mut self, this: rt::Handle<TextMetrics>) -> rt::HostResult<f64>;
+    /// Getter for `actualBoundingBoxDescent`.
+    fn actual_bounding_box_descent(&mut self, this: rt::Handle<TextMetrics>) -> rt::HostResult<f64>;
+    /// Getter for `emHeightAscent`.
+    fn em_height_ascent(&mut self, this: rt::Handle<TextMetrics>) -> rt::HostResult<f64>;
+    /// Getter for `emHeightDescent`.
+    fn em_height_descent(&mut self, this: rt::Handle<TextMetrics>) -> rt::HostResult<f64>;
+    /// Getter for `hangingBaseline`.
+    fn hanging_baseline(&mut self, this: rt::Handle<TextMetrics>) -> rt::HostResult<f64>;
+    /// Getter for `alphabeticBaseline`.
+    fn alphabetic_baseline(&mut self, this: rt::Handle<TextMetrics>) -> rt::HostResult<f64>;
+    /// Getter for `ideographicBaseline`.
+    fn ideographic_baseline(&mut self, this: rt::Handle<TextMetrics>) -> rt::HostResult<f64>;
+}
+
+/// Interface `Path2D`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum Path2D {}
+impl Path2D {
+    pub const NAME: &'static str = "Path2D";
+}
+
+/// What the host implements for `Path2D`.
+#[allow(non_camel_case_types)]
+pub trait Path2DHost {
+    /// Operation.
+    fn close_path(&mut self, this: rt::Handle<Path2D>) -> rt::HostResult<()>;
+    /// Operation.
+    fn move_to(&mut self, this: rt::Handle<Path2D>, x: f64, y: f64) -> rt::HostResult<()>;
+    /// Operation.
+    fn line_to(&mut self, this: rt::Handle<Path2D>, x: f64, y: f64) -> rt::HostResult<()>;
+    /// Operation.
+    fn quadratic_curve_to(&mut self, this: rt::Handle<Path2D>, cpx: f64, cpy: f64, x: f64, y: f64) -> rt::HostResult<()>;
+    /// Operation.
+    fn bezier_curve_to(&mut self, this: rt::Handle<Path2D>, cp1x: f64, cp1y: f64, cp2x: f64, cp2y: f64, x: f64, y: f64) -> rt::HostResult<()>;
+    /// Operation.
+    fn arc_to(&mut self, this: rt::Handle<Path2D>, x1: f64, y1: f64, x2: f64, y2: f64, radius: f64) -> rt::HostResult<()>;
+    /// Operation.
+    fn rect(&mut self, this: rt::Handle<Path2D>, x: f64, y: f64, w: f64, h: f64) -> rt::HostResult<()>;
+    /// Operation.
+    fn arc(&mut self, this: rt::Handle<Path2D>, x: f64, y: f64, radius: f64, start_angle: f64, end_angle: f64, counterclockwise: bool) -> rt::HostResult<()>;
+    /// Operation.
+    fn ellipse(&mut self, this: rt::Handle<Path2D>, x: f64, y: f64, radius_x: f64, radius_y: f64, rotation: f64, start_angle: f64, end_angle: f64, counterclockwise: bool) -> rt::HostResult<()>;
+}
+
+/// Interface `ImageData`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum ImageData {}
+impl ImageData {
+    pub const NAME: &'static str = "ImageData";
+}
+
+/// What the host implements for `ImageData`.
+#[allow(non_camel_case_types)]
+pub trait ImageDataHost {
+    /// Getter for `width`.
+    fn width(&mut self, this: rt::Handle<ImageData>) -> rt::HostResult<u32>;
+    /// Getter for `height`.
+    fn height(&mut self, this: rt::Handle<ImageData>) -> rt::HostResult<u32>;
+    /// Getter for `colorSpace`.
+    fn color_space(&mut self, this: rt::Handle<ImageData>) -> rt::HostResult<DOMString>;
+}
+
+/// Interface `DOMPointReadOnly`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum DOMPointReadOnly {}
+impl DOMPointReadOnly {
+    pub const NAME: &'static str = "DOMPointReadOnly";
+}
+
+/// What the host implements for `DOMPointReadOnly`.
+#[allow(non_camel_case_types)]
+pub trait DOMPointReadOnlyHost {
+    /// Constructor.
+    fn construct(&mut self, x: f64, y: f64, z: f64, w: f64) -> rt::HostResult<rt::Handle<DOMPointReadOnly>>;
+    /// Getter for `x`.
+    fn x(&mut self, this: rt::Handle<DOMPointReadOnly>) -> rt::HostResult<f64>;
+    /// Getter for `y`.
+    fn y(&mut self, this: rt::Handle<DOMPointReadOnly>) -> rt::HostResult<f64>;
+    /// Getter for `z`.
+    fn z(&mut self, this: rt::Handle<DOMPointReadOnly>) -> rt::HostResult<f64>;
+    /// Getter for `w`.
+    fn w(&mut self, this: rt::Handle<DOMPointReadOnly>) -> rt::HostResult<f64>;
+}
+
+/// Interface `DOMPoint`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum DOMPoint {}
+impl DOMPoint {
+    pub const NAME: &'static str = "DOMPoint";
+}
+impl rt::Upcast<DOMPointReadOnly> for DOMPoint {}
+
+/// What the host implements for `DOMPoint`.
+#[allow(non_camel_case_types)]
+pub trait DOMPointHost: DOMPointReadOnlyHost {
+    /// Constructor.
+    fn construct(&mut self, x: f64, y: f64, z: f64, w: f64) -> rt::HostResult<rt::Handle<DOMPoint>>;
+    /// Getter for `x`.
+    fn x(&mut self, this: rt::Handle<DOMPoint>) -> rt::HostResult<f64>;
+    /// Setter for `x`.
+    fn set_x(&mut self, this: rt::Handle<DOMPoint>, value: f64) -> rt::HostResult<()>;
+    /// Getter for `y`.
+    fn y(&mut self, this: rt::Handle<DOMPoint>) -> rt::HostResult<f64>;
+    /// Setter for `y`.
+    fn set_y(&mut self, this: rt::Handle<DOMPoint>, value: f64) -> rt::HostResult<()>;
+    /// Getter for `z`.
+    fn z(&mut self, this: rt::Handle<DOMPoint>) -> rt::HostResult<f64>;
+    /// Setter for `z`.
+    fn set_z(&mut self, this: rt::Handle<DOMPoint>, value: f64) -> rt::HostResult<()>;
+    /// Getter for `w`.
+    fn w(&mut self, this: rt::Handle<DOMPoint>) -> rt::HostResult<f64>;
+    /// Setter for `w`.
+    fn set_w(&mut self, this: rt::Handle<DOMPoint>, value: f64) -> rt::HostResult<()>;
+}
+
+/// Interface `DOMMatrixReadOnly`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum DOMMatrixReadOnly {}
+impl DOMMatrixReadOnly {
+    pub const NAME: &'static str = "DOMMatrixReadOnly";
+}
+
+/// What the host implements for `DOMMatrixReadOnly`.
+#[allow(non_camel_case_types)]
+pub trait DOMMatrixReadOnlyHost {
+    /// Getter for `a`.
+    fn a(&mut self, this: rt::Handle<DOMMatrixReadOnly>) -> rt::HostResult<f64>;
+    /// Getter for `b`.
+    fn b(&mut self, this: rt::Handle<DOMMatrixReadOnly>) -> rt::HostResult<f64>;
+    /// Getter for `c`.
+    fn c(&mut self, this: rt::Handle<DOMMatrixReadOnly>) -> rt::HostResult<f64>;
+    /// Getter for `d`.
+    fn d(&mut self, this: rt::Handle<DOMMatrixReadOnly>) -> rt::HostResult<f64>;
+    /// Getter for `e`.
+    fn e(&mut self, this: rt::Handle<DOMMatrixReadOnly>) -> rt::HostResult<f64>;
+    /// Getter for `f`.
+    fn f(&mut self, this: rt::Handle<DOMMatrixReadOnly>) -> rt::HostResult<f64>;
+    /// Getter for `m11`.
+    fn m11(&mut self, this: rt::Handle<DOMMatrixReadOnly>) -> rt::HostResult<f64>;
+    /// Getter for `m12`.
+    fn m12(&mut self, this: rt::Handle<DOMMatrixReadOnly>) -> rt::HostResult<f64>;
+    /// Getter for `m13`.
+    fn m13(&mut self, this: rt::Handle<DOMMatrixReadOnly>) -> rt::HostResult<f64>;
+    /// Getter for `m14`.
+    fn m14(&mut self, this: rt::Handle<DOMMatrixReadOnly>) -> rt::HostResult<f64>;
+    /// Getter for `m21`.
+    fn m21(&mut self, this: rt::Handle<DOMMatrixReadOnly>) -> rt::HostResult<f64>;
+    /// Getter for `m22`.
+    fn m22(&mut self, this: rt::Handle<DOMMatrixReadOnly>) -> rt::HostResult<f64>;
+    /// Getter for `m23`.
+    fn m23(&mut self, this: rt::Handle<DOMMatrixReadOnly>) -> rt::HostResult<f64>;
+    /// Getter for `m24`.
+    fn m24(&mut self, this: rt::Handle<DOMMatrixReadOnly>) -> rt::HostResult<f64>;
+    /// Getter for `m31`.
+    fn m31(&mut self, this: rt::Handle<DOMMatrixReadOnly>) -> rt::HostResult<f64>;
+    /// Getter for `m32`.
+    fn m32(&mut self, this: rt::Handle<DOMMatrixReadOnly>) -> rt::HostResult<f64>;
+    /// Getter for `m33`.
+    fn m33(&mut self, this: rt::Handle<DOMMatrixReadOnly>) -> rt::HostResult<f64>;
+    /// Getter for `m34`.
+    fn m34(&mut self, this: rt::Handle<DOMMatrixReadOnly>) -> rt::HostResult<f64>;
+    /// Getter for `m41`.
+    fn m41(&mut self, this: rt::Handle<DOMMatrixReadOnly>) -> rt::HostResult<f64>;
+    /// Getter for `m42`.
+    fn m42(&mut self, this: rt::Handle<DOMMatrixReadOnly>) -> rt::HostResult<f64>;
+    /// Getter for `m43`.
+    fn m43(&mut self, this: rt::Handle<DOMMatrixReadOnly>) -> rt::HostResult<f64>;
+    /// Getter for `m44`.
+    fn m44(&mut self, this: rt::Handle<DOMMatrixReadOnly>) -> rt::HostResult<f64>;
+    /// Getter for `is2D`.
+    fn is2_d(&mut self, this: rt::Handle<DOMMatrixReadOnly>) -> rt::HostResult<bool>;
+    /// Getter for `isIdentity`.
+    fn is_identity(&mut self, this: rt::Handle<DOMMatrixReadOnly>) -> rt::HostResult<bool>;
+    /// Operation.
+    fn translate(&mut self, this: rt::Handle<DOMMatrixReadOnly>, tx: f64, ty: f64, tz: f64) -> rt::HostResult<rt::Handle<DOMMatrix>>;
+    /// Operation.
+    fn scale(&mut self, this: rt::Handle<DOMMatrixReadOnly>, scale_x: f64, scale_y: ::std::option::Option<f64>, scale_z: f64, origin_x: f64, origin_y: f64, origin_z: f64) -> rt::HostResult<rt::Handle<DOMMatrix>>;
+    /// Operation.
+    fn scale_non_uniform(&mut self, this: rt::Handle<DOMMatrixReadOnly>, scale_x: f64, scale_y: f64) -> rt::HostResult<rt::Handle<DOMMatrix>>;
+    /// Operation.
+    fn scale3d(&mut self, this: rt::Handle<DOMMatrixReadOnly>, scale: f64, origin_x: f64, origin_y: f64, origin_z: f64) -> rt::HostResult<rt::Handle<DOMMatrix>>;
+    /// Operation.
+    fn rotate(&mut self, this: rt::Handle<DOMMatrixReadOnly>, rot_x: f64, rot_y: ::std::option::Option<f64>, rot_z: ::std::option::Option<f64>) -> rt::HostResult<rt::Handle<DOMMatrix>>;
+    /// Operation.
+    fn rotate_from_vector(&mut self, this: rt::Handle<DOMMatrixReadOnly>, x: f64, y: f64) -> rt::HostResult<rt::Handle<DOMMatrix>>;
+    /// Operation.
+    fn rotate_axis_angle(&mut self, this: rt::Handle<DOMMatrixReadOnly>, x: f64, y: f64, z: f64, angle: f64) -> rt::HostResult<rt::Handle<DOMMatrix>>;
+    /// Operation.
+    fn skew_x(&mut self, this: rt::Handle<DOMMatrixReadOnly>, sx: f64) -> rt::HostResult<rt::Handle<DOMMatrix>>;
+    /// Operation.
+    fn skew_y(&mut self, this: rt::Handle<DOMMatrixReadOnly>, sy: f64) -> rt::HostResult<rt::Handle<DOMMatrix>>;
+    /// Operation.
+    fn flip_x(&mut self, this: rt::Handle<DOMMatrixReadOnly>) -> rt::HostResult<rt::Handle<DOMMatrix>>;
+    /// Operation.
+    fn flip_y(&mut self, this: rt::Handle<DOMMatrixReadOnly>) -> rt::HostResult<rt::Handle<DOMMatrix>>;
+    /// Operation.
+    fn inverse(&mut self, this: rt::Handle<DOMMatrixReadOnly>) -> rt::HostResult<rt::Handle<DOMMatrix>>;
+    /// Operation.
+    fn to_string(&mut self, this: rt::Handle<DOMMatrixReadOnly>) -> rt::HostResult<DOMString>;
+}
+
+/// Interface `DOMMatrix`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum DOMMatrix {}
+impl DOMMatrix {
+    pub const NAME: &'static str = "DOMMatrix";
+}
+impl rt::Upcast<DOMMatrixReadOnly> for DOMMatrix {}
+
+/// What the host implements for `DOMMatrix`.
+#[allow(non_camel_case_types)]
+pub trait DOMMatrixHost: DOMMatrixReadOnlyHost {
+    /// Getter for `a`.
+    fn a(&mut self, this: rt::Handle<DOMMatrix>) -> rt::HostResult<f64>;
+    /// Setter for `a`.
+    fn set_a(&mut self, this: rt::Handle<DOMMatrix>, value: f64) -> rt::HostResult<()>;
+    /// Getter for `b`.
+    fn b(&mut self, this: rt::Handle<DOMMatrix>) -> rt::HostResult<f64>;
+    /// Setter for `b`.
+    fn set_b(&mut self, this: rt::Handle<DOMMatrix>, value: f64) -> rt::HostResult<()>;
+    /// Getter for `c`.
+    fn c(&mut self, this: rt::Handle<DOMMatrix>) -> rt::HostResult<f64>;
+    /// Setter for `c`.
+    fn set_c(&mut self, this: rt::Handle<DOMMatrix>, value: f64) -> rt::HostResult<()>;
+    /// Getter for `d`.
+    fn d(&mut self, this: rt::Handle<DOMMatrix>) -> rt::HostResult<f64>;
+    /// Setter for `d`.
+    fn set_d(&mut self, this: rt::Handle<DOMMatrix>, value: f64) -> rt::HostResult<()>;
+    /// Getter for `e`.
+    fn e(&mut self, this: rt::Handle<DOMMatrix>) -> rt::HostResult<f64>;
+    /// Setter for `e`.
+    fn set_e(&mut self, this: rt::Handle<DOMMatrix>, value: f64) -> rt::HostResult<()>;
+    /// Getter for `f`.
+    fn f(&mut self, this: rt::Handle<DOMMatrix>) -> rt::HostResult<f64>;
+    /// Setter for `f`.
+    fn set_f(&mut self, this: rt::Handle<DOMMatrix>, value: f64) -> rt::HostResult<()>;
+    /// Getter for `m11`.
+    fn m11(&mut self, this: rt::Handle<DOMMatrix>) -> rt::HostResult<f64>;
+    /// Setter for `m11`.
+    fn set_m11(&mut self, this: rt::Handle<DOMMatrix>, value: f64) -> rt::HostResult<()>;
+    /// Getter for `m12`.
+    fn m12(&mut self, this: rt::Handle<DOMMatrix>) -> rt::HostResult<f64>;
+    /// Setter for `m12`.
+    fn set_m12(&mut self, this: rt::Handle<DOMMatrix>, value: f64) -> rt::HostResult<()>;
+    /// Getter for `m13`.
+    fn m13(&mut self, this: rt::Handle<DOMMatrix>) -> rt::HostResult<f64>;
+    /// Setter for `m13`.
+    fn set_m13(&mut self, this: rt::Handle<DOMMatrix>, value: f64) -> rt::HostResult<()>;
+    /// Getter for `m14`.
+    fn m14(&mut self, this: rt::Handle<DOMMatrix>) -> rt::HostResult<f64>;
+    /// Setter for `m14`.
+    fn set_m14(&mut self, this: rt::Handle<DOMMatrix>, value: f64) -> rt::HostResult<()>;
+    /// Getter for `m21`.
+    fn m21(&mut self, this: rt::Handle<DOMMatrix>) -> rt::HostResult<f64>;
+    /// Setter for `m21`.
+    fn set_m21(&mut self, this: rt::Handle<DOMMatrix>, value: f64) -> rt::HostResult<()>;
+    /// Getter for `m22`.
+    fn m22(&mut self, this: rt::Handle<DOMMatrix>) -> rt::HostResult<f64>;
+    /// Setter for `m22`.
+    fn set_m22(&mut self, this: rt::Handle<DOMMatrix>, value: f64) -> rt::HostResult<()>;
+    /// Getter for `m23`.
+    fn m23(&mut self, this: rt::Handle<DOMMatrix>) -> rt::HostResult<f64>;
+    /// Setter for `m23`.
+    fn set_m23(&mut self, this: rt::Handle<DOMMatrix>, value: f64) -> rt::HostResult<()>;
+    /// Getter for `m24`.
+    fn m24(&mut self, this: rt::Handle<DOMMatrix>) -> rt::HostResult<f64>;
+    /// Setter for `m24`.
+    fn set_m24(&mut self, this: rt::Handle<DOMMatrix>, value: f64) -> rt::HostResult<()>;
+    /// Getter for `m31`.
+    fn m31(&mut self, this: rt::Handle<DOMMatrix>) -> rt::HostResult<f64>;
+    /// Setter for `m31`.
+    fn set_m31(&mut self, this: rt::Handle<DOMMatrix>, value: f64) -> rt::HostResult<()>;
+    /// Getter for `m32`.
+    fn m32(&mut self, this: rt::Handle<DOMMatrix>) -> rt::HostResult<f64>;
+    /// Setter for `m32`.
+    fn set_m32(&mut self, this: rt::Handle<DOMMatrix>, value: f64) -> rt::HostResult<()>;
+    /// Getter for `m33`.
+    fn m33(&mut self, this: rt::Handle<DOMMatrix>) -> rt::HostResult<f64>;
+    /// Setter for `m33`.
+    fn set_m33(&mut self, this: rt::Handle<DOMMatrix>, value: f64) -> rt::HostResult<()>;
+    /// Getter for `m34`.
+    fn m34(&mut self, this: rt::Handle<DOMMatrix>) -> rt::HostResult<f64>;
+    /// Setter for `m34`.
+    fn set_m34(&mut self, this: rt::Handle<DOMMatrix>, value: f64) -> rt::HostResult<()>;
+    /// Getter for `m41`.
+    fn m41(&mut self, this: rt::Handle<DOMMatrix>) -> rt::HostResult<f64>;
+    /// Setter for `m41`.
+    fn set_m41(&mut self, this: rt::Handle<DOMMatrix>, value: f64) -> rt::HostResult<()>;
+    /// Getter for `m42`.
+    fn m42(&mut self, this: rt::Handle<DOMMatrix>) -> rt::HostResult<f64>;
+    /// Setter for `m42`.
+    fn set_m42(&mut self, this: rt::Handle<DOMMatrix>, value: f64) -> rt::HostResult<()>;
+    /// Getter for `m43`.
+    fn m43(&mut self, this: rt::Handle<DOMMatrix>) -> rt::HostResult<f64>;
+    /// Setter for `m43`.
+    fn set_m43(&mut self, this: rt::Handle<DOMMatrix>, value: f64) -> rt::HostResult<()>;
+    /// Getter for `m44`.
+    fn m44(&mut self, this: rt::Handle<DOMMatrix>) -> rt::HostResult<f64>;
+    /// Setter for `m44`.
+    fn set_m44(&mut self, this: rt::Handle<DOMMatrix>, value: f64) -> rt::HostResult<()>;
+    /// Operation.
+    fn translate_self(&mut self, this: rt::Handle<DOMMatrix>, tx: f64, ty: f64, tz: f64) -> rt::HostResult<rt::Handle<DOMMatrix>>;
+    /// Operation.
+    fn scale_self(&mut self, this: rt::Handle<DOMMatrix>, scale_x: f64, scale_y: ::std::option::Option<f64>, scale_z: f64, origin_x: f64, origin_y: f64, origin_z: f64) -> rt::HostResult<rt::Handle<DOMMatrix>>;
+    /// Operation.
+    fn scale3d_self(&mut self, this: rt::Handle<DOMMatrix>, scale: f64, origin_x: f64, origin_y: f64, origin_z: f64) -> rt::HostResult<rt::Handle<DOMMatrix>>;
+    /// Operation.
+    fn rotate_self(&mut self, this: rt::Handle<DOMMatrix>, rot_x: f64, rot_y: ::std::option::Option<f64>, rot_z: ::std::option::Option<f64>) -> rt::HostResult<rt::Handle<DOMMatrix>>;
+    /// Operation.
+    fn rotate_from_vector_self(&mut self, this: rt::Handle<DOMMatrix>, x: f64, y: f64) -> rt::HostResult<rt::Handle<DOMMatrix>>;
+    /// Operation.
+    fn rotate_axis_angle_self(&mut self, this: rt::Handle<DOMMatrix>, x: f64, y: f64, z: f64, angle: f64) -> rt::HostResult<rt::Handle<DOMMatrix>>;
+    /// Operation.
+    fn skew_x_self(&mut self, this: rt::Handle<DOMMatrix>, sx: f64) -> rt::HostResult<rt::Handle<DOMMatrix>>;
+    /// Operation.
+    fn skew_y_self(&mut self, this: rt::Handle<DOMMatrix>, sy: f64) -> rt::HostResult<rt::Handle<DOMMatrix>>;
+    /// Operation.
+    fn invert_self(&mut self, this: rt::Handle<DOMMatrix>) -> rt::HostResult<rt::Handle<DOMMatrix>>;
+    /// Operation.
+    fn set_matrix_value(&mut self, this: rt::Handle<DOMMatrix>, transform_list: DOMString) -> rt::HostResult<rt::Handle<DOMMatrix>>;
+}
 
 /// Interface `PointerEvent`, exposed in Window.
 #[allow(non_camel_case_types)]

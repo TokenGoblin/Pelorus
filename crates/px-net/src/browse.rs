@@ -448,6 +448,8 @@ pub struct ScriptAsk<'a> {
 pub struct FetchedImage {
     /// The URL after redirects.
     pub url: String,
+    /// The document's own origin served it, so the scripts there may read its pixels.
+    pub own: bool,
     /// What its first bytes say it is.
     pub kind: ImageKind,
     /// The undecoded bytes, at most [`MAX_IMAGE_BYTES`].
@@ -998,7 +1000,8 @@ impl Loader<'_> {
         }
         Ok(FetchedSheet {
             url: resp.url.serialize(true),
-            own: same,
+            // A document in a sandbox is of no origin, wherever it came from.
+            own: same && doc.origin().is_some(),
             body: body.to_vec(),
         })
     }
@@ -1113,8 +1116,12 @@ impl Loader<'_> {
         let Some(kind) = sniff_image(body) else {
             return Err(LoadError::NoResponse);
         };
+        let own = doc
+            .origin()
+            .is_some_and(|o| o == WOrigin::from_url(&resp.url).serialize());
         Ok(FetchedImage {
             url: resp.url.serialize(true),
+            own,
             kind,
             body: body.to_vec(),
         })
@@ -1139,6 +1146,7 @@ fn checked_inline_image(d: DataUrl) -> Option<FetchedImage> {
     }
     Some(FetchedImage {
         url: "data:".to_string(),
+        own: true,
         kind,
         body: d.body,
     })

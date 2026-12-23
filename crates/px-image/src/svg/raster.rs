@@ -75,6 +75,15 @@ impl Edges {
         Ok(())
     }
 
+    /// How often they go around the point, one way less the other.
+    pub fn winding(&self, at: P) -> i32 {
+        let (x, y) = (dev(at.x), dev(at.y));
+        let on = self.list.iter().filter(|e| e.y0 <= y && y < e.y1);
+        on.filter(|e| e.x0 + (y - e.y0) * (e.x1 - e.x0) / (e.y1 - e.y0) <= x)
+            .map(|e| e.dir)
+            .sum()
+    }
+
     fn push(&mut self, a: (i64, i64), b: (i64, i64)) -> Result<(), DecodeError> {
         if a.1 == b.1 {
             return Ok(());

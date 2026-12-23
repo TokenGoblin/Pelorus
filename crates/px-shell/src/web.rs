@@ -497,30 +497,18 @@ fn answer(
                 ReadAs::Json => ScriptAs::Json,
             },
         })?;
-        let head = (*read_as != ReadAs::Script).then(|| {
-            Box::new(Head {
-                seen: Seen::Own,
-                status: 200,
-                url: UrlText::truncated(got.url),
-                redirected: false,
-                headers: HeaderLines::default(),
-            })
-        });
+        let head = (*read_as != ReadAs::Script).then(|| Box::new(plain_head(true, got.url)));
         return Ok((head, got.body));
     }
     if let Need::Sheet(url) = need {
         let got = loader.stylesheet(url.as_str())?;
-        let head = Head {
-            seen: if got.own { Seen::Own } else { Seen::Nothing },
-            status: 200,
-            url: UrlText::truncated(got.url),
-            redirected: false,
-            headers: HeaderLines::default(),
-        };
-        return Ok((Some(Box::new(head)), got.body));
+        return Ok((Some(Box::new(plain_head(got.own, got.url))), got.body));
+    }
+    if let Need::Picture(url) = need {
+        let got = loader.image(url.as_str())?;
+        return Ok((Some(Box::new(plain_head(got.own, got.url))), got.body));
     }
     let bytes = match need {
-        Need::Picture(url) => Ok(loader.image(url.as_str())?.body),
         Need::Font(url) => Ok(loader.font(url.as_str())?.body),
         Need::Policy => loader
             .policy()
@@ -533,9 +521,22 @@ fn answer(
             .ok_or(LoadError::NoResponse),
         // The window has it.
         Need::Kept => Err(LoadError::NoResponse),
-        Need::Fetch(_) | Need::Script { .. } | Need::Sheet(_) => Err(LoadError::NoResponse),
+        Need::Fetch(_) | Need::Script { .. } | Need::Sheet(_) | Need::Picture(_) => {
+            Err(LoadError::NoResponse)
+        }
     };
     Ok((None, bytes?))
+}
+
+/// Where something was in the end, and whether the document's scripts may read it.
+fn plain_head(own: bool, url: String) -> Head {
+    Head {
+        seen: if own { Seen::Own } else { Seen::Nothing },
+        status: 200,
+        url: UrlText::truncated(url),
+        redirected: false,
+        headers: HeaderLines::default(),
+    }
 }
 
 /// What a script asks for, as the network is asked.

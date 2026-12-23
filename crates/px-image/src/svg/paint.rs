@@ -186,10 +186,11 @@ impl Gradient {
                 Q(if m > 65536 { 131_072 - m } else { m })
             }
         };
-        self.at(t)
+        self.color_of(t)
     }
 
-    fn at(&self, t: Q) -> [u8; 4] {
+    /// The colour this far on the way.
+    pub fn color_of(&self, t: Q) -> [u8; 4] {
         let (Some(first), Some(last)) = (self.stops.first(), self.stops.last()) else {
             return [0; 4];
         };

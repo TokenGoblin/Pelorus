@@ -118,11 +118,11 @@ impl Scripts {
 }
 
 /// The page, as its scripts reach it.
-struct Around(Lent, Option<Entropy>);
+pub(crate) struct Around(Lent, Option<Entropy>);
 
 impl Around {
     /// `otherwise` when the page is not lent, which it always is while a script runs.
-    fn page<R>(&self, otherwise: R, f: impl FnOnce(&mut Live) -> R) -> R {
+    pub fn page<R>(&self, otherwise: R, f: impl FnOnce(&mut Live) -> R) -> R {
         match &mut *self.0.borrow_mut() {
             Some(live) => f(live),
             None => otherwise,

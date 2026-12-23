@@ -15,6 +15,7 @@ use px_ipc::page::{CookieText, FromPage, Look, PageId, Scrolled};
 use px_layout::scroll::Positions;
 use px_websec::reference::percent_decode;
 
+use crate::boards::Boards;
 use crate::forms::{At, Filling};
 use crate::frames::Frames;
 use crate::load::cannot;
@@ -88,6 +89,8 @@ pub(crate) struct Live {
     begun: Option<Instant>,
     /// What its scripts play on its elements.
     pub played: Vec<px_css::scripted::Scripted>,
+    /// What they draw on its canvases.
+    pub boards: Boards,
 }
 
 /// Seconds on the clock of a page that was first shown then, or is now.
@@ -282,8 +285,11 @@ impl Live {
         let opened = self.unfold();
         let same = |l: &Laid| l.view == size && l.zoom == zoom;
         if !opened && !self.old && self.laid.as_ref().is_some_and(same) {
-            self.arrange();
-            return;
+            self.show_boards();
+            if !self.old {
+                self.arrange();
+                return;
+            }
         }
         // Shown larger, the same words are further down.
         if let Some(was) = self.laid.as_ref().map(|l| l.zoom).filter(|z| *z != zoom) {
@@ -336,6 +342,8 @@ impl Live {
             self.renew(forms);
         }
         let filling = self.filling.as_ref()?;
+        self.boards.touched = false;
+        let boards = self.boards.shown();
         let used = Use {
             on: Attention {
                 focus: filling.focus(),
@@ -345,6 +353,7 @@ impl Live {
             asked: self.asked,
             now: self.look.map(|_| seconds(&mut self.begun)),
             played: &self.played,
+            boards: &boards,
         };
         // What was worked out the last time goes first: it holds on to the rules.
         let had = self.laid.take().map(|l| l.engine);

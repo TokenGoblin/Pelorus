@@ -1,6 +1,8 @@
 //! What script has that is no node: events, lists, ranges, addresses, watchers.
 
+use std::cell::RefCell;
 use std::num::NonZeroU32;
+use std::rc::Rc;
 
 use px_dom::{NodeId, QualName, RangeId};
 
@@ -76,7 +78,7 @@ pub(crate) enum Thing {
     Css(super::sheets::Part),
     /// `XPathEvaluator`, an expression it read, and an answer.
     Evaluator,
-    Expression(std::rc::Rc<px_dom::xpath::Expression>),
+    Expression(Rc<px_dom::xpath::Expression>),
     Answer(Box<super::xpath::Answer>),
     /// `getComputedStyle`.
     Computed(NodeId),
@@ -95,9 +97,9 @@ pub(crate) enum Thing {
     Parser,
     Serializer,
     /// An entry of `performance`, one that waits for them, and what it is told.
-    Timed(std::rc::Rc<super::timing::Timed>),
+    Timed(Rc<super::timing::Timed>),
     Watcher(Box<super::timing::Watcher>),
-    Told(Vec<std::rc::Rc<super::timing::Timed>>),
+    Told(Vec<Rc<super::timing::Timed>>),
     /// A part of a stream, by its interface: what it is made of is in [`super::streams`].
     Flow(&'static str),
     /// How much a queuing strategy says there is to be.
@@ -109,6 +111,15 @@ pub(crate) enum Thing {
     /// An `Animation`, and a `KeyframeEffect`.
     Playing(Box<super::play::Playing>),
     Effect(Box<super::play::Effect>),
+    /// A `DOMMatrix`, and a `DOMPoint`.
+    Matrix(Box<super::geometry::Matrix>),
+    Point([f64; 4]),
+    /// What a canvas is drawn on with ([`super::canvas`]).
+    Path(Box<super::canvas::Track>),
+    Gradient(Rc<RefCell<super::canvas::Gradient>>),
+    Pattern(Rc<RefCell<super::canvas::Pattern>>),
+    Pixels(super::canvas::Pixels),
+    Lettering(Box<super::canvas::Lettering>),
 }
 
 impl Thing {
@@ -235,6 +246,7 @@ impl Things {
                 Thing::Playing(p) => p.held(held),
                 Thing::Told(all) => all.iter().for_each(|t| t.held(held)),
                 Thing::Xhr(x) => x.shown.iter().for_each(|id| held(*id)),
+                Thing::Pixels(p) => held(p.data),
                 _ => {}
             }
         }

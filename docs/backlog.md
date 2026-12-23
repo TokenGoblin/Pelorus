@@ -1978,7 +1978,9 @@ that sites miss most first:
 `px_script::dom`, `px_page::{live,run,load,acts}`, `px_shell::shell::going`. Not done, the
 ones that sites miss most first:
 
-- **`<canvas>`**: step 12.
+- **`<canvas>`**: done (ADR 069), without `filter`, `OffscreenCanvas`, `createImageBitmap`
+  and WebGL. A picture asked for with `crossorigin` still counts as another site's when it is
+  drawn. `ctx.fillStyle` gives a new object for a gradient each time it is read.
 - Stylesheet objects (`px_script::dom::sheets`): the sheet behind an `@import` cannot be had
   (`CSSImportRule.styleSheet`), `@page`, `@counter-style`, `@property` and the rest are plain
   `CSSRule`s with a text, and fonts are only read. A property put into an array of adopted

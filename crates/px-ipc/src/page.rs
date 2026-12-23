@@ -783,7 +783,7 @@ pub enum Need {
     /// The stylesheet at this address. Answered with a [`ToPage::Head`] first, that says
     /// where it was in the end and whether the page's scripts may read it.
     Sheet(UrlText),
-    /// The picture.
+    /// The picture. Answered as a sheet is.
     Picture(UrlText),
     /// The font.
     Font(UrlText),

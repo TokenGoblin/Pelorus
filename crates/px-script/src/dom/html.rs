@@ -495,7 +495,7 @@ impl Page {
     }
 }
 
-fn leading_number(text: &str) -> Option<u32> {
+pub(super) fn leading_number(text: &str) -> Option<u32> {
     let text = text.trim_start();
     let end = text
         .find(|c: char| !c.is_ascii_digit())

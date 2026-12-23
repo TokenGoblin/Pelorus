@@ -77,6 +77,8 @@ img[align=right i] { float: right }
 img:is([align=top i], [align=texttop i]) { vertical-align: top }
 img:is([align=middle i], [align=absmiddle i], [align=center i]) { vertical-align: middle }
 
+video { object-fit: contain }
+
 iframe { border: 2px inset }
 iframe:is([frameborder=\"0\"], [frameborder=no i]) { border-width: 0 }
 iframe[align=left i] { float: left }

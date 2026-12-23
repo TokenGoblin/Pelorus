@@ -155,7 +155,10 @@ pub fn layout_document_with_frames(
 ) -> Option<FragmentTree> {
     let table: BTreeMap<NodeId, (u32, u32)> = images
         .iter()
-        .filter(|(_, (w, h))| *w > 0 && *h > 0)
+        // A canvas may have no pixels, and what is in it is not shown for that.
+        .filter(|(k, (w, h))| {
+            *w > 0 && *h > 0 || arena.get(**k).is_some_and(|n| n.is_html("canvas"))
+        })
         .map(|(k, v)| (*k, *v))
         .collect();
     TABLE.with(|t| *t.borrow_mut() = Some(table));
@@ -275,6 +278,8 @@ pub(crate) fn used_size(i: &Inputs<'_>) -> Option<(Au, Au)> {
         return Some(size);
     }
     let frame = is_frame(i.node_id);
+    // Its attributes say how many pixels a canvas has, and only that.
+    let says = |name| (!i.node.is_html("canvas")).then(|| attr(i.node, name))?;
     let (iw, ih) = match intrinsic(i.node_id) {
         Some((w, h)) => (i64::from(w), i64::from(h)),
         None if frame => FRAME,
@@ -308,7 +313,7 @@ pub(crate) fn used_size(i: &Inputs<'_>) -> Option<(Au, Au)> {
         _ => None,
     };
     if w.is_none()
-        && let Some((n, pct)) = attr(i.node, "width").and_then(dimension)
+        && let Some((n, pct)) = says("width").and_then(dimension)
         && !(pct && i.unsized_container)
     {
         let v = if pct {
@@ -319,7 +324,7 @@ pub(crate) fn used_size(i: &Inputs<'_>) -> Option<(Au, Au)> {
         w = Some(v);
     }
     if h.is_none()
-        && let Some((n, pct)) = attr(i.node, "height").and_then(dimension)
+        && let Some((n, pct)) = says("height").and_then(dimension)
     {
         h = match (pct, i.containing_block) {
             (false, _) => Some(n * AU_PER_PX / 1000),
@@ -335,9 +340,9 @@ pub(crate) fn used_size(i: &Inputs<'_>) -> Option<(Au, Au)> {
 
     // Following the ratio, rounding to the nearest Au.
     let by_ratio_h =
-        |w: Au| au(((i64::from(w.0) * ih + iw / 2) / iw).clamp(0, i64::MAX >> 33) as i32);
+        |w: Au| au(((i64::from(w.0) * ih + iw / 2) / iw.max(1)).clamp(0, i64::MAX >> 33) as i32);
     let by_ratio_w =
-        |h: Au| au(((i64::from(h.0) * iw + ih / 2) / ih).clamp(0, i64::MAX >> 33) as i32);
+        |h: Au| au(((i64::from(h.0) * iw + ih / 2) / ih.max(1)).clamp(0, i64::MAX >> 33) as i32);
     let clamp = |v: Au, (min, max): (Au, Option<Au>)| {
         let capped = max.map_or(v, |m| v.min(m));
         capped.max(min)

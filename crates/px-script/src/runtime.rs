@@ -377,6 +377,17 @@ pub(crate) fn later(
     after(page, delay_ms, f.into());
 }
 
+/// Call a function of the page's as a task.
+pub(crate) fn tell_later(page: &Rc<RefCell<Page>>, callback: JsObject, args: Vec<JsValue>) {
+    let shared = page.borrow().shared.upgrade();
+    if let Some(shared) = shared {
+        shared
+            .core
+            .borrow_mut()
+            .add_task(TimerCall { callback, args });
+    }
+}
+
 /// Run something of ours as a task, with nothing in between that keeps it back.
 pub(crate) fn as_a_task(
     ctx: &mut Context,
@@ -389,14 +400,7 @@ pub(crate) fn as_a_task(
         Ok(JsValue::undefined())
     });
     let callback = FunctionObjectBuilder::new(ctx.realm(), f).build().into();
-    let shared = page.borrow().shared.upgrade();
-    if let Some(shared) = shared {
-        let args = Vec::new();
-        shared
-            .core
-            .borrow_mut()
-            .add_task(TimerCall { callback, args });
-    }
+    tell_later(page, callback, Vec::new());
 }
 
 /// Once everything before it is done.

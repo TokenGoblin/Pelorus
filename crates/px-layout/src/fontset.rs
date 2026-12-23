@@ -315,7 +315,8 @@ struct Generics {
 static CHANGES: AtomicU64 = AtomicU64::new(0);
 
 /// A number that is another one once this machine's fonts are others.
-pub(crate) fn changes() -> u64 {
+#[must_use]
+pub fn changes() -> u64 {
     CHANGES.load(Ordering::Relaxed)
 }
 
@@ -370,10 +371,35 @@ pub fn system_faces(family: GenericFamily) -> Vec<GenericFace> {
         .unwrap_or_default()
 }
 
+std::thread_local! {
+    static WITHOUT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Find fonts as if none were installed on this machine: among the page's own and the
+/// bundled ones, which are the same everywhere. What [`fallback`] finds for a character
+/// that none of those has is still found; see [`is_found`].
+pub fn without_installed<R>(f: impl FnOnce() -> R) -> R {
+    let before = WITHOUT.replace(true);
+    let out = f();
+    WITHOUT.set(before);
+    out
+}
+
+/// Whether [`fallback`] found this face, so that what is drawn with it says something about
+/// this machine.
+#[must_use]
+pub fn is_found(font: FontId) -> bool {
+    let all = others().lock();
+    all.is_ok_and(|o| o.answers.values().any(|f| *f == Some(font)))
+}
+
 /// The face installed for `family` that is nearest to a weight and a style, by the rules
 /// that choose among a page's own.
 #[must_use]
 pub fn system_generic(family: GenericFamily, want: &Want) -> Option<FontId> {
+    if WITHOUT.get() {
+        return None;
+    }
     let i = generic_index(family);
     let mut all = system_generics().read().ok()?;
     if all.source.is_some() && all.asked.get(i) == Some(&false) {

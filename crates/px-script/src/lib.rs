@@ -41,6 +41,14 @@ use clock::{RawClock, StdClock};
 use queue::{Caps, Task};
 use runtime::Shared;
 
+/// What a page draws on its canvases ([`canvas::Easel`]).
+pub mod canvas {
+    pub use crate::dom::{
+        Bits, CanvasLineCap as Cap, CanvasLineJoin as Join, Cast, Clip, Drawing, Easel, Ink,
+        Measured, Outline, Pen, Step, Stops, What, Words,
+    };
+}
+
 pub use dom::{
     Animated, Answer, AnswerKind, Ask, Asked, Boxed, Cached, Edit, Fired, Held, Holds, How, Import,
     Keyframe, Member, Outside, PageOptions, Redirect, Referrer, ScriptKind, SheetOf, SheetText,
