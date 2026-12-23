@@ -16,6 +16,7 @@
 
 use px_dom::NodeId;
 
+use crate::select::facts;
 use crate::view::{Dom, StyleNode};
 
 /// An element, which is a node that has been checked to be one.
@@ -389,6 +390,14 @@ pub fn namespace_of(
 
 /// The element-side helpers the two big trait impls share.
 impl<'a> StyleElement<'a> {
+    /// The element as the arena has it. It is there: see [`Self::qual_name`].
+    fn arena_node(self) -> &'a px_dom::Node {
+        self.node
+            .arena()
+            .get(self.node.id())
+            .expect("StyleElement::new resolved this node in a borrowed arena")
+    }
+
     /// This element's attributes.
     pub(crate) fn attrs(self) -> &'a [html5ever::Attribute] {
         self.node
@@ -556,17 +565,7 @@ impl<'a> selectors::Element for StyleElement<'a> {
     }
 
     fn is_link(&self) -> bool {
-        // An <a>, <area> or <link> with an href. The href is what makes it a
-        // link for :link purposes -- a bare <a> is not one.
-        let name = self.qual_name();
-        name.ns == html5ever::ns!(html)
-            && matches!(
-                name.local,
-                ref l if *l == html5ever::local_name!("a")
-                    || *l == html5ever::local_name!("area")
-                    || *l == html5ever::local_name!("link")
-            )
-            && self.attr_no_ns(&html5ever::local_name!("href")).is_some()
+        facts::is_link(self.arena_node())
     }
 
     fn is_html_slot_element(&self) -> bool {
@@ -632,11 +631,6 @@ impl<'a> selectors::Element for StyleElement<'a> {
         self.data().insert_selector_flags(self.node.id(), flags);
     }
 
-    /// `[attr]`, `[attr=value]`, `[attr~=value]` and the rest.
-    ///
-    /// The namespace constraint is honoured rather than ignored: `[href]` means
-    /// "href in no namespace" and must not match `xlink:href`, which is a real
-    /// attribute on real SVG content.
     fn attr_matches(
         &self,
         ns: &selectors::attr::NamespaceConstraint<
@@ -647,61 +641,15 @@ impl<'a> selectors::Element for StyleElement<'a> {
             &<Self::Impl as selectors::parser::SelectorImpl>::AttrValue,
         >,
     ) -> bool {
-        self.attrs().iter().any(|attr| {
-            if local_name_of(&attr.name) != local_name {
-                return false;
-            }
-            let ns_ok = match ns {
-                selectors::attr::NamespaceConstraint::Any => true,
-                selectors::attr::NamespaceConstraint::Specific(url) => {
-                    namespace_of(&attr.name) == *url
-                }
-            };
-            // `eval_str` is selectors' own comparison, so the operators and
-            // their case-sensitivity rules come from the selector engine rather
-            // than being re-derived here -- which is where a hand-written `~=`
-            // splits on the wrong whitespace.
-            ns_ok && operation.eval_str(&attr.value)
-        })
+        facts::attr_matches(self.arena_node(), ns, local_name, operation)
     }
 
-    /// Pseudo-classes that need more than the selector engine can see.
-    ///
-    /// Links are read from the element. What a control is or holds, and what has the
-    /// keyboard, is `ElementState` (see [`crate::controls`]): the same flags stylo's
-    /// own style sharing compares, so two elements never share a style across them.
-    /// `:hover`, `:active` and `:target` have no flag set by anything yet and never
-    /// match, which is what the reader of an untouched page sees.
     fn match_non_ts_pseudo_class(
         &self,
         pc: &<Self::Impl as selectors::parser::SelectorImpl>::NonTSPseudoClass,
         _context: &mut selectors::context::MatchingContext<'_, Self::Impl>,
     ) -> bool {
-        use style::selector_parser::NonTSPseudoClass as P;
-        match pc {
-            // :link is an unvisited link; :any-link is either. With no history
-            // store there are no visited links, so the two coincide -- and that
-            // is also the privacy-preserving answer, which §1's threat model
-            // cares about more than the cascade does.
-            P::Link | P::AnyLink => selectors::Element::is_link(self),
-            P::Visited => false,
-            // `:root`, `:empty`, `:first-child` and the rest are *structural*
-            // and are not NonTSPseudoClass variants at all -- the selector
-            // engine answers them itself through `is_root`, `is_empty` and the
-            // sibling accessors above. Reaching for `P::Root` here is the
-            // natural mistake and does not compile, which is the good outcome.
-            //
-            // Whatever nobody can write in.
-            P::ReadOnly => {
-                !style::dom::TElement::state(self).intersects(stylo_dom::ElementState::READWRITE)
-            }
-            // An element with a dash in its name is defined by a script, if at all.
-            P::Defined => !style::dom::TElement::local_name(self).contains('-'),
-            _ => {
-                let flag = pc.state_flag();
-                !flag.is_empty() && style::dom::TElement::state(self).intersects(flag)
-            }
-        }
+        facts::pseudo_class(self.arena_node(), style::dom::TElement::state(self), pc)
     }
 
     /// No element matches a pseudo-element selector.
@@ -723,22 +671,15 @@ impl<'a> selectors::Element for StyleElement<'a> {
         id: &<Self::Impl as selectors::parser::SelectorImpl>::Identifier,
         case_sensitivity: selectors::attr::CaseSensitivity,
     ) -> bool {
-        self.attr_no_ns(&html5ever::local_name!("id"))
-            .is_some_and(|value| case_sensitivity.eq(value.as_bytes(), id.as_bytes()))
+        facts::has_id(self.arena_node(), id, case_sensitivity)
     }
 
-    /// `.name`, over the space-separated `class` attribute.
     fn has_class(
         &self,
         name: &<Self::Impl as selectors::parser::SelectorImpl>::Identifier,
         case_sensitivity: selectors::attr::CaseSensitivity,
     ) -> bool {
-        self.attr_no_ns(&html5ever::local_name!("class"))
-            .is_some_and(|value| {
-                value
-                    .split_ascii_whitespace()
-                    .any(|c| case_sensitivity.eq(c.as_bytes(), name.as_bytes()))
-            })
+        facts::has_class(self.arena_node(), name, case_sensitivity)
     }
 
     /// Ancestor hashes for the selector engine's bloom filter.

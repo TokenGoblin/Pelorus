@@ -1418,6 +1418,7 @@ name = "px-css"
 version = "0.0.0"
 dependencies = [
  "app_units",
+ "cssparser",
  "euclid",
  "html5ever",
  "px-dom",
@@ -1425,6 +1426,7 @@ dependencies = [
  "stylo",
  "stylo_dom",
  "stylo_static_prefs",
+ "stylo_traits",
  "toml",
  "url",
  "web_atoms",

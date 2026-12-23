@@ -1,0 +1,190 @@
+//! What script asks about style (CSSOM): the declarations in a `style` attribute, the
+//! computed value of a property, and whether a media query matches.
+//!
+//! Text goes in and text comes out. Script changes `element.style` by changing the
+//! attribute, so there is no second copy of it to keep in step.
+
+use px_dom::{Arena, NodeId};
+use style::media_queries::MediaList;
+use style::parser::ParserContext;
+use style::properties::{
+    ComputedValues, Importance, NonCustomPropertyId, PropertyDeclarationBlock, PropertyId,
+    ShorthandId, SourcePropertyDeclaration, declaration_block,
+};
+use style::servo_arc::Arc;
+use style::stylesheets::{CssRuleType, CustomMediaEvaluator, Origin, UrlExtraData};
+use style_traits::ParsingMode;
+
+use crate::engine::StyleEngine;
+use crate::view::StyleRoot;
+
+/// What references are relative to where nothing is: they stay as they are written.
+pub(crate) fn nowhere() -> UrlExtraData {
+    UrlExtraData(Arc::new(
+        url::Url::parse("about:blank").expect("a valid literal"),
+    ))
+}
+
+/// The declarations in the text of a `style` attribute.
+pub struct Declarations(PropertyDeclarationBlock);
+
+/// A property by its name in CSS, if this engine has it.
+fn property(name: &str) -> Option<PropertyId> {
+    PropertyId::parse_enabled_for_all_content(name).ok()
+}
+
+/// Every property, in the order of their names. A shorthand is one too.
+#[must_use]
+pub fn properties() -> Vec<String> {
+    crate::engine::enable_the_css_this_engine_claims_to_support();
+    let mut all: Vec<String> = NonCustomPropertyId::iter()
+        .filter(|p| p.to_property_id().enabled_for_all_content())
+        .map(|p| p.name().to_string())
+        .collect();
+    all.sort_unstable();
+    all
+}
+
+impl Declarations {
+    /// Read them. What is no declaration is not among them.
+    #[must_use]
+    pub fn parse(text: &str) -> Declarations {
+        crate::engine::enable_the_css_this_engine_claims_to_support();
+        Declarations(declaration_block::parse_style_attribute(
+            text,
+            &nowhere(),
+            None,
+            style::context::QuirksMode::NoQuirks,
+            CssRuleType::Style,
+        ))
+    }
+
+    /// As text, shorthands put together again (CSSOM, "serialize a CSS declaration block").
+    #[must_use]
+    pub fn text(&self) -> String {
+        let mut out = String::new();
+        // Writing to a string does not fail.
+        let _ = self.0.to_css(&mut out);
+        out
+    }
+
+    /// The names of the properties they set, longhands only.
+    #[must_use]
+    pub fn names(&self) -> Vec<String> {
+        let all = self.0.declarations().iter();
+        all.map(|d| d.id().name().into_owned()).collect()
+    }
+
+    /// The value of a property, and whether it is important. Empty when they do not set it.
+    #[must_use]
+    pub fn get(&self, name: &str) -> (String, bool) {
+        let mut out = String::new();
+        let Some(id) = property(name) else {
+            return (out, false);
+        };
+        let _ = self.0.property_value_to_css(&id, &mut out);
+        (out, self.0.property_priority(&id).important())
+    }
+
+    /// Set a property. Returns whether there is such a one and it can have this value.
+    pub fn set(&mut self, name: &str, value: &str, important: bool) -> bool {
+        let Some(id) = property(name) else {
+            return false;
+        };
+        let mut new = SourcePropertyDeclaration::default();
+        let read = declaration_block::parse_one_declaration_into(
+            &mut new,
+            id,
+            value,
+            Origin::Author,
+            &nowhere(),
+            None,
+            ParsingMode::DEFAULT,
+            style::context::QuirksMode::NoQuirks,
+            CssRuleType::Style,
+        );
+        if read.is_err() {
+            return false;
+        }
+        let how = if important {
+            Importance::Important
+        } else {
+            Importance::Normal
+        };
+        let drain = new.drain();
+        for d in drain.all_shorthand.declarations().chain(drain.declarations) {
+            self.0.push(d, how);
+        }
+        true
+    }
+
+    /// Take a property out.
+    pub fn remove(&mut self, name: &str) {
+        if let Some(id) = property(name)
+            && let Some(first) = self.0.first_declaration_to_remove(&id)
+        {
+            self.0.remove_property(&id, first);
+        }
+    }
+}
+
+/// A shorthand out of the computed values of its longhands, where it can say them.
+fn shorthand(style: &ComputedValues, id: ShorthandId) -> String {
+    let mut all = PropertyDeclarationBlock::new();
+    for l in id.longhands() {
+        all.push(
+            style.computed_or_resolved_declaration(l, None),
+            Importance::Normal,
+        );
+    }
+    let mut out = String::new();
+    let _ = all.shorthand_to_css(id, &mut out);
+    out
+}
+
+impl StyleEngine {
+    /// The computed value of a property of an element that is in `arena`, which `root` is
+    /// the style of. Empty for one that is not, and for no property.
+    #[must_use]
+    pub fn computed(&self, arena: &Arena, root: &StyleRoot, id: NodeId, name: &str) -> String {
+        let Some(property) = property(name) else {
+            return String::new();
+        };
+        let own = root
+            .data()
+            .borrow(id)
+            .and_then(|d| d.styles.get_primary().cloned());
+        // Nothing in an element that is not displayed has been styled.
+        let Some(style) = own.or_else(|| self.undisplayed(arena, root, id)) else {
+            return String::new();
+        };
+        match property.as_shorthand() {
+            Ok(s) => shorthand(&style, s),
+            Err(longhand) => style.computed_value_to_string(longhand),
+        }
+    }
+
+    /// Whether a media query matches here. One that cannot be read does not.
+    #[must_use]
+    pub fn matches_media(&self, query: &str) -> bool {
+        let url = nowhere();
+        let mut context = ParserContext::new(
+            Origin::Author,
+            &url,
+            Some(CssRuleType::Media),
+            ParsingMode::DEFAULT,
+            self.stylist().quirks_mode(),
+            Default::default(),
+            None,
+            None,
+            Default::default(),
+        );
+        let mut input = cssparser::ParserInput::new(query);
+        let list = MediaList::parse(&mut context, &mut cssparser::Parser::new(&mut input));
+        list.evaluate(
+            self.stylist().device(),
+            self.stylist().quirks_mode(),
+            &mut CustomMediaEvaluator::none(),
+        )
+    }
+}

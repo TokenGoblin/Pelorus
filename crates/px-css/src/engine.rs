@@ -416,6 +416,35 @@ impl StyleEngine {
         crate::view::with_dom(arena, root, |dom| self.resolve_in(dom))?
     }
 
+    /// The style an element would have that is in one which is not displayed, and so has
+    /// none.
+    pub(crate) fn undisplayed(
+        &self,
+        arena: &Arena,
+        root: &crate::view::StyleRoot,
+        id: px_dom::NodeId,
+    ) -> Option<style::servo_arc::Arc<style::properties::ComputedValues>> {
+        mark_thread_as_layout();
+        crate::view::with_dom(arena, root, |dom| {
+            let element = crate::dom::StyleElement::new(dom.node(id)?)?;
+            let guard = self.shared_lock.read();
+            let shared = self.shared_context(&guard);
+            let mut local = style::context::ThreadLocalStyleContext::new();
+            let mut context = style::context::StyleContext {
+                shared: &shared,
+                thread_local: &mut local,
+            };
+            let styles = style::traversal::resolve_style(
+                &mut context,
+                element,
+                style::stylist::RuleInclusion::All,
+                None,
+                None,
+            );
+            styles.primary
+        })?
+    }
+
     /// The body of [`Self::resolve`], inside the `with_dom` scope.
     fn resolve_in(&self, dom: crate::view::Dom<'_>) -> Option<usize> {
         use style::dom::{TDocument as _, TElement as _, TNode as _};
@@ -558,6 +587,12 @@ fn mark_thread_as_layout() {
 pub(crate) fn enable_the_css_this_engine_claims_to_support() {
     stylo_static_prefs::set_pref!("layout.grid.enabled", true);
     stylo_static_prefs::set_pref!("layout.writing-mode.enabled", true);
+    // Selectors and scopes, which stylo does by itself. Every change to a page is a
+    // whole new cascade, so nothing has to know what a `:has()` further up would have
+    // noticed.
+    stylo_static_prefs::set_pref!("layout.css.has-selector.enabled", true);
+    stylo_static_prefs::set_pref!("layout.css.nth-child-of.enabled", true);
+    stylo_static_prefs::set_pref!("layout.css.at-scope.enabled", true);
     // Gates `corner-shape` and its longhands (CSS Borders 4), which paint reads.
     // The same pref gates other properties stylo does not lay out (`zoom`,
     // `contain`, counters, ...); see `the_pref_that_enables_corner_shape_also_enables_zoom` in
