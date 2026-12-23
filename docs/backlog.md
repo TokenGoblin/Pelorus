@@ -2017,6 +2017,10 @@ ones that sites miss most first:
   `EventSource`, no `WebSocket`, and progress is told once. An
   address from `URL.createObjectURL` cannot be saved to a file or opened in a tab or a
   frame; `keepalive`, and what `sendBeacon` says, ends with its page.
+- **A page cannot put text on the clipboard** (`navigator.clipboard`, `execCommand('copy')`),
+  so a "copy the code" button says that it failed. A press could allow it once, as Ctrl+C
+  does (`Grants::copy`), but a page may then swap what the reader meant to copy: it needs a
+  word in the window that says so.
 - A site cannot be let into the reader's own network (ADR 061); a switch for one site
   belongs with those for trackers and scripts.
 - Nothing is kept from one request to the next (there is no HTTP cache), so `cache` only
