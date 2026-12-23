@@ -1710,6 +1710,7 @@ pub static INTERFACES: &[Interface] = &[
     Interface { name: "CSSNestedDeclarations", chain: &["CSSNestedDeclarations", "CSSRule"] },
     Interface { name: "CSSStyleSheet", chain: &["CSSStyleSheet", "StyleSheet"] },
     Interface { name: "ClipboardEvent", chain: &["ClipboardEvent", "Event"] },
+    Interface { name: "CloseEvent", chain: &["CloseEvent", "Event"] },
     Interface { name: "CommandEvent", chain: &["CommandEvent", "Event"] },
     Interface { name: "CustomEvent", chain: &["CustomEvent", "Event"] },
     Interface { name: "DOMMatrix", chain: &["DOMMatrix", "DOMMatrixReadOnly"] },
@@ -1747,6 +1748,7 @@ pub static INTERFACES: &[Interface] = &[
     Interface { name: "TransitionEvent", chain: &["TransitionEvent", "Event"] },
     Interface { name: "UIEvent", chain: &["UIEvent", "Event"] },
     Interface { name: "VisualViewport", chain: &["VisualViewport", "EventTarget"] },
+    Interface { name: "WebSocket", chain: &["WebSocket", "EventTarget"] },
     Interface { name: "Window", chain: &["Window", "EventTarget"] },
     Interface { name: "XMLHttpRequestEventTarget", chain: &["XMLHttpRequestEventTarget", "EventTarget"] },
     Interface { name: "Attr", chain: &["Attr", "Node", "EventTarget"] },
@@ -1874,7 +1876,7 @@ pub static UNSUPPORTED: &[&str] = &[
 
 /// Everything the glue needs from the embedder: all the host traits, what
 /// runs script, and the questions a handle cannot answer for itself.
-pub trait ScriptHost: AbortControllerHost + AbstractRangeHost + AnimationEffectHost + AnimationTimelineHost + BarPropHost + BlobHost + ByteLengthQueuingStrategyHost + CSSHost + CSSRuleHost + CSSRuleListHost + CSSStyleDeclarationHost + CanvasGradientHost + CanvasPatternHost + CanvasRenderingContext2DHost + CountQueuingStrategyHost + CryptoHost + CryptoKeyHost + CustomElementRegistryHost + CustomStateSetHost + DOMImplementationHost + DOMMatrixReadOnlyHost + DOMParserHost + DOMPointReadOnlyHost + DOMRectListHost + DOMRectReadOnlyHost + DOMStringMapHost + DOMTokenListHost + DataTransferHost + DataTransferItemHost + DataTransferItemListHost + ElementInternalsHost + EventHost + EventTargetHost + FileListHost + FontFaceHost + FormDataHost + FramedLocationHost + FramedWindowHost + HTMLCollectionHost + HeadersHost + HistoryHost + IdleDeadlineHost + ImageDataHost + IntersectionObserverHost + IntersectionObserverEntryHost + LocationHost + MediaErrorHost + MediaListHost + MessageChannelHost + MimeTypeHost + MimeTypeArrayHost + MutationObserverHost + MutationRecordHost + NamedNodeMapHost + NavigatorHost + NodeIteratorHost + NodeListHost + Path2DHost + PerformanceEntryHost + PerformanceNavigationHost + PerformanceObserverHost + PerformanceObserverEntryListHost + PerformanceTimingHost + PluginHost + PluginArrayHost + ReadableByteStreamControllerHost + ReadableStreamHost + ReadableStreamDefaultControllerHost + ReadableStreamDefaultReaderHost + RequestHost + ResizeObserverHost + ResizeObserverEntryHost + ResizeObserverSizeHost + ResponseHost + ScreenHost + SelectionHost + StorageHost + StyleSheetHost + StyleSheetListHost + SubtleCryptoHost + TextDecoderHost + TextDecoderStreamHost + TextEncoderHost + TextEncoderStreamHost + TextMetricsHost + TimeRangesHost + TransformStreamHost + TransformStreamDefaultControllerHost + TreeWalkerHost + URLHost + URLSearchParamsHost + ValidityStateHost + WritableStreamHost + WritableStreamDefaultControllerHost + WritableStreamDefaultWriterHost + XMLSerializerHost + XPathEvaluatorHost + XPathExpressionHost + XPathResultHost + ConsoleHost + AbortSignalHost + AnimationHost + AnimationEventHost + AnimationPlaybackEventHost + BeforeUnloadEventHost + CSSFontFaceRuleHost + CSSGroupingRuleHost + CSSImportRuleHost + CSSKeyframeRuleHost + CSSKeyframesRuleHost + CSSNamespaceRuleHost + CSSNestedDeclarationsHost + CSSStyleSheetHost + ClipboardEventHost + CommandEventHost + CustomEventHost + DOMMatrixHost + DOMPointHost + DOMRectHost + DocumentTimelineHost + ErrorEventHost + EventSourceHost + FileHost + FileReaderHost + FontFaceSetHost + HTMLFormControlsCollectionHost + HTMLOptionsCollectionHost + HashChangeEventHost + KeyframeEffectHost + MediaQueryListHost + MediaQueryListEventHost + MessageEventHost + MessagePortHost + NodeHost + NodeRangeHost + PageTransitionEventHost + PerformanceHost + PerformanceMarkHost + PerformanceMeasureHost + PerformanceNavigationTimingHost + PopStateEventHost + ProgressEventHost + PromiseRejectionEventHost + RadioNodeListHost + StorageEventHost + SubmitEventHost + TextTrackHost + ToggleEventHost + TransitionEventHost + UIEventHost + VisualViewportHost + WindowHost + XMLHttpRequestEventTargetHost + AttrHost + CSSConditionRuleHost + CSSLayerBlockRuleHost + CSSStartingStyleRuleHost + CSSStyleRuleHost + CharacterDataHost + CompositionEventHost + DocumentHost + DocumentFragmentHost + DocumentTypeHost + ElementHost + FocusEventHost + InputEventHost + KeyboardEventHost + MouseEventHost + RangeHost + XMLHttpRequestHost + XMLHttpRequestUploadHost + CSSContainerRuleHost + CSSMediaRuleHost + CSSSupportsRuleHost + CommentHost + HTMLElementHost + MathMLElementHost + PointerEventHost + ProcessingInstructionHost + SVGElementHost + ShadowRootHost + TextHost + WheelEventHost + XMLDocumentHost + CDATASectionHost + HTMLAnchorElementHost + HTMLAreaElementHost + HTMLBRElementHost + HTMLBaseElementHost + HTMLBodyElementHost + HTMLButtonElementHost + HTMLCanvasElementHost + HTMLDListElementHost + HTMLDataElementHost + HTMLDataListElementHost + HTMLDetailsElementHost + HTMLDialogElementHost + HTMLDirectoryElementHost + HTMLDivElementHost + HTMLEmbedElementHost + HTMLFieldSetElementHost + HTMLFontElementHost + HTMLFormElementHost + HTMLHRElementHost + HTMLHeadElementHost + HTMLHeadingElementHost + HTMLHtmlElementHost + HTMLIFrameElementHost + HTMLImageElementHost + HTMLInputElementHost + HTMLLIElementHost + HTMLLabelElementHost + HTMLLegendElementHost + HTMLLinkElementHost + HTMLMapElementHost + HTMLMediaElementHost + HTMLMenuElementHost + HTMLMetaElementHost + HTMLMeterElementHost + HTMLModElementHost + HTMLOListElementHost + HTMLObjectElementHost + HTMLOptGroupElementHost + HTMLOptionElementHost + HTMLOutputElementHost + HTMLParagraphElementHost + HTMLParamElementHost + HTMLPictureElementHost + HTMLPreElementHost + HTMLProgressElementHost + HTMLQuoteElementHost + HTMLScriptElementHost + HTMLSelectElementHost + HTMLSlotElementHost + HTMLSourceElementHost + HTMLSpanElementHost + HTMLStyleElementHost + HTMLTableCaptionElementHost + HTMLTableCellElementHost + HTMLTableColElementHost + HTMLTableElementHost + HTMLTableRowElementHost + HTMLTableSectionElementHost + HTMLTemplateElementHost + HTMLTextAreaElementHost + HTMLTimeElementHost + HTMLTitleElementHost + HTMLUListElementHost + HTMLUnknownElementHost + SVGGraphicsElementHost + HTMLAudioElementHost + HTMLVideoElementHost + SVGDefsElementHost + SVGGElementHost + SVGGeometryElementHost + SVGImageElementHost + SVGSVGElementHost + SVGTSpanElementHost + SVGTextElementHost + SVGUseElementHost + SVGCircleElementHost + SVGEllipseElementHost + SVGLineElementHost + SVGPathElementHost + SVGPolygonElementHost + SVGPolylineElementHost + SVGRectElementHost + AudioHost + ImageHost + OptionHost + Sized + 'static {
+pub trait ScriptHost: AbortControllerHost + AbstractRangeHost + AnimationEffectHost + AnimationTimelineHost + BarPropHost + BlobHost + ByteLengthQueuingStrategyHost + CSSHost + CSSRuleHost + CSSRuleListHost + CSSStyleDeclarationHost + CanvasGradientHost + CanvasPatternHost + CanvasRenderingContext2DHost + CountQueuingStrategyHost + CryptoHost + CryptoKeyHost + CustomElementRegistryHost + CustomStateSetHost + DOMImplementationHost + DOMMatrixReadOnlyHost + DOMParserHost + DOMPointReadOnlyHost + DOMRectListHost + DOMRectReadOnlyHost + DOMStringMapHost + DOMTokenListHost + DataTransferHost + DataTransferItemHost + DataTransferItemListHost + ElementInternalsHost + EventHost + EventTargetHost + FileListHost + FontFaceHost + FormDataHost + FramedLocationHost + FramedWindowHost + HTMLCollectionHost + HeadersHost + HistoryHost + IdleDeadlineHost + ImageDataHost + IntersectionObserverHost + IntersectionObserverEntryHost + LocationHost + MediaErrorHost + MediaListHost + MessageChannelHost + MimeTypeHost + MimeTypeArrayHost + MutationObserverHost + MutationRecordHost + NamedNodeMapHost + NavigatorHost + NodeIteratorHost + NodeListHost + Path2DHost + PerformanceEntryHost + PerformanceNavigationHost + PerformanceObserverHost + PerformanceObserverEntryListHost + PerformanceTimingHost + PluginHost + PluginArrayHost + ReadableByteStreamControllerHost + ReadableStreamHost + ReadableStreamDefaultControllerHost + ReadableStreamDefaultReaderHost + RequestHost + ResizeObserverHost + ResizeObserverEntryHost + ResizeObserverSizeHost + ResponseHost + ScreenHost + SelectionHost + StorageHost + StyleSheetHost + StyleSheetListHost + SubtleCryptoHost + TextDecoderHost + TextDecoderStreamHost + TextEncoderHost + TextEncoderStreamHost + TextMetricsHost + TimeRangesHost + TransformStreamHost + TransformStreamDefaultControllerHost + TreeWalkerHost + URLHost + URLSearchParamsHost + ValidityStateHost + WritableStreamHost + WritableStreamDefaultControllerHost + WritableStreamDefaultWriterHost + XMLSerializerHost + XPathEvaluatorHost + XPathExpressionHost + XPathResultHost + ConsoleHost + AbortSignalHost + AnimationHost + AnimationEventHost + AnimationPlaybackEventHost + BeforeUnloadEventHost + CSSFontFaceRuleHost + CSSGroupingRuleHost + CSSImportRuleHost + CSSKeyframeRuleHost + CSSKeyframesRuleHost + CSSNamespaceRuleHost + CSSNestedDeclarationsHost + CSSStyleSheetHost + ClipboardEventHost + CloseEventHost + CommandEventHost + CustomEventHost + DOMMatrixHost + DOMPointHost + DOMRectHost + DocumentTimelineHost + ErrorEventHost + EventSourceHost + FileHost + FileReaderHost + FontFaceSetHost + HTMLFormControlsCollectionHost + HTMLOptionsCollectionHost + HashChangeEventHost + KeyframeEffectHost + MediaQueryListHost + MediaQueryListEventHost + MessageEventHost + MessagePortHost + NodeHost + NodeRangeHost + PageTransitionEventHost + PerformanceHost + PerformanceMarkHost + PerformanceMeasureHost + PerformanceNavigationTimingHost + PopStateEventHost + ProgressEventHost + PromiseRejectionEventHost + RadioNodeListHost + StorageEventHost + SubmitEventHost + TextTrackHost + ToggleEventHost + TransitionEventHost + UIEventHost + VisualViewportHost + WebSocketHost + WindowHost + XMLHttpRequestEventTargetHost + AttrHost + CSSConditionRuleHost + CSSLayerBlockRuleHost + CSSStartingStyleRuleHost + CSSStyleRuleHost + CharacterDataHost + CompositionEventHost + DocumentHost + DocumentFragmentHost + DocumentTypeHost + ElementHost + FocusEventHost + InputEventHost + KeyboardEventHost + MouseEventHost + RangeHost + XMLHttpRequestHost + XMLHttpRequestUploadHost + CSSContainerRuleHost + CSSMediaRuleHost + CSSSupportsRuleHost + CommentHost + HTMLElementHost + MathMLElementHost + PointerEventHost + ProcessingInstructionHost + SVGElementHost + ShadowRootHost + TextHost + WheelEventHost + XMLDocumentHost + CDATASectionHost + HTMLAnchorElementHost + HTMLAreaElementHost + HTMLBRElementHost + HTMLBaseElementHost + HTMLBodyElementHost + HTMLButtonElementHost + HTMLCanvasElementHost + HTMLDListElementHost + HTMLDataElementHost + HTMLDataListElementHost + HTMLDetailsElementHost + HTMLDialogElementHost + HTMLDirectoryElementHost + HTMLDivElementHost + HTMLEmbedElementHost + HTMLFieldSetElementHost + HTMLFontElementHost + HTMLFormElementHost + HTMLHRElementHost + HTMLHeadElementHost + HTMLHeadingElementHost + HTMLHtmlElementHost + HTMLIFrameElementHost + HTMLImageElementHost + HTMLInputElementHost + HTMLLIElementHost + HTMLLabelElementHost + HTMLLegendElementHost + HTMLLinkElementHost + HTMLMapElementHost + HTMLMediaElementHost + HTMLMenuElementHost + HTMLMetaElementHost + HTMLMeterElementHost + HTMLModElementHost + HTMLOListElementHost + HTMLObjectElementHost + HTMLOptGroupElementHost + HTMLOptionElementHost + HTMLOutputElementHost + HTMLParagraphElementHost + HTMLParamElementHost + HTMLPictureElementHost + HTMLPreElementHost + HTMLProgressElementHost + HTMLQuoteElementHost + HTMLScriptElementHost + HTMLSelectElementHost + HTMLSlotElementHost + HTMLSourceElementHost + HTMLSpanElementHost + HTMLStyleElementHost + HTMLTableCaptionElementHost + HTMLTableCellElementHost + HTMLTableColElementHost + HTMLTableElementHost + HTMLTableRowElementHost + HTMLTableSectionElementHost + HTMLTemplateElementHost + HTMLTextAreaElementHost + HTMLTimeElementHost + HTMLTitleElementHost + HTMLUListElementHost + HTMLUnknownElementHost + SVGGraphicsElementHost + HTMLAudioElementHost + HTMLVideoElementHost + SVGDefsElementHost + SVGGElementHost + SVGGeometryElementHost + SVGImageElementHost + SVGSVGElementHost + SVGTSpanElementHost + SVGTextElementHost + SVGUseElementHost + SVGCircleElementHost + SVGEllipseElementHost + SVGLineElementHost + SVGPathElementHost + SVGPolygonElementHost + SVGPolylineElementHost + SVGRectElementHost + AudioHost + ImageHost + OptionHost + Sized + 'static {
     /// The most derived interface of the object `index`/`generation`, when it
     /// is more specific than the static type of the place it was returned
     /// from (a `Node` that is an `Element`). It must name `static_interface`
@@ -2155,6 +2157,7 @@ pub trait ScriptHost: AbortControllerHost + AbstractRangeHost + AnimationEffectH
     fn keyframeeffect_setkeyframes(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<KeyframeEffect>, keyframes: JsValue) -> JsResult<()>;
     fn messageevent_get_ports(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<MessageEvent>) -> JsResult<JsValue>;
     fn messageport_postmessage(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<MessagePort>, message: JsValue, options: JsValue) -> JsResult<()>;
+    fn websocket_construct(ctx: &mut Context, host: &Rc<RefCell<Self>>, url: USVString, protocols: JsValue) -> JsResult<rt::Handle<WebSocket>>;
     /// The supported property names of a `Window`.
     fn window_supported_names(&mut self, this: rt::Handle<Window>) -> rt::HostResult<::std::vec::Vec<DOMString>>;
     fn window_postmessage(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<Window>, message: JsValue, options: WindowPostMessageOptionsOrUsvString, transfer: ::std::vec::Vec<rt::ObjectHandle>) -> JsResult<()>;
@@ -3127,6 +3130,27 @@ fn dict_eventsourceinit<H: ScriptHost>(ctx: &mut Context, v: &JsValue) -> JsResu
     Ok(EventSourceInit {
         with_credentials: m0,
     })
+}
+#[allow(dead_code)]
+fn dict_closeeventinit<H: ScriptHost>(ctx: &mut Context, v: &JsValue) -> JsResult<CloseEventInit> {
+    must_be_dictionary(v)?;
+    let p_parent = dict_eventinit::<H>(ctx, v)?;
+    let m1 = { let m = member(ctx, v, "code")?; if m.is_undefined() { 0 } else { conv_int((&m), ctx, 16, false, ConvMode::Wrap)? as u16 } };
+    let m2 = { let m = member(ctx, v, "reason")?; if m.is_undefined() { ::std::string::String::from("") } else { conv_string((&m), ctx, false)? } };
+    let m0 = { let m = member(ctx, v, "wasClean")?; if m.is_undefined() { false } else { (&m).to_boolean() } };
+    Ok(CloseEventInit {
+        parent: p_parent,
+        was_clean: m0,
+        code: m1,
+        reason: m2,
+    })
+}
+#[allow(dead_code)]
+fn members_closeeventinit(d: CloseEventInit, out: &mut ::std::vec::Vec<(&'static str, rt::ScriptValue)>) {
+    members_eventinit(d.parent, out);
+    let x = d.was_clean; out.push(("wasClean", rt::ScriptValue::Boolean(x)));
+    let x = d.code; out.push(("code", rt::ScriptValue::Number(x as f64)));
+    let x = d.reason; out.push(("reason", rt::ScriptValue::String(x)));
 }
 #[allow(dead_code)]
 fn dict_pointereventinit<H: ScriptHost>(ctx: &mut Context, v: &JsValue) -> JsResult<PointerEventInit> {
@@ -10964,6 +10988,33 @@ fn clipboardevent_get_clipboarddata<H: ScriptHost>(this: &JsValue, _: &[JsValue]
     let v = with_host::<H, _>(ctx, |h| h.event_member(this, "clipboardData"))?;
     platform_value::<H>(ctx, v.unwrap_or_else(|| rt::ScriptValue::Null))
 }
+fn closeevent_construct<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    must_be_new(this)?;
+    let Some(kind) = args.first() else { return Err(type_error("not enough arguments")); };
+    let kind = conv_string(kind, ctx, false)?;
+    let init = dict_closeeventinit::<H>(ctx, &args.get(1).cloned().unwrap_or_default())?;
+    let mut members = ::std::vec::Vec::new();
+    members_closeeventinit(init, &mut members);
+    let (index, generation) = with_host::<H, _>(ctx, |h| h.new_event(CloseEvent::NAME, kind, members))?;
+    let made = wrap::<H, CloseEvent>(ctx, CloseEvent::NAME, rt::Handle::new(index, generation))?;
+    subclass(ctx, this, &made)?;
+    Ok(made)
+}
+fn closeevent_get_wasclean<H: ScriptHost>(this: &JsValue, _: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let this = this_handle::<H, Event>(ctx, this, CloseEvent::NAME)?;
+    let v = with_host::<H, _>(ctx, |h| h.event_member(this, "wasClean"))?;
+    platform_value::<H>(ctx, v.unwrap_or_else(|| rt::ScriptValue::Boolean(false)))
+}
+fn closeevent_get_code<H: ScriptHost>(this: &JsValue, _: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let this = this_handle::<H, Event>(ctx, this, CloseEvent::NAME)?;
+    let v = with_host::<H, _>(ctx, |h| h.event_member(this, "code"))?;
+    platform_value::<H>(ctx, v.unwrap_or_else(|| rt::ScriptValue::Number(0_f64)))
+}
+fn closeevent_get_reason<H: ScriptHost>(this: &JsValue, _: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let this = this_handle::<H, Event>(ctx, this, CloseEvent::NAME)?;
+    let v = with_host::<H, _>(ctx, |h| h.event_member(this, "reason"))?;
+    platform_value::<H>(ctx, v.unwrap_or_else(|| rt::ScriptValue::String(::std::string::String::from(""))))
+}
 fn commandevent_construct<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     must_be_new(this)?;
     let Some(kind) = args.first() else { return Err(type_error("not enough arguments")); };
@@ -12956,6 +13007,86 @@ fn visualviewport_get_scale<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx
     let this = this_handle::<H, VisualViewport>(ctx, this, VisualViewport::NAME)?;
     let r = with_host::<H, _>(ctx, |h| <H as VisualViewportHost>::scale(h, this))?;
     let r = JsValue::from(r as f64);
+    Ok(r)
+}
+fn websocket_construct<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    must_be_new(this)?;
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_string(v, ctx, false)? };
+    let a1 = args.get(1).cloned().unwrap_or_default();
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::websocket_construct(ctx, &host, a0, a1)?;
+    let r = wrap::<H, _>(ctx, WebSocket::NAME, r)?;
+    subclass(ctx, this, &r)?;
+    Ok(r)
+}
+fn websocket_get_url<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, WebSocket>(ctx, this, WebSocket::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as WebSocketHost>::url(h, this))?;
+    let r = JsValue::from(JsString::from(r.as_str()));
+    Ok(r)
+}
+fn websocket_get_readystate<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, WebSocket>(ctx, this, WebSocket::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as WebSocketHost>::ready_state(h, this))?;
+    let r = JsValue::from(r as f64);
+    Ok(r)
+}
+fn websocket_get_bufferedamount<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, WebSocket>(ctx, this, WebSocket::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as WebSocketHost>::buffered_amount(h, this))?;
+    let r = JsValue::from(r as f64);
+    Ok(r)
+}
+fn websocket_get_extensions<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, WebSocket>(ctx, this, WebSocket::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as WebSocketHost>::extensions(h, this))?;
+    let r = JsValue::from(JsString::from(r.as_str()));
+    Ok(r)
+}
+fn websocket_get_protocol<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, WebSocket>(ctx, this, WebSocket::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as WebSocketHost>::protocol(h, this))?;
+    let r = JsValue::from(JsString::from(r.as_str()));
+    Ok(r)
+}
+fn websocket_get_binarytype<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, WebSocket>(ctx, this, WebSocket::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as WebSocketHost>::binary_type(h, this))?;
+    let r = JsValue::from(JsString::from(r.as_idl_str()));
+    Ok(r)
+}
+fn websocket_set_binarytype<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, WebSocket>(ctx, this, WebSocket::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; match BinaryType::from_idl_str(&conv_string(v, ctx, false)?) { Some(v) => v, None => return Ok(JsValue::undefined()) } };
+    let r = with_host::<H, _>(ctx, |h| <H as WebSocketHost>::set_binary_type(h, this, a0))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn websocket_close<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let this = this_handle::<H, WebSocket>(ctx, this, WebSocket::NAME)?;
+    let a0 = match args.get(0) { Some(v) if !v.is_undefined() => Some(conv_int(v, ctx, 16, false, ConvMode::Clamp)? as u16), _ => None };
+    let a1 = match args.get(1) { Some(v) if !v.is_undefined() => Some(conv_string(v, ctx, false)?), _ => None };
+    let r = with_host::<H, _>(ctx, |h| <H as WebSocketHost>::close(h, this, a0, a1))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn websocket_send<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, WebSocket>(ctx, this, WebSocket::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; union_buffersourceorbloborusvstring::<H>(ctx, v)? };
+    let r = with_host::<H, _>(ctx, |h| <H as WebSocketHost>::send(h, this, a0))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
     Ok(r)
 }
 fn window_get_window<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
@@ -21831,6 +21962,15 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     ctors.insert(ClipboardEvent::NAME, o_clipboardevent_ctor.clone());
     def_accessor(ctx, &o_clipboardevent, "clipboardData", Some(native(clipboardevent_get_clipboarddata::<H>)), None)?;
     ctx.register_global_property(js_string!("ClipboardEvent"), o_clipboardevent_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
+    // CloseEvent
+    let o_closeevent = make_proto(ctx, "CloseEvent", protos.get("Event").cloned())?;
+    let o_closeevent_ctor = make_constructor(ctx, "CloseEvent", closeevent_construct::<H>, 1, &o_closeevent, ctors.get("Event").cloned())?;
+    protos.insert(CloseEvent::NAME, o_closeevent.clone());
+    ctors.insert(CloseEvent::NAME, o_closeevent_ctor.clone());
+    def_accessor(ctx, &o_closeevent, "wasClean", Some(native(closeevent_get_wasclean::<H>)), None)?;
+    def_accessor(ctx, &o_closeevent, "code", Some(native(closeevent_get_code::<H>)), None)?;
+    def_accessor(ctx, &o_closeevent, "reason", Some(native(closeevent_get_reason::<H>)), None)?;
+    ctx.register_global_property(js_string!("CloseEvent"), o_closeevent_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
     // CommandEvent
     let o_commandevent = make_proto(ctx, "CommandEvent", protos.get("Event").cloned())?;
     let o_commandevent_ctor = make_constructor(ctx, "CommandEvent", commandevent_construct::<H>, 1, &o_commandevent, ctors.get("Event").cloned())?;
@@ -22310,6 +22450,32 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     def_handler::<H>(ctx, &o_visualviewport, VisualViewport::NAME, "onscroll", "scroll")?;
     def_handler::<H>(ctx, &o_visualviewport, VisualViewport::NAME, "onscrollend", "scrollend")?;
     ctx.register_global_property(js_string!("VisualViewport"), o_visualviewport_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
+    // WebSocket
+    let o_websocket = make_proto(ctx, "WebSocket", protos.get("EventTarget").cloned())?;
+    let o_websocket_ctor = make_constructor(ctx, "WebSocket", websocket_construct::<H>, 1, &o_websocket, ctors.get("EventTarget").cloned())?;
+    protos.insert(WebSocket::NAME, o_websocket.clone());
+    ctors.insert(WebSocket::NAME, o_websocket_ctor.clone());
+    def_const(ctx, &o_websocket_ctor, "CONNECTING", JsValue::from(0_f64))?;
+    def_const(ctx, &o_websocket, "CONNECTING", JsValue::from(0_f64))?;
+    def_const(ctx, &o_websocket_ctor, "OPEN", JsValue::from(1_f64))?;
+    def_const(ctx, &o_websocket, "OPEN", JsValue::from(1_f64))?;
+    def_const(ctx, &o_websocket_ctor, "CLOSING", JsValue::from(2_f64))?;
+    def_const(ctx, &o_websocket, "CLOSING", JsValue::from(2_f64))?;
+    def_const(ctx, &o_websocket_ctor, "CLOSED", JsValue::from(3_f64))?;
+    def_const(ctx, &o_websocket, "CLOSED", JsValue::from(3_f64))?;
+    def_accessor(ctx, &o_websocket, "url", Some(native(websocket_get_url::<H>)), None)?;
+    def_accessor(ctx, &o_websocket, "readyState", Some(native(websocket_get_readystate::<H>)), None)?;
+    def_accessor(ctx, &o_websocket, "bufferedAmount", Some(native(websocket_get_bufferedamount::<H>)), None)?;
+    def_handler::<H>(ctx, &o_websocket, WebSocket::NAME, "onopen", "open")?;
+    def_handler::<H>(ctx, &o_websocket, WebSocket::NAME, "onerror", "error")?;
+    def_handler::<H>(ctx, &o_websocket, WebSocket::NAME, "onclose", "close")?;
+    def_handler::<H>(ctx, &o_websocket, WebSocket::NAME, "onmessage", "message")?;
+    def_accessor(ctx, &o_websocket, "extensions", Some(native(websocket_get_extensions::<H>)), None)?;
+    def_accessor(ctx, &o_websocket, "protocol", Some(native(websocket_get_protocol::<H>)), None)?;
+    def_accessor(ctx, &o_websocket, "binaryType", Some(native(websocket_get_binarytype::<H>)), Some(native(websocket_set_binarytype::<H>)))?;
+    def_method(ctx, &o_websocket, "close", websocket_close::<H>, 0)?;
+    def_method(ctx, &o_websocket, "send", websocket_send::<H>, 1)?;
+    ctx.register_global_property(js_string!("WebSocket"), o_websocket_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
     // Window
     let o_window = make_proto(ctx, "Window", protos.get("EventTarget").cloned())?;
     let o_window_ctor = make_constructor(ctx, "Window", illegal_constructor, 0, &o_window, ctors.get("EventTarget").cloned())?;

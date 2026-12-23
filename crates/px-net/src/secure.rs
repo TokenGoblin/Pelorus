@@ -103,6 +103,7 @@ use px_block::known::Known;
 use crate::http1::ResponseHead;
 use crate::live::{self, Begun, Live};
 use crate::save::{Take, Taker};
+use crate::sock::{Knock, Mouth};
 use crate::transport::{Cancel, Connections, Early};
 
 /// Maximum bytes of `Referer`-bearing or otherwise caller-supplied header
@@ -130,6 +131,8 @@ pub enum Destination {
     Fetch,
     /// `EventSource`.
     EventSource,
+    /// `WebSocket`, whose address is an `http` or `https` one here.
+    WebSocket,
     /// `sendBeacon`.
     Beacon,
     /// `<audio>`.
@@ -171,7 +174,7 @@ impl Destination {
         }
     }
     /// Every destination, for exhaustive tests.
-    pub const ALL: [Destination; 19] = [
+    pub const ALL: [Destination; 20] = [
         Destination::Navigation,
         Destination::Iframe,
         Destination::Script,
@@ -180,6 +183,7 @@ impl Destination {
         Destination::Font,
         Destination::Fetch,
         Destination::EventSource,
+        Destination::WebSocket,
         Destination::Beacon,
         Destination::Audio,
         Destination::Video,
@@ -205,6 +209,7 @@ impl Destination {
             Self::Font => K::Font,
             Self::Fetch => K::Fetch,
             Self::EventSource => K::EventSource,
+            Self::WebSocket => K::WebSocket,
             Self::Beacon => K::Beacon,
             Self::Audio => K::Audio,
             Self::Video => K::Video,
@@ -231,6 +236,7 @@ impl Destination {
             Self::Image => K::Image,
             Self::Font => K::Font,
             Self::Fetch | Self::EventSource => K::Fetch,
+            Self::WebSocket => K::WebSocket,
             Self::Beacon => K::Beacon,
             Self::Audio => K::Audio,
             Self::Video => K::Video,
@@ -254,7 +260,7 @@ impl Destination {
             Self::Style => ResourceType::Stylesheet,
             Self::Image => ResourceType::Image,
             Self::Font => ResourceType::Font,
-            Self::Fetch | Self::EventSource => ResourceType::XmlHttpRequest,
+            Self::Fetch | Self::EventSource | Self::WebSocket => ResourceType::XmlHttpRequest,
             Self::Beacon => ResourceType::Ping,
             Self::Audio | Self::Video | Self::Track => ResourceType::Media,
             Self::Manifest | Self::Prefetch => ResourceType::Other,
@@ -348,6 +354,8 @@ pub struct FetchContext {
     pub taker: Option<Arc<dyn Taker>>,
     /// Who reads an answer that goes on while it comes.
     pub live: Option<Arc<dyn Live>>,
+    /// For a `WebSocket`: what the page says on it, and what it would talk about.
+    pub talk: Option<(Arc<Mouth>, String)>,
     /// Whether what the site was answered before will do.
     pub cache: CacheMode,
 }
@@ -407,9 +415,10 @@ impl FetchContext {
         let place = Place::of_host(url.host().map(|h| h.serialize()).as_deref().unwrap_or(""));
         let mode = match destination {
             Destination::Navigation | Destination::Iframe => RequestMode::Navigate,
-            Destination::Fetch | Destination::EventSource | Destination::Beacon => {
-                RequestMode::Cors
-            }
+            Destination::Fetch
+            | Destination::EventSource
+            | Destination::WebSocket
+            | Destination::Beacon => RequestMode::Cors,
             _ => RequestMode::NoCors,
         };
         Some(Self {
@@ -445,6 +454,7 @@ impl FetchContext {
             cancel: None,
             taker: None,
             live: None,
+            talk: None,
             cache: CacheMode::Default,
         })
     }
@@ -1297,7 +1307,13 @@ impl<'a> SecureFetcher<'a> {
             wire.push((h.name.clone(), value));
         }
         let policy = self.referrer_policy(ctx, state, &url);
-        if let Some(o) = cors::origin_header_value(&creq, taint, policy) {
+        // Whoever is talked to is always told by whom (WebSockets, "establish a connection").
+        let named = if ctx.talk.is_some() {
+            Tainting::Cors
+        } else {
+            taint
+        };
+        if let Some(o) = cors::origin_header_value(&creq, named, policy) {
             wire.push(("Origin".to_string(), o));
         }
         if let Some(r) = referrer::compute(Some(ctx.referrer_url()), policy, &url) {
@@ -1325,6 +1341,9 @@ impl<'a> SecureFetcher<'a> {
         // 9. transport.
         if !wire.iter().any(|(n, _)| n.eq_ignore_ascii_case("accept")) {
             wire.push(("Accept".to_string(), ctx.destination.accept().to_string()));
+        }
+        if let Some((mouth, protocols)) = &ctx.talk {
+            return self.talk(ctx, state, (&url, &key), wire, (mouth, protocols), out);
         }
         let mut spec = self.spec(ctx, state, &target, wire);
         if let Some(by) = &ctx.taker
@@ -1479,6 +1498,52 @@ impl<'a> SecureFetcher<'a> {
         self.finish(ctx, &creq, taint, cresp, response.body, out)
     }
 
+    /// Open a `WebSocket`, and see it through to its end.
+    fn talk(
+        &self,
+        ctx: &FetchContext,
+        state: &HopState,
+        (url, key): (&WUrl, &PartitionKey),
+        mut wire: Vec<(String, String)>,
+        (mouth, protocols): (&Arc<Mouth>, &str),
+        out: &mut FetchOutcome,
+    ) -> HopResult {
+        let result = Knock::new(protocols).and_then(|knock| {
+            wire.extend(knock.headers());
+            // It is packed by an extension, and none is asked for.
+            wire.push(("Accept-Encoding".to_owned(), "identity".to_owned()));
+            let mut spec = self.spec(ctx, state, &target_of(url), wire);
+            spec.talk = Some(Arc::clone(mouth));
+            let early = |head: &ResponseHead| {
+                let about = knock.answered(head)?;
+                for line in head.headers.iter().filter(|h| h.name == "set-cookie") {
+                    self.state.set_cookie(self.psl, key, &line.value);
+                }
+                let about = (!about.is_empty())
+                    .then(|| cors::Header::new("sec-websocket-protocol", &about));
+                Some(ctx.live.as_ref()?.begins(Begun {
+                    tainting: Tainting::Basic,
+                    status: head.status,
+                    url: url.serialize(true),
+                    redirected: false,
+                    headers: about.into_iter().collect(),
+                }))
+            };
+            let all = &self.state.connections;
+            all.request_early(key, &spec, self.preload, Some(&early))
+        });
+        match result {
+            Ok(response) => {
+                out.taken = response.taken;
+                HopResult::Final
+            }
+            Err(e) => {
+                out.error = Some(e);
+                HopResult::Denied
+            }
+        }
+    }
+
     /// The answer to `spec`: one that is here already, if it will do, or else the
     /// server's.
     fn answer(
@@ -1602,6 +1667,7 @@ impl<'a> SecureFetcher<'a> {
             body: state.body.clone(),
             cancel: ctx.cancel.as_ref().unwrap_or(&self.cancel).clone(),
             take: None,
+            talk: None,
             nearest: Self::reach(ctx, &state.method),
             #[cfg(feature = "testing")]
             connect_to: self.connect_to,
@@ -1662,7 +1728,12 @@ impl<'a> SecureFetcher<'a> {
         url: &WUrl,
         out: &mut FetchOutcome,
     ) -> Option<HopResult> {
-        let Some(cu) = CspUrl::parse(&url.serialize(true)) else {
+        let mut address = url.serialize(true);
+        if ctx.destination == Destination::WebSocket {
+            // By the name that a policy has for it: `http` is `ws` and `https` is `wss`.
+            address.replace_range(..4, "ws");
+        }
+        let Some(cu) = CspUrl::parse(&address) else {
             out.deny(
                 "csp::parse_url",
                 ViolationKind::Csp,

@@ -1268,6 +1268,35 @@ impl CanvasDirection {
     }
 }
 
+/// IDL enum `BinaryType`.
+#[allow(non_camel_case_types)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum BinaryType {
+    Blob,
+    Arraybuffer,
+}
+impl BinaryType {
+    pub const ALL: &'static [BinaryType] = &[
+        BinaryType::Blob,
+        BinaryType::Arraybuffer,
+    ];
+    /// The IDL string for this value.
+    pub fn as_idl_str(self) -> &'static str {
+        match self {
+            BinaryType::Blob => "blob",
+            BinaryType::Arraybuffer => "arraybuffer",
+        }
+    }
+    /// Exact, case-sensitive match; `None` means the script layer throws a `TypeError`.
+    pub fn from_idl_str(s: &str) -> ::std::option::Option<BinaryType> {
+        match s {
+            "blob" => ::std::option::Option::Some(BinaryType::Blob),
+            "arraybuffer" => ::std::option::Option::Some(BinaryType::Arraybuffer),
+            _ => ::std::option::Option::None,
+        }
+    }
+}
+
 /// IDL enum `ResizeObserverBoxOptions`.
 #[allow(non_camel_case_types)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -2563,6 +2592,31 @@ impl ::std::default::Default for EventSourceInit {
     fn default() -> Self {
         EventSourceInit {
             with_credentials: false,
+        }
+    }
+}
+
+/// IDL dictionary `CloseEventInit`.
+/// Script-object conversion order: EventInit.bubbles, EventInit.cancelable, EventInit.composed, CloseEventInit.code, CloseEventInit.reason, CloseEventInit.wasClean.
+#[allow(non_camel_case_types)]
+#[derive(Debug, Clone, PartialEq)]
+pub struct CloseEventInit {
+    /// Members inherited from `EventInit`.
+    pub parent: EventInit,
+    /// `wasClean`
+    pub was_clean: bool,
+    /// `code`
+    pub code: u16,
+    /// `reason`
+    pub reason: USVString,
+}
+impl ::std::default::Default for CloseEventInit {
+    fn default() -> Self {
+        CloseEventInit {
+            parent: ::std::default::Default::default(),
+            was_clean: false,
+            code: 0,
+            reason: ::std::string::String::from(""),
         }
     }
 }
@@ -9599,6 +9653,55 @@ pub trait EventSourceHost: EventTargetHost {
     /// Operation.
     fn close(&mut self, this: rt::Handle<EventSource>) -> rt::HostResult<()>;
 }
+
+/// Interface `WebSocket`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum WebSocket {}
+impl WebSocket {
+    pub const NAME: &'static str = "WebSocket";
+    pub const CONNECTING: u16 = 0;
+    pub const OPEN: u16 = 1;
+    pub const CLOSING: u16 = 2;
+    pub const CLOSED: u16 = 3;
+}
+impl rt::Upcast<EventTarget> for WebSocket {}
+
+/// What the host implements for `WebSocket`.
+#[allow(non_camel_case_types)]
+pub trait WebSocketHost: EventTargetHost {
+    /// Getter for `url`.
+    fn url(&mut self, this: rt::Handle<WebSocket>) -> rt::HostResult<USVString>;
+    /// Getter for `readyState`.
+    fn ready_state(&mut self, this: rt::Handle<WebSocket>) -> rt::HostResult<u16>;
+    /// Getter for `bufferedAmount`.
+    fn buffered_amount(&mut self, this: rt::Handle<WebSocket>) -> rt::HostResult<u64>;
+    /// Getter for `extensions`.
+    fn extensions(&mut self, this: rt::Handle<WebSocket>) -> rt::HostResult<DOMString>;
+    /// Getter for `protocol`.
+    fn protocol(&mut self, this: rt::Handle<WebSocket>) -> rt::HostResult<DOMString>;
+    /// Getter for `binaryType`.
+    fn binary_type(&mut self, this: rt::Handle<WebSocket>) -> rt::HostResult<BinaryType>;
+    /// Setter for `binaryType`.
+    fn set_binary_type(&mut self, this: rt::Handle<WebSocket>, value: BinaryType) -> rt::HostResult<()>;
+    /// Operation.
+    fn close(&mut self, this: rt::Handle<WebSocket>, code: ::std::option::Option<u16>, reason: ::std::option::Option<USVString>) -> rt::HostResult<()>;
+    /// Operation.
+    fn send(&mut self, this: rt::Handle<WebSocket>, data: BufferSourceOrBlobOrUsvString) -> rt::HostResult<()>;
+}
+
+/// Interface `CloseEvent`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum CloseEvent {}
+impl CloseEvent {
+    pub const NAME: &'static str = "CloseEvent";
+}
+impl rt::Upcast<Event> for CloseEvent {}
+
+/// What the host implements for `CloseEvent`.
+#[allow(non_camel_case_types)]
+pub trait CloseEventHost: EventHost {
+}
+impl<T: EventHost> CloseEventHost for T {}
 
 /// Interface `PointerEvent`, exposed in Window.
 #[allow(non_camel_case_types)]

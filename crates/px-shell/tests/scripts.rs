@@ -42,6 +42,56 @@ impl PlatformWindow for Mock {
     fn request_redraw(&mut self) {}
 }
 
+/// Agree to a `WebSocket`, greet, and say everything back until the page is done or says
+/// that it is enough.
+fn talk(mut s: std::net::TcpStream, req: &str) {
+    let key = req
+        .lines()
+        .find_map(|l| l.strip_prefix("Sec-WebSocket-Key: "));
+    let about = req.contains("Sec-WebSocket-Protocol: chat, news\r\n");
+    let answer = format!(
+        "HTTP/1.1 101 Go\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n{}Sec-WebSocket-Accept: {}\r\n\r\n",
+        if about {
+            "Sec-WebSocket-Protocol: news\r\n"
+        } else {
+            ""
+        },
+        px_net::sock::accept(key.unwrap_or_default()),
+    );
+    // A greeting, and whether anybody is there.
+    let _ = s.write_all(&[answer.as_bytes(), &[0x81, 2, b'h', b'i', 0x89, 0]].concat());
+    let mut head = [0; 6];
+    while s.read_exact(&mut head[..2]).is_ok() {
+        let more = if head[1] == 0x80 | 126 { 2 } else { 0 };
+        let mut long = [0; 2];
+        s.read_exact(&mut long[..more]).unwrap();
+        s.read_exact(&mut head[2..]).unwrap();
+        let len = match more {
+            0 => usize::from(head[1] & 0x7f),
+            _ => usize::from(u16::from_be_bytes(long)),
+        };
+        let mut bytes = vec![0; len];
+        s.read_exact(&mut bytes).unwrap();
+        let mask = head[2..].iter().cycle();
+        bytes.iter_mut().zip(mask).for_each(|(b, m)| *b ^= m);
+        if bytes == b"enough" {
+            let _ = s.write_all(b"\x88\x06\x0f\xa1fine");
+            continue;
+        }
+        if head[0] == 0x8a {
+            bytes = b"it is there".to_vec();
+            head[..2].copy_from_slice(&[0x81, 11]);
+        }
+        let mut back = vec![head[0], head[1] & 0x7f];
+        back.extend_from_slice(&long[..more]);
+        back.extend_from_slice(&bytes);
+        let _ = s.write_all(&back);
+        if head[0] == 0x88 {
+            return;
+        }
+    }
+}
+
 /// Path and `Cookie` header of each request.
 type Seen = Arc<Mutex<Vec<(String, String)>>>;
 
@@ -94,6 +144,10 @@ fn site(routes: &'static [Route]) -> Window {
             } else {
                 "200 OK"
             };
+            if path.starts_with("/talk") {
+                std::thread::spawn(move || talk(s, &req));
+                continue;
+            }
             if path.starts_with("/bits") {
                 std::thread::spawn(move || {
                     let head = format!("HTTP/1.1 200 OK\r\n{more}Connection: close\r\n\r\n");
@@ -1782,4 +1836,52 @@ fn a_page_hears_what_a_server_has_to_say() {
     let all = format!("0/bits?atrue {once} {} 2", once);
     assert_eq!(w.title(), all);
     assert_eq!(w.asked(), ["/", "/bits?a", "/page", "/bits?a"]);
+}
+
+#[test]
+fn a_page_talks_with_its_server() {
+    let mut w = open(
+        &[(
+            "/",
+            "",
+            "<script>\
+             var log = [], w = new WebSocket('/talk', ['chat', 'news']);\
+             var show = function (x) { log.push(x); document.title = log.join(' ') };\
+             var over = function (e) { show('over' + e.code + e.reason + e.wasClean) };\
+             show(w.readyState + w.url.slice(-14) + w.binaryType);\
+             try { w.send('x') } catch (e) { show(e.name) }\
+             try { new WebSocket('/talk#a') } catch (e) { show(e.name) }\
+             try { new WebSocket('/talk', ['a', 'a']) } catch (e) { show(e.name) }\
+             w.onopen = function () { show('open' + w.readyState + w.protocol) };\
+             w.onmessage = async function (m) {\
+               var d = m.data;\
+               if (d instanceof Blob) d = 'blob' + d.size;\
+               if (d instanceof ArrayBuffer) d = 'bytes' + new Uint8Array(d).join('');\
+               show(d);\
+               if (d == 'it is there') {\
+                 w.send(new Uint8Array(300)); show(w.bufferedAmount);\
+                 setTimeout(function () { show(w.bufferedAmount) }, 0) }\
+               if (d == 'blob300') { w.binaryType = 'arraybuffer'; w.send(new Blob(['12'])) }\
+               if (d == 'bytes4950') w.send('\u{e9}');\
+               if (d == '\u{e9}') { w.close(3001, 'done'); show(w.readyState) }\
+             };\
+             w.onclose = function (e) { over(e); show(w.readyState);\
+               var x = new WebSocket(location.href.replace('http', 'ws') + 'talk');\
+               x.onmessage = function () { x.send('enough') };\
+               x.onclose = function (e) { over(e);\
+                 var no = new WebSocket('/no'); no.onerror = function () { show('no') };\
+                 no.onclose = function (e) { over(e);\
+                   var y = new WebSocket('/talk'); y.onclose = over; y.close();\
+                   show(y.readyState) } } }\
+             </script>",
+        )],
+        "/",
+    );
+    w.settle();
+    assert_eq!(
+        w.title(),
+        "0site.test/talkblob InvalidStateError SyntaxError SyntaxError open1news hi it is there \
+         300 0 blob300 bytes4950 \u{e9} 2 over3001donetrue 3 over4001finetrue no over1006false 2 \
+         over1006false"
+    );
 }

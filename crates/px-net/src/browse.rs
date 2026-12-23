@@ -46,6 +46,7 @@ use crate::secure::{
     Destination, DocumentFacts, FetchContext, FetchOutcome, Keep, SecureFetcher, State,
     ViolationKind,
 };
+use crate::sock::Mouth;
 use crate::talk::{Here, Wire};
 use crate::transport::{Cancel, Connections};
 pub use px_websec::reference::resolve;
@@ -922,6 +923,38 @@ impl Loader<'_> {
             headers: resp.headers,
             went: out.taken,
         })
+    }
+
+    /// Talk with the server at `url`, a `ws` or `wss` address, about one of `protocols`:
+    /// what `mouth` has is sent, and what comes goes to `ear`, from the beginning until one
+    /// of them is done. The document's policy decides, as for anything it asks for.
+    pub fn talk(
+        &self,
+        url: &str,
+        protocols: &str,
+        mouth: &Arc<Mouth>,
+        ear: Arc<dyn Live>,
+        cancel: &Cancel,
+    ) -> Result<(), LoadError> {
+        let doc = self.document.as_ref().ok_or(LoadError::BadAddress)?;
+        let ctx = doc
+            .facts
+            .is_some()
+            .then(|| doc.context(Destination::WebSocket));
+        let mut ctx = ctx.flatten().ok_or(LoadError::BadAddress)?;
+        let url = match (url.strip_prefix("ws://"), url.strip_prefix("wss://")) {
+            (Some(rest), _) => format!("http://{rest}"),
+            (_, Some(rest)) => format!("https://{rest}"),
+            _ => return Err(LoadError::BadAddress),
+        };
+        ctx.request_referrer_policy = Some(ReferrerPolicy::NoReferrer);
+        ctx.credentials = CredentialsMode::Include;
+        ctx.redirect = RedirectMode::Error;
+        ctx.cancel = Some(cancel.clone());
+        ctx.live = Some(ear);
+        ctx.talk = Some((Arc::clone(mouth), protocols.to_owned()));
+        let out = self.fetcher.fetch(&ctx, &url);
+        if out.taken { Ok(()) } else { Err(failure(out)) }
     }
 
     /// The document's base URL when its first `<base href>` says `href` (HTML

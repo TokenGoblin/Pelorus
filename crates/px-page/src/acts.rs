@@ -334,6 +334,12 @@ impl View {
             Ask::Activate { node } => self.activate(node, None),
             Ask::Fetch(asked) => self.loading(|l, cx| l.fetch(*asked, cx)),
             Ask::Forget { id } => self.loading(|l, cx| l.forget(id, cx)),
+            Ask::Talk {
+                id,
+                address,
+                protocols,
+            } => self.loading(|l, cx| l.talk(id, address, protocols, cx)),
+            Ask::Say { id, word, bytes } => self.loading(|l, cx| l.say(id, word, &bytes, cx)),
         }
     }
 

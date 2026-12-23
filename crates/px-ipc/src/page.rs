@@ -711,6 +711,20 @@ pub enum FetchRedirect {
     Manual,
 }
 
+/// What a page says to a server that it talks with.
+#[derive(Serialize, Deserialize, Copy, Clone, Debug, PartialEq, Eq)]
+#[allow(missing_docs)]
+pub enum Word {
+    Text,
+    Binary,
+    /// More of the message that the last one began.
+    More,
+    /// That it is done.
+    Close,
+    /// That it is there, to a server that has asked.
+    Pong,
+}
+
 /// Whether what the site was answered before will do.
 #[derive(Serialize, Deserialize, Copy, Clone, Debug, PartialEq, Eq)]
 #[allow(missing_docs)]
@@ -809,6 +823,16 @@ pub enum Need {
     },
     /// What a script of the page asked for. Answered with a [`ToPage::Head`] first.
     Fetch(Box<Fetch>),
+    /// To talk with the server at this `ws` or `wss` address, about one of these, which have
+    /// commas between them. Answered with a [`ToPage::Head`] once it agrees, that names the
+    /// one it chose. What it says from then on follows as [`ToPage::Part`] as it comes, and
+    /// what the page says is a [`FromPage::Say`].
+    Talk {
+        /// Where it is.
+        url: UrlText,
+        /// What about.
+        protocols: ShortText,
+    },
     /// What the site lets this document use: its `Content-Security-Policy`, one policy
     /// to a line. The process follows it for what it has in itself already (an inline
     /// style, a `data:` picture). What it asks for is checked again on the other side,
@@ -877,6 +901,19 @@ pub enum FromPage {
         page: PageId,
         /// What it asked for.
         need: NeedId,
+    },
+    /// Say this to the server that it talks with ([`Need::Talk`]).
+    Say {
+        /// The page.
+        page: PageId,
+        /// Which talk.
+        need: NeedId,
+        /// What it is.
+        word: Word,
+        /// The message ends with it.
+        last: bool,
+        /// What is said.
+        bytes: Chunk,
     },
     /// It can be read now, and has been drawn if it is shown.
     Ready {
@@ -1120,6 +1157,7 @@ impl FromPage {
         match self {
             Self::Needs { page, .. }
             | Self::Forget { page, .. }
+            | Self::Say { page, .. }
             | Self::Ready { page }
             | Self::Whole { page, .. }
             | Self::Title { page, .. }
@@ -1292,6 +1330,15 @@ mod tests {
                 live: true,
             })),
         };
+        let say = FromPage::Say {
+            page,
+            need: NeedId(u32::MAX),
+            word: Word::More,
+            last: true,
+            bytes: Chunk::new(vec![1; MAX_CHUNK_BYTES]).unwrap(),
+        };
+        let frame = encode_frame(&say).unwrap();
+        assert_eq!(decode_frame::<FromPage>(&frame).unwrap(), say);
         let frame = encode_frame(&fetch).unwrap();
         assert_eq!(decode_frame::<FromPage>(&frame).unwrap(), fetch);
     }

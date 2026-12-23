@@ -20,7 +20,7 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use px_ipc::page::{
     Fetch, FetchCache, FetchCredentials, FetchMode, FetchRedirect, FetchReferrer, Head,
-    HeaderLines, Need, NeedId, ReadAs, Seen, Shown, UrlText,
+    HeaderLines, Need, NeedId, ReadAs, Seen, Shown, UrlText, Word,
 };
 use px_net::browse::{
     self, Ask, CacheMode, Fetched, LoadError, Loader, RedirectMode, Referrer, ScriptAs, ScriptAsk,
@@ -30,6 +30,7 @@ use px_net::disposition::{Disposition, file_name};
 use px_net::live::{Begun, Live};
 use px_net::save::Taker;
 use px_net::secure::Keep;
+use px_net::sock::{Kind, Mouth};
 use px_net::talk::Wire;
 use px_net::transport::Cancel;
 use px_store::places::{Bookmarks, History};
@@ -78,6 +79,8 @@ pub enum Want {
     Need(NeedId, Need),
     /// It does not need that any more.
     Forget(NeedId),
+    /// To say something to a server that it talks with, and whether the message ends with it.
+    Say(NeedId, (Word, bool, Vec<u8>)),
     /// To set a cookie, as one of its scripts did.
     Cookie(String),
     /// To know that everything before this has been seen to.
@@ -366,7 +369,7 @@ fn answer_wants(
     wants: &Wants,
 ) {
     // Those that can be given up by themselves.
-    let given: Mutex<HashMap<NeedId, Cancel>> = Mutex::default();
+    let given: Mutex<HashMap<NeedId, (Cancel, Arc<Mouth>)>> = Mutex::default();
     // Those that wait, and how many threads there are for them.
     let todo: Mutex<(std::collections::VecDeque<(NeedId, Need)>, usize)> = Mutex::default();
     let next = || {
@@ -410,8 +413,8 @@ fn answer_wants(
                     all: Arc::clone(&streams),
                 })
             });
-            let own_cancel = own.as_ref().unwrap_or(cancel);
-            let (head, bytes) = match answer(loader, &what, own_cancel, live) {
+            let (own_cancel, mouth) = own.as_ref().map_or((cancel, None), |o| (&o.0, Some(&o.1)));
+            let (head, bytes) = match answer(loader, &what, own_cancel, live, mouth) {
                 Ok((head, bytes)) => (head, Some(bytes)),
                 Err(LoadError::Tracker) => {
                     tell(Step::Tracker);
@@ -439,16 +442,30 @@ fn answer_wants(
         for want in wants {
             let want = match want {
                 Want::Need(need, what) => {
-                    if matches!(what, Need::Fetch(_)) {
+                    if matches!(what, Need::Fetch(_) | Need::Talk { .. }) {
                         let mut given = given.lock().unwrap_or_else(PoisonError::into_inner);
-                        given.insert(need, cancel.within());
+                        given.insert(need, (cancel.within(), Arc::default()));
                     }
                     (need, what)
                 }
                 Want::Forget(need) => {
                     let given = given.lock().unwrap_or_else(PoisonError::into_inner);
-                    if let Some(c) = given.get(&need) {
+                    if let Some((c, _)) = given.get(&need) {
                         c.cancel();
+                    }
+                    continue;
+                }
+                Want::Say(need, (word, last, bytes)) => {
+                    let given = given.lock().unwrap_or_else(PoisonError::into_inner);
+                    if let Some((c, mouth)) = given.get(&need) {
+                        let kind = match word {
+                            Word::Text => Kind::Text,
+                            Word::Binary => Kind::Binary,
+                            Word::More => Kind::More,
+                            Word::Close => Kind::Close,
+                            Word::Pong => Kind::Pong,
+                        };
+                        mouth.say(kind, last, &bytes, c);
                     }
                     continue;
                 }
@@ -485,6 +502,7 @@ fn answer(
     need: &Need,
     cancel: &Cancel,
     live: Option<Arc<dyn Live>>,
+    mouth: Option<&Arc<Mouth>>,
 ) -> Result<(Option<Box<Head>>, Vec<u8>), LoadError> {
     if let Need::Fetch(f) = need {
         let got = loader.fetch(&asked(f, live), cancel)?;
@@ -492,6 +510,13 @@ fn answer(
             return Ok((None, Vec::new()));
         }
         return Ok((Some(Box::new(head_of(&got))), got.body));
+    }
+    if let Need::Talk { url, protocols } = need {
+        let (Some(ear), Some(mouth)) = (live, mouth) else {
+            return Err(LoadError::NoResponse);
+        };
+        loader.talk(url.as_str(), protocols.as_str(), mouth, ear, cancel)?;
+        return Ok((None, Vec::new()));
     }
     if let Need::Script {
         url,
@@ -538,9 +563,11 @@ fn answer(
             .ok_or(LoadError::NoResponse),
         // The window has it.
         Need::Kept => Err(LoadError::NoResponse),
-        Need::Fetch(_) | Need::Script { .. } | Need::Sheet(_) | Need::Picture(_) => {
-            Err(LoadError::NoResponse)
-        }
+        Need::Fetch(_)
+        | Need::Talk { .. }
+        | Need::Script { .. }
+        | Need::Sheet(_)
+        | Need::Picture(_) => Err(LoadError::NoResponse),
     };
     Ok((None, bytes?))
 }

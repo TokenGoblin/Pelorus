@@ -10,7 +10,7 @@ use px_ipc::gpu::Bounded;
 use px_ipc::page::{
     CookieText, Fetch, FetchCache, FetchCredentials, FetchMode, FetchRedirect, FetchReferrer,
     FrameNo, FrameSaid, FromPage, Inside, ItemText, Keep, LongText, Need, NeedId, PageId, Placed,
-    Raw, ShortText, Store, ToPage, UrlText, Whom,
+    Raw, ShortText, Store, ToPage, UrlText, Whom, Word,
 };
 use px_ipc::{Channel, FrameId, IpcError, Request, Response};
 
@@ -146,6 +146,25 @@ fn act<R: std::io::Read, W: std::io::Write>(
                 whom: Whom::Beside,
             })?;
             c.send(&FromPage::Unscrolled { page, by: (0, 99) })?;
+            // It talks with nobody, and says so.
+            c.send(&FromPage::Needs {
+                page,
+                id: NeedId(8),
+                need: Need::Talk {
+                    url: url("ws://127.0.0.1/"),
+                    protocols: ShortText::truncated("a\r\nCookie: b".to_string()),
+                },
+            })?;
+            for need in [NeedId(7), NeedId(8), NeedId(99)] {
+                c.send(&FromPage::Say {
+                    page,
+                    need,
+                    word: Word::Text,
+                    last: true,
+                    bytes: Raw::new(b"GET / HTTP/1.1\r\n\r\n".to_vec())
+                        .map_err(|_| IpcError::Malformed)?,
+                })?;
+            }
             c.send(&FromPage::Forget {
                 page,
                 need: NeedId(99),

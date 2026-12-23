@@ -31,7 +31,8 @@ const MAX_INTERIM: usize = 8;
 pub enum Tell<'a> {
     /// The connection is there.
     Begin,
-    /// To send this, a whole request.
+    /// To send this, a whole request, or the next thing in a talk that both sides agreed
+    /// to with a 101.
     Ask {
         request: &'a [u8],
         /// The answer has the headers of a body that it does not send (`HEAD`).
@@ -135,7 +136,11 @@ enum At {
         codings: Vec<String>,
         /// Whether the server leaves the connection open.
         stays: bool,
+        /// It is no answer but the beginning of a talk (101).
+        talks: bool,
     },
+    /// Both sides say what they like, until one of them is done.
+    Talk,
     Body {
         rest: Rest,
         /// Held until it is whole, when codings are to be undone.
@@ -196,6 +201,10 @@ impl Talk {
         match what {
             Tell::Begin => {}
             Tell::Ask { request, bodiless } => {
+                if matches!(self.at, At::Talk) {
+                    self.send(request, out)?;
+                    return self.go_on(out);
+                }
                 if !matches!(self.at, At::Idle) || self.is_handshaking() {
                     return Err(out_of_turn());
                 }
@@ -301,10 +310,15 @@ impl Talk {
             framing,
             codings,
             stays,
+            talks,
         } = std::mem::replace(&mut self.at, At::Over)
         else {
             return Err(out_of_turn());
         };
+        if talks {
+            self.at = At::Talk;
+            return Ok(());
+        }
         let rest = match framing {
             Framing::Empty => Rest::Bytes(0),
             Framing::Length(n) => Rest::Bytes(n),
@@ -327,6 +341,7 @@ impl Talk {
             At::Idle => Ok(Turn::Ready),
             At::Head { .. } => self.head(),
             At::Body { .. } => self.body(out),
+            At::Talk => self.talk(out),
             At::Chosen { .. } | At::Over => Err(out_of_turn()),
         }
     }
@@ -363,9 +378,21 @@ impl Talk {
                 head.framing
             },
             codings: head.codings().map(str::to_string).collect(),
-            stays: head.persistent && head.status != 101,
+            stays: head.persistent,
+            talks: head.status == 101,
         };
         Ok(Turn::Head(head))
+    }
+
+    fn talk(&mut self, out: &mut Take<'_>) -> Result<Turn, FetchError> {
+        if !self.raw.is_empty() {
+            out(Out::Body(std::mem::take(&mut self.raw)))?;
+        }
+        if !self.ended {
+            return Ok(Turn::More);
+        }
+        self.at = At::Over;
+        Ok(Turn::Done { reusable: false })
     }
 
     fn body(&mut self, out: &mut Take<'_>) -> Result<Turn, FetchError> {

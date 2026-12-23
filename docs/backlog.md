@@ -2015,7 +2015,7 @@ ones that sites miss most first:
   `FontFace` that script makes says it has loaded before it is here.
 - **Answers that go on** (ADR 073) are those that say so by their type or by `no-store`,
   and only for `fetch` and `EventSource`: an `XMLHttpRequest` is told of its progress once,
-  and a packed answer is read whole. There is no `WebSocket`. An
+  and a packed answer is read whole. A `WebSocket` (ADR 074) has no compression. An
   address from `URL.createObjectURL` cannot be saved to a file or opened in a tab or a
   frame; `keepalive`, and what `sendBeacon` says, ends with its page.
 - A paste is told to the page with its text (`DataTransfer`); a copy and a cut are not, so

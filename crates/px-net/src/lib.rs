@@ -37,6 +37,7 @@ pub mod redirect;
 pub mod resolver;
 pub mod save;
 pub mod secure;
+pub mod sock;
 pub mod talk;
 pub mod tls;
 pub mod transport;

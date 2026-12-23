@@ -27,9 +27,9 @@ use px_css::font_face::{FontDisplay, FontFaceDecl, FontSource};
 use px_css::import::import_urls;
 use px_dom::{Arena, Node, NodeId, Pause, Reader};
 use px_ipc::page::{
-    Base, Fetch, FetchCache, FetchCredentials, FetchMode, FetchRedirect, FetchReferrer, FromPage,
-    Head, HeaderLines, Need, NeedId, Opening, PageId, Raw, ReadAs, Seen, ShortText, Shown, UrlText,
-    Within,
+    Base, Chunk, Fetch, FetchCache, FetchCredentials, FetchMode, FetchRedirect, FetchReferrer,
+    FromPage, Head, HeaderLines, MAX_CHUNK_BYTES, Need, NeedId, Opening, PageId, Raw, ReadAs, Seen,
+    ShortText, Shown, UrlText, Within, Word,
 };
 use px_layout::fontset::build_page_fonts;
 use px_script::{
@@ -594,6 +594,9 @@ impl Load {
             What::Script(w) => (Some(RequestKind::Script), w.nonce.as_deref(), w.parsed),
             What::Picture(..) => (Some(RequestKind::Image), None, true),
             What::Font(_) => (Some(RequestKind::Font), None, true),
+            What::Data(..) if matches!(need, Need::Talk { .. }) => {
+                (Some(RequestKind::WebSocket), None, false)
+            }
             What::Data(..) => (Some(RequestKind::Fetch), None, false),
             What::Module(i, _) if i.json => (Some(RequestKind::Fetch), None, false),
             What::Module(i, _) => (
@@ -607,6 +610,7 @@ impl Load {
                 u.as_str()
             }
             Need::Fetch(f) => f.url.as_str(),
+            Need::Talk { url, .. } => url.as_str(),
             _ => "",
         };
         let rules = &cx.live.res.rules;
@@ -1066,6 +1070,54 @@ impl Load {
             .is_some_and(|need| self.need(What::Data(id, None), Need::Fetch(Box::new(need)), cx));
         if !done {
             cx.script(|h| h.answered(id, None));
+        }
+    }
+
+    /// A script would talk with a server.
+    pub(crate) fn talk(&mut self, id: u32, url: String, about: String, cx: &mut Around<'_>) {
+        let said = UrlText::new(url).ok().zip(ShortText::new(about).ok());
+        let done = said.is_some_and(|(url, protocols)| {
+            self.need(What::Data(id, None), Need::Talk { url, protocols }, cx)
+        });
+        if !done {
+            cx.script(|h| h.answered(id, None));
+        }
+    }
+
+    /// And says this.
+    pub(crate) fn say(
+        &mut self,
+        id: u32,
+        word: px_script::Word,
+        bytes: &[u8],
+        cx: &mut Around<'_>,
+    ) {
+        let Some((need, _)) = self.going_on.iter().find(|(_, d)| **d == id) else {
+            return;
+        };
+        let mut word = match word {
+            px_script::Word::Text => Word::Text,
+            px_script::Word::Binary => Word::Binary,
+            px_script::Word::Close => Word::Close,
+            px_script::Word::Pong => Word::Pong,
+        };
+        let mut rest = bytes;
+        loop {
+            let (now, after) = rest.split_at(rest.len().min(MAX_CHUNK_BYTES));
+            let Ok(bytes) = Chunk::new(now.to_vec()) else {
+                return;
+            };
+            cx.out.push(FromPage::Say {
+                page: self.page,
+                need: *need,
+                word,
+                last: after.is_empty(),
+                bytes,
+            });
+            if after.is_empty() {
+                return;
+            }
+            (rest, word) = (after, Word::More);
         }
     }
 

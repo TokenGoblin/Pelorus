@@ -591,6 +591,17 @@ impl Shell {
                 Need::Kept => self.give_kept(id, need),
                 what => self.fetch(id, need, what),
             },
+            FromPage::Say {
+                need,
+                word,
+                last,
+                bytes,
+                ..
+            } => {
+                if let Some(load) = d.load {
+                    self.loads.say(load, need, (word, last, bytes.into_vec()));
+                }
+            }
             FromPage::Forget { need, .. } => {
                 if let Some(load) = d.load {
                     self.loads.forget(load, need);

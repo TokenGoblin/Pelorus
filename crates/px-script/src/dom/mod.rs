@@ -59,6 +59,7 @@ mod selection;
 mod shadow;
 mod sheets;
 mod sight;
+mod socket;
 mod storage;
 mod style;
 mod subtle;
@@ -103,6 +104,7 @@ pub use play::{Animated, Keyframe};
 pub(crate) use scripts::close;
 pub use scripts::{ScriptKind, Target, kind_of_script};
 pub use sheets::{Edit, SheetOf, SheetText};
+pub use socket::Word;
 pub use storage::Stores;
 
 /// What a member answers.
@@ -550,6 +552,20 @@ pub enum Ask {
     Forget {
         id: u32,
     },
+    /// Open a `WebSocket`. [`crate::Host::answered`] tells it that the server agrees, and
+    /// [`crate::Host::more`] what it says.
+    Talk {
+        id: u32,
+        address: String,
+        /// What it would talk about, with commas between.
+        protocols: String,
+    },
+    /// Say this on one, whole.
+    Say {
+        id: u32,
+        word: socket::Word,
+        bytes: Vec<u8>,
+    },
     /// Keep this where all pages of the site have it, and say when it has had its turn
     /// ([`crate::Host::had_its_turn`]).
     Keep {
@@ -624,6 +640,10 @@ enum Due {
     Observers,
     /// Tell what waits at a port.
     Port(Key),
+    /// A talk was given up before it began.
+    Unopened(Key),
+    /// What was said in one has had its time to go.
+    Said(Key),
     /// Tell an element that script gave its meaning.
     React(NodeId, custom::Reaction),
     /// Tell of what the page has timed.
@@ -1019,7 +1039,7 @@ impl ScriptHost for Page {
                 self.events.forget(x.upload);
                 self.things.remove(x.upload);
             }
-            Some(Thing::Reader(_) | Thing::Playing(_) | Thing::Feed(_)) => {
+            Some(Thing::Reader(_) | Thing::Playing(_) | Thing::Feed(_) | Thing::Socket(_)) => {
                 self.events.forget((index, g))
             }
             Some(Thing::Css(part)) => self.let_go_of_part(part),
@@ -1065,6 +1085,13 @@ impl ScriptHost for Page {
                     Due::Script(node) => scripts::inserted(ctx, page, node)?,
                     Due::Observers => crate::runtime::notify_soon(page),
                     Due::Port(at) => ports::deliver(ctx, page, at),
+                    Due::Unopened(at) => crate::runtime::as_a_task(ctx, page, move |ctx, page| {
+                        socket::ended(ctx, page, at)
+                    }),
+                    Due::Said(at) => crate::runtime::as_a_task(ctx, page, move |_, page| {
+                        socket::went(page, at);
+                        Ok(())
+                    }),
                     Due::React(node, what) => custom::react(ctx, page, node, what),
                     Due::Timings => crate::runtime::as_a_task(ctx, page, timing::tell),
                 }
@@ -3101,6 +3128,15 @@ impl ScriptHost for Page {
         init: host::EventSourceInit,
     ) -> JsResult<H<host::EventSource>> {
         feed::construct(ctx, page, &address, &init)
+    }
+
+    fn websocket_construct(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        address: String,
+        protocols: JsValue,
+    ) -> JsResult<H<host::WebSocket>> {
+        socket::construct(ctx, page, &address, &protocols)
     }
 
     fn response_construct(

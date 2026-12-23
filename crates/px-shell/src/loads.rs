@@ -15,7 +15,7 @@ use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::Duration;
 
-use px_ipc::page::{Head, Need, NeedId};
+use px_ipc::page::{Head, Need, NeedId, Word};
 use px_net::browse::{Ask, Source};
 use px_net::transport::Cancel;
 use px_store::downloads::Part;
@@ -185,6 +185,14 @@ impl Loads {
         if let Some(l) = self.open.get(&id) {
             // An error here means that the load is over.
             let _ = l.wants.send(Want::Forget(need));
+        }
+    }
+
+    /// The page of load `id` says something to a server that it talks with.
+    pub fn say(&mut self, id: u64, need: NeedId, said: (Word, bool, Vec<u8>)) {
+        if let Some(l) = self.open.get(&id) {
+            // An error here means that the load is over.
+            let _ = l.wants.send(Want::Say(need, said));
         }
     }
 

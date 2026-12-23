@@ -121,6 +121,7 @@ pub(crate) enum By {
     /// The stream that is the body of an answer script has.
     Stream(u64),
     Feed(Key),
+    Socket(Key),
     /// Whether it came is nobody's business.
     Nobody,
 }
@@ -133,7 +134,7 @@ impl Fetching {
                 held(reject);
             }
             By::Stream(stream) => held(stream),
-            By::Xhr(_) | By::Feed(_) | By::Nobody => {}
+            By::Xhr(_) | By::Feed(_) | By::Socket(_) | By::Nobody => {}
         }
     }
 }
@@ -412,11 +413,20 @@ impl Page {
         }
     }
 
-    /// Have something fetched, and remember for whom.
-    pub fn send(&mut self, signal: Option<Key>, by: By, asked: Asked) -> u32 {
+    /// A number for something that comes from the network, and for whom.
+    pub fn wait_for(&mut self, by: By) -> u32 {
         let id = self.next_fetch;
         self.next_fetch = self.next_fetch.wrapping_add(1);
-        self.fetches.insert(id, Fetching { signal, by });
+        self.fetches.insert(id, Fetching { signal: None, by });
+        id
+    }
+
+    /// Have something fetched, and remember for whom.
+    pub fn send(&mut self, signal: Option<Key>, by: By, asked: Asked) -> u32 {
+        let id = self.wait_for(by);
+        if let Some(f) = self.fetches.get_mut(&id) {
+            f.signal = signal;
+        }
         self.ask(Ask::Fetch(Box::new(Asked { id, ..asked })));
         id
     }
@@ -648,6 +658,16 @@ pub(crate) fn answered(
     };
     match (fetching.by, answer) {
         (By::Xhr(at), answer) => super::xhr::answered(ctx, page, at, id, answer),
+        (By::Socket(at), answer) => {
+            if answer.is_some() {
+                let still = Fetching {
+                    signal: None,
+                    by: By::Socket(at),
+                };
+                page.borrow_mut().fetches.insert(id, still);
+            }
+            super::socket::answered(ctx, page, at, answer)
+        }
         (By::Feed(at), answer) => {
             if answer.as_ref().is_some_and(|a| a.goes_on) {
                 let still = Fetching {
@@ -694,9 +714,13 @@ pub(crate) fn more(
 ) -> JsResult<()> {
     let by = page.borrow().fetches.get(&id).map(|f| match f.by {
         By::Stream(s) => (Some(s), None),
-        By::Feed(at) => (None, Some(at)),
+        By::Feed(at) | By::Socket(at) => (None, Some(at)),
         _ => (None, None),
     });
+    let talks = matches!(
+        page.borrow().fetches.get(&id).map(|f| &f.by),
+        Some(By::Socket(_))
+    );
     if last || bytes.is_none() {
         page.borrow_mut().fetches.remove(&id);
     }
@@ -714,6 +738,15 @@ pub(crate) fn more(
             }
             if last {
                 streams::fed_up(ctx, &filler, None)?;
+            }
+            Ok(())
+        }
+        Some((_, Some(at))) if talks => {
+            if let Some(bytes) = &bytes {
+                super::socket::more(ctx, page, at, bytes)?;
+            }
+            if last || bytes.is_none() {
+                super::socket::ended(ctx, page, at)?;
             }
             Ok(())
         }
@@ -751,7 +784,7 @@ pub(crate) fn aborted(
             .filter_map(|(id, f)| match f.by {
                 By::Promise(_, reject) => Some((*id, reject, true)),
                 By::Stream(filler) => Some((*id, filler, false)),
-                By::Xhr(_) | By::Feed(_) | By::Nobody => None,
+                By::Xhr(_) | By::Feed(_) | By::Socket(_) | By::Nobody => None,
             })
             .collect();
         gone.iter().for_each(|(id, ..)| p.forget(*id));
