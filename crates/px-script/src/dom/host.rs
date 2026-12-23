@@ -889,6 +889,39 @@ impl ReferrerPolicy {
     }
 }
 
+/// IDL enum `ResizeObserverBoxOptions`.
+#[allow(non_camel_case_types)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ResizeObserverBoxOptions {
+    BorderBox,
+    ContentBox,
+    DevicePixelContentBox,
+}
+impl ResizeObserverBoxOptions {
+    pub const ALL: &'static [ResizeObserverBoxOptions] = &[
+        ResizeObserverBoxOptions::BorderBox,
+        ResizeObserverBoxOptions::ContentBox,
+        ResizeObserverBoxOptions::DevicePixelContentBox,
+    ];
+    /// The IDL string for this value.
+    pub fn as_idl_str(self) -> &'static str {
+        match self {
+            ResizeObserverBoxOptions::BorderBox => "border-box",
+            ResizeObserverBoxOptions::ContentBox => "content-box",
+            ResizeObserverBoxOptions::DevicePixelContentBox => "device-pixel-content-box",
+        }
+    }
+    /// Exact, case-sensitive match; `None` means the script layer throws a `TypeError`.
+    pub fn from_idl_str(s: &str) -> ::std::option::Option<ResizeObserverBoxOptions> {
+        match s {
+            "border-box" => ::std::option::Option::Some(ResizeObserverBoxOptions::BorderBox),
+            "content-box" => ::std::option::Option::Some(ResizeObserverBoxOptions::ContentBox),
+            "device-pixel-content-box" => ::std::option::Option::Some(ResizeObserverBoxOptions::DevicePixelContentBox),
+            _ => ::std::option::Option::None,
+        }
+    }
+}
+
 /// IDL enum `XMLHttpRequestResponseType`.
 #[allow(non_camel_case_types)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -1520,7 +1553,7 @@ pub struct PromiseRejectionEventInit {
 }
 
 /// IDL dictionary `MessageEventInit`.
-/// Script-object conversion order: EventInit.bubbles, EventInit.cancelable, EventInit.composed, MessageEventInit.data, MessageEventInit.lastEventId, MessageEventInit.origin, MessageEventInit.source.
+/// Script-object conversion order: EventInit.bubbles, EventInit.cancelable, EventInit.composed, MessageEventInit.data, MessageEventInit.lastEventId, MessageEventInit.origin, MessageEventInit.ports, MessageEventInit.source.
 #[allow(non_camel_case_types)]
 #[derive(Debug, Clone, PartialEq)]
 pub struct MessageEventInit {
@@ -1534,6 +1567,8 @@ pub struct MessageEventInit {
     pub last_event_id: DOMString,
     /// `source`
     pub source: ::std::option::Option<rt::Handle<Window>>,
+    /// `ports`
+    pub ports: ::std::option::Option<rt::ObjectHandle>,
 }
 impl ::std::default::Default for MessageEventInit {
     fn default() -> Self {
@@ -1543,6 +1578,7 @@ impl ::std::default::Default for MessageEventInit {
             origin: ::std::string::String::from(""),
             last_event_id: ::std::string::String::from(""),
             source: ::std::option::Option::None,
+            ports: ::std::option::Option::None,
         }
     }
 }
@@ -1590,6 +1626,31 @@ impl ::std::default::Default for StorageEventInit {
             new_value: ::std::option::Option::None,
             url: ::std::string::String::from(""),
             storage_area: ::std::option::Option::None,
+        }
+    }
+}
+
+/// IDL dictionary `IntersectionObserverInit`.
+/// Script-object conversion order: IntersectionObserverInit.root, IntersectionObserverInit.rootMargin, IntersectionObserverInit.scrollMargin, IntersectionObserverInit.threshold.
+#[allow(non_camel_case_types)]
+#[derive(Debug, Clone, PartialEq)]
+pub struct IntersectionObserverInit {
+    /// `root`
+    pub root: ::std::option::Option<ElementOrDocument>,
+    /// `rootMargin`
+    pub root_margin: DOMString,
+    /// `scrollMargin`
+    pub scroll_margin: DOMString,
+    /// `threshold`
+    pub threshold: DoubleOrSequenceOfDouble,
+}
+impl ::std::default::Default for IntersectionObserverInit {
+    fn default() -> Self {
+        IntersectionObserverInit {
+            root: ::std::option::Option::None,
+            root_margin: ::std::string::String::from("0px"),
+            scroll_margin: ::std::string::String::from("0px"),
+            threshold: DoubleOrSequenceOfDouble::Double(0.0),
         }
     }
 }
@@ -1744,6 +1805,22 @@ impl ::std::default::Default for CompositionEventInit {
     }
 }
 
+/// IDL dictionary `IdleRequestOptions`.
+/// Script-object conversion order: IdleRequestOptions.timeout.
+#[allow(non_camel_case_types)]
+#[derive(Debug, Clone, PartialEq)]
+pub struct IdleRequestOptions {
+    /// `timeout`
+    pub timeout: ::std::option::Option<u32>,
+}
+impl ::std::default::Default for IdleRequestOptions {
+    fn default() -> Self {
+        IdleRequestOptions {
+            timeout: ::std::option::Option::None,
+        }
+    }
+}
+
 /// IDL dictionary `PointerEventInit`.
 /// Script-object conversion order: EventInit.bubbles, EventInit.cancelable, EventInit.composed, UIEventInit.detail, UIEventInit.view, EventModifierInit.altKey, EventModifierInit.ctrlKey, EventModifierInit.metaKey, EventModifierInit.shiftKey, MouseEventInit.button, MouseEventInit.buttons, MouseEventInit.clientX, MouseEventInit.clientY, MouseEventInit.relatedTarget, MouseEventInit.screenX, MouseEventInit.screenY, PointerEventInit.height, PointerEventInit.isPrimary, PointerEventInit.pointerId, PointerEventInit.pointerType, PointerEventInit.pressure, PointerEventInit.tangentialPressure, PointerEventInit.tiltX, PointerEventInit.tiltY, PointerEventInit.twist, PointerEventInit.width.
 #[allow(non_camel_case_types)]
@@ -1855,6 +1932,22 @@ impl ::std::default::Default for WheelEventInit {
     }
 }
 
+/// IDL dictionary `ResizeObserverOptions`.
+/// Script-object conversion order: ResizeObserverOptions.box.
+#[allow(non_camel_case_types)]
+#[derive(Debug, Clone, PartialEq)]
+pub struct ResizeObserverOptions {
+    /// `box`
+    pub r#box: ResizeObserverBoxOptions,
+}
+impl ::std::default::Default for ResizeObserverOptions {
+    fn default() -> Self {
+        ResizeObserverOptions {
+            r#box: ResizeObserverBoxOptions::ContentBox,
+        }
+    }
+}
+
 /// IDL dictionary `ProgressEventInit`.
 /// Script-object conversion order: EventInit.bubbles, EventInit.cancelable, EventInit.composed, ProgressEventInit.lengthComputable, ProgressEventInit.loaded, ProgressEventInit.total.
 #[allow(non_camel_case_types)]
@@ -1899,6 +1992,18 @@ pub enum OnBeforeUnloadEventHandlerNonNull {}
 /// Marker for the callback `FrameRequestCallback`; script functions are `rt::Callback<FrameRequestCallback>`.
 #[allow(non_camel_case_types)]
 pub enum FrameRequestCallback {}
+
+/// Marker for the callback `IntersectionObserverCallback`; script functions are `rt::Callback<IntersectionObserverCallback>`.
+#[allow(non_camel_case_types)]
+pub enum IntersectionObserverCallback {}
+
+/// Marker for the callback `IdleRequestCallback`; script functions are `rt::Callback<IdleRequestCallback>`.
+#[allow(non_camel_case_types)]
+pub enum IdleRequestCallback {}
+
+/// Marker for the callback `ResizeObserverCallback`; script functions are `rt::Callback<ResizeObserverCallback>`.
+#[allow(non_camel_case_types)]
+pub enum ResizeObserverCallback {}
 
 /// Interface `MediaQueryList`, exposed in Window.
 #[allow(non_camel_case_types)]
@@ -5092,7 +5197,7 @@ pub trait WindowHost: EventTargetHost {
     /// Operation. [NewObject]: returns a fresh object.
     fn get_computed_style(&mut self, this: rt::Handle<Window>, elt: rt::Handle<Element>, pseudo_elt: ::std::option::Option<::std::option::Option<DOMString>>) -> rt::HostResult<rt::Handle<CSSStyleDeclaration>>;
     /// Operation.
-    fn post_message(&mut self, this: rt::Handle<Window>, message: rt::ScriptValue, options: WindowPostMessageOptionsOrUsvString, transfer: ::std::vec::Vec<rt::ObjectHandle>) -> rt::HostResult<()>;
+    fn cancel_idle_callback(&mut self, this: rt::Handle<Window>, handle: u32) -> rt::HostResult<()>;
     /// Operation.
     fn btoa(&mut self, this: rt::Handle<Window>, data: DOMString) -> rt::HostResult<DOMString>;
     /// Operation.
@@ -5175,10 +5280,6 @@ pub trait HistoryHost {
     fn back(&mut self, this: rt::Handle<History>) -> rt::HostResult<()>;
     /// Operation.
     fn forward(&mut self, this: rt::Handle<History>) -> rt::HostResult<()>;
-    /// Operation.
-    fn push_state(&mut self, this: rt::Handle<History>, data: rt::ScriptValue, unused: DOMString, url: ::std::option::Option<USVString>) -> rt::HostResult<()>;
-    /// Operation.
-    fn replace_state(&mut self, this: rt::Handle<History>, data: rt::ScriptValue, unused: DOMString, url: ::std::option::Option<USVString>) -> rt::HostResult<()>;
 }
 
 /// Interface `PopStateEvent`, exposed in Window.
@@ -5358,6 +5459,41 @@ pub trait MessageEventHost: EventHost {
 }
 impl<T: EventHost> MessageEventHost for T {}
 
+/// Interface `MessageChannel`, exposed in Window, Worker.
+#[allow(non_camel_case_types)]
+pub enum MessageChannel {}
+impl MessageChannel {
+    pub const NAME: &'static str = "MessageChannel";
+}
+
+/// What the host implements for `MessageChannel`.
+#[allow(non_camel_case_types)]
+pub trait MessageChannelHost {
+    /// Constructor.
+    fn construct(&mut self) -> rt::HostResult<rt::Handle<MessageChannel>>;
+    /// Getter for `port1`.
+    fn port1(&mut self, this: rt::Handle<MessageChannel>) -> rt::HostResult<rt::Handle<MessagePort>>;
+    /// Getter for `port2`.
+    fn port2(&mut self, this: rt::Handle<MessageChannel>) -> rt::HostResult<rt::Handle<MessagePort>>;
+}
+
+/// Interface `MessagePort`, exposed in AudioWorklet, Window, Worker.
+#[allow(non_camel_case_types)]
+pub enum MessagePort {}
+impl MessagePort {
+    pub const NAME: &'static str = "MessagePort";
+}
+impl rt::Upcast<EventTarget> for MessagePort {}
+
+/// What the host implements for `MessagePort`.
+#[allow(non_camel_case_types)]
+pub trait MessagePortHost: EventTargetHost {
+    /// Operation.
+    fn start(&mut self, this: rt::Handle<MessagePort>) -> rt::HostResult<()>;
+    /// Operation.
+    fn close(&mut self, this: rt::Handle<MessagePort>) -> rt::HostResult<()>;
+}
+
 /// Interface `Storage`, exposed in Window.
 #[allow(non_camel_case_types)]
 pub enum Storage {}
@@ -5446,6 +5582,62 @@ impl rt::Upcast<EventTarget> for HTMLParamElement {}
 pub trait HTMLParamElementHost: HTMLElementHost {
 }
 impl<T: HTMLElementHost> HTMLParamElementHost for T {}
+
+/// Interface `IntersectionObserver`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum IntersectionObserver {}
+impl IntersectionObserver {
+    pub const NAME: &'static str = "IntersectionObserver";
+}
+
+/// What the host implements for `IntersectionObserver`.
+#[allow(non_camel_case_types)]
+pub trait IntersectionObserverHost {
+    /// Constructor.
+    fn construct(&mut self, callback: rt::Callback<IntersectionObserverCallback>, options: IntersectionObserverInit) -> rt::HostResult<rt::Handle<IntersectionObserver>>;
+    /// Getter for `root`.
+    fn root(&mut self, this: rt::Handle<IntersectionObserver>) -> rt::HostResult<::std::option::Option<ElementOrDocument>>;
+    /// Getter for `rootMargin`.
+    fn root_margin(&mut self, this: rt::Handle<IntersectionObserver>) -> rt::HostResult<DOMString>;
+    /// Getter for `scrollMargin`.
+    fn scroll_margin(&mut self, this: rt::Handle<IntersectionObserver>) -> rt::HostResult<DOMString>;
+    /// Getter for `thresholds`.
+    fn thresholds(&mut self, this: rt::Handle<IntersectionObserver>) -> rt::HostResult<::std::vec::Vec<f64>>;
+    /// Operation.
+    fn observe(&mut self, this: rt::Handle<IntersectionObserver>, target: rt::Handle<Element>) -> rt::HostResult<()>;
+    /// Operation.
+    fn unobserve(&mut self, this: rt::Handle<IntersectionObserver>, target: rt::Handle<Element>) -> rt::HostResult<()>;
+    /// Operation.
+    fn disconnect(&mut self, this: rt::Handle<IntersectionObserver>) -> rt::HostResult<()>;
+    /// Operation.
+    fn take_records(&mut self, this: rt::Handle<IntersectionObserver>) -> rt::HostResult<::std::vec::Vec<rt::Handle<IntersectionObserverEntry>>>;
+}
+
+/// Interface `IntersectionObserverEntry`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum IntersectionObserverEntry {}
+impl IntersectionObserverEntry {
+    pub const NAME: &'static str = "IntersectionObserverEntry";
+}
+
+/// What the host implements for `IntersectionObserverEntry`.
+#[allow(non_camel_case_types)]
+pub trait IntersectionObserverEntryHost {
+    /// Getter for `time`.
+    fn time(&mut self, this: rt::Handle<IntersectionObserverEntry>) -> rt::HostResult<f64>;
+    /// Getter for `rootBounds`.
+    fn root_bounds(&mut self, this: rt::Handle<IntersectionObserverEntry>) -> rt::HostResult<::std::option::Option<rt::Handle<DOMRectReadOnly>>>;
+    /// Getter for `boundingClientRect`.
+    fn bounding_client_rect(&mut self, this: rt::Handle<IntersectionObserverEntry>) -> rt::HostResult<rt::Handle<DOMRectReadOnly>>;
+    /// Getter for `intersectionRect`.
+    fn intersection_rect(&mut self, this: rt::Handle<IntersectionObserverEntry>) -> rt::HostResult<rt::Handle<DOMRectReadOnly>>;
+    /// Getter for `isIntersecting`.
+    fn is_intersecting(&mut self, this: rt::Handle<IntersectionObserverEntry>) -> rt::HostResult<bool>;
+    /// Getter for `intersectionRatio`.
+    fn intersection_ratio(&mut self, this: rt::Handle<IntersectionObserverEntry>) -> rt::HostResult<f64>;
+    /// Getter for `target`.
+    fn target(&mut self, this: rt::Handle<IntersectionObserverEntry>) -> rt::HostResult<rt::Handle<Element>>;
+}
 
 /// Interface `UIEvent`, exposed in Window.
 #[allow(non_camel_case_types)]
@@ -5694,6 +5886,22 @@ pub trait CryptoHost {
     fn random_uuid(&mut self, this: rt::Handle<Crypto>) -> rt::HostResult<DOMString>;
 }
 
+/// Interface `IdleDeadline`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum IdleDeadline {}
+impl IdleDeadline {
+    pub const NAME: &'static str = "IdleDeadline";
+}
+
+/// What the host implements for `IdleDeadline`.
+#[allow(non_camel_case_types)]
+pub trait IdleDeadlineHost {
+    /// Getter for `didTimeout`.
+    fn did_timeout(&mut self, this: rt::Handle<IdleDeadline>) -> rt::HostResult<bool>;
+    /// Operation.
+    fn time_remaining(&mut self, this: rt::Handle<IdleDeadline>) -> rt::HostResult<f64>;
+}
+
 /// Interface `PointerEvent`, exposed in Window.
 #[allow(non_camel_case_types)]
 pub enum PointerEvent {}
@@ -5756,6 +5964,64 @@ impl rt::Upcast<Event> for WheelEvent {}
 pub trait WheelEventHost: MouseEventHost {
 }
 impl<T: MouseEventHost> WheelEventHost for T {}
+
+/// Interface `ResizeObserver`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum ResizeObserver {}
+impl ResizeObserver {
+    pub const NAME: &'static str = "ResizeObserver";
+}
+
+/// What the host implements for `ResizeObserver`.
+#[allow(non_camel_case_types)]
+pub trait ResizeObserverHost {
+    /// Constructor.
+    fn construct(&mut self, callback: rt::Callback<ResizeObserverCallback>) -> rt::HostResult<rt::Handle<ResizeObserver>>;
+    /// Operation.
+    fn observe(&mut self, this: rt::Handle<ResizeObserver>, target: rt::Handle<Element>, options: ResizeObserverOptions) -> rt::HostResult<()>;
+    /// Operation.
+    fn unobserve(&mut self, this: rt::Handle<ResizeObserver>, target: rt::Handle<Element>) -> rt::HostResult<()>;
+    /// Operation.
+    fn disconnect(&mut self, this: rt::Handle<ResizeObserver>) -> rt::HostResult<()>;
+}
+
+/// Interface `ResizeObserverEntry`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum ResizeObserverEntry {}
+impl ResizeObserverEntry {
+    pub const NAME: &'static str = "ResizeObserverEntry";
+}
+
+/// What the host implements for `ResizeObserverEntry`.
+#[allow(non_camel_case_types)]
+pub trait ResizeObserverEntryHost {
+    /// Getter for `target`.
+    fn target(&mut self, this: rt::Handle<ResizeObserverEntry>) -> rt::HostResult<rt::Handle<Element>>;
+    /// Getter for `contentRect`.
+    fn content_rect(&mut self, this: rt::Handle<ResizeObserverEntry>) -> rt::HostResult<rt::Handle<DOMRectReadOnly>>;
+    /// Getter for `borderBoxSize`.
+    fn border_box_size(&mut self, this: rt::Handle<ResizeObserverEntry>) -> rt::HostResult<::std::vec::Vec<rt::Handle<ResizeObserverSize>>>;
+    /// Getter for `contentBoxSize`.
+    fn content_box_size(&mut self, this: rt::Handle<ResizeObserverEntry>) -> rt::HostResult<::std::vec::Vec<rt::Handle<ResizeObserverSize>>>;
+    /// Getter for `devicePixelContentBoxSize`.
+    fn device_pixel_content_box_size(&mut self, this: rt::Handle<ResizeObserverEntry>) -> rt::HostResult<::std::vec::Vec<rt::Handle<ResizeObserverSize>>>;
+}
+
+/// Interface `ResizeObserverSize`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum ResizeObserverSize {}
+impl ResizeObserverSize {
+    pub const NAME: &'static str = "ResizeObserverSize";
+}
+
+/// What the host implements for `ResizeObserverSize`.
+#[allow(non_camel_case_types)]
+pub trait ResizeObserverSizeHost {
+    /// Getter for `inlineSize`.
+    fn inline_size(&mut self, this: rt::Handle<ResizeObserverSize>) -> rt::HostResult<f64>;
+    /// Getter for `blockSize`.
+    fn block_size(&mut self, this: rt::Handle<ResizeObserverSize>) -> rt::HostResult<f64>;
+}
 
 /// Interface `URL`, exposed everywhere.
 #[allow(non_camel_case_types)]
@@ -6051,6 +6317,22 @@ pub enum DomStringOrArrayBuffer {
 pub enum DomStringOrElementCreationOptions {
     DomString(DOMString),
     ElementCreationOptions(ElementCreationOptions),
+}
+
+/// Flattened IDL union.
+#[allow(non_camel_case_types)]
+#[derive(Debug, Clone, PartialEq)]
+pub enum DoubleOrSequenceOfDouble {
+    Double(f64),
+    SequenceOfDouble(::std::vec::Vec<f64>),
+}
+
+/// Flattened IDL union.
+#[allow(non_camel_case_types)]
+#[derive(Debug, Clone, PartialEq)]
+pub enum ElementOrDocument {
+    Element(rt::Handle<Element>),
+    Document(rt::Handle<Document>),
 }
 
 /// Flattened IDL union.

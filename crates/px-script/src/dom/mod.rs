@@ -23,6 +23,7 @@
 pub(crate) mod boa;
 mod blob;
 mod character;
+mod clone;
 mod collections;
 mod document;
 mod element;
@@ -37,8 +38,10 @@ mod html;
 mod modules;
 mod node;
 mod observe;
+mod ports;
 mod range;
 mod scripts;
+mod sight;
 mod storage;
 mod style;
 mod things;
@@ -310,6 +313,8 @@ pub trait Outside {
     fn computed(&mut self, node: NodeId, property: &str) -> String;
     /// Where an element's box is, if it has one.
     fn boxed(&mut self, node: NodeId) -> Option<Boxed>;
+    /// The elements that cut off what of it is past their padding box, from the inside out.
+    fn cut_by(&mut self, node: NodeId) -> Vec<NodeId>;
     /// The element seen at a point.
     fn at_point(&mut self, x: f64, y: f64) -> Option<NodeId>;
     fn sight(&mut self) -> Sight;
@@ -458,6 +463,8 @@ enum Due {
     Script(NodeId),
     /// Tell the observers what they asked to be told.
     Observers,
+    /// Tell what waits at a port.
+    Port(Key),
 }
 
 /// One page, as its scripts know it.
@@ -493,7 +500,10 @@ pub(crate) struct Page {
     pub observers: observe::Observers,
     pub frames: Vec<(u32, u64)>,
     /// What the page sent itself and has not got yet.
-    pub messages: std::collections::VecDeque<rt::ScriptValue>,
+    pub messages: std::collections::VecDeque<ports::Message>,
+    pub sights: sight::Sights,
+    /// What waits for the page to have nothing better to do.
+    pub idle: Vec<(u32, u64)>,
     /// What controls hold that nothing outside knows of, because they are not in the page.
     pub loose: HashMap<(NodeId, Holds), Held>,
     ids: Option<(u64, HashMap<String, NodeId>)>,
@@ -565,6 +575,8 @@ impl Page {
             observers: observe::Observers::default(),
             frames: Vec::new(),
             messages: std::collections::VecDeque::new(),
+            sights: sight::Sights::default(),
+            idle: Vec::new(),
             loose: HashMap::new(),
             ids: None,
             names: None,
@@ -761,9 +773,8 @@ impl ScriptHost for Page {
         self.events.held(held);
         self.things.held(held);
         self.frames.iter().for_each(|(_, id)| held(*id));
-        self.messages
-            .iter()
-            .for_each(|m| things::value_held(m, held));
+        self.messages.iter().for_each(|m| m.held(held));
+        self.idle.iter().for_each(|(_, id)| held(*id));
         things::value_held(&self.history_state, held);
         self.states.iter().for_each(|s| things::value_held(s, held));
         self.fetches.values().for_each(|f| f.held(held));
@@ -785,6 +796,7 @@ impl ScriptHost for Page {
             match due {
                 Due::Script(node) => scripts::inserted(ctx, page, node)?,
                 Due::Observers => crate::runtime::notify_soon(page),
+                Due::Port(at) => ports::deliver(ctx, page, at),
             }
         }
         Ok(())
@@ -853,6 +865,9 @@ impl ScriptHost for Page {
         let at = self.home(key(this), event);
         let handler = handler.map_or(events::Handler::Nothing, events::Handler::Function);
         self.events.set_handler(at, event, handler);
+        if event == "message" {
+            self.start_port(at);
+        }
         Ok(())
     }
 
@@ -1158,6 +1173,78 @@ impl ScriptHost for Page {
     ) -> JsResult<()> {
         events::report(ctx, page, e);
         Ok(())
+    }
+
+    fn window_structuredclone(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        _: H<host::Window>,
+        value: JsValue,
+        options: host::StructuredSerializeOptions,
+    ) -> JsResult<JsValue> {
+        let transfer = clone::kept_all(ctx, &options.transfer)?;
+        Ok(clone::send(ctx, page, &value, &transfer)?.value)
+    }
+
+    fn window_postmessage(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        _: H<host::Window>,
+        message: JsValue,
+        options: host::WindowPostMessageOptionsOrUsvString,
+        transfer: Vec<rt::ObjectHandle>,
+    ) -> JsResult<()> {
+        ports::to_the_window(ctx, page, &message, options, transfer)
+    }
+
+    fn messageport_postmessage(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::MessagePort>,
+        message: JsValue,
+        options: JsValue,
+    ) -> JsResult<()> {
+        ports::post(ctx, page, key(this), &message, &options)
+    }
+
+    fn messageevent_get_ports(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::MessageEvent>,
+    ) -> JsResult<JsValue> {
+        ports::of_event(ctx, page, key(this))
+    }
+
+    fn history_pushstate(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        _: H<host::History>,
+        data: JsValue,
+        _: String,
+        address: Option<String>,
+    ) -> JsResult<()> {
+        window::set_state(ctx, page, &data, address, false)
+    }
+
+    fn history_replacestate(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        _: H<host::History>,
+        data: JsValue,
+        _: String,
+        address: Option<String>,
+    ) -> JsResult<()> {
+        window::set_state(ctx, page, &data, address, true)
+    }
+
+    fn window_requestidlecallback(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        _: H<host::Window>,
+        callback: rt::Callback<host::IdleRequestCallback>,
+        _: host::IdleRequestOptions,
+    ) -> JsResult<u32> {
+        window::when_idle(ctx, page, callback.id)
     }
 
     fn window_fetch(

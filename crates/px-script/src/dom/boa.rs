@@ -198,7 +198,7 @@ fn keep_callback(ctx: &Context, v: &JsValue, function: bool) -> JsResult<u64> {
 
 /// `any`: what is not an object goes over as itself.
 #[allow(dead_code)]
-fn conv_any(ctx: &Context, v: &JsValue) -> JsResult<rt::ScriptValue> {
+pub fn conv_any(ctx: &Context, v: &JsValue) -> JsResult<rt::ScriptValue> {
     Ok(if v.is_undefined() {
         rt::ScriptValue::Undefined
     } else if v.is_null() {
@@ -419,6 +419,12 @@ fn wrapped(ctx: &mut Context, o: &JsObject) -> JsResult<Option<Wrapped>> {
     let inside = glue(ctx)?.inside.clone();
     let within = o.get(inside, ctx)?.as_object();
     Ok(within.and_then(|o| o.downcast_ref::<Wrapped>().map(|d| *d)))
+}
+
+/// Whether it is a platform object itself, whatever its interface, or the global object.
+#[allow(dead_code)]
+pub fn is_platform(ctx: &Context, o: &JsObject) -> bool {
+    o.is::<Wrapped>() || JsObject::equals(o, &ctx.global_object())
 }
 
 /// The handle behind `v`, if it is a platform object that is, or inherits
@@ -1590,7 +1596,11 @@ pub static INTERFACES: &[Interface] = &[
     Interface { name: "HTMLCollection", chain: &["HTMLCollection"] },
     Interface { name: "Headers", chain: &["Headers"] },
     Interface { name: "History", chain: &["History"] },
+    Interface { name: "IdleDeadline", chain: &["IdleDeadline"] },
+    Interface { name: "IntersectionObserver", chain: &["IntersectionObserver"] },
+    Interface { name: "IntersectionObserverEntry", chain: &["IntersectionObserverEntry"] },
     Interface { name: "Location", chain: &["Location"] },
+    Interface { name: "MessageChannel", chain: &["MessageChannel"] },
     Interface { name: "MutationObserver", chain: &["MutationObserver"] },
     Interface { name: "MutationRecord", chain: &["MutationRecord"] },
     Interface { name: "NamedNodeMap", chain: &["NamedNodeMap"] },
@@ -1598,6 +1608,9 @@ pub static INTERFACES: &[Interface] = &[
     Interface { name: "NodeIterator", chain: &["NodeIterator"] },
     Interface { name: "NodeList", chain: &["NodeList"] },
     Interface { name: "Request", chain: &["Request"] },
+    Interface { name: "ResizeObserver", chain: &["ResizeObserver"] },
+    Interface { name: "ResizeObserverEntry", chain: &["ResizeObserverEntry"] },
+    Interface { name: "ResizeObserverSize", chain: &["ResizeObserverSize"] },
     Interface { name: "Response", chain: &["Response"] },
     Interface { name: "Screen", chain: &["Screen"] },
     Interface { name: "Storage", chain: &["Storage"] },
@@ -1620,6 +1633,7 @@ pub static INTERFACES: &[Interface] = &[
     Interface { name: "MediaQueryList", chain: &["MediaQueryList", "EventTarget"] },
     Interface { name: "MediaQueryListEvent", chain: &["MediaQueryListEvent", "Event"] },
     Interface { name: "MessageEvent", chain: &["MessageEvent", "Event"] },
+    Interface { name: "MessagePort", chain: &["MessagePort", "EventTarget"] },
     Interface { name: "Node", chain: &["Node", "EventTarget"] },
     Interface { name: "NodeRange", chain: &["NodeRange", "AbstractRange"] },
     Interface { name: "PageTransitionEvent", chain: &["PageTransitionEvent", "Event"] },
@@ -1732,7 +1746,7 @@ pub static UNSUPPORTED: &[&str] = &[
 
 /// Everything the glue needs from the embedder: all the host traits, what
 /// runs script, and the questions a handle cannot answer for itself.
-pub trait ScriptHost: AbortControllerHost + AbstractRangeHost + BlobHost + CSSHost + CSSStyleDeclarationHost + CryptoHost + DOMImplementationHost + DOMParserHost + DOMRectListHost + DOMRectReadOnlyHost + DOMStringMapHost + DOMTokenListHost + EventHost + EventTargetHost + FormDataHost + HTMLCollectionHost + HeadersHost + HistoryHost + LocationHost + MutationObserverHost + MutationRecordHost + NamedNodeMapHost + NavigatorHost + NodeIteratorHost + NodeListHost + RequestHost + ResponseHost + ScreenHost + StorageHost + TextDecoderHost + TextEncoderHost + TreeWalkerHost + URLHost + URLSearchParamsHost + XMLSerializerHost + AbortSignalHost + BeforeUnloadEventHost + CustomEventHost + DOMRectHost + ErrorEventHost + FileHost + FileReaderHost + HTMLFormControlsCollectionHost + HTMLOptionsCollectionHost + HashChangeEventHost + MediaQueryListHost + MediaQueryListEventHost + MessageEventHost + NodeHost + NodeRangeHost + PageTransitionEventHost + PopStateEventHost + ProgressEventHost + PromiseRejectionEventHost + RadioNodeListHost + StorageEventHost + SubmitEventHost + UIEventHost + WindowHost + XMLHttpRequestEventTargetHost + AttrHost + CharacterDataHost + CompositionEventHost + DocumentHost + DocumentFragmentHost + DocumentTypeHost + ElementHost + FocusEventHost + InputEventHost + KeyboardEventHost + MouseEventHost + RangeHost + XMLHttpRequestHost + XMLHttpRequestUploadHost + CommentHost + HTMLElementHost + MathMLElementHost + PointerEventHost + ProcessingInstructionHost + SVGElementHost + TextHost + WheelEventHost + XMLDocumentHost + CDATASectionHost + HTMLAnchorElementHost + HTMLAreaElementHost + HTMLBRElementHost + HTMLBaseElementHost + HTMLBodyElementHost + HTMLButtonElementHost + HTMLCanvasElementHost + HTMLDListElementHost + HTMLDataElementHost + HTMLDataListElementHost + HTMLDetailsElementHost + HTMLDialogElementHost + HTMLDirectoryElementHost + HTMLDivElementHost + HTMLEmbedElementHost + HTMLFieldSetElementHost + HTMLFontElementHost + HTMLFormElementHost + HTMLHRElementHost + HTMLHeadElementHost + HTMLHeadingElementHost + HTMLHtmlElementHost + HTMLIFrameElementHost + HTMLImageElementHost + HTMLInputElementHost + HTMLLIElementHost + HTMLLabelElementHost + HTMLLegendElementHost + HTMLLinkElementHost + HTMLMapElementHost + HTMLMediaElementHost + HTMLMenuElementHost + HTMLMetaElementHost + HTMLMeterElementHost + HTMLModElementHost + HTMLOListElementHost + HTMLObjectElementHost + HTMLOptGroupElementHost + HTMLOptionElementHost + HTMLOutputElementHost + HTMLParagraphElementHost + HTMLParamElementHost + HTMLPictureElementHost + HTMLPreElementHost + HTMLProgressElementHost + HTMLQuoteElementHost + HTMLScriptElementHost + HTMLSelectElementHost + HTMLSourceElementHost + HTMLSpanElementHost + HTMLStyleElementHost + HTMLTableCaptionElementHost + HTMLTableCellElementHost + HTMLTableColElementHost + HTMLTableElementHost + HTMLTableRowElementHost + HTMLTableSectionElementHost + HTMLTemplateElementHost + HTMLTextAreaElementHost + HTMLTimeElementHost + HTMLTitleElementHost + HTMLUListElementHost + HTMLUnknownElementHost + HTMLAudioElementHost + HTMLVideoElementHost + AudioHost + ImageHost + OptionHost + Sized + 'static {
+pub trait ScriptHost: AbortControllerHost + AbstractRangeHost + BlobHost + CSSHost + CSSStyleDeclarationHost + CryptoHost + DOMImplementationHost + DOMParserHost + DOMRectListHost + DOMRectReadOnlyHost + DOMStringMapHost + DOMTokenListHost + EventHost + EventTargetHost + FormDataHost + HTMLCollectionHost + HeadersHost + HistoryHost + IdleDeadlineHost + IntersectionObserverHost + IntersectionObserverEntryHost + LocationHost + MessageChannelHost + MutationObserverHost + MutationRecordHost + NamedNodeMapHost + NavigatorHost + NodeIteratorHost + NodeListHost + RequestHost + ResizeObserverHost + ResizeObserverEntryHost + ResizeObserverSizeHost + ResponseHost + ScreenHost + StorageHost + TextDecoderHost + TextEncoderHost + TreeWalkerHost + URLHost + URLSearchParamsHost + XMLSerializerHost + AbortSignalHost + BeforeUnloadEventHost + CustomEventHost + DOMRectHost + ErrorEventHost + FileHost + FileReaderHost + HTMLFormControlsCollectionHost + HTMLOptionsCollectionHost + HashChangeEventHost + MediaQueryListHost + MediaQueryListEventHost + MessageEventHost + MessagePortHost + NodeHost + NodeRangeHost + PageTransitionEventHost + PopStateEventHost + ProgressEventHost + PromiseRejectionEventHost + RadioNodeListHost + StorageEventHost + SubmitEventHost + UIEventHost + WindowHost + XMLHttpRequestEventTargetHost + AttrHost + CharacterDataHost + CompositionEventHost + DocumentHost + DocumentFragmentHost + DocumentTypeHost + ElementHost + FocusEventHost + InputEventHost + KeyboardEventHost + MouseEventHost + RangeHost + XMLHttpRequestHost + XMLHttpRequestUploadHost + CommentHost + HTMLElementHost + MathMLElementHost + PointerEventHost + ProcessingInstructionHost + SVGElementHost + TextHost + WheelEventHost + XMLDocumentHost + CDATASectionHost + HTMLAnchorElementHost + HTMLAreaElementHost + HTMLBRElementHost + HTMLBaseElementHost + HTMLBodyElementHost + HTMLButtonElementHost + HTMLCanvasElementHost + HTMLDListElementHost + HTMLDataElementHost + HTMLDataListElementHost + HTMLDetailsElementHost + HTMLDialogElementHost + HTMLDirectoryElementHost + HTMLDivElementHost + HTMLEmbedElementHost + HTMLFieldSetElementHost + HTMLFontElementHost + HTMLFormElementHost + HTMLHRElementHost + HTMLHeadElementHost + HTMLHeadingElementHost + HTMLHtmlElementHost + HTMLIFrameElementHost + HTMLImageElementHost + HTMLInputElementHost + HTMLLIElementHost + HTMLLabelElementHost + HTMLLegendElementHost + HTMLLinkElementHost + HTMLMapElementHost + HTMLMediaElementHost + HTMLMenuElementHost + HTMLMetaElementHost + HTMLMeterElementHost + HTMLModElementHost + HTMLOListElementHost + HTMLObjectElementHost + HTMLOptGroupElementHost + HTMLOptionElementHost + HTMLOutputElementHost + HTMLParagraphElementHost + HTMLParamElementHost + HTMLPictureElementHost + HTMLPreElementHost + HTMLProgressElementHost + HTMLQuoteElementHost + HTMLScriptElementHost + HTMLSelectElementHost + HTMLSourceElementHost + HTMLSpanElementHost + HTMLStyleElementHost + HTMLTableCaptionElementHost + HTMLTableCellElementHost + HTMLTableColElementHost + HTMLTableElementHost + HTMLTableRowElementHost + HTMLTableSectionElementHost + HTMLTemplateElementHost + HTMLTextAreaElementHost + HTMLTimeElementHost + HTMLTitleElementHost + HTMLUListElementHost + HTMLUnknownElementHost + HTMLAudioElementHost + HTMLVideoElementHost + AudioHost + ImageHost + OptionHost + Sized + 'static {
     /// The most derived interface of the object `index`/`generation`, when it
     /// is more specific than the static type of the place it was returned
     /// from (a `Node` that is an `Element`). It must name `static_interface`
@@ -1803,6 +1817,8 @@ pub trait ScriptHost: AbortControllerHost + AbstractRangeHost + BlobHost + CSSHo
     fn eventtarget_dispatchevent(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<EventTarget>, event: rt::Handle<Event>) -> JsResult<bool>;
     /// The supported property names of a `HTMLCollection`.
     fn htmlcollection_supported_names(&mut self, this: rt::Handle<HTMLCollection>) -> rt::HostResult<::std::vec::Vec<DOMString>>;
+    fn history_pushstate(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<History>, data: JsValue, unused: DOMString, url: ::std::option::Option<USVString>) -> JsResult<()>;
+    fn history_replacestate(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<History>, data: JsValue, unused: DOMString, url: ::std::option::Option<USVString>) -> JsResult<()>;
     /// The supported property names of a `NamedNodeMap`.
     fn namednodemap_supported_names(&mut self, this: rt::Handle<NamedNodeMap>) -> rt::HostResult<::std::vec::Vec<DOMString>>;
     fn nodeiterator_nextnode(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<NodeIterator>) -> JsResult<::std::option::Option<rt::Handle<Node>>>;
@@ -1842,9 +1858,14 @@ pub trait ScriptHost: AbortControllerHost + AbstractRangeHost + BlobHost + CSSHo
     fn filereader_abort(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<FileReader>) -> JsResult<()>;
     /// The supported property names of a `HTMLFormControlsCollection`.
     fn htmlformcontrolscollection_supported_names(&mut self, this: rt::Handle<HTMLFormControlsCollection>) -> rt::HostResult<::std::vec::Vec<DOMString>>;
+    fn messageevent_get_ports(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<MessageEvent>) -> JsResult<JsValue>;
+    fn messageport_postmessage(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<MessagePort>, message: JsValue, options: JsValue) -> JsResult<()>;
     /// The supported property names of a `Window`.
     fn window_supported_names(&mut self, this: rt::Handle<Window>) -> rt::HostResult<::std::vec::Vec<DOMString>>;
+    fn window_postmessage(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<Window>, message: JsValue, options: WindowPostMessageOptionsOrUsvString, transfer: ::std::vec::Vec<rt::ObjectHandle>) -> JsResult<()>;
+    fn window_requestidlecallback(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<Window>, callback: rt::Callback<IdleRequestCallback>, options: IdleRequestOptions) -> JsResult<u32>;
     fn window_reporterror(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<Window>, e: JsValue) -> JsResult<()>;
+    fn window_structuredclone(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<Window>, value: JsValue, options: StructuredSerializeOptions) -> JsResult<JsValue>;
     fn window_fetch(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<Window>, input: RequestOrUsvString, init: RequestInit) -> JsResult<JsValue>;
     fn xmlhttprequest_get_response(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<XMLHttpRequest>) -> JsResult<JsValue>;
     fn xmlhttprequest_open(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<XMLHttpRequest>, method: ByteString, url: USVString) -> JsResult<()>;
@@ -2306,6 +2327,7 @@ fn dict_messageeventinit<H: ScriptHost>(ctx: &mut Context, v: &JsValue) -> JsRes
     let m0 = { let m = member(ctx, v, "data")?; if m.is_undefined() { rt::ScriptValue::Null } else { conv_any(ctx, (&m))? } };
     let m2 = { let m = member(ctx, v, "lastEventId")?; if m.is_undefined() { ::std::string::String::from("") } else { conv_string((&m), ctx, false)? } };
     let m1 = { let m = member(ctx, v, "origin")?; if m.is_undefined() { ::std::string::String::from("") } else { conv_string((&m), ctx, false)? } };
+    let m4 = { let m = member(ctx, v, "ports")?; if m.is_undefined() { None } else { Some(rt::ObjectHandle(keep_object(ctx, (&m))?)) } };
     let m3 = { let m = member(ctx, v, "source")?; if m.is_undefined() { ::std::option::Option::None } else { if (&m).is_null_or_undefined() { None } else { Some(arg_handle::<H, Window>(ctx, (&m), Window::NAME)?) } } };
     Ok(MessageEventInit {
         parent: p_parent,
@@ -2313,6 +2335,7 @@ fn dict_messageeventinit<H: ScriptHost>(ctx: &mut Context, v: &JsValue) -> JsRes
         origin: m1,
         last_event_id: m2,
         source: m3,
+        ports: m4,
     })
 }
 #[allow(dead_code)]
@@ -2322,6 +2345,7 @@ fn members_messageeventinit(d: MessageEventInit, out: &mut ::std::vec::Vec<(&'st
     let x = d.origin; out.push(("origin", rt::ScriptValue::String(x)));
     let x = d.last_event_id; out.push(("lastEventId", rt::ScriptValue::String(x)));
     let x = d.source; out.push(("source", match x { None => rt::ScriptValue::Null, Some(y) => rt::ScriptValue::Platform(y.index(), y.generation(), Window::NAME) }));
+    if let Some(x) = d.ports { out.push(("ports", rt::ScriptValue::Object(x))); }
 }
 #[allow(dead_code)]
 fn dict_structuredserializeoptions<H: ScriptHost>(ctx: &mut Context, v: &JsValue) -> JsResult<StructuredSerializeOptions> {
@@ -2357,6 +2381,20 @@ fn members_storageeventinit(d: StorageEventInit, out: &mut ::std::vec::Vec<(&'st
     let x = d.new_value; out.push(("newValue", match x { None => rt::ScriptValue::Null, Some(y) => rt::ScriptValue::String(y) }));
     let x = d.url; out.push(("url", rt::ScriptValue::String(x)));
     let x = d.storage_area; out.push(("storageArea", match x { None => rt::ScriptValue::Null, Some(y) => rt::ScriptValue::Platform(y.index(), y.generation(), Storage::NAME) }));
+}
+#[allow(dead_code)]
+fn dict_intersectionobserverinit<H: ScriptHost>(ctx: &mut Context, v: &JsValue) -> JsResult<IntersectionObserverInit> {
+    must_be_dictionary(v)?;
+    let m0 = { let m = member(ctx, v, "root")?; if m.is_undefined() { ::std::option::Option::None } else { if (&m).is_null_or_undefined() { None } else { Some(union_elementordocument::<H>(ctx, (&m))?) } } };
+    let m1 = { let m = member(ctx, v, "rootMargin")?; if m.is_undefined() { ::std::string::String::from("0px") } else { conv_string((&m), ctx, false)? } };
+    let m2 = { let m = member(ctx, v, "scrollMargin")?; if m.is_undefined() { ::std::string::String::from("0px") } else { conv_string((&m), ctx, false)? } };
+    let m3 = { let m = member(ctx, v, "threshold")?; if m.is_undefined() { DoubleOrSequenceOfDouble::Double(0.0) } else { union_doubleorsequenceofdouble::<H>(ctx, (&m))? } };
+    Ok(IntersectionObserverInit {
+        root: m0,
+        root_margin: m1,
+        scroll_margin: m2,
+        threshold: m3,
+    })
 }
 #[allow(dead_code)]
 fn dict_uieventinit<H: ScriptHost>(ctx: &mut Context, v: &JsValue) -> JsResult<UIEventInit> {
@@ -2485,6 +2523,14 @@ fn members_compositioneventinit(d: CompositionEventInit, out: &mut ::std::vec::V
     let x = d.data; out.push(("data", rt::ScriptValue::String(x)));
 }
 #[allow(dead_code)]
+fn dict_idlerequestoptions<H: ScriptHost>(ctx: &mut Context, v: &JsValue) -> JsResult<IdleRequestOptions> {
+    must_be_dictionary(v)?;
+    let m0 = { let m = member(ctx, v, "timeout")?; if m.is_undefined() { None } else { Some(conv_int((&m), ctx, 32, false, ConvMode::Wrap)? as u32) } };
+    Ok(IdleRequestOptions {
+        timeout: m0,
+    })
+}
+#[allow(dead_code)]
 fn dict_pointereventinit<H: ScriptHost>(ctx: &mut Context, v: &JsValue) -> JsResult<PointerEventInit> {
     must_be_dictionary(v)?;
     let p_parent = dict_mouseeventinit::<H>(ctx, v)?;
@@ -2584,6 +2630,14 @@ fn members_wheeleventinit(d: WheelEventInit, out: &mut ::std::vec::Vec<(&'static
     let x = d.delta_mode; out.push(("deltaMode", rt::ScriptValue::Number(x as f64)));
 }
 #[allow(dead_code)]
+fn dict_resizeobserveroptions<H: ScriptHost>(ctx: &mut Context, v: &JsValue) -> JsResult<ResizeObserverOptions> {
+    must_be_dictionary(v)?;
+    let m0 = { let m = member(ctx, v, "box")?; if m.is_undefined() { ResizeObserverBoxOptions::ContentBox } else { ResizeObserverBoxOptions::from_idl_str(&conv_string((&m), ctx, false)?).ok_or_else(|| type_error("not a valid ResizeObserverBoxOptions value"))? } };
+    Ok(ResizeObserverOptions {
+        r#box: m0,
+    })
+}
+#[allow(dead_code)]
 fn dict_progresseventinit<H: ScriptHost>(ctx: &mut Context, v: &JsValue) -> JsResult<ProgressEventInit> {
     must_be_dictionary(v)?;
     let p_parent = dict_eventinit::<H>(ctx, v)?;
@@ -2664,6 +2718,20 @@ fn union_domstringorelementcreationoptions<H: ScriptHost>(ctx: &mut Context, v: 
     if v.is_null_or_undefined() { return Ok(DomStringOrElementCreationOptions::ElementCreationOptions(dict_elementcreationoptions::<H>(ctx, v)?)); }
     if v.is_object() { return Ok(DomStringOrElementCreationOptions::ElementCreationOptions(dict_elementcreationoptions::<H>(ctx, v)?)); }
     Ok(DomStringOrElementCreationOptions::DomString(conv_string(v, ctx, false)?))
+}
+#[allow(dead_code, unreachable_code)]
+fn union_doubleorsequenceofdouble<H: ScriptHost>(ctx: &mut Context, v: &JsValue) -> JsResult<DoubleOrSequenceOfDouble> {
+    let _ = &ctx;
+    if can_iterate(ctx, v)? { return Ok(DoubleOrSequenceOfDouble::SequenceOfDouble({ let mut out = ::std::vec::Vec::new(); for item in iterate(ctx, v)? { out.push(conv_float((&item), ctx, true, false)?); } out })); }
+    if v.is_number() { return Ok(DoubleOrSequenceOfDouble::Double(conv_float(v, ctx, true, false)?)); }
+    Ok(DoubleOrSequenceOfDouble::Double(conv_float(v, ctx, true, false)?))
+}
+#[allow(dead_code, unreachable_code)]
+fn union_elementordocument<H: ScriptHost>(ctx: &mut Context, v: &JsValue) -> JsResult<ElementOrDocument> {
+    let _ = &ctx;
+    if handle_of::<H>(ctx, v, Element::NAME)?.is_some() { return Ok(ElementOrDocument::Element(arg_handle::<H, Element>(ctx, v, Element::NAME)?)); }
+    if handle_of::<H>(ctx, v, Document::NAME)?.is_some() { return Ok(ElementOrDocument::Document(arg_handle::<H, Document>(ctx, v, Document::NAME)?)); }
+    Err(type_error("the value has none of the types asked for"))
 }
 #[allow(dead_code, unreachable_code)]
 fn union_eventlisteneroptionsorboolean<H: ScriptHost>(ctx: &mut Context, v: &JsValue) -> JsResult<EventListenerOptionsOrBoolean> {
@@ -3664,10 +3732,11 @@ fn history_forward<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Co
 fn history_pushstate<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     if args.len() < 2 { return Err(type_error("not enough arguments")); }
     let this = this_handle::<H, History>(ctx, this, History::NAME)?;
-    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_any(ctx, v)? };
+    let a0 = args.get(0).cloned().unwrap_or_default();
     let a1 = { let v = args.get(1).cloned().unwrap_or_default(); let v = &v; conv_string(v, ctx, false)? };
     let a2 = match args.get(2) { Some(v) if !v.is_undefined() => if v.is_null_or_undefined() { None } else { Some(conv_string(v, ctx, false)?) }, _ => ::std::option::Option::None };
-    let r = with_host::<H, _>(ctx, |h| <H as HistoryHost>::push_state(h, this, a0, a1, a2))?;
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::history_pushstate(ctx, &host, this, a0, a1, a2)?;
     let r = { let () = r; JsValue::undefined() };
     settle::<H>(ctx)?;
     Ok(r)
@@ -3675,12 +3744,149 @@ fn history_pushstate<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut 
 fn history_replacestate<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     if args.len() < 2 { return Err(type_error("not enough arguments")); }
     let this = this_handle::<H, History>(ctx, this, History::NAME)?;
-    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_any(ctx, v)? };
+    let a0 = args.get(0).cloned().unwrap_or_default();
     let a1 = { let v = args.get(1).cloned().unwrap_or_default(); let v = &v; conv_string(v, ctx, false)? };
     let a2 = match args.get(2) { Some(v) if !v.is_undefined() => if v.is_null_or_undefined() { None } else { Some(conv_string(v, ctx, false)?) }, _ => ::std::option::Option::None };
-    let r = with_host::<H, _>(ctx, |h| <H as HistoryHost>::replace_state(h, this, a0, a1, a2))?;
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::history_replacestate(ctx, &host, this, a0, a1, a2)?;
     let r = { let () = r; JsValue::undefined() };
     settle::<H>(ctx)?;
+    Ok(r)
+}
+fn idledeadline_get_didtimeout<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, IdleDeadline>(ctx, this, IdleDeadline::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as IdleDeadlineHost>::did_timeout(h, this))?;
+    let r = JsValue::from(r);
+    Ok(r)
+}
+fn idledeadline_timeremaining<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, IdleDeadline>(ctx, this, IdleDeadline::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as IdleDeadlineHost>::time_remaining(h, this))?;
+    let r = JsValue::from(r as f64);
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn intersectionobserver_construct<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    must_be_new(this)?;
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; rt::Callback::new(keep_callback(ctx, v, true)?) };
+    let a1 = match args.get(1) { Some(v) if !v.is_undefined() => dict_intersectionobserverinit::<H>(ctx, v)?, _ => ::std::default::Default::default() };
+    let r = with_host::<H, _>(ctx, |h| <H as IntersectionObserverHost>::construct(h, a0, a1))?;
+    let r = wrap::<H, _>(ctx, IntersectionObserver::NAME, r)?;
+    subclass(ctx, this, &r)?;
+    Ok(r)
+}
+fn intersectionobserver_get_root<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, IntersectionObserver>(ctx, this, IntersectionObserver::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as IntersectionObserverHost>::root(h, this))?;
+    let r = match r { None => JsValue::null(), Some(x0) => match x0 { ElementOrDocument::Element(x1) => wrap::<H, _>(ctx, Element::NAME, x1)?, ElementOrDocument::Document(x1) => wrap::<H, _>(ctx, Document::NAME, x1)?, } };
+    Ok(r)
+}
+fn intersectionobserver_get_rootmargin<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, IntersectionObserver>(ctx, this, IntersectionObserver::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as IntersectionObserverHost>::root_margin(h, this))?;
+    let r = JsValue::from(JsString::from(r.as_str()));
+    Ok(r)
+}
+fn intersectionobserver_get_scrollmargin<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, IntersectionObserver>(ctx, this, IntersectionObserver::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as IntersectionObserverHost>::scroll_margin(h, this))?;
+    let r = JsValue::from(JsString::from(r.as_str()));
+    Ok(r)
+}
+fn intersectionobserver_get_thresholds<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, IntersectionObserver>(ctx, this, IntersectionObserver::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as IntersectionObserverHost>::thresholds(h, this))?;
+    let r = { let mut items = ::std::vec::Vec::new(); for x0 in r { items.push(JsValue::from(x0 as f64)); } JsValue::from(JsArray::from_iter(items, ctx)) };
+    Ok(r)
+}
+fn intersectionobserver_observe<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, IntersectionObserver>(ctx, this, IntersectionObserver::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; arg_handle::<H, Element>(ctx, v, Element::NAME)? };
+    let r = with_host::<H, _>(ctx, |h| <H as IntersectionObserverHost>::observe(h, this, a0))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn intersectionobserver_unobserve<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, IntersectionObserver>(ctx, this, IntersectionObserver::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; arg_handle::<H, Element>(ctx, v, Element::NAME)? };
+    let r = with_host::<H, _>(ctx, |h| <H as IntersectionObserverHost>::unobserve(h, this, a0))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn intersectionobserver_disconnect<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, IntersectionObserver>(ctx, this, IntersectionObserver::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as IntersectionObserverHost>::disconnect(h, this))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn intersectionobserver_takerecords<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, IntersectionObserver>(ctx, this, IntersectionObserver::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as IntersectionObserverHost>::take_records(h, this))?;
+    let r = { let mut items = ::std::vec::Vec::new(); for x0 in r { items.push(wrap::<H, _>(ctx, IntersectionObserverEntry::NAME, x0)?); } JsValue::from(JsArray::from_iter(items, ctx)) };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn intersectionobserverentry_get_time<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, IntersectionObserverEntry>(ctx, this, IntersectionObserverEntry::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as IntersectionObserverEntryHost>::time(h, this))?;
+    let r = JsValue::from(r as f64);
+    Ok(r)
+}
+fn intersectionobserverentry_get_rootbounds<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, IntersectionObserverEntry>(ctx, this, IntersectionObserverEntry::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as IntersectionObserverEntryHost>::root_bounds(h, this))?;
+    let r = match r { None => JsValue::null(), Some(x0) => wrap::<H, _>(ctx, DOMRectReadOnly::NAME, x0)? };
+    Ok(r)
+}
+fn intersectionobserverentry_get_boundingclientrect<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, IntersectionObserverEntry>(ctx, this, IntersectionObserverEntry::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as IntersectionObserverEntryHost>::bounding_client_rect(h, this))?;
+    let r = wrap::<H, _>(ctx, DOMRectReadOnly::NAME, r)?;
+    Ok(r)
+}
+fn intersectionobserverentry_get_intersectionrect<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, IntersectionObserverEntry>(ctx, this, IntersectionObserverEntry::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as IntersectionObserverEntryHost>::intersection_rect(h, this))?;
+    let r = wrap::<H, _>(ctx, DOMRectReadOnly::NAME, r)?;
+    Ok(r)
+}
+fn intersectionobserverentry_get_isintersecting<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, IntersectionObserverEntry>(ctx, this, IntersectionObserverEntry::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as IntersectionObserverEntryHost>::is_intersecting(h, this))?;
+    let r = JsValue::from(r);
+    Ok(r)
+}
+fn intersectionobserverentry_get_intersectionratio<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, IntersectionObserverEntry>(ctx, this, IntersectionObserverEntry::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as IntersectionObserverEntryHost>::intersection_ratio(h, this))?;
+    let r = JsValue::from(r as f64);
+    Ok(r)
+}
+fn intersectionobserverentry_get_target<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, IntersectionObserverEntry>(ctx, this, IntersectionObserverEntry::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as IntersectionObserverEntryHost>::target(h, this))?;
+    let r = wrap::<H, _>(ctx, Element::NAME, r)?;
     Ok(r)
 }
 fn location_get_href<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
@@ -3842,6 +4048,28 @@ fn location_reload<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Co
     let r = with_host::<H, _>(ctx, |h| <H as LocationHost>::reload(h, this))?;
     let r = { let () = r; JsValue::undefined() };
     settle::<H>(ctx)?;
+    Ok(r)
+}
+fn messagechannel_construct<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    must_be_new(this)?;
+    let r = with_host::<H, _>(ctx, |h| <H as MessageChannelHost>::construct(h))?;
+    let r = wrap::<H, _>(ctx, MessageChannel::NAME, r)?;
+    subclass(ctx, this, &r)?;
+    Ok(r)
+}
+fn messagechannel_get_port1<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, MessageChannel>(ctx, this, MessageChannel::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as MessageChannelHost>::port1(h, this))?;
+    let r = wrap::<H, _>(ctx, MessagePort::NAME, r)?;
+    Ok(r)
+}
+fn messagechannel_get_port2<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, MessageChannel>(ctx, this, MessageChannel::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as MessageChannelHost>::port2(h, this))?;
+    let r = wrap::<H, _>(ctx, MessagePort::NAME, r)?;
     Ok(r)
 }
 fn mutationobserver_construct<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
@@ -4404,6 +4632,91 @@ fn request_text_begin<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut
 fn request_text<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     let done = request_text_begin::<H>(this, args, ctx);
     or_reject(ctx, done)
+}
+fn resizeobserver_construct<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    must_be_new(this)?;
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; rt::Callback::new(keep_callback(ctx, v, true)?) };
+    let r = with_host::<H, _>(ctx, |h| <H as ResizeObserverHost>::construct(h, a0))?;
+    let r = wrap::<H, _>(ctx, ResizeObserver::NAME, r)?;
+    subclass(ctx, this, &r)?;
+    Ok(r)
+}
+fn resizeobserver_observe<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, ResizeObserver>(ctx, this, ResizeObserver::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; arg_handle::<H, Element>(ctx, v, Element::NAME)? };
+    let a1 = match args.get(1) { Some(v) if !v.is_undefined() => dict_resizeobserveroptions::<H>(ctx, v)?, _ => ::std::default::Default::default() };
+    let r = with_host::<H, _>(ctx, |h| <H as ResizeObserverHost>::observe(h, this, a0, a1))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn resizeobserver_unobserve<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, ResizeObserver>(ctx, this, ResizeObserver::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; arg_handle::<H, Element>(ctx, v, Element::NAME)? };
+    let r = with_host::<H, _>(ctx, |h| <H as ResizeObserverHost>::unobserve(h, this, a0))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn resizeobserver_disconnect<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, ResizeObserver>(ctx, this, ResizeObserver::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as ResizeObserverHost>::disconnect(h, this))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn resizeobserverentry_get_target<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, ResizeObserverEntry>(ctx, this, ResizeObserverEntry::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as ResizeObserverEntryHost>::target(h, this))?;
+    let r = wrap::<H, _>(ctx, Element::NAME, r)?;
+    Ok(r)
+}
+fn resizeobserverentry_get_contentrect<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, ResizeObserverEntry>(ctx, this, ResizeObserverEntry::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as ResizeObserverEntryHost>::content_rect(h, this))?;
+    let r = wrap::<H, _>(ctx, DOMRectReadOnly::NAME, r)?;
+    Ok(r)
+}
+fn resizeobserverentry_get_borderboxsize<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, ResizeObserverEntry>(ctx, this, ResizeObserverEntry::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as ResizeObserverEntryHost>::border_box_size(h, this))?;
+    let r = { let mut items = ::std::vec::Vec::new(); for x0 in r { items.push(wrap::<H, _>(ctx, ResizeObserverSize::NAME, x0)?); } JsValue::from(JsArray::from_iter(items, ctx)) };
+    Ok(r)
+}
+fn resizeobserverentry_get_contentboxsize<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, ResizeObserverEntry>(ctx, this, ResizeObserverEntry::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as ResizeObserverEntryHost>::content_box_size(h, this))?;
+    let r = { let mut items = ::std::vec::Vec::new(); for x0 in r { items.push(wrap::<H, _>(ctx, ResizeObserverSize::NAME, x0)?); } JsValue::from(JsArray::from_iter(items, ctx)) };
+    Ok(r)
+}
+fn resizeobserverentry_get_devicepixelcontentboxsize<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, ResizeObserverEntry>(ctx, this, ResizeObserverEntry::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as ResizeObserverEntryHost>::device_pixel_content_box_size(h, this))?;
+    let r = { let mut items = ::std::vec::Vec::new(); for x0 in r { items.push(wrap::<H, _>(ctx, ResizeObserverSize::NAME, x0)?); } JsValue::from(JsArray::from_iter(items, ctx)) };
+    Ok(r)
+}
+fn resizeobserversize_get_inlinesize<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, ResizeObserverSize>(ctx, this, ResizeObserverSize::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as ResizeObserverSizeHost>::inline_size(h, this))?;
+    let r = JsValue::from(r as f64);
+    Ok(r)
+}
+fn resizeobserversize_get_blocksize<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, ResizeObserverSize>(ctx, this, ResizeObserverSize::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as ResizeObserverSizeHost>::block_size(h, this))?;
+    let r = JsValue::from(r as f64);
+    Ok(r)
 }
 fn response_construct<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     must_be_new(this)?;
@@ -5600,6 +5913,41 @@ fn messageevent_get_source<H: ScriptHost>(this: &JsValue, _: &[JsValue], ctx: &m
     let v = with_host::<H, _>(ctx, |h| h.event_member(this, "source"))?;
     platform_value::<H>(ctx, v.unwrap_or_else(|| rt::ScriptValue::Null))
 }
+fn messageevent_get_ports<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, MessageEvent>(ctx, this, MessageEvent::NAME)?;
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::messageevent_get_ports(ctx, &host, this)?;
+    let r = r;
+    Ok(r)
+}
+fn messageport_start<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, MessagePort>(ctx, this, MessagePort::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as MessagePortHost>::start(h, this))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn messageport_close<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, MessagePort>(ctx, this, MessagePort::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as MessagePortHost>::close(h, this))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn messageport_postmessage<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, MessagePort>(ctx, this, MessagePort::NAME)?;
+    let a0 = args.get(0).cloned().unwrap_or_default();
+    let a1 = args.get(1).cloned().unwrap_or_default();
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::messageport_postmessage(ctx, &host, this, a0, a1)?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
 fn node_get_nodetype<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     let _ = args;
     let this = this_handle::<H, Node>(ctx, this, Node::NAME)?;
@@ -6470,10 +6818,31 @@ fn window_getcomputedstyle<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx:
 fn window_postmessage<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     if args.len() < 1 { return Err(type_error("not enough arguments")); }
     let this = this_handle::<H, Window>(ctx, this, Window::NAME)?;
-    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_any(ctx, v)? };
+    let a0 = args.get(0).cloned().unwrap_or_default();
     let a1 = match args.get(1) { Some(v) if !v.is_undefined() => union_windowpostmessageoptionsorusvstring::<H>(ctx, v)?, _ => WindowPostMessageOptionsOrUsvString::WindowPostMessageOptions(::std::default::Default::default()) };
     let a2 = match args.get(2) { Some(v) if !v.is_undefined() => { let mut out = ::std::vec::Vec::new(); for item in iterate(ctx, v)? { out.push(rt::ObjectHandle(keep_object(ctx, (&item))?)); } out }, _ => ::std::vec::Vec::new() };
-    let r = with_host::<H, _>(ctx, |h| <H as WindowHost>::post_message(h, this, a0, a1, a2))?;
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::window_postmessage(ctx, &host, this, a0, a1, a2)?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn window_requestidlecallback<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, Window>(ctx, this, Window::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; rt::Callback::new(keep_callback(ctx, v, true)?) };
+    let a1 = match args.get(1) { Some(v) if !v.is_undefined() => dict_idlerequestoptions::<H>(ctx, v)?, _ => ::std::default::Default::default() };
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::window_requestidlecallback(ctx, &host, this, a0, a1)?;
+    let r = JsValue::from(r as f64);
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn window_cancelidlecallback<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, Window>(ctx, this, Window::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_int(v, ctx, 32, false, ConvMode::Wrap)? as u32 };
+    let r = with_host::<H, _>(ctx, |h| <H as WindowHost>::cancel_idle_callback(h, this, a0))?;
     let r = { let () = r; JsValue::undefined() };
     settle::<H>(ctx)?;
     Ok(r)
@@ -6503,6 +6872,17 @@ fn window_atob<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Contex
     let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_string(v, ctx, false)? };
     let r = with_host::<H, _>(ctx, |h| <H as WindowHost>::atob(h, this, a0))?;
     let r = JsValue::from(JsString::from(r.iter().map(|&b| char::from(b)).collect::<::std::string::String>()));
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn window_structuredclone<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, Window>(ctx, this, Window::NAME)?;
+    let a0 = args.get(0).cloned().unwrap_or_default();
+    let a1 = match args.get(1) { Some(v) if !v.is_undefined() => dict_structuredserializeoptions::<H>(ctx, v)?, _ => ::std::default::Default::default() };
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::window_structuredclone(ctx, &host, this, a0, a1)?;
+    let r = r;
     settle::<H>(ctx)?;
     Ok(r)
 }
@@ -11667,6 +12047,41 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     def_method(ctx, &o_history, "pushState", history_pushstate::<H>, 2)?;
     def_method(ctx, &o_history, "replaceState", history_replacestate::<H>, 2)?;
     ctx.register_global_property(js_string!("History"), o_history_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
+    // IdleDeadline
+    let o_idledeadline = make_proto(ctx, "IdleDeadline", None)?;
+    let o_idledeadline_ctor = make_constructor(ctx, "IdleDeadline", illegal_constructor, 0, &o_idledeadline, None)?;
+    protos.insert(IdleDeadline::NAME, o_idledeadline.clone());
+    ctors.insert(IdleDeadline::NAME, o_idledeadline_ctor.clone());
+    def_accessor(ctx, &o_idledeadline, "didTimeout", Some(native(idledeadline_get_didtimeout::<H>)), None)?;
+    def_method(ctx, &o_idledeadline, "timeRemaining", idledeadline_timeremaining::<H>, 0)?;
+    ctx.register_global_property(js_string!("IdleDeadline"), o_idledeadline_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
+    // IntersectionObserver
+    let o_intersectionobserver = make_proto(ctx, "IntersectionObserver", None)?;
+    let o_intersectionobserver_ctor = make_constructor(ctx, "IntersectionObserver", intersectionobserver_construct::<H>, 1, &o_intersectionobserver, None)?;
+    protos.insert(IntersectionObserver::NAME, o_intersectionobserver.clone());
+    ctors.insert(IntersectionObserver::NAME, o_intersectionobserver_ctor.clone());
+    def_accessor(ctx, &o_intersectionobserver, "root", Some(native(intersectionobserver_get_root::<H>)), None)?;
+    def_accessor(ctx, &o_intersectionobserver, "rootMargin", Some(native(intersectionobserver_get_rootmargin::<H>)), None)?;
+    def_accessor(ctx, &o_intersectionobserver, "scrollMargin", Some(native(intersectionobserver_get_scrollmargin::<H>)), None)?;
+    def_accessor(ctx, &o_intersectionobserver, "thresholds", Some(native(intersectionobserver_get_thresholds::<H>)), None)?;
+    def_method(ctx, &o_intersectionobserver, "observe", intersectionobserver_observe::<H>, 1)?;
+    def_method(ctx, &o_intersectionobserver, "unobserve", intersectionobserver_unobserve::<H>, 1)?;
+    def_method(ctx, &o_intersectionobserver, "disconnect", intersectionobserver_disconnect::<H>, 0)?;
+    def_method(ctx, &o_intersectionobserver, "takeRecords", intersectionobserver_takerecords::<H>, 0)?;
+    ctx.register_global_property(js_string!("IntersectionObserver"), o_intersectionobserver_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
+    // IntersectionObserverEntry
+    let o_intersectionobserverentry = make_proto(ctx, "IntersectionObserverEntry", None)?;
+    let o_intersectionobserverentry_ctor = make_constructor(ctx, "IntersectionObserverEntry", illegal_constructor, 0, &o_intersectionobserverentry, None)?;
+    protos.insert(IntersectionObserverEntry::NAME, o_intersectionobserverentry.clone());
+    ctors.insert(IntersectionObserverEntry::NAME, o_intersectionobserverentry_ctor.clone());
+    def_accessor(ctx, &o_intersectionobserverentry, "time", Some(native(intersectionobserverentry_get_time::<H>)), None)?;
+    def_accessor(ctx, &o_intersectionobserverentry, "rootBounds", Some(native(intersectionobserverentry_get_rootbounds::<H>)), None)?;
+    def_accessor(ctx, &o_intersectionobserverentry, "boundingClientRect", Some(native(intersectionobserverentry_get_boundingclientrect::<H>)), None)?;
+    def_accessor(ctx, &o_intersectionobserverentry, "intersectionRect", Some(native(intersectionobserverentry_get_intersectionrect::<H>)), None)?;
+    def_accessor(ctx, &o_intersectionobserverentry, "isIntersecting", Some(native(intersectionobserverentry_get_isintersecting::<H>)), None)?;
+    def_accessor(ctx, &o_intersectionobserverentry, "intersectionRatio", Some(native(intersectionobserverentry_get_intersectionratio::<H>)), None)?;
+    def_accessor(ctx, &o_intersectionobserverentry, "target", Some(native(intersectionobserverentry_get_target::<H>)), None)?;
+    ctx.register_global_property(js_string!("IntersectionObserverEntry"), o_intersectionobserverentry_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
     // Location
     let o_location = make_proto(ctx, "Location", None)?;
     let o_location_ctor = make_constructor(ctx, "Location", illegal_constructor, 0, &o_location, None)?;
@@ -11686,6 +12101,14 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     def_method(ctx, &o_location, "replace", location_replace::<H>, 1)?;
     def_method(ctx, &o_location, "reload", location_reload::<H>, 0)?;
     ctx.register_global_property(js_string!("Location"), o_location_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
+    // MessageChannel
+    let o_messagechannel = make_proto(ctx, "MessageChannel", None)?;
+    let o_messagechannel_ctor = make_constructor(ctx, "MessageChannel", messagechannel_construct::<H>, 0, &o_messagechannel, None)?;
+    protos.insert(MessageChannel::NAME, o_messagechannel.clone());
+    ctors.insert(MessageChannel::NAME, o_messagechannel_ctor.clone());
+    def_accessor(ctx, &o_messagechannel, "port1", Some(native(messagechannel_get_port1::<H>)), None)?;
+    def_accessor(ctx, &o_messagechannel, "port2", Some(native(messagechannel_get_port2::<H>)), None)?;
+    ctx.register_global_property(js_string!("MessageChannel"), o_messagechannel_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
     // MutationObserver
     let o_mutationobserver = make_proto(ctx, "MutationObserver", None)?;
     let o_mutationobserver_ctor = make_constructor(ctx, "MutationObserver", mutationobserver_construct::<H>, 1, &o_mutationobserver, None)?;
@@ -11798,6 +12221,34 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     def_method(ctx, &o_request, "json", request_json::<H>, 0)?;
     def_method(ctx, &o_request, "text", request_text::<H>, 0)?;
     ctx.register_global_property(js_string!("Request"), o_request_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
+    // ResizeObserver
+    let o_resizeobserver = make_proto(ctx, "ResizeObserver", None)?;
+    let o_resizeobserver_ctor = make_constructor(ctx, "ResizeObserver", resizeobserver_construct::<H>, 1, &o_resizeobserver, None)?;
+    protos.insert(ResizeObserver::NAME, o_resizeobserver.clone());
+    ctors.insert(ResizeObserver::NAME, o_resizeobserver_ctor.clone());
+    def_method(ctx, &o_resizeobserver, "observe", resizeobserver_observe::<H>, 1)?;
+    def_method(ctx, &o_resizeobserver, "unobserve", resizeobserver_unobserve::<H>, 1)?;
+    def_method(ctx, &o_resizeobserver, "disconnect", resizeobserver_disconnect::<H>, 0)?;
+    ctx.register_global_property(js_string!("ResizeObserver"), o_resizeobserver_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
+    // ResizeObserverEntry
+    let o_resizeobserverentry = make_proto(ctx, "ResizeObserverEntry", None)?;
+    let o_resizeobserverentry_ctor = make_constructor(ctx, "ResizeObserverEntry", illegal_constructor, 0, &o_resizeobserverentry, None)?;
+    protos.insert(ResizeObserverEntry::NAME, o_resizeobserverentry.clone());
+    ctors.insert(ResizeObserverEntry::NAME, o_resizeobserverentry_ctor.clone());
+    def_accessor(ctx, &o_resizeobserverentry, "target", Some(native(resizeobserverentry_get_target::<H>)), None)?;
+    def_accessor(ctx, &o_resizeobserverentry, "contentRect", Some(native(resizeobserverentry_get_contentrect::<H>)), None)?;
+    def_accessor(ctx, &o_resizeobserverentry, "borderBoxSize", Some(native(resizeobserverentry_get_borderboxsize::<H>)), None)?;
+    def_accessor(ctx, &o_resizeobserverentry, "contentBoxSize", Some(native(resizeobserverentry_get_contentboxsize::<H>)), None)?;
+    def_accessor(ctx, &o_resizeobserverentry, "devicePixelContentBoxSize", Some(native(resizeobserverentry_get_devicepixelcontentboxsize::<H>)), None)?;
+    ctx.register_global_property(js_string!("ResizeObserverEntry"), o_resizeobserverentry_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
+    // ResizeObserverSize
+    let o_resizeobserversize = make_proto(ctx, "ResizeObserverSize", None)?;
+    let o_resizeobserversize_ctor = make_constructor(ctx, "ResizeObserverSize", illegal_constructor, 0, &o_resizeobserversize, None)?;
+    protos.insert(ResizeObserverSize::NAME, o_resizeobserversize.clone());
+    ctors.insert(ResizeObserverSize::NAME, o_resizeobserversize_ctor.clone());
+    def_accessor(ctx, &o_resizeobserversize, "inlineSize", Some(native(resizeobserversize_get_inlinesize::<H>)), None)?;
+    def_accessor(ctx, &o_resizeobserversize, "blockSize", Some(native(resizeobserversize_get_blocksize::<H>)), None)?;
+    ctx.register_global_property(js_string!("ResizeObserverSize"), o_resizeobserversize_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
     // Response
     let o_response = make_proto(ctx, "Response", None)?;
     let o_response_ctor = make_constructor(ctx, "Response", response_construct::<H>, 0, &o_response, None)?;
@@ -12062,7 +12513,19 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     def_accessor(ctx, &o_messageevent, "origin", Some(native(messageevent_get_origin::<H>)), None)?;
     def_accessor(ctx, &o_messageevent, "lastEventId", Some(native(messageevent_get_lasteventid::<H>)), None)?;
     def_accessor(ctx, &o_messageevent, "source", Some(native(messageevent_get_source::<H>)), None)?;
+    def_accessor(ctx, &o_messageevent, "ports", Some(native(messageevent_get_ports::<H>)), None)?;
     ctx.register_global_property(js_string!("MessageEvent"), o_messageevent_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
+    // MessagePort
+    let o_messageport = make_proto(ctx, "MessagePort", protos.get("EventTarget").cloned())?;
+    let o_messageport_ctor = make_constructor(ctx, "MessagePort", illegal_constructor, 0, &o_messageport, ctors.get("EventTarget").cloned())?;
+    protos.insert(MessagePort::NAME, o_messageport.clone());
+    ctors.insert(MessagePort::NAME, o_messageport_ctor.clone());
+    def_handler::<H>(ctx, &o_messageport, MessagePort::NAME, "onmessage", "message")?;
+    def_handler::<H>(ctx, &o_messageport, MessagePort::NAME, "onmessageerror", "messageerror")?;
+    def_method(ctx, &o_messageport, "start", messageport_start::<H>, 0)?;
+    def_method(ctx, &o_messageport, "close", messageport_close::<H>, 0)?;
+    def_method(ctx, &o_messageport, "postMessage", messageport_postmessage::<H>, 1)?;
+    ctx.register_global_property(js_string!("MessagePort"), o_messageport_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
     // Node
     let o_node = make_proto(ctx, "Node", protos.get("EventTarget").cloned())?;
     let o_node_ctor = make_constructor(ctx, "Node", illegal_constructor, 0, &o_node, ctors.get("EventTarget").cloned())?;
@@ -12385,9 +12848,12 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     def_method(ctx, &o_window, "scrollBy", window_scrollby::<H>, 0)?;
     def_method(ctx, &o_window, "getComputedStyle", window_getcomputedstyle::<H>, 1)?;
     def_method(ctx, &o_window, "postMessage", window_postmessage::<H>, 1)?;
+    def_method(ctx, &o_window, "requestIdleCallback", window_requestidlecallback::<H>, 1)?;
+    def_method(ctx, &o_window, "cancelIdleCallback", window_cancelidlecallback::<H>, 1)?;
     def_method(ctx, &o_window, "reportError", window_reporterror::<H>, 1)?;
     def_method(ctx, &o_window, "btoa", window_btoa::<H>, 1)?;
     def_method(ctx, &o_window, "atob", window_atob::<H>, 1)?;
+    def_method(ctx, &o_window, "structuredClone", window_structuredclone::<H>, 1)?;
     def_method(ctx, &o_window, "fetch", window_fetch::<H>, 1)?;
     def_method(ctx, &o_window, "requestAnimationFrame", window_requestanimationframe::<H>, 1)?;
     def_method(ctx, &o_window, "cancelAnimationFrame", window_cancelanimationframe::<H>, 1)?;

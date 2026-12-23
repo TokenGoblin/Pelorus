@@ -341,6 +341,14 @@ impl Outside for Around {
         })
     }
 
+    fn cut_by(&mut self, node: NodeId) -> Vec<NodeId> {
+        self.page(Vec::new(), |p| {
+            p.lay_out();
+            let kept = p.laid.as_ref().and_then(|l| l.kept.as_ref());
+            kept.map(|k| k.cut_by(node)).unwrap_or_default()
+        })
+    }
+
     fn at_point(&mut self, x: f64, y: f64) -> Option<NodeId> {
         self.page(None, |p| {
             p.lay_out();

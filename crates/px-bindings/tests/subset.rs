@@ -55,7 +55,7 @@ fn model() -> Model {
 #[test]
 fn subset_contains_the_gate_interfaces() {
     let names: Vec<_> = sources().into_iter().map(|(n, _)| n).collect();
-    assert_eq!(names.len(), 11, "{names:?}");
+    assert_eq!(names.len(), 13, "{names:?}");
     let m = model();
     for n in [
         "EventTarget",

@@ -192,7 +192,7 @@ fn keep_callback(ctx: &Context, v: &JsValue, function: bool) -> JsResult<u64> {
 
 /// `any`: what is not an object goes over as itself.
 #[allow(dead_code)]
-fn conv_any(ctx: &Context, v: &JsValue) -> JsResult<rt::ScriptValue> {
+pub fn conv_any(ctx: &Context, v: &JsValue) -> JsResult<rt::ScriptValue> {
     Ok(if v.is_undefined() {
         rt::ScriptValue::Undefined
     } else if v.is_null() {
@@ -413,6 +413,12 @@ fn wrapped(ctx: &mut Context, o: &JsObject) -> JsResult<Option<Wrapped>> {
     let inside = glue(ctx)?.inside.clone();
     let within = o.get(inside, ctx)?.as_object();
     Ok(within.and_then(|o| o.downcast_ref::<Wrapped>().map(|d| *d)))
+}
+
+/// Whether it is a platform object itself, whatever its interface, or the global object.
+#[allow(dead_code)]
+pub fn is_platform(ctx: &Context, o: &JsObject) -> bool {
+    o.is::<Wrapped>() || JsObject::equals(o, &ctx.global_object())
 }
 
 /// The handle behind `v`, if it is a platform object that is, or inherits

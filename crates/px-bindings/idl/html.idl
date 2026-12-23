@@ -750,8 +750,8 @@ enum ScrollRestoration { "auto", "manual" };
   undefined go(optional long delta = 0);
   undefined back();
   undefined forward();
-  undefined pushState(any data, DOMString unused, optional USVString? url = null);
-  undefined replaceState(any data, DOMString unused, optional USVString? url = null);
+  [PxEngine] undefined pushState(any data, DOMString unused, optional USVString? url = null);
+  [PxEngine] undefined replaceState(any data, DOMString unused, optional USVString? url = null);
 };
 
 [Exposed=Window] interface PopStateEvent : Event {
@@ -937,6 +937,7 @@ interface mixin WindowOrWorkerGlobalScope {
   [PxEngine] undefined reportError(any e);
   DOMString btoa(DOMString data);
   ByteString atob(DOMString data);
+  [PxEngine] any structuredClone(any value, optional StructuredSerializeOptions options = {});
 };
 
 Window includes WindowOrWorkerGlobalScope;
@@ -1029,6 +1030,7 @@ Window includes AnimationFrameProvider;
   readonly attribute USVString origin;
   readonly attribute DOMString lastEventId;
   readonly attribute Window? source;
+  [PxEngine] readonly attribute any ports;
 };
 
 dictionary MessageEventInit : EventInit {
@@ -1036,7 +1038,27 @@ dictionary MessageEventInit : EventInit {
   USVString origin = "";
   DOMString lastEventId = "";
   Window? source = null;
+  object ports;
 };
+
+[Exposed=(Window,Worker)] interface MessageChannel {
+  constructor();
+  readonly attribute MessagePort port1;
+  readonly attribute MessagePort port2;
+};
+
+interface mixin MessageEventTarget {
+  attribute EventHandler onmessage;
+  attribute EventHandler onmessageerror;
+};
+
+[Exposed=(Window,Worker,AudioWorklet), Transferable] interface MessagePort : EventTarget {
+  undefined start();
+  undefined close();
+  [PxEngine] undefined postMessage(any message, optional any options);
+};
+
+MessagePort includes MessageEventTarget;
 
 dictionary StructuredSerializeOptions {
   sequence<object> transfer = [];

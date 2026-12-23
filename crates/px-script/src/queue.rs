@@ -311,6 +311,26 @@ impl<M, P: Clone> LoopCore<M, P> {
         Some(id)
     }
 
+    /// Queue something to run as a task of its own, after those that wait already. It is no
+    /// timer, so it is not held back however deep it is nested.
+    pub fn add_task(&mut self, payload: P) -> bool {
+        if self.terminated.is_some() {
+            return false;
+        }
+        let id = self.next_id;
+        self.next_id = self.next_id.saturating_add(1);
+        self.timers.insert(
+            id,
+            Entry {
+                payload,
+                repeat_ms: None,
+                nesting: 0,
+                state: State::Queued,
+            },
+        );
+        self.enqueue_task(Task::Timer(id))
+    }
+
     /// Cancel a timer, whatever state it is in. A task already queued for it
     /// finds it gone and does nothing. Returns whether it existed.
     pub fn clear_timer(&mut self, id: TimerId) -> bool {
