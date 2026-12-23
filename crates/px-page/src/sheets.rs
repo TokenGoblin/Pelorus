@@ -60,7 +60,7 @@ pub(crate) fn sheet_of(res: &Resources, arena: &Arena, id: NodeId) -> Option<She
     Some(SheetText {
         css,
         base,
-        open: px_websec::data_url::is_data_url(&key) || res.is_own(&key),
+        open: crate::page::is_inside(&key) || res.is_own(&key),
         address: Some(key),
     })
 }

@@ -1492,7 +1492,8 @@ impl host::HTMLImageElementHost for Page {
 
     fn complete(&mut self, this: H<host::HTMLImageElement>) -> R<bool> {
         let none = self.plain(this, "src")?.is_empty() && self.plain(this, "srcset")?.is_empty();
-        Ok(none || self.picture_size(this)? != (0, 0))
+        let id = self.node(this)?;
+        Ok(none || self.outside.picture(id).is_some())
     }
 
     fn current_src(&mut self, this: H<host::HTMLImageElement>) -> R<String> {

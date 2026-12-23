@@ -9452,6 +9452,24 @@ fn url_tojson<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context
     settle::<H>(ctx)?;
     Ok(r)
 }
+fn url_revokeobjecturl<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let _ = this;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_string(v, ctx, false)? };
+    let r = with_host::<H, _>(ctx, |h| <H as URLHost>::revoke_object_url(h, a0))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn url_createobjecturl<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let _ = this;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; arg_handle::<H, Blob>(ctx, v, Blob::NAME)? };
+    let r = with_host::<H, _>(ctx, |h| <H as URLHost>::create_object_url(h, a0))?;
+    let r = JsValue::from(JsString::from(r.as_str()));
+    settle::<H>(ctx)?;
+    Ok(r)
+}
 fn urlsearchparams_construct<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     must_be_new(this)?;
     let a0 = match args.get(0) { Some(v) if !v.is_undefined() => union_sequenceofsequenceofusvstringorrecordofusvstringorusvstring::<H>(ctx, v)?, _ => SequenceOfSequenceOfUsvStringOrRecordOfUsvStringOrUsvString::UsvString(::std::string::String::from("")) };
@@ -21089,6 +21107,8 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     def_method(ctx, &o_url_ctor, "parse", url_parse::<H>, 1)?;
     def_method(ctx, &o_url_ctor, "canParse", url_canparse::<H>, 1)?;
     def_method(ctx, &o_url, "toJSON", url_tojson::<H>, 0)?;
+    def_method(ctx, &o_url_ctor, "revokeObjectURL", url_revokeobjecturl::<H>, 1)?;
+    def_method(ctx, &o_url_ctor, "createObjectURL", url_createobjecturl::<H>, 1)?;
     ctx.register_global_property(js_string!("URL"), o_url_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
     ctx.register_global_property(js_string!("webkitURL"), o_url_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
     // URLSearchParams

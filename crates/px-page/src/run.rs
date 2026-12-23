@@ -517,9 +517,11 @@ impl Outside for Around {
             let wide = (f64::from(p.sight_size().0) / p.zoom()) as u32;
             let arena = p.doc.as_ref()?.arena.borrow();
             let all = crate::images::candidates(&arena, node, wide).into_iter();
-            all.filter_map(|raw| p.res.images.get(&p.res.key(&raw)?))
-                .map(|i| i.natural)
-                .next()
+            let keys: Vec<String> = all.filter_map(|raw| p.res.key(&raw)).collect();
+            let here = keys.iter().find_map(|k| p.res.images.get(k));
+            let lost = |k: &String| p.res.lost_pictures.contains(k);
+            here.map(|i| i.natural)
+                .or_else(|| keys.first().is_some_and(lost).then_some((0, 0)))
         })
     }
 
@@ -625,6 +627,15 @@ impl Outside for Around {
             })
             .collect()
         })
+    }
+
+    fn made(&mut self, address: String, what: Option<(String, Rc<[u8]>)>) {
+        self.page((), |p| {
+            match what {
+                Some(what) => p.res.made.insert(address, what),
+                None => p.res.made.remove(&address),
+            };
+        });
     }
 
     fn random(&mut self, bytes: &mut [u8]) -> bool {

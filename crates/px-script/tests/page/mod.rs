@@ -291,6 +291,8 @@ impl Outside for Around {
         all.filter_map(|n| Some((get(n, "name")?, get(n, "value"))))
             .collect()
     }
+    fn made(&mut self, _: String, _: Option<(String, std::rc::Rc<[u8]>)>) {}
+
     fn random(&mut self, bytes: &mut [u8]) -> bool {
         // Not at all: a test has to know what comes.
         bytes.fill(0xAB);

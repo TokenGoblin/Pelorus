@@ -1308,3 +1308,8 @@ interface DOMMatrix : DOMMatrixReadOnly {
   DOMMatrix invertSelf();
   DOMMatrix setMatrixValue(DOMString transformList);
 };
+
+// Of a `Blob` only, as nothing plays yet.
+partial interface URL {
+  static DOMString createObjectURL(Blob obj);
+};

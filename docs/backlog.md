@@ -2014,8 +2014,9 @@ ones that sites miss most first:
 - `performance` says nothing of what was fetched, nor when anything was drawn. A
   `FontFace` that script makes says it has loaded before it is here.
 - **Answers are not read while they arrive** (ADR 060): no `ReadableStream`, no
-  `EventSource`, no `WebSocket`, and progress is told once. `URL.createObjectURL` is not
-  there; `keepalive`, and what `sendBeacon` says, ends with its page.
+  `EventSource`, no `WebSocket`, and progress is told once. An
+  address from `URL.createObjectURL` cannot be saved to a file or opened in a tab or a
+  frame; `keepalive`, and what `sendBeacon` says, ends with its page.
 - A site cannot be let into the reader's own network (ADR 061); a switch for one site
   belongs with those for trackers and scripts.
 - Nothing is kept from one request to the next (there is no HTTP cache), so `cache` only

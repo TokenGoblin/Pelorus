@@ -108,11 +108,11 @@ Per-phase gate reports are in `docs/`.
 
 | | Files | Code | Comment | Blank |
 |---|---:|---:|---:|---:|
-| Rust — crate sources | 474 | 221,633 | 32,338 | 17,015 |
-| Rust — tests | 212 | 53,244 | 6,432 | 4,549 |
+| Rust — crate sources | 474 | 221,636 | 32,338 | 17,015 |
+| Rust — tests | 212 | 53,249 | 6,430 | 4,549 |
 | Rust — fuzz targets | 30 | 749 | 249 | 123 |
 | CI scripts | 0 | 0 | 0 | 0 |
-| **Total** | **716** | **275,626** | **39,019** | **21,687** |
+| **Total** | **716** | **275,634** | **39,017** | **21,687** |
 
 Plus 19,663 lines of specification and decision records across 104 documents.
 

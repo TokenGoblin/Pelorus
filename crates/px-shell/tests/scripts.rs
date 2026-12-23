@@ -1610,3 +1610,56 @@ fn a_field_of_a_script_goes_with_its_form() {
     w.click(10, 60);
     assert_eq!(w.title(), "sent");
 }
+
+/// What a script has in its hands gets an address, for as long as it wants.
+#[test]
+fn what_a_script_has_can_have_an_address() {
+    let mut w = open(
+        &[(
+            "/",
+            "Content-Security-Policy: font-src 'self'\r\n",
+            "<!doctype html><title></title><img id=i><link id=l rel=stylesheet>\
+             <p id=p>text</p><script type=module>\
+             let out = [], put = (kind, text) => URL.createObjectURL(new Blob([text], { type: kind }));\
+             let svg = '<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"30\" height=\"20\"/>';\
+             let a = put('image/svg+xml', svg);\
+             out.push(/^blob:http:\\/\\/site.test\\/[-0-9a-f]{36}$/.test(a), new URL(a).origin);\
+             i.src = a; await i.decode(); out.push(i.naturalWidth);\
+             let c = document.createElement('canvas'); c.width = 7;\
+             let b = URL.createObjectURL(await new Promise(r => c.toBlob(r)));\
+             i.src = b; await i.decode(); out.push(i.naturalWidth);\
+             URL.revokeObjectURL(b);\
+             out.push(await (await fetch(a)).text() == svg);\
+             URL.revokeObjectURL(a); out.push(await fetch(a).catch(e => e.name));\
+             i.src = '/none.png'; let d = i.decode();\
+             out.push(await d.catch(e => e.name + i.complete + i.naturalWidth));\
+             out.push((await import(put('text/javascript', 'export let x = 5'))).x);\
+             l.onload = () => { out.push(getComputedStyle(p).color); document.title = out.join(' ') };\
+             l.href = put('text/css', 'p { color: rgb(1, 2, 3) }')</script>",
+        )],
+        "/",
+    );
+    w.settle();
+    assert_eq!(
+        w.title(),
+        "true http://site.test 30 7 true TypeError EncodingErrortrue0 5 rgb(1, 2, 3)"
+    );
+}
+
+/// A site that wants no such addresses gets none.
+#[test]
+fn a_policy_goes_for_addresses_that_a_script_made() {
+    let w = open(
+        &[(
+            "/",
+            "Content-Security-Policy: img-src data: 'self'\r\n",
+            "<!doctype html><title></title><img id=i><script>\
+             i.onload = () => document.title = 'shown'; i.onerror = () => document.title = 'none';\
+             i.src = URL.createObjectURL(new Blob(\
+             ['<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"30\" height=\"20\"/>'],\
+             { type: 'image/svg+xml' }))</script>",
+        )],
+        "/",
+    );
+    assert_eq!(w.title(), "none");
+}

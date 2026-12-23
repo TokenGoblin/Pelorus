@@ -47,3 +47,7 @@ dictionary FilePropertyBag : BlobPropertyBag {
   attribute EventHandler onloadend;
   [PxEngine] readonly attribute any error;
 };
+
+[Exposed=(Window,DedicatedWorker,SharedWorker)] partial interface URL {
+  static undefined revokeObjectURL(DOMString url);
+};

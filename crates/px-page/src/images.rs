@@ -47,6 +47,7 @@ use std::sync::Arc;
 
 use px_dom::{Arena, NodeId};
 use px_paint::ImageData;
+use px_websec::csp::RequestKind;
 
 /// Most distinct images requested for one page.
 pub const MAX_IMAGES: usize = 1024;
@@ -515,12 +516,15 @@ pub fn candidates(arena: &Arena, node: NodeId, viewport: u32) -> Vec<String> {
     out
 }
 
-/// The picture in a `data:` URL. The bytes decide what a raster picture is, whatever type
+/// The picture in an address that reaches nothing. The bytes decide what a raster picture is, whatever type
 /// the address claims. SVG is markup and has no signature to go by, so it is taken only
 /// when the address says `image/svg+xml`, as MIME Sniffing requires.
 #[must_use]
-pub fn inline(url: &str) -> Option<(Arc<ImageData>, Option<Arc<px_image::svg::Document>>)> {
-    let d = px_websec::data_url::decode(url, crate::load::MAX_PICTURE_BYTES)?;
+pub fn inline(
+    res: &crate::page::Resources,
+    url: &str,
+) -> Option<(Arc<ImageData>, Option<Arc<px_image::svg::Document>>)> {
+    let d = res.inside(url, RequestKind::Image, crate::load::MAX_PICTURE_BYTES)?;
     let svg = px_image::sniff(&d.body)? == px_image::Format::Svg;
     if svg && d.essence != "image/svg+xml" {
         return None;
@@ -529,7 +533,7 @@ pub fn inline(url: &str) -> Option<(Arc<ImageData>, Option<Arc<px_image::svg::Do
 }
 
 /// A de-duplicated list of keys, in first-seen order: at most [`MAX_IMAGES`] to
-/// request and [`MAX_INLINE_IMAGES`] `data:` ones.
+/// request and [`MAX_INLINE_IMAGES`] that are there already.
 #[derive(Default)]
 pub struct Wanted {
     seen: HashSet<String>,
@@ -539,7 +543,7 @@ pub struct Wanted {
 
 impl Wanted {
     pub fn add(&mut self, key: String) {
-        let inline = px_websec::data_url::is_data_url(&key);
+        let inline = crate::page::is_inside(&key);
         let full = if inline {
             self.inline >= MAX_INLINE_IMAGES
         } else {

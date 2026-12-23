@@ -323,6 +323,11 @@ impl Host {
             let at = Self::key_of(page, at);
             events::fire(ctx, page, at, event, false)
         });
+        if let Target::Node(id) = at
+            && matches!(&*event.kind, "load" | "error")
+        {
+            self.task((), |ctx, page| super::pictures::settle(ctx, page, id));
+        }
         if let Some(step) = step {
             self.task((), |ctx, page| {
                 page.borrow_mut().at_step(|s, now| step(s).1 = now);

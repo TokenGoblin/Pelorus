@@ -9575,6 +9575,10 @@ pub trait URLHost {
     fn can_parse(&mut self, url: USVString, base: ::std::option::Option<USVString>) -> rt::HostResult<bool>;
     /// Operation.
     fn to_json(&mut self, this: rt::Handle<URL>) -> rt::HostResult<USVString>;
+    /// Static operation.
+    fn revoke_object_url(&mut self, url: DOMString) -> rt::HostResult<()>;
+    /// Static operation.
+    fn create_object_url(&mut self, obj: rt::Handle<Blob>) -> rt::HostResult<DOMString>;
 }
 
 /// Interface `URLSearchParams`, exposed everywhere.

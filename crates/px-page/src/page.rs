@@ -38,6 +38,8 @@ use crate::policy::Rules;
 use crate::sheets::Sheets;
 use px_paint::fonts::LayoutFonts;
 use px_paint::frame::Area;
+use px_websec::csp::RequestKind;
+use px_websec::data_url::DataUrl;
 use px_websec::reference::{drive_path, file_url, percent_decode};
 
 const AU_PER_PX: i64 = 60;
@@ -243,9 +245,35 @@ pub struct Resources {
     /// when it declares none or none arrived. Layout reads them through
     /// `px_layout::fontset::with_page_fonts`.
     pub fonts: Arc<px_layout::fontset::PageFonts>,
+    /// What scripts have given addresses of its own (`URL.createObjectURL`): the kind and
+    /// the bytes. Nothing outside the page can be had by one, and nobody else has them.
+    pub made: HashMap<String, (String, Rc<[u8]>)>,
+}
+
+/// Whether what an address stands for is in it or in the page already.
+pub(crate) fn is_inside(key: &str) -> bool {
+    let is_made = |k: &str| k.get(..5).is_some_and(|s| s.eq_ignore_ascii_case("blob:"));
+    px_websec::data_url::is_data_url(key) || is_made(key.trim_start())
 }
 
 impl Resources {
+    /// What an address that reaches nothing stands for, if the site lets the page use it as
+    /// this and it is not longer than `most`.
+    #[must_use]
+    pub fn inside(&self, key: &str, kind: RequestKind, most: usize) -> Option<DataUrl> {
+        if !self.rules.allows_inside(key, kind) {
+            return None;
+        }
+        if px_websec::data_url::is_data_url(key) {
+            return px_websec::data_url::decode(key, most);
+        }
+        let (essence, bytes) = self.made.get(key.split('#').next()?)?;
+        (bytes.len() <= most).then(|| DataUrl {
+            essence: essence.clone(),
+            body: bytes.to_vec(),
+        })
+    }
+
     /// The key a reference to an image goes by: the absolute URL (fragment
     /// dropped) for a web page; for a local page the path of a file at or below
     /// the page's directory, as a string. `None` for anything else: a local page
@@ -254,7 +282,7 @@ impl Resources {
     /// its bytes are in the address, so it reaches nothing.
     #[must_use]
     pub fn key(&self, raw: &str) -> Option<String> {
-        if px_websec::data_url::is_data_url(raw) {
+        if is_inside(raw) {
             return Some(raw.trim().to_string());
         }
         if let Some(base) = &self.base {
@@ -289,9 +317,7 @@ impl Resources {
     #[must_use]
     pub fn sheet_key(&self, href: &str) -> Option<String> {
         match &self.base {
-            Some(base) if !px_websec::data_url::is_data_url(href) => {
-                px_websec::reference::resolve(base, href)
-            }
+            Some(base) if !is_inside(href) => px_websec::reference::resolve(base, href),
             _ => self.key(href),
         }
     }
@@ -311,7 +337,7 @@ impl Resources {
     /// Whether the scripts of the page may read the pixels of the picture that goes by
     /// `key`. One that is written into its address is the page's own.
     pub(crate) fn is_own_picture(&self, key: &str) -> bool {
-        px_websec::data_url::is_data_url(key) || self.own_pictures.contains(key)
+        is_inside(key) || self.own_pictures.contains(key)
     }
 
     /// The text of a stylesheet that another one imports from this address.
@@ -324,7 +350,7 @@ impl Resources {
         if let Some((at, _)) = self.came_from.get(key) {
             return at.clone();
         }
-        if self.base.is_some() || px_websec::data_url::is_data_url(key) {
+        if self.base.is_some() || is_inside(key) {
             key.to_string()
         } else {
             file_url(key)
@@ -397,9 +423,9 @@ pub(crate) fn sheets_of(res: &Resources, doc: &Document) -> (Vec<String>, Vec<St
     (links, styles)
 }
 
-/// The text of a `data:text/css` stylesheet.
-pub(crate) fn inline_sheet(href: &str) -> Option<String> {
-    let d = px_websec::data_url::decode(href, crate::load::MAX_SHEET_BYTES)?;
+/// The text of a stylesheet whose address reaches nothing.
+pub(crate) fn inline_sheet(res: &Resources, href: &str) -> Option<String> {
+    let d = res.inside(href, RequestKind::Style, crate::load::MAX_SHEET_BYTES)?;
     (d.essence == "text/css").then(|| crate::decode::decode_html(&d.body, None))
 }
 

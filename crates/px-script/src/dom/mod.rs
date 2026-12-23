@@ -49,6 +49,7 @@ mod node;
 mod observe;
 mod over;
 mod parcel;
+mod pictures;
 mod play;
 mod ports;
 mod range;
@@ -448,7 +449,7 @@ pub trait Outside: Easel {
     fn supports(&mut self, condition: &str) -> bool;
     /// Whether a media query matches.
     fn media(&mut self, query: &str) -> bool;
-    /// A picture's own size, once it is there.
+    /// A picture's own size, once it is there; no size at all when it will not come.
     fn picture(&mut self, node: NodeId) -> Option<(u32, u32)>;
     /// What a control holds. `None` when it is no control.
     fn held(&mut self, node: NodeId, what: Holds) -> Option<Held>;
@@ -469,6 +470,8 @@ pub trait Outside: Easel {
     /// file that nobody has chosen.
     fn entries(&mut self, form: NodeId, by: Option<NodeId>) -> Vec<(String, Option<String>)>;
     /// Fill this with what nobody can guess. Whether there is any to be had.
+    /// These bytes, of this kind, can be had at an address; or no longer, with `None`.
+    fn made(&mut self, address: String, what: Option<(String, Rc<[u8]>)>);
     fn random(&mut self, bytes: &mut [u8]) -> bool;
     fn cookies(&mut self) -> String;
     fn set_cookie(&mut self, cookie: &str);
@@ -630,6 +633,9 @@ pub(crate) struct Page {
     pub events: events::Listening,
     /// Counts the changes to the document.
     pub version: u64,
+    /// And the addresses that it has made.
+    pub made: u64,
+    pub awaited: Vec<pictures::Awaited>,
     pub address: String,
     pub(super) origin: Option<String>,
     /// What addresses are relative to when the page's own leads nowhere.
@@ -760,6 +766,8 @@ impl Page {
             things: Things::default(),
             events: events::Listening::default(),
             version: 0,
+            made: 0,
+            awaited: Vec::new(),
             address: o.address,
             origin: o.origin,
             fallback: o.base,
@@ -1022,6 +1030,7 @@ impl ScriptHost for Page {
         things::value_held(&self.history_state, held);
         self.states.iter().for_each(|s| things::value_held(s, held));
         self.fetches.values().for_each(|f| f.held(held));
+        self.awaited.iter().for_each(|a| a.held(held));
         self.busy.values().for_each(|id| held(*id));
         held(self.json.0);
         held(self.json.1);
@@ -1956,10 +1965,10 @@ impl ScriptHost for Page {
 
     fn htmlimageelement_decode(
         ctx: &mut Context,
-        _: &Rc<RefCell<Self>>,
-        _: H<host::HTMLImageElement>,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::HTMLImageElement>,
     ) -> JsResult<JsValue> {
-        Ok(boa_engine::object::builtins::JsPromise::resolve(JsValue::undefined(), ctx)?.into())
+        pictures::decode(ctx, page, this)
     }
 
     fn htmlmediaelement_play(

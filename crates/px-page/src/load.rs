@@ -38,14 +38,13 @@ use px_script::{
 };
 use px_websec::cors::{CredentialsMode, RequestMode};
 use px_websec::csp::RequestKind;
-use px_websec::data_url::{decode, is_data_url};
 use px_websec::reference::file_url;
 use px_websec::storage::{Area, MAX_ENCODED};
 
 use crate::decode::decode_html;
 use crate::images;
 use crate::live::Live;
-use crate::page::{self, Document, inline_sheet, sheets_of, stylesheet_href, title_of};
+use crate::page::{self, Document, inline_sheet, is_inside, sheets_of, stylesheet_href, title_of};
 use crate::policy::Rules;
 use crate::run::{Means, Place, Scripts};
 
@@ -917,9 +916,8 @@ impl Load {
                     continue;
                 }
                 any = true;
-                if is_data_url(&key) {
-                    let allowed = cx.live.res.rules.allows_data(RequestKind::Style);
-                    match allowed.then(|| inline_sheet(&key)).flatten() {
+                if is_inside(&key) {
+                    match inline_sheet(&cx.live.res, &key) {
                         Some(css) => self.sheet(key, css, cx.live),
                         None => {
                             self.lost.insert(key);
@@ -944,9 +942,9 @@ impl Load {
         if self.files.contains_key(&w) {
             return;
         }
-        if is_data_url(&w.key) {
-            let allowed = cx.live.res.rules.allows_data(RequestKind::Script);
-            let text = allowed.then(|| decode(&w.key, MAX_SCRIPT_BYTES)).flatten();
+        if is_inside(&w.key) {
+            let res = &cx.live.res;
+            let text = res.inside(&w.key, RequestKind::Script, MAX_SCRIPT_BYTES);
             let text = text.map(|d| Rc::from(decode_html(&d.body, None)));
             self.files.insert(w, Some(text));
             return;
@@ -1030,11 +1028,9 @@ impl Load {
     /// Get what a script asked for.
     pub(crate) fn fetch(&mut self, asked: Asked, cx: &mut Around<'_>) {
         let id = asked.id;
-        if is_data_url(&asked.address) {
-            let allowed = cx.live.res.rules.allows_data(RequestKind::Fetch);
-            let found = allowed
-                .then(|| decode(&asked.address, MAX_DATA_BYTES))
-                .flatten();
+        if is_inside(&asked.address) {
+            let res = &cx.live.res;
+            let found = res.inside(&asked.address, RequestKind::Fetch, MAX_DATA_BYTES);
             let answer = found.map(|d| Answer {
                 kind: AnswerKind::Basic,
                 status: 200,
@@ -1131,10 +1127,10 @@ impl Load {
 
     /// Get a module.
     pub(crate) fn fetch_module(&mut self, import: Import, cx: &mut Around<'_>) {
-        if is_data_url(&import.address) {
-            let allowed = cx.live.res.rules.allows_data(RequestKind::Script);
-            let found = allowed.then(|| decode(&import.address, MAX_SCRIPT_BYTES));
-            let body = found.flatten().map(|d| d.body);
+        if is_inside(&import.address) {
+            let res = &cx.live.res;
+            let found = res.inside(&import.address, RequestKind::Script, MAX_SCRIPT_BYTES);
+            let body = found.map(|d| d.body);
             self.take(What::Module(import, None), body, Instant::now(), cx);
             self.advance(cx);
             return;
@@ -1391,9 +1387,8 @@ impl Load {
         if !self.pictures.insert(key.clone()) {
             return;
         }
-        if is_data_url(&key) {
-            let allowed = cx.live.res.rules.allows_data(RequestKind::Image);
-            let picture = allowed.then(|| images::inline(&key)).flatten();
+        if is_inside(&key) {
+            let picture = images::inline(&cx.live.res, &key);
             self.keep(key, picture, cx.live);
             if self.stage == Stage::Whole {
                 cx.live.restyle();
@@ -1428,14 +1423,13 @@ impl Load {
             return !self.decls.is_empty();
         }
         let in_time = self.fonts_since.is_some();
-        let allowed = cx.live.res.rules.allows_data(RequestKind::Font);
         loop {
-            let fonts = &self.fonts;
+            let (fonts, res) = (&self.fonts, &cx.live.res);
             let mut wanted = Vec::new();
             let mut fetch = |_: &FontFaceDecl, src: &FontSource| -> Option<Vec<u8>> {
-                if is_data_url(&src.url) {
-                    let body = allowed.then(|| decode(&src.url, MAX_FONT_BYTES));
-                    return body.flatten().map(|d| d.body);
+                if is_inside(&src.url) {
+                    let body = res.inside(&src.url, RequestKind::Font, MAX_FONT_BYTES);
+                    return body.map(|d| d.body);
                 }
                 if let Some(known) = fonts.get(&src.url) {
                     return known.clone();
