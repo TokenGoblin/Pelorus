@@ -177,6 +177,7 @@ impl Page {
                 self.ask(super::Ask::Picture { node: id });
             }
         }
+        self.tell_of_attribute(id, name, old.as_ref());
         self.record(
             id,
             Change::Attribute {
@@ -187,7 +188,7 @@ impl Page {
         );
     }
 
-    fn attribute_named(&self, id: NodeId, name: &QualName) -> Option<String> {
+    pub fn attribute_named(&self, id: NodeId, name: &QualName) -> Option<String> {
         let arena = self.arena.borrow();
         let mut attrs = arena.get(id)?.attrs()?.iter();
         attrs.find(|a| a.name == *name).map(|a| a.value.to_string())

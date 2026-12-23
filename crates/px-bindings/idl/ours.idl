@@ -180,6 +180,19 @@ partial interface Window {
   [SameObject] readonly attribute Crypto crypto;
 };
 
+// Custom elements. What a definition is given is read by the engine layer; elements that
+// are built in cannot be given another meaning (`extends`), and there is one registry.
+partial interface CustomElementRegistry {
+  [PxEngine] undefined define(DOMString name, any constructor, optional any options);
+  [PxEngine] any get(DOMString name);
+  [PxEngine] DOMString? getName(any constructor);
+  [PxEngine] any whenDefined(DOMString name);
+};
+
+partial interface Window {
+  readonly attribute CustomElementRegistry customElements;
+};
+
 // requestIdleCallback (https://w3c.github.io/requestidlecallback/).
 partial interface Window {
   [PxEngine] unsigned long requestIdleCallback(IdleRequestCallback callback, optional IdleRequestOptions options = {});

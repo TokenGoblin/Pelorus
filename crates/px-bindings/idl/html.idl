@@ -682,6 +682,10 @@ dictionary SubmitEventInit : EventInit {
   [CEReactions] attribute unsigned long height;
 };
 
+[Exposed=Window] interface CustomElementRegistry {
+  [CEReactions] undefined upgrade(Node root);
+};
+
 dictionary FocusOptions {
   boolean preventScroll = false;
   boolean focusVisible;

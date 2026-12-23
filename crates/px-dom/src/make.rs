@@ -89,6 +89,13 @@ impl Arena {
         }
     }
 
+    /// Say that a script has given an element its meaning ([`Node::is_defined`]).
+    pub fn define(&mut self, id: NodeId) {
+        if let Some(n) = self.get_mut(id) {
+            n.set_defined();
+        }
+    }
+
     /// Move a tree of another arena into this one, in no tree here.
     pub fn take_from(&mut self, other: &Arena, id: NodeId) -> Result<NodeId, TreeError> {
         let mut stack = Vec::new();

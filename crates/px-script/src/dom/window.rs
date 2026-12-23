@@ -368,6 +368,10 @@ impl host::WindowHost for Page {
         Ok(Kind::Crypto.only())
     }
 
+    fn custom_elements(&mut self, _: H<Window>) -> R<H<host::CustomElementRegistry>> {
+        Ok(Kind::Registry.only())
+    }
+
     fn btoa(&mut self, _: H<Window>, data: String) -> R<String> {
         let mut bytes = Vec::with_capacity(data.len());
         for c in data.chars() {

@@ -596,7 +596,11 @@ impl host::DocumentHost for Page {
         if self.node(node).is_ok_and(|id| self.is_document(id)) {
             return dom("NotSupportedError", "a document is in no other");
         }
-        host::NodeHost::clone_node(self, node, deep)
+        let copy = host::NodeHost::clone_node(self, node, deep)?;
+        if let Ok(id) = self.node(copy) {
+            self.may_upgrade_all(id);
+        }
+        Ok(copy)
     }
 
     fn get_element_by_id(

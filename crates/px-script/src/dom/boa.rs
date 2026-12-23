@@ -1374,7 +1374,7 @@ fn must_be_new(new_target: &JsValue) -> JsResult<()> {
 
 /// What a class that extends an interface makes is one of its own.
 #[allow(dead_code)]
-fn subclass(ctx: &mut Context, new_target: &JsValue, made: &JsValue) -> JsResult<()> {
+pub fn subclass(ctx: &mut Context, new_target: &JsValue, made: &JsValue) -> JsResult<()> {
     let (Some(target), Some(made)) = (new_target.as_object(), made.as_object()) else {
         return Ok(());
     };
@@ -1584,6 +1584,7 @@ pub static INTERFACES: &[Interface] = &[
     Interface { name: "CSS", chain: &["CSS"] },
     Interface { name: "CSSStyleDeclaration", chain: &["CSSStyleDeclaration"] },
     Interface { name: "Crypto", chain: &["Crypto"] },
+    Interface { name: "CustomElementRegistry", chain: &["CustomElementRegistry"] },
     Interface { name: "DOMImplementation", chain: &["DOMImplementation"] },
     Interface { name: "DOMParser", chain: &["DOMParser"] },
     Interface { name: "DOMRectList", chain: &["DOMRectList"] },
@@ -1746,7 +1747,7 @@ pub static UNSUPPORTED: &[&str] = &[
 
 /// Everything the glue needs from the embedder: all the host traits, what
 /// runs script, and the questions a handle cannot answer for itself.
-pub trait ScriptHost: AbortControllerHost + AbstractRangeHost + BlobHost + CSSHost + CSSStyleDeclarationHost + CryptoHost + DOMImplementationHost + DOMParserHost + DOMRectListHost + DOMRectReadOnlyHost + DOMStringMapHost + DOMTokenListHost + EventHost + EventTargetHost + FormDataHost + HTMLCollectionHost + HeadersHost + HistoryHost + IdleDeadlineHost + IntersectionObserverHost + IntersectionObserverEntryHost + LocationHost + MessageChannelHost + MutationObserverHost + MutationRecordHost + NamedNodeMapHost + NavigatorHost + NodeIteratorHost + NodeListHost + RequestHost + ResizeObserverHost + ResizeObserverEntryHost + ResizeObserverSizeHost + ResponseHost + ScreenHost + StorageHost + TextDecoderHost + TextEncoderHost + TreeWalkerHost + URLHost + URLSearchParamsHost + XMLSerializerHost + AbortSignalHost + BeforeUnloadEventHost + CustomEventHost + DOMRectHost + ErrorEventHost + FileHost + FileReaderHost + HTMLFormControlsCollectionHost + HTMLOptionsCollectionHost + HashChangeEventHost + MediaQueryListHost + MediaQueryListEventHost + MessageEventHost + MessagePortHost + NodeHost + NodeRangeHost + PageTransitionEventHost + PopStateEventHost + ProgressEventHost + PromiseRejectionEventHost + RadioNodeListHost + StorageEventHost + SubmitEventHost + UIEventHost + WindowHost + XMLHttpRequestEventTargetHost + AttrHost + CharacterDataHost + CompositionEventHost + DocumentHost + DocumentFragmentHost + DocumentTypeHost + ElementHost + FocusEventHost + InputEventHost + KeyboardEventHost + MouseEventHost + RangeHost + XMLHttpRequestHost + XMLHttpRequestUploadHost + CommentHost + HTMLElementHost + MathMLElementHost + PointerEventHost + ProcessingInstructionHost + SVGElementHost + TextHost + WheelEventHost + XMLDocumentHost + CDATASectionHost + HTMLAnchorElementHost + HTMLAreaElementHost + HTMLBRElementHost + HTMLBaseElementHost + HTMLBodyElementHost + HTMLButtonElementHost + HTMLCanvasElementHost + HTMLDListElementHost + HTMLDataElementHost + HTMLDataListElementHost + HTMLDetailsElementHost + HTMLDialogElementHost + HTMLDirectoryElementHost + HTMLDivElementHost + HTMLEmbedElementHost + HTMLFieldSetElementHost + HTMLFontElementHost + HTMLFormElementHost + HTMLHRElementHost + HTMLHeadElementHost + HTMLHeadingElementHost + HTMLHtmlElementHost + HTMLIFrameElementHost + HTMLImageElementHost + HTMLInputElementHost + HTMLLIElementHost + HTMLLabelElementHost + HTMLLegendElementHost + HTMLLinkElementHost + HTMLMapElementHost + HTMLMediaElementHost + HTMLMenuElementHost + HTMLMetaElementHost + HTMLMeterElementHost + HTMLModElementHost + HTMLOListElementHost + HTMLObjectElementHost + HTMLOptGroupElementHost + HTMLOptionElementHost + HTMLOutputElementHost + HTMLParagraphElementHost + HTMLParamElementHost + HTMLPictureElementHost + HTMLPreElementHost + HTMLProgressElementHost + HTMLQuoteElementHost + HTMLScriptElementHost + HTMLSelectElementHost + HTMLSourceElementHost + HTMLSpanElementHost + HTMLStyleElementHost + HTMLTableCaptionElementHost + HTMLTableCellElementHost + HTMLTableColElementHost + HTMLTableElementHost + HTMLTableRowElementHost + HTMLTableSectionElementHost + HTMLTemplateElementHost + HTMLTextAreaElementHost + HTMLTimeElementHost + HTMLTitleElementHost + HTMLUListElementHost + HTMLUnknownElementHost + HTMLAudioElementHost + HTMLVideoElementHost + AudioHost + ImageHost + OptionHost + Sized + 'static {
+pub trait ScriptHost: AbortControllerHost + AbstractRangeHost + BlobHost + CSSHost + CSSStyleDeclarationHost + CryptoHost + CustomElementRegistryHost + DOMImplementationHost + DOMParserHost + DOMRectListHost + DOMRectReadOnlyHost + DOMStringMapHost + DOMTokenListHost + EventHost + EventTargetHost + FormDataHost + HTMLCollectionHost + HeadersHost + HistoryHost + IdleDeadlineHost + IntersectionObserverHost + IntersectionObserverEntryHost + LocationHost + MessageChannelHost + MutationObserverHost + MutationRecordHost + NamedNodeMapHost + NavigatorHost + NodeIteratorHost + NodeListHost + RequestHost + ResizeObserverHost + ResizeObserverEntryHost + ResizeObserverSizeHost + ResponseHost + ScreenHost + StorageHost + TextDecoderHost + TextEncoderHost + TreeWalkerHost + URLHost + URLSearchParamsHost + XMLSerializerHost + AbortSignalHost + BeforeUnloadEventHost + CustomEventHost + DOMRectHost + ErrorEventHost + FileHost + FileReaderHost + HTMLFormControlsCollectionHost + HTMLOptionsCollectionHost + HashChangeEventHost + MediaQueryListHost + MediaQueryListEventHost + MessageEventHost + MessagePortHost + NodeHost + NodeRangeHost + PageTransitionEventHost + PopStateEventHost + ProgressEventHost + PromiseRejectionEventHost + RadioNodeListHost + StorageEventHost + SubmitEventHost + UIEventHost + WindowHost + XMLHttpRequestEventTargetHost + AttrHost + CharacterDataHost + CompositionEventHost + DocumentHost + DocumentFragmentHost + DocumentTypeHost + ElementHost + FocusEventHost + InputEventHost + KeyboardEventHost + MouseEventHost + RangeHost + XMLHttpRequestHost + XMLHttpRequestUploadHost + CommentHost + HTMLElementHost + MathMLElementHost + PointerEventHost + ProcessingInstructionHost + SVGElementHost + TextHost + WheelEventHost + XMLDocumentHost + CDATASectionHost + HTMLAnchorElementHost + HTMLAreaElementHost + HTMLBRElementHost + HTMLBaseElementHost + HTMLBodyElementHost + HTMLButtonElementHost + HTMLCanvasElementHost + HTMLDListElementHost + HTMLDataElementHost + HTMLDataListElementHost + HTMLDetailsElementHost + HTMLDialogElementHost + HTMLDirectoryElementHost + HTMLDivElementHost + HTMLEmbedElementHost + HTMLFieldSetElementHost + HTMLFontElementHost + HTMLFormElementHost + HTMLHRElementHost + HTMLHeadElementHost + HTMLHeadingElementHost + HTMLHtmlElementHost + HTMLIFrameElementHost + HTMLImageElementHost + HTMLInputElementHost + HTMLLIElementHost + HTMLLabelElementHost + HTMLLegendElementHost + HTMLLinkElementHost + HTMLMapElementHost + HTMLMediaElementHost + HTMLMenuElementHost + HTMLMetaElementHost + HTMLMeterElementHost + HTMLModElementHost + HTMLOListElementHost + HTMLObjectElementHost + HTMLOptGroupElementHost + HTMLOptionElementHost + HTMLOutputElementHost + HTMLParagraphElementHost + HTMLParamElementHost + HTMLPictureElementHost + HTMLPreElementHost + HTMLProgressElementHost + HTMLQuoteElementHost + HTMLScriptElementHost + HTMLSelectElementHost + HTMLSourceElementHost + HTMLSpanElementHost + HTMLStyleElementHost + HTMLTableCaptionElementHost + HTMLTableCellElementHost + HTMLTableColElementHost + HTMLTableElementHost + HTMLTableRowElementHost + HTMLTableSectionElementHost + HTMLTemplateElementHost + HTMLTextAreaElementHost + HTMLTimeElementHost + HTMLTitleElementHost + HTMLUListElementHost + HTMLUnknownElementHost + HTMLAudioElementHost + HTMLVideoElementHost + AudioHost + ImageHost + OptionHost + Sized + 'static {
     /// The most derived interface of the object `index`/`generation`, when it
     /// is more specific than the static type of the place it was returned
     /// from (a `Node` that is an `Element`). It must name `static_interface`
@@ -1812,6 +1813,10 @@ pub trait ScriptHost: AbortControllerHost + AbstractRangeHost + BlobHost + CSSHo
     /// The supported property names of a `CSSStyleDeclaration`, which also say what it has.
     fn cssstyledeclaration_supported_names(&mut self, this: rt::Handle<CSSStyleDeclaration>) -> rt::HostResult<::std::vec::Vec<DOMString>>;
     fn crypto_getrandomvalues(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<Crypto>, array: JsValue) -> JsResult<JsValue>;
+    fn customelementregistry_define(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<CustomElementRegistry>, name: DOMString, constructor: JsValue, options: JsValue) -> JsResult<()>;
+    fn customelementregistry_get(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<CustomElementRegistry>, name: DOMString) -> JsResult<JsValue>;
+    fn customelementregistry_getname(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<CustomElementRegistry>, constructor: JsValue) -> JsResult<::std::option::Option<DOMString>>;
+    fn customelementregistry_whendefined(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<CustomElementRegistry>, name: DOMString) -> JsResult<JsValue>;
     /// The supported property names of a `DOMStringMap`, which also say what it has.
     fn domstringmap_supported_names(&mut self, this: rt::Handle<DOMStringMap>) -> rt::HostResult<::std::vec::Vec<DOMString>>;
     fn eventtarget_dispatchevent(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<EventTarget>, event: rt::Handle<Event>) -> JsResult<bool>;
@@ -3018,6 +3023,57 @@ fn crypto_randomuuid<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut 
     let this = this_handle::<H, Crypto>(ctx, this, Crypto::NAME)?;
     let r = with_host::<H, _>(ctx, |h| <H as CryptoHost>::random_uuid(h, this))?;
     let r = JsValue::from(JsString::from(r.as_str()));
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn customelementregistry_upgrade<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, CustomElementRegistry>(ctx, this, CustomElementRegistry::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; arg_handle::<H, Node>(ctx, v, Node::NAME)? };
+    let r = with_host::<H, _>(ctx, |h| <H as CustomElementRegistryHost>::upgrade(h, this, a0))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn customelementregistry_define<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 2 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, CustomElementRegistry>(ctx, this, CustomElementRegistry::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_string(v, ctx, false)? };
+    let a1 = args.get(1).cloned().unwrap_or_default();
+    let a2 = args.get(2).cloned().unwrap_or_default();
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::customelementregistry_define(ctx, &host, this, a0, a1, a2)?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn customelementregistry_get<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, CustomElementRegistry>(ctx, this, CustomElementRegistry::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_string(v, ctx, false)? };
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::customelementregistry_get(ctx, &host, this, a0)?;
+    let r = r;
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn customelementregistry_getname<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, CustomElementRegistry>(ctx, this, CustomElementRegistry::NAME)?;
+    let a0 = args.get(0).cloned().unwrap_or_default();
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::customelementregistry_getname(ctx, &host, this, a0)?;
+    let r = match r { None => JsValue::null(), Some(x0) => JsValue::from(JsString::from(x0.as_str())) };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn customelementregistry_whendefined<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, CustomElementRegistry>(ctx, this, CustomElementRegistry::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_string(v, ctx, false)? };
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::customelementregistry_whendefined(ctx, &host, this, a0)?;
+    let r = r;
     settle::<H>(ctx)?;
     Ok(r)
 }
@@ -6596,6 +6652,13 @@ fn window_get_crypto<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut 
     let this = this_handle::<H, Window>(ctx, this, Window::NAME)?;
     let r = with_host::<H, _>(ctx, |h| <H as WindowHost>::crypto(h, this))?;
     let r = wrap::<H, _>(ctx, Crypto::NAME, r)?;
+    Ok(r)
+}
+fn window_get_customelements<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, Window>(ctx, this, Window::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as WindowHost>::custom_elements(h, this))?;
+    let r = wrap::<H, _>(ctx, CustomElementRegistry::NAME, r)?;
     Ok(r)
 }
 fn window_get_origin<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
@@ -11885,6 +11948,17 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     def_method(ctx, &o_crypto, "getRandomValues", crypto_getrandomvalues::<H>, 1)?;
     def_method(ctx, &o_crypto, "randomUUID", crypto_randomuuid::<H>, 0)?;
     ctx.register_global_property(js_string!("Crypto"), o_crypto_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
+    // CustomElementRegistry
+    let o_customelementregistry = make_proto(ctx, "CustomElementRegistry", None)?;
+    let o_customelementregistry_ctor = make_constructor(ctx, "CustomElementRegistry", illegal_constructor, 0, &o_customelementregistry, None)?;
+    protos.insert(CustomElementRegistry::NAME, o_customelementregistry.clone());
+    ctors.insert(CustomElementRegistry::NAME, o_customelementregistry_ctor.clone());
+    def_method(ctx, &o_customelementregistry, "upgrade", customelementregistry_upgrade::<H>, 1)?;
+    def_method(ctx, &o_customelementregistry, "define", customelementregistry_define::<H>, 2)?;
+    def_method(ctx, &o_customelementregistry, "get", customelementregistry_get::<H>, 1)?;
+    def_method(ctx, &o_customelementregistry, "getName", customelementregistry_getname::<H>, 1)?;
+    def_method(ctx, &o_customelementregistry, "whenDefined", customelementregistry_whendefined::<H>, 1)?;
+    ctx.register_global_property(js_string!("CustomElementRegistry"), o_customelementregistry_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
     // DOMImplementation
     let o_domimplementation = make_proto(ctx, "DOMImplementation", None)?;
     let o_domimplementation_ctor = make_constructor(ctx, "DOMImplementation", illegal_constructor, 0, &o_domimplementation, None)?;
@@ -12722,6 +12796,7 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     def_accessor(ctx, &o_window, "devicePixelRatio", Some(native(window_get_devicepixelratio::<H>)), None)?;
     def_replaceable(ctx, &o_window, "devicePixelRatio")?;
     def_accessor(ctx, &o_window, "crypto", Some(native(window_get_crypto::<H>)), None)?;
+    def_accessor(ctx, &o_window, "customElements", Some(native(window_get_customelements::<H>)), None)?;
     def_handler::<H>(ctx, &o_window, Window::NAME, "onabort", "abort")?;
     def_handler::<H>(ctx, &o_window, Window::NAME, "onauxclick", "auxclick")?;
     def_handler::<H>(ctx, &o_window, Window::NAME, "onbeforeinput", "beforeinput")?;

@@ -518,7 +518,10 @@ impl Host {
     /// The document has changed, and not by script.
     pub fn changed(&mut self) {
         if let Some(p) = self.page() {
-            p.borrow_mut().changed();
+            let mut p = p.borrow_mut();
+            p.changed();
+            let top = p.document_node();
+            p.may_upgrade_all(top);
         }
     }
 

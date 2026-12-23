@@ -5079,6 +5079,20 @@ pub trait HTMLCanvasElementHost: HTMLElementHost {
     fn set_height(&mut self, this: rt::Handle<HTMLCanvasElement>, value: u32) -> rt::HostResult<()>;
 }
 
+/// Interface `CustomElementRegistry`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum CustomElementRegistry {}
+impl CustomElementRegistry {
+    pub const NAME: &'static str = "CustomElementRegistry";
+}
+
+/// What the host implements for `CustomElementRegistry`.
+#[allow(non_camel_case_types)]
+pub trait CustomElementRegistryHost {
+    /// Operation.
+    fn upgrade(&mut self, this: rt::Handle<CustomElementRegistry>, root: rt::Handle<Node>) -> rt::HostResult<()>;
+}
+
 /// Interface `Window`, exposed in Window.
 #[allow(non_camel_case_types)]
 pub enum Window {}
@@ -5148,6 +5162,8 @@ pub trait WindowHost: EventTargetHost {
     fn device_pixel_ratio(&mut self, this: rt::Handle<Window>) -> rt::HostResult<f64>;
     /// Getter for `crypto`. [SameObject]: return the same object each time
     fn crypto(&mut self, this: rt::Handle<Window>) -> rt::HostResult<rt::Handle<Crypto>>;
+    /// Getter for `customElements`.
+    fn custom_elements(&mut self, this: rt::Handle<Window>) -> rt::HostResult<rt::Handle<CustomElementRegistry>>;
     /// Getter for `origin`.
     fn origin(&mut self, this: rt::Handle<Window>) -> rt::HostResult<USVString>;
     /// Getter for `isSecureContext`.

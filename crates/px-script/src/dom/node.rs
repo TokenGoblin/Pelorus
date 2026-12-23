@@ -121,6 +121,7 @@ impl Page {
         if script {
             self.eager.insert(id);
         }
+        self.may_upgrade(id);
         Ok(id)
     }
 
@@ -284,6 +285,7 @@ impl Page {
         if self.is_shown(parent) {
             for n in &nodes {
                 self.shown(*n);
+                self.tell_of_coming(*n);
             }
         }
         self.child_text_changed(parent);
@@ -326,9 +328,13 @@ impl Page {
             return Ok(());
         };
         self.leaving(id);
+        let was_shown = self.is_shown(id);
         let (previous, next) = self.look(id, |n| (n.prev_sibling(), n.next_sibling()))?;
         self.arena.borrow_mut().detach(id).map_err(refused)?;
         self.changed();
+        if was_shown {
+            self.tell_of_going(id);
+        }
         if tell {
             self.record(
                 parent,
@@ -808,13 +814,21 @@ impl host::NodeHost for Page {
             }
             return Ok(on(copy));
         }
-        let mut arena = self.arena.borrow_mut();
-        let copy = if subtree {
-            arena.clone_subtree(id)
-        } else {
-            arena.clone_node(id, &mut Vec::new())
+        let copy = {
+            let mut arena = self.arena.borrow_mut();
+            let copy = if subtree {
+                arena.clone_subtree(id)
+            } else {
+                arena.clone_node(id, &mut Vec::new())
+            };
+            copy.map_err(refused)?
         };
-        Ok(on(copy.map_err(refused)?))
+        // What is in a template has no meaning until it is out of it, and neither has a copy.
+        let top = self.arena.borrow().ancestors(id).last().unwrap_or(id);
+        if !self.is_fragment(top) {
+            self.may_upgrade_all(copy);
+        }
+        Ok(on(copy))
     }
 
     fn is_equal_node(&mut self, this: H<host::Node>, other: Option<H<host::Node>>) -> R<bool> {
