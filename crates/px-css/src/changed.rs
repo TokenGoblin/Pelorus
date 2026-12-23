@@ -4,6 +4,7 @@
 //! was there before. Layout keeps what it has of a part of a page in which nothing that it
 //! goes by is another ([`differs`]).
 
+use crate::paint::{contains_fixed, is_decorated};
 use style::computed_values::border_collapse::T as Collapse;
 use style::properties::ComputedValues;
 use style::selector_parser::RestyleDamage;
@@ -55,8 +56,12 @@ pub fn differs(old: &ComputedValues, new: &ComputedValues) -> Differs {
     let told = |s: &ComputedValues| (s.clone_color(), s.get_border().clone());
     let shared =
         matches!(new.clone_border_collapse(), Collapse::Collapse) && told(old) != told(new);
+    // A part of a line has a box when there is something to draw of it, and what is fixed to
+    // the window is not where it is in something that is drawn as one.
+    let boxes = |s: &ComputedValues| (is_decorated(s), contains_fixed(s));
+    let boxed = !found.damage.is_empty() && boxes(old) != boxes(new);
     let relayout = found.damage.contains(RestyleDamage::RELAYOUT);
-    if old.effective_zoom != new.effective_zoom || relayout || shared {
+    if old.effective_zoom != new.effective_zoom || relayout || shared || boxed {
         Differs::Box
     } else {
         Differs::Not

@@ -6,11 +6,13 @@
 
 use std::cell::OnceCell;
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use px_css::engine::StyleEngine;
 use px_css::view::StyleRoot;
 use px_dom::{Arena, NodeId};
 use px_layout::block::Memo;
+use px_layout::fontset::PageFonts;
 use px_layout::fragment::{FragmentId, FragmentKind, FragmentTree};
 use px_layout::geom::{Au, LogicalSize};
 use px_layout::scroll::{Area, Moves, Positions, SpaceId};
@@ -38,6 +40,8 @@ pub(crate) struct Kept {
     pub tree: FragmentTree,
     /// What the next layout can go by.
     pub memo: Option<Memo>,
+    /// The fonts of the page that it was measured with.
+    pub fonts: Arc<PageFonts>,
     places: OnceCell<HashMap<NodeId, Vec<Piece>>>,
 }
 
@@ -51,12 +55,18 @@ fn around(a: Area, b: Area) -> Area {
 }
 
 impl Kept {
-    pub fn new(root: StyleRoot, arena: Arena, (tree, memo): (FragmentTree, Option<Memo>)) -> Kept {
+    pub fn new(
+        root: StyleRoot,
+        arena: Arena,
+        (tree, memo): (FragmentTree, Option<Memo>),
+        fonts: Arc<PageFonts>,
+    ) -> Kept {
         Kept {
             root,
             arena,
             tree,
             memo,
+            fonts,
             places: OnceCell::new(),
         }
     }

@@ -25,6 +25,19 @@ use stylo_dom::ElementState;
 use crate::engine::StyleEngine;
 use crate::view::{Dom, StyleRoot};
 
+/// How our own style sheets say `corner-shape`, so that it is known from a page's own.
+///
+/// It is for the corners that they give: a page that makes a button round
+/// (`border-radius: 50%`) means a circle.
+pub(crate) const CORNERS: crate::paint::CornerKind = crate::paint::CornerKind::Convex(70);
+
+/// Whether a radius is one that our own style sheets give.
+pub(crate) fn is_own_corner(style: &ComputedValues, r: crate::paint::RadiusLen) -> bool {
+    let zoom = style.effective_zoom.value();
+    let near = |px: f32| (r.abs.to_f32_px() - px * zoom).abs() < 0.05;
+    r.pct == 0 && [6.0, 10.0, 14.0].into_iter().any(near)
+}
+
 /// What the user-agent stylesheet says of form controls, for
 /// [`StyleEngine::add_user_agent_stylesheet`].
 ///
@@ -40,13 +53,13 @@ pub const SHEET: &str = "input, button, select, textarea, meter, progress { \
        word-spacing: normal; text-transform: none; text-indent: 0; text-shadow: none; \
        text-align: start; color: #1b1b1f } \
      input, select, textarea { background: #fff; border: 1px solid #8a8a94; \
-       border-radius: 6px; corner-shape: squircle; padding: 2px 3px } \
+       border-radius: 6px; corner-shape: superellipse(2.125); padding: 2px 3px } \
      textarea { font-family: monospace; white-space: pre-wrap; vertical-align: text-bottom } \
      button, select, input:is([type=submit], [type=reset], [type=button], [type=image], \
        [type=file], [type=checkbox], [type=radio], [type=search]) { box-sizing: border-box } \
      button, input:is([type=submit], [type=reset], [type=button], [type=file]) { \
        background: #ececf0; border: 1px solid #8a8a94; border-radius: 6px; \
-       corner-shape: squircle; padding: 2px 7px; text-align: center } \
+       corner-shape: superellipse(2.125); padding: 2px 7px; text-align: center } \
      select { padding: 2px 6px } \
      input:is([type=checkbox], [type=radio]) { width: 13px; height: 13px; border: 0; \
        padding: 0; background: none; border-radius: 4px; margin: 3px 3px 3px 4px } \
@@ -60,7 +73,7 @@ pub const SHEET: &str = "input, button, select, textarea, meter, progress { \
      ::slider-thumb, ::slider-track { appearance: auto; box-sizing: border-box } \
      :focus-visible { outline: 2px solid #0b57d0; outline-offset: 1px } \
      fieldset { display: block; margin: 0 2px; padding: 0.35em 0.75em 0.625em; \
-       border: 1px solid #c9c9d2; border-radius: 10px; corner-shape: squircle; \
+       border: 1px solid #c9c9d2; border-radius: 10px; corner-shape: superellipse(2.125); \
        min-inline-size: min-content } \
      legend { display: block; padding: 0 2px } \
      option, optgroup, datalist { display: none } \

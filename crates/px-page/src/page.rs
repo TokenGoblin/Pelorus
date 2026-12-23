@@ -163,7 +163,6 @@ pub struct Laid {
     images: px_paint::ImageSet,
     /// What Tab can stop at, if it is rendered.
     can_stop: Vec<px_dom::NodeId>,
-    fonts: Arc<px_layout::fontset::PageFonts>,
     /// What its canvases show.
     boards: HashMap<px_dom::NodeId, Arc<px_paint::ImageData>>,
     /// What its style was worked out with, for the next time.
@@ -498,6 +497,8 @@ impl Engine {
         let of = h.finish();
         let motion = match had {
             Some(had) if had.of == of => {
+                // What was measured with other fonts is of no use, a length in `ch` included.
+                *kept = kept.take().filter(|k| Arc::ptr_eq(&k.fonts, &res.fonts));
                 had.style.tidy();
                 return had;
             }
@@ -884,11 +885,10 @@ fn layout_inner(
         wants,
         faces: faces_of(&arena, &style_root, engine.style.font_faces()),
         made,
-        kept: Kept::new(style_root, arena, (tree, memo)),
+        kept: Kept::new(style_root, arena, (tree, memo), page.fonts.clone()),
         drawn: OnceCell::new(),
         images,
         can_stop: forms.all_stops().to_vec(),
-        fonts: page.fonts.clone(),
         lazy,
         boards: used.boards.iter().cloned().collect(),
         engine,
@@ -1192,7 +1192,7 @@ impl Drawn {
 impl Laid {
     fn drawn(&self) -> &Drawn {
         self.drawn.get_or_init(|| {
-            let fonts = self.fonts.clone();
+            let fonts = self.kept.fonts.clone();
             catch_unwind(AssertUnwindSafe(|| {
                 px_layout::fontset::with_page_fonts(fonts, || Drawn::of(self))
             }))

@@ -3498,17 +3498,7 @@ impl RunBuilder {
         } else {
             resolve_edges(style, Au(0))
         };
-        let b = edges.border;
-        let paint = px_css::paint::paint_style_of(style);
-        let decorated = !contents
-            && (b.block_start > Au(0)
-                || b.inline_end > Au(0)
-                || b.block_end > Au(0)
-                || b.inline_start > Au(0)
-                || paint.background[3] > 0
-                || paint.has_background_image
-                || paint.has_shadows
-                || paint.outline.is_some());
+        let decorated = !contents && px_css::paint::is_decorated(style);
         let text = crate::text::TextStyle::of(style);
         // `top` and `bottom` align a whole subtree to the line box, which is not
         // done for text: those, and `middle`, are `baseline` here. The shifts

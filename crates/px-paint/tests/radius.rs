@@ -203,6 +203,27 @@ fn corner_shape_reaches_the_item() {
 }
 
 #[test]
+fn a_button_that_a_page_makes_round_is_round() {
+    let ours = px_css::controls::SHEET;
+    let shape = |css: &str| {
+        let page = format!("<style>{ours} button{{width:50px;height:50px;{css}}}</style><button>");
+        only_shape(&list_for(&page)).corners[0].shape
+    };
+    assert_eq!(shape("border-width: 0"), CornerShape::SQUIRCLE);
+    assert_eq!(shape("border-width: 0; zoom: 1.5"), CornerShape::SQUIRCLE);
+    assert_eq!(
+        shape("border-width: 0; border-radius: 50%"),
+        CornerShape::ROUND
+    );
+    assert_eq!(
+        shape("border-width: 0; border-radius: 25px"),
+        CornerShape::ROUND
+    );
+    let both = "border-width: 0; border-radius: 25px; corner-shape: squircle";
+    assert_eq!(shape(both), CornerShape::SQUIRCLE);
+}
+
+#[test]
 fn the_default_corner_shape_is_round() {
     let l = list_for(
         "<style>div{width:50px;height:50px;background:#f00;border-radius:10px}</style><div></div>",

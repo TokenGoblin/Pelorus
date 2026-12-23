@@ -84,7 +84,7 @@ const SCRIPT: &str = "\
          e => e.style.setProperty(one(['width', 'height', 'margin', 'top', 'padding']),\
              any(80) + one(['px', '%'])),\
          e => e.style.cssText = one(['', 'opacity: .3', 'order: 2', 'color: blue', 'zoom: 1.5',\
-             'transform: translateX(9px)', 'font-size: 11px', '--w: 20%', 'line-height: 2']),\
+             'transform: translateX(9px)', 'background: red', 'outline: 1px solid', 'filter: blur(1px)', 'border-color: red', 'font-size: 11px', '--w: 20%', 'line-height: 2']),\
          e => e.append(make(1)),\
          e => e.prepend(text()),\
          e => e.before(make(2)),\
