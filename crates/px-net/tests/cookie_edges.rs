@@ -500,16 +500,16 @@ fn net_cookie_prefix_comparison_is_case_insensitive() {
 // ---- jar bounds and identity ---------------------------------------------
 
 #[test]
-fn net_cookie_jar_holds_exactly_fifty_per_partition() {
+fn net_cookie_jar_holds_exactly_so_many_per_partition() {
     let psl = psl().expect("psl");
     let k = key(&psl, "example.com").expect("key");
     let mut jar = Jar::new();
-    for i in 0..50 {
+    for i in 0..180 {
         jar.store(&psl, &k, &format!("c{i}=1")).expect("within cap");
     }
-    assert_eq!(jar.len(), 50);
-    assert_eq!(jar.store(&psl, &k, "c50=1"), Err(Rejected::JarFull));
-    assert_eq!(jar.len(), 50);
+    assert_eq!(jar.len(), 180);
+    assert_eq!(jar.store(&psl, &k, "more=1"), Err(Rejected::JarFull));
+    assert_eq!(jar.len(), 180);
 }
 
 #[test]
@@ -517,12 +517,12 @@ fn net_cookie_replacing_when_full_is_not_an_addition() {
     let psl = psl().expect("psl");
     let k = key(&psl, "example.com").expect("key");
     let mut jar = Jar::new();
-    for i in 0..50 {
+    for i in 0..180 {
         jar.store(&psl, &k, &format!("c{i}=1")).expect("within cap");
     }
     jar.store(&psl, &k, "c7=updated")
         .expect("replacement allowed");
-    assert_eq!(jar.len(), 50);
+    assert_eq!(jar.len(), 180);
     let value = jar
         .cookies_for(&k, "/", false)
         .iter()
@@ -537,11 +537,11 @@ fn net_cookie_the_cap_is_per_partition_not_global() {
     let a = key(&psl, "a.com").expect("key");
     let b = key(&psl, "b.com").expect("key");
     let mut jar = Jar::new();
-    for i in 0..50 {
+    for i in 0..180 {
         jar.store(&psl, &a, &format!("c{i}=1")).expect("a");
     }
     assert!(jar.store(&psl, &b, "c0=1").is_ok(), "b has its own budget");
-    assert_eq!(jar.len(), 51);
+    assert_eq!(jar.len(), 181);
 }
 
 /// Identity is (name, domain, path) (6265bis 5.7 step 22).

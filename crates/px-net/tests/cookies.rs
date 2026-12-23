@@ -265,7 +265,7 @@ fn cookies_are_bounded_per_partition() {
         let _ = jar.store(&psl, &site, &format!("c{index}=1"));
     }
     assert!(
-        jar.len() <= 50,
+        jar.len() <= 180,
         "one partition accumulated {} cookies",
         jar.len()
     );

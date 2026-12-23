@@ -154,6 +154,9 @@ fn build(
     Some(b)
 }
 
+/// What stands for a document in the layout, and the document.
+type Drawn = (Arc<ImageData>, Arc<Document>);
+
 /// One inline `<svg>` that has a picture.
 #[derive(Clone, Debug)]
 pub struct Inline {
@@ -178,7 +181,7 @@ pub fn inline_images(
 ) -> Vec<Inline> {
     let mut out = Vec::new();
     let mut all = None;
-    let mut known: BTreeMap<String, Option<(Arc<ImageData>, Arc<Document>)>> = BTreeMap::new();
+    let mut known: BTreeMap<String, Option<Drawn>> = BTreeMap::new();
     let mut inside: BTreeSet<NodeId> = BTreeSet::new();
     for id in arena.descendants(arena.document()) {
         if out.len() >= MAX_INLINE || !is_svg(arena, id) || inside.contains(&id) {
