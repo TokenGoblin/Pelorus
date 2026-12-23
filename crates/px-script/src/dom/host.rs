@@ -2280,6 +2280,49 @@ impl ::std::default::Default for CompositionEventInit {
     }
 }
 
+/// IDL dictionary `ValidityStateFlags`.
+/// Script-object conversion order: ValidityStateFlags.badInput, ValidityStateFlags.customError, ValidityStateFlags.patternMismatch, ValidityStateFlags.rangeOverflow, ValidityStateFlags.rangeUnderflow, ValidityStateFlags.stepMismatch, ValidityStateFlags.tooLong, ValidityStateFlags.tooShort, ValidityStateFlags.typeMismatch, ValidityStateFlags.valueMissing.
+#[allow(non_camel_case_types)]
+#[derive(Debug, Clone, PartialEq)]
+pub struct ValidityStateFlags {
+    /// `valueMissing`
+    pub value_missing: bool,
+    /// `typeMismatch`
+    pub type_mismatch: bool,
+    /// `patternMismatch`
+    pub pattern_mismatch: bool,
+    /// `tooLong`
+    pub too_long: bool,
+    /// `tooShort`
+    pub too_short: bool,
+    /// `rangeUnderflow`
+    pub range_underflow: bool,
+    /// `rangeOverflow`
+    pub range_overflow: bool,
+    /// `stepMismatch`
+    pub step_mismatch: bool,
+    /// `badInput`
+    pub bad_input: bool,
+    /// `customError`
+    pub custom_error: bool,
+}
+impl ::std::default::Default for ValidityStateFlags {
+    fn default() -> Self {
+        ValidityStateFlags {
+            value_missing: false,
+            type_mismatch: false,
+            pattern_mismatch: false,
+            too_long: false,
+            too_short: false,
+            range_underflow: false,
+            range_overflow: false,
+            step_mismatch: false,
+            bad_input: false,
+            custom_error: false,
+        }
+    }
+}
+
 /// IDL dictionary `IdleRequestOptions`.
 /// Script-object conversion order: IdleRequestOptions.timeout.
 #[allow(non_camel_case_types)]
@@ -4671,6 +4714,8 @@ pub trait HTMLElementHost: ElementHost {
     fn set_nonce(&mut self, this: rt::Handle<HTMLElement>, value: DOMString) -> rt::HostResult<()>;
     /// Getter for `tabIndex`.
     fn tab_index(&mut self, this: rt::Handle<HTMLElement>) -> rt::HostResult<i32>;
+    /// Operation.
+    fn attach_internals(&mut self, this: rt::Handle<HTMLElement>) -> rt::HostResult<rt::Handle<ElementInternals>>;
 }
 
 /// Interface `HTMLUnknownElement`, exposed in Window.
@@ -7786,6 +7831,58 @@ pub trait AudioHost {
     fn construct(&mut self, src: ::std::option::Option<DOMString>) -> rt::HostResult<rt::Handle<HTMLAudioElement>>;
 }
 
+/// Interface `ElementInternals`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum ElementInternals {}
+impl ElementInternals {
+    pub const NAME: &'static str = "ElementInternals";
+}
+
+/// What the host implements for `ElementInternals`.
+#[allow(non_camel_case_types)]
+pub trait ElementInternalsHost {
+    /// Getter for `shadowRoot`.
+    fn shadow_root(&mut self, this: rt::Handle<ElementInternals>) -> rt::HostResult<::std::option::Option<rt::Handle<ShadowRoot>>>;
+    /// Getter for `form`.
+    fn form(&mut self, this: rt::Handle<ElementInternals>) -> rt::HostResult<::std::option::Option<rt::Handle<HTMLFormElement>>>;
+    /// Getter for `willValidate`.
+    fn will_validate(&mut self, this: rt::Handle<ElementInternals>) -> rt::HostResult<bool>;
+    /// Getter for `validity`.
+    fn validity(&mut self, this: rt::Handle<ElementInternals>) -> rt::HostResult<rt::Handle<ValidityState>>;
+    /// Getter for `validationMessage`.
+    fn validation_message(&mut self, this: rt::Handle<ElementInternals>) -> rt::HostResult<DOMString>;
+    /// Getter for `labels`.
+    fn labels(&mut self, this: rt::Handle<ElementInternals>) -> rt::HostResult<rt::Handle<NodeList>>;
+    /// Getter for `states`. [SameObject]: return the same object each time
+    fn states(&mut self, this: rt::Handle<ElementInternals>) -> rt::HostResult<rt::Handle<CustomStateSet>>;
+    /// Operation.
+    fn set_form_value(&mut self, this: rt::Handle<ElementInternals>, value: ::std::option::Option<FileOrUsvStringOrFormData>, state: ::std::option::Option<::std::option::Option<FileOrUsvStringOrFormData>>) -> rt::HostResult<()>;
+    /// Operation.
+    fn set_validity(&mut self, this: rt::Handle<ElementInternals>, flags: ValidityStateFlags, message: ::std::option::Option<DOMString>, anchor: ::std::option::Option<rt::Handle<HTMLElement>>) -> rt::HostResult<()>;
+}
+
+/// Interface `CustomStateSet`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum CustomStateSet {}
+impl CustomStateSet {
+    pub const NAME: &'static str = "CustomStateSet";
+}
+
+/// What the host implements for `CustomStateSet`.
+#[allow(non_camel_case_types)]
+pub trait CustomStateSetHost {
+    /// Getter for `size`.
+    fn size(&mut self, this: rt::Handle<CustomStateSet>) -> rt::HostResult<u32>;
+    /// Operation.
+    fn add(&mut self, this: rt::Handle<CustomStateSet>, value: DOMString) -> rt::HostResult<rt::Handle<CustomStateSet>>;
+    /// Operation.
+    fn has(&mut self, this: rt::Handle<CustomStateSet>, value: DOMString) -> rt::HostResult<bool>;
+    /// Operation.
+    fn delete(&mut self, this: rt::Handle<CustomStateSet>, value: DOMString) -> rt::HostResult<bool>;
+    /// Operation.
+    fn clear(&mut self, this: rt::Handle<CustomStateSet>) -> rt::HostResult<()>;
+}
+
 /// Interface `Crypto`, exposed in Window.
 #[allow(non_camel_case_types)]
 pub enum Crypto {}
@@ -9774,6 +9871,15 @@ pub enum EventOrDomString {
 pub enum FileOrUsvString {
     File(rt::Handle<File>),
     UsvString(USVString),
+}
+
+/// Flattened IDL union.
+#[allow(non_camel_case_types)]
+#[derive(Debug, Clone, PartialEq)]
+pub enum FileOrUsvStringOrFormData {
+    File(rt::Handle<File>),
+    UsvString(USVString),
+    FormData(rt::Handle<FormData>),
 }
 
 /// Flattened IDL union.

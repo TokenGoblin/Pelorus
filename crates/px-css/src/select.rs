@@ -245,8 +245,9 @@ impl selectors::Element for Plain<'_> {
         self.node.is_html("slot")
     }
 
-    fn has_custom_state(&self, _: &style::values::AtomIdent) -> bool {
-        false
+    fn has_custom_state(&self, name: &style::values::AtomIdent) -> bool {
+        let own = self.arena.own(self.id);
+        own.is_some_and(|o| o.states.iter().any(|s| **s == **name))
     }
 
     fn imported_part(&self, _: &style::values::AtomIdent) -> Option<style::values::AtomIdent> {
@@ -289,6 +290,9 @@ impl selectors::Element for Plain<'_> {
         pc: &NonTSPseudoClass,
         _: &mut MatchingContext<'_, SelectorImpl>,
     ) -> bool {
+        if let NonTSPseudoClass::CustomState(name) = pc {
+            return selectors::Element::has_custom_state(self, &name.0);
+        }
         facts::pseudo_class(self.node, self.states.get(self.id), pc)
     }
 

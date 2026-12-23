@@ -138,3 +138,51 @@ fn a_page_can_wait_for_a_meaning() {
     p.run("var s = []; let w = customElements.whenDefined('x-a'); s.push(w === customElements.whenDefined('x-a')); w.then(c => s.push(c.name)); class A extends HTMLElement {} customElements.define('x-a', A); customElements.whenDefined('x-a').then(c => s.push(c === A)); customElements.whenDefined('a').catch(e => s.push(e.name))");
     assert_eq!(p.run("s.join()"), "true,A,true,SyntaxError");
 }
+
+/// A field that keeps its internals in `i`, and writes down what its form does.
+const FIELD: &str = "var s = []; class F extends HTMLElement { static formAssociated = true; \
+    constructor() { super(); this.i = this.attachInternals() } \
+    formResetCallback() { s.push('reset ' + this.id) } \
+    formDisabledCallback(is) { s.push('off ' + is) } }; customElements.define('x-f', F); \
+    function why(f) { try { return f() } catch (e) { return e.name } }; ";
+
+#[test]
+fn an_element_of_a_script_has_internals() {
+    let html = "<form id=f><label id=l for=e></label><x-f id=e name=n></x-f></form><x-f id=o form=f></x-f><x-m id=m></x-m>";
+    for (js, expected) in [
+        (
+            "[e.i, e.i.states, e.i.validity].map(String)",
+            "[object ElementInternals],[object CustomStateSet],[object ValidityState]",
+        ),
+        ("why(() => e.attachInternals())", "NotSupportedError"),
+        ("why(() => l.attachInternals())", "NotSupportedError"),
+        ("why(() => m.attachInternals())", "NotSupportedError"),
+        // One without `formAssociated` has nothing to do with forms, but has the rest.
+        (
+            "customElements.define('x-m', class extends HTMLElement { constructor() { super(); this.i = this.attachInternals(); this.attachShadow({ mode: 'closed' }) } }); \
+             m.shadowRoot + ' ' + m.i.shadowRoot + ' ' + why(() => m.i.form) + ' ' + why(() => m.i.setFormValue('a')) + ' ' + why(() => m.i.checkValidity())",
+            "null [object ShadowRoot] NotSupportedError NotSupportedError NotSupportedError",
+        ),
+        (
+            "[e.i.form === f, o.i.form === f, e.i.labels.length, e.i.labels[0] === l, e.i.willValidate, e.i.states === e.i.states]",
+            "true,true,1,true,true,true",
+        ),
+        (
+            "let q = e.i.states; q.add('a').add('b').add('a'); [q.size, q.has('a'), q.delete('a'), q.delete('a'), q.has('a'), q.clear(), q.size]",
+            "2,true,true,false,false,,0",
+        ),
+        (
+            "e.setAttribute('disabled', ''); e.setAttribute('disabled', 'x'); e.removeAttribute('disabled'); [e.i.setFormValue('v'), e.i.setFormValue(null), s]",
+            ",,off true,off false",
+        ),
+        (
+            "e.addEventListener('invalid', () => s.push('told')); let was = e.i.checkValidity(); e.i.setValidity({ valueMissing: true, customError: true }, 'Pick one.'); \
+             [was, e.i.checkValidity(), f.checkValidity(), e.i.validity.valueMissing, e.i.validity.tooLong, e.i.validity.valid, e.i.validationMessage, \
+             why(() => e.i.setValidity({ badInput: true })), why(() => e.i.setValidity({ badInput: true }, 'a', l)), e.i.setValidity({}), e.i.validationMessage, f.checkValidity(), s]",
+            "true,false,false,true,false,false,Pick one.,TypeError,NotFoundError,,,true,told,told",
+        ),
+        ("f.reset(); s", "reset e,reset o"),
+    ] {
+        check(html, &format!("{FIELD}{js}"), expected);
+    }
+}

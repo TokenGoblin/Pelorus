@@ -42,6 +42,7 @@ mod streams;
 #[rustfmt::skip]
 pub(crate) mod host;
 mod html;
+mod internals;
 mod intl;
 mod modules;
 mod node;
@@ -178,6 +179,9 @@ pub(crate) enum Kind {
     Part,
     /// The 2D context of a canvas.
     Drawing,
+    /// What a script keeps of an element of its own, and the states that is in.
+    Internals,
+    States,
 }
 
 const KINDS: &[Kind] = &[
@@ -237,6 +241,8 @@ const KINDS: &[Kind] = &[
     Kind::Subtle,
     Kind::Part,
     Kind::Drawing,
+    Kind::Internals,
+    Kind::States,
 ];
 
 /// The attributes that are lists of words, and the kinds of their lists.
@@ -1733,6 +1739,22 @@ impl ScriptHost for Page {
         matrix: JsValue,
     ) -> JsResult<JsValue> {
         geometry::point_through(ctx, page, this, &matrix)
+    }
+
+    fn elementinternals_checkvalidity(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::ElementInternals>,
+    ) -> JsResult<bool> {
+        internals::check(ctx, page, this, false)
+    }
+
+    fn elementinternals_reportvalidity(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::ElementInternals>,
+    ) -> JsResult<bool> {
+        internals::check(ctx, page, this, true)
     }
 
     fn htmlbuttonelement_checkvalidity(

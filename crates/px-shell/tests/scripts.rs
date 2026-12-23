@@ -1566,3 +1566,47 @@ fn a_row_of_cards_stops_at_a_card() {
     );
     assert_eq!(w.title(), "130 280 440 150 0 220 100");
 }
+
+/// A field that a script made is part of a form like any other.
+#[test]
+fn a_field_of_a_script_goes_with_its_form() {
+    let mut w = open(
+        &[
+            (
+                "/",
+                "",
+                "<!doctype html><title></title><style>body { margin: 0 }\
+                 x-size { display: block; width: 100px; height: 40px }\
+                 x-size:state(big) { width: 200px } x-size:invalid { height: 50px }\
+                 button { display: block; width: 100px; height: 40px }</style>\
+                 <form action=/sent><x-size name=size></x-size><button>Go</button></form>\
+                 <script>\
+                 customElements.define('x-size', class extends HTMLElement {\
+                 static formAssociated = true;\
+                 constructor() { super(); this.i = this.attachInternals();\
+                 this.i.setValidity({ valueMissing: true }, 'Pick a size.');\
+                 this.onclick = () => { this.i.setFormValue('XL'); this.i.setValidity({});\
+                 this.i.states.add('big'); this.say() } }\
+                 say() { document.title = this.offsetWidth + 'x' + this.offsetHeight +\
+                 (this.matches(':state(big):valid') ? ' big' : '') } });\
+                 let e = document.querySelector('x-size'), f = e.parentNode;\
+                 let all = () => [...new FormData(f)].join('|'), out = [all()];\
+                 e.i.setFormValue('v'); out.push(all());\
+                 let d = new FormData; d.append('x', 1); d.append('y', 2);\
+                 e.i.setFormValue(d); out.push(all());\
+                 e.setAttribute('disabled', ''); out.push(all()); e.removeAttribute('disabled');\
+                 if (out.join() != ',size,v,x,1|y,2,') throw out; e.say();\
+                 e.addEventListener('invalid', () => { document.title += ' told' })</script>",
+            ),
+            ("/sent?size=XL", "", "<title>sent</title>"),
+        ],
+        "/",
+    );
+    assert_eq!(w.title(), "100x50");
+    w.click(10, 60);
+    assert_eq!(w.title(), "100x50 told");
+    w.click(10, 10);
+    assert_eq!(w.title(), "200x40 big");
+    w.click(10, 60);
+    assert_eq!(w.title(), "sent");
+}

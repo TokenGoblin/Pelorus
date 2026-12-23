@@ -6,7 +6,8 @@
 //! not call script, and `createElement` still gives back one that is ready.
 //!
 //! Not here: a meaning for elements that have one (`extends`), a registry besides the
-//! window's, and `attachInternals`.
+//! window's, and word of the form that an element is in now or of what came back with a page
+//! (`formAssociatedCallback`, `formStateRestoreCallback`).
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -26,6 +27,9 @@ pub(crate) enum Reaction {
     Upgrade,
     Connected,
     Disconnected,
+    /// Its form was put back to what it was.
+    Reset,
+    Disabled(bool),
     Attribute {
         name: String,
         namespace: Option<String>,
@@ -42,6 +46,10 @@ struct Definition {
     connected: Option<u64>,
     disconnected: Option<u64>,
     attribute: Option<u64>,
+    reset: Option<u64>,
+    disabled: Option<u64>,
+    /// Its elements are for forms.
+    for_forms: bool,
     /// The attributes it wants to be told of.
     observed: Vec<String>,
     /// The elements that are being given this meaning, the last first; nothing once the
@@ -51,6 +59,8 @@ struct Definition {
 
 #[derive(Clone)]
 enum State {
+    /// Its constructor is at work.
+    Making(Rc<Definition>),
     Custom(Rc<Definition>),
     /// Its constructor threw, so it stays what it is.
     Failed,
@@ -70,7 +80,13 @@ impl Registry {
     pub fn held(&self, held: &mut dyn FnMut(u64)) {
         for d in self.all.values() {
             held(d.constructor);
-            let told = [d.connected, d.disconnected, d.attribute];
+            let told = [
+                d.connected,
+                d.disconnected,
+                d.attribute,
+                d.reset,
+                d.disabled,
+            ];
             told.into_iter().flatten().for_each(&mut *held);
         }
         for (promise, resolve) in self.waiting.values() {
@@ -87,6 +103,16 @@ impl Registry {
         match self.elements.get(&id) {
             Some(State::Custom(d)) => Some(d),
             _ => None,
+        }
+    }
+}
+
+impl Registry {
+    /// Whether an element that a script gave its meaning is for forms. `None` for others.
+    pub fn is_for_forms(&self, id: NodeId) -> Option<bool> {
+        match self.elements.get(&id)? {
+            State::Custom(d) | State::Making(d) => Some(d.for_forms),
+            State::Failed => None,
         }
     }
 }
@@ -175,7 +201,21 @@ impl Page {
         }
     }
 
+    /// The form of an element was put back to what it was.
+    pub fn tell_of_reset(&mut self, id: NodeId) {
+        if self.custom.of(id).is_some_and(|d| d.reset.is_some()) {
+            self.later(Due::React(id, Reaction::Reset));
+        }
+    }
+
     pub fn tell_of_attribute(&mut self, id: NodeId, name: &QualName, old: Option<&String>) {
+        let minds = |d: &Rc<Definition>| d.for_forms && d.disabled.is_some();
+        if &*name.local == "disabled" && self.custom.of(id).is_some_and(minds) {
+            let is_off = self.attribute_named(id, name).is_some();
+            if is_off != old.is_some() {
+                self.later(Due::React(id, Reaction::Disabled(is_off)));
+            }
+        }
         let wants = |d: &Rc<Definition>| {
             d.attribute.is_some() && d.observed.iter().any(|o| **o == *name.local)
         };
@@ -212,6 +252,8 @@ fn tell(ctx: &mut Context, page: &Rc<RefCell<Page>>, id: NodeId, what: Reaction)
         Reaction::Upgrade => return Ok(()),
         Reaction::Connected => (d.connected, Vec::new()),
         Reaction::Disconnected => (d.disconnected, Vec::new()),
+        Reaction::Reset => (d.reset, Vec::new()),
+        Reaction::Disabled(is) => (d.disabled, vec![is.into()]),
         Reaction::Attribute {
             name,
             namespace,
@@ -244,8 +286,7 @@ fn upgrade(ctx: &mut Context, page: &Rc<RefCell<Page>>, id: NodeId) -> JsResult<
         let Some(d) = found.and_then(|n| p.custom.all.get(&n)).cloned() else {
             return Ok(());
         };
-        // Until its constructor is done, and for good if that throws.
-        p.custom.elements.insert(id, State::Failed);
+        p.custom.elements.insert(id, State::Making(Rc::clone(&d)));
         let attributes: Vec<(String, String, Option<String>)> = p
             .attribute_names_of(id)
             .into_iter()
@@ -265,6 +306,8 @@ fn upgrade(ctx: &mut Context, page: &Rc<RefCell<Page>>, id: NodeId) -> JsResult<
         None => Err(JsNativeError::typ().into()),
     });
     d.making.borrow_mut().pop();
+    // For good if it threw.
+    page.borrow_mut().custom.elements.insert(id, State::Failed);
     if JsValue::from(made?) != itself {
         return Err(JsNativeError::typ()
             .with_message("the constructor gave back another element")
@@ -430,6 +473,12 @@ fn read(ctx: &mut Context, name: &str, constructor: &JsValue) -> JsResult<Defini
     let disconnected = callback(ctx, "disconnectedCallback")?;
     callback(ctx, "adoptedCallback")?;
     let attribute = callback(ctx, "attributeChangedCallback")?;
+    let for_forms = boa::member(ctx, constructor, "formAssociated")?.to_boolean();
+    let (mut reset, mut disabled) = (None, None);
+    if for_forms {
+        reset = callback(ctx, "formResetCallback")?;
+        disabled = callback(ctx, "formDisabledCallback")?;
+    }
     let mut observed = Vec::new();
     if attribute.is_some() {
         let all = boa::member(ctx, constructor, "observedAttributes")?;
@@ -445,6 +494,9 @@ fn read(ctx: &mut Context, name: &str, constructor: &JsValue) -> JsResult<Defini
         connected,
         disconnected,
         attribute,
+        reset,
+        disabled,
+        for_forms,
         observed,
         making: RefCell::default(),
     })

@@ -1614,6 +1614,7 @@ pub static INTERFACES: &[Interface] = &[
     Interface { name: "Crypto", chain: &["Crypto"] },
     Interface { name: "CryptoKey", chain: &["CryptoKey"] },
     Interface { name: "CustomElementRegistry", chain: &["CustomElementRegistry"] },
+    Interface { name: "CustomStateSet", chain: &["CustomStateSet"] },
     Interface { name: "DOMImplementation", chain: &["DOMImplementation"] },
     Interface { name: "DOMMatrixReadOnly", chain: &["DOMMatrixReadOnly"] },
     Interface { name: "DOMParser", chain: &["DOMParser"] },
@@ -1622,6 +1623,7 @@ pub static INTERFACES: &[Interface] = &[
     Interface { name: "DOMRectReadOnly", chain: &["DOMRectReadOnly"] },
     Interface { name: "DOMStringMap", chain: &["DOMStringMap"] },
     Interface { name: "DOMTokenList", chain: &["DOMTokenList"] },
+    Interface { name: "ElementInternals", chain: &["ElementInternals"] },
     Interface { name: "Event", chain: &["Event"] },
     Interface { name: "EventTarget", chain: &["EventTarget"] },
     Interface { name: "FontFace", chain: &["FontFace"] },
@@ -1864,7 +1866,7 @@ pub static UNSUPPORTED: &[&str] = &[
 
 /// Everything the glue needs from the embedder: all the host traits, what
 /// runs script, and the questions a handle cannot answer for itself.
-pub trait ScriptHost: AbortControllerHost + AbstractRangeHost + AnimationEffectHost + AnimationTimelineHost + BarPropHost + BlobHost + ByteLengthQueuingStrategyHost + CSSHost + CSSRuleHost + CSSRuleListHost + CSSStyleDeclarationHost + CanvasGradientHost + CanvasPatternHost + CanvasRenderingContext2DHost + CountQueuingStrategyHost + CryptoHost + CryptoKeyHost + CustomElementRegistryHost + DOMImplementationHost + DOMMatrixReadOnlyHost + DOMParserHost + DOMPointReadOnlyHost + DOMRectListHost + DOMRectReadOnlyHost + DOMStringMapHost + DOMTokenListHost + EventHost + EventTargetHost + FontFaceHost + FormDataHost + FramedLocationHost + FramedWindowHost + HTMLCollectionHost + HeadersHost + HistoryHost + IdleDeadlineHost + ImageDataHost + IntersectionObserverHost + IntersectionObserverEntryHost + LocationHost + MediaListHost + MessageChannelHost + MimeTypeHost + MimeTypeArrayHost + MutationObserverHost + MutationRecordHost + NamedNodeMapHost + NavigatorHost + NodeIteratorHost + NodeListHost + Path2DHost + PerformanceEntryHost + PerformanceNavigationHost + PerformanceObserverHost + PerformanceObserverEntryListHost + PerformanceTimingHost + PluginHost + PluginArrayHost + ReadableByteStreamControllerHost + ReadableStreamHost + ReadableStreamDefaultControllerHost + ReadableStreamDefaultReaderHost + RequestHost + ResizeObserverHost + ResizeObserverEntryHost + ResizeObserverSizeHost + ResponseHost + ScreenHost + SelectionHost + StorageHost + StyleSheetHost + StyleSheetListHost + SubtleCryptoHost + TextDecoderHost + TextDecoderStreamHost + TextEncoderHost + TextEncoderStreamHost + TextMetricsHost + TransformStreamHost + TransformStreamDefaultControllerHost + TreeWalkerHost + URLHost + URLSearchParamsHost + ValidityStateHost + WritableStreamHost + WritableStreamDefaultControllerHost + WritableStreamDefaultWriterHost + XMLSerializerHost + XPathEvaluatorHost + XPathExpressionHost + XPathResultHost + ConsoleHost + AbortSignalHost + AnimationHost + AnimationEventHost + AnimationPlaybackEventHost + BeforeUnloadEventHost + CSSFontFaceRuleHost + CSSGroupingRuleHost + CSSImportRuleHost + CSSKeyframeRuleHost + CSSKeyframesRuleHost + CSSNamespaceRuleHost + CSSNestedDeclarationsHost + CSSStyleSheetHost + CommandEventHost + CustomEventHost + DOMMatrixHost + DOMPointHost + DOMRectHost + DocumentTimelineHost + ErrorEventHost + FileHost + FileReaderHost + FontFaceSetHost + HTMLFormControlsCollectionHost + HTMLOptionsCollectionHost + HashChangeEventHost + KeyframeEffectHost + MediaQueryListHost + MediaQueryListEventHost + MessageEventHost + MessagePortHost + NodeHost + NodeRangeHost + PageTransitionEventHost + PerformanceHost + PerformanceMarkHost + PerformanceMeasureHost + PerformanceNavigationTimingHost + PopStateEventHost + ProgressEventHost + PromiseRejectionEventHost + RadioNodeListHost + StorageEventHost + SubmitEventHost + TextTrackHost + ToggleEventHost + TransitionEventHost + UIEventHost + VisualViewportHost + WindowHost + XMLHttpRequestEventTargetHost + AttrHost + CSSConditionRuleHost + CSSLayerBlockRuleHost + CSSStartingStyleRuleHost + CSSStyleRuleHost + CharacterDataHost + CompositionEventHost + DocumentHost + DocumentFragmentHost + DocumentTypeHost + ElementHost + FocusEventHost + InputEventHost + KeyboardEventHost + MouseEventHost + RangeHost + XMLHttpRequestHost + XMLHttpRequestUploadHost + CSSContainerRuleHost + CSSMediaRuleHost + CSSSupportsRuleHost + CommentHost + HTMLElementHost + MathMLElementHost + PointerEventHost + ProcessingInstructionHost + SVGElementHost + ShadowRootHost + TextHost + WheelEventHost + XMLDocumentHost + CDATASectionHost + HTMLAnchorElementHost + HTMLAreaElementHost + HTMLBRElementHost + HTMLBaseElementHost + HTMLBodyElementHost + HTMLButtonElementHost + HTMLCanvasElementHost + HTMLDListElementHost + HTMLDataElementHost + HTMLDataListElementHost + HTMLDetailsElementHost + HTMLDialogElementHost + HTMLDirectoryElementHost + HTMLDivElementHost + HTMLEmbedElementHost + HTMLFieldSetElementHost + HTMLFontElementHost + HTMLFormElementHost + HTMLHRElementHost + HTMLHeadElementHost + HTMLHeadingElementHost + HTMLHtmlElementHost + HTMLIFrameElementHost + HTMLImageElementHost + HTMLInputElementHost + HTMLLIElementHost + HTMLLabelElementHost + HTMLLegendElementHost + HTMLLinkElementHost + HTMLMapElementHost + HTMLMediaElementHost + HTMLMenuElementHost + HTMLMetaElementHost + HTMLMeterElementHost + HTMLModElementHost + HTMLOListElementHost + HTMLObjectElementHost + HTMLOptGroupElementHost + HTMLOptionElementHost + HTMLOutputElementHost + HTMLParagraphElementHost + HTMLParamElementHost + HTMLPictureElementHost + HTMLPreElementHost + HTMLProgressElementHost + HTMLQuoteElementHost + HTMLScriptElementHost + HTMLSelectElementHost + HTMLSlotElementHost + HTMLSourceElementHost + HTMLSpanElementHost + HTMLStyleElementHost + HTMLTableCaptionElementHost + HTMLTableCellElementHost + HTMLTableColElementHost + HTMLTableElementHost + HTMLTableRowElementHost + HTMLTableSectionElementHost + HTMLTemplateElementHost + HTMLTextAreaElementHost + HTMLTimeElementHost + HTMLTitleElementHost + HTMLUListElementHost + HTMLUnknownElementHost + SVGGraphicsElementHost + HTMLAudioElementHost + HTMLVideoElementHost + SVGDefsElementHost + SVGGElementHost + SVGGeometryElementHost + SVGImageElementHost + SVGSVGElementHost + SVGTSpanElementHost + SVGTextElementHost + SVGUseElementHost + SVGCircleElementHost + SVGEllipseElementHost + SVGLineElementHost + SVGPathElementHost + SVGPolygonElementHost + SVGPolylineElementHost + SVGRectElementHost + AudioHost + ImageHost + OptionHost + Sized + 'static {
+pub trait ScriptHost: AbortControllerHost + AbstractRangeHost + AnimationEffectHost + AnimationTimelineHost + BarPropHost + BlobHost + ByteLengthQueuingStrategyHost + CSSHost + CSSRuleHost + CSSRuleListHost + CSSStyleDeclarationHost + CanvasGradientHost + CanvasPatternHost + CanvasRenderingContext2DHost + CountQueuingStrategyHost + CryptoHost + CryptoKeyHost + CustomElementRegistryHost + CustomStateSetHost + DOMImplementationHost + DOMMatrixReadOnlyHost + DOMParserHost + DOMPointReadOnlyHost + DOMRectListHost + DOMRectReadOnlyHost + DOMStringMapHost + DOMTokenListHost + ElementInternalsHost + EventHost + EventTargetHost + FontFaceHost + FormDataHost + FramedLocationHost + FramedWindowHost + HTMLCollectionHost + HeadersHost + HistoryHost + IdleDeadlineHost + ImageDataHost + IntersectionObserverHost + IntersectionObserverEntryHost + LocationHost + MediaListHost + MessageChannelHost + MimeTypeHost + MimeTypeArrayHost + MutationObserverHost + MutationRecordHost + NamedNodeMapHost + NavigatorHost + NodeIteratorHost + NodeListHost + Path2DHost + PerformanceEntryHost + PerformanceNavigationHost + PerformanceObserverHost + PerformanceObserverEntryListHost + PerformanceTimingHost + PluginHost + PluginArrayHost + ReadableByteStreamControllerHost + ReadableStreamHost + ReadableStreamDefaultControllerHost + ReadableStreamDefaultReaderHost + RequestHost + ResizeObserverHost + ResizeObserverEntryHost + ResizeObserverSizeHost + ResponseHost + ScreenHost + SelectionHost + StorageHost + StyleSheetHost + StyleSheetListHost + SubtleCryptoHost + TextDecoderHost + TextDecoderStreamHost + TextEncoderHost + TextEncoderStreamHost + TextMetricsHost + TransformStreamHost + TransformStreamDefaultControllerHost + TreeWalkerHost + URLHost + URLSearchParamsHost + ValidityStateHost + WritableStreamHost + WritableStreamDefaultControllerHost + WritableStreamDefaultWriterHost + XMLSerializerHost + XPathEvaluatorHost + XPathExpressionHost + XPathResultHost + ConsoleHost + AbortSignalHost + AnimationHost + AnimationEventHost + AnimationPlaybackEventHost + BeforeUnloadEventHost + CSSFontFaceRuleHost + CSSGroupingRuleHost + CSSImportRuleHost + CSSKeyframeRuleHost + CSSKeyframesRuleHost + CSSNamespaceRuleHost + CSSNestedDeclarationsHost + CSSStyleSheetHost + CommandEventHost + CustomEventHost + DOMMatrixHost + DOMPointHost + DOMRectHost + DocumentTimelineHost + ErrorEventHost + FileHost + FileReaderHost + FontFaceSetHost + HTMLFormControlsCollectionHost + HTMLOptionsCollectionHost + HashChangeEventHost + KeyframeEffectHost + MediaQueryListHost + MediaQueryListEventHost + MessageEventHost + MessagePortHost + NodeHost + NodeRangeHost + PageTransitionEventHost + PerformanceHost + PerformanceMarkHost + PerformanceMeasureHost + PerformanceNavigationTimingHost + PopStateEventHost + ProgressEventHost + PromiseRejectionEventHost + RadioNodeListHost + StorageEventHost + SubmitEventHost + TextTrackHost + ToggleEventHost + TransitionEventHost + UIEventHost + VisualViewportHost + WindowHost + XMLHttpRequestEventTargetHost + AttrHost + CSSConditionRuleHost + CSSLayerBlockRuleHost + CSSStartingStyleRuleHost + CSSStyleRuleHost + CharacterDataHost + CompositionEventHost + DocumentHost + DocumentFragmentHost + DocumentTypeHost + ElementHost + FocusEventHost + InputEventHost + KeyboardEventHost + MouseEventHost + RangeHost + XMLHttpRequestHost + XMLHttpRequestUploadHost + CSSContainerRuleHost + CSSMediaRuleHost + CSSSupportsRuleHost + CommentHost + HTMLElementHost + MathMLElementHost + PointerEventHost + ProcessingInstructionHost + SVGElementHost + ShadowRootHost + TextHost + WheelEventHost + XMLDocumentHost + CDATASectionHost + HTMLAnchorElementHost + HTMLAreaElementHost + HTMLBRElementHost + HTMLBaseElementHost + HTMLBodyElementHost + HTMLButtonElementHost + HTMLCanvasElementHost + HTMLDListElementHost + HTMLDataElementHost + HTMLDataListElementHost + HTMLDetailsElementHost + HTMLDialogElementHost + HTMLDirectoryElementHost + HTMLDivElementHost + HTMLEmbedElementHost + HTMLFieldSetElementHost + HTMLFontElementHost + HTMLFormElementHost + HTMLHRElementHost + HTMLHeadElementHost + HTMLHeadingElementHost + HTMLHtmlElementHost + HTMLIFrameElementHost + HTMLImageElementHost + HTMLInputElementHost + HTMLLIElementHost + HTMLLabelElementHost + HTMLLegendElementHost + HTMLLinkElementHost + HTMLMapElementHost + HTMLMediaElementHost + HTMLMenuElementHost + HTMLMetaElementHost + HTMLMeterElementHost + HTMLModElementHost + HTMLOListElementHost + HTMLObjectElementHost + HTMLOptGroupElementHost + HTMLOptionElementHost + HTMLOutputElementHost + HTMLParagraphElementHost + HTMLParamElementHost + HTMLPictureElementHost + HTMLPreElementHost + HTMLProgressElementHost + HTMLQuoteElementHost + HTMLScriptElementHost + HTMLSelectElementHost + HTMLSlotElementHost + HTMLSourceElementHost + HTMLSpanElementHost + HTMLStyleElementHost + HTMLTableCaptionElementHost + HTMLTableCellElementHost + HTMLTableColElementHost + HTMLTableElementHost + HTMLTableRowElementHost + HTMLTableSectionElementHost + HTMLTemplateElementHost + HTMLTextAreaElementHost + HTMLTimeElementHost + HTMLTitleElementHost + HTMLUListElementHost + HTMLUnknownElementHost + SVGGraphicsElementHost + HTMLAudioElementHost + HTMLVideoElementHost + SVGDefsElementHost + SVGGElementHost + SVGGeometryElementHost + SVGImageElementHost + SVGSVGElementHost + SVGTSpanElementHost + SVGTextElementHost + SVGUseElementHost + SVGCircleElementHost + SVGEllipseElementHost + SVGLineElementHost + SVGPathElementHost + SVGPolygonElementHost + SVGPolylineElementHost + SVGRectElementHost + AudioHost + ImageHost + OptionHost + Sized + 'static {
     /// The most derived interface of the object `index`/`generation`, when it
     /// is more specific than the static type of the place it was returned
     /// from (a `Node` that is an `Element`). It must name `static_interface`
@@ -1971,6 +1973,8 @@ pub trait ScriptHost: AbortControllerHost + AbstractRangeHost + AnimationEffectH
     fn dompointreadonly_matrixtransform(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<DOMPointReadOnly>, matrix: JsValue) -> JsResult<JsValue>;
     /// The supported property names of a `DOMStringMap`, which also say what it has.
     fn domstringmap_supported_names(&mut self, this: rt::Handle<DOMStringMap>) -> rt::HostResult<::std::vec::Vec<DOMString>>;
+    fn elementinternals_checkvalidity(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<ElementInternals>) -> JsResult<bool>;
+    fn elementinternals_reportvalidity(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<ElementInternals>) -> JsResult<bool>;
     fn eventtarget_dispatchevent(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<EventTarget>, event: rt::Handle<Event>) -> JsResult<bool>;
     fn fontface_get_loaded(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<FontFace>) -> JsResult<JsValue>;
     fn fontface_load(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<FontFace>) -> JsResult<JsValue>;
@@ -2924,6 +2928,32 @@ fn members_compositioneventinit(d: CompositionEventInit, out: &mut ::std::vec::V
     let x = d.data; out.push(("data", rt::ScriptValue::String(x)));
 }
 #[allow(dead_code)]
+fn dict_validitystateflags<H: ScriptHost>(ctx: &mut Context, v: &JsValue) -> JsResult<ValidityStateFlags> {
+    must_be_dictionary(v)?;
+    let m8 = { let m = member(ctx, v, "badInput")?; if m.is_undefined() { false } else { (&m).to_boolean() } };
+    let m9 = { let m = member(ctx, v, "customError")?; if m.is_undefined() { false } else { (&m).to_boolean() } };
+    let m2 = { let m = member(ctx, v, "patternMismatch")?; if m.is_undefined() { false } else { (&m).to_boolean() } };
+    let m6 = { let m = member(ctx, v, "rangeOverflow")?; if m.is_undefined() { false } else { (&m).to_boolean() } };
+    let m5 = { let m = member(ctx, v, "rangeUnderflow")?; if m.is_undefined() { false } else { (&m).to_boolean() } };
+    let m7 = { let m = member(ctx, v, "stepMismatch")?; if m.is_undefined() { false } else { (&m).to_boolean() } };
+    let m3 = { let m = member(ctx, v, "tooLong")?; if m.is_undefined() { false } else { (&m).to_boolean() } };
+    let m4 = { let m = member(ctx, v, "tooShort")?; if m.is_undefined() { false } else { (&m).to_boolean() } };
+    let m1 = { let m = member(ctx, v, "typeMismatch")?; if m.is_undefined() { false } else { (&m).to_boolean() } };
+    let m0 = { let m = member(ctx, v, "valueMissing")?; if m.is_undefined() { false } else { (&m).to_boolean() } };
+    Ok(ValidityStateFlags {
+        value_missing: m0,
+        type_mismatch: m1,
+        pattern_mismatch: m2,
+        too_long: m3,
+        too_short: m4,
+        range_underflow: m5,
+        range_overflow: m6,
+        step_mismatch: m7,
+        bad_input: m8,
+        custom_error: m9,
+    })
+}
+#[allow(dead_code)]
 fn dict_idlerequestoptions<H: ScriptHost>(ctx: &mut Context, v: &JsValue) -> JsResult<IdleRequestOptions> {
     must_be_dictionary(v)?;
     let m0 = { let m = member(ctx, v, "timeout")?; if m.is_undefined() { None } else { Some(conv_int((&m), ctx, 32, false, ConvMode::Wrap)? as u32) } };
@@ -3292,6 +3322,13 @@ fn union_eventlisteneroptionsorboolean<H: ScriptHost>(ctx: &mut Context, v: &JsV
     if v.is_object() { return Ok(EventListenerOptionsOrBoolean::EventListenerOptions(dict_eventlisteneroptions::<H>(ctx, v)?)); }
     if v.is_boolean() { return Ok(EventListenerOptionsOrBoolean::Boolean(v.to_boolean())); }
     Ok(EventListenerOptionsOrBoolean::Boolean(v.to_boolean()))
+}
+#[allow(dead_code, unreachable_code)]
+fn union_fileorusvstringorformdata<H: ScriptHost>(ctx: &mut Context, v: &JsValue) -> JsResult<FileOrUsvStringOrFormData> {
+    let _ = &ctx;
+    if handle_of::<H>(ctx, v, File::NAME)?.is_some() { return Ok(FileOrUsvStringOrFormData::File(arg_handle::<H, File>(ctx, v, File::NAME)?)); }
+    if handle_of::<H>(ctx, v, FormData::NAME)?.is_some() { return Ok(FileOrUsvStringOrFormData::FormData(arg_handle::<H, FormData>(ctx, v, FormData::NAME)?)); }
+    Ok(FileOrUsvStringOrFormData::UsvString(conv_string(v, ctx, false)?))
 }
 #[allow(dead_code, unreachable_code)]
 fn union_htmlelementorlong<H: ScriptHost>(ctx: &mut Context, v: &JsValue) -> JsResult<HTMLElementOrLong> {
@@ -4691,6 +4728,48 @@ fn customelementregistry_whendefined<H: ScriptHost>(this: &JsValue, args: &[JsVa
     settle::<H>(ctx)?;
     Ok(r)
 }
+fn customstateset_get_size<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, CustomStateSet>(ctx, this, CustomStateSet::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as CustomStateSetHost>::size(h, this))?;
+    let r = JsValue::from(r as f64);
+    Ok(r)
+}
+fn customstateset_add<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, CustomStateSet>(ctx, this, CustomStateSet::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_string(v, ctx, false)? };
+    let r = with_host::<H, _>(ctx, |h| <H as CustomStateSetHost>::add(h, this, a0))?;
+    let r = wrap::<H, _>(ctx, CustomStateSet::NAME, r)?;
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn customstateset_has<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, CustomStateSet>(ctx, this, CustomStateSet::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_string(v, ctx, false)? };
+    let r = with_host::<H, _>(ctx, |h| <H as CustomStateSetHost>::has(h, this, a0))?;
+    let r = JsValue::from(r);
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn customstateset_delete<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, CustomStateSet>(ctx, this, CustomStateSet::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_string(v, ctx, false)? };
+    let r = with_host::<H, _>(ctx, |h| <H as CustomStateSetHost>::delete(h, this, a0))?;
+    let r = JsValue::from(r);
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn customstateset_clear<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, CustomStateSet>(ctx, this, CustomStateSet::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as CustomStateSetHost>::clear(h, this))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
 fn domimplementation_createdocumenttype<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     if args.len() < 3 { return Err(type_error("not enough arguments")); }
     let this = this_handle::<H, DOMImplementation>(ctx, this, DOMImplementation::NAME)?;
@@ -5342,6 +5421,93 @@ fn domtokenlist_supports<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &
     let this = this_handle::<H, DOMTokenList>(ctx, this, DOMTokenList::NAME)?;
     let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_string(v, ctx, false)? };
     let r = with_host::<H, _>(ctx, |h| <H as DOMTokenListHost>::supports(h, this, a0))?;
+    let r = JsValue::from(r);
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn elementinternals_get_shadowroot<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, ElementInternals>(ctx, this, ElementInternals::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as ElementInternalsHost>::shadow_root(h, this))?;
+    let r = match r { None => JsValue::null(), Some(x0) => wrap::<H, _>(ctx, ShadowRoot::NAME, x0)? };
+    Ok(r)
+}
+fn elementinternals_get_form<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, ElementInternals>(ctx, this, ElementInternals::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as ElementInternalsHost>::form(h, this))?;
+    let r = match r { None => JsValue::null(), Some(x0) => wrap::<H, _>(ctx, HTMLFormElement::NAME, x0)? };
+    Ok(r)
+}
+fn elementinternals_get_willvalidate<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, ElementInternals>(ctx, this, ElementInternals::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as ElementInternalsHost>::will_validate(h, this))?;
+    let r = JsValue::from(r);
+    Ok(r)
+}
+fn elementinternals_get_validity<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, ElementInternals>(ctx, this, ElementInternals::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as ElementInternalsHost>::validity(h, this))?;
+    let r = wrap::<H, _>(ctx, ValidityState::NAME, r)?;
+    Ok(r)
+}
+fn elementinternals_get_validationmessage<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, ElementInternals>(ctx, this, ElementInternals::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as ElementInternalsHost>::validation_message(h, this))?;
+    let r = JsValue::from(JsString::from(r.as_str()));
+    Ok(r)
+}
+fn elementinternals_get_labels<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, ElementInternals>(ctx, this, ElementInternals::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as ElementInternalsHost>::labels(h, this))?;
+    let r = wrap::<H, _>(ctx, NodeList::NAME, r)?;
+    Ok(r)
+}
+fn elementinternals_get_states<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, ElementInternals>(ctx, this, ElementInternals::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as ElementInternalsHost>::states(h, this))?;
+    let r = wrap::<H, _>(ctx, CustomStateSet::NAME, r)?;
+    Ok(r)
+}
+fn elementinternals_setformvalue<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, ElementInternals>(ctx, this, ElementInternals::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; if v.is_null_or_undefined() { None } else { Some(union_fileorusvstringorformdata::<H>(ctx, v)?) } };
+    let a1 = match args.get(1) { Some(v) if !v.is_undefined() => Some(if v.is_null_or_undefined() { None } else { Some(union_fileorusvstringorformdata::<H>(ctx, v)?) }), _ => None };
+    let r = with_host::<H, _>(ctx, |h| <H as ElementInternalsHost>::set_form_value(h, this, a0, a1))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn elementinternals_setvalidity<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let this = this_handle::<H, ElementInternals>(ctx, this, ElementInternals::NAME)?;
+    let a0 = match args.get(0) { Some(v) if !v.is_undefined() => dict_validitystateflags::<H>(ctx, v)?, _ => ::std::default::Default::default() };
+    let a1 = match args.get(1) { Some(v) if !v.is_undefined() => Some(conv_string(v, ctx, false)?), _ => None };
+    let a2 = match args.get(2) { Some(v) if !v.is_undefined() => Some(arg_handle::<H, HTMLElement>(ctx, v, HTMLElement::NAME)?), _ => None };
+    let r = with_host::<H, _>(ctx, |h| <H as ElementInternalsHost>::set_validity(h, this, a0, a1, a2))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn elementinternals_checkvalidity<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, ElementInternals>(ctx, this, ElementInternals::NAME)?;
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::elementinternals_checkvalidity(ctx, &host, this)?;
+    let r = JsValue::from(r);
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn elementinternals_reportvalidity<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, ElementInternals>(ctx, this, ElementInternals::NAME)?;
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::elementinternals_reportvalidity(ctx, &host, this)?;
     let r = JsValue::from(r);
     settle::<H>(ctx)?;
     Ok(r)
@@ -15993,6 +16159,14 @@ fn htmlelement_click<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut 
     settle::<H>(ctx)?;
     Ok(r)
 }
+fn htmlelement_attachinternals<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, HTMLElement>(ctx, this, HTMLElement::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as HTMLElementHost>::attach_internals(h, this))?;
+    let r = wrap::<H, _>(ctx, ElementInternals::NAME, r)?;
+    settle::<H>(ctx)?;
+    Ok(r)
+}
 fn htmlelement_showpopover<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     let this = this_handle::<H, HTMLElement>(ctx, this, HTMLElement::NAME)?;
     let a0 = args.get(0).cloned().unwrap_or_default();
@@ -19976,6 +20150,17 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     def_method(ctx, &o_customelementregistry, "getName", customelementregistry_getname::<H>, 1)?;
     def_method(ctx, &o_customelementregistry, "whenDefined", customelementregistry_whendefined::<H>, 1)?;
     ctx.register_global_property(js_string!("CustomElementRegistry"), o_customelementregistry_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
+    // CustomStateSet
+    let o_customstateset = make_proto(ctx, "CustomStateSet", None)?;
+    let o_customstateset_ctor = make_constructor(ctx, "CustomStateSet", illegal_constructor, 0, &o_customstateset, None)?;
+    protos.insert(CustomStateSet::NAME, o_customstateset.clone());
+    ctors.insert(CustomStateSet::NAME, o_customstateset_ctor.clone());
+    def_accessor(ctx, &o_customstateset, "size", Some(native(customstateset_get_size::<H>)), None)?;
+    def_method(ctx, &o_customstateset, "add", customstateset_add::<H>, 1)?;
+    def_method(ctx, &o_customstateset, "has", customstateset_has::<H>, 1)?;
+    def_method(ctx, &o_customstateset, "delete", customstateset_delete::<H>, 1)?;
+    def_method(ctx, &o_customstateset, "clear", customstateset_clear::<H>, 0)?;
+    ctx.register_global_property(js_string!("CustomStateSet"), o_customstateset_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
     // DOMImplementation
     let o_domimplementation = make_proto(ctx, "DOMImplementation", None)?;
     let o_domimplementation_ctor = make_constructor(ctx, "DOMImplementation", illegal_constructor, 0, &o_domimplementation, None)?;
@@ -20103,6 +20288,23 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     def_method(ctx, &o_domtokenlist, "supports", domtokenlist_supports::<H>, 1)?;
     def_array_methods(ctx, &o_domtokenlist, &["@@iterator", "entries", "keys", "values", "forEach"])?;
     ctx.register_global_property(js_string!("DOMTokenList"), o_domtokenlist_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
+    // ElementInternals
+    let o_elementinternals = make_proto(ctx, "ElementInternals", None)?;
+    let o_elementinternals_ctor = make_constructor(ctx, "ElementInternals", illegal_constructor, 0, &o_elementinternals, None)?;
+    protos.insert(ElementInternals::NAME, o_elementinternals.clone());
+    ctors.insert(ElementInternals::NAME, o_elementinternals_ctor.clone());
+    def_accessor(ctx, &o_elementinternals, "shadowRoot", Some(native(elementinternals_get_shadowroot::<H>)), None)?;
+    def_accessor(ctx, &o_elementinternals, "form", Some(native(elementinternals_get_form::<H>)), None)?;
+    def_accessor(ctx, &o_elementinternals, "willValidate", Some(native(elementinternals_get_willvalidate::<H>)), None)?;
+    def_accessor(ctx, &o_elementinternals, "validity", Some(native(elementinternals_get_validity::<H>)), None)?;
+    def_accessor(ctx, &o_elementinternals, "validationMessage", Some(native(elementinternals_get_validationmessage::<H>)), None)?;
+    def_accessor(ctx, &o_elementinternals, "labels", Some(native(elementinternals_get_labels::<H>)), None)?;
+    def_accessor(ctx, &o_elementinternals, "states", Some(native(elementinternals_get_states::<H>)), None)?;
+    def_method(ctx, &o_elementinternals, "setFormValue", elementinternals_setformvalue::<H>, 1)?;
+    def_method(ctx, &o_elementinternals, "setValidity", elementinternals_setvalidity::<H>, 0)?;
+    def_method(ctx, &o_elementinternals, "checkValidity", elementinternals_checkvalidity::<H>, 0)?;
+    def_method(ctx, &o_elementinternals, "reportValidity", elementinternals_reportvalidity::<H>, 0)?;
+    ctx.register_global_property(js_string!("ElementInternals"), o_elementinternals_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
     // Event
     let o_event = make_proto(ctx, "Event", None)?;
     let o_event_ctor = make_constructor(ctx, "Event", event_construct::<H>, 1, &o_event, None)?;
@@ -22601,6 +22803,7 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     def_mirror::<H>(ctx, &o_htmlelement, HTMLElement::NAME, "autofocus", "autofocus", Mirror::Flag, true)?;
     def_accessor(ctx, &o_htmlelement, "tabIndex", Some(native(htmlelement_get_tabindex::<H>)), Some(mirror_setter::<H>(HTMLElement::NAME, "tabindex", Mirror::Long { or: 0, least: i32::MIN })))?;
     def_method(ctx, &o_htmlelement, "click", htmlelement_click::<H>, 0)?;
+    def_method(ctx, &o_htmlelement, "attachInternals", htmlelement_attachinternals::<H>, 0)?;
     def_method(ctx, &o_htmlelement, "showPopover", htmlelement_showpopover::<H>, 0)?;
     def_method(ctx, &o_htmlelement, "hidePopover", htmlelement_hidepopover::<H>, 0)?;
     def_method(ctx, &o_htmlelement, "togglePopover", htmlelement_togglepopover::<H>, 0)?;

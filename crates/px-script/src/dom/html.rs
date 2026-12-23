@@ -416,7 +416,7 @@ impl Page {
     }
 
     /// The labels of a control.
-    fn labels_of<T>(&mut self, this: H<T>) -> R<H<host::NodeList>> {
+    pub(super) fn labels_of<T>(&mut self, this: H<T>) -> R<H<host::NodeList>> {
         let id = self.node(this)?;
         let labels: Vec<NodeId> = {
             let arena = self.arena.borrow();
@@ -437,6 +437,9 @@ impl Page {
     pub fn labelled(&self, label: NodeId) -> Option<NodeId> {
         let arena = self.arena.borrow();
         let can = |id: &NodeId| {
+            if arena.own(*id).is_some_and(|o| o.for_forms) {
+                return true;
+            }
             arena.get(*id).is_some_and(|n| {
                 let hidden = n
                     .attribute("type")
@@ -823,6 +826,9 @@ pub(crate) fn reset(
     for c in p.controls_of(form) {
         p.loose.retain(|k, _| k.0 != c);
     }
+    for id in p.own_for(form) {
+        p.tell_of_reset(id);
+    }
     if p.is_shown(form) {
         p.outside.reset(form);
     }
@@ -833,6 +839,10 @@ pub(crate) fn reset(
 // ---- what every element has -------------------------------------------------
 
 impl host::HTMLElementHost for Page {
+    fn attach_internals(&mut self, this: H<HTMLElement>) -> R<H<host::ElementInternals>> {
+        self.attach_internals(this)
+    }
+
     fn translate(&mut self, this: H<HTMLElement>) -> R<bool> {
         let mut at = Some(self.node(this)?);
         while let Some(id) = at {

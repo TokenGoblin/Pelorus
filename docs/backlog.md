@@ -1985,8 +1985,12 @@ ones that sites miss most first:
   `CSSRule`s with a text, and fonts are only read. A property put into an array of adopted
   sheets with `defineProperty` is not seen. A sheet that a script made stays for as long as
   the page. A sheet of a file is never readable, as nobody says whose it is.
-- Custom elements (`px_script::dom::custom`): none that extend a built-in one (`is`), no
-  `attachInternals`, and `adoptedCallback` is never called.
+- Custom elements (`px_script::dom::custom`): none that extend a built-in one (`is`), and
+  `adoptedCallback`, `formAssociatedCallback` and `formStateRestoreCallback` are never called.
+- What `attachInternals` gives (`px_script::dom::internals`): what is set of `ARIAMixin` is a
+  property of the object and tells nobody anything, `states` cannot be gone through, a file
+  as the value for a form sends nothing, values go after those of the form's own controls
+  and not in the order of the page, and a click on a label does not reach the element.
 - Shadow trees (`px_dom::shadow`): slots are filled by name only (no `slotAssignment`), a
   tree is not copied with its host (`shadowrootclonable`), and there is no
   `setHTMLUnsafe` or `getHTML`. A click in one with `delegatesFocus` gives the

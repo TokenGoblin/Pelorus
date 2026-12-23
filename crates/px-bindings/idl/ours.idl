@@ -209,6 +209,51 @@ interface Audio {
   constructor(optional DOMString src);
 };
 
+// Without ARIAMixin: what is set there is a property of the object and says nothing yet.
+typedef (File or USVString or FormData) OwnValue;
+
+[Exposed=Window]
+interface ElementInternals {
+  readonly attribute ShadowRoot? shadowRoot;
+  undefined setFormValue(OwnValue? value, optional OwnValue? state);
+  readonly attribute HTMLFormElement? form;
+  undefined setValidity(optional ValidityStateFlags flags = {}, optional DOMString message, optional HTMLElement anchor);
+  readonly attribute boolean willValidate;
+  readonly attribute ValidityState validity;
+  readonly attribute DOMString validationMessage;
+  [PxEngine] boolean checkValidity();
+  [PxEngine] boolean reportValidity();
+  readonly attribute NodeList labels;
+  [SameObject] readonly attribute CustomStateSet states;
+};
+
+dictionary ValidityStateFlags {
+  boolean valueMissing = false;
+  boolean typeMismatch = false;
+  boolean patternMismatch = false;
+  boolean tooLong = false;
+  boolean tooShort = false;
+  boolean rangeUnderflow = false;
+  boolean rangeOverflow = false;
+  boolean stepMismatch = false;
+  boolean badInput = false;
+  boolean customError = false;
+};
+
+// HTML has it setlike<DOMString>; what goes through all of them is not here.
+[Exposed=Window]
+interface CustomStateSet {
+  readonly attribute unsigned long size;
+  CustomStateSet add(DOMString value);
+  boolean has(DOMString value);
+  boolean delete(DOMString value);
+  undefined clear();
+};
+
+partial interface HTMLElement {
+  ElementInternals attachInternals();
+};
+
 // There are none until videos play, and media elements have no "textTracks" either, which
 // is how players find out. The name is here because they ask whether things are one.
 partial interface TextTrack {};

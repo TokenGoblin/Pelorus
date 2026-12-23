@@ -630,8 +630,11 @@ impl<'a> selectors::Element for StyleElement<'a> {
         &self,
         name: &<Self::Impl as selectors::parser::SelectorImpl>::Identifier,
     ) -> bool {
-        // Custom states belong to custom elements, which have none yet. Ours stand for
-        // `@container`.
+        let own = self.node.arena().own(self.node.id());
+        if own.is_some_and(|o| o.states.iter().any(|s| **s == **name)) {
+            return true;
+        }
+        // Ours stand for `@container`.
         self.node().dom().root().has_state(*self, name)
     }
 

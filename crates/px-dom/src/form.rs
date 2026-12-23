@@ -477,6 +477,8 @@ pub struct Forms {
     options: BTreeMap<NodeId, (NodeId, usize)>,
     /// The bars of the document, which are drawn like controls and are none.
     bars: Vec<Control>,
+    /// Elements with a meaning of a script's own that are for forms.
+    own: Vec<crate::own::Part>,
     /// The sections of the document a reader can fold.
     pub folds: Folds,
 }
@@ -809,6 +811,7 @@ impl Forms {
     pub fn read_flat(arena: &Arena, whole: &Arena, owners: &[(NodeId, NodeId)]) -> Forms {
         let mut out = Forms {
             folds: Folds::read(arena),
+            own: whole.own_parts(),
             ..Forms::default()
         };
         let owners: BTreeMap<NodeId, NodeId> = owners.iter().copied().collect();
@@ -1341,6 +1344,9 @@ impl Forms {
     /// first. `None` when it is no control or nobody checks it.
     #[must_use]
     pub fn flaws(&self, node: NodeId) -> Option<(Vec<Flaw>, String)> {
+        if let Some(own) = self.own.iter().find(|o| o.node == node) {
+            return own.flaws.clone();
+        }
         let c = self.get(node).filter(|c| c.is_checked())?;
         let own = self.own_complaint(c);
         let said = (!c.wrong.is_empty()).then(|| (Flaw::Said, c.wrong.clone()));
@@ -1358,8 +1364,11 @@ impl Forms {
             return Vec::new();
         }
         let all = self.controls.iter();
+        let own = self.own.iter().filter(|o| o.form == Some(form));
+        let own = own.filter(|o| o.flaws.as_ref().is_some_and(|f| !f.0.is_empty()));
         all.filter(|c| c.form == Some(form) && self.complaint(c).is_some())
             .map(|c| c.node)
+            .chain(own.map(|o| o.node))
             .collect()
     }
 
@@ -1378,6 +1387,12 @@ impl Forms {
                 disabled: Some(o.disabled),
                 checked: o.selected,
                 default: o.default,
+                ..Traits::default()
+            });
+        }
+        if let Some(own) = self.own.iter().find(|o| o.node == node) {
+            return Some(Traits {
+                valid: own.flaws.as_ref().map(|f| f.0.is_empty()),
                 ..Traits::default()
             });
         }
@@ -1412,6 +1427,7 @@ impl Forms {
             .chain(&self.sets)
             .chain(self.options.keys())
             .copied()
+            .chain(self.own.iter().map(|o| o.node))
     }
 
     /// The names and values a form sends when `button` sends it (HTML "constructing the
@@ -1457,6 +1473,8 @@ impl Forms {
                 _ => add(&c.value),
             }
         }
+        let own = self.own.iter().filter(|o| o.form == Some(form));
+        out.extend(own.flat_map(|o| o.entries.iter().cloned()));
         out
     }
 

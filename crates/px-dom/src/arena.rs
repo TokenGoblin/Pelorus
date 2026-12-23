@@ -211,6 +211,8 @@ pub struct Arena {
     pub(crate) shadows: crate::shadow::Shadows,
     /// See [`crate::top`].
     pub(crate) top: Vec<(NodeId, crate::top::Top)>,
+    /// See [`crate::own`].
+    pub(crate) own: std::collections::BTreeMap<NodeId, crate::own::Own>,
 }
 
 #[derive(Clone)]
@@ -237,6 +239,7 @@ impl Arena {
             recording_snapshots: false,
             shadows: crate::shadow::Shadows::default(),
             top: Vec::new(),
+            own: std::collections::BTreeMap::new(),
         };
         if let Ok(id) = arena.create(NodeData::Document) {
             arena.document = id;
@@ -613,6 +616,7 @@ impl Arena {
                 stack.push(*contents);
             }
             stack.extend(self.shadows.forget(current));
+            self.own.remove(&current);
 
             if self.free_slot(current) {
                 freed += 1;
