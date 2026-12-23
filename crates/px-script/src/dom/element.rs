@@ -242,7 +242,7 @@ impl Page {
     }
 
     /// The attribute of an element as an object, the same one every time.
-    fn attr_of(&mut self, id: NodeId, name: QualName) -> H<Attr> {
+    pub(super) fn attr_of(&mut self, id: NodeId, name: QualName) -> H<Attr> {
         let slot = (id, px_dom::qualified(&name));
         if let Some(k) = self.attrs.get(&slot).copied()
             && self.things.get(k).is_some()

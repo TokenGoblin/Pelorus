@@ -52,6 +52,7 @@ mod url;
 mod walk;
 mod window;
 mod xhr;
+mod xpath;
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -1279,6 +1280,52 @@ impl ScriptHost for Page {
     ) -> JsResult<()> {
         let root = root_of(ctx, page, this)?;
         sheets::set_adopted(ctx, page, root, &value)
+    }
+
+    fn xpathevaluator_createexpression(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        _: H<host::XPathEvaluator>,
+        expression: String,
+        resolver: JsValue,
+    ) -> JsResult<H<host::XPathExpression>> {
+        xpath::create(ctx, page, &expression, &resolver)
+    }
+
+    fn xpathevaluator_evaluate(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        _: H<host::XPathEvaluator>,
+        expression: String,
+        node: H<host::Node>,
+        resolver: JsValue,
+        kind: u16,
+        _: JsValue,
+    ) -> JsResult<H<host::XPathResult>> {
+        xpath::evaluate(ctx, page, &expression, (node, kind), &resolver)
+    }
+
+    fn document_createexpression(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        _: H<host::Document>,
+        expression: String,
+        resolver: JsValue,
+    ) -> JsResult<H<host::XPathExpression>> {
+        xpath::create(ctx, page, &expression, &resolver)
+    }
+
+    fn document_evaluate(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        _: H<host::Document>,
+        expression: String,
+        node: H<host::Node>,
+        resolver: JsValue,
+        kind: u16,
+        _: JsValue,
+    ) -> JsResult<H<host::XPathResult>> {
+        xpath::evaluate(ctx, page, &expression, (node, kind), &resolver)
     }
 
     fn customelementregistry_get(

@@ -98,6 +98,8 @@ Changed:
   * CSSStyleDeclaration has a named getter and setter in the place of an attribute
     for each CSS property.
   * Window's named getter answers with an element or a collection.
+  * What resolves the prefixes of an XPath expression is `any`: the engine layer asks
+    it.
   * `adoptedStyleSheets` is `any`: the engine layer makes the observable array.
   * `CSSStyleProperties` is CSSStyleDeclaration, and CSSImportRule has no
     `styleSheet`.

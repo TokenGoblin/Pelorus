@@ -44,6 +44,7 @@ mod sink;
 mod snapshot;
 mod text;
 mod write;
+pub mod xpath;
 
 pub use arena::{Arena, MAX_DEPTH, TreeError};
 pub use handle::{NodeId, OpaqueNodeId};

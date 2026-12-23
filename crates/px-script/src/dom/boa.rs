@@ -1626,6 +1626,9 @@ pub static INTERFACES: &[Interface] = &[
     Interface { name: "URL", chain: &["URL"] },
     Interface { name: "URLSearchParams", chain: &["URLSearchParams"] },
     Interface { name: "XMLSerializer", chain: &["XMLSerializer"] },
+    Interface { name: "XPathEvaluator", chain: &["XPathEvaluator"] },
+    Interface { name: "XPathExpression", chain: &["XPathExpression"] },
+    Interface { name: "XPathResult", chain: &["XPathResult"] },
     Interface { name: "AbortSignal", chain: &["AbortSignal", "EventTarget"] },
     Interface { name: "BeforeUnloadEvent", chain: &["BeforeUnloadEvent", "Event"] },
     Interface { name: "CSSFontFaceRule", chain: &["CSSFontFaceRule", "CSSRule"] },
@@ -1769,7 +1772,7 @@ pub static UNSUPPORTED: &[&str] = &[
 
 /// Everything the glue needs from the embedder: all the host traits, what
 /// runs script, and the questions a handle cannot answer for itself.
-pub trait ScriptHost: AbortControllerHost + AbstractRangeHost + BlobHost + CSSHost + CSSRuleHost + CSSRuleListHost + CSSStyleDeclarationHost + CryptoHost + CustomElementRegistryHost + DOMImplementationHost + DOMParserHost + DOMRectListHost + DOMRectReadOnlyHost + DOMStringMapHost + DOMTokenListHost + EventHost + EventTargetHost + FormDataHost + HTMLCollectionHost + HeadersHost + HistoryHost + IdleDeadlineHost + IntersectionObserverHost + IntersectionObserverEntryHost + LocationHost + MediaListHost + MessageChannelHost + MutationObserverHost + MutationRecordHost + NamedNodeMapHost + NavigatorHost + NodeIteratorHost + NodeListHost + RequestHost + ResizeObserverHost + ResizeObserverEntryHost + ResizeObserverSizeHost + ResponseHost + ScreenHost + StorageHost + StyleSheetHost + StyleSheetListHost + TextDecoderHost + TextEncoderHost + TreeWalkerHost + URLHost + URLSearchParamsHost + XMLSerializerHost + AbortSignalHost + BeforeUnloadEventHost + CSSFontFaceRuleHost + CSSGroupingRuleHost + CSSImportRuleHost + CSSKeyframeRuleHost + CSSKeyframesRuleHost + CSSNamespaceRuleHost + CSSNestedDeclarationsHost + CSSStyleSheetHost + CustomEventHost + DOMRectHost + ErrorEventHost + FileHost + FileReaderHost + HTMLFormControlsCollectionHost + HTMLOptionsCollectionHost + HashChangeEventHost + MediaQueryListHost + MediaQueryListEventHost + MessageEventHost + MessagePortHost + NodeHost + NodeRangeHost + PageTransitionEventHost + PopStateEventHost + ProgressEventHost + PromiseRejectionEventHost + RadioNodeListHost + StorageEventHost + SubmitEventHost + UIEventHost + WindowHost + XMLHttpRequestEventTargetHost + AttrHost + CSSConditionRuleHost + CSSLayerBlockRuleHost + CSSStartingStyleRuleHost + CSSStyleRuleHost + CharacterDataHost + CompositionEventHost + DocumentHost + DocumentFragmentHost + DocumentTypeHost + ElementHost + FocusEventHost + InputEventHost + KeyboardEventHost + MouseEventHost + RangeHost + XMLHttpRequestHost + XMLHttpRequestUploadHost + CSSContainerRuleHost + CSSMediaRuleHost + CSSSupportsRuleHost + CommentHost + HTMLElementHost + MathMLElementHost + PointerEventHost + ProcessingInstructionHost + SVGElementHost + ShadowRootHost + TextHost + WheelEventHost + XMLDocumentHost + CDATASectionHost + HTMLAnchorElementHost + HTMLAreaElementHost + HTMLBRElementHost + HTMLBaseElementHost + HTMLBodyElementHost + HTMLButtonElementHost + HTMLCanvasElementHost + HTMLDListElementHost + HTMLDataElementHost + HTMLDataListElementHost + HTMLDetailsElementHost + HTMLDialogElementHost + HTMLDirectoryElementHost + HTMLDivElementHost + HTMLEmbedElementHost + HTMLFieldSetElementHost + HTMLFontElementHost + HTMLFormElementHost + HTMLHRElementHost + HTMLHeadElementHost + HTMLHeadingElementHost + HTMLHtmlElementHost + HTMLIFrameElementHost + HTMLImageElementHost + HTMLInputElementHost + HTMLLIElementHost + HTMLLabelElementHost + HTMLLegendElementHost + HTMLLinkElementHost + HTMLMapElementHost + HTMLMediaElementHost + HTMLMenuElementHost + HTMLMetaElementHost + HTMLMeterElementHost + HTMLModElementHost + HTMLOListElementHost + HTMLObjectElementHost + HTMLOptGroupElementHost + HTMLOptionElementHost + HTMLOutputElementHost + HTMLParagraphElementHost + HTMLParamElementHost + HTMLPictureElementHost + HTMLPreElementHost + HTMLProgressElementHost + HTMLQuoteElementHost + HTMLScriptElementHost + HTMLSelectElementHost + HTMLSlotElementHost + HTMLSourceElementHost + HTMLSpanElementHost + HTMLStyleElementHost + HTMLTableCaptionElementHost + HTMLTableCellElementHost + HTMLTableColElementHost + HTMLTableElementHost + HTMLTableRowElementHost + HTMLTableSectionElementHost + HTMLTemplateElementHost + HTMLTextAreaElementHost + HTMLTimeElementHost + HTMLTitleElementHost + HTMLUListElementHost + HTMLUnknownElementHost + HTMLAudioElementHost + HTMLVideoElementHost + AudioHost + ImageHost + OptionHost + Sized + 'static {
+pub trait ScriptHost: AbortControllerHost + AbstractRangeHost + BlobHost + CSSHost + CSSRuleHost + CSSRuleListHost + CSSStyleDeclarationHost + CryptoHost + CustomElementRegistryHost + DOMImplementationHost + DOMParserHost + DOMRectListHost + DOMRectReadOnlyHost + DOMStringMapHost + DOMTokenListHost + EventHost + EventTargetHost + FormDataHost + HTMLCollectionHost + HeadersHost + HistoryHost + IdleDeadlineHost + IntersectionObserverHost + IntersectionObserverEntryHost + LocationHost + MediaListHost + MessageChannelHost + MutationObserverHost + MutationRecordHost + NamedNodeMapHost + NavigatorHost + NodeIteratorHost + NodeListHost + RequestHost + ResizeObserverHost + ResizeObserverEntryHost + ResizeObserverSizeHost + ResponseHost + ScreenHost + StorageHost + StyleSheetHost + StyleSheetListHost + TextDecoderHost + TextEncoderHost + TreeWalkerHost + URLHost + URLSearchParamsHost + XMLSerializerHost + XPathEvaluatorHost + XPathExpressionHost + XPathResultHost + AbortSignalHost + BeforeUnloadEventHost + CSSFontFaceRuleHost + CSSGroupingRuleHost + CSSImportRuleHost + CSSKeyframeRuleHost + CSSKeyframesRuleHost + CSSNamespaceRuleHost + CSSNestedDeclarationsHost + CSSStyleSheetHost + CustomEventHost + DOMRectHost + ErrorEventHost + FileHost + FileReaderHost + HTMLFormControlsCollectionHost + HTMLOptionsCollectionHost + HashChangeEventHost + MediaQueryListHost + MediaQueryListEventHost + MessageEventHost + MessagePortHost + NodeHost + NodeRangeHost + PageTransitionEventHost + PopStateEventHost + ProgressEventHost + PromiseRejectionEventHost + RadioNodeListHost + StorageEventHost + SubmitEventHost + UIEventHost + WindowHost + XMLHttpRequestEventTargetHost + AttrHost + CSSConditionRuleHost + CSSLayerBlockRuleHost + CSSStartingStyleRuleHost + CSSStyleRuleHost + CharacterDataHost + CompositionEventHost + DocumentHost + DocumentFragmentHost + DocumentTypeHost + ElementHost + FocusEventHost + InputEventHost + KeyboardEventHost + MouseEventHost + RangeHost + XMLHttpRequestHost + XMLHttpRequestUploadHost + CSSContainerRuleHost + CSSMediaRuleHost + CSSSupportsRuleHost + CommentHost + HTMLElementHost + MathMLElementHost + PointerEventHost + ProcessingInstructionHost + SVGElementHost + ShadowRootHost + TextHost + WheelEventHost + XMLDocumentHost + CDATASectionHost + HTMLAnchorElementHost + HTMLAreaElementHost + HTMLBRElementHost + HTMLBaseElementHost + HTMLBodyElementHost + HTMLButtonElementHost + HTMLCanvasElementHost + HTMLDListElementHost + HTMLDataElementHost + HTMLDataListElementHost + HTMLDetailsElementHost + HTMLDialogElementHost + HTMLDirectoryElementHost + HTMLDivElementHost + HTMLEmbedElementHost + HTMLFieldSetElementHost + HTMLFontElementHost + HTMLFormElementHost + HTMLHRElementHost + HTMLHeadElementHost + HTMLHeadingElementHost + HTMLHtmlElementHost + HTMLIFrameElementHost + HTMLImageElementHost + HTMLInputElementHost + HTMLLIElementHost + HTMLLabelElementHost + HTMLLegendElementHost + HTMLLinkElementHost + HTMLMapElementHost + HTMLMediaElementHost + HTMLMenuElementHost + HTMLMetaElementHost + HTMLMeterElementHost + HTMLModElementHost + HTMLOListElementHost + HTMLObjectElementHost + HTMLOptGroupElementHost + HTMLOptionElementHost + HTMLOutputElementHost + HTMLParagraphElementHost + HTMLParamElementHost + HTMLPictureElementHost + HTMLPreElementHost + HTMLProgressElementHost + HTMLQuoteElementHost + HTMLScriptElementHost + HTMLSelectElementHost + HTMLSlotElementHost + HTMLSourceElementHost + HTMLSpanElementHost + HTMLStyleElementHost + HTMLTableCaptionElementHost + HTMLTableCellElementHost + HTMLTableColElementHost + HTMLTableElementHost + HTMLTableRowElementHost + HTMLTableSectionElementHost + HTMLTemplateElementHost + HTMLTextAreaElementHost + HTMLTimeElementHost + HTMLTitleElementHost + HTMLUListElementHost + HTMLUnknownElementHost + HTMLAudioElementHost + HTMLVideoElementHost + AudioHost + ImageHost + OptionHost + Sized + 'static {
     /// The most derived interface of the object `index`/`generation`, when it
     /// is more specific than the static type of the place it was returned
     /// from (a `Node` that is an `Element`). It must name `static_interface`
@@ -1873,6 +1876,8 @@ pub trait ScriptHost: AbortControllerHost + AbstractRangeHost + BlobHost + CSSHo
     fn treewalker_nextsibling(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<TreeWalker>) -> JsResult<::std::option::Option<rt::Handle<Node>>>;
     fn treewalker_previousnode(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<TreeWalker>) -> JsResult<::std::option::Option<rt::Handle<Node>>>;
     fn treewalker_nextnode(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<TreeWalker>) -> JsResult<::std::option::Option<rt::Handle<Node>>>;
+    fn xpathevaluator_createexpression(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<XPathEvaluator>, expression: DOMString, resolver: JsValue) -> JsResult<rt::Handle<XPathExpression>>;
+    fn xpathevaluator_evaluate(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<XPathEvaluator>, expression: DOMString, context_node: rt::Handle<Node>, resolver: JsValue, r#type: u16, result: JsValue) -> JsResult<rt::Handle<XPathResult>>;
     fn abortsignal_abort(ctx: &mut Context, host: &Rc<RefCell<Self>>, reason: JsValue) -> JsResult<rt::Handle<AbortSignal>>;
     fn abortsignal_timeout(ctx: &mut Context, host: &Rc<RefCell<Self>>, milliseconds: u64) -> JsResult<rt::Handle<AbortSignal>>;
     fn abortsignal_throwifaborted(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<AbortSignal>) -> JsResult<()>;
@@ -1897,6 +1902,8 @@ pub trait ScriptHost: AbortControllerHost + AbstractRangeHost + BlobHost + CSSHo
     fn window_fetch(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<Window>, input: RequestOrUsvString, init: RequestInit) -> JsResult<JsValue>;
     fn document_get_adoptedstylesheets(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<Document>) -> JsResult<JsValue>;
     fn document_set_adoptedstylesheets(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<Document>, value: JsValue) -> JsResult<()>;
+    fn document_createexpression(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<Document>, expression: DOMString, resolver: JsValue) -> JsResult<rt::Handle<XPathExpression>>;
+    fn document_evaluate(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<Document>, expression: DOMString, context_node: rt::Handle<Node>, resolver: JsValue, r#type: u16, result: JsValue) -> JsResult<rt::Handle<XPathResult>>;
     fn xmlhttprequest_get_response(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<XMLHttpRequest>) -> JsResult<JsValue>;
     fn xmlhttprequest_open(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<XMLHttpRequest>, method: ByteString, url: USVString) -> JsResult<()>;
     fn xmlhttprequest_open_1(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<XMLHttpRequest>, method: ByteString, url: USVString, r#async: bool, username: ::std::option::Option<USVString>, password: ::std::option::Option<USVString>) -> JsResult<()>;
@@ -5810,6 +5817,125 @@ fn xmlserializer_serializetostring<H: ScriptHost>(this: &JsValue, args: &[JsValu
     settle::<H>(ctx)?;
     Ok(r)
 }
+fn xpathevaluator_construct<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    must_be_new(this)?;
+    let r = with_host::<H, _>(ctx, |h| <H as XPathEvaluatorHost>::construct(h))?;
+    let r = wrap::<H, _>(ctx, XPathEvaluator::NAME, r)?;
+    subclass(ctx, this, &r)?;
+    Ok(r)
+}
+fn xpathevaluator_creatensresolver<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, XPathEvaluator>(ctx, this, XPathEvaluator::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; arg_handle::<H, Node>(ctx, v, Node::NAME)? };
+    let r = with_host::<H, _>(ctx, |h| <H as XPathEvaluatorHost>::create_ns_resolver(h, this, a0))?;
+    let r = wrap::<H, _>(ctx, Node::NAME, r)?;
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn xpathevaluator_createexpression<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, XPathEvaluator>(ctx, this, XPathEvaluator::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_string(v, ctx, false)? };
+    let a1 = args.get(1).cloned().unwrap_or_default();
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::xpathevaluator_createexpression(ctx, &host, this, a0, a1)?;
+    let r = wrap::<H, _>(ctx, XPathExpression::NAME, r)?;
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn xpathevaluator_evaluate<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 2 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, XPathEvaluator>(ctx, this, XPathEvaluator::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_string(v, ctx, false)? };
+    let a1 = { let v = args.get(1).cloned().unwrap_or_default(); let v = &v; arg_handle::<H, Node>(ctx, v, Node::NAME)? };
+    let a2 = args.get(2).cloned().unwrap_or_default();
+    let a3 = match args.get(3) { Some(v) if !v.is_undefined() => conv_int(v, ctx, 16, false, ConvMode::Wrap)? as u16, _ => 0 };
+    let a4 = args.get(4).cloned().unwrap_or_default();
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::xpathevaluator_evaluate(ctx, &host, this, a0, a1, a2, a3, a4)?;
+    let r = wrap::<H, _>(ctx, XPathResult::NAME, r)?;
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn xpathexpression_evaluate<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, XPathExpression>(ctx, this, XPathExpression::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; arg_handle::<H, Node>(ctx, v, Node::NAME)? };
+    let a1 = match args.get(1) { Some(v) if !v.is_undefined() => conv_int(v, ctx, 16, false, ConvMode::Wrap)? as u16, _ => 0 };
+    let a2 = match args.get(2) { Some(v) if !v.is_undefined() => if v.is_null_or_undefined() { None } else { Some(arg_handle::<H, XPathResult>(ctx, v, XPathResult::NAME)?) }, _ => ::std::option::Option::None };
+    let r = with_host::<H, _>(ctx, |h| <H as XPathExpressionHost>::evaluate(h, this, a0, a1, a2))?;
+    let r = wrap::<H, _>(ctx, XPathResult::NAME, r)?;
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn xpathresult_get_resulttype<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, XPathResult>(ctx, this, XPathResult::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as XPathResultHost>::result_type(h, this))?;
+    let r = JsValue::from(r as f64);
+    Ok(r)
+}
+fn xpathresult_get_numbervalue<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, XPathResult>(ctx, this, XPathResult::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as XPathResultHost>::number_value(h, this))?;
+    let r = JsValue::from(r as f64);
+    Ok(r)
+}
+fn xpathresult_get_stringvalue<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, XPathResult>(ctx, this, XPathResult::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as XPathResultHost>::string_value(h, this))?;
+    let r = JsValue::from(JsString::from(r.as_str()));
+    Ok(r)
+}
+fn xpathresult_get_booleanvalue<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, XPathResult>(ctx, this, XPathResult::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as XPathResultHost>::boolean_value(h, this))?;
+    let r = JsValue::from(r);
+    Ok(r)
+}
+fn xpathresult_get_singlenodevalue<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, XPathResult>(ctx, this, XPathResult::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as XPathResultHost>::single_node_value(h, this))?;
+    let r = match r { None => JsValue::null(), Some(x0) => wrap::<H, _>(ctx, Node::NAME, x0)? };
+    Ok(r)
+}
+fn xpathresult_get_invaliditeratorstate<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, XPathResult>(ctx, this, XPathResult::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as XPathResultHost>::invalid_iterator_state(h, this))?;
+    let r = JsValue::from(r);
+    Ok(r)
+}
+fn xpathresult_get_snapshotlength<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, XPathResult>(ctx, this, XPathResult::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as XPathResultHost>::snapshot_length(h, this))?;
+    let r = JsValue::from(r as f64);
+    Ok(r)
+}
+fn xpathresult_iteratenext<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, XPathResult>(ctx, this, XPathResult::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as XPathResultHost>::iterate_next(h, this))?;
+    let r = match r { None => JsValue::null(), Some(x0) => wrap::<H, _>(ctx, Node::NAME, x0)? };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn xpathresult_snapshotitem<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, XPathResult>(ctx, this, XPathResult::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_int(v, ctx, 32, false, ConvMode::Wrap)? as u32 };
+    let r = with_host::<H, _>(ctx, |h| <H as XPathResultHost>::snapshot_item(h, this, a0))?;
+    let r = match r { None => JsValue::null(), Some(x0) => wrap::<H, _>(ctx, Node::NAME, x0)? };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
 fn abortsignal_get_aborted<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     let _ = args;
     let this = this_handle::<H, AbortSignal>(ctx, this, AbortSignal::NAME)?;
@@ -8304,6 +8430,40 @@ fn document_queryselectorall<H: ScriptHost>(this: &JsValue, args: &[JsValue], ct
     let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_string(v, ctx, false)? };
     let r = with_host::<H, _>(ctx, |h| <H as DocumentHost>::query_selector_all(h, this, a0))?;
     let r = wrap::<H, _>(ctx, NodeList::NAME, r)?;
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn document_creatensresolver<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, Document>(ctx, this, Document::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; arg_handle::<H, Node>(ctx, v, Node::NAME)? };
+    let r = with_host::<H, _>(ctx, |h| <H as DocumentHost>::create_ns_resolver(h, this, a0))?;
+    let r = wrap::<H, _>(ctx, Node::NAME, r)?;
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn document_createexpression<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, Document>(ctx, this, Document::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_string(v, ctx, false)? };
+    let a1 = args.get(1).cloned().unwrap_or_default();
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::document_createexpression(ctx, &host, this, a0, a1)?;
+    let r = wrap::<H, _>(ctx, XPathExpression::NAME, r)?;
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn document_evaluate<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 2 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, Document>(ctx, this, Document::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_string(v, ctx, false)? };
+    let a1 = { let v = args.get(1).cloned().unwrap_or_default(); let v = &v; arg_handle::<H, Node>(ctx, v, Node::NAME)? };
+    let a2 = args.get(2).cloned().unwrap_or_default();
+    let a3 = match args.get(3) { Some(v) if !v.is_undefined() => conv_int(v, ctx, 16, false, ConvMode::Wrap)? as u16, _ => 0 };
+    let a4 = args.get(4).cloned().unwrap_or_default();
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::document_evaluate(ctx, &host, this, a0, a1, a2, a3, a4)?;
+    let r = wrap::<H, _>(ctx, XPathResult::NAME, r)?;
     settle::<H>(ctx)?;
     Ok(r)
 }
@@ -13276,6 +13436,57 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     ctors.insert(XMLSerializer::NAME, o_xmlserializer_ctor.clone());
     def_method(ctx, &o_xmlserializer, "serializeToString", xmlserializer_serializetostring::<H>, 1)?;
     ctx.register_global_property(js_string!("XMLSerializer"), o_xmlserializer_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
+    // XPathEvaluator
+    let o_xpathevaluator = make_proto(ctx, "XPathEvaluator", None)?;
+    let o_xpathevaluator_ctor = make_constructor(ctx, "XPathEvaluator", xpathevaluator_construct::<H>, 0, &o_xpathevaluator, None)?;
+    protos.insert(XPathEvaluator::NAME, o_xpathevaluator.clone());
+    ctors.insert(XPathEvaluator::NAME, o_xpathevaluator_ctor.clone());
+    def_method(ctx, &o_xpathevaluator, "createNSResolver", xpathevaluator_creatensresolver::<H>, 1)?;
+    def_method(ctx, &o_xpathevaluator, "createExpression", xpathevaluator_createexpression::<H>, 1)?;
+    def_method(ctx, &o_xpathevaluator, "evaluate", xpathevaluator_evaluate::<H>, 2)?;
+    ctx.register_global_property(js_string!("XPathEvaluator"), o_xpathevaluator_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
+    // XPathExpression
+    let o_xpathexpression = make_proto(ctx, "XPathExpression", None)?;
+    let o_xpathexpression_ctor = make_constructor(ctx, "XPathExpression", illegal_constructor, 0, &o_xpathexpression, None)?;
+    protos.insert(XPathExpression::NAME, o_xpathexpression.clone());
+    ctors.insert(XPathExpression::NAME, o_xpathexpression_ctor.clone());
+    def_method(ctx, &o_xpathexpression, "evaluate", xpathexpression_evaluate::<H>, 1)?;
+    ctx.register_global_property(js_string!("XPathExpression"), o_xpathexpression_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
+    // XPathResult
+    let o_xpathresult = make_proto(ctx, "XPathResult", None)?;
+    let o_xpathresult_ctor = make_constructor(ctx, "XPathResult", illegal_constructor, 0, &o_xpathresult, None)?;
+    protos.insert(XPathResult::NAME, o_xpathresult.clone());
+    ctors.insert(XPathResult::NAME, o_xpathresult_ctor.clone());
+    def_const(ctx, &o_xpathresult_ctor, "ANY_TYPE", JsValue::from(0_f64))?;
+    def_const(ctx, &o_xpathresult, "ANY_TYPE", JsValue::from(0_f64))?;
+    def_const(ctx, &o_xpathresult_ctor, "NUMBER_TYPE", JsValue::from(1_f64))?;
+    def_const(ctx, &o_xpathresult, "NUMBER_TYPE", JsValue::from(1_f64))?;
+    def_const(ctx, &o_xpathresult_ctor, "STRING_TYPE", JsValue::from(2_f64))?;
+    def_const(ctx, &o_xpathresult, "STRING_TYPE", JsValue::from(2_f64))?;
+    def_const(ctx, &o_xpathresult_ctor, "BOOLEAN_TYPE", JsValue::from(3_f64))?;
+    def_const(ctx, &o_xpathresult, "BOOLEAN_TYPE", JsValue::from(3_f64))?;
+    def_const(ctx, &o_xpathresult_ctor, "UNORDERED_NODE_ITERATOR_TYPE", JsValue::from(4_f64))?;
+    def_const(ctx, &o_xpathresult, "UNORDERED_NODE_ITERATOR_TYPE", JsValue::from(4_f64))?;
+    def_const(ctx, &o_xpathresult_ctor, "ORDERED_NODE_ITERATOR_TYPE", JsValue::from(5_f64))?;
+    def_const(ctx, &o_xpathresult, "ORDERED_NODE_ITERATOR_TYPE", JsValue::from(5_f64))?;
+    def_const(ctx, &o_xpathresult_ctor, "UNORDERED_NODE_SNAPSHOT_TYPE", JsValue::from(6_f64))?;
+    def_const(ctx, &o_xpathresult, "UNORDERED_NODE_SNAPSHOT_TYPE", JsValue::from(6_f64))?;
+    def_const(ctx, &o_xpathresult_ctor, "ORDERED_NODE_SNAPSHOT_TYPE", JsValue::from(7_f64))?;
+    def_const(ctx, &o_xpathresult, "ORDERED_NODE_SNAPSHOT_TYPE", JsValue::from(7_f64))?;
+    def_const(ctx, &o_xpathresult_ctor, "ANY_UNORDERED_NODE_TYPE", JsValue::from(8_f64))?;
+    def_const(ctx, &o_xpathresult, "ANY_UNORDERED_NODE_TYPE", JsValue::from(8_f64))?;
+    def_const(ctx, &o_xpathresult_ctor, "FIRST_ORDERED_NODE_TYPE", JsValue::from(9_f64))?;
+    def_const(ctx, &o_xpathresult, "FIRST_ORDERED_NODE_TYPE", JsValue::from(9_f64))?;
+    def_accessor(ctx, &o_xpathresult, "resultType", Some(native(xpathresult_get_resulttype::<H>)), None)?;
+    def_accessor(ctx, &o_xpathresult, "numberValue", Some(native(xpathresult_get_numbervalue::<H>)), None)?;
+    def_accessor(ctx, &o_xpathresult, "stringValue", Some(native(xpathresult_get_stringvalue::<H>)), None)?;
+    def_accessor(ctx, &o_xpathresult, "booleanValue", Some(native(xpathresult_get_booleanvalue::<H>)), None)?;
+    def_accessor(ctx, &o_xpathresult, "singleNodeValue", Some(native(xpathresult_get_singlenodevalue::<H>)), None)?;
+    def_accessor(ctx, &o_xpathresult, "invalidIteratorState", Some(native(xpathresult_get_invaliditeratorstate::<H>)), None)?;
+    def_accessor(ctx, &o_xpathresult, "snapshotLength", Some(native(xpathresult_get_snapshotlength::<H>)), None)?;
+    def_method(ctx, &o_xpathresult, "iterateNext", xpathresult_iteratenext::<H>, 0)?;
+    def_method(ctx, &o_xpathresult, "snapshotItem", xpathresult_snapshotitem::<H>, 1)?;
+    ctx.register_global_property(js_string!("XPathResult"), o_xpathresult_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
     // AbortSignal
     let o_abortsignal = make_proto(ctx, "AbortSignal", protos.get("EventTarget").cloned())?;
     let o_abortsignal_ctor = make_constructor(ctx, "AbortSignal", illegal_constructor, 0, &o_abortsignal, ctors.get("EventTarget").cloned())?;
@@ -14075,6 +14286,9 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     def_method(ctx, &o_document, "replaceChildren", document_replacechildren::<H>, 0)?;
     def_method(ctx, &o_document, "querySelector", document_queryselector::<H>, 1)?;
     def_method(ctx, &o_document, "querySelectorAll", document_queryselectorall::<H>, 1)?;
+    def_method(ctx, &o_document, "createNSResolver", document_creatensresolver::<H>, 1)?;
+    def_method(ctx, &o_document, "createExpression", document_createexpression::<H>, 1)?;
+    def_method(ctx, &o_document, "evaluate", document_evaluate::<H>, 2)?;
     def_unscopables(ctx, &o_document, &["append", "prepend", "replaceChildren"])?;
     ctx.register_global_property(js_string!("Document"), o_document_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
     // DocumentFragment

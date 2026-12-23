@@ -724,3 +724,38 @@ fn a_page_that_is_gone_leaves_nothing() {
         p.run("x.self = x; x.f = () => x; document.body.append(x)");
     }
 }
+
+#[test]
+fn a_page_is_searched_with_xpath() {
+    let html = "<div id=a class=x><p id=p>One</p><p id=q>Two</p></div>";
+    let check = |js: &str, expected: &str| assert_eq!(Page::new(html).run(js), expected, "{js}");
+    check(
+        "let r = document.evaluate('//p', document, null, XPathResult.ANY_TYPE, null), s = [r.resultType], n; while (n = r.iterateNext()) s.push(n.id); s.join()",
+        "4,p,q",
+    );
+    check(
+        "let f = (e, t, at = document) => document.evaluate(e, at, null, t); \
+         [f('count(//p)', 0).numberValue, f('//p', 2).stringValue, f('//i', 3).booleanValue, f('//p[2]', 9).singleNodeValue.id, f('p', 7, a).snapshotLength, \
+          f('p', 7, a).snapshotItem(1).id, f('p', 7, a).snapshotItem(2), f('//div/@class', 9).singleNodeValue.value, f('..', 9, a.getAttributeNode('class')).singleNodeValue.id, \
+          f('//p', 9).resultType].join()",
+        "2,One,false,q,2,q,,x,a,9",
+    );
+    check(
+        "let e = new XPathEvaluator().createExpression('.//s:p', p => p == 's' ? 'http://www.w3.org/1999/xhtml' : null); e.evaluate(a, 9).singleNodeValue.id",
+        "p",
+    );
+    let fails = |js: &str, name: &str| {
+        check(
+            &format!("try {{ {js}; 'fine' }} catch (e) {{ e.name }}"),
+            name,
+        );
+    };
+    fails("document.evaluate('//[', document)", "SyntaxError");
+    fails("document.evaluate('//x:p', document)", "NamespaceError");
+    fails("document.evaluate('1', document, null, 7)", "TypeError");
+    fails("document.evaluate('1', document).stringValue", "TypeError");
+    fails(
+        "let r = document.evaluate('//p', document); r.iterateNext(); a.append('x'); r.iterateNext()",
+        "InvalidStateError",
+    );
+}

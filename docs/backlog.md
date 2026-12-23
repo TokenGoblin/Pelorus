@@ -1937,7 +1937,7 @@ ones that sites miss most first:
 - Modules (`px_script::dom::modules`): `import()` in a script with a nonce does not carry
   that nonce, so a policy with a nonce and without `strict-dynamic` refuses it. There are
   no modules of CSS, and `<link rel=modulepreload>` asks for nothing.
-- `XPathEvaluator` and `document.evaluate` are not there. htmx needs them to start.
+- XPath (`px_dom::xpath`): the namespace axis has nothing on it.
 - **The whole page is laid out and styled again** whenever anything asks after a change.
   Step 13.
 - **There is no switch for scripts,** for one site or for all.

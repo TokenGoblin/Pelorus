@@ -2874,6 +2874,8 @@ pub trait DocumentHost: NodeHost {
     fn query_selector(&mut self, this: rt::Handle<Document>, selectors: DOMString) -> rt::HostResult<::std::option::Option<rt::Handle<Element>>>;
     /// Operation. [NewObject]: returns a fresh object.
     fn query_selector_all(&mut self, this: rt::Handle<Document>, selectors: DOMString) -> rt::HostResult<rt::Handle<NodeList>>;
+    /// Operation.
+    fn create_ns_resolver(&mut self, this: rt::Handle<Document>, node_resolver: rt::Handle<Node>) -> rt::HostResult<rt::Handle<Node>>;
 }
 
 /// Interface `XMLDocument`, exposed in Window.
@@ -3567,6 +3569,76 @@ pub trait DOMTokenListHost {
     fn supports(&mut self, this: rt::Handle<DOMTokenList>, token: DOMString) -> rt::HostResult<bool>;
     /// `iterable`: entry at `index`, `None` past the end.
     fn iterable_entry(&mut self, this: rt::Handle<DOMTokenList>, index: u32) -> rt::HostResult<::std::option::Option<DOMString>>;
+}
+
+/// Interface `XPathResult`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum XPathResult {}
+impl XPathResult {
+    pub const NAME: &'static str = "XPathResult";
+    pub const ANY_TYPE: u16 = 0;
+    pub const NUMBER_TYPE: u16 = 1;
+    pub const STRING_TYPE: u16 = 2;
+    pub const BOOLEAN_TYPE: u16 = 3;
+    pub const UNORDERED_NODE_ITERATOR_TYPE: u16 = 4;
+    pub const ORDERED_NODE_ITERATOR_TYPE: u16 = 5;
+    pub const UNORDERED_NODE_SNAPSHOT_TYPE: u16 = 6;
+    pub const ORDERED_NODE_SNAPSHOT_TYPE: u16 = 7;
+    pub const ANY_UNORDERED_NODE_TYPE: u16 = 8;
+    pub const FIRST_ORDERED_NODE_TYPE: u16 = 9;
+}
+
+/// What the host implements for `XPathResult`.
+#[allow(non_camel_case_types)]
+pub trait XPathResultHost {
+    /// Getter for `resultType`.
+    fn result_type(&mut self, this: rt::Handle<XPathResult>) -> rt::HostResult<u16>;
+    /// Getter for `numberValue`.
+    fn number_value(&mut self, this: rt::Handle<XPathResult>) -> rt::HostResult<f64>;
+    /// Getter for `stringValue`.
+    fn string_value(&mut self, this: rt::Handle<XPathResult>) -> rt::HostResult<DOMString>;
+    /// Getter for `booleanValue`.
+    fn boolean_value(&mut self, this: rt::Handle<XPathResult>) -> rt::HostResult<bool>;
+    /// Getter for `singleNodeValue`.
+    fn single_node_value(&mut self, this: rt::Handle<XPathResult>) -> rt::HostResult<::std::option::Option<rt::Handle<Node>>>;
+    /// Getter for `invalidIteratorState`.
+    fn invalid_iterator_state(&mut self, this: rt::Handle<XPathResult>) -> rt::HostResult<bool>;
+    /// Getter for `snapshotLength`.
+    fn snapshot_length(&mut self, this: rt::Handle<XPathResult>) -> rt::HostResult<u32>;
+    /// Operation.
+    fn iterate_next(&mut self, this: rt::Handle<XPathResult>) -> rt::HostResult<::std::option::Option<rt::Handle<Node>>>;
+    /// Operation.
+    fn snapshot_item(&mut self, this: rt::Handle<XPathResult>, index: u32) -> rt::HostResult<::std::option::Option<rt::Handle<Node>>>;
+}
+
+/// Interface `XPathExpression`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum XPathExpression {}
+impl XPathExpression {
+    pub const NAME: &'static str = "XPathExpression";
+}
+
+/// What the host implements for `XPathExpression`.
+#[allow(non_camel_case_types)]
+pub trait XPathExpressionHost {
+    /// Operation.
+    fn evaluate(&mut self, this: rt::Handle<XPathExpression>, context_node: rt::Handle<Node>, r#type: u16, result: ::std::option::Option<rt::Handle<XPathResult>>) -> rt::HostResult<rt::Handle<XPathResult>>;
+}
+
+/// Interface `XPathEvaluator`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum XPathEvaluator {}
+impl XPathEvaluator {
+    pub const NAME: &'static str = "XPathEvaluator";
+}
+
+/// What the host implements for `XPathEvaluator`.
+#[allow(non_camel_case_types)]
+pub trait XPathEvaluatorHost {
+    /// Constructor.
+    fn construct(&mut self) -> rt::HostResult<rt::Handle<XPathEvaluator>>;
+    /// Operation.
+    fn create_ns_resolver(&mut self, this: rt::Handle<XPathEvaluator>, node_resolver: rt::Handle<Node>) -> rt::HostResult<rt::Handle<Node>>;
 }
 
 /// Interface `TextDecoder`, exposed everywhere.

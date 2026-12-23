@@ -74,6 +74,10 @@ pub(crate) enum Thing {
     Media(String),
     /// A stylesheet or a part of one.
     Css(super::sheets::Part),
+    /// `XPathEvaluator`, an expression it read, and an answer.
+    Evaluator,
+    Expression(std::rc::Rc<px_dom::xpath::Expression>),
+    Answer(Box<super::xpath::Answer>),
     /// `getComputedStyle`.
     Computed(NodeId),
     Headers(super::headers::Shared),
