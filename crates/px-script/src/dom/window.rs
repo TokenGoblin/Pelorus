@@ -468,7 +468,8 @@ impl host::IdleDeadlineHost for Page {
 
     fn time_remaining(&mut self, this: H<host::IdleDeadline>) -> R<f64> {
         match self.things.get(key(this)) {
-            Some(Thing::Idle(until)) => Ok((until - (self.now_ms)()).max(0.0)),
+            // Times since 1970 are not exact to the last bit.
+            Some(Thing::Idle(until)) => Ok((until - (self.now_ms)()).clamp(0.0, IDLE)),
             _ => Err(rt::HostError::Stale),
         }
     }
