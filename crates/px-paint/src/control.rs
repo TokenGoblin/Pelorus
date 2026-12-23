@@ -388,7 +388,7 @@ pub fn draw(list: &mut DisplayList, slot: &Slot, control: &Control, look: &Look)
                 ..slot.content
             };
             let y = slot.content.y + centred(slot.content.height, style.line_height);
-            label_at(list, &control.label, &style, (rect, y), ink);
+            label_at(list, &control.says(), &style, (rect, y), ink);
         }
         Kind::Bar(bar) => draw_bar(list, slot, bar),
         Kind::Checkbox | Kind::Radio | Kind::Hidden => {}

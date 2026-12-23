@@ -19,6 +19,7 @@
 //! Everything is sent as UTF-8, also on a page in another encoding.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use crate::fold::Folds;
 use crate::{Arena, Node, NodeId};
@@ -183,6 +184,11 @@ pub struct Control {
     pub value: String,
     pub checked: bool,
     pub choices: Vec<Choice>,
+    /// The files picked for it, and whether there may be several.
+    pub files: Vec<Picked>,
+    pub many: bool,
+    /// `accept`: which files it is for.
+    pub accept: String,
     /// The reader has changed it.
     pub touched: bool,
     /// It holds what the reader or a script gave it, whatever its markup says now
@@ -194,6 +200,32 @@ pub struct Control {
     first_checked: bool,
     /// Inside a `<datalist>`, which holds suggestions and sends nothing.
     aside: bool,
+}
+
+/// A file that the reader has picked for a page. What it holds is shared, not copied.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Picked {
+    /// Its name, without the folder it is in.
+    pub name: String,
+    /// Its media type, by its name; empty when nobody knows.
+    pub kind: String,
+    /// When it was changed, in milliseconds since 1970.
+    pub modified_ms: i64,
+    pub bytes: Arc<[u8]>,
+}
+
+impl core::fmt::Debug for Picked {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(f, "{} ({} bytes)", self.name, self.bytes.len())
+    }
+}
+
+/// One thing that a form sends under a name.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Sent {
+    Text(String),
+    /// A file, or nothing where none was picked.
+    File(Option<Picked>),
 }
 
 /// What can be wrong with a control (HTML "validity states").
@@ -379,6 +411,26 @@ impl Control {
         settle(self.kind, &mut self.choices);
         self.touched = false;
         self.given = false;
+        self.files.clear();
+    }
+
+    /// Hold these files, or the first of them.
+    pub fn take_files(&mut self, mut files: Vec<Picked>) {
+        if !self.many {
+            files.truncate(1);
+        }
+        self.files = files;
+        self.given = true;
+    }
+
+    /// What it says of itself: the text of a button, or what was picked.
+    #[must_use]
+    pub fn says(&self) -> String {
+        match self.files.as_slice() {
+            [] => self.label.clone(),
+            [one] => one.name.clone(),
+            all => format!("{} files", all.len()),
+        }
     }
 
     /// Hold what it held before its document changed.
@@ -393,6 +445,7 @@ impl Control {
         }
         self.value.clone_from(&old.value);
         self.checked = old.checked;
+        self.files.clone_from(&old.files);
     }
 }
 
@@ -1336,8 +1389,8 @@ impl Forms {
                     None
                 };
             }
-            Kind::File if c.required => {
-                return missing("This needs a file, and files cannot be sent yet.");
+            Kind::File if c.required && c.files.is_empty() => {
+                return missing("Choose a file.");
             }
             Kind::Text(_) | Kind::Area { .. } => {}
             _ => return None,
@@ -1485,7 +1538,18 @@ impl Forms {
         button: Option<NodeId>,
         at: (i32, i32),
     ) -> Vec<(String, String)> {
-        let mut out = Vec::new();
+        named(&self.sent(form, button, at))
+    }
+
+    /// The same, with the files as they are.
+    #[must_use]
+    pub fn sent(
+        &self,
+        form: NodeId,
+        button: Option<NodeId>,
+        at: (i32, i32),
+    ) -> Vec<(String, Sent)> {
+        let mut out: Vec<(String, Sent)> = Vec::new();
         for c in &self.controls {
             if c.form != Some(form) || c.disabled || c.aside {
                 continue;
@@ -1495,14 +1559,23 @@ impl Forms {
             }
             if c.kind == Kind::Image {
                 let dot = if c.name.is_empty() { "" } else { "." };
-                out.push((format!("{}{dot}x", c.name), at.0.to_string()));
-                out.push((format!("{}{dot}y", c.name), at.1.to_string()));
+                let mut add = |to: &str, n: i32| {
+                    out.push((format!("{}{dot}{to}", c.name), Sent::Text(n.to_string())));
+                };
+                add("x", at.0);
+                add("y", at.1);
                 continue;
             }
             if c.name.is_empty() {
                 continue;
             }
-            let mut add = |v: &str| out.push((c.name.clone(), v.to_string()));
+            if c.kind == Kind::File {
+                let all = c.files.iter().cloned().map(Some);
+                let none = c.files.is_empty().then_some(None);
+                out.extend(all.chain(none).map(|f| (c.name.clone(), Sent::File(f))));
+                continue;
+            }
+            let mut add = |v: &str| out.push((c.name.clone(), Sent::Text(v.to_string())));
             match c.kind {
                 Kind::Checkbox | Kind::Radio => {
                     if c.checked {
@@ -1520,7 +1593,8 @@ impl Forms {
             }
         }
         let own = self.own.iter().filter(|o| o.form == Some(form));
-        out.extend(own.flat_map(|o| o.entries.iter().cloned()));
+        let own = own.flat_map(|o| o.entries.iter().cloned());
+        out.extend(own.map(|(n, v)| (n, Sent::Text(v))));
         out
     }
 
@@ -1557,11 +1631,12 @@ impl Forms {
         if method == "dialog" {
             return None;
         }
-        let entries = self.entries(form, button.map(|b| b.node), at);
+        let sent = self.sent(form, button.map(|b| b.node), at);
+        let entries = named(&sent);
         let send = if method == "post" {
             let enctype = pick(&facts.enctype, over.map(|o| &o.enctype)).to_ascii_lowercase();
             let (content_type, body) = match enctype.as_str() {
-                "multipart/form-data" => multipart(&entries, &self.files(form)),
+                "multipart/form-data" => multipart(&sent),
                 "text/plain" => ("text/plain".to_string(), plain(&entries).into_bytes()),
                 _ => (
                     "application/x-www-form-urlencoded".to_string(),
@@ -1581,16 +1656,6 @@ impl Forms {
             send,
             target: pick(&facts.target, over.map(|o| &o.target)),
         })
-    }
-
-    /// The names of a form's file fields, which send an empty file.
-    #[must_use]
-    pub fn files(&self, form: NodeId) -> BTreeSet<String> {
-        self.controls
-            .iter()
-            .filter(|c| c.form == Some(form) && c.kind == Kind::File)
-            .map(|c| c.name.clone())
-            .collect()
     }
 }
 
@@ -1618,6 +1683,7 @@ fn new_control(
         ("input", Kind::Reset) => own("value").unwrap_or_else(|| "Reset".to_string()),
         ("input", Kind::Button) => raw.clone(),
         ("input", Kind::Image) => own("alt").unwrap_or_else(|| "Submit".to_string()),
+        ("input", Kind::File) if has("multiple") => "Choose files".to_string(),
         ("input", Kind::File) => "Choose a file".to_string(),
         _ => String::new(),
     };
@@ -1679,6 +1745,9 @@ fn new_control(
         value,
         checked,
         choices: Vec::new(),
+        files: Vec::new(),
+        many: has("multiple"),
+        accept: own("accept").unwrap_or_default(),
         touched: false,
         given: false,
         first_value: String::new(),
@@ -1771,17 +1840,28 @@ fn plain(entries: &[(String, String)]) -> String {
         .collect()
 }
 
+/// The entries where only text can be sent, which has the names of files.
+fn named(sent: &[(String, Sent)]) -> Vec<(String, String)> {
+    let text = |s: &Sent| match s {
+        Sent::Text(t) => t.clone(),
+        Sent::File(f) => f.as_ref().map_or_else(String::new, |f| f.name.clone()),
+    };
+    sent.iter().map(|(n, s)| (n.clone(), text(s))).collect()
+}
+
 /// `multipart/form-data`, and the content type that names its boundary.
-fn multipart(entries: &[(String, String)], files: &BTreeSet<String>) -> (String, Vec<u8>) {
+fn multipart(entries: &[(String, Sent)]) -> (String, Vec<u8>) {
     // A boundary has to be something the form does not say. Counting up finds one
     // without a random number, which would only be one more thing to tell visits apart by.
     let mut n = 0u32;
     let boundary = loop {
         let b = format!("----form-boundary-{n:08}");
-        if !entries
-            .iter()
-            .any(|(k, v)| k.contains(&b) || v.contains(&b))
-        {
+        let holds = |v: &Sent| match v {
+            Sent::Text(t) => t.contains(&b),
+            Sent::File(None) => false,
+            Sent::File(Some(f)) => f.bytes.windows(b.len()).any(|w| w == b.as_bytes()),
+        };
+        if !entries.iter().any(|(k, v)| k.contains(&b) || holds(v)) {
             break b;
         }
         n = n.wrapping_add(1);
@@ -1792,20 +1872,29 @@ fn multipart(entries: &[(String, String)], files: &BTreeSet<String>) -> (String,
             .replace('\n', "%0A")
             .replace('"', "%22")
     };
-    let mut out = String::new();
+    let mut out = Vec::new();
     for (name, value) in entries {
-        out.push_str(&format!(
-            "--{boundary}\r\nContent-Disposition: form-data; name=\"{}\"",
-            quoted(name)
-        ));
-        if files.contains(name) {
-            out.push_str("; filename=\"\"\r\nContent-Type: application/octet-stream");
+        let name = quoted(name);
+        let head = format!("--{boundary}\r\nContent-Disposition: form-data; name=\"{name}\"");
+        out.extend_from_slice(head.as_bytes());
+        match value {
+            Sent::Text(t) => out.extend_from_slice(format!("\r\n\r\n{}", crlf(t)).as_bytes()),
+            Sent::File(f) => {
+                let f = f.as_ref();
+                let kind = f.map_or("", |f| f.kind.as_str());
+                let kind = if kind.is_empty() {
+                    "application/octet-stream"
+                } else {
+                    kind
+                };
+                let called = quoted(f.map_or("", |f| f.name.as_str()));
+                let head = format!("; filename=\"{called}\"\r\nContent-Type: {kind}\r\n\r\n");
+                out.extend_from_slice(head.as_bytes());
+                out.extend_from_slice(f.map_or(&[][..], |f| &f.bytes));
+            }
         }
-        out.push_str(&format!("\r\n\r\n{}\r\n", crlf(value)));
+        out.extend_from_slice(b"\r\n");
     }
-    out.push_str(&format!("--{boundary}--\r\n"));
-    (
-        format!("multipart/form-data; boundary={boundary}"),
-        out.into_bytes(),
-    )
+    out.extend_from_slice(format!("--{boundary}--\r\n").as_bytes());
+    (format!("multipart/form-data; boundary={boundary}"), out)
 }

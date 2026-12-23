@@ -6,6 +6,7 @@
 
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use boa_engine::{Context, JsResult, JsString, JsValue};
 use px_dom::encoding::{Encoding, utf8};
@@ -173,7 +174,7 @@ fn prepare(p: &mut Page, this: H<host::XMLHttpRequest>, body: Option<XhrBody>) -
             let id = p.node(d)?;
             let text = px_dom::html_of(&p.arena.borrow(), id);
             let kind = "text/html;charset=UTF-8".to_owned();
-            Some((Rc::from(text.into_bytes()), Some(kind)))
+            Some((Arc::from(text.into_bytes()), Some(kind)))
         }
         Some(XhrBody::Blob(b)) => Some(p.body_from(Init::Blob(b))?),
         Some(XhrBody::BufferSource(b)) => Some(p.body_from(Init::BufferSource(b))?),

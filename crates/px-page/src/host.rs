@@ -194,6 +194,14 @@ impl Host {
             ToPage::HadItsTurn { page, store } => on(page, &mut |v| v.had_its_turn(store)),
             ToPage::Sleep { page, asleep } => on(page, &mut |v| v.sleep(asleep)),
             ToPage::Input { page, input } => on(page, &mut |v| v.input(input.clone())),
+            ToPage::Picked {
+                page,
+                begins,
+                bytes,
+                last,
+            } => on(page, &mut |v| {
+                v.picked(begins.clone(), bytes.as_slice(), last);
+            }),
             // Whoever scrolls ahead has seen to it.
             ToPage::Ahead { .. } => {}
             ToPage::Find { page, what } => {

@@ -1,8 +1,9 @@
 //! `FormData`, and the two ways its entries are written into the body of a request and
 //! read from that of an answer.
 
-use std::rc::Rc;
+use std::sync::Arc;
 
+use px_dom::form::Sent;
 use url::form_urlencoded;
 
 use super::blob::Blob;
@@ -245,10 +246,11 @@ impl host::FormDataHost for Page {
             };
             for (name, value) in self.outside.entries(form, by) {
                 let value = match value {
-                    Some(t) => Value::Text(t),
-                    None => {
+                    Sent::Text(t) => Value::Text(t),
+                    Sent::File(Some(f)) => Value::File(Blob::of(&f), None),
+                    Sent::File(None) => {
                         let blob = Blob {
-                            bytes: Rc::from([]),
+                            bytes: Arc::from([]),
                             kind: "application/octet-stream".to_owned(),
                             file: Some((String::new(), self.time_now())),
                         };

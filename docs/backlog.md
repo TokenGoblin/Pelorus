@@ -2110,3 +2110,10 @@ ones that sites miss most first:
 - A page with a frame in sight, or in a frame itself, is not scrolled ahead.
 - An `onwheel` attribute that was in the markup is not seen as a listener that may want the
   wheel, so such a page is scrolled ahead, and goes back if it answered for it.
+
+## What picking files does not do yet (ADR 077)
+
+- Dragging files onto a page, and pasting a picture.
+- `webkitdirectory`: a whole folder. The field takes files as any other.
+- Small pictures of the photos in the list, and sorting it by date.
+- `capture`: no camera is asked, the reader picks a file.

@@ -15,6 +15,7 @@ mod ahead;
 mod boards;
 mod boxes;
 pub mod decode;
+mod files;
 pub mod forms;
 mod frames;
 mod host;

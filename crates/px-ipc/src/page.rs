@@ -47,6 +47,8 @@ pub const MAX_URL_BYTES: usize = 64 << 10;
 pub const MAX_TEXT_BYTES: usize = 1 << 20;
 /// Longest body of a form.
 pub const MAX_BODY_BYTES: usize = 2 << 20;
+/// The most a page sends at once, in all its pieces.
+pub const MAX_SENT_BYTES: usize = 60 << 20;
 /// Longest title.
 pub const MAX_TITLE_BYTES: usize = 4 << 10;
 /// Longest cookie a script may set.
@@ -432,6 +434,17 @@ pub enum Pointer {
     Leave,
 }
 
+/// What a page is told of a file that the reader picked for it. Where it is, is not.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct FileFacts {
+    /// Its name.
+    pub name: TitleText,
+    /// Its media type, by its name; empty when nobody knows.
+    pub kind: ShortText,
+    /// When it was changed, in milliseconds since 1970.
+    pub modified_ms: i64,
+}
+
 /// Something the reader did in the page. Points are pixels from its top left.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 pub enum Input {
@@ -643,6 +656,17 @@ pub enum ToPage {
         page: PageId,
         /// What.
         input: Input,
+    },
+    /// The files the reader picked after [`FromPage::Choose`], one after the other.
+    Picked {
+        /// The page.
+        page: PageId,
+        /// Another file begins with this.
+        begins: Option<FileFacts>,
+        /// What comes next of it.
+        bytes: Chunk,
+        /// That is all. Nothing was picked when nothing began.
+        last: bool,
     },
     /// The reader turned the wheel by so many pixels across and down, at a point, while the
     /// page keeps the window waiting. It is said again as [`Input::Wheel`] in its turn: this
@@ -1042,6 +1066,22 @@ pub enum FromPage {
         /// The page.
         page: PageId,
     },
+    /// The reader pressed on a field for files: the page would have some of them.
+    Choose {
+        /// The page.
+        page: PageId,
+        /// More than one will do.
+        many: bool,
+        /// What kinds, as `accept` says it.
+        accept: ShortText,
+    },
+    /// A part of what the page sends next, whose own message has the rest.
+    Sends {
+        /// The page.
+        page: PageId,
+        /// What.
+        bytes: Chunk,
+    },
     /// The reader followed a link.
     Follow {
         /// The page.
@@ -1222,6 +1262,8 @@ impl FromPage {
             | Self::Found { page, .. }
             | Self::Copy { page, .. }
             | Self::Paste { page }
+            | Self::Choose { page, .. }
+            | Self::Sends { page, .. }
             | Self::Follow { page, .. }
             | Self::Submit { page, .. }
             | Self::Go { page, .. }
@@ -1311,6 +1353,7 @@ impl ToPage {
             | Self::HadItsTurn { page, .. }
             | Self::Sleep { page, .. }
             | Self::Input { page, .. }
+            | Self::Picked { page, .. }
             | Self::Ahead { page, .. }
             | Self::Find { page, .. }
             | Self::FindStep { page, .. }

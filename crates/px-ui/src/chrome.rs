@@ -17,6 +17,7 @@ use crate::input::{
 };
 use crate::layout::{self, ControlsPlacement, Layout, LayoutInput, Region};
 use crate::menu::{Menu, MenuHit, MenuItem};
+use crate::picker::{Picker, PickerPart, PickerView};
 use crate::places::{Offers, Place, Places, PlacesPart, PlacesTab, PlacesView};
 use crate::settings::{SettingPart, SettingRow, Settings};
 use crate::shortcuts::{self, Command};
@@ -108,6 +109,7 @@ pub struct Chrome {
     settings: Settings,
     downloads: Downloads,
     places: Places,
+    picker: Picker,
     offers: Offers,
     /// What is in the address field, when something was last offered for it.
     typed: Option<String>,
@@ -137,6 +139,7 @@ impl Chrome {
             settings: Settings::default(),
             downloads: Downloads::default(),
             places: Places::default(),
+            picker: Picker::default(),
             offers: Offers::default(),
             typed: None,
             find_seed: None,
@@ -213,6 +216,28 @@ impl Chrome {
     #[must_use]
     pub fn places(&self) -> &Places {
         &self.places
+    }
+
+    /// Open the panel where files are picked for a page, or put it away.
+    pub fn set_picker(&mut self, view: Option<PickerView>, shaper: &dyn TextShaper) {
+        let Some(view) = view else {
+            self.picker.close();
+            return;
+        };
+        let _ = self.address.blur();
+        let _ = self.find.blur();
+        self.downloads.blur();
+        self.settings.close();
+        self.places.close();
+        self.menu = None;
+        self.focus = None;
+        let page = self.page_rect();
+        self.picker.set_view(view, page, shaper);
+    }
+
+    #[must_use]
+    pub fn picker(&self) -> &Picker {
+        &self.picker
     }
 
     /// What the reader's own lists have for what is typed in the address field.
@@ -310,6 +335,7 @@ impl Chrome {
             || self.downloads.hit(p, self.page_rect()).is_some()
             || self.settings.hit(p).is_some()
             || self.places.hit(p, self.page_rect()).is_some()
+            || self.picker.hit(p, self.page_rect()).is_some()
             || self.offers.hit(p, self.layout().field).is_some()
     }
 
@@ -419,6 +445,12 @@ impl Chrome {
 
     fn wheel(&mut self, w: WheelEvent) -> Outcome {
         let page = self.page_rect();
+        if self.menu.is_none() && self.picker.hit(w.pos, page).is_some() {
+            if w.dy != 0 {
+                self.picker.wheel(w.dy > 0, page);
+            }
+            return consumed(Vec::new());
+        }
         if self.menu.is_none() && self.places.hit(w.pos, page).is_some() {
             if w.dy != 0 {
                 self.places.wheel(w.dy > 0, page);
@@ -522,6 +554,7 @@ impl Chrome {
             || self.find.is_focused()
             || self.settings.is_focused()
             || self.places.is_focused()
+            || self.picker.is_open()
             || self.downloads.is_focused()
             || self.menu.is_some()
     }
@@ -619,6 +652,10 @@ impl Chrome {
         }
         if self.settings.is_focused() {
             return consumed(self.settings.key(k));
+        }
+        if self.picker.is_open() {
+            let page = self.page_rect();
+            return consumed(self.picker.key(k, page));
         }
         if self.places.is_focused() {
             let page = self.page_rect();
@@ -784,6 +821,8 @@ impl Chrome {
         let field = self.layout().field;
         let on_offer = self.offers.hit(ev.pos, field).filter(|_| !covered);
         let covered = covered || on_offer.is_some();
+        let on_picker = self.picker.hit(ev.pos, page).filter(|_| !covered);
+        let covered = covered || on_picker.is_some();
         let on_places = self.places.hit(ev.pos, page).filter(|_| !covered);
         let covered = covered || on_places.is_some();
         let on_downloads = self.downloads.hit(ev.pos, page).filter(|_| !covered);
@@ -798,6 +837,7 @@ impl Chrome {
                 self.settings.set_hover(on_settings);
                 self.downloads.set_hover(on_downloads);
                 self.places.set_hover(on_places);
+                self.picker.set_hover(on_picker);
                 if let Some(at) = on_offer {
                     self.offers.mark(at);
                 }
@@ -811,7 +851,8 @@ impl Chrome {
                         CursorShape::Pointer
                     }
                     _ if matches!(on_offer, Some(Some(_)))
-                        || on_places.is_some_and(|p| p != PlacesPart::Panel) =>
+                        || on_places.is_some_and(|p| p != PlacesPart::Panel)
+                        || on_picker.is_some_and(|p| p != PickerPart::Panel) =>
                     {
                         CursorShape::Pointer
                     }
@@ -830,6 +871,7 @@ impl Chrome {
                 self.settings.set_hover(None);
                 self.downloads.set_hover(None);
                 self.places.set_hover(None);
+                self.picker.set_hover(None);
                 None
             }
             PointerKind::Down(button) => {
@@ -864,6 +906,14 @@ impl Chrome {
                         Some(url) => self.go_to_offer(url),
                         None => Vec::new(),
                     };
+                    return Some(consumed(e));
+                }
+                if let Some(part) = on_picker {
+                    self.capture = Capture::Panel;
+                    let mut e = Vec::new();
+                    if button == Button::Primary {
+                        e.extend(self.picker.press(part));
+                    }
                     return Some(consumed(e));
                 }
                 if let Some(part) = on_places {

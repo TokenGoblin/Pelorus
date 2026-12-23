@@ -5687,6 +5687,28 @@ fn datatransferitemlist_indexed_getter<H: ScriptHost>(this: &JsValue, args: &[Js
     settle::<H>(ctx)?;
     Ok(r)
 }
+fn datatransferitemlist_add_o0<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let this = this_handle::<H, DataTransferItemList>(ctx, this, DataTransferItemList::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_string(v, ctx, false)? };
+    let a1 = { let v = args.get(1).cloned().unwrap_or_default(); let v = &v; conv_string(v, ctx, false)? };
+    let r = with_host::<H, _>(ctx, |h| <H as DataTransferItemListHost>::add(h, this, a0, a1))?;
+    let r = match r { None => JsValue::null(), Some(x0) => wrap::<H, _>(ctx, DataTransferItem::NAME, x0)? };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn datatransferitemlist_add_o1<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let this = this_handle::<H, DataTransferItemList>(ctx, this, DataTransferItemList::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; arg_handle::<H, File>(ctx, v, File::NAME)? };
+    let r = with_host::<H, _>(ctx, |h| <H as DataTransferItemListHost>::add_1(h, this, a0))?;
+    let r = match r { None => JsValue::null(), Some(x0) => wrap::<H, _>(ctx, DataTransferItem::NAME, x0)? };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn datatransferitemlist_add<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() >= 2 { return datatransferitemlist_add_o0::<H>(this, args, ctx); }
+    if args.len() >= 1 { return datatransferitemlist_add_o1::<H>(this, args, ctx); }
+    Err(type_error("not enough arguments"))
+}
 fn datatransferitemlist_remove<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     if args.len() < 1 { return Err(type_error("not enough arguments")); }
     let this = this_handle::<H, DataTransferItemList>(ctx, this, DataTransferItemList::NAME)?;
@@ -19082,6 +19104,15 @@ fn htmlinputelement_get_files<H: ScriptHost>(this: &JsValue, args: &[JsValue], c
     let r = match r { None => JsValue::null(), Some(x0) => wrap::<H, _>(ctx, FileList::NAME, x0)? };
     Ok(r)
 }
+fn htmlinputelement_set_files<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, HTMLInputElement>(ctx, this, HTMLInputElement::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; if v.is_null_or_undefined() { None } else { Some(arg_handle::<H, FileList>(ctx, v, FileList::NAME)?) } };
+    let r = with_host::<H, _>(ctx, |h| <H as HTMLInputElementHost>::set_files(h, this, a0))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
 fn htmlinputelement_get_popovertargetelement<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     let _ = args;
     let this = this_handle::<H, HTMLInputElement>(ctx, this, HTMLInputElement::NAME)?;
@@ -19196,6 +19227,14 @@ fn htmlinputelement_setselectionrange<H: ScriptHost>(this: &JsValue, args: &[JsV
     let a1 = { let v = args.get(1).cloned().unwrap_or_default(); let v = &v; conv_int(v, ctx, 32, false, ConvMode::Wrap)? as u32 };
     let a2 = match args.get(2) { Some(v) if !v.is_undefined() => Some(conv_string(v, ctx, false)?), _ => None };
     let r = with_host::<H, _>(ctx, |h| <H as HTMLInputElementHost>::set_selection_range(h, this, a0, a1, a2))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn htmlinputelement_showpicker<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, HTMLInputElement>(ctx, this, HTMLInputElement::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as HTMLInputElementHost>::show_picker(h, this))?;
     let r = { let () = r; JsValue::undefined() };
     settle::<H>(ctx)?;
     Ok(r)
@@ -20302,6 +20341,14 @@ fn htmlselectelement_remove<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx
     let this = this_handle::<H, HTMLSelectElement>(ctx, this, HTMLSelectElement::NAME)?;
     let a0 = match args.get(0) { Some(v) if !v.is_undefined() => Some(conv_int(v, ctx, 32, true, ConvMode::Wrap)? as i32), _ => None };
     let r = with_host::<H, _>(ctx, |h| <H as HTMLSelectElementHost>::remove(h, this, a0))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn htmlselectelement_showpicker<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, HTMLSelectElement>(ctx, this, HTMLSelectElement::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as HTMLSelectElementHost>::show_picker(h, this))?;
     let r = { let () = r; JsValue::undefined() };
     settle::<H>(ctx)?;
     Ok(r)
@@ -21964,6 +22011,7 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     protos.insert(DataTransferItemList::NAME, o_datatransferitemlist.clone());
     ctors.insert(DataTransferItemList::NAME, o_datatransferitemlist_ctor.clone());
     def_accessor(ctx, &o_datatransferitemlist, "length", Some(native(datatransferitemlist_get_length::<H>)), None)?;
+    def_method(ctx, &o_datatransferitemlist, "add", datatransferitemlist_add::<H>, 1)?;
     def_method(ctx, &o_datatransferitemlist, "remove", datatransferitemlist_remove::<H>, 1)?;
     def_method(ctx, &o_datatransferitemlist, "clear", datatransferitemlist_clear::<H>, 0)?;
     def_array_methods(ctx, &o_datatransferitemlist, &["@@iterator"])?;
@@ -25468,7 +25516,7 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     def_mirror::<H>(ctx, &o_htmlinputelement, HTMLInputElement::NAME, "useMap", "usemap", Mirror::Text { null_to_empty: false }, true)?;
     def_mirror::<H>(ctx, &o_htmlinputelement, HTMLInputElement::NAME, "hspace", "hspace", Mirror::Ulong { or: 0, positive: false, fall_back: false, range: (0, 0) }, true)?;
     def_mirror::<H>(ctx, &o_htmlinputelement, HTMLInputElement::NAME, "vspace", "vspace", Mirror::Ulong { or: 0, positive: false, fall_back: false, range: (0, 0) }, true)?;
-    def_accessor(ctx, &o_htmlinputelement, "files", Some(native(htmlinputelement_get_files::<H>)), None)?;
+    def_accessor(ctx, &o_htmlinputelement, "files", Some(native(htmlinputelement_get_files::<H>)), Some(native(htmlinputelement_set_files::<H>)))?;
     def_accessor(ctx, &o_htmlinputelement, "popoverTargetElement", Some(native(htmlinputelement_get_popovertargetelement::<H>)), Some(native(htmlinputelement_set_popovertargetelement::<H>)))?;
     def_accessor(ctx, &o_htmlinputelement, "popoverTargetAction", Some(native(htmlinputelement_get_popovertargetaction::<H>)), Some(native(htmlinputelement_set_popovertargetaction::<H>)))?;
     def_method(ctx, &o_htmlinputelement, "stepUp", htmlinputelement_stepup::<H>, 0)?;
@@ -25479,6 +25527,7 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     def_method(ctx, &o_htmlinputelement, "select", htmlinputelement_select::<H>, 0)?;
     def_method(ctx, &o_htmlinputelement, "setRangeText", htmlinputelement_setrangetext::<H>, 1)?;
     def_method(ctx, &o_htmlinputelement, "setSelectionRange", htmlinputelement_setselectionrange::<H>, 2)?;
+    def_method(ctx, &o_htmlinputelement, "showPicker", htmlinputelement_showpicker::<H>, 0)?;
     ctx.register_global_property(js_string!("HTMLInputElement"), o_htmlinputelement_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
     // HTMLLIElement
     let o_htmllielement = make_proto(ctx, "HTMLLIElement", protos.get("HTMLElement").cloned())?;
@@ -25808,6 +25857,7 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     def_method(ctx, &o_htmlselectelement, "reportValidity", htmlselectelement_reportvalidity::<H>, 0)?;
     def_method(ctx, &o_htmlselectelement, "setCustomValidity", htmlselectelement_setcustomvalidity::<H>, 1)?;
     def_method(ctx, &o_htmlselectelement, "remove", htmlselectelement_remove::<H>, 0)?;
+    def_method(ctx, &o_htmlselectelement, "showPicker", htmlselectelement_showpicker::<H>, 0)?;
     def_array_methods(ctx, &o_htmlselectelement, &["@@iterator"])?;
     ctx.register_global_property(js_string!("HTMLSelectElement"), o_htmlselectelement_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
     // HTMLSlotElement

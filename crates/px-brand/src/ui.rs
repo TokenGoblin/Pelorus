@@ -36,6 +36,22 @@ pub const PREVIOUS: &str = "Previous";
 pub const NEXT: &str = "Next";
 pub const ZOOM: &str = "Zoom";
 
+/// Picking files for a page.
+pub const WANTS_FILE: &str = " asks for a file";
+pub const WANTS_FILES: &str = " asks for files";
+pub const THIS_PAGE: &str = "This page";
+pub const FILES_ABOUT: &str = "It gets the files you choose, with their names and dates, and nothing \
+     else from this computer. A photo can say where it was taken.";
+pub const NO_FILES: &str = "There is nothing here that it can use.";
+pub const FOLDER_UNREADABLE: &str = "This folder cannot be opened.";
+pub const TOO_LARGE_TO_SEND: &str = "This is too large to send, so nothing was sent.";
+pub const FILES_TOO_LARGE: &str = "Together those are too large to give to a page.";
+pub const FILE_UNREADABLE: &str = "A file could not be read, so nothing was given to the page.";
+pub const FOLDER_ABOVE: &str = "Up";
+pub const EVERY_KIND: &str = "Show every kind of file";
+pub const ONLY_THESE_KINDS: &str = "Show only what it asks for";
+pub const PICK: &str = "Choose";
+
 /// Bookmarks and history.
 pub const BOOKMARKS: &str = "Bookmarks";
 pub const HISTORY: &str = "History";

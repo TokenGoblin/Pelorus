@@ -437,6 +437,11 @@ impl Host {
         self.task((), |ctx, page| html::tell_focus(ctx, page, from, to));
     }
 
+    /// The reader has picked files for a field, or, with none, has not.
+    pub fn picked(&mut self, field: NodeId, files: Vec<px_dom::form::Picked>) {
+        self.task((), |ctx, page| html::picked(ctx, page, field, files));
+    }
+
     /// Whether the page lets a form go.
     pub fn may_submit(&mut self, form: NodeId, by: Option<NodeId>) -> bool {
         self.task(true, |ctx, page| html::tell_submit(ctx, page, form, by))

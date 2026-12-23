@@ -28,6 +28,7 @@ use crate::find::FindPart;
 use crate::geom::{Point, Rect, Scale, Size};
 use crate::layout::{self as lay, Layout};
 use crate::menu::{Menu, MenuItem};
+use crate::picker::PickerPart;
 use crate::places::{PlacesPart, PlacesTab};
 use crate::settings::{SettingPart, Settings, SettingsLayout};
 use crate::shape::{self, Circle, Path, SUB, Squircle, color, fill};
@@ -242,6 +243,9 @@ pub fn paint_panels(
     }
     if chrome.downloads().is_open() {
         paint_downloads(&mut p, chrome);
+    }
+    if chrome.picker().is_open() {
+        paint_picker(&mut p, chrome);
     }
     if chrome.places().is_open() {
         paint_places(&mut p, chrome);
@@ -561,6 +565,90 @@ fn paint_places(p: &mut Painter, chrome: &Chrome) {
         let at = l.forget_all;
         p.text(words, size, at.x + (at.w - w) / 2, at, rgb(c.text, 255));
     }
+}
+
+fn paint_picker(p: &mut Painter, chrome: &Chrome) {
+    let (c, k) = (p.c, p.s);
+    let picker = chrome.picker();
+    let view = picker.view();
+    let l = picker.layout(chrome.page_rect());
+    paint_panel(p, l.panel);
+    let size = lay::TEXT_CHROME;
+    let small = crate::picker::TEXT_SMALL;
+    let (text, muted) = (rgb(c.text, 255), rgb(c.muted, 255));
+    let under = |p: &mut Painter, r: Rect, part: PickerPart| {
+        if picker.hover() == Some(part) {
+            p.squircle(r, 9, rgb(c.surfaces.hairline, 255));
+        }
+        if picker.focus() == Some(part) {
+            p.stroke(r, 9, 2, rgb(c.blue, 255));
+        }
+    };
+    let wide = |p: &Painter, s: &str| p.shaper.shape(s, size * k).width / (AU_PER_PX * k);
+    let title = text::fit(p.shaper, &view.title, size * k, l.title.w * k);
+    p.text(&title, size, l.title.x, l.title, text);
+    under(p, l.close, PickerPart::Close);
+    icons::close(p, l.close, text);
+    for (at, line) in &l.about {
+        p.text(line, small, at.x, *at, muted);
+    }
+    if view.has_above {
+        p.squircle(l.above, 9, rgb(c.surfaces.hairline, 130));
+        under(p, l.above, PickerPart::Above);
+        let words = px_brand::ui::FOLDER_ABOVE;
+        let x = l.above.x + (l.above.w - wide(p, words)) / 2;
+        p.text(words, size, x, l.above, text);
+    }
+    let folder = text::fit(p.shaper, &view.folder, size * k, l.folder.w * k);
+    p.text(&folder, size, l.folder.x, l.folder, muted);
+    for r in &l.rows {
+        let Some(item) = view.list.get(r.index) else {
+            continue;
+        };
+        let part = PickerPart::Row(r.index);
+        let is_picked = picker.is_picked(r.index);
+        if is_picked {
+            p.squircle(r.row, 9, rgb(c.blue, 36));
+        }
+        under(p, r.row, part);
+        if item.is_folder {
+            // A folder: a box with a tab.
+            let m = r.mark;
+            p.squircle(Rect::new(m.x + 1, m.y + 1, 7, 6), 2, muted);
+            p.squircle(Rect::new(m.x + 1, m.y + 3, 14, 11), 2, muted);
+        } else {
+            let on = if is_picked { rgb(c.blue, 255) } else { muted };
+            p.stroke(r.mark, 5, 1, on);
+            if is_picked {
+                let (x, y) = ((r.mark.x + 8) * SUB, (r.mark.y + 8) * SUB);
+                p.path(x, y, &[(-32, 0), (-8, 24), (32, -24)], 7, on);
+            }
+        }
+        let name = text::fit(p.shaper, &item.name, size * k, r.name.w * k);
+        p.text(&name, size, r.name.x, r.name, text);
+        let w = p.shaper.shape(&item.size, small * k).width / (AU_PER_PX * k);
+        p.text(&item.size, small, r.size.right() - w, r.size, muted);
+    }
+    if let Some(r) = l.thumb {
+        p.squircle(r, 1, rgb(c.muted, 150));
+    }
+    if let Some(all) = view.every {
+        under(p, l.every, PickerPart::Every);
+        let words = if all {
+            px_brand::ui::ONLY_THESE_KINDS
+        } else {
+            px_brand::ui::EVERY_KIND
+        };
+        p.text(words, size, l.every.x + 8, l.every, rgb(c.blue, 255));
+    }
+    let can = picker.can_pick();
+    p.squircle(l.pick, 9, rgb(c.blue, if can { 255 } else { 70 }));
+    if picker.focus() == Some(PickerPart::Pick) {
+        p.stroke(l.pick, 9, 2, text);
+    }
+    let words = px_brand::ui::PICK;
+    let x = l.pick.x + (l.pick.w - wide(p, words)) / 2;
+    p.text(words, size, x, l.pick, rgb(c.surfaces.raised, 255));
 }
 
 /// An address as a list shows it: without `https://`, which is the usual. Anything else

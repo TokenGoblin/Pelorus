@@ -7,6 +7,7 @@
 
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use boa_engine::{Context, JsResult, JsValue};
 
@@ -72,11 +73,11 @@ pub(super) fn came(
     if to.is_empty() {
         return;
     }
-    let data: Rc<[u8]> = data.into();
+    let data: Arc<[u8]> = data.into();
     for at in to {
         page.borrow_mut()
             .broadcast
-            .push_back((at, Rc::clone(&data)));
+            .push_back((at, Arc::clone(&data)));
         crate::runtime::as_a_task(ctx, page, tell);
     }
 }
