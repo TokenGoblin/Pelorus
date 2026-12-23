@@ -60,11 +60,15 @@ in a frame itself. They are drawn with something that only the page's own thread
   page had anyway, and a copy of what is in its form controls.
 - A canvas that is drawn on while a script runs is not shown moved until it is painted.
 - A click on a page that is busy waits, as it does everywhere.
+- A page that took long to see to a press gives the window a moment to say that the press is
+  over before its timers go on. A button that counts for as long as it is held would
+  otherwise count on, though the reader had let go of it.
 
 ## Verification
 
 - `crates/px-page/tests/ahead.rs`: shown ahead is what the page shows by itself, no jump
-  back when it has done some of it, boxes that scroll, listeners, pages that are gone.
+  back when it has done some of it, boxes that scroll, listeners, pages that are gone, a
+  press that is over before a page has seen to it.
 - `crates/px-script`: which listeners are passive.
 - By hand: the page of products of the shop above in the real window, and a page that does
   nothing for six seconds.

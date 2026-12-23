@@ -320,3 +320,20 @@ fn a_built_in_function_gets_all_its_arguments() {
         "-Infinity,0,0,0,0,1,1,1,4,5,5,5,5,6,6,6,6,7,7,7,7,8,8,8,39,40,40,40",
     );
 }
+
+/// What a program does with a variable of its own is done where that is, without a copy.
+#[test]
+fn a_variable_that_is_used_in_place_is_the_one_from_then() {
+    check(
+        "(function(){let r=[],o={n:'o',k:1,f(...a){return this.n+a.map(x=>x.n||x)}},p={n:'p',k:2,f:o.f};let a=o;r.push(a.f(a=p,a,a=3));a=o;r.push(a[(a=p,'k')],a.k);a=o;r.push(a[(a=p,'f')](a));a=o;r.push(a.f?.(a=p),(a=o).f(a));a=[a];r.push(a[0].f(a=1),a);return r.join('|')})()",
+        "op,p,3|1|2|op|op|oo|o1|1",
+    );
+    check(
+        "(function(){let r=[];function f(a,b,a){return [a,b,arguments.length]}r.push(f(1,2,3),f(1));function g(a,b){var a,c=()=>a;a=a+1;return [a,c(),arguments[0],b]}r.push(g(1));function h(a,a2=a,{b}=a,...c){a=9;return [a2.b,b,c.length]}r.push(h({b:1},undefined,undefined,4,5));function i(x){function x(){}return typeof x}r.push(i(1));r.push((function(a){'use strict';a=2;return arguments[0]})(1),(x=>{x++;return x})(1));return r.join('|')})()",
+        "3,2,3|,,1|2,2,2,|1,1,2|function|1|2",
+    );
+    check(
+        "(function(){let r=[];r.push((()=>{for(let i=0;i<3;i++){let j=i;(()=>j)();if(i==1)return i}})());r.push((()=>{for(const x of [1,2])try{return x}finally{r.push('f')}})());r.push((()=>{let v=1;try{return v}finally{v=2}})());r.push((()=>{switch(1){case 1:{let q=5;return (()=>q)()}}})());class A{constructor(){return}}class B{constructor(){return {z:1}}}class C extends A{constructor(){super();for(let i of [1])return}}r.push(new A instanceof A,new B().z,new C instanceof C);return r.join()})()",
+        "1,f,1,1,5,true,1,true",
+    );
+}

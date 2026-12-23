@@ -40,8 +40,9 @@ Nothing on our side of the engine can put these right.
    the properties of plain objects, writing a property by a name that is made as the
    program runs, patterns that are written in a function and made ready again at each
    call, looking through text with them, chains of operators in the parser, what a place
-   remembers of properties, what a call asks memory for, and how often the collector runs
-   and how much of the heap it goes over twice. No feature is added, and no `unsafe`.
+   remembers of properties, what a call asks memory for, copies between registers that
+   nothing needs, and how often the collector runs and how much of the heap it goes over
+   twice. No feature is added, and no `unsafe`.
 3. **Security updates.** Advisories go by the name and version of a published crate, and the
    tools say nothing about a crate in a folder (tried with `cargo deny` and a crate that has
    an advisory). So `third_party/published/` names the same crates as they were published,

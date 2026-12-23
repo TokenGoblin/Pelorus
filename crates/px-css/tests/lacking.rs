@@ -36,6 +36,7 @@ fn a_page_can_ask_for_them() {
         "text-wrap:nowrap",
         "text-wrap: balance",
         "accent-color: #123",
+        "pointer-events: visiblePainted",
         "content: \"\\2192\" / \"Next\"",
         "-webkit-backdrop-filter: blur(2px)",
     ] {
@@ -145,6 +146,12 @@ fn icons_with_words_for_those_who_hear_them_show() {
 fn text_can_be_told_to_stay_on_one_line() {
     let d = Declarations::parse("text-wrap: nowrap");
     assert_eq!(d.get("text-wrap-mode").0, "nowrap");
+}
+
+#[test]
+fn what_takes_the_pointer_in_a_drawing_takes_it_anywhere() {
+    let d = Declarations::parse("pointer-events: none; pointer-events: all");
+    assert_eq!(d.get("pointer-events").0, "auto");
 }
 
 #[test]

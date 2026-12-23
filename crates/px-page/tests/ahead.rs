@@ -2,11 +2,12 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use std::convert::Infallible;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use px_ipc::gpu::Bounded;
 use px_ipc::page::{
-    Base, FromPage, Input, Look, Mods, Opening, PageId, Raw, Shown, TitleText, ToPage, UrlText,
+    Base, FromPage, Input, Look, Mods, Opening, PageId, Pointer, Raw, Shown, TitleText, ToPage,
+    UrlText,
 };
 use px_page::{Ahead, Host};
 
@@ -22,6 +23,7 @@ struct Bench {
     host: Host,
     rows: Vec<Vec<u8>>,
     drawn: usize,
+    title: String,
 }
 
 const SOURCE: &str = "<!doctype html><style>body{margin:0;height:3000px;background:linear-gradient(red,blue)}\
@@ -38,6 +40,7 @@ impl Bench {
             ahead,
             rows: vec![Vec::new(); usize::from(SIZE.1)],
             drawn: 0,
+            title: String::new(),
         };
         b.hear(ToPage::Begin {
             generics: Bounded::truncated(Vec::new()),
@@ -85,6 +88,7 @@ impl Bench {
                     }
                 }
                 FromPage::Drawn { .. } => self.drawn += 1,
+                FromPage::Title { title, .. } => self.title = title.as_str().to_owned(),
                 _ => {}
             }
         }
@@ -234,4 +238,54 @@ fn a_page_that_is_quick_is_left_alone() {
     b.does(ToPage::Close { page: PAGE });
     assert!(!b.ahead.hear(&early(ON_PAGE, 100)));
     assert!(!b.meanwhile());
+}
+
+/// A button that counts for as long as it is held, on a page that takes long over it.
+#[test]
+fn a_press_that_is_over_is_heard_of_before_the_page_goes_on() {
+    let counts = "<script>var n = 0, t, all = [];\
+        function wait(ms) { let s = Date.now(); while (Date.now() - s < ms); }\
+        onpointerdown = e => { wait(WAITS); t = setInterval(() => { n++ }, 40) };\
+        onpointerup = e => { clearInterval(t); all.push(n); document.title = all }</script>";
+    let input = |kind| ToPage::Input {
+        page: PAGE,
+        input: Input::Pointer(kind, ON_PAGE, Mods::default()),
+    };
+    for (waits, starts_late) in [("200", false), ("0", true)] {
+        // One that is slow and one that is not, whose timer comes due while it is held.
+        let source = counts.replace(
+            "setInterval",
+            if starts_late {
+                "setInterval"
+            } else {
+                "wait(60), setInterval"
+            },
+        );
+        let mut b = Bench::new(&source.replace("WAITS", waits));
+        b.does(input(Pointer::Down));
+        b.does(ToPage::Tick(9));
+        let left = b.host.wakes().unwrap();
+        if starts_late {
+            assert!(left > Duration::from_millis(20));
+        } else {
+            assert!(left > Duration::ZERO, "it does not wait for more");
+        }
+        b.does(input(Pointer::Up));
+        b.does(ToPage::Tick(10));
+        assert_eq!(b.title, "0", "{waits}");
+        // Held for long, it does count.
+        b.does(input(Pointer::Down));
+        b.does(ToPage::Tick(11));
+        let since = Instant::now();
+        while since.elapsed() < Duration::from_millis(300) {
+            std::thread::sleep(b.host.wakes().unwrap_or_default());
+            let mut out = Vec::new();
+            b.host.on_time(&mut out);
+            b.see(out);
+        }
+        b.does(input(Pointer::Up));
+        b.does(ToPage::Tick(12));
+        let (_, n) = b.title.split_once(',').unwrap();
+        assert!(n.parse::<u32>().unwrap() > 2, "{}", b.title);
+    }
 }

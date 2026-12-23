@@ -814,6 +814,18 @@ impl<'ctx> ByteCompiler<'ctx> {
         BindingKind::Stack(index)
     }
 
+    /// The register that a name has in the innermost scope, if it is kept in one.
+    pub(crate) fn own_register(&mut self, name: JsString) -> Option<RegisterOperand> {
+        let binding = self.lexical_scope.get_identifier_reference(name);
+        if !binding.local() {
+            return None;
+        }
+        match self.insert_binding(binding) {
+            BindingKind::Local(register) => register.map(RegisterOperand::from),
+            _ => None,
+        }
+    }
+
     #[inline]
     #[must_use]
     pub(crate) fn push_function_to_constants(&mut self, function: Gc<CodeBlock>) -> u32 {
@@ -1007,9 +1019,10 @@ impl<'ctx> ByteCompiler<'ctx> {
         &mut self,
         dst: &Register,
         receiver: Option<&Register>,
-        value: &Register,
+        value: impl Into<RegisterOperand>,
         ident: Sym,
     ) {
+        let value = value.into();
         let ic_index = self.ic.len() as u32;
 
         let name_index = self.get_or_insert_name(ident);
@@ -1022,19 +1035,19 @@ impl<'ctx> ByteCompiler<'ctx> {
             self.bytecode.emit_get_property_by_name_with_this(
                 dst.variable(),
                 receiver.variable(),
-                value.variable(),
+                value,
                 ic_index.into(),
             );
         } else if name == &StaticJsStrings::LENGTH {
             self.bytecode.emit_get_length_property(
                 dst.variable(),
-                value.variable(),
+                value,
                 ic_index.into(),
             );
         } else {
             self.bytecode.emit_get_property_by_name(
                 dst.variable(),
-                value.variable(),
+                value,
                 ic_index.into(),
             );
         }
@@ -1480,26 +1493,29 @@ impl<'ctx> ByteCompiler<'ctx> {
                 PropertyAccess::Simple(access) => {
                     let mut compiler = self.position_guard(access.field());
 
-                    let object = compiler.register_allocator.alloc();
-                    compiler.compile_expr(access.target(), &object);
-
                     match access.field() {
                         PropertyAccessField::Const(ident) => {
-                            compiler.emit_get_property_by_name(dst, None, &object, ident.sym());
+                            compiler.compile_expr_operand(access.target(), |compiler, object| {
+                                compiler.emit_get_property_by_name(dst, None, object, ident.sym());
+                            });
                         }
                         PropertyAccessField::Expr(expr) => {
-                            let key = compiler.register_allocator.alloc();
-                            compiler.compile_expr(expr, &key);
-                            compiler.bytecode.emit_get_property_by_value(
-                                dst.variable(),
-                                key.variable(),
-                                object.variable(),
-                                object.variable(),
+                            compiler.compile_first_operand(
+                                access.target(),
+                                expr,
+                                |compiler, object| {
+                                    compiler.compile_expr_operand(expr, |compiler, key| {
+                                        compiler.bytecode.emit_get_property_by_value(
+                                            dst.variable(),
+                                            key,
+                                            object,
+                                            object,
+                                        );
+                                    });
+                                },
                             );
-                            compiler.register_allocator.dealloc(key);
                         }
                     }
-                    compiler.register_allocator.dealloc(object);
                 }
                 PropertyAccess::Private(access) => {
                     let mut compiler = self.position_guard(access.field());
@@ -1873,7 +1889,7 @@ impl<'ctx> ByteCompiler<'ctx> {
 
                 match access.field() {
                     PropertyAccessField::Const(ident) => {
-                        self.emit_get_property_by_name(dst, None, this, ident.sym());
+                        self.emit_get_property_by_name(dst, None, this.variable(), ident.sym());
                     }
                     PropertyAccessField::Expr(field) => {
                         let key = self.register_allocator.alloc();
@@ -2650,6 +2666,19 @@ impl<'ctx> ByteCompiler<'ctx> {
         };
 
         match call.function().flatten() {
+            // What it is called on does not have to be copied to be handed over.
+            Expression::PropertyAccess(PropertyAccess::Simple(access))
+                if kind == CallKind::Call
+                    && let PropertyAccessField::Const(ident) = access.field() =>
+            {
+                self.compile_expr_operand(access.target(), |this, object| {
+                    let function = this.register_allocator.alloc();
+                    this.emit_get_property_by_name(&function, None, object, ident.sym());
+                    this.bytecode.emit_push_from_register(object);
+                    this.push_from_register(&function);
+                    this.register_allocator.dealloc(function);
+                });
+            }
             Expression::PropertyAccess(access) if kind == CallKind::Call => {
                 let this = self.register_allocator.alloc();
                 let dst = self.register_allocator.alloc();

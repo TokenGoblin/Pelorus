@@ -99,6 +99,20 @@ impl ByteCompiler<'_> {
 
     /// Return a value from the function, once every `finally` on the way out has run.
     pub(crate) fn return_value(&mut self, value: super::Register) {
+        let actions = self.return_jump_record_actions();
+        // Nothing on the way out runs, so nothing can touch the accumulator.
+        if actions.iter().all(|a| matches!(a, JumpRecordAction::PopEnvironments { .. })) {
+            self.bytecode.emit_set_accumulator(value.variable());
+            self.register_allocator.dealloc(value);
+            JumpRecord::new(
+                JumpRecordKind::Return {
+                    value_is_kept: false,
+                },
+                actions,
+            )
+            .perform_actions(Self::DUMMY_ADDRESS, self);
+            return;
+        }
         let register = match self.return_value_register {
             Some(register) => register,
             None => {

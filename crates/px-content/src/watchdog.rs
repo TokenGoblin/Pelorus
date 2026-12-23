@@ -33,10 +33,10 @@ use px_script::watch::Beat;
 ///
 /// ADR 040 began with ten seconds, "to be tuned by measurement". A shop's page of products
 /// that builds all of itself in one go takes as long as that on an ordinary computer, and
-/// the reader can scroll it meanwhile (ADR 076). It is deliberately generous: a boundary is passed after every microtask and every timer
-/// callback, so a page that is merely slow passes many; only a single
-/// uninterruptible call (or a call tree the loop limit cannot see) lasts this
-/// long. Tests do not wait this long: a `testing` build lets the peer shorten
+/// the reader can scroll it meanwhile (ADR 076). It is deliberately generous: a boundary is
+/// passed after every microtask and every timer callback, so a page that is merely slow
+/// passes many; only a single uninterruptible call (or a call tree the loop limit cannot
+/// see) lasts this long. Tests do not wait this long: a `testing` build lets the peer shorten
 /// it (`ScriptRequest::WatchdogMillis`), and a release build has no such knob.
 pub const WATCHDOG_LIMIT: Duration = Duration::from_secs(60);
 

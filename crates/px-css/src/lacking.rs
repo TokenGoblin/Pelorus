@@ -88,7 +88,7 @@ const ON_TEXT: Lacking = any("background-on-text", false, "no");
 /// Values that stylo does not know, and what they come to where they are used today: a
 /// `-webkit-box` is a block whose lines are counted, `break-word` breaks as `anywhere`
 /// does (CSS Text 3, section 5.2), and `sticky` once had a prefix.
-const VALUES: [(&str, &str, &str); 14] = [
+const VALUES: [(&str, &str, &str); 23] = [
     ("display", "-webkit-box", "display:flow-root"),
     ("display", "-webkit-inline-box", "display:inline-block"),
     ("position", "-webkit-sticky", "position:sticky"),
@@ -113,6 +113,16 @@ const VALUES: [(&str, &str, &str); 14] = [
     ("text-wrap", "pretty", "text-wrap-mode:wrap"),
     ("text-wrap", "initial", "text-wrap-mode:initial"),
     ("text-wrap", "inherit", "text-wrap-mode:inherit"),
+    // Which part of a drawing takes the pointer. Anything else has only one that does.
+    ("pointer-events", "all", "pointer-events:auto"),
+    ("pointer-events", "fill", "pointer-events:auto"),
+    ("pointer-events", "stroke", "pointer-events:auto"),
+    ("pointer-events", "visible", "pointer-events:auto"),
+    ("pointer-events", "visiblefill", "pointer-events:auto"),
+    ("pointer-events", "visiblestroke", "pointer-events:auto"),
+    ("pointer-events", "visiblepainted", "pointer-events:auto"),
+    ("pointer-events", "painted", "pointer-events:auto"),
+    ("pointer-events", "bounding-box", "pointer-events:auto"),
 ];
 
 /// Names from before a property had one of its own.

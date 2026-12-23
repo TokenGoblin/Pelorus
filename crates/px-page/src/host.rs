@@ -6,7 +6,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use px_ipc::page::{FromPage, Home, News, Opening, PageId, Pages, ToPage};
+use px_ipc::page::{FromPage, Home, Input, News, Opening, PageId, Pages, Pointer, ToPage};
 use px_script::Heartbeat;
 use px_ui::input::PrimaryModifier;
 
@@ -29,7 +29,18 @@ pub struct Host {
     heartbeat: Arc<Heartbeat>,
     entropy: Option<Entropy>,
     ahead: Ahead,
+    /// Whether the window is in another process, and what the reader does comes from there.
+    apart: bool,
+    /// When the pages began with a press that is not over yet.
+    pressed: Option<Instant>,
+    /// Until when there may be more to hear before the pages go on by themselves.
+    listens: Option<Instant>,
 }
+
+/// A press that a page takes longer to see to than this may have ended meanwhile.
+const LONG: Duration = Duration::from_millis(50);
+/// How long the window needs to say so.
+const ANSWER: Duration = Duration::from_millis(20);
 
 /// The next number drawn from a seed, which moves on.
 fn draw(seed: &mut u64) -> u64 {
@@ -59,6 +70,7 @@ impl Host {
     pub fn with(ahead: Ahead) -> Host {
         Host {
             ahead,
+            apart: true,
             ..Host::default()
         }
     }
@@ -113,6 +125,13 @@ impl Host {
                 None => Ok(()),
                 Some(_) => Err(Broken),
             };
+        }
+        if let ToPage::Input {
+            input: Input::Pointer(Pointer::Down, ..) | Input::Key(..),
+            ..
+        } = &message
+        {
+            self.pressed.get_or_insert_with(Instant::now);
         }
         let mut on = |page: PageId, f: &mut dyn FnMut(&mut View)| {
             if let Some(v) = self.pages.get_mut(&page) {
@@ -187,7 +206,7 @@ impl Host {
                 self.ahead.close(page);
             }
             ToPage::Tick(n) => {
-                self.settle(true, out);
+                self.hear_first(out);
                 out.push(FromPage::Tock(n));
             }
         }
@@ -197,21 +216,36 @@ impl Host {
     /// When something is to be done without the window saying anything.
     #[must_use]
     pub fn wakes(&self) -> Option<Duration> {
-        self.pages.values().filter_map(View::wakes).min()
+        let wakes = self.pages.values().filter_map(View::wakes).min()?;
+        let listens = self
+            .listens
+            .map(|t| t.saturating_duration_since(Instant::now()));
+        Some(wakes.max(listens.unwrap_or_default()))
     }
 
     /// Do what the time has come for.
     pub fn on_time(&mut self, out: &mut Vec<FromPage>) {
         for v in self.pages.values_mut() {
             v.on_time();
+            v.run_scripts();
+            v.settle(false, out);
         }
-        self.settle(false, out);
     }
 
-    fn settle(&mut self, at_once: bool, out: &mut Vec<FromPage>) {
+    /// Settle at the window's word. A page that is slow to see to a press does not go on by
+    /// itself before it has heard whether the press is over: a button that counts for as
+    /// long as it is held would count on.
+    fn hear_first(&mut self, out: &mut Vec<FromPage>) {
+        let pressed = self.pressed.take().filter(|_| self.apart);
+        let is_long = || pressed.is_some_and(|t| t.elapsed() > LONG);
+        let goes_on = !is_long();
         for v in self.pages.values_mut() {
-            v.settle(at_once, out);
+            if goes_on {
+                v.run_scripts();
+            }
+            v.settle(true, out);
         }
+        self.listens = is_long().then(|| Instant::now() + ANSWER);
     }
 }
 

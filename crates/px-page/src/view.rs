@@ -482,7 +482,10 @@ impl View {
     }
 
     /// Run what is due of the page's scripts, for a while.
-    fn run_scripts(&mut self) {
+    pub(crate) fn run_scripts(&mut self) {
+        if self.scripts.is_none() || self.asleep {
+            return;
+        }
         let since = Instant::now();
         while since.elapsed() < TURN {
             let due = self.scripts.as_ref().and_then(|s| s.host().due());
@@ -1063,13 +1066,10 @@ impl View {
 
     // -- what there is to say -----------------------------------------------------
 
-    /// Paint what changed, and say what is news: at once when the window waits for it, and
+    /// Paint what changed after [`Self::run_scripts`], and say what is news: at once when the window waits for it, and
     /// otherwise no oftener than a page is drawn.
     pub(crate) fn settle(&mut self, at_once: bool, out: &mut Vec<FromPage>) {
         let now = Instant::now();
-        if self.scripts.is_some() && !self.asleep {
-            self.run_scripts();
-        }
         let wants = self.live.look.is_some() && !self.asleep && now >= self.beat && {
             let scripts = self.scripts.as_ref();
             scripts.is_some_and(|s| s.host().wants_frame())
