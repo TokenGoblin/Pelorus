@@ -229,6 +229,45 @@ fn scripts_run_in_their_order() {
 }
 
 #[test]
+fn a_page_says_in_its_own_way_what_is_wrong_in_a_form() {
+    let mut w = open(
+        &[
+            (
+                "/",
+                "",
+                "<!doctype html><style>body{margin:0;font:16px/20px 'Noto Sans'}\
+                 button,input{position:absolute;left:10px;width:200px;height:30px;\
+                 box-sizing:border-box}</style><title></title>\
+                 <form action=/sent><input name=a required style='top:10px'>\
+                 <input name=b type=email value=me style='top:50px'>\
+                 <button style='top:90px'>Send</button></form><script>\
+                 let [a, b] = document.forms[0].elements;\
+                 a.addEventListener('invalid', e => { e.preventDefault();\
+                   document.title += 'a:' + a.validity.valueMissing + ';' });\
+                 b.oninvalid = () => document.title += 'b:' + b.validity.typeMismatch;\
+                 document.forms[0].onsubmit = () => { document.title = 'sending' };\
+                 a.oninput = () => document.title = '';\
+                 b.oninput = () => b.setCustomValidity(b.value == 'me@x.y' ? 'Not that one.' : '');\
+                 </script>",
+            ),
+            ("/sent?a=1&b=me%40x.yz", "", "<title>sent</title>"),
+        ],
+        "/",
+    );
+    w.click(20, 100);
+    assert_eq!(w.title(), "a:true;b:true");
+    // The one the page left to the browser has the keyboard, and all of it chosen.
+    w.write("me@x.y");
+    w.click(20, 20);
+    w.write("1");
+    w.key(Key::Enter);
+    assert_eq!(w.title(), "b:false");
+    w.write("me@x.yz");
+    w.key(Key::Enter);
+    assert_eq!(w.title(), "sent");
+}
+
+#[test]
 fn a_page_answers_for_what_the_reader_does() {
     let mut w = open(
         &[

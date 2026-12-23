@@ -221,6 +221,14 @@ impl host::WindowHost for Page {
         self.navigator(this)
     }
 
+    fn performance(&mut self, _: H<Window>) -> R<H<host::Performance>> {
+        Ok(Kind::Performance.only())
+    }
+
+    fn visual_viewport(&mut self, _: H<Window>) -> R<Option<H<host::VisualViewport>>> {
+        Ok(Some(Kind::Viewport.only()))
+    }
+
     fn screen(&mut self, _: H<Window>) -> R<H<host::Screen>> {
         Ok(Kind::Screen.only())
     }
@@ -565,6 +573,19 @@ impl host::LocationHost for Page {
 }
 
 impl host::HistoryHost for Page {
+    fn scroll_restoration(&mut self, _: H<host::History>) -> R<host::ScrollRestoration> {
+        Ok(self.keeps_scroll)
+    }
+
+    fn set_scroll_restoration(
+        &mut self,
+        _: H<host::History>,
+        value: host::ScrollRestoration,
+    ) -> R<()> {
+        self.keeps_scroll = value;
+        Ok(())
+    }
+
     fn length(&mut self, _: H<host::History>) -> R<u32> {
         Ok(self.history_length)
     }
@@ -596,6 +617,23 @@ impl host::HistoryHost for Page {
 /// What a page is told of the machine: what the standard fixes, and what is the same for
 /// everyone.
 impl host::NavigatorHost for Page {
+    fn webdriver(&mut self, _: H<Navigator>) -> R<bool> {
+        Ok(false)
+    }
+
+    fn max_touch_points(&mut self, _: H<Navigator>) -> R<i32> {
+        Ok(0)
+    }
+
+    fn send_beacon(
+        &mut self,
+        _: H<Navigator>,
+        address: String,
+        data: Option<super::fetch::BodyInit>,
+    ) -> R<bool> {
+        self.beacon(address, data)
+    }
+
     fn app_code_name(&mut self, _: H<Navigator>) -> R<String> {
         Ok("Mozilla".to_owned())
     }
@@ -660,6 +698,39 @@ impl host::NavigatorHost for Page {
 
     fn java_enabled(&mut self, _: H<Navigator>) -> R<bool> {
         Ok(false)
+    }
+}
+
+type Viewport = H<host::VisualViewport>;
+
+/// There is no pinching, so what is seen is the window.
+impl host::VisualViewportHost for Page {
+    fn offset_left(&mut self, _: Viewport) -> R<f64> {
+        Ok(0.0)
+    }
+
+    fn offset_top(&mut self, _: Viewport) -> R<f64> {
+        Ok(0.0)
+    }
+
+    fn page_left(&mut self, _: Viewport) -> R<f64> {
+        Ok(self.outside.sight().scrolled.0)
+    }
+
+    fn page_top(&mut self, _: Viewport) -> R<f64> {
+        Ok(self.outside.sight().scrolled.1)
+    }
+
+    fn width(&mut self, _: Viewport) -> R<f64> {
+        Ok(self.outside.sight().width)
+    }
+
+    fn height(&mut self, _: Viewport) -> R<f64> {
+        Ok(self.outside.sight().height)
+    }
+
+    fn scale(&mut self, _: Viewport) -> R<f64> {
+        Ok(1.0)
     }
 }
 

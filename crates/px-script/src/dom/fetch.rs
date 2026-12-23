@@ -98,6 +98,8 @@ pub(crate) enum By {
     /// The two functions of a promise.
     Promise(u64, u64),
     Xhr(Key),
+    /// Whether it came is nobody's business.
+    Nobody,
 }
 
 impl Fetching {
@@ -467,6 +469,50 @@ impl Request {
     }
 }
 
+impl Page {
+    /// Beacon, `navigator.sendBeacon`: say something and hear nothing back. It is asked
+    /// for like anything else, so what stops a tracker stops it.
+    pub(super) fn beacon(&mut self, address: String, data: Option<BodyInit>) -> R<bool> {
+        let web = |u: &::url::Url| matches!(u.scheme(), "http" | "https");
+        if !self.resolve_url(&address).is_some_and(|u| web(&u)) {
+            return wrong("that is not an address of the web");
+        }
+        // A kind that a form could not send is another site's to allow.
+        let plain = match &data {
+            Some(BodyInit::Blob(b)) => {
+                let kind = &self.blob(*b)?.kind;
+                kind.is_empty()
+                    || px_websec::cors::is_safelisted_request_header(
+                        "content-type",
+                        kind.as_bytes(),
+                    )
+            }
+            _ => true,
+        };
+        let init = host::RequestInit {
+            method: Some(b"POST".to_vec()),
+            body: Some(data),
+            mode: Some(if plain {
+                host::RequestMode::NoCors
+            } else {
+                host::RequestMode::Cors
+            }),
+            credentials: Some(host::RequestCredentials::Include),
+            ..host::RequestInit::default()
+        };
+        let request = self.make_request(host::RequestOrUsvString::UsvString(address), init)?;
+        let asked = request.asked();
+        if asked.body.len() > MOST_SAID {
+            return Ok(false);
+        }
+        self.send(None, By::Nobody, asked);
+        Ok(true)
+    }
+}
+
+/// Most that can be said at once by a beacon.
+const MOST_SAID: usize = 64 << 10;
+
 /// `fetch(input, init)`.
 pub(crate) fn begin(
     ctx: &mut Context,
@@ -509,6 +555,7 @@ pub(crate) fn answered(
     };
     match (fetching.by, answer) {
         (By::Xhr(at), answer) => super::xhr::answered(ctx, page, at, id, answer),
+        (By::Nobody, _) => Ok(()),
         (By::Promise(resolve, _), Some(answer)) => {
             let response = page.borrow_mut().new_response(answer);
             let response = boa::wrap::<Page, host::Response>(ctx, "Response", response)?;
@@ -541,7 +588,7 @@ pub(crate) fn aborted(
         let gone: Vec<(u32, u64)> = all
             .filter_map(|(id, f)| match f.by {
                 By::Promise(_, reject) => Some((*id, reject)),
-                By::Xhr(_) => None,
+                By::Xhr(_) | By::Nobody => None,
             })
             .collect();
         gone.iter().for_each(|(id, _)| p.forget(*id));

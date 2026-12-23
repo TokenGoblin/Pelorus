@@ -962,6 +962,10 @@ pub(crate) fn signal_abort(
     }
     super::fetch::aborted(ctx, page, signal, &reason)?;
     fire(ctx, page, signal, &Fired::plain("abort"), true)?;
+    let followers = page.borrow_mut().followers.remove(&signal);
+    for f in followers.unwrap_or_default() {
+        signal_abort(ctx, page, f, reason.clone())?;
+    }
     Ok(())
 }
 
@@ -981,6 +985,28 @@ impl host::AbortControllerHost for Page {
 }
 
 impl host::AbortSignalHost for Page {
+    fn any(&mut self, signals: Vec<H<host::AbortSignal>>) -> R<H<host::AbortSignal>> {
+        let new = self.new_signal();
+        for s in &signals {
+            if let Some(Thing::Signal {
+                aborted: true,
+                reason,
+            }) = self.things.get(key(*s))
+            {
+                let reason = reason.clone();
+                if let Some(Thing::Signal { aborted, reason: r }) = self.things.get_mut(new) {
+                    *aborted = true;
+                    *r = reason;
+                }
+                return Ok(super::from_key(new));
+            }
+        }
+        for s in signals {
+            self.followers.entry(key(s)).or_default().push(new);
+        }
+        Ok(super::from_key(new))
+    }
+
     fn aborted(&mut self, this: H<host::AbortSignal>) -> R<bool> {
         match self.things.get(key(this)) {
             Some(Thing::Signal { aborted, .. }) => Ok(*aborted),

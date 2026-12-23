@@ -172,6 +172,20 @@ pub(crate) fn close(ctx: &mut Context) {
     boa::uninstall::<Page>(ctx);
 }
 
+/// Where [`super::timing::Steps`] has when an event was told, from and to.
+type Step = fn(&mut super::timing::Steps) -> &mut (f64, f64);
+
+impl Fired {
+    /// The step of the page's coming that this event is.
+    fn step(&self, at: Target) -> Option<Step> {
+        match (at, self.kind.as_str()) {
+            (Target::Window, "load") => Some(|s| &mut s.loaded),
+            (Target::Document, "DOMContentLoaded") => Some(|s| &mut s.told),
+            _ => None,
+        }
+    }
+}
+
 /// What an event of the browser's goes to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Target {
@@ -186,6 +200,11 @@ impl Host {
         let page = Rc::new(RefCell::new(Page::new(options, &self.shared)));
         *self.shared.page.borrow_mut() = Some(Rc::clone(&page));
         let to_error = |e: boa_engine::JsError| HostError(e.to_string());
+        // The page has a whole one.
+        let global = self.context.global_object();
+        let bare = boa_engine::js_string!("performance");
+        let gone = global.delete_property_or_throw(bare, &mut self.context);
+        gone.map_err(to_error)?;
         boa::install(&mut self.context, Rc::clone(&page)).map_err(to_error)?;
         // Before a script can put others in their place.
         let ctx = &mut self.context;
@@ -295,10 +314,21 @@ impl Host {
 
     /// Send an event. Returns whether the page left it to the browser to do what it does.
     pub fn fire(&mut self, at: Target, event: &Fired) -> bool {
-        self.task(true, |ctx, page| {
+        let step = event.step(at);
+        if let (Some(step), Some(page)) = (step, self.page()) {
+            page.borrow_mut().at_step(|s, now| step(s).0 = now);
+        }
+        let out = self.task(true, |ctx, page| {
             let at = Self::key_of(page, at);
             events::fire(ctx, page, at, event, false)
-        })
+        });
+        if let Some(step) = step {
+            self.task((), |ctx, page| {
+                page.borrow_mut().at_step(|s, now| step(s).1 = now);
+                super::fonts::are_here(ctx, page)
+            });
+        }
+        out
     }
 
     /// Send a click. Returns the element that is to do what it does when clicked, unless
@@ -388,6 +418,12 @@ impl Host {
                 Ok(())
             });
         }
+    }
+
+    /// These controls keep a form from going. Returns those the page has not dealt with.
+    pub fn are_wrong(&mut self, wrong: Vec<NodeId>) -> Vec<NodeId> {
+        let all = wrong.clone();
+        self.task(all, |ctx, page| super::validity::tell(ctx, page, wrong))
     }
 
     /// What a script asked for is here ([`Ask::Fetch`]), or will not come.
@@ -490,6 +526,7 @@ impl Host {
             } else {
                 host::DocumentReadyState::Interactive
             };
+            p.at_step(|s, now| *(if whole { &mut s.whole } else { &mut s.read }) = now);
         }
         self.fire(Target::Document, &Fired::plain("readystatechange"));
     }

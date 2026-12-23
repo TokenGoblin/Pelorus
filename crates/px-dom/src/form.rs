@@ -188,13 +188,44 @@ pub struct Control {
     /// It holds what the reader or a script gave it, whatever its markup says now
     /// (HTML's "dirty" flags).
     pub given: bool,
+    /// What script says is wrong with it (`setCustomValidity`); empty for nothing.
+    pub wrong: String,
     first_value: String,
     first_checked: bool,
     /// Inside a `<datalist>`, which holds suggestions and sends nothing.
     aside: bool,
 }
 
+/// What can be wrong with a control (HTML "validity states").
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Flaw {
+    /// It has to be filled in and is not.
+    Missing,
+    /// It is no address.
+    Kind,
+    Pattern,
+    Long,
+    Short,
+    Under,
+    Over,
+    Step,
+    /// What was typed is nothing of the kind it takes.
+    Unread,
+    /// Script says so.
+    Said,
+}
+
 impl Control {
+    /// Whether anybody checks what is in it (HTML "candidate for constraint validation").
+    #[must_use]
+    pub fn is_checked(&self) -> bool {
+        let button = matches!(
+            self.kind,
+            Kind::Hidden | Kind::Button | Kind::Reset | Kind::Bar(_)
+        );
+        !(self.disabled || self.read_only || self.aside || button)
+    }
+
     /// The option a menu shows.
     #[must_use]
     pub fn chosen(&self) -> Option<usize> {
@@ -354,6 +385,7 @@ impl Control {
     fn carry(&mut self, old: &Control) {
         self.touched = old.touched;
         self.given = old.given;
+        self.wrong.clone_from(&old.wrong);
         if !(old.given || old.touched)
             || core::mem::discriminant(&old.kind) != core::mem::discriminant(&self.kind)
         {
@@ -410,13 +442,6 @@ pub struct Submission {
     pub send: Send,
     /// The `target`, as written.
     pub target: String,
-}
-
-/// Something in a form that is not right yet.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Problem {
-    pub node: NodeId,
-    pub text: String,
 }
 
 /// How a control stands, for the selectors that ask (`:checked`, `:disabled`, …).
@@ -1221,34 +1246,23 @@ impl Forms {
         (fields.count() <= 1).then_some(None)
     }
 
-    /// The first thing that keeps a form from being sent by `button`.
-    #[must_use]
-    pub fn problem(&self, form: NodeId, button: Option<NodeId>) -> Option<Problem> {
-        let facts = self.forms.get(&form)?;
-        let over = button.and_then(|b| self.get(b));
-        if facts.no_validate || over.is_some_and(|b| b.over.no_validate) {
+    /// Why a control will not do as it is (HTML "constraint validation").
+    fn complaint(&self, c: &Control) -> Option<(Flaw, String)> {
+        if !c.is_checked() {
             return None;
         }
-        self.controls
-            .iter()
-            .filter(|c| c.form == Some(form))
-            .find_map(|c| {
-                Some(Problem {
-                    node: c.node,
-                    text: self.complaint(c)?,
-                })
-            })
+        if !c.wrong.is_empty() {
+            return Some((Flaw::Said, c.wrong.clone()));
+        }
+        self.own_complaint(c)
     }
 
-    /// Why a control will not do as it is (HTML "constraint validation").
-    fn complaint(&self, c: &Control) -> Option<String> {
-        if c.disabled || c.read_only || c.aside {
-            return None;
-        }
-        let say = |s: &str| Some(s.to_string());
+    /// What is wrong with it but for what the page says.
+    fn own_complaint(&self, c: &Control) -> Option<(Flaw, String)> {
+        let missing = |s: &str| Some((Flaw::Missing, s.to_string()));
         match c.kind {
             Kind::Checkbox if c.required && !c.checked => {
-                return say("Tick this box to go on.");
+                return missing("Tick this box to go on.");
             }
             Kind::Radio => {
                 let group = self.group_of(c.node);
@@ -1256,7 +1270,7 @@ impl Forms {
                     group.iter().any(|n| self.get(*n).is_some_and(f))
                 };
                 if of(&|c| c.required) && !of(&|c| c.checked) {
-                    return say("Pick one of these.");
+                    return missing("Pick one of these.");
                 }
                 return None;
             }
@@ -1268,57 +1282,85 @@ impl Forms {
                     o.selected && !prompt
                 });
                 return if c.required && empty {
-                    say("Pick something from this list.")
+                    missing("Pick something from this list.")
                 } else {
                     None
                 };
             }
             Kind::File if c.required => {
-                return say("This needs a file, and files cannot be sent yet.");
+                return missing("This needs a file, and files cannot be sent yet.");
             }
             Kind::Text(_) | Kind::Area { .. } => {}
             _ => return None,
         }
         if c.value.is_empty() {
             return if c.required {
-                say("Fill this in.")
+                missing("Fill this in.")
             } else {
                 None
             };
         }
         let long = c.value.encode_utf16().count();
         if let Some(least) = c.min_length.filter(|m| c.touched && long < *m) {
-            return Some(format!(
-                "This needs at least {least} characters. It has {long}."
-            ));
+            let says = format!("This needs at least {least} characters. It has {long}.");
+            return Some((Flaw::Short, says));
         }
+        let is = |flaw: Flaw, says: String| Some((flaw, says));
         match c.kind {
             Kind::Text(TextKind::Email) if !is_email(c.value.trim()) => {
-                say("This is not an email address, such as name@example.com.")
+                let says = "This is not an email address, such as name@example.com.";
+                is(Flaw::Kind, says.to_string())
             }
             Kind::Text(TextKind::Url) if !is_url(c.value.trim()) => {
-                say("This is not a web address, such as https://example.com.")
+                let says = "This is not a web address, such as https://example.com.";
+                is(Flaw::Kind, says.to_string())
             }
             Kind::Text(TextKind::Number) => {
                 let Some(v) = number(c.value.trim()) else {
-                    return say("This is not a number.");
+                    return is(Flaw::Unread, "This is not a number.".to_string());
                 };
                 if let Some(min) = c.min.filter(|m| v < *m) {
-                    return Some(format!("This has to be {min} or more."));
+                    return is(Flaw::Under, format!("This has to be {min} or more."));
                 }
                 if let Some(max) = c.max.filter(|m| v > *m) {
-                    return Some(format!("This has to be {max} or less."));
+                    return is(Flaw::Over, format!("This has to be {max} or less."));
                 }
                 let step = c.step?;
                 let off = (v - c.step_base()) / step;
                 ((off - off.round()).abs() > 1e-6)
-                    .then(|| format!("This goes up in steps of {step}."))
+                    .then(|| (Flaw::Step, format!("This goes up in steps of {step}.")))
             }
             Kind::Text(k) if !well_formed(k, &c.value) => {
-                Some(format!("Write this as {}.", hint(k)))
+                is(Flaw::Unread, format!("Write this as {}.", hint(k)))
             }
             _ => None,
         }
+    }
+
+    /// What is wrong with a control as script sees it: everything, and what to say of it
+    /// first. `None` when it is no control or nobody checks it.
+    #[must_use]
+    pub fn flaws(&self, node: NodeId) -> Option<(Vec<Flaw>, String)> {
+        let c = self.get(node).filter(|c| c.is_checked())?;
+        let own = self.own_complaint(c);
+        let said = (!c.wrong.is_empty()).then(|| (Flaw::Said, c.wrong.clone()));
+        let all: Vec<(Flaw, String)> = said.into_iter().chain(own).collect();
+        let first = all.first().map(|f| f.1.clone()).unwrap_or_default();
+        Some((all.into_iter().map(|f| f.0).collect(), first))
+    }
+
+    /// The controls that keep a form from being sent by `button`, in order.
+    #[must_use]
+    pub fn unready(&self, form: NodeId, button: Option<NodeId>) -> Vec<NodeId> {
+        let over = button.and_then(|b| self.get(b));
+        let free = |f: &FormFacts| f.no_validate || over.is_some_and(|b| b.over.no_validate);
+        if self.forms.get(&form).is_none_or(free) {
+            return Vec::new();
+        }
+        let all = self.controls.iter();
+        all.filter(|c| c.form == Some(form) && self.complaint(c).is_some())
+            .map(|c| c.node)
+            .collect()
     }
 
     /// How the selectors see an element. `None` for one they have nothing to ask about.
@@ -1565,6 +1607,7 @@ fn new_control(
         touched: false,
         given: false,
         first_value: String::new(),
+        wrong: String::new(),
         first_checked: checked,
         aside: up.aside,
     };

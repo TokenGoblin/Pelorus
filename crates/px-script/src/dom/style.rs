@@ -258,6 +258,17 @@ impl host::CSSStyleDeclarationHost for Page {
 }
 
 impl host::CSSHost for Page {
+    fn supports(&mut self, property: String, value: Option<String>) -> R<bool> {
+        Ok(match value {
+            Some(v) => {
+                let name = property_name(&property);
+                let own = name.starts_with("--") && name.len() > 2;
+                own || self.outside.style_with("", &name, &v, false).is_some()
+            }
+            None => self.outside.supports(&property),
+        })
+    }
+
     /// CSSOM, "serialize an identifier".
     fn escape(&mut self, ident: String) -> R<String> {
         let mut out = String::new();

@@ -176,6 +176,20 @@ pub(crate) fn words_of(text: &str) -> String {
         .join(" ")
 }
 
+/// The year, month and day that is this many days after the first of 1970.
+fn civil(days: i64) -> (i64, i64, i64) {
+    // From March on, so that the day a leap year has more is the last.
+    let since = days + 719_468;
+    let era = since.div_euclid(146_097);
+    let day = since.rem_euclid(146_097);
+    let year = (day - day / 1460 + day / 36_524 - day / 146_096) / 365;
+    let of_year = day - (365 * year + year / 4 - year / 100);
+    let month = (5 * of_year + 2) / 153;
+    let d = of_year - (153 * month + 2) / 5 + 1;
+    let m = if month < 10 { month + 3 } else { month - 9 };
+    (year + era * 400 + i64::from(m <= 2), m, d)
+}
+
 impl host::DocumentHost for Page {
     fn construct(&mut self) -> R<H<Document>> {
         Ok(on(self.new_document(false)?))
@@ -275,6 +289,36 @@ impl host::DocumentHost for Page {
             self.outside.set_cookie(&value);
         }
         Ok(())
+    }
+
+    fn fonts(&mut self, _: H<Document>) -> R<H<host::FontFaceSet>> {
+        Ok(Kind::Fonts.only())
+    }
+
+    /// When the page was got, which is as much as is known.
+    fn last_modified(&mut self, _: H<Document>) -> R<String> {
+        let secs = self.time_now().div_euclid(1000);
+        let ((y, m, d), t) = (civil(secs.div_euclid(86_400)), secs.rem_euclid(86_400));
+        let (h, min, s) = (t / 3600, t / 60 % 60, t % 60);
+        Ok(format!("{m:02}/{d:02}/{y:04} {h:02}:{min:02}:{s:02}"))
+    }
+
+    // Nothing in a page is edited but text in its fields, by typing.
+
+    fn exec_command(&mut self, _: H<Document>, _: String, _: bool, _: String) -> R<bool> {
+        Ok(false)
+    }
+
+    fn query_command_enabled(&mut self, _: H<Document>, _: String) -> R<bool> {
+        Ok(false)
+    }
+
+    fn query_command_state(&mut self, _: H<Document>, _: String) -> R<bool> {
+        Ok(false)
+    }
+
+    fn query_command_supported(&mut self, _: H<Document>, _: String) -> R<bool> {
+        Ok(false)
     }
 
     fn ready_state(&mut self, this: H<Document>) -> R<host::DocumentReadyState> {

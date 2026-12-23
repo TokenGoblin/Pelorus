@@ -30,6 +30,7 @@ mod document;
 mod element;
 pub(crate) mod events;
 mod fetch;
+mod fonts;
 mod form_data;
 mod framed;
 mod headers;
@@ -50,7 +51,9 @@ mod sight;
 mod storage;
 mod style;
 mod things;
+mod timing;
 mod url;
+mod validity;
 mod walk;
 mod window;
 mod xhr;
@@ -62,6 +65,7 @@ use std::num::NonZeroU32;
 use std::rc::{Rc, Weak};
 
 use boa_engine::{Context, JsResult, JsValue};
+use px_dom::form::Flaw;
 use px_dom::{Arena, HTML, MATHML, Node, NodeData, NodeId, SVG, TreeError};
 use px_websec::storage::{Change, Store};
 
@@ -141,6 +145,13 @@ pub(crate) enum Kind {
     AroundPlace,
     KnownPlace,
     InnerPlace,
+    Performance,
+    Timing,
+    Coming,
+    Fonts,
+    Viewport,
+    /// What is wrong with a control.
+    Validity,
 }
 
 const KINDS: &[Kind] = &[
@@ -186,6 +197,12 @@ const KINDS: &[Kind] = &[
     Kind::AroundPlace,
     Kind::KnownPlace,
     Kind::InnerPlace,
+    Kind::Performance,
+    Kind::Timing,
+    Kind::Coming,
+    Kind::Fonts,
+    Kind::Viewport,
+    Kind::Validity,
 ];
 
 /// The attributes that are lists of words, and the kinds of their lists.
@@ -296,6 +313,8 @@ pub enum Held {
     Chosen(Vec<usize>),
     /// The selection in a text field, in UTF-16 units.
     Selected(usize, usize),
+    /// What script says is wrong with it; empty for nothing.
+    Wrong(String),
 }
 
 /// What a control is asked for.
@@ -305,6 +324,7 @@ pub enum Holds {
     On,
     Chosen,
     Selected,
+    Wrong,
 }
 
 /// What a page asks of what is around it, and gets an answer to at once.
@@ -357,6 +377,8 @@ pub trait Outside {
     /// Scroll a box, or the page.
     fn scroll(&mut self, node: Option<NodeId>, x: f64, y: f64);
     fn scroll_to_show(&mut self, node: NodeId);
+    /// Whether what `@supports` asks for is there.
+    fn supports(&mut self, condition: &str) -> bool;
     /// Whether a media query matches.
     fn media(&mut self, query: &str) -> bool;
     /// A picture's own size, once it is there.
@@ -364,8 +386,13 @@ pub trait Outside {
     /// What a control holds. `None` when it is no control.
     fn held(&mut self, node: NodeId, what: Holds) -> Option<Held>;
     fn hold(&mut self, node: NodeId, held: Held);
-    /// Whether a form can go as it is filled in. Says what is wrong with it when not.
-    fn may_submit(&mut self, form: NodeId, by: Option<NodeId>) -> bool;
+    /// What is wrong with what a control holds, and what to say of it. `None` when it is
+    /// none, or nobody checks it.
+    fn flaws(&mut self, node: NodeId) -> Option<(Vec<Flaw>, String)>;
+    /// The controls that keep a form from going, by this button.
+    fn unready(&mut self, form: NodeId, by: Option<NodeId>) -> Vec<NodeId>;
+    /// Tell the reader what is wrong with a control, at it.
+    fn complain(&mut self, node: NodeId);
     /// Put what is in a form back to what it was.
     fn reset(&mut self, form: NodeId);
     /// What has the keyboard, and giving it to something else.
@@ -513,6 +540,8 @@ enum Due {
     Port(Key),
     /// Tell an element that script gave its meaning.
     React(NodeId, custom::Reaction),
+    /// Tell of what the page has timed.
+    Timings,
 }
 
 /// One page, as its scripts know it.
@@ -554,12 +583,18 @@ pub(crate) struct Page {
     /// What the page sent itself and has not got yet.
     pub messages: std::collections::VecDeque<ports::Message>,
     pub sights: sight::Sights,
+    pub timeline: timing::Timeline,
+    pub fonts: fonts::Fonts,
+    /// `history.scrollRestoration`.
+    pub keeps_scroll: host::ScrollRestoration,
     pub custom: custom::Registry,
     pub sheets: sheets::Sheets,
     /// What waits for the page to have nothing better to do.
     pub idle: Vec<(u32, u64)>,
     /// What controls hold that nothing outside knows of, because they are not in the page.
     pub loose: HashMap<(NodeId, Holds), Held>,
+    /// The signals that are aborted when another is (`AbortSignal.any`).
+    pub followers: HashMap<Key, Vec<Key>>,
     ids: Option<(u64, HashMap<String, NodeId>)>,
     names: Option<(u64, HashMap<String, Vec<NodeId>>)>,
     next_frame: u32,
@@ -652,6 +687,10 @@ impl Page {
             frames: Vec::new(),
             messages: std::collections::VecDeque::new(),
             sights: sight::Sights::default(),
+            timeline: timing::Timeline::default(),
+            fonts: fonts::Fonts::default(),
+            keeps_scroll: host::ScrollRestoration::Auto,
+            followers: HashMap::new(),
             custom: custom::Registry::default(),
             sheets: sheets::Sheets::default(),
             idle: Vec::new(),
@@ -804,6 +843,9 @@ impl ScriptHost for Page {
                 thing => thing.interface(),
             },
             Kind::Window => Some("Window"),
+            Kind::Performance => Some("Performance"),
+            Kind::Fonts => Some("FontFaceSet"),
+            Kind::Viewport => Some("VisualViewport"),
             Kind::Elements if interface == "HTMLCollection" => Some("HTMLFormControlsCollection"),
             Kind::Options if interface == "HTMLCollection" => Some("HTMLOptionsCollection"),
             _ => None,
@@ -864,6 +906,8 @@ impl ScriptHost for Page {
         self.idle.iter().for_each(|(_, id)| held(*id));
         self.custom.held(held);
         self.sheets.held(held);
+        self.timeline.held(held);
+        self.fonts.held(held);
         things::value_held(&self.history_state, held);
         self.states.iter().for_each(|s| things::value_held(s, held));
         self.fetches.values().for_each(|f| f.held(held));
@@ -889,6 +933,7 @@ impl ScriptHost for Page {
                     Due::Observers => crate::runtime::notify_soon(page),
                     Due::Port(at) => ports::deliver(ctx, page, at),
                     Due::React(node, what) => custom::react(ctx, page, node, what),
+                    Due::Timings => crate::runtime::as_a_task(ctx, page, timing::tell),
                 }
             }
         }
@@ -1145,6 +1190,186 @@ impl ScriptHost for Page {
         _: JsValue,
     ) -> JsResult<JsValue> {
         Ok(JsValue::null())
+    }
+
+    fn htmlbuttonelement_checkvalidity(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::HTMLButtonElement>,
+    ) -> JsResult<bool> {
+        validity::check(ctx, page, this, false)
+    }
+
+    fn htmlbuttonelement_reportvalidity(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::HTMLButtonElement>,
+    ) -> JsResult<bool> {
+        validity::check(ctx, page, this, true)
+    }
+
+    fn htmlfieldsetelement_checkvalidity(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::HTMLFieldSetElement>,
+    ) -> JsResult<bool> {
+        validity::check(ctx, page, this, false)
+    }
+
+    fn htmlfieldsetelement_reportvalidity(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::HTMLFieldSetElement>,
+    ) -> JsResult<bool> {
+        validity::check(ctx, page, this, true)
+    }
+
+    fn htmlformelement_checkvalidity(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::HTMLFormElement>,
+    ) -> JsResult<bool> {
+        validity::check(ctx, page, this, false)
+    }
+
+    fn htmlformelement_reportvalidity(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::HTMLFormElement>,
+    ) -> JsResult<bool> {
+        validity::check(ctx, page, this, true)
+    }
+
+    fn htmlinputelement_checkvalidity(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::HTMLInputElement>,
+    ) -> JsResult<bool> {
+        validity::check(ctx, page, this, false)
+    }
+
+    fn htmlinputelement_reportvalidity(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::HTMLInputElement>,
+    ) -> JsResult<bool> {
+        validity::check(ctx, page, this, true)
+    }
+
+    fn htmlobjectelement_checkvalidity(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::HTMLObjectElement>,
+    ) -> JsResult<bool> {
+        validity::check(ctx, page, this, false)
+    }
+
+    fn htmlobjectelement_reportvalidity(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::HTMLObjectElement>,
+    ) -> JsResult<bool> {
+        validity::check(ctx, page, this, true)
+    }
+
+    fn htmloutputelement_checkvalidity(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::HTMLOutputElement>,
+    ) -> JsResult<bool> {
+        validity::check(ctx, page, this, false)
+    }
+
+    fn htmloutputelement_reportvalidity(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::HTMLOutputElement>,
+    ) -> JsResult<bool> {
+        validity::check(ctx, page, this, true)
+    }
+
+    fn htmlselectelement_checkvalidity(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::HTMLSelectElement>,
+    ) -> JsResult<bool> {
+        validity::check(ctx, page, this, false)
+    }
+
+    fn htmlselectelement_reportvalidity(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::HTMLSelectElement>,
+    ) -> JsResult<bool> {
+        validity::check(ctx, page, this, true)
+    }
+
+    fn htmltextareaelement_checkvalidity(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::HTMLTextAreaElement>,
+    ) -> JsResult<bool> {
+        validity::check(ctx, page, this, false)
+    }
+
+    fn htmltextareaelement_reportvalidity(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::HTMLTextAreaElement>,
+    ) -> JsResult<bool> {
+        validity::check(ctx, page, this, true)
+    }
+
+    fn performanceentry_tojson(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::PerformanceEntry>,
+    ) -> JsResult<JsValue> {
+        timing::to_json(ctx, page, this)
+    }
+
+    fn fontface_load(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::FontFace>,
+    ) -> JsResult<JsValue> {
+        fonts::loaded(ctx, page, this)
+    }
+
+    fn fontface_get_loaded(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::FontFace>,
+    ) -> JsResult<JsValue> {
+        fonts::loaded(ctx, page, this)
+    }
+
+    fn fontfaceset_get_ready(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        _: H<host::FontFaceSet>,
+    ) -> JsResult<JsValue> {
+        fonts::ready(ctx, page)
+    }
+
+    fn fontfaceset_foreach(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        _: H<host::FontFaceSet>,
+        callback: JsValue,
+        this: JsValue,
+    ) -> JsResult<()> {
+        fonts::for_each(ctx, page, &callback, &this)
+    }
+
+    fn fontfaceset_load(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        _: H<host::FontFaceSet>,
+        font: String,
+        _: String,
+    ) -> JsResult<JsValue> {
+        fonts::load(ctx, page, &font)
     }
 
     fn htmlformelement_requestsubmit(

@@ -281,7 +281,7 @@ impl Page {
     }
 
     /// The value of an attribute that has to be one of some words.
-    fn choice<T>(
+    pub(super) fn choice<T>(
         &self,
         this: H<T>,
         name: &str,
@@ -323,7 +323,7 @@ impl Page {
         self.outside.held(id, what)
     }
 
-    fn hold(&mut self, id: NodeId, what: Holds, held: Held) {
+    pub(super) fn hold(&mut self, id: NodeId, what: Holds, held: Held) {
         if self.is_shown(id) {
             self.loose.remove(&(id, what));
             self.outside.hold(id, held);
@@ -391,7 +391,7 @@ impl Page {
     }
 
     /// The text a text field or a text area holds.
-    fn text_held(&mut self, id: NodeId) -> String {
+    pub(super) fn text_held(&mut self, id: NodeId) -> String {
         match self.held(id, Holds::Text) {
             Some(Held::Text(t)) => t,
             _ if self.is_html(id, "textarea") => self.child_text(id),
@@ -510,7 +510,7 @@ const ENCODINGS: &[&str] = &[
     "text/plain",
 ];
 const URLENCODED: &str = "application/x-www-form-urlencoded";
-const REFERRER_POLICIES: &[&str] = &[
+pub(super) const REFERRER_POLICIES: &[&str] = &[
     "no-referrer",
     "no-referrer-when-downgrade",
     "same-origin",
@@ -745,6 +745,14 @@ pub(crate) fn request_submit(
     };
     match asked {
         Ok(Some((form, by))) => {
+            let wrong = page.borrow_mut().outside.unready(form, by);
+            if !wrong.is_empty() {
+                let left = super::validity::tell(ctx, page, wrong)?;
+                if let Some(first) = left.first() {
+                    page.borrow_mut().outside.complain(*first);
+                }
+                return Ok(());
+            }
             if tell_submit(ctx, page, form, by)? {
                 page.borrow_mut().ask(Ask::Submit { form, by });
             }
@@ -782,7 +790,7 @@ impl Page {
                 return dom("NotFoundError", "the button is another form's");
             }
         }
-        if !self.is_shown(form) || !self.outside.may_submit(form, by) {
+        if !self.is_shown(form) {
             return Ok(None);
         }
         Ok(Some((form, by)))
@@ -1119,6 +1127,175 @@ impl host::HTMLTitleElementHost for Page {
     }
 }
 
+/// An attribute that is one of some words, and how it is set.
+macro_rules! said {
+    ($of:ty, $get:ident, $set:ident, $name:expr, $known:expr, $missing:expr, $invalid:expr) => {
+        fn $get(&mut self, this: super::H<$of>) -> super::R<String> {
+            self.choice(this, $name, $known, $missing, $invalid)
+        }
+
+        fn $set(&mut self, this: super::H<$of>, value: String) -> super::R<()> {
+            self.set_plain(this, $name, &value)
+        }
+    };
+}
+pub(super) use said;
+
+macro_rules! referrer_policy {
+    ($of:ty) => {
+        super::html::said!(
+            $of,
+            referrer_policy,
+            set_referrer_policy,
+            "referrerpolicy",
+            super::html::REFERRER_POLICIES,
+            "",
+            ""
+        );
+    };
+}
+pub(super) use referrer_policy;
+
+macro_rules! fetch_priority {
+    ($of:ty) => {
+        super::html::said!(
+            $of,
+            fetch_priority,
+            set_fetch_priority,
+            "fetchpriority",
+            &["high", "low", "auto"],
+            "auto",
+            "auto"
+        );
+    };
+}
+pub(super) use fetch_priority;
+
+macro_rules! cross_origin {
+    ($of:ty) => {
+        fn cross_origin(&mut self, this: super::H<$of>) -> super::R<Option<String>> {
+            self.asked_across(this)
+        }
+
+        fn set_cross_origin(&mut self, this: super::H<$of>, value: Option<String>) -> super::R<()> {
+            self.ask_across(this, value)
+        }
+    };
+}
+pub(super) use cross_origin;
+
+/// What a control says is wrong with it.
+macro_rules! constraints {
+    ($of:ty) => {
+        fn will_validate(&mut self, this: H<$of>) -> R<bool> {
+            self.is_checked(this)
+        }
+
+        fn validity(&mut self, this: H<$of>) -> R<H<host::ValidityState>> {
+            self.validity_of(this)
+        }
+
+        fn validation_message(&mut self, this: H<$of>) -> R<String> {
+            self.complaint_of(this)
+        }
+
+        fn set_custom_validity(&mut self, this: H<$of>, error: String) -> R<()> {
+            self.say_wrong(this, error)
+        }
+    };
+}
+
+/// Text in a field put in the place of other text.
+macro_rules! range_text {
+    ($of:ty, $id:ident) => {
+        fn set_range_text(&mut self, this: H<$of>, new: String) -> R<()> {
+            let id = self.$id(this)?;
+            let (start, end) = self.selection(id);
+            self.put_text(id, &new, start, end, host::SelectionMode::Preserve)
+        }
+
+        fn set_range_text_1(
+            &mut self,
+            this: H<$of>,
+            new: String,
+            start: u32,
+            end: u32,
+            mode: host::SelectionMode,
+        ) -> R<()> {
+            let id = self.$id(this)?;
+            self.put_text(id, &new, start as usize, end as usize, mode)
+        }
+    };
+}
+
+impl Page {
+    pub(super) fn asked_across<T>(&mut self, this: H<T>) -> R<Option<String>> {
+        let id = self.node(this)?;
+        Ok(self.attribute_of(id, "crossorigin").map(|v| {
+            let named = v.eq_ignore_ascii_case("use-credentials");
+            if named {
+                "use-credentials"
+            } else {
+                "anonymous"
+            }
+            .to_owned()
+        }))
+    }
+
+    pub(super) fn ask_across<T>(&mut self, this: H<T>, value: Option<String>) -> R<()> {
+        match value {
+            Some(v) => self.set_plain(this, "crossorigin", &v),
+            None => {
+                let id = self.node(this)?;
+                self.drop_attribute(id, &px_dom::name_of("", None, "crossorigin"))
+            }
+        }
+    }
+
+    /// HTML, `setRangeText`: places are in UTF-16 units.
+    fn put_text(
+        &mut self,
+        id: NodeId,
+        new: &str,
+        start: usize,
+        end: usize,
+        mode: host::SelectionMode,
+    ) -> R<()> {
+        if start > end {
+            return dom("IndexSizeError", "it ends before it starts");
+        }
+        let old: Vec<u16> = self.text_held(id).encode_utf16().collect();
+        let (start, end) = (start.min(old.len()), end.min(old.len()));
+        let (from, to) = self.selection(id);
+        let new: Vec<u16> = new.encode_utf16().collect();
+        let after = start + new.len();
+        let all = old
+            .iter()
+            .take(start)
+            .chain(&new)
+            .chain(old.iter().skip(end));
+        let all: Vec<u16> = all.copied().collect();
+        self.hold(id, Holds::Text, Held::Text(String::from_utf16_lossy(&all)));
+        let moved = |at: usize, inside: usize| {
+            if at > end {
+                at - (end - start) + new.len()
+            } else if at > start {
+                inside
+            } else {
+                at
+            }
+        };
+        let (from, to) = match mode {
+            host::SelectionMode::Select => (start, after),
+            host::SelectionMode::Start => (start, start),
+            host::SelectionMode::End => (after, after),
+            host::SelectionMode::Preserve => (moved(from, start), moved(to, after)),
+        };
+        self.select_text(id, from, to);
+        Ok(())
+    }
+}
+
 impl host::HTMLBaseElementHost for Page {
     fn href(&mut self, this: H<host::HTMLBaseElement>) -> R<String> {
         let href = self.plain(this, "href")?;
@@ -1131,6 +1308,8 @@ impl host::HTMLBaseElementHost for Page {
 }
 
 impl host::HTMLAnchorElementHost for Page {
+    referrer_policy!(host::HTMLAnchorElement);
+
     fn text(&mut self, this: H<host::HTMLAnchorElement>) -> R<String> {
         let id = self.node(this)?;
         Ok(self.text_of(id))
@@ -1150,6 +1329,8 @@ impl host::HTMLAnchorElementHost for Page {
 }
 
 impl host::HTMLAreaElementHost for Page {
+    referrer_policy!(host::HTMLAreaElement);
+
     fn href(&mut self, this: H<host::HTMLAreaElement>) -> R<String> {
         self.link(this)
     }
@@ -1187,6 +1368,19 @@ impl Page {
 }
 
 impl host::HTMLImageElementHost for Page {
+    cross_origin!(host::HTMLImageElement);
+    referrer_policy!(host::HTMLImageElement);
+    fetch_priority!(host::HTMLImageElement);
+    said!(
+        host::HTMLImageElement,
+        decoding,
+        set_decoding,
+        "decoding",
+        &["sync", "async", "auto"],
+        "auto",
+        "auto"
+    );
+
     fn width(&mut self, this: H<host::HTMLImageElement>) -> R<u32> {
         Ok(self.shown_size(this)?.0)
     }
@@ -1281,6 +1475,8 @@ impl host::HTMLIFrameElementHost for Page {
 }
 
 impl host::HTMLObjectElementHost for Page {
+    constraints!(host::HTMLObjectElement);
+
     fn form(&mut self, this: H<host::HTMLObjectElement>) -> R<Option<H<HTMLFormElement>>> {
         self.form_handle(this)
     }
@@ -1311,6 +1507,46 @@ impl Page {
 
 /// Sound and video are not played: these say so, and keep what script sets.
 impl host::HTMLMediaElementHost for Page {
+    cross_origin!(host::HTMLMediaElement);
+    said!(
+        host::HTMLMediaElement,
+        preload,
+        set_preload,
+        "preload",
+        &["none", "metadata", "auto"],
+        "metadata",
+        "metadata"
+    );
+    said!(
+        host::HTMLMediaElement,
+        loading,
+        set_loading,
+        "loading",
+        LOADING,
+        "eager",
+        "eager"
+    );
+
+    fn current_src(&mut self, _: H<host::HTMLMediaElement>) -> R<String> {
+        Ok(String::new())
+    }
+
+    fn network_state(&mut self, _: H<host::HTMLMediaElement>) -> R<u16> {
+        Ok(host::HTMLMediaElement::NETWORK_NO_SOURCE)
+    }
+
+    fn seeking(&mut self, _: H<host::HTMLMediaElement>) -> R<bool> {
+        Ok(false)
+    }
+
+    fn default_playback_rate(&mut self, _: H<host::HTMLMediaElement>) -> R<f64> {
+        Ok(1.0)
+    }
+
+    fn set_default_playback_rate(&mut self, _: H<host::HTMLMediaElement>, _: f64) -> R<()> {
+        Ok(())
+    }
+
     fn ready_state(&mut self, _: H<host::HTMLMediaElement>) -> R<u16> {
         Ok(0)
     }
@@ -1843,6 +2079,24 @@ impl Page {
 }
 
 impl host::HTMLInputElementHost for Page {
+    range_text!(host::HTMLInputElement, must_select);
+
+    fn list(&mut self, this: H<Input>) -> R<Option<H<host::HTMLDataListElement>>> {
+        let id = self.node(this)?;
+        let Some(name) = self.attribute_of(id, "list") else {
+            return Ok(None);
+        };
+        let arena = self.arena.borrow();
+        let root = arena.ancestors(id).last().unwrap_or(id);
+        let found = arena.descendants(root).find(|n| {
+            arena.attribute(*n, "id") == Some(&name)
+                && arena.get(*n).is_some_and(|n| n.is_html("datalist"))
+        });
+        Ok(found.map(on))
+    }
+
+    constraints!(host::HTMLInputElement);
+
     fn autocomplete(&mut self, this: H<Input>) -> R<String> {
         Ok(self.plain(this, "autocomplete")?.to_ascii_lowercase())
     }
@@ -2037,6 +2291,8 @@ impl host::HTMLInputElementHost for Page {
 type Button = host::HTMLButtonElement;
 
 impl host::HTMLButtonElementHost for Page {
+    constraints!(host::HTMLButtonElement);
+
     fn form(&mut self, this: H<Button>) -> R<Option<H<HTMLFormElement>>> {
         self.form_handle(this)
     }
@@ -2099,6 +2355,8 @@ impl Page {
 }
 
 impl host::HTMLSelectElementHost for Page {
+    constraints!(host::HTMLSelectElement);
+
     fn autocomplete(&mut self, this: H<Select>) -> R<String> {
         Ok(self.plain(this, "autocomplete")?.to_ascii_lowercase())
     }
@@ -2307,6 +2565,10 @@ impl host::OptionHost for Page {
 type Area = host::HTMLTextAreaElement;
 
 impl host::HTMLTextAreaElementHost for Page {
+    range_text!(host::HTMLTextAreaElement, node);
+
+    constraints!(host::HTMLTextAreaElement);
+
     fn autocomplete(&mut self, this: H<Area>) -> R<String> {
         Ok(self.plain(this, "autocomplete")?.to_ascii_lowercase())
     }
@@ -2408,6 +2670,8 @@ impl host::HTMLTextAreaElementHost for Page {
 type Output = host::HTMLOutputElement;
 
 impl host::HTMLOutputElementHost for Page {
+    constraints!(host::HTMLOutputElement);
+
     fn form(&mut self, this: H<Output>) -> R<Option<H<HTMLFormElement>>> {
         self.form_handle(this)
     }
@@ -2452,6 +2716,8 @@ impl host::HTMLMeterElementHost for Page {
 }
 
 impl host::HTMLFieldSetElementHost for Page {
+    constraints!(host::HTMLFieldSetElement);
+
     fn form(&mut self, this: H<host::HTMLFieldSetElement>) -> R<Option<H<HTMLFormElement>>> {
         self.form_handle(this)
     }
@@ -2524,6 +2790,10 @@ impl host::HTMLDialogElementHost for Page {
 type Script = host::HTMLScriptElement;
 
 impl host::HTMLScriptElementHost for Page {
+    cross_origin!(host::HTMLScriptElement);
+    referrer_policy!(host::HTMLScriptElement);
+    fetch_priority!(host::HTMLScriptElement);
+
     fn src(&mut self, this: H<Script>) -> R<String> {
         let src = self.plain(this, "src")?;
         if src.is_empty() {

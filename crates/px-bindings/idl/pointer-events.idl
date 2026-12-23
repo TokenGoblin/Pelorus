@@ -45,6 +45,10 @@ partial interface mixin GlobalEventHandlers {
   attribute EventHandler onlostpointercapture;
 };
 
+partial interface Navigator {
+  readonly attribute long maxTouchPoints;
+};
+
 dictionary MouseEventInit : EventModifierInit {
   short button = 0;
   unsigned short buttons = 0;

@@ -9,7 +9,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use px_css::script::Declarations;
-use px_dom::form::Kind;
+use px_dom::form::{Flaw, Kind};
 use px_dom::{Node, NodeId};
 use px_layout::geom::{LogicalSize, px};
 use px_script::{
@@ -240,6 +240,7 @@ impl Live {
                 let (from, to) = filling.chosen_text(node)?;
                 Some(Held::Selected(units(&c.value, from), units(&c.value, to)))
             }
+            Holds::Wrong => Some(Held::Wrong(c.wrong.clone())),
         }
     }
 
@@ -274,6 +275,11 @@ impl Live {
                     for (i, o) in c.choices.iter_mut().enumerate() {
                         o.selected = which.contains(&i);
                     }
+                }
+            }
+            Held::Wrong(text) => {
+                if let Some(c) = forms.get_mut(node) {
+                    c.wrong.clone_from(text);
                 }
             }
             Held::Selected(..) => {}
@@ -487,14 +493,28 @@ impl Outside for Around {
         self.page((), |p| p.hold(node, &held));
     }
 
-    fn may_submit(&mut self, form: NodeId, by: Option<NodeId>) -> bool {
-        self.page(true, |p| {
-            let ready = p.controls().is_none_or(|f| f.is_ready(form, by));
-            if !ready {
-                p.restyle();
-            }
-            ready
+    fn flaws(&mut self, node: NodeId) -> Option<(Vec<Flaw>, String)> {
+        self.page(None, |p| p.controls()?.forms().flaws(node))
+    }
+
+    fn unready(&mut self, form: NodeId, by: Option<NodeId>) -> Vec<NodeId> {
+        self.page(Vec::new(), |p| {
+            let forms = p.controls().map(|f| f.forms().unready(form, by));
+            forms.unwrap_or_default()
         })
+    }
+
+    fn complain(&mut self, node: NodeId) {
+        self.page((), |p| {
+            if let Some(f) = p.controls() {
+                f.complain(node);
+            }
+            p.restyle();
+        });
+    }
+
+    fn supports(&mut self, condition: &str) -> bool {
+        px_css::script::supports(condition)
     }
 
     fn reset(&mut self, form: NodeId) {

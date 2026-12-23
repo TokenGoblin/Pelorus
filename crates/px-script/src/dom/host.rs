@@ -1899,6 +1899,118 @@ impl ::std::default::Default for IdleRequestOptions {
     }
 }
 
+/// IDL dictionary `PerformanceMarkOptions`.
+/// Script-object conversion order: PerformanceMarkOptions.detail, PerformanceMarkOptions.startTime.
+#[allow(non_camel_case_types)]
+#[derive(Debug, Clone, PartialEq)]
+pub struct PerformanceMarkOptions {
+    /// `detail`
+    pub detail: ::std::option::Option<rt::ScriptValue>,
+    /// `startTime`
+    pub start_time: ::std::option::Option<f64>,
+}
+impl ::std::default::Default for PerformanceMarkOptions {
+    fn default() -> Self {
+        PerformanceMarkOptions {
+            detail: ::std::option::Option::None,
+            start_time: ::std::option::Option::None,
+        }
+    }
+}
+
+/// IDL dictionary `PerformanceMeasureOptions`.
+/// Script-object conversion order: PerformanceMeasureOptions.detail, PerformanceMeasureOptions.duration, PerformanceMeasureOptions.end, PerformanceMeasureOptions.start.
+#[allow(non_camel_case_types)]
+#[derive(Debug, Clone, PartialEq)]
+pub struct PerformanceMeasureOptions {
+    /// `detail`
+    pub detail: ::std::option::Option<rt::ScriptValue>,
+    /// `start`
+    pub start: ::std::option::Option<DomStringOrDouble>,
+    /// `duration`
+    pub duration: ::std::option::Option<f64>,
+    /// `end`
+    pub end: ::std::option::Option<DomStringOrDouble>,
+}
+impl ::std::default::Default for PerformanceMeasureOptions {
+    fn default() -> Self {
+        PerformanceMeasureOptions {
+            detail: ::std::option::Option::None,
+            start: ::std::option::Option::None,
+            duration: ::std::option::Option::None,
+            end: ::std::option::Option::None,
+        }
+    }
+}
+
+/// IDL dictionary `PerformanceObserverInit`.
+/// Script-object conversion order: PerformanceObserverInit.buffered, PerformanceObserverInit.durationThreshold, PerformanceObserverInit.entryTypes, PerformanceObserverInit.type.
+#[allow(non_camel_case_types)]
+#[derive(Debug, Clone, PartialEq)]
+pub struct PerformanceObserverInit {
+    /// `entryTypes`
+    pub entry_types: ::std::option::Option<::std::vec::Vec<DOMString>>,
+    /// `type`
+    pub r#type: ::std::option::Option<DOMString>,
+    /// `buffered`
+    pub buffered: ::std::option::Option<bool>,
+    /// `durationThreshold`
+    pub duration_threshold: ::std::option::Option<f64>,
+}
+impl ::std::default::Default for PerformanceObserverInit {
+    fn default() -> Self {
+        PerformanceObserverInit {
+            entry_types: ::std::option::Option::None,
+            r#type: ::std::option::Option::None,
+            buffered: ::std::option::Option::None,
+            duration_threshold: ::std::option::Option::None,
+        }
+    }
+}
+
+/// IDL dictionary `FontFaceDescriptors`.
+/// Script-object conversion order: FontFaceDescriptors.ascentOverride, FontFaceDescriptors.descentOverride, FontFaceDescriptors.display, FontFaceDescriptors.featureSettings, FontFaceDescriptors.lineGapOverride, FontFaceDescriptors.stretch, FontFaceDescriptors.style, FontFaceDescriptors.unicodeRange, FontFaceDescriptors.variationSettings, FontFaceDescriptors.weight.
+#[allow(non_camel_case_types)]
+#[derive(Debug, Clone, PartialEq)]
+pub struct FontFaceDescriptors {
+    /// `style`
+    pub style: DOMString,
+    /// `weight`
+    pub weight: DOMString,
+    /// `stretch`
+    pub stretch: DOMString,
+    /// `unicodeRange`
+    pub unicode_range: DOMString,
+    /// `featureSettings`
+    pub feature_settings: DOMString,
+    /// `variationSettings`
+    pub variation_settings: DOMString,
+    /// `display`
+    pub display: DOMString,
+    /// `ascentOverride`
+    pub ascent_override: DOMString,
+    /// `descentOverride`
+    pub descent_override: DOMString,
+    /// `lineGapOverride`
+    pub line_gap_override: DOMString,
+}
+impl ::std::default::Default for FontFaceDescriptors {
+    fn default() -> Self {
+        FontFaceDescriptors {
+            style: ::std::string::String::from("normal"),
+            weight: ::std::string::String::from("normal"),
+            stretch: ::std::string::String::from("normal"),
+            unicode_range: ::std::string::String::from("U+0-10FFFF"),
+            feature_settings: ::std::string::String::from("normal"),
+            variation_settings: ::std::string::String::from("normal"),
+            display: ::std::string::String::from("auto"),
+            ascent_override: ::std::string::String::from("normal"),
+            descent_override: ::std::string::String::from("normal"),
+            line_gap_override: ::std::string::String::from("normal"),
+        }
+    }
+}
+
 /// IDL dictionary `PointerEventInit`.
 /// Script-object conversion order: EventInit.bubbles, EventInit.cancelable, EventInit.composed, UIEventInit.detail, UIEventInit.view, EventModifierInit.altKey, EventModifierInit.ctrlKey, EventModifierInit.metaKey, EventModifierInit.shiftKey, MouseEventInit.button, MouseEventInit.buttons, MouseEventInit.clientX, MouseEventInit.clientY, MouseEventInit.relatedTarget, MouseEventInit.screenX, MouseEventInit.screenY, PointerEventInit.height, PointerEventInit.isPrimary, PointerEventInit.pointerId, PointerEventInit.pointerType, PointerEventInit.pressure, PointerEventInit.tangentialPressure, PointerEventInit.tiltX, PointerEventInit.tiltY, PointerEventInit.twist, PointerEventInit.width.
 #[allow(non_camel_case_types)]
@@ -2079,6 +2191,10 @@ pub enum IntersectionObserverCallback {}
 #[allow(non_camel_case_types)]
 pub enum IdleRequestCallback {}
 
+/// Marker for the callback `PerformanceObserverCallback`; script functions are `rt::Callback<PerformanceObserverCallback>`.
+#[allow(non_camel_case_types)]
+pub enum PerformanceObserverCallback {}
+
 /// Marker for the callback `ResizeObserverCallback`; script functions are `rt::Callback<ResizeObserverCallback>`.
 #[allow(non_camel_case_types)]
 pub enum ResizeObserverCallback {}
@@ -2140,6 +2256,33 @@ pub trait ScreenHost {
     fn color_depth(&mut self, this: rt::Handle<Screen>) -> rt::HostResult<u32>;
     /// Getter for `pixelDepth`.
     fn pixel_depth(&mut self, this: rt::Handle<Screen>) -> rt::HostResult<u32>;
+}
+
+/// Interface `VisualViewport`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum VisualViewport {}
+impl VisualViewport {
+    pub const NAME: &'static str = "VisualViewport";
+}
+impl rt::Upcast<EventTarget> for VisualViewport {}
+
+/// What the host implements for `VisualViewport`.
+#[allow(non_camel_case_types)]
+pub trait VisualViewportHost: EventTargetHost {
+    /// Getter for `offsetLeft`.
+    fn offset_left(&mut self, this: rt::Handle<VisualViewport>) -> rt::HostResult<f64>;
+    /// Getter for `offsetTop`.
+    fn offset_top(&mut self, this: rt::Handle<VisualViewport>) -> rt::HostResult<f64>;
+    /// Getter for `pageLeft`.
+    fn page_left(&mut self, this: rt::Handle<VisualViewport>) -> rt::HostResult<f64>;
+    /// Getter for `pageTop`.
+    fn page_top(&mut self, this: rt::Handle<VisualViewport>) -> rt::HostResult<f64>;
+    /// Getter for `width`.
+    fn width(&mut self, this: rt::Handle<VisualViewport>) -> rt::HostResult<f64>;
+    /// Getter for `height`.
+    fn height(&mut self, this: rt::Handle<VisualViewport>) -> rt::HostResult<f64>;
+    /// Getter for `scale`.
+    fn scale(&mut self, this: rt::Handle<VisualViewport>) -> rt::HostResult<f64>;
 }
 
 /// Interface `MediaList`, exposed in Window.
@@ -2412,6 +2555,8 @@ impl CSS {
 pub trait CSSHost {
     /// Static operation.
     fn escape(&mut self, ident: DOMString) -> rt::HostResult<DOMString>;
+    /// Static operation.
+    fn supports(&mut self, property: DOMString, value: ::std::option::Option<DOMString>) -> rt::HostResult<bool>;
 }
 
 /// Interface `Event`, exposed everywhere.
@@ -2541,6 +2686,8 @@ pub trait AbortSignalHost: EventTargetHost {
     fn aborted(&mut self, this: rt::Handle<AbortSignal>) -> rt::HostResult<bool>;
     /// Getter for `reason`.
     fn reason(&mut self, this: rt::Handle<AbortSignal>) -> rt::HostResult<rt::ScriptValue>;
+    /// Static operation. [NewObject]: returns a fresh object.
+    fn any(&mut self, signals: ::std::vec::Vec<rt::Handle<AbortSignal>>) -> rt::HostResult<rt::Handle<AbortSignal>>;
 }
 
 /// Interface `NodeList`, exposed in Window.
@@ -2766,6 +2913,8 @@ pub trait DocumentHost: NodeHost {
     fn cookie(&mut self, this: rt::Handle<Document>) -> rt::HostResult<USVString>;
     /// Setter for `cookie`.
     fn set_cookie(&mut self, this: rt::Handle<Document>, value: USVString) -> rt::HostResult<()>;
+    /// Getter for `lastModified`.
+    fn last_modified(&mut self, this: rt::Handle<Document>) -> rt::HostResult<DOMString>;
     /// Getter for `readyState`.
     fn ready_state(&mut self, this: rt::Handle<Document>) -> rt::HostResult<DocumentReadyState>;
     /// Getter for `title`.
@@ -2800,6 +2949,8 @@ pub trait DocumentHost: NodeHost {
     fn hidden(&mut self, this: rt::Handle<Document>) -> rt::HostResult<bool>;
     /// Getter for `visibilityState`.
     fn visibility_state(&mut self, this: rt::Handle<Document>) -> rt::HostResult<DocumentVisibilityState>;
+    /// Getter for `fonts`. [SameObject]: return the same object each time
+    fn fonts(&mut self, this: rt::Handle<Document>) -> rt::HostResult<rt::Handle<FontFaceSet>>;
     /// Getter for `styleSheets`. [SameObject]: return the same object each time
     fn style_sheets(&mut self, this: rt::Handle<Document>) -> rt::HostResult<rt::Handle<StyleSheetList>>;
     /// Getter for `activeElement`.
@@ -2860,6 +3011,14 @@ pub trait DocumentHost: NodeHost {
     fn writeln(&mut self, this: rt::Handle<Document>, text: ::std::vec::Vec<DOMString>) -> rt::HostResult<()>;
     /// Operation.
     fn has_focus(&mut self, this: rt::Handle<Document>) -> rt::HostResult<bool>;
+    /// Operation.
+    fn exec_command(&mut self, this: rt::Handle<Document>, command_id: DOMString, show_ui: bool, value: DOMString) -> rt::HostResult<bool>;
+    /// Operation.
+    fn query_command_enabled(&mut self, this: rt::Handle<Document>, command_id: DOMString) -> rt::HostResult<bool>;
+    /// Operation.
+    fn query_command_state(&mut self, this: rt::Handle<Document>, command_id: DOMString) -> rt::HostResult<bool>;
+    /// Operation.
+    fn query_command_supported(&mut self, this: rt::Handle<Document>, command_id: DOMString) -> rt::HostResult<bool>;
     /// Operation. [NewObject]: returns a fresh object.
     fn import_node(&mut self, this: rt::Handle<Document>, node: rt::Handle<Node>, options: bool) -> rt::HostResult<rt::Handle<Node>>;
     /// Operation.
@@ -4091,6 +4250,22 @@ impl rt::Upcast<EventTarget> for HTMLLinkElement {}
 /// What the host implements for `HTMLLinkElement`.
 #[allow(non_camel_case_types)]
 pub trait HTMLLinkElementHost: HTMLElementHost {
+    /// Getter for `crossOrigin`.
+    fn cross_origin(&mut self, this: rt::Handle<HTMLLinkElement>) -> rt::HostResult<::std::option::Option<DOMString>>;
+    /// Setter for `crossOrigin`.
+    fn set_cross_origin(&mut self, this: rt::Handle<HTMLLinkElement>, value: ::std::option::Option<DOMString>) -> rt::HostResult<()>;
+    /// Getter for `as`.
+    fn r#as(&mut self, this: rt::Handle<HTMLLinkElement>) -> rt::HostResult<DOMString>;
+    /// Setter for `as`.
+    fn set_as(&mut self, this: rt::Handle<HTMLLinkElement>, value: DOMString) -> rt::HostResult<()>;
+    /// Getter for `referrerPolicy`.
+    fn referrer_policy(&mut self, this: rt::Handle<HTMLLinkElement>) -> rt::HostResult<DOMString>;
+    /// Setter for `referrerPolicy`.
+    fn set_referrer_policy(&mut self, this: rt::Handle<HTMLLinkElement>, value: DOMString) -> rt::HostResult<()>;
+    /// Getter for `fetchPriority`.
+    fn fetch_priority(&mut self, this: rt::Handle<HTMLLinkElement>) -> rt::HostResult<DOMString>;
+    /// Setter for `fetchPriority`.
+    fn set_fetch_priority(&mut self, this: rt::Handle<HTMLLinkElement>, value: DOMString) -> rt::HostResult<()>;
     /// Getter for `sheet`.
     fn sheet(&mut self, this: rt::Handle<HTMLLinkElement>) -> rt::HostResult<::std::option::Option<rt::Handle<CSSStyleSheet>>>;
 }
@@ -4356,6 +4531,10 @@ pub trait HTMLAnchorElementHost: HTMLElementHost {
     fn text(&mut self, this: rt::Handle<HTMLAnchorElement>) -> rt::HostResult<DOMString>;
     /// Setter for `text`.
     fn set_text(&mut self, this: rt::Handle<HTMLAnchorElement>, value: DOMString) -> rt::HostResult<()>;
+    /// Getter for `referrerPolicy`.
+    fn referrer_policy(&mut self, this: rt::Handle<HTMLAnchorElement>) -> rt::HostResult<DOMString>;
+    /// Setter for `referrerPolicy`.
+    fn set_referrer_policy(&mut self, this: rt::Handle<HTMLAnchorElement>, value: DOMString) -> rt::HostResult<()>;
     /// Getter for `origin`.
     fn origin(&mut self, this: rt::Handle<HTMLAnchorElement>) -> rt::HostResult<USVString>;
     /// Getter for `protocol`.
@@ -4531,6 +4710,10 @@ impl rt::Upcast<EventTarget> for HTMLImageElement {}
 /// What the host implements for `HTMLImageElement`.
 #[allow(non_camel_case_types)]
 pub trait HTMLImageElementHost: HTMLElementHost {
+    /// Getter for `crossOrigin`.
+    fn cross_origin(&mut self, this: rt::Handle<HTMLImageElement>) -> rt::HostResult<::std::option::Option<DOMString>>;
+    /// Setter for `crossOrigin`.
+    fn set_cross_origin(&mut self, this: rt::Handle<HTMLImageElement>, value: ::std::option::Option<DOMString>) -> rt::HostResult<()>;
     /// Getter for `width`.
     fn width(&mut self, this: rt::Handle<HTMLImageElement>) -> rt::HostResult<u32>;
     /// Getter for `height`.
@@ -4543,10 +4726,22 @@ pub trait HTMLImageElementHost: HTMLElementHost {
     fn complete(&mut self, this: rt::Handle<HTMLImageElement>) -> rt::HostResult<bool>;
     /// Getter for `currentSrc`.
     fn current_src(&mut self, this: rt::Handle<HTMLImageElement>) -> rt::HostResult<USVString>;
+    /// Getter for `referrerPolicy`.
+    fn referrer_policy(&mut self, this: rt::Handle<HTMLImageElement>) -> rt::HostResult<DOMString>;
+    /// Setter for `referrerPolicy`.
+    fn set_referrer_policy(&mut self, this: rt::Handle<HTMLImageElement>, value: DOMString) -> rt::HostResult<()>;
+    /// Getter for `decoding`.
+    fn decoding(&mut self, this: rt::Handle<HTMLImageElement>) -> rt::HostResult<DOMString>;
+    /// Setter for `decoding`.
+    fn set_decoding(&mut self, this: rt::Handle<HTMLImageElement>, value: DOMString) -> rt::HostResult<()>;
     /// Getter for `loading`.
     fn loading(&mut self, this: rt::Handle<HTMLImageElement>) -> rt::HostResult<DOMString>;
     /// Setter for `loading`.
     fn set_loading(&mut self, this: rt::Handle<HTMLImageElement>, value: DOMString) -> rt::HostResult<()>;
+    /// Getter for `fetchPriority`.
+    fn fetch_priority(&mut self, this: rt::Handle<HTMLImageElement>) -> rt::HostResult<DOMString>;
+    /// Setter for `fetchPriority`.
+    fn set_fetch_priority(&mut self, this: rt::Handle<HTMLImageElement>, value: DOMString) -> rt::HostResult<()>;
     /// Getter for `x`.
     fn x(&mut self, this: rt::Handle<HTMLImageElement>) -> rt::HostResult<i32>;
     /// Getter for `y`.
@@ -4614,6 +4809,14 @@ impl rt::Upcast<EventTarget> for HTMLObjectElement {}
 pub trait HTMLObjectElementHost: HTMLElementHost {
     /// Getter for `form`.
     fn form(&mut self, this: rt::Handle<HTMLObjectElement>) -> rt::HostResult<::std::option::Option<rt::Handle<HTMLFormElement>>>;
+    /// Getter for `willValidate`.
+    fn will_validate(&mut self, this: rt::Handle<HTMLObjectElement>) -> rt::HostResult<bool>;
+    /// Getter for `validity`.
+    fn validity(&mut self, this: rt::Handle<HTMLObjectElement>) -> rt::HostResult<rt::Handle<ValidityState>>;
+    /// Getter for `validationMessage`.
+    fn validation_message(&mut self, this: rt::Handle<HTMLObjectElement>) -> rt::HostResult<DOMString>;
+    /// Operation.
+    fn set_custom_validity(&mut self, this: rt::Handle<HTMLObjectElement>, error: DOMString) -> rt::HostResult<()>;
 }
 
 /// Interface `HTMLVideoElement`, exposed in Window.
@@ -4678,8 +4881,22 @@ impl rt::Upcast<EventTarget> for HTMLMediaElement {}
 /// What the host implements for `HTMLMediaElement`.
 #[allow(non_camel_case_types)]
 pub trait HTMLMediaElementHost: HTMLElementHost {
+    /// Getter for `currentSrc`.
+    fn current_src(&mut self, this: rt::Handle<HTMLMediaElement>) -> rt::HostResult<USVString>;
+    /// Getter for `crossOrigin`.
+    fn cross_origin(&mut self, this: rt::Handle<HTMLMediaElement>) -> rt::HostResult<::std::option::Option<DOMString>>;
+    /// Setter for `crossOrigin`.
+    fn set_cross_origin(&mut self, this: rt::Handle<HTMLMediaElement>, value: ::std::option::Option<DOMString>) -> rt::HostResult<()>;
+    /// Getter for `networkState`.
+    fn network_state(&mut self, this: rt::Handle<HTMLMediaElement>) -> rt::HostResult<u16>;
+    /// Getter for `preload`.
+    fn preload(&mut self, this: rt::Handle<HTMLMediaElement>) -> rt::HostResult<DOMString>;
+    /// Setter for `preload`.
+    fn set_preload(&mut self, this: rt::Handle<HTMLMediaElement>, value: DOMString) -> rt::HostResult<()>;
     /// Getter for `readyState`.
     fn ready_state(&mut self, this: rt::Handle<HTMLMediaElement>) -> rt::HostResult<u16>;
+    /// Getter for `seeking`.
+    fn seeking(&mut self, this: rt::Handle<HTMLMediaElement>) -> rt::HostResult<bool>;
     /// Getter for `currentTime`.
     fn current_time(&mut self, this: rt::Handle<HTMLMediaElement>) -> rt::HostResult<f64>;
     /// Setter for `currentTime`.
@@ -4688,6 +4905,10 @@ pub trait HTMLMediaElementHost: HTMLElementHost {
     fn duration(&mut self, this: rt::Handle<HTMLMediaElement>) -> rt::HostResult<f64>;
     /// Getter for `paused`.
     fn paused(&mut self, this: rt::Handle<HTMLMediaElement>) -> rt::HostResult<bool>;
+    /// Getter for `defaultPlaybackRate`.
+    fn default_playback_rate(&mut self, this: rt::Handle<HTMLMediaElement>) -> rt::HostResult<f64>;
+    /// Setter for `defaultPlaybackRate`.
+    fn set_default_playback_rate(&mut self, this: rt::Handle<HTMLMediaElement>, value: f64) -> rt::HostResult<()>;
     /// Getter for `playbackRate`.
     fn playback_rate(&mut self, this: rt::Handle<HTMLMediaElement>) -> rt::HostResult<f64>;
     /// Setter for `playbackRate`.
@@ -4702,6 +4923,10 @@ pub trait HTMLMediaElementHost: HTMLElementHost {
     fn muted(&mut self, this: rt::Handle<HTMLMediaElement>) -> rt::HostResult<bool>;
     /// Setter for `muted`.
     fn set_muted(&mut self, this: rt::Handle<HTMLMediaElement>, value: bool) -> rt::HostResult<()>;
+    /// Getter for `loading`.
+    fn loading(&mut self, this: rt::Handle<HTMLMediaElement>) -> rt::HostResult<DOMString>;
+    /// Setter for `loading`.
+    fn set_loading(&mut self, this: rt::Handle<HTMLMediaElement>, value: DOMString) -> rt::HostResult<()>;
     /// Operation.
     fn load(&mut self, this: rt::Handle<HTMLMediaElement>) -> rt::HostResult<()>;
     /// Operation.
@@ -4742,6 +4967,10 @@ impl rt::Upcast<EventTarget> for HTMLAreaElement {}
 /// What the host implements for `HTMLAreaElement`.
 #[allow(non_camel_case_types)]
 pub trait HTMLAreaElementHost: HTMLElementHost {
+    /// Getter for `referrerPolicy`.
+    fn referrer_policy(&mut self, this: rt::Handle<HTMLAreaElement>) -> rt::HostResult<DOMString>;
+    /// Setter for `referrerPolicy`.
+    fn set_referrer_policy(&mut self, this: rt::Handle<HTMLAreaElement>, value: DOMString) -> rt::HostResult<()>;
     /// Getter for `origin`.
     fn origin(&mut self, this: rt::Handle<HTMLAreaElement>) -> rt::HostResult<USVString>;
     /// Getter for `protocol`.
@@ -5040,6 +5269,8 @@ pub trait HTMLInputElementHost: HTMLElementHost {
     fn indeterminate(&mut self, this: rt::Handle<HTMLInputElement>) -> rt::HostResult<bool>;
     /// Setter for `indeterminate`.
     fn set_indeterminate(&mut self, this: rt::Handle<HTMLInputElement>, value: bool) -> rt::HostResult<()>;
+    /// Getter for `list`.
+    fn list(&mut self, this: rt::Handle<HTMLInputElement>) -> rt::HostResult<::std::option::Option<rt::Handle<HTMLDataListElement>>>;
     /// Getter for `type`.
     fn r#type(&mut self, this: rt::Handle<HTMLInputElement>) -> rt::HostResult<DOMString>;
     /// Setter for `type`.
@@ -5054,6 +5285,12 @@ pub trait HTMLInputElementHost: HTMLElementHost {
     fn set_value_as_number(&mut self, this: rt::Handle<HTMLInputElement>, value: f64) -> rt::HostResult<()>;
     /// Getter for `width`.
     fn width(&mut self, this: rt::Handle<HTMLInputElement>) -> rt::HostResult<u32>;
+    /// Getter for `willValidate`.
+    fn will_validate(&mut self, this: rt::Handle<HTMLInputElement>) -> rt::HostResult<bool>;
+    /// Getter for `validity`.
+    fn validity(&mut self, this: rt::Handle<HTMLInputElement>) -> rt::HostResult<rt::Handle<ValidityState>>;
+    /// Getter for `validationMessage`.
+    fn validation_message(&mut self, this: rt::Handle<HTMLInputElement>) -> rt::HostResult<DOMString>;
     /// Getter for `labels`.
     fn labels(&mut self, this: rt::Handle<HTMLInputElement>) -> rt::HostResult<::std::option::Option<rt::Handle<NodeList>>>;
     /// Getter for `selectionStart`.
@@ -5073,7 +5310,13 @@ pub trait HTMLInputElementHost: HTMLElementHost {
     /// Operation.
     fn step_down(&mut self, this: rt::Handle<HTMLInputElement>, n: i32) -> rt::HostResult<()>;
     /// Operation.
+    fn set_custom_validity(&mut self, this: rt::Handle<HTMLInputElement>, error: DOMString) -> rt::HostResult<()>;
+    /// Operation.
     fn select(&mut self, this: rt::Handle<HTMLInputElement>) -> rt::HostResult<()>;
+    /// Operation.
+    fn set_range_text(&mut self, this: rt::Handle<HTMLInputElement>, replacement: DOMString) -> rt::HostResult<()>;
+    /// Operation.
+    fn set_range_text_1(&mut self, this: rt::Handle<HTMLInputElement>, replacement: DOMString, start: u32, end: u32, selection_mode: SelectionMode) -> rt::HostResult<()>;
     /// Operation.
     fn set_selection_range(&mut self, this: rt::Handle<HTMLInputElement>, start: u32, end: u32, direction: ::std::option::Option<DOMString>) -> rt::HostResult<()>;
 }
@@ -5106,8 +5349,16 @@ pub trait HTMLButtonElementHost: HTMLElementHost {
     fn set_form_method(&mut self, this: rt::Handle<HTMLButtonElement>, value: DOMString) -> rt::HostResult<()>;
     /// Getter for `type`.
     fn r#type(&mut self, this: rt::Handle<HTMLButtonElement>) -> rt::HostResult<DOMString>;
+    /// Getter for `willValidate`.
+    fn will_validate(&mut self, this: rt::Handle<HTMLButtonElement>) -> rt::HostResult<bool>;
+    /// Getter for `validity`.
+    fn validity(&mut self, this: rt::Handle<HTMLButtonElement>) -> rt::HostResult<rt::Handle<ValidityState>>;
+    /// Getter for `validationMessage`.
+    fn validation_message(&mut self, this: rt::Handle<HTMLButtonElement>) -> rt::HostResult<DOMString>;
     /// Getter for `labels`.
     fn labels(&mut self, this: rt::Handle<HTMLButtonElement>) -> rt::HostResult<rt::Handle<NodeList>>;
+    /// Operation.
+    fn set_custom_validity(&mut self, this: rt::Handle<HTMLButtonElement>, error: DOMString) -> rt::HostResult<()>;
 }
 
 /// Interface `HTMLSelectElement`, exposed in Window.
@@ -5146,6 +5397,12 @@ pub trait HTMLSelectElementHost: HTMLElementHost {
     fn value(&mut self, this: rt::Handle<HTMLSelectElement>) -> rt::HostResult<DOMString>;
     /// Setter for `value`.
     fn set_value(&mut self, this: rt::Handle<HTMLSelectElement>, value: DOMString) -> rt::HostResult<()>;
+    /// Getter for `willValidate`.
+    fn will_validate(&mut self, this: rt::Handle<HTMLSelectElement>) -> rt::HostResult<bool>;
+    /// Getter for `validity`.
+    fn validity(&mut self, this: rt::Handle<HTMLSelectElement>) -> rt::HostResult<rt::Handle<ValidityState>>;
+    /// Getter for `validationMessage`.
+    fn validation_message(&mut self, this: rt::Handle<HTMLSelectElement>) -> rt::HostResult<DOMString>;
     /// Getter for `labels`.
     fn labels(&mut self, this: rt::Handle<HTMLSelectElement>) -> rt::HostResult<rt::Handle<NodeList>>;
     /// Special operation: getter.
@@ -5156,6 +5413,8 @@ pub trait HTMLSelectElementHost: HTMLElementHost {
     fn add(&mut self, this: rt::Handle<HTMLSelectElement>, element: HTMLOptionElementOrHTMLOptGroupElement, before: ::std::option::Option<HTMLElementOrLong>) -> rt::HostResult<()>;
     /// Special operation: setter.
     fn anonymous_setter(&mut self, this: rt::Handle<HTMLSelectElement>, index: u32, option: ::std::option::Option<rt::Handle<HTMLOptionElement>>) -> rt::HostResult<()>;
+    /// Operation.
+    fn set_custom_validity(&mut self, this: rt::Handle<HTMLSelectElement>, error: DOMString) -> rt::HostResult<()>;
     /// Operation.
     fn remove(&mut self, this: rt::Handle<HTMLSelectElement>, index: ::std::option::Option<i32>) -> rt::HostResult<()>;
 }
@@ -5257,6 +5516,12 @@ pub trait HTMLTextAreaElementHost: HTMLElementHost {
     fn set_value(&mut self, this: rt::Handle<HTMLTextAreaElement>, value: DOMString) -> rt::HostResult<()>;
     /// Getter for `textLength`.
     fn text_length(&mut self, this: rt::Handle<HTMLTextAreaElement>) -> rt::HostResult<u32>;
+    /// Getter for `willValidate`.
+    fn will_validate(&mut self, this: rt::Handle<HTMLTextAreaElement>) -> rt::HostResult<bool>;
+    /// Getter for `validity`.
+    fn validity(&mut self, this: rt::Handle<HTMLTextAreaElement>) -> rt::HostResult<rt::Handle<ValidityState>>;
+    /// Getter for `validationMessage`.
+    fn validation_message(&mut self, this: rt::Handle<HTMLTextAreaElement>) -> rt::HostResult<DOMString>;
     /// Getter for `labels`.
     fn labels(&mut self, this: rt::Handle<HTMLTextAreaElement>) -> rt::HostResult<rt::Handle<NodeList>>;
     /// Getter for `selectionStart`.
@@ -5272,7 +5537,13 @@ pub trait HTMLTextAreaElementHost: HTMLElementHost {
     /// Setter for `selectionDirection`.
     fn set_selection_direction(&mut self, this: rt::Handle<HTMLTextAreaElement>, value: DOMString) -> rt::HostResult<()>;
     /// Operation.
+    fn set_custom_validity(&mut self, this: rt::Handle<HTMLTextAreaElement>, error: DOMString) -> rt::HostResult<()>;
+    /// Operation.
     fn select(&mut self, this: rt::Handle<HTMLTextAreaElement>) -> rt::HostResult<()>;
+    /// Operation.
+    fn set_range_text(&mut self, this: rt::Handle<HTMLTextAreaElement>, replacement: DOMString) -> rt::HostResult<()>;
+    /// Operation.
+    fn set_range_text_1(&mut self, this: rt::Handle<HTMLTextAreaElement>, replacement: DOMString, start: u32, end: u32, selection_mode: SelectionMode) -> rt::HostResult<()>;
     /// Operation.
     fn set_selection_range(&mut self, this: rt::Handle<HTMLTextAreaElement>, start: u32, end: u32, direction: ::std::option::Option<DOMString>) -> rt::HostResult<()>;
 }
@@ -5303,8 +5574,16 @@ pub trait HTMLOutputElementHost: HTMLElementHost {
     fn value(&mut self, this: rt::Handle<HTMLOutputElement>) -> rt::HostResult<DOMString>;
     /// Setter for `value`.
     fn set_value(&mut self, this: rt::Handle<HTMLOutputElement>, value: DOMString) -> rt::HostResult<()>;
+    /// Getter for `willValidate`.
+    fn will_validate(&mut self, this: rt::Handle<HTMLOutputElement>) -> rt::HostResult<bool>;
+    /// Getter for `validity`.
+    fn validity(&mut self, this: rt::Handle<HTMLOutputElement>) -> rt::HostResult<rt::Handle<ValidityState>>;
+    /// Getter for `validationMessage`.
+    fn validation_message(&mut self, this: rt::Handle<HTMLOutputElement>) -> rt::HostResult<DOMString>;
     /// Getter for `labels`.
     fn labels(&mut self, this: rt::Handle<HTMLOutputElement>) -> rt::HostResult<rt::Handle<NodeList>>;
+    /// Operation.
+    fn set_custom_validity(&mut self, this: rt::Handle<HTMLOutputElement>, error: DOMString) -> rt::HostResult<()>;
 }
 
 /// Interface `HTMLProgressElement`, exposed in Window.
@@ -5363,6 +5642,14 @@ pub trait HTMLFieldSetElementHost: HTMLElementHost {
     fn r#type(&mut self, this: rt::Handle<HTMLFieldSetElement>) -> rt::HostResult<DOMString>;
     /// Getter for `elements`. [SameObject]: return the same object each time
     fn elements(&mut self, this: rt::Handle<HTMLFieldSetElement>) -> rt::HostResult<rt::Handle<HTMLCollection>>;
+    /// Getter for `willValidate`.
+    fn will_validate(&mut self, this: rt::Handle<HTMLFieldSetElement>) -> rt::HostResult<bool>;
+    /// Getter for `validity`. [SameObject]: return the same object each time
+    fn validity(&mut self, this: rt::Handle<HTMLFieldSetElement>) -> rt::HostResult<rt::Handle<ValidityState>>;
+    /// Getter for `validationMessage`.
+    fn validation_message(&mut self, this: rt::Handle<HTMLFieldSetElement>) -> rt::HostResult<DOMString>;
+    /// Operation.
+    fn set_custom_validity(&mut self, this: rt::Handle<HTMLFieldSetElement>, error: DOMString) -> rt::HostResult<()>;
 }
 
 /// Interface `HTMLLegendElement`, exposed in Window.
@@ -5381,6 +5668,40 @@ impl rt::Upcast<EventTarget> for HTMLLegendElement {}
 pub trait HTMLLegendElementHost: HTMLElementHost {
     /// Getter for `form`.
     fn form(&mut self, this: rt::Handle<HTMLLegendElement>) -> rt::HostResult<::std::option::Option<rt::Handle<HTMLFormElement>>>;
+}
+
+/// Interface `ValidityState`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum ValidityState {}
+impl ValidityState {
+    pub const NAME: &'static str = "ValidityState";
+}
+
+/// What the host implements for `ValidityState`.
+#[allow(non_camel_case_types)]
+pub trait ValidityStateHost {
+    /// Getter for `valueMissing`.
+    fn value_missing(&mut self, this: rt::Handle<ValidityState>) -> rt::HostResult<bool>;
+    /// Getter for `typeMismatch`.
+    fn type_mismatch(&mut self, this: rt::Handle<ValidityState>) -> rt::HostResult<bool>;
+    /// Getter for `patternMismatch`.
+    fn pattern_mismatch(&mut self, this: rt::Handle<ValidityState>) -> rt::HostResult<bool>;
+    /// Getter for `tooLong`.
+    fn too_long(&mut self, this: rt::Handle<ValidityState>) -> rt::HostResult<bool>;
+    /// Getter for `tooShort`.
+    fn too_short(&mut self, this: rt::Handle<ValidityState>) -> rt::HostResult<bool>;
+    /// Getter for `rangeUnderflow`.
+    fn range_underflow(&mut self, this: rt::Handle<ValidityState>) -> rt::HostResult<bool>;
+    /// Getter for `rangeOverflow`.
+    fn range_overflow(&mut self, this: rt::Handle<ValidityState>) -> rt::HostResult<bool>;
+    /// Getter for `stepMismatch`.
+    fn step_mismatch(&mut self, this: rt::Handle<ValidityState>) -> rt::HostResult<bool>;
+    /// Getter for `badInput`.
+    fn bad_input(&mut self, this: rt::Handle<ValidityState>) -> rt::HostResult<bool>;
+    /// Getter for `customError`.
+    fn custom_error(&mut self, this: rt::Handle<ValidityState>) -> rt::HostResult<bool>;
+    /// Getter for `valid`.
+    fn valid(&mut self, this: rt::Handle<ValidityState>) -> rt::HostResult<bool>;
 }
 
 /// Interface `SubmitEvent`, exposed in Window.
@@ -5462,6 +5783,18 @@ pub trait HTMLScriptElementHost: HTMLElementHost {
     fn r#async(&mut self, this: rt::Handle<HTMLScriptElement>) -> rt::HostResult<bool>;
     /// Setter for `async`.
     fn set_async(&mut self, this: rt::Handle<HTMLScriptElement>, value: bool) -> rt::HostResult<()>;
+    /// Getter for `crossOrigin`.
+    fn cross_origin(&mut self, this: rt::Handle<HTMLScriptElement>) -> rt::HostResult<::std::option::Option<DOMString>>;
+    /// Setter for `crossOrigin`.
+    fn set_cross_origin(&mut self, this: rt::Handle<HTMLScriptElement>, value: ::std::option::Option<DOMString>) -> rt::HostResult<()>;
+    /// Getter for `referrerPolicy`.
+    fn referrer_policy(&mut self, this: rt::Handle<HTMLScriptElement>) -> rt::HostResult<DOMString>;
+    /// Setter for `referrerPolicy`.
+    fn set_referrer_policy(&mut self, this: rt::Handle<HTMLScriptElement>, value: DOMString) -> rt::HostResult<()>;
+    /// Getter for `fetchPriority`.
+    fn fetch_priority(&mut self, this: rt::Handle<HTMLScriptElement>) -> rt::HostResult<DOMString>;
+    /// Setter for `fetchPriority`.
+    fn set_fetch_priority(&mut self, this: rt::Handle<HTMLScriptElement>, value: DOMString) -> rt::HostResult<()>;
     /// Getter for `text`.
     fn text(&mut self, this: rt::Handle<HTMLScriptElement>) -> rt::HostResult<DOMString>;
     /// Setter for `text`.
@@ -5589,6 +5922,8 @@ pub trait WindowHost: EventTargetHost {
     fn frames(&mut self, this: rt::Handle<Window>) -> rt::HostResult<rt::Handle<Window>>;
     /// Getter for `screen`. [SameObject]: return the same object each time
     fn screen(&mut self, this: rt::Handle<Window>) -> rt::HostResult<rt::Handle<Screen>>;
+    /// Getter for `visualViewport`. [SameObject]: return the same object each time
+    fn visual_viewport(&mut self, this: rt::Handle<Window>) -> rt::HostResult<::std::option::Option<rt::Handle<VisualViewport>>>;
     /// Getter for `innerWidth`.
     fn inner_width(&mut self, this: rt::Handle<Window>) -> rt::HostResult<i32>;
     /// Getter for `innerHeight`.
@@ -5619,6 +5954,8 @@ pub trait WindowHost: EventTargetHost {
     fn crypto(&mut self, this: rt::Handle<Window>) -> rt::HostResult<rt::Handle<Crypto>>;
     /// Getter for `customElements`.
     fn custom_elements(&mut self, this: rt::Handle<Window>) -> rt::HostResult<rt::Handle<CustomElementRegistry>>;
+    /// Getter for `performance`.
+    fn performance(&mut self, this: rt::Handle<Window>) -> rt::HostResult<rt::Handle<Performance>>;
     /// Getter for `origin`.
     fn origin(&mut self, this: rt::Handle<Window>) -> rt::HostResult<USVString>;
     /// Getter for `isSecureContext`.
@@ -5743,6 +6080,10 @@ impl History {
 pub trait HistoryHost {
     /// Getter for `length`.
     fn length(&mut self, this: rt::Handle<History>) -> rt::HostResult<u32>;
+    /// Getter for `scrollRestoration`.
+    fn scroll_restoration(&mut self, this: rt::Handle<History>) -> rt::HostResult<ScrollRestoration>;
+    /// Setter for `scrollRestoration`.
+    fn set_scroll_restoration(&mut self, this: rt::Handle<History>, value: ScrollRestoration) -> rt::HostResult<()>;
     /// Getter for `state`.
     fn state(&mut self, this: rt::Handle<History>) -> rt::HostResult<rt::ScriptValue>;
     /// Operation.
@@ -5882,6 +6223,10 @@ impl Navigator {
 /// What the host implements for `Navigator`.
 #[allow(non_camel_case_types)]
 pub trait NavigatorHost {
+    /// Getter for `webdriver`.
+    fn webdriver(&mut self, this: rt::Handle<Navigator>) -> rt::HostResult<bool>;
+    /// Getter for `maxTouchPoints`.
+    fn max_touch_points(&mut self, this: rt::Handle<Navigator>) -> rt::HostResult<i32>;
     /// Getter for `appCodeName`.
     fn app_code_name(&mut self, this: rt::Handle<Navigator>) -> rt::HostResult<DOMString>;
     /// Getter for `appName`.
@@ -5912,6 +6257,8 @@ pub trait NavigatorHost {
     fn pdf_viewer_enabled(&mut self, this: rt::Handle<Navigator>) -> rt::HostResult<bool>;
     /// Getter for `hardwareConcurrency`.
     fn hardware_concurrency(&mut self, this: rt::Handle<Navigator>) -> rt::HostResult<u64>;
+    /// Operation.
+    fn send_beacon(&mut self, this: rt::Handle<Navigator>, url: USVString, data: ::std::option::Option<BlobOrBufferSourceOrFormDataOrURLSearchParamsOrUsvString>) -> rt::HostResult<bool>;
     /// Operation.
     fn java_enabled(&mut self, this: rt::Handle<Navigator>) -> rt::HostResult<bool>;
 }
@@ -6603,6 +6950,307 @@ pub trait FramedLocationHost {
     fn replace(&mut self, this: rt::Handle<FramedLocation>, url: USVString) -> rt::HostResult<()>;
 }
 
+/// Interface `Performance`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum Performance {}
+impl Performance {
+    pub const NAME: &'static str = "Performance";
+}
+impl rt::Upcast<EventTarget> for Performance {}
+
+/// What the host implements for `Performance`.
+#[allow(non_camel_case_types)]
+pub trait PerformanceHost: EventTargetHost {
+    /// Getter for `timeOrigin`.
+    fn time_origin(&mut self, this: rt::Handle<Performance>) -> rt::HostResult<f64>;
+    /// Getter for `timing`. [SameObject]: return the same object each time
+    fn timing(&mut self, this: rt::Handle<Performance>) -> rt::HostResult<rt::Handle<PerformanceTiming>>;
+    /// Getter for `navigation`. [SameObject]: return the same object each time
+    fn navigation(&mut self, this: rt::Handle<Performance>) -> rt::HostResult<rt::Handle<PerformanceNavigation>>;
+    /// Operation.
+    fn now(&mut self, this: rt::Handle<Performance>) -> rt::HostResult<f64>;
+    /// Operation.
+    fn get_entries(&mut self, this: rt::Handle<Performance>) -> rt::HostResult<::std::vec::Vec<rt::Handle<PerformanceEntry>>>;
+    /// Operation.
+    fn get_entries_by_type(&mut self, this: rt::Handle<Performance>, r#type: DOMString) -> rt::HostResult<::std::vec::Vec<rt::Handle<PerformanceEntry>>>;
+    /// Operation.
+    fn get_entries_by_name(&mut self, this: rt::Handle<Performance>, name: DOMString, r#type: ::std::option::Option<DOMString>) -> rt::HostResult<::std::vec::Vec<rt::Handle<PerformanceEntry>>>;
+    /// Operation.
+    fn mark(&mut self, this: rt::Handle<Performance>, mark_name: DOMString, mark_options: PerformanceMarkOptions) -> rt::HostResult<rt::Handle<PerformanceMark>>;
+    /// Operation.
+    fn clear_marks(&mut self, this: rt::Handle<Performance>, mark_name: ::std::option::Option<DOMString>) -> rt::HostResult<()>;
+    /// Operation.
+    fn measure(&mut self, this: rt::Handle<Performance>, measure_name: DOMString, start_or_measure_options: DomStringOrPerformanceMeasureOptions, end_mark: ::std::option::Option<DOMString>) -> rt::HostResult<rt::Handle<PerformanceMeasure>>;
+    /// Operation.
+    fn clear_measures(&mut self, this: rt::Handle<Performance>, measure_name: ::std::option::Option<DOMString>) -> rt::HostResult<()>;
+    /// Operation.
+    fn clear_resource_timings(&mut self, this: rt::Handle<Performance>) -> rt::HostResult<()>;
+    /// Operation.
+    fn set_resource_timing_buffer_size(&mut self, this: rt::Handle<Performance>, max_size: u32) -> rt::HostResult<()>;
+}
+
+/// Interface `PerformanceEntry`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum PerformanceEntry {}
+impl PerformanceEntry {
+    pub const NAME: &'static str = "PerformanceEntry";
+}
+
+/// What the host implements for `PerformanceEntry`.
+#[allow(non_camel_case_types)]
+pub trait PerformanceEntryHost {
+    /// Getter for `name`.
+    fn name(&mut self, this: rt::Handle<PerformanceEntry>) -> rt::HostResult<DOMString>;
+    /// Getter for `entryType`.
+    fn entry_type(&mut self, this: rt::Handle<PerformanceEntry>) -> rt::HostResult<DOMString>;
+    /// Getter for `startTime`.
+    fn start_time(&mut self, this: rt::Handle<PerformanceEntry>) -> rt::HostResult<f64>;
+    /// Getter for `duration`.
+    fn duration(&mut self, this: rt::Handle<PerformanceEntry>) -> rt::HostResult<f64>;
+}
+
+/// Interface `PerformanceMark`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum PerformanceMark {}
+impl PerformanceMark {
+    pub const NAME: &'static str = "PerformanceMark";
+}
+impl rt::Upcast<PerformanceEntry> for PerformanceMark {}
+
+/// What the host implements for `PerformanceMark`.
+#[allow(non_camel_case_types)]
+pub trait PerformanceMarkHost: PerformanceEntryHost {
+    /// Constructor.
+    fn construct(&mut self, mark_name: DOMString, mark_options: PerformanceMarkOptions) -> rt::HostResult<rt::Handle<PerformanceMark>>;
+    /// Getter for `detail`.
+    fn detail(&mut self, this: rt::Handle<PerformanceMark>) -> rt::HostResult<rt::ScriptValue>;
+}
+
+/// Interface `PerformanceMeasure`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum PerformanceMeasure {}
+impl PerformanceMeasure {
+    pub const NAME: &'static str = "PerformanceMeasure";
+}
+impl rt::Upcast<PerformanceEntry> for PerformanceMeasure {}
+
+/// What the host implements for `PerformanceMeasure`.
+#[allow(non_camel_case_types)]
+pub trait PerformanceMeasureHost: PerformanceEntryHost {
+    /// Getter for `detail`.
+    fn detail(&mut self, this: rt::Handle<PerformanceMeasure>) -> rt::HostResult<rt::ScriptValue>;
+}
+
+/// Interface `PerformanceNavigationTiming`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum PerformanceNavigationTiming {}
+impl PerformanceNavigationTiming {
+    pub const NAME: &'static str = "PerformanceNavigationTiming";
+}
+impl rt::Upcast<PerformanceEntry> for PerformanceNavigationTiming {}
+
+/// What the host implements for `PerformanceNavigationTiming`.
+#[allow(non_camel_case_types)]
+pub trait PerformanceNavigationTimingHost: PerformanceEntryHost {
+    /// Getter for `fetchStart`.
+    fn fetch_start(&mut self, this: rt::Handle<PerformanceNavigationTiming>) -> rt::HostResult<f64>;
+    /// Getter for `requestStart`.
+    fn request_start(&mut self, this: rt::Handle<PerformanceNavigationTiming>) -> rt::HostResult<f64>;
+    /// Getter for `responseStart`.
+    fn response_start(&mut self, this: rt::Handle<PerformanceNavigationTiming>) -> rt::HostResult<f64>;
+    /// Getter for `responseEnd`.
+    fn response_end(&mut self, this: rt::Handle<PerformanceNavigationTiming>) -> rt::HostResult<f64>;
+    /// Getter for `domInteractive`.
+    fn dom_interactive(&mut self, this: rt::Handle<PerformanceNavigationTiming>) -> rt::HostResult<f64>;
+    /// Getter for `domContentLoadedEventStart`.
+    fn dom_content_loaded_event_start(&mut self, this: rt::Handle<PerformanceNavigationTiming>) -> rt::HostResult<f64>;
+    /// Getter for `domContentLoadedEventEnd`.
+    fn dom_content_loaded_event_end(&mut self, this: rt::Handle<PerformanceNavigationTiming>) -> rt::HostResult<f64>;
+    /// Getter for `domComplete`.
+    fn dom_complete(&mut self, this: rt::Handle<PerformanceNavigationTiming>) -> rt::HostResult<f64>;
+    /// Getter for `loadEventStart`.
+    fn load_event_start(&mut self, this: rt::Handle<PerformanceNavigationTiming>) -> rt::HostResult<f64>;
+    /// Getter for `loadEventEnd`.
+    fn load_event_end(&mut self, this: rt::Handle<PerformanceNavigationTiming>) -> rt::HostResult<f64>;
+    /// Getter for `type`.
+    fn r#type(&mut self, this: rt::Handle<PerformanceNavigationTiming>) -> rt::HostResult<DOMString>;
+    /// Getter for `redirectCount`.
+    fn redirect_count(&mut self, this: rt::Handle<PerformanceNavigationTiming>) -> rt::HostResult<u16>;
+}
+
+/// Interface `PerformanceTiming`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum PerformanceTiming {}
+impl PerformanceTiming {
+    pub const NAME: &'static str = "PerformanceTiming";
+}
+
+/// What the host implements for `PerformanceTiming`.
+#[allow(non_camel_case_types)]
+pub trait PerformanceTimingHost {
+    /// Getter for `navigationStart`.
+    fn navigation_start(&mut self, this: rt::Handle<PerformanceTiming>) -> rt::HostResult<u64>;
+    /// Getter for `unloadEventStart`.
+    fn unload_event_start(&mut self, this: rt::Handle<PerformanceTiming>) -> rt::HostResult<u64>;
+    /// Getter for `unloadEventEnd`.
+    fn unload_event_end(&mut self, this: rt::Handle<PerformanceTiming>) -> rt::HostResult<u64>;
+    /// Getter for `redirectStart`.
+    fn redirect_start(&mut self, this: rt::Handle<PerformanceTiming>) -> rt::HostResult<u64>;
+    /// Getter for `redirectEnd`.
+    fn redirect_end(&mut self, this: rt::Handle<PerformanceTiming>) -> rt::HostResult<u64>;
+    /// Getter for `fetchStart`.
+    fn fetch_start(&mut self, this: rt::Handle<PerformanceTiming>) -> rt::HostResult<u64>;
+    /// Getter for `domainLookupStart`.
+    fn domain_lookup_start(&mut self, this: rt::Handle<PerformanceTiming>) -> rt::HostResult<u64>;
+    /// Getter for `domainLookupEnd`.
+    fn domain_lookup_end(&mut self, this: rt::Handle<PerformanceTiming>) -> rt::HostResult<u64>;
+    /// Getter for `connectStart`.
+    fn connect_start(&mut self, this: rt::Handle<PerformanceTiming>) -> rt::HostResult<u64>;
+    /// Getter for `connectEnd`.
+    fn connect_end(&mut self, this: rt::Handle<PerformanceTiming>) -> rt::HostResult<u64>;
+    /// Getter for `secureConnectionStart`.
+    fn secure_connection_start(&mut self, this: rt::Handle<PerformanceTiming>) -> rt::HostResult<u64>;
+    /// Getter for `requestStart`.
+    fn request_start(&mut self, this: rt::Handle<PerformanceTiming>) -> rt::HostResult<u64>;
+    /// Getter for `responseStart`.
+    fn response_start(&mut self, this: rt::Handle<PerformanceTiming>) -> rt::HostResult<u64>;
+    /// Getter for `responseEnd`.
+    fn response_end(&mut self, this: rt::Handle<PerformanceTiming>) -> rt::HostResult<u64>;
+    /// Getter for `domLoading`.
+    fn dom_loading(&mut self, this: rt::Handle<PerformanceTiming>) -> rt::HostResult<u64>;
+    /// Getter for `domInteractive`.
+    fn dom_interactive(&mut self, this: rt::Handle<PerformanceTiming>) -> rt::HostResult<u64>;
+    /// Getter for `domContentLoadedEventStart`.
+    fn dom_content_loaded_event_start(&mut self, this: rt::Handle<PerformanceTiming>) -> rt::HostResult<u64>;
+    /// Getter for `domContentLoadedEventEnd`.
+    fn dom_content_loaded_event_end(&mut self, this: rt::Handle<PerformanceTiming>) -> rt::HostResult<u64>;
+    /// Getter for `domComplete`.
+    fn dom_complete(&mut self, this: rt::Handle<PerformanceTiming>) -> rt::HostResult<u64>;
+    /// Getter for `loadEventStart`.
+    fn load_event_start(&mut self, this: rt::Handle<PerformanceTiming>) -> rt::HostResult<u64>;
+    /// Getter for `loadEventEnd`.
+    fn load_event_end(&mut self, this: rt::Handle<PerformanceTiming>) -> rt::HostResult<u64>;
+}
+
+/// Interface `PerformanceNavigation`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum PerformanceNavigation {}
+impl PerformanceNavigation {
+    pub const NAME: &'static str = "PerformanceNavigation";
+    pub const TYPE_NAVIGATE: u16 = 0;
+    pub const TYPE_RELOAD: u16 = 1;
+    pub const TYPE_BACK_FORWARD: u16 = 2;
+    pub const TYPE_RESERVED: u16 = 255;
+}
+
+/// What the host implements for `PerformanceNavigation`.
+#[allow(non_camel_case_types)]
+pub trait PerformanceNavigationHost {
+    /// Getter for `type`.
+    fn r#type(&mut self, this: rt::Handle<PerformanceNavigation>) -> rt::HostResult<u16>;
+    /// Getter for `redirectCount`.
+    fn redirect_count(&mut self, this: rt::Handle<PerformanceNavigation>) -> rt::HostResult<u16>;
+}
+
+/// Interface `PerformanceObserver`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum PerformanceObserver {}
+impl PerformanceObserver {
+    pub const NAME: &'static str = "PerformanceObserver";
+}
+
+/// What the host implements for `PerformanceObserver`.
+#[allow(non_camel_case_types)]
+pub trait PerformanceObserverHost {
+    /// Constructor.
+    fn construct(&mut self, callback: rt::Callback<PerformanceObserverCallback>) -> rt::HostResult<rt::Handle<PerformanceObserver>>;
+    /// Getter for `supportedEntryTypes`.
+    fn supported_entry_types(&mut self) -> rt::HostResult<::std::vec::Vec<DOMString>>;
+    /// Operation.
+    fn observe(&mut self, this: rt::Handle<PerformanceObserver>, options: PerformanceObserverInit) -> rt::HostResult<()>;
+    /// Operation.
+    fn disconnect(&mut self, this: rt::Handle<PerformanceObserver>) -> rt::HostResult<()>;
+    /// Operation.
+    fn take_records(&mut self, this: rt::Handle<PerformanceObserver>) -> rt::HostResult<::std::vec::Vec<rt::Handle<PerformanceEntry>>>;
+}
+
+/// Interface `PerformanceObserverEntryList`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum PerformanceObserverEntryList {}
+impl PerformanceObserverEntryList {
+    pub const NAME: &'static str = "PerformanceObserverEntryList";
+}
+
+/// What the host implements for `PerformanceObserverEntryList`.
+#[allow(non_camel_case_types)]
+pub trait PerformanceObserverEntryListHost {
+    /// Operation.
+    fn get_entries(&mut self, this: rt::Handle<PerformanceObserverEntryList>) -> rt::HostResult<::std::vec::Vec<rt::Handle<PerformanceEntry>>>;
+    /// Operation.
+    fn get_entries_by_type(&mut self, this: rt::Handle<PerformanceObserverEntryList>, r#type: DOMString) -> rt::HostResult<::std::vec::Vec<rt::Handle<PerformanceEntry>>>;
+    /// Operation.
+    fn get_entries_by_name(&mut self, this: rt::Handle<PerformanceObserverEntryList>, name: DOMString, r#type: ::std::option::Option<DOMString>) -> rt::HostResult<::std::vec::Vec<rt::Handle<PerformanceEntry>>>;
+}
+
+/// Interface `FontFaceSet`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum FontFaceSet {}
+impl FontFaceSet {
+    pub const NAME: &'static str = "FontFaceSet";
+}
+impl rt::Upcast<EventTarget> for FontFaceSet {}
+
+/// What the host implements for `FontFaceSet`.
+#[allow(non_camel_case_types)]
+pub trait FontFaceSetHost: EventTargetHost {
+    /// Getter for `status`.
+    fn status(&mut self, this: rt::Handle<FontFaceSet>) -> rt::HostResult<DOMString>;
+    /// Getter for `size`.
+    fn size(&mut self, this: rt::Handle<FontFaceSet>) -> rt::HostResult<u32>;
+    /// Operation.
+    fn check(&mut self, this: rt::Handle<FontFaceSet>, font: DOMString, text: DOMString) -> rt::HostResult<bool>;
+    /// Operation.
+    fn add(&mut self, this: rt::Handle<FontFaceSet>, font: rt::Handle<FontFace>) -> rt::HostResult<rt::Handle<FontFaceSet>>;
+    /// Operation.
+    fn delete(&mut self, this: rt::Handle<FontFaceSet>, font: rt::Handle<FontFace>) -> rt::HostResult<bool>;
+    /// Operation.
+    fn has(&mut self, this: rt::Handle<FontFaceSet>, font: rt::Handle<FontFace>) -> rt::HostResult<bool>;
+    /// Operation.
+    fn clear(&mut self, this: rt::Handle<FontFaceSet>) -> rt::HostResult<()>;
+}
+
+/// Interface `FontFace`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum FontFace {}
+impl FontFace {
+    pub const NAME: &'static str = "FontFace";
+}
+
+/// What the host implements for `FontFace`.
+#[allow(non_camel_case_types)]
+pub trait FontFaceHost {
+    /// Constructor.
+    fn construct(&mut self, family: DOMString, source: DomStringOrBufferSource, descriptors: FontFaceDescriptors) -> rt::HostResult<rt::Handle<FontFace>>;
+    /// Getter for `family`.
+    fn family(&mut self, this: rt::Handle<FontFace>) -> rt::HostResult<DOMString>;
+    /// Setter for `family`.
+    fn set_family(&mut self, this: rt::Handle<FontFace>, value: DOMString) -> rt::HostResult<()>;
+    /// Getter for `style`.
+    fn style(&mut self, this: rt::Handle<FontFace>) -> rt::HostResult<DOMString>;
+    /// Setter for `style`.
+    fn set_style(&mut self, this: rt::Handle<FontFace>, value: DOMString) -> rt::HostResult<()>;
+    /// Getter for `weight`.
+    fn weight(&mut self, this: rt::Handle<FontFace>) -> rt::HostResult<DOMString>;
+    /// Setter for `weight`.
+    fn set_weight(&mut self, this: rt::Handle<FontFace>, value: DOMString) -> rt::HostResult<()>;
+    /// Getter for `display`.
+    fn display(&mut self, this: rt::Handle<FontFace>) -> rt::HostResult<DOMString>;
+    /// Setter for `display`.
+    fn set_display(&mut self, this: rt::Handle<FontFace>, value: DOMString) -> rt::HostResult<()>;
+    /// Getter for `status`.
+    fn status(&mut self, this: rt::Handle<FontFace>) -> rt::HostResult<DOMString>;
+}
+
 /// Interface `PointerEvent`, exposed in Window.
 #[allow(non_camel_case_types)]
 pub enum PointerEvent {}
@@ -7015,9 +7663,33 @@ pub enum DomStringOrArrayBuffer {
 /// Flattened IDL union.
 #[allow(non_camel_case_types)]
 #[derive(Debug, Clone, PartialEq)]
+pub enum DomStringOrBufferSource {
+    DomString(DOMString),
+    BufferSource(rt::Bytes),
+}
+
+/// Flattened IDL union.
+#[allow(non_camel_case_types)]
+#[derive(Debug, Clone, PartialEq)]
+pub enum DomStringOrDouble {
+    DomString(DOMString),
+    Double(f64),
+}
+
+/// Flattened IDL union.
+#[allow(non_camel_case_types)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum DomStringOrElementCreationOptions {
     DomString(DOMString),
     ElementCreationOptions(ElementCreationOptions),
+}
+
+/// Flattened IDL union.
+#[allow(non_camel_case_types)]
+#[derive(Debug, Clone, PartialEq)]
+pub enum DomStringOrPerformanceMeasureOptions {
+    DomString(DOMString),
+    PerformanceMeasureOptions(PerformanceMeasureOptions),
 }
 
 /// Flattened IDL union.

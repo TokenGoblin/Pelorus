@@ -19,7 +19,7 @@ use std::time::{Duration, Instant};
 
 use px_css::controls::Focus;
 use px_dom::NodeId;
-use px_dom::form::{Control, Forms, Kind, Problem, Row, Submission, TextKind, Traits};
+use px_dom::form::{Control, Forms, Kind, Row, Submission, TextKind, Traits};
 use px_layout::control::{FieldText, is_hidden, masked, unmasked};
 use px_layout::geom::{Au, px};
 use px_layout::scroll::Positions;
@@ -124,6 +124,13 @@ struct Menu {
     at: Option<usize>,
     /// The first row shown.
     first: usize,
+}
+
+/// Something in a form that is not right yet.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Problem {
+    pub node: NodeId,
+    pub text: String,
 }
 
 /// See the module documentation.
@@ -252,16 +259,13 @@ impl Filling {
         self.focus_on(node, false)
     }
 
-    /// Whether a form can go as it is filled in. What is wrong with it is shown.
-    pub fn is_ready(&mut self, form: NodeId, button: Option<NodeId>) -> bool {
-        match self.forms.problem(form, button) {
-            Some(problem) => {
-                self.focus_on(Some(problem.node), true);
-                self.note = Some(problem);
-                false
-            }
-            None => true,
-        }
+    /// Show the reader what is wrong with a control.
+    pub fn complain(&mut self, node: NodeId) {
+        let Some((_, text)) = self.forms.flaws(node) else {
+            return;
+        };
+        self.focus_on(Some(node), true);
+        self.note = (!text.is_empty()).then_some(Problem { node, text });
     }
 
     /// What a form sends.
@@ -1039,10 +1043,8 @@ impl Filling {
     }
 
     fn send(&mut self, form: NodeId, button: Option<NodeId>, at: (i32, i32)) -> Did {
-        if let Some(problem) = self.forms.problem(form, button) {
-            let node = problem.node;
-            self.focus_on(Some(node), true);
-            self.note = Some(problem);
+        if let Some(first) = self.forms.unready(form, button).first() {
+            self.complain(*first);
             return Did::Restyle;
         }
         self.note = None;

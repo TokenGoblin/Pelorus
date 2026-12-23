@@ -7,6 +7,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
+use px_dom::form::Flaw;
 use px_dom::{Arena, NodeId};
 use px_script::{
     Boxed, Edit, Held, Holds, Host, HostOptions, Outcome, Outside, PageOptions, SheetOf, SheetText,
@@ -132,11 +133,23 @@ impl Outside for Around {
             Held::On(_) => Holds::On,
             Held::Chosen(_) => Holds::Chosen,
             Held::Selected(..) => Holds::Selected,
+            Held::Wrong(_) => Holds::Wrong,
         };
         self.held.insert((node, what), held);
     }
-    fn may_submit(&mut self, _: NodeId, _: Option<NodeId>) -> bool {
-        true
+    /// Only what script says is wrong with it.
+    fn flaws(&mut self, node: NodeId) -> Option<(Vec<Flaw>, String)> {
+        Some(match self.held.get(&(node, Holds::Wrong)) {
+            Some(Held::Wrong(text)) if !text.is_empty() => (vec![Flaw::Said], text.clone()),
+            _ => (Vec::new(), String::new()),
+        })
+    }
+    fn unready(&mut self, _: NodeId, _: Option<NodeId>) -> Vec<NodeId> {
+        Vec::new()
+    }
+    fn complain(&mut self, _: NodeId) {}
+    fn supports(&mut self, condition: &str) -> bool {
+        condition == "(display: grid)"
     }
     fn reset(&mut self, _: NodeId) {}
     fn focused(&mut self) -> Option<NodeId> {

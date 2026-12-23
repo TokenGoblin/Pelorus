@@ -215,10 +215,10 @@ impl<'a> BoaGen<'a> {
                 let t = type_ident(n);
                 format!("arg_handle::<H, {t}>(ctx, {v}, {t}::NAME)?")
             }
-            Conv::Enum(n) => format!(
-                "{t}::from_idl_str(&conv_string({v}, ctx, false)?).ok_or_else(|| type_error(\"not a valid {n} value\"))?",
-                t = type_ident(n)
-            ),
+            Conv::Enum(n) => {
+                let [before, after] = enum_or_error(n);
+                format!("{before}&conv_string({v}, ctx, false)?{after}")
+            }
             Conv::Any => format!("conv_any(ctx, {v})?"),
             Conv::Buffer { ty, .. } => format!("conv_bytes(ctx, {v}, {:?})?", ty.name()),
             Conv::Object => format!("rt::ObjectHandle(keep_object(ctx, {v})?)"),
@@ -757,7 +757,7 @@ impl<'a> BoaGen<'a> {
             };
             match self.overload_fn(&setter, &so, this, &scall, shape) {
                 Ok(t) => {
-                    text.push_str(&t);
+                    text.push_str(&forgive(t, &a.conv));
                     set = Some(format!("native({setter}::<H>)"));
                 }
                 Err(e) => self.skip(&i.name, &a.name, &format!("setter: {e}")),
@@ -1782,6 +1782,30 @@ fn aliases(i: &InterfaceBinding) -> Vec<String> {
         Some(V::IdentList(l)) => l.clone(),
         _ => Vec::new(),
     }
+}
+
+/// What reads one of the words of an enumeration, before and after the string.
+fn enum_or_error(name: &str) -> [String; 2] {
+    [
+        format!("{}::from_idl_str(", type_ident(name)),
+        format!(").ok_or_else(|| type_error(\"not a valid {name} value\"))?"),
+    ]
+}
+
+/// An attribute that is set to a word its enumeration does not have stays as it is
+/// (WebIDL, "attribute setter").
+fn forgive(setter: String, conv: &Conv) -> String {
+    let Conv::Enum(name) = conv else {
+        return setter;
+    };
+    let [before, after] = enum_or_error(name);
+    setter
+        .replacen(&before, &format!("match {before}"), 1)
+        .replacen(
+            &after,
+            ") { Some(v) => v, None => return Ok(JsValue::undefined()) }",
+            1,
+        )
 }
 
 fn dict_fn(n: &str) -> String {
