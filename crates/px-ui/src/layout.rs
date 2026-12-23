@@ -20,6 +20,8 @@ pub const FIELD_RADIUS: i32 = 13;
 pub const TAB_RADIUS: i32 = 11;
 pub const BUTTON_RADIUS: i32 = 10;
 pub const CHIP_RADIUS: i32 = 8;
+/// The find bar and the menu.
+pub const PANEL_RADIUS: i32 = 14;
 
 pub const TAB_TOP: i32 = 8;
 pub const TAB_H: i32 = 32;

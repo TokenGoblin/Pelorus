@@ -55,6 +55,7 @@ use px_dom::{Arena, NodeId};
 use style::context::QuirksMode;
 use style::shared_lock::SharedRwLock;
 
+use crate::controls::{Placeholders, States};
 use crate::data::StyleData;
 
 /// Everything a style pass needs that is not the DOM itself.
@@ -68,6 +69,8 @@ pub struct StyleRoot {
     shared_lock: SharedRwLock,
     quirks_mode: QuirksMode,
     data: StyleData,
+    states: States,
+    placeholders: Placeholders,
 }
 
 impl StyleRoot {
@@ -89,6 +92,8 @@ impl StyleRoot {
             shared_lock,
             quirks_mode,
             data: StyleData::for_arena(arena),
+            states: States::default(),
+            placeholders: Placeholders::new(),
         }
     }
 
@@ -103,7 +108,27 @@ impl StyleRoot {
             shared_lock,
             quirks_mode,
             data,
+            states: States::default(),
+            placeholders: Placeholders::new(),
         }
+    }
+
+    /// The same, with what the reader has done to the page.
+    #[must_use]
+    pub fn with_states(self, states: States) -> Self {
+        Self { states, ..self }
+    }
+
+    pub(crate) fn state(&self, id: NodeId) -> stylo_dom::ElementState {
+        self.states.get(id)
+    }
+
+    pub(crate) fn set_placeholders(&mut self, styles: Placeholders) {
+        self.placeholders = styles;
+    }
+
+    pub(crate) fn placeholder(&self, id: NodeId) -> Option<&style::properties::ComputedValues> {
+        self.placeholders.get(&id).map(|s| &**s)
     }
 
     /// The lock guarding stylesheet contents. `TDocument::shared_lock`.

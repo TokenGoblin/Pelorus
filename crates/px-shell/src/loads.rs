@@ -13,18 +13,31 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
 
+use px_net::browse::Ask;
 use px_net::transport::Cancel;
+use px_store::downloads::Part;
 
 use crate::nav::Loaded;
+use crate::saving::Saving;
 use crate::web::Net;
 
-/// Something a load has to show.
+/// Something a load has to say.
 pub enum Step {
     /// The page, without its pictures and fonts, which are still coming.
     Page(Loaded),
     /// The page with everything. The load is over.
     Done(Loaded),
+    /// It is a file, and is being saved: the tab need not wait for it.
+    Saving(Arc<Saving>),
+    /// The file is here, or why it is not. The load is over.
+    Saved(Result<Part, &'static str>),
+    /// The site has nothing to show (204): the page that is there stays. The load is
+    /// over.
+    Nothing,
 }
+
+/// Told of what a load has before it is over.
+pub type Tell = Arc<dyn Fn(Step) + Send + Sync>;
 
 /// The loads of one window.
 pub struct Loads {
@@ -46,25 +59,28 @@ impl Loads {
         }
     }
 
-    /// Fetch `url` on a thread of its own. The number returned names the load in
-    /// [`Loads::finished`], which reports a [`Step::Done`] for every load, however
-    /// it ends.
-    pub fn start(&mut self, url: &str, cancel: &Cancel) -> u64 {
+    /// Fetch what `ask` asks for on a thread of its own. The number returned names the load in
+    /// [`Loads::finished`], which reports a last step for every load, however it ends.
+    pub fn start(&mut self, ask: Ask, cancel: &Cancel) -> u64 {
         let id = self.next;
         self.next += 1;
         let (net, out) = (Arc::clone(&self.net), self.out.clone());
-        let (address, stop) = (url.to_string(), cancel.clone());
+        let stop = cancel.clone();
+        let url = ask.url.clone();
         let work = move || {
             // The engine reads the page to find its pictures. A page it panics on is
             // a page that failed, not a load that never ends.
-            let page = catch_unwind(AssertUnwindSafe(|| {
-                net.load_in_steps(&address, &stop, &mut |page| {
-                    let _ = out.send((id, Step::Page(page)));
-                })
-            }))
-            .unwrap_or_else(|_| crate::web::failed(&address, "This page could not be read."));
+            let early = out.clone();
+            let tell: Tell = Arc::new(move |step| {
+                let _ = early.send((id, step));
+            });
+            let last = catch_unwind(AssertUnwindSafe(|| net.ask_in_steps(&ask, &stop, &tell)))
+                .unwrap_or_else(|_| {
+                    let why = "This page could not be read.";
+                    Step::Done(crate::web::failed(&ask.url, why))
+                });
             // An error here means that the window is gone.
-            let _ = out.send((id, Step::Done(page)));
+            let _ = out.send((id, last));
         };
         let started = std::thread::Builder::new()
             .name("load".to_string())
@@ -72,7 +88,7 @@ impl Loads {
             .stack_size(8 << 20)
             .spawn(work);
         if started.is_err() {
-            let page = crate::web::failed(url, "The computer has no room for another page.");
+            let page = crate::web::failed(&url, "The computer has no room for another page.");
             let _ = self.out.send((id, Step::Done(page)));
         }
         id

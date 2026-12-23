@@ -26,7 +26,7 @@ mod cookies_on_disk {
         let b = key("b.example", "www.cdn.example");
         let psl = psl();
 
-        let mut jar = Jar::new();
+        let mut jar = Jar::by_site();
         jar.store(
             &psl,
             &a,
@@ -50,7 +50,7 @@ mod cookies_on_disk {
         }
 
         let s = Store::open(d.path()).unwrap();
-        let mut fresh = Jar::new();
+        let mut fresh = Jar::by_site();
         let report = load(&s, &psl, &a, &mut fresh, 1_030, true);
         assert_eq!(
             report,
@@ -70,12 +70,12 @@ mod cookies_on_disk {
         assert!(visible(&fresh, &a).iter().all(|c| c.value != "B-SESSION"));
 
         // Without include_session the session cookie stays behind.
-        let mut no_session = Jar::new();
+        let mut no_session = Jar::by_site();
         let r = load(&s, &psl, &a, &mut no_session, 1_030, false);
         assert_eq!((r.loaded, r.skipped_session), (2, 1));
 
         // After the lifetime has passed, nothing persistent loads.
-        let mut late = Jar::new();
+        let mut late = Jar::by_site();
         let r = load(&s, &psl, &a, &mut late, 1_000 + 3_601, true);
         assert_eq!((r.loaded, r.expired), (1, 2));
     }

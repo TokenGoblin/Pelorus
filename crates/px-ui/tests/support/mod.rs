@@ -41,6 +41,7 @@ impl TextShaper for Noto {
         for (i, c) in text.char_indices() {
             let g = self.font.glyph_index(c).unwrap_or(0);
             glyphs.push(ShapedGlyph {
+                font: FontId(0),
                 glyph_id: u32::from(g),
                 x,
                 cluster: i,
@@ -48,7 +49,6 @@ impl TextShaper for Noto {
             x += self.scale(i32::from(self.font.advance(g).unwrap_or(0)), size_px);
         }
         Shaped {
-            font: FontId(0),
             size_px,
             glyphs,
             width: x,

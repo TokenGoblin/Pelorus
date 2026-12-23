@@ -84,6 +84,39 @@ pub(super) fn new_tab(p: &mut Painter, r: Rect, col: Color) {
     p.path(cx, cy, &[(0, -5 * U), (0, 5 * U)], HALF, col);
 }
 
+pub(super) fn up(p: &mut Painter, r: Rect, col: Color) {
+    let (cx, cy) = centre(r);
+    p.path(
+        cx,
+        cy,
+        &[(-4 * U, 2 * U), (0, -2 * U), (4 * U, 2 * U)],
+        7,
+        col,
+    );
+}
+
+pub(super) fn down(p: &mut Painter, r: Rect, col: Color) {
+    let (cx, cy) = centre(r);
+    p.path(
+        cx,
+        cy,
+        &[(-4 * U, -2 * U), (0, 2 * U), (4 * U, -2 * U)],
+        7,
+        col,
+    );
+}
+
+pub(super) fn minus(p: &mut Painter, r: Rect, col: Color) {
+    let (cx, cy) = centre(r);
+    p.path(cx, cy, &[(-4 * U, 0), (4 * U, 0)], 7, col);
+}
+
+pub(super) fn plus(p: &mut Painter, r: Rect, col: Color) {
+    let (cx, cy) = centre(r);
+    p.path(cx, cy, &[(-4 * U, 0), (4 * U, 0)], 7, col);
+    p.path(cx, cy, &[(0, -4 * U), (0, 4 * U)], 7, col);
+}
+
 /// Three dots, vertical.
 pub(super) fn menu(p: &mut Painter, r: Rect, col: Color) {
     let (cx, cy) = centre(r);

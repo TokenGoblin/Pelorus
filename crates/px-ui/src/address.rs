@@ -7,10 +7,9 @@
 //! leaves it to the browser to decide URL versus search; Escape first reverts an
 //! edit, then leaves.
 //!
-//! Positions are byte offsets on `char` boundaries. Caret movement is by `char`,
-//! not by grapheme cluster, and ignores bidi order: both need segmentation and
-//! reordering tables that this crate does not carry (see the report).
+//! The text itself, its caret and its selection are a [`TextEdit`].
 
+use crate::edit::{Did, TextEdit};
 use crate::input::{AppRequest, Effect, Key, KeyEvent, PlatformEffect, Preedit, PrimaryModifier};
 use crate::text;
 
@@ -95,17 +94,10 @@ fn cap(s: String) -> String {
 pub struct AddressBar {
     display: UrlDisplay,
     editing: bool,
-    text: String,
-    cursor: usize,
-    anchor: usize,
-    preedit: Option<String>,
+    edit: TextEdit,
     /// The user changed the text since focus; Escape reverts instead of leaving.
     edited: bool,
     isolated: bool,
-}
-
-fn is_word(c: char) -> bool {
-    c.is_alphanumeric()
 }
 
 impl AddressBar {
@@ -118,8 +110,7 @@ impl AddressBar {
     pub fn set_display(&mut self, display: UrlDisplay) {
         self.display = display;
         if self.editing && !self.edited {
-            self.text = self.display.edit_text.clone();
-            self.select_all();
+            self.start_over();
         }
     }
 
@@ -142,11 +133,11 @@ impl AddressBar {
     }
 
     pub fn text(&self) -> &str {
-        &self.text
+        self.edit.text()
     }
 
     pub fn cursor(&self) -> usize {
-        self.cursor
+        self.edit.cursor()
     }
 
     pub fn is_edited(&self) -> bool {
@@ -155,30 +146,22 @@ impl AddressBar {
 
     /// Selected byte range, ordered, if non-empty.
     pub fn selection(&self) -> Option<(usize, usize)> {
-        let (a, b) = (self.anchor.min(self.cursor), self.anchor.max(self.cursor));
-        (a != b).then_some((a, b))
+        self.edit.selection()
     }
 
     pub fn selected_text(&self) -> Option<&str> {
-        self.selection().and_then(|(a, b)| self.text.get(a..b))
+        self.edit.selected_text()
     }
 
     /// The text as drawn while editing: the buffer with the IME preedit spliced
     /// in at the caret, and the byte offset where the caret is drawn.
     pub fn visible_text(&self) -> (String, usize) {
-        match &self.preedit {
-            Some(p) if self.editing => {
-                let (head, tail) = self.text.split_at(self.cursor);
-                (format!("{head}{p}{tail}"), self.cursor + p.len())
-            }
-            _ => (self.text.clone(), self.cursor),
-        }
+        self.edit.visible_text()
     }
 
     /// Byte range of the preedit inside [`AddressBar::visible_text`].
     pub fn preedit_range(&self) -> Option<(usize, usize)> {
-        let p = self.preedit.as_ref().filter(|_| self.editing)?;
-        Some((self.cursor, self.cursor + p.len()))
+        self.edit.preedit_range()
     }
 
     // -- focus ----------------------------------------------------------------
@@ -188,9 +171,7 @@ impl AddressBar {
         let was = self.editing;
         self.editing = true;
         self.edited = false;
-        self.preedit = None;
-        self.text = self.display.edit_text.clone();
-        self.select_all();
+        self.start_over();
         if was {
             Vec::new()
         } else {
@@ -204,89 +185,16 @@ impl AddressBar {
         }
         self.editing = false;
         self.edited = false;
-        self.preedit = None;
-        self.text.clear();
-        self.cursor = 0;
-        self.anchor = 0;
+        self.edit = TextEdit::default();
         vec![Effect::Platform(PlatformEffect::SetImeAllowed(false))]
     }
 
     // -- editing primitives ---------------------------------------------------
 
-    fn select_all(&mut self) {
-        self.anchor = 0;
-        self.cursor = self.text.len();
-    }
-
-    fn prev_char(&self, i: usize) -> usize {
-        self.text
-            .get(..i)
-            .and_then(|s| s.char_indices().next_back())
-            .map_or(0, |(j, _)| j)
-    }
-
-    fn next_char(&self, i: usize) -> usize {
-        self.text
-            .get(i..)
-            .and_then(|s| s.chars().next())
-            .map_or(self.text.len(), |c| i + c.len_utf8())
-    }
-
-    fn prev_word(&self, i: usize) -> usize {
-        let head: Vec<(usize, char)> = self
-            .text
-            .get(..i)
-            .map_or_else(Vec::new, |s| s.char_indices().collect());
-        let mut k = head.len();
-        while k > 0 && head.get(k - 1).is_some_and(|(_, c)| !is_word(*c)) {
-            k -= 1;
-        }
-        while k > 0 && head.get(k - 1).is_some_and(|(_, c)| is_word(*c)) {
-            k -= 1;
-        }
-        // `k` is `head.len()` only when `head` is empty, i.e. at the start.
-        head.get(k).map_or(0, |(j, _)| *j)
-    }
-
-    fn next_word(&self, i: usize) -> usize {
-        let tail: Vec<(usize, char)> = self
-            .text
-            .get(i..)
-            .map_or_else(Vec::new, |s| s.char_indices().collect());
-        let mut k = 0;
-        while tail.get(k).is_some_and(|(_, c)| is_word(*c)) {
-            k += 1;
-        }
-        while tail.get(k).is_some_and(|(_, c)| !is_word(*c)) {
-            k += 1;
-        }
-        tail.get(k).map_or(self.text.len(), |(j, _)| i + *j)
-    }
-
-    fn delete_range(&mut self, a: usize, b: usize) {
-        if a < b && b <= self.text.len() {
-            self.text.replace_range(a..b, "");
-            self.cursor = a;
-            self.anchor = a;
-            self.edited = true;
-        }
-    }
-
-    fn delete_selection(&mut self) -> bool {
-        match self.selection() {
-            Some((a, b)) => {
-                self.delete_range(a, b);
-                true
-            }
-            None => false,
-        }
-    }
-
-    fn move_to(&mut self, to: usize, extend: bool) {
-        self.cursor = to.min(self.text.len());
-        if !extend {
-            self.anchor = self.cursor;
-        }
+    /// The address as it was, all of it selected.
+    fn start_over(&mut self) {
+        self.edit = TextEdit::new(&self.display.edit_text);
+        self.edit.select_all();
     }
 
     /// Replace the selection with `s`, filtered and cut to [`MAX_CHARS`].
@@ -295,42 +203,34 @@ impl AddressBar {
         if !self.editing {
             return;
         }
-        self.preedit = None;
+        self.edit.set_preedit(None);
         let clean: String = s.chars().filter(|c| !text::is_unsafe_char(*c)).collect();
-        if clean.is_empty() {
-            return;
-        }
-        self.delete_selection();
-        let room = MAX_CHARS.saturating_sub(self.text.chars().count());
+        let goes = self.selected_text().map_or(0, |t| t.chars().count());
+        let room = (MAX_CHARS + goes).saturating_sub(self.text().chars().count());
         let clean: String = clean.chars().take(room).collect();
-        if clean.is_empty() {
-            return;
+        if !clean.is_empty() {
+            self.edit.insert(&clean);
+            self.edited = true;
         }
-        self.text.insert_str(self.cursor, &clean);
-        self.cursor += clean.len();
-        self.anchor = self.cursor;
-        self.edited = true;
     }
 
     pub fn set_preedit(&mut self, p: Option<Preedit>) {
         if !self.editing {
             return;
         }
-        self.preedit = p
-            .map(|p| {
-                p.text
-                    .chars()
-                    .filter(|c| !text::is_unsafe_char(*c))
-                    .collect::<String>()
-            })
-            .filter(|t| !t.is_empty());
+        self.edit.set_preedit(p.map(|p| {
+            p.text
+                .chars()
+                .filter(|c| !text::is_unsafe_char(*c))
+                .collect()
+        }));
     }
 
     /// Caret placement by pointer: `index` is a byte boundary the platform-free
     /// caller found with [`crate::text::Shaped::boundary_at`].
     pub fn place_caret(&mut self, index: usize, extend: bool) {
         if self.editing {
-            self.move_to(index, extend);
+            self.edit.place(index, extend);
         }
     }
 
@@ -342,12 +242,9 @@ impl AddressBar {
         if !self.editing {
             return Vec::new();
         }
-        let m = ev.mods;
-        let cmd = m.primary(primary);
-        let word = cmd || m.alt;
         match ev.key {
             Key::Enter => {
-                let text = self.text.trim().to_string();
+                let text = self.text().trim().to_string();
                 let mut out = self.blur();
                 if !text.is_empty() {
                     out.push(Effect::App(AppRequest::Navigate(text)));
@@ -356,85 +253,27 @@ impl AddressBar {
             }
             Key::Escape => {
                 if self.edited {
-                    self.text = self.display.edit_text.clone();
-                    self.select_all();
+                    self.start_over();
                     self.edited = false;
-                    self.preedit = None;
                 } else {
                     return self.blur();
                 }
             }
             Key::Tab => return self.blur(),
-            Key::Backspace => {
-                if !self.delete_selection() {
-                    let to = if word {
-                        self.prev_word(self.cursor)
-                    } else {
-                        self.prev_char(self.cursor)
-                    };
-                    self.delete_range(to, self.cursor);
+            _ => match self.edit.key(ev, primary) {
+                Did::Nothing | Did::Moved => {}
+                Did::Changed => self.edited = true,
+                Did::Copy(t) => {
+                    return vec![Effect::Platform(PlatformEffect::ClipboardWrite(t))];
                 }
-            }
-            Key::Delete => {
-                if !self.delete_selection() {
-                    let to = if word {
-                        self.next_word(self.cursor)
-                    } else {
-                        self.next_char(self.cursor)
-                    };
-                    self.delete_range(self.cursor, to);
+                Did::Cut(t) => {
+                    self.edited = true;
+                    return vec![Effect::Platform(PlatformEffect::ClipboardWrite(t))];
                 }
-            }
-            Key::Left => {
-                if let (Some((a, _)), false, false) = (self.selection(), m.shift, word) {
-                    self.move_to(a, false);
-                } else {
-                    let to = if word {
-                        self.prev_word(self.cursor)
-                    } else {
-                        self.prev_char(self.cursor)
-                    };
-                    self.move_to(to, m.shift);
-                }
-            }
-            Key::Right => {
-                if let (Some((_, b)), false, false) = (self.selection(), m.shift, word) {
-                    self.move_to(b, false);
-                } else {
-                    let to = if word {
-                        self.next_word(self.cursor)
-                    } else {
-                        self.next_char(self.cursor)
-                    };
-                    self.move_to(to, m.shift);
-                }
-            }
-            Key::Home | Key::Up => self.move_to(0, m.shift),
-            Key::End | Key::Down => self.move_to(self.text.len(), m.shift),
-            Key::Char('a') if cmd => self.select_all(),
-            Key::Char('c') if cmd => {
-                return self.copy();
-            }
-            Key::Char('x') if cmd => {
-                let out = self.copy();
-                self.delete_selection();
-                return out;
-            }
-            Key::Char('v') if cmd => {
-                return vec![Effect::Platform(PlatformEffect::ClipboardRead)];
-            }
-            _ => {}
+                Did::Paste => return vec![Effect::Platform(PlatformEffect::ClipboardRead)],
+            },
         }
         Vec::new()
-    }
-
-    fn copy(&self) -> Vec<Effect> {
-        match self.selected_text() {
-            Some(t) => vec![Effect::Platform(PlatformEffect::ClipboardWrite(
-                t.to_string(),
-            ))],
-            None => Vec::new(),
-        }
     }
 }
 

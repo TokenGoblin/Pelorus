@@ -425,3 +425,15 @@ source = "tests/render/pages/text-overflow.html"
 [[page]]
 id = "scroll-containers"
 source = "tests/render/pages/scroll-containers.html"
+
+[[page]]
+id = "form-controls"
+source = "tests/render/pages/form-controls.html"
+
+[[page]]
+id = "fit-boxes-in-lines"
+source = "tests/render/pages/fit-boxes-in-lines.html"
+
+[[page]]
+id = "aligned-inline-boxes"
+source = "tests/render/pages/aligned-inline-boxes.html"

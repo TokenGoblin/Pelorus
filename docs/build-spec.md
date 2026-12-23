@@ -75,6 +75,7 @@ Load-bearing. Every phase gate checks against them. Changing one requires an ADR
 8. **Fail closed.** If a security control cannot be applied — sandbox unavailable, policy rejected, capability check inconclusive — the operation does not proceed. A browser that silently runs unsandboxed because a syscall failed is worse than one that refuses to start.
 9. **Authority comes from the channel, never from the message.** The broker identifies a caller by which connection a request arrived on. No process ever sends its own identity, origin, or partition key. This single rule eliminates the confused-deputy class.
 10. **No public release before Phase 20.** Nothing is distributed to anyone — not a friend, not a "just try it" build — until the update channel and signed release pipeline exist. Shipping a security tool you cannot patch is the one unrecoverable mistake available here.
+11. **Nothing tricks the user.** The owner's rule, 2026-12-22: "We want nothing that tricks a user into anything. Privacy is number 1". The private choice is the default, what a choice costs is said in plain words beside what it gives, nothing nudges or asks again, undoing is as easy as doing, and nothing claims to do what it does not. ADR 055.
 
 ### Non-goals
 

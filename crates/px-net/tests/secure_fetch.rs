@@ -1510,9 +1510,9 @@ mod scenarios {
         }
         assert_eq!(srv.conns(), 0);
 
-        // No partition key (IP-literal top level): denied, not unpartitioned.
+        // No partition key (a top level with no host): denied, not unpartitioned.
         let mut c = base.clone();
-        c.top_level = origin_of("http://127.0.0.1/");
+        c.top_level = WOrigin::Opaque(1);
         let o = f.fetch(&c, &url);
         assert!(!o.allowed());
         assert_eq!(o.violations[0].point, "net::partition");

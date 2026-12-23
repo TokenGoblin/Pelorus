@@ -4,7 +4,10 @@
 //! [`Effect`]s and the platform layer (ADR 044, `px-display`) carries them out. That
 //! is the whole seam: events in, effects out, a `Canvas` for the window to show.
 
+use crate::downloads::DownloadAct;
 use crate::geom::{Point, Rect, Size};
+use crate::places::PlacesTab;
+use crate::settings::Setting;
 pub use crate::tabs::TabId;
 
 /// A logical key. The platform maps layout-dependent keys to this; the physical
@@ -243,8 +246,49 @@ pub enum AppRequest {
         tab: TabId,
         to: usize,
     },
-    /// Open the overflow menu, anchored at this rectangle.
+    /// The overflow button: answer with what is in the menu ([`crate::Chrome::open_menu`]).
     OpenMenu(Rect),
+    /// Look for this in the page, as it is typed. Empty looks for nothing.
+    Find(String),
+    /// Go to the next place, or the one before.
+    FindStep {
+        back: bool,
+    },
+    FindClosed,
+    /// Make the page larger or smaller, or its own size again.
+    Zoom(ZoomStep),
+    /// Show the settings panel: answer with [`crate::Chrome::set_settings`].
+    OpenSettings,
+    /// The reader moved a switch in it.
+    Set {
+        setting: Setting,
+        on: bool,
+    },
+    /// Show this list: answer with [`crate::Chrome::set_places`].
+    OpenPlaces(PlacesTab),
+    /// Take an address out of a list.
+    ForgetPlace {
+        tab: PlacesTab,
+        url: String,
+    },
+    ForgetHistory,
+    /// Bookmark the page, or take its bookmark away.
+    ToggleBookmark,
+    /// This is typed in the address field so far: answer with what the reader's own
+    /// lists have for it ([`crate::Chrome::set_offers`]).
+    Offer(String),
+    /// Do this with the file of this number in the downloads panel.
+    Download {
+        id: u64,
+        act: DownloadAct,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ZoomStep {
+    In,
+    Out,
+    Reset,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

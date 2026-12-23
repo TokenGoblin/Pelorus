@@ -4,6 +4,19 @@
 > `.otf` clause of decision 8 are superseded by ADR 052, which reads CFF outlines
 > and `ttcf` collections. The rest of this ADR stands as written.
 
+> **Note, 2026-12-22:** decision 8 is widened. A generic resolves to up to four faces of
+> the family it finds (regular, bold, italic, bold italic), chosen among by decision 7's
+> rules, so `<b>`, `<em>` and headings look like it. A list that names only fonts most
+> systems have (`Arial`, `Georgia`, `Courier New` and some thirty more, a table in
+> `px-layout`) and finds none of them gets the generic they are examples of. The names are
+> matched against the table and never against the machine, so decision 5 holds.
+
+> **Second note, 2026-12-22:** a character that neither the page's fonts, the generic
+> families nor the bundled faces have is looked for in the other fonts of the machine,
+> in a fixed order (`px-text` `sysfonts::having`). Nothing about it reaches a page:
+> there is no script to measure text with yet, and Phase 19 has to answer for it
+> together with the generic families once there is.
+
 - **Status:** accepted for the interim single-process shell (Phase 18); the
   process placement in decision 9 is a Phase 19 obligation the user should
   confirm.

@@ -153,22 +153,35 @@ fn net_partitions_scheme_and_port_separate_origins() {
     assert_ne!(secure, odd_port);
 }
 
-/// A host with no registrable domain cannot be partitioned, so no key exists
-/// for it. The caller has to refuse rather than fall back — and there is no
-/// fallback in the API to reach for.
+/// A host with no registrable domain is a site by itself (ADR 054): the narrowest
+/// partition there is, shared with no other host, and never no partition at all.
 #[test]
-fn net_partitions_a_host_with_no_registrable_domain_yields_no_key() {
+fn net_partitions_a_host_with_no_registrable_domain_is_a_site_by_itself() {
     let psl = psl().expect("a valid list");
-    for host in ["127.0.0.1", "com", "co.uk", "", "."] {
-        assert_eq!(
-            PartitionKey::new(
-                &psl,
-                host,
-                origin("cdn.example.net").expect("a valid origin")
-            ),
-            None,
-            "{host:?} has no registrable domain, so it must yield no key"
-        );
+    let hosts = [
+        "127.0.0.1",
+        "192.168.1.1",
+        "[::1]",
+        "localhost",
+        "com",
+        "co.uk",
+    ];
+    let keys: Vec<PartitionKey> = hosts
+        .iter()
+        .map(|h| key(&psl, h, "cdn.example.net").expect("a key"))
+        .collect();
+    for (i, (host, k)) in hosts.iter().zip(&keys).enumerate() {
+        assert_eq!(k.top_level_site(), *host);
+        assert!(!keys.iter().skip(i + 1).any(|other| other == k), "{host}");
+    }
+}
+
+/// What is not a host has no key, and a caller has nothing to fall back to.
+#[test]
+fn net_partitions_a_malformed_host_yields_no_key() {
+    let psl = psl().expect("a valid list");
+    for host in ["", ".", "..", "a..b", ".com", "caf\u{e9}.example"] {
+        assert_eq!(key(&psl, host, "cdn.example.net"), None, "{host:?}");
     }
 }
 

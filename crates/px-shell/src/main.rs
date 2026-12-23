@@ -5,19 +5,23 @@
 //! Opens a window with the browser chrome and a real page below it. `PAGE` is a
 //! path to a local HTML file, `about:welcome`, `about:flex`, `about:long`, or a web
 //! address, with or without `https://` (fetched through `px-net`: stylesheets, pictures and
-//! web fonts; no script or forms); one tab each.
+//! web fonts, cookies and forms; no script); one tab each.
 //!
 //! ```text
 //! --light            light theme
 //! --size WxH         initial window size (default 1000x680)
 //! --scroll N         start the first tab scrolled N px (for screenshots)
+//! --private          read no profile and keep nothing
+//! --profile DIR      keep the profile under DIR and not in the user's own place
 //! --exit-after-ms N  close after N milliseconds (tools and tests)
 //! ```
 
 use std::cell::RefCell;
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use px_display::{WindowOptions, run};
+use px_shell::web::Net;
 use px_shell::{Shell, Target};
 use px_ui::input::Event;
 use px_ui::platform::PlatformWindow;
@@ -28,6 +32,8 @@ struct Args {
     size: (u32, u32),
     scroll: i32,
     stop: Option<Instant>,
+    private: bool,
+    profile: Option<PathBuf>,
     pages: Vec<Target>,
 }
 
@@ -37,6 +43,8 @@ fn parse_args(argv: &[String]) -> Result<Args, String> {
         size: (1000, 680),
         scroll: 0,
         stop: None,
+        private: false,
+        profile: None,
         pages: Vec::new(),
     };
     let mut it = argv.iter();
@@ -48,6 +56,8 @@ fn parse_args(argv: &[String]) -> Result<Args, String> {
         };
         match arg.as_str() {
             "--light" => a.light = true,
+            "--private" => a.private = true,
+            "--profile" => a.profile = Some(PathBuf::from(value("--profile")?)),
             "--size" => {
                 let v = value("--size")?;
                 let (w, h) = v.split_once('x').ok_or("--size wants WxH")?;
@@ -104,15 +114,23 @@ fn real_main(args: Args) -> Result<(), String> {
     };
     let opts = WindowOptions::new(px_brand::PRODUCT_NAME, args.size.0, args.size.1);
     let mut window = open(&opts)?;
-    let mut shell = Shell::new(window.size(), window.config(), theme, &args.pages);
+    let root = args.profile.or_else(px_store::profile::default_root);
+    let net = match root.filter(|_| !args.private) {
+        Some(root) => Net::default().with_profile(root),
+        None => Net::default(),
+    };
+    let net = net.with_downloads(px_store::downloads::default_folder());
+    let (size, config) = (window.size(), window.config());
+    let mut shell = Shell::with_net(size, config, theme, &args.pages, net);
     shell.set_scroll(args.scroll);
     let shell = RefCell::new(shell);
-    run(
+    let ended = run(
         &mut window,
         args.stop,
         |w, ev: Event| shell.borrow_mut().handle(w, ev),
         |_| shell.borrow_mut().frame(),
         |w| shell.borrow_mut().poll(w),
-    )
-    .map_err(|e| e.to_string())
+    );
+    shell.borrow_mut().close();
+    ended.map_err(|e| e.to_string())
 }

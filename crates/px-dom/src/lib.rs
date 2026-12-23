@@ -28,6 +28,8 @@
 //! `Vec<Node>` or a `Box<Node>`.
 
 mod arena;
+pub mod fold;
+pub mod form;
 mod handle;
 #[cfg(feature = "testing")]
 pub mod harness;

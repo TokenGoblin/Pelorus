@@ -8,12 +8,17 @@
 //! effects and the same display list.
 
 use crate::address::{AddressBar, UrlDisplay};
+use crate::downloads::{DownloadPart, DownloadRow, Downloads};
+use crate::find::{FindBar, FindPart, Found};
 use crate::geom::{Point, Rect, Size};
 use crate::input::{
     AppRequest, Button, CursorShape, Effect, Event, Key, KeyEvent, Outcome, PlatformEffect,
-    PointerEvent, PointerKind, PrimaryModifier, WheelEvent, WindowAction,
+    PointerEvent, PointerKind, PrimaryModifier, WheelEvent, WindowAction, ZoomStep,
 };
 use crate::layout::{self, ControlsPlacement, Layout, LayoutInput, Region};
+use crate::menu::{Menu, MenuHit, MenuItem};
+use crate::places::{Offers, Place, Places, PlacesPart, PlacesTab, PlacesView};
+use crate::settings::{SettingPart, SettingRow, Settings};
 use crate::shortcuts::{self, Command};
 use crate::tabs::{Tab, TabId, TabStrip};
 use crate::text::{AU_PER_PX, TextShaper};
@@ -75,6 +80,10 @@ enum Capture {
     /// Selecting text in the address field.
     Field,
     Control(usize),
+    /// Selecting text in the find bar.
+    Find,
+    /// A press that a panel over the page took.
+    Panel,
 }
 
 #[derive(Clone, Debug)]
@@ -92,6 +101,16 @@ pub struct Chrome {
     tab_scroll: i32,
     revealed: Option<usize>,
     focus: Option<Stop>,
+    find: FindBar,
+    menu: Option<Menu>,
+    settings: Settings,
+    downloads: Downloads,
+    places: Places,
+    offers: Offers,
+    /// What is in the address field, when something was last offered for it.
+    typed: Option<String>,
+    /// What the find bar opens with.
+    find_seed: Option<String>,
 }
 
 impl Chrome {
@@ -110,6 +129,14 @@ impl Chrome {
             tab_scroll: 0,
             revealed: None,
             focus: None,
+            find: FindBar::default(),
+            menu: None,
+            settings: Settings::default(),
+            downloads: Downloads::default(),
+            places: Places::default(),
+            offers: Offers::default(),
+            typed: None,
+            find_seed: None,
         }
     }
 
@@ -132,6 +159,155 @@ impl Chrome {
     /// can honestly say (a sandboxed content process, invariant 1).
     pub fn set_isolated(&mut self, isolated: bool) {
         self.address.set_isolated(isolated);
+    }
+
+    /// Open the overflow menu with these items, or give the open one new words.
+    pub fn open_menu(&mut self, items: Vec<MenuItem>) {
+        if let Some(m) = &mut self.menu {
+            m.set_items(items);
+            return;
+        }
+        let window = Rect::new(0, 0, self.size.w, self.size.h);
+        self.menu = Some(Menu::new(items, self.layout().overflow, window));
+    }
+
+    #[must_use]
+    pub fn menu(&self) -> Option<&Menu> {
+        self.menu.as_ref()
+    }
+
+    /// What the find bar is to open with, in place of what it held last.
+    pub fn set_find_seed(&mut self, text: Option<String>) {
+        self.find_seed = text;
+    }
+
+    fn open_find(&mut self) -> Vec<Effect> {
+        let mut e = self.address.blur();
+        self.focus = None;
+        self.menu = None;
+        let seed = self.find_seed.take();
+        e.extend(self.find.open(seed.as_deref()));
+        e
+    }
+
+    /// Open the settings panel with these, or say how they are now.
+    pub fn set_settings(&mut self, rows: Vec<SettingRow>, shaper: &dyn TextShaper) {
+        let page = self.page_rect();
+        self.settings.set_rows(rows, page, shaper);
+    }
+
+    #[must_use]
+    pub fn settings(&self) -> &Settings {
+        &self.settings
+    }
+
+    /// Open the panel of bookmarks and history with this, or say how it is now.
+    pub fn set_places(&mut self, view: PlacesView, shaper: &dyn TextShaper) {
+        let page = self.page_rect();
+        self.places.set_view(view, page, shaper);
+    }
+
+    #[must_use]
+    pub fn places(&self) -> &Places {
+        &self.places
+    }
+
+    /// What the reader's own lists have for what is typed in the address field.
+    pub fn set_offers(&mut self, list: Vec<Place>) {
+        if self.address.is_editing() {
+            self.offers.set(list);
+        }
+    }
+
+    #[must_use]
+    pub fn offers(&self) -> &Offers {
+        &self.offers
+    }
+
+    /// Ask for something to offer when what is typed has changed.
+    fn look_for_offers(&mut self) -> Option<Effect> {
+        let typed = (self.address.is_editing() && self.address.is_edited())
+            .then(|| self.address.text().trim().to_string())
+            .filter(|t| !t.is_empty());
+        if typed == self.typed {
+            return None;
+        }
+        self.typed.clone_from(&typed);
+        self.offers.set(Vec::new());
+        typed.map(|t| Effect::App(AppRequest::Offer(t)))
+    }
+
+    fn toggle_places(&mut self, tab: PlacesTab) -> Vec<Effect> {
+        if self.places.is_open() && self.places.view().tab == tab {
+            self.places.close();
+            return Vec::new();
+        }
+        let mut e = self.address.blur();
+        e.extend(self.find.close());
+        self.downloads.blur();
+        self.focus = None;
+        e.push(Effect::App(AppRequest::OpenPlaces(tab)));
+        e
+    }
+
+    fn toggle_settings(&mut self) -> Vec<Effect> {
+        if self.settings.is_open() {
+            self.settings.close();
+            return Vec::new();
+        }
+        let mut e = self.address.blur();
+        e.extend(self.find.close());
+        self.downloads.blur();
+        self.focus = None;
+        e.push(Effect::App(AppRequest::OpenSettings));
+        e
+    }
+
+    /// What the downloads panel lists.
+    pub fn set_downloads(&mut self, rows: Vec<DownloadRow>) {
+        self.downloads.set_rows(rows);
+    }
+
+    /// Show the downloads panel, because something in it is new.
+    pub fn show_downloads(&mut self) {
+        self.downloads.open(false);
+    }
+
+    #[must_use]
+    pub fn downloads(&self) -> &Downloads {
+        &self.downloads
+    }
+
+    fn toggle_downloads(&mut self) -> Vec<Effect> {
+        if self.downloads.is_open() {
+            self.downloads.close();
+            return Vec::new();
+        }
+        let mut e = self.address.blur();
+        e.extend(self.find.blur());
+        self.focus = None;
+        self.downloads.open(true);
+        e
+    }
+
+    /// What was found of what the find bar holds.
+    pub fn set_found(&mut self, found: Option<Found>) {
+        self.find.set_found(found);
+    }
+
+    #[must_use]
+    pub fn find(&self) -> &FindBar {
+        &self.find
+    }
+
+    /// Whether a point is over a panel that is over the page.
+    fn is_over_panel(&self, p: Point) -> bool {
+        self.menu.as_ref().is_some_and(|m| m.panel().contains(p))
+            || self.find.hit(p, self.page_rect()).is_some()
+            || self.downloads.hit(p, self.page_rect()).is_some()
+            || self.settings.hit(p).is_some()
+            || self.places.hit(p, self.page_rect()).is_some()
+            || self.offers.hit(p, self.layout().field).is_some()
     }
 
     pub fn set_config(&mut self, config: PlatformConfig) {
@@ -218,6 +394,22 @@ impl Chrome {
     }
 
     fn wheel(&mut self, w: WheelEvent) -> Outcome {
+        let page = self.page_rect();
+        if self.menu.is_none() && self.places.hit(w.pos, page).is_some() {
+            if w.dy != 0 {
+                self.places.wheel(w.dy > 0, page);
+            }
+            return consumed(Vec::new());
+        }
+        if self.menu.is_none() && self.downloads.hit(w.pos, page).is_some() {
+            if w.dy != 0 {
+                self.downloads.wheel(w.dy > 0, page);
+            }
+            return consumed(Vec::new());
+        }
+        if self.is_over_panel(w.pos) {
+            return consumed(Vec::new());
+        }
         let layout = self.layout();
         match layout.hit(w.pos) {
             Region::Page | Region::Outside => Outcome::default(),
@@ -303,6 +495,11 @@ impl Chrome {
     /// Does the chrome hold keyboard focus (versus the page)?
     pub fn has_keyboard_focus(&self) -> bool {
         self.address.is_editing()
+            || self.find.is_focused()
+            || self.settings.is_focused()
+            || self.places.is_focused()
+            || self.downloads.is_focused()
+            || self.menu.is_some()
     }
 
     // -- input -------------------------------------------------------------------
@@ -311,6 +508,9 @@ impl Chrome {
         let mut out = match ev {
             Event::Resize(size) => {
                 self.size = size;
+                self.menu = None;
+                self.settings.close();
+                self.places.close();
                 consumed(Vec::new())
             }
             Event::WindowFocus(f) => {
@@ -326,6 +526,8 @@ impl Chrome {
                 if self.address.is_editing() {
                     self.address.insert_text(&s);
                     consumed(Vec::new())
+                } else if self.find.is_focused() {
+                    consumed(self.find.insert(&s))
                 } else {
                     Outcome::default()
                 }
@@ -334,11 +536,17 @@ impl Chrome {
                 if self.address.is_editing() {
                     self.address.set_preedit(p);
                     consumed(Vec::new())
+                } else if self.find.is_focused() {
+                    self.find.set_preedit(p);
+                    consumed(Vec::new())
                 } else {
                     Outcome::default()
                 }
             }
-            Event::Pointer(p) => self.pointer(p, shaper),
+            Event::Pointer(p) => match self.panel_pointer(p, shaper) {
+                Some(out) => out,
+                None => self.pointer(p, shaper),
+            },
             Event::Scale(f) => {
                 self.set_scale(f);
                 consumed(Vec::new())
@@ -346,8 +554,9 @@ impl Chrome {
             Event::Wheel(w) => self.wheel(w),
         };
         self.reveal_active();
+        out.effects.extend(self.look_for_offers());
         if out.consumed {
-            if self.address.is_editing() {
+            if self.address.is_editing() || self.find.is_focused() {
                 out.effects
                     .push(Effect::Platform(PlatformEffect::SetImeCursorArea(
                         self.caret_rect(shaper),
@@ -360,7 +569,38 @@ impl Chrome {
 
     fn key(&mut self, k: KeyEvent) -> Outcome {
         if let Some(cmd) = shortcuts::resolve(k, self.config.primary) {
+            self.menu = None;
             return consumed(self.run(cmd));
+        }
+        if let Some(menu) = &mut self.menu {
+            let hit = match k.key {
+                Key::Escape | Key::Tab => {
+                    self.menu = None;
+                    return consumed(Vec::new());
+                }
+                Key::Up | Key::Down => {
+                    menu.step(k.key == Key::Up);
+                    MenuHit::Nothing
+                }
+                Key::Left | Key::Right => menu.take(Some(k.key == Key::Right)),
+                Key::Enter | Key::Char(' ') => menu.take(None),
+                _ => MenuHit::Nothing,
+            };
+            return consumed(self.take(hit));
+        }
+        if self.settings.is_focused() {
+            return consumed(self.settings.key(k));
+        }
+        if self.places.is_focused() {
+            let page = self.page_rect();
+            return consumed(self.places.key(k, page));
+        }
+        if self.downloads.is_focused() {
+            let page = self.page_rect();
+            return consumed(self.downloads.key(k, page));
+        }
+        if self.find.is_focused() {
+            return consumed(self.find.key(k, self.config.primary));
         }
         if k.key == Key::Escape
             && !self.address.is_editing()
@@ -374,6 +614,20 @@ impl Chrome {
             return self.traverse(k.mods.shift);
         }
         if self.address.is_editing() {
+            if plain && !self.offers.list().is_empty() {
+                match k.key {
+                    Key::Up | Key::Down => {
+                        self.offers.step(k.key == Key::Up);
+                        return consumed(Vec::new());
+                    }
+                    Key::Enter => {
+                        if let Some(url) = self.offers.chosen().map(str::to_string) {
+                            return consumed(self.go_to_offer(url));
+                        }
+                    }
+                    _ => {}
+                }
+            }
             return consumed(self.address.key(k, self.config.primary));
         }
         if let (Some(stop), true) = (self.focus, plain) {
@@ -395,15 +649,33 @@ impl Chrome {
         Outcome::default()
     }
 
+    fn go_to_offer(&mut self, url: String) -> Vec<Effect> {
+        let mut e = self.address.blur();
+        self.offers.set(Vec::new());
+        e.push(Effect::App(AppRequest::Navigate(url)));
+        e
+    }
+
     /// Run a command: the same path for a shortcut and (later) a menu item.
     pub fn run(&mut self, cmd: Command) -> Vec<Effect> {
+        if !matches!(cmd, Command::Bookmarks | Command::History) {
+            self.places.close();
+        }
+        if cmd != Command::Downloads {
+            self.downloads.blur();
+        }
+        if cmd != Command::Settings {
+            self.settings.close();
+        }
         let layout = self.layout();
         let tool = |t: &Toolbar, b| t.activate(b, &layout);
         use crate::toolbar::ToolButton as B;
         match cmd {
             Command::FocusAddress => {
                 self.focus = None;
-                self.address.focus()
+                let mut e = self.find.blur();
+                e.extend(self.address.focus());
+                e
             }
             Command::NewTab => vec![Effect::App(AppRequest::NewTab)],
             Command::CloseTab => self.tabs.close_active(),
@@ -424,7 +696,202 @@ impl Chrome {
                 }
             }
             Command::Stop => vec![Effect::App(AppRequest::Stop)],
+            Command::Find => self.open_find(),
+            Command::FindNext | Command::FindPrevious => {
+                if self.find.is_open() {
+                    let back = cmd == Command::FindPrevious;
+                    vec![Effect::App(AppRequest::FindStep { back })]
+                } else {
+                    self.open_find()
+                }
+            }
+            Command::ZoomIn => vec![Effect::App(AppRequest::Zoom(ZoomStep::In))],
+            Command::ZoomOut => vec![Effect::App(AppRequest::Zoom(ZoomStep::Out))],
+            Command::ZoomReset => vec![Effect::App(AppRequest::Zoom(ZoomStep::Reset))],
+            Command::Downloads => self.toggle_downloads(),
+            Command::Bookmark => vec![Effect::App(AppRequest::ToggleBookmark)],
+            Command::Bookmarks => self.toggle_places(PlacesTab::Bookmarks),
+            Command::History => self.toggle_places(PlacesTab::History),
+            Command::Settings => self.toggle_settings(),
         }
+    }
+
+    fn take(&mut self, hit: MenuHit) -> Vec<Effect> {
+        match hit {
+            MenuHit::Run(cmd) => {
+                self.menu = None;
+                self.run(cmd)
+            }
+            MenuHit::Step(cmd) => self.run(cmd),
+            MenuHit::Nothing => Vec::new(),
+        }
+    }
+
+    /// The pointer over the panels that are over the page, or `None` where the event is
+    /// not for them.
+    fn panel_pointer(&mut self, ev: PointerEvent, shaper: &dyn TextShaper) -> Option<Outcome> {
+        let page = self.page_rect();
+        if matches!(self.capture, Capture::Find | Capture::Panel) {
+            match ev.kind {
+                PointerKind::Move if self.capture == Capture::Find => {
+                    let at = self.find_index_at(ev.pos.x, shaper);
+                    self.find.drag(at);
+                }
+                PointerKind::Up(_) => self.capture = Capture::None,
+                _ => {}
+            }
+            return Some(consumed(Vec::new()));
+        }
+        if self.capture != Capture::None {
+            return None;
+        }
+        let on_menu = self
+            .menu
+            .as_ref()
+            .is_some_and(|m| m.panel().contains(ev.pos));
+        let on_settings = self.settings.hit(ev.pos).filter(|_| !on_menu);
+        let covered = on_menu || on_settings.is_some();
+        let field = self.layout().field;
+        let on_offer = self.offers.hit(ev.pos, field).filter(|_| !covered);
+        let covered = covered || on_offer.is_some();
+        let on_places = self.places.hit(ev.pos, page).filter(|_| !covered);
+        let covered = covered || on_places.is_some();
+        let on_downloads = self.downloads.hit(ev.pos, page).filter(|_| !covered);
+        let covered = covered || on_downloads.is_some();
+        let on_find = self.find.hit(ev.pos, page).filter(|_| !covered);
+        match ev.kind {
+            PointerKind::Move => {
+                if let Some(m) = &mut self.menu {
+                    m.hover(ev.pos);
+                }
+                self.find.set_hover(on_find);
+                self.settings.set_hover(on_settings);
+                self.downloads.set_hover(on_downloads);
+                self.places.set_hover(on_places);
+                if let Some(at) = on_offer {
+                    self.offers.mark(at);
+                }
+                if !covered && on_find.is_none() {
+                    // An open menu still takes what moves beside it.
+                    return self.menu.is_some().then(|| consumed(Vec::new()));
+                }
+                let shape = match on_find {
+                    Some(FindPart::Field) => CursorShape::Text,
+                    Some(FindPart::Previous | FindPart::Next | FindPart::Close) => {
+                        CursorShape::Pointer
+                    }
+                    _ if matches!(on_offer, Some(Some(_)))
+                        || on_places.is_some_and(|p| p != PlacesPart::Panel) =>
+                    {
+                        CursorShape::Pointer
+                    }
+                    _ => match (on_settings, on_downloads) {
+                        (Some(SettingPart::Close | SettingPart::Switch(_)), _)
+                        | (_, Some(DownloadPart::Close | DownloadPart::Act(..))) => {
+                            CursorShape::Pointer
+                        }
+                        _ => CursorShape::Default,
+                    },
+                };
+                Some(consumed(self.set_cursor(shape)))
+            }
+            PointerKind::Leave => {
+                self.find.set_hover(None);
+                self.settings.set_hover(None);
+                self.downloads.set_hover(None);
+                self.places.set_hover(None);
+                None
+            }
+            PointerKind::Down(button) => {
+                if self.menu.is_some() {
+                    self.capture = Capture::Panel;
+                    let hit = match &self.menu {
+                        Some(m) if on_menu && button == Button::Primary => m.hit(ev.pos),
+                        _ => MenuHit::Nothing,
+                    };
+                    if !on_menu {
+                        self.menu = None;
+                    }
+                    return Some(consumed(self.take(hit)));
+                }
+                if let Some(part) = on_settings {
+                    self.capture = Capture::Panel;
+                    let mut e = self.address.blur();
+                    self.downloads.blur();
+                    self.focus = None;
+                    if button == Button::Primary {
+                        e.extend(self.settings.press(part));
+                    }
+                    return Some(consumed(e));
+                }
+                // A press beside it puts it away, and is a press on what is there.
+                self.settings.close();
+                if let Some(at) = on_offer {
+                    self.capture = Capture::Panel;
+                    self.offers.mark(at);
+                    let url = self.offers.chosen().map(str::to_string);
+                    let e = match url.filter(|_| button == Button::Primary) {
+                        Some(url) => self.go_to_offer(url),
+                        None => Vec::new(),
+                    };
+                    return Some(consumed(e));
+                }
+                if let Some(part) = on_places {
+                    self.capture = Capture::Panel;
+                    let mut e = self.address.blur();
+                    self.downloads.blur();
+                    self.focus = None;
+                    if button == Button::Primary {
+                        e.extend(self.places.press(part));
+                    }
+                    return Some(consumed(e));
+                }
+                self.places.close();
+                if let Some(part) = on_downloads {
+                    self.capture = Capture::Panel;
+                    let mut e = self.address.blur();
+                    e.extend(self.find.blur());
+                    self.focus = None;
+                    if button == Button::Primary {
+                        e.extend(self.downloads.press(part));
+                    }
+                    return Some(consumed(e));
+                }
+                self.downloads.blur();
+                if self.downloads.is_over() && page.contains(ev.pos) && on_find.is_none() {
+                    self.downloads.close();
+                }
+                let Some(part) = on_find else {
+                    let effects = self.find.blur();
+                    // The press goes on to whatever it is on.
+                    let mut out = self.pointer(ev, shaper);
+                    out.effects.splice(0..0, effects);
+                    return Some(out);
+                };
+                self.capture = Capture::Panel;
+                if button != Button::Primary {
+                    return Some(consumed(Vec::new()));
+                }
+                let mut e = self.address.blur();
+                self.focus = None;
+                let was = self.find.is_focused();
+                let at = self.find_index_at(ev.pos.x, shaper);
+                e.extend(self.find.press(part, at, ev.mods.shift));
+                if part == FindPart::Field && was {
+                    self.capture = Capture::Find;
+                }
+                Some(consumed(e))
+            }
+            PointerKind::Up(_) => None,
+        }
+    }
+
+    /// Byte index in the find bar's text nearest to window x.
+    fn find_index_at(&self, x: i32, shaper: &dyn TextShaper) -> usize {
+        let text = self.find.edit().text();
+        let shaped = shaper.shape(text, layout::TEXT_CHROME * self.scale);
+        let rel = x - self.find.layout(self.page_rect()).field.x;
+        shaped.boundary_at(text, rel.saturating_mul(AU_PER_PX * self.scale))
     }
 
     fn pointer(&mut self, ev: PointerEvent, shaper: &dyn TextShaper) -> Outcome {
@@ -448,7 +915,7 @@ impl Chrome {
                     }
                     Capture::Strip => e.extend(self.tabs.pointer(&ev, &layout)),
                     Capture::Toolbar => e.extend(self.toolbar.pointer(&ev, &layout)),
-                    Capture::Control(_) => {}
+                    Capture::Control(_) | Capture::Find | Capture::Panel => {}
                     Capture::None => {
                         e.extend(self.tabs.pointer(&ev, &layout));
                         e.extend(self.toolbar.pointer(&ev, &layout));
@@ -543,7 +1010,7 @@ impl Chrome {
                             e.push(Effect::Platform(PlatformEffect::Window(action)));
                         }
                     }
-                    Capture::Field | Capture::None => {}
+                    Capture::Field | Capture::Find | Capture::Panel | Capture::None => {}
                 }
                 Outcome {
                     consumed: in_chrome || capture != Capture::None,
@@ -572,6 +1039,13 @@ impl Chrome {
     /// The caret as a rectangle, for IME candidate windows.
     pub fn caret_rect(&self, shaper: &dyn TextShaper) -> Rect {
         let layout = self.layout();
+        if self.find.is_focused() {
+            let (visible, caret) = self.find.edit().visible_text();
+            let shaped = shaper.shape(&visible, layout::TEXT_CHROME * self.scale);
+            let f = self.find.layout(layout.page).field;
+            let x = f.x + shaped.x_at(caret) / (AU_PER_PX * self.scale);
+            return Rect::new(x.min(f.right()), f.y + 10, 1, f.h - 20);
+        }
         let (visible, caret) = self.address.visible_text();
         let shaped = shaper.shape(&visible, layout::TEXT_ADDRESS * self.scale);
         let x = layout.text_x + shaped.x_at(caret) / (AU_PER_PX * self.scale);
@@ -580,7 +1054,7 @@ impl Chrome {
 
     /// For the platform: should a pointer at `p` be offered to the page?
     pub fn is_page_point(&self, p: Point) -> bool {
-        self.layout().hit(p) == Region::Page
+        self.layout().hit(p) == Region::Page && !self.is_over_panel(p)
     }
 }
 

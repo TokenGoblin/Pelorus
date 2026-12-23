@@ -119,13 +119,17 @@ impl<'a> style::dom::TElement for StyleElement<'a> {
         None
     }
 
-    /// The interaction state behind `:hover`, `:focus`, `:checked` and friends.
-    ///
-    /// Empty, because this engine has no input. The computed style is therefore
-    /// the one a user sees before touching the page, which is correct until there
-    /// is a pointer. See `match_non_ts_pseudo_class` in [`crate::dom`].
+    /// The state behind `:focus`, `:checked` and friends: what the style root was given
+    /// (see [`crate::controls`]), and nothing for a page nobody has touched. A link says
+    /// it is one: stylo looks at rules that begin with `:link` for no other element.
     fn state(&self) -> stylo_dom::ElementState {
-        stylo_dom::ElementState::empty()
+        let node = self.as_node();
+        let own = node.dom().root().state(node.id());
+        if selectors::Element::is_link(self) {
+            own | stylo_dom::ElementState::UNVISITED
+        } else {
+            own
+        }
     }
 
     fn has_part_attr(&self) -> bool {

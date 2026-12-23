@@ -23,8 +23,13 @@ use px_paint::{Color, DisplayList, Item, Rect as PaintRect};
 
 use crate::address::Emphasis;
 use crate::chrome::{Chrome, ControlDots, Stop};
+use crate::downloads::{DownloadAct, DownloadPart, DownloadState};
+use crate::find::FindPart;
 use crate::geom::{Point, Rect};
 use crate::layout::{self as lay, Layout};
+use crate::menu::{Menu, MenuItem};
+use crate::places::{PlacesPart, PlacesTab};
+use crate::settings::{SettingPart, Settings, SettingsLayout};
 use crate::shape::{self, Circle, Path, SUB, Squircle, color, fill};
 use crate::tabs::Hover;
 use crate::text::{self, AU_PER_PX, TextShaper};
@@ -200,6 +205,411 @@ pub fn paint(
 
     // The one hairline round the window.
     p.stroke(win, r, 1, rgb(s.hairline, 255));
+}
+
+/// Paint what is over the page: the find bar, the downloads, bookmarks and history, what is offered for
+/// an address, the settings and the menu. A list of its own, because
+/// the page is drawn between the chrome and these.
+pub fn paint_panels(
+    chrome: &Chrome,
+    shaper: &dyn TextShaper,
+    theme: Theme,
+    origin: Point,
+    list: &mut DisplayList,
+) {
+    let mut p = Painter {
+        list,
+        origin,
+        s: chrome.scale(),
+        c: theme.colors(),
+        shaper,
+    };
+    if chrome.find().is_open() {
+        paint_find(&mut p, chrome);
+    }
+    if chrome.downloads().is_open() {
+        paint_downloads(&mut p, chrome);
+    }
+    if chrome.places().is_open() {
+        paint_places(&mut p, chrome);
+    }
+    if !chrome.offers().list().is_empty() {
+        paint_offers(&mut p, chrome);
+    }
+    if let Some(l) = chrome.settings().layout() {
+        paint_settings(&mut p, chrome.settings(), l);
+    }
+    if let Some(menu) = chrome.menu() {
+        paint_menu(&mut p, menu);
+    }
+}
+
+fn paint_panel(p: &mut Painter, r: Rect) {
+    let c = p.c;
+    let (at, k) = (p.at(r), p.s);
+    let peak = u32::from(c.surfaces.shadow_alpha);
+    let radius = lay::PANEL_RADIUS * k;
+    shape::shadow(p.list, at, radius, 6 * k, 20 * k, (peak / 2) as u8);
+    p.squircle(r, lay::PANEL_RADIUS, rgb(c.surfaces.raised, 255));
+    p.stroke(r, lay::PANEL_RADIUS, 1, rgb(c.surfaces.hairline, 255));
+}
+
+fn paint_find(p: &mut Painter, chrome: &Chrome) {
+    let (c, k) = (p.c, p.s);
+    let find = chrome.find();
+    let l = find.layout(chrome.page_rect());
+    paint_panel(p, l.panel);
+    if find.is_focused() {
+        p.stroke(l.panel, lay::PANEL_RADIUS, 2, rgb(c.blue, 255));
+    }
+    let size = lay::TEXT_CHROME;
+    let (visible, caret) = find.edit().visible_text();
+    let shaped = p.shaper.shape(&visible, size * k);
+    let x_of = |i: usize| shaped.x_at(i) / AU_PER_PX;
+    // The end that is typed at stays in view.
+    let over = (x_of(caret) + 2 * k - l.field.w * k).max(0);
+    let left = l.field.x * k + p.origin.x - over;
+    let (iy, ih) = ((l.field.y + 12) * k + p.origin.y, (l.field.h - 24) * k);
+    p.clip(Rect::new(
+        l.field.x - 1,
+        l.field.y,
+        l.field.w + 2,
+        l.field.h,
+    ));
+    if find.is_focused()
+        && find.edit().preedit_range().is_none()
+        && let Some((a, b)) = find.edit().selection()
+    {
+        let r = Rect::new(left + x_of(a), iy, x_of(b) - x_of(a), ih);
+        fill(p.list, &Squircle::new(r, 4 * k), rgb(c.blue, 90));
+    }
+    if visible.is_empty() {
+        p.text(
+            px_brand::ui::FIND,
+            size,
+            l.field.x,
+            l.field,
+            rgb(c.muted, 255),
+        );
+    } else {
+        let base = text::baseline_in(p.shaper, size * k, l.field.y * k, l.field.h * k);
+        text::push(p.list, &shaped, left, base + p.origin.y, rgb(c.text, 255));
+    }
+    if let Some((a, b)) = find.edit().preedit_range() {
+        let r = Rect::new(left + x_of(a), iy + ih - k, x_of(b) - x_of(a), k);
+        p.rect_px(r, rgb(c.text, 255));
+    }
+    if find.is_focused() && find.edit().selection().is_none() {
+        p.rect_px(Rect::new(left + x_of(caret), iy, k, ih), rgb(c.text, 255));
+    }
+    p.pop();
+    if let Some(f) = find.found() {
+        let words = match f {
+            crate::find::Found { of: 0, .. } => px_brand::ui::NOT_FOUND.to_string(),
+            f => format!("{} / {}{}", f.at, f.of, if f.more { "+" } else { "" }),
+        };
+        let w = p.shaper.shape(&words, 12 * k).width / (AU_PER_PX * k);
+        let col = rgb(if f.of == 0 { c.red } else { c.muted }, 255);
+        p.text(&words, 12, l.count.right() - w - 4, l.count, col);
+    }
+    let any = find.found().is_some_and(|f| f.of > 0);
+    for (part, r) in [
+        (FindPart::Previous, l.previous),
+        (FindPart::Next, l.next),
+        (FindPart::Close, l.close),
+    ] {
+        let live = any || part == FindPart::Close;
+        if live && find.hover() == Some(part) {
+            p.squircle(r, 9, rgb(c.surfaces.hairline, 255));
+        }
+        let col = if live {
+            rgb(c.text, 255)
+        } else {
+            rgb(c.muted, 90)
+        };
+        match part {
+            FindPart::Previous => icons::up(p, r, col),
+            FindPart::Next => icons::down(p, r, col),
+            _ => icons::close(p, r, col),
+        }
+    }
+}
+
+fn paint_settings(p: &mut Painter, s: &Settings, l: &SettingsLayout) {
+    let c = p.c;
+    paint_panel(p, l.panel);
+    let size = lay::TEXT_CHROME;
+    p.text(
+        px_brand::ui::SETTINGS,
+        size,
+        l.title.x,
+        l.title,
+        rgb(c.muted, 255),
+    );
+    if s.hover() == Some(SettingPart::Close) {
+        p.squircle(l.close, 9, rgb(c.surfaces.hairline, 255));
+    }
+    if s.focus() == Some(SettingPart::Close) {
+        p.stroke(l.close, 9, 2, rgb(c.blue, 255));
+    }
+    icons::close(p, l.close, rgb(c.text, 255));
+    for r in &l.rows {
+        let Some(row) = s.rows().get(r.index) else {
+            continue;
+        };
+        let faint = if row.enabled { 255 } else { 110 };
+        p.text(&row.label, size, r.label.x, r.label, rgb(c.text, faint));
+        let word = if row.on {
+            px_brand::ui::ON
+        } else {
+            px_brand::ui::OFF
+        };
+        p.text(
+            word,
+            crate::settings::TEXT_ABOUT,
+            r.state.x,
+            r.state,
+            rgb(c.muted, faint),
+        );
+        // The knob is on the right and the track filled when it is on.
+        let radius = r.switch.h / 2;
+        let (track, knob) = if row.on {
+            (rgb(c.blue, faint), c.surfaces.raised)
+        } else {
+            (rgb(c.surfaces.hairline, 255), c.muted)
+        };
+        p.squircle(r.switch, radius, track);
+        let d = r.switch.h - 6;
+        let x = if row.on {
+            r.switch.right() - 3 - d
+        } else {
+            r.switch.x + 3
+        };
+        p.squircle(Rect::new(x, r.switch.y + 3, d, d), d / 2, rgb(knob, faint));
+        if s.focus() == Some(SettingPart::Switch(row.setting)) {
+            p.stroke(r.switch.inset(-3), radius + 3, 2, rgb(c.blue, 255));
+        }
+        let about = crate::settings::TEXT_ABOUT;
+        for (at, line) in &r.about {
+            p.text(line, about, at.x, *at, rgb(c.muted, 255));
+        }
+        for (at, line) in &r.trouble {
+            p.text(line, about, at.x, *at, rgb(c.amber, 255));
+        }
+    }
+}
+
+fn paint_downloads(p: &mut Painter, chrome: &Chrome) {
+    let (c, k) = (p.c, p.s);
+    let d = chrome.downloads();
+    let l = d.layout(chrome.page_rect());
+    paint_panel(p, l.panel);
+    let size = lay::TEXT_CHROME;
+    p.text(
+        px_brand::ui::DOWNLOADS,
+        size,
+        l.title.x,
+        l.title,
+        rgb(c.muted, 255),
+    );
+    let under = |p: &mut Painter, r: Rect, part: DownloadPart| {
+        if d.hover() == Some(part) {
+            p.squircle(r, 9, rgb(c.surfaces.hairline, 255));
+        }
+        if d.focus() == Some(part) {
+            p.stroke(r, 9, 2, rgb(c.blue, 255));
+        }
+    };
+    under(p, l.close, DownloadPart::Close);
+    icons::close(p, l.close, rgb(c.text, 255));
+    if l.rows.is_empty() {
+        p.text(
+            px_brand::ui::NO_DOWNLOADS,
+            size,
+            l.empty.x,
+            l.empty,
+            rgb(c.text, 255),
+        );
+    }
+    for r in &l.rows {
+        let Some(row) = d.rows().get(r.index) else {
+            continue;
+        };
+        let name = text::fit_middle(p.shaper, &row.name, size * k, r.name.w * k);
+        p.text(&name, size, r.name.x, r.name, rgb(c.text, 255));
+        let words = text::fit(p.shaper, &row.words, 12 * k, r.words.w * k);
+        let col = match row.state {
+            DownloadState::Failed => c.red,
+            DownloadState::Asking => c.amber,
+            _ => c.muted,
+        };
+        p.text(&words, 12, r.words.x, r.words, rgb(col, 255));
+        if let DownloadState::Running(done) = row.state {
+            p.squircle(r.bar, 1, rgb(c.surfaces.hairline, 255));
+            if let Some(n) = done {
+                let w = r.bar.w * i32::from(n.min(1000)) / 1000;
+                p.squircle(Rect { w, ..r.bar }, 1, rgb(c.blue, 255));
+            }
+        }
+        for (at, act) in &r.acts {
+            let words = match act {
+                DownloadAct::Keep => px_brand::ui::KEEP,
+                DownloadAct::Discard => px_brand::ui::DISCARD,
+                DownloadAct::Stop | DownloadAct::Remove => {
+                    under(p, *at, DownloadPart::Act(row.id, *act));
+                    icons::close(p, *at, rgb(c.muted, 255));
+                    continue;
+                }
+            };
+            p.squircle(*at, 9, rgb(c.surfaces.hairline, 130));
+            under(p, *at, DownloadPart::Act(row.id, *act));
+            let w = p.shaper.shape(words, size * k).width / (AU_PER_PX * k);
+            p.text(words, size, at.x + (at.w - w) / 2, *at, rgb(c.text, 255));
+        }
+    }
+}
+
+fn paint_places(p: &mut Painter, chrome: &Chrome) {
+    let (c, k) = (p.c, p.s);
+    let places = chrome.places();
+    let l = places.layout(chrome.page_rect());
+    paint_panel(p, l.panel);
+    let size = lay::TEXT_CHROME;
+    let small = crate::places::TEXT_SMALL;
+    let under = |p: &mut Painter, r: Rect, part: PlacesPart| {
+        if places.hover() == Some(part) {
+            p.squircle(r, 9, rgb(c.surfaces.hairline, 255));
+        }
+        if places.focus() == Some(part) {
+            p.stroke(r, 9, 2, rgb(c.blue, 255));
+        }
+    };
+    for (r, tab) in l.tabs {
+        let here = places.view().tab == tab;
+        under(p, r, PlacesPart::Tab(tab));
+        let words = match tab {
+            PlacesTab::Bookmarks => px_brand::ui::BOOKMARKS,
+            PlacesTab::History => px_brand::ui::HISTORY,
+        };
+        let w = p.shaper.shape(words, size * k).width / (AU_PER_PX * k);
+        let x = r.x + (r.w - w) / 2;
+        p.text(
+            words,
+            size,
+            x,
+            r,
+            rgb(if here { c.text } else { c.muted }, 255),
+        );
+        if here {
+            // Not by color alone.
+            let line = Rect::new(x, r.bottom() - 4, w, 2);
+            p.squircle(line, 1, rgb(c.blue, 255));
+        }
+    }
+    under(p, l.close, PlacesPart::Close);
+    icons::close(p, l.close, rgb(c.text, 255));
+    for (at, line) in &l.about {
+        p.text(line, small, at.x, *at, rgb(c.muted, 255));
+    }
+    for r in &l.rows {
+        let Some(place) = places.view().list.get(r.index) else {
+            continue;
+        };
+        let (go, forget) = (PlacesPart::Go(r.index), PlacesPart::Forget(r.index));
+        let on = |part| places.hover() == Some(part) || places.focus() == Some(part);
+        if places.hover() == Some(forget) {
+            p.squircle(r.row, 9, rgb(c.surfaces.hairline, 255));
+        }
+        under(p, r.row, go);
+        let title = text::fit(p.shaper, place.name(), size * k, r.title.w * k);
+        p.text(&title, size, r.title.x, r.title, rgb(c.text, 255));
+        let url = text::fit(p.shaper, shown(&place.url), small * k, r.address.w * k);
+        p.text(&url, small, r.address.x, r.address, rgb(c.muted, 255));
+        if on(go) || on(forget) {
+            if places.focus() == Some(forget) {
+                p.stroke(r.forget, 9, 2, rgb(c.blue, 255));
+            }
+            icons::close(p, r.forget, rgb(c.muted, 255));
+        }
+    }
+    if !l.forget_all.is_empty() {
+        p.squircle(l.forget_all, 9, rgb(c.surfaces.hairline, 130));
+        under(p, l.forget_all, PlacesPart::ForgetAll);
+        let words = px_brand::ui::FORGET_ALL;
+        let w = p.shaper.shape(words, size * k).width / (AU_PER_PX * k);
+        let at = l.forget_all;
+        p.text(words, size, at.x + (at.w - w) / 2, at, rgb(c.text, 255));
+    }
+}
+
+/// An address as a list shows it: without `https://`, which is the usual. Anything else
+/// is said.
+fn shown(url: &str) -> &str {
+    let rest = url.strip_prefix("https://").unwrap_or(url);
+    rest.strip_suffix('/').unwrap_or(rest)
+}
+
+fn paint_offers(p: &mut Painter, chrome: &Chrome) {
+    let (c, k) = (p.c, p.s);
+    let offers = chrome.offers();
+    let (panel, rows) = offers.layout(chrome.layout().field);
+    paint_panel(p, panel);
+    let size = lay::TEXT_CHROME;
+    let small = crate::places::TEXT_SMALL;
+    for (i, (r, place)) in rows.iter().zip(offers.list()).enumerate() {
+        if offers.at() == Some(i) {
+            p.squircle(*r, 9, rgb(c.surfaces.hairline, 255));
+        }
+        // The address is what decides where it goes, so it has half the room whatever
+        // the title is.
+        let half = (r.w - 32) / 2;
+        let title = text::fit(p.shaper, place.name(), size * k, half * k);
+        let w = p.text(&title, size, r.x + 9, *r, rgb(c.text, 255));
+        if !place.title.is_empty() {
+            let url = text::fit(p.shaper, shown(&place.url), small * k, half * k);
+            p.text(&url, small, r.x + 9 + w + 14, *r, rgb(c.muted, 255));
+        }
+    }
+}
+
+fn paint_menu(p: &mut Painter, menu: &Menu) {
+    let (c, k) = (p.c, p.s);
+    paint_panel(p, menu.panel());
+    let size = lay::TEXT_CHROME;
+    for (item, r, marked) in menu.rows() {
+        if marked {
+            p.squircle(r, 9, rgb(c.surfaces.hairline, 255));
+        }
+        match item {
+            MenuItem::Gap => p.rect(
+                Rect::new(r.x + 9, r.y + r.h / 2, r.w - 18, 1),
+                rgb(c.surfaces.hairline, 255),
+            ),
+            MenuItem::Row {
+                label,
+                keys,
+                enabled,
+                ..
+            } => {
+                let col = if *enabled {
+                    rgb(c.text, 255)
+                } else {
+                    rgb(c.muted, 110)
+                };
+                p.text(label, size, r.x + 11, r, col);
+                let w = p.shaper.shape(keys, 12 * k).width / (AU_PER_PX * k);
+                p.text(keys, 12, r.right() - 11 - w, r, rgb(c.muted, 255));
+            }
+            MenuItem::Steps { label, value, .. } => {
+                p.text(label, size, r.x + 11, r, rgb(c.text, 255));
+                let [less, mid, more] = Menu::step_parts(r);
+                let w = p.shaper.shape(value, size * k).width / (AU_PER_PX * k);
+                p.text(value, size, mid.x + (mid.w - w) / 2, mid, rgb(c.text, 255));
+                icons::minus(p, less, rgb(c.text, 255));
+                icons::plus(p, more, rgb(c.text, 255));
+            }
+        }
+    }
 }
 
 /// Backdrop, soft shadow, then the window at `margin` (logical). The returned

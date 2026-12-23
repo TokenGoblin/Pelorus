@@ -206,10 +206,99 @@ fn generic_families_accept_collection_faces() {
     };
     let got = px_shell::fonts::resolve_generics(&sys, &read, &prefs);
     assert_eq!(got.len(), 1);
-    let f = px_layout::text::font_of(got[0].1).unwrap();
+    let f = px_layout::text::font_of(got[0].1[0].font).unwrap();
     assert!(f.is_cff());
     let a = f.glyph_index('A').unwrap();
     assert_eq!(f.advance(a), Some(600), "weight 400 picks face 0");
+}
+
+#[test]
+fn a_generic_family_has_its_bold_and_italic_where_the_machine_does() {
+    use px_layout::fontset::{FaceStyle, set_system_family, system_generic};
+    use px_text::sysfonts::{FakeFs, GenericFamily, ScanLimits, SystemFonts};
+    // Three real files of one name: the weight and the slant are read from their tables.
+    let restyle = |weight: u16, italic: bool, from: &str| {
+        let mut b = fixture(from);
+        let tables = u16::from_be_bytes([b[4], b[5]]) as usize;
+        for i in 0..tables {
+            let at = 12 + 16 * i;
+            let start = u32::from_be_bytes(b[at + 8..at + 12].try_into().unwrap()) as usize;
+            if &b[at..at + 4] == b"OS/2" {
+                b[start + 4..start + 6].copy_from_slice(&weight.to_be_bytes());
+                b[start + 62..start + 64].copy_from_slice(&u16::from(italic).to_be_bytes());
+            }
+            if &b[at..at + 4] == b"head" {
+                b[start + 44..start + 46].copy_from_slice(
+                    &(u16::from(italic) << 1 | u16::from(weight > 600)).to_be_bytes(),
+                );
+            }
+        }
+        b
+    };
+    let mut fs = FakeFs::new();
+    fs.file("/f/a.ttf", restyle(400, false, "PxText-Regular.ttf"));
+    fs.file("/f/b.ttf", restyle(700, false, "PxText-Regular.ttf"));
+    fs.file("/f/c.ttf", restyle(400, true, "PxText-Regular.ttf"));
+    let sys = SystemFonts::scan(&fs, &["/f".into()], &ScanLimits::default());
+    let name = sys.faces()[0].family.clone();
+    let read = |f: &px_text::sysfonts::SystemFace| {
+        use px_text::sysfonts::DirReader;
+        fs.read_bytes(&f.path, 1 << 24).ok()
+    };
+    let prefs = |g: GenericFamily| match g {
+        GenericFamily::Fantasy => vec![name.clone()],
+        _ => Vec::new(),
+    };
+    let got = px_shell::fonts::resolve_generics(&sys, &read, &prefs);
+    let [(GenericFamily::Fantasy, faces)] = got.as_slice() else {
+        unreachable!("{got:?}")
+    };
+    assert_eq!(faces.len(), 3, "no bold italic: {faces:?}");
+    set_system_family(GenericFamily::Fantasy, faces.clone());
+    let of = |w: i32, s: FaceStyle| system_generic(GenericFamily::Fantasy, w * 1000, s).unwrap();
+    let (regular, bold, italic) = (faces[0].font, faces[1].font, faces[2].font);
+    assert!(regular != bold && bold != italic && regular != italic);
+    assert_eq!(of(400, FaceStyle::Normal), regular);
+    assert_eq!(of(600, FaceStyle::Normal), bold);
+    assert_eq!(of(900, FaceStyle::Normal), bold);
+    assert_eq!(of(300, FaceStyle::Oblique), italic);
+    assert_eq!(of(700, FaceStyle::Italic), italic, "the slant comes first");
+    set_system_family(GenericFamily::Fantasy, Vec::new());
+}
+
+#[test]
+fn a_character_nobody_nearer_has_is_found_among_the_other_fonts() {
+    use px_text::sysfonts::{DirReader, FakeFs, ScanLimits, SystemFace, SystemFonts};
+    use std::sync::{Arc, Mutex};
+    let mut fs = FakeFs::new();
+    // Said to have it and cannot be read; then one that has it.
+    fs.file("/f/a.ttf", fixture("PxSerif-Regular.ttf"));
+    fs.file("/f/b.ttf", fixture("PxText-Regular.ttf"));
+    let sys = SystemFonts::scan(&fs, &["/f".into()], &ScanLimits::default());
+    let asked: Arc<Mutex<Vec<String>>> = Arc::default();
+    let log = asked.clone();
+    let read = move |f: &SystemFace| {
+        let name = f.path.to_string_lossy().replace('\\', "/");
+        log.lock().unwrap().push(name.clone());
+        let bytes = fs.read_bytes(&f.path, 1 << 24).ok()?;
+        (!name.ends_with("a.ttf")).then_some(bytes)
+    };
+    let find = px_shell::fonts::other_faces(sys, Box::new(read));
+    let id = find('A', false, false).unwrap();
+    let f = px_layout::text::font_of(id).unwrap();
+    assert_eq!(f.advance(f.glyph_index('A').unwrap()), Some(600));
+    assert_eq!(
+        find('B', true, false),
+        Some(id),
+        "no bold one: the one there is"
+    );
+    assert_eq!(find('\u{4E00}', false, false), None);
+    let asked = asked.lock().unwrap();
+    assert_eq!(
+        asked.as_slice(),
+        ["/f/a.ttf", "/f/b.ttf"],
+        "each opened once"
+    );
 }
 
 // -- Generic families from an in-memory font directory --------------------------
@@ -239,7 +328,11 @@ fn generic_families_resolve_to_distinct_faces_from_the_system_set() {
         }
     };
     let got = px_shell::fonts::resolve_generics(&sys, &read, &prefs);
-    let of = |g| got.iter().find(|(k, _)| *k == g).map(|(_, id)| *id);
+    let of = |g| {
+        got.iter()
+            .find(|(k, _)| *k == g)
+            .map(|(_, faces)| faces[0].font)
+    };
     let (serif, mono, sans) = (
         of(GenericFamily::Serif).unwrap(),
         of(GenericFamily::Monospace).unwrap(),

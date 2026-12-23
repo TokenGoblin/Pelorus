@@ -16,11 +16,17 @@
 
 pub mod address;
 pub mod chrome;
+pub mod downloads;
+pub mod edit;
+pub mod find;
 pub mod geom;
 pub mod input;
 pub mod layout;
+pub mod menu;
 pub mod paint;
+pub mod places;
 pub mod platform;
+pub mod settings;
 pub mod shape;
 pub mod shortcuts;
 pub mod tabs;

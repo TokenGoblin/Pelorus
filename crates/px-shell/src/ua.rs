@@ -1,0 +1,89 @@
+//! What an element looks like before the page says anything: the user-agent stylesheet of
+//! HTML's Rendering section (15.3), but for form controls ([`px_css::controls::SHEET`]),
+//! and for tables, the shape of list markers and the attributes that set a style (the
+//! presentational hints of `px-css`).
+//!
+//! Where it departs from the standard it is for the look of the window: the page's words
+//! are a dark grey in the machine's own sans-serif, links are the accent blue, and the
+//! highlight is a softer yellow. A page that sets any of these gets what it asked for.
+
+/// For `StyleEngine::add_user_agent_stylesheet`.
+pub const SHEET: &str = "
+html, body, address, blockquote, center, dialog, div, figure, figcaption, footer, form,
+header, hr, listing, main, p, plaintext, pre, search, xmp, article, aside, h1, h2, h3, h4,
+h5, h6, hgroup, nav, section, dir, dd, dl, dt, menu, ol, ul, details, summary, fieldset,
+legend { display: block }
+
+area, base, basefont, datalist, head, link, meta, noembed, noframes, param, rp, script,
+style, template, title, source, track, iframe, frameset { display: none }
+[hidden]:not([hidden=until-found i]) { display: none }
+
+html { font-family: sans-serif; font-size: 16px; color: #1b1b1f }
+body { margin: 8px }
+
+[dir=ltr i] { direction: ltr; unicode-bidi: isolate }
+[dir=rtl i] { direction: rtl; unicode-bidi: isolate }
+bdi { unicode-bidi: isolate }
+bdo, bdo[dir] { unicode-bidi: isolate-override }
+
+address, cite, dfn, em, i, var { font-style: italic }
+b, strong { font-weight: bolder }
+code, kbd, listing, plaintext, pre, samp, tt, xmp { font-family: monospace }
+listing, plaintext, pre, xmp { white-space: pre; margin: 1em 0 }
+big { font-size: larger }
+small { font-size: smaller }
+sub { vertical-align: sub }
+sup { vertical-align: super }
+sub, sup { line-height: normal; font-size: smaller }
+del, s, strike { text-decoration: line-through }
+ins, u { text-decoration: underline }
+abbr[title], acronym[title] { text-decoration: underline dotted }
+mark { background: #ffe680; color: #1b1b1f }
+nobr { white-space: nowrap }
+q::before { content: open-quote }
+q::after { content: close-quote }
+:link { color: #0b57d0; text-decoration: underline }
+
+ruby { display: ruby }
+rt { display: ruby-text; font-size: 50%; line-height: normal; white-space: nowrap }
+
+p, dir, dl, menu, ol, ul { margin: 1em 0 }
+blockquote, figure { margin: 1em 40px }
+dd { margin-left: 40px }
+dir, menu, ol, ul { padding-left: 40px }
+:is(dir, menu, ol, ul) :is(dir, dl, menu, ol, ul), dl :is(dir, dl, menu, ol, ul) {
+  margin-top: 0; margin-bottom: 0 }
+li { display: list-item }
+
+h1 { margin: 0.67em 0; font-size: 2em }
+h2 { margin: 0.83em 0; font-size: 1.5em }
+h3 { margin: 1em 0; font-size: 1.17em }
+h4 { margin: 1.33em 0 }
+h5 { margin: 1.67em 0; font-size: 0.83em }
+h6 { margin: 2.33em 0; font-size: 0.67em }
+h1, h2, h3, h4, h5, h6, th { font-weight: bold }
+
+center, div[align=center i], div[align=middle i] { text-align: -webkit-center }
+div[align=left i] { text-align: -webkit-left }
+div[align=right i] { text-align: -webkit-right }
+div[align=justify i] { text-align: justify }
+:is(p, h1, h2, h3, h4, h5, h6)[align=center i] { text-align: center }
+:is(p, h1, h2, h3, h4, h5, h6)[align=left i] { text-align: left }
+:is(p, h1, h2, h3, h4, h5, h6)[align=right i] { text-align: right }
+:is(p, h1, h2, h3, h4, h5, h6)[align=justify i] { text-align: justify }
+img[align=left i] { float: left }
+img[align=right i] { float: right }
+img:is([align=top i], [align=texttop i]) { vertical-align: top }
+img:is([align=middle i], [align=absmiddle i], [align=center i]) { vertical-align: middle }
+
+hr { margin: 0.5em auto; border: 1px inset; color: gray; overflow: hidden }
+
+details > summary:first-of-type { display: list-item; counter-increment: list-item 0;
+  list-style: disclosure-closed inside }
+details[open] > summary:first-of-type { list-style-type: disclosure-open }
+
+dialog:not([open]) { display: none }
+dialog { position: absolute; left: 0; right: 0; width: fit-content; height: fit-content;
+  margin: auto; border: 1px solid #c9c9d2; border-radius: 14px; corner-shape: squircle;
+  padding: 1em; background: #fff; color: #1b1b1f }
+";

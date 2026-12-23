@@ -34,11 +34,13 @@ use std::time::{Duration, Instant};
 
 use rustls::{ClientConfig, ClientConnection, StreamOwned};
 
+use crate::coding;
 use crate::fetch::{FetchError, RequestSpec, Response, build_request};
 use crate::hsts::PreloadList;
 use crate::http1::{self, Framing, Http1Error, ResponseHead};
 use crate::partition::PartitionKey;
 use crate::pool::{ConnectionPool, Protocol};
+use crate::save;
 use crate::tls;
 
 /// How long a server may stay silent before the request is given up, and how long
@@ -373,10 +375,15 @@ impl Incoming<'_> {
     /// The body, by the framing its head declared, and whether its end was certain
     /// and nothing followed it.
     fn body(mut self, framing: Framing) -> Result<(Vec<u8>, bool), FetchError> {
-        const CUT: FetchError = FetchError::Protocol(Http1Error::Truncated);
         match framing {
             Framing::Empty => Ok((Vec::new(), self.raw.is_empty())),
             Framing::Length(length) => {
+                let length = usize::try_from(length)
+                    .ok()
+                    .filter(|l| *l <= http1::MAX_BODY_BYTES)
+                    .ok_or(FetchError::Protocol(Http1Error::TooLarge {
+                        what: "content-length",
+                    }))?;
                 while self.raw.len() < length {
                     if !self.fill("body")? {
                         return Err(CUT);
@@ -412,6 +419,59 @@ impl Incoming<'_> {
                 Ok((self.raw, false))
             }
         }
+    }
+}
+
+/// The connection closed with more to come.
+const CUT: FetchError = FetchError::Protocol(Http1Error::Truncated);
+
+impl Incoming<'_> {
+    /// As [`Incoming::body`], given to `sink` as it comes and never held whole.
+    fn stream(mut self, framing: Framing, sink: &mut dyn Write) -> Result<bool, FetchError> {
+        let clean = match framing {
+            Framing::Empty => self.raw.is_empty(),
+            Framing::Length(length) => {
+                let mut left = length;
+                loop {
+                    let now =
+                        usize::try_from(left).map_or(self.raw.len(), |l| l.min(self.raw.len()));
+                    sink.write_all(self.raw.get(..now).unwrap_or_default())
+                        .map_err(FetchError::Save)?;
+                    self.raw.drain(..now);
+                    left -= now as u64;
+                    if left == 0 {
+                        break self.raw.is_empty();
+                    }
+                    if !self.fill("body")? {
+                        return Err(CUT);
+                    }
+                }
+            }
+            Framing::Chunked => {
+                let mut decoder = http1::ChunkedDecoder::new();
+                loop {
+                    let over = decoder.push(&self.raw).map_err(FetchError::Protocol)?;
+                    let (body, used) = decoder.take();
+                    sink.write_all(&body).map_err(FetchError::Save)?;
+                    self.raw.drain(..used);
+                    if over {
+                        break self.raw.is_empty();
+                    }
+                    if !self.fill("body")? {
+                        return Err(CUT);
+                    }
+                }
+            }
+            Framing::UntilClose => loop {
+                sink.write_all(&self.raw).map_err(FetchError::Save)?;
+                self.raw.clear();
+                if !self.fill("body")? {
+                    break false;
+                }
+            },
+        };
+        sink.flush().map_err(FetchError::Save)?;
+        Ok(clean)
     }
 }
 
@@ -452,7 +512,26 @@ fn exchange(
     } else {
         head.framing
     };
-    let (body, clean) = incoming.body(framing)?;
+    let sink = spec
+        .take
+        .as_ref()
+        .filter(|_| framing != Framing::Empty)
+        .and_then(|take| take.offer(&head));
+    let taken = sink.is_some();
+    let (body, clean) = match sink {
+        None => incoming.body(framing)?,
+        Some(mut sink) if save::is_coded(&head) => {
+            // Its end is needed to undo the coding, so this one is held, and bounded.
+            let (body, clean) = incoming.body(framing)?;
+            let body = coding::decode(head.codings(), body, http1::MAX_BODY_BYTES)
+                .map_err(FetchError::Encoding)?;
+            sink.write_all(&body)
+                .and_then(|()| sink.flush())
+                .map_err(FetchError::Save)?;
+            (Vec::new(), clean)
+        }
+        Some(mut sink) => (Vec::new(), incoming.stream(framing, &mut *sink)?),
+    };
     let reusable = clean && head.persistent && head.status != 101;
-    Ok((Response { head, body }, reusable))
+    Ok((Response { head, body, taken }, reusable))
 }

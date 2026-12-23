@@ -546,6 +546,9 @@ pub fn layout_document_in(
         },
     ];
 
+    // Buttons, with the height their content took and how far it was moved down.
+    let mut centred: Vec<(FragmentId, Au, Au)> = Vec::new();
+
     let viewport_overflow = px_css::view::with_dom(arena, root, |dom| {
         crate::scroll::viewport_overflow(arena, dom)
     })?;
@@ -661,6 +664,7 @@ pub fn layout_document_in(
                             node: n,
                             style: &style,
                             containing,
+                            containing_block: None,
                             surround: (
                                 resolved.border.inline_sum() + resolved.padding.inline_sum(),
                                 resolved.border.block_sum() + resolved.padding.block_sum(),
@@ -669,6 +673,9 @@ pub fn layout_document_in(
                             height_bounds: (hb.min, hb.max),
                         })
                     });
+                    // A button is as wide as what it says, whatever its `display`
+                    // (HTML section 15.5.3).
+                    let button = is_button(arena, node);
                     let content_inline = if let Some(f) = &forced {
                         f.content_inline
                     } else if let Some(p) = &table_plan {
@@ -692,43 +699,24 @@ pub fn layout_document_in(
                             // (css-sizing-3 section 3.1) -- common in modern
                             // stylesheets, and used to fall through to `auto`.
                             _ if intrinsic_width_keyword(&style).is_some() => {
-                                let keyword = intrinsic_width_keyword(&style);
-                                let available =
-                                    (containing - resolved.inline_surround()).max(Au(0));
-                                let intrinsic = intrinsic_inline_size(dom, arena, node);
-                                let surround =
-                                    resolved.border.inline_sum() + resolved.padding.inline_sum();
-                                let sizes = Intrinsic {
-                                    min: (intrinsic.min - surround).max(Au(0)),
-                                    max: (intrinsic.max - surround).max(Au(0)),
-                                };
-                                match keyword {
-                                    Some(WidthKeyword::Min) => sizes.min,
-                                    Some(WidthKeyword::Max) => sizes.max,
-                                    Some(WidthKeyword::Fit) => shrink_to_fit(sizes, available),
-                                    Some(WidthKeyword::FitContent(limit)) => {
-                                        shrink_to_fit(sizes, limit.min(available).max(sizes.min))
-                                    }
-                                    _ => available,
-                                }
+                                let surround = resolved.inline_surround();
+                                intrinsic_width(
+                                    intrinsic_width_keyword(&style).unwrap_or(WidthKeyword::Fill),
+                                    intrinsic_inline_size(dom, arena, node).within(surround),
+                                    (containing - surround).max(Au(0)),
+                                )
                             }
-                            _ if (side.is_some() || is_inline_grid(&style) || inline_block)
+                            _ if (side.is_some()
+                                || is_inline_grid(&style)
+                                || inline_block
+                                || button)
                                 && definite_inline_size(&style, Some(containing), Au(0))
                                     .is_none() =>
                             {
-                                let available = containing - resolved.inline_surround();
-                                let available = available.max(Au(0));
-                                let intrinsic = intrinsic_inline_size(dom, arena, node);
-                                // The intrinsic figures include this box's own margin, border
-                                // and padding (the walk counts the root's surround like any
-                                // other box's), and all three are already counted in `available`.
                                 let surround = resolved.inline_surround();
                                 shrink_to_fit(
-                                    Intrinsic {
-                                        min: (intrinsic.min - surround).max(Au(0)),
-                                        max: (intrinsic.max - surround).max(Au(0)),
-                                    },
-                                    available,
+                                    intrinsic_inline_size(dom, arena, node).within(surround),
+                                    (containing - surround).max(Au(0)),
                                 )
                             }
                             _ => resolve_inline_size(&style, containing, &resolved),
@@ -764,7 +752,14 @@ pub fn layout_document_in(
                         && !flex.is_item(node)
                         && !sized_elsewhere
                     {
-                        centre_if_auto_margins(&style, containing, content_inline, &mut resolved);
+                        let push = pushed(dom, arena, node);
+                        centre_if_auto_margins(
+                            &style,
+                            containing,
+                            content_inline,
+                            push,
+                            &mut resolved,
+                        );
                     }
                     let content_inline = match grid_item {
                         Some(g) => {
@@ -785,6 +780,11 @@ pub fn layout_document_in(
                         ),
                     ));
                     if let Some(f) = tree.get_mut(fragment) {
+                        f.baseline = replaced_size
+                            .and_then(|(_, h)| crate::control::baseline(node, &style, h))
+                            .map_or(Au(0), |b| {
+                                b + resolved.border.block_start + resolved.padding.block_start
+                            });
                         f.node = match &table_plan {
                             Some(p) => p.node,
                             None => Some(node),
@@ -1710,6 +1710,15 @@ pub fn layout_document_in(
                     }
 
                     tree.set_children(fragment, &kids);
+                    if tree
+                        .get(fragment)
+                        .and_then(|f| f.node)
+                        .is_some_and(|n| is_button(arena, n))
+                    {
+                        let spare = crate::control::centred(content, cursor).max(Au(0));
+                        shift_children(&mut tree, fragment, spare);
+                        centred.push((fragment, surround + cursor, spare));
+                    }
                     if let Some(f) = tree.get_mut(fragment) {
                         // A specified `height` wins; `auto` takes the content's
                         // block size (§10.6.3). Either way the box's own border
@@ -1721,6 +1730,13 @@ pub fn layout_document_in(
             }
         }
     })?;
+
+    // A button its container made taller has its content in the middle still.
+    for (button, taken, had) in centred {
+        let height = tree.get(button).map_or(Au(0), |f| f.size.block);
+        let spare = crate::control::centred(height, taken).max(Au(0));
+        shift_children(&mut tree, button, spare - had);
+    }
 
     make_offsets_absolute(&mut tree);
     apply_relative(&mut tree, &tables);
@@ -2079,6 +2095,26 @@ fn make_offsets_absolute(tree: &mut FragmentTree) {
     }
 }
 
+/// Whether `node` is a `<button>` that is not laid out as a container of another kind.
+fn is_button(arena: &Arena, node: NodeId) -> bool {
+    arena
+        .get(node)
+        .and_then(px_dom::Node::element_name)
+        .is_some_and(|q| &*q.ns == "http://www.w3.org/1999/xhtml" && &*q.local == "button")
+}
+
+/// Move what is directly in a box down by `by`.
+fn shift_children(tree: &mut FragmentTree, parent: FragmentId, by: Au) {
+    if by == Au(0) {
+        return;
+    }
+    for kid in tree.children(parent).to_vec() {
+        if let Some(f) = tree.get_mut(kid) {
+            f.block_offset += by;
+        }
+    }
+}
+
 /// The first element in the document, which is `<html>` for a parsed page.
 fn first_element(arena: &Arena) -> Option<NodeId> {
     let document = arena.document();
@@ -2244,6 +2280,8 @@ fn atomic_baseline(tree: &FragmentTree, root: FragmentId, clips: bool) -> Option
         };
         match f.kind {
             FragmentKind::Line => last = Some(here + f.baseline),
+            // A form control's own.
+            FragmentKind::Block if id == root && f.baseline != Au(0) => return Some(f.baseline),
             FragmentKind::Block | FragmentKind::AnonymousBlock => {
                 for kid in tree.children(id).iter().rev() {
                     stack.push((*kid, here));
@@ -2491,22 +2529,34 @@ fn absolute_inline_size(
     let left = inline_inset(&style.clone_left(), containing);
     let right = inline_inset(&style.clone_right(), containing);
 
-    if let (Some(left), Some(right)) = (left, right) {
-        return (containing - left - right - surround).max(Au(0));
+    let keyword = intrinsic_width_keyword(style);
+    let available =
+        (containing - left.unwrap_or(Au(0)) - right.unwrap_or(Au(0)) - surround).max(Au(0));
+    if left.is_some() && right.is_some() && keyword.is_none() {
+        return available;
     }
 
     // Shrink-to-fit against what is left after the stated offset, which is the
     // available width §10.3.7 names.
-    let available =
-        (containing - left.unwrap_or(Au(0)) - right.unwrap_or(Au(0)) - surround).max(Au(0));
-    let inner = edges.border.inline_sum() + edges.padding.inline_sum();
-    shrink_to_fit(
-        Intrinsic {
-            min: (intrinsic.min - inner).max(Au(0)),
-            max: (intrinsic.max - inner).max(Au(0)),
-        },
+    intrinsic_width(
+        keyword.unwrap_or(WidthKeyword::Fit),
+        intrinsic.within(surround),
         available,
     )
+}
+
+/// The width a sizing keyword gives (css-sizing-3 section 3.1), of content that is
+/// `sizes` wide where there is `available` room.
+fn intrinsic_width(keyword: WidthKeyword, sizes: Intrinsic, available: Au) -> Au {
+    match keyword {
+        WidthKeyword::Min => sizes.min,
+        WidthKeyword::Max => sizes.max,
+        WidthKeyword::Fit => shrink_to_fit(sizes, available),
+        WidthKeyword::FitContent(limit) => {
+            shrink_to_fit(sizes, limit.min(available).max(sizes.min))
+        }
+        WidthKeyword::Fill => available,
+    }
 }
 
 /// An inline-axis inset (`left`, `right`), resolved, or `None` for `auto`.
@@ -2601,7 +2651,7 @@ fn float_side(style: &ComputedValues) -> Option<crate::float::FloatSide> {
 fn partition_content(dom: px_css::view::Dom<'_>, arena: &Arena, node: NodeId) -> Vec<Content> {
     // A replaced element's children are not rendered content (an inline `<svg>`
     // is drawn as a picture; what is inside it is that picture's business).
-    if crate::replaced::has_picture(node) {
+    if crate::replaced::is_replaced(node) {
         return Vec::new();
     }
     partition_nodes(dom, arena, node, children_in_order(arena, node))
@@ -3002,6 +3052,15 @@ pub(crate) struct Intrinsic {
 }
 
 impl Intrinsic {
+    /// Of the content of a box whose own margin, border and padding are `surround`: the
+    /// walk counts the root's like any other box's.
+    fn within(self, surround: Au) -> Self {
+        Self {
+            min: (self.min - surround).max(Au(0)),
+            max: (self.max - surround).max(Au(0)),
+        }
+    }
+
     pub(crate) const ZERO: Self = Self {
         min: Au(0),
         max: Au(0),
@@ -3025,6 +3084,13 @@ struct IntrinsicFrame {
     /// `min`/`max` (children of a grid do not stack) but kept, to be placed in
     /// tracks when the frame is combined.
     grid: Option<GridFrame>,
+    /// The children whose sizes are still to come, in that order, and whether each is a
+    /// box in the middle of a line.
+    waiting: std::collections::VecDeque<(NodeId, bool)>,
+    /// The sizes of the boxes in the middle of lines, and the lines they are in. How wide
+    /// one can get is what it and the text around it come to together.
+    atoms: std::collections::BTreeMap<NodeId, Intrinsic>,
+    runs: Vec<(crate::inline::InlineRunData, crate::text::TextStyle)>,
 }
 
 /// What a grid container's frame collects while its items are measured.
@@ -3151,6 +3217,10 @@ fn intrinsic_walk(
                     grid.results.push(value);
                     return;
                 }
+                if let Some((node, true)) = frame.waiting.pop_front() {
+                    frame.atoms.insert(node, value);
+                    return;
+                }
                 frame.add(value.min, value.max);
                 return;
             }
@@ -3200,6 +3270,7 @@ fn intrinsic_walk(
                         node: arena_node,
                         style: &style,
                         containing: Au(0),
+                        containing_block: None,
                         surround: (
                             edges.border.inline_sum() + edges.padding.inline_sum(),
                             edges.border.block_sum() + edges.padding.block_sum(),
@@ -3283,6 +3354,9 @@ fn intrinsic_walk(
                             results: Vec::new(),
                             text: text_style,
                         }),
+                        waiting: std::collections::VecDeque::new(),
+                        atoms: std::collections::BTreeMap::new(),
+                        runs: Vec::new(),
                     });
                     stack.push(IntrinsicStep::Combine(node));
                     for child in order.into_iter().rev() {
@@ -3299,8 +3373,10 @@ fn intrinsic_walk(
                     gap,
                     count: 0,
                     grid: None,
+                    waiting: std::collections::VecDeque::new(),
+                    atoms: std::collections::BTreeMap::new(),
+                    runs: Vec::new(),
                 };
-                let mut blocks = Vec::new();
                 let items = own_contents.unwrap_or_else(|| partition_content(dom, arena, node));
                 for item in items {
                     match item {
@@ -3311,26 +3387,29 @@ fn intrinsic_walk(
                         // Both are approximated by the block rule here, which
                         // overstates the preferred width of a container whose only
                         // wide thing is a float.
-                        Content::Block(child)
-                        | Content::Float(child)
-                        | Content::InlineBlock(child) => blocks.push(child),
+                        Content::Block(child) | Content::Float(child) => {
+                            frame.waiting.push_back((child, false));
+                        }
+                        Content::InlineBlock(child) => frame.waiting.push_back((child, true)),
                         // An absolutely positioned box is out of flow and
                         // contributes nothing to its container's intrinsic sizes
                         // (§10.3.7 is solved against the containing block, not
                         // against the content around it).
                         Content::Absolute(_) => {}
-                        Content::InlineRun(run) => {
-                            let (min, max) = crate::inline::run_intrinsic(&run, text_style);
+                        Content::InlineRun(run) if run.atomics.is_empty() => {
+                            let (min, max) =
+                                crate::inline::run_intrinsic(&run, text_style, &|_| Au(0));
                             frame.add(min, max);
                         }
+                        Content::InlineRun(run) => frame.runs.push((run, text_style)),
                     }
                 }
 
-                frames.push(frame);
                 stack.push(IntrinsicStep::Combine(node));
-                for child in blocks.into_iter().rev() {
-                    stack.push(IntrinsicStep::Descend(child));
+                for (child, _) in frame.waiting.iter().rev() {
+                    stack.push(IntrinsicStep::Descend(*child));
                 }
+                frames.push(frame);
             }
 
             IntrinsicStep::Combine(node) => {
@@ -3361,6 +3440,12 @@ fn intrinsic_walk(
                     });
                     frame.min = min;
                     frame.max = max;
+                }
+                for (run, style) in std::mem::take(&mut frame.runs) {
+                    let size = |n| frame.atoms.get(&n).copied().unwrap_or(Intrinsic::ZERO);
+                    let (min, _) = crate::inline::run_intrinsic(&run, style, &|n| size(n).min);
+                    let (_, max) = crate::inline::run_intrinsic(&run, style, &|n| size(n).max);
+                    frame.add(min, max);
                 }
                 let value = Intrinsic {
                     min: frame.min + frame.surround,
@@ -3735,6 +3820,42 @@ fn used_margin(margin: &style::values::computed::Margin, containing: Au) -> Au {
     }
 }
 
+/// Where a parent puts a block narrower than itself, by HTML's `align`: `<center>` and
+/// `<div align=right>` place the blocks in them, not only their lines.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Push {
+    No,
+    Centre,
+    Right,
+}
+
+impl Push {
+    /// What goes before the box, of the space it leaves.
+    pub(crate) fn share(self, leftover: Au) -> Au {
+        match self {
+            Push::No => Au(0),
+            Push::Centre => leftover / 2,
+            Push::Right => leftover,
+        }
+    }
+}
+
+/// What the parent of `node` says of it: its `text-align`, when that is one of the values
+/// only HTML's own attributes and `-webkit-` give.
+pub(crate) fn pushed(dom: px_css::view::Dom<'_>, arena: &Arena, node: NodeId) -> Push {
+    use style::values::specified::text::TextAlignKeyword as K;
+    let align = arena
+        .get(node)
+        .and_then(px_dom::Node::parent)
+        .and_then(|p| computed_style(dom, p))
+        .map(|s| s.clone_text_align());
+    match align {
+        Some(K::MozCenter) => Push::Centre,
+        Some(K::MozRight) => Push::Right,
+        _ => Push::No,
+    }
+}
+
 /// Split the leftover inline space between `auto` margins — §10.3.3's centring.
 ///
 /// With `width: auto` the box already fills the containing block, so the leftover
@@ -3744,6 +3865,7 @@ fn centre_if_auto_margins(
     style: &ComputedValues,
     containing: Au,
     content_inline: Au,
+    push: Push,
     edges: &mut Edges,
 ) {
     use style::values::generics::length::GenericMargin;
@@ -3756,7 +3878,7 @@ fn centre_if_auto_margins(
     let margin = style.get_margin();
     let start_auto = matches!(margin.margin_left, GenericMargin::Auto);
     let end_auto = matches!(margin.margin_right, GenericMargin::Auto);
-    if !start_auto && !end_auto {
+    if !start_auto && !end_auto && push == Push::No {
         return;
     }
 
@@ -3766,7 +3888,9 @@ fn centre_if_auto_margins(
         return;
     }
 
-    if start_auto && end_auto {
+    if !start_auto && !end_auto {
+        edges.margin.inline_start += push.share(leftover);
+    } else if start_auto && end_auto {
         // Halved in app units, so the result is exact rather than rounded twice.
         let half = leftover / 2;
         edges.margin.inline_start = half;

@@ -605,6 +605,17 @@ pub fn rasterize_with(
     source: &dyn GlyphSource,
 ) -> Result<Canvas, RasterError> {
     let mut cv = Canvas::new(viewport_width_px, viewport_height_px)?;
+    rasterize_over(&mut cv, list, source)?;
+    Ok(cv)
+}
+
+/// Draw `list` over what is on `cv` already. On an error the canvas may be partly drawn.
+pub fn rasterize_over(
+    cv: &mut Canvas,
+    list: &DisplayList,
+    source: &dyn GlyphSource,
+) -> Result<(), RasterError> {
+    let (viewport_width_px, viewport_height_px) = (cv.width, cv.height);
     if !list.clips_balanced() {
         return Err(RasterError::UnbalancedClips);
     }
@@ -632,7 +643,7 @@ pub fn rasterize_with(
                 } else if !r.is_empty() && color.a > 0 {
                     for y in r.y0..r.y1 {
                         for x in r.x0..r.x1 {
-                            plot(&mut cv, &clip, x, y, *color, 255);
+                            plot(cv, &clip, x, y, *color, 255);
                         }
                     }
                 }
@@ -640,13 +651,13 @@ pub fn rasterize_with(
             Item::Border { rect, sides } => {
                 let shape =
                     RoundedRect::new(*rect, [crate::display_list::Corner::SQUARE_CORNER; 4]);
-                crate::border::draw(&mut cv, &clip, &shape, sides);
+                crate::border::draw(cv, &clip, &shape, sides);
             }
             Item::FillRoundedRect { shape, color } => {
-                fill_rounded(&mut cv, &clip, &Shape::from_item(shape), *color);
+                fill_rounded(cv, &clip, &Shape::from_item(shape), *color);
             }
             Item::RoundedBorder { shape, sides } => {
-                crate::border::draw(&mut cv, &clip, shape, sides);
+                crate::border::draw(cv, &clip, shape, sides);
             }
             Item::PushRoundedClip { shape } => {
                 if stack.len() >= MAX_CLIP_DEPTH {
@@ -694,9 +705,7 @@ pub fn rasterize_with(
                         continue;
                     };
                     if let Some(mask) = cache.get(source, *font, size64, g.glyph_id) {
-                        glyph::composite_mask_shaped(
-                            &mut cv, mask, ox, oy, *color, clip_t, shape_fn,
-                        );
+                        glyph::composite_mask_shaped(cv, mask, ox, oy, *color, clip_t, shape_fn);
                     }
                 }
             }
@@ -736,7 +745,7 @@ pub fn rasterize_with(
                     }
                     let x = vis.x0 + (i % w) as i64;
                     let y = vis.y0 + (i / w) as i64;
-                    plot(&mut cv, &clip, x, y, *c, 255);
+                    plot(cv, &clip, x, y, *c, 255);
                 }
             }
             Item::PushClip { rect } => {
@@ -764,7 +773,7 @@ pub fn rasterize_with(
                 for y in vis.y0..vis.y1 {
                     let ty = y * 60 + 30 - i64::from(rect.y.0);
                     fill.row(x, ty, (vis.x1 - vis.x0) as usize, |i, c| {
-                        plot(&mut cv, &clip, vis.x0 + i as i64, y, c, 255);
+                        plot(cv, &clip, vis.x0 + i as i64, y, c, 255);
                     });
                 }
             }
@@ -774,7 +783,7 @@ pub fn rasterize_with(
                 blur,
                 color,
                 inset,
-            } => draw_shadow(&mut cv, &clip, shape, edge, *blur, *color, *inset),
+            } => draw_shadow(cv, &clip, shape, edge, *blur, *color, *inset),
             Item::PushOpacity { alpha } => {
                 if stack.len() >= MAX_CLIP_DEPTH {
                     return Err(RasterError::ClipTooDeep);
@@ -820,7 +829,7 @@ pub fn rasterize_with(
             }
         }
     }
-    Ok(cv)
+    Ok(())
 }
 
 #[cfg(test)]

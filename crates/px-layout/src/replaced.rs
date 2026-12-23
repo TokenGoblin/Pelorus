@@ -67,6 +67,7 @@ impl Drop for Installed {
     fn drop(&mut self) {
         TABLE.with(|t| *t.borrow_mut() = None);
         RATIO_ONLY.with(|t| t.borrow_mut().clear());
+        crate::control::install(BTreeMap::new());
     }
 }
 
@@ -105,6 +106,29 @@ pub fn layout_document_with_pictures(
     images: &BTreeMap<NodeId, (u32, u32)>,
     ratio_only: &BTreeSet<NodeId>,
 ) -> Option<FragmentTree> {
+    layout_document_with_controls(
+        arena,
+        root,
+        viewport_inline_size,
+        viewport_block_size,
+        images,
+        ratio_only,
+        BTreeMap::new(),
+    )
+}
+
+/// [`layout_document_with_pictures`], and the form controls of the document with the
+/// size each has of its own (see [`crate::control::naturals`]).
+#[must_use]
+pub fn layout_document_with_controls(
+    arena: &Arena,
+    root: &px_css::view::StyleRoot,
+    viewport_inline_size: Au,
+    viewport_block_size: Option<Au>,
+    images: &BTreeMap<NodeId, (u32, u32)>,
+    ratio_only: &BTreeSet<NodeId>,
+    controls: BTreeMap<NodeId, crate::control::Natural>,
+) -> Option<FragmentTree> {
     let table: BTreeMap<NodeId, (u32, u32)> = images
         .iter()
         .filter(|(_, (w, h))| *w > 0 && *h > 0)
@@ -112,6 +136,7 @@ pub fn layout_document_with_pictures(
         .collect();
     TABLE.with(|t| *t.borrow_mut() = Some(table));
     RATIO_ONLY.with(|t| *t.borrow_mut() = ratio_only.clone());
+    crate::control::install(controls);
     let _guard = Installed;
     crate::block::layout_document_in(arena, root, viewport_inline_size, viewport_block_size)
 }
@@ -119,6 +144,12 @@ pub fn layout_document_with_pictures(
 /// The intrinsic size of `node`'s picture, if it has one.
 pub(crate) fn intrinsic(node: NodeId) -> Option<(u32, u32)> {
     TABLE.with(|t| t.borrow().as_ref().and_then(|m| m.get(&node).copied()))
+}
+
+/// Whether what is in `node` is not the page's content: it has a picture, or it is a
+/// form control.
+pub(crate) fn is_replaced(node: NodeId) -> bool {
+    has_picture(node) || crate::control::is_control(node)
 }
 
 /// Whether `node` is a replaced element with a picture.
@@ -130,7 +161,7 @@ pub(crate) fn has_picture(node: NodeId) -> bool {
 /// atomic inline, exactly like an `inline-block`.
 pub(crate) fn is_atomic_inline(node: NodeId, style: &ComputedValues) -> bool {
     use style::values::specified::box_::DisplayOutside;
-    has_picture(node) && matches!(style.clone_display().outside(), DisplayOutside::Inline)
+    is_replaced(node) && matches!(style.clone_display().outside(), DisplayOutside::Inline)
 }
 
 fn attr<'a>(node: &'a Node, local: &str) -> Option<&'a str> {
@@ -190,6 +221,8 @@ pub(crate) struct Inputs<'a> {
     pub style: &'a ComputedValues,
     /// The containing block's inline size.
     pub containing: Au,
+    /// Its block size, where that is known.
+    pub containing_block: Option<Au>,
     /// Border plus padding along each axis (inline, block).
     pub surround: (Au, Au),
     /// `min-width`, `max-width` (content box).
@@ -203,6 +236,9 @@ pub(crate) fn used_size(i: &Inputs<'_>) -> Option<(Au, Au)> {
     use style::computed_values::box_sizing::T as BoxSizing;
     use style::values::computed::Size;
 
+    if let Some(size) = crate::control::used_size(i) {
+        return Some(size);
+    }
     let (iw, ih) = intrinsic(i.node_id)?;
     let (iw, ih) = (i64::from(iw), i64::from(ih));
     let border_box = i.style.clone_box_sizing() == BoxSizing::BorderBox;

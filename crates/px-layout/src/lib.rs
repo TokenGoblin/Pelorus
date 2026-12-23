@@ -6,6 +6,7 @@
 //! see docs/build-spec.md §9 and this crate's CLAUDE.md.
 
 pub mod block;
+pub mod control;
 pub mod flex;
 pub mod float;
 pub mod fontset;
@@ -13,6 +14,7 @@ pub mod fragment;
 pub mod geom;
 pub mod grid;
 pub mod inline;
+pub mod prose;
 pub mod replaced;
 pub mod scroll;
 pub mod table;

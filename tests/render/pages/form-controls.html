@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<title>form-controls</title>
+<style>
+body { margin: 20px; font: 16px/24px "Noto Sans"; color: #223 }
+input, select, textarea, button { font-family: "Noto Sans" }
+p { margin: 0 0 12px }
+.soft { padding: 8px 12px; border: 1px solid #9ab; border-radius: 12px; background: #f4f7fa; font-size: 16px }
+.go { padding: 10px 24px; border: 0; border-radius: 12px; background: #0b57d0; color: #fff; font-size: 15px }
+.bare { appearance: none; width: 18px; height: 18px; border: 2px solid #a30; border-radius: 5px }
+.bare:checked { background: #a30 }
+.row { display: flex; gap: 8px; width: 420px; margin-bottom: 12px }
+.row input { flex: 1; min-width: 0 }
+:required { border-color: #a30 }
+</style>
+<form>
+<p>Name <input value="Ada Lovelace"> and <input placeholder="nothing yet" required> in a line</p>
+<p>Password <input type="password" value="not shown"> number <input type="number" value="42" size="4"></p>
+<p><input type="checkbox" checked> on <input type="checkbox"> off <input type="checkbox" disabled checked> neither
+<input type="radio" name="r" checked> on <input type="radio" name="r"> off <input class="bare" type="checkbox" checked> its own <input class="bare" type="checkbox"></p>
+<p><select><option>First<option selected>Second of them<option>Third</select>
+<select disabled><option>Not now</select> <select class="soft"><option>Dressed</select>
+<select size="3"><option>small<option selected>medium<optgroup label="Others"><option>large<option>huge</optgroup></select></p>
+<p><input type="range" value="0"> <input type="range" value="70"> <input type="range" min="0" max="4" value="4" disabled></p>
+<p><textarea cols="28" rows="3">Lines kept as they are:
+	a tab, two  spaces, and one that is long enough to wrap</textarea></p>
+<p><button>Default</button> <input type="submit" value="Send it"> <button disabled>Off</button> <button class="go">With <b>style</b></button>
+<button style="width: 120px; height: 60px">In the<br>middle</button> <input type="file"></p>
+<div class="row"><input class="soft" placeholder="Grows"><button class="go">Go</button></div>
+<fieldset><legend>A set</legend><label><input type="checkbox"> A label</label></fieldset>
+</form>

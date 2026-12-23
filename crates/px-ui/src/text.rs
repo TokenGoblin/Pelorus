@@ -21,6 +21,8 @@ pub struct FontMetrics {
 /// `cluster` is the byte offset in the source text of the character it renders.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ShapedGlyph {
+    /// The face the glyph is of: not every character is in the chrome's own.
+    pub font: FontId,
     pub glyph_id: u32,
     pub x: i32,
     pub cluster: usize,
@@ -29,7 +31,6 @@ pub struct ShapedGlyph {
 /// A shaped line: glyphs left to right and the total advance, in `Au`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Shaped {
-    pub font: FontId,
     pub size_px: i32,
     pub glyphs: Vec<ShapedGlyph>,
     pub width: i32,
@@ -110,6 +111,51 @@ pub fn fit(shaper: &dyn TextShaper, text: &str, size_px: i32, max_width_px: i32)
     kept.trim_end().to_string() + px_brand::ui::ELLIPSIS
 }
 
+/// `text` in lines no wider than `max_width_px`, broken between words. A word that is
+/// wider has a line of its own.
+pub fn wrap(shaper: &dyn TextShaper, text: &str, size_px: i32, max_width_px: i32) -> Vec<String> {
+    let max = max_width_px.saturating_mul(AU_PER_PX);
+    let mut lines: Vec<String> = Vec::new();
+    for word in text.split_whitespace() {
+        if let Some(line) = lines.last_mut() {
+            let longer = format!("{line} {word}");
+            if shaper.shape(&longer, size_px).width <= max {
+                *line = longer;
+                continue;
+            }
+        }
+        lines.push(word.to_string());
+    }
+    lines
+}
+
+/// `text` cut in its middle so that it fits in `max_width_px`: how a file's name is cut,
+/// whose end says what it is.
+pub fn fit_middle(shaper: &dyn TextShaper, text: &str, size_px: i32, max_width_px: i32) -> String {
+    let max = max_width_px.saturating_mul(AU_PER_PX);
+    if shaper.shape(text, size_px).width <= max {
+        return text.to_string();
+    }
+    let chars: Vec<char> = text.chars().collect();
+    let cut = |keep: usize| -> String {
+        let end = keep.div_ceil(2);
+        let start = keep - end;
+        let head: String = chars.iter().take(start).collect();
+        let tail: String = chars.iter().skip(chars.len() - end).collect();
+        head + px_brand::ui::ELLIPSIS + &tail
+    };
+    let (mut lo, mut hi) = (0usize, chars.len().saturating_sub(1));
+    while lo < hi {
+        let mid = (lo + hi).div_ceil(2);
+        if shaper.shape(&cut(mid), size_px).width <= max {
+            lo = mid;
+        } else {
+            hi = mid - 1;
+        }
+    }
+    cut(lo)
+}
+
 /// Baseline (pixels) that centres the font's ascent+descent box in a band.
 pub fn baseline_in(shaper: &dyn TextShaper, size_px: i32, top: i32, height: i32) -> i32 {
     let m = shaper.metrics(size_px);
@@ -120,26 +166,23 @@ pub fn baseline_in(shaper: &dyn TextShaper, size_px: i32, top: i32, height: i32)
 
 /// Append `shaped` to the list with its origin at pixel `(x, baseline)`.
 pub fn push(list: &mut DisplayList, shaped: &Shaped, x: i32, baseline: i32, color: Color) {
-    if shaped.glyphs.is_empty() {
-        return;
-    }
     let ox = x.saturating_mul(AU_PER_PX);
     let oy = baseline.saturating_mul(AU_PER_PX);
-    let glyphs: Vec<PositionedGlyph> = shaped
-        .glyphs
-        .iter()
-        .map(|g| PositionedGlyph {
-            glyph_id: g.glyph_id,
-            x: Au(ox.saturating_add(g.x)),
-            y: Au(oy),
-        })
-        .collect();
-    list.push_glyph_run(
-        shaped.font,
-        Au(shaped.size_px.saturating_mul(AU_PER_PX)),
-        color,
-        &glyphs,
-    );
+    let size = Au(shaped.size_px.saturating_mul(AU_PER_PX));
+    for run in shaped.glyphs.chunk_by(|a, b| a.font == b.font) {
+        let Some(font) = run.first().map(|g| g.font) else {
+            continue;
+        };
+        let glyphs: Vec<PositionedGlyph> = run
+            .iter()
+            .map(|g| PositionedGlyph {
+                glyph_id: g.glyph_id,
+                x: Au(ox.saturating_add(g.x)),
+                y: Au(oy),
+            })
+            .collect();
+        list.push_glyph_run(font, size, color, &glyphs);
+    }
 }
 
 #[cfg(test)]
@@ -157,6 +200,7 @@ pub(crate) mod testing {
             let mut x = 0;
             for (i, c) in text.char_indices() {
                 glyphs.push(ShapedGlyph {
+                    font: FontId(0),
                     glyph_id: u32::from(c),
                     x,
                     cluster: i,
@@ -164,7 +208,6 @@ pub(crate) mod testing {
                 x += adv;
             }
             Shaped {
-                font: FontId(0),
                 size_px,
                 glyphs,
                 width: x,

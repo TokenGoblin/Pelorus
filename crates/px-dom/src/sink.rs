@@ -101,6 +101,10 @@ pub struct Dom {
     /// and browsers drop over-deep content too — but it must be *visible*, or
     /// a truncated page is indistinguishable from a short one.
     pub truncated: usize,
+    /// The form the parser gave each control, in pairs of control and form (HTML's
+    /// "form element pointer"). A control in a form that a table broke apart is in its
+    /// form by this and not by where it is in the tree.
+    pub form_owners: Vec<(NodeId, NodeId)>,
 }
 
 impl Dom {
@@ -131,6 +135,8 @@ pub struct Sink {
     document: NodeId,
     /// Where refused content goes. Detached from the document, permanently.
     void: NodeId,
+    /// See [`Dom::form_owners`].
+    form_owners: RefCell<Vec<(NodeId, NodeId)>>,
 }
 
 impl Sink {
@@ -149,6 +155,7 @@ impl Sink {
             truncated: Rc::new(Cell::new(0)),
             document,
             void,
+            form_owners: RefCell::new(Vec::new()),
         }
     }
 
@@ -221,6 +228,7 @@ impl TreeSink for Sink {
             error_count: self.error_count.into_inner(),
             truncated: self.truncated.get(),
             abandoned: false,
+            form_owners: self.form_owners.into_inner(),
         }
     }
 
@@ -230,6 +238,15 @@ impl TreeSink for Sink {
         if errors.len() < MAX_RECORDED_ERRORS {
             errors.push(msg);
         }
+    }
+
+    fn associate_with_form(
+        &self,
+        target: &NodeId,
+        form: &NodeId,
+        _nodes: (&NodeId, Option<&NodeId>),
+    ) {
+        self.form_owners.borrow_mut().push((*target, *form));
     }
 
     fn get_document(&self) -> NodeId {

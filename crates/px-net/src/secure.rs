@@ -75,6 +75,7 @@
 //! attribute over its bounds, a transport error. A denied fetch has no
 //! [`FetchOutcome::response`].
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
 
@@ -85,12 +86,13 @@ use px_websec::referrer::{self, ReferrerPolicy};
 use px_websec::{coop, frame, mixed, sri};
 
 use crate::coding;
-use crate::cookie::Jar;
+use crate::cookie::{Asker, Cookie, Jar};
 use crate::fetch::{FetchError, RequestSpec};
 use crate::hsts::PreloadList;
 use crate::partition::{Origin as NetOrigin, PartitionKey};
 use crate::psl::PublicSuffixList;
 use crate::redirect::{Chain, RefusedRedirect};
+use crate::save::{Take, Taker};
 use crate::transport::{Cancel, Connections};
 
 /// Maximum bytes of `Referer`-bearing or otherwise caller-supplied header
@@ -288,6 +290,20 @@ pub struct FetchContext {
     pub parser_inserted: bool,
     /// For an `<iframe>`: its `sandbox` attribute.
     pub iframe_sandbox: Option<String>,
+    /// A navigation the person at the browser asked for, by address or by going back.
+    /// It comes from no site.
+    pub by_user: bool,
+    /// A navigation that sends a form: the document's `form-action` decides where to,
+    /// and its sandbox whether at all.
+    pub form: bool,
+    /// For a navigation: who may take the answer to save it.
+    pub taker: Option<Arc<dyn Taker>>,
+}
+
+impl std::fmt::Debug for dyn Taker {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Taker")
+    }
 }
 
 impl FetchContext {
@@ -337,6 +353,9 @@ impl FetchContext {
             nonce: None,
             parser_inserted: false,
             iframe_sandbox: None,
+            by_user: false,
+            form: false,
+            taker: None,
         })
     }
 }
@@ -396,6 +415,8 @@ pub struct ResponseView {
     pub headers: Vec<cors::Header>,
     /// The tainting the response carries.
     pub tainting: Tainting,
+    /// The method of the request it answers: the last one, after redirects.
+    pub method: String,
     body: Vec<u8>,
 }
 
@@ -457,6 +478,8 @@ pub struct FetchOutcome {
     pub preflights_sent: usize,
     /// Preflights skipped because the cache covered the request.
     pub preflight_cache_hits: usize,
+    /// The body went, whole, to what [`FetchContext::taker`] gave for it.
+    pub taken: bool,
     /// For a navigation: what the response establishes for the new document.
     pub document: Option<DocumentFacts>,
     /// A transport failure, if that is why there is no response.
@@ -473,6 +496,7 @@ impl FetchOutcome {
             tainting: None,
             preflights_sent: 0,
             preflight_cache_hits: 0,
+            taken: false,
             document: None,
             error: None,
         }
@@ -515,8 +539,30 @@ impl FetchOutcome {
 pub struct State {
     preflight_cache: Mutex<cors::PreflightCache>,
     jar: Mutex<Jar>,
+    keep: Mutex<Option<Arc<dyn Keep>>>,
+    /// Taken only by who holds the jar.
+    kept: Mutex<Kept>,
+    saving: Mutex<()>,
     connections: Connections,
     started: Instant,
+}
+
+/// Where cookies are between sessions. `px-net` touches no file: whoever owns the
+/// profile implements this.
+pub trait Keep: Send + Sync + std::fmt::Debug {
+    /// Put what is kept for the partition `key` is in into `jar`, by way of
+    /// [`Jar::store`], so that it is held to today's rules.
+    fn load(&self, psl: &PublicSuffixList, key: &PartitionKey, jar: &mut Jar);
+    /// Keep `cookies`, all there are in that partition, or as many of them as there is
+    /// reason to, in place of what was kept.
+    fn save(&self, psl: &PublicSuffixList, key: &PartitionKey, cookies: &[Cookie]);
+}
+
+/// What has passed between the jar and its [`Keep`], by top-level site.
+#[derive(Debug, Default)]
+struct Kept {
+    loaded: BTreeSet<String>,
+    changed: BTreeMap<String, PartitionKey>,
 }
 
 impl Default for State {
@@ -538,8 +584,85 @@ impl State {
         Self {
             preflight_cache: Mutex::new(cors::PreflightCache::new()),
             jar: Mutex::new(Jar::new()),
+            keep: Mutex::default(),
+            kept: Mutex::default(),
+            saving: Mutex::default(),
             connections,
             started: Instant::now(),
+        }
+    }
+
+    /// Have cookies kept by `keep` from one session to the next, those that are here
+    /// already included, and shared among the origins of the site that set them
+    /// (ADR 054). With `None` it is as if neither had ever been so: nothing is kept from
+    /// here on and every cookie is forgotten now.
+    pub fn set_keep(&self, psl: &PublicSuffixList, keep: Option<Arc<dyn Keep>>) {
+        // Whoever is writing finishes first, and nobody begins until this is done.
+        let _turn = held(&self.saving);
+        let mut jar = self.jar();
+        let mut kept = held(&self.kept);
+        *kept = Kept::default();
+        if keep.is_some() {
+            jar.share_by_site();
+            for site in jar.sites() {
+                let home = NetOrigin::new("https", site, 443)
+                    .and_then(|o| PartitionKey::new(psl, site, o));
+                if let Some(home) = home {
+                    kept.changed.insert(site.to_string(), home);
+                }
+            }
+        } else {
+            *jar = Jar::new();
+        }
+        *held(&self.keep) = keep;
+    }
+
+    fn keep(&self) -> Option<Arc<dyn Keep>> {
+        held(&self.keep).clone()
+    }
+
+    /// The jar, holding what was kept for the partition `key` is in.
+    fn jar_for(&self, psl: &PublicSuffixList, key: &PartitionKey) -> MutexGuard<'_, Jar> {
+        let mut jar = self.jar();
+        if let Some(keep) = self.keep()
+            && held(&self.kept)
+                .loaded
+                .insert(key.top_level_site().to_string())
+        {
+            keep.load(psl, key, &mut jar);
+        }
+        jar
+    }
+
+    /// Put a response's cookie in the jar. A refused one is dropped.
+    fn set_cookie(&self, psl: &PublicSuffixList, key: &PartitionKey, line: &str) {
+        let mut jar = self.jar_for(psl, key);
+        if jar.store(psl, key, line).is_ok() && self.keep().is_some() {
+            held(&self.kept)
+                .changed
+                .insert(key.top_level_site().to_string(), key.clone());
+        }
+    }
+
+    /// Have the cookies that changed since the last call kept, if anything keeps
+    /// them.
+    pub fn save_cookies(&self, psl: &PublicSuffixList) {
+        // One at a time, so that an older set never lands on a newer one; and not
+        // with the jar held, because a disk is slow and every request wants the jar.
+        let _turn = held(&self.saving);
+        let Some(keep) = self.keep() else { return };
+        let changed: Vec<(PartitionKey, Vec<Cookie>)> = {
+            let jar = self.jar();
+            let changed = std::mem::take(&mut held(&self.kept).changed);
+            let all = changed.into_values();
+            all.map(|key| {
+                let cookies = jar.partition(&key).to_vec();
+                (key, cookies)
+            })
+            .collect()
+        };
+        for (key, cookies) in &changed {
+            keep.save(psl, key, cookies);
         }
     }
 
@@ -594,6 +717,11 @@ pub(crate) fn csp_origin_of(origin: &WOrigin) -> csp::Origin {
 fn net_origin(url: &WUrl) -> Option<NetOrigin> {
     let host = url.host()?.serialize();
     NetOrigin::new(url.scheme(), &host, url.effective_port()?)
+}
+
+/// Whether what is asked of `url` travels where others can change it.
+fn is_exposed(url: &WUrl) -> bool {
+    !mixed::is_url_potentially_trustworthy(url)
 }
 
 fn is_redirect_status(status: u16) -> bool {
@@ -771,7 +899,16 @@ impl<'a> SecureFetcher<'a> {
             );
             return HopResult::Denied;
         }
-        let Some(top_host) = ctx.top_level.host().map(|h| h.serialize()) else {
+        // A navigation makes the site it goes to the top-level one, redirects included:
+        // what `accounts.example` sets on the way to `example` is not `example`'s.
+        let own;
+        let top_level = if ctx.destination == Destination::Navigation {
+            own = WOrigin::from_url(&url);
+            &own
+        } else {
+            &ctx.top_level
+        };
+        let Some(top_host) = top_level.host().map(|h| h.serialize()) else {
             out.deny(
                 "net::partition",
                 ViolationKind::Request,
@@ -865,7 +1002,7 @@ impl<'a> SecureFetcher<'a> {
                 "net::partition",
                 ViolationKind::Request,
                 &url,
-                "the top-level site has no registrable domain",
+                "the top-level host is malformed",
             );
             return HopResult::Denied;
         };
@@ -927,12 +1064,12 @@ impl<'a> SecureFetcher<'a> {
             };
             wire.push((h.name.clone(), value));
         }
-        if cors::should_send_origin_header(&creq, taint) {
-            wire.push(("Origin".to_string(), cors::serialize_request_origin(&creq)));
-        }
         let policy = state.redirect_referrer_policy.unwrap_or_else(|| {
             referrer::effective_policy(ctx.request_referrer_policy, ctx.document_referrer_policy)
         });
+        if let Some(o) = cors::origin_header_value(&creq, taint, policy) {
+            wire.push(("Origin".to_string(), o));
+        }
         if let Some(r) = referrer::compute(Some(&ctx.document_url), policy, &url) {
             wire.push(("Referer".to_string(), r));
         }
@@ -940,15 +1077,11 @@ impl<'a> SecureFetcher<'a> {
             || (ctx.credentials == CredentialsMode::SameOrigin && taint == Tainting::Basic);
         let target = target_of(&url);
         if send_credentials {
-            let cross_site = wsorigin::cross_site_for_cookies(
-                &ctx.top_level,
-                &WOrigin::from_url(&url),
-                self.psl,
-            );
+            let from = Self::comes_from(self.psl, ctx, &state.method, &url);
             // Bound here so that the jar is free again before the request goes out.
             let line = {
-                let jar = self.jar();
-                jar.cookies_for(&key, url.path(), cross_site)
+                let jar = self.state.jar_for(self.psl, &key);
+                jar.cookies_for(&key, url.path(), from)
                     .iter()
                     .map(|c| format!("{}={}", c.name, c.value))
                     .collect::<Vec<_>>()
@@ -963,7 +1096,16 @@ impl<'a> SecureFetcher<'a> {
         if !wire.iter().any(|(n, _)| n.eq_ignore_ascii_case("accept")) {
             wire.push(("Accept".to_string(), ctx.destination.accept().to_string()));
         }
-        let spec = self.spec(state, &target, wire);
+        let mut spec = self.spec(state, &target, wire);
+        if let Some(by) = &ctx.taker
+            && ctx.destination == Destination::Navigation
+        {
+            spec.take = Some(Take {
+                url: url.serialize(true),
+                plaintext: out.urls.iter().any(is_exposed),
+                by: Arc::clone(by),
+            });
+        }
         let response = match self.state.connections.request(&key, &spec, self.preload) {
             Ok(r) => r,
             Err(e) => {
@@ -971,6 +1113,7 @@ impl<'a> SecureFetcher<'a> {
                 return HopResult::Denied;
             }
         };
+        out.taken = response.taken;
         let status = response.head.status;
         let headers: Vec<cors::Header> = response
             .head
@@ -981,7 +1124,7 @@ impl<'a> SecureFetcher<'a> {
         if send_credentials {
             for line in header_strs(&headers, "set-cookie").unwrap_or_default() {
                 // A rejected cookie is dropped, never an error for the fetch.
-                let _ = self.jar().store(self.psl, &key, line);
+                self.state.set_cookie(self.psl, &key, line);
             }
         }
         let cresp = cors::CorsResponse {
@@ -1009,7 +1152,19 @@ impl<'a> SecureFetcher<'a> {
             {
                 state.redirect_referrer_policy = Some(p);
             }
-            let hop = match chain.follow(self.psl, None, &top_host, key.origin(), location) {
+            // Against the address that sent it, as any reference is (RFC 9110 10.2.2).
+            let location = crate::browse::resolve(&url.serialize(true), location)
+                .unwrap_or_else(|| location.to_string());
+            let next_host = WUrl::parse(&location)
+                .filter(|_| ctx.destination == Destination::Navigation)
+                .and_then(|u| u.host().map(|h| h.serialize()));
+            let hop = match chain.follow(
+                self.psl,
+                None,
+                next_host.as_deref().unwrap_or(&top_host),
+                key.origin(),
+                &location,
+            ) {
                 Ok(h) => h,
                 Err(e) => {
                     out.deny(
@@ -1042,12 +1197,7 @@ impl<'a> SecureFetcher<'a> {
 
         // Response-side checks on the final response, which are about the body
         // the server meant and not the form it travelled in.
-        let codings = response
-            .head
-            .headers
-            .iter()
-            .filter(|h| h.name.eq_ignore_ascii_case("content-encoding"))
-            .map(|h| h.value.as_str());
+        let codings = response.head.codings();
         let body = match coding::decode(codings, response.body, crate::http1::MAX_BODY_BYTES) {
             Ok(b) => b,
             Err(e) => {
@@ -1056,6 +1206,23 @@ impl<'a> SecureFetcher<'a> {
             }
         };
         self.finish(ctx, &creq, taint, cresp, body, out)
+    }
+
+    /// Where a request comes from, as the cookies of the site it goes to see it.
+    fn comes_from(psl: &PublicSuffixList, ctx: &FetchContext, method: &str, url: &WUrl) -> Asker {
+        let to = WOrigin::from_url(url);
+        let nav = ctx.destination == Destination::Navigation;
+        if nav && ctx.by_user {
+            return Asker::SameSite;
+        }
+        let from = if nav { &ctx.initiator } else { &ctx.top_level };
+        if !wsorigin::cross_site_for_cookies(from, &to, psl) {
+            Asker::SameSite
+        } else if nav && matches!(method, "GET" | "HEAD") {
+            Asker::Link
+        } else {
+            Asker::Elsewhere
+        }
     }
 
     /// The request as the transport sends it, with the headers that are the same
@@ -1081,6 +1248,7 @@ impl<'a> SecureFetcher<'a> {
             headers,
             body: state.body.clone(),
             cancel: self.cancel.clone(),
+            take: None,
             #[cfg(feature = "testing")]
             connect_to: self.connect_to,
         }
@@ -1139,8 +1307,22 @@ impl<'a> SecureFetcher<'a> {
             );
             return Some(HopResult::Denied);
         }
-        let kind = ctx.destination.csp_kind()?;
         let origin = csp_origin_of(&ctx.initiator);
+        if ctx.form {
+            let verdict = ctx
+                .csp
+                .check_form_action(&cu, &origin, state.redirect_count);
+            let shut = ctx
+                .csp
+                .sandbox_flags()
+                .is_some_and(|f| !f.allows(csp::SandboxAllow::Forms));
+            if verdict.is_blocked() || shut {
+                let by = if shut { "sandbox" } else { "form-action" };
+                out.deny(by, ViolationKind::Csp, url, format!("blocked by {by}"));
+                return Some(HopResult::Denied);
+            }
+        }
+        let kind = ctx.destination.csp_kind()?;
         let opts = csp::RequestOptions {
             nonce: ctx.nonce.as_deref(),
             integrity: &[],
@@ -1339,6 +1521,7 @@ impl<'a> SecureFetcher<'a> {
             status: filtered.status,
             headers: filtered.headers,
             tainting: taint,
+            method: creq.method.clone(),
             body,
         });
         HopResult::Final

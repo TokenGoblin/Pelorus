@@ -56,10 +56,8 @@ const MAX_HEADERS: usize = 128;
 
 /// Largest body this parser will accumulate, in bytes.
 ///
-/// Not a protocol limit — a bound on what one response can make us hold. The
-/// streaming path that replaces it belongs with the phase that has a consumer
-/// for a partial body; until then, refusing is better than an allocation a
-/// server chooses.
+/// Not a protocol limit — a bound on what one response can make us hold. A body
+/// that is saved is not held: `crate::transport` writes it out as it comes.
 pub const MAX_BODY_BYTES: usize = 32 * 1024 * 1024;
 
 /// Largest single chunk accepted in a chunked body, in bytes.
@@ -127,7 +125,10 @@ impl std::error::Error for Http1Error {}
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Framing {
     /// A `Content-Length` was present and unambiguous.
-    Length(usize),
+    ///
+    /// As declared, however large: whoever holds the body bounds it
+    /// ([`MAX_BODY_BYTES`]), and one that is written to disk as it comes is not held.
+    Length(u64),
     /// `Transfer-Encoding: chunked`.
     Chunked,
     /// Neither, so the body runs until the connection closes.
@@ -170,6 +171,14 @@ pub struct ResponseHead {
 }
 
 impl ResponseHead {
+    /// The `Content-Encoding` fields.
+    pub fn codings(&self) -> impl Iterator<Item = &str> {
+        self.headers
+            .iter()
+            .filter(|h| h.name.eq_ignore_ascii_case("content-encoding"))
+            .map(|h| h.value.as_str())
+    }
+
     /// First value for a field name, which must already be lowercase.
     pub fn header(&self, name: &str) -> Option<&str> {
         self.headers
@@ -413,14 +422,9 @@ fn determine_framing(status: u16, headers: &[Header]) -> Result<Framing, Http1Er
                     Ambiguity::MalformedContentLength,
                 ));
             }
-            let length: usize = value.parse().map_err(|_| Http1Error::TooLarge {
+            let length: u64 = value.parse().map_err(|_| Http1Error::TooLarge {
                 what: "content-length",
             })?;
-            if length > MAX_BODY_BYTES {
-                return Err(Http1Error::TooLarge {
-                    what: "content-length",
-                });
-            }
             Ok(Framing::Length(length))
         }
         _ => Err(Http1Error::AmbiguousFraming(
@@ -892,6 +896,15 @@ impl ChunkedDecoder {
                 what: "chunked body",
             })?;
         }
+    }
+
+    /// What has been decoded since the last time, and how much input it took: the
+    /// next [`ChunkedDecoder::push`] is to begin after that much.
+    pub fn take(&mut self) -> (Vec<u8>, usize) {
+        (
+            std::mem::take(&mut self.body),
+            std::mem::take(&mut self.consumed),
+        )
     }
 
     /// The decoded body.

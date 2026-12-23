@@ -1546,6 +1546,7 @@ dependencies = [
  "px-net",
  "px-pages",
  "px-paint",
+ "px-store",
  "px-text",
  "px-ui",
 ]

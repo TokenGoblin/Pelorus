@@ -1,0 +1,419 @@
+//! The profile: the one directory a window keeps things in between runs, what the reader
+//! has chosen, and the cookies kept there if they chose that (ADR 054).
+//!
+//! [`Profile`] is what `px-net` keeps cookies with ([`Keep`]): a partition's are read
+//! when it is first visited and written when they have changed. What is kept is less
+//! than what is asked for:
+//!
+//! - nothing at all, unless the reader has turned it on ([`Settings::remember_sites`]);
+//! - a cookie with an expiry, of the site being visited. A session cookie, and
+//!   anything a third party sets, ends with the window;
+//! - only while this process holds the profile's lock. The store has one opener at a
+//!   time (see the crate documentation), and a second window that wrote to it would
+//!   damage both.
+//!
+//! Every failure here has one answer: nothing is remembered. A page is never refused
+//! because its cookies could not be read.
+
+use std::fs::{self, File, TryLockError};
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
+
+use px_net::cookie::{Cookie, Jar};
+use px_net::partition::{Origin, PartitionKey};
+use px_net::psl::PublicSuffixList;
+use px_net::secure::Keep;
+
+use crate::cookies;
+use crate::error::StoreError;
+use crate::migrate::{MigrateError, migrate_default};
+use crate::places::{Bookmarks, History};
+use crate::store::Store;
+
+/// The file whose lock says that a window has the profile.
+const LOCK_NAME: &str = "lock";
+/// The file that says what the reader chose.
+const SETTINGS_NAME: &str = "settings";
+/// The reader's bookmarks.
+const BOOKMARKS_NAME: &str = "bookmarks";
+/// Where the reader has been, with [`Settings::keep_history`].
+const HISTORY_NAME: &str = "history";
+/// The largest of the text files that is read.
+const MAX_TEXT: u64 = 64 << 20;
+/// The directory of the [`Store`] in it.
+const STORE_DIR: &str = "store";
+
+/// Why there is no profile.
+#[derive(Debug)]
+pub enum ProfileError {
+    /// Another window has it.
+    InUse,
+    /// The directory could not be made, or made private.
+    Io(io::Error),
+    /// A profile under an older name of the product could not be carried over.
+    Migrate(MigrateError),
+    /// What was kept is not used any more, but is still there.
+    Left(io::Error),
+    /// What is kept in it could not be read. It is left as it was.
+    Store(StoreError),
+}
+
+impl std::fmt::Display for ProfileError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::InUse => write!(f, "another window is using the profile"),
+            Self::Io(e) => write!(f, "the profile directory: {e}"),
+            Self::Left(e) => write!(f, "deleting what was kept: {e}"),
+            Self::Migrate(e) => write!(f, "carrying the old profile over: {e}"),
+            Self::Store(e) => write!(f, "the profile's store: {e}"),
+        }
+    }
+}
+
+impl std::error::Error for ProfileError {}
+
+/// What of the profile can be read and changed.
+#[derive(Debug, Default)]
+struct Open {
+    /// Held for as long as this value is. `None` while there is no directory, because
+    /// nothing has been changed from what it is without one.
+    lock: Option<File>,
+    settings: Settings,
+    /// Only with [`Settings::remember_sites`].
+    store: Option<Store>,
+}
+
+/// The profile of this process.
+#[derive(Debug)]
+pub struct Profile {
+    dir: PathBuf,
+    open: Mutex<Open>,
+}
+
+/// Where the operating system wants a user's own application data: the parent of the
+/// profile directory. `None` when it does not say.
+#[must_use]
+pub fn default_root() -> Option<PathBuf> {
+    let var = |name: &str| {
+        std::env::var_os(name)
+            .map(PathBuf::from)
+            // The XDG specification: a relative one is to be ignored.
+            .filter(|p| p.is_absolute())
+    };
+    if cfg!(windows) {
+        // Not the roaming one: a sign-in belongs to a machine.
+        var("LOCALAPPDATA")
+    } else {
+        var("XDG_CONFIG_HOME").or_else(|| Some(var("HOME")?.join(".config")))
+    }
+}
+
+/// Make `dir` if it is not there, for its owner alone.
+fn private_dir(dir: &Path) -> io::Result<()> {
+    fs::create_dir_all(dir)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let now = fs::metadata(dir)?.permissions().mode() & 0o777;
+        if now != 0o700 {
+            fs::set_permissions(dir, fs::Permissions::from_mode(0o700))?;
+        }
+    }
+    Ok(())
+}
+
+impl Profile {
+    /// Open the profile in `root` (see [`default_root`]). Where there is none, none is
+    /// made: that waits for something to keep.
+    pub fn open(root: &Path) -> Result<Self, ProfileError> {
+        let dir = root.join(px_brand::CONFIG_DIR);
+        // Before anything is made: a new directory would look like a profile in use.
+        migrate_default(root).map_err(ProfileError::Migrate)?;
+        let mut open = Open::default();
+        if dir.exists() {
+            open.lock = Some(take(&dir)?);
+            open.settings = Settings::read(&dir.join(SETTINGS_NAME)).map_err(ProfileError::Io)?;
+            if open.settings.remember_sites {
+                open.store = Some(open_store(&dir)?);
+            } else {
+                // What a window that was cut off in the middle of it did not delete.
+                delete(&dir.join(STORE_DIR)).map_err(ProfileError::Io)?;
+            }
+            if !open.settings.keep_history {
+                delete_file(&dir.join(HISTORY_NAME)).map_err(ProfileError::Io)?;
+            }
+        }
+        Ok(Self {
+            dir,
+            open: Mutex::new(open),
+        })
+    }
+
+    fn inner(&self) -> MutexGuard<'_, Open> {
+        self.open.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// What the reader has chosen.
+    #[must_use]
+    pub fn settings(&self) -> Settings {
+        self.inner().settings
+    }
+
+    /// Keep sites' cookies from one window to the next, or delete what is kept and keep
+    /// no more. Nothing has changed when this fails, but for one case: the files are not
+    /// used any more and could not all be deleted, which is then tried again whenever
+    /// the profile is opened.
+    pub fn set_remember_sites(&self, remember: bool) -> Result<(), ProfileError> {
+        let mut open = self.inner();
+        if remember == open.settings.remember_sites {
+            return Ok(());
+        }
+        self.make(&mut open)?;
+        let settings = Settings {
+            remember_sites: remember,
+            ..open.settings
+        };
+        let store = remember.then(|| open_store(&self.dir)).transpose()?;
+        settings
+            .write(&self.dir.join(SETTINGS_NAME))
+            .map_err(ProfileError::Io)?;
+        open.settings = settings;
+        // The old one is closed here, before its files are deleted.
+        open.store = store;
+        if !remember {
+            delete(&self.dir.join(STORE_DIR)).map_err(ProfileError::Left)?;
+        }
+        Ok(())
+    }
+
+    /// Make the directory, if there is none, and have it as ours.
+    fn make(&self, open: &mut Open) -> Result<(), ProfileError> {
+        if open.lock.is_none() {
+            open.lock = Some(take(&self.dir)?);
+        }
+        Ok(())
+    }
+
+    /// Keep history from one window to the next, or delete what is kept and keep no
+    /// more. It fails as [`Profile::set_remember_sites`] does.
+    pub fn set_keep_history(&self, keep: bool) -> Result<(), ProfileError> {
+        let mut open = self.inner();
+        if keep == open.settings.keep_history {
+            return Ok(());
+        }
+        self.make(&mut open)?;
+        let settings = Settings {
+            keep_history: keep,
+            ..open.settings
+        };
+        settings
+            .write(&self.dir.join(SETTINGS_NAME))
+            .map_err(ProfileError::Io)?;
+        open.settings = settings;
+        if !keep {
+            delete_file(&self.dir.join(HISTORY_NAME)).map_err(ProfileError::Left)?;
+        }
+        Ok(())
+    }
+
+    /// The bookmarks. An error is a file that is there and cannot be read, which is then
+    /// not to be written over.
+    pub fn bookmarks(&self) -> Result<Bookmarks, ProfileError> {
+        let _held = self.inner();
+        read_text(&self.dir.join(BOOKMARKS_NAME))
+            .map(|t| Bookmarks::parse(&t))
+            .map_err(ProfileError::Io)
+    }
+
+    /// Keep these in place of those there were.
+    pub fn save_bookmarks(&self, all: &Bookmarks) -> Result<(), ProfileError> {
+        let mut open = self.inner();
+        self.make(&mut open)?;
+        let path = self.dir.join(BOOKMARKS_NAME);
+        if all.list().is_empty() {
+            return delete_file(&path).map_err(ProfileError::Io);
+        }
+        replace(&path, &all.to_text()).map_err(ProfileError::Io)
+    }
+
+    /// What is kept of where the reader has been: nothing, unless they turned it on.
+    #[must_use]
+    pub fn history(&self) -> History {
+        let open = self.inner();
+        if !open.settings.keep_history {
+            return History::default();
+        }
+        // One that cannot be read is no reason not to go on without it.
+        read_text(&self.dir.join(HISTORY_NAME))
+            .map(|t| History::parse(&t))
+            .unwrap_or_default()
+    }
+
+    /// Keep this in place of what was kept, if any is to be.
+    pub fn save_history(&self, all: &History) -> Result<(), ProfileError> {
+        let open = self.inner();
+        if !open.settings.keep_history {
+            return Ok(());
+        }
+        replace(&self.dir.join(HISTORY_NAME), &all.to_text()).map_err(ProfileError::Io)
+    }
+}
+
+/// The text in a file of ours, or none if there is no file.
+fn read_text(path: &Path) -> io::Result<String> {
+    match fs::metadata(path) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(String::new()),
+        Err(e) => return Err(e),
+        Ok(m) if m.len() > MAX_TEXT => return Err(io::ErrorKind::FileTooLarge.into()),
+        Ok(_) => {}
+    }
+    Ok(String::from_utf8_lossy(&fs::read(path)?).into_owned())
+}
+
+/// Put `text` in a file of ours, whole or not at all.
+fn replace(path: &Path, text: &str) -> io::Result<()> {
+    let new = path.with_extension("new");
+    let mut file = File::create(&new)?;
+    file.write_all(text.as_bytes())?;
+    file.sync_all()?;
+    drop(file);
+    fs::rename(&new, path)
+}
+
+/// Delete a file of ours, and the one it was being replaced by, if they are there.
+fn delete_file(path: &Path) -> io::Result<()> {
+    for path in [path.with_extension("new"), path.to_path_buf()] {
+        match fs::remove_file(path) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+fn open_store(dir: &Path) -> Result<Store, ProfileError> {
+    Store::open(&dir.join(STORE_DIR)).map_err(ProfileError::Store)
+}
+
+/// Lock the profile in `dir`, whose permissions are put right if they are not.
+fn take(dir: &Path) -> Result<File, ProfileError> {
+    private_dir(dir).map_err(ProfileError::Io)?;
+    let lock = File::options()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(dir.join(LOCK_NAME))
+        .map_err(ProfileError::Io)?;
+    lock.try_lock().map_err(|e| match e {
+        TryLockError::WouldBlock => ProfileError::InUse,
+        TryLockError::Error(e) => ProfileError::Io(e),
+    })?;
+    Ok(lock)
+}
+
+/// Delete a directory of ours, if it is there.
+fn delete(dir: &Path) -> io::Result<()> {
+    match fs::remove_dir_all(dir) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
+        _ => Ok(()),
+    }
+}
+
+/// What the reader can choose. The default of each is what tells others least and keeps
+/// least, and a file that says nothing of one, or cannot be read as saying it, means the
+/// default.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Settings {
+    /// Sites' cookies are kept when the window closes, and shared among a site's own
+    /// hosts (ADR 054).
+    pub remember_sites: bool,
+    /// Where the reader has been is kept when the window closes (ADR 056).
+    pub keep_history: bool,
+}
+
+impl Settings {
+    fn read(path: &Path) -> io::Result<Settings> {
+        match fs::read_to_string(path) {
+            Ok(text) => Ok(Settings::parse(&text)),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Settings::default()),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// One `name = value` to a line.
+    fn parse(text: &str) -> Settings {
+        let on = |name: &str| {
+            text.lines()
+                .filter_map(|l| l.split_once('='))
+                .any(|(n, v)| n.trim() == name && v.trim() == "on")
+        };
+        Settings {
+            remember_sites: on("remember-sites"),
+            keep_history: on("keep-history"),
+        }
+    }
+
+    /// Replace the file, whole or not at all. With nothing but defaults there is none.
+    fn write(self, path: &Path) -> io::Result<()> {
+        if self == Settings::default() {
+            return delete_file(path);
+        }
+        let mut text = String::new();
+        for (name, on) in [
+            ("remember-sites", self.remember_sites),
+            ("keep-history", self.keep_history),
+        ] {
+            if on {
+                text.push_str(name);
+                text.push_str(" = on\n");
+            }
+        }
+        replace(path, &text)
+    }
+}
+
+/// The key a partition's cookies are stored under: its site's own.
+fn home(psl: &PublicSuffixList, key: &PartitionKey) -> Option<PartitionKey> {
+    let site = key.top_level_site();
+    PartitionKey::new(psl, site, Origin::new("https", site, 443)?)
+}
+
+/// Whether `cookie` belongs to the site of the partition, and not to a third party in
+/// it.
+fn first_party(cookie: &Cookie, site: &str) -> bool {
+    cookie.domain == site
+        || cookie
+            .domain
+            .strip_suffix(site)
+            .is_some_and(|under| under.ends_with('.'))
+}
+
+fn unix_now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}
+
+impl Keep for Profile {
+    fn load(&self, psl: &PublicSuffixList, key: &PartitionKey, jar: &mut Jar) {
+        if let Some(home) = home(psl, key)
+            && let Some(store) = &self.inner().store
+        {
+            cookies::load(store, psl, &home, jar, unix_now(), false);
+        }
+    }
+
+    fn save(&self, psl: &PublicSuffixList, key: &PartitionKey, cookies: &[Cookie]) {
+        let Some(home) = home(psl, key) else { return };
+        let kept: Vec<&Cookie> = cookies
+            .iter()
+            .filter(|c| c.expires_at.is_some() && first_party(c, key.top_level_site()))
+            .collect();
+        // A full disk or a full store keeps what it had.
+        if let Some(store) = &mut self.inner().store {
+            let _ = cookies::save(store, &home, &kept, Instant::now(), unix_now());
+        }
+    }
+}

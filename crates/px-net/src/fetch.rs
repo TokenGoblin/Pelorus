@@ -28,6 +28,7 @@
 
 use crate::http1::{Http1Error, ResponseHead};
 use crate::partition::PartitionKey;
+use crate::save::Take;
 use crate::transport::{Cancel, Connections};
 
 /// What can go wrong fetching a resource.
@@ -47,6 +48,8 @@ pub enum FetchError {
     /// The request could not be built — a path with a control character, a
     /// header value that would split the request.
     BadRequest(&'static str),
+    /// What was to be saved could not be written where it was to go.
+    Save(std::io::Error),
     /// The load was stopped before the answer was complete.
     Cancelled,
     /// The host is on the HSTS preload list and the origin is plaintext.
@@ -66,6 +69,7 @@ impl std::fmt::Display for FetchError {
             Self::Protocol(error) => write!(f, "malformed response: {error}"),
             Self::Encoding(error) => write!(f, "undecodable response: {error}"),
             Self::Io(error) => write!(f, "transport error: {error}"),
+            Self::Save(error) => write!(f, "could not be saved: {error}"),
             Self::BadRequest(detail) => write!(f, "cannot build the request: {detail}"),
             Self::Cancelled => write!(f, "stopped"),
             Self::PlaintextToPreloadedHost => write!(
@@ -85,6 +89,9 @@ pub struct Response {
     pub head: ResponseHead,
     /// The body, decoded if it was chunked.
     pub body: Vec<u8>,
+    /// The body went to what [`RequestSpec::take`] offered it to, whole, and `body` is
+    /// empty.
+    pub taken: bool,
 }
 
 impl Response {
@@ -143,6 +150,8 @@ pub struct RequestSpec {
     pub body: Vec<u8>,
     /// Whether the answer is still wanted.
     pub cancel: Cancel,
+    /// Who may take the body of a good answer as it arrives.
+    pub take: Option<Take>,
     /// Test-only: connect here instead of resolving the key's host. Lets a
     /// test give a non-loopback name to a loopback server, which mixed-content
     /// and cross-site scenarios need. Absent from a build without `testing`.
@@ -159,6 +168,7 @@ impl RequestSpec {
             headers: Vec::new(),
             body: Vec::new(),
             cancel: Cancel::default(),
+            take: None,
             #[cfg(feature = "testing")]
             connect_to: None,
         }

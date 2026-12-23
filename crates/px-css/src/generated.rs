@@ -34,10 +34,12 @@
 
 use std::collections::BTreeMap;
 
+use px_dom::form::Forms;
 use px_dom::{Arena, NodeData, NodeId};
 use style::properties::ComputedValues;
 use style::servo_arc::Arc;
 
+use crate::controls::{Focus, States};
 use crate::dom::StyleElement;
 use crate::engine::StyleEngine;
 use crate::view::{Dom, StyleRoot};
@@ -105,10 +107,28 @@ impl StyleEngine {
     /// earlier call, resolves style, then inserts `<px-before>`, `<px-after>`
     /// and `<px-marker>` elements and styles them. `None` if the document has no
     /// root element.
+    ///
+    /// The controls of the document are as its markup leaves them, and nothing has the
+    /// keyboard; [`Self::style_document_with`] is for a page somebody is using.
     pub fn style_document(&self, arena: &mut Arena) -> Option<StyleRoot> {
         strip_generated(arena);
-        let mut root = self.style_root_for(arena);
+        let forms = Forms::read(arena, &[]);
+        self.style_document_with(arena, &forms, None)
+    }
+
+    /// [`Self::style_document`], with these controls and this focus.
+    pub fn style_document_with(
+        &self,
+        arena: &mut Arena,
+        forms: &Forms,
+        focus: Option<Focus>,
+    ) -> Option<StyleRoot> {
+        strip_generated(arena);
+        let states = States::of(arena, forms, focus);
+        let mut root = self.style_root_for(arena).with_states(states);
         self.resolve(arena, &root)?;
+        let placeholders = self.placeholders(arena, &root, forms);
+        root.set_placeholders(placeholders);
 
         let plan = crate::view::with_dom(arena, &root, |dom| Planner::new(self, dom).run())?;
         if plan.is_empty() {
@@ -670,7 +690,8 @@ impl<'e, 'd> Planner<'e, 'd> {
             Some(t) if t.is_empty() => return,
             Some(t) => MarkerShape::Text(t),
             None => {
-                let Some(s) = marker_shape(&style.clone_list_style_type().0, value) else {
+                let rtl = style.clone_direction() == style::computed_values::direction::T::Rtl;
+                let Some(s) = marker_shape(&style.clone_list_style_type().0, value, rtl) else {
                     return;
                 };
                 s
@@ -776,6 +797,13 @@ pub enum MarkerShape {
     Disc,
     Circle,
     Square,
+    /// The triangle of a section that is folded: it points at what it would show, the
+    /// way the text runs.
+    Folded {
+        rtl: bool,
+    },
+    /// And of one that is open: it points down.
+    Open,
     Text(String),
 }
 
@@ -793,6 +821,19 @@ impl MarkerShape {
                 String::new(),
             ),
             Self::Square => (shape_css("background-color:currentcolor"), String::new()),
+            // Triangles, out of the borders of a box with nothing in it.
+            Self::Folded { rtl: false } => (
+                triangle_css("0.3em 0 0.3em 0.5em", "border-left-color", "0.5em"),
+                String::new(),
+            ),
+            Self::Folded { rtl: true } => (
+                triangle_css("0.3em 0.5em 0.3em 0", "border-right-color", "0.5em"),
+                String::new(),
+            ),
+            Self::Open => (
+                triangle_css("0.5em 0.3em 0", "border-top-color", "0.4em"),
+                String::new(),
+            ),
             // Outside, the gap to the item is a margin (a trailing space inside a
             // shrink-to-fit box does not survive); inside it stays text.
             Self::Text(t) if outside => (
@@ -816,9 +857,41 @@ fn shape_css(paint: &str) -> String {
     )
 }
 
+/// `gap` makes the two as wide as each other, so that opening moves no words.
+fn triangle_css(widths: &str, side: &str, gap: &str) -> String {
+    let sides = [
+        "border-top-color",
+        "border-right-color",
+        "border-bottom-color",
+        "border-left-color",
+    ];
+    // Each property once: the block is computed as it stands, not cascaded.
+    let colors: String = sides
+        .iter()
+        .map(|s| {
+            format!(
+                "{s}:{};",
+                if *s == side {
+                    "currentcolor"
+                } else {
+                    "transparent"
+                }
+            )
+        })
+        .collect();
+    format!(
+        "display:inline-block;width:0;height:0;border-style:solid;border-width:{widths};\
+         {colors}margin-inline-end:{gap}"
+    )
+}
+
 /// What `list-style-type` draws for list item number `value`.
 #[must_use]
-pub fn marker_shape(ty: &style::counter_style::CounterStyle, value: i32) -> Option<MarkerShape> {
+pub fn marker_shape(
+    ty: &style::counter_style::CounterStyle,
+    value: i32,
+    rtl: bool,
+) -> Option<MarkerShape> {
     use style::counter_style::CounterStyle as C;
     match ty {
         C::None => None,
@@ -827,6 +900,8 @@ pub fn marker_shape(ty: &style::counter_style::CounterStyle, value: i32) -> Opti
             "disc" => Some(MarkerShape::Disc),
             "circle" => Some(MarkerShape::Circle),
             "square" => Some(MarkerShape::Square),
+            "disclosure-closed" => Some(MarkerShape::Folded { rtl }),
+            "disclosure-open" => Some(MarkerShape::Open),
             "none" => None,
             _ => Some(MarkerShape::Text(format!(
                 "{}. ",
@@ -857,6 +932,8 @@ fn format_named(name: &str, value: i32) -> String {
         "disc" => "\u{2022}".into(),
         "circle" => "\u{25e6}".into(),
         "square" => "\u{25aa}".into(),
+        "disclosure-closed" => "\u{25b8}".into(),
+        "disclosure-open" => "\u{25be}".into(),
         "decimal-leading-zero" => {
             if value.unsigned_abs() < 10 {
                 if value < 0 {

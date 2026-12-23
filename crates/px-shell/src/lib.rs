@@ -9,11 +9,16 @@
 
 pub mod decode;
 pub mod fonts;
+pub mod forms;
 pub mod images;
 pub mod loads;
+pub mod marks;
 pub mod nav;
 pub mod page;
+mod places;
+pub mod saving;
 pub mod shell;
+mod ua;
 pub mod web;
 
 pub use nav::{Location, Target};

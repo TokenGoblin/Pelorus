@@ -90,14 +90,16 @@
 //! thread stack, as layout does.
 
 use px_css::paint::{
-    BackgroundClip, CornerKind, LineStyle, PaintCorner, PaintStyle, RadiusLen, Rgba, paint_style,
+    BackgroundClip, CornerKind, Decoration, LineStyle, PaintCorner, PaintStyle, RadiusLen, Rgba,
+    paint_style,
 };
 use px_css::view::StyleRoot;
 use px_dom::{Arena, NodeId};
 use px_layout::fragment::{FragmentId, FragmentKind, FragmentTree};
-use px_layout::geom::Au;
+use px_layout::geom::{Au, px};
 use px_layout::scroll::SpaceId;
 
+use crate::control::Slot;
 use crate::display_list::{
     BorderSide, BorderStyle, Color, Corner, CornerShape, DisplayList, FontId, Item,
     PositionedGlyph, Rect, RoundedRect,
@@ -436,6 +438,9 @@ fn emit_ops(
             continue;
         };
         set_clips(scene, tree, facts, &mut open, &clips(tree, id));
+        if let Op::Text(_) = *op {
+            scene.line(id);
+        }
         let list = &mut scene.list;
         let rect = frag_rect(fragment);
         match *op {
@@ -489,6 +494,11 @@ fn emit_ops(
                     layers.extend(inset.items);
                     paint_box(list, rect, &style, skip_bg, (left, right), &layers);
                     list.items.extend(content);
+                    if fragment.kind == FragmentKind::Block
+                        && let Some(slot) = control_slot(tree, id, rect, &style, styles)
+                    {
+                        scene.inside(slot);
+                    }
                 }
             }
         }
@@ -496,6 +506,28 @@ fn emit_ops(
         add_hits(scene, tree, facts, *op, rect, styles);
     }
     set_clips(scene, tree, facts, &mut open, &[]);
+}
+
+/// The inside of a form control, if that is what the box is.
+fn control_slot(
+    tree: &FragmentTree,
+    id: FragmentId,
+    frame: Rect,
+    style: &PaintStyle,
+    styles: &Styles<'_, '_>,
+) -> Option<Slot> {
+    let node = tree.get(id)?.node?;
+    let kind = *styles.images.controls.get(&node)?;
+    let padding = px_css::image_style::replaced_style(styles.dom, node)?.padding;
+    Slot::new(
+        styles.dom,
+        node,
+        kind,
+        tree.scroll().space_of(id),
+        frame,
+        border_widths(style),
+        padding,
+    )
 }
 
 /// Close and open `overflow` clips until exactly `want` are open.
@@ -977,6 +1009,7 @@ fn image_items(
             match px_css::image_style::replaced_style(styles.dom, node) {
                 Some(rs) => {
                     let vector = images.vectors.get(&node).map(|v| (v, &styles.vectors));
+                    let img = (img, images.natural(img));
                     imgpaint::content_items(list, rect, shape, borders, &rs, img, vector)
                 }
                 None => Vec::new(),
@@ -1056,6 +1089,68 @@ fn add(a: Au, b: Au) -> Au {
     Au(a.0.saturating_add(b.0))
 }
 
+/// Most pieces a line of dots, dashes or waves is drawn in; the rest of it is solid.
+const MAX_PIECES: i32 = 4096;
+
+/// Draw one `text-decoration` line, `rect` being where a solid one goes.
+fn decorate(list: &mut DisplayList, rect: Rect, style: Decoration, color: Color) {
+    let t = rect.height.to_nearest_px().max(1);
+    // How far apart the pieces are, how long each is, and how far down the ones of a
+    // wave go, one after another.
+    let (step, long, down): (i32, i32, &[i32]) = match style {
+        Decoration::Solid => {
+            list.push(Item::FillRect { rect, color });
+            return;
+        }
+        Decoration::Double => {
+            for y in [rect.y, add(rect.y, px(t * 2))] {
+                list.push(Item::FillRect {
+                    rect: Rect { y, ..rect },
+                    color,
+                });
+            }
+            return;
+        }
+        Decoration::Dotted => (t * 2, t, &[0]),
+        Decoration::Dashed => (t * 5, t * 3, &[0]),
+        Decoration::Wavy => (t, t, &[1, 0, 0, 1, 2, 2]),
+    };
+    let left = rect.x.to_nearest_px();
+    let right = add(rect.x, rect.width).to_nearest_px();
+    // Counted from the edge of the page, so that a line goes on from one run of text to
+    // the next.
+    let first = left.div_euclid(step);
+    for n in 0..MAX_PIECES {
+        let i = first + n;
+        let (a, b) = ((i * step).max(left), (i * step + long).min(right));
+        if i * step >= right {
+            return;
+        }
+        let turn = usize::try_from(i.rem_euclid(i32::try_from(down.len()).unwrap_or(1)));
+        let dip = turn.ok().and_then(|n| down.get(n)).map_or(0, |d| d * t);
+        if b > a {
+            list.push(Item::FillRect {
+                rect: Rect {
+                    x: px(a),
+                    y: add(rect.y, px(dip)),
+                    width: px(b - a),
+                    height: rect.height,
+                },
+                color,
+            });
+        }
+    }
+    let x = px((first + MAX_PIECES) * step);
+    list.push(Item::FillRect {
+        rect: Rect {
+            x,
+            width: add(rect.x, rect.width) - x,
+            ..rect
+        },
+        color,
+    });
+}
+
 /// Emit one [`Item::GlyphRun`] per text run of a line fragment.
 ///
 /// A glyph's pen position is the line fragment's origin plus the run's
@@ -1100,24 +1195,28 @@ fn emit_line(
         }
         // Underline and overline go under the glyphs, line-through over them
         // (CSS Text Decoration 3, section 3.2). A line is a rectangle as wide as
-        // the run, in its declaring element's `text-decoration-color`.
+        // the letters, in its declaring element's `text-decoration-color`: the run
+        // holds the margins and padding of the boxes that begin and end in it too.
+        let (mut from, mut to) = (Au(i32::MAX), Au(i32::MIN));
+        for g in tree.glyphs(run) {
+            from = from.min(g.x);
+            to = to.max(add(g.x, g.advance));
+        }
         let line = |list: &mut DisplayList, node: Option<NodeId>, top: Au| {
-            let Some(c) = node.and_then(|n| styles.get(n)).map(|s| s.decoration_color) else {
+            let Some(style) = node.and_then(|n| styles.get(n)) else {
                 return;
             };
-            let c = fade(c, alpha);
+            let c = fade(style.decoration_color, alpha);
             if c[3] == 0 || run.deco.thickness <= Au(0) {
                 return;
             }
-            list.push(Item::FillRect {
-                rect: Rect {
-                    x: origin_x,
-                    y: add(origin_y, top),
-                    width: run.width,
-                    height: run.deco.thickness,
-                },
-                color: color(c),
-            });
+            let rect = Rect {
+                x: add(origin_x, from),
+                y: add(origin_y, top),
+                width: (to - from).max(Au(0)),
+                height: run.deco.thickness,
+            };
+            decorate(list, rect, style.decoration_style, color(c));
         };
         line(list, run.deco.under, run.deco.under_top);
         line(list, run.deco.over, run.deco.over_top);

@@ -21,6 +21,9 @@
 //! * [`Store`] -- the log on disk, quotas, `clear_partition` / `clear_site`.
 //! * [`cookies`] -- persistence of px-net cookie jar entries per partition.
 //! * [`migrate`] -- the config-directory rename migration.
+//! * [`downloads`] -- the files the reader saves, outside the profile.
+//! * [`places`] -- bookmarks and history.
+//! * [`profile`] -- the directory itself, its lock, and what of the cookies is kept.
 //!
 //! # Caps
 //!
@@ -48,17 +51,20 @@
 //!
 //! # Not covered
 //!
-//! No cross-process locking: the broker is the only opener. A second opener
-//! on the same directory is unsupported. Deleting a file does not scrub
+//! [`Store`] does no cross-process locking: a second opener on the same directory
+//! is unsupported, and [`profile::Profile`] is what sees to it that there is none. Deleting a file does not scrub
 //! flash or journal copies; "forget" means the bytes are gone from this
 //! crate's files, not from the device.
 
 pub mod checksum;
 pub mod cookies;
+pub mod downloads;
 mod engine;
 pub mod error;
 pub mod format;
 pub mod migrate;
+pub mod places;
+pub mod profile;
 pub mod store;
 
 pub use engine::{
@@ -66,4 +72,5 @@ pub use engine::{
     MAX_PARTITION_ID_BYTES, MAX_VALUE_BYTES, Namespace, PARTITION_QUOTA_BYTES,
 };
 pub use error::{FormatError, QuotaError, StoreError};
+pub use profile::Profile;
 pub use store::Store;

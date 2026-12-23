@@ -79,6 +79,7 @@ use style::properties::ComputedValues;
 use crate::block::Edges;
 use crate::fragment::{Fragment, FragmentId, FragmentKind, FragmentTree, RunDeco, TextRun};
 use crate::geom::{LogicalEdges, LogicalSize, px};
+use crate::prose::{LineText, cells_of};
 use crate::text::{
     self, Align, Atomic, Deco, Edge, OBJECT, Prepared, StyleRange, TextStyle, WhiteSpace,
 };
@@ -660,6 +661,8 @@ pub(crate) fn layout_lines(
     // Inline boxes that reach the current line, outermost first.
     let mut active: Vec<usize> = Vec::new();
     let mut next_box = 0usize;
+    // The text, kept once there is a line of it.
+    let mut paragraph: Option<usize> = None;
 
     while !prepared.is_done(from) {
         // The band is asked for with the strut's height: the line's own height is
@@ -930,7 +933,8 @@ pub(crate) fn layout_lines(
                 LogicalSize::new(x1 - x0, bottom - top),
             );
             f.node = Some(b.node);
-            f.inline_offset = shift + x0;
+            // The line itself is where the alignment put it.
+            f.inline_offset = x0;
             f.block_offset = top;
             kids.push(tree.push(f));
         }
@@ -945,7 +949,7 @@ pub(crate) fn layout_lines(
                 .and_then(|k| infos.get(k).zip(effective.get(k)))
                 && let Some(f) = tree.get_mut(info.fragment)
             {
-                f.inline_offset = shift + slot.x0 + info.margin.inline_start;
+                f.inline_offset = slot.x0 + info.margin.inline_start;
                 f.block_offset = match *align {
                     VAlign::Raise(r) => baseline - info.above() - r + info.margin.block_start,
                     VAlign::Top => info.margin.block_start,
@@ -957,6 +961,29 @@ pub(crate) fn layout_lines(
         if !kids.is_empty() {
             tree.set_children(fragment, &kids);
         }
+        let paragraph = *paragraph.get_or_insert_with(|| tree.add_paragraph(context.text));
+        let glyphs: Vec<text::Slot> = content
+            .slots
+            .iter()
+            .filter(|s| !s.atomic && cut.is_none_or(|c| s.x0 < c))
+            .copied()
+            .collect();
+        let rtl = content.runs.first().is_some_and(|r| r.rtl);
+        tree.set_line_text(
+            fragment,
+            LineText {
+                paragraph,
+                start: line.start,
+                next: line.next,
+                cells: cells_of(&glyphs, rtl),
+                atomics: specs
+                    .iter()
+                    .zip(infos)
+                    .filter(|(s, _)| s.offset >= line.start && s.offset < line.next)
+                    .map(|(s, i)| (s.offset, i.fragment))
+                    .collect(),
+            },
+        );
 
         lines.push(fragment);
         block_cursor += line_height;
@@ -998,10 +1025,13 @@ pub(crate) fn run_deco(style: &TextStyle, deco: Deco) -> RunDeco {
 }
 
 /// The preferred minimum and maximum inline sizes of a run (CSS 2.1 §10.3.5):
-/// the text and box edges only. An inline-block counts as zero here; the caller
-/// measures those boxes itself.
+/// the text, the box edges, and the inline-blocks as wide as `width_of` says.
 #[must_use]
-pub(crate) fn run_intrinsic(run: &InlineRunData, style: TextStyle) -> (Au, Au) {
+pub(crate) fn run_intrinsic(
+    run: &InlineRunData,
+    style: TextStyle,
+    width_of: &dyn Fn(NodeId) -> Au,
+) -> (Au, Au) {
     let ranges = ranges_of(Some(run), run.text.len(), style, None);
     let edges = run_edges(run);
     let atomics: Vec<Atomic> = run
@@ -1009,7 +1039,7 @@ pub(crate) fn run_intrinsic(run: &InlineRunData, style: TextStyle) -> (Au, Au) {
         .iter()
         .map(|a| Atomic {
             offset: a.offset,
-            width: Au(0),
+            width: width_of(a.node),
         })
         .collect();
     Prepared::paragraph(&run.text, style, &ranges, &edges, &atomics).intrinsic()

@@ -264,6 +264,7 @@ fn render(root: &Path, path: &Path, dark: bool) -> Result<px_paint::Canvas, Stri
         return Err("parse abandoned".into());
     }
     let quirks = px_css::engine::quirks_mode_of(&dom);
+    let forms = px_dom::form::Forms::read(&dom.arena, &dom.form_owners);
     let mut arena = dom.arena;
     let mut engine = px_css::engine::StyleEngine::new_with_color_scheme(
         WIDTH as f32,
@@ -272,6 +273,7 @@ fn render(root: &Path, path: &Path, dark: bool) -> Result<px_paint::Canvas, Stri
         dark,
     );
     engine.add_user_agent_stylesheet(UA_STYLESHEET, "about:ua");
+    engine.add_user_agent_stylesheet(px_css::controls::SHEET, "about:controls");
     for (css, media) in stylesheets(root, path, &arena) {
         engine.add_author_stylesheet_for_media(&css, "https://corpus.invalid/page.css", &media);
     }
@@ -284,13 +286,13 @@ fn render(root: &Path, path: &Path, dark: bool) -> Result<px_paint::Canvas, Stri
         Default::default()
     }));
     let style_root = engine
-        .style_document(&mut arena)
+        .style_document_with(&mut arena, &forms, None)
         .ok_or("style resolve failed")?;
     // Only the corpus' own pages get pictures. A vendored WPT page that names an
     // image (`grid-abspos-staticpos-align-self-img-001`) tests the layout mode
     // around it, which does not place those boxes yet; it rendered picture-less
     // (test and reference alike) before pictures existed, and still does.
-    let (images, sizes, ratio_only) = if own {
+    let (mut images, sizes, ratio_only) = if own {
         let page_css = stylesheets(root, path, &arena)
             .into_iter()
             .map(|(css, _media)| css)
@@ -300,13 +302,21 @@ fn render(root: &Path, path: &Path, dark: bool) -> Result<px_paint::Canvas, Stri
     } else {
         Default::default()
     };
-    let tree = px_layout::replaced::layout_document_with_pictures(
+    let mut controls = px_layout::control::naturals(&forms);
+    controls.retain(|n, _| !sizes.contains_key(n));
+    images.controls = forms
+        .drawn()
+        .filter(|c| controls.contains_key(&c.node))
+        .map(|c| (c.node, c.kind))
+        .collect();
+    let tree = px_layout::replaced::layout_document_with_controls(
         &arena,
         &style_root,
         px(WIDTH as i32),
         Some(px(MIN_HEIGHT as i32)),
         &sizes,
         &ratio_only,
+        controls,
     )
     .ok_or("layout failed")?;
 
@@ -320,13 +330,25 @@ fn render(root: &Path, path: &Path, dark: bool) -> Result<px_paint::Canvas, Stri
     let doc_px = ((bottom + AU_PER_PX as i64 - 1) / AU_PER_PX as i64).max(0) as u32;
     let height = doc_px.clamp(MIN_HEIGHT, MAX_HEIGHT);
 
-    let list = px_paint::build_with_images(
+    // Unscrolled, and with what the markup says is in each control.
+    let list = px_paint::build_scene(
         &arena,
         &style_root,
         &tree,
         px(WIDTH as i32),
         px(height as i32),
         &images,
+    )
+    .draw(
+        &Default::default(),
+        px_layout::geom::LogicalSize::new(px(WIDTH as i32), px(height as i32)),
+        &mut |list, place| {
+            if let px_paint::scene::Place::Control(slot) = place
+                && let Some(c) = forms.drawn_at(slot.node)
+            {
+                px_paint::control::draw(list, slot, c, &Default::default());
+            }
+        },
     );
     px_paint::raster::rasterize_with(&list, WIDTH, height, &LayoutFonts)
         .map_err(|e| format!("raster: {e}"))

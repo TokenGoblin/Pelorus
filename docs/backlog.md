@@ -1507,14 +1507,12 @@ follows.
   authored CSS overrides. Not possible yet, because the thing itself does not
   exist in the engine:
   - ~~`outline` is not painted at all.~~ Done 2026-12-22, following the border
-    shape; every `outline-style` is drawn solid. `:focus-visible` still never
-    matches.
-  - Form controls have no native rendering (no box for a checkbox, a caret, a
-    select arrow); only their CSS box paints, now with soft corners.
+    shape; every `outline-style` is drawn solid.
+  - ~~Form controls have no native rendering.~~ Done 2026-12-22; see Forms below.
   - ~~Scrollbars and thumbs do not exist.~~ Done 2026-12-22: a squircle thumb and no
     track.
-  - Text selection highlight rects do not exist (no selection model); the
-    highlight, when it lands, should be a rounded rect per line box.
+  - ~~Text selection highlight rects do not exist.~~ Done 2026-12-22: a squircle
+    for each stretch of a line, see-through.
   - `border-style` other than solid and `border-image` do not paint.
     ~~`box-shadow`, `background-image`~~ do, from the same `RoundedRect`.
   - `layout.unimplemented` is switched on to get `corner-shape` out of stylo;
@@ -1550,9 +1548,16 @@ sites showed, none of it fixed here:
   Phase 19 split.
 - **A name is resolved by the system resolver**, on the load's thread, and Stop cannot
   interrupt it. `px_net::resolver` (DoH) has no caller.
-- **A cookie with only `Expires` is a session cookie** (`px_net::cookie`), which was safe
-  while cookies died with the page. They now last until the window closes, so a site that
-  signs out by setting an `Expires` in the past does not sign out. Parse the date.
+- **Cookies are kept or not, all of them (ADR 054).** Off in Settings forgets everything;
+  forgetting one site, or keeping only some, has no control yet. The file is not
+  encrypted, which the switch says (Phase 19 has that ADR; change the words with it).
+  A second window has no profile while the first is open: one process should own all the
+  windows.
+- **A cookie with an unreadable `Path`, `Max-Age` or `SameSite` is refused**, where RFC
+  6265bis ignores the attribute. Deliberate (`px_net::cookie`); look here first when a
+  site will not sign in.
+- Cookies come back in the store's order, not the order they were set in, which decides
+  the order of equal paths in a `Cookie` header.
 - **No HTTP/2.** Deliberate (ADR 015). Compression, `User-Agent`, `Accept` and
   `Accept-Language` came with ADR 053. Still not sent: `Sec-Fetch-*`, which servers use
   to refuse forged cross-site requests; it needs to know whether the user caused the
@@ -1567,12 +1572,8 @@ sites showed, none of it fixed here:
 - **COEP** from the navigation response is not carried into stylesheet requests
   (`DocumentFacts::embedder_policy` vs `FetchContext::embedder_policy` differ in
   type); CSP and Referrer-Policy are.
-- **Cookies and sessions do not persist** between page loads (jar lives for one
-  load). Correct for "no identifiers", but sites that need a session cookie to
-  redirect correctly across two navigations will loop or fail.
 - **Address bar** shows the whole host emphasised; the registrable-domain split
   needs the PSL in the UI path. IDN hosts are shown as the parser gives them.
-- **Typed text without a scheme** (`example.com`) is still read as a local path.
 - **Font fallback.** `px_layout::text::set_web_fallback(true)` (the shell turns it
   on) sends unknown/generic families to Noto Sans; the conformance default (Ahem)
   is unchanged. There is no serif/monospace face, no system fonts, no web fonts:
@@ -1741,3 +1742,118 @@ translate-only `transform`, `z-index` on flex/grid items. Still open:
   right-to-left line is clipped without a mark, and a first value (`ellipsis clip`) is
   ignored. The background of an inline box that is cut still reaches as far as it did.
 - `-webkit-line-clamp` does nothing: the block shows every line.
+
+## Forms (px-dom `form`, px-layout and px-paint `control`, px-shell `forms`)
+
+- **A file cannot be chosen.** The button is drawn and does nothing; it is sent as no
+  file. It needs the system's dialog, which phase 18's window layer does not have, and
+  `px-broker` to hand over what was chosen.
+- `type=date`, `time`, `month`, `week`, `datetime-local` and `color` are fields of text,
+  checked for their form when sent. There are no pickers.
+- `<datalist>` suggests nothing. A `<progress>` that does not say how far it is stands
+  still.
+- The `pattern` attribute is not checked: it is a script regular expression, and there is
+  no engine for one outside `px-content`. The site checks it again in any case.
+- `<legend>` is a line inside its box and not in the border.
+- A form is sent in UTF-8 whatever the page's encoding and `accept-charset` say.
+- `target` is ignored: everything opens in the same tab, `_blank` too.
+- `:hover` and `:active` never match. They need a style pass for each move of the pointer
+  over something that asks, which is worth doing once a pass is cheaper than the page.
+- The caret moves by character and not by what the reader sees as one (an accent on its
+  own, most emoji sequences). `px-text` has no grapheme segmentation yet.
+- A tab in a field is always eight spaces wide.
+- What was typed is kept for the last five pages of a tab, whole pages at a time. Going
+  back further than that asks the site again and the form is empty.
+- Nothing says so when a form on an `https` page is sent to an `http` address, and nothing
+  marks a password field on an `http` page.
+- `Sec-Fetch-Site`, `-Mode`, `-Dest` and `-User` are not sent. Some sites check a form's
+  origin with them; `Origin` is sent, which is what the rest use.
+- Percentages in the padding of a control are resolved against zero when its text is
+  placed.
+- A password cannot be shown, generated or remembered.
+
+## Reading a page (px-layout `prose`, px-shell `marks` and `shell/reading`)
+
+- `user-select` is not honoured: everything that is text can be selected, the words on
+  buttons too. What `::marker` and `list-style` draw cannot.
+- Text in form fields is not found by the find bar, and an image's `alt` is not copied.
+- Only plain text is copied. The primary selection of X11 (select, then press the middle
+  button) is not set or pasted.
+- Shift with the arrow keys does not extend a selection, and there is no caret browsing.
+- Selected text cannot be dragged elsewhere, nor a link or a picture.
+- There is no menu on the secondary button.
+- The size chosen for a site is forgotten with the window, and the gap for a menu's arrow
+  and the scrollbars stay as they are at every size.
+- Finding does not see through accents (`e` does not find `é`), and what is in a box that
+  scrolls sideways or is cut off is found and may still be out of sight.
+
+## Bold and italic (px-layout `fontset`)
+
+- Where a font has no bold or italic of its own, none is made up: a page whose web font
+  comes in one weight, and the bundled Noto Sans, show `<b>` and `<em>` as plain text.
+  Every other browser slants and thickens the letters (`font-synthesis`).
+
+## What pages take for granted (px-shell `ua`, px-dom `fold`, px-layout `fontset`)
+
+- **Emoji are drawn in one colour, or not at all.** `px-text` reads outlines only, and the
+  colour emoji fonts of Linux are pictures (`CBDT`); Windows' are layers (`COLR`), of which
+  the plain outline is drawn. Sequences (flags, families, skin tones) fall apart into
+  their characters.
+- Chinese, Japanese and Korean share characters that each draws its own way. The font is
+  chosen by what is installed and not by the page's `lang`.
+- The other fonts of the machine are opened one at a time by the thread that lays out, so
+  the first page in a new script waits for its font to be read.
+- Text in the window's own frame (tab titles, the address) finds characters in other fonts
+  and is not shaped: Arabic there is not joined, and nothing runs right to left.
+- `<iframe>` shows nothing at all, not even a frame. Phase 14.
+- A word that is in a closed `<details>` is not found by the find bar.
+- `-webkit-line-clamp`, `::first-letter`, `text-decoration-thickness` and
+  `text-underline-offset` do nothing: the first two are not in stylo's Servo half, the
+  others are behind a preference that turns on much else. `transform` moves a box and
+  does not turn or scale it.
+- `<pre>` and `<code>` are 16px where other browsers make a font that is only
+  `monospace` 13px.
+- `<body vlink alink>`, `<table background>` and the sizes of `<iframe>` and `<video>` say
+  nothing.
+
+## Said before it is so (ADR 055)
+
+- `crates/px-pages/pages/privacy.html` says that pages run in a sandbox and that the
+  browser does not start without one, and that updates are checked weekly. Neither is so
+  yet, and nothing opens the page. It is not to be reachable before both are, or before it
+  says what is not.
+
+## Saving files
+
+What an address answers with is saved when the engine cannot show it or its site says so
+(`px_net::save`, `px_shell::saving`, `px_store::downloads`; Ctrl+J). Not done:
+
+- **The broker does not write them.** The build spec has it do so; until the process split
+  (Phase 19) `px-store` writes from the browser process. `Part` is what moves.
+- **On Linux a saved file carries no mark.** The spec asks for the xattr equivalent of
+  Windows' mark. `user.xdg.origin.url` holds the address, which is what the reader was
+  doing and not only where the file is from, and setting any takes a system call that no
+  crate allowed to touch files may make. A new file is not executable. Needs a decision.
+- A file cannot be opened, or its folder shown, from the panel: that starts a program.
+- The list is of this window and is forgotten with it. One that is cut off cannot be
+  taken up again (`Range`). Closing the window gives up on what is still arriving, without
+  asking.
+- `<a download>` is followed like any link, so what can be shown is shown. There is no
+  "save as" for a link, a picture or the page.
+- A body with a `Content-Encoding` is held whole to be decoded, so one over 32 MiB is
+  refused; `px-compress` has no streaming form.
+- What has no `Content-Type` is taken for a page (MIME Sniffing would look at it).
+
+## Bookmarks and history
+
+Two lists and one panel (`px_store::places`, `px_shell::places`, `px_ui::places`; Ctrl+D,
+Ctrl+Shift+O, Ctrl+H; ADR 056). Not done:
+
+- Bookmarks have no folders, no order but the newest first, and cannot be renamed. There
+  is no import or export, though the file is text.
+- The panel cannot be searched; typing in the address bar does that.
+- History has no days in it, and the only ways to forget are one address or all of them.
+- The two files are not encrypted, like the cookie store (see ADR 054). The words in the
+  panel and in Settings change when they are.
+- The address bar offers nothing before something is typed, and never searches. Which
+  search service, if any, is the owner's to say.

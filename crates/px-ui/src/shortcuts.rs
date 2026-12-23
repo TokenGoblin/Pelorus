@@ -24,6 +24,18 @@ pub enum Command {
     Reload,
     /// Escape while loading and not editing.
     Stop,
+    Find,
+    FindNext,
+    FindPrevious,
+    ZoomIn,
+    ZoomOut,
+    ZoomReset,
+    Settings,
+    Downloads,
+    /// Bookmark the page, or take its bookmark away.
+    Bookmark,
+    Bookmarks,
+    History,
 }
 
 /// The command for `ev`, if it is a chrome shortcut. `primary` is the
@@ -57,7 +69,46 @@ pub fn resolve(ev: KeyEvent, primary: PrimaryModifier) -> Option<Command> {
         Key::Right if m.alt && !cmd && !m.shift => Some(Command::Forward),
         Key::F(5) if !m.alt => Some(Command::Reload),
         Key::Char('r') if cmd && !m.alt && !m.shift => Some(Command::Reload),
+        Key::Char('f') if cmd && !m.alt && !m.shift => Some(Command::Find),
+        Key::Char('g') if cmd && !m.alt => Some(find_step(m.shift)),
+        Key::F(3) if !cmd && !m.alt => Some(find_step(m.shift)),
+        // Plus is with Shift on some keyboards and without on others.
+        Key::Char('+' | '=') if cmd && !m.alt => Some(Command::ZoomIn),
+        Key::Char('-' | '_') if cmd && !m.alt => Some(Command::ZoomOut),
+        Key::Char(',') if cmd && !m.alt && !m.shift => Some(Command::Settings),
+        Key::Char('d') if cmd && !m.alt && !m.shift => Some(Command::Bookmark),
+        Key::Char('o') if cmd && !m.alt && m.shift => Some(Command::Bookmarks),
+        Key::Char('h') if cmd && !m.alt && !m.shift => Some(Command::History),
+        Key::Char('j') if cmd && !m.alt && !m.shift => Some(Command::Downloads),
+        Key::Char('0') if cmd && !m.alt && !m.shift => Some(Command::ZoomReset),
         _ => None,
+    }
+}
+
+fn find_step(back: bool) -> Command {
+    if back {
+        Command::FindPrevious
+    } else {
+        Command::FindNext
+    }
+}
+
+/// The shortcut of a command as a menu shows it.
+#[must_use]
+pub fn keys_of(command: Command, primary: PrimaryModifier) -> String {
+    let key = match command {
+        Command::NewTab => "T",
+        Command::Find => "F",
+        Command::Downloads => "J",
+        Command::Bookmark => "D",
+        Command::Bookmarks => "Shift+O",
+        Command::History => "H",
+        Command::Settings => ",",
+        _ => return String::new(),
+    };
+    match primary {
+        PrimaryModifier::Ctrl => format!("Ctrl+{key}"),
+        PrimaryModifier::Meta => format!("\u{2318}{key}"),
     }
 }
 
@@ -90,7 +141,16 @@ mod tests {
         assert_eq!(r(Key::Char('1'), c, p), Some(Command::SelectTab(0)));
         assert_eq!(r(Key::Char('8'), c, p), Some(Command::SelectTab(7)));
         assert_eq!(r(Key::Char('9'), c, p), Some(Command::LastTab));
-        assert_eq!(r(Key::Char('0'), c, p), None);
+        assert_eq!(r(Key::Char('0'), c, p), Some(Command::ZoomReset));
+        assert_eq!(r(Key::Char('f'), c, p), Some(Command::Find));
+        assert_eq!(
+            r(Key::Char('+'), m(true, true, false, false), p),
+            Some(Command::ZoomIn)
+        );
+        assert_eq!(
+            r(Key::F(3), m(false, true, false, false), p),
+            Some(Command::FindPrevious)
+        );
         assert_eq!(r(Key::Tab, c, p), Some(Command::NextTab));
         assert_eq!(
             r(Key::Tab, m(true, true, false, false), p),
