@@ -9,8 +9,18 @@ publish.workspace = true
 name = "px-content"
 path = "src/main.rs"
 
+# A content process that does everything wrong, for `tests/pages.rs`. Never shipped.
+[[bin]]
+name = "px-hostile"
+path = "src/bin/px-hostile.rs"
+required-features = ["testing"]
+
 [dependencies]
 px-ipc = { path = "../px-ipc", version = "0.0.0" }
+# ADR 057: what reads a page and draws it, and the registry of fonts it draws with.
+px-layout = { path = "../px-layout", version = "0.0.0" }
+px-page = { path = "../px-page", version = "0.0.0" }
+px-text = { path = "../px-text", version = "0.0.0" }
 # ADR 040: the only crate in the product that links the script engine, and this
 # is the only process that links this crate. The broker does not.
 px-script = { path = "../px-script", version = "0.0.0" }
@@ -26,6 +36,11 @@ px-sandbox = { path = "../px-sandbox", version = "0.0.0" }
 # tests, so the end-to-end test lives here and pulls the broker in, rather than
 # living in px-broker and hunting for the binary on disk.
 px-broker = { path = "../px-broker", version = "0.0.0" }
+# The window over real processes: `tests/pages.rs`.
+px-brand = { path = "../px-brand", version = "0.0.0" }
+px-shell = { path = "../px-shell", version = "0.0.0" }
+px-ui = { path = "../px-ui", version = "0.0.0" }
+px-paint = { path = "../px-paint", version = "0.0.0" }
 
 
 [features]

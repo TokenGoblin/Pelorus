@@ -218,6 +218,24 @@ impl Profile {
         Ok(())
     }
 
+    /// Have pages do without what is there to follow the reader, or have everything.
+    pub fn set_block_trackers(&self, block: bool) -> Result<(), ProfileError> {
+        let mut open = self.inner();
+        if block == open.settings.block_trackers {
+            return Ok(());
+        }
+        self.make(&mut open)?;
+        let settings = Settings {
+            block_trackers: block,
+            ..open.settings
+        };
+        settings
+            .write(&self.dir.join(SETTINGS_NAME))
+            .map_err(ProfileError::Io)?;
+        open.settings = settings;
+        Ok(())
+    }
+
     /// The bookmarks. An error is a file that is there and cannot be read, which is then
     /// not to be written over.
     pub fn bookmarks(&self) -> Result<Bookmarks, ProfileError> {
@@ -324,13 +342,24 @@ fn delete(dir: &Path) -> io::Result<()> {
 /// What the reader can choose. The default of each is what tells others least and keeps
 /// least, and a file that says nothing of one, or cannot be read as saying it, means the
 /// default.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Settings {
-    /// Sites' cookies are kept when the window closes, and shared among a site's own
-    /// hosts (ADR 054).
+    /// Sites' cookies are kept when the window closes (ADR 054).
     pub remember_sites: bool,
     /// Where the reader has been is kept when the window closes (ADR 056).
     pub keep_history: bool,
+    /// Pages do without what is there to follow the reader (ADR 058).
+    pub block_trackers: bool,
+}
+
+impl Default for Settings {
+    fn default() -> Settings {
+        Settings {
+            remember_sites: false,
+            keep_history: false,
+            block_trackers: true,
+        }
+    }
 }
 
 impl Settings {
@@ -344,14 +373,15 @@ impl Settings {
 
     /// One `name = value` to a line.
     fn parse(text: &str) -> Settings {
-        let on = |name: &str| {
+        let says = |name: &str, what: &str| {
             text.lines()
                 .filter_map(|l| l.split_once('='))
-                .any(|(n, v)| n.trim() == name && v.trim() == "on")
+                .any(|(n, v)| n.trim() == name && v.trim() == what)
         };
         Settings {
-            remember_sites: on("remember-sites"),
-            keep_history: on("keep-history"),
+            remember_sites: says("remember-sites", "on"),
+            keep_history: says("keep-history", "on"),
+            block_trackers: !says("block-trackers", "off"),
         }
     }
 
@@ -369,6 +399,9 @@ impl Settings {
                 text.push_str(name);
                 text.push_str(" = on\n");
             }
+        }
+        if !self.block_trackers {
+            text.push_str("block-trackers = off\n");
         }
         replace(path, &text)
     }

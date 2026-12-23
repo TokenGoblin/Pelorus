@@ -9,7 +9,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::ops::Range;
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use px_css::controls::Focus;
@@ -22,9 +22,10 @@ use px_paint::control::Slot;
 use px_paint::raster::Canvas;
 use px_paint::scene::{Bar, Place, Scene};
 
-use crate::fonts::LayoutFonts;
 use crate::forms::Filling;
 use crate::marks::Marks;
+use px_paint::fonts::LayoutFonts;
+use px_websec::reference::{drive_path, file_url, percent_decode};
 
 const AU_PER_PX: i64 = 60;
 
@@ -107,16 +108,6 @@ fn attr<'a>(node: &'a px_dom::Node, local: &str) -> Option<&'a str> {
         .map(|a| &*a.value)
 }
 
-/// A relative stylesheet reference next to the page; anything with a scheme,
-/// host or absolute path is refused (no network, no wandering the filesystem).
-fn resolve_css(page: &Path, href: &str) -> Option<PathBuf> {
-    let href = href.split(['#', '?']).next().unwrap_or("");
-    if href.is_empty() || href.contains(':') || href.starts_with('/') || href.contains("..") {
-        return None;
-    }
-    Some(page.parent()?.join(href))
-}
-
 /// What a page's subresources resolved to, fetched before layout.
 ///
 /// A local page has `file` (relative stylesheets are read next to it). A web
@@ -143,51 +134,6 @@ pub struct Resources {
     pub fonts: Arc<px_layout::fontset::PageFonts>,
 }
 
-/// Percent-decode `s` (bytes that are not valid UTF-8 after decoding make it
-/// `None`).
-pub(crate) fn percent_decode(s: &str) -> Option<String> {
-    let b = s.as_bytes();
-    let mut out = Vec::with_capacity(b.len());
-    let mut i = 0;
-    while i < b.len() {
-        if b.get(i) == Some(&b'%')
-            && let Some(h) = s.get(i + 1..i + 3)
-            && let Ok(v) = u8::from_str_radix(h, 16)
-        {
-            out.push(v);
-            i += 3;
-        } else {
-            out.push(*b.get(i)?);
-            i += 1;
-        }
-    }
-    String::from_utf8(out).ok()
-}
-
-/// `file://` + an absolute path, as a URL a CSS engine can resolve against.
-/// On Windows the path is `C:\dir\p.html`, and `file://C:\dir\p.html` is a
-/// host `C` plus garbage on any parser that does not carry the drive-letter
-/// quirk; the URL is `file:///C:/dir/p.html`.
-pub(crate) fn file_url(path: &str) -> String {
-    let slashed = path.replace('\\', "/");
-    if slashed.starts_with('/') {
-        format!("file://{slashed}")
-    } else {
-        format!("file:///{slashed}")
-    }
-}
-
-/// The path in a `file:` URL, with the leading `/` of `/C:/dir` dropped: that
-/// slash belongs to the URL, and `/C:/dir` is not a path on Windows.
-pub(crate) fn drive_path(path: &str) -> String {
-    let b = path.as_bytes();
-    if b.len() >= 3 && b[0] == b'/' && b[1].is_ascii_alphabetic() && b[2] == b':' {
-        path[1..].to_string()
-    } else {
-        path.to_string()
-    }
-}
-
 impl Resources {
     /// The key a reference to an image goes by: the absolute URL (fragment
     /// dropped) for a web page; for a local page the path of a file at or below
@@ -197,11 +143,11 @@ impl Resources {
     /// its bytes are in the address, so it reaches nothing.
     #[must_use]
     pub fn key(&self, raw: &str) -> Option<String> {
-        if px_net::data_url::is_data_url(raw) {
+        if px_websec::data_url::is_data_url(raw) {
             return Some(raw.trim().to_string());
         }
         if let Some(base) = &self.base {
-            let abs = px_net::browse::resolve(base, raw)?;
+            let abs = px_websec::reference::resolve(base, raw)?;
             return Some(abs.split('#').next().unwrap_or("").to_string());
         }
         let page = self.file.as_deref()?;
@@ -227,35 +173,37 @@ impl Resources {
         Some(abs.to_string_lossy().into_owned())
     }
 
-    /// The key of a web page's stylesheet in `fetched`: its absolute URL, or the
-    /// `data:` URL itself.
+    /// The key of a stylesheet in `fetched`: its absolute URL on the web, the path of a
+    /// file for a local page, or the `data:` URL itself.
     #[must_use]
     pub fn sheet_key(&self, href: &str) -> Option<String> {
-        if px_net::data_url::is_data_url(href) {
-            return Some(href.trim().to_string());
+        match &self.base {
+            Some(base) if !px_websec::data_url::is_data_url(href) => {
+                px_websec::reference::resolve(base, href)
+            }
+            _ => self.key(href),
         }
-        px_net::browse::resolve(self.base.as_deref()?, href)
     }
 
-    /// The text of a stylesheet another one imports: on the web, what was fetched
-    /// for it; for a local page, a file at or below its directory. `data:` needs
-    /// neither, except that a web page's policy has to have let it in.
-    fn imported(&self, url: &str) -> Option<String> {
-        if self.base.is_some() {
-            return self.fetched.get(&self.sheet_key(url)?).cloned();
+    /// The text of the stylesheet that goes by `key`, and what its own references are
+    /// relative to.
+    fn sheet(&self, key: &str) -> Option<(String, String)> {
+        let css = self.fetched.get(key)?.clone();
+        Some((css, self.base_of_sheet(key)))
+    }
+
+    /// What references in the stylesheet that goes by `key` are relative to.
+    pub(crate) fn base_of_sheet(&self, key: &str) -> String {
+        if self.base.is_some() || px_websec::data_url::is_data_url(key) {
+            key.to_string()
+        } else {
+            file_url(key)
         }
-        if px_net::data_url::is_data_url(url) {
-            return inline_sheet(url);
-        }
-        let path = self.key(url)?;
-        let small = std::fs::metadata(&path)
-            .is_ok_and(|m| m.is_file() && m.len() <= px_net::browse::MAX_STYLESHEET_BYTES as u64);
-        small.then(|| std::fs::read_to_string(&path).ok()).flatten()
     }
 
     /// The URL relative references in an inline `<style>` resolve against: the
     /// document's URL on the web, `file://` + the page's path for a local page.
-    pub(crate) fn sheet_base(&self, _own: Option<&str>) -> String {
+    pub(crate) fn sheet_base(&self) -> String {
         if let Some(b) = &self.base {
             return b.clone();
         }
@@ -287,26 +235,39 @@ fn stylesheet_href(node: &px_dom::Node) -> Option<&str> {
     attr(node, "href")
 }
 
-/// The stylesheet links and inline style texts of a source, in document order:
-/// what the network loader must fetch and what the CSP must vet.
+/// What the markup of a page says about it, before anything else is known.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Plan {
+    /// Its title.
+    pub title: String,
+    /// The `href` of its first `<base href>`.
+    pub base: Option<String>,
+    /// The stylesheets it links to, in document order.
+    pub links: Vec<String>,
+    /// The texts of its inline styles.
+    pub styles: Vec<String>,
+}
+
+/// Read what a page is called and what it needs first.
 #[must_use]
-pub fn subresource_plan(source: &str) -> (Vec<String>, Vec<String>) {
-    let dom = parse_page(source);
-    let arena = dom.arena;
-    let (mut links, mut styles) = (Vec::new(), Vec::new());
+pub fn plan(source: &str) -> Plan {
+    let arena = parse_page(source).arena;
+    let mut out = Plan {
+        title: title_of(&arena),
+        ..Plan::default()
+    };
     for id in arena.descendants(arena.document()) {
         let Some(node) = arena.get(id) else { continue };
         match node.element_name().map(|n| n.local.as_ref()) {
-            Some("style") => styles.push(px_layout::inline::collect_text(&arena, id)),
-            Some("link") => {
-                if let Some(h) = stylesheet_href(node) {
-                    links.push(h.to_string());
-                }
+            Some("style") => out.styles.push(px_layout::inline::collect_text(&arena, id)),
+            Some("link") => out.links.extend(stylesheet_href(node).map(str::to_string)),
+            Some("base") if out.base.is_none() => {
+                out.base = attr(node, "href").map(str::to_string);
             }
             _ => {}
         }
     }
-    (links, styles)
+    out
 }
 
 /// One stylesheet to apply: its text, the URL its relative references resolve
@@ -319,8 +280,8 @@ struct Sheet {
 }
 
 /// The text of a `data:text/css` stylesheet.
-fn inline_sheet(href: &str) -> Option<String> {
-    let d = px_net::data_url::decode(href, px_net::browse::MAX_STYLESHEET_BYTES)?;
+pub(crate) fn inline_sheet(href: &str) -> Option<String> {
+    let d = px_websec::data_url::decode(href, crate::load::MAX_SHEET_BYTES)?;
     (d.essence == "text/css").then(|| crate::decode::decode_html(&d.body, None))
 }
 
@@ -333,7 +294,7 @@ fn add_ua_sheets(engine: &mut px_css::engine::StyleEngine) {
 fn add_sheets(engine: &mut px_css::engine::StyleEngine, res: &Resources, arena: &px_dom::Arena) {
     for sheet in stylesheets(res, arena) {
         engine.add_author_stylesheet_with_imports(&sheet.css, &sheet.base, &sheet.media, &|u| {
-            res.imported(u)
+            Some(res.sheet(&res.sheet_key(u)?)?.0)
         });
     }
 }
@@ -351,7 +312,7 @@ fn stylesheets(res: &Resources, arena: &px_dom::Arena) -> Vec<Sheet> {
                 if !res.blocked_inline.contains(&text) {
                     out.push(Sheet {
                         css: text,
-                        base: res.sheet_base(None),
+                        base: res.sheet_base(),
                         media: attr(node, "media").unwrap_or("").to_string(),
                     });
                 }
@@ -360,25 +321,7 @@ fn stylesheets(res: &Resources, arena: &px_dom::Arena) -> Vec<Sheet> {
                 let Some(href) = stylesheet_href(node) else {
                     continue;
                 };
-                let css = if res.base.is_none() && px_net::data_url::is_data_url(href) {
-                    // A local page has no policy to ask; a web page's were
-                    // vetted and decoded by the loader, like its other sheets.
-                    inline_sheet(href).map(|c| (c, href.trim().to_string()))
-                } else if res.base.is_some() {
-                    res.sheet_key(href)
-                        .and_then(|u| res.fetched.get(&u).cloned().map(|c| (c, u)))
-                } else {
-                    res.file
-                        .as_deref()
-                        .and_then(|p| resolve_css(p, href))
-                        .and_then(|p| {
-                            let base = std::path::absolute(&p).map_or_else(
-                                |_| res.sheet_base(None),
-                                |a| file_url(&a.to_string_lossy()),
-                            );
-                            std::fs::read_to_string(&p).ok().map(|c| (c, base))
-                        })
-                };
+                let css = res.sheet_key(href).and_then(|k| res.sheet(&k));
                 let media = attr(node, "media").unwrap_or("");
                 out.extend(css.map(|(css, base)| Sheet {
                     css,
@@ -460,21 +403,6 @@ fn anchors_of(
         out
     })
     .unwrap_or_default()
-}
-
-/// The `href` of the document's first `<base href>`.
-#[must_use]
-pub fn base_href(source: &str) -> Option<String> {
-    let dom = parse_page(source);
-    let arena = dom.arena;
-    arena.descendants(arena.document()).find_map(|id| {
-        let n = arena.get(id)?;
-        if n.element_name()?.local.as_ref() == "base" {
-            attr(n, "href").map(str::to_string)
-        } else {
-            None
-        }
-    })
 }
 
 pub(crate) fn px_of(a: Au) -> i32 {
@@ -1278,6 +1206,18 @@ impl Laid {
         (self.height - view_h).max(0)
     }
 
+    /// Scroll the box whose element has this number, if there is one that scrolls.
+    pub fn put_box(&self, number: u32, to: (i32, i32), at: &mut Positions) {
+        let tree = self.scene.scroll();
+        for i in 0..tree.spaces().len() {
+            if let Some((_, Moves::Scroller(b))) = tree.nth(i)
+                && b.node.index() == number
+            {
+                at.boxes.insert(b.node, to);
+            }
+        }
+    }
+
     /// Rasterize the page area, `width` by `view_h`, scrolled to `at`.
     pub fn render(&self, at: &Positions, width: u32, view_h: u32) -> Result<Canvas, String> {
         self.render_with(
@@ -1311,15 +1251,6 @@ impl Laid {
             },
         );
         filling.draw_over(&mut list, self, at, view);
-        if let Some(words) = marks.words {
-            let area = Rect {
-                x: Au(0),
-                y: Au(0),
-                width: px(view.0),
-                height: px(view.1),
-            };
-            px_paint::control::draw_words(&mut list, area, words);
-        }
         px_paint::raster::rasterize_with(&list, width, view_h, &LayoutFonts)
             .map_err(|e| format!("raster: {e}"))
     }
@@ -1327,17 +1258,6 @@ impl Laid {
 
 #[cfg(test)]
 mod tests {
-    use super::{drive_path, file_url};
-
-    #[test]
-    fn file_urls_and_paths_round_trip_for_both_path_styles() {
-        assert_eq!(file_url("/tmp/a/p.html"), "file:///tmp/a/p.html");
-        assert_eq!(file_url(r"C:\Users\u\p.html"), "file:///C:/Users/u/p.html");
-        assert_eq!(drive_path("/C:/Users/u/b.png"), "C:/Users/u/b.png");
-        assert_eq!(drive_path("/tmp/a/b.png"), "/tmp/a/b.png");
-        assert_eq!(drive_path("/c/d.png"), "/c/d.png");
-    }
-
     use super::*;
 
     const PAGE: &str = "<!doctype html><title> Hi  there </title><body style='margin:0'>\
@@ -1435,13 +1355,41 @@ mod tests {
 
     #[test]
     fn stylesheet_references_stay_local() {
-        assert!(resolve_css(Path::new("/a/b.html"), "http://x/y.css").is_none());
-        assert!(resolve_css(Path::new("/a/b.html"), "//x/y.css").is_none());
-        assert!(resolve_css(Path::new("/a/b.html"), "/etc/passwd").is_none());
-        assert!(resolve_css(Path::new("/a/b.html"), "../c.css").is_none());
-        assert_eq!(
-            resolve_css(Path::new("/a/b.html"), "s/c.css"),
-            Some(PathBuf::from("/a/s/c.css"))
-        );
+        let of = |file: &str| Resources {
+            file: Some(std::path::absolute(file).unwrap()),
+            ..Resources::default()
+        };
+        let page = of("a/b.html");
+        for bad in ["http://x/y.css", "//x/y.css", "/etc/passwd", "../c.css"] {
+            assert_eq!(page.sheet_key(bad), None, "{bad}");
+        }
+        let want = std::path::absolute("a/s/c.css").unwrap();
+        assert_eq!(page.sheet_key("s/c.css").map(PathBuf::from), Some(want));
+        assert_eq!(Resources::default().sheet_key("s/c.css"), None);
+    }
+
+    const PARTS: &str = "<!doctype html><title>Parts</title><body style='margin:0'>\
+         <p style='margin:0'><a href='#two'>go to two go to two</a></p>\
+         <div style='height:900px'></div><a id=empty></a>\
+         <h2 id=one style='margin:0'>one</h2><div style='height:900px'></div>\
+         <p style='margin:0'><a name=two>two</a></p>\
+         <p hidden id=gone>x</p><p id='caf\u{e9}'>c</p>\
+         <div style='height:3000px'></div>";
+
+    #[test]
+    fn what_a_fragment_names() {
+        let laid = layout(PARTS, &Resources::default(), 600, 400).unwrap();
+        let anchor = |name: &str| laid.anchor(name).map(|at| at.y);
+        let one = anchor("one").unwrap();
+        assert!(one > 900, "{one}");
+        assert_eq!(anchor("empty"), Some(one), "starts where the next box does");
+        assert!(anchor("two").unwrap() > one);
+        assert_eq!(anchor("gone"), None, "nothing to scroll to");
+        assert_eq!(anchor("caf%C3%A9"), anchor("caf\u{e9}"));
+        assert!(anchor("caf%C3%A9").is_some());
+        assert_eq!(anchor(""), Some(0));
+        assert_eq!(anchor("TOP"), Some(0));
+        assert_eq!(anchor("missing"), None);
+        assert_eq!(anchor("%ff"), None);
     }
 }

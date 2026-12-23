@@ -5,20 +5,16 @@ edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 
-# The interim browser binary: the px-ui chrome in a px-display window with a real
-# page, rendered by our own engine, in its content area. Workspace paths only, no
-# third-party crate. Phase 18 integration; the process split is Phase 19 (see
-# CLAUDE.md in this directory).
+# The browser binary: the px-ui chrome in a px-display window, and the pages in it, which
+# processes of their own hold (ADR 057). Workspace paths only, no third-party crate.
 [dependencies]
 px-brand = { path = "../px-brand", version = "0.0.0" }
 # System font discovery for the generic families (ADR 050): the scan is px-text's,
 # the one std::fs reader for it lives in the broker (it never follows a symlink
 # and caps every read).
 px-broker = { path = "../px-broker", version = "0.0.0" }
-px-css = { path = "../px-css", version = "0.0.0" }
-px-image = { path = "../px-image", version = "0.0.0" }
+px-ipc = { path = "../px-ipc", version = "0.0.0" }
 px-display = { path = "../px-display", version = "0.0.0" }
-px-dom = { path = "../px-dom", version = "0.0.0" }
 px-net = { path = "../px-net", version = "0.0.0" }
 px-pages = { path = "../px-pages", version = "0.0.0" }
 px-layout = { path = "../px-layout", version = "0.0.0" }
@@ -26,6 +22,13 @@ px-paint = { path = "../px-paint", version = "0.0.0" }
 px-store = { path = "../px-store", version = "0.0.0" }
 px-text = { path = "../px-text", version = "0.0.0" }
 px-ui = { path = "../px-ui", version = "0.0.0" }
+px-websec = { path = "../px-websec", version = "0.0.0" }
+
+[dev-dependencies]
+px-dom = { path = "../px-dom", version = "0.0.0" }
+# What reads pages. The window must not link it (ADR 057); its tests put one behind it
+# in their own process.
+px-page = { path = "../px-page", version = "0.0.0" }
 
 [lib]
 name = "px_shell"

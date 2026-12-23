@@ -710,6 +710,7 @@ impl Chrome {
             Command::ZoomReset => vec![Effect::App(AppRequest::Zoom(ZoomStep::Reset))],
             Command::Downloads => self.toggle_downloads(),
             Command::Bookmark => vec![Effect::App(AppRequest::ToggleBookmark)],
+            Command::Trackers => vec![Effect::App(AppRequest::ToggleTrackers)],
             Command::Bookmarks => self.toggle_places(PlacesTab::Bookmarks),
             Command::History => self.toggle_places(PlacesTab::History),
             Command::Settings => self.toggle_settings(),

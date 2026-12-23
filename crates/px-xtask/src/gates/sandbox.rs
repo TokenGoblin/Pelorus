@@ -42,6 +42,13 @@ pub const SUITES: &[Suite] = &[
         "sandbox_memory_cap",
         "crates/px-content/tests/sandbox_memory.rs",
     ),
+    // ADR 057: pages are read in processes of their own, shut in before they get one, and
+    // a process that somebody else has taken over reaches nothing through the window.
+    (
+        "pages-apart",
+        "sandbox_pages",
+        "crates/px-content/tests/pages.rs",
+    ),
     // Phase 8: the GPU process boundary, proven by spawning the real binary
     // under the profile (docs/phase-08-plan.md, gate items 3 and 4).
     (

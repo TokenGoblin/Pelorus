@@ -1,0 +1,199 @@
+//! The page half of the content process (ADR 057): the pipe, the clock and the fonts
+//! around `px_page::Host`, which reads the pages.
+//!
+//! One thread reads the pipe and one does everything else. The reader never waits for
+//! the other: while a page is being laid out that needs a font, the answer to that has to
+//! get past whatever else was said before it.
+
+use std::collections::HashMap;
+use std::io::{BufReader, Empty, Read, Write};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
+use std::sync::{Arc, Mutex, PoisonError};
+
+use px_ipc::page::{FaceId, FromPage, ToPage};
+use px_ipc::{Channel, IpcError};
+use px_layout::fontset::{self, FaceStyle, GenericFace};
+use px_page::Host;
+use px_text::FontId;
+use px_text::sysfonts::GenericFamily;
+
+/// The largest font file that is taken in.
+const MAX_FACE_BYTES: usize = 64 << 20;
+
+type Out<W> = Arc<Mutex<Channel<Empty, W>>>;
+
+fn say<W: Write>(out: &Out<W>, message: &FromPage) -> Result<(), IpcError> {
+    out.lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .send(message)
+}
+
+/// Hold pages until the broker closes the channel.
+pub fn serve<R, W>(reader: R, writer: W) -> Result<(), IpcError>
+where
+    R: Read + Send + 'static,
+    W: Write + Send + 'static,
+{
+    let (to_host, inbox) = channel();
+    let (to_fonts, answers) = channel();
+    std::thread::spawn(move || {
+        let mut inbound = Channel::new(BufReader::new(reader), std::io::sink());
+        loop {
+            let message = inbound.recv::<ToPage>();
+            let finished = message.is_err();
+            let to = match &message {
+                Ok(ToPage::Face(_) | ToPage::FaceBytes { .. }) => &to_fonts,
+                _ => &to_host,
+            };
+            if to.send(message).is_err() || finished {
+                return;
+            }
+        }
+    });
+    let out: Out<W> = Arc::new(Mutex::new(Channel::new(std::io::empty(), writer)));
+    // Real pages name families the bundled set does not have; they are drawn in the
+    // bundled Noto Sans rather than in the conformance fallback.
+    px_layout::text::set_web_fallback(true);
+    hold(&inbox, &out, Fonts::new(Arc::clone(&out), answers))
+}
+
+fn hold<W: Write + Send + 'static>(
+    inbox: &Receiver<Result<ToPage, IpcError>>,
+    out: &Out<W>,
+    fonts: Fonts<W>,
+) -> Result<(), IpcError> {
+    let mut host = Host::default();
+    let mut fonts = Some(fonts);
+    let mut said = Vec::new();
+    loop {
+        let message = match host.wakes() {
+            None => inbox.recv().map_err(|_| RecvTimeoutError::Disconnected),
+            Some(wait) => inbox.recv_timeout(wait),
+        };
+        match message {
+            Ok(Ok(message)) => {
+                if matches!(message, ToPage::Begin { .. })
+                    && let Some(f) = fonts.take()
+                {
+                    f.install(&message);
+                }
+                host.take(message, &mut said)
+                    .map_err(|_| IpcError::Malformed)?;
+            }
+            Ok(Err(IpcError::PeerClosed)) | Err(RecvTimeoutError::Disconnected) => {
+                return Ok(());
+            }
+            Ok(Err(e)) => return Err(e),
+            Err(RecvTimeoutError::Timeout) => host.on_time(&mut said),
+        }
+        for message in said.drain(..) {
+            say(out, &message)?;
+        }
+    }
+}
+
+/// The fonts of this computer, which the broker is asked for.
+struct Fonts<W: Write> {
+    out: Out<W>,
+    answers: Mutex<Receiver<Result<ToPage, IpcError>>>,
+    known: Mutex<HashMap<FaceId, Option<FontId>>>,
+}
+
+impl<W: Write + Send + 'static> Fonts<W> {
+    fn new(out: Out<W>, answers: Receiver<Result<ToPage, IpcError>>) -> Fonts<W> {
+        Fonts {
+            out,
+            answers: Mutex::new(answers),
+            known: Mutex::default(),
+        }
+    }
+
+    /// Have layout ask here for what the bundled fonts lack, when a page first needs it.
+    fn install(self, begin: &ToPage) {
+        let ToPage::Begin {
+            generics, others, ..
+        } = begin
+        else {
+            return;
+        };
+        let fonts = Arc::new(self);
+        let faces = generics.as_slice().to_vec();
+        if !faces.is_empty() {
+            let fonts = Arc::clone(&fonts);
+            fontset::set_system_source(Some(Box::new(move |family| {
+                let mine = faces.iter().filter(|f| f.family == number_of(family));
+                mine.filter_map(|f| {
+                    Some(GenericFace {
+                        weight: f.weight,
+                        style: if f.italic {
+                            FaceStyle::Italic
+                        } else {
+                            FaceStyle::Normal
+                        },
+                        font: fonts.read(f.face)?,
+                    })
+                })
+                .collect()
+            })));
+        }
+        if *others {
+            fontset::set_fallback(Some(Box::new(move |c, bold, italic| {
+                fonts.find(c, bold, italic)
+            })));
+        }
+    }
+
+    fn find(&self, c: char, bold: bool, italic: bool) -> Option<FontId> {
+        let answers = self.answers.lock().ok()?;
+        say(&self.out, &FromPage::FindFace { c, bold, italic }).ok()?;
+        let face = match answers.recv() {
+            Ok(Ok(ToPage::Face(face))) => face?,
+            _ => return None,
+        };
+        drop(answers);
+        self.read(face)
+    }
+
+    fn read(&self, face: FaceId) -> Option<FontId> {
+        // The bundled ones have the same numbers everywhere.
+        if face.0 < fontset::WEB_BASE {
+            return Some(FontId(face.0));
+        }
+        let mut known = self.known.lock().ok()?;
+        if let Some(font) = known.get(&face) {
+            return *font;
+        }
+        let font = self.fetch(face);
+        known.insert(face, font);
+        font
+    }
+
+    fn fetch(&self, face: FaceId) -> Option<FontId> {
+        let answers = self.answers.lock().ok()?;
+        say(&self.out, &FromPage::ReadFace(face)).ok()?;
+        let mut file = Vec::new();
+        loop {
+            let Ok(Ok(ToPage::FaceBytes { bytes, last })) = answers.recv() else {
+                return None;
+            };
+            if file.len() + bytes.as_slice().len() <= MAX_FACE_BYTES {
+                file.extend_from_slice(bytes.as_slice());
+            }
+            if last {
+                return fontset::register_font(&file).ok();
+            }
+        }
+    }
+}
+
+/// The number a family has in `px_ipc::page::GenericFace`.
+fn number_of(family: GenericFamily) -> u8 {
+    match family {
+        GenericFamily::Serif => 0,
+        GenericFamily::SansSerif => 1,
+        GenericFamily::Monospace => 2,
+        GenericFamily::Cursive => 3,
+        GenericFamily::Fantasy => 4,
+        GenericFamily::SystemUi => 5,
+    }
+}

@@ -25,7 +25,7 @@
 //!
 //! At most [`MAX_IMAGES`] distinct images are requested per page, and at most
 //! [`MAX_INLINE_IMAGES`] more are decoded from `data:` URLs, each at most
-//! `px_net::browse::MAX_IMAGE_BYTES` compressed, decoded under [`limits`] (a
+//! [`crate::load::MAX_PICTURE_BYTES`] compressed, decoded under [`limits`] (a
 //! pixel cap, so a decompression bomb is refused before it allocates), and at
 //! most [`MAX_TOTAL_BYTES`] of decoded pixels are kept in all. Anything that
 //! fails (refused by policy, a bad status, an unknown or unsupported format, a
@@ -432,40 +432,17 @@ pub fn candidates(arena: &Arena, node: NodeId, viewport: u32) -> Vec<String> {
     out
 }
 
-/// The bytes of a picture of a local page: a `data:` URL's own, or the file's.
-fn local_bytes(key: &str) -> Option<Vec<u8>> {
-    if px_net::data_url::is_data_url(key) {
-        return px_net::browse::inline_image(key).map(|i| i.body);
-    }
-    let path = std::path::Path::new(key);
-    let meta = std::fs::metadata(path).ok()?;
-    if !meta.is_file() || meta.len() > px_net::browse::MAX_IMAGE_BYTES as u64 {
+/// The picture in a `data:` URL. The bytes decide what a raster picture is, whatever type
+/// the address claims. SVG is markup and has no signature to go by, so it is taken only
+/// when the address says `image/svg+xml`, as MIME Sniffing requires.
+#[must_use]
+pub fn inline(url: &str) -> Option<(Arc<ImageData>, Option<Arc<px_image::svg::Document>>)> {
+    let d = px_websec::data_url::decode(url, crate::load::MAX_PICTURE_BYTES)?;
+    let svg = px_image::sniff(&d.body)? == px_image::Format::Svg;
+    if svg && d.essence != "image/svg+xml" {
         return None;
     }
-    std::fs::read(path).ok()
-}
-
-/// Read and decode the images of a local page from next to its file. The key is
-/// the file's path (see `Resources::key`, which keeps it at or below the page's
-/// directory). A file that is missing, too large, not a regular file or not
-/// decodable is skipped.
-pub fn load_local(source: &str, res: &mut crate::page::Resources) {
-    let mut total = 0usize;
-    for key in crate::page::image_plan(source, res) {
-        let Some(bytes) = local_bytes(&key) else {
-            continue;
-        };
-        if let Some((img, vector)) = decode_with_vector(&bytes) {
-            total += img.rgba.len();
-            if total > MAX_TOTAL_BYTES {
-                break;
-            }
-            if let Some(v) = vector {
-                res.vectors.insert(key.clone(), v);
-            }
-            res.images.insert(key, img);
-        }
-    }
+    decode_with_vector(&d.body)
 }
 
 /// A de-duplicated list of keys, in first-seen order: at most [`MAX_IMAGES`] to
@@ -479,7 +456,7 @@ pub struct Wanted {
 
 impl Wanted {
     pub fn add(&mut self, key: String) {
-        let inline = px_net::data_url::is_data_url(&key);
+        let inline = px_websec::data_url::is_data_url(&key);
         let full = if inline {
             self.inline >= MAX_INLINE_IMAGES
         } else {

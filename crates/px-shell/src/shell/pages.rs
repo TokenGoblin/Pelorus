@@ -1,0 +1,731 @@
+//! What the window knows of the pages it shows, and what it does when one says something.
+//!
+//! A page's process has read what a site sent, so nothing it says is taken for more than
+//! a request. It may have a link followed, a form sent or something copied only when the
+//! reader has just done something in that page that can mean it ([`Grants`]), and what it
+//! draws goes into its own area and nowhere else.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use px_ipc::page::{
+    Base, Chunk, Cursor, FromPage, Look, MAX_CHUNK_BYTES, Need, NeedId, News, PageId, Raw,
+    Scrolled, SendAs, ToPage, UrlText,
+};
+use px_net::browse::{Post, Source};
+use px_paint::raster::Canvas;
+use px_ui::geom::Rect;
+use px_ui::input::CursorShape;
+use px_ui::platform::PlatformWindow;
+use px_ui::text::sanitize;
+
+use super::{Goal, KEPT, KEPT_IN_ALL, Shell, Trip};
+use crate::arrive::{Arrived, beside};
+use crate::nav::{Location, Target};
+
+/// The number of a page. It is never used twice.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(super) struct DocId(pub u64);
+
+impl DocId {
+    pub(super) fn page(self) -> PageId {
+        PageId(self.0)
+    }
+}
+
+/// Something only a window can do.
+pub(super) enum Errand {
+    Redraw,
+    Cursor(CursorShape),
+    Copy(String),
+    Paste,
+}
+
+/// What the reader's last act in a page lets that page ask for, once.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct Grants {
+    /// Go somewhere else.
+    pub go: bool,
+    /// Put text on the clipboard.
+    pub copy: bool,
+    /// Have what is on it.
+    pub paste: bool,
+}
+
+/// What is known of a page.
+pub(super) struct Doc {
+    pub title: String,
+    /// What its links and forms go out with, if it is from the web.
+    pub from: Option<Arc<Source>>,
+    /// What its links are relative to, when that is not its address.
+    pub base: Option<String>,
+    /// The load that fetches what it needs.
+    load: Option<u64>,
+    /// The file it is.
+    file: Option<PathBuf>,
+    /// It is one of ours.
+    own: bool,
+    /// It can be put aside and shown again as it is: all of it is here, and its site did
+    /// not ask for it to be forgotten.
+    keeps: bool,
+    may_keep: bool,
+    /// Where it ended up, for its address, and whether that is still a form's answer.
+    ended: Option<(String, bool)>,
+    pub(super) failed: bool,
+    /// Trackers that were not fetched for it.
+    pub(super) trackers: u32,
+    pub pictures: u32,
+    /// How it was last told to be drawn.
+    look: Option<Look>,
+    /// Rows for the next picture of it, and how many bytes they are.
+    rows: (Vec<(u16, Vec<u8>)>, usize),
+    pub canvas: Option<Canvas>,
+    cursor: Cursor,
+    pub typing: Option<(i32, i32, i32)>,
+    pub selected: (bool, Option<String>),
+    pub grants: Grants,
+    /// The reader pasted, and the clipboard has been asked.
+    pub awaits_paste: bool,
+}
+
+impl Shell {
+    // -- looking them up ----------------------------------------------------------
+
+    /// The page that the active tab shows.
+    pub(super) fn active_doc_id(&self) -> Option<DocId> {
+        self.tabs.get(self.active)?.doc
+    }
+
+    pub(super) fn active_doc(&self) -> Option<&Doc> {
+        self.docs.get(&self.active_doc_id()?)
+    }
+
+    /// The page that the load a tab waits for has brought.
+    pub(super) fn doc_of_load(&mut self, tab: usize) -> Option<&mut Doc> {
+        let doc = self.tabs.get(tab)?.loading.as_ref()?.doc?;
+        self.docs.get_mut(&doc)
+    }
+
+    pub(super) fn is_settled(&self, doc: DocId) -> bool {
+        self.pages.is_settled(doc.page())
+    }
+
+    /// Whether what is on its way would change what the active tab shows of its page.
+    pub(super) fn is_behind(&self) -> bool {
+        let Some(t) = self.tabs.get(self.active) else {
+            return false;
+        };
+        let ours = t.loading.as_ref().is_some_and(|l| l.id.is_none());
+        match t.doc.and_then(|d| Some((d, self.docs.get(&d)?))) {
+            None => ours,
+            Some((id, d)) => {
+                let wants = d.look.map(|l| (u32::from(l.size.0), u32::from(l.size.1)));
+                let has = d.canvas.as_ref().map(|c| (c.width, c.height));
+                wants != has || !self.is_settled(id) || ours
+            }
+        }
+    }
+
+    // -- telling them -------------------------------------------------------------
+
+    /// Put a page at a place.
+    pub(super) fn place(&mut self, doc: DocId, at: Option<Scrolled>, fragment: Option<String>) {
+        let fragment = fragment.and_then(|f| UrlText::new(f).ok());
+        self.pages.tell(ToPage::Place {
+            page: doc.page(),
+            scrolled: at,
+            fragment,
+        });
+    }
+
+    /// Have a page make do with what it has.
+    pub(super) fn stop_page(&mut self, doc: DocId) {
+        if let Some(d) = self.docs.get_mut(&doc) {
+            // Not all of it is here.
+            d.may_keep = false;
+            d.load = None;
+            self.pages.tell(ToPage::Stop { page: doc.page() });
+        }
+    }
+
+    pub(super) fn drop_doc(&mut self, doc: DocId) {
+        if self.docs.remove(&doc).is_some() {
+            self.pages.tell(ToPage::Close { page: doc.page() });
+        }
+        if self.held == Some(doc) {
+            self.held = None;
+        }
+    }
+
+    /// Give a page what it asked for, or say that it cannot have it.
+    pub(super) fn give(&mut self, doc: DocId, need: NeedId, bytes: Option<Vec<u8>>) {
+        let page = doc.page();
+        match bytes {
+            None => self.pages.tell(ToPage::Missing { page, need }),
+            Some(bytes) => {
+                for (bytes, last) in pieces(&bytes) {
+                    self.pages.tell(ToPage::Part {
+                        page,
+                        need,
+                        bytes,
+                        last,
+                    });
+                }
+            }
+        }
+    }
+
+    /// Tell every page how it is to be drawn now: those of the active tab at the size of
+    /// the page area, and the others not at all.
+    fn tell_looks(&mut self) {
+        let v = self.view();
+        let edge = |n: i32| u16::try_from(n.clamp(1, i32::from(px_ipc::page::MAX_EDGE)));
+        let size = (edge(v.w).unwrap_or(1), edge(v.h).unwrap_or(1));
+        let typed = self.is_active();
+        let zooms: Vec<(DocId, Look)> = self
+            .tabs
+            .get(self.active)
+            .map(|t| {
+                let coming = t.loading.as_ref().and_then(|l| {
+                    let at = match &l.goal {
+                        Goal::Go { entry, .. } => Some(&entry.at.loc),
+                        Goal::Return { to } => t.history.get(*to).map(|e| &e.at.loc),
+                        Goal::Aside | Goal::Finish => t.loc(),
+                    };
+                    Some((l.doc?, at, false))
+                });
+                let shown = t.doc.map(|d| (d, t.loc(), typed));
+                let look = |(d, at, active)| {
+                    let zoom = u16::try_from(self.zoom_of(at)).unwrap_or(100);
+                    (d, Look { size, zoom, active })
+                };
+                // What is shown and still loading is both, and is what is shown.
+                coming.into_iter().chain(shown).map(look).collect()
+            })
+            .unwrap_or_default();
+        for (id, d) in &mut self.docs {
+            let look = zooms.iter().rev().find(|(z, _)| z == id).map(|(_, l)| *l);
+            if look != d.look {
+                d.look = look;
+                if look.is_none() {
+                    // Whole again when it is next looked at.
+                    d.canvas = None;
+                    d.rows = Default::default();
+                }
+                self.pages.tell(ToPage::Show {
+                    page: id.page(),
+                    look,
+                });
+            }
+        }
+    }
+
+    // -- a page that arrives ------------------------------------------------------
+
+    /// A page has come for a tab: hand it to a process, and wait until it can be shown.
+    pub(super) fn arrive(&mut self, tab: usize, page: Arrived) {
+        let id = self.new_doc_id();
+        let Some(t) = self.tabs.get_mut(tab) else {
+            return;
+        };
+        let home = page.home(t.id.0);
+        let Some(loading) = &mut t.loading else {
+            return;
+        };
+        loading.doc = Some(id);
+        let load = loading.id.filter(|_| !page.failed);
+        if let Some(l) = loading.id.filter(|_| page.failed) {
+            // One of ours in its place, which needs nothing.
+            self.loads.end(l);
+            loading.id = None;
+        }
+        let (at, fragment) = match &loading.goal {
+            Goal::Go { entry, .. } => (None, entry.at.fragment.clone()),
+            Goal::Return { to } => {
+                let e = t.history.get(*to);
+                // A tab that has shown nothing yet begins where its address says.
+                let new = e.filter(|e| !e.seen && t.doc.is_none());
+                let fragment = new.and_then(|e| e.at.fragment.clone());
+                (e.map(|e| e.scroll.clone()), fragment)
+            }
+            Goal::Aside | Goal::Finish => (None, None),
+        };
+        let file = match &page.opening.base {
+            Base::File(p) => Some(PathBuf::from(p.as_str())),
+            _ => None,
+        };
+        let doc = Doc {
+            title: String::new(),
+            from: page.from,
+            base: None,
+            load,
+            file,
+            own: page.site.is_empty(),
+            keeps: false,
+            may_keep: !page.failed && !page.no_store,
+            ended: page.final_url.map(|u| (u, page.posted)),
+            failed: page.failed,
+            trackers: 0,
+            pictures: 0,
+            look: None,
+            rows: Default::default(),
+            canvas: None,
+            cursor: Cursor::Default,
+            typing: None,
+            selected: (false, None),
+            grants: Grants::default(),
+            awaits_paste: false,
+        };
+        self.docs.insert(id, doc);
+        self.pages.open(id.page(), &home, page.opening);
+        self.place(id, at, fragment);
+        for (bytes, last) in pieces(&page.body) {
+            let page = id.page();
+            self.pages.tell(ToPage::Body { page, bytes, last });
+        }
+    }
+
+    /// A page can be shown: put it where it belongs.
+    fn commit(&mut self, doc: DocId) {
+        let waits = |t: &super::TabState| {
+            let l = t.loading.as_ref();
+            l.is_some_and(|l| l.doc == Some(doc) && !matches!(l.goal, Goal::Finish))
+        };
+        let Some(tab) = self.tabs.iter().position(waits) else {
+            return;
+        };
+        let (Some(t), Some(d)) = (self.tabs.get_mut(tab), self.docs.get_mut(&doc)) else {
+            return;
+        };
+        let Some(loading) = &mut t.loading else {
+            return;
+        };
+        match std::mem::replace(&mut loading.goal, Goal::Finish) {
+            Goal::Go { entry, replace, .. } => {
+                let entry = super::Entry { doc, ..*entry };
+                t.put(entry, replace);
+            }
+            Goal::Return { to } => {
+                t.pos = to.min(t.history.len().saturating_sub(1));
+                // Every entry for this document has the new page of it.
+                let old = t.history.get(t.pos).map(|e| e.doc);
+                for e in t.history.iter_mut().filter(|e| Some(e.doc) == old) {
+                    e.doc = doc;
+                }
+            }
+            Goal::Aside | Goal::Finish => {}
+        }
+        // A page that ended elsewhere (a redirect) makes every entry for it say where, so
+        // the address shown is the one that answered.
+        if let Some((url, posted)) = d.ended.take() {
+            let end = Target::web(&url).loc;
+            for e in t.history.iter_mut().filter(|e| e.doc == doc) {
+                e.at.loc = end.clone();
+                e.post = e.post.take().filter(|_| posted);
+            }
+        }
+        if !d.failed
+            && let Some(e) = t.history.get_mut(t.pos).filter(|e| e.doc == doc)
+            && !std::mem::replace(&mut e.seen, true)
+            && let Location::Web(url) = &e.at.loc
+        {
+            self.library.visit(&self.net, url, &d.title);
+        }
+        self.swap_doc(tab, doc);
+    }
+
+    /// All of a page is here.
+    fn complete(&mut self, doc: DocId, pictures: u32) {
+        if let Some(d) = self.docs.get_mut(&doc) {
+            d.pictures = pictures;
+            d.keeps = d.may_keep;
+        }
+        for t in &mut self.tabs {
+            let l = t.loading.take_if(|l| l.doc == Some(doc));
+            if let Some(id) = l.and_then(|l| l.id) {
+                self.loads.end(id);
+            }
+        }
+    }
+
+    /// Show `doc` in a tab, putting aside what was there if the history can come back to
+    /// it.
+    pub(super) fn swap_doc(&mut self, tab: usize, doc: DocId) {
+        let Some(t) = self.tabs.get_mut(tab) else {
+            return;
+        };
+        let old = t.doc.replace(doc).filter(|d| *d != doc);
+        t.kept.retain(|d| *d != doc);
+        let mut gone = Vec::new();
+        if let Some(old) = old {
+            if self.docs.get(&old).is_some_and(|d| d.keeps) {
+                t.kept.push(old);
+            } else {
+                gone.push(old);
+            }
+        }
+        let history = &t.history;
+        t.kept.retain(|d| {
+            let wanted = history.iter().any(|e| e.doc == *d);
+            if !wanted {
+                gone.push(*d);
+            }
+            wanted
+        });
+        let over = t.kept.len().saturating_sub(KEPT);
+        gone.extend(t.kept.drain(..over));
+        // Each may be a process, so there is a limit for all tabs together.
+        while self.tabs.iter().map(|t| t.kept.len()).sum::<usize>() > KEPT_IN_ALL {
+            let first = |t: &super::TabState| t.kept.first().copied();
+            let Some(oldest) = self.tabs.iter().filter_map(first).min() else {
+                break;
+            };
+            for t in &mut self.tabs {
+                t.kept.retain(|d| *d != oldest);
+            }
+            gone.push(oldest);
+        }
+        for doc in gone {
+            self.drop_doc(doc);
+        }
+    }
+
+    /// The process that held a page is gone.
+    fn lost(&mut self, doc: DocId) {
+        let Some(d) = self.docs.remove(&doc) else {
+            return;
+        };
+        if self.held == Some(doc) {
+            self.held = None;
+        }
+        for t in &mut self.tabs {
+            t.kept.retain(|k| *k != doc);
+        }
+        let holds = |t: &super::TabState| {
+            t.doc == Some(doc) || t.loading.as_ref().is_some_and(|l| l.doc == Some(doc))
+        };
+        let Some(tab) = self.tabs.iter().position(holds) else {
+            return;
+        };
+        let Some(t) = self.tabs.get_mut(tab) else {
+            return;
+        };
+        let loading = t.loading.take_if(|l| l.doc == Some(doc));
+        if t.doc == Some(doc) {
+            t.doc = None;
+        }
+        let here = t.pos;
+        if let Some(l) = &loading {
+            l.cancel.cancel();
+            if let Some(id) = l.id {
+                self.loads.end(id);
+            }
+        }
+        if d.own {
+            // Not even a page that says so can be shown.
+            let why = self.pages.trouble();
+            self.words = Some(why.unwrap_or_else(|| px_brand::ui::PAGE_LOST.to_string()));
+            return;
+        }
+        let goal = match loading.map(|l| l.goal) {
+            None | Some(Goal::Finish) => Goal::Return { to: here },
+            Some(goal) => goal,
+        };
+        let name = match &goal {
+            Goal::Go { entry, .. } => entry.at.loc.fallback_title(),
+            _ => self
+                .tabs
+                .get(tab)
+                .map(|t| self.title_of(t))
+                .unwrap_or_default(),
+        };
+        let page = Arrived::failed(&px_pages::error_page(&name, px_brand::ui::PAGE_LOST));
+        self.load(tab, goal, None, Some(page));
+    }
+
+    // -- what they say ------------------------------------------------------------
+
+    /// Tell the pages what is new, and do what they say. Returns whether any said
+    /// anything.
+    pub(super) fn turn(&mut self) -> bool {
+        let mut any = false;
+        // A page that never stops talking has the rest heard the next time.
+        for _ in 0..64 {
+            self.tell_looks();
+            self.tell_what_is_sought();
+            self.pages.flush();
+            let news = self.pages.news();
+            if news.is_empty() {
+                break;
+            }
+            any = true;
+            for n in news {
+                match n {
+                    News::Said(m) => self.hear(m),
+                    News::Gone(page) => self.lost(DocId(page.0)),
+                }
+            }
+        }
+        if any {
+            self.sync();
+        }
+        any
+    }
+
+    fn hear(&mut self, said: FromPage) {
+        let Some(id) = said.page().map(|p| DocId(p.0)) else {
+            return;
+        };
+        let is_active = self.active_doc_id() == Some(id);
+        let Some(d) = self.docs.get_mut(&id) else {
+            // It has been closed.
+            return;
+        };
+        match said {
+            FromPage::Needs {
+                id: need,
+                need: what,
+                ..
+            } => self.fetch(id, need, what),
+            FromPage::Title { title, .. } => d.title = sanitize(title.as_str()),
+            FromPage::Ready { .. } => self.commit(id),
+            FromPage::Whole { pictures, .. } => self.complete(id, pictures),
+            FromPage::Rows { y, pixels, .. } => {
+                // More than a few pictures' worth means that no picture is coming.
+                let most = d.look.map_or(0, |l| area(l.size).saturating_mul(3));
+                d.rows.1 = d.rows.1.saturating_add(pixels.as_slice().len());
+                if d.rows.1 <= most {
+                    d.rows.0.push((y, pixels.into_vec()));
+                }
+            }
+            FromPage::Drawn { size, .. } => d.draw(size),
+            FromPage::At { scrolled, .. } => {
+                for t in &mut self.tabs {
+                    let coming = t.loading.as_mut().filter(|l| l.doc == Some(id));
+                    let entry = match coming.map(|l| &mut l.goal) {
+                        // It is where it belongs before it can be shown.
+                        Some(Goal::Go { entry, .. }) => Some(&mut **entry),
+                        Some(Goal::Return { to }) => t.history.get_mut(*to),
+                        _ => t.history.get_mut(t.pos).filter(|e| e.doc == id),
+                    };
+                    if let Some(e) = entry {
+                        e.scroll = scrolled.clone();
+                    }
+                }
+            }
+            FromPage::Cursor { cursor, .. } => {
+                d.cursor = cursor;
+                if is_active && self.over {
+                    self.point(cursor);
+                }
+            }
+            FromPage::Typing { caret, .. } => d.typing = caret,
+            FromPage::Selected { any, text, .. } => {
+                d.selected = (any, text.map(|t| t.into_string()));
+            }
+            FromPage::Found { found, .. } => self.has_found(id, found),
+            FromPage::Copy { text, .. } => {
+                if std::mem::take(&mut d.grants.copy) {
+                    self.errands.push(Errand::Copy(text.into_string()));
+                }
+            }
+            FromPage::Paste { .. } => {
+                if std::mem::take(&mut d.grants.paste) {
+                    d.awaits_paste = true;
+                    self.errands.push(Errand::Paste);
+                }
+            }
+            FromPage::Follow { href, .. } => {
+                if std::mem::take(&mut d.grants.go) && is_active {
+                    self.follow(href.as_str());
+                }
+            }
+            FromPage::Submit { action, send, .. } => {
+                if std::mem::take(&mut d.grants.go) && is_active {
+                    self.submit(action.as_str(), send);
+                }
+            }
+            // They are about no page.
+            FromPage::Tock(_) | FromPage::FindFace { .. } | FromPage::ReadFace(_) => {}
+        }
+    }
+
+    /// Get a page something it needs, if it may have it.
+    fn fetch(&mut self, doc: DocId, need: NeedId, what: Need) {
+        let Some(d) = self.docs.get(&doc) else { return };
+        if let Some(load) = d.load {
+            if !self.loads.want(load, need, what) {
+                self.give(doc, need, None);
+            }
+        } else {
+            let bytes = d.file.as_deref().and_then(|page| beside(page, &what));
+            self.give(doc, need, bytes);
+        }
+    }
+
+    /// Where a link on the active page goes.
+    fn link_target(&self, href: &str) -> Option<Target> {
+        let t = self.tabs.get(self.active)?;
+        t.at()?.resolve(self.active_doc()?.base.as_deref(), href)
+    }
+
+    fn follow(&mut self, href: &str) {
+        if let Some(at) = self.link_target(href) {
+            self.navigate(Trip::new(at, false));
+            self.point(Cursor::Default);
+        }
+    }
+
+    /// Go where a form goes (HTML "form submission algorithm", from step 12 on).
+    fn submit(&mut self, action: &str, send: SendAs) {
+        let to = if action.is_empty() {
+            let at = self.tabs.get(self.active).and_then(super::TabState::at);
+            at.map(|at| Target::from(at.loc.clone()))
+        } else {
+            self.link_target(action)
+        };
+        let Some(mut at) = to else { return };
+        let mut post = None;
+        if let Location::Web(url) = &mut at.loc {
+            match send {
+                SendAs::Query(query) => {
+                    let end = url.find('?').unwrap_or(url.len());
+                    url.truncate(end);
+                    url.push('?');
+                    url.push_str(query.as_str());
+                }
+                SendAs::Body {
+                    content_type,
+                    bytes,
+                } => {
+                    let content_type = content_type.into_string();
+                    // A header is one line.
+                    if content_type.chars().any(char::is_control) {
+                        return;
+                    }
+                    post = Some(Arc::new(Post {
+                        content_type,
+                        body: bytes.into_vec(),
+                    }));
+                }
+            }
+        }
+        self.navigate(Trip {
+            at,
+            typed: false,
+            form: true,
+            post,
+        });
+    }
+
+    // -- the window ---------------------------------------------------------------
+
+    /// Have the pointer look like this.
+    fn point(&mut self, cursor: Cursor) {
+        let shape = match cursor {
+            Cursor::Default => CursorShape::Default,
+            Cursor::Text => CursorShape::Text,
+            Cursor::Hand => CursorShape::Pointer,
+        };
+        if shape != self.shape {
+            self.shape = shape;
+            self.errands.push(Errand::Cursor(shape));
+        }
+    }
+
+    /// As the page under it has it.
+    pub(super) fn point_as_page(&mut self) {
+        if let Some(cursor) = self.active_doc().map(|d| d.cursor) {
+            self.point(cursor);
+        }
+    }
+
+    pub(super) fn run_errands(&mut self, window: &mut dyn PlatformWindow) {
+        let mut redraw = false;
+        for e in self.errands.drain(..) {
+            match e {
+                Errand::Redraw => redraw = true,
+                Errand::Cursor(shape) => window.set_cursor(shape),
+                Errand::Copy(text) => window.clipboard_write(&text),
+                Errand::Paste => window.clipboard_request_read(),
+            }
+        }
+        if redraw {
+            window.request_redraw();
+        }
+    }
+
+    /// Whether what the reader types goes to the page.
+    pub(super) fn is_active(&self) -> bool {
+        self.chrome.window_focused() && !self.chrome.has_keyboard_focus()
+    }
+
+    /// Tell the window whether text is being typed, and where.
+    pub(super) fn tell_input_method(&mut self, window: &mut dyn PlatformWindow) {
+        let doc = self.active_doc().filter(|_| self.is_active());
+        let caret = doc.and_then(|d| d.typing);
+        let typing = caret.is_some();
+        // The address bar speaks for itself while it is the one typed in.
+        if typing != self.typing && (typing || !self.chrome.has_keyboard_focus()) {
+            window.set_ime_allowed(typing);
+        }
+        self.typing = typing;
+        if let Some((x, y, h)) = caret {
+            let v = self.view();
+            // Wherever the page says that it is, it is in the page.
+            let (x, y) = (x.clamp(0, v.w), y.clamp(0, v.h));
+            window.set_ime_cursor_area(Rect::new(v.x + x, v.y + y, 1, h.clamp(0, v.h)));
+        }
+    }
+}
+
+impl Doc {
+    /// Put the rows that came together as a picture of this size.
+    fn draw(&mut self, size: (u16, u16)) {
+        let (rows, _) = std::mem::take(&mut self.rows);
+        // One of a size it is not shown at any more is not worth showing.
+        if self.look.map(|l| l.size) != Some(size) {
+            return;
+        }
+        let (w, h) = (u32::from(size.0), u32::from(size.1));
+        if self
+            .canvas
+            .as_ref()
+            .is_none_or(|c| (c.width, c.height) != (w, h))
+        {
+            self.canvas = Canvas::new(w, h).ok();
+        }
+        let Some(canvas) = &mut self.canvas else {
+            return;
+        };
+        for (y, bytes) in rows {
+            let from = usize::from(y) * w as usize * 4;
+            if let Some(to) = canvas.pixels.get_mut(from..from + bytes.len()) {
+                to.copy_from_slice(&bytes);
+            }
+        }
+        // What is under a page is white, whatever it says of itself.
+        for a in canvas.pixels.iter_mut().skip(3).step_by(4) {
+            *a = 255;
+        }
+    }
+}
+
+/// How many bytes a picture of this size is.
+fn area(size: (u16, u16)) -> usize {
+    usize::from(size.0) * usize::from(size.1) * 4
+}
+
+/// Bytes in pieces that fit in a message, and which is the last. Nothing is one piece.
+fn pieces(bytes: &[u8]) -> Vec<(Chunk, bool)> {
+    if bytes.is_empty() {
+        return Raw::new(Vec::new())
+            .map(|c| (c, true))
+            .into_iter()
+            .collect();
+    }
+    let count = bytes.len().div_ceil(MAX_CHUNK_BYTES);
+    let all = bytes.chunks(MAX_CHUNK_BYTES).enumerate();
+    all.filter_map(|(i, b)| Some((Raw::new(b.to_vec()).ok()?, i + 1 == count)))
+        .collect()
+}

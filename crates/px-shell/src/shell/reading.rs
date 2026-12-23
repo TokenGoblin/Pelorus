@@ -1,257 +1,136 @@
-//! What a reader does with a page besides following its links: select and copy its text,
-//! find something in it, and make it larger or smaller.
+//! What a reader does with a page besides following its links, as far as the window has a
+//! part in it: the find bar, how large a page is shown, and the menu.
 
-use std::time::{Duration, Instant};
-
-use px_ui::geom::Point;
-use px_ui::input::{
-    CursorShape, Event, Key, KeyEvent, PointerEvent, PointerKind, PrimaryModifier, ZoomStep,
-};
+use px_ipc::page::{Found, ShortText, ToPage};
+use px_ui::input::{PrimaryModifier, ZoomStep};
 use px_ui::menu::MenuItem;
-use px_ui::platform::PlatformWindow;
 use px_ui::shortcuts::{Command, keys_of};
 
-use super::{POLL, Shell};
-use crate::marks::{Finding, Marks};
+use super::Shell;
+use super::pages::DocId;
 use crate::nav::Location;
 
 /// The sizes a page is shown at, in percent.
 const ZOOMS: [u32; 15] = [
     30, 50, 67, 80, 90, 100, 110, 125, 150, 175, 200, 250, 300, 400, 500,
 ];
-/// Two presses this close in time and place are one on a word.
-const DOUBLE: Duration = Duration::from_millis(500);
-const NEAR: i32 = 3;
 /// Longest selection that the find bar starts from.
 const SEED: usize = 200;
 
-/// Text being selected with the pointer.
-pub(super) struct Selecting {
-    from: Point,
-    /// It has gone far enough to be more than a press on a link.
-    begun: bool,
-    last: PointerEvent,
+/// What the find bar looks for.
+#[derive(Debug)]
+pub struct Seeking {
+    pub what: String,
+    /// The page that was told, and what it said.
+    told: Option<DocId>,
+    found: Option<Found>,
 }
 
-/// The last press, to tell a double one by.
-#[derive(Clone, Copy)]
-pub(super) struct Press {
-    at: Point,
-    when: Instant,
-    times: u32,
+impl Seeking {
+    /// How much was found; `None` while nothing is looked for.
+    #[must_use]
+    pub fn count(&self) -> Option<px_ui::find::Found> {
+        self.found.map(|f| px_ui::find::Found {
+            at: f.at as usize,
+            of: f.of as usize,
+            more: f.more,
+        })
+    }
 }
 
 impl Shell {
-    // -- selecting ----------------------------------------------------------------
-
-    /// The selected text of the active page.
-    #[must_use]
-    pub fn selected_text(&self) -> Option<String> {
-        let doc = &self.tabs.get(self.active)?.doc;
-        let text = &doc.laid.as_ref()?.text;
-        Some(text.copied(doc.selection.range(text)?))
-    }
-
-    fn text_at(&mut self, p: Point) -> Option<usize> {
-        self.ensure_layout();
-        let v = self.view();
-        let t = self.tabs.get(self.active)?;
-        let point = (p.x - v.x, p.y - v.y);
-        t.doc.laid.as_ref()?.text_at(point, &t.scroll(), (v.w, v.h))
-    }
-
-    /// A press on the page, beside its controls.
-    pub(super) fn begin_selecting(&mut self, p: PointerEvent) {
-        let now = Instant::now();
-        let near = |a: Point| (a.x - p.pos.x).abs() <= NEAR && (a.y - p.pos.y).abs() <= NEAR;
-        let times = match self.last_press {
-            Some(l) if near(l.at) && now - l.when <= DOUBLE => l.times % 3 + 1,
-            _ => 1,
-        };
-        self.last_press = Some(Press {
-            at: p.pos,
-            when: now,
-            times,
-        });
-        self.selecting = Some(Selecting {
-            from: p.pos,
-            begun: false,
-            last: p,
-        });
-        let Some(at) = self.text_at(p.pos) else {
-            return;
-        };
-        if let Some(t) = self.tabs.get_mut(self.active)
-            && let Some(laid) = &t.doc.laid
-        {
-            t.doc.selection.press(&laid.text, at, times, p.mods.shift);
-        }
-    }
-
-    /// The pointer while text is being selected, wherever in the window it is. Returns
-    /// whether it was taken.
-    pub(super) fn select_event(&mut self, window: &mut dyn PlatformWindow, ev: &Event) -> bool {
-        let Event::Pointer(p) = ev else { return false };
-        let Some(s) = &mut self.selecting else {
-            return false;
-        };
-        match p.kind {
-            PointerKind::Move => {
-                s.last = *p;
-                let far = (p.pos.x - s.from.x).abs() > NEAR || (p.pos.y - s.from.y).abs() > NEAR;
-                if !s.begun && !far {
-                    return true;
-                }
-                s.begun = true;
-                // It is no press on the link it began on any more.
-                self.pressed = None;
-                self.select_to(p.pos);
-                window.set_cursor(CursorShape::Text);
-                self.shape = CursorShape::Text;
-                window.request_redraw();
-                true
-            }
-            PointerKind::Up(_) => {
-                self.selecting = None;
-                window.request_redraw();
-                false
-            }
-            _ => false,
-        }
-    }
-
-    fn select_to(&mut self, p: Point) {
-        if let Some(at) = self.text_at(p)
-            && let Some(t) = self.tabs.get_mut(self.active)
-        {
-            t.doc.selection.drag(at);
-        }
-    }
-
-    /// Go on scrolling while the pointer is held above or below the page. Returns when to
-    /// look again.
-    pub(super) fn select_on(&mut self, window: &mut dyn PlatformWindow) -> Option<Duration> {
-        let (begun, p) = self.selecting.as_ref().map(|s| (s.begun, s.last))?;
-        let v = self.view();
-        let beyond = (p.pos.y - v.y).min(0) + (p.pos.y - v.bottom()).max(0);
-        if !begun || beyond == 0 {
-            return None;
-        }
-        self.scroll_keys((0, (beyond / 2).clamp(-60, 60)));
-        self.select_to(p.pos);
-        window.request_redraw();
-        Some(POLL)
-    }
-
-    pub(super) fn clear_selection(&mut self) {
-        if let Some(t) = self.tabs.get_mut(self.active) {
-            t.doc.selection.clear();
-        }
-    }
-
-    /// Keys that are about the text of the page. Returns whether this was one.
-    pub(super) fn reading_key(&mut self, window: &mut dyn PlatformWindow, k: KeyEvent) -> bool {
-        let cmd = k.mods.primary(self.chrome.config().primary) && !k.mods.alt && !k.mods.shift;
-        match k.key {
-            Key::Char('c') if cmd => {
-                let Some(text) = self.selected_text() else {
-                    return false;
-                };
-                window.clipboard_write(&text);
-            }
-            Key::Char('a') if cmd => {
-                self.ensure_layout();
-                if let Some(t) = self.tabs.get_mut(self.active)
-                    && let Some(laid) = &t.doc.laid
-                {
-                    t.doc.selection.all(&laid.text);
-                }
-            }
-            Key::Escape if self.selected_text().is_some() => self.clear_selection(),
-            _ => return false,
-        }
-        true
-    }
-
     // -- finding ------------------------------------------------------------------
 
-    /// What the find bar found, for tests and the binary.
+    /// The selected text of the active page, if it is short.
     #[must_use]
-    pub fn finding(&self) -> Option<&Finding> {
-        self.finding.as_ref()
+    pub fn selected_text(&self) -> Option<&str> {
+        self.active_doc()?.selected.1.as_deref()
+    }
+
+    /// Whether any of the active page's text is selected.
+    #[must_use]
+    pub fn has_selection(&self) -> bool {
+        self.active_doc().is_some_and(|d| d.selected.0)
+    }
+
+    /// What the find bar looks for, for tests and the binary.
+    #[must_use]
+    pub fn finding(&self) -> Option<&Seeking> {
+        self.seeking.as_ref()
     }
 
     /// What the find bar starts with: the selected text, if it is short.
     pub(super) fn seed_find(&mut self) {
         let seed = self
             .selected_text()
-            .filter(|t| t.len() <= SEED && !t.trim().is_empty() && !t.contains('\n'));
+            .filter(|t| t.len() <= SEED && !t.trim().is_empty() && !t.contains('\n'))
+            .map(str::to_string);
         self.chrome.set_find_seed(seed);
     }
 
     pub(super) fn find(&mut self, what: String) {
-        // Typing on stays with the place it is at.
-        let from = self
-            .finding
-            .as_ref()
-            .and_then(|f| f.shown())
-            .map(|r| r.start);
-        self.finding = Some(Finding::new(what));
-        self.look(from);
-        self.show_found();
+        // The page that was told stays with the place it is at.
+        // It only says what has changed, so what it said last holds until it does.
+        let (told, found) = match self.seeking.take() {
+            Some(s) => (s.told, s.found),
+            None => (None, None),
+        };
+        self.seeking = Some(Seeking { what, told, found });
+        if let Some(doc) = told {
+            self.tell_find(doc);
+        }
+    }
+
+    fn tell_find(&mut self, doc: DocId) {
+        if let Some(s) = &mut self.seeking {
+            if s.told.replace(doc) != Some(doc) {
+                s.found = None;
+            }
+            let what = ShortText::truncated(s.what.clone());
+            let page = doc.page();
+            self.pages.tell(ToPage::Find { page, what });
+        }
+    }
+
+    /// Have the page that is shown look for it, and the one that was no longer.
+    pub(super) fn tell_what_is_sought(&mut self) {
+        let active = self.active_doc_id();
+        let Some(told) = self.seeking.as_ref().map(|s| s.told) else {
+            return;
+        };
+        if told == active {
+            return;
+        }
+        if let Some(old) = told {
+            let (page, select) = (old.page(), false);
+            self.pages.tell(ToPage::FindEnd { page, select });
+        }
+        match active {
+            Some(doc) => self.tell_find(doc),
+            None => self.seeking.iter_mut().for_each(|s| s.told = None),
+        }
     }
 
     pub(super) fn find_step(&mut self, back: bool) {
-        self.look(None);
-        if let Some(f) = &mut self.finding {
-            f.step(back);
+        if let Some(doc) = self.seeking.as_ref().and_then(|s| s.told) {
+            let page = doc.page();
+            self.pages.tell(ToPage::FindStep { page, back });
         }
-        self.show_found();
     }
 
     /// The bar is gone. What it showed last stays selected.
     pub(super) fn find_closed(&mut self) {
-        let shown = self.finding.take().and_then(|f| f.shown().cloned());
-        if let (Some(r), Some(t)) = (shown, self.tabs.get_mut(self.active)) {
-            t.doc.selection.set(r);
+        if let Some(doc) = self.seeking.take().and_then(|s| s.told) {
+            let (page, select) = (doc.page(), true);
+            self.pages.tell(ToPage::FindEnd { page, select });
         }
     }
 
-    /// Look in the active page for what the find bar holds, if that is still to be done.
-    pub(super) fn look(&mut self, from: Option<usize>) {
-        if self.finding.is_none() {
-            return;
-        }
-        self.ensure_layout();
-        let view = self.view_size();
-        let (Some(t), Some(f)) = (self.tabs.get(self.active), &mut self.finding) else {
-            return;
-        };
-        if let Some(laid) = &t.doc.laid {
-            let from = from.unwrap_or_else(|| laid.first_in_sight(&t.scroll(), view));
-            f.look(t.doc.id, &laid.text, from);
-        }
-        self.chrome.set_found(f.count());
-    }
-
-    fn show_found(&mut self) {
-        let Some(f) = &self.finding else { return };
-        self.chrome.set_found(f.count());
-        if let Some(r) = f.shown().cloned() {
-            self.scroll_with(|laid, at, view| laid.reveal_text(&r, at, view));
-        }
-    }
-
-    /// What is drawn under the text of the active page, and over it.
-    pub(super) fn marks(&self) -> Marks<'_> {
-        let doc = self.tabs.get(self.active).map(|t| &t.doc);
-        Marks {
-            chosen: doc.and_then(|d| {
-                let r = d.selection.range(&d.laid.as_ref()?.text)?;
-                Some((r.start, r.end))
-            }),
-            finding: self.finding.as_ref(),
-            words: self.words.as_deref(),
+    pub(super) fn has_found(&mut self, doc: DocId, found: Option<Found>) {
+        if let Some(s) = self.seeking.as_mut().filter(|s| s.told == Some(doc)) {
+            s.found = found;
+            let count = s.count();
+            self.chrome.set_found(count);
         }
     }
 
@@ -269,11 +148,14 @@ impl Shell {
         }
     }
 
+    pub(super) fn zoom_of(&self, at: Option<&Location>) -> u32 {
+        self.zooms.get(&Self::zoom_key(at)).copied().unwrap_or(100)
+    }
+
     /// How large the active page is shown, in percent.
     #[must_use]
     pub fn zoom(&self) -> u32 {
-        let at = self.tabs.get(self.active).and_then(super::TabState::loc);
-        self.zooms.get(&Self::zoom_key(at)).copied().unwrap_or(100)
+        self.zoom_of(self.active_location())
     }
 
     pub(super) fn change_zoom(&mut self, step: ZoomStep) {
@@ -284,14 +166,14 @@ impl Shell {
             ZoomStep::Reset => Some(100),
         }
         .unwrap_or(now);
-        let at = self.tabs.get(self.active).and_then(super::TabState::loc);
-        let key = Self::zoom_key(at);
+        let key = Self::zoom_key(self.active_location());
         if next == 100 {
             self.zooms.remove(&key);
         } else {
             self.zooms.insert(key, next);
         }
         self.words = Some(format!("{next}%"));
+        self.errands.push(super::Errand::Redraw);
         if self.chrome.menu().is_some() {
             let items = self.menu_items();
             self.chrome.open_menu(items);
@@ -305,6 +187,7 @@ impl Shell {
         let page = self.page_address();
         let marked = page.as_ref().is_some_and(|u| self.library.is_marked(u));
         let primary: PrimaryModifier = self.chrome.config().primary;
+        let trackers = self.trackers_item();
         let row = |label: &str, command: Command| MenuItem::Row {
             label: label.to_string(),
             keys: keys_of(command, primary),
@@ -337,7 +220,29 @@ impl Shell {
                 more: Command::ZoomIn,
             },
             MenuItem::Gap,
+            trackers,
             row(px_brand::ui::SETTINGS, Command::Settings),
         ]
+    }
+
+    /// What the menu offers about trackers on the site that is shown, with how many there
+    /// were: the only place that says so, and only when it is looked at.
+    fn trackers_item(&self) -> MenuItem {
+        let url = match self.active_location() {
+            Some(Location::Web(url)) => Some(url.as_str()),
+            _ => None,
+        };
+        let spared = url.is_some_and(|u| self.net.is_spared(u));
+        let label = match self.tracker_count() {
+            _ if spared => px_brand::ui::STOP_TRACKERS.to_string(),
+            0 => px_brand::ui::ALLOW_TRACKERS.to_string(),
+            n => format!("{} ({n})", px_brand::ui::ALLOW_TRACKERS),
+        };
+        MenuItem::Row {
+            label,
+            keys: String::new(),
+            command: Command::Trackers,
+            enabled: url.is_some() && self.net.blocks_trackers(),
+        }
     }
 }

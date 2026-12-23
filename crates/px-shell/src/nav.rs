@@ -3,13 +3,11 @@
 //! pages fetched through `px-net` (see [`crate::web`]).
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 
-use px_net::browse::Source;
 use px_ui::address::UrlDisplay;
+use px_websec::reference::{drive_path, file_url, percent_decode};
 
-use crate::page::{Resources, drive_path, file_url, percent_decode};
-use crate::web::Net;
+use crate::arrive::Arrived;
 
 /// Pages compiled into the binary.
 pub const BUILTIN: &[(&str, &str)] = &[
@@ -27,41 +25,6 @@ pub enum Location {
     About(String),
     /// An absolute `http(s)` URL, fetched through `px-net`.
     Web(String),
-}
-
-/// What loading a location produced. A failure is a page too (the error page),
-/// so a tab always has something to show.
-#[derive(Clone)]
-pub struct Loaded {
-    pub source: String,
-    /// Where relative stylesheets come from (a file, or a fetched set).
-    pub res: Resources,
-    pub failed: bool,
-    /// For a web page: the URL after redirects, which becomes the tab's address.
-    pub final_url: Option<String>,
-    /// For a web page: what its links and forms go out with.
-    pub from: Option<Arc<Source>>,
-    /// Its site asked for it not to be kept.
-    pub no_store: bool,
-    /// It is the answer to the form that was sent, so asking for it again is sending the
-    /// form again.
-    pub posted: bool,
-}
-
-impl Loaded {
-    /// A page of ours, with nothing to fetch.
-    #[must_use]
-    pub fn plain(source: String) -> Loaded {
-        Loaded {
-            source,
-            res: Resources::default(),
-            failed: false,
-            final_url: None,
-            from: None,
-            no_store: false,
-            posted: false,
-        }
-    }
 }
 
 /// Somewhere to go: a location, and the fragment in it to scroll to. The fragment
@@ -348,38 +311,26 @@ impl Location {
         }
     }
 
-    pub fn load(&self, net: &Net) -> Loaded {
-        let result = match self {
-            Location::About(n) => BUILTIN
-                .iter()
-                .find(|(name, _)| name == n)
-                .map(|(_, src)| ((*src).to_string(), None))
-                .ok_or_else(|| format!("there is no built-in page called about:{n}")),
-            Location::File(p) => read_file(p).map(|s| (s, Some(p.clone()))),
-            Location::Web(u) => return net.load(u),
-        };
-        match result {
-            Ok((source, file)) => {
-                let mut res = Resources {
-                    file,
-                    ..Resources::default()
-                };
-                crate::images::load_local(&source, &mut res);
-                crate::fonts::load_local(&source, &mut res);
-                Loaded {
-                    res,
-                    ..Loaded::plain(source)
-                }
-            }
-            Err(msg) => Loaded {
-                failed: true,
-                ..Loaded::plain(error_page(&msg))
+    /// The page itself, if that is on this computer; `None` for one that is not.
+    #[must_use]
+    pub fn open(&self) -> Option<Arrived> {
+        Some(match self {
+            Location::Web(_) => return None,
+            Location::About(n) => match BUILTIN.iter().find(|(name, _)| name == n) {
+                Some((_, source)) => Arrived::own(source),
+                None => Arrived::failed(&error_page(&format!(
+                    "there is no built-in page called about:{n}"
+                ))),
             },
-        }
+            Location::File(p) => match read_file(p) {
+                Ok(body) => Arrived::file(p, body),
+                Err(why) => Arrived::failed(&error_page(&why)),
+            },
+        })
     }
 }
 
-fn read_file(p: &Path) -> Result<String, String> {
+fn read_file(p: &Path) -> Result<Vec<u8>, String> {
     let meta = std::fs::metadata(p).map_err(|e| format!("cannot open {}: {e}", p.display()))?;
     if !meta.is_file() {
         return Err(format!("{} is not a file", p.display()));
@@ -387,8 +338,7 @@ fn read_file(p: &Path) -> Result<String, String> {
     if meta.len() > MAX_FILE {
         return Err(format!("{} is too large", p.display()));
     }
-    let bytes = std::fs::read(p).map_err(|e| format!("cannot read {}: {e}", p.display()))?;
-    Ok(String::from_utf8_lossy(&bytes).into_owned())
+    std::fs::read(p).map_err(|e| format!("cannot read {}: {e}", p.display()))
 }
 
 /// `scheme:` at the start (two or more letters, so a Windows drive letter is a
@@ -599,17 +549,18 @@ mod tests {
 
     #[test]
     fn failures_are_pages() {
-        let l = Location::About("nope".into()).load(&Net::default());
+        let l = Location::About("nope".into()).open().unwrap();
         assert!(l.failed);
-        assert!(l.source.contains("no built-in page"));
-        let l = Location::File("/nonexistent/x.html".into()).load(&Net::default());
+        let said = String::from_utf8(l.body).unwrap();
+        assert!(said.contains("no built-in page"));
+        let l = Location::File("/nonexistent/x.html".into()).open().unwrap();
         assert!(l.failed);
     }
 
     #[test]
     fn every_builtin_loads() {
         for (n, _) in BUILTIN {
-            assert!(!Location::About((*n).into()).load(&Net::default()).failed);
+            assert!(!Location::About((*n).into()).open().unwrap().failed);
         }
     }
 }

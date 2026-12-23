@@ -4,7 +4,9 @@
 //! What pages take for granted: how elements look before they say anything, sections
 //! that fold, and characters the first font does not have.
 
-use px_shell::page::{Laid, Resources, layout};
+use px_page::Local;
+use px_page::page::{Laid, Resources, layout};
+use px_shell::web::Net;
 use px_shell::{Shell, Target};
 use px_ui::PlatformConfig;
 use px_ui::geom::{Rect, Size};
@@ -58,6 +60,8 @@ fn open(name: &str, fragment: &str, body: &str) -> Window {
         PlatformConfig::desktop(),
         Theme::Light,
         &[at],
+        Net::default(),
+        Box::new(Local::default()),
     );
     s.frame().unwrap();
     Window {

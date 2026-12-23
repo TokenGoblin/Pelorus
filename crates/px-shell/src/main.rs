@@ -10,7 +10,6 @@
 //! ```text
 //! --light            light theme
 //! --size WxH         initial window size (default 1000x680)
-//! --scroll N         start the first tab scrolled N px (for screenshots)
 //! --private          read no profile and keep nothing
 //! --profile DIR      keep the profile under DIR and not in the user's own place
 //! --exit-after-ms N  close after N milliseconds (tools and tests)
@@ -18,9 +17,11 @@
 
 use std::cell::RefCell;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use px_display::{WindowOptions, run};
+use px_shell::remote::{Remote, SystemFaces};
 use px_shell::web::Net;
 use px_shell::{Shell, Target};
 use px_ui::input::Event;
@@ -30,7 +31,6 @@ use px_ui::theme::Theme;
 struct Args {
     light: bool,
     size: (u32, u32),
-    scroll: i32,
     stop: Option<Instant>,
     private: bool,
     profile: Option<PathBuf>,
@@ -41,7 +41,6 @@ fn parse_args(argv: &[String]) -> Result<Args, String> {
     let mut a = Args {
         light: false,
         size: (1000, 680),
-        scroll: 0,
         stop: None,
         private: false,
         profile: None,
@@ -66,7 +65,6 @@ fn parse_args(argv: &[String]) -> Result<Args, String> {
                     h.parse().map_err(|_| "bad height")?,
                 );
             }
-            "--scroll" => a.scroll = value("--scroll")?.parse().map_err(|_| "bad --scroll")?,
             "--exit-after-ms" => {
                 let ms: u64 = value("--exit-after-ms")?
                     .parse()
@@ -121,8 +119,8 @@ fn real_main(args: Args) -> Result<(), String> {
     };
     let net = net.with_downloads(px_store::downloads::default_folder());
     let (size, config) = (window.size(), window.config());
-    let mut shell = Shell::with_net(size, config, theme, &args.pages, net);
-    shell.set_scroll(args.scroll);
+    let pages = Box::new(Remote::new(Arc::new(SystemFaces)));
+    let shell = Shell::new(size, config, theme, &args.pages, net, pages);
     let shell = RefCell::new(shell);
     let ended = run(
         &mut window,

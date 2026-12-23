@@ -53,6 +53,7 @@ pub mod frames;
 pub mod gpu;
 pub mod gpu_fonts;
 pub mod message;
+pub mod page;
 pub mod script;
 
 pub use message::{FrameHost, FrameId, Request, Response};
@@ -91,6 +92,9 @@ const SCRATCH_RETAIN_BYTES: usize = 64 * 1024;
 pub trait Message: Serialize + DeserializeOwned {
     /// Distinguishes this direction on the wire.
     const TAG: u8;
+    /// Hard ceiling on one encoded message of this type, tag included: how much the
+    /// receiver may be made to hold for it.
+    const MAX_BYTES: usize = MAX_MESSAGE_BYTES;
 }
 
 impl Message for Request {
@@ -107,7 +111,7 @@ pub enum IpcError {
     /// The peer closed the channel. Routine, not an error path to be surprised
     /// by: for the broker this is how a content process reports its own death.
     PeerClosed,
-    /// A length prefix exceeded [`MAX_MESSAGE_BYTES`].
+    /// A length prefix exceeded the message's [`Message::MAX_BYTES`].
     MessageTooLarge {
         /// What the peer claimed, for the log. Never used to size anything.
         claimed: u64,
@@ -126,10 +130,9 @@ impl std::fmt::Display for IpcError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::PeerClosed => write!(f, "peer closed the channel"),
-            Self::MessageTooLarge { claimed } => write!(
-                f,
-                "message length {claimed} exceeds the {MAX_MESSAGE_BYTES} byte limit"
-            ),
+            Self::MessageTooLarge { claimed } => {
+                write!(f, "message length {claimed} exceeds the limit")
+            }
             Self::Malformed => write!(f, "payload is not a valid message"),
             Self::Poisoned => write!(f, "channel is poisoned by an earlier error"),
             Self::Io(e) => write!(f, "transport error: {e}"),
@@ -198,7 +201,7 @@ impl<R: Read, W: Write> Channel<R, W> {
 
     /// Encode and send one message.
     ///
-    /// Refuses to send anything over [`MAX_MESSAGE_BYTES`] rather than
+    /// Refuses to send anything over [`Message::MAX_BYTES`] rather than
     /// producing a frame the peer is obliged to reject — and refuses *before*
     /// writing a byte, so a rejected send cannot desynchronise the stream.
     pub fn send<T: Message>(&mut self, message: &T) -> Result<(), IpcError> {
@@ -210,7 +213,7 @@ impl<R: Read, W: Write> Channel<R, W> {
         // The tag occupies one byte of the budget, so account for it here
         // rather than letting the framed size exceed the cap the peer enforces.
         let framed = payload.len().saturating_add(1);
-        if framed > MAX_MESSAGE_BYTES {
+        if framed > T::MAX_BYTES {
             return Err(IpcError::MessageTooLarge {
                 claimed: framed as u64,
             });
@@ -257,7 +260,7 @@ impl<R: Read, W: Write> Channel<R, W> {
 
         let claimed = u32::from_le_bytes(prefix);
         let length = claimed as usize;
-        if length > MAX_MESSAGE_BYTES {
+        if length > T::MAX_BYTES {
             // The payload is not consumed, so the stream is now misaligned at
             // an offset the attacker chose. Nothing after this is trustworthy.
             self.poisoned = true;

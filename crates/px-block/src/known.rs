@@ -1,0 +1,159 @@
+//! The rules that come with the browser, and what they and the reader's exceptions make
+//! of a request (ADR 058).
+
+use std::sync::{Arc, OnceLock};
+
+use px_websec::origin::{Origin, SiteResolver, Url};
+use px_websec::referrer::ReferrerPolicy;
+
+use crate::filter::{ResourceType, parse_list};
+use crate::matcher::{Matcher, Request, Verdict, check_request, is_third_party};
+use crate::params::{TrackingParams, strip_tracking_params};
+use crate::referrer::{ThirdPartyReferrer, tightened_policy};
+
+/// The list, as text.
+pub const TEXT: &str = include_str!("../lists/known.txt");
+
+/// What is kept from following the reader around.
+pub struct Known {
+    matcher: Matcher,
+    params: TrackingParams,
+}
+
+impl std::fmt::Debug for Known {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Known({} rules)", self.matcher.len())
+    }
+}
+
+impl Known {
+    /// The rules that come with the browser. They are read once.
+    #[must_use]
+    pub fn built_in() -> Arc<Known> {
+        static ALL: OnceLock<Arc<Known>> = OnceLock::new();
+        Arc::clone(ALL.get_or_init(|| {
+            Arc::new(Known {
+                matcher: Matcher::from_list("known", parse_list(TEXT)),
+                params: TrackingParams::default(),
+            })
+        }))
+    }
+
+    /// Whether a page of `page` is to do without what is at `url`.
+    #[must_use]
+    pub fn refuses(
+        &self,
+        page: &Origin,
+        url: &Url,
+        resource_type: ResourceType,
+        sites: &dyn SiteResolver,
+    ) -> bool {
+        let request = Request {
+            url,
+            source_origin: Some(page),
+            resource_type,
+            is_third_party: is_third_party(url, Some(page), sites),
+        };
+        matches!(
+            check_request(&self.matcher, &request),
+            Verdict::Block { .. }
+        )
+    }
+
+    /// `url` without what was put in it to follow whoever goes there, if anything was.
+    #[must_use]
+    pub fn unmarked(&self, url: &Url) -> Option<Url> {
+        strip_tracking_params(url, &self.params).map(|s| s.url)
+    }
+
+    /// The referrer policy for a request to `url`, which tells another site no more than
+    /// which site this is.
+    #[must_use]
+    pub fn referrer_policy(
+        &self,
+        page: &Origin,
+        url: &Url,
+        policy: ReferrerPolicy,
+        sites: &dyn SiteResolver,
+    ) -> ReferrerPolicy {
+        let other = is_third_party(url, Some(page), sites);
+        tightened_policy(policy, other, ThirdPartyReferrer::OriginOnly)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn site(h: &str) -> Option<String> {
+        let mut parts: Vec<&str> = h.rsplit('.').take(2).collect();
+        parts.reverse();
+        Some(parts.join("."))
+    }
+
+    fn url(s: &str) -> Url {
+        Url::parse(s).unwrap()
+    }
+
+    #[test]
+    fn every_line_of_the_list_is_a_rule_about_other_sites() {
+        let list = parse_list(TEXT);
+        let lines = TEXT
+            .lines()
+            .filter(|l| !l.is_empty() && !l.starts_with('!'));
+        let lines: Vec<&str> = lines.collect();
+        assert_eq!(list.rules.len(), lines.len());
+        assert!(list.rules.iter().all(|r| r.third_party == Some(true)));
+        let mut once = lines.clone();
+        once.sort_unstable();
+        once.dedup();
+        assert_eq!(once.len(), lines.len(), "a line is there twice");
+    }
+
+    #[test]
+    fn a_tracker_is_refused_to_others_and_not_to_itself() {
+        let known = Known::built_in();
+        let page = Origin::from_url(&url("https://news.test/"));
+        let refuses =
+            |page: &Origin, u: &str| known.refuses(page, &url(u), ResourceType::Image, &site);
+        assert!(refuses(&page, "https://stats.g.doubleclick.net/r?x=1"));
+        assert!(refuses(
+            &page,
+            "https://www.facebook.com/tr?id=1&ev=PageView"
+        ));
+        for fine in [
+            "https://news.test/a.png",
+            "https://notdoubleclick.net/a.png",
+            "https://www.facebook.com/photo.png",
+            "https://www.google.com/logo.png",
+        ] {
+            assert!(!refuses(&page, fine), "{fine}");
+        }
+        let own = Origin::from_url(&url("https://www.hotjar.com/"));
+        assert!(!refuses(&own, "https://static.hotjar.com/logo.png"));
+    }
+
+    #[test]
+    fn a_link_loses_its_mark_and_nothing_else() {
+        let known = Known::built_in();
+        let of = |u: &str| known.unmarked(&url(u)).map(|u| u.serialize(false));
+        assert_eq!(
+            of("https://a.test/x?id=7&fbclid=abc&utm_source=mail#top").as_deref(),
+            Some("https://a.test/x?id=7#top")
+        );
+        assert_eq!(of("https://a.test/x?id=7&source=mail"), None);
+    }
+
+    #[test]
+    fn another_site_is_told_no_more_than_where_from() {
+        let known = Known::built_in();
+        let page = Origin::from_url(&url("https://a.test/"));
+        let policy =
+            |u: &str| known.referrer_policy(&page, &url(u), ReferrerPolicy::UnsafeUrl, &site);
+        assert_eq!(policy("https://www.a.test/"), ReferrerPolicy::UnsafeUrl);
+        assert_eq!(
+            policy("https://b.test/"),
+            ReferrerPolicy::StrictOriginWhenCrossOrigin
+        );
+    }
+}

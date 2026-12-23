@@ -1,70 +1,19 @@
-//! Fonts: the bundled Noto Sans through `px-layout`'s registry, behind the
-//! chrome's `TextShaper` and the rasterizer's `GlyphSource`. The page and the
-//! chrome use one registry, so one `GlyphSource` serves both. Advances only (no
+//! Fonts of the window: the bundled Noto Sans through `px-layout`'s registry, behind the
+//! chrome's `TextShaper`, and the installed faces of this computer. Advances only (no
 //! shaping) for the chrome, like the px-ui render baselines.
 //!
-//! # Web fonts (ADR 050)
-//!
-//! A page's `@font-face` rules are read from its stylesheets ([`crate::page::font_plan`]),
-//! each `url()` source is fetched ([`load_web`] through `px-net`, [`load_local`]
-//! next to a local page's file), unwrapped and validated by `px-text` (TTF,
-//! WOFF, WOFF2), registered in `px-layout::fontset` and handed to layout as
-//! [`Resources::fonts`]. Limits: at most [`px_layout::fontset::MAX_FACE_RULES`]
-//! rules, [`px_net::browse::MAX_FONT_BYTES`] per file, [`PHASE_BUDGET`] for the
-//! whole phase.
-//!
-//! **First paint is never blocked indefinitely and the outcome is deterministic.**
-//! The page is laid out once, after the font phase, so `font-display` reduces to
-//! "is the font in hand by then": a font that has not arrived within
-//! [`PHASE_BUDGET`] (the 3 s block period of CSS Fonts 4) is dropped and text
-//! uses the next family in its `font-family` list; `font-display: optional` is
-//! stricter, a font that took longer than [`OPTIONAL_BUDGET`] (100 ms, its block
-//! period) is dropped too. Nothing is swapped in later, so no page ever relays
-//! out on a late font. A failed, refused (CSP `font-src`, mixed content, CORS),
-//! oversized or invalid font is the same as an absent one.
+//! The process that holds a page can open no file, so it asks for the installed faces it
+//! needs and gets them from this registry ([`crate::remote`]). A page's own fonts are
+//! read in that process and never come here.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::sync::Mutex;
 
-use px_css::font_face::{FontDisplay, FontFaceDecl, FontSource};
-use px_layout::fontset::build_page_fonts;
 use px_layout::fontset::{FaceStyle, GenericFace};
 use px_paint::FontId;
-use px_paint::glyph::{PathCmd, Pt};
-use px_paint::raster::GlyphSource;
 use px_text::sysfonts::{GenericFamily, SystemFace, SystemFonts};
-
-use crate::page::Resources;
 use px_ui::text::{AU_PER_PX, FontMetrics, Shaped, ShapedGlyph, TextShaper};
-
-/// Glyph outlines from the registry layout shaped with. Layout's `FontId`
-/// numbers are the display list's.
-pub struct LayoutFonts;
-
-impl GlyphSource for LayoutFonts {
-    fn units_per_em(&self, font: FontId) -> Option<u32> {
-        px_layout::text::font_of(px_text::FontId(font.0)).map(|f| u32::from(f.units_per_em()))
-    }
-
-    fn outline(&self, font: FontId, glyph: u32) -> Option<Vec<PathCmd>> {
-        let f = px_layout::text::font_of(px_text::FontId(font.0))?;
-        let o = f.outline(u16::try_from(glyph).ok()?).ok()?;
-        let p = |p: px_text::Pt| Pt { x: p.x, y: p.y };
-        Some(
-            o.commands
-                .iter()
-                .map(|c| match *c {
-                    px_text::PathCmd::MoveTo(a) => PathCmd::MoveTo(p(a)),
-                    px_text::PathCmd::LineTo(a) => PathCmd::LineTo(p(a)),
-                    px_text::PathCmd::QuadTo(a, b) => PathCmd::QuadTo(p(a), p(b)),
-                    px_text::PathCmd::Close => PathCmd::Close,
-                })
-                .collect(),
-        )
-    }
-}
 
 /// The chrome's text: Noto Sans from the shared registry.
 pub struct ChromeFont {
@@ -128,59 +77,6 @@ impl TextShaper for ChromeFont {
             descent: Self::scale(self.id, d, size_px),
         }
     }
-}
-
-/// How long the whole font phase of one page load may take.
-pub const PHASE_BUDGET: Duration = Duration::from_secs(3);
-
-/// How long a `font-display: optional` font may take to arrive and still be used.
-pub const OPTIONAL_BUDGET: Duration = Duration::from_millis(100);
-
-/// Fetch the fonts of a web page through `loader` and attach them to `res`.
-pub fn load_web(loader: &px_net::browse::Loader<'_>, source: &str, res: &mut Resources) {
-    let decls = crate::page::font_plan(source, res);
-    if decls.is_empty() {
-        return;
-    }
-    let start = Instant::now();
-    let mut fetch = |decl: &FontFaceDecl, src: &FontSource| -> Option<Vec<u8>> {
-        if start.elapsed() > PHASE_BUDGET {
-            return None;
-        }
-        let t = Instant::now();
-        let body = loader.font(&src.url).ok()?.body;
-        let late = start.elapsed() > PHASE_BUDGET
-            || (decl.display == FontDisplay::Optional && t.elapsed() > OPTIONAL_BUDGET);
-        (!late).then_some(body)
-    };
-    res.fonts = Arc::new(build_page_fonts(&decls, &mut fetch));
-}
-
-/// Read the fonts of a local page from next to its file (at or below its
-/// directory, see `Resources::key`) and attach them to `res`.
-pub fn load_local(source: &str, res: &mut Resources) {
-    let decls = crate::page::font_plan(source, res);
-    if decls.is_empty() {
-        return;
-    }
-    let fonts = {
-        let res: &Resources = res;
-        let mut fetch = |_: &FontFaceDecl, src: &FontSource| -> Option<Vec<u8>> {
-            let key = res.key(&src.url)?;
-            if px_net::data_url::is_data_url(&key) {
-                return px_net::data_url::decode(&key, px_net::browse::MAX_FONT_BYTES)
-                    .map(|d| d.body);
-            }
-            let path = std::path::Path::new(&key);
-            let meta = std::fs::metadata(path).ok()?;
-            if !meta.is_file() || meta.len() > px_net::browse::MAX_FONT_BYTES as u64 {
-                return None;
-            }
-            std::fs::read(path).ok()
-        };
-        build_page_fonts(&decls, &mut fetch)
-    };
-    res.fonts = Arc::new(fonts);
 }
 
 /// The largest system font file read for a generic family.

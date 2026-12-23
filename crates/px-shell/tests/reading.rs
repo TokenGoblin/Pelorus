@@ -5,7 +5,9 @@
 
 use std::path::PathBuf;
 
+use px_page::Local;
 use px_paint::raster::Canvas;
+use px_shell::web::Net;
 use px_shell::{Shell, Target};
 use px_ui::PlatformConfig;
 use px_ui::geom::{Point, Rect, Size};
@@ -65,6 +67,8 @@ fn open(name: &str, body: &str) -> Window {
         PlatformConfig::desktop(),
         Theme::Light,
         &[at],
+        Net::default(),
+        Box::new(Local::default()),
     );
     s.frame().unwrap();
     Window {
@@ -121,7 +125,7 @@ impl Window {
     }
 
     fn chosen(&self) -> String {
-        self.s.selected_text().unwrap_or_default()
+        self.s.selected_text().unwrap_or_default().to_string()
     }
 
     /// Which place the find bar shows, and of how many.

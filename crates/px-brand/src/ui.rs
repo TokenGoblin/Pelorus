@@ -13,6 +13,17 @@ pub const NEW_TAB_TITLE: &str = "New tab";
 /// Typographic ellipsis appended to a truncated title.
 pub const ELLIPSIS: &str = "\u{2026}";
 
+/// Said where a page was, when the process that held it is gone.
+pub const PAGE_LOST: &str = "This page stopped working, so it was closed. Reload to open it \
+     again.";
+/// Why no page can be shown at all.
+pub const NO_READER: &str = "Pages cannot be shown, because a part of the browser is missing. \
+     Installing it again brings that back.";
+pub const NO_SANDBOX: &str = "Pages are not opened, because this computer does not let them be \
+     kept away from your files.";
+pub const TOO_MANY_PAGES: &str = "Too many pages are open to show another. Closing a tab makes \
+     room.";
+
 /// The find bar and the overflow menu.
 pub const FIND: &str = "Find in page";
 /// What opens a folded section of a page that does not say itself.
@@ -50,15 +61,23 @@ pub const SETTINGS: &str = "Settings";
 pub const ON: &str = "On";
 pub const OFF: &str = "Off";
 pub const REMEMBER_SITES: &str = "Remember sites after closing";
-pub const REMEMBER_SITES_ABOUT: &str = "Sites you open can keep you signed in, across all of \
-     their own pages, and can tell that you have been there before. Their cookies are saved \
-     in a file on this computer, which is not encrypted yet. Turning this off deletes the \
-     file and signs you out.";
+pub const REMEMBER_SITES_ABOUT: &str = "Sites you open can keep you signed in after you \
+     close the window, and can tell that you have been there before. Their cookies are saved \
+     in a file on this computer, which is not encrypted yet. While this is off, sites forget \
+     you when you close the window. Turning it off deletes the file and signs you out now.";
 pub const KEEP_HISTORY: &str = "Keep history after closing";
 pub const KEEP_HISTORY_ABOUT: &str = "Pages you have been to can be found again from the \
      address bar next time. They are saved in a file on this computer, which is not \
      encrypted yet, so whoever can use your account here can read it. Turning this off \
      deletes the file and empties the list.";
+pub const BLOCK_TRACKERS: &str = "Block trackers and ads";
+pub const BLOCK_TRACKERS_ABOUT: &str = "What a page wants from companies known for following \
+     people from site to site is not loaded, and links lose the marks that say who sent you. \
+     Now and then a page misses something it needs. The menu can then allow one site \
+     everything until you close this window.";
+/// The same for one site, in the menu.
+pub const ALLOW_TRACKERS: &str = "Allow trackers on this site";
+pub const STOP_TRACKERS: &str = "Block trackers on this site";
 pub const SETTINGS_ELSEWHERE: &str = "Another window is open. Settings can be changed in the \
      one that was opened first.";
 pub const SETTINGS_PRIVATE: &str = "This window keeps nothing, so there is nothing to change.";

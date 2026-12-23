@@ -5,9 +5,11 @@
 
 use std::path::PathBuf;
 
-use px_shell::nav::Location;
-use px_shell::page::{self, Resources};
+use px_page::page::{self, Resources};
+#[cfg(feature = "testing")]
 use px_shell::web::Net;
+
+mod common;
 
 const RED: [u8; 4] = [255, 0, 0, 255];
 const BLUE: [u8; 4] = [0, 0, 255, 255];
@@ -58,14 +60,14 @@ fn a_local_page_shows_the_pictures_next_to_it() {
          <img src='missing.png' alt='hi'>",
     )
     .unwrap();
-    let loaded = Location::File(dir.join("p.html")).load(&Net::default());
+    let loaded = common::file(dir.join("p.html"));
     assert!(!loaded.failed);
     assert_eq!(
         loaded.res.images.len(),
         2,
         "a.png and sub/b.png; missing is skipped (got {:?}, planned {:?})",
         loaded.res.images.keys().collect::<Vec<_>>(),
-        px_shell::page::image_plan(&loaded.source, &loaded.res)
+        px_page::page::image_plan(&loaded.source, &loaded.res)
     );
     let cv = draw(&loaded.source, &loaded.res, 40, 40);
     // The img: 4x4 scaled to 8x8, red then blue columns of 4.
@@ -93,7 +95,7 @@ fn a_local_page_cannot_reach_outside_its_directory_or_the_web() {
          <img src='file:///etc/passwd'>",
     )
     .unwrap();
-    let loaded = Location::File(dir.join("pages/p.html")).load(&Net::default());
+    let loaded = common::file(dir.join("pages/p.html"));
     assert!(loaded.res.images.is_empty());
     std::fs::remove_dir_all(&dir).unwrap();
 }
@@ -119,7 +121,7 @@ fn a_local_page_imports_stylesheets_from_beside_it_and_nowhere_else() {
          <div class=a></div><div class=b></div>",
     )
     .unwrap();
-    let page = Location::File(dir.join("pages/p.html")).load(&Net::default());
+    let page = common::file(dir.join("pages/p.html"));
     let cv = draw(&page.source, &page.res, 40, 40);
     assert_eq!(cv.pixel(5, 5), Some(BLUE));
     assert_eq!(cv.pixel(5, 15), Some(WHITE), "outside the page's directory");
@@ -145,7 +147,7 @@ fn an_oversized_or_corrupt_local_file_is_skipped() {
         "<img src=huge.png alt=a><img src=junk.png alt=b><img src=text.png alt=c><img src=bomb.png alt=d>",
     )
     .unwrap();
-    let loaded = Location::File(dir.join("p.html")).load(&Net::default());
+    let loaded = common::file(dir.join("p.html"));
     assert!(loaded.res.images.is_empty());
     // And the page still lays out, with the alt texts.
     let laid = page::layout(&loaded.source, &loaded.res, 200, 100).unwrap();
@@ -158,15 +160,15 @@ fn only_a_bounded_number_of_images_is_requested() {
     let dir = temp_dir("many");
     std::fs::write(dir.join("a.png"), png_rb()).unwrap();
     let mut html = String::new();
-    for i in 0..(px_shell::images::MAX_IMAGES + 20) {
+    for i in 0..(px_page::images::MAX_IMAGES + 20) {
         // Distinct URLs for one file (a query string is ignored locally, so
         // use distinct files instead).
         std::fs::write(dir.join(format!("i{i}.png")), png_rb()).unwrap();
         html.push_str(&format!("<img src=i{i}.png>"));
     }
     std::fs::write(dir.join("p.html"), html).unwrap();
-    let loaded = Location::File(dir.join("p.html")).load(&Net::default());
-    assert_eq!(loaded.res.images.len(), px_shell::images::MAX_IMAGES);
+    let loaded = common::file(dir.join("p.html"));
+    assert_eq!(loaded.res.images.len(), px_page::images::MAX_IMAGES);
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
@@ -200,8 +202,9 @@ fn data_urls_draw_in_every_place_a_picture_can_be() {
          .s {{ background: url(\"{svg}\") }}</style>\
          <img src='{png}'><img srcset='{png} 1x, none.png 2x'><div class=p></div><div class=s></div>"
     );
-    let mut res = Resources::default();
-    px_shell::images::load_local(&source, &mut res);
+    let dir = temp_dir("inline");
+    std::fs::write(dir.join("p.html"), source).unwrap();
+    let common::Page { source, res, .. } = common::file(dir.join("p.html"));
     assert_eq!(
         res.images.len(),
         2,
@@ -218,16 +221,16 @@ fn data_urls_draw_in_every_place_a_picture_can_be() {
 
 #[test]
 fn inline_pictures_do_not_use_up_the_request_allowance() {
-    let mut w = px_shell::images::Wanted::default();
-    for i in 0..px_shell::images::MAX_INLINE_IMAGES + 5 {
+    let mut w = px_page::images::Wanted::default();
+    for i in 0..px_page::images::MAX_INLINE_IMAGES + 5 {
         w.add(format!("data:,{i}"));
     }
-    for i in 0..px_shell::images::MAX_IMAGES + 5 {
+    for i in 0..px_page::images::MAX_IMAGES + 5 {
         w.add(format!("https://a.test/{i}"));
     }
     let inline = w.keys.iter().filter(|k| k.starts_with("data:")).count();
-    assert_eq!(inline, px_shell::images::MAX_INLINE_IMAGES);
-    assert_eq!(w.keys.len() - inline, px_shell::images::MAX_IMAGES);
+    assert_eq!(inline, px_page::images::MAX_INLINE_IMAGES);
+    assert_eq!(w.keys.len() - inline, px_page::images::MAX_IMAGES);
 }
 
 // -- The web, from a local server (the `testing` feature's `connect_to`) -------
@@ -318,7 +321,7 @@ mod web {
                 b"<html>no</html>",
             ),
         ]);
-        let loaded = site(addr).load("http://site.test/p.html");
+        let loaded = common::web(site(addr), "http://site.test/p.html");
         assert!(!loaded.failed, "{}", loaded.source);
         assert_eq!(loaded.res.images.len(), 3, "pic, big (width 1024), bg");
         let seen = seen.lock().unwrap().clone();
@@ -356,7 +359,7 @@ mod web {
             route("/a.png", PNGH, &png_rb()),
             route("/b.png", PNGH, &png_rb()),
         ]);
-        let loaded = site(addr).load("http://site.test/p.html");
+        let loaded = common::web(site(addr), "http://site.test/p.html");
         assert!(!loaded.failed, "{}", loaded.source);
         assert!(loaded.res.images.is_empty());
         assert_eq!(seen.lock().unwrap().as_slice(), ["/p.html"]);
@@ -391,7 +394,7 @@ mod web {
                     b".b { height: 10px; background: blue }",
                 ),
             ]);
-            let loaded = site(addr).load("http://site.test/p.html");
+            let loaded = common::web(site(addr), "http://site.test/p.html");
             let seen = seen.lock().unwrap().clone();
             (loaded, seen)
         };
@@ -428,7 +431,7 @@ mod web {
                 route("/moved/s.css", "Content-Type: text/css\r\n", b"p{}"),
                 route("/moved/a.png", PNGH, &png_rb()),
             ]);
-            let loaded = site(addr).load("http://site.test/dir/p.html");
+            let loaded = common::web(site(addr), "http://site.test/dir/p.html");
             let seen = seen.lock().unwrap().clone();
             (loaded.res.base.unwrap(), seen)
         };
@@ -477,7 +480,7 @@ mod web {
                 let _ = s.write_all(body);
             }
         });
-        let loaded = site(addr).load("http://site.test/p.html");
+        let loaded = common::web(site(addr), "http://site.test/p.html");
         assert_eq!(loaded.res.images.len(), 1);
         let log = referers.lock().unwrap().clone();
         assert_eq!(log[0].1, None, "a navigation sends no referrer");

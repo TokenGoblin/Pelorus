@@ -45,6 +45,10 @@ const DISPLAY: &str = "px-display";
 /// interim browser binary (Phase 18 integration, one process); it is retired
 /// into `px-broker` by the Phase 19 process split.
 const DISPLAY_DEPENDENTS: [&str; 2] = ["px-broker", "px-shell"];
+/// What reads pages, and the only crate that may put it in a program (ADR 057). Tests may
+/// have it anywhere.
+const READER: &str = "px-page";
+const READER_DEPENDENT: &str = "px-content";
 /// Lines above an unsafe block in which its `SAFETY` comment must appear.
 const SAFETY_LOOKBACK: usize = 8;
 
@@ -531,12 +535,44 @@ fn check_display_dependents(g: &mut Gate, root: &Path) {
     }
 }
 
+/// Only the content process may link what reads pages (ADR 057).
+fn check_reader_dependents(g: &mut Gate, root: &Path) {
+    let mut bad = false;
+    for name in sorted_names(&root.join("crates"), true) {
+        if name == READER || name == READER_DEPENDENT {
+            continue;
+        }
+        let manifest = std::fs::read_to_string(root.join("crates").join(&name).join("Cargo.toml"))
+            .unwrap_or_default();
+        let mut in_tests = false;
+        let mut names_it = false;
+        for l in manifest.lines().map(str::trim_start) {
+            if l.starts_with('[') {
+                in_tests = l.contains("dev-dependencies");
+                names_it |= !in_tests && l.contains("dependencies.px-page]");
+            }
+            let key = l.split(['=', '.']).next().unwrap_or_default().trim();
+            names_it |= !in_tests && (key == READER || l.contains("package = \"px-page\""));
+        }
+        if names_it {
+            bad = true;
+            g.fail(format!(
+                "crates/{name}/Cargo.toml depends on {READER}; only {READER_DEPENDENT} may (ADR 057)"
+            ));
+        }
+    }
+    if !bad {
+        g.ok(format!("only {READER_DEPENDENT} links {READER}"));
+    }
+}
+
 pub fn run(g: &mut Gate, root: &Path, _args: &[String]) {
     if !check_headers(g, root) {
         return;
     }
     check_display_safety_comments(g, root);
     check_display_dependents(g, root);
+    check_reader_dependents(g, root);
     check_unsafe_code_waivers(g, root);
     check_panic_lint_waivers(g, root);
     check_css_counts(g, root);
@@ -791,6 +827,36 @@ mod tests {
                 "crates/px-net/Cargo.toml depends on px-display; only px-broker, px-shell may (ADR 044)"
             ]
         );
+    }
+
+    #[test]
+    fn only_the_content_process_may_link_what_reads_pages() {
+        let fx = Fixture::new("uh-reader-deps");
+        healthy(&fx);
+        let line = "px-page = { path = \"../px-page\" }\n";
+        fx.write("crates/px-page/src/lib.rs", FORBID);
+        for name in ["px-content", "px-shell", "px-broker", "px-ui"] {
+            fx.write(&format!("crates/{name}/src/lib.rs"), FORBID);
+        }
+        let as_test = format!("[dependencies]\n# {line}[dev-dependencies]\n{line}");
+        fx.write(
+            "crates/px-content/Cargo.toml",
+            &format!("[dependencies]\n{line}"),
+        )
+        .write("crates/px-shell/Cargo.toml", &as_test)
+        .write(
+            "crates/px-broker/Cargo.toml",
+            &format!("[dependencies]\n{line}"),
+        )
+        .write(
+            "crates/px-ui/Cargo.toml",
+            "[dependencies.px-page]\npath = \"x\"\n",
+        );
+        let g = run_on(&fx);
+        let says = |name: &str| {
+            format!("crates/{name}/Cargo.toml depends on px-page; only px-content may (ADR 057)")
+        };
+        assert_eq!(g.failures(), [says("px-broker"), says("px-ui")]);
     }
 
     #[test]

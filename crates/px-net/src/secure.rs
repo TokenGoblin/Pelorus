@@ -30,9 +30,11 @@
 //!  4  CSP         block-all-mixed-content                  (csp)
 //!  5  CSP         check_request on the destination's directive;
 //!                 report-only policies are recorded, never block
+//!    trackers    what is there to follow the reader is not asked for (ADR 058)
 //!  6  CORS        taint(): basic | cors | opaque, or deny  (cors)
 //!  7  CORS        classify(); preflight (cache keyed by partition) if needed
-//!  8  headers     Origin, Referer (referrer), Cookie (SameSite via
+//!  8  headers     Origin, Referer (referrer; to another site no more than the
+//!                 origin), Cookie (SameSite via
 //!                 cross_site_for_cookies)
 //!  9  transport   one request, never following a redirect
 //! ```
@@ -92,6 +94,9 @@ use crate::hsts::PreloadList;
 use crate::partition::{Origin as NetOrigin, PartitionKey};
 use crate::psl::PublicSuffixList;
 use crate::redirect::{Chain, RefusedRedirect};
+use px_block::filter::ResourceType;
+use px_block::known::Known;
+
 use crate::save::{Take, Taker};
 use crate::transport::{Cancel, Connections};
 
@@ -240,6 +245,24 @@ impl Destination {
         })
     }
 
+    /// What the rules about trackers call it.
+    fn block_type(self) -> ResourceType {
+        match self {
+            Self::Navigation => ResourceType::Document,
+            Self::Iframe | Self::Object | Self::Embed => ResourceType::Subdocument,
+            Self::Script | Self::Worker | Self::SharedWorker | Self::ServiceWorker => {
+                ResourceType::Script
+            }
+            Self::Style => ResourceType::Stylesheet,
+            Self::Image => ResourceType::Image,
+            Self::Font => ResourceType::Font,
+            Self::Fetch | Self::EventSource => ResourceType::XmlHttpRequest,
+            Self::Beacon => ResourceType::Ping,
+            Self::Audio | Self::Video | Self::Track => ResourceType::Media,
+            Self::Manifest | Self::Prefetch => ResourceType::Other,
+        }
+    }
+
     fn is_navigation(self) -> bool {
         matches!(self, Self::Navigation | Self::Iframe)
     }
@@ -386,6 +409,8 @@ pub enum ViolationKind {
     Redirect(RefusedRedirect),
     /// The response was not something the checks could evaluate.
     MalformedResponse,
+    /// It is there to follow the reader (ADR 058).
+    Tracker,
 }
 
 /// One refusal, or one report-only observation.
@@ -544,7 +569,16 @@ pub struct State {
     kept: Mutex<Kept>,
     saving: Mutex<()>,
     connections: Connections,
+    blocking: Mutex<Blocking>,
     started: Instant,
+}
+
+/// What pages are to do without, and which may have it all the same.
+#[derive(Debug, Default)]
+struct Blocking {
+    known: Option<Arc<Known>>,
+    /// Sites the reader lets have everything, for this session.
+    spared: BTreeSet<String>,
 }
 
 /// Where cookies are between sessions. `px-net` touches no file: whoever owns the
@@ -588,14 +622,42 @@ impl State {
             kept: Mutex::default(),
             saving: Mutex::default(),
             connections,
+            blocking: Mutex::default(),
             started: Instant::now(),
         }
     }
 
+    /// Have pages do without what `known` knows, or with `None` have everything.
+    pub fn set_blocking(&self, known: Option<Arc<Known>>) {
+        held(&self.blocking).known = known;
+    }
+
+    /// Let the pages of `site` have everything until the session ends, or no longer.
+    pub fn spare(&self, site: &str, everything: bool) {
+        let mut b = held(&self.blocking);
+        if everything {
+            b.spared.insert(site.to_string());
+        } else {
+            b.spared.remove(site);
+        }
+    }
+
+    /// Whether the pages of `site` may have everything.
+    #[must_use]
+    pub fn is_spared(&self, site: &str) -> bool {
+        held(&self.blocking).spared.contains(site)
+    }
+
+    /// The rules for the pages of `site`, if there are any.
+    fn rules_for(&self, site: &str) -> Option<Arc<Known>> {
+        let b = held(&self.blocking);
+        let known = b.known.as_ref()?;
+        (!b.spared.contains(site)).then(|| Arc::clone(known))
+    }
+
     /// Have cookies kept by `keep` from one session to the next, those that are here
-    /// already included, and shared among the origins of the site that set them
-    /// (ADR 054). With `None` it is as if neither had ever been so: nothing is kept from
-    /// here on and every cookie is forgotten now.
+    /// already included (ADR 054). With `None` nothing is kept from here on and every
+    /// cookie is forgotten now.
     pub fn set_keep(&self, psl: &PublicSuffixList, keep: Option<Arc<dyn Keep>>) {
         // Whoever is writing finishes first, and nobody begins until this is done.
         let _turn = held(&self.saving);
@@ -603,7 +665,6 @@ impl State {
         let mut kept = held(&self.kept);
         *kept = Kept::default();
         if keep.is_some() {
-            jar.share_by_site();
             for site in jar.sites() {
                 let home = NetOrigin::new("https", site, 443)
                     .and_then(|o| PartitionKey::new(psl, site, o));
@@ -708,6 +769,13 @@ enum HopResult {
     Denied,
     Redirect { to: WUrl, status: u16 },
     Final,
+}
+
+/// The site a host is of, by which the reader lets one have everything: what it is
+/// registered as, or for one that is not registered itself.
+pub(crate) fn site_of(psl: &PublicSuffixList, host: &str) -> String {
+    psl.registrable_domain(host)
+        .unwrap_or_else(|| host.to_string())
 }
 
 pub(crate) fn csp_origin_of(origin: &WOrigin) -> csp::Origin {
@@ -825,8 +893,9 @@ impl<'a> SecureFetcher<'a> {
         }
 
         let mut chain = Chain::new();
+        let from = (!ctx.by_user).then_some(&ctx.initiator);
         let mut state = HopState {
-            url: start,
+            url: self.unmarked(ctx, &method, from, start),
             method,
             headers: ctx.headers.clone(),
             body: ctx.body.clone(),
@@ -839,9 +908,50 @@ impl<'a> SecureFetcher<'a> {
             match self.hop(ctx, &mut state, &mut chain, &mut out) {
                 HopResult::Denied | HopResult::Final => return out,
                 HopResult::Redirect { to, status } => {
+                    let from = WOrigin::from_url(&state.url);
                     Self::advance(ctx, &mut state, to, status);
+                    let to = state.url.clone();
+                    state.url = self.unmarked(ctx, &state.method, Some(&from), to);
                 }
             }
+        }
+    }
+
+    /// The rules for what `page` asks for, if there are any.
+    fn rules(&self, page: &WOrigin) -> Option<Arc<Known>> {
+        let host = page.host()?.serialize();
+        self.state.rules_for(&site_of(self.psl, &host))
+    }
+
+    /// Where a navigation goes, without what was put in the address to follow the reader
+    /// from one site to the next. Within a site its links are its own affair, and so is
+    /// everything that a form sends.
+    fn unmarked(
+        &self,
+        ctx: &FetchContext,
+        method: &str,
+        from: Option<&WOrigin>,
+        url: WUrl,
+    ) -> WUrl {
+        if ctx.destination != Destination::Navigation || ctx.form || method != "GET" {
+            return url;
+        }
+        let to = WOrigin::from_url(&url);
+        if from.is_some_and(|f| wsorigin::schemelessly_same_site(f, &to, self.psl)) {
+            return url;
+        }
+        let rules = self.rules(&to);
+        rules.and_then(|r| r.unmarked(&url)).unwrap_or(url)
+    }
+
+    /// The referrer policy for a request to `url`.
+    fn referrer_policy(&self, ctx: &FetchContext, state: &HopState, url: &WUrl) -> ReferrerPolicy {
+        let policy = state.redirect_referrer_policy.unwrap_or_else(|| {
+            referrer::effective_policy(ctx.request_referrer_policy, ctx.document_referrer_policy)
+        });
+        match self.rules(&ctx.top_level) {
+            Some(r) => r.referrer_policy(&ctx.initiator, url, policy, self.psl),
+            None => policy,
         }
     }
 
@@ -987,6 +1097,20 @@ impl<'a> SecureFetcher<'a> {
             return blocked;
         }
 
+        // Trackers, wherever in a chain of redirects they are.
+        if ctx.destination != Destination::Navigation
+            && let Some(rules) = self.rules(&ctx.top_level)
+            && rules.refuses(&ctx.top_level, &url, ctx.destination.block_type(), self.psl)
+        {
+            out.deny(
+                "block::known",
+                ViolationKind::Tracker,
+                &url,
+                "it is there to follow the reader",
+            );
+            return HopResult::Denied;
+        }
+
         // Partition key for the (possibly upgraded) destination.
         let Some(dest_origin) = net_origin(&url) else {
             out.deny(
@@ -1064,9 +1188,7 @@ impl<'a> SecureFetcher<'a> {
             };
             wire.push((h.name.clone(), value));
         }
-        let policy = state.redirect_referrer_policy.unwrap_or_else(|| {
-            referrer::effective_policy(ctx.request_referrer_policy, ctx.document_referrer_policy)
-        });
+        let policy = self.referrer_policy(ctx, state, &url);
         if let Some(o) = cors::origin_header_value(&creq, taint, policy) {
             wire.push(("Origin".to_string(), o));
         }
@@ -1370,9 +1492,7 @@ impl<'a> SecureFetcher<'a> {
             ));
         }
         wire.push(("Origin".to_string(), pre.origin_header.clone()));
-        let policy = state.redirect_referrer_policy.unwrap_or_else(|| {
-            referrer::effective_policy(ctx.request_referrer_policy, ctx.document_referrer_policy)
-        });
+        let policy = self.referrer_policy(ctx, state, &creq.url);
         if let Some(r) = referrer::compute(Some(&ctx.document_url), policy, &creq.url) {
             wire.push(("Referer".to_string(), r));
         }

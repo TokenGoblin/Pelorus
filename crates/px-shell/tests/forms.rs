@@ -9,6 +9,8 @@ use std::net::TcpListener;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use px_page::Local;
+use px_page::forms::Filling;
 use px_paint::raster::Canvas;
 use px_shell::Shell;
 use px_shell::web::Net;
@@ -106,7 +108,7 @@ fn page(path: &str) -> (&'static str, &'static str) {
     }
 }
 
-fn site() -> (Shell, Mock, Seen) {
+fn site() -> (Shell, Mock, Seen, Local) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = listener.local_addr().unwrap();
     let seen: Seen = Arc::default();
@@ -163,25 +165,28 @@ fn site() -> (Shell, Mock, Seen) {
     });
     let mut net = Net::default();
     net.connect_to = Some(addr);
-    let shell = Shell::with_net(
+    let pages = Local::default();
+    let shell = Shell::new(
         Size::new(900, 600),
         PlatformConfig::desktop(),
         Theme::Light,
         &[],
         net,
+        Box::new(pages.clone()),
     );
-    (shell, Mock::default(), seen)
+    (shell, Mock::default(), seen, pages)
 }
 
 struct Window {
     s: Shell,
     w: Mock,
     seen: Seen,
+    pages: Local,
 }
 
 fn open(path: &str) -> Window {
-    let (s, w, seen) = site();
-    let mut me = Window { s, w, seen };
+    let (s, w, seen, pages) = site();
+    let mut me = Window { s, w, seen, pages };
     me.go(path);
     me
 }
@@ -237,8 +242,14 @@ impl Window {
             .handle(&mut self.w, Event::Key(KeyEvent::with(key, mods)));
     }
 
+    /// What has been filled in on the page.
+    fn filling<R>(&self, f: impl FnOnce(&Filling) -> R) -> R {
+        let page = self.s.page().unwrap();
+        self.pages.look(page, |v| f(v.filling().unwrap()))
+    }
+
     fn value(&self, name: &str) -> String {
-        let forms = self.s.filling().unwrap().forms();
+        let forms = self.filling(|f| f.forms().clone());
         forms
             .controls()
             .iter()
@@ -282,10 +293,10 @@ fn signing_in_with_the_pointer_and_the_keyboard() {
     // Sending it now says what is missing, and sends nothing.
     p.key(Key::Enter, "");
     p.s.frame().unwrap();
-    let note = p.s.filling().unwrap().note().unwrap().text.clone();
+    let note = p.filling(|f| f.note().unwrap().text.clone());
     assert_eq!((note.as_str(), p.asked()), ("Fill this in.", 1));
     p.write("s3cret");
-    assert!(p.s.filling().unwrap().note().is_none());
+    assert!(p.filling(|f| f.note().is_none()));
     // The words of a label tick its box.
     p.click(45, 100);
     p.click(60, 145);
@@ -366,7 +377,7 @@ fn text_is_selected_edited_and_composed() {
 #[test]
 fn a_menu_opens_and_closes_and_is_chosen_from() {
     let mut p = open("/many");
-    let menu = |p: &Window| p.s.filling().unwrap().has_menu();
+    let menu = |p: &Window| p.filling(Filling::has_menu);
     p.click(50, 25);
     assert!(menu(&p));
     // Rows start under the control: 3 px on, 6 of padding, 26 each.

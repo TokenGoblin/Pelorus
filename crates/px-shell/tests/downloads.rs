@@ -8,6 +8,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
+use px_page::Local;
 use px_paint::raster::Canvas;
 use px_shell::web::Net;
 use px_shell::{Shell, Target};
@@ -179,12 +180,13 @@ fn site(name: &str) -> Site {
     let _ = std::fs::remove_dir_all(&folder);
     let mut net = Net::default().with_downloads(Some(folder.clone()));
     net.connect_to = Some(addr);
-    let s = Shell::with_net(
+    let s = Shell::new(
         Size::new(900, 600),
         PlatformConfig::desktop(),
         Theme::Light,
         &[Target::web("http://site.test/a")],
         net,
+        Box::new(Local::default()),
     );
     let mut site = Site {
         s,

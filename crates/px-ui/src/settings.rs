@@ -29,6 +29,8 @@ pub enum Setting {
     RememberSites,
     /// Where the reader has been is kept when the window closes.
     KeepHistory,
+    /// Pages do without what is there to follow the reader.
+    BlockTrackers,
 }
 
 /// One switch.

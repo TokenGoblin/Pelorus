@@ -1,0 +1,190 @@
+//! What the reader does: whose it is, the window's or the page's, and what of it a page
+//! is told.
+
+use px_ipc::page::{Input, Key as WireKey, LongText, Mods, Pointer, ShortText, ToPage};
+use px_ui::geom::Point;
+use px_ui::input::{Button, Event, Key, KeyEvent, Modifiers, PointerKind, ZoomStep};
+use px_ui::platform::{PlatformWindow, pump};
+
+use super::Shell;
+use super::pages::{DocId, Errand, Grants};
+
+fn mods_of(m: Modifiers) -> Mods {
+    Mods {
+        shift: m.shift,
+        alt: m.alt,
+        ctrl: m.ctrl,
+        meta: m.meta,
+    }
+}
+
+fn key_of(k: Key) -> WireKey {
+    match k {
+        Key::Char(c) => WireKey::Char(c),
+        Key::Enter => WireKey::Enter,
+        Key::Escape => WireKey::Escape,
+        Key::Backspace => WireKey::Backspace,
+        Key::Delete => WireKey::Delete,
+        Key::Tab => WireKey::Tab,
+        Key::Left => WireKey::Left,
+        Key::Right => WireKey::Right,
+        Key::Up => WireKey::Up,
+        Key::Down => WireKey::Down,
+        Key::Home => WireKey::Home,
+        Key::End => WireKey::End,
+        Key::PageUp => WireKey::PageUp,
+        Key::PageDown => WireKey::PageDown,
+        Key::F(n) => WireKey::F(n),
+    }
+}
+
+impl Shell {
+    pub fn handle(&mut self, window: &mut dyn PlatformWindow, ev: Event) {
+        self.input(window, &ev);
+        self.turn();
+        self.run_errands(window);
+        self.tell_input_method(window);
+    }
+
+    fn input(&mut self, window: &mut dyn PlatformWindow, ev: &Event) {
+        // What was pressed in the page is let go in it, wherever the pointer is by then.
+        if let (Some(doc), Event::Pointer(p)) = (self.held, ev) {
+            match p.kind {
+                PointerKind::Move => {
+                    self.tell_pointer(doc, Pointer::Move, p.pos, p.mods);
+                    return;
+                }
+                PointerKind::Up(Button::Primary) => {
+                    self.held = None;
+                    self.words = None;
+                    self.grant(doc, |g| g.go = true);
+                    self.tell_pointer(doc, Pointer::Up, p.pos, p.mods);
+                    return;
+                }
+                _ => {}
+            }
+        }
+        let idle = matches!(ev, Event::Pointer(p)
+            if matches!(p.kind, PointerKind::Move | PointerKind::Leave));
+        if matches!(ev, Event::Key(_) | Event::Pointer(_)) && !idle && self.words.take().is_some() {
+            self.errands.push(Errand::Redraw);
+        }
+        if matches!(ev, Event::Key(_)) {
+            self.seed_find();
+        }
+        let (requests, is_page) = pump(window, &mut self.chrome, &self.font, ev.clone());
+        if !requests.is_empty() {
+            for r in requests {
+                self.request(r);
+            }
+            self.sync();
+        }
+        let Some(doc) = self.active_doc_id() else {
+            return;
+        };
+        if is_page {
+            self.page_input(doc, ev);
+        } else if matches!(ev, Event::Pointer(p) if matches!(p.kind, PointerKind::Down(_))) {
+            self.tell_input(doc, Input::Elsewhere);
+        }
+    }
+
+    fn grant(&mut self, doc: DocId, f: impl FnOnce(&mut Grants)) {
+        if let Some(d) = self.docs.get_mut(&doc) {
+            d.grants = Grants::default();
+            f(&mut d.grants);
+        }
+    }
+
+    fn tell_input(&mut self, doc: DocId, input: Input) {
+        let page = doc.page();
+        self.pages.tell(ToPage::Input { page, input });
+    }
+
+    fn tell_pointer(&mut self, doc: DocId, kind: Pointer, at: Point, mods: Modifiers) {
+        let v = self.view();
+        let at = (at.x - v.x, at.y - v.y);
+        self.tell_input(doc, Input::Pointer(kind, at, mods_of(mods)));
+    }
+
+    /// An event that is the page's.
+    fn page_input(&mut self, doc: DocId, ev: &Event) {
+        match ev {
+            Event::Key(k) => {
+                let k = *k;
+                self.allow_key(doc, k);
+                self.tell_input(doc, Input::Key(key_of(k.key), mods_of(k.mods)));
+            }
+            Event::Text(t) => {
+                // A space presses a button.
+                self.grant(doc, |g| g.go = true);
+                let text = LongText::truncated(t.clone());
+                self.tell_input(doc, Input::Text(text));
+            }
+            Event::Clipboard(t) => {
+                let asked = self.docs.get_mut(&doc);
+                if asked.is_some_and(|d| std::mem::take(&mut d.awaits_paste)) {
+                    let text = LongText::truncated(t.clone());
+                    self.tell_input(doc, Input::Paste(text));
+                }
+            }
+            Event::Preedit(p) => {
+                let text = p.as_ref().map(|p| ShortText::truncated(p.text.clone()));
+                self.tell_input(doc, Input::Compose(text));
+            }
+            Event::Wheel(w) => {
+                let v = self.view();
+                if w.mods.primary(self.chrome.config().primary) {
+                    if w.dy != 0 {
+                        self.change_zoom(if w.dy < 0 {
+                            ZoomStep::In
+                        } else {
+                            ZoomStep::Out
+                        });
+                    }
+                    return;
+                }
+                let at = (w.pos.x - v.x, w.pos.y - v.y);
+                self.tell_input(doc, Input::Wheel(at, (w.dx, w.dy), mods_of(w.mods)));
+            }
+            Event::Pointer(p) => {
+                let inside = p.kind != PointerKind::Leave && self.chrome.is_page_point(p.pos);
+                if !inside {
+                    if std::mem::take(&mut self.over) {
+                        self.tell_pointer(doc, Pointer::Leave, p.pos, p.mods);
+                        self.point_as_page();
+                    }
+                    return;
+                }
+                if !std::mem::replace(&mut self.over, true) {
+                    self.point_as_page();
+                }
+                match p.kind {
+                    PointerKind::Move => {
+                        self.tell_pointer(doc, Pointer::Move, p.pos, p.mods);
+                    }
+                    PointerKind::Down(Button::Primary) => {
+                        self.held = Some(doc);
+                        self.tell_pointer(doc, Pointer::Down, p.pos, p.mods);
+                    }
+                    _ => {}
+                }
+            }
+            Event::WindowFocus(_) | Event::Resize(_) | Event::Scale(_) => {}
+        }
+    }
+
+    /// What a key lets the page do.
+    fn allow_key(&mut self, doc: DocId, k: KeyEvent) {
+        let cmd = k.mods.primary(self.chrome.config().primary) && !k.mods.alt;
+        self.grant(doc, |g| match k.key {
+            Key::Enter | Key::Char(' ') => g.go = true,
+            Key::Char('c' | 'x') if cmd => g.copy = true,
+            Key::Char('v') if cmd => g.paste = true,
+            // Shift with Delete and Insert, and Control with Insert, are the old keys for
+            // it; the page's fields know only the first.
+            Key::Delete if k.mods.shift => g.copy = true,
+            _ => {}
+        });
+    }
+}

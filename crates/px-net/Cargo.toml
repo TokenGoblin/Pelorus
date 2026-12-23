@@ -6,6 +6,8 @@ rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
+# What is not fetched for a page: trackers (ADR 058). First-party and without I/O.
+px-block = { path = "../px-block", version = "0.0.0" }
 # ADR 016. rustls is named in build-spec §3; the crypto backend is not, and is
 # the decision that ADR records. `ring` rather than the default `aws-lc-rs`:
 # measured at 62 crates against 70, and aws-lc-rs additionally requires cmake

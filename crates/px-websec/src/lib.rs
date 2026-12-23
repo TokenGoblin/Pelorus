@@ -14,8 +14,10 @@
 pub mod coop;
 pub mod cors;
 pub mod csp;
+pub mod data_url;
 pub mod frame;
 pub mod mixed;
 pub mod origin;
+pub mod reference;
 pub mod referrer;
 pub mod sri;

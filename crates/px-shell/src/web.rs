@@ -1,72 +1,37 @@
 //! Loading an `http(s)` page for a tab, through `px-net`.
 //!
-//! The shell never opens a socket: [`Net::load`] asks `px_net::browse` for the
-//! navigation and then for each stylesheet the page links, and every one of
-//! those requests passes the checks wired into `px-net`'s secure fetch
-//! (partitioned state, HSTS, CSP, mixed content, CORS, referrer policy,
-//! redirect rules). Pictures (see [`crate::images`]) and web fonts (see
-//! [`crate::fonts`]) are fetched too. What the engine cannot use yet (scripts,
-//! frames) is never requested and never run. A failure of any kind becomes
-//! the built-in error page, in calm words.
+//! The shell never opens a socket: [`Net::serve`] asks `px_net::browse` for the
+//! navigation, hands over what answered, and then fetches what the page says it needs.
+//! Every one of those requests passes the checks wired into `px-net`'s secure fetch
+//! (partitioned state, HSTS, CSP, mixed content, CORS, referrer policy, redirect rules),
+//! with the facts of the document that the *network* answered with. The page's own
+//! process only says what it wants; it is believed about nothing. A failure of any kind
+//! becomes the built-in error page, in calm words.
 //!
-//! These calls block the thread they are made on; [`crate::loads`] gives each page
-//! one of its own. Stylesheets and pictures are fetched [`AT_ONCE`] at a time. The
-//! content/network process split is Phase 19.
+//! These calls block the thread they are made on; [`crate::loads`] gives each page one of
+//! its own. What a page needs is fetched [`AT_ONCE`] at a time.
 
-use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
-use px_css::import::import_urls;
-use px_net::browse::{Ask, Document, LoadError, WebSession};
+use px_ipc::page::{Need, NeedId, Shown};
+use px_net::browse::{Ask, LoadError, Loader, WebSession};
 use px_net::disposition::{Disposition, file_name};
 use px_net::save::Taker;
-use px_net::secure::Keep;
+use px_net::secure::{Destination, Keep};
 use px_net::transport::Cancel;
 use px_store::places::{Bookmarks, History};
 use px_store::profile::{Profile, ProfileError, Settings};
 
-use crate::decode::decode_html;
-use crate::images;
+use crate::arrive::Arrived;
 use crate::loads::{Step, Tell};
-use crate::nav::Loaded;
-use crate::page::{Resources, base_href, font_plan, image_plan, subresource_plan};
-use crate::saving::{Basket, Shown, shown_as, why_not};
+use crate::saving::{Basket, shown_as, why_not};
 
-/// The most stylesheets fetched for one page, imported ones included.
-const MAX_SHEETS: usize = 32;
-
-/// How many stylesheets or pictures of one page are fetched at the same time: what
-/// browsers have settled on per site over HTTP/1.1.
+/// How many of the things one page needs are fetched at the same time: what browsers
+/// have settled on per site over HTTP/1.1.
 pub const AT_ONCE: usize = 6;
-
-/// `work` over `items`, at most [`AT_ONCE`] at a time, answers in the order of the
-/// items.
-fn all_at_once<T: Send>(items: &[String], work: impl Fn(&str) -> T + Sync) -> Vec<T> {
-    let next = AtomicUsize::new(0);
-    let done: Vec<Mutex<Option<T>>> = items.iter().map(|_| Mutex::new(None)).collect();
-    let take = || {
-        loop {
-            let i = next.fetch_add(1, Ordering::Relaxed);
-            let (Some(item), Some(slot)) = (items.get(i), done.get(i)) else {
-                return;
-            };
-            let answer = work(item);
-            *slot.lock().unwrap_or_else(PoisonError::into_inner) = Some(answer);
-        }
-    };
-    std::thread::scope(|s| {
-        // This thread is one of them, so a single item starts no thread at all.
-        for _ in 1..items.len().min(AT_ONCE) {
-            s.spawn(take);
-        }
-        take();
-    });
-    done.into_iter()
-        .filter_map(|slot| slot.into_inner().unwrap_or_else(PoisonError::into_inner))
-        .collect()
-}
 
 /// The shell's handle on the network: the browsing session, begun on first use and
 /// shared by every load.
@@ -87,40 +52,52 @@ pub struct Net {
     pub connect_to: Option<std::net::SocketAddr>,
 }
 
-pub(crate) fn failed(url: &str, reason: &str) -> Loaded {
-    Loaded {
-        failed: true,
-        ..Loaded::plain(px_pages::error_page(url, reason))
-    }
+pub(crate) fn failed(url: &str, reason: &str) -> Arrived {
+    Arrived::failed(&px_pages::error_page(url, reason))
 }
 
-fn escape(s: &str) -> String {
-    s.replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-}
+/// What a page says it needs, as it says it. The other end is gone once it needs nothing
+/// more.
+pub type Wants = Receiver<(NeedId, Need)>;
 
 impl Net {
-    /// Fetch and prepare the page at `url`.
-    pub fn load(&self, url: &str) -> Loaded {
-        let quiet: Tell = Arc::new(|_| {});
-        match self.ask_in_steps(&Ask::for_url(url), &Cancel::default(), &quiet) {
-            Step::Page(page) | Step::Done(page) => page,
-            _ => failed(url, "This is not a page."),
+    /// Fetch what `ask` asks for, until `cancel` says to stop, and then what the page that
+    /// comes needs, for as long as it may need anything. What is not a page is saved, if
+    /// there is somewhere to.
+    pub fn serve(&self, ask: &Ask, cancel: &Cancel, tell: &Tell, wants: &Wants) {
+        let Ok(session) = self.session.get_or_init(|| self.begin()) else {
+            tell(Step::Page(failed(&ask.url, &LoadError::Setup.reason())));
+            return;
+        };
+        let mut loader = session.loader();
+        loader.stop_with(cancel.clone());
+        #[cfg(feature = "testing")]
+        if let Some(addr) = self.connect_to {
+            loader.connect_to(addr);
+        }
+        let step = self.navigate(&mut loader, ask, tell);
+        session.save_cookies();
+        let is_page = matches!(&step, Step::Page(a) if !a.failed);
+        tell(step);
+        if is_page {
+            answer_wants(&loader, tell, wants);
+            session.save_cookies();
         }
     }
 
-    /// Fetch and prepare what `ask` asks for, until `cancel` says to stop. A page that
-    /// has pictures or fonts is given to `tell` without them as soon as it can be read,
-    /// and returned with them. What is not a page is saved, if there is somewhere to.
-    pub fn ask_in_steps(&self, ask: &Ask, cancel: &Cancel, tell: &Tell) -> Step {
-        let url = ask.url.as_str();
-        let Ok(session) = self.session.get_or_init(|| self.begin()) else {
-            return Step::Done(failed(url, &LoadError::Setup.reason()));
-        };
-        let end = self.load_with(session, ask, cancel, tell);
-        session.save_cookies();
-        end
+    /// Fetch the page at `url` and nothing around it, for tests.
+    #[must_use]
+    pub fn load(&self, url: &str) -> Option<Arrived> {
+        let page: Arc<Mutex<Option<Arrived>>> = Arc::default();
+        let out = Arc::clone(&page);
+        let tell: Tell = Arc::new(move |step| {
+            if let Step::Page(a) = step {
+                *out.lock().unwrap_or_else(PoisonError::into_inner) = Some(a);
+            }
+        });
+        let (_, wants) = std::sync::mpsc::sync_channel(0);
+        self.serve(&Ask::for_url(url), &Cancel::default(), &tell, &wants);
+        page.lock().unwrap_or_else(PoisonError::into_inner).take()
     }
 
     /// Save files in `folder` from here on.
@@ -169,6 +146,35 @@ impl Net {
     pub fn set_keep_history(&self, on: bool) -> Result<(), &'static str> {
         let profile = self.profile().as_ref().map_err(|e| *e)?;
         profile.set_keep_history(on).map_err(|e| not_set(&e))
+    }
+
+    /// Have pages do without what is there to follow the reader, or have everything.
+    pub fn set_block_trackers(&self, on: bool) -> Result<(), &'static str> {
+        let profile = self.profile().as_ref().map_err(|e| *e)?;
+        let done = profile.set_block_trackers(on);
+        if let Some(Ok(s)) = self.session.get() {
+            s.set_blocking(profile.settings().block_trackers);
+        }
+        done.map_err(|e| not_set(&e))
+    }
+
+    /// Whether pages do without it, as far as the reader has said. A window with no
+    /// profile has the private side of everything.
+    pub fn blocks_trackers(&self) -> bool {
+        self.settings().map_or(true, |s| s.block_trackers)
+    }
+
+    /// Whether the site at `url` may have everything until the window closes.
+    pub fn is_spared(&self, url: &str) -> bool {
+        let session = self.session.get().and_then(|s| s.as_ref().ok());
+        session.is_some_and(|s| s.is_spared(url))
+    }
+
+    /// Let it, or no longer.
+    pub fn spare(&self, url: &str, everything: bool) {
+        if let Some(Ok(s)) = self.session.get() {
+            s.spare(url, everything);
+        }
     }
 
     /// The reader's bookmarks, or why there are none to be had here.
@@ -220,6 +226,7 @@ impl Net {
 
     fn begin(&self) -> Result<WebSession, ()> {
         let session = WebSession::new().map_err(|_| ())?;
+        session.set_blocking(self.blocks_trackers());
         // A profile that cannot be used, or that another window has, is no reason not
         // to open the page.
         if let Ok(p) = self.profile()
@@ -230,14 +237,8 @@ impl Net {
         Ok(session)
     }
 
-    fn load_with(&self, session: &WebSession, ask: &Ask, cancel: &Cancel, tell: &Tell) -> Step {
+    fn navigate(&self, loader: &mut Loader<'_>, ask: &Ask, tell: &Tell) -> Step {
         let url = ask.url.as_str();
-        let mut loader = session.loader();
-        loader.stop_with(cancel.clone());
-        #[cfg(feature = "testing")]
-        if let Some(addr) = self.connect_to {
-            loader.connect_to(addr);
-        }
         let begun = Arc::new(AtomicBool::new(false));
         let basket = self.downloads.as_deref().map(|folder| {
             let from_safe = ask.from.as_ref().is_some_and(|f| f.is_secure());
@@ -263,12 +264,11 @@ impl Net {
         }
         let doc = match doc {
             Ok(d) => d,
-            Err(e) => return Step::Done(failed(url, &e.reason())),
+            Err(e) => return Step::Page(failed(url, &e.reason())),
         };
-        let ct = doc.content_type.clone();
-        let Some(kind) = shown_as(ct.as_deref()) else {
-            let other = ct.unwrap_or_default();
-            return Step::Done(failed(
+        let Some(shown) = shown_as(doc.content_type.as_deref()) else {
+            let other = doc.content_type.unwrap_or_default();
+            return Step::Page(failed(
                 &doc.url,
                 &format!("This kind of content ({other}) cannot be shown."),
             ));
@@ -282,113 +282,79 @@ impl Net {
             } else {
                 "The site sent an empty page.".to_string()
             };
-            return Step::Done(failed(&doc.url, &reason));
+            return Step::Page(failed(&doc.url, &reason));
         }
-        let source = match kind {
-            Shown::Page => decode_html(&doc.body, ct.as_deref()),
-            Shown::Text => format!(
-                "<!doctype html><title>{}</title><body><pre>{}</pre>",
-                escape(&last_name(&doc.url)),
-                escape(&decode_html(&doc.body, ct.as_deref()))
-            ),
-            Shown::Picture => return Step::Done(picture_page(doc)),
+        // A file in a tab is called by the last part of its address.
+        let name = match shown {
+            Shown::Page => String::new(),
+            Shown::Text | Shown::Picture => file_name(&Disposition::default(), &doc.url, None),
         };
+        Step::Page(Arrived::web(doc, shown, &name))
+    }
+}
 
-        let (links, styles) = subresource_plan(&source);
-        let mut res = Resources {
-            base: base_href(&source)
-                .and_then(|h| loader.document_base(&h))
-                .or_else(|| Some(doc.url.clone())),
-            fetched: HashMap::new(),
-            blocked_inline: HashSet::new(),
-            file: None,
-            images: HashMap::new(),
-            vectors: HashMap::new(),
-            fonts: Default::default(),
-        };
-        // The page's own sheets, then what they import, and so on down, a level at a
-        // time.
-        let mut wave: Vec<String> = links.iter().filter_map(|h| res.sheet_key(h)).collect();
-        for text in styles {
-            if loader.allows_inline_style(&text) {
-                wave.extend(import_urls(&text, &res.sheet_base(None)));
-            } else {
-                res.blocked_inline.insert(text);
-            }
+/// Fetch what a page needs as it asks, at most [`AT_ONCE`] at a time, until it needs
+/// nothing more.
+fn answer_wants(loader: &Loader<'_>, tell: &Tell, wants: &Wants) {
+    // Those that wait, and how many threads there are for them.
+    let todo: Mutex<(std::collections::VecDeque<(NeedId, Need)>, usize)> = Mutex::default();
+    let next = || {
+        let mut t = todo.lock().unwrap_or_else(PoisonError::into_inner);
+        let one = t.0.pop_front();
+        if one.is_none() {
+            t.1 -= 1;
         }
-        let mut asked: HashSet<String> = HashSet::new();
-        loop {
-            let left = MAX_SHEETS.saturating_sub(asked.len());
-            wave.retain(|url| asked.insert(url.clone()));
-            wave.truncate(left);
-            if wave.is_empty() {
-                break;
-            }
-            let bodies = all_at_once(&wave, |url| loader.stylesheet(url).ok());
-            let mut below = Vec::new();
-            for (url, body) in wave.into_iter().zip(bodies) {
-                // A stylesheet that cannot be fetched is skipped: the page still
-                // shows, without it.
-                let Some(css) = body.map(|b| decode_html(&b, None)) else {
-                    continue;
-                };
-                // A server that answers a stylesheet request with a page is not
-                // sending a stylesheet.
-                if !css.trim_start().starts_with('<') {
-                    below.extend(import_urls(&css, &url));
-                    res.fetched.insert(url, css);
+        one
+    };
+    let work = || {
+        while let Some((need, what)) = next() {
+            let bytes = match answer(loader, &what) {
+                Ok(bytes) => Some(bytes),
+                Err(LoadError::Tracker) => {
+                    tell(Step::Tracker);
+                    None
                 }
-            }
-            wave = below;
-        }
-
-        // The page can be read from here on. What follows only adds to it.
-        let pictures = image_plan(&source, &res);
-        let mut page = Loaded {
-            source,
-            res,
-            failed: false,
-            final_url: Some(doc.url),
-            from: Some(doc.source),
-            no_store: doc.no_store,
-            posted: doc.posted,
-        };
-        if !pictures.is_empty() || !font_plan(&page.source, &page.res).is_empty() {
-            tell(Step::Page(page.clone()));
-        }
-        let (source, res) = (&page.source, &mut page.res);
-
-        // Pictures: each is a `Destination::Image` fetch through the same secure
-        // path as the stylesheets (CSP `img-src`, mixed content, referrer
-        // policy). One that is refused, fails, is not a decodable picture or
-        // would push the page past its decoded-bytes budget is skipped, and
-        // layout shows the `alt` text.
-        let decoded = AtomicUsize::new(0);
-        let drawn = all_at_once(&pictures, |key| {
-            if decoded.load(Ordering::Relaxed) > images::MAX_TOTAL_BYTES {
-                return None;
-            }
-            let picture = images::decode_with_vector(&loader.image(key).ok()?.body)?;
-            decoded.fetch_add(picture.0.rgba.len(), Ordering::Relaxed);
-            Some(picture)
-        });
-        let mut total = 0usize;
-        for (key, picture) in pictures.into_iter().zip(drawn) {
-            let Some((img, vector)) = picture else {
-                continue;
+                Err(_) => None,
             };
-            total += img.rgba.len();
-            if total > images::MAX_TOTAL_BYTES {
-                break;
+            if let (Need::Base(_), Some(url)) = (&what, &bytes) {
+                tell(Step::Base(String::from_utf8_lossy(url).into_owned()));
             }
-            if let Some(v) = vector {
-                res.vectors.insert(key.clone(), v);
-            }
-            res.images.insert(key, img);
+            tell(Step::Got { need, bytes });
         }
-        // Web fonts: `@font-face` sources, CORS-mode fetches, bounded in time.
-        crate::fonts::load_web(&loader, source, res);
-        Step::Done(page)
+    };
+    std::thread::scope(|s| {
+        for want in wants {
+            let more = {
+                let mut t = todo.lock().unwrap_or_else(PoisonError::into_inner);
+                t.0.push_back(want);
+                let more = t.1 < AT_ONCE;
+                t.1 += usize::from(more);
+                more
+            };
+            if more {
+                s.spawn(work);
+            }
+        }
+    });
+}
+
+/// What the document of `loader` may have of what it asks for: the bytes, none for a yes,
+/// an error for a no. An address is fetched under the document's policy whatever the page's
+/// process thinks of it, and what comes back is what it was asked as, or nothing.
+fn answer(loader: &Loader<'_>, need: &Need) -> Result<Vec<u8>, LoadError> {
+    let yes = |allowed: bool| allowed.then(Vec::new).ok_or(LoadError::NoResponse);
+    match need {
+        Need::Sheet(url) => loader.stylesheet(url.as_str()),
+        Need::Picture(url) => Ok(loader.image(url.as_str())?.body),
+        Need::Font(url) => Ok(loader.font(url.as_str())?.body),
+        Need::InlineStyle(text) => yes(loader.allows_inline_style(text.as_str())),
+        Need::InlineSheets => yes(loader.allows_data_url(Destination::Style)),
+        Need::InlinePictures => yes(loader.allows_data_url(Destination::Image)),
+        Need::InlineFonts => yes(loader.allows_data_url(Destination::Font)),
+        Need::Base(href) => loader
+            .document_base(href.as_str())
+            .map(String::into_bytes)
+            .ok_or(LoadError::NoResponse),
     }
 }
 
@@ -407,42 +373,5 @@ fn no_bookmarks(why: &'static str) -> &'static str {
         px_brand::ui::SETTINGS_PRIVATE => px_brand::ui::BOOKMARKS_PRIVATE,
         px_brand::ui::SETTINGS_ELSEWHERE => px_brand::ui::BOOKMARKS_ELSEWHERE,
         _ => px_brand::ui::BOOKMARKS_UNREADABLE,
-    }
-}
-
-/// The last part of an address, which is what a file in a tab is called.
-fn last_name(url: &str) -> String {
-    file_name(&Disposition::default(), url, None)
-}
-
-/// A page with nothing on it but the picture that was asked for.
-fn picture_page(doc: Document) -> Loaded {
-    let Some((image, vector)) = images::decode_with_vector(&doc.body) else {
-        return failed(&doc.url, "This picture could not be read.");
-    };
-    let mut res = Resources {
-        base: Some(doc.url.clone()),
-        ..Resources::default()
-    };
-    if let Some(v) = vector {
-        res.vectors.insert(doc.url.clone(), v);
-    }
-    let (name, w, h) = (last_name(&doc.url), image.width, image.height);
-    res.images.insert(doc.url.clone(), image);
-    let source = format!(
-        "<!doctype html><title>{} ({w} \u{d7} {h})</title>\
-         <body style=\"margin: 0\"><img alt=\"\" style=\"display: block; max-width: 100%; \
-         margin: 0 auto\" src=\"{}\">",
-        escape(&name),
-        escape(&doc.url).replace('"', "&quot;"),
-    );
-    Loaded {
-        source,
-        res,
-        failed: false,
-        final_url: Some(doc.url),
-        from: Some(doc.source),
-        no_store: doc.no_store,
-        posted: doc.posted,
     }
 }

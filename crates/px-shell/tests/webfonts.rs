@@ -4,9 +4,11 @@
 
 use std::path::PathBuf;
 
-use px_shell::nav::Location;
-use px_shell::page::{self, Resources};
+use px_page::page::{self, Resources};
+#[cfg(feature = "testing")]
 use px_shell::web::Net;
+
+mod common;
 
 fn fixture(name: &str) -> Vec<u8> {
     let p = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/fonts");
@@ -56,7 +58,7 @@ fn a_local_page_uses_the_fonts_it_declares_and_measures_with_them() {
     let load = |family: &str, weight: &str| {
         let src = html(family, weight);
         std::fs::write(dir.join("p.html"), &src).unwrap();
-        let loaded = Location::File(dir.join("p.html")).load(&Net::default());
+        let loaded = common::file(dir.join("p.html"));
         assert!(!loaded.failed);
         link_width(&loaded.source, &loaded.res)
     };
@@ -82,7 +84,7 @@ fn a_local_page_cannot_reach_fonts_outside_its_directory_or_the_web() {
                @font-face{font-family:'Px T2';src:url(http://127.0.0.1:1/x.ttf)} \
                @font-face{font-family:'Px T3';src:url(file:///etc/passwd)}";
     std::fs::write(dir.join("pages/p.html"), page_with(css, "'Px T'")).unwrap();
-    let loaded = Location::File(dir.join("pages/p.html")).load(&Net::default());
+    let loaded = common::file(dir.join("pages/p.html"));
     assert!(loaded.res.fonts.faces.is_empty());
     std::fs::remove_dir_all(&dir).unwrap();
 }
@@ -117,7 +119,7 @@ fn hostile_font_files_are_skipped_and_the_page_still_lays_out() {
                @font-face{font-family:G;src:url(missing.ttf)}";
     let src = page_with(css, "A, B, C, D, E, F, G, 'Noto Sans'");
     std::fs::write(dir.join("p.html"), &src).unwrap();
-    let loaded = Location::File(dir.join("p.html")).load(&Net::default());
+    let loaded = common::file(dir.join("p.html"));
     assert!(!loaded.failed);
     assert!(
         loaded.res.fonts.faces.is_empty(),
@@ -146,7 +148,7 @@ fn only_a_bounded_number_of_font_rules_is_loaded() {
         css.push_str(&format!("@font-face{{font-family:F{i};src:url(f{i}.ttf)}}"));
     }
     std::fs::write(dir.join("p.html"), page_with(&css, "F0")).unwrap();
-    let loaded = Location::File(dir.join("p.html")).load(&Net::default());
+    let loaded = common::file(dir.join("p.html"));
     assert_eq!(
         loaded.res.fonts.faces.len(),
         px_layout::fontset::MAX_FACE_RULES
@@ -179,7 +181,7 @@ fn cff_fonts_and_collection_faces_are_used_by_a_page() {
         let css = format!("@font-face{{font-family:'Px C';src:url({file})}}");
         let src = page_with(&css, "'Px C'");
         std::fs::write(dir.join("p.html"), &src).unwrap();
-        let loaded = Location::File(dir.join("p.html")).load(&Net::default());
+        let loaded = common::file(dir.join("p.html"));
         assert!(!loaded.failed);
         assert_eq!(loaded.res.fonts.faces.len(), 1, "{file}");
         assert_eq!(link_width(&loaded.source, &loaded.res), want, "{file}");
@@ -449,7 +451,7 @@ mod web {
     const HTML: &str = "Content-Type: text/html\r\n";
     const FONT: &str = "Content-Type: font/woff2\r\n";
 
-    fn families(loaded: &px_shell::nav::Loaded) -> Vec<String> {
+    fn families(loaded: &common::Page) -> Vec<String> {
         loaded
             .res
             .fonts
@@ -478,7 +480,7 @@ mod web {
             ),
             route("/nocors.woff2", FONT, &woff2),
         ]);
-        let loaded = site(addr).load("http://site.test/p.html");
+        let loaded = common::web(site(addr), "http://site.test/p.html");
         assert!(!loaded.failed, "{}", loaded.source);
         assert_eq!(families(&loaded), ["same", "cors"]);
         let seen = seen.lock().unwrap().clone();
@@ -498,7 +500,7 @@ mod web {
             ),
             route("/f.woff2", FONT, &woff2),
         ]);
-        let loaded = site(addr).load("http://site.test/p.html");
+        let loaded = common::web(site(addr), "http://site.test/p.html");
         assert!(loaded.res.fonts.faces.is_empty());
         assert_eq!(seen.lock().unwrap().as_slice(), ["/p.html"]);
 
@@ -508,7 +510,7 @@ mod web {
             route("/p.html", HTML, page.as_bytes()),
             route("/f.woff2", FONT, &big),
         ]);
-        let loaded = site(addr).load("http://site.test/p.html");
+        let loaded = common::web(site(addr), "http://site.test/p.html");
         assert!(!loaded.failed);
         assert!(loaded.res.fonts.faces.is_empty());
     }
@@ -523,7 +525,7 @@ mod web {
             route("/p.html", HTML, page.as_bytes()),
             route("/b.woff2", FONT, &woff2),
         ]);
-        let loaded = site(addr).load("http://site.test/p.html");
+        let loaded = common::web(site(addr), "http://site.test/p.html");
         assert!(!loaded.failed, "{}", loaded.source);
         assert_eq!(families(&loaded), ["px b"]);
         assert_eq!(link_width(&loaded.source, &loaded.res), 4 * 14);

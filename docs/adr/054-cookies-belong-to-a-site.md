@@ -4,12 +4,14 @@
   The switch is the owner's: "should we make cookies a feature toggle or something",
   and "Give the user the choice". That it starts out off was proposed by the
   maintainers and follows the owner's rule in ADR 055.
-- **Date:** 2026-12-22
+  **Amended 2026-12-23 by the owner:** with the switch off, a site's own hosts share
+  cookies too, in memory, until the window closes. Asked "Which do you want when the
+  switch is off?", they chose "Share within a site" over "Keep them apart".
+- **Date:** 2026-12-22, amended 2026-12-23
 - **Phase:** 13 (storage), 19 (privacy)
-- **Invariants touched:** 2 (what a cookie's partition is), only with the switch on,
-  and then not between sites: what one top-level site stores is unreachable from every
-  other either way. With it off cookies are keyed by the letter of the invariant. No
-  new crate.
+- **Invariants touched:** 2, whose text now says that a cookie's partition is the
+  top-level site. Not between sites: what one top-level site stores is unreachable from
+  every other, whatever the switch says. No new crate.
 
 ## Context
 
@@ -36,18 +38,15 @@ must not see one jar. The inner half, for cookies, is a job the cookie's own `Do
 
 **Settings has a switch, "Remember sites after closing", and it is off.**
 
-Off, there is a jar per `(top-level site, origin)`, in memory, forgotten when the window
-closes. Nothing is written: a profile directory is not even made. The cost is the first
-two points above. A site that signs people in on one host and is used on another does not
-stay signed in, even while the window is open.
+Off, cookies are in memory and forgotten when the window closes. Nothing is written: a
+profile directory is not even made. The cost is signing in again in the next window.
 
-On, points 1 to 8 hold. Turning it on takes in what the window has; turning it off deletes
-the file and empties the jar, because what a site's hosts have shared no longer says which
-of them it came from. The switch says what it does in the same words whichever way it
-stands: that sites can keep the reader signed in and can tell that they have been there
-before, that a site's hosts share, that the file is not encrypted yet, and that turning it
-off deletes it. A window with no profile, and a second one beside the one that has it,
-show it off and say why it cannot be moved.
+On, points 4 and 6 hold as well. Turning it on takes in what the window has; turning it
+off deletes the file and empties the jar, because that is what forgetting means. The
+switch says what it does in the same words whichever way it stands: that sites can keep
+the reader signed in and can tell that they have been there before, that the file is not
+encrypted yet, and what is so while it is off. A window with no profile, and a second one
+beside the one that has it, show it off and say why it cannot be moved.
 
 What is not a matter of the switch is the outer half of the key. There is no setting that
 lets one site see another's cookies (build-spec, Appendix A).
@@ -83,9 +82,10 @@ lets one site see another's cookies (build-spec, Appendix A).
 
 ## Alternatives rejected
 
-**Off, but with a site's hosts sharing while the window is open.** Signing in would work
-in more places. It would also be a change to invariant 2 that nobody had turned on, so it
-is the owner's to ask for.
+**A jar per origin while the switch is off.** The letter of invariant 2 as it was, and
+what this ADR first decided. It hides a sign-in at one host of a site from its others,
+which are the same company, and makes the reader sign in again and again. The owner chose
+against it.
 
 **On from the start, as other browsers are.** It keeps a record of where someone has been
 that they did not ask for.
@@ -109,6 +109,6 @@ program running as this one.
 A cookie set under one top-level site sent under another. `net_cookie_*` and
 `tests/leak.rs` in `px-store` look for it, over the jar and over the file.
 
-A file, or one host's cookie at another, in a window where nobody moved the switch:
+A file, or a cookie in the next window, where nobody moved the switch:
 `nothing_is_written_until_the_reader_turns_it_on` and
-`until_it_is_turned_on_every_host_has_its_own_and_nothing_is_written`.
+`until_it_is_turned_on_nothing_outlives_the_window_and_nothing_is_written`.

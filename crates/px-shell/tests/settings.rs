@@ -5,6 +5,7 @@
 
 use std::path::{Path, PathBuf};
 
+use px_page::Local;
 use px_paint::raster::Canvas;
 use px_shell::Shell;
 use px_shell::web::Net;
@@ -14,7 +15,7 @@ use px_ui::input::{
     Button, CursorShape, Event, Key, KeyEvent, Modifiers, PointerEvent, PointerKind,
 };
 use px_ui::platform::{PlatformError, PlatformWindow};
-use px_ui::settings::SettingRow;
+use px_ui::settings::{Setting, SettingRow};
 use px_ui::theme::Theme;
 
 #[derive(Default)]
@@ -51,12 +52,13 @@ fn window(profile: Option<&Path>) -> (Shell, Mock) {
         Some(p) => Net::default().with_profile(p.to_path_buf()),
         None => Net::default(),
     };
-    let s = Shell::with_net(
+    let s = Shell::new(
         Size::new(900, 600),
         PlatformConfig::desktop(),
         Theme::Light,
         &[],
         net,
+        Box::new(Local::default()),
     );
     (s, Mock::default())
 }
@@ -93,7 +95,8 @@ fn remembering_sites_is_off_until_the_reader_turns_it_on() {
     let (mut s, mut w) = window(Some(&dir));
     key(&mut s, &mut w, Key::Char(','), true);
     let rows = s.chrome().settings().rows();
-    assert!(rows.iter().all(|r| !r.on), "every one is off");
+    let private = |r: &SettingRow| r.on == (r.setting == Setting::BlockTrackers);
+    assert!(rows.iter().all(private), "each on its private side");
     let off = row(&s);
     assert!(!off.on && off.enabled && off.trouble.is_none());
     // Looking at it writes nothing, and it says what it costs before it is touched.

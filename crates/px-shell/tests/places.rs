@@ -8,6 +8,7 @@ use std::net::{SocketAddr, TcpListener};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use px_page::Local;
 use px_paint::raster::Canvas;
 use px_shell::web::Net;
 use px_shell::{Shell, Target};
@@ -98,12 +99,13 @@ fn window(addr: SocketAddr, profile: Option<&Path>) -> Window {
         None => Net::default(),
     };
     net.connect_to = Some(addr);
-    let s = Shell::with_net(
+    let s = Shell::new(
         Size::new(900, 600),
         PlatformConfig::desktop(),
         Theme::Light,
         &[Target::web("http://site.test/one")],
         net,
+        Box::new(Local::default()),
     );
     let mut w = Window {
         s,

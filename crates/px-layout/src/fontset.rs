@@ -179,16 +179,38 @@ pub struct GenericFace {
     pub font: FontId,
 }
 
-fn system_generics() -> &'static RwLock<[Vec<GenericFace>; 6]> {
-    static G: std::sync::OnceLock<RwLock<[Vec<GenericFace>; 6]>> = std::sync::OnceLock::new();
+/// Where the faces of a family come from that nobody has asked for yet.
+pub type GenericSource = dyn Fn(GenericFamily) -> Vec<GenericFace> + Send + Sync;
+
+#[derive(Default)]
+struct Generics {
+    faces: [Vec<GenericFace>; 6],
+    /// Has whatever is not in `faces`, and which of the six it was asked for.
+    source: Option<Box<GenericSource>>,
+    asked: [bool; 6],
+}
+
+fn system_generics() -> &'static RwLock<Generics> {
+    static G: std::sync::OnceLock<RwLock<Generics>> = std::sync::OnceLock::new();
     G.get_or_init(RwLock::default)
+}
+
+/// Have the faces of a generic family brought by `source` when a page first uses it, for
+/// a process that has to ask another for them.
+pub fn set_system_source(source: Option<Box<GenericSource>>) {
+    if let Ok(mut g) = system_generics().write() {
+        *g = Generics {
+            source,
+            ..Generics::default()
+        };
+    }
 }
 
 /// Make `family` resolve to these faces for every page (the family found on this
 /// machine, chosen by the browser binary at startup). None at all removes it.
 pub fn set_system_family(family: GenericFamily, faces: Vec<GenericFace>) {
     if let Ok(mut g) = system_generics().write()
-        && let Some(slot) = g.get_mut(generic_index(family))
+        && let Some(slot) = g.faces.get_mut(generic_index(family))
     {
         *slot = faces;
     }
@@ -204,12 +226,40 @@ pub fn set_system_generic(family: GenericFamily, font: Option<FontId>) {
     set_system_family(family, faces.into_iter().collect());
 }
 
+/// The faces installed for `family`.
+#[must_use]
+pub fn system_faces(family: GenericFamily) -> Vec<GenericFace> {
+    let all = system_generics().read();
+    all.ok()
+        .and_then(|g| g.faces.get(generic_index(family)).cloned())
+        .unwrap_or_default()
+}
+
 /// The face installed for `family` that is nearest to a weight and a style, by the rules
 /// that choose among a page's own.
 #[must_use]
 pub fn system_generic(family: GenericFamily, weight: i32, style: FaceStyle) -> Option<FontId> {
-    let all = system_generics().read().ok()?;
-    all.get(generic_index(family))?
+    let i = generic_index(family);
+    let mut all = system_generics().read().ok()?;
+    if all.source.is_some() && all.asked.get(i) == Some(&false) {
+        drop(all);
+        let mut g = system_generics().write().ok()?;
+        let Generics {
+            faces,
+            source,
+            asked,
+        } = &mut *g;
+        if let (Some(slot), Some(source), Some(asked)) =
+            (faces.get_mut(i), source, asked.get_mut(i))
+            && !std::mem::replace(asked, true)
+        {
+            *slot = source(family);
+        }
+        drop(g);
+        all = system_generics().read().ok()?;
+    }
+    all.faces
+        .get(i)?
         .iter()
         .min_by_key(|f| {
             (

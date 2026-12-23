@@ -18,6 +18,7 @@
 //! - [`referrer`]: stricter referrer policy for third-party requests.
 //! - [`cname`]: CNAME-cloaking decision from a resolver-supplied chain.
 //! - [`isolation`]: which partition key a (blocked or allowed) request gets.
+//! - [`known`]: the rules that come with the browser, and what is asked of them.
 //! - [`stats`]: bounded blocking counters.
 //!
 //! # Dependencies
@@ -108,6 +109,7 @@ pub mod cname;
 pub mod filter;
 pub mod glob;
 pub mod isolation;
+pub mod known;
 pub mod matcher;
 pub mod params;
 pub mod referrer;

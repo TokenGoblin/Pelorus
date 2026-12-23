@@ -1,0 +1,111 @@
+#![forbid(unsafe_code)]
+
+//! A content process that somebody else has taken over, for tests: it shuts itself in
+//! like the real one, and then does what the page it is given says it should.
+
+use std::io::{BufReader, BufWriter, stdin, stdout};
+use std::process::ExitCode;
+
+use px_ipc::page::{FromPage, LongText, PageId, Raw, SendAs, ToPage, UrlText};
+use px_ipc::{Channel, FrameId, IpcError, Request, Response};
+
+fn main() -> ExitCode {
+    #[cfg(target_os = "linux")]
+    if px_sandbox::enter_content_profile().is_err() {
+        return ExitCode::FAILURE;
+    }
+    match run() {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(_) => ExitCode::FAILURE,
+    }
+}
+
+fn run() -> Result<(), IpcError> {
+    let mut c = Channel::new(BufReader::new(stdin()), BufWriter::new(stdout()));
+    let frame = FrameId::new(0, 0);
+    let payload = Vec::new();
+    for ask in [
+        Request::Ping,
+        Request::Echo { payload },
+        Request::FrameHost { frame },
+    ] {
+        c.send(&ask)?;
+        c.recv::<Response>()?;
+    }
+    let mut size = (1, 1);
+    loop {
+        match c.recv::<ToPage>()? {
+            ToPage::Show {
+                look: Some(look), ..
+            } => size = look.size,
+            ToPage::Body { page, bytes, last } => {
+                let trick = String::from_utf8_lossy(bytes.as_slice()).into_owned();
+                if last {
+                    act(&mut c, page, trick.trim(), size)?;
+                }
+            }
+            ToPage::Tick(n) => c.send(&FromPage::Tock(n))?,
+            _ => {}
+        }
+    }
+}
+
+fn act<R: std::io::Read, W: std::io::Write>(
+    c: &mut Channel<R, W>,
+    page: PageId,
+    trick: &str,
+    size: (u16, u16),
+) -> Result<(), IpcError> {
+    let url = |s: &str| UrlText::truncated(s.to_string());
+    match trick {
+        // A page of another process.
+        "impersonate" => c.send(&FromPage::Ready {
+            page: PageId(page.0.wrapping_add(1)),
+        }),
+        // Things that only the reader may set off.
+        "act" => {
+            c.send(&FromPage::Ready { page })?;
+            c.send(&FromPage::Copy {
+                page,
+                text: LongText::truncated("planted".to_string()),
+            })?;
+            c.send(&FromPage::Paste { page })?;
+            c.send(&FromPage::Follow {
+                page,
+                href: url("about:long"),
+            })?;
+            c.send(&FromPage::Submit {
+                page,
+                action: url("about:long"),
+                send: SendAs::Query(LongText::truncated("a=b".to_string())),
+            })?;
+            c.send(&FromPage::Whole { page, pictures: 0 })
+        }
+        // A picture that never ends, and rows from outside it.
+        "flood" => {
+            c.send(&FromPage::Ready { page })?;
+            c.send(&FromPage::Whole { page, pictures: 0 })?;
+            let row = usize::from(size.0) * 4;
+            for i in 0..400u32 {
+                c.send(&FromPage::Rows {
+                    page,
+                    y: u16::try_from(i * 200).unwrap_or(u16::MAX),
+                    pixels: Raw::new(vec![7; row * 200]).map_err(|_| IpcError::Malformed)?,
+                })?;
+            }
+            c.send(&FromPage::Drawn { page, size })
+        }
+        // Neither a message nor silence.
+        "garble" => {
+            use std::io::Write as _;
+            let mut out = stdout();
+            out.write_all(&[0xff; 64])?;
+            Ok(out.flush()?)
+        }
+        // Alive, and never done.
+        "hang" => loop {
+            std::thread::park();
+        },
+        _ => Err(IpcError::Malformed),
+    }
+}
