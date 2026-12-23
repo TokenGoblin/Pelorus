@@ -65,26 +65,21 @@ impl ByteCompiler<'_> {
                 self.compile_switch(switch, use_expr);
             }
             Statement::Return(ret) => {
+                let value = self.register_allocator.alloc();
                 if let Some(expr) = ret.target() {
+                    self.compile_expr(expr, &value);
                     if self.is_async_generator() {
-                        let value = self.register_allocator.alloc();
-                        self.compile_expr(expr, &value);
                         self.bytecode.emit_await(value.variable());
                         let resume_kind = self.register_allocator.alloc();
                         self.pop_into_register(&resume_kind);
                         self.pop_into_register(&value);
                         self.generator_next(&value, &resume_kind);
                         self.register_allocator.dealloc(resume_kind);
-                        self.push_from_register(&value);
-                        self.register_allocator.dealloc(value);
-                    } else {
-                        self.compile_expr_to_stack(expr);
                     }
                 } else {
-                    self.push_from_register(&CallFrame::undefined_register());
+                    self.bytecode.emit_store_undefined(value.variable());
                 }
-
-                self.r#return(true);
+                self.return_value(value);
             }
             Statement::Try(t) => self.compile_try(t, use_expr),
             Statement::Expression(expr) => {
@@ -102,12 +97,27 @@ impl ByteCompiler<'_> {
         }
     }
 
-    pub(crate) fn r#return(&mut self, return_value_on_stack: bool) {
+    /// Return a value from the function, once every `finally` on the way out has run.
+    pub(crate) fn return_value(&mut self, value: super::Register) {
+        let register = match self.return_value_register {
+            Some(register) => register,
+            None => {
+                let register = self.register_allocator.alloc_persistent().index();
+                self.return_value_register = Some(register);
+                register
+            }
+        };
+        self.bytecode.emit_move(register.into(), value.variable());
+        self.register_allocator.dealloc(value);
+        self.r#return(true);
+    }
+
+    pub(crate) fn r#return(&mut self, value_is_kept: bool) {
         let actions = self.return_jump_record_actions();
 
         JumpRecord::new(
             JumpRecordKind::Return {
-                return_value_on_stack,
+                value_is_kept,
             },
             actions,
         )
@@ -124,7 +134,7 @@ impl ByteCompiler<'_> {
                 && let Some((finally_throw_flag, finally_throw_index)) = info.finally_throw
             {
                 actions.push(JumpRecordAction::HandleFinally {
-                    index: info.jumps.len() as u32,
+                    index: i as u32,
                     finally_throw_flag,
                     finally_throw_index,
                 });

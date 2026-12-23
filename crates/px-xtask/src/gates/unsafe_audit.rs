@@ -275,6 +275,18 @@ pub fn compare(base: &Counts, cur: &Counts) -> (Vec<String>, Vec<String>) {
     (fails, notes)
 }
 
+/// The crates that we have a corrected copy of (ADR 070), under the names that `cargo vendor`
+/// would give them, so that a change of ours is measured against what was published.
+fn copies(root: &Path) -> Counts {
+    let dir = root.join("third_party");
+    let named = |(name, n): (String, u64)| {
+        let text = std::fs::read_to_string(dir.join(&name).join("Cargo.toml")).ok()?;
+        let version = text.lines().find_map(|l| l.strip_prefix("version = \""))?;
+        Some((format!("{name}-{}", version.trim_end_matches('"')), n))
+    };
+    audit_dir(&dir).into_iter().filter_map(named).collect()
+}
+
 /// `cargo vendor` the whole locked tree into a scratch directory and count it.
 fn vendor_and_count(root: &Path) -> Result<Counts, String> {
     let scratch = std::env::temp_dir().join(format!("px-unsafe-audit-{}", std::process::id()));
@@ -293,7 +305,11 @@ fn vendor_and_count(root: &Path) -> Result<Counts, String> {
         Some(root),
     );
     let out = match res {
-        Ok(_) => Ok(audit_dir(&crates)),
+        Ok(_) => {
+            let mut all = audit_dir(&crates);
+            all.extend(copies(root));
+            Ok(all)
+        }
         Err(e) => Err(format!("cargo vendor failed: {e}")),
     };
     let _ = std::fs::remove_dir_all(&scratch);

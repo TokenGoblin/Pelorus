@@ -693,6 +693,16 @@ impl PropertyMap {
         false
     }
 
+    /// Adds a data property that the map doesn't have yet.
+    pub(crate) fn append(&mut self, key: PropertyKey, value: JsValue, attributes: SlotAttributes) {
+        debug_assert!(!matches!(key, PropertyKey::Index(_)));
+        self.shape = self.shape.insert_property_transition(TransitionKey {
+            property_key: key,
+            attributes,
+        });
+        self.storage.push(value);
+    }
+
     /// Remove the property with the given key from the [`PropertyMap`].
     pub fn remove(&mut self, key: &PropertyKey) -> bool {
         if let PropertyKey::Index(index) = key {

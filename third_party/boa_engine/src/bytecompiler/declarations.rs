@@ -109,7 +109,7 @@ pub(crate) fn global_declaration_instantiation_context(
         };
 
         // i. For each String vn of the BoundNames of d, do
-        for name in bound_names(&declaration) {
+        for name in bound_names(declaration) {
             // 1. If declaredFunctionNames does not contain vn, then
             if !declared_function_names.contains(&name) {
                 // SKIP: a. Let vnDefinable be ? env.CanDeclareGlobalVar(vn).
@@ -451,7 +451,7 @@ impl ByteCompiler<'_> {
             };
 
             // i. For each String vn of the BoundNames of d, do
-            for name in bound_names(&declaration) {
+            for name in bound_names(declaration) {
                 // 1. If declaredFunctionNames does not contain vn, then
                 if !declared_function_names.contains(&name) {
                     // a. Let vnDefinable be ? env.CanDeclareGlobalVar(vn).
@@ -727,7 +727,7 @@ impl ByteCompiler<'_> {
             };
 
             // a.i. For each String vn of the BoundNames of d, do
-            for name in bound_names(&declaration) {
+            for name in bound_names(declaration) {
                 // 1. If declaredFunctionNames does not contain vn, then
                 if !declared_function_names.contains(&name) {
                     // a. If varEnv is a Global Environment Record, then
@@ -937,13 +937,13 @@ impl ByteCompiler<'_> {
             // a.i. Assert: d is either a FunctionDeclaration, a GeneratorDeclaration, an AsyncFunctionDeclaration, or an AsyncGeneratorDeclaration.
             // a.ii. Let fn be the sole element of the BoundNames of d.
             let (name, function) = match declaration {
-                VarScopedDeclaration::FunctionDeclaration(f) => (f.name(), FunctionSpec::from(f)),
-                VarScopedDeclaration::GeneratorDeclaration(f) => (f.name(), FunctionSpec::from(f)),
+                VarScopedDeclaration::FunctionDeclaration(f) => (f.name(), FunctionSpec::from(*f)),
+                VarScopedDeclaration::GeneratorDeclaration(f) => (f.name(), FunctionSpec::from(*f)),
                 VarScopedDeclaration::AsyncFunctionDeclaration(f) => {
-                    (f.name(), FunctionSpec::from(f))
+                    (f.name(), FunctionSpec::from(*f))
                 }
                 VarScopedDeclaration::AsyncGeneratorDeclaration(f) => {
-                    (f.name(), FunctionSpec::from(f))
+                    (f.name(), FunctionSpec::from(*f))
                 }
                 VarScopedDeclaration::VariableDeclaration(_) => continue,
             };
@@ -1086,13 +1086,13 @@ impl ByteCompiler<'_> {
         // 28. Else,
         #[allow(unused_variables, unused_mut)]
         let (mut instantiated_var_names, mut variable_scope) =
-            if let Some(scope) = scopes.parameters_scope() {
+            if let Some(body_scope) = scopes.parameters_scope() {
                 // a. NOTE: A separate Environment Record is needed to ensure that closures created by
                 //          expressions in the formal parameter list do not have
                 //          visibility of declarations in the function body.
                 // b. Let varEnv be NewDeclarativeEnvironment(env).
                 // c. Set the VariableEnvironment of calleeContext to varEnv.
-                drop(self.push_declarative_scope(Some(scope)));
+                drop(self.push_declarative_scope(Some(body_scope)));
 
                 let mut variable_scope = self.lexical_scope.clone();
 
@@ -1132,8 +1132,6 @@ impl ByteCompiler<'_> {
                         // 5. Perform ! varEnv.InitializeBinding(n, initialValue).
                         let index = self.insert_binding(binding);
 
-                        // TODO: What?
-                        self.bytecode.emit_store_undefined(value.variable());
                         self.emit_binding_access(BindingAccessOpcode::DefInitVar, &index, &value);
                         self.register_allocator.dealloc(value);
 

@@ -2,9 +2,12 @@ use boa_string::StaticJsStrings;
 
 use crate::{
     Context, JsResult, JsValue, js_string,
-    object::{internal_methods::InternalMethodPropertyContext, shape::slot::SlotAttributes},
+    object::internal_methods::InternalMethodPropertyContext,
     property::PropertyKey,
-    vm::opcode::{IndexOperand, Operation, RegisterOperand},
+    vm::{
+        inline_cache::{self, Chain, Hit, Walk},
+        opcode::{IndexOperand, Operation, RegisterOperand},
+    },
 };
 
 fn get_by_name<const LENGTH: bool>(
@@ -38,44 +41,49 @@ fn get_by_name<const LENGTH: bool>(
     let object = object.base_class(context)?;
 
     let ic = &context.vm.frame().code_block().ic[usize::from(index)];
-    let object_borrowed = object.borrow();
-    if let Some((shape, slot)) = ic.get(object_borrowed.shape()) {
-        let mut result = if slot.attributes.contains(SlotAttributes::PROTOTYPE) {
-            let prototype = shape.prototype().expect("prototype should have value");
-            let prototype = prototype.borrow();
-            prototype.properties().storage[slot.index as usize].clone()
-        } else {
-            object_borrowed.properties().storage[slot.index as usize].clone()
-        };
-
-        drop(object_borrowed);
-        if slot.attributes.has_get() && result.is_object() {
-            result =
-                result
-                    .as_object()
-                    .expect("should contain getter")
-                    .call(receiver, &[], context)?;
+    let hit = ic.get(object.borrow().shape());
+    let (slot, stored) = match hit {
+        Some(Hit::Own(slot)) => (slot, inline_cache::stored(&object, slot)),
+        Some(Hit::Prototype(holder, slot)) => (slot, inline_cache::stored(&holder, slot)),
+        // A proxy can have the shape of an empty object.
+        Some(Hit::Missing) if object.vtable().plain_names => {
+            context.vm.set_register(dst.into(), JsValue::undefined());
+            return Ok(());
         }
-        context.vm.set_register(dst.into(), result);
-        return Ok(());
-    }
+        _ => {
+            let key: PropertyKey = ic.name.clone().into();
+            let mut chain = ic.is_open().then(Chain::default);
+            let found = inline_cache::walk(&object, &key, chain.as_mut());
+            if let Some(chain) = chain {
+                ic.set(object.borrow().shape(), chain, &found);
+            }
+            match found {
+                Walk::Found { holder, slot, .. } => (
+                    slot,
+                    inline_cache::stored(holder.as_ref().unwrap_or(&object), slot),
+                ),
+                Walk::Missing => {
+                    context.vm.set_register(dst.into(), JsValue::undefined());
+                    return Ok(());
+                }
+                Walk::Exotic => {
+                    let context = &mut InternalMethodPropertyContext::new(context);
+                    let result = object.__get__(&key, receiver.clone(), context)?;
+                    context.vm.set_register(dst.into(), result);
+                    return Ok(());
+                }
+            }
+        }
+    };
 
-    drop(object_borrowed);
-
-    let key: PropertyKey = ic.name.clone().into();
-
-    let context = &mut InternalMethodPropertyContext::new(context);
-    let result = object.__get__(&key, receiver.clone(), context)?;
-
-    // Cache the property.
-    let slot = *context.slot();
-    if slot.is_cacheable() {
-        let ic = &context.vm.frame().code_block.ic[usize::from(index)];
-        let object_borrowed = object.borrow();
-        let shape = object_borrowed.shape();
-        ic.set(shape, slot);
-    }
-
+    let result = if slot.attributes.is_accessor_descriptor() {
+        match stored.as_object() {
+            Some(getter) if slot.attributes.has_get() => getter.call(receiver, &[], context)?,
+            _ => JsValue::undefined(),
+        }
+    } else {
+        stored
+    };
     context.vm.set_register(dst.into(), result);
     Ok(())
 }

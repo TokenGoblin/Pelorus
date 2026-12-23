@@ -1284,7 +1284,12 @@ impl JsObject {
 
         // 3. Let fields be the value of constructor.[[Fields]].
         // 4. For each element fieldRecord of fields, do
-        for field_record in constructor_function.get_fields() {
+        //
+        // The initializers are script, and may write to the constructor itself
+        // (`static n = 0; id = C.n++`), so it is not held while they run.
+        let fields = constructor_function.get_fields().to_vec();
+        drop(constructor_function);
+        for field_record in &fields {
             // a. Perform ? DefineField(O, fieldRecord).
             self.define_field(field_record, context)?;
         }

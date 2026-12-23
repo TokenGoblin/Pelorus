@@ -58,7 +58,7 @@ pub(crate) enum JumpRecordAction {
     /// and the `break` goes to the end of the loop, this is solved by having a jump table (See [`crate::vm::opcode::Opcode::JumpTable`])
     /// at the end of finally (It is constructed in [`ByteCompiler::pop_try_with_finally_control_info()`]).
     HandleFinally {
-        /// Jump table index.
+        /// [`JumpControlInfo`] index of the try statement.
         index: u32,
         /// Register for the flag that indicated if the finally block needs to re throw.
         finally_throw_flag: u32,
@@ -72,7 +72,9 @@ pub(crate) enum JumpRecordAction {
 pub(crate) enum JumpRecordKind {
     Break,
     Continue,
-    Return { return_value_on_stack: bool },
+    /// `value_is_kept` is whether the value is in the return value register, and not yet in
+    /// the accumulator.
+    Return { value_is_kept: bool },
 }
 
 /// This represents a local control flow handling. See [`JumpRecordKind`] for types.
@@ -119,7 +121,11 @@ impl JumpRecord {
                 } => {
                     // Note: +1 because 0 is reserved for the fallthrough entry of the
                     // jump table emitted in `pop_try_with_finally_control_info`.
-                    let index = value as i32 + 1;
+                    //
+                    // The record's place in that table is where the `Transfer` that
+                    // follows puts it. A record waiting in an inner try gets there
+                    // later than it was made, so it is counted now and not then.
+                    let index = compiler.jump_info[value as usize].jumps.len() as i32 + 1;
                     compiler
                         .bytecode
                         .emit_store_false(finally_throw_flag.into());
@@ -136,13 +142,10 @@ impl JumpRecord {
             JumpRecordKind::Break => compiler.patch_jump(self.label),
             JumpRecordKind::Continue => compiler.patch_jump_with_target(self.label, start_address),
             JumpRecordKind::Return {
-                return_value_on_stack,
+                value_is_kept,
             } => {
-                if return_value_on_stack {
-                    let value = compiler.register_allocator.alloc();
-                    compiler.pop_into_register(&value);
-                    compiler.bytecode.emit_set_accumulator(value.variable());
-                    compiler.register_allocator.dealloc(value);
+                if value_is_kept && let Some(register) = compiler.return_value_register {
+                    compiler.bytecode.emit_set_accumulator(register.into());
                 }
 
                 match (compiler.is_async(), compiler.is_generator()) {
@@ -408,9 +411,19 @@ impl ByteCompiler<'_> {
             start: start_address,
             end: Self::DUMMY_ADDRESS,
             environment_count,
+            is_statement: false,
         });
 
         handler_index
+    }
+
+    /// A handler for the statements of a `try`, where nothing is on the stack but the registers.
+    pub(crate) fn push_statement_handler(&mut self) -> u32 {
+        let index = self.push_handler();
+        if let Some(handler) = self.handlers.last_mut() {
+            handler.is_statement = true;
+        }
+        index
     }
 
     pub(crate) fn patch_handler(&mut self, handler_index: u32) {

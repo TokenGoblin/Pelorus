@@ -239,7 +239,9 @@ fn parse_callable_declaration<R: ReadChar, C: CallableDeclaration>(
     // It is a Syntax Error if FunctionBody Contains SuperProperty is true.
     // It is a Syntax Error if FormalParameters Contains SuperCall is true.
     // It is a Syntax Error if FunctionBody Contains SuperCall is true.
-    if contains(&body, ContainsSymbol::Super) || contains(&params, ContainsSymbol::Super) {
+    if cursor.super_seen()
+        && (contains(&body, ContainsSymbol::Super) || contains(&params, ContainsSymbol::Super))
+    {
         return Err(Error::lex(LexError::Syntax(
             "invalid super usage".into(),
             params_start_position,

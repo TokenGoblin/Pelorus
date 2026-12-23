@@ -523,6 +523,9 @@ pub struct ByteCompiler<'ctx> {
 
     pub(crate) local_binding_registers: FxHashMap<IdentifierReference, u32>,
 
+    /// Where the value of a `return` waits while `finally` blocks and iterators are done with.
+    pub(crate) return_value_register: Option<u32>,
+
     /// The current variable scope.
     pub(crate) variable_scope: Scope,
 
@@ -654,6 +657,7 @@ impl<'ctx> ByteCompiler<'ctx> {
             constants: ThinVec::default(),
             bindings: Vec::default(),
             local_binding_registers: FxHashMap::default(),
+            return_value_register: None,
             this_mode: ThisMode::Global,
             params: FormalParameterList::default(),
             parameter_scope: Scope::default(),
@@ -1351,7 +1355,7 @@ impl<'ctx> ByteCompiler<'ctx> {
                 });
             }
             None => {
-                self.compile_expr_operand(binary.lhs(), |compiler, lhs| {
+                self.compile_first_operand(binary.lhs(), binary.rhs(), |compiler, lhs| {
                     compiler.compile_expr_operand(binary.rhs(), |compiler, rhs| {
                         label_index = compiler.next_opcode_location();
                         emit_fn(&mut compiler.bytecode, Self::DUMMY_ADDRESS, lhs, rhs);
@@ -1823,6 +1827,28 @@ impl<'ctx> ByteCompiler<'ctx> {
         let op = reg.variable();
         inner_fn(self, op);
         self.register_allocator.dealloc(reg);
+    }
+
+    /// Compile an operand that is read before `after` is evaluated.
+    ///
+    /// A local has a register of its own, and what comes after can write to it
+    /// (`a - (a = b)`, `a + a++`). The operand is the value from before, so it is
+    /// copied unless what comes after plainly writes nothing.
+    pub(crate) fn compile_first_operand(
+        &mut self,
+        expr: &Expression,
+        after: &Expression,
+        inner_fn: impl FnOnce(&mut Self, RegisterOperand),
+    ) {
+        if matches!(expr, Expression::Identifier(_)) && !writes_no_local(after) {
+            let reg = self.register_allocator.alloc();
+            self.compile_expr(expr, &reg);
+            let op = reg.variable();
+            inner_fn(self, op);
+            self.register_allocator.dealloc(reg);
+        } else {
+            self.compile_expr_operand(expr, inner_fn);
+        }
     }
 
     /// Compile a property access expression, prepending `this` to the property value in the stack.
@@ -2803,5 +2829,37 @@ impl<'ctx> ByteCompiler<'ctx> {
         object: &Register,
     ) {
         self.compile_declaration_pattern_impl(pattern, def, object);
+    }
+}
+
+/// Whether evaluating `expr` plainly writes to no local binding.
+///
+/// Functions it calls write to none: a binding that a closure can reach is not local.
+fn writes_no_local(expr: &Expression) -> bool {
+    match expr {
+        Expression::This(_)
+        | Expression::Identifier(_)
+        | Expression::Literal(_)
+        | Expression::RegExpLiteral(_)
+        | Expression::FunctionExpression(_)
+        | Expression::ArrowFunction(_)
+        | Expression::NewTarget(_)
+        | Expression::ImportMeta(_) => true,
+        Expression::Parenthesized(inner) => writes_no_local(inner.expression()),
+        Expression::PropertyAccess(PropertyAccess::Simple(access)) => {
+            writes_no_local(access.target())
+                && match access.field() {
+                    PropertyAccessField::Const(_) => true,
+                    PropertyAccessField::Expr(field) => writes_no_local(field),
+                }
+        }
+        Expression::Binary(binary) => {
+            writes_no_local(binary.lhs()) && writes_no_local(binary.rhs())
+        }
+        Expression::Unary(unary) => writes_no_local(unary.target()),
+        Expression::Call(call) => {
+            writes_no_local(call.function()) && call.args().iter().all(writes_no_local)
+        }
+        _ => false,
     }
 }

@@ -216,7 +216,8 @@ cannot be interrupted at all. So three layers, each needed:
    per-request deadline as the backstop (already in `px-broker`). This is the
    layer that makes "survives `while(true){}`" a property of the process and not
    of the engine. A cooperative interrupt in Boa is the better fix and should be
-   proposed upstream; we do not fork Boa.
+   proposed upstream; we do not fork Boa. (Amended by ADR 070, 2026-12-23: we keep a
+   corrected copy of four of its crates.)
 3. **Memory.** Boa has no cap and allocation failure aborts the process. The
    real cap is Phase 17 (cgroup `memory.max`, job object), outside this phase's
    gate. Until it lands a memory bomb is limited only by the host machine; the

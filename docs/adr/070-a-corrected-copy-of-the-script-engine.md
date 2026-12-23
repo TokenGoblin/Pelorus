@@ -1,0 +1,89 @@
+# 070 — A corrected copy of the script engine
+
+- **Status:** accepted by the owner, 2026-12-23 ("Keep it"), as recommended. It amends ADR
+  040, which said that we do not fork Boa.
+- **Date:** 2026-12-23
+- **Phase:** 10 (script host), and daily driver (`docs/roadmap-to-daily-driver.md`)
+- **Invariants touched:** none. 6 (no JIT) stays as it is.
+- **Dependencies:** none that is new. Four crates that we had (`boa_ast`, `boa_engine`,
+  `boa_gc`, `boa_parser` 0.22.0) now come from `third_party/` and not from crates.io. The
+  other three crates of Boa are the published ones.
+
+## Context
+
+The scripts of ordinary pages run into mistakes of Boa 0.22.0. They were found with the
+libraries that shops are built with, and by running thousands of made-up programs through it
+and through another engine and comparing what came out. The worst of them:
+
+- `break` to a name around a loop, inside another loop, ended the process or the outer loop.
+- A function with a default parameter and a `var` of that name threw. Programs that were made
+  small are full of these.
+- A function in the expression of a `switch` made names inside the `switch` unusable.
+- `return` in a `try` gave another value when its `finally` caught an error of a function,
+  and about 100,000 caught errors ended the scripts of a page.
+- What a place in a program remembers of a property it read or wrote stayed the same after a
+  prototype changed. A setter that was gone brought the process down.
+- `a - (a = b)` read `a` after it was written.
+
+Such a page stands still, breaks or takes its process with it. 0.22.0 is the newest version.
+Nothing on our side of the engine can put these right.
+
+## Decision
+
+1. `third_party/` holds the four crates, and `[patch.crates-io]` in the workspace's manifest
+   has them used everywhere. The commit that added the folder has them as they were
+   published, so everything we changed is one `git diff` (`third_party/README.md`).
+2. What may be changed is what a page gets wrong or gets far too slowly. Everything that
+   changes what a program does has a test in `crates/px-script/tests/engine.rs`. What was
+   made faster: names in large scopes, `var` declarations, iterators of arrays, maps and
+   sets, chains of operators in the parser, what a place remembers of properties, and how
+   often the collector runs. No feature is added, and no `unsafe`.
+3. **Security updates.** Advisories go by the name and version of a published crate, and the
+   tools say nothing about a crate in a folder (tried with `cargo deny` and a crate that has
+   an advisory). So `third_party/published/` names the same crates as they were published,
+   in the same versions, and `cargo xtask supply-chain` asks for advisories and withdrawn
+   versions of those. It fails when a copy has a version that is not named there. A gate
+   that fails for this is mended first, before other work: take the version that has the
+   correction, or the correction alone when there is no such version yet.
+4. **A new version of Boa.** Put the four crates in as published, in a commit of their own.
+   Take the pin in `px-script`, `third_party/published` and the exemptions along. Run
+   `tests/engine.rs` and test262: what still fails is put in again, and the rest of our
+   changes is left out.
+5. **When the copy goes.** Its makers may put the same mistakes right. When everything in
+   `tests/engine.rs` passes with the published crates and pages are not slower for it, the
+   folder and the patch go, and we use theirs again. The test stays.
+
+The mistakes are not reported to the makers of Boa yet. That speaks for the owner in public,
+so it waits for the owner's word.
+
+## Alternatives rejected
+
+- **Leave it as it is.** Pages of shops, which come first, stand still or break until
+  somebody else has mended this.
+- **Rewrite what a page sends before it runs.** That is a second compiler, and it cannot put
+  the memory of properties or the lost return values right.
+- **Patch files that are applied when it is built.** Cargo has no such step. A script of ours
+  would run before every build, and what is built would be nowhere to be read.
+- **A repository of our own for the fork.** It would be one more place to trust, and an update
+  would take two steps in two places.
+
+## Consequences
+
+- The repository has 9 MB more of source that is not ours. It is not in the counts of
+  `cargo xtask count-lines` for our crates, and the rules for our crates (`forbid(unsafe_code)`,
+  no `unwrap`) do not go for it. The process that runs scripts is locked down as before.
+- Every new version of Boa costs work to merge. That is the price.
+- cargo-vet treats the copies like the published crates: nobody has audited them, and the
+  exemptions say so.
+- Left as it is, being rare: some uses of a name before its `let` do not throw, an assignment
+  to a function expression's own name in strict code does not throw, and recursion without
+  end cannot be caught.
+
+## Verification
+
+- `cargo test -p px-script --test engine`: every mistake above. With the published crates
+  these fail.
+- `cargo test -p px-script --test test262`: what the engine gets right of the selected tests
+  is the same with the copy as without.
+- `cargo xtask supply-chain`: advisories for the published versions, and the count of
+  `unsafe` in the copies against the baseline.

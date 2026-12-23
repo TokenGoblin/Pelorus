@@ -6,7 +6,9 @@ use crate::{
     context::intrinsics::Intrinsics,
     error::JsNativeError,
     js_string,
-    native_function::{CoroutineBranch, CoroutineState},
+    native_function::{
+        CoroutineBranch, CoroutineState, NativeFunctionObject, NativeFunctionPointer,
+    },
     object::JsObject,
     realm::Realm,
     symbol::JsSymbol,
@@ -49,7 +51,9 @@ macro_rules! if_abrupt_close_iterator {
 // Export macro to crate level
 pub(crate) use if_abrupt_close_iterator;
 
-use super::OrdinaryObject;
+use super::{
+    OrdinaryObject, array::ArrayIterator, map::MapIterator, set::SetIterator,
+};
 
 /// The built-in iterator prototypes.
 #[derive(Debug, Trace, Finalize)]
@@ -329,11 +333,6 @@ impl IteratorResult {
         }
     }
 
-    /// Gets the inner object of this `IteratorResult`.
-    pub(crate) const fn object(&self) -> &JsObject {
-        &self.object
-    }
-
     /// `IteratorComplete ( iterResult )`
     ///
     /// The abstract operation `IteratorComplete` takes argument `iterResult` (an `Object`) and
@@ -393,7 +392,63 @@ pub struct IteratorRecord {
     done: bool,
 
     /// The result of the last call to `next`.
-    last_result: IteratorResult,
+    last_result: Last,
+
+    /// What `next_method` does, where that is known.
+    known: Known,
+}
+
+/// What an [`IteratorRecord`] got last.
+#[derive(Clone, Debug, Finalize, Trace)]
+enum Last {
+    Nothing,
+    Result(IteratorResult),
+    /// What the `value` of the object would be that nobody asked for.
+    Value(JsValue),
+}
+
+/// The iterators whose next value can be had without calling anything, because their `next`
+/// is the one of the specification.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Finalize, Trace)]
+#[boa_gc(empty_trace)]
+enum Known {
+    /// Nobody has looked yet.
+    New,
+    Nothing,
+    Array,
+    Map,
+    Set,
+}
+
+impl Known {
+    fn of(iterator: &JsObject, next_method: &JsValue, context: &Context) -> Self {
+        let kind = if iterator.is::<ArrayIterator>() {
+            Self::Array
+        } else if iterator.is::<MapIterator>() {
+            Self::Map
+        } else if iterator.is::<SetIterator>() {
+            Self::Set
+        } else {
+            return Self::Nothing;
+        };
+        let expected: NativeFunctionPointer = match kind {
+            Self::Map => MapIterator::next,
+            Self::Set => SetIterator::next,
+            _ => ArrayIterator::next,
+        };
+        // Two addresses may be one function, which costs a call. One address is never two
+        // functions that do different things.
+        // What a method of another realm makes belongs there, so it is left to it.
+        let is_that = next_method.as_object().is_some_and(|f| {
+            f.downcast_ref::<NativeFunctionObject>().is_some_and(|f| {
+                f.realm.as_ref() == Some(context.realm())
+                    && f.f
+                        .pointer()
+                        .is_some_and(|p| std::ptr::fn_addr_eq(p, expected))
+            })
+        });
+        if is_that { kind } else { Self::Nothing }
+    }
 }
 
 impl IteratorRecord {
@@ -405,9 +460,8 @@ impl IteratorRecord {
             iterator,
             next_method,
             done: false,
-            last_result: IteratorResult {
-                object: JsObject::with_null_proto(),
-            },
+            last_result: Last::Nothing,
+            known: Known::New,
         }
     }
 
@@ -422,8 +476,17 @@ impl IteratorRecord {
     }
 
     /// Gets the last result object of the iterator record.
-    pub(crate) const fn last_result(&self) -> &IteratorResult {
-        &self.last_result
+    pub(crate) fn last_result(&self, context: &mut Context) -> JsObject {
+        match &self.last_result {
+            Last::Nothing => JsObject::with_null_proto(),
+            Last::Result(result) => result.object.clone(),
+            Last::Value(value) => {
+                let templates = context.intrinsics().templates();
+                templates
+                    .iterator_result()
+                    .create(OrdinaryObject, vec![value.clone(), self.done.into()])
+            }
+        }
     }
 
     /// Runs `f`, setting the `done` field of this `IteratorRecord` to `true` if `f` returns
@@ -441,7 +504,15 @@ impl IteratorRecord {
 
     /// Gets the current value of the `IteratorRecord`.
     pub(crate) fn value(&mut self, context: &mut Context) -> JsResult<JsValue> {
-        self.set_done_on_err(|iter| iter.last_result.value(context))
+        match &self.last_result {
+            Last::Nothing => Ok(JsValue::undefined()),
+            Last::Value(value) => Ok(value.clone()),
+            Last::Result(result) => {
+                let value = result.value(context);
+                self.done |= value.is_err();
+                value
+            }
+        }
     }
 
     /// Get the `[[Done]]` field of the `IteratorRecord`.
@@ -465,7 +536,7 @@ impl IteratorRecord {
             // 3. If done is true, return false.
             iter.done = result.complete(context)?;
 
-            iter.last_result = result;
+            iter.last_result = Last::Result(result);
 
             Ok(())
         })
@@ -522,6 +593,23 @@ impl IteratorRecord {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-iteratorstep
     pub(crate) fn step(&mut self, context: &mut Context) -> JsResult<bool> {
+        if self.known == Known::New {
+            self.known = Known::of(&self.iterator, &self.next_method, context);
+        }
+        let next = match self.known {
+            Known::Array => Some(ArrayIterator::advance(&self.iterator, context)),
+            Known::Map => Some(Ok(MapIterator::advance(&self.iterator, context))),
+            Known::Set => Some(Ok(SetIterator::advance(&self.iterator, context))),
+            Known::New | Known::Nothing => None,
+        };
+        if let Some(next) = next {
+            return self.set_done_on_err(|iter| {
+                let next = next?;
+                iter.done = next.is_none();
+                iter.last_result = Last::Value(next.unwrap_or_default());
+                Ok(iter.done)
+            });
+        }
         self.set_done_on_err(|iter| {
             // 1. Let result be ? IteratorNext(iteratorRecord).
             let result = iter.next(None, context)?;
@@ -536,7 +624,7 @@ impl IteratorRecord {
             //     b. Return done.
             iter.done = result.complete(context)?;
 
-            iter.last_result = result;
+            iter.last_result = Last::Result(result);
 
             // 6. Return result.
             Ok(iter.done)

@@ -1,7 +1,7 @@
 use crate::{
     Context, JsNativeError, JsResult,
-    object::internal_methods::InternalMethodPropertyContext,
-    property::PropertyDescriptor,
+    object::{internal_methods::InternalMethodPropertyContext, shape::slot::SlotAttributes},
+    property::{PropertyDescriptor, PropertyKey},
     vm::opcode::{IndexOperand, Operation, RegisterOperand},
 };
 
@@ -26,8 +26,25 @@ impl DefineOwnPropertyByName {
             .code_block()
             .constant_string(index.into());
         let object = object.to_object(context)?;
+        let name: PropertyKey = name.into();
+
+        // OPTIMIZATION: an object that lacks the property just gets it.
+        if !matches!(name, PropertyKey::Index(_)) && object.vtable().plain_names {
+            let mut object = object.borrow_mut();
+            if object.extensible && object.shape().lookup(&name).is_none() {
+                object.properties_mut().append(
+                    name,
+                    value,
+                    SlotAttributes::WRITABLE
+                        | SlotAttributes::ENUMERABLE
+                        | SlotAttributes::CONFIGURABLE,
+                );
+                return Ok(());
+            }
+        }
+
         object.__define_own_property__(
-            &name.into(),
+            &name,
             PropertyDescriptor::builder()
                 .value(value.clone())
                 .writable(true)

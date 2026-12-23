@@ -7,7 +7,7 @@ use crate::{
     parser::{OrAbrupt, ParseResult},
     source::ReadChar,
 };
-use boa_ast::{LinearPosition, PositionGroup, Punctuator, Spanned};
+use boa_ast::{Keyword, LinearPosition, PositionGroup, Punctuator, Spanned};
 use boa_interner::Interner;
 use buffered_lexer::BufferedLexer;
 
@@ -37,6 +37,13 @@ pub(super) struct Cursor<R> {
 
     /// Tracks the number of tagged templates that are currently being parsed.
     tagged_templates_count: u32,
+
+    /// Whether there has been an object literal with a `CoverInitializedName`. While there
+    /// was none, nothing has to be searched for one.
+    cover_initialized: bool,
+
+    /// Whether there has been a `super`.
+    super_seen: bool,
 }
 
 impl<R> Cursor<R>
@@ -51,6 +58,8 @@ where
             json_parse: false,
             identifier: 0,
             tagged_templates_count: 0,
+            cover_initialized: false,
+            super_seen: false,
         }
     }
 
@@ -89,7 +98,26 @@ where
 
     /// Advances the cursor and returns the next token.
     pub(super) fn next(&mut self, interner: &mut Interner) -> ParseResult<Option<Token>> {
-        self.buffered_lexer.next(true, interner)
+        let token = self.buffered_lexer.next(true, interner)?;
+        self.super_seen |= token
+            .as_ref()
+            .is_some_and(|t| matches!(t.kind(), TokenKind::Keyword((Keyword::Super, _))));
+        Ok(token)
+    }
+
+    /// Notes that an object literal has a `CoverInitializedName`.
+    pub(super) fn has_cover_initialized(&mut self) {
+        self.cover_initialized = true;
+    }
+
+    /// Whether any object literal had a `CoverInitializedName`.
+    pub(super) const fn cover_initialized(&self) -> bool {
+        self.cover_initialized
+    }
+
+    /// Whether there was a `super` anywhere.
+    pub(super) const fn super_seen(&self) -> bool {
+        self.super_seen
     }
 
     /// Advances the cursor without returning the next token.

@@ -6,8 +6,12 @@ use boa_gc::GcRefCell;
 use boa_macros::{Finalize, Trace};
 
 use crate::{
-    JsString,
-    object::shape::{Shape, WeakShape, slot::Slot},
+    JsObject, JsString, JsValue,
+    object::shape::{
+        Shape,
+        slot::{Slot, SlotAttributes},
+    },
+    property::PropertyKey,
 };
 
 #[cfg(test)]
@@ -15,13 +19,137 @@ mod tests;
 
 pub(crate) const PIC_CAPACITY: usize = 4;
 
-/// A cached shape-to-slot mapping for a polymorphic inline cache.
+/// How many prototypes a cached lookup may have passed.
+const CHAIN_CAPACITY: usize = 8;
+
+/// A prototype that a lookup passed, and what it looked like then.
+#[derive(Clone, Debug, Trace, Finalize)]
+pub(crate) struct Link {
+    object: JsObject,
+    shape: Shape,
+    #[unsafe_ignore_trace]
+    generation: u32,
+}
+
+/// The prototypes that a lookup passed, nearest first.
+#[derive(Debug, Default)]
+pub(crate) struct Chain {
+    links: ArrayVec<Link, CHAIN_CAPACITY>,
+    too_long: bool,
+}
+
+/// What following the prototypes of an object to a name came to.
+#[derive(Debug)]
+pub(crate) enum Walk {
+    /// The property is there.
+    Found {
+        /// The prototype that has it; `None` when the object itself does.
+        holder: Option<JsObject>,
+        slot: Slot,
+        depth: u32,
+    },
+    /// Neither the object nor any of its prototypes has it.
+    Missing,
+    /// An object on the way answers in a way of its own.
+    Exotic,
+}
+
+/// Whether every object but proxies and module namespaces looks this key up the ordinary way.
+///
+/// Typed arrays take the names of numbers for elements that aren't there.
+fn is_ordinary_name(key: &PropertyKey) -> bool {
+    match key {
+        PropertyKey::Index(_) => false,
+        PropertyKey::Symbol(_) => true,
+        PropertyKey::String(name) => match name.code_unit_at(0) {
+            None => true,
+            Some(first) => match u8::try_from(first) {
+                Ok(b'0'..=b'9' | b'-') => false,
+                Ok(b'I') => name != "Infinity",
+                Ok(b'N') => name != "NaN",
+                _ => true,
+            },
+        },
+    }
+}
+
+/// Follows the prototypes of `object` to the property named `key`.
+///
+/// Reads nothing but shapes, so no script runs.
+pub(crate) fn walk(object: &JsObject, key: &PropertyKey, mut chain: Option<&mut Chain>) -> Walk {
+    if !is_ordinary_name(key) {
+        return Walk::Exotic;
+    }
+    let mut holder: Option<JsObject> = None;
+    let mut depth = 0;
+    loop {
+        let at = holder.as_ref().unwrap_or(object);
+        if !at.vtable().plain_names {
+            return Walk::Exotic;
+        }
+        let next = {
+            let at = at.borrow();
+            let shape = at.shape();
+            if depth > 0
+                && let Some(chain) = chain.as_deref_mut()
+                && let Some(link) = chain.links.last_mut()
+                && !chain.too_long
+            {
+                link.shape = shape.clone();
+                link.generation = shape.generation();
+            }
+            if let Some(slot) = shape.lookup(key) {
+                drop(at);
+                return Walk::Found {
+                    holder,
+                    slot,
+                    depth,
+                };
+            }
+            shape.prototype()
+        };
+        let Some(next) = next else {
+            return Walk::Missing;
+        };
+        if let Some(chain) = chain.as_deref_mut() {
+            let link = Link {
+                object: next.clone(),
+                shape: Shape::default(),
+                generation: 0,
+            };
+            chain.too_long |= chain.links.try_push(link).is_err();
+        }
+        holder = Some(next);
+        depth += 1;
+    }
+}
+
+/// What a site learnt about the objects of one shape.
 #[derive(Clone, Debug, Trace, Finalize)]
 pub(crate) struct CacheEntry {
-    /// A weak reference is kept to the shape to avoid the shape preventing deallocation.
-    pub(crate) shape: WeakShape,
+    pub(crate) shape: Shape,
+    /// The generation of the shape, which matters where the object itself lacks the property.
+    #[unsafe_ignore_trace]
+    generation: u32,
+    /// The prototypes on the way to the property, the one that has it last.
+    chain: Box<[Link]>,
     #[unsafe_ignore_trace]
     pub(crate) slot: Slot,
+    /// The shape that writing the property gives an object that lacks it.
+    grown: Option<Shape>,
+}
+
+/// Where a cached lookup ended.
+#[derive(Debug)]
+pub(crate) enum Hit {
+    /// The object itself has the property.
+    Own(Slot),
+    /// This prototype has it.
+    Prototype(JsObject, Slot),
+    /// It is nowhere.
+    Missing,
+    /// It is to be added to the object, which then has this shape.
+    Grow(Shape),
 }
 
 /// An inline cache entry for a property access.
@@ -62,53 +190,103 @@ impl InlineCache {
         }
     }
 
-    pub(crate) fn set(&self, shape: &Shape, slot: Slot) {
-        if self.megamorphic.get() {
+    fn put(&self, entry: CacheEntry) {
+        let mut entries = self.entries.borrow_mut();
+
+        // What is known about this shape no longer holds.
+        let addr = entry.shape.to_addr_usize();
+        if let Some(stale) = entries
+            .iter_mut()
+            .find(|e| e.shape.to_addr_usize() == addr)
+        {
+            *stale = entry;
             return;
         }
 
-        let mut entries = self.entries.borrow_mut();
-
-        // Add a new entry if there's space.
-        if entries
-            .try_push(CacheEntry {
-                shape: shape.into(),
-                slot,
-            })
-            .is_err()
-        {
+        if entries.try_push(entry).is_err() {
             // Polymorphic cache is full, transition to megamorphic.
             self.megamorphic.set(true);
             entries.clear();
         }
     }
 
-    /// Returns the cached `(Shape, Slot)` if a matching shape exists in the inline cache.
-    ///
-    /// Opportunistically cleans up stale weak shape references during lookup.
-    pub(crate) fn get(&self, shape: &Shape) -> Option<(Shape, Slot)> {
-        if self.megamorphic.get() {
+    /// Whether the site still remembers what it finds.
+    pub(crate) fn is_open(&self) -> bool {
+        !self.megamorphic.get()
+    }
+
+    /// Remembers what [`walk`] found for objects of this shape.
+    pub(crate) fn set(&self, shape: &Shape, chain: Chain, walk: &Walk) {
+        let slot = match walk {
+            Walk::Found { slot, .. } => Slot {
+                index: slot.index,
+                attributes: slot.attributes | SlotAttributes::FOUND,
+            },
+            Walk::Missing => Slot::new(),
+            Walk::Exotic => return,
+        };
+        if chain.too_long || self.megamorphic.get() {
+            return;
+        }
+        self.put(CacheEntry {
+            shape: shape.clone(),
+            generation: shape.generation(),
+            chain: chain.links.into_iter().collect(),
+            slot,
+            grown: None,
+        });
+    }
+
+    /// Remembers that writing the property takes an object from one shape to another.
+    pub(crate) fn set_grown(&self, shape: Shape, chain: Chain, grown: Shape) {
+        // A unique shape belongs to one object.
+        if chain.too_long || self.megamorphic.get() || !shape.is_shared() || !grown.is_shared() {
+            return;
+        }
+        self.put(CacheEntry {
+            generation: shape.generation(),
+            shape,
+            chain: chain.links.into_iter().collect(),
+            slot: Slot::new(),
+            grown: Some(grown),
+        });
+    }
+
+    /// Where objects of this shape have the property, if the site has seen one and no prototype
+    /// on the way has changed since.
+    #[inline]
+    pub(crate) fn get(&self, shape: &Shape) -> Option<Hit> {
+        let addr = shape.to_addr_usize();
+        let entries = self.entries.borrow();
+        let entry = entries.iter().find(|e| e.shape.to_addr_usize() == addr)?;
+        let found = entry.slot.attributes.contains(SlotAttributes::FOUND);
+        if found && entry.chain.is_empty() {
+            return Some(Hit::Own(entry.slot));
+        }
+        if entry.generation != shape.generation() {
             return None;
         }
-
-        let mut entries = self.entries.borrow_mut();
-        let mut i = 0;
-        let mut result = None;
-        let shape_addr = shape.to_addr_usize();
-
-        while i < entries.len() {
-            if let Some(upgraded) = entries[i].shape.upgrade() {
-                if upgraded.to_addr_usize() == shape_addr {
-                    result = Some((upgraded, entries[i].slot));
-                    break;
-                }
-                i += 1;
-            } else {
-                // Opportunistically clean up stale weak shapes.
-                entries.swap_remove(i);
+        for link in &entry.chain {
+            let object = link.object.borrow();
+            let shape = object.shape();
+            if shape.to_addr_usize() != link.shape.to_addr_usize()
+                || shape.generation() != link.generation
+            {
+                return None;
             }
         }
-
-        result
+        if let Some(grown) = &entry.grown {
+            return Some(Hit::Grow(grown.clone()));
+        }
+        match entry.chain.last() {
+            Some(last) if found => Some(Hit::Prototype(last.object.clone(), entry.slot)),
+            _ => Some(Hit::Missing),
+        }
     }
+}
+
+/// What the slot of an object holds: the value, or the function that reads it.
+#[inline]
+pub(crate) fn stored(object: &JsObject, slot: Slot) -> JsValue {
+    object.borrow().properties().storage[slot.index as usize].clone()
 }

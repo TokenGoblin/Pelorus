@@ -104,45 +104,47 @@ impl SetIterator {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-%setiteratorprototype%.next
     pub(crate) fn next(this: &JsValue, _: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
-        let object = this.as_object();
-        let mut set_iterator = object
-            .as_ref()
-            .and_then(JsObject::downcast_mut::<Self>)
+        let object = this
+            .as_object()
+            .filter(JsObject::is::<Self>)
             .ok_or_else(|| JsNativeError::typ().with_message("`this` is not an SetIterator"))?;
-
-        let item_kind = set_iterator.iteration_kind;
-
-        if let Some(obj) = set_iterator.iterated_set.take() {
-            let e = {
-                let mut entries = obj.0.borrow_mut();
-                let entries = entries.data_mut();
-                let len = entries.full_len();
-                loop {
-                    let element = entries.get_index(set_iterator.next_index);
-                    set_iterator.next_index += 1;
-                    if element.is_some() || set_iterator.next_index >= len {
-                        break element.cloned();
-                    }
-                }
-            };
-            if let Some(element) = e {
-                let item = match item_kind {
-                    PropertyNameKind::KeyAndValue => {
-                        let result =
-                            Array::create_array_from_list([element.clone(), element], context);
-                        Ok(create_iter_result_object(result.into(), false, context))
-                    }
-                    _ => Ok(create_iter_result_object(element, false, context)),
-                };
-                set_iterator.iterated_set = Some(obj);
-                return item;
-            }
-        }
-
+        let next = Self::advance(&object, context);
+        let done = next.is_none();
         Ok(create_iter_result_object(
-            JsValue::undefined(),
-            true,
+            next.unwrap_or_default(),
+            done,
             context,
         ))
+    }
+
+    /// The next value of the set iterator `object`, or `None` when there are no more.
+    ///
+    /// This is what [`Self::next`] does without the object that it says it in.
+    pub(crate) fn advance(object: &JsObject, context: &Context) -> Option<JsValue> {
+        let mut set_iterator = object.downcast_mut::<Self>()?;
+        let kind = set_iterator.iteration_kind;
+        let obj = set_iterator.iterated_set.take()?;
+        let found = {
+            let mut entries = obj.0.borrow_mut();
+            let entries = entries.data_mut();
+            let len = entries.full_len();
+            loop {
+                let element = entries
+                    .get_index(set_iterator.next_index)
+                    .cloned();
+                set_iterator.next_index += 1;
+                if element.is_some() || set_iterator.next_index >= len {
+                    break element;
+                }
+            }
+        };
+        let element = found?;
+        set_iterator.iterated_set = Some(obj);
+        Some(match kind {
+            PropertyNameKind::KeyAndValue => {
+                Array::create_array_from_list([element.clone(), element], context).into()
+            }
+            _ => element,
+        })
     }
 }

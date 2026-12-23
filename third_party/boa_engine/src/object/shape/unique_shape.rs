@@ -1,6 +1,7 @@
-use std::{cell::RefCell, fmt::Debug};
+use std::{
+    cell::{Cell, RefCell}, fmt::Debug};
 
-use boa_gc::{Finalize, Gc, GcRefCell, Trace, WeakGc};
+use boa_gc::{Finalize, Gc, GcRefCell, Trace};
 
 use crate::property::PropertyKey;
 
@@ -20,6 +21,12 @@ struct Inner {
 
     /// The prototype of the shape.
     prototype: GcRefCell<JsPrototype>,
+
+    /// How many properties were added in place.
+    ///
+    /// Adding one keeps the shape and every slot, but it can hide a property of a prototype.
+    #[unsafe_ignore_trace]
+    generation: Cell<u32>,
 }
 
 /// Represents a [`Shape`] that is not shared with any other object.
@@ -40,6 +47,7 @@ impl UniqueShape {
             inner: Gc::new(Inner {
                 property_table: RefCell::new(property_table),
                 prototype: GcRefCell::new(prototype),
+                generation: Cell::new(0),
             }),
         }
     }
@@ -67,6 +75,9 @@ impl UniqueShape {
     pub(crate) fn insert_property_transition(&self, key: TransitionKey) -> Self {
         let mut property_table = self.property_table().borrow_mut();
         property_table.insert(key.property_key, key.attributes);
+        self.inner
+            .generation
+            .set(self.inner.generation.get().wrapping_add(1));
         self.clone()
     }
 
@@ -147,9 +158,12 @@ impl UniqueShape {
         if slot.attributes.width_match(key.attributes) {
             slot.attributes = key.attributes;
             property_table.keys[index].1.attributes = key.attributes;
-            // TODO: invalidate the pointer.
+
+            // A new shape, so that no inline cache still writes to what is now read-only.
+            let property_table = std::mem::take(&mut *property_table);
+            let prototype = self.inner.prototype.borrow_mut().take();
             return ChangeTransition {
-                shape: self.clone().into(),
+                shape: Self::new(prototype, property_table).into(),
                 action: ChangeTransitionAction::Nothing,
             };
         }
@@ -233,35 +247,14 @@ impl UniqueShape {
         self.property_table().borrow().keys()
     }
 
+    /// How many properties were added to this shape in place.
+    pub(crate) fn generation(&self) -> u32 {
+        self.inner.generation.get()
+    }
+
     /// Return location in memory of the [`UniqueShape`].
     pub(crate) fn to_addr_usize(&self) -> usize {
         let ptr: *const _ = self.inner.as_ref();
         ptr as usize
-    }
-}
-
-/// Represents a weak reference to [`UniqueShape`].
-#[derive(Debug, Clone, Trace, Finalize, PartialEq)]
-pub(crate) struct WeakUniqueShape {
-    inner: WeakGc<Inner>,
-}
-
-impl WeakUniqueShape {
-    /// Upgrade returns a [`UniqueShape`] pointer for the internal value if the pointer is still live,
-    /// or [`None`] if the value was already garbage collected.
-    #[inline]
-    #[must_use]
-    pub(crate) fn upgrade(&self) -> Option<UniqueShape> {
-        Some(UniqueShape {
-            inner: self.inner.upgrade()?,
-        })
-    }
-}
-
-impl From<&UniqueShape> for WeakUniqueShape {
-    fn from(value: &UniqueShape) -> Self {
-        WeakUniqueShape {
-            inner: WeakGc::new(&value.inner),
-        }
     }
 }

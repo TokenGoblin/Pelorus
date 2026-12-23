@@ -17,9 +17,8 @@ use boa_gc::{Finalize, Trace};
 use crate::property::PropertyKey;
 
 use self::{
-    shared_shape::{TransitionKey, WeakSharedShape},
+    shared_shape::TransitionKey,
     slot::Slot,
-    unique_shape::WeakUniqueShape,
 };
 
 use super::JsPrototype;
@@ -214,6 +213,17 @@ impl Shape {
     }
 }
 
+impl Shape {
+    /// How many properties were added in place; always zero for a [`SharedShape`].
+    #[inline]
+    pub(crate) fn generation(&self) -> u32 {
+        match &self.inner {
+            Inner::Shared(_) => 0,
+            Inner::Unique(shape) => shape.generation(),
+        }
+    }
+}
+
 impl From<UniqueShape> for Shape {
     fn from(shape: UniqueShape) -> Self {
         Self {
@@ -226,45 +236,6 @@ impl From<SharedShape> for Shape {
     fn from(shape: SharedShape) -> Self {
         Self {
             inner: Inner::Shared(shape),
-        }
-    }
-}
-
-/// Represents a weak reaference to an object's [`Shape`].
-#[derive(Debug, Trace, Finalize, Clone, PartialEq)]
-pub(crate) enum WeakShape {
-    Unique(WeakUniqueShape),
-    Shared(WeakSharedShape),
-}
-
-impl WeakShape {
-    /// Return location in memory of the [`Shape`].
-    ///
-    /// Returns `0` if the shape has been freed.
-    #[inline]
-    #[must_use]
-    pub(crate) fn to_addr_usize(&self) -> usize {
-        self.upgrade().as_ref().map_or(0, Shape::to_addr_usize)
-    }
-
-    /// Return location in memory of the [`Shape`].
-    ///
-    /// Returns `0` if the shape has been freed.
-    #[inline]
-    #[must_use]
-    pub(crate) fn upgrade(&self) -> Option<Shape> {
-        match self {
-            WeakShape::Shared(shape) => Some(shape.upgrade()?.into()),
-            WeakShape::Unique(shape) => Some(shape.upgrade()?.into()),
-        }
-    }
-}
-
-impl From<&Shape> for WeakShape {
-    fn from(value: &Shape) -> Self {
-        match &value.inner {
-            Inner::Shared(shape) => WeakShape::Shared(shape.into()),
-            Inner::Unique(shape) => WeakShape::Unique(shape.into()),
         }
     }
 }

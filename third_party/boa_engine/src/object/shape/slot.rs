@@ -42,6 +42,7 @@ impl SlotAttributes {
         1 + u32::from(self.is_accessor_descriptor())
     }
 
+    #[cfg(test)]
     pub(crate) const fn is_cacheable(self) -> bool {
         !self.contains(Self::NOT_CACHEABLE) && self.contains(Self::FOUND)
     }
@@ -70,6 +71,7 @@ impl Slot {
         }
     }
 
+    #[cfg(test)]
     pub(crate) const fn is_cacheable(self) -> bool {
         self.attributes.is_cacheable()
     }

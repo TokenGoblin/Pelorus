@@ -17,7 +17,10 @@ use crate::{
     object::JsObject,
     property::{DescriptorKind, PropertyDescriptor, PropertyKey},
     value::JsValue,
-    vm::source_info::NativeSourceInfo,
+    vm::{
+        inline_cache::{self, Walk},
+        source_info::NativeSourceInfo,
+    },
 };
 
 pub(crate) mod immutable_prototype;
@@ -389,6 +392,7 @@ pub(crate) const ORDINARY_INTERNAL_METHODS: InternalObjectMethods = InternalObje
     __own_property_keys__: ordinary_own_property_keys,
     __call__: non_existent_call,
     __construct__: non_existent_construct,
+    plain_names: true,
 };
 
 /// The internal representation of the internal methods of a `JsObject`.
@@ -401,6 +405,10 @@ pub(crate) const ORDINARY_INTERNAL_METHODS: InternalObjectMethods = InternalObje
 #[derive(Debug, Clone, Copy)]
 #[allow(clippy::type_complexity, clippy::struct_field_names)]
 pub struct InternalObjectMethods {
+    /// Whether a property with an ordinary name is looked up, read and written the ordinary way.
+    ///
+    /// See [`lookup::is_ordinary_name`](super::lookup).
+    pub(crate) plain_names: bool,
     pub(crate) __get_prototype_of__: fn(&JsObject, &mut Context) -> JsResult<JsPrototype>,
     pub(crate) __set_prototype_of__: fn(&JsObject, JsPrototype, &mut Context) -> JsResult<bool>,
     pub(crate) __is_extensible__: fn(&JsObject, &mut Context) -> JsResult<bool>,
@@ -709,6 +717,36 @@ pub(crate) fn ordinary_get(
     receiver: JsValue,
     context: &mut InternalMethodPropertyContext<'_>,
 ) -> JsResult<JsValue> {
+    // The common case reads the shapes of the object and its prototypes and nothing else.
+    match inline_cache::walk(obj, key, None) {
+        Walk::Found {
+            holder,
+            slot,
+            depth,
+        } => {
+            context.slot().index = slot.index;
+            context.slot().attributes = slot.attributes
+                | SlotAttributes::FOUND
+                | match depth {
+                    0 => SlotAttributes::empty(),
+                    1 => SlotAttributes::PROTOTYPE,
+                    _ => SlotAttributes::PROTOTYPE | SlotAttributes::NOT_CACHEABLE,
+                };
+            let stored = inline_cache::stored(holder.as_ref().unwrap_or(obj), slot);
+            if !slot.attributes.is_accessor_descriptor() {
+                return Ok(stored);
+            }
+            return match stored.as_object() {
+                Some(getter) if slot.attributes.has_get() => {
+                    getter.call(&receiver, &[], context)
+                }
+                _ => Ok(JsValue::undefined()),
+            };
+        }
+        Walk::Missing => return Ok(JsValue::undefined()),
+        Walk::Exotic => {}
+    }
+
     // 1. Assert: IsPropertyKey(P) is true.
     // 2. Let desc be ? O.[[GetOwnProperty]](P).
     match obj.__get_own_property__(key, context)? {
@@ -762,6 +800,36 @@ pub(crate) fn ordinary_try_get(
     receiver: JsValue,
     context: &mut InternalMethodPropertyContext<'_>,
 ) -> JsResult<Option<JsValue>> {
+    // The common case reads the shapes of the object and its prototypes and nothing else.
+    match inline_cache::walk(obj, key, None) {
+        Walk::Found {
+            holder,
+            slot,
+            depth,
+        } => {
+            context.slot().index = slot.index;
+            context.slot().attributes = slot.attributes
+                | SlotAttributes::FOUND
+                | match depth {
+                    0 => SlotAttributes::empty(),
+                    1 => SlotAttributes::PROTOTYPE,
+                    _ => SlotAttributes::PROTOTYPE | SlotAttributes::NOT_CACHEABLE,
+                };
+            let stored = inline_cache::stored(holder.as_ref().unwrap_or(obj), slot);
+            if !slot.attributes.is_accessor_descriptor() {
+                return Ok(Some(stored));
+            }
+            return match stored.as_object() {
+                Some(getter) if slot.attributes.has_get() => {
+                    getter.call(&receiver, &[], context).map(Some)
+                }
+                _ => Ok(Some(JsValue::undefined())),
+            };
+        }
+        Walk::Missing => return Ok(None),
+        Walk::Exotic => {}
+    }
+
     // 1. Assert: IsPropertyKey(P) is true.
     // 2. Let desc be ? O.[[GetOwnProperty]](P).
     match obj.__get_own_property__(key, context)? {

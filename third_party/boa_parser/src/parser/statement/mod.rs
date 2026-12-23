@@ -425,13 +425,34 @@ where
 
         match tok.kind().clone() {
             TokenKind::Keyword((
-                Keyword::Function | Keyword::Class | Keyword::Const | Keyword::Using,
+                Keyword::Function | Keyword::Class | Keyword::Const,
                 _,
             )) => Declaration::new(self.allow_yield, self.allow_await)
                 .parse(cursor, interner)
                 .map(ast::StatementListItem::from),
             TokenKind::Keyword((Keyword::Let, false))
                 if allowed_token_after_let(cursor.peek(1, interner)?) =>
+            {
+                Declaration::new(self.allow_yield, self.allow_await)
+                    .parse(cursor, interner)
+                    .map(ast::StatementListItem::from)
+            }
+            // `using` is a word like any other, unless a name follows it on the same line.
+            TokenKind::Keyword((Keyword::Using, false))
+                if cursor
+                    .peek_no_skip_line_term(1, interner)?
+                    .is_some_and(|next| {
+                        matches!(next.kind(), TokenKind::IdentifierName(_))
+                            || matches!(next.kind(), TokenKind::Keyword((
+                                Keyword::Await
+                                | Keyword::Yield
+                                | Keyword::Let
+                                | Keyword::Async
+                                | Keyword::Of
+                                | Keyword::Using,
+                                _,
+                            )))
+                    }) =>
             {
                 Declaration::new(self.allow_yield, self.allow_await)
                     .parse(cursor, interner)
@@ -969,7 +990,7 @@ where
                 )));
             }
 
-            if contains_invalid_object_literal(&item) {
+            if cursor.cover_initialized() && contains_invalid_object_literal(&item) {
                 return Err(Error::lex(LexError::Syntax(
                     "invalid object literal in module item list".into(),
                     Position::new(1, 1),

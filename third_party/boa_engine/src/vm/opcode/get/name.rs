@@ -1,9 +1,12 @@
 use crate::{
     Context, JsResult, JsValue,
     error::JsNativeError,
-    object::{internal_methods::InternalMethodPropertyContext, shape::slot::SlotAttributes},
+    object::internal_methods::InternalMethodPropertyContext,
     property::PropertyKey,
-    vm::opcode::{IndexOperand, Operation, RegisterOperand},
+    vm::{
+        inline_cache::{self, Chain, Hit, Walk},
+        opcode::{IndexOperand, Operation, RegisterOperand},
+    },
 };
 
 /// `GetName` implements the Opcode Operation for `Opcode::GetName`
@@ -58,49 +61,51 @@ impl GetNameGlobal {
             let object = context.global_object();
 
             let ic = &context.vm.frame().code_block().ic[usize::from(ic_index)];
-
-            let object_borrowed = object.borrow();
-            if let Some((shape, slot)) = ic.get(object_borrowed.shape()) {
-                let mut result = if slot.attributes.contains(SlotAttributes::PROTOTYPE) {
-                    let prototype = shape.prototype().expect("prototype should have value");
-                    let prototype = prototype.borrow();
-                    prototype.properties().storage[slot.index as usize].clone()
-                } else {
-                    object_borrowed.properties().storage[slot.index as usize].clone()
-                };
-
-                drop(object_borrowed);
-                if slot.attributes.has_get() && result.is_object() {
-                    result = result.as_object().expect("should contain getter").call(
-                        &object.clone().into(),
-                        &[],
-                        context,
-                    )?;
+            let hit = ic.get(object.borrow().shape());
+            let found = match hit {
+                Some(Hit::Own(slot)) => Some((slot, inline_cache::stored(&object, slot))),
+                Some(Hit::Prototype(holder, slot)) => {
+                    Some((slot, inline_cache::stored(&holder, slot)))
                 }
-                context.vm.set_register(dst.into(), result);
-                return Ok(());
-            }
-
-            drop(object_borrowed);
-
-            let key: PropertyKey = ic.name.clone().into();
-
-            let context = &mut InternalMethodPropertyContext::new(context);
-            let Some(result) = object.__try_get__(&key, object.clone().into(), context)? else {
-                let name = binding_locator.name().to_std_string_escaped();
-                return Err(JsNativeError::reference()
-                    .with_message(format!("{name} is not defined"))
-                    .into());
+                _ => {
+                    let key: PropertyKey = ic.name.clone().into();
+                    let mut chain = ic.is_open().then(Chain::default);
+                    let found = inline_cache::walk(&object, &key, chain.as_mut());
+                    if let Walk::Found { holder, slot, .. } = &found {
+                        let stored =
+                            inline_cache::stored(holder.as_ref().unwrap_or(&object), *slot);
+                        if let Some(chain) = chain {
+                            ic.set(object.borrow().shape(), chain, &found);
+                        }
+                        Some((*slot, stored))
+                    } else {
+                        None
+                    }
+                }
             };
-
-            // Cache the property.
-            let slot = *context.slot();
-            if slot.is_cacheable() {
-                let ic = &context.vm.frame().code_block.ic[usize::from(ic_index)];
-                let object_borrowed = object.borrow();
-                let shape = object_borrowed.shape();
-                ic.set(shape, slot);
-            }
+            let result = match found {
+                Some((slot, stored)) if slot.attributes.is_accessor_descriptor() => {
+                    match stored.as_object() {
+                        Some(getter) if slot.attributes.has_get() => {
+                            getter.call(&object.clone().into(), &[], context)?
+                        }
+                        _ => JsValue::undefined(),
+                    }
+                }
+                Some((_, stored)) => stored,
+                None => {
+                    let key: PropertyKey = ic.name.clone().into();
+                    let context = &mut InternalMethodPropertyContext::new(context);
+                    let Some(result) = object.__try_get__(&key, object.clone().into(), context)?
+                    else {
+                        let name = binding_locator.name().to_std_string_escaped();
+                        return Err(JsNativeError::reference()
+                            .with_message(format!("{name} is not defined"))
+                            .into());
+                    };
+                    result
+                }
+            };
 
             context.vm.set_register(dst.into(), result);
             return Ok(());

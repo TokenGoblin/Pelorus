@@ -1829,6 +1829,11 @@ struct LexicallyScopedDeclarationsVisitor<'a, 'ast>(&'a mut Vec<LexicallyScopedD
 impl<'ast> Visitor<'ast> for LexicallyScopedDeclarationsVisitor<'_, 'ast> {
     type BreakTy = Infallible;
 
+    // What a function in the expression of a `switch` or a `case` declares is its own.
+    fn visit_expression(&mut self, _: &'ast Expression) -> ControlFlow<Self::BreakTy> {
+        ControlFlow::Continue(())
+    }
+
     // ScriptBody : StatementList
     fn visit_script(&mut self, node: &'ast Script) -> ControlFlow<Self::BreakTy> {
         // 1. Return TopLevelLexicallyScopedDeclarations of StatementList.
@@ -2001,34 +2006,34 @@ impl<'ast> Visitor<'ast> for TopLevelLexicallyScopedDeclarationsVisitor<'_, 'ast
 }
 
 /// The type of a var scoped declaration.
-#[derive(Clone, Debug)]
-pub enum VarScopedDeclaration {
+#[derive(Clone, Copy, Debug)]
+pub enum VarScopedDeclaration<'a> {
     /// See [`VarDeclaration`]
-    VariableDeclaration(Variable),
+    VariableDeclaration(&'a Variable),
 
     /// See [`FunctionDeclaration`]
-    FunctionDeclaration(FunctionDeclaration),
+    FunctionDeclaration(&'a FunctionDeclaration),
 
     /// See [`GeneratorDeclaration`]
-    GeneratorDeclaration(GeneratorDeclaration),
+    GeneratorDeclaration(&'a GeneratorDeclaration),
 
     /// See [`AsyncFunctionDeclaration`]
-    AsyncFunctionDeclaration(AsyncFunctionDeclaration),
+    AsyncFunctionDeclaration(&'a AsyncFunctionDeclaration),
 
     /// See [`AsyncGeneratorDeclaration`]
-    AsyncGeneratorDeclaration(AsyncGeneratorDeclaration),
+    AsyncGeneratorDeclaration(&'a AsyncGeneratorDeclaration),
 }
 
-impl VarScopedDeclaration {
+impl VarScopedDeclaration<'_> {
     /// Return the bound names of the declaration.
     #[must_use]
     pub fn bound_names(&self) -> Vec<Sym> {
         match self {
-            Self::VariableDeclaration(v) => bound_names(v),
-            Self::FunctionDeclaration(f) => bound_names(f),
-            Self::GeneratorDeclaration(g) => bound_names(g),
-            Self::AsyncFunctionDeclaration(f) => bound_names(f),
-            Self::AsyncGeneratorDeclaration(g) => bound_names(g),
+            Self::VariableDeclaration(v) => bound_names(*v),
+            Self::FunctionDeclaration(f) => bound_names(*f),
+            Self::GeneratorDeclaration(g) => bound_names(*g),
+            Self::AsyncFunctionDeclaration(f) => bound_names(*f),
+            Self::AsyncGeneratorDeclaration(g) => bound_names(*g),
         }
     }
 
@@ -2051,7 +2056,7 @@ impl VarScopedDeclaration {
 ///
 /// [spec]: https://tc39.es/ecma262/#sec-static-semantics-varscopeddeclarations
 #[must_use]
-pub fn var_scoped_declarations<'a, N>(node: &'a N) -> Vec<VarScopedDeclaration>
+pub fn var_scoped_declarations<'a, N>(node: &'a N) -> Vec<VarScopedDeclaration<'a>>
 where
     &'a N: Into<NodeRef<'a>>,
 {
@@ -2062,9 +2067,9 @@ where
 
 /// The [`Visitor`] used to obtain the var scoped declarations of a node.
 #[derive(Debug)]
-struct VarScopedDeclarationsVisitor<'a>(&'a mut Vec<VarScopedDeclaration>);
+struct VarScopedDeclarationsVisitor<'a, 'ast>(&'a mut Vec<VarScopedDeclaration<'ast>>);
 
-impl<'ast> Visitor<'ast> for VarScopedDeclarationsVisitor<'_> {
+impl<'ast> Visitor<'ast> for VarScopedDeclarationsVisitor<'_, 'ast> {
     type BreakTy = Infallible;
 
     // ScriptBody : StatementList
@@ -2115,7 +2120,7 @@ impl<'ast> Visitor<'ast> for VarScopedDeclarationsVisitor<'_> {
     fn visit_var_declaration(&mut self, node: &'ast VarDeclaration) -> ControlFlow<Self::BreakTy> {
         for var in node.0.as_ref() {
             self.0
-                .push(VarScopedDeclaration::VariableDeclaration(var.clone()));
+                .push(VarScopedDeclaration::VariableDeclaration(var));
         }
         ControlFlow::Continue(())
     }
@@ -2161,7 +2166,7 @@ impl<'ast> Visitor<'ast> for VarScopedDeclarationsVisitor<'_> {
     ) -> ControlFlow<Self::BreakTy> {
         if let IterableLoopInitializer::Var(var) = node.initializer() {
             self.0
-                .push(VarScopedDeclaration::VariableDeclaration(var.clone()));
+                .push(VarScopedDeclaration::VariableDeclaration(var));
         }
         self.visit(node.body())?;
         ControlFlow::Continue(())
@@ -2173,7 +2178,7 @@ impl<'ast> Visitor<'ast> for VarScopedDeclarationsVisitor<'_> {
     ) -> ControlFlow<Self::BreakTy> {
         if let IterableLoopInitializer::Var(var) = node.initializer() {
             self.0
-                .push(VarScopedDeclaration::VariableDeclaration(var.clone()));
+                .push(VarScopedDeclaration::VariableDeclaration(var));
         }
         self.visit(node.body())?;
         ControlFlow::Continue(())
@@ -2239,9 +2244,9 @@ impl<'ast> Visitor<'ast> for VarScopedDeclarationsVisitor<'_> {
 ///
 /// [spec]: https://tc39.es/ecma262/#sec-static-semantics-toplevelvarscopeddeclarations
 #[derive(Debug)]
-struct TopLevelVarScopedDeclarationsVisitor<'a>(&'a mut Vec<VarScopedDeclaration>);
+struct TopLevelVarScopedDeclarationsVisitor<'a, 'ast>(&'a mut Vec<VarScopedDeclaration<'ast>>);
 
-impl<'ast> Visitor<'ast> for TopLevelVarScopedDeclarationsVisitor<'_> {
+impl<'ast> Visitor<'ast> for TopLevelVarScopedDeclarationsVisitor<'_, 'ast> {
     type BreakTy = Infallible;
 
     fn visit_statement_list_item(
@@ -2253,19 +2258,19 @@ impl<'ast> Visitor<'ast> for TopLevelVarScopedDeclarationsVisitor<'_> {
                 match d.as_ref() {
                     Declaration::FunctionDeclaration(f) => {
                         self.0
-                            .push(VarScopedDeclaration::FunctionDeclaration(f.clone()));
+                            .push(VarScopedDeclaration::FunctionDeclaration(f));
                     }
                     Declaration::GeneratorDeclaration(f) => {
                         self.0
-                            .push(VarScopedDeclaration::GeneratorDeclaration(f.clone()));
+                            .push(VarScopedDeclaration::GeneratorDeclaration(f));
                     }
                     Declaration::AsyncFunctionDeclaration(f) => {
                         self.0
-                            .push(VarScopedDeclaration::AsyncFunctionDeclaration(f.clone()));
+                            .push(VarScopedDeclaration::AsyncFunctionDeclaration(f));
                     }
                     Declaration::AsyncGeneratorDeclaration(f) => {
                         self.0
-                            .push(VarScopedDeclaration::AsyncGeneratorDeclaration(f.clone()));
+                            .push(VarScopedDeclaration::AsyncGeneratorDeclaration(f));
                     }
                     _ => {}
                 }
@@ -2290,7 +2295,7 @@ impl<'ast> Visitor<'ast> for TopLevelVarScopedDeclarationsVisitor<'_> {
             }
             LabelledItem::FunctionDeclaration(f) => {
                 self.0
-                    .push(VarScopedDeclaration::FunctionDeclaration(f.clone()));
+                    .push(VarScopedDeclaration::FunctionDeclaration(f));
                 ControlFlow::Continue(())
             }
         }
@@ -2323,6 +2328,14 @@ where
 #[derive(Debug)]
 struct AnnexBFunctionDeclarationNamesVisitor<'a>(&'a mut Vec<Sym>);
 
+impl AnnexBFunctionDeclarationNamesVisitor<'_> {
+    /// Drop names for a scope that declares them, but only those that were found in it.
+    fn keep_from(&mut self, before: usize, keep: impl Fn(&Sym) -> bool) {
+        let inside = self.0.split_off(before);
+        self.0.extend(inside.into_iter().filter(keep));
+    }
+}
+
 impl<'ast> Visitor<'ast> for AnnexBFunctionDeclarationNamesVisitor<'_> {
     type BreakTy = Infallible;
 
@@ -2354,6 +2367,7 @@ impl<'ast> Visitor<'ast> for AnnexBFunctionDeclarationNamesVisitor<'_> {
     }
 
     fn visit_block(&mut self, node: &'ast crate::statement::Block) -> ControlFlow<Self::BreakTy> {
+        let before = self.0.len();
         self.visit(node.statement_list())?;
         for statement in node.statement_list().statements() {
             if let StatementListItem::Declaration(declaration) = statement
@@ -2366,13 +2380,13 @@ impl<'ast> Visitor<'ast> for AnnexBFunctionDeclarationNamesVisitor<'_> {
 
         let lexically_declared_names = lexically_declared_names_legacy(node.statement_list());
 
-        self.0
-            .retain(|name| !lexically_declared_names.contains(&(*name, false)));
+        self.keep_from(before, |name| !lexically_declared_names.contains(&(*name, false)));
 
         ControlFlow::Continue(())
     }
 
     fn visit_switch(&mut self, node: &'ast crate::statement::Switch) -> ControlFlow<Self::BreakTy> {
+        let before = self.0.len();
         for case in node.cases() {
             self.visit(case)?;
             for statement in case.body().statements() {
@@ -2398,8 +2412,7 @@ impl<'ast> Visitor<'ast> for AnnexBFunctionDeclarationNamesVisitor<'_> {
 
         let lexically_declared_names = lexically_declared_names_legacy(node);
 
-        self.0
-            .retain(|name| !lexically_declared_names.contains(&(*name, false)));
+        self.keep_from(before, |name| !lexically_declared_names.contains(&(*name, false)));
 
         ControlFlow::Continue(())
     }
@@ -2407,12 +2420,13 @@ impl<'ast> Visitor<'ast> for AnnexBFunctionDeclarationNamesVisitor<'_> {
     fn visit_try(&mut self, node: &'ast crate::statement::Try) -> ControlFlow<Self::BreakTy> {
         self.visit(node.block())?;
         if let Some(catch) = node.catch() {
+            let before = self.0.len();
             self.visit(catch.block())?;
 
             if let Some(Binding::Pattern(pattern)) = catch.parameter() {
                 let bound_names = bound_names(pattern);
 
-                self.0.retain(|name| !bound_names.contains(name));
+                self.keep_from(before, |name| !bound_names.contains(name));
             }
         }
         if let Some(finally) = node.finally() {
@@ -2446,11 +2460,12 @@ impl<'ast> Visitor<'ast> for AnnexBFunctionDeclarationNamesVisitor<'_> {
         &mut self,
         node: &'ast crate::statement::ForLoop,
     ) -> ControlFlow<Self::BreakTy> {
+        let before = self.0.len();
         self.visit(node.body())?;
 
         if let Some(ForLoopInitializer::Lexical(node)) = node.init() {
             let bound_names = bound_names(&node.declaration);
-            self.0.retain(|name| !bound_names.contains(name));
+            self.keep_from(before, |name| !bound_names.contains(name));
         }
 
         ControlFlow::Continue(())
@@ -2460,15 +2475,16 @@ impl<'ast> Visitor<'ast> for AnnexBFunctionDeclarationNamesVisitor<'_> {
         &mut self,
         node: &'ast crate::statement::ForInLoop,
     ) -> ControlFlow<Self::BreakTy> {
+        let before = self.0.len();
         self.visit(node.body())?;
 
         if let IterableLoopInitializer::Let(node) = node.initializer() {
             let bound_names = bound_names(node);
-            self.0.retain(|name| !bound_names.contains(name));
+            self.keep_from(before, |name| !bound_names.contains(name));
         }
         if let IterableLoopInitializer::Const(node) = node.initializer() {
             let bound_names = bound_names(node);
-            self.0.retain(|name| !bound_names.contains(name));
+            self.keep_from(before, |name| !bound_names.contains(name));
         }
 
         ControlFlow::Continue(())
@@ -2478,15 +2494,16 @@ impl<'ast> Visitor<'ast> for AnnexBFunctionDeclarationNamesVisitor<'_> {
         &mut self,
         node: &'ast crate::statement::ForOfLoop,
     ) -> ControlFlow<Self::BreakTy> {
+        let before = self.0.len();
         self.visit(node.body())?;
 
         if let IterableLoopInitializer::Let(node) = node.initializer() {
             let bound_names = bound_names(node);
-            self.0.retain(|name| !bound_names.contains(name));
+            self.keep_from(before, |name| !bound_names.contains(name));
         }
         if let IterableLoopInitializer::Const(node) = node.initializer() {
             let bound_names = bound_names(node);
-            self.0.retain(|name| !bound_names.contains(name));
+            self.keep_from(before, |name| !bound_names.contains(name));
         }
 
         ControlFlow::Continue(())

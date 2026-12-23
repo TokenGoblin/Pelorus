@@ -1217,6 +1217,11 @@ impl BindingCollectorVisitor<'_> {
 
         self.in_arrow = old_in_arrow;
 
+        // `this` of an arrow function in this one goes on to where this one is.
+        if arrow && function_scope.escaped_this() {
+            function_scope.escape_this_in_enclosing_function_scope();
+        }
+
         ControlFlow::Continue(())
     }
 }
@@ -2453,7 +2458,7 @@ pub(crate) fn eval_declaration_instantiation_scope(
         };
 
         // a.i. For each String vn of the BoundNames of d, do
-        for name in bound_names(&declaration) {
+        for name in bound_names(declaration) {
             // 1. If declaredFunctionNames does not contain vn, then
             if !declared_function_names.contains(&name) {
                 // a. If varEnv is a Global Environment Record, then

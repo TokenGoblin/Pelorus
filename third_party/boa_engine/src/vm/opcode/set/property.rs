@@ -5,9 +5,16 @@ use crate::vm::opcode::{IndexOperand, RegisterOperand};
 use crate::{
     Context, JsNativeError, JsResult,
     builtins::function::set_function_name,
-    object::{internal_methods::InternalMethodPropertyContext, shape::slot::SlotAttributes},
+    object::{
+        JsObject,
+        internal_methods::InternalMethodPropertyContext,
+        shape::slot::{Slot, SlotAttributes},
+    },
     property::{PropertyDescriptor, PropertyKey},
-    vm::opcode::Operation,
+    vm::{
+        inline_cache::{self, Chain, Hit, InlineCache, Walk},
+        opcode::Operation,
+    },
 };
 use boa_macros::js_str;
 
@@ -24,41 +31,42 @@ fn set_by_name(
 
     let ic = &context.vm.frame().code_block().ic[usize::from(index)];
 
-    let object_borrowed = object.borrow();
-    if let Some((shape, slot)) = ic.get(object_borrowed.shape()) {
-        let slot_index = slot.index as usize;
+    // Writing past another object, as `super.x = 1` does, and the length of an array, which
+    // takes elements away, are left to the object.
+    let ordinary = receiver.as_object().is_some_and(|r| JsObject::equals(&r, &object))
+        && object.vtable().plain_names
+        && !(object.is_array() && ic.name == js_str!("length"));
 
-        if slot.attributes.is_accessor_descriptor() {
-            let result = if slot.attributes.contains(SlotAttributes::PROTOTYPE) {
-                let prototype = shape.prototype().expect("prototype should have value");
-                let prototype = prototype.borrow();
-
-                prototype.properties().storage[slot_index + 1].clone()
-            } else {
-                object_borrowed.properties().storage[slot_index + 1].clone()
-            };
-
-            drop(object_borrowed);
-            if slot.attributes.has_set() && result.is_object() {
-                result.as_object().expect("should contain getter").call(
-                    receiver,
-                    std::slice::from_ref(&value),
-                    context,
-                )?;
+    if ordinary {
+        let hit = ic.get(object.borrow().shape());
+        let setter = match hit {
+            Some(Hit::Own(slot)) if !slot.attributes.is_accessor_descriptor() => {
+                object.borrow_mut().properties_mut().storage[slot.index as usize] = value;
+                return Ok(());
             }
-        } else if slot.attributes.contains(SlotAttributes::PROTOTYPE) {
-            let prototype = shape.prototype().expect("prototype should have value");
-            let mut prototype = prototype.borrow_mut();
-
-            prototype.properties_mut().storage[slot_index] = value.clone();
-        } else {
-            drop(object_borrowed);
-            let mut object_borrowed = object.borrow_mut();
-            object_borrowed.properties_mut().storage[slot_index] = value.clone();
+            Some(Hit::Own(slot)) => Some(setter_of(&object, slot)),
+            Some(Hit::Prototype(holder, slot)) => Some(setter_of(&holder, slot)),
+            Some(Hit::Grow(grown)) => {
+                let mut object = object.borrow_mut();
+                if object.extensible {
+                    let properties = object.properties_mut();
+                    properties.storage.push(value);
+                    properties.shape = grown;
+                    return Ok(());
+                }
+                None
+            }
+            _ => match learn_set(ic, &object, &value) {
+                Learnt::Written => return Ok(()),
+                Learnt::Setter(setter) => Some(setter),
+                Learnt::Nothing => None,
+            },
+        };
+        if let Some(setter) = setter.and_then(|s| s.as_object()) {
+            setter.call(receiver, std::slice::from_ref(&value), context)?;
+            return Ok(());
         }
-        return Ok(());
     }
-    drop(object_borrowed);
 
     let name: PropertyKey = ic.name.clone().into();
 
@@ -70,16 +78,71 @@ fn set_by_name(
             .into());
     }
 
-    // Cache the property.
-    let slot = *context.slot();
-    if succeeded && slot.is_cacheable() {
-        let ic = &context.vm.frame().code_block.ic[usize::from(index)];
-        let object_borrowed = object.borrow();
-        let shape = object_borrowed.shape();
-        ic.set(shape, slot);
-    }
-
     Ok(())
+}
+
+/// What the first write to an object of some shape came to.
+enum Learnt {
+    /// The value is in its place.
+    Written,
+    /// This function is to be called with it.
+    Setter(JsValue),
+    /// The write is one for `[[Set]]`, which knows how it fails.
+    Nothing,
+}
+
+/// The function that writes an accessor, or undefined.
+fn setter_of(holder: &JsObject, slot: Slot) -> JsValue {
+    if slot.attributes.has_set() {
+        holder.borrow().properties().storage[slot.index as usize + 1].clone()
+    } else {
+        JsValue::undefined()
+    }
+}
+
+/// Writes a property the way `OrdinarySet` does, and remembers how.
+fn learn_set(ic: &InlineCache, object: &JsObject, value: &JsValue) -> Learnt {
+    let key: PropertyKey = ic.name.clone().into();
+    let mut chain = Chain::default();
+    let found = inline_cache::walk(object, &key, Some(&mut chain));
+    match &found {
+        Walk::Found { holder, slot, .. } if slot.attributes.is_accessor_descriptor() => {
+            let setter = setter_of(holder.as_ref().unwrap_or(object), *slot);
+            if !setter.is_object() {
+                return Learnt::Nothing;
+            }
+            ic.set(object.borrow().shape(), chain, &found);
+            Learnt::Setter(setter)
+        }
+        Walk::Found { slot, .. } if !slot.attributes.contains(SlotAttributes::WRITABLE) => {
+            Learnt::Nothing
+        }
+        Walk::Found {
+            holder: None, slot, ..
+        } => {
+            ic.set(object.borrow().shape(), chain, &found);
+            object.borrow_mut().properties_mut().storage[slot.index as usize] = value.clone();
+            Learnt::Written
+        }
+        // CreateDataProperty(Receiver, P, V), where the receiver has no such property.
+        Walk::Found { .. } | Walk::Missing => {
+            let mut object = object.borrow_mut();
+            if !object.extensible {
+                return Learnt::Nothing;
+            }
+            let before = object.shape().clone();
+            let attributes = SlotAttributes::WRITABLE
+                | SlotAttributes::ENUMERABLE
+                | SlotAttributes::CONFIGURABLE;
+            object
+                .properties_mut()
+                .append(key, value.clone(), attributes);
+            let after = object.shape().clone();
+            ic.set_grown(before, chain, after);
+            Learnt::Written
+        }
+        Walk::Exotic => Learnt::Nothing,
+    }
 }
 
 /// `SetPropertyByName` implements the Opcode Operation for `Opcode::SetPropertyByName`

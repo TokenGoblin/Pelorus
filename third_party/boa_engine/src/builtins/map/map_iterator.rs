@@ -105,47 +105,48 @@ impl MapIterator {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-%mapiteratorprototype%.next
     pub(crate) fn next(this: &JsValue, _: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
-        let object = this.as_object();
-        let mut map_iterator = object
-            .as_ref()
-            .and_then(JsObject::downcast_mut::<Self>)
+        let object = this
+            .as_object()
+            .filter(JsObject::is::<Self>)
             .ok_or_else(|| JsNativeError::typ().with_message("`this` is not a MapIterator"))?;
-
-        let item_kind = map_iterator.iteration_kind;
-
-        if let Some(obj) = map_iterator.iterated_map.take() {
-            let e = {
-                let mut entries = obj.0.borrow_mut();
-                let entries = entries.data_mut();
-                let len = entries.full_len();
-                loop {
-                    let element = entries
-                        .get_index(map_iterator.next_index)
-                        .map(|(v, k)| (v.clone(), k.clone()));
-                    map_iterator.next_index += 1;
-                    if element.is_some() || map_iterator.next_index >= len {
-                        break element;
-                    }
-                }
-            };
-            if let Some((key, value)) = e {
-                let item = match item_kind {
-                    PropertyNameKind::Key => Ok(create_iter_result_object(key, false, context)),
-                    PropertyNameKind::Value => Ok(create_iter_result_object(value, false, context)),
-                    PropertyNameKind::KeyAndValue => {
-                        let result = Array::create_array_from_list([key, value], context);
-                        Ok(create_iter_result_object(result.into(), false, context))
-                    }
-                };
-                map_iterator.iterated_map = Some(obj);
-                return item;
-            }
-        }
-
+        let next = Self::advance(&object, context);
+        let done = next.is_none();
         Ok(create_iter_result_object(
-            JsValue::undefined(),
-            true,
+            next.unwrap_or_default(),
+            done,
             context,
         ))
+    }
+
+    /// The next value of the map iterator `object`, or `None` when there are no more.
+    ///
+    /// This is what [`Self::next`] does without the object that it says it in.
+    pub(crate) fn advance(object: &JsObject, context: &Context) -> Option<JsValue> {
+        let mut map_iterator = object.downcast_mut::<Self>()?;
+        let kind = map_iterator.iteration_kind;
+        let obj = map_iterator.iterated_map.take()?;
+        let found = {
+            let mut entries = obj.0.borrow_mut();
+            let entries = entries.data_mut();
+            let len = entries.full_len();
+            loop {
+                let element = entries
+                    .get_index(map_iterator.next_index)
+                    .map(|(k, v)| (k.clone(), v.clone()));
+                map_iterator.next_index += 1;
+                if element.is_some() || map_iterator.next_index >= len {
+                    break element;
+                }
+            }
+        };
+        let (key, value) = found?;
+        map_iterator.iterated_map = Some(obj);
+        Some(match kind {
+            PropertyNameKind::Key => key,
+            PropertyNameKind::Value => value,
+            PropertyNameKind::KeyAndValue => {
+                Array::create_array_from_list([key, value], context).into()
+            }
+        })
     }
 }

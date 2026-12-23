@@ -59,7 +59,7 @@ impl ByteCompiler<'_> {
             (None, None) => unreachable!("try statement must have either catch or finally"),
         };
 
-        let try_handler = self.push_handler();
+        let try_handler = self.push_statement_handler();
 
         // Compile try block
         self.compile_block(t.block(), use_expr);
@@ -81,7 +81,7 @@ impl ByteCompiler<'_> {
                 self.patch_jump(finally);
             }
             TryVariant::CatchFinally((c, f, finally_re_throw, finally_jump_index)) => {
-                let catch_handler = self.push_handler();
+                let catch_handler = self.push_statement_handler();
                 let error = self.register_allocator.alloc();
                 self.bytecode.emit_exception(error.variable());
                 self.compile_catch_stmt(c, &error, use_expr);
@@ -89,6 +89,13 @@ impl ByteCompiler<'_> {
 
                 let no_throw = self.jump();
                 self.patch_handler(catch_handler);
+
+                // What the catch block threw is kept here and not left pending:
+                // the finally block may throw and catch something of its own.
+                // Nothing is pending when this is a generator's `return()`.
+                let has_thrown = self.register_allocator.alloc();
+                self.bytecode
+                    .emit_maybe_exception(has_thrown.variable(), error.variable());
                 self.bytecode.emit_store_true(finally_re_throw.variable());
 
                 self.patch_jump(no_throw);
@@ -100,8 +107,12 @@ impl ByteCompiler<'_> {
                     .expect("there should be a try block")
                     .flags |= JumpControlInfoFlags::IN_FINALLY;
                 self.compile_finally_stmt(f);
-                self.register_allocator.dealloc(error);
                 let do_not_throw_exit = self.jump_if_false(&finally_re_throw);
+                let is_generator_exit = self.jump_if_false(&has_thrown);
+                self.register_allocator.dealloc(has_thrown);
+                self.bytecode.emit_throw(error.variable());
+                self.register_allocator.dealloc(error);
+                self.patch_jump(is_generator_exit);
                 self.bytecode.emit_re_throw();
                 self.patch_jump(do_not_throw_exit);
                 self.pop_try_with_finally_control_info(finally_start);
@@ -111,7 +122,7 @@ impl ByteCompiler<'_> {
             TryVariant::Finally((f, finally_re_throw, finally_jump_index))
                 if self.is_generator() =>
             {
-                let catch_handler = self.push_handler();
+                let catch_handler = self.push_statement_handler();
                 let error = self.register_allocator.alloc();
                 self.bytecode.emit_exception(error.variable());
                 // Is this a generator `return()` empty exception?
@@ -152,7 +163,7 @@ impl ByteCompiler<'_> {
                 self.register_allocator.dealloc(finally_jump_index);
             }
             TryVariant::Finally((f, finally_re_throw, finally_jump_index)) => {
-                let catch_handler = self.push_handler();
+                let catch_handler = self.push_statement_handler();
                 let error = self.register_allocator.alloc();
                 self.bytecode.emit_exception(error.variable());
                 self.bytecode.emit_store_true(finally_re_throw.variable());
@@ -205,7 +216,17 @@ impl ByteCompiler<'_> {
         let value = self.register_allocator.alloc();
         self.bytecode
             .emit_set_register_from_accumulator(value.variable());
+        // A `return` that waits for this block, and one in it that a `break` leaves behind.
+        let kept = self.return_value_register.map(|register| {
+            let kept = self.register_allocator.alloc();
+            self.bytecode.emit_move(kept.variable(), register.into());
+            (register, kept)
+        });
         self.compile_catch_finally_block(finally.block(), false);
+        if let Some((register, kept)) = kept {
+            self.bytecode.emit_move(register.into(), kept.variable());
+            self.register_allocator.dealloc(kept);
+        }
         self.bytecode.emit_set_accumulator(value.variable());
         self.register_allocator.dealloc(value);
     }

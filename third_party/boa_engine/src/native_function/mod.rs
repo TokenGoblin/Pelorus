@@ -154,6 +154,14 @@ impl std::fmt::Debug for NativeFunction {
 }
 
 impl NativeFunction {
+    /// The function that this calls, where it is one without captures.
+    pub(crate) fn pointer(&self) -> Option<NativeFunctionPointer> {
+        match self.inner {
+            Inner::PointerFn(f) => Some(f),
+            Inner::Closure(_) => None,
+        }
+    }
+
     /// Creates a `NativeFunction` from a function pointer.
     #[inline]
     pub fn from_fn_ptr(function: NativeFunctionPointer) -> Self {

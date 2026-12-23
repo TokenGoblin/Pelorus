@@ -50,6 +50,9 @@ thread_local!(static BOA_GC: RefCell<BoaGc> = RefCell::new( BoaGc {
     weak_maps: Vec::default(),
 }));
 
+/// The least there is to be allocated before anything is collected.
+const MIN_THRESHOLD: usize = 8 * 1_048_576;
+
 #[derive(Debug, Clone, Copy)]
 struct GcConfig {
     /// The threshold at which the garbage collector will trigger a collection.
@@ -64,9 +67,10 @@ struct GcConfig {
 impl Default for GcConfig {
     fn default() -> Self {
         Self {
-            // Start at 1MB, the nursary size for V8 is ~1-8MB and SM can be up to 16MB
-            threshold: 1_048_576,
-            used_space_percentage: 70,
+            // The nursery size for V8 is ~1-8MB and SM can be up to 16MB. Below this a
+            // collection costs more than what it could free is worth.
+            threshold: MIN_THRESHOLD,
+            used_space_percentage: 50,
         }
     }
 }
@@ -189,14 +193,12 @@ impl Allocator {
         if gc.runtime.bytes_allocated > gc.config.threshold {
             Collector::collect(gc);
 
-            // Post collection check
-            // If the allocated bytes are still above the threshold, increase the threshold.
-            if gc.runtime.bytes_allocated
-                > gc.config.threshold / 100 * gc.config.used_space_percentage
-            {
-                gc.config.threshold =
-                    gc.runtime.bytes_allocated / gc.config.used_space_percentage * 100;
-            }
+            // Every collection walks the whole heap, so the next one is due once as much
+            // has been allocated as this one left: what collecting costs stays in
+            // proportion to what is allocated.
+            gc.config.threshold =
+                (gc.runtime.bytes_allocated / gc.config.used_space_percentage * 100)
+                    .max(MIN_THRESHOLD);
         }
     }
 }

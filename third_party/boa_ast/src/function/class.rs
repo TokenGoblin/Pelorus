@@ -31,6 +31,8 @@ pub struct ClassDeclaration {
 
     #[cfg_attr(feature = "serde", serde(skip))]
     pub(crate) name_scope: Scope,
+
+    linear_span: Option<LinearSpanIgnoreEq>,
 }
 
 impl ClassDeclaration {
@@ -49,7 +51,21 @@ impl ClassDeclaration {
             constructor,
             elements,
             name_scope: Scope::default(),
+            linear_span: None,
         }
+    }
+
+    /// Says where in the source text the class is.
+    #[must_use]
+    pub fn with_linear_span(mut self, span: LinearSpan) -> Self {
+        self.linear_span = Some(span.into());
+        self
+    }
+
+    /// Returns where in the source text the class is, if that is known.
+    #[must_use]
+    pub fn linear_span(&self) -> Option<LinearSpan> {
+        self.linear_span.map(|span| span.0)
     }
 
     /// Returns the name of the class declaration.
@@ -179,6 +195,8 @@ pub struct ClassExpression {
 
     #[cfg_attr(feature = "serde", serde(skip))]
     pub(crate) name_scope: Option<Scope>,
+
+    linear_span: Option<LinearSpanIgnoreEq>,
 }
 
 impl ClassExpression {
@@ -205,7 +223,21 @@ impl ClassExpression {
             elements,
             span,
             name_scope,
+            linear_span: None,
         }
+    }
+
+    /// Says where in the source text the class is.
+    #[must_use]
+    pub fn with_linear_span(mut self, span: LinearSpan) -> Self {
+        self.linear_span = Some(span.into());
+        self
+    }
+
+    /// Returns where in the source text the class is, if that is known.
+    #[must_use]
+    pub fn linear_span(&self) -> Option<LinearSpan> {
+        self.linear_span.map(|span| span.0)
     }
 
     /// Returns the name of the class expression.

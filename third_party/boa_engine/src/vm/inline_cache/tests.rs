@@ -343,8 +343,6 @@ fn set_property_by_name_set_inline_cache_on_property_load() -> JsResult<()> {
     assert_eq!(
         code.ic[0].entries.borrow()[0]
             .shape
-            .upgrade()
-            .unwrap()
             .to_addr_usize(),
         o_shape.to_addr_usize()
     );
@@ -372,8 +370,6 @@ fn get_property_by_name_set_inline_cache_on_property_load() -> JsResult<()> {
     assert_eq!(
         code.ic[0].entries.borrow()[0]
             .shape
-            .upgrade()
-            .unwrap()
             .to_addr_usize(),
         o_shape.to_addr_usize()
     );

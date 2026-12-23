@@ -7,7 +7,7 @@ mod tests;
 use std::{collections::hash_map::RandomState, hash::Hash};
 
 use bitflags::bitflags;
-use boa_gc::{Finalize, Gc, Trace, WeakGc, empty_trace};
+use boa_gc::{Finalize, Gc, Trace, empty_trace};
 use indexmap::IndexMap;
 
 use crate::{JsObject, object::JsPrototype, property::PropertyKey};
@@ -470,31 +470,5 @@ impl SharedShape {
     pub(crate) fn to_addr_usize(&self) -> usize {
         let ptr: *const _ = self.inner.as_ref();
         ptr as usize
-    }
-}
-
-/// Represents a weak reference to [`SharedShape`].
-#[derive(Debug, Trace, Finalize, Clone, PartialEq)]
-pub(crate) struct WeakSharedShape {
-    inner: WeakGc<Inner>,
-}
-
-impl WeakSharedShape {
-    /// Upgrade returns a [`SharedShape`] pointer for the internal value if the pointer is still live,
-    /// or [`None`] if the value was already garbage collected.
-    #[inline]
-    #[must_use]
-    pub(crate) fn upgrade(&self) -> Option<SharedShape> {
-        Some(SharedShape {
-            inner: self.inner.upgrade()?,
-        })
-    }
-}
-
-impl From<&SharedShape> for WeakSharedShape {
-    fn from(value: &SharedShape) -> Self {
-        WeakSharedShape {
-            inner: WeakGc::new(&value.inner),
-        }
     }
 }

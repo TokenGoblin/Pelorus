@@ -46,7 +46,7 @@ pub(crate) use code_block::GlobalFunctionBinding;
 mod call_frame;
 mod code_block;
 mod completion_record;
-mod inline_cache;
+pub(crate) mod inline_cache;
 mod runtime_limits;
 
 pub(crate) mod opcode;
@@ -651,6 +651,9 @@ impl Vm {
 
         let catch_address = handler.handler();
         let environment_sp = frame.env_fp + handler.environment_count;
+        let stack = handler
+            .is_statement
+            .then(|| (frame.rp + frame.code_block().register_count) as usize);
 
         // Go to handler location.
         frame.pc = u32::from(catch_address);
@@ -658,6 +661,9 @@ impl Vm {
         self.frame_mut()
             .environments
             .truncate(environment_sp as usize);
+        if let Some(stack) = stack {
+            self.stack.stack.truncate(stack);
+        }
 
         true
     }
@@ -920,6 +926,8 @@ impl Context {
         let mut frame = self.vm.pop_frame().expect("frame must exist");
 
         loop {
+            // What was of the frame that threw goes before another one goes on.
+            self.vm.stack.truncate_to_frame(&frame);
             env_fp = self.vm.frame().env_fp;
             let pc = self.vm.frame().pc;
             let exit_early = self.vm.frame().exit_early();

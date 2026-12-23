@@ -82,6 +82,8 @@ pub(crate) struct Handler {
     pub(crate) start: Address,
     pub(crate) end: Address,
     pub(crate) environment_count: u32,
+    /// Is it for the statements of a `try`? What an expression left on the stack goes then.
+    pub(crate) is_statement: bool,
 }
 
 impl Handler {
