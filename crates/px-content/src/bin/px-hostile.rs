@@ -6,7 +6,10 @@
 use std::io::{BufReader, BufWriter, stdin, stdout};
 use std::process::ExitCode;
 
-use px_ipc::page::{CookieText, FromPage, LongText, PageId, Raw, ToPage, UrlText};
+use px_ipc::page::{
+    CookieText, Fetch, FetchCredentials, FetchMode, FetchRedirect, FetchReferrer, FromPage,
+    LongText, Need, NeedId, PageId, Raw, ShortText, ToPage, UrlText,
+};
 use px_ipc::{Channel, FrameId, IpcError, Request, Response};
 
 fn main() -> ExitCode {
@@ -84,6 +87,28 @@ fn act<R: std::io::Read, W: std::io::Write>(
             c.send(&FromPage::SetCookie {
                 page,
                 cookie: CookieText::truncated("a=b; domain=bank.example".to_string()),
+            })?;
+            // A file asks no site, whoever says that it is one.
+            c.send(&FromPage::Needs {
+                page,
+                id: NeedId(7),
+                need: Need::Fetch(Box::new(Fetch {
+                    method: ShortText::truncated("POST".to_string()),
+                    url: url("https://bank.example/"),
+                    headers: Raw::new(b"Cookie:a=b\n".to_vec()).map_err(|_| IpcError::Malformed)?,
+                    body: Raw::new(vec![0; 9]).map_err(|_| IpcError::Malformed)?,
+                    mode: FetchMode::NoCors,
+                    credentials: FetchCredentials::Include,
+                    redirect: FetchRedirect::Follow,
+                    referrer: FetchReferrer::Address(url("https://bank.example/")),
+                    policy: ShortText::truncated("unsafe-url".to_string()),
+                    integrity: ShortText::truncated(String::new()),
+                    watched: false,
+                })),
+            })?;
+            c.send(&FromPage::Forget {
+                page,
+                need: NeedId(99),
             })?;
             c.send(&FromPage::Whole { page, pictures: 0 })
         }

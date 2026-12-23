@@ -1897,8 +1897,19 @@ Ctrl+Shift+O, Ctrl+H; ADR 056). Not done:
 `px_script::dom`, `px_page::{live,run,load,acts}`, `px_shell::shell::going`. Not done, the
 ones that sites miss most first:
 
-- **`fetch`, `XMLHttpRequest`, storage, `MessageChannel`, custom elements and shadow DOM,
-  `IntersectionObserver`, `ResizeObserver`, the stylesheet objects, `<canvas>`**: step 12.
+- **Storage, `MessageChannel`, custom elements and shadow DOM, `IntersectionObserver`,
+  `ResizeObserver`, the stylesheet objects, `<canvas>`**: step 12.
+- **Answers are not read while they arrive** (ADR 060): no `ReadableStream`, no
+  `EventSource`, no `WebSocket`, and progress is told once. `URL.createObjectURL` is not
+  there, nor is `sendBeacon`; `keepalive` ends with its page.
+- Nothing is kept from one request to the next (there is no HTTP cache), so `cache` only
+  matters where it asks for what is in one.
+- What a page sends is at most 2 MiB, like a form.
+- XML is not read: `responseXML` is nothing unless the answer is HTML.
+- Pages in other encodings than UTF-8, UTF-16 and windows-1252 are read as UTF-8
+  (`px_dom::encoding`), and `TextDecoder` knows no others.
+- An `XMLHttpRequest` that has its answer, and 256 others after it, is told nothing any
+  more unless it is used again: what listens to it would keep it for as long as the page.
   Module scripts are not run, and `nomodule` ones are.
 - **The whole page is laid out and styled again** whenever anything asks after a change.
   Step 13.

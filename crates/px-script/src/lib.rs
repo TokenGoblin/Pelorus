@@ -40,8 +40,8 @@ use queue::{Caps, Task};
 use runtime::Shared;
 
 pub use dom::{
-    Ask, Boxed, Fired, Held, Holds, Member, Outside, PageOptions, ScriptKind, Sight, Target,
-    kind_of_script,
+    Answer, AnswerKind, Ask, Asked, Boxed, Fired, Held, Holds, Member, Outside, PageOptions,
+    Redirect, Referrer, ScriptKind, Sight, Target, kind_of_script,
 };
 pub use queue::TerminateReason;
 #[cfg(feature = "testing")]
@@ -248,6 +248,7 @@ impl Host {
     pub fn with_options(options: HostOptions) -> Result<Self, HostError> {
         let shared = Shared::new(options.caps, options.clock, options.seed, options.heartbeat);
         shared.set_spares(options.spares);
+        shared.wall_epoch_ms.set(options.wall_epoch_ms);
         let shared = Rc::new(shared);
         let id = runtime::register(Rc::clone(&shared));
         let built = Context::builder()

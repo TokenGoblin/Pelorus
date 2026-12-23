@@ -32,7 +32,7 @@ use super::{
     Claims, EmitError, Emitter, Gen, OutputFile, event_init, event_member, is_event_handler,
     snake_case, type_ident, value_ident,
 };
-use crate::ast::{Special, StringType};
+use crate::ast::{BufferType, Special, StringType};
 use crate::ir::{
     ArgBinding, AttrBinding, Bindings, CollectionKind, Conv, DictionaryBinding, IntMode,
     InterfaceBinding, IrConst, IrDefault, Overload, Reflect, ReflectRule, UnionConv, UnionStep,
@@ -220,6 +220,7 @@ impl<'a> BoaGen<'a> {
                 t = type_ident(n)
             ),
             Conv::Any => format!("conv_any(ctx, {v})?"),
+            Conv::Buffer { ty, .. } => format!("conv_bytes(ctx, {v}, {:?})?", ty.name()),
             Conv::Object => format!("rt::ObjectHandle(keep_object(ctx, {v})?)"),
             Conv::CallbackFunction(_) => {
                 format!("rt::Callback::new(keep_callback(ctx, {v}, true)?)")
@@ -320,6 +321,11 @@ impl<'a> BoaGen<'a> {
                 format!("wrap::<H, _>(ctx, {}::NAME, {r})?", type_ident(n))
             }
             Conv::Any => format!("script_value(ctx, {r})?"),
+            Conv::Buffer { ty, .. }
+                if matches!(ty, BufferType::ArrayBuffer | BufferType::Uint8Array) =>
+            {
+                format!("bytes_out(ctx, {r}, {:?})?", ty.name())
+            }
             Conv::Object => format!("kept_value(ctx, {r}.0)?"),
             Conv::CallbackFunction(_) | Conv::CallbackInterface(_) => {
                 format!("kept_value(ctx, {r}.id)?")
@@ -492,8 +498,30 @@ impl<'a> BoaGen<'a> {
     }
 
     /// Native function(s) for an overload set; returns the text and the
-    /// function's `length`. Overloads are told apart by argument count only.
+    /// function's `length`. What gives a promise throws nothing: the promise says it
+    /// (WebIDL, "creating an operation function").
     fn overload_set(
+        &self,
+        fname: &str,
+        overloads: &[Overload],
+        this_ty: Option<&str>,
+        calls: &[String],
+        shape: Shape,
+    ) -> Result<(String, usize), String> {
+        if !overloads.iter().all(|o| matches!(o.ret, Conv::Promise(_))) {
+            return self.overloads(fname, overloads, this_ty, calls, shape);
+        }
+        let inner = format!("{fname}_begin");
+        let (mut text, len) = self.overloads(&inner, overloads, this_ty, calls, shape)?;
+        let _ = writeln!(
+            text,
+            "fn {fname}<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {{\n    let done = {inner}::<H>(this, args, ctx);\n    or_reject(ctx, done)\n}}"
+        );
+        Ok((text, len))
+    }
+
+    /// The functions themselves. Overloads are told apart by argument count only.
+    fn overloads(
         &self,
         fname: &str,
         overloads: &[Overload],
@@ -591,7 +619,7 @@ impl<'a> BoaGen<'a> {
             "    fn {name}(ctx: &mut Context, host: &Rc<RefCell<Self>>{sig}) -> JsResult<{ret}>;"
         );
         let this = if this_ty.is_some() { ", this" } else { "" };
-        format!("H::{name}(ctx, &host{this}{{args}})")
+        format!("<H as ScriptHost>::{name}(ctx, &host{this}{{args}})")
     }
 
     fn attr_fns(
@@ -969,6 +997,16 @@ impl<'a> BoaGen<'a> {
                 format!("{}_{}", ident_part(&name), special_name(op.special))
             } else {
                 ident_part(&name)
+            };
+            // One of the interface can be called as one of its objects is.
+            let twice = op.is_static
+                && i.operations
+                    .iter()
+                    .any(|o| !o.is_static && o.name == op.name);
+            let part = if twice {
+                format!("static_{part}")
+            } else {
+                part
             };
             let fname = format!("{prefix}_{part}");
             let this_arg = if op.is_static { "" } else { ", this" };
@@ -1386,7 +1424,21 @@ fn {prefix}_for_each<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut 
                     last = Some(*k);
                     continue;
                 }
-                UnionStep::BigInt(_) | UnionStep::Symbol(_) | UnionStep::Buffer(_) => continue,
+                UnionStep::Buffer(ks) => {
+                    for k in ks {
+                        if let (Some(Conv::Buffer { ty, .. }), Some(e)) =
+                            (u.members.get(*k), made(*k))
+                        {
+                            let _ = writeln!(
+                                s,
+                                "    if is_bytes(v, {:?}) {{ return {e}; }}",
+                                ty.name()
+                            );
+                        }
+                    }
+                    continue;
+                }
+                UnionStep::BigInt(_) | UnionStep::Symbol(_) => continue,
             };
             if let Some(e) = made(k) {
                 let _ = writeln!(s, "    if {cond} {{ return {e}; }}");

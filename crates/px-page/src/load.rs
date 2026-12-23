@@ -26,9 +26,15 @@ use std::time::{Duration, Instant};
 use px_css::font_face::{FontDisplay, FontFaceDecl, FontSource};
 use px_css::import::import_urls;
 use px_dom::{Arena, Node, NodeId, Pause, Reader};
-use px_ipc::page::{Base, FromPage, Need, NeedId, Opening, PageId, ShortText, Shown, UrlText};
+use px_ipc::page::{
+    Base, Fetch, FetchCredentials, FetchMode, FetchRedirect, FetchReferrer, FromPage, Head,
+    HeaderLines, Need, NeedId, Opening, PageId, Raw, Seen, ShortText, Shown, UrlText,
+};
 use px_layout::fontset::build_page_fonts;
-use px_script::{Fired, Host, ScriptKind, Target, kind_of_script};
+use px_script::{
+    Answer, AnswerKind, Asked, Fired, Host, Redirect, Referrer, ScriptKind, Target, kind_of_script,
+};
+use px_websec::cors::{CredentialsMode, RequestMode};
 use px_websec::csp::RequestKind;
 use px_websec::data_url::{decode, is_data_url};
 use px_websec::reference::file_url;
@@ -46,6 +52,8 @@ pub const MAX_SHEET_BYTES: usize = 2 << 20;
 pub const MAX_PICTURE_BYTES: usize = 8 << 20;
 /// The longest font file.
 pub const MAX_FONT_BYTES: usize = 8 << 20;
+/// The longest answer to a script.
+pub const MAX_DATA_BYTES: usize = 32 << 20;
 /// The longest script.
 pub const MAX_SCRIPT_BYTES: usize = 8 << 20;
 /// The longest page.
@@ -94,6 +102,8 @@ enum What {
     Script(Wanted),
     Picture(String),
     Font(String),
+    /// What a script asked for, by its number, and what is known of the answer.
+    Data(u32, Option<Head>),
 }
 
 impl What {
@@ -104,6 +114,7 @@ impl What {
             What::Script(_) => MAX_SCRIPT_BYTES,
             What::Picture(_) => MAX_PICTURE_BYTES,
             What::Font(_) => MAX_FONT_BYTES,
+            What::Data(..) => MAX_DATA_BYTES,
         }
     }
 
@@ -309,6 +320,58 @@ fn shows(arena: &Arena) -> bool {
     })
 }
 
+/// What a script asks for, as it is said to the other side.
+fn need_of(asked: Asked) -> Option<Fetch> {
+    Some(Fetch {
+        method: ShortText::new(asked.method).ok()?,
+        url: UrlText::new(asked.address).ok()?,
+        headers: HeaderLines::of(&asked.headers)?,
+        body: Raw::new(asked.body).ok()?,
+        mode: match asked.mode {
+            RequestMode::SameOrigin => FetchMode::SameOrigin,
+            RequestMode::NoCors => FetchMode::NoCors,
+            RequestMode::Cors => FetchMode::Cors,
+            RequestMode::Navigate => return None,
+        },
+        credentials: match asked.credentials {
+            CredentialsMode::Omit => FetchCredentials::Omit,
+            CredentialsMode::SameOrigin => FetchCredentials::SameOrigin,
+            CredentialsMode::Include => FetchCredentials::Include,
+        },
+        redirect: match asked.redirect {
+            Redirect::Follow => FetchRedirect::Follow,
+            Redirect::Error => FetchRedirect::Error,
+            Redirect::Manual => FetchRedirect::Manual,
+        },
+        referrer: match asked.referrer {
+            Referrer::Page => FetchReferrer::Page,
+            Referrer::Nobody => FetchReferrer::Nobody,
+            Referrer::Address(a) => FetchReferrer::Address(UrlText::new(a).ok()?),
+        },
+        policy: ShortText::truncated(asked.policy.map_or("", |p| p.as_str()).to_owned()),
+        integrity: ShortText::new(asked.integrity).ok()?,
+        watched: asked.watched,
+    })
+}
+
+fn answer_of(head: Head, body: Vec<u8>) -> Answer {
+    Answer {
+        kind: match head.seen {
+            Seen::Own => AnswerKind::Basic,
+            Seen::Shared => AnswerKind::Cors,
+            Seen::Nothing => AnswerKind::Opaque,
+            Seen::Elsewhere => AnswerKind::OpaqueRedirect,
+        },
+        status: head.status,
+        // Newer servers have no words for it, and no page may tell one from another by it.
+        status_text: Vec::new(),
+        address: head.url.into_string(),
+        redirected: head.redirected,
+        headers: head.headers.headers(),
+        body,
+    }
+}
+
 impl Load {
     #[must_use]
     pub(crate) fn new(page: PageId, opening: Opening, live: &mut Live) -> Load {
@@ -464,11 +527,13 @@ impl Load {
             What::Script(w) => (Some(RequestKind::Script), w.nonce.as_deref(), w.parsed),
             What::Picture(_) => (Some(RequestKind::Image), None, true),
             What::Font(_) => (Some(RequestKind::Font), None, true),
+            What::Data(..) => (Some(RequestKind::Fetch), None, false),
         };
         let url = match &need {
             Need::Sheet(u) | Need::Picture(u) | Need::Font(u) | Need::Script { url: u, .. } => {
                 u.as_str()
             }
+            Need::Fetch(f) => f.url.as_str(),
             _ => "",
         };
         let rules = &cx.live.res.rules;
@@ -611,6 +676,10 @@ impl Load {
                 self.fonts.insert(url, body.filter(|_| !late));
             }
             (What::Base, None) => {}
+            (What::Data(id, head), body) => {
+                let answer = head.zip(body).map(|(head, body)| answer_of(head, body));
+                cx.script(|h| h.answered(id, answer));
+            }
         }
     }
 
@@ -685,7 +754,9 @@ impl Load {
                     self.run_what_is_here(cx);
                     self.ask_for_sheets(cx);
                     let due = !self.whenever.is_empty() || !self.ordered.is_empty();
-                    if due || !self.waiting.is_empty() || self.ask_for_fonts(cx) {
+                    // What scripts wait for is nothing the page waits for.
+                    let waits = self.is_waiting(|w| !matches!(w, What::Data(..)));
+                    if due || waits || self.ask_for_fonts(cx) {
                         self.tell_of_pictures(cx);
                         return;
                     }
@@ -844,6 +915,54 @@ impl Load {
         }
     }
 
+    /// Get what a script asked for.
+    pub(crate) fn fetch(&mut self, asked: Asked, cx: &mut Around<'_>) {
+        let id = asked.id;
+        if is_data_url(&asked.address) {
+            let allowed = cx.live.res.rules.allows_data(RequestKind::Fetch);
+            let found = allowed
+                .then(|| decode(&asked.address, MAX_DATA_BYTES))
+                .flatten();
+            let answer = found.map(|d| Answer {
+                kind: AnswerKind::Basic,
+                status: 200,
+                status_text: b"OK".to_vec(),
+                address: asked.address,
+                redirected: false,
+                headers: vec![("content-type".to_owned(), d.essence.into_bytes())],
+                body: d.body,
+            });
+            cx.script(|h| h.answered(id, answer));
+            return;
+        }
+        // One that is too long to be said is one that cannot be had.
+        let done = need_of(asked)
+            .is_some_and(|need| self.need(What::Data(id, None), Need::Fetch(Box::new(need)), cx));
+        if !done {
+            cx.script(|h| h.answered(id, None));
+        }
+    }
+
+    /// The script does not wait for it any more.
+    pub(crate) fn forget(&mut self, id: u32, cx: &mut Around<'_>) {
+        let is = |w: &Waiting| matches!(w.what, What::Data(d, _) if d == id);
+        let need = self.waiting.iter().find(|(_, w)| is(w)).map(|(n, _)| *n);
+        if let Some(need) = need {
+            self.waiting.remove(&need);
+            let page = self.page;
+            cx.out.push(FromPage::Forget { page, need });
+        }
+    }
+
+    /// The beginning of what a script asked for.
+    pub(crate) fn head(&mut self, need: NeedId, head: Head) {
+        if let Some(w) = self.waiting.get_mut(&need)
+            && let What::Data(_, here) = &mut w.what
+        {
+            *here = Some(head);
+        }
+    }
+
     /// A script that another put into the page.
     pub(crate) fn add_script(
         &mut self,
@@ -896,6 +1015,9 @@ impl Load {
         self.deferred.clear();
         self.ordered.clear();
         self.whenever.clear();
+        // Those who asked for these are gone.
+        self.waiting
+            .retain(|_, w| !matches!(w.what, What::Data(..)));
         self.start_reading(cx);
         self.stage = Stage::Reading;
         self.advance(cx);

@@ -222,6 +222,10 @@ pub enum StringType {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BufferType {
+    /// WebIDL's own typedefs, `ArrayBufferView` and with `ArrayBuffer` too. A host is
+    /// given the bytes and not the object, so there is no need to tell the types apart.
+    BufferSource,
+    ArrayBufferView,
     ArrayBuffer,
     SharedArrayBuffer,
     DataView,
@@ -240,7 +244,9 @@ pub enum BufferType {
 }
 
 impl BufferType {
-    pub const ALL: [(&'static str, BufferType); 15] = [
+    pub const ALL: [(&'static str, BufferType); 17] = [
+        ("BufferSource", BufferType::BufferSource),
+        ("ArrayBufferView", BufferType::ArrayBufferView),
         ("ArrayBuffer", BufferType::ArrayBuffer),
         ("SharedArrayBuffer", BufferType::SharedArrayBuffer),
         ("DataView", BufferType::DataView),

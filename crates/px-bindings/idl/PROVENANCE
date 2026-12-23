@@ -11,6 +11,14 @@ that day:
                       dfb63a41172a0a91253f9165cf6db69cd6a396ca
   url.idl             whatwg/url, url.bs
                       a08ef586d5425254f5555838ab91ef80445b5843
+  fetch.idl           whatwg/fetch, fetch.bs
+                      a6bf6049c21a475a4eb11e747021201174f1d683
+  xhr.idl             whatwg/xhr, xhr.bs
+                      a28834d08fdd210d7e48210066ef5ee2a8ab7e74
+  encoding.idl        whatwg/encoding, encoding.bs
+                      12e5ae955f719d0cbb597547af9e1c68b28db923
+  file.idl            w3c/FileAPI, index.bs
+                      67f1749e49e4c10c68fa2088fb433d89a0601362
   cssom.idl           w3c/csswg-drafts, cssom-1/Overview.bs
   cssom-view.idl      w3c/csswg-drafts, cssom-view-1/Overview.bs
                       59cadb25386fe5def0010c24fcf00aeb1d8dd866
@@ -24,7 +32,10 @@ trusting its line.
 ours.idl is this project's own text. It writes down the interfaces that UI
 Events (w3c/uievents, 8c1b80982c16b10f28a210e4541ac799dbe39a51) describes in
 tables rather than in IDL blocks, the typedef DOMHighResTimeStamp of High
-Resolution Time, DOMRect of Geometry Interfaces without its matrices, and the
+Resolution Time, DOMRect of Geometry Interfaces without its matrices, Crypto of
+Web Cryptography (w3c/webcrypto, 9c45cc567f6fc0f3c7f6c130b244015879926837) without
+its ciphers, ReferrerPolicy of Referrer Policy (w3c/webappsec-referrer-policy,
+cc435b05ca4a94f7f1a139be5074b168d20014db), and the
 members listed under "Chosen" below that stand in for ones cut elsewhere.
 
 The grammar the parser implements was checked against the WebIDL source,
@@ -36,11 +47,11 @@ The WHATWG standards are Copyright (c) WHATWG (Apple, Google, Mozilla,
 Microsoft), under Creative Commons Attribution 4.0 International; "to the
 extent portions of it are incorporated into source code, such portions in the
 source code are licensed under the BSD 3-Clause License instead". IDL blocks
-copied into source files are such portions, so dom.idl, html.idl and url.idl
-are BSD-3-Clause.
+copied into source files are such portions, so dom.idl, html.idl, url.idl,
+fetch.idl, xhr.idl and encoding.idl are BSD-3-Clause.
 https://github.com/whatwg/dom/blob/main/LICENSE
 
-The CSSOM, CSSOM View and Pointer Events drafts are Copyright (c) W3C, under the
+The CSSOM, CSSOM View, Pointer Events and File API drafts are Copyright (c) W3C, under the
 W3C Software and Document License, which allows code in them to be copied and
 changed with this notice:
 https://www.w3.org/copyright/software-license-2023/
@@ -63,7 +74,8 @@ Mechanical, everywhere:
     media tracks, canvas contexts, storage, messages between ports, workers.
 
 Chosen, because something behind them is not built yet (docs/backlog.md has what
-is to come): validity of form controls, popovers, streams of markup, parts of
+is to come): streams, what is in the body of a request while it is read, addresses of
+blobs, validity of form controls, popovers, streams of markup, parts of
 sound and video beyond playing, selection of the page's text, bars and features
 of windows. These are left out and not stubbed, so that a page that looks for
 them finds that they are not there.
@@ -78,4 +90,8 @@ Changed:
   * CSSStyleDeclaration has a named getter and setter in the place of an attribute
     for each CSS property.
   * Window's named getter answers with an element or a collection.
+  * `BodyInit` has no stream in it, and `RequestInit` neither `window` nor
+    `priority`.
+  * FormData's `append` and `set` take a file or text by its type, where the
+    standard has an overload for each.
   * `hidden` is a boolean: `until-found` is not supported.

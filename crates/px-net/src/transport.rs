@@ -58,18 +58,41 @@ const MAX_INTERIM: usize = 8;
 
 /// Whether a load is still wanted: shared by everything one page load does, so
 /// that Stop ends the request it is waiting for and not only the ones after it.
+///
+/// One made [`Cancel::within`] another ends with it, and may end by itself.
 #[derive(Clone, Debug, Default)]
-pub struct Cancel(Arc<AtomicBool>);
+pub struct Cancel(Arc<Given>);
+
+#[derive(Debug, Default)]
+struct Given {
+    up: AtomicBool,
+    of: Option<Cancel>,
+}
 
 impl Cancel {
     /// Give the load up.
     pub fn cancel(&self) {
-        self.0.store(true, Ordering::Relaxed);
+        self.0.up.store(true, Ordering::Relaxed);
     }
     /// Whether it was given up.
     #[must_use]
     pub fn is_cancelled(&self) -> bool {
-        self.0.load(Ordering::Relaxed)
+        let mut at = Some(self);
+        while let Some(c) = at {
+            if c.0.up.load(Ordering::Relaxed) {
+                return true;
+            }
+            at = c.0.of.as_ref();
+        }
+        false
+    }
+    /// One for a part of what this is for.
+    #[must_use]
+    pub fn within(&self) -> Cancel {
+        Cancel(Arc::new(Given {
+            up: AtomicBool::new(false),
+            of: Some(self.clone()),
+        }))
     }
     fn check(&self) -> Result<(), FetchError> {
         if self.is_cancelled() {

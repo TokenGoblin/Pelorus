@@ -109,8 +109,12 @@ impl Shell {
         match (step, found) {
             (Step::Base(url), Some((_, d))) => d.base = Some(url),
             (Step::Tracker, Some((_, d))) => d.trackers = d.trackers.saturating_add(1),
-            (Step::Got { need, bytes }, Some((id, _))) => {
+            (Step::Got { need, head, bytes }, Some((id, _))) => {
                 let id = *id;
+                if let Some(head) = head {
+                    let page = id.page();
+                    self.pages.tell(ToPage::Head { page, need, head });
+                }
                 self.give(id, need, bytes);
             }
             (Step::Cookies(all), Some((id, _))) => self.pages.tell(ToPage::Cookies {
@@ -512,6 +516,11 @@ impl Shell {
                 need: what,
                 ..
             } => self.fetch(id, need, what),
+            FromPage::Forget { need, .. } => {
+                if let Some(load) = d.load {
+                    self.loads.forget(load, need);
+                }
+            }
             FromPage::Title { title, .. } => d.title = sanitize(title.as_str()),
             FromPage::Ready { .. } => self.commit(id),
             FromPage::Whole { pictures, .. } => self.complete(id, pictures),

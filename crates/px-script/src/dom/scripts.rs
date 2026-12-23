@@ -147,7 +147,19 @@ impl Host {
     pub fn open(&mut self, options: PageOptions) -> Result<(), HostError> {
         let page = Rc::new(RefCell::new(Page::new(options, &self.shared)));
         *self.shared.page.borrow_mut() = Some(Rc::clone(&page));
-        boa::install(&mut self.context, page).map_err(|e| HostError(e.to_string()))
+        let to_error = |e: boa_engine::JsError| HostError(e.to_string());
+        boa::install(&mut self.context, Rc::clone(&page)).map_err(to_error)?;
+        // Before a script can put others in their place.
+        let ctx = &mut self.context;
+        let json = ctx.intrinsics().objects().json();
+        let mut own = |name: &str| {
+            let f = json.get(boa_engine::JsString::from(name), ctx)?;
+            boa::keep(ctx, &f)
+        };
+        let parse = own("parse").map_err(to_error)?;
+        let stringify = own("stringify").map_err(to_error)?;
+        page.borrow_mut().json = (parse, stringify);
+        Ok(())
     }
 
     fn page(&self) -> Option<Rc<RefCell<Page>>> {
@@ -305,6 +317,13 @@ impl Host {
                 Ok(())
             });
         }
+    }
+
+    /// What a script asked for is here ([`Ask::Fetch`]), or will not come.
+    pub fn answered(&mut self, id: u32, answer: Option<super::fetch::Answer>) {
+        self.task((), |ctx, page| {
+            super::fetch::answered(ctx, page, id, answer)
+        });
     }
 
     /// Give the page the next message it sent itself.

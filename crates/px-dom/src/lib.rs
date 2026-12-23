@@ -28,6 +28,7 @@
 //! `Vec<Node>` or a `Box<Node>`.
 
 mod arena;
+pub mod encoding;
 pub mod fold;
 pub mod form;
 mod handle;

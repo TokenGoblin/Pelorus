@@ -6,36 +6,10 @@
 //! which the Encoding Standard folds into `windows-1252`). Any other label is
 //! decoded as UTF-8 with replacement characters; no page is refused for it.
 
-/// windows-1252 for 0x80..=0x9F (the rest of the range maps to itself).
-const CP1252: [char; 32] = [
-    '\u{20AC}', '\u{81}', '\u{201A}', '\u{192}', '\u{201E}', '\u{2026}', '\u{2020}', '\u{2021}',
-    '\u{2C6}', '\u{2030}', '\u{160}', '\u{2039}', '\u{152}', '\u{8D}', '\u{17D}', '\u{8F}',
-    '\u{90}', '\u{2018}', '\u{2019}', '\u{201C}', '\u{201D}', '\u{2022}', '\u{2013}', '\u{2014}',
-    '\u{2DC}', '\u{2122}', '\u{161}', '\u{203A}', '\u{153}', '\u{9D}', '\u{17E}', '\u{178}',
-];
+use px_dom::encoding::Encoding;
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Enc {
-    Utf8,
-    Utf16Le,
-    Utf16Be,
-    Latin,
-}
-
-fn label(l: &str) -> Option<Enc> {
-    match l
-        .trim()
-        .trim_matches(['"', '\''])
-        .to_ascii_lowercase()
-        .as_str()
-    {
-        "utf-8" | "utf8" | "unicode-1-1-utf-8" => Some(Enc::Utf8),
-        "windows-1252" | "iso-8859-1" | "latin1" | "us-ascii" | "ascii" | "iso8859-1" | "l1"
-        | "cp1252" | "x-cp1252" => Some(Enc::Latin),
-        "utf-16le" | "utf-16" => Some(Enc::Utf16Le),
-        "utf-16be" => Some(Enc::Utf16Be),
-        _ => None,
-    }
+fn label(l: &str) -> Option<Encoding> {
+    Encoding::of_label(l.trim().trim_matches(['"', '\'']))
 }
 
 /// The charset parameter of a `Content-Type` value.
@@ -47,7 +21,7 @@ fn header_charset(content_type: &str) -> Option<&str> {
 }
 
 /// A `charset=` declared in the first 1024 bytes of markup.
-fn prescan(bytes: &[u8]) -> Option<Enc> {
+fn prescan(bytes: &[u8]) -> Option<Encoding> {
     let head = bytes.get(..bytes.len().min(1024))?;
     let text: String = head.iter().map(|&b| char::from(b)).collect();
     let lower = text.to_ascii_lowercase();
@@ -72,46 +46,15 @@ fn prescan(bytes: &[u8]) -> Option<Enc> {
 /// Decode `bytes` as a page. `content_type` is the response header, if any.
 #[must_use]
 pub fn decode_html(bytes: &[u8], content_type: Option<&str>) -> String {
-    let (enc, skip) = if bytes.starts_with(&[0xEF, 0xBB, 0xBF]) {
-        (Enc::Utf8, 3)
-    } else if bytes.starts_with(&[0xFF, 0xFE]) {
-        (Enc::Utf16Le, 2)
-    } else if bytes.starts_with(&[0xFE, 0xFF]) {
-        (Enc::Utf16Be, 2)
-    } else {
-        let enc = content_type
-            .and_then(header_charset)
-            .and_then(label)
-            .or_else(|| prescan(bytes))
-            .unwrap_or(Enc::Utf8);
-        (enc, 0)
+    let said = || {
+        let header = content_type.and_then(header_charset).and_then(label);
+        // Markup that says it is UTF-16 is not: it could not have been read.
+        header.or_else(|| match prescan(bytes)? {
+            Encoding::Utf16Le | Encoding::Utf16Be => Some(Encoding::Utf8),
+            other => Some(other),
+        })
     };
-    let body = bytes.get(skip..).unwrap_or_default();
-    match enc {
-        Enc::Utf8 => String::from_utf8_lossy(body).into_owned(),
-        Enc::Latin => body
-            .iter()
-            .map(|&b| match b {
-                0x80..=0x9F => CP1252
-                    .get(usize::from(b) - 0x80)
-                    .copied()
-                    .unwrap_or('\u{FFFD}'),
-                _ => char::from(b),
-            })
-            .collect(),
-        Enc::Utf16Le | Enc::Utf16Be => {
-            let units = body.as_chunks::<2>().0.iter().map(|&pair| {
-                if enc == Enc::Utf16Le {
-                    u16::from_le_bytes(pair)
-                } else {
-                    u16::from_be_bytes(pair)
-                }
-            });
-            char::decode_utf16(units)
-                .map(|r| r.unwrap_or('\u{FFFD}'))
-                .collect()
-        }
-    }
+    said().unwrap_or(Encoding::Utf8).decode(bytes)
 }
 
 #[cfg(test)]

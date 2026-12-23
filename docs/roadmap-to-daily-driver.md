@@ -11,12 +11,12 @@ work between here and there. Sizes are relative (S, M, L, XL); there are no date
 HTTP/1.1 with real TLS checks, HSTS, CSP, CORS and mixed-content rules, and draws
 HTML and CSS: block, inline, flex, grid and table layout, web fonts, PNG,
 GIF, JPEG and SVG, in tabs with back, forward and reload. Forms can be filled in and
-sent. Scripts run and can change the page (ADR 059).
+sent. Scripts run, change the page (ADR 059) and fetch data for it (ADR 060).
 
 In the shell today:
 
-- **Scripts cannot ask the network for anything** but pictures, styles and other scripts:
-  there is no `fetch` and no storage, so sites that build themselves from data stay empty.
+- **Pages can keep nothing of their own:** there is no storage, and sites that need it to
+  start stay empty.
 - **Cookies and history are remembered only if that is turned on.** Bookmarks are kept
   when they are made.
 - **The network has the user's full rights.** Pages are read and drawn in sandboxed

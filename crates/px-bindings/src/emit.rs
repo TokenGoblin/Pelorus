@@ -164,8 +164,9 @@ pub mod rt {
     pub struct ObjectHandle(pub u64);
     #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
     pub struct SymbolHandle(pub u64);
-    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-    pub struct BufferHandle(pub u64);
+    /// The bytes that a buffer or a view of one held when it was given, or is to hold.
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    pub struct Bytes(pub ::std::vec::Vec<u8>);
 
     #[derive(Debug, Clone, PartialEq, Eq)]
     pub struct BigInt {
@@ -457,7 +458,7 @@ impl Gen<'_> {
             .into(),
             Conv::Object | Conv::AsyncSequence(_) => "rt::ObjectHandle".into(),
             Conv::Symbol => "rt::SymbolHandle".into(),
-            Conv::Buffer { .. } => "rt::BufferHandle".into(),
+            Conv::Buffer { .. } => "rt::Bytes".into(),
             Conv::Interface(n) => format!("rt::Handle<{}>", type_ident(n)),
             Conv::CallbackInterface(n) | Conv::CallbackFunction(n) => {
                 format!("rt::Callback<{}>", type_ident(n))

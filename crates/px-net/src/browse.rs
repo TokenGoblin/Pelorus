@@ -25,7 +25,7 @@
 
 use std::sync::Arc;
 
-use px_websec::cors::{CredentialsMode, RequestMode};
+use px_websec::cors::{CredentialsMode, RequestMode, Tainting};
 use px_websec::origin::{Origin as WOrigin, Url as WUrl};
 use px_websec::referrer::ReferrerPolicy;
 
@@ -36,6 +36,7 @@ use px_block::known::Known;
 use crate::hsts::PreloadList;
 use crate::psl::PublicSuffixList;
 use crate::save::Taker;
+pub use crate::secure::RedirectMode;
 use crate::secure::{
     Destination, DocumentFacts, FetchContext, FetchOutcome, Keep, SecureFetcher, State,
     ViolationKind,
@@ -369,6 +370,71 @@ impl WebSession {
     }
 }
 
+/// Where a request of a script's says it comes from.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Referrer {
+    /// Its document, as far as the policies have it.
+    Document,
+    Nobody,
+    /// Another address of the document's origin. One of any other is not believed.
+    Address(String),
+}
+
+/// What a script asks for, in its own words.
+#[derive(Clone, Debug)]
+pub struct ScriptFetch<'a> {
+    pub method: &'a str,
+    /// Absolute.
+    pub url: &'a str,
+    pub headers: Vec<px_websec::cors::Header>,
+    pub body: &'a [u8],
+    pub mode: RequestMode,
+    pub credentials: CredentialsMode,
+    pub redirect: RedirectMode,
+    pub referrer: Referrer,
+    pub referrer_policy: Option<ReferrerPolicy>,
+    pub integrity: &'a str,
+    /// The script is told how the sending goes, so another site is asked first.
+    pub watched: bool,
+}
+
+/// How much of an answer a script may see.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Seen {
+    /// Its own site's.
+    Own,
+    /// What another site shares.
+    Shared,
+    /// That there was one.
+    Nothing,
+    /// That it was to look elsewhere.
+    Elsewhere,
+}
+
+/// What a script may know of an answer, and nothing else.
+#[derive(Clone, Debug)]
+pub struct Fetched {
+    pub seen: Seen,
+    pub status: u16,
+    pub url: String,
+    pub redirected: bool,
+    pub headers: Vec<px_websec::cors::Header>,
+    pub body: Vec<u8>,
+}
+
+impl Fetched {
+    fn nothing() -> Fetched {
+        Fetched {
+            seen: Seen::Nothing,
+            status: 0,
+            url: String::new(),
+            redirected: false,
+            headers: Vec::new(),
+            body: Vec::new(),
+        }
+    }
+}
+
 /// One page load: a navigation and the subresources it asks for.
 pub struct Loader<'a> {
     fetcher: SecureFetcher<'a>,
@@ -576,6 +642,74 @@ impl Loader<'_> {
             return Err(LoadError::NoResponse);
         }
         Ok(body.to_vec())
+    }
+
+    /// Fetch what a script of the document asks for (Fetch, `fetch()` and
+    /// `XMLHttpRequest`).
+    ///
+    /// The document's origin and policies are those that the network knows, whatever the
+    /// process that asks says of itself, and so is what it is told: an answer that another
+    /// site does not share is not handed over, not even its length.
+    pub fn fetch(&self, ask: &ScriptFetch<'_>, cancel: &Cancel) -> Result<Fetched, LoadError> {
+        let doc = self.document.as_ref().ok_or(LoadError::BadAddress)?;
+        let facts = doc.facts.as_ref().ok_or(LoadError::BadAddress)?;
+        let mut ctx = FetchContext::top_level_document(&doc.url, Destination::Fetch)
+            .ok_or(LoadError::BadAddress)?;
+        // One in a sandbox is of no site, and asks everybody as a stranger.
+        ctx.initiator = facts.origin.clone();
+        ctx.csp = facts.csp.clone();
+        ctx.embedder_policy = facts.embedder_policy.value;
+        ctx.document_referrer_policy = facts.referrer_policy;
+        ctx.request_referrer_policy = ask.referrer_policy;
+        match &ask.referrer {
+            Referrer::Document => {}
+            Referrer::Nobody => ctx.request_referrer_policy = Some(ReferrerPolicy::NoReferrer),
+            Referrer::Address(a) => ctx.referrer = WUrl::parse(a),
+        }
+        ctx.mode = match ask.mode {
+            RequestMode::Navigate => return Err(LoadError::BadAddress),
+            mode => mode,
+        };
+        ctx.credentials = ask.credentials;
+        ctx.method = ask.method.to_string();
+        ctx.headers.clone_from(&ask.headers);
+        ctx.body = ask.body.to_vec();
+        ctx.use_cors_preflight = ask.watched;
+        ctx.redirect = ask.redirect;
+        ctx.integrity = (!ask.integrity.is_empty()).then(|| ask.integrity.to_string());
+        ctx.cancel = Some(cancel.clone());
+        let quiet = |h: &px_websec::cors::Header| {
+            px_websec::cors::is_safelisted_request_header(&h.name, &h.value)
+        };
+        let plain = px_websec::cors::is_safelisted_method(&ask.method.to_ascii_uppercase());
+        if ctx.mode == RequestMode::NoCors && !(plain && ctx.headers.iter().all(quiet)) {
+            // Nobody but a script that has got out of its place says this.
+            return Err(LoadError::BadAddress);
+        }
+        let mut out = self.fetcher.fetch(&ctx, ask.url);
+        if out.elsewhere {
+            return Ok(Fetched {
+                seen: Seen::Elsewhere,
+                ..Fetched::nothing()
+            });
+        }
+        let redirected = out.urls.len() > 1;
+        let Some(resp) = out.response.take() else {
+            return Err(failure(out));
+        };
+        let seen = match resp.tainting {
+            Tainting::Basic => Seen::Own,
+            Tainting::Cors => Seen::Shared,
+            Tainting::Opaque => return Ok(Fetched::nothing()),
+        };
+        Ok(Fetched {
+            seen,
+            status: resp.status,
+            url: resp.url.serialize(true),
+            redirected,
+            body: resp.script_body().unwrap_or_default().to_vec(),
+            headers: resp.headers,
+        })
     }
 
     /// The document's base URL when its first `<base href>` says `href` (HTML

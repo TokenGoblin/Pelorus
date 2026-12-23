@@ -115,8 +115,9 @@ pub mod rt {
     pub struct ObjectHandle(pub u64);
     #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
     pub struct SymbolHandle(pub u64);
-    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-    pub struct BufferHandle(pub u64);
+    /// The bytes that a buffer or a view of one held when it was given, or is to hold.
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    pub struct Bytes(pub ::std::vec::Vec<u8>);
 
     #[derive(Debug, Clone, PartialEq, Eq)]
     pub struct BigInt {
@@ -235,6 +236,395 @@ impl ScrollLogicalPosition {
             "center" => ::std::option::Option::Some(ScrollLogicalPosition::Center),
             "end" => ::std::option::Option::Some(ScrollLogicalPosition::End),
             "nearest" => ::std::option::Option::Some(ScrollLogicalPosition::Nearest),
+            _ => ::std::option::Option::None,
+        }
+    }
+}
+
+/// IDL enum `RequestDestination`.
+#[allow(non_camel_case_types)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum RequestDestination {
+    Empty,
+    Audio,
+    Audioworklet,
+    Document,
+    Embed,
+    Font,
+    Frame,
+    Iframe,
+    Image,
+    Json,
+    Manifest,
+    Object,
+    Paintworklet,
+    Report,
+    Script,
+    Sharedworker,
+    Style,
+    Text,
+    Track,
+    Video,
+    Worker,
+    Xslt,
+}
+impl RequestDestination {
+    pub const ALL: &'static [RequestDestination] = &[
+        RequestDestination::Empty,
+        RequestDestination::Audio,
+        RequestDestination::Audioworklet,
+        RequestDestination::Document,
+        RequestDestination::Embed,
+        RequestDestination::Font,
+        RequestDestination::Frame,
+        RequestDestination::Iframe,
+        RequestDestination::Image,
+        RequestDestination::Json,
+        RequestDestination::Manifest,
+        RequestDestination::Object,
+        RequestDestination::Paintworklet,
+        RequestDestination::Report,
+        RequestDestination::Script,
+        RequestDestination::Sharedworker,
+        RequestDestination::Style,
+        RequestDestination::Text,
+        RequestDestination::Track,
+        RequestDestination::Video,
+        RequestDestination::Worker,
+        RequestDestination::Xslt,
+    ];
+    /// The IDL string for this value.
+    pub fn as_idl_str(self) -> &'static str {
+        match self {
+            RequestDestination::Empty => "",
+            RequestDestination::Audio => "audio",
+            RequestDestination::Audioworklet => "audioworklet",
+            RequestDestination::Document => "document",
+            RequestDestination::Embed => "embed",
+            RequestDestination::Font => "font",
+            RequestDestination::Frame => "frame",
+            RequestDestination::Iframe => "iframe",
+            RequestDestination::Image => "image",
+            RequestDestination::Json => "json",
+            RequestDestination::Manifest => "manifest",
+            RequestDestination::Object => "object",
+            RequestDestination::Paintworklet => "paintworklet",
+            RequestDestination::Report => "report",
+            RequestDestination::Script => "script",
+            RequestDestination::Sharedworker => "sharedworker",
+            RequestDestination::Style => "style",
+            RequestDestination::Text => "text",
+            RequestDestination::Track => "track",
+            RequestDestination::Video => "video",
+            RequestDestination::Worker => "worker",
+            RequestDestination::Xslt => "xslt",
+        }
+    }
+    /// Exact, case-sensitive match; `None` means the script layer throws a `TypeError`.
+    pub fn from_idl_str(s: &str) -> ::std::option::Option<RequestDestination> {
+        match s {
+            "" => ::std::option::Option::Some(RequestDestination::Empty),
+            "audio" => ::std::option::Option::Some(RequestDestination::Audio),
+            "audioworklet" => ::std::option::Option::Some(RequestDestination::Audioworklet),
+            "document" => ::std::option::Option::Some(RequestDestination::Document),
+            "embed" => ::std::option::Option::Some(RequestDestination::Embed),
+            "font" => ::std::option::Option::Some(RequestDestination::Font),
+            "frame" => ::std::option::Option::Some(RequestDestination::Frame),
+            "iframe" => ::std::option::Option::Some(RequestDestination::Iframe),
+            "image" => ::std::option::Option::Some(RequestDestination::Image),
+            "json" => ::std::option::Option::Some(RequestDestination::Json),
+            "manifest" => ::std::option::Option::Some(RequestDestination::Manifest),
+            "object" => ::std::option::Option::Some(RequestDestination::Object),
+            "paintworklet" => ::std::option::Option::Some(RequestDestination::Paintworklet),
+            "report" => ::std::option::Option::Some(RequestDestination::Report),
+            "script" => ::std::option::Option::Some(RequestDestination::Script),
+            "sharedworker" => ::std::option::Option::Some(RequestDestination::Sharedworker),
+            "style" => ::std::option::Option::Some(RequestDestination::Style),
+            "text" => ::std::option::Option::Some(RequestDestination::Text),
+            "track" => ::std::option::Option::Some(RequestDestination::Track),
+            "video" => ::std::option::Option::Some(RequestDestination::Video),
+            "worker" => ::std::option::Option::Some(RequestDestination::Worker),
+            "xslt" => ::std::option::Option::Some(RequestDestination::Xslt),
+            _ => ::std::option::Option::None,
+        }
+    }
+}
+
+/// IDL enum `RequestMode`.
+#[allow(non_camel_case_types)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum RequestMode {
+    Navigate,
+    SameOrigin,
+    NoCors,
+    Cors,
+}
+impl RequestMode {
+    pub const ALL: &'static [RequestMode] = &[
+        RequestMode::Navigate,
+        RequestMode::SameOrigin,
+        RequestMode::NoCors,
+        RequestMode::Cors,
+    ];
+    /// The IDL string for this value.
+    pub fn as_idl_str(self) -> &'static str {
+        match self {
+            RequestMode::Navigate => "navigate",
+            RequestMode::SameOrigin => "same-origin",
+            RequestMode::NoCors => "no-cors",
+            RequestMode::Cors => "cors",
+        }
+    }
+    /// Exact, case-sensitive match; `None` means the script layer throws a `TypeError`.
+    pub fn from_idl_str(s: &str) -> ::std::option::Option<RequestMode> {
+        match s {
+            "navigate" => ::std::option::Option::Some(RequestMode::Navigate),
+            "same-origin" => ::std::option::Option::Some(RequestMode::SameOrigin),
+            "no-cors" => ::std::option::Option::Some(RequestMode::NoCors),
+            "cors" => ::std::option::Option::Some(RequestMode::Cors),
+            _ => ::std::option::Option::None,
+        }
+    }
+}
+
+/// IDL enum `RequestCredentials`.
+#[allow(non_camel_case_types)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum RequestCredentials {
+    Omit,
+    SameOrigin,
+    Include,
+}
+impl RequestCredentials {
+    pub const ALL: &'static [RequestCredentials] = &[
+        RequestCredentials::Omit,
+        RequestCredentials::SameOrigin,
+        RequestCredentials::Include,
+    ];
+    /// The IDL string for this value.
+    pub fn as_idl_str(self) -> &'static str {
+        match self {
+            RequestCredentials::Omit => "omit",
+            RequestCredentials::SameOrigin => "same-origin",
+            RequestCredentials::Include => "include",
+        }
+    }
+    /// Exact, case-sensitive match; `None` means the script layer throws a `TypeError`.
+    pub fn from_idl_str(s: &str) -> ::std::option::Option<RequestCredentials> {
+        match s {
+            "omit" => ::std::option::Option::Some(RequestCredentials::Omit),
+            "same-origin" => ::std::option::Option::Some(RequestCredentials::SameOrigin),
+            "include" => ::std::option::Option::Some(RequestCredentials::Include),
+            _ => ::std::option::Option::None,
+        }
+    }
+}
+
+/// IDL enum `RequestCache`.
+#[allow(non_camel_case_types)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum RequestCache {
+    Default,
+    NoStore,
+    Reload,
+    NoCache,
+    ForceCache,
+    OnlyIfCached,
+}
+impl RequestCache {
+    pub const ALL: &'static [RequestCache] = &[
+        RequestCache::Default,
+        RequestCache::NoStore,
+        RequestCache::Reload,
+        RequestCache::NoCache,
+        RequestCache::ForceCache,
+        RequestCache::OnlyIfCached,
+    ];
+    /// The IDL string for this value.
+    pub fn as_idl_str(self) -> &'static str {
+        match self {
+            RequestCache::Default => "default",
+            RequestCache::NoStore => "no-store",
+            RequestCache::Reload => "reload",
+            RequestCache::NoCache => "no-cache",
+            RequestCache::ForceCache => "force-cache",
+            RequestCache::OnlyIfCached => "only-if-cached",
+        }
+    }
+    /// Exact, case-sensitive match; `None` means the script layer throws a `TypeError`.
+    pub fn from_idl_str(s: &str) -> ::std::option::Option<RequestCache> {
+        match s {
+            "default" => ::std::option::Option::Some(RequestCache::Default),
+            "no-store" => ::std::option::Option::Some(RequestCache::NoStore),
+            "reload" => ::std::option::Option::Some(RequestCache::Reload),
+            "no-cache" => ::std::option::Option::Some(RequestCache::NoCache),
+            "force-cache" => ::std::option::Option::Some(RequestCache::ForceCache),
+            "only-if-cached" => ::std::option::Option::Some(RequestCache::OnlyIfCached),
+            _ => ::std::option::Option::None,
+        }
+    }
+}
+
+/// IDL enum `RequestRedirect`.
+#[allow(non_camel_case_types)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum RequestRedirect {
+    Follow,
+    Error,
+    Manual,
+}
+impl RequestRedirect {
+    pub const ALL: &'static [RequestRedirect] = &[
+        RequestRedirect::Follow,
+        RequestRedirect::Error,
+        RequestRedirect::Manual,
+    ];
+    /// The IDL string for this value.
+    pub fn as_idl_str(self) -> &'static str {
+        match self {
+            RequestRedirect::Follow => "follow",
+            RequestRedirect::Error => "error",
+            RequestRedirect::Manual => "manual",
+        }
+    }
+    /// Exact, case-sensitive match; `None` means the script layer throws a `TypeError`.
+    pub fn from_idl_str(s: &str) -> ::std::option::Option<RequestRedirect> {
+        match s {
+            "follow" => ::std::option::Option::Some(RequestRedirect::Follow),
+            "error" => ::std::option::Option::Some(RequestRedirect::Error),
+            "manual" => ::std::option::Option::Some(RequestRedirect::Manual),
+            _ => ::std::option::Option::None,
+        }
+    }
+}
+
+/// IDL enum `RequestDuplex`.
+#[allow(non_camel_case_types)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum RequestDuplex {
+    Half,
+}
+impl RequestDuplex {
+    pub const ALL: &'static [RequestDuplex] = &[
+        RequestDuplex::Half,
+    ];
+    /// The IDL string for this value.
+    pub fn as_idl_str(self) -> &'static str {
+        match self {
+            RequestDuplex::Half => "half",
+        }
+    }
+    /// Exact, case-sensitive match; `None` means the script layer throws a `TypeError`.
+    pub fn from_idl_str(s: &str) -> ::std::option::Option<RequestDuplex> {
+        match s {
+            "half" => ::std::option::Option::Some(RequestDuplex::Half),
+            _ => ::std::option::Option::None,
+        }
+    }
+}
+
+/// IDL enum `RequestPriority`.
+#[allow(non_camel_case_types)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum RequestPriority {
+    High,
+    Low,
+    Auto,
+}
+impl RequestPriority {
+    pub const ALL: &'static [RequestPriority] = &[
+        RequestPriority::High,
+        RequestPriority::Low,
+        RequestPriority::Auto,
+    ];
+    /// The IDL string for this value.
+    pub fn as_idl_str(self) -> &'static str {
+        match self {
+            RequestPriority::High => "high",
+            RequestPriority::Low => "low",
+            RequestPriority::Auto => "auto",
+        }
+    }
+    /// Exact, case-sensitive match; `None` means the script layer throws a `TypeError`.
+    pub fn from_idl_str(s: &str) -> ::std::option::Option<RequestPriority> {
+        match s {
+            "high" => ::std::option::Option::Some(RequestPriority::High),
+            "low" => ::std::option::Option::Some(RequestPriority::Low),
+            "auto" => ::std::option::Option::Some(RequestPriority::Auto),
+            _ => ::std::option::Option::None,
+        }
+    }
+}
+
+/// IDL enum `ResponseType`.
+#[allow(non_camel_case_types)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ResponseType {
+    Basic,
+    Cors,
+    Default,
+    Error,
+    Opaque,
+    Opaqueredirect,
+}
+impl ResponseType {
+    pub const ALL: &'static [ResponseType] = &[
+        ResponseType::Basic,
+        ResponseType::Cors,
+        ResponseType::Default,
+        ResponseType::Error,
+        ResponseType::Opaque,
+        ResponseType::Opaqueredirect,
+    ];
+    /// The IDL string for this value.
+    pub fn as_idl_str(self) -> &'static str {
+        match self {
+            ResponseType::Basic => "basic",
+            ResponseType::Cors => "cors",
+            ResponseType::Default => "default",
+            ResponseType::Error => "error",
+            ResponseType::Opaque => "opaque",
+            ResponseType::Opaqueredirect => "opaqueredirect",
+        }
+    }
+    /// Exact, case-sensitive match; `None` means the script layer throws a `TypeError`.
+    pub fn from_idl_str(s: &str) -> ::std::option::Option<ResponseType> {
+        match s {
+            "basic" => ::std::option::Option::Some(ResponseType::Basic),
+            "cors" => ::std::option::Option::Some(ResponseType::Cors),
+            "default" => ::std::option::Option::Some(ResponseType::Default),
+            "error" => ::std::option::Option::Some(ResponseType::Error),
+            "opaque" => ::std::option::Option::Some(ResponseType::Opaque),
+            "opaqueredirect" => ::std::option::Option::Some(ResponseType::Opaqueredirect),
+            _ => ::std::option::Option::None,
+        }
+    }
+}
+
+/// IDL enum `EndingType`.
+#[allow(non_camel_case_types)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum EndingType {
+    Transparent,
+    Native,
+}
+impl EndingType {
+    pub const ALL: &'static [EndingType] = &[
+        EndingType::Transparent,
+        EndingType::Native,
+    ];
+    /// The IDL string for this value.
+    pub fn as_idl_str(self) -> &'static str {
+        match self {
+            EndingType::Transparent => "transparent",
+            EndingType::Native => "native",
+        }
+    }
+    /// Exact, case-sensitive match; `None` means the script layer throws a `TypeError`.
+    pub fn from_idl_str(s: &str) -> ::std::option::Option<EndingType> {
+        match s {
+            "transparent" => ::std::option::Option::Some(EndingType::Transparent),
+            "native" => ::std::option::Option::Some(EndingType::Native),
             _ => ::std::option::Option::None,
         }
     }
@@ -437,6 +827,108 @@ impl DOMParserSupportedType {
             "application/xml" => ::std::option::Option::Some(DOMParserSupportedType::ApplicationXml),
             "application/xhtml+xml" => ::std::option::Option::Some(DOMParserSupportedType::ApplicationXhtmlXml),
             "image/svg+xml" => ::std::option::Option::Some(DOMParserSupportedType::ImageSvgXml),
+            _ => ::std::option::Option::None,
+        }
+    }
+}
+
+/// IDL enum `ReferrerPolicy`.
+#[allow(non_camel_case_types)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ReferrerPolicy {
+    Empty,
+    NoReferrer,
+    NoReferrerWhenDowngrade,
+    SameOrigin,
+    Origin,
+    StrictOrigin,
+    OriginWhenCrossOrigin,
+    StrictOriginWhenCrossOrigin,
+    UnsafeUrl,
+}
+impl ReferrerPolicy {
+    pub const ALL: &'static [ReferrerPolicy] = &[
+        ReferrerPolicy::Empty,
+        ReferrerPolicy::NoReferrer,
+        ReferrerPolicy::NoReferrerWhenDowngrade,
+        ReferrerPolicy::SameOrigin,
+        ReferrerPolicy::Origin,
+        ReferrerPolicy::StrictOrigin,
+        ReferrerPolicy::OriginWhenCrossOrigin,
+        ReferrerPolicy::StrictOriginWhenCrossOrigin,
+        ReferrerPolicy::UnsafeUrl,
+    ];
+    /// The IDL string for this value.
+    pub fn as_idl_str(self) -> &'static str {
+        match self {
+            ReferrerPolicy::Empty => "",
+            ReferrerPolicy::NoReferrer => "no-referrer",
+            ReferrerPolicy::NoReferrerWhenDowngrade => "no-referrer-when-downgrade",
+            ReferrerPolicy::SameOrigin => "same-origin",
+            ReferrerPolicy::Origin => "origin",
+            ReferrerPolicy::StrictOrigin => "strict-origin",
+            ReferrerPolicy::OriginWhenCrossOrigin => "origin-when-cross-origin",
+            ReferrerPolicy::StrictOriginWhenCrossOrigin => "strict-origin-when-cross-origin",
+            ReferrerPolicy::UnsafeUrl => "unsafe-url",
+        }
+    }
+    /// Exact, case-sensitive match; `None` means the script layer throws a `TypeError`.
+    pub fn from_idl_str(s: &str) -> ::std::option::Option<ReferrerPolicy> {
+        match s {
+            "" => ::std::option::Option::Some(ReferrerPolicy::Empty),
+            "no-referrer" => ::std::option::Option::Some(ReferrerPolicy::NoReferrer),
+            "no-referrer-when-downgrade" => ::std::option::Option::Some(ReferrerPolicy::NoReferrerWhenDowngrade),
+            "same-origin" => ::std::option::Option::Some(ReferrerPolicy::SameOrigin),
+            "origin" => ::std::option::Option::Some(ReferrerPolicy::Origin),
+            "strict-origin" => ::std::option::Option::Some(ReferrerPolicy::StrictOrigin),
+            "origin-when-cross-origin" => ::std::option::Option::Some(ReferrerPolicy::OriginWhenCrossOrigin),
+            "strict-origin-when-cross-origin" => ::std::option::Option::Some(ReferrerPolicy::StrictOriginWhenCrossOrigin),
+            "unsafe-url" => ::std::option::Option::Some(ReferrerPolicy::UnsafeUrl),
+            _ => ::std::option::Option::None,
+        }
+    }
+}
+
+/// IDL enum `XMLHttpRequestResponseType`.
+#[allow(non_camel_case_types)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum XMLHttpRequestResponseType {
+    Empty,
+    Arraybuffer,
+    Blob,
+    Document,
+    Json,
+    Text,
+}
+impl XMLHttpRequestResponseType {
+    pub const ALL: &'static [XMLHttpRequestResponseType] = &[
+        XMLHttpRequestResponseType::Empty,
+        XMLHttpRequestResponseType::Arraybuffer,
+        XMLHttpRequestResponseType::Blob,
+        XMLHttpRequestResponseType::Document,
+        XMLHttpRequestResponseType::Json,
+        XMLHttpRequestResponseType::Text,
+    ];
+    /// The IDL string for this value.
+    pub fn as_idl_str(self) -> &'static str {
+        match self {
+            XMLHttpRequestResponseType::Empty => "",
+            XMLHttpRequestResponseType::Arraybuffer => "arraybuffer",
+            XMLHttpRequestResponseType::Blob => "blob",
+            XMLHttpRequestResponseType::Document => "document",
+            XMLHttpRequestResponseType::Json => "json",
+            XMLHttpRequestResponseType::Text => "text",
+        }
+    }
+    /// Exact, case-sensitive match; `None` means the script layer throws a `TypeError`.
+    pub fn from_idl_str(s: &str) -> ::std::option::Option<XMLHttpRequestResponseType> {
+        match s {
+            "" => ::std::option::Option::Some(XMLHttpRequestResponseType::Empty),
+            "arraybuffer" => ::std::option::Option::Some(XMLHttpRequestResponseType::Arraybuffer),
+            "blob" => ::std::option::Option::Some(XMLHttpRequestResponseType::Blob),
+            "document" => ::std::option::Option::Some(XMLHttpRequestResponseType::Document),
+            "json" => ::std::option::Option::Some(XMLHttpRequestResponseType::Json),
+            "text" => ::std::option::Option::Some(XMLHttpRequestResponseType::Text),
             _ => ::std::option::Option::None,
         }
     }
@@ -696,6 +1188,172 @@ impl ::std::default::Default for ElementCreationOptions {
     fn default() -> Self {
         ElementCreationOptions {
             is: ::std::option::Option::None,
+        }
+    }
+}
+
+/// IDL dictionary `TextDecoderOptions`.
+/// Script-object conversion order: TextDecoderOptions.fatal, TextDecoderOptions.ignoreBOM.
+#[allow(non_camel_case_types)]
+#[derive(Debug, Clone, PartialEq)]
+pub struct TextDecoderOptions {
+    /// `fatal`
+    pub fatal: bool,
+    /// `ignoreBOM`
+    pub ignore_bom: bool,
+}
+impl ::std::default::Default for TextDecoderOptions {
+    fn default() -> Self {
+        TextDecoderOptions {
+            fatal: false,
+            ignore_bom: false,
+        }
+    }
+}
+
+/// IDL dictionary `TextDecodeOptions`.
+/// Script-object conversion order: TextDecodeOptions.stream.
+#[allow(non_camel_case_types)]
+#[derive(Debug, Clone, PartialEq)]
+pub struct TextDecodeOptions {
+    /// `stream`
+    pub stream: bool,
+}
+impl ::std::default::Default for TextDecodeOptions {
+    fn default() -> Self {
+        TextDecodeOptions {
+            stream: false,
+        }
+    }
+}
+
+/// IDL dictionary `TextEncoderEncodeIntoResult`.
+/// Script-object conversion order: TextEncoderEncodeIntoResult.read, TextEncoderEncodeIntoResult.written.
+#[allow(non_camel_case_types)]
+#[derive(Debug, Clone, PartialEq)]
+pub struct TextEncoderEncodeIntoResult {
+    /// `read`
+    pub read: ::std::option::Option<u64>,
+    /// `written`
+    pub written: ::std::option::Option<u64>,
+}
+impl ::std::default::Default for TextEncoderEncodeIntoResult {
+    fn default() -> Self {
+        TextEncoderEncodeIntoResult {
+            read: ::std::option::Option::None,
+            written: ::std::option::Option::None,
+        }
+    }
+}
+
+/// IDL dictionary `RequestInit`.
+/// Script-object conversion order: RequestInit.body, RequestInit.cache, RequestInit.credentials, RequestInit.duplex, RequestInit.headers, RequestInit.integrity, RequestInit.keepalive, RequestInit.method, RequestInit.mode, RequestInit.redirect, RequestInit.referrer, RequestInit.referrerPolicy, RequestInit.signal.
+#[allow(non_camel_case_types)]
+#[derive(Debug, Clone, PartialEq)]
+pub struct RequestInit {
+    /// `method`
+    pub method: ::std::option::Option<ByteString>,
+    /// `headers`
+    pub headers: ::std::option::Option<SequenceOfSequenceOfByteStringOrRecordOfByteString>,
+    /// `body`
+    pub body: ::std::option::Option<::std::option::Option<BlobOrBufferSourceOrFormDataOrURLSearchParamsOrUsvString>>,
+    /// `referrer`
+    pub referrer: ::std::option::Option<USVString>,
+    /// `referrerPolicy`
+    pub referrer_policy: ::std::option::Option<ReferrerPolicy>,
+    /// `mode`
+    pub mode: ::std::option::Option<RequestMode>,
+    /// `credentials`
+    pub credentials: ::std::option::Option<RequestCredentials>,
+    /// `cache`
+    pub cache: ::std::option::Option<RequestCache>,
+    /// `redirect`
+    pub redirect: ::std::option::Option<RequestRedirect>,
+    /// `integrity`
+    pub integrity: ::std::option::Option<DOMString>,
+    /// `keepalive`
+    pub keepalive: ::std::option::Option<bool>,
+    /// `signal`
+    pub signal: ::std::option::Option<::std::option::Option<rt::Handle<AbortSignal>>>,
+    /// `duplex`
+    pub duplex: ::std::option::Option<RequestDuplex>,
+}
+impl ::std::default::Default for RequestInit {
+    fn default() -> Self {
+        RequestInit {
+            method: ::std::option::Option::None,
+            headers: ::std::option::Option::None,
+            body: ::std::option::Option::None,
+            referrer: ::std::option::Option::None,
+            referrer_policy: ::std::option::Option::None,
+            mode: ::std::option::Option::None,
+            credentials: ::std::option::Option::None,
+            cache: ::std::option::Option::None,
+            redirect: ::std::option::Option::None,
+            integrity: ::std::option::Option::None,
+            keepalive: ::std::option::Option::None,
+            signal: ::std::option::Option::None,
+            duplex: ::std::option::Option::None,
+        }
+    }
+}
+
+/// IDL dictionary `ResponseInit`.
+/// Script-object conversion order: ResponseInit.headers, ResponseInit.status, ResponseInit.statusText.
+#[allow(non_camel_case_types)]
+#[derive(Debug, Clone, PartialEq)]
+pub struct ResponseInit {
+    /// `status`
+    pub status: u16,
+    /// `statusText`
+    pub status_text: ByteString,
+    /// `headers`
+    pub headers: ::std::option::Option<SequenceOfSequenceOfByteStringOrRecordOfByteString>,
+}
+impl ::std::default::Default for ResponseInit {
+    fn default() -> Self {
+        ResponseInit {
+            status: 200,
+            status_text: "".as_bytes().to_vec(),
+            headers: ::std::option::Option::None,
+        }
+    }
+}
+
+/// IDL dictionary `BlobPropertyBag`.
+/// Script-object conversion order: BlobPropertyBag.endings, BlobPropertyBag.type.
+#[allow(non_camel_case_types)]
+#[derive(Debug, Clone, PartialEq)]
+pub struct BlobPropertyBag {
+    /// `type`
+    pub r#type: DOMString,
+    /// `endings`
+    pub endings: EndingType,
+}
+impl ::std::default::Default for BlobPropertyBag {
+    fn default() -> Self {
+        BlobPropertyBag {
+            r#type: ::std::string::String::from(""),
+            endings: EndingType::Transparent,
+        }
+    }
+}
+
+/// IDL dictionary `FilePropertyBag`.
+/// Script-object conversion order: BlobPropertyBag.endings, BlobPropertyBag.type, FilePropertyBag.lastModified.
+#[allow(non_camel_case_types)]
+#[derive(Debug, Clone, PartialEq)]
+pub struct FilePropertyBag {
+    /// Members inherited from `BlobPropertyBag`.
+    pub parent: BlobPropertyBag,
+    /// `lastModified`
+    pub last_modified: ::std::option::Option<i64>,
+}
+impl ::std::default::Default for FilePropertyBag {
+    fn default() -> Self {
+        FilePropertyBag {
+            parent: ::std::default::Default::default(),
+            last_modified: ::std::option::Option::None,
         }
     }
 }
@@ -1162,6 +1820,31 @@ impl ::std::default::Default for WheelEventInit {
             delta_y: 0.0,
             delta_z: 0.0,
             delta_mode: 0,
+        }
+    }
+}
+
+/// IDL dictionary `ProgressEventInit`.
+/// Script-object conversion order: EventInit.bubbles, EventInit.cancelable, EventInit.composed, ProgressEventInit.lengthComputable, ProgressEventInit.loaded, ProgressEventInit.total.
+#[allow(non_camel_case_types)]
+#[derive(Debug, Clone, PartialEq)]
+pub struct ProgressEventInit {
+    /// Members inherited from `EventInit`.
+    pub parent: EventInit,
+    /// `lengthComputable`
+    pub length_computable: bool,
+    /// `loaded`
+    pub loaded: f64,
+    /// `total`
+    pub total: f64,
+}
+impl ::std::default::Default for ProgressEventInit {
+    fn default() -> Self {
+        ProgressEventInit {
+            parent: ::std::default::Default::default(),
+            length_computable: false,
+            loaded: 0.0,
+            total: 0.0,
         }
     }
 }
@@ -2401,6 +3084,215 @@ pub trait DOMTokenListHost {
     fn supports(&mut self, this: rt::Handle<DOMTokenList>, token: DOMString) -> rt::HostResult<bool>;
     /// `iterable`: entry at `index`, `None` past the end.
     fn iterable_entry(&mut self, this: rt::Handle<DOMTokenList>, index: u32) -> rt::HostResult<::std::option::Option<DOMString>>;
+}
+
+/// Interface `TextDecoder`, exposed everywhere.
+#[allow(non_camel_case_types)]
+pub enum TextDecoder {}
+impl TextDecoder {
+    pub const NAME: &'static str = "TextDecoder";
+}
+
+/// What the host implements for `TextDecoder`.
+#[allow(non_camel_case_types)]
+pub trait TextDecoderHost {
+    /// Constructor.
+    fn construct(&mut self, label: DOMString, options: TextDecoderOptions) -> rt::HostResult<rt::Handle<TextDecoder>>;
+    /// Getter for `encoding`.
+    fn encoding(&mut self, this: rt::Handle<TextDecoder>) -> rt::HostResult<DOMString>;
+    /// Getter for `fatal`.
+    fn fatal(&mut self, this: rt::Handle<TextDecoder>) -> rt::HostResult<bool>;
+    /// Getter for `ignoreBOM`.
+    fn ignore_bom(&mut self, this: rt::Handle<TextDecoder>) -> rt::HostResult<bool>;
+    /// Operation.
+    fn decode(&mut self, this: rt::Handle<TextDecoder>, input: ::std::option::Option<rt::Bytes>, options: TextDecodeOptions) -> rt::HostResult<USVString>;
+}
+
+/// Interface `TextEncoder`, exposed everywhere.
+#[allow(non_camel_case_types)]
+pub enum TextEncoder {}
+impl TextEncoder {
+    pub const NAME: &'static str = "TextEncoder";
+}
+
+/// What the host implements for `TextEncoder`.
+#[allow(non_camel_case_types)]
+pub trait TextEncoderHost {
+    /// Constructor.
+    fn construct(&mut self) -> rt::HostResult<rt::Handle<TextEncoder>>;
+    /// Getter for `encoding`.
+    fn encoding(&mut self, this: rt::Handle<TextEncoder>) -> rt::HostResult<DOMString>;
+    /// Operation. [NewObject]: returns a fresh object.
+    fn encode(&mut self, this: rt::Handle<TextEncoder>, input: USVString) -> rt::HostResult<rt::Bytes>;
+}
+
+/// Interface `Headers`, exposed in Window, Worker.
+#[allow(non_camel_case_types)]
+pub enum Headers {}
+impl Headers {
+    pub const NAME: &'static str = "Headers";
+}
+
+/// What the host implements for `Headers`.
+#[allow(non_camel_case_types)]
+pub trait HeadersHost {
+    /// Constructor.
+    fn construct(&mut self, init: ::std::option::Option<SequenceOfSequenceOfByteStringOrRecordOfByteString>) -> rt::HostResult<rt::Handle<Headers>>;
+    /// Operation.
+    fn append(&mut self, this: rt::Handle<Headers>, name: ByteString, value: ByteString) -> rt::HostResult<()>;
+    /// Operation.
+    fn delete(&mut self, this: rt::Handle<Headers>, name: ByteString) -> rt::HostResult<()>;
+    /// Operation.
+    fn get(&mut self, this: rt::Handle<Headers>, name: ByteString) -> rt::HostResult<::std::option::Option<ByteString>>;
+    /// Operation.
+    fn get_set_cookie(&mut self, this: rt::Handle<Headers>) -> rt::HostResult<::std::vec::Vec<ByteString>>;
+    /// Operation.
+    fn has(&mut self, this: rt::Handle<Headers>, name: ByteString) -> rt::HostResult<bool>;
+    /// Operation.
+    fn set(&mut self, this: rt::Handle<Headers>, name: ByteString, value: ByteString) -> rt::HostResult<()>;
+    /// `iterable`: entry at `index`, `None` past the end.
+    fn iterable_entry(&mut self, this: rt::Handle<Headers>, index: u32) -> rt::HostResult<::std::option::Option<(ByteString, ByteString)>>;
+}
+
+/// Interface `Request`, exposed in Window, Worker.
+#[allow(non_camel_case_types)]
+pub enum Request {}
+impl Request {
+    pub const NAME: &'static str = "Request";
+}
+
+/// What the host implements for `Request`.
+#[allow(non_camel_case_types)]
+pub trait RequestHost {
+    /// Constructor.
+    fn construct(&mut self, input: RequestOrUsvString, init: RequestInit) -> rt::HostResult<rt::Handle<Request>>;
+    /// Getter for `method`.
+    fn method(&mut self, this: rt::Handle<Request>) -> rt::HostResult<ByteString>;
+    /// Getter for `url`.
+    fn url(&mut self, this: rt::Handle<Request>) -> rt::HostResult<USVString>;
+    /// Getter for `headers`. [SameObject]: return the same object each time
+    fn headers(&mut self, this: rt::Handle<Request>) -> rt::HostResult<rt::Handle<Headers>>;
+    /// Getter for `destination`.
+    fn destination(&mut self, this: rt::Handle<Request>) -> rt::HostResult<RequestDestination>;
+    /// Getter for `referrer`.
+    fn referrer(&mut self, this: rt::Handle<Request>) -> rt::HostResult<USVString>;
+    /// Getter for `referrerPolicy`.
+    fn referrer_policy(&mut self, this: rt::Handle<Request>) -> rt::HostResult<ReferrerPolicy>;
+    /// Getter for `mode`.
+    fn mode(&mut self, this: rt::Handle<Request>) -> rt::HostResult<RequestMode>;
+    /// Getter for `credentials`.
+    fn credentials(&mut self, this: rt::Handle<Request>) -> rt::HostResult<RequestCredentials>;
+    /// Getter for `cache`.
+    fn cache(&mut self, this: rt::Handle<Request>) -> rt::HostResult<RequestCache>;
+    /// Getter for `redirect`.
+    fn redirect(&mut self, this: rt::Handle<Request>) -> rt::HostResult<RequestRedirect>;
+    /// Getter for `integrity`.
+    fn integrity(&mut self, this: rt::Handle<Request>) -> rt::HostResult<DOMString>;
+    /// Getter for `keepalive`.
+    fn keepalive(&mut self, this: rt::Handle<Request>) -> rt::HostResult<bool>;
+    /// Getter for `signal`.
+    fn signal(&mut self, this: rt::Handle<Request>) -> rt::HostResult<rt::Handle<AbortSignal>>;
+    /// Getter for `duplex`.
+    fn duplex(&mut self, this: rt::Handle<Request>) -> rt::HostResult<RequestDuplex>;
+    /// Getter for `bodyUsed`.
+    fn body_used(&mut self, this: rt::Handle<Request>) -> rt::HostResult<bool>;
+    /// Operation. [NewObject]: returns a fresh object.
+    fn clone(&mut self, this: rt::Handle<Request>) -> rt::HostResult<rt::Handle<Request>>;
+}
+
+/// Interface `Response`, exposed in Window, Worker.
+#[allow(non_camel_case_types)]
+pub enum Response {}
+impl Response {
+    pub const NAME: &'static str = "Response";
+}
+
+/// What the host implements for `Response`.
+#[allow(non_camel_case_types)]
+pub trait ResponseHost {
+    /// Constructor.
+    fn construct(&mut self, body: ::std::option::Option<BlobOrBufferSourceOrFormDataOrURLSearchParamsOrUsvString>, init: ResponseInit) -> rt::HostResult<rt::Handle<Response>>;
+    /// Getter for `type`.
+    fn r#type(&mut self, this: rt::Handle<Response>) -> rt::HostResult<ResponseType>;
+    /// Getter for `url`.
+    fn url(&mut self, this: rt::Handle<Response>) -> rt::HostResult<USVString>;
+    /// Getter for `redirected`.
+    fn redirected(&mut self, this: rt::Handle<Response>) -> rt::HostResult<bool>;
+    /// Getter for `status`.
+    fn status(&mut self, this: rt::Handle<Response>) -> rt::HostResult<u16>;
+    /// Getter for `ok`.
+    fn ok(&mut self, this: rt::Handle<Response>) -> rt::HostResult<bool>;
+    /// Getter for `statusText`.
+    fn status_text(&mut self, this: rt::Handle<Response>) -> rt::HostResult<ByteString>;
+    /// Getter for `headers`. [SameObject]: return the same object each time
+    fn headers(&mut self, this: rt::Handle<Response>) -> rt::HostResult<rt::Handle<Headers>>;
+    /// Getter for `bodyUsed`.
+    fn body_used(&mut self, this: rt::Handle<Response>) -> rt::HostResult<bool>;
+    /// Static operation. [NewObject]: returns a fresh object.
+    fn error(&mut self) -> rt::HostResult<rt::Handle<Response>>;
+    /// Static operation. [NewObject]: returns a fresh object.
+    fn redirect(&mut self, url: USVString, status: u16) -> rt::HostResult<rt::Handle<Response>>;
+    /// Operation. [NewObject]: returns a fresh object.
+    fn clone(&mut self, this: rt::Handle<Response>) -> rt::HostResult<rt::Handle<Response>>;
+}
+
+/// Interface `Blob`, exposed in Window, Worker.
+#[allow(non_camel_case_types)]
+pub enum Blob {}
+impl Blob {
+    pub const NAME: &'static str = "Blob";
+}
+
+/// What the host implements for `Blob`.
+#[allow(non_camel_case_types)]
+pub trait BlobHost {
+    /// Constructor.
+    fn construct(&mut self, blob_parts: ::std::option::Option<::std::vec::Vec<BufferSourceOrBlobOrUsvString>>, options: BlobPropertyBag) -> rt::HostResult<rt::Handle<Blob>>;
+    /// Getter for `size`.
+    fn size(&mut self, this: rt::Handle<Blob>) -> rt::HostResult<u64>;
+    /// Getter for `type`.
+    fn r#type(&mut self, this: rt::Handle<Blob>) -> rt::HostResult<DOMString>;
+    /// Operation.
+    fn slice(&mut self, this: rt::Handle<Blob>, start: ::std::option::Option<i64>, end: ::std::option::Option<i64>, content_type: ::std::option::Option<DOMString>) -> rt::HostResult<rt::Handle<Blob>>;
+}
+
+/// Interface `File`, exposed in Window, Worker.
+#[allow(non_camel_case_types)]
+pub enum File {}
+impl File {
+    pub const NAME: &'static str = "File";
+}
+impl rt::Upcast<Blob> for File {}
+
+/// What the host implements for `File`.
+#[allow(non_camel_case_types)]
+pub trait FileHost: BlobHost {
+    /// Constructor.
+    fn construct(&mut self, file_bits: ::std::vec::Vec<BufferSourceOrBlobOrUsvString>, file_name: USVString, options: FilePropertyBag) -> rt::HostResult<rt::Handle<File>>;
+    /// Getter for `name`.
+    fn name(&mut self, this: rt::Handle<File>) -> rt::HostResult<DOMString>;
+    /// Getter for `lastModified`.
+    fn last_modified(&mut self, this: rt::Handle<File>) -> rt::HostResult<i64>;
+}
+
+/// Interface `FileReader`, exposed in Window, Worker.
+#[allow(non_camel_case_types)]
+pub enum FileReader {}
+impl FileReader {
+    pub const NAME: &'static str = "FileReader";
+    pub const EMPTY: u16 = 0;
+    pub const LOADING: u16 = 1;
+    pub const DONE: u16 = 2;
+}
+impl rt::Upcast<EventTarget> for FileReader {}
+
+/// What the host implements for `FileReader`.
+#[allow(non_camel_case_types)]
+pub trait FileReaderHost: EventTargetHost {
+    /// Constructor.
+    fn construct(&mut self) -> rt::HostResult<rt::Handle<FileReader>>;
+    /// Getter for `readyState`.
+    fn ready_state(&mut self, this: rt::Handle<FileReader>) -> rt::HostResult<u16>;
 }
 
 /// Interface `HTMLFormControlsCollection`, exposed in Window.
@@ -4118,6 +5010,8 @@ pub trait WindowHost: EventTargetHost {
     fn outer_height(&mut self, this: rt::Handle<Window>) -> rt::HostResult<i32>;
     /// Getter for `devicePixelRatio`.
     fn device_pixel_ratio(&mut self, this: rt::Handle<Window>) -> rt::HostResult<f64>;
+    /// Getter for `crypto`. [SameObject]: return the same object each time
+    fn crypto(&mut self, this: rt::Handle<Window>) -> rt::HostResult<rt::Handle<Crypto>>;
     /// Getter for `origin`.
     fn origin(&mut self, this: rt::Handle<Window>) -> rt::HostResult<USVString>;
     /// Getter for `isSecureContext`.
@@ -4713,6 +5607,20 @@ pub trait AudioHost {
     fn construct(&mut self, src: ::std::option::Option<DOMString>) -> rt::HostResult<rt::Handle<HTMLAudioElement>>;
 }
 
+/// Interface `Crypto`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum Crypto {}
+impl Crypto {
+    pub const NAME: &'static str = "Crypto";
+}
+
+/// What the host implements for `Crypto`.
+#[allow(non_camel_case_types)]
+pub trait CryptoHost {
+    /// Operation.
+    fn random_uuid(&mut self, this: rt::Handle<Crypto>) -> rt::HostResult<DOMString>;
+}
+
 /// Interface `PointerEvent`, exposed in Window.
 #[allow(non_camel_case_types)]
 pub enum PointerEvent {}
@@ -4874,6 +5782,132 @@ pub trait URLSearchParamsHost {
     fn iterable_entry(&mut self, this: rt::Handle<URLSearchParams>, index: u32) -> rt::HostResult<::std::option::Option<(USVString, USVString)>>;
 }
 
+/// Interface `XMLHttpRequestEventTarget`, exposed in DedicatedWorker, SharedWorker, Window.
+#[allow(non_camel_case_types)]
+pub enum XMLHttpRequestEventTarget {}
+impl XMLHttpRequestEventTarget {
+    pub const NAME: &'static str = "XMLHttpRequestEventTarget";
+}
+impl rt::Upcast<EventTarget> for XMLHttpRequestEventTarget {}
+
+/// What the host implements for `XMLHttpRequestEventTarget`.
+#[allow(non_camel_case_types)]
+pub trait XMLHttpRequestEventTargetHost: EventTargetHost {
+}
+impl<T: EventTargetHost> XMLHttpRequestEventTargetHost for T {}
+
+/// Interface `XMLHttpRequestUpload`, exposed in DedicatedWorker, SharedWorker, Window.
+#[allow(non_camel_case_types)]
+pub enum XMLHttpRequestUpload {}
+impl XMLHttpRequestUpload {
+    pub const NAME: &'static str = "XMLHttpRequestUpload";
+}
+impl rt::Upcast<XMLHttpRequestEventTarget> for XMLHttpRequestUpload {}
+impl rt::Upcast<EventTarget> for XMLHttpRequestUpload {}
+
+/// What the host implements for `XMLHttpRequestUpload`.
+#[allow(non_camel_case_types)]
+pub trait XMLHttpRequestUploadHost: XMLHttpRequestEventTargetHost {
+}
+impl<T: XMLHttpRequestEventTargetHost> XMLHttpRequestUploadHost for T {}
+
+/// Interface `XMLHttpRequest`, exposed in DedicatedWorker, SharedWorker, Window.
+#[allow(non_camel_case_types)]
+pub enum XMLHttpRequest {}
+impl XMLHttpRequest {
+    pub const NAME: &'static str = "XMLHttpRequest";
+    pub const UNSENT: u16 = 0;
+    pub const OPENED: u16 = 1;
+    pub const HEADERS_RECEIVED: u16 = 2;
+    pub const LOADING: u16 = 3;
+    pub const DONE: u16 = 4;
+}
+impl rt::Upcast<XMLHttpRequestEventTarget> for XMLHttpRequest {}
+impl rt::Upcast<EventTarget> for XMLHttpRequest {}
+
+/// What the host implements for `XMLHttpRequest`.
+#[allow(non_camel_case_types)]
+pub trait XMLHttpRequestHost: XMLHttpRequestEventTargetHost {
+    /// Constructor.
+    fn construct(&mut self) -> rt::HostResult<rt::Handle<XMLHttpRequest>>;
+    /// Getter for `readyState`.
+    fn ready_state(&mut self, this: rt::Handle<XMLHttpRequest>) -> rt::HostResult<u16>;
+    /// Getter for `timeout`.
+    fn timeout(&mut self, this: rt::Handle<XMLHttpRequest>) -> rt::HostResult<u32>;
+    /// Setter for `timeout`.
+    fn set_timeout(&mut self, this: rt::Handle<XMLHttpRequest>, value: u32) -> rt::HostResult<()>;
+    /// Getter for `withCredentials`.
+    fn with_credentials(&mut self, this: rt::Handle<XMLHttpRequest>) -> rt::HostResult<bool>;
+    /// Setter for `withCredentials`.
+    fn set_with_credentials(&mut self, this: rt::Handle<XMLHttpRequest>, value: bool) -> rt::HostResult<()>;
+    /// Getter for `upload`. [SameObject]: return the same object each time
+    fn upload(&mut self, this: rt::Handle<XMLHttpRequest>) -> rt::HostResult<rt::Handle<XMLHttpRequestUpload>>;
+    /// Getter for `responseURL`.
+    fn response_url(&mut self, this: rt::Handle<XMLHttpRequest>) -> rt::HostResult<USVString>;
+    /// Getter for `status`.
+    fn status(&mut self, this: rt::Handle<XMLHttpRequest>) -> rt::HostResult<u16>;
+    /// Getter for `statusText`.
+    fn status_text(&mut self, this: rt::Handle<XMLHttpRequest>) -> rt::HostResult<ByteString>;
+    /// Getter for `responseType`.
+    fn response_type(&mut self, this: rt::Handle<XMLHttpRequest>) -> rt::HostResult<XMLHttpRequestResponseType>;
+    /// Setter for `responseType`.
+    fn set_response_type(&mut self, this: rt::Handle<XMLHttpRequest>, value: XMLHttpRequestResponseType) -> rt::HostResult<()>;
+    /// Getter for `responseText`.
+    fn response_text(&mut self, this: rt::Handle<XMLHttpRequest>) -> rt::HostResult<USVString>;
+    /// Getter for `responseXML`.
+    fn response_xml(&mut self, this: rt::Handle<XMLHttpRequest>) -> rt::HostResult<::std::option::Option<rt::Handle<Document>>>;
+    /// Operation.
+    fn set_request_header(&mut self, this: rt::Handle<XMLHttpRequest>, name: ByteString, value: ByteString) -> rt::HostResult<()>;
+    /// Operation.
+    fn get_response_header(&mut self, this: rt::Handle<XMLHttpRequest>, name: ByteString) -> rt::HostResult<::std::option::Option<ByteString>>;
+    /// Operation.
+    fn get_all_response_headers(&mut self, this: rt::Handle<XMLHttpRequest>) -> rt::HostResult<ByteString>;
+    /// Operation.
+    fn override_mime_type(&mut self, this: rt::Handle<XMLHttpRequest>, mime: DOMString) -> rt::HostResult<()>;
+}
+
+/// Interface `FormData`, exposed in Window, Worker.
+#[allow(non_camel_case_types)]
+pub enum FormData {}
+impl FormData {
+    pub const NAME: &'static str = "FormData";
+}
+
+/// What the host implements for `FormData`.
+#[allow(non_camel_case_types)]
+pub trait FormDataHost {
+    /// Constructor.
+    fn construct(&mut self, form: ::std::option::Option<rt::Handle<HTMLFormElement>>, submitter: ::std::option::Option<rt::Handle<HTMLElement>>) -> rt::HostResult<rt::Handle<FormData>>;
+    /// Operation.
+    fn delete(&mut self, this: rt::Handle<FormData>, name: USVString) -> rt::HostResult<()>;
+    /// Operation.
+    fn get(&mut self, this: rt::Handle<FormData>, name: USVString) -> rt::HostResult<::std::option::Option<FileOrUsvString>>;
+    /// Operation.
+    fn get_all(&mut self, this: rt::Handle<FormData>, name: USVString) -> rt::HostResult<::std::vec::Vec<FileOrUsvString>>;
+    /// Operation.
+    fn has(&mut self, this: rt::Handle<FormData>, name: USVString) -> rt::HostResult<bool>;
+    /// Operation.
+    fn append(&mut self, this: rt::Handle<FormData>, name: USVString, value: BlobOrUsvString, filename: ::std::option::Option<USVString>) -> rt::HostResult<()>;
+    /// Operation.
+    fn set(&mut self, this: rt::Handle<FormData>, name: USVString, value: BlobOrUsvString, filename: ::std::option::Option<USVString>) -> rt::HostResult<()>;
+    /// `iterable`: entry at `index`, `None` past the end.
+    fn iterable_entry(&mut self, this: rt::Handle<FormData>, index: u32) -> rt::HostResult<::std::option::Option<(USVString, FileOrUsvString)>>;
+}
+
+/// Interface `ProgressEvent`, exposed in Window, Worker.
+#[allow(non_camel_case_types)]
+pub enum ProgressEvent {}
+impl ProgressEvent {
+    pub const NAME: &'static str = "ProgressEvent";
+}
+impl rt::Upcast<Event> for ProgressEvent {}
+
+/// What the host implements for `ProgressEvent`.
+#[allow(non_camel_case_types)]
+pub trait ProgressEventHost: EventHost {
+}
+impl<T: EventHost> ProgressEventHost for T {}
+
 /// Flattened IDL union.
 #[allow(non_camel_case_types)]
 #[derive(Debug, Clone, PartialEq)]
@@ -4885,9 +5919,57 @@ pub enum AddEventListenerOptionsOrBoolean {
 /// Flattened IDL union.
 #[allow(non_camel_case_types)]
 #[derive(Debug, Clone, PartialEq)]
+pub enum BlobOrBufferSourceOrFormDataOrURLSearchParamsOrUsvString {
+    Blob(rt::Handle<Blob>),
+    BufferSource(rt::Bytes),
+    FormData(rt::Handle<FormData>),
+    URLSearchParams(rt::Handle<URLSearchParams>),
+    UsvString(USVString),
+}
+
+/// Flattened IDL union.
+#[allow(non_camel_case_types)]
+#[derive(Debug, Clone, PartialEq)]
+pub enum BlobOrUsvString {
+    Blob(rt::Handle<Blob>),
+    UsvString(USVString),
+}
+
+/// Flattened IDL union.
+#[allow(non_camel_case_types)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum BooleanOrScrollIntoViewOptions {
     Boolean(bool),
     ScrollIntoViewOptions(ScrollIntoViewOptions),
+}
+
+/// Flattened IDL union.
+#[allow(non_camel_case_types)]
+#[derive(Debug, Clone, PartialEq)]
+pub enum BufferSourceOrBlobOrUsvString {
+    BufferSource(rt::Bytes),
+    Blob(rt::Handle<Blob>),
+    UsvString(USVString),
+}
+
+/// Flattened IDL union.
+#[allow(non_camel_case_types)]
+#[derive(Debug, Clone, PartialEq)]
+pub enum DocumentOrBlobOrBufferSourceOrFormDataOrURLSearchParamsOrUsvString {
+    Document(rt::Handle<Document>),
+    Blob(rt::Handle<Blob>),
+    BufferSource(rt::Bytes),
+    FormData(rt::Handle<FormData>),
+    URLSearchParams(rt::Handle<URLSearchParams>),
+    UsvString(USVString),
+}
+
+/// Flattened IDL union.
+#[allow(non_camel_case_types)]
+#[derive(Debug, Clone, PartialEq)]
+pub enum DomStringOrArrayBuffer {
+    DomString(DOMString),
+    ArrayBuffer(rt::Bytes),
 }
 
 /// Flattened IDL union.
@@ -4925,6 +6007,14 @@ pub enum EventOrDomString {
 /// Flattened IDL union.
 #[allow(non_camel_case_types)]
 #[derive(Debug, Clone, PartialEq)]
+pub enum FileOrUsvString {
+    File(rt::Handle<File>),
+    UsvString(USVString),
+}
+
+/// Flattened IDL union.
+#[allow(non_camel_case_types)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum HTMLElementOrLong {
     HTMLElement(rt::Handle<HTMLElement>),
     Long(i32),
@@ -4952,6 +6042,22 @@ pub enum NodeOrDomString {
 pub enum RadioNodeListOrElement {
     RadioNodeList(rt::Handle<RadioNodeList>),
     Element(rt::Handle<Element>),
+}
+
+/// Flattened IDL union.
+#[allow(non_camel_case_types)]
+#[derive(Debug, Clone, PartialEq)]
+pub enum RequestOrUsvString {
+    Request(rt::Handle<Request>),
+    UsvString(USVString),
+}
+
+/// Flattened IDL union.
+#[allow(non_camel_case_types)]
+#[derive(Debug, Clone, PartialEq)]
+pub enum SequenceOfSequenceOfByteStringOrRecordOfByteString {
+    SequenceOfSequenceOfByteString(::std::vec::Vec<::std::vec::Vec<ByteString>>),
+    RecordOfByteString(::std::vec::Vec<(ByteString, ByteString)>),
 }
 
 /// Flattened IDL union.

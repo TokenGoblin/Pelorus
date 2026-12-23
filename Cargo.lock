@@ -1400,6 +1400,7 @@ version = "0.0.0"
 name = "px-content"
 version = "0.0.0"
 dependencies = [
+ "getrandom 0.4.3",
  "px-brand",
  "px-broker",
  "px-ipc",
@@ -1559,6 +1560,7 @@ dependencies = [
  "boa_engine",
  "px-bindings",
  "px-dom",
+ "px-websec",
  "url",
 ]
 

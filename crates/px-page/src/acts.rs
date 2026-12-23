@@ -193,6 +193,8 @@ impl View {
                 }
             }
             Ask::Activate { node } => self.activate(node, None),
+            Ask::Fetch(asked) => self.loading(|l, cx| l.fetch(*asked, cx)),
+            Ask::Forget { id } => self.loading(|l, cx| l.forget(id, cx)),
         }
     }
 

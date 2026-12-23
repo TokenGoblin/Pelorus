@@ -15,7 +15,7 @@ use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::Duration;
 
-use px_ipc::page::{Need, NeedId};
+use px_ipc::page::{Head, Need, NeedId};
 use px_net::browse::Ask;
 use px_net::transport::Cancel;
 use px_store::downloads::Part;
@@ -33,6 +33,8 @@ pub enum Step {
     /// Something the page needed, or that it cannot have it.
     Got {
         need: NeedId,
+        /// What there is to say of it, when a script asked for it.
+        head: Option<Box<Head>>,
         bytes: Option<Vec<u8>>,
     },
     /// The cookies its scripts may see now.
@@ -147,6 +149,14 @@ impl Loads {
         };
         l.fetching += 1;
         l.wants.send(Want::Need(need, what)).is_ok()
+    }
+
+    /// The page of load `id` does without something it asked for.
+    pub fn forget(&mut self, id: u64, need: NeedId) {
+        if let Some(l) = self.open.get(&id) {
+            // An error here means that the load is over.
+            let _ = l.wants.send(Want::Forget(need));
+        }
     }
 
     /// Set a cookie as a script of the page of load `id` did.

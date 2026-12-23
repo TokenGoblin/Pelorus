@@ -11,19 +11,28 @@
 //! These calls block the thread they are made on; [`crate::loads`] gives each page one of
 //! its own. What a page needs is fetched [`AT_ONCE`] at a time.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
-use px_ipc::page::{Need, NeedId, Shown};
-use px_net::browse::{Ask, LoadError, Loader, ScriptAsk, WebSession};
+use px_ipc::page::{
+    Fetch, FetchCredentials, FetchMode, FetchRedirect, FetchReferrer, Head, HeaderLines, Need,
+    NeedId, Seen, Shown, UrlText,
+};
+use px_net::browse::{
+    self, Ask, Fetched, LoadError, Loader, RedirectMode, Referrer, ScriptAsk, ScriptFetch,
+    WebSession,
+};
 use px_net::disposition::{Disposition, file_name};
 use px_net::save::Taker;
 use px_net::secure::Keep;
 use px_net::transport::Cancel;
 use px_store::places::{Bookmarks, History};
 use px_store::profile::{Profile, ProfileError, Settings};
+use px_websec::cors::{CredentialsMode, Header, RequestMode};
+use px_websec::referrer::ReferrerPolicy;
 
 use crate::arrive::Arrived;
 use crate::loads::{Step, Tell};
@@ -60,6 +69,8 @@ pub(crate) fn failed(url: &str, reason: &str) -> Arrived {
 pub enum Want {
     /// Something it needs, with the number the answer is to have.
     Need(NeedId, Need),
+    /// It does not need that any more.
+    Forget(NeedId),
     /// To set a cookie, as one of its scripts did.
     Cookie(String),
     /// To know that everything before this has been seen to.
@@ -89,7 +100,7 @@ impl Net {
         let is_page = matches!(&step, Step::Page(a) if !a.failed);
         tell(step);
         if is_page {
-            answer_wants(&loader, session, tell, wants);
+            answer_wants(&loader, session, cancel, tell, wants);
             session.save_cookies();
         }
     }
@@ -304,7 +315,15 @@ impl Net {
 
 /// Fetch what a page needs as it asks, at most [`AT_ONCE`] at a time, for as long as it is
 /// there.
-fn answer_wants(loader: &Loader<'_>, session: &WebSession, tell: &Tell, wants: &Wants) {
+fn answer_wants(
+    loader: &Loader<'_>,
+    session: &WebSession,
+    cancel: &Cancel,
+    tell: &Tell,
+    wants: &Wants,
+) {
+    // Those that can be given up by themselves.
+    let given: Mutex<HashMap<NeedId, Cancel>> = Mutex::default();
     // Those that wait, and how many threads there are for them.
     let todo: Mutex<(std::collections::VecDeque<(NeedId, Need)>, usize)> = Mutex::default();
     let next = || {
@@ -334,14 +353,22 @@ fn answer_wants(loader: &Loader<'_>, session: &WebSession, tell: &Tell, wants: &
     };
     let work = || {
         while let Some((need, what)) = next() {
-            let bytes = match answer(loader, &what) {
-                Ok(bytes) => Some(bytes),
+            let own = {
+                let given = given.lock().unwrap_or_else(PoisonError::into_inner);
+                given.get(&need).cloned()
+            };
+            let (head, bytes) = match answer(loader, &what, own.as_ref().unwrap_or(cancel)) {
+                Ok((head, bytes)) => (head, Some(bytes)),
                 Err(LoadError::Tracker) => {
                     tell(Step::Tracker);
-                    None
+                    (None, None)
                 }
-                Err(_) => None,
+                Err(_) => (None, None),
             };
+            if own.is_some() {
+                let mut given = given.lock().unwrap_or_else(PoisonError::into_inner);
+                given.remove(&need);
+            }
             if let (Need::Base(_), Some(url)) = (&what, &bytes) {
                 tell(Step::Base(String::from_utf8_lossy(url).into_owned()));
             }
@@ -351,13 +378,26 @@ fn answer_wants(loader: &Loader<'_>, session: &WebSession, tell: &Tell, wants: &
             }
             // Any answer may have changed them.
             tell_cookies();
-            tell(Step::Got { need, bytes });
+            tell(Step::Got { need, head, bytes });
         }
     };
     std::thread::scope(|s| {
         for want in wants {
             let want = match want {
-                Want::Need(need, what) => (need, what),
+                Want::Need(need, what) => {
+                    if matches!(what, Need::Fetch(_)) {
+                        let mut given = given.lock().unwrap_or_else(PoisonError::into_inner);
+                        given.insert(need, cancel.within());
+                    }
+                    (need, what)
+                }
+                Want::Forget(need) => {
+                    let given = given.lock().unwrap_or_else(PoisonError::into_inner);
+                    if let Some(c) = given.get(&need) {
+                        c.cancel();
+                    }
+                    continue;
+                }
                 Want::Cookie(cookie) => {
                     // In order with the others, and before anything asked for later.
                     loader.set_script_cookie(&cookie);
@@ -386,8 +426,16 @@ fn answer_wants(loader: &Loader<'_>, session: &WebSession, tell: &Tell, wants: &
 /// What the document of `loader` may have of what it asks for: the bytes, or an error for a
 /// no. An address is fetched under the document's policy whatever the page's
 /// process thinks of it, and what comes back is what it was asked as, or nothing.
-fn answer(loader: &Loader<'_>, need: &Need) -> Result<Vec<u8>, LoadError> {
-    match need {
+fn answer(
+    loader: &Loader<'_>,
+    need: &Need,
+    cancel: &Cancel,
+) -> Result<(Option<Box<Head>>, Vec<u8>), LoadError> {
+    if let Need::Fetch(f) = need {
+        let got = loader.fetch(&asked(f), cancel)?;
+        return Ok((Some(Box::new(head_of(&got))), got.body));
+    }
+    let bytes = match need {
         Need::Sheet(url) => loader.stylesheet(url.as_str()),
         Need::Picture(url) => Ok(loader.image(url.as_str())?.body),
         Need::Font(url) => Ok(loader.font(url.as_str())?.body),
@@ -413,6 +461,72 @@ fn answer(loader: &Loader<'_>, need: &Need) -> Result<Vec<u8>, LoadError> {
             .document_base(href.as_str())
             .map(String::into_bytes)
             .ok_or(LoadError::NoResponse),
+        Need::Fetch(_) => Err(LoadError::NoResponse),
+    };
+    Ok((None, bytes?))
+}
+
+/// What a script asks for, as the network is asked.
+fn asked(f: &Fetch) -> ScriptFetch<'_> {
+    let headers = f.headers.headers().into_iter();
+    ScriptFetch {
+        method: f.method.as_str(),
+        url: f.url.as_str(),
+        headers: headers
+            .map(|(name, value)| Header { name, value })
+            .collect(),
+        body: f.body.as_slice(),
+        mode: match f.mode {
+            FetchMode::SameOrigin => RequestMode::SameOrigin,
+            FetchMode::NoCors => RequestMode::NoCors,
+            FetchMode::Cors => RequestMode::Cors,
+        },
+        credentials: match f.credentials {
+            FetchCredentials::Omit => CredentialsMode::Omit,
+            FetchCredentials::SameOrigin => CredentialsMode::SameOrigin,
+            FetchCredentials::Include => CredentialsMode::Include,
+        },
+        redirect: match f.redirect {
+            FetchRedirect::Follow => RedirectMode::Follow,
+            FetchRedirect::Error => RedirectMode::Error,
+            FetchRedirect::Manual => RedirectMode::Manual,
+        },
+        referrer: match &f.referrer {
+            FetchReferrer::Page => Referrer::Document,
+            FetchReferrer::Nobody => Referrer::Nobody,
+            FetchReferrer::Address(a) => Referrer::Address(a.as_str().to_string()),
+        },
+        referrer_policy: ReferrerPolicy::from_token(f.policy.as_str()),
+        integrity: f.integrity.as_str(),
+        watched: f.watched,
+    }
+}
+
+/// What a script is told of an answer before its body. Headers that are too long for that
+/// are left out, the last first.
+fn head_of(got: &Fetched) -> Head {
+    let all = got.headers.iter();
+    let mut headers: Vec<(String, Vec<u8>)> =
+        all.map(|h| (h.name.clone(), h.value.clone())).collect();
+    let headers = loop {
+        match HeaderLines::of(&headers) {
+            Some(h) => break h,
+            None => {
+                headers.pop();
+            }
+        }
+    };
+    Head {
+        seen: match got.seen {
+            browse::Seen::Own => Seen::Own,
+            browse::Seen::Shared => Seen::Shared,
+            browse::Seen::Nothing => Seen::Nothing,
+            browse::Seen::Elsewhere => Seen::Elsewhere,
+        },
+        status: got.status,
+        url: UrlText::truncated(got.url.clone()),
+        redirected: got.redirected,
+        headers,
     }
 }
 
