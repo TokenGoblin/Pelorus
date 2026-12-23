@@ -93,6 +93,7 @@ pub struct Bar {
     pub travel: Au,
     /// The scroll position, in px, at the end of that.
     pub limit: i32,
+    pub color: Color,
 }
 
 /// Something that is drawn while a [`Scene`] is, and is not in its list.
@@ -121,8 +122,8 @@ pub struct Scene {
     scroll: ScrollTree,
     /// The items, as runs in one space each: where the run ends, and its space.
     runs: Vec<(usize, SpaceId)>,
-    /// Before which item each scroller's bars go, in item order.
-    slots: Vec<(usize, SpaceId)>,
+    /// Before which item each scroller's bars go, and their colour, in item order.
+    slots: Vec<(usize, SpaceId, Color)>,
     /// Before which item the inside of each form control goes, and what is under each
     /// line of text, in item order.
     insides: Vec<(usize, Inside)>,
@@ -191,8 +192,9 @@ impl Scene {
     }
 
     /// Put the bars of the scroller whose content is `space` here.
-    pub(crate) fn slot(&mut self, space: SpaceId) {
-        self.slots.push((self.list.items.len(), space));
+    pub(crate) fn slot(&mut self, space: SpaceId, color: Option<Color>) {
+        let color = color.unwrap_or(BAR_COLOR);
+        self.slots.push((self.list.items.len(), space, color));
     }
 
     /// Leave room for the inside of a form control here.
@@ -319,7 +321,7 @@ impl Scene {
         };
         let draw = |out: &mut DisplayList, space: SpaceId| {
             for b in bars.iter().filter(|b| b.space == space) {
-                out.push(thumb_item(b.thumb));
+                out.push(thumb_item(b.thumb, b.color));
             }
         };
         let mut runs = self.runs.iter();
@@ -342,7 +344,7 @@ impl Scene {
             while let Some((_, s)) = insides.next_if(|(at, _)| *at <= i) {
                 fill(&mut out, s);
             }
-            while let Some((_, s)) = slots.next_if(|(at, _)| *at <= i) {
+            while let Some((_, s, _)) = slots.next_if(|(at, ..)| *at <= i) {
                 draw(&mut out, *s);
             }
             while run.is_some_and(|(end, _)| *end <= i) {
@@ -358,7 +360,7 @@ impl Scene {
         for (_, s) in insides {
             fill(&mut out, s);
         }
-        for (_, s) in slots {
+        for (_, s, _) in slots {
             draw(&mut out, *s);
         }
         draw(&mut out, SpaceId::DOCUMENT);
@@ -449,7 +451,7 @@ impl Scene {
         let offsets = self.scroll.offsets(positions, viewport);
         let k = |n| self.zoom.px(n);
         let mut out = Vec::new();
-        let mut add = |space: SpaceId, port: Rect| {
+        let mut add = |space: SpaceId, port: Rect, color: Color| {
             let limit = self.scroll.limit(space, viewport);
             let at = self.scroll.position(space, positions, viewport);
             let hand = self.scroll.by_hand(space);
@@ -500,10 +502,11 @@ impl Scene {
                     thumb,
                     travel,
                     limit,
+                    color,
                 });
             }
         };
-        for (_, space) in &self.slots {
+        for (_, space, color) in &self.slots {
             let (Some(b), Some(outer)) = (
                 self.scroll.scroller(*space),
                 self.scroll
@@ -526,6 +529,7 @@ impl Scene {
                     width: port.right - port.left,
                     height: port.bottom - port.top,
                 },
+                *color,
             );
         }
         add(
@@ -536,6 +540,7 @@ impl Scene {
                 width: viewport.inline,
                 height: viewport.block,
             },
+            BAR_COLOR,
         );
         out
     }
@@ -582,7 +587,7 @@ impl Scene {
     }
 }
 
-fn thumb_item(rect: Rect) -> Item {
+fn thumb_item(rect: Rect, color: Color) -> Item {
     let r = rect.width.min(rect.height) / 2;
     Item::FillRoundedRect {
         shape: RoundedRect::new(
@@ -593,7 +598,7 @@ fn thumb_item(rect: Rect) -> Item {
                 shape: CornerShape::SQUIRCLE,
             }; 4],
         ),
-        color: BAR_COLOR,
+        color,
     }
 }
 

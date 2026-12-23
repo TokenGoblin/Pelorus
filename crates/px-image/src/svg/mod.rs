@@ -193,9 +193,42 @@ impl Document {
         current_color: [u8; 4],
         limits: &Limits,
     ) -> Result<Image, DecodeError> {
+        self.render_in(width, height, self.intrinsic_q(), current_color, limits)
+    }
+
+    /// The same for one that is a part of a page, which is shown at `zoom` percent. Without
+    /// a `viewBox` it is not made to fit: what it says is in pixels of the page, and a
+    /// percentage is one of the room that it has (SVG 2 section 8.2).
+    pub fn render_on_page(
+        &self,
+        width: u32,
+        height: u32,
+        zoom: u32,
+        current_color: [u8; 4],
+        limits: &Limits,
+    ) -> Result<Image, DecodeError> {
+        let zoom = if zoom == 0 { 100 } else { zoom };
+        let of = |v: u32| Q::int(i64::from(v)).scale(100, i64::from(zoom));
+        self.render_in(
+            width,
+            height,
+            (of(width), of(height)),
+            current_color,
+            limits,
+        )
+    }
+
+    /// The third is what it is drawn in when it has no `viewBox`.
+    fn render_in(
+        &self,
+        width: u32,
+        height: u32,
+        (iw, ih): (Q, Q),
+        current_color: [u8; 4],
+        limits: &Limits,
+    ) -> Result<Image, DecodeError> {
         let budget = Budget::new(limits);
         budget.check_dims(u64::from(width), u64::from(height))?;
-        let (iw, ih) = self.intrinsic_q();
         let view: ViewBox = self
             .root()
             .and_then(view_box)

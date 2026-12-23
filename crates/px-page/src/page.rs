@@ -977,7 +977,7 @@ fn image_tables(
         px_paint::svg::inline_images(
             arena,
             &|n| px_css::image_style::text_color(dom, n),
-            &|n, outermost| px_css::svg_style::declarations(dom, n, outermost),
+            &|n, place| px_css::svg_style::declarations(dom, n, place),
         )
     })
     .unwrap_or_default();
@@ -1028,6 +1028,7 @@ fn image_tables(
                     px_paint::Vector {
                         doc: doc.clone(),
                         color: [0, 0, 0, 255],
+                        inline: false,
                     },
                 );
             }

@@ -737,6 +737,14 @@ pub fn is_high_container(style: &ComputedValues) -> bool {
     style.clone_container_type().contains(ContainerType::SIZE)
 }
 
+/// `scrollbar-color`, if the page says one for this box: what its scrollbars are drawn in.
+#[must_use]
+pub fn bar_color(dom: Dom<'_>, node: NodeId) -> Option<Rgba> {
+    let element = crate::dom::StyleElement::new(dom.node(node)?)?;
+    let data = style::dom::TElement::borrow_data(&element)?;
+    crate::lacking::bar_color(data.styles.get_primary()?).map(rgba)
+}
+
 /// What is between an element of the top layer and all that is under it (`::backdrop`): a
 /// color over the whole of what is seen of the page.
 #[must_use]

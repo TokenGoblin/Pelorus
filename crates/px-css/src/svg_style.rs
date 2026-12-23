@@ -4,7 +4,8 @@
 //! Only what differs from what the element would have anyway is said: the inherited
 //! properties when they are another than the parent's, the others when they are another
 //! than their initial value. So an element that is drawn in another place, by a `<use>`,
-//! inherits from that place.
+//! inherits from that place. What it says with a `var()` in an attribute or its `style` is
+//! that of the place too ([`Place::For`]), because sites give their icons colours that way.
 //!
 //! The engine does not know `clip-rule`, `stop-color` and `stop-opacity`. The picture reads
 //! those from the markup itself.
@@ -14,7 +15,7 @@ use style::dom::TElement;
 use style::properties::ComputedValues;
 use style::values::computed::Color;
 use style::values::computed::url::ComputedUrl;
-use style::values::generics::basic_shape::GenericClipPath;
+use style::values::generics::basic_shape::{GenericBasicShape, GenericClipPath};
 use style::values::generics::svg::{SVGPaintFallback, SVGPaintKind};
 use style_traits::ToCss;
 
@@ -77,11 +78,98 @@ fn paint(p: &style::values::computed::SVGPaint, style: &ComputedValues) -> Strin
     }
 }
 
+/// Where an element is drawn.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Place {
+    /// It is the `<svg>` itself: a box of the page, which is hidden, faded and clipped as
+    /// every box is.
+    Outermost,
+    /// Where it is.
+    Here,
+    /// Where this `<use>` is.
+    For(NodeId),
+}
+
+/// The longest text that is made of one with a `var()`, and how many may be in each other.
+const MAX_PUT: usize = 1024;
+const MAX_DEPTH: usize = 8;
+
+/// `text` with what `of` says in the place of each `var()`. `None` when that is nothing.
+fn put(text: &str, of: &dyn Fn(&str) -> Option<String>, depth: usize) -> Option<String> {
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(at) = rest.find("var(") {
+        out.push_str(rest.get(..at)?);
+        let inner = rest.get(at + 4..)?;
+        let mut open = 1;
+        let end = inner.bytes().position(|b| {
+            open += i32::from(b == b'(') - i32::from(b == b')');
+            open == 0
+        })?;
+        let (name, or) = match inner.get(..end)?.split_once(',') {
+            Some((name, or)) => (name, Some(or)),
+            None => (inner.get(..end)?, None),
+        };
+        let now = match of(name.trim().strip_prefix("--")?) {
+            Some(value) => value,
+            None => put(or.filter(|_| depth < MAX_DEPTH)?, of, depth + 1)?,
+        };
+        out.push_str(now.trim());
+        rest = inner.get(end + 1..)?;
+        if out.len() > MAX_PUT {
+            return None;
+        }
+    }
+    out.push_str(rest);
+    Some(out)
+}
+
+/// What is said of an element with a `var()` that means another thing where `user` is.
+/// Rules are not looked at: only the element itself says that it is made to be used so.
+fn put_for(dom: Dom<'_>, node: NodeId, user: NodeId, out: &mut Declarations) -> Option<()> {
+    let element = StyleElement::new(dom.node(node)?)?;
+    let user = StyleElement::new(dom.node(user)?)?;
+    let (data, there) = (element.borrow_data()?, user.borrow_data()?);
+    let (here, there) = (data.styles.get_primary()?, there.styles.get_primary()?);
+    let known = |n: &str| HINTS.iter().find(|h| h.eq_ignore_ascii_case(n)).copied();
+    let mut said: Vec<(&'static str, &str)> = Vec::new();
+    for a in element.attrs() {
+        if &*a.name.local == "style" {
+            let parts = a.value.split(';').filter_map(|d| d.split_once(':'));
+            said.extend(parts.filter_map(|(n, v)| Some((known(n.trim())?, v.trim()))));
+        } else if let Some(n) = known(&a.name.local) {
+            said.insert(0, (n, a.value.trim()));
+        }
+    }
+    for (name, text) in said {
+        if !text.contains("var(") {
+            continue;
+        }
+        let of = |style: &ComputedValues, name: &str| {
+            let name = style::custom_properties::Name::from(name);
+            let all = style.custom_properties();
+            let value = all
+                .inherited
+                .get(&name)
+                .or_else(|| all.non_inherited.get(&name))?;
+            Some(value.to_css_string())
+        };
+        let (was, is) = (
+            put(text, &|n| of(here, n), 0),
+            put(text, &|n| of(there, n), 0),
+        );
+        if let Some(is) = is.filter(|is| Some(is) != was.as_ref()) {
+            out.push((name, is));
+        }
+    }
+    Some(())
+}
+
 /// See the module documentation. `None` for an element that has no style, because nothing
-/// around it is shown. `outermost` is the `<svg>` itself: it is a box of the page, which is
-/// hidden, faded and clipped as every box is.
+/// around it is shown.
 #[must_use]
-pub fn declarations(dom: Dom<'_>, node: NodeId, outermost: bool) -> Option<Declarations> {
+pub fn declarations(dom: Dom<'_>, node: NodeId, place: Place) -> Option<Declarations> {
+    let outermost = place == Place::Outermost;
     let element = StyleElement::new(dom.node(node)?)?;
     let data = element.borrow_data()?;
     let own: &ComputedValues = data.styles.get_primary()?;
@@ -158,6 +246,14 @@ pub fn declarations(dom: Dom<'_>, node: NodeId, outermost: bool) -> Option<Decla
         {
             out.push(("clip-path", url));
         }
+        if let GenericClipPath::Shape(shape, _) = own.get_svg().clone_clip_path()
+            && matches!(*shape, GenericBasicShape::Polygon(_))
+        {
+            out.push(("clip-path", shape.to_css_string()));
+        }
+    }
+    if let Place::For(user) = place {
+        put_for(dom, node, user, &mut out);
     }
     Some(out)
 }

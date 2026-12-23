@@ -102,6 +102,8 @@ pub struct Vector {
     pub doc: Arc<px_image::svg::Document>,
     /// What `currentColor` means in it.
     pub color: [u8; 4],
+    /// It is an `<svg>` of the page and not a picture that the page shows.
+    pub inline: bool,
 }
 
 /// Most pixels of one re-rendered picture; a larger one is drawn from the
@@ -121,9 +123,18 @@ type VectorKey = (usize, u32, u32, [u8; 4]);
 pub(crate) struct VectorCache {
     done: RefCell<BTreeMap<VectorKey, Option<Arc<ImageData>>>>,
     bytes: Cell<usize>,
+    /// How large the page is shown ([`ImageSet::zoom`]).
+    zoom: u32,
 }
 
 impl VectorCache {
+    pub(crate) fn at(zoom: u32) -> Self {
+        VectorCache {
+            zoom,
+            ..VectorCache::default()
+        }
+    }
+
     /// `v` rendered at `w` by `h` device pixels, or `None` (over a bound, or
     /// the document refuses).
     fn render(&self, v: &Vector, w: u32, h: u32) -> Option<Arc<ImageData>> {
@@ -145,7 +156,12 @@ impl VectorCache {
                 max_frames: 1,
                 max_total_bytes: VECTOR_MAX_BYTES,
             };
-            v.doc.render(w, h, v.color, &limits).ok().and_then(|img| {
+            let made = if v.inline {
+                v.doc.render_on_page(w, h, self.zoom, v.color, &limits)
+            } else {
+                v.doc.render(w, h, v.color, &limits)
+            };
+            made.ok().and_then(|img| {
                 let data = ImageData {
                     width: img.width,
                     height: img.height,

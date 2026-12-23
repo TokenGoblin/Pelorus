@@ -432,7 +432,7 @@ fn emit(
     while let Some(job) = jobs.pop() {
         match job {
             Job::Ops(ops) => emit_ops(scene, tree, facts, &outer, &ops, propagated, styles),
-            Job::Bars(boxes) => emit_bars(scene, tree, facts, &outer, &boxes),
+            Job::Bars(boxes) => emit_bars(scene, tree, facts, &outer, &boxes, styles),
             Job::EndGroup => scene.list.push(Item::PopOpacity),
             Job::EndEffect(effect, clip, before) => {
                 if effect {
@@ -788,6 +788,7 @@ fn emit_bars(
     facts: &Facts,
     outer: &[FragmentId],
     boxes: &[FragmentId],
+    styles: &Styles<'_, '_>,
 ) {
     let mut open = outer.to_vec();
     for f in boxes {
@@ -799,7 +800,9 @@ fn emit_bars(
         });
         if goes && facts.style[f.index()].is_some_and(|s| s.visible) {
             set_clips(scene, tree, facts, &mut open, &clips(tree, *f, outer));
-            scene.slot(space);
+            let node = tree.get(*f).and_then(|f| f.node);
+            let own = node.and_then(|n| px_css::paint::bar_color(styles.dom, n));
+            scene.slot(space, own.map(color));
         }
     }
     set_clips(scene, tree, facts, &mut open, outer);
@@ -1307,7 +1310,7 @@ impl<'a, 'd> Styles<'a, 'd> {
             images,
             of,
             memo: std::cell::RefCell::new(std::collections::BTreeMap::new()),
-            vectors: imgpaint::VectorCache::default(),
+            vectors: imgpaint::VectorCache::at(images.zoom),
         }
     }
 

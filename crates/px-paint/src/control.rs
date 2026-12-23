@@ -306,8 +306,19 @@ fn lines(
 
 /// One line of text in the middle of `rect`'s height, cut off at its sides.
 fn label(list: &mut DisplayList, text: &str, style: &TextStyle, rect: Rect, ink: Color) {
+    let down = centred(rect.height, style.line_height);
+    label_at(list, text, style, (rect, rect.y + down), ink);
+}
+
+/// One line of text whose top is at `y`, cut off at the sides of `rect`.
+fn label_at(
+    list: &mut DisplayList,
+    text: &str,
+    style: &TextStyle,
+    (rect, y): (Rect, Au),
+    ink: Color,
+) {
     let laid = FieldText::new(text, *style, rect.width);
-    let y = rect.y + centred(rect.height, laid.line_height);
     list.push(Item::PushClip { rect });
     lines(list, &laid, style, (rect.x, y), rect, ink);
     list.push(Item::PopClip);
@@ -357,7 +368,13 @@ pub fn draw(list: &mut DisplayList, slot: &Slot, control: &Control, look: &Look)
                     ink,
                 );
             }
-            label(list, text, &slot.text, rect, ink);
+            let mut down = centred(slot.content.height, slot.text.line_height);
+            if !slot.style.native {
+                // A line that is higher than its room starts at the top of it.
+                down = down.max(Au(0));
+            }
+            let y = slot.content.y + down;
+            label_at(list, text, &slot.text, (rect, y), ink);
         }
         Kind::List { .. } => draw_list(list, slot, control, look, ink),
         Kind::Submit | Kind::Reset | Kind::Button | Kind::Image | Kind::File => {
@@ -370,7 +387,8 @@ pub fn draw(list: &mut DisplayList, slot: &Slot, control: &Control, look: &Look)
                 height: slot.frame.height,
                 ..slot.content
             };
-            label(list, &control.label, &style, rect, ink);
+            let y = slot.content.y + centred(slot.content.height, style.line_height);
+            label_at(list, &control.label, &style, (rect, y), ink);
         }
         Kind::Bar(bar) => draw_bar(list, slot, bar),
         Kind::Checkbox | Kind::Radio | Kind::Hidden => {}

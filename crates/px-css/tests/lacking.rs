@@ -164,3 +164,16 @@ fn room_for_what_is_scrolled_to_can_be_said_in_short() {
     );
     assert_eq!(four("scroll-margin-top: var(--a, 5px)"), "var(--a, 5px)   ");
 }
+
+/// Text whose line has the height that its font wants has a line of some height.
+#[test]
+fn the_height_of_a_line_is_a_unit() {
+    let height = |css: &str| {
+        let d = Declarations::parse(css);
+        assert_eq!(d.names(), ["height"], "{css}");
+    };
+    height("height:1lh");
+    height("height:calc(100% - 1.5LH)");
+    height("height:max(-2rlh,3px)");
+    assert!(supports("height:1lh"));
+}
