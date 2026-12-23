@@ -36,7 +36,8 @@
 //!  8  headers     Origin, Referer (referrer; to another site no more than the
 //!                 origin), Cookie (SameSite via
 //!                 cross_site_for_cookies)
-//!  9  transport   one request, never following a redirect
+//!  9  transport   one request, never following a redirect, to nowhere nearer to the
+//!                 reader than the document came from (ADR 061)
 //! ```
 //!
 //! HSTS runs before the mixed-content check on purpose: a host that must be
@@ -92,6 +93,7 @@ use crate::cookie::{Asker, Cookie, Jar};
 use crate::fetch::{FetchError, RequestSpec};
 use crate::hsts::PreloadList;
 use crate::partition::{Origin as NetOrigin, PartitionKey};
+use crate::place::Place;
 use crate::psl::PublicSuffixList;
 use crate::redirect::{Chain, RefusedRedirect};
 use px_block::filter::ResourceType;
@@ -310,6 +312,9 @@ pub struct FetchContext {
     pub csp: PolicySet,
     /// The requesting document's enforced COEP.
     pub embedder_policy: coop::Coep,
+    /// Where the requesting document came from. It reaches nothing nearer to the reader
+    /// (ADR 061), but by a link.
+    pub place: Place,
     /// The `integrity` attribute, verbatim.
     pub integrity: Option<String>,
     /// The element's `nonce`.
@@ -367,6 +372,7 @@ impl FetchContext {
             url: url.clone(),
             origin: origin.clone(),
         };
+        let place = Place::of_host(url.host().map(|h| h.serialize()).as_deref().unwrap_or(""));
         let mode = match destination {
             Destination::Navigation | Destination::Iframe => RequestMode::Navigate,
             Destination::Fetch | Destination::EventSource | Destination::Beacon => {
@@ -393,6 +399,7 @@ impl FetchContext {
             document_referrer_policy: None,
             csp: PolicySet::new(),
             embedder_policy: coop::Coep::UnsafeNone,
+            place,
             integrity: None,
             nonce: None,
             parser_inserted: false,
@@ -519,6 +526,8 @@ pub struct DocumentFacts {
     pub opener_policy: coop::OpenerPolicy,
     /// The sandbox flags it runs under (iframe attribute and CSP `sandbox`).
     pub sandbox: Option<csp::SandboxFlags>,
+    /// Where it came from.
+    pub place: Place,
 }
 
 /// The result of a fetch.
@@ -543,6 +552,8 @@ pub struct FetchOutcome {
     pub taken: bool,
     /// The answer was a redirect, which the request asked not to be taken along.
     pub elsewhere: bool,
+    /// Where the last answer came from.
+    pub place: Place,
     /// For a navigation: what the response establishes for the new document.
     pub document: Option<DocumentFacts>,
     /// A transport failure, if that is why there is no response.
@@ -561,6 +572,7 @@ impl FetchOutcome {
             preflight_cache_hits: 0,
             taken: false,
             elsewhere: false,
+            place: Place::default(),
             document: None,
             error: None,
         }
@@ -1284,6 +1296,7 @@ impl<'a> SecureFetcher<'a> {
             }
         };
         out.taken = response.taken;
+        out.place = response.place;
         let status = response.head.status;
         let headers: Vec<cors::Header> = response
             .head
@@ -1411,6 +1424,17 @@ impl<'a> SecureFetcher<'a> {
         }
     }
 
+    /// The nearest place a request may go to. Following a link is the reader's doing, and
+    /// asks nothing of whoever is there but its page. A form tells it something.
+    fn reach(ctx: &FetchContext, method: &str) -> Place {
+        let link = ctx.destination == Destination::Navigation && matches!(method, "GET" | "HEAD");
+        if link || ctx.by_user {
+            Place::Computer
+        } else {
+            ctx.place
+        }
+    }
+
     /// The request as the transport sends it, with the headers that are the same
     /// on every request from everyone (ADR 053).
     fn spec(
@@ -1436,6 +1460,7 @@ impl<'a> SecureFetcher<'a> {
             body: state.body.clone(),
             cancel: ctx.cancel.as_ref().unwrap_or(&self.cancel).clone(),
             take: None,
+            nearest: Self::reach(ctx, &state.method),
             #[cfg(feature = "testing")]
             connect_to: self.connect_to,
         }
@@ -1855,6 +1880,7 @@ impl<'a> SecureFetcher<'a> {
             embedder_policy,
             opener_policy,
             sandbox,
+            place: out.place,
         })
     }
 }

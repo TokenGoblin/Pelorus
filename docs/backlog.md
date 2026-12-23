@@ -1902,6 +1902,8 @@ ones that sites miss most first:
 - **Answers are not read while they arrive** (ADR 060): no `ReadableStream`, no
   `EventSource`, no `WebSocket`, and progress is told once. `URL.createObjectURL` is not
   there, nor is `sendBeacon`; `keepalive` ends with its page.
+- A site cannot be let into the reader's own network (ADR 061); a switch for one site
+  belongs with those for trackers and scripts.
 - Nothing is kept from one request to the next (there is no HTTP cache), so `cache` only
   matters where it asks for what is in one.
 - What a page sends is at most 2 MiB, like a form.

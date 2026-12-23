@@ -28,6 +28,7 @@
 
 use crate::http1::{Http1Error, ResponseHead};
 use crate::partition::PartitionKey;
+use crate::place::Place;
 use crate::save::Take;
 use crate::transport::{Cancel, Connections};
 
@@ -50,6 +51,8 @@ pub enum FetchError {
     BadRequest(&'static str),
     /// What was to be saved could not be written where it was to go.
     Save(std::io::Error),
+    /// It is nearer to the reader than the page that asks for it may reach (ADR 061).
+    TooNear,
     /// The load was stopped before the answer was complete.
     Cancelled,
     /// The host is on the HSTS preload list and the origin is plaintext.
@@ -71,6 +74,7 @@ impl std::fmt::Display for FetchError {
             Self::Io(error) => write!(f, "transport error: {error}"),
             Self::Save(error) => write!(f, "could not be saved: {error}"),
             Self::BadRequest(detail) => write!(f, "cannot build the request: {detail}"),
+            Self::TooNear => write!(f, "nearer to the reader than this page may reach"),
             Self::Cancelled => write!(f, "stopped"),
             Self::PlaintextToPreloadedHost => write!(
                 f,
@@ -92,6 +96,8 @@ pub struct Response {
     /// The body went to what [`RequestSpec::take`] offered it to, whole, and `body` is
     /// empty.
     pub taken: bool,
+    /// Where it came from.
+    pub place: Place,
 }
 
 impl Response {
@@ -152,6 +158,8 @@ pub struct RequestSpec {
     pub cancel: Cancel,
     /// Who may take the body of a good answer as it arrives.
     pub take: Option<Take>,
+    /// The nearest place it may go to.
+    pub nearest: Place,
     /// Test-only: connect here instead of resolving the key's host. Lets a
     /// test give a non-loopback name to a loopback server, which mixed-content
     /// and cross-site scenarios need. Absent from a build without `testing`.
@@ -169,6 +177,7 @@ impl RequestSpec {
             body: Vec::new(),
             cancel: Cancel::default(),
             take: None,
+            nearest: Place::Computer,
             #[cfg(feature = "testing")]
             connect_to: None,
         }

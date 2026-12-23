@@ -185,6 +185,10 @@ impl LoadError {
                 FetchError::Save(e) => format!("The file could not be saved ({e})."),
                 FetchError::BadRequest(_) => "The address could not be turned into a request."
                     .to_string(),
+                FetchError::TooNear => {
+                    "This goes to a device on your own network, and a website may not send it anything. You can open its address yourself."
+                        .to_string()
+                }
                 FetchError::Cancelled => "Loading this page was stopped.".to_string(),
                 FetchError::PlaintextToPreloadedHost => {
                     "This site only accepts secure connections.".to_string()
@@ -478,10 +482,11 @@ impl Loader<'_> {
         self.fetcher.cancel = cancel;
     }
 
-    /// Test-only: send every connection of this loader to `addr`.
+    /// Test-only: send every connection of this loader to `addr`, as if that were on the
+    /// internet, or with `None` to where it really goes.
     #[cfg(feature = "testing")]
-    pub fn connect_to(&mut self, addr: std::net::SocketAddr) {
-        self.fetcher.connect_to = Some(addr);
+    pub fn connect_to(&mut self, addr: impl Into<Option<std::net::SocketAddr>>) {
+        self.fetcher.connect_to = addr.into();
     }
 
     /// Navigate to `url` (an absolute http(s) URL): the browser-initiated
@@ -505,6 +510,7 @@ impl Loader<'_> {
                     ctx.initiator = facts.origin.clone();
                     ctx.csp = facts.csp.clone();
                     ctx.document_referrer_policy = facts.referrer_policy;
+                    ctx.place = facts.place;
                 }
                 ctx.form = ask.form;
             }
@@ -614,6 +620,7 @@ impl Loader<'_> {
         if let Some(f) = &doc.facts {
             ctx.csp = f.csp.clone();
             ctx.document_referrer_policy = f.referrer_policy;
+            ctx.place = f.place;
         }
         ctx.nonce = ask.nonce.map(str::to_string);
         ctx.parser_inserted = ask.parsed;
@@ -659,6 +666,7 @@ impl Loader<'_> {
         ctx.initiator = facts.origin.clone();
         ctx.csp = facts.csp.clone();
         ctx.embedder_policy = facts.embedder_policy.value;
+        ctx.place = facts.place;
         ctx.document_referrer_policy = facts.referrer_policy;
         ctx.request_referrer_policy = ask.referrer_policy;
         match &ask.referrer {
@@ -780,6 +788,7 @@ impl Loader<'_> {
         if let Some(f) = &doc.facts {
             ctx.csp = f.csp.clone();
             ctx.document_referrer_policy = f.referrer_policy;
+            ctx.place = f.place;
         }
         let mut out = self.fetcher.fetch(&ctx, &target);
         let Some(resp) = out.response.take() else {
@@ -833,6 +842,7 @@ impl Loader<'_> {
         if let Some(f) = &doc.facts {
             ctx.csp = f.csp.clone();
             ctx.document_referrer_policy = f.referrer_policy;
+            ctx.place = f.place;
         }
         let mut out = self.fetcher.fetch(&ctx, &target);
         let Some(resp) = out.response.take() else {
@@ -880,6 +890,7 @@ impl Loader<'_> {
         if let Some(f) = &doc.facts {
             ctx.csp = f.csp.clone();
             ctx.document_referrer_policy = f.referrer_policy;
+            ctx.place = f.place;
         }
         let mut out = self.fetcher.fetch(&ctx, &target);
         let Some(resp) = out.response.take() else {
