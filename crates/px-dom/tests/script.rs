@@ -10,6 +10,7 @@ use px_dom::{
     Arena, BoundaryPoint, NodeId, Pause, Reader, html_of, name_of, outer_html_of, text_of,
 };
 
+#[cfg(test)]
 fn id(arena: &Arena, name: &str) -> NodeId {
     arena
         .descendants(arena.document())
@@ -17,6 +18,7 @@ fn id(arena: &Arena, name: &str) -> NodeId {
         .expect("the element")
 }
 
+#[cfg(test)]
 fn element(arena: &Arena, name: &str) -> NodeId {
     arena
         .descendants(arena.document())

@@ -231,6 +231,49 @@ impl Host {
         })
     }
 
+    /// The page is at another address without having been left: at the place in the history
+    /// that had this mark, which the reader came back to, or at a new one with none. It is
+    /// told as HTML has it: `popstate`, and `hashchange` where only what is after the `#`
+    /// is another.
+    pub fn travel(&mut self, address: &str, mark: Option<u32>, came_back: bool) {
+        let Some(page) = self.page() else { return };
+        let old = {
+            let mut p = page.borrow_mut();
+            let state = mark.and_then(|m| p.states.get(usize::try_from(m).ok()?).cloned());
+            p.history_state = state.unwrap_or(rt::ScriptValue::Null);
+            std::mem::replace(&mut p.address, address.to_owned())
+        };
+        if came_back {
+            self.task((), |ctx, page| {
+                let made = {
+                    let mut p = page.borrow_mut();
+                    let members = vec![("state", p.history_state.clone())];
+                    let kind = "popstate".to_owned();
+                    let mut e = events::Event::new("PopStateEvent", kind, members, (p.now_ms)());
+                    e.trusted = true;
+                    p.things.add(Thing::Event(Box::new(e)))
+                };
+                let at = key::<EventTarget>(Kind::Window.only());
+                events::dispatch(ctx, page, at, made, false).map(|_| ())
+            });
+        }
+        let path = |a: &str| a.split('#').next().unwrap_or_default().to_owned();
+        if old != address && path(&old) == path(address) {
+            self.hash_changed(&old, address);
+        }
+    }
+
+    /// Tell the page that what is after the `#` of its address is another.
+    pub fn hash_changed(&mut self, old: &str, new: &str) {
+        let event = Fired {
+            interface: "HashChangeEvent",
+            ..Fired::plain("hashchange")
+        }
+        .with("oldURL", events::Member::Text(old.to_owned()))
+        .with("newURL", events::Member::Text(new.to_owned()));
+        self.fire(Target::Window, &event);
+    }
+
     /// The person moved the keyboard from one element to another.
     pub fn focus_moved(&mut self, from: Option<NodeId>, to: Option<NodeId>) {
         self.task((), |ctx, page| html::tell_focus(ctx, page, from, to));
@@ -304,6 +347,18 @@ impl Host {
             };
         }
         self.fire(Target::Document, &Fired::plain("readystatechange"));
+    }
+
+    /// Whether anybody can see the page. It is told when that is another thing than before.
+    pub fn set_seen(&mut self, seen: bool) {
+        let Some(page) = self.page() else { return };
+        if std::mem::replace(&mut page.borrow_mut().seen, seen) != seen {
+            let event = Fired {
+                bubbles: true,
+                ..Fired::plain("visibilitychange")
+            };
+            self.fire(Target::Document, &event);
+        }
     }
 
     /// Whether the document is being read, so that what scripts write goes into it.

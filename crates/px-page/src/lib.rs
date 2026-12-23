@@ -5,16 +5,23 @@
 //! This is the half of the browser that reads what a site sent (ADR 057). It runs in the
 //! content process, which can open nothing, and speaks `px_ipc::page` with the window:
 //! [`Host`] takes what the window says and answers, and holds a [`view::View`] for each
-//! page. It names no file, socket or window, and keeps no secret from the site whose page
-//! it holds, because there is none in its process.
+//! page. The page's own programs run in it too ([`px_script`], ADR 059), and can do to the
+//! page what the standards say and nothing to anything else. It names no file, socket or
+//! window, and keeps no secret from the site whose page it holds, because there is none in
+//! its process.
 
+mod acts;
+mod boxes;
 pub mod decode;
 pub mod forms;
 mod host;
 pub mod images;
+mod live;
 pub mod load;
 pub mod marks;
 pub mod page;
+pub mod policy;
+mod run;
 mod ua;
 pub mod view;
 

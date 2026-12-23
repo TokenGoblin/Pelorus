@@ -742,6 +742,46 @@ fn a_page_goes_places_by_asking() {
 }
 
 #[test]
+fn a_page_is_told_when_the_reader_comes_back_to_a_place_it_made() {
+    let mut p = Page::new("<p>x");
+    p.run(
+        "var said = [];
+         onpopstate = e => said.push('pop ' + JSON.stringify(e.state) + ' ' + location.hash);
+         onhashchange = e => said.push('hash ' + e.newURL.split('#')[1]);
+         history.pushState({n: 1}, '', '#one'); history.pushState({n: 2}, '', '#two')",
+    );
+    let asks = p.host.take_asks();
+    let marks: Vec<u32> = asks
+        .iter()
+        .filter_map(|a| match a {
+            Ask::Moved { mark, .. } => Some(*mark),
+            _ => None,
+        })
+        .collect();
+    let at = |h: &str| format!("https://example.com/dir/page?q=1{h}");
+    p.host.travel(&at("#one"), marks.first().copied(), true);
+    p.host.travel(&at("#three"), None, false);
+    assert_eq!(
+        p.run("said.join()"),
+        "pop {\"n\":1} #one,hash one,hash three"
+    );
+    assert_eq!(p.run("String(history.state)"), "null");
+}
+
+#[test]
+fn a_policy_may_keep_text_from_being_run() {
+    let mut host = Host::with_options(HostOptions {
+        compiles_text: false,
+        ..HostOptions::new(1)
+    })
+    .expect("a host");
+    let said = "try { eval('1') } catch (e) { e.name }";
+    assert_eq!(host.eval(said), Outcome::Value("EvalError".to_owned()));
+    let said = "try { new Function('1') } catch (e) { e.name }";
+    assert_eq!(host.eval(said), Outcome::Value("EvalError".to_owned()));
+}
+
+#[test]
 fn controls_hold_what_script_gives_them() {
     let html = "<form id=f><input id=t value=a><textarea id=ta>b</textarea><input id=r1 type=radio name=r value=1 checked><input id=r2 type=radio name=r value=2><select id=s><option>x<option value=q selected>y<optgroup><option>z</select></form>";
     check(

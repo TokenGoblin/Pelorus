@@ -1151,9 +1151,6 @@ impl Page {
 
     fn picture_size<T>(&mut self, this: H<T>) -> R<(u32, u32)> {
         let id = self.node(this)?;
-        if !self.is_shown(id) {
-            return Ok((0, 0));
-        }
         Ok(self.outside.picture(id).unwrap_or_default())
     }
 

@@ -1,30 +1,44 @@
-//! A page on its way in: from its bytes to a source with everything around it.
+//! A page on its way in: from its bytes to a document with everything around it, and its
+//! scripts run on the way.
 //!
-//! Nothing here reads a file or a socket. What the page needs is asked for ([`Need`])
-//! and arrives when it arrives; what it already carries in itself (an inline style, a
-//! `data:` picture) is asked *about*, when it came from the web, because the site's own
-//! policy may refuse it. In order:
+//! Nothing here reads a file or a socket. What the page needs is asked for ([`Need`]) and
+//! arrives when it arrives; what it carries in itself (an inline style, a `data:` picture)
+//! is used if its site's own policy allows it ([`crate::policy::Rules`]). In order:
 //!
-//! 1. its `<base>` and its inline styles are asked about;
-//! 2. its stylesheets, then what they import, and so on down, a level at a time;
-//! 3. now it can be read ([`Load::is_ready`]); its pictures and fonts are asked for;
-//! 4. when those are here, or refused, or too late, it is whole ([`Load::is_whole`]).
+//! 1. its policy, its `<base>` and, if it has scripts, its cookies are asked about;
+//! 2. its stylesheets, then what they import, and so on down, a level at a time; its
+//!    scripts are asked for meanwhile;
+//! 3. a page with scripts is read up to each of them, which runs before the rest is read
+//!    (HTML, "parsing"); one without is read at once;
+//! 4. its pictures and fonts are asked for;
+//! 5. when those are here, or refused, or too late, it is whole ([`Load::is_whole`]).
 //!
-//! Whatever does not come is simply not there: a page shows without it.
+//! Whatever does not come is simply not there: a page shows without it. Scripts may go on
+//! changing the page for as long as it is there, and what it then needs is asked for the
+//! same way ([`Load::look_again`]).
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::cell::RefCell;
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use px_css::font_face::{FontDisplay, FontFaceDecl, FontSource};
 use px_css::import::import_urls;
-use px_ipc::page::{Base, FromPage, LongText, Need, NeedId, Opening, PageId, Shown, UrlText};
+use px_dom::{Arena, Node, NodeId, Pause, Reader};
+use px_ipc::page::{Base, FromPage, Need, NeedId, Opening, PageId, ShortText, Shown, UrlText};
 use px_layout::fontset::build_page_fonts;
+use px_script::{Fired, Host, ScriptKind, Target, kind_of_script};
+use px_websec::csp::RequestKind;
 use px_websec::data_url::{decode, is_data_url};
+use px_websec::reference::file_url;
 
 use crate::decode::decode_html;
 use crate::images;
-use crate::page::{Resources, font_plan, image_plan, inline_sheet, plan};
+use crate::live::Live;
+use crate::page::{self, Document, inline_sheet, sheets_of, stylesheet_href, title_of};
+use crate::policy::Rules;
+use crate::run::{Means, Scripts};
 
 /// The longest stylesheet.
 pub const MAX_SHEET_BYTES: usize = 2 << 20;
@@ -32,10 +46,16 @@ pub const MAX_SHEET_BYTES: usize = 2 << 20;
 pub const MAX_PICTURE_BYTES: usize = 8 << 20;
 /// The longest font file.
 pub const MAX_FONT_BYTES: usize = 8 << 20;
+/// The longest script.
+pub const MAX_SCRIPT_BYTES: usize = 8 << 20;
 /// The longest page.
 pub const MAX_PAGE_BYTES: usize = 64 << 20;
 /// The most stylesheets of one page, imported ones included.
 pub const MAX_SHEETS: usize = 32;
+/// The most scripts it may have fetched.
+pub const MAX_SCRIPTS: usize = 512;
+/// The most pictures its scripts may have fetched, beyond those it came with.
+pub const MAX_LATER_PICTURES: usize = 1024;
 
 /// How long a page waits for its fonts: what CSS Fonts 4 gives a font to block text.
 /// The page is laid out once with those that are here by then, and nothing is swapped in
@@ -44,15 +64,34 @@ pub const FONT_BUDGET: Duration = Duration::from_secs(3);
 /// How long a `font-display: optional` font may take.
 pub const OPTIONAL_BUDGET: Duration = Duration::from_millis(100);
 
+/// A script to fetch: where it is, and what its element says about how. Two that are the
+/// same are fetched once.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+struct Wanted {
+    key: String,
+    nonce: Option<String>,
+    integrity: String,
+    /// `crossorigin`: whether with cookies.
+    cors: Option<bool>,
+    /// It was in the markup.
+    parsed: bool,
+}
+
+/// A script that runs once it is here.
+#[derive(Clone, Debug)]
+struct Due {
+    node: NodeId,
+    /// `None` for one with an address that leads nowhere.
+    of: Option<Wanted>,
+}
+
 /// Something that was asked for.
 enum What {
     Base,
-    Style(String),
-    /// Whether these, which are `data:` stylesheets, may be used.
-    InlineSheets(Vec<String>),
-    InlinePictures(Vec<String>),
-    InlineFonts,
+    Policy,
+    Cookies,
     Sheet(String),
+    Script(Wanted),
     Picture(String),
     Font(String),
 }
@@ -60,15 +99,16 @@ enum What {
 impl What {
     fn limit(&self) -> usize {
         match self {
-            What::Base => px_ipc::page::MAX_URL_BYTES,
-            What::Style(_)
-            | What::InlineSheets(_)
-            | What::InlinePictures(_)
-            | What::InlineFonts => 0,
+            What::Base | What::Policy | What::Cookies => px_ipc::page::MAX_URL_BYTES,
             What::Sheet(_) => MAX_SHEET_BYTES,
+            What::Script(_) => MAX_SCRIPT_BYTES,
             What::Picture(_) => MAX_PICTURE_BYTES,
             What::Font(_) => MAX_FONT_BYTES,
         }
+    }
+
+    fn is_rule(&self) -> bool {
+        matches!(self, What::Base | What::Policy | What::Cookies)
     }
 }
 
@@ -78,16 +118,49 @@ struct Waiting {
     since: Instant,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Stage {
     /// Its bytes are arriving.
     Body,
     /// What it is relative to and may use is being asked.
     Rules,
     Sheets,
-    /// It can be read; pictures and fonts are on their way.
+    /// It is read, and its scripts run.
+    Reading,
+    /// It has been read; pictures and fonts are on their way.
     Rest,
     Whole,
+}
+
+/// What loading works on.
+pub(crate) struct Around<'a> {
+    pub live: &'a mut Live,
+    pub scripts: &'a mut Option<Scripts>,
+    pub means: &'a Means,
+    pub out: &'a mut Vec<FromPage>,
+}
+
+impl Around<'_> {
+    /// Have the page's scripts do something, if it has any.
+    fn script<R>(&mut self, f: impl FnOnce(&mut Host) -> R) -> Option<R> {
+        let scripts = self.scripts.as_mut()?;
+        Some(scripts.with(self.live, f))
+    }
+
+    fn tell(&mut self, node: NodeId, event: &str) {
+        self.script(|h| h.fire(Target::Node(node), &Fired::plain(event)));
+    }
+}
+
+/// What the markup of a page says about it, before anything else is known.
+#[derive(Default)]
+struct Plan {
+    base: Option<String>,
+    /// What its `<meta>` elements add to its policy.
+    policies: Vec<String>,
+    scripts: Vec<Wanted>,
+    /// Something in it runs.
+    runs: bool,
 }
 
 /// See the module documentation.
@@ -96,26 +169,55 @@ pub struct Load {
     shown: Shown,
     content_type: Option<String>,
     name: String,
-    /// It has a policy that is asked about what it carries in itself.
+    /// It has a policy that is asked for.
     policy: bool,
+    /// Scripts run in pages like this one.
+    scripting: bool,
+    /// Where it is.
+    pub(crate) address: String,
     body: Vec<u8>,
     stage: Stage,
+    /// The reader wants no more of it.
+    stopped: bool,
     next: u32,
     waiting: BTreeMap<NeedId, Waiting>,
-    links: Vec<String>,
-    styles: Vec<String>,
-    /// Stylesheets of the next level.
+    plan: Plan,
+    /// The document, until it is known whether scripts are to run in it.
+    ahead: Option<Document>,
+    // Stylesheets.
+    /// Those of the next level.
     below: Vec<String>,
     asked: HashSet<String>,
+    /// The texts of those in the page whose imports have been looked at.
+    known_styles: HashSet<String>,
+    // Scripts.
+    reader: Option<Reader>,
+    /// Those asked for: `None` while on its way, and then its text, if there is one.
+    files: HashMap<Wanted, Option<Option<Rc<str>>>>,
+    /// What reading waits for.
+    blocks: Option<Due>,
+    /// To be run when the page has been read, in order.
+    deferred: VecDeque<Due>,
+    /// To be run in order.
+    ordered: VecDeque<Due>,
+    /// To be run when they are here.
+    whenever: Vec<Due>,
+    // Pictures and fonts.
+    pictures: HashSet<String>,
+    /// Those there are none of.
+    lost: HashSet<String>,
+    /// Pictures that script made and put nowhere yet.
+    loose: Vec<NodeId>,
+    /// What each picture and link has been told of.
+    told: HashMap<NodeId, String>,
     decls: Vec<FontFaceDecl>,
+    /// What was declared when they were last asked for.
+    known_faces: Vec<FontFaceDecl>,
     fonts: HashMap<String, Option<Vec<u8>>>,
-    /// Whether `data:` fonts may be used, once that is known.
-    inline_fonts: Option<bool>,
     fonts_since: Option<Instant>,
     pixels: usize,
     pub title: String,
     pub source: String,
-    pub res: Resources,
 }
 
 fn escape(s: &str) -> String {
@@ -132,18 +234,98 @@ pub(crate) fn cannot(why: &str) -> String {
     )
 }
 
+fn attr<'a>(node: &'a Node, name: &str) -> Option<&'a str> {
+    node.attribute(name)
+}
+
+/// The `Wanted` of a `<script src>`.
+fn wanted(arena: &Arena, node: NodeId, key: String, parsed: bool) -> Wanted {
+    let get = |n: &str| arena.attribute(node, n);
+    Wanted {
+        key,
+        nonce: get("nonce").filter(|n| !n.is_empty()).map(str::to_owned),
+        integrity: get("integrity").unwrap_or_default().trim().to_owned(),
+        cors: get("crossorigin").map(|c| c.trim().eq_ignore_ascii_case("use-credentials")),
+        parsed,
+    }
+}
+
+impl Plan {
+    fn of(arena: &Arena) -> Plan {
+        let mut out = Plan::default();
+        for id in arena.descendants(arena.document()) {
+            let Some(node) = arena.get(id) else { continue };
+            let Some(attrs) = node.attrs() else { continue };
+            out.runs |= attrs.iter().any(|a| {
+                let name = &*a.name.local;
+                name.starts_with("on")
+                    || matches!(name, "href" | "action" | "formaction") && is_script(&a.value)
+            });
+            if node.is_html("base") && out.base.is_none() {
+                out.base = attr(node, "href").map(str::to_owned);
+            } else if node.is_html("script") {
+                if kind_of_script(arena, id) != ScriptKind::Classic {
+                    continue;
+                }
+                out.runs = true;
+                if let Some(src) = attr(node, "src").filter(|s| !s.trim().is_empty()) {
+                    out.scripts.push(wanted(arena, id, src.to_owned(), true));
+                }
+            } else if node.is_html("meta")
+                && attr(node, "http-equiv")
+                    .is_some_and(|h| h.trim().eq_ignore_ascii_case("content-security-policy"))
+            {
+                out.policies
+                    .extend(attr(node, "content").map(str::to_owned));
+            }
+        }
+        out
+    }
+}
+
+/// Whether an address is a script to run (`javascript:`).
+pub(crate) fn is_script(address: &str) -> bool {
+    let start: String = address
+        .trim_start_matches(|c: char| c <= ' ')
+        .chars()
+        .filter(|c| !matches!(c, '\t' | '\n' | '\r'))
+        .take(11)
+        .collect();
+    start.eq_ignore_ascii_case("javascript:")
+}
+
+/// Whether there is something in the document to look at yet.
+fn shows(arena: &Arena) -> bool {
+    let mut all = arena.descendants(arena.document());
+    let Some(body) = all.find(|n| arena.get(*n).is_some_and(|n| n.is_html("body"))) else {
+        return false;
+    };
+    let quiet = ["script", "style", "link", "template", "noscript", "meta"];
+    arena.child_ids(body).any(|n| {
+        arena.get(n).is_some_and(|n| match n.text() {
+            Some(t) => !t.trim().is_empty(),
+            None => n.is_element() && !quiet.iter().any(|q| n.is_html(q)),
+        })
+    })
+}
+
 impl Load {
     #[must_use]
-    pub fn new(page: PageId, opening: Opening) -> Load {
-        let mut res = Resources::default();
-        let mut policy = false;
+    pub(crate) fn new(page: PageId, opening: Opening, live: &mut Live) -> Load {
+        let mut address = "about:blank".to_owned();
+        let (mut policy, mut scripting) = (false, opening.shown == Shown::Page);
         match opening.base {
-            Base::None => {}
+            Base::None => scripting = false,
             Base::Web(url) => {
                 policy = true;
-                res.base = Some(url.into_string());
+                address = url.into_string();
+                live.res.base = Some(address.clone());
             }
-            Base::File(path) => res.file = Some(path.into_string().into()),
+            Base::File(path) => {
+                let path = path.into_string();
+                address = file_url(&path);
+                live.res.file = Some(path.into());
+            }
         }
         Load {
             page,
@@ -151,32 +333,39 @@ impl Load {
             content_type: opening.content_type.map(|t| t.into_string()),
             name: opening.name.into_string(),
             policy,
+            scripting,
+            address,
             body: Vec::new(),
             stage: Stage::Body,
+            stopped: false,
             next: 0,
             waiting: BTreeMap::new(),
-            links: Vec::new(),
-            styles: Vec::new(),
+            plan: Plan::default(),
+            ahead: None,
             below: Vec::new(),
             asked: HashSet::new(),
+            known_styles: HashSet::new(),
+            reader: None,
+            files: HashMap::new(),
+            blocks: None,
+            deferred: VecDeque::new(),
+            ordered: VecDeque::new(),
+            whenever: Vec::new(),
+            pictures: HashSet::new(),
+            lost: HashSet::new(),
+            loose: Vec::new(),
+            told: HashMap::new(),
             decls: Vec::new(),
+            known_faces: Vec::new(),
             fonts: HashMap::new(),
-            inline_fonts: (!policy).then_some(true),
             fonts_since: None,
             pixels: 0,
             title: String::new(),
             source: String::new(),
-            res,
         }
     }
 
-    /// It can be read.
-    #[must_use]
-    pub fn is_ready(&self) -> bool {
-        matches!(self.stage, Stage::Rest | Stage::Whole)
-    }
-
-    /// Nothing more of it will come.
+    /// Nothing more of it will come, but for what its scripts ask for.
     #[must_use]
     pub fn is_whole(&self) -> bool {
         self.stage == Stage::Whole
@@ -185,14 +374,14 @@ impl Load {
     /// When to look at the clock again ([`Load::late`]).
     #[must_use]
     pub fn wakes(&self) -> Option<Duration> {
-        let since = self.fonts_since.filter(|_| self.stage == Stage::Rest)?;
+        let since = self.fonts_since.filter(|_| self.stage >= Stage::Rest)?;
         Some(FONT_BUDGET.saturating_sub(since.elapsed()))
     }
 
     // -- what arrives -------------------------------------------------------------
 
     /// More of the page's own bytes.
-    pub fn body(&mut self, bytes: &[u8], last: bool, out: &mut Vec<FromPage>) {
+    pub(crate) fn body(&mut self, bytes: &[u8], last: bool, cx: &mut Around<'_>) {
         if self.stage != Stage::Body {
             return;
         }
@@ -201,55 +390,57 @@ impl Load {
             .extend_from_slice(bytes.get(..bytes.len().min(room)).unwrap_or_default());
         if last {
             let body = std::mem::take(&mut self.body);
-            self.begin(&body, out);
+            self.begin(&body, cx);
         }
     }
 
     /// More of something it asked for.
-    pub fn part(&mut self, id: NeedId, bytes: &[u8], last: bool, out: &mut Vec<FromPage>) {
+    pub(crate) fn part(&mut self, id: NeedId, bytes: &[u8], last: bool, cx: &mut Around<'_>) {
         // What nobody waits for any more is late.
         let Some(w) = self.waiting.get_mut(&id) else {
             return;
         };
         if w.body.len() + bytes.len() > w.what.limit() {
-            self.missing(id, out);
+            self.missing(id, cx);
             return;
         }
         w.body.extend_from_slice(bytes);
         if last && let Some(w) = self.waiting.remove(&id) {
-            self.take(w.what, Some(w.body), w.since);
-            self.advance(out);
+            self.take(w.what, Some(w.body), w.since, cx);
+            self.advance(cx);
         }
     }
 
     /// Something it asked for is not to be had.
-    pub fn missing(&mut self, id: NeedId, out: &mut Vec<FromPage>) {
+    pub(crate) fn missing(&mut self, id: NeedId, cx: &mut Around<'_>) {
         if let Some(w) = self.waiting.remove(&id) {
-            self.take(w.what, None, w.since);
-            self.advance(out);
+            self.take(w.what, None, w.since, cx);
+            self.advance(cx);
         }
     }
 
-    /// Make do with what is here.
-    pub fn stop(&mut self, out: &mut Vec<FromPage>) {
+    /// Make do with what is here. No script that has not run yet does.
+    pub(crate) fn stop(&mut self, cx: &mut Around<'_>) {
+        self.stopped = true;
         while let Some((_, w)) = self.waiting.pop_first() {
-            self.take(w.what, None, w.since);
+            self.take(w.what, None, w.since, cx);
         }
         self.below.clear();
-        self.advance(out);
-        // What that asked for is not wanted either.
-        while let Some((_, w)) = self.waiting.pop_first() {
-            self.take(w.what, None, w.since);
-            self.advance(out);
-        }
+        self.blocks = None;
+        self.deferred.clear();
+        self.ordered.clear();
+        self.whenever.clear();
+        self.advance(cx);
+        // What is asked for from here on is asked for by a page that is there.
+        self.stopped = self.stage != Stage::Whole;
     }
 
     /// Look at the clock: fonts that are not here by now are not coming.
-    pub fn late(&mut self, out: &mut Vec<FromPage>) {
+    pub(crate) fn late(&mut self, cx: &mut Around<'_>) {
         if self.wakes() != Some(Duration::ZERO) {
             return;
         }
-        let of_fonts = |w: &Waiting| matches!(w.what, What::Font(_) | What::InlineFonts);
+        let of_fonts = |w: &Waiting| matches!(w.what, What::Font(_));
         let gone: Vec<NeedId> = self
             .waiting
             .iter()
@@ -259,17 +450,38 @@ impl Load {
         self.fonts_since = None;
         for id in gone {
             if let Some(w) = self.waiting.remove(&id) {
-                self.take(w.what, None, w.since);
+                self.take(w.what, None, w.since, cx);
             }
         }
-        self.advance(out);
+        self.advance(cx);
     }
 
-    fn need(&mut self, what: What, need: Need, out: &mut Vec<FromPage>) {
+    /// Ask for something. Returns whether it was: it is not when the page may not have it.
+    fn need(&mut self, what: What, need: Need, cx: &mut Around<'_>) -> bool {
+        let (kind, nonce, parsed) = match &what {
+            What::Base | What::Policy | What::Cookies => (None, None, true),
+            What::Sheet(_) => (Some(RequestKind::Style), None, true),
+            What::Script(w) => (Some(RequestKind::Script), w.nonce.as_deref(), w.parsed),
+            What::Picture(_) => (Some(RequestKind::Image), None, true),
+            What::Font(_) => (Some(RequestKind::Font), None, true),
+        };
+        let url = match &need {
+            Need::Sheet(u) | Need::Picture(u) | Need::Font(u) | Need::Script { url: u, .. } => {
+                u.as_str()
+            }
+            _ => "",
+        };
+        let rules = &cx.live.res.rules;
+        if self.stopped
+            || kind.is_some_and(|k| !rules.may_ask(url, k, &self.address, nonce, parsed))
+        {
+            return false;
+        }
         let id = NeedId(self.next);
         self.next = self.next.wrapping_add(1);
         let page = self.page;
-        out.push(FromPage::Needs { page, id, need });
+        cx.live.tell_cookies(page, cx.out);
+        cx.out.push(FromPage::Needs { page, id, need });
         self.waiting.insert(
             id,
             Waiting {
@@ -278,11 +490,16 @@ impl Load {
                 since: Instant::now(),
             },
         );
+        true
+    }
+
+    fn is_waiting(&self, for_: impl Fn(&What) -> bool) -> bool {
+        self.waiting.values().any(|w| for_(&w.what))
     }
 
     // -- the steps ----------------------------------------------------------------
 
-    fn begin(&mut self, body: &[u8], out: &mut Vec<FromPage>) {
+    fn begin(&mut self, body: &[u8], cx: &mut Around<'_>) {
         self.stage = Stage::Rules;
         let text = || decode_html(body, self.content_type.as_deref());
         self.source = match self.shown {
@@ -293,45 +510,54 @@ impl Load {
                 escape(&text())
             ),
             Shown::Picture => {
-                self.picture(body);
-                self.title = plan(&self.source).title;
+                self.picture(body, cx.live);
+                self.have_document(Document::read(&self.source, false), cx);
+                cx.live.ready = true;
                 self.stage = Stage::Whole;
                 return;
             }
         };
-        let plan = plan(&self.source);
-        self.title = plan.title;
-        self.links = plan.links;
-        if !self.policy {
-            self.styles = plan.styles;
-            self.advance(out);
-            return;
+        let doc = Document::read(&self.source, self.scripting);
+        if let Some(doc) = &doc {
+            let arena = doc.arena.borrow();
+            self.title = title_of(&arena);
+            self.plan = Plan::of(&arena);
         }
-        if let Some(href) = plan.base.and_then(|b| UrlText::new(b).ok()) {
-            self.need(What::Base, Need::Base(href), out);
-        }
-        for style in plan.styles {
-            match LongText::new(style.clone()) {
-                Ok(text) => self.need(What::Style(style), Need::InlineStyle(text), out),
-                // It cannot be asked about, so it is not used.
-                Err(_) => {
-                    self.res.blocked_inline.insert(style);
-                }
+        self.ahead = doc;
+        if self.policy {
+            self.need(What::Policy, Need::Policy, cx);
+            if let Some(href) = self.plan.base.take().and_then(|b| UrlText::new(b).ok()) {
+                self.need(What::Base, Need::Base(href), cx);
+            }
+            if self.scripting && self.plan.runs {
+                self.need(What::Cookies, Need::Cookies, cx);
             }
         }
-        self.advance(out);
+        self.advance(cx);
+    }
+
+    /// Have the whole of the document at once.
+    fn have_document(&mut self, doc: Option<Document>, cx: &mut Around<'_>) {
+        if doc.is_none() {
+            self.source = cannot("This page could not be read.");
+        }
+        let doc = doc.or_else(|| Document::read(&self.source, false));
+        if let Some(d) = &doc {
+            self.title = title_of(&d.arena.borrow());
+        }
+        cx.live.read(doc);
     }
 
     /// A page with nothing on it but a picture.
-    fn picture(&mut self, body: &[u8]) {
+    fn picture(&mut self, body: &[u8], live: &mut Live) {
         let Some((image, vector)) = images::decode_with_vector(body) else {
             self.source = cannot("This picture could not be read.");
             return;
         };
-        let key = self.res.key("").unwrap_or_default();
+        let key = live.res.key("").unwrap_or_default();
         let (w, h) = (image.width, image.height);
         if let Some(v) = vector {
-            self.res.vectors.insert(key.clone(), v);
+            live.res.vectors.insert(key.clone(), v);
         }
         self.source = format!(
             "<!doctype html><title>{} ({w} \u{d7} {h})</title>\
@@ -340,47 +566,43 @@ impl Load {
             escape(&self.name),
             escape(&key).replace('"', "&quot;"),
         );
-        self.res.images.insert(key, image);
+        live.res.images.insert(key, image);
     }
 
     /// Take in an answer: the bytes, or none.
-    fn take(&mut self, what: What, body: Option<Vec<u8>>, since: Instant) {
+    fn take(&mut self, what: What, body: Option<Vec<u8>>, since: Instant, cx: &mut Around<'_>) {
+        let text = |b: Vec<u8>| String::from_utf8(b).ok();
+        let live = &mut *cx.live;
         match (what, body) {
-            (What::Base, Some(url)) => {
-                if let Ok(url) = String::from_utf8(url) {
-                    self.res.base = Some(url);
-                }
+            (What::Base, Some(url)) => live.res.base = text(url).or(live.res.base.take()),
+            // What nobody would say is not allowed.
+            (What::Policy, said) => {
+                let said = said.and_then(text);
+                live.res.rules = said.map_or_else(Rules::none_known, |t| Rules::read(&t));
             }
-            (What::Style(text), Some(_)) => self.styles.push(text),
-            (What::Style(text), None) => {
-                self.res.blocked_inline.insert(text);
-            }
-            (What::InlineSheets(urls), Some(_)) => {
-                for url in urls {
-                    if let Some(css) = inline_sheet(&url) {
-                        self.sheet(url, css);
+            (What::Cookies, said) => live.cookies = said.and_then(text).unwrap_or_default(),
+            (What::Sheet(key), said) => {
+                // A server that answers a stylesheet request with a page is not sending
+                // a stylesheet.
+                let css = said.map(|b| decode_html(&b, None));
+                match css.filter(|c| !c.trim_start().starts_with('<')) {
+                    Some(css) => self.sheet(key, css, live),
+                    None => {
+                        self.lost.insert(key);
                     }
                 }
             }
-            (What::Sheet(url), Some(body)) => {
-                let css = decode_html(&body, None);
-                // A server that answers a stylesheet request with a page is not sending
-                // a stylesheet.
-                if !css.trim_start().starts_with('<') {
-                    self.sheet(url, css);
+            (What::Script(w), said) => {
+                let said = said.map(|b| Rc::from(decode_html(&b, None)));
+                self.files.insert(w, Some(said));
+            }
+            (What::Picture(key), said) => {
+                let picture = said.and_then(|b| images::decode_with_vector(&b));
+                self.keep(key, picture, live);
+                if self.stage == Stage::Whole || cx.scripts.is_some() {
+                    cx.live.restyle();
                 }
             }
-            (What::InlinePictures(urls), Some(_)) => {
-                for url in urls {
-                    let picture = images::inline(&url);
-                    self.keep(url, picture);
-                }
-            }
-            (What::Picture(url), Some(body)) => {
-                let picture = images::decode_with_vector(&body);
-                self.keep(url, picture);
-            }
-            (What::InlineFonts, answer) => self.inline_fonts = Some(answer.is_some()),
             (What::Font(url), body) => {
                 let optional = self.decls.iter().any(|d| {
                     d.display == FontDisplay::Optional && d.sources.iter().any(|s| s.url == url)
@@ -388,14 +610,15 @@ impl Load {
                 let late = optional && since.elapsed() > OPTIONAL_BUDGET;
                 self.fonts.insert(url, body.filter(|_| !late));
             }
-            _ => {}
+            (What::Base, None) => {}
         }
     }
 
-    fn sheet(&mut self, key: String, css: String) {
+    fn sheet(&mut self, key: String, css: String, live: &mut Live) {
         self.below
-            .extend(import_urls(&css, &self.res.base_of_sheet(&key)));
-        self.res.fetched.insert(key, css);
+            .extend(import_urls(&css, &live.res.base_of_sheet(&key)));
+        live.res.fetched.insert(key, css);
+        live.restyle();
     }
 
     /// Keep a picture while there is room for its pixels.
@@ -406,147 +629,612 @@ impl Load {
             Arc<px_paint::ImageData>,
             Option<Arc<px_image::svg::Document>>,
         )>,
+        live: &mut Live,
     ) {
+        let picture = picture.filter(|(image, _)| {
+            self.pixels = self.pixels.saturating_add(image.rgba.len());
+            self.pixels <= images::MAX_TOTAL_BYTES
+        });
         let Some((image, vector)) = picture else {
+            self.lost.insert(key);
             return;
         };
-        self.pixels = self.pixels.saturating_add(image.rgba.len());
-        if self.pixels > images::MAX_TOTAL_BYTES {
-            return;
-        }
         if let Some(v) = vector {
-            self.res.vectors.insert(key.clone(), v);
+            live.res.vectors.insert(key.clone(), v);
         }
-        self.res.images.insert(key, image);
+        live.res.images.insert(key, image);
     }
 
     /// Go on as far as that is possible without what is still on its way.
-    fn advance(&mut self, out: &mut Vec<FromPage>) {
-        while self.waiting.is_empty() {
+    fn advance(&mut self, cx: &mut Around<'_>) {
+        loop {
             match self.stage {
-                Stage::Body | Stage::Whole => return,
+                Stage::Body => return,
                 Stage::Rules => {
-                    self.stage = Stage::Sheets;
-                    self.below = std::mem::take(&mut self.links);
-                    let base = self.res.sheet_base();
-                    for style in self.styles.drain(..) {
-                        self.below.extend(import_urls(&style, &base));
+                    if self.is_waiting(What::is_rule) {
+                        return;
                     }
+                    self.know_the_rules(cx);
+                    self.stage = Stage::Sheets;
                 }
                 Stage::Sheets => {
-                    if !self.ask_for_sheets(out) {
-                        self.stage = Stage::Rest;
-                        self.ask_for_the_rest(out);
+                    if self.is_waiting(|w| matches!(w, What::Sheet(_))) {
+                        return;
                     }
+                    if self.ask_for_sheets(cx) {
+                        continue;
+                    }
+                    if self.scripting && self.plan.runs {
+                        self.start_reading(cx);
+                        self.stage = Stage::Reading;
+                    } else {
+                        let doc = self.ahead.take();
+                        self.have_document(doc, cx);
+                        self.stage = Stage::Rest;
+                        self.ask_for_the_rest(cx);
+                    }
+                }
+                Stage::Reading => {
+                    if !self.read_on(cx) {
+                        return;
+                    }
+                    self.stage = Stage::Rest;
+                    self.ask_for_the_rest(cx);
                 }
                 Stage::Rest => {
-                    if !self.ask_for_fonts(out) {
-                        self.stage = Stage::Whole;
+                    self.run_what_is_here(cx);
+                    self.ask_for_sheets(cx);
+                    let due = !self.whenever.is_empty() || !self.ordered.is_empty();
+                    if due || !self.waiting.is_empty() || self.ask_for_fonts(cx) {
+                        self.tell_of_pictures(cx);
+                        return;
                     }
+                    self.stage = Stage::Whole;
+                    cx.live.restyle();
+                    self.tell_of_pictures(cx);
+                    cx.script(|h| {
+                        h.read_so_far(true);
+                        h.fire(Target::Window, &Fired::plain("load"));
+                        h.fire(Target::Window, &Fired::plain("pageshow"));
+                    });
                 }
+                Stage::Whole => {
+                    self.run_what_is_here(cx);
+                    self.ask_for_sheets(cx);
+                    self.ask_for_fonts(cx);
+                    self.tell_of_pictures(cx);
+                    return;
+                }
+            }
+        }
+    }
+
+    /// The policy and the base are known: see what the page may use of its own.
+    fn know_the_rules(&mut self, cx: &mut Around<'_>) {
+        let live = &mut *cx.live;
+        for p in self.plan.policies.drain(..) {
+            live.res.rules.add_meta(&p);
+        }
+        if self.scripting && !live.res.rules.runs_scripts() {
+            self.scripting = false;
+            self.ahead = Document::read(&self.source, false);
+        }
+        let Some(doc) = &self.ahead else { return };
+        let (links, styles) = sheets_of(&live.res, &doc.arena.borrow());
+        self.below = links;
+        self.look_at_styles(styles, live);
+        if self.scripting && self.plan.runs {
+            for w in std::mem::take(&mut self.plan.scripts) {
+                if let Some(key) = cx.live.res.key(&w.key) {
+                    self.fetch_script(Wanted { key, ..w }, cx);
+                }
+            }
+        }
+    }
+
+    /// What the stylesheets in the page import.
+    fn look_at_styles(&mut self, styles: Vec<String>, live: &Live) {
+        let base = live.res.sheet_base();
+        for style in styles {
+            if !self.known_styles.contains(&style) {
+                self.below.extend(import_urls(&style, &base));
+                self.known_styles.insert(style);
             }
         }
     }
 
     /// Ask for the next level of stylesheets. Returns whether there is one.
-    fn ask_for_sheets(&mut self, out: &mut Vec<FromPage>) -> bool {
-        let level = std::mem::take(&mut self.below);
-        let (mut inline, mut any) = (Vec::new(), false);
-        for href in level {
-            let Some(key) = self.res.sheet_key(&href) else {
-                continue;
-            };
-            if self.asked.len() >= MAX_SHEETS || !self.asked.insert(key.clone()) {
-                continue;
-            }
-            any = true;
-            if is_data_url(&key) {
-                inline.push(key);
-            } else if let Ok(url) = UrlText::new(key.clone()) {
-                self.need(What::Sheet(key), Need::Sheet(url), out);
-            }
-        }
-        if !inline.is_empty() {
-            let what = What::InlineSheets(inline);
-            if self.policy {
-                self.need(what, Need::InlineSheets, out);
-            } else {
-                self.take(what, Some(Vec::new()), Instant::now());
+    fn ask_for_sheets(&mut self, cx: &mut Around<'_>) -> bool {
+        let mut any = false;
+        while !self.below.is_empty() {
+            for href in std::mem::take(&mut self.below) {
+                let Some(key) = cx.live.res.sheet_key(&href) else {
+                    continue;
+                };
+                if self.asked.len() >= MAX_SHEETS || !self.asked.insert(key.clone()) {
+                    continue;
+                }
+                any = true;
+                if is_data_url(&key) {
+                    let allowed = cx.live.res.rules.allows_data(RequestKind::Style);
+                    match allowed.then(|| inline_sheet(&key)).flatten() {
+                        Some(css) => self.sheet(key, css, cx.live),
+                        None => {
+                            self.lost.insert(key);
+                        }
+                    }
+                    continue;
+                }
+                let url = UrlText::new(key.clone()).ok();
+                let what = What::Sheet(key.clone());
+                if !url.is_some_and(|u| self.need(what, Need::Sheet(u), cx)) {
+                    self.lost.insert(key);
+                }
             }
         }
         any
     }
 
-    fn ask_for_the_rest(&mut self, out: &mut Vec<FromPage>) {
-        let mut inline = Vec::new();
-        for key in image_plan(&self.source, &self.res) {
-            if is_data_url(&key) {
-                inline.push(key);
-            } else if let Ok(url) = UrlText::new(key.clone()) {
-                self.need(What::Picture(key), Need::Picture(url), out);
+    // -- scripts ------------------------------------------------------------------
+
+    /// Ask for a script, once.
+    fn fetch_script(&mut self, w: Wanted, cx: &mut Around<'_>) {
+        if self.files.contains_key(&w) {
+            return;
+        }
+        if is_data_url(&w.key) {
+            let allowed = cx.live.res.rules.allows_data(RequestKind::Script);
+            let text = allowed.then(|| decode(&w.key, MAX_SCRIPT_BYTES)).flatten();
+            let text = text.map(|d| Rc::from(decode_html(&d.body, None)));
+            self.files.insert(w, Some(text));
+            return;
+        }
+        let need = (|| {
+            Some(Need::Script {
+                url: UrlText::new(w.key.clone()).ok()?,
+                nonce: w.nonce.clone().and_then(|n| ShortText::new(n).ok()),
+                integrity: ShortText::new(w.integrity.clone()).ok()?,
+                cors: w.cors,
+                parsed: w.parsed,
+            })
+        })();
+        let room = self.files.len() < MAX_SCRIPTS;
+        let asked = need
+            .filter(|_| room)
+            .is_some_and(|n| self.need(What::Script(w.clone()), n, cx));
+        self.files.insert(w, (!asked).then_some(None));
+    }
+
+    /// Whether a script is here, or will never be.
+    fn is_here(&self, due: &Due) -> bool {
+        due.of
+            .as_ref()
+            .is_none_or(|w| self.files.get(w).is_none_or(Option::is_some))
+    }
+
+    /// Run a script that was fetched, and tell its element how that went. What it writes
+    /// is returned.
+    fn run(&mut self, due: &Due, cx: &mut Around<'_>) -> String {
+        let text = due.of.as_ref().and_then(|w| self.files.get(w)?.clone()?);
+        let written = text.as_ref().and_then(|t| {
+            cx.script(|h| {
+                h.run_script(due.node, t);
+                h.take_written()
+            })
+        });
+        cx.tell(due.node, if text.is_some() { "load" } else { "error" });
+        written.unwrap_or_default()
+    }
+
+    /// Run the scripts that wait for nothing but themselves.
+    fn run_what_is_here(&mut self, cx: &mut Around<'_>) {
+        loop {
+            let first = self.ordered.front().is_some_and(|d| self.is_here(d));
+            let next = match self.whenever.iter().position(|d| self.is_here(d)) {
+                Some(i) => Some(self.whenever.remove(i)),
+                None if first => self.ordered.pop_front(),
+                None => None,
+            };
+            let Some(due) = next else { return };
+            // What one of these writes goes nowhere: nobody could say where.
+            let reading = self.stage < Stage::Rest;
+            cx.script(|h| h.set_reading(true));
+            self.run(&due, cx);
+            cx.script(|h| h.set_reading(reading));
+        }
+    }
+
+    /// A script that another put into the page.
+    pub(crate) fn add_script(
+        &mut self,
+        node: NodeId,
+        address: &str,
+        ordered: bool,
+        cx: &mut Around<'_>,
+    ) {
+        if self.stopped {
+            return;
+        }
+        let of = cx.live.res.key(address).and_then(|key| {
+            let arena = cx.live.doc.as_ref()?.arena.borrow();
+            Some(wanted(&arena, node, key, false))
+        });
+        if let Some(w) = &of {
+            self.fetch_script(w.clone(), cx);
+        }
+        let due = Due { node, of };
+        if ordered {
+            self.ordered.push_back(due);
+        } else {
+            self.whenever.push(due);
+        }
+    }
+
+    fn start_reading(&mut self, cx: &mut Around<'_>) {
+        self.ahead = None;
+        let arena = Rc::new(RefCell::new(Arena::new()));
+        self.reader = Some(Reader::new(self.source.clone(), Rc::clone(&arena)));
+        cx.live.read(Some(Document {
+            arena,
+            quirks: px_css::engine::QuirksMode::NoQuirks,
+            owners: Vec::new(),
+            scripting: true,
+        }));
+    }
+
+    fn begin_scripts(&mut self, cx: &mut Around<'_>) {
+        if cx.scripts.is_none() && !self.stopped {
+            *cx.scripts = Scripts::new(cx.live, &self.address, "UTF-8", cx.means);
+            cx.live.asked = cx.scripts.is_some();
+        }
+    }
+
+    /// The page wrote itself anew, so this is what it is now.
+    pub(crate) fn begin_again(&mut self, source: String, cx: &mut Around<'_>) {
+        self.source = source;
+        self.blocks = None;
+        self.deferred.clear();
+        self.ordered.clear();
+        self.whenever.clear();
+        self.start_reading(cx);
+        self.stage = Stage::Reading;
+        self.advance(cx);
+    }
+
+    /// Read on, with every script run where it is. Returns whether all of the page has
+    /// been read and everything that waited for that has run.
+    fn read_on(&mut self, cx: &mut Around<'_>) -> bool {
+        loop {
+            self.run_what_is_here(cx);
+            if let Some(due) = &self.blocks {
+                if !self.is_here(due) {
+                    self.show_so_far(cx);
+                    return false;
+                }
+                let due = self.blocks.take();
+                let written = due.map(|d| self.run(&d, cx)).unwrap_or_default();
+                if let Some(r) = &mut self.reader {
+                    r.write(&written);
+                }
+            }
+            let Some(reader) = &mut self.reader else {
+                break;
+            };
+            let pause = reader.read_on();
+            if let Some(doc) = &mut cx.live.doc {
+                doc.quirks = px_css::engine::quirks_mode_from(reader.quirks_mode());
+            }
+            match pause {
+                Pause::Script(node) => {
+                    self.met(node, cx);
+                }
+                Pause::End => {
+                    let dom = self.reader.take().map(Reader::finish);
+                    if let (Some(dom), Some(doc)) = (dom, &mut cx.live.doc) {
+                        doc.quirks = px_css::engine::quirks_mode_of(&dom);
+                        doc.owners = dom.form_owners;
+                    }
+                    cx.live.changed();
+                    // There may have been none until now: a handler in an attribute.
+                    self.begin_scripts(cx);
+                    cx.script(|h| {
+                        h.changed();
+                        h.read_so_far(false);
+                    });
+                }
             }
         }
-        if !inline.is_empty() {
-            let what = What::InlinePictures(inline);
-            if self.policy {
-                self.need(what, Need::InlinePictures, out);
-            } else {
-                self.take(what, Some(Vec::new()), Instant::now());
+        while let Some(due) = self.deferred.front() {
+            if !self.is_here(due) {
+                self.show_so_far(cx);
+                return false;
+            }
+            if let Some(due) = self.deferred.pop_front() {
+                cx.script(|h| h.set_reading(true));
+                self.run(&due, cx);
+                cx.script(|h| h.set_reading(false));
             }
         }
-        self.decls = font_plan(&self.source, &self.res);
+        cx.script(|h| {
+            let event = Fired {
+                bubbles: true,
+                ..Fired::plain("DOMContentLoaded")
+            };
+            h.fire(Target::Document, &event)
+        });
+        true
+    }
+
+    /// While something is waited for, there may be enough to look at.
+    fn show_so_far(&mut self, cx: &mut Around<'_>) {
+        if !cx.live.ready
+            && let Some(doc) = &cx.live.doc
+        {
+            cx.live.ready = shows(&doc.arena.borrow());
+        }
+    }
+
+    /// The end of a `<script>` was read (HTML, "prepare the script element").
+    fn met(&mut self, node: NodeId, cx: &mut Around<'_>) {
+        cx.live.changed();
+        self.begin_scripts(cx);
+        cx.script(Host::changed);
+        let (Some(doc), false) = (&cx.live.doc, self.stopped) else {
+            return;
+        };
+        let arena = doc.arena.borrow();
+        let top = arena.ancestors(node).last();
+        if kind_of_script(&arena, node) != ScriptKind::Classic || top != Some(arena.document()) {
+            return;
+        }
+        let has = |n: &str| arena.attribute(node, n).is_some();
+        let (eager, later) = (has("async"), has("defer"));
+        let text = px_dom::text_of(&arena, node);
+        let src = arena.attribute(node, "src").map(str::to_owned);
+        let nonce = arena.attribute(node, "nonce").map(str::to_owned);
+        if src.is_none() && text.is_empty() {
+            return;
+        }
+        let of = src.as_ref().filter(|s| !s.trim().is_empty()).and_then(|s| {
+            let key = cx.live.res.key(s)?;
+            Some(wanted(&arena, node, key, true))
+        });
+        drop(arena);
+        doc.arena.borrow_mut().start_script(node);
+        if src.is_none() {
+            if cx.live.res.rules.allows_script(&text, nonce.as_deref()) {
+                let written = cx.script(|h| {
+                    h.run_script(node, &text);
+                    h.take_written()
+                });
+                if let Some(r) = &mut self.reader {
+                    r.write(&written.unwrap_or_default());
+                }
+            }
+            return;
+        }
+        if let Some(w) = &of {
+            self.fetch_script(w.clone(), cx);
+        }
+        let due = Due { node, of };
+        if eager {
+            self.whenever.push(due);
+        } else if later {
+            self.deferred.push_back(due);
+        } else {
+            self.blocks = Some(due);
+        }
+    }
+
+    // -- pictures and fonts -------------------------------------------------------
+
+    fn ask_for_the_rest(&mut self, cx: &mut Around<'_>) {
+        let live = &mut *cx.live;
+        live.ready = true;
+        let Some(doc) = &live.doc else { return };
+        let (pictures, faces) = page::plan_of(doc, &live.res);
+        for key in pictures {
+            self.fetch_picture(key, cx);
+        }
+        self.have_faces(faces, cx);
+    }
+
+    /// Ask for a picture, once.
+    fn fetch_picture(&mut self, key: String, cx: &mut Around<'_>) {
+        if !self.pictures.insert(key.clone()) {
+            return;
+        }
+        if is_data_url(&key) {
+            let allowed = cx.live.res.rules.allows_data(RequestKind::Image);
+            let picture = allowed.then(|| images::inline(&key)).flatten();
+            self.keep(key, picture, cx.live);
+            if self.stage == Stage::Whole {
+                cx.live.restyle();
+            }
+            return;
+        }
+        let url = UrlText::new(key.clone()).ok();
+        let what = What::Picture(key.clone());
+        if !url.is_some_and(|u| self.need(what, Need::Picture(u), cx)) {
+            self.lost.insert(key);
+        }
+    }
+
+    fn have_faces(&mut self, faces: Vec<FontFaceDecl>, cx: &mut Around<'_>) {
+        self.decls = faces;
         if !self.decls.is_empty() {
             self.fonts_since = Some(Instant::now());
-            let mut all = self.decls.iter().flat_map(|d| &d.sources);
-            let any_inline = all.any(|s| is_data_url(&s.url));
-            if self.inline_fonts.is_none() && any_inline {
-                self.need(What::InlineFonts, Need::InlineFonts, out);
-            }
-            // Not while it is being asked whether those in the page may be used.
-            if self.inline_fonts.is_some() || !any_inline {
-                self.ask_for_fonts(out);
-            }
+            self.ask_for_fonts(cx);
         }
     }
 
     /// Put together the page's fonts from the files that are here, and ask for those
     /// that are missing for it: of each face the first source that can be used, so the
-    /// second is asked for only when the first has failed. Returns whether there was more to
-    /// do for them.
-    fn ask_for_fonts(&mut self, out: &mut Vec<FromPage>) -> bool {
-        if self.decls.is_empty() {
-            return false;
+    /// second is asked for only when the first has failed. Returns whether any is on its
+    /// way.
+    fn ask_for_fonts(&mut self, cx: &mut Around<'_>) -> bool {
+        if self.decls.is_empty() || self.is_waiting(|w| matches!(w, What::Font(_))) {
+            return !self.decls.is_empty();
         }
         let in_time = self.fonts_since.is_some();
-        let (fonts, inline) = (&self.fonts, self.inline_fonts);
-        let mut wanted = Vec::new();
-        let mut fetch = |_: &FontFaceDecl, src: &FontSource| -> Option<Vec<u8>> {
-            if is_data_url(&src.url) {
-                return (inline == Some(true))
-                    .then(|| decode(&src.url, MAX_FONT_BYTES))
-                    .flatten()
-                    .map(|d| d.body);
+        let allowed = cx.live.res.rules.allows_data(RequestKind::Font);
+        loop {
+            let fonts = &self.fonts;
+            let mut wanted = Vec::new();
+            let mut fetch = |_: &FontFaceDecl, src: &FontSource| -> Option<Vec<u8>> {
+                if is_data_url(&src.url) {
+                    let body = allowed.then(|| decode(&src.url, MAX_FONT_BYTES));
+                    return body.flatten().map(|d| d.body);
+                }
+                if let Some(known) = fonts.get(&src.url) {
+                    return known.clone();
+                }
+                wanted.push(src.url.clone());
+                None
+            };
+            let found = build_page_fonts(&self.decls, &mut fetch);
+            if wanted.is_empty() {
+                cx.live.res.fonts = Arc::new(found);
+                self.fonts_since = None;
+                self.decls.clear();
+                cx.live.restyle();
+                return false;
             }
-            if let Some(known) = fonts.get(&src.url) {
-                return known.clone();
-            }
-            wanted.push(src.url.clone());
-            None
-        };
-        let found = build_page_fonts(&self.decls, &mut fetch);
-        if wanted.is_empty() {
-            self.res.fonts = Arc::new(found);
-            return false;
-        }
-        for raw in wanted {
-            let url = self.res.key(&raw).and_then(|k| UrlText::new(k).ok());
-            match url.filter(|_| in_time) {
-                Some(url) => self.need(What::Font(raw), Need::Font(url), out),
-                None => {
+            let mut asked = false;
+            for raw in wanted {
+                let url = cx.live.res.key(&raw).and_then(|k| UrlText::new(k).ok());
+                let what = What::Font(raw.clone());
+                if url
+                    .filter(|_| in_time)
+                    .is_some_and(|u| self.need(what, Need::Font(u), cx))
+                {
+                    asked = true;
+                } else {
                     self.fonts.insert(raw, None);
                 }
             }
+            if asked {
+                return true;
+            }
         }
-        true
     }
+
+    // -- a page that changes --------------------------------------------------------
+
+    /// The page has been laid out anew after a script changed it: ask for what it needs
+    /// now.
+    pub(crate) fn look_again(&mut self, cx: &mut Around<'_>) {
+        if self.stage < Stage::Rest || self.stopped {
+            return;
+        }
+        let live = &mut *cx.live;
+        let Some(doc) = &live.doc else { return };
+        let (links, styles) = sheets_of(&live.res, &doc.arena.borrow());
+        self.below.extend(links);
+        self.look_at_styles(styles, live);
+        let (wants, faces) = live.laid.as_mut().map_or_else(Default::default, |l| {
+            (std::mem::take(&mut l.wants), std::mem::take(&mut l.faces))
+        });
+        for key in wants {
+            if self.pictures.len() < images::MAX_IMAGES + MAX_LATER_PICTURES {
+                self.fetch_picture(key, cx);
+            }
+        }
+        if !faces.is_empty() && faces != self.known_faces {
+            self.known_faces.clone_from(&faces);
+            self.have_faces(faces, cx);
+        }
+        self.advance(cx);
+    }
+
+    /// A script gave a picture an address, wherever the picture is.
+    pub(crate) fn picture_changed(&mut self, node: NodeId, cx: &mut Around<'_>) {
+        self.told.remove(&node);
+        let Some(key) = key_of_picture(cx.live, node) else {
+            return;
+        };
+        if !self.loose.contains(&node) {
+            self.loose.push(node);
+        }
+        if self.pictures.len() < images::MAX_IMAGES + MAX_LATER_PICTURES {
+            self.fetch_picture(key, cx);
+        }
+    }
+
+    /// Whether a picture or a stylesheet is here, or never will be.
+    fn became(&self, key: &str, live: &Live) -> Option<&'static str> {
+        let here = live.res.images.contains_key(key) || live.res.fetched.contains_key(key);
+        match (here, self.lost.contains(key)) {
+            (true, _) => Some("load"),
+            (_, true) => Some("error"),
+            _ => None,
+        }
+    }
+
+    /// Tell each picture and each link what became of it, once.
+    fn tell_of_pictures(&mut self, cx: &mut Around<'_>) {
+        if cx.scripts.is_none() {
+            return;
+        }
+        let mut news: Vec<(NodeId, String, &'static str)> = Vec::new();
+        {
+            let live = &*cx.live;
+            let Some(doc) = &live.doc else { return };
+            let arena = doc.arena.borrow();
+            let width = images::PLAN_WIDTH.min(live.sight_size().0.unsigned_abs());
+            let all = arena.descendants(arena.document());
+            for id in all.chain(self.loose.iter().copied()) {
+                let Some(node) = arena.get(id) else { continue };
+                let (key, became) = if page::is_picture(node) {
+                    let mut raw = images::candidates(&arena, id, width).into_iter();
+                    let Some(key) = raw.find_map(|raw| live.res.key(&raw)) else {
+                        continue;
+                    };
+                    let became = self.became(&key, live);
+                    (key, became)
+                } else if node.is_html("link") {
+                    match stylesheet_href(node) {
+                        Some(href) => {
+                            let Some(key) = live.res.sheet_key(href) else {
+                                continue;
+                            };
+                            let became = self.became(&key, live);
+                            (key, became)
+                        }
+                        // One that is for paper, or for later: there is nothing to wait
+                        // for, and a page may wait to be told so to put it to use.
+                        None if is_hint(node) => ("hint".to_owned(), Some("load")),
+                        None => continue,
+                    }
+                } else {
+                    continue;
+                };
+                if let Some(became) = became
+                    && self.told.get(&id) != Some(&key)
+                    // It is in the page and among the loose ones.
+                    && news.iter().all(|(n, ..)| *n != id)
+                {
+                    news.push((id, key, became));
+                }
+            }
+        }
+        for (id, key, event) in news {
+            self.told.insert(id, key);
+            self.loose.retain(|n| *n != id);
+            cx.tell(id, event);
+        }
+    }
+}
+
+/// A `<link>` that asks for something the page does not show yet.
+fn is_hint(node: &Node) -> bool {
+    let rel = attr(node, "rel").unwrap_or_default().to_ascii_lowercase();
+    rel.split_ascii_whitespace()
+        .any(|w| matches!(w, "stylesheet" | "preload" | "prefetch"))
+}
+
+fn key_of_picture(live: &Live, node: NodeId) -> Option<String> {
+    let arena = live.doc.as_ref()?.arena.borrow();
+    let mut raw = images::candidates(&arena, node, images::PLAN_WIDTH).into_iter();
+    raw.find_map(|raw| live.res.key(&raw))
 }

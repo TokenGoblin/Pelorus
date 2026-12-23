@@ -32,7 +32,8 @@ use std::time::Duration;
 
 use boa_engine::context::HostHooks;
 use boa_engine::module::IdleModuleLoader;
-use boa_engine::{Context, JsError, JsValue, Source, js_string};
+use boa_engine::realm::Realm;
+use boa_engine::{Context, JsError, JsNativeError, JsResult, JsString, JsValue, Source, js_string};
 
 use clock::{RawClock, StdClock};
 use queue::{Caps, Task};
@@ -114,14 +115,30 @@ impl Default for Limits {
     }
 }
 
-/// The host hooks: only the buffer cap differs from the engine's.
+/// The host hooks: the buffer cap, and whether text becomes code.
 struct Hooks {
     max_buffer_bytes: u64,
+    compiles_text: bool,
 }
 
 impl HostHooks for Hooks {
     fn max_buffer_size(&self, _context: &mut Context) -> u64 {
         self.max_buffer_bytes
+    }
+
+    fn ensure_can_compile_strings(
+        &self,
+        _: Realm,
+        _: &[JsString],
+        _: &JsString,
+        _: bool,
+        _: &mut Context,
+    ) -> JsResult<()> {
+        if self.compiles_text {
+            return Ok(());
+        }
+        let why = "the page's Content-Security-Policy does not let text be run";
+        Err(JsNativeError::eval().with_message(why).into())
     }
 }
 
@@ -141,6 +158,10 @@ pub struct HostOptions {
     /// Unix milliseconds at the moment this host began, from the embedder (this
     /// crate reads no wall clock). `Date.now()` is this plus coarse elapsed time.
     pub wall_epoch_ms: i64,
+    /// Whether `eval` and `new Function` work: a page's policy may forbid it.
+    pub compiles_text: bool,
+    /// Where to say that it is alive. Several hosts of one thread share one.
+    pub heartbeat: Arc<Heartbeat>,
 }
 
 impl HostOptions {
@@ -153,6 +174,8 @@ impl HostOptions {
             limits: Limits::default(),
             seed,
             wall_epoch_ms: 0,
+            compiles_text: true,
+            heartbeat: Arc::default(),
         }
     }
 }
@@ -201,7 +224,8 @@ impl Host {
 
     /// A host with these bounds, this clock and this seed.
     pub fn with_options(options: HostOptions) -> Result<Self, HostError> {
-        let shared = Rc::new(Shared::new(options.caps, options.clock, options.seed));
+        let shared = Shared::new(options.caps, options.clock, options.seed, options.heartbeat);
+        let shared = Rc::new(shared);
         let id = runtime::register(Rc::clone(&shared));
         let built = Context::builder()
             // `Atomics.wait` would block the thread; no script may.
@@ -209,6 +233,7 @@ impl Host {
             .job_executor(Rc::clone(&shared))
             .host_hooks(Rc::new(Hooks {
                 max_buffer_bytes: options.limits.max_buffer_bytes,
+                compiles_text: options.compiles_text,
             }))
             // Every time the engine reads is the coarse clock.
             .clock(Rc::new(runtime::BoaClock {
@@ -341,6 +366,21 @@ impl Host {
             Some(due) => Step::Waiting(Duration::from_nanos(due.saturating_sub(now))),
             None => Step::Idle,
         }
+    }
+
+    /// How long until [`Host::step`] has something to run; nothing for never.
+    pub fn due(&self) -> Option<Duration> {
+        if self.terminated().is_some() {
+            return None;
+        }
+        let mut core = self.shared.core.borrow_mut();
+        if core.task_len() > 0 {
+            return Some(Duration::ZERO);
+        }
+        let due = core.next_due_ns()?;
+        Some(Duration::from_nanos(
+            due.saturating_sub(self.shared.now_ns()),
+        ))
     }
 
     /// Run the loop until it is idle, terminated, or `max_tasks` tasks have run,

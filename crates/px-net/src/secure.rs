@@ -149,14 +149,7 @@ pub enum Destination {
     Prefetch,
 }
 
-/// The user agent every request names: no product, version or system (ADR 001,
-/// ADR 053). Changing it makes everyone who has updated tell themselves apart from
-/// everyone who has not, so it does not follow releases.
-pub const USER_AGENT: &str = "Mozilla/5.0";
-
-/// The language every request asks for, whatever the system's own is: a language
-/// list is one of the easier ways to tell people apart.
-pub const ACCEPT_LANGUAGE: &str = "en-US,en;q=0.5";
+pub use px_websec::names::{ACCEPT_LANGUAGE, USER_AGENT};
 
 impl Destination {
     /// The `Accept` header for a request without one of its own (Fetch, "fetch",
@@ -443,6 +436,8 @@ pub struct ResponseView {
     /// The method of the request it answers: the last one, after redirects.
     pub method: String,
     body: Vec<u8>,
+    /// Status and headers as they came.
+    answered: (u16, Vec<cors::Header>),
 }
 
 impl ResponseView {
@@ -465,6 +460,16 @@ impl ResponseView {
     /// the bytes, and it is not exposed to script.
     pub fn embedder_body(&self) -> &[u8] {
         &self.body
+    }
+
+    /// The status, for the embedder: an opaque response has one for nobody else.
+    pub fn embedder_status(&self) -> u16 {
+        self.answered.0
+    }
+
+    /// The headers, for the embedder, as [`ResponseView::embedder_status`].
+    pub fn embedder_headers(&self) -> &[cors::Header] {
+        &self.answered.1
     }
 }
 
@@ -697,8 +702,17 @@ impl State {
 
     /// Put a response's cookie in the jar. A refused one is dropped.
     fn set_cookie(&self, psl: &PublicSuffixList, key: &PartitionKey, line: &str) {
+        self.put_cookie(psl, key, |jar| jar.store(psl, key, line));
+    }
+
+    fn put_cookie(
+        &self,
+        psl: &PublicSuffixList,
+        key: &PartitionKey,
+        put: impl FnOnce(&mut Jar) -> Result<(), crate::cookie::Rejected>,
+    ) {
         let mut jar = self.jar_for(psl, key);
-        if jar.store(psl, key, line).is_ok() && self.keep().is_some() {
+        if put(&mut jar).is_ok() && self.keep().is_some() {
             held(&self.kept)
                 .changed
                 .insert(key.top_level_site().to_string(), key.clone());
@@ -1376,6 +1390,31 @@ impl<'a> SecureFetcher<'a> {
         }
     }
 
+    /// The shelf and the path that the cookies of the document at `url` are on. A document
+    /// is in no frame, so it is its own top level.
+    fn cookie_place(&self, url: &WUrl) -> Option<PartitionKey> {
+        let host = url.host()?.serialize();
+        PartitionKey::new(self.psl, &host, net_origin(url)?)
+    }
+
+    /// The cookies that a script of the document at `url` may see.
+    #[must_use]
+    pub fn script_cookies(&self, url: &WUrl) -> String {
+        self.cookie_place(url).map_or_else(String::new, |key| {
+            let jar = self.state.jar_for(self.psl, &key);
+            jar.for_script(&key, url.path())
+        })
+    }
+
+    /// Set a cookie as a script of the document at `url` does. A refused one is dropped.
+    pub fn set_script_cookie(&self, url: &WUrl, text: &str) {
+        if let Some(key) = self.cookie_place(url) {
+            self.state.put_cookie(self.psl, &key, |jar| {
+                jar.store_from_script(self.psl, &key, text)
+            });
+        }
+    }
+
     /// The directive that stops `ctx`'s document from using a `data:` URL for
     /// `ctx`'s destination, if one does. The fetch directives apply to `data:`
     /// though nothing is sent; only its scheme can match a source, so the
@@ -1643,6 +1682,7 @@ impl<'a> SecureFetcher<'a> {
             tainting: taint,
             method: creq.method.clone(),
             body,
+            answered: (cresp.status, cresp.headers),
         });
         HopResult::Final
     }

@@ -19,6 +19,7 @@
 //! it can be shown does the history change, so stopping leaves everything as it was. A
 //! tab waits for one page at a time and a new one replaces it.
 
+mod going;
 mod input;
 mod pages;
 mod reading;
@@ -57,6 +58,11 @@ use crate::web::Net;
 /// How often the loop looks for finished loads while there are any to wait for.
 const POLL: Duration = Duration::from_millis(15);
 
+/// How often it looks for what a page's scripts have to say by themselves, once they
+/// have said nothing for so long.
+const STILL: Duration = Duration::from_millis(100);
+const LIVELY: Duration = Duration::from_secs(1);
+
 /// How often it looks for what a page has to say to what it was told.
 const SOON: Duration = Duration::from_millis(2);
 
@@ -81,6 +87,11 @@ struct Entry {
     warned: bool,
     /// It has been shown, so showing it again is no new visit.
     seen: bool,
+    /// What the page knows this place by, if it made it.
+    mark: Option<u32>,
+    /// Its page went on from here by itself, so going back does not stop here: that
+    /// would only lead to where the reader is.
+    passed: bool,
 }
 
 struct TabState {
@@ -94,6 +105,9 @@ struct TabState {
     loading: Option<Loading>,
 }
 
+/// The longest history of a tab: a page can add to it as often as it likes.
+const LONGEST: usize = 100;
+
 /// How many pages of a tab are put aside as they are, and how many of all tabs.
 const KEPT: usize = 5;
 const KEPT_IN_ALL: usize = 12;
@@ -106,15 +120,32 @@ struct Trip {
     /// It is a form being sent.
     form: bool,
     post: Option<Arc<Post>>,
+    /// The page that asked for it.
+    by: Option<DocId>,
+    /// The page did so by itself: the reader did nothing in it that can mean this.
+    alone: bool,
+    /// To take the place of what is there in the history.
+    replace: bool,
 }
 
 impl Trip {
-    fn new(at: Target, typed: bool) -> Trip {
+    fn typed(at: Target) -> Trip {
+        Trip {
+            typed: true,
+            by: None,
+            ..Trip::from_page(at, DocId(0))
+        }
+    }
+
+    fn from_page(at: Target, page: DocId) -> Trip {
         Trip {
             at,
-            typed,
+            typed: false,
             form: false,
             post: None,
+            by: Some(page),
+            alone: false,
+            replace: false,
         }
     }
 }
@@ -127,6 +158,8 @@ struct Loading {
     goal: Goal,
     /// The page, once it has begun to arrive.
     doc: Option<DocId>,
+    /// A page went here by itself.
+    alone: bool,
 }
 
 /// What to do with the page when it can be shown.
@@ -174,7 +207,20 @@ impl TabState {
     fn put(&mut self, entry: Entry, replace: bool) {
         self.history.truncate(self.pos + usize::from(!replace));
         self.history.push(entry);
+        if self.history.len() > LONGEST {
+            self.history.remove(0);
+        }
         self.pos = self.history.len() - 1;
+    }
+
+    /// The place in the history that is one step from `from`, for the reader.
+    fn step(&self, from: usize, back: bool) -> Option<usize> {
+        let is_place = |i: &usize| self.history.get(*i).is_some_and(|e| !e.passed);
+        if back {
+            (0..from).rev().find(is_place)
+        } else {
+            (from + 1..self.history.len()).find(is_place)
+        }
     }
 }
 
@@ -210,6 +256,8 @@ pub struct Shell {
     loads: Loads,
     saves: Saves,
     library: Library,
+    /// When a page last said something.
+    heard: Instant,
 }
 
 impl Shell {
@@ -246,6 +294,7 @@ impl Shell {
             loads: Loads::new(Arc::clone(&net)),
             saves: Saves::default(),
             library: Library::default(),
+            heard: Instant::now(),
             net,
         };
         for at in start {
@@ -270,6 +319,7 @@ impl Shell {
         for i in 0..self.tabs.len() {
             self.give_up(i);
         }
+        self.loads.end_all();
         // Half a file is deleted by the thread it is arriving on.
         self.saves.stop();
         let since = Instant::now();
@@ -398,8 +448,11 @@ impl Shell {
                     .unwrap_or_else(|| Location::welcome().into())
                     .display(),
             );
-            self.chrome
-                .set_nav_state(t.pos > 0, t.pos + 1 < t.history.len(), t.loading.is_some());
+            self.chrome.set_nav_state(
+                t.step(t.pos, true).is_some(),
+                t.step(t.pos, false).is_some(),
+                t.loading.is_some(),
+            );
         }
         self.errands.push(Errand::Redraw);
     }
@@ -418,6 +471,8 @@ impl Shell {
             post: None,
             warned: false,
             seen: false,
+            mark: None,
+            passed: false,
         }
     }
 
@@ -458,15 +513,23 @@ impl Shell {
     /// Go to `at` in the active tab (HTML "navigate"): within the page already
     /// shown when only the fragment differs, by loading it otherwise. Going to
     /// the very address shown replaces its history entry and does not add one.
-    fn navigate(&mut self, trip: Trip) {
+    fn navigate(&mut self, tab: usize, trip: Trip) {
         let typed = trip.typed;
         let mut entry = self.new_entry(trip.at);
         entry.post = trip.post;
-        let Some(t) = self.tabs.get_mut(self.active) else {
+        let Some(t) = self.tabs.get_mut(tab) else {
             return;
         };
         let here = t.history.get(t.pos);
-        let replace = here.is_some_and(|e| e.at == entry.at);
+        let replace = match &t.loading {
+            // A page that goes on before it could be shown: this takes its place.
+            Some(Loading {
+                goal: Goal::Go { replace, .. },
+                doc,
+                ..
+            }) if doc.is_some() && *doc == trip.by => *replace,
+            _ => trip.replace || here.is_some_and(|e| e.at == entry.at),
+        };
         let same_document = entry.at.fragment.is_some()
             && entry.post.is_none()
             && here.is_some_and(|e| e.at.loc == entry.at.loc && Some(e.doc) == t.doc);
@@ -474,9 +537,9 @@ impl Shell {
             // A page on its way back into the history may not find its place there.
             let returning = |l: &Loading| matches!(l.goal, Goal::Return { .. });
             if t.loading.as_ref().is_some_and(returning) {
-                self.give_up(self.active);
+                self.give_up(tab);
             }
-            let Some(t) = self.tabs.get_mut(self.active) else {
+            let Some(t) = self.tabs.get_mut(tab) else {
                 return;
             };
             if let Some(e) = t.history.get(t.pos) {
@@ -498,12 +561,12 @@ impl Shell {
             {
                 return;
             }
-            let from = t.doc.and_then(|d| self.docs.get(&d)?.from.clone());
+            let from = trip.by.and_then(|d| self.docs.get(&d)?.from.clone());
             let ask = match &entry.at.loc {
                 Location::Web(url) => Some(Ask {
                     url: url.clone(),
                     post: entry.post.clone(),
-                    from: from.filter(|_| !typed),
+                    from,
                     form: trip.form,
                     ..Ask::default()
                 }),
@@ -515,7 +578,10 @@ impl Shell {
                 replace,
                 typed,
             };
-            self.load(self.active, goal, ask, own);
+            self.load(tab, goal, ask, own);
+            if let Some(l) = self.tabs.get_mut(tab).and_then(|t| t.loading.as_mut()) {
+                l.alone = trip.alone;
+            }
         }
         self.sync();
     }
@@ -531,6 +597,7 @@ impl Shell {
                 cancel,
                 goal,
                 doc: None,
+                alone: false,
             });
         }
         if let Some(page) = own {
@@ -538,7 +605,7 @@ impl Shell {
         }
     }
 
-    fn go_history(&mut self, delta: i32) {
+    fn go_history(&mut self, back: bool) {
         let Some(t) = self.tabs.get(self.active) else {
             return;
         };
@@ -550,9 +617,8 @@ impl Shell {
             }) => *to,
             _ => t.pos,
         };
-        let to = from as i64 + i64::from(delta);
-        if to >= 0 && (to as usize) < t.history.len() {
-            self.show(self.active, to as usize);
+        if let Some(to) = t.step(from, back) {
+            self.show(self.active, to);
         }
         self.sync();
     }
@@ -573,10 +639,12 @@ impl Shell {
         let kept = t.kept.contains(&doc);
         if to != here && t.doc == Some(doc) {
             t.pos = to;
+            self.travel(tab);
             self.place(doc, Some(scroll), None);
         } else if to != here && kept {
             t.pos = to;
             self.swap_doc(tab, doc);
+            self.travel(tab);
             self.place(doc, Some(scroll), None);
         } else if entry.post.is_some() && (!entry.warned || to != here) {
             // Loading it is sending the form again, which only the reader can want.
@@ -616,16 +684,21 @@ impl Shell {
         news |= self.look_at_loads();
         news |= self.turn();
         if news {
+            self.heard = Instant::now();
             self.errands.push(Errand::Redraw);
         }
         self.run_errands(window);
         self.tell_input_method(window);
         let waits = self.active_doc_id().is_some_and(|d| !self.is_settled(d));
-        let loads = self.tabs.iter().any(|t| t.loading.is_some());
+        let loads = self.tabs.iter().any(|t| t.loading.is_some()) || self.loads.is_fetching();
         if waits {
             Some(SOON)
         } else if loads || self.held.is_some() {
             Some(POLL)
+        } else if self.active_doc().is_some_and(|d| d.astir) {
+            // One that moves is heard in time for its next picture.
+            let lively = self.heard.elapsed() < LIVELY;
+            Some(if lively { POLL } else { STILL })
         } else {
             self.saves.is_running().then_some(PROGRESS)
         }
@@ -647,28 +720,16 @@ impl Shell {
                 }
                 other => other,
             };
+            let step = match self.hear_of_page(id, step) {
+                Some(other) => other,
+                None => continue,
+            };
             // No tab waits for a load that was stopped or replaced.
             let Some(tab) = tab else { continue };
             match step {
                 Step::Page(page) => {
                     self.arrive(tab, page);
                     changed = true;
-                }
-                Step::Base(url) => {
-                    if let Some(d) = self.doc_of_load(tab) {
-                        d.base = Some(url);
-                    }
-                }
-                Step::Tracker => {
-                    if let Some(d) = self.doc_of_load(tab) {
-                        d.trackers = d.trackers.saturating_add(1);
-                    }
-                }
-                Step::Got { need, bytes } => {
-                    let doc = self.tabs.get(tab).and_then(|t| t.loading.as_ref()?.doc);
-                    if let Some(doc) = doc {
-                        self.give(doc, need, bytes);
-                    }
                 }
                 Step::Saving(_) | Step::Nothing => {
                     let l = self.tabs.get_mut(tab).and_then(|t| t.loading.take());
@@ -687,7 +748,12 @@ impl Shell {
                     self.sync();
                     changed = true;
                 }
-                Step::Saved(_) => {}
+                // They have been seen to.
+                Step::Saved(_)
+                | Step::Base(_)
+                | Step::Tracker
+                | Step::Got { .. }
+                | Step::Cookies(_) => {}
             }
         }
         changed
@@ -751,15 +817,15 @@ impl Shell {
                 }
             }
             AppRequest::Navigate(text) => match Target::from_address(&text) {
-                Ok(at) => self.navigate(Trip::new(at, true)),
+                Ok(at) => self.navigate(self.active, Trip::typed(at)),
                 Err(why) => {
                     // Show the reason in this tab, outside its history.
                     let page = Arrived::failed(&nav::error_page(&why));
                     self.load(self.active, Goal::Aside, None, Some(page));
                 }
             },
-            AppRequest::Back => self.go_history(-1),
-            AppRequest::Forward => self.go_history(1),
+            AppRequest::Back => self.go_history(true),
+            AppRequest::Forward => self.go_history(false),
             AppRequest::Reload => {
                 if let Some(to) = self.tabs.get(self.active).map(|t| t.pos) {
                     self.show(self.active, to);
@@ -1250,7 +1316,7 @@ mod tests {
         // The same address again scrolls back to it and adds no entry.
         s.set_scroll(0);
         let at = s.tabs.first().unwrap().at().unwrap().clone();
-        s.navigate(Trip::new(at, true));
+        s.navigate(s.active, Trip::typed(at));
         s.frame();
         assert_eq!(s.scroll(), two);
         assert_eq!(s.tabs.first().unwrap().history.len(), 2);
@@ -1265,13 +1331,13 @@ mod tests {
     fn opening_an_address_with_a_fragment_starts_there() {
         let p = tmp("parts2.html", PARTS);
         let mut s = shell(&[Location::welcome()]);
-        s.navigate(Trip::new(
-            Target {
+        s.navigate(
+            s.active,
+            Trip::typed(Target {
                 loc: Location::File(p),
                 fragment: Some("one".into()),
-            },
-            true,
-        ));
+            }),
+        );
         s.frame();
         assert!(s.scroll() > 900);
         // Reloading keeps the reader's place.
@@ -1398,12 +1464,12 @@ mod tests {
         let mut to = Target::from(Location::File(tmp("app-deep.html", APP)));
         to.fragment = Some("deep".into());
         let mut s = shell(&[Location::welcome()]);
-        s.navigate(Trip::new(to, true));
+        s.navigate(s.active, Trip::typed(to));
         s.frame();
         // In the box, 320 down; and the box starts 60 down the page.
         assert_eq!((boxed(&s), s.scroll()), (320, 60));
         // Going away and back finds everything where it was.
-        s.navigate(Trip::new(Location::welcome().into(), false));
+        s.navigate(s.active, Trip::typed(Location::welcome().into()));
         s.frame();
         assert_eq!((boxed(&s), s.scroll()), (0, 0));
         s.apply(AppRequest::Back);

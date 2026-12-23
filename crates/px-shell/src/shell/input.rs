@@ -115,6 +115,9 @@ impl Shell {
                 self.allow_key(doc, k);
                 self.tell_input(doc, Input::Key(key_of(k.key), mods_of(k.mods)));
             }
+            Event::KeyUp(k) => {
+                self.tell_input(doc, Input::KeyUp(key_of(k.key), mods_of(k.mods)));
+            }
             Event::Text(t) => {
                 // A space presses a button.
                 self.grant(doc, |g| g.go = true);

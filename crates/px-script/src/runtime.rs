@@ -85,13 +85,13 @@ pub(crate) struct Shared {
 }
 
 impl Shared {
-    pub fn new(caps: Caps, raw: Rc<dyn RawClock>, seed: u64) -> Self {
+    pub fn new(caps: Caps, raw: Rc<dyn RawClock>, seed: u64, heartbeat: Arc<Heartbeat>) -> Self {
         Self {
             core: RefCell::new(LoopCore::new(caps)),
             page: RefCell::new(None),
             coarse: Rc::new(CoarseClock::new(raw, seed)),
             rng: Cell::new(mix(seed ^ RANDOM_DOMAIN)),
-            heartbeat: Arc::new(Heartbeat::new()),
+            heartbeat,
             uncaught: RefCell::new(Vec::new()),
             uncaught_count: Cell::new(0),
             dropped_jobs: Cell::new(0),

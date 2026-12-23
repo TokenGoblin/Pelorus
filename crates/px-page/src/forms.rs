@@ -6,6 +6,11 @@
 //! coordinates of the page area ([`At`]) and answers with a [`Did`]: what is left for
 //! [`crate::shell`], which owns the window, the clipboard and where the tab goes.
 //!
+//! In a page whose scripts run ([`Filling::asks`]) what a press or a key does to a button,
+//! a box or a link is for the page to hear first: the answer is then a [`Did::Click`],
+//! and [`Filling::act`] does it if the page lets it. What was changed is in
+//! [`Filling::take_news`], for the page to be told.
+//!
 //! Typing changes no box, so it answers [`Did::Draw`]; what changes how the page is
 //! styled (a tick, the focus) answers [`Did::Restyle`].
 
@@ -47,9 +52,22 @@ pub enum Did {
     Follow(String),
     /// Send a form.
     Send(Submission),
+    /// Have this clicked: the page may answer for it.
+    Click(NodeId),
+    /// Send this form, if the page lets it go.
+    Submit(NodeId),
     Copy(String),
     /// Ask for the clipboard, and hand it to [`Filling::insert`].
     Paste,
+}
+
+/// Something the reader did to a control, as its page is told.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum News {
+    /// What it holds is another thing.
+    Input(NodeId),
+    /// And that is what the reader means to leave it at.
+    Change(NodeId),
 }
 
 /// Where things are: the page as laid out, how far it is scrolled, and how large the
@@ -62,7 +80,7 @@ pub struct At<'a> {
 }
 
 impl At<'_> {
-    fn slot(&self, node: NodeId) -> Option<Slot> {
+    pub(crate) fn slot(&self, node: NodeId) -> Option<Slot> {
         self.laid.slot(node, self.scroll, self.view)
     }
 
@@ -124,6 +142,12 @@ pub struct Filling {
     last: Option<((i32, i32), Instant, u32)>,
     /// Letters typed at a list, and when the last was.
     typed: (String, Option<Instant>),
+    /// The page has scripts, which hear of what the reader does before it is done.
+    pub asks: bool,
+    news: Vec<News>,
+    /// A field that was typed in, or a range that was dragged, since the page was told
+    /// what it holds for good.
+    unsaid: Option<NodeId>,
 }
 
 impl Filling {
@@ -140,12 +164,115 @@ impl Filling {
             held: None,
             last: None,
             typed: (String::new(), None),
+            asks: false,
+            news: Vec::new(),
+            unsaid: None,
         }
+    }
+
+    /// The document has changed: these are its controls now. What the reader and the page
+    /// put in those that were there stays in them.
+    pub fn renew(&mut self, mut forms: Forms) {
+        forms.carry(&self.forms);
+        self.forms = forms;
+        let there = |n: NodeId| self.forms.get(n).is_some_and(|c| !c.disabled);
+        let stop = |n: NodeId| self.forms.all_stops().contains(&n);
+        if self.focus.is_some_and(|f| !there(f.node) && !stop(f.node)) {
+            self.focus = None;
+        }
+        if self.menu.is_some_and(|m| !there(m.node)) {
+            self.menu = None;
+        }
+        if self.note.as_ref().is_some_and(|n| !there(n.node)) {
+            self.note = None;
+        }
+        self.show_marked();
     }
 
     #[must_use]
     pub fn forms(&self) -> &Forms {
         &self.forms
+    }
+
+    // -- for the page's scripts -----------------------------------------------------
+
+    /// Give a control what a script says. Returns whether there is such a one.
+    pub fn hold(&mut self, node: NodeId, change: impl FnOnce(&mut Forms)) -> bool {
+        if self.forms.get(node).is_none() {
+            return false;
+        }
+        change(&mut self.forms);
+        if let Some(c) = self.forms.get_mut(node) {
+            c.given = true;
+        }
+        let text = self.field().filter(|c| c.node == node);
+        if let Some(c) = text.filter(|c| c.value != self.edit.text()) {
+            self.edit = TextEdit::new(&c.value);
+        }
+        true
+    }
+
+    /// The selection in the field that has the keyboard, in bytes: from its start to
+    /// where the caret is.
+    #[must_use]
+    pub fn chosen_text(&self, node: NodeId) -> Option<(usize, usize)> {
+        self.field().filter(|c| c.node == node)?;
+        let caret = self.edit.cursor();
+        Some(self.edit.selection().unwrap_or((caret, caret)))
+    }
+
+    /// Choose text in that field.
+    pub fn choose_text(&mut self, node: NodeId, from: usize, to: usize) {
+        if self.field().is_some_and(|c| c.node == node) {
+            self.edit.place(from, false);
+            self.edit.place(to, true);
+        }
+    }
+
+    /// Put a form back to how its markup has it.
+    pub fn reset(&mut self, form: NodeId) {
+        self.forms.reset(form);
+        self.scrolls.clear();
+        self.note = None;
+        let now = self.field().map(|c| c.value.clone());
+        if let Some(now) = now.filter(|n| *n != self.edit.text()) {
+            self.edit = TextEdit::new(&now);
+        }
+    }
+
+    /// Whether the keyboard can stop at something of its own accord.
+    #[must_use]
+    pub fn takes_focus(&self, n: NodeId) -> bool {
+        self.forms.get(n).is_some_and(|c| !c.disabled) || self.forms.all_stops().contains(&n)
+    }
+
+    /// Give something the keyboard, or nothing. Returns whether that is another thing
+    /// than before.
+    pub fn give_focus(&mut self, node: Option<NodeId>) -> bool {
+        self.focus_on(node, false)
+    }
+
+    /// Whether a form can go as it is filled in. What is wrong with it is shown.
+    pub fn is_ready(&mut self, form: NodeId, button: Option<NodeId>) -> bool {
+        match self.forms.problem(form, button) {
+            Some(problem) => {
+                self.focus_on(Some(problem.node), true);
+                self.note = Some(problem);
+                false
+            }
+            None => true,
+        }
+    }
+
+    /// What a form sends.
+    #[must_use]
+    pub fn sending(
+        &self,
+        form: NodeId,
+        button: Option<NodeId>,
+        at: (i32, i32),
+    ) -> Option<Submission> {
+        self.forms.submission(form, button, at)
     }
 
     #[must_use]
@@ -175,6 +302,9 @@ impl Filling {
     fn focus_on(&mut self, node: Option<NodeId>, by_key: bool) -> bool {
         self.menu = None;
         self.typed.0.clear();
+        if self.unsaid.is_some() && self.unsaid != node {
+            self.settle_text();
+        }
         let text = node
             .and_then(|n| self.forms.get(n))
             .filter(|c| c.kind.is_text());
@@ -236,11 +366,36 @@ impl Filling {
 
     // -- changes ------------------------------------------------------------------
 
+    /// What was changed since this was last asked.
+    pub fn take_news(&mut self) -> Vec<News> {
+        std::mem::take(&mut self.news)
+    }
+
+    /// What was typed is what the reader means to leave.
+    fn settle_text(&mut self) {
+        self.news.extend(self.unsaid.take().map(News::Change));
+    }
+
     /// Run `f`, which changes what is in `node`, and say what it takes to show it.
     fn change(&mut self, node: NodeId, at: At<'_>, f: impl FnOnce(&mut Forms)) -> Did {
         let before = self.traits(node);
         self.note = None;
+        let held = |forms: &Forms| {
+            let c = forms.get(node)?;
+            let on: Vec<bool> = c.choices.iter().map(|o| o.selected).collect();
+            Some((c.value.clone(), c.checked, on))
+        };
+        let was = self.asks.then(|| held(&self.forms));
         f(&mut self.forms);
+        if was.is_some_and(|w| w != held(&self.forms)) {
+            self.news.push(News::Input(node));
+            let kind = self.forms.get(node).map(|c| c.kind);
+            if kind.is_some_and(|k| k.is_text() || k == Kind::Range) {
+                self.unsaid = Some(node);
+            } else {
+                self.news.push(News::Change(node));
+            }
+        }
         if at.laid.reacts && before != self.traits(node) {
             Did::Restyle
         } else {
@@ -739,6 +894,12 @@ impl Filling {
     /// The primary button was let go.
     pub fn release(&mut self, point: (i32, i32), at: At<'_>) -> Did {
         match self.held.take() {
+            Some(Held::Range(_)) => {
+                self.settle_text();
+                Did::Taken
+            }
+            // The page hears of the click, and then it is done.
+            Some(Held::Press(_) | Held::Fold(_)) if self.asks => Did::Nothing,
             Some(Held::Press(node)) if self.control_at(point, at) == Some(node) => {
                 let direct = at.node(point).and_then(|n| self.forms.control_of(n)) == Some(node);
                 let pressed = at.slot(node).map_or((0, 0), |s| {
@@ -812,12 +973,37 @@ impl Filling {
 
     // -- the keyboard ---------------------------------------------------------------
 
+    /// Do what a click on a control or a summary does, now that the page has had its say.
+    pub fn act(&mut self, node: NodeId, at: At<'_>) -> Did {
+        let asks = std::mem::replace(&mut self.asks, false);
+        let did = if self.forms.folds.is_summary(node) {
+            self.fold(node)
+        } else {
+            self.activate(node, (0, 0), true, at)
+        };
+        self.asks = asks;
+        did
+    }
+
+    /// Give the keyboard to what a label is of, as a press on the label does.
+    pub fn focus_labelled(&mut self, node: NodeId) -> Did {
+        let text = self.forms.get(node).is_some_and(|c| c.kind.is_text());
+        if self.focus_on(Some(node), text) {
+            Did::Restyle
+        } else {
+            Did::Taken
+        }
+    }
+
     /// What pressing the control `node` does.
     fn activate(&mut self, node: NodeId, at_px: (i32, i32), direct: bool, at: At<'_>) -> Did {
         let Some(c) = self.forms.get(node).filter(|c| !c.disabled) else {
             return Did::Taken;
         };
         let (kind, form) = (c.kind, c.form);
+        if self.asks {
+            return Did::Click(node);
+        }
         match kind {
             Kind::Checkbox | Kind::Radio => {
                 let moved = self.focus_on(Some(node), false);
@@ -868,9 +1054,18 @@ impl Filling {
 
     /// Enter in a field.
     fn enter(&mut self, node: NodeId) -> Did {
+        self.settle_text();
         let Some(button) = self.forms.on_enter(node) else {
             return Did::Taken;
         };
+        if self.asks {
+            let form = self.forms.get(node).and_then(|c| c.form);
+            return match (button, form) {
+                (Some(b), _) => Did::Click(b),
+                (None, Some(f)) => Did::Submit(f),
+                (None, None) => Did::Taken,
+            };
+        }
         match self.forms.get(node).and_then(|c| c.form) {
             Some(form) => self.send(form, button, (0, 0)),
             None => Did::Taken,
@@ -903,9 +1098,14 @@ impl Filling {
                 && plain
                 && matches!(k.key, Key::Enter | Key::Char(' '))
             {
-                return self.fold(node);
+                return if self.asks {
+                    Did::Click(node)
+                } else {
+                    self.fold(node)
+                };
             }
             return match (k.key, at.laid.href(node)) {
+                (Key::Enter, Some(_)) if !m.alt && self.asks => Did::Click(node),
                 (Key::Enter, Some(h)) if !m.alt => Did::Follow(h.to_string()),
                 _ => Did::Nothing,
             };
@@ -963,8 +1163,11 @@ impl Filling {
         let Some(to) = group.get((here + step) % group.len()).copied() else {
             return Did::Taken;
         };
-        self.forms.toggle(to);
         self.focus_on(Some(to), true);
+        if self.asks {
+            return Did::Click(to);
+        }
+        self.forms.toggle(to);
         Did::Restyle
     }
 

@@ -1518,6 +1518,7 @@ dependencies = [
  "px-ipc",
  "px-layout",
  "px-paint",
+ "px-script",
  "px-text",
  "px-ui",
  "px-websec",

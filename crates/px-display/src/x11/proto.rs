@@ -25,6 +25,7 @@ pub const OP_CREATE_GLYPH_CURSOR: u8 = 94;
 
 // Event codes.
 pub const EV_KEY_PRESS: u8 = 2;
+pub const EV_KEY_RELEASE: u8 = 3;
 pub const EV_BUTTON_PRESS: u8 = 4;
 pub const EV_BUTTON_RELEASE: u8 = 5;
 pub const EV_MOTION: u8 = 6;
@@ -41,6 +42,7 @@ pub const EV_MAPPING_NOTIFY: u8 = 34;
 
 // Event masks.
 pub const MASK_KEY_PRESS: u32 = 0x1;
+pub const MASK_KEY_RELEASE: u32 = 0x2;
 pub const MASK_BUTTON_PRESS: u32 = 0x4;
 pub const MASK_BUTTON_RELEASE: u32 = 0x8;
 pub const MASK_LEAVE: u32 = 0x20;

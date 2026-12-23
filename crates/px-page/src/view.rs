@@ -5,24 +5,29 @@
 //! when something did: it remembers what it said last ([`Told`]). It lays the page out
 //! when that is needed to answer something, and paints it once for everything that
 //! happened since ([`View::settle`]).
+//!
+//! What the reader does is told to the page's scripts first, and done unless one of them
+//! says no; `crate::acts` is that half of it.
 
 use std::time::{Duration, Instant};
 
+use px_dom::NodeId;
 use px_ipc::gpu::Bounded;
 use px_ipc::page::{
     Cursor, FromPage, Input, LongText, Look, MAX_CHUNK_BYTES, MAX_FIND_BYTES, Mods, Opening,
     PageId, Pointer, Raw, Scrolled, SendAs, ShortText, TitleText, UrlText,
 };
-use px_layout::scroll::{Positions, SpaceId};
 use px_paint::raster::Canvas;
 use px_paint::scene::Bar;
 use px_ui::input::{Key, KeyEvent, Modifiers, PrimaryModifier};
-use px_websec::reference::percent_decode;
 
+use crate::acts::Acts;
 use crate::forms::{At, Did, Filling};
-use crate::load::{Load, cannot};
+use crate::live::{Live, P};
+use crate::load::{Around, Load};
 use crate::marks::{Finding, Marks, Selection};
-use crate::page::{self, Laid, Resources, Use, px_of};
+use crate::page::{Laid, Resources, px_of};
+use crate::run::{Means, Scripts};
 
 /// Pixels per arrow-key press.
 pub const KEY_STEP: i32 = 40;
@@ -31,12 +36,18 @@ const GO_ON: Duration = Duration::from_millis(15);
 /// Two presses this close in time and place are one on a word.
 const DOUBLE: Duration = Duration::from_millis(500);
 const NEAR: i32 = 3;
-
-type P = (i32, i32);
+/// How often a page that changes by itself is drawn.
+const FRAME: Duration = Duration::from_millis(16);
+/// How long its scripts may keep everything else waiting before it is drawn again.
+const TURN: Duration = Duration::from_millis(12);
+/// How often a page that nobody sees may do something.
+const UNSEEN: Duration = Duration::from_secs(1);
 
 /// A scrollbar's thumb being dragged.
 struct Drag {
     bar: Bar,
+    /// The box it scrolls; none for the page.
+    of: Option<NodeId>,
     /// Where the pointer was pressed, and the scroll position then.
     from: (P, P),
 }
@@ -70,26 +81,24 @@ struct Told {
     found: Option<px_ipc::page::Found>,
     ready: bool,
     whole: bool,
+    /// The document the title was read from last.
+    version: u64,
 }
 
 /// See the module documentation.
 pub struct View {
-    id: PageId,
-    load: Load,
-    look: Option<Look>,
+    pub(crate) id: PageId,
+    pub(crate) load: Load,
+    pub(crate) live: Live,
+    pub(crate) scripts: Option<Scripts>,
+    means: Means,
     primary: PrimaryModifier,
-    laid: Option<Laid>,
-    /// The controls as the reader left them, once the page has been laid out.
-    filling: Option<Filling>,
     selection: Selection,
     finding: Option<Finding>,
-    scroll: Positions,
-    /// Where to put it once it is laid out.
-    place: Option<Scrolled>,
-    /// The fragment to scroll to then.
-    seek: Option<String>,
-    /// What the keyboard scrolls: what the reader last clicked in.
-    keys: Option<SpaceId>,
+    /// How often it had been laid out when that was last seen to.
+    times: u64,
+    /// What the keyboard scrolls: the box the reader last clicked in.
+    keys: Option<NodeId>,
     /// The link under the pointer.
     hover: Option<String>,
     /// The one a press started on; letting go on the same one follows it.
@@ -98,14 +107,26 @@ pub struct View {
     drag: Option<Drag>,
     selecting: Option<Selecting>,
     last_press: Option<Press>,
-    /// It is to be painted again.
-    dirty: bool,
     sent: Option<Canvas>,
+    /// When it may be drawn again without having been asked to.
+    next: Instant,
+    /// Which of the places it made in the history it is at.
+    pub(crate) mark: Option<u32>,
+    /// When its scripts may do what they do for each picture.
+    beat: Instant,
+    /// It was put aside, for the reader to come back to: nothing of it goes on.
+    asleep: bool,
+    /// The window has been told that something is going on in it.
+    astir: bool,
+    /// What its scripts have been told of the pointer.
+    pub(crate) acts: Acts,
     told: Told,
-    out: Vec<FromPage>,
+    /// What the scripts asked for is being done.
+    pub(crate) obeying: bool,
+    pub(crate) out: Vec<FromPage>,
 }
 
-fn mods_of(m: Mods) -> Modifiers {
+pub(crate) fn mods_of(m: Mods) -> Modifiers {
     Modifiers {
         shift: m.shift,
         alt: m.alt,
@@ -137,19 +158,23 @@ fn key_of(k: px_ipc::page::Key) -> Key {
 
 impl View {
     #[must_use]
-    pub fn new(id: PageId, opening: Opening, primary: PrimaryModifier) -> View {
+    pub(crate) fn new(
+        id: PageId,
+        opening: Opening,
+        primary: PrimaryModifier,
+        means: Means,
+    ) -> View {
+        let mut live = Live::default();
         View {
             id,
-            load: Load::new(id, opening),
-            look: None,
+            load: Load::new(id, opening, &mut live),
+            live,
+            scripts: None,
+            means,
             primary,
-            laid: None,
-            filling: None,
             selection: Selection::default(),
             finding: None,
-            scroll: Positions::default(),
-            place: None,
-            seek: None,
+            times: 0,
             keys: None,
             hover: None,
             pressed: None,
@@ -157,9 +182,15 @@ impl View {
             drag: None,
             selecting: None,
             last_press: None,
-            dirty: false,
             sent: None,
+            next: Instant::now(),
+            mark: None,
+            beat: Instant::now(),
+            asleep: false,
+            astir: false,
+            acts: Acts::default(),
             told: Told::default(),
+            obeying: false,
             out: Vec::new(),
         }
     }
@@ -169,84 +200,169 @@ impl View {
     /// What the reader has filled in, once it has been laid out.
     #[must_use]
     pub fn filling(&self) -> Option<&Filling> {
-        self.filling.as_ref()
+        self.live.filling.as_ref()
     }
 
     /// The page as it came, and what came with it.
     #[must_use]
     pub fn loaded(&self) -> (&str, &Resources) {
-        (&self.load.source, &self.load.res)
+        (&self.load.source, &self.live.res)
+    }
+
+    /// The markup of the page as it is now.
+    #[must_use]
+    pub fn markup(&self) -> String {
+        self.live.doc.as_ref().map_or_else(String::new, |d| {
+            let arena = d.arena.borrow();
+            px_dom::html_of(&arena, arena.document())
+        })
+    }
+
+    /// What its scripts threw that nobody caught.
+    #[must_use]
+    pub fn thrown(&self) -> Vec<String> {
+        let host = self.scripts.as_ref().map(Scripts::host);
+        host.map(px_script::Host::uncaught_errors)
+            .unwrap_or_default()
     }
 
     /// Where the link leads that the reader sees at a point.
     #[must_use]
     pub fn link_at(&self, point: (i32, i32)) -> Option<String> {
-        let laid = self.laid.as_ref()?;
-        laid.link_at(point, &self.scroll, self.view())
+        let laid = self.live.laid.as_ref()?;
+        laid.link_at(point, &self.live.scroll, self.live.view())
             .map(str::to_string)
     }
 
     /// The page as laid out, if it is.
     #[must_use]
     pub fn laid(&self) -> Option<&Laid> {
-        self.laid.as_ref()
+        self.live.laid.as_ref()
     }
 
     /// The selected text.
     #[must_use]
     pub fn selected_text(&self) -> Option<String> {
-        let text = &self.laid.as_ref()?.text;
+        let text = &self.live.laid.as_ref()?.text;
         Some(text.copied(self.selection.range(text)?))
     }
 
     // -- arriving -----------------------------------------------------------------
 
-    pub fn body(&mut self, bytes: &[u8], last: bool) {
-        self.loading(|l, out| l.body(bytes, last, out));
+    pub(crate) fn body(&mut self, bytes: &[u8], last: bool) {
+        self.loading(|l, cx| l.body(bytes, last, cx));
     }
 
-    pub fn part(&mut self, need: px_ipc::page::NeedId, bytes: &[u8], last: bool) {
-        self.loading(|l, out| l.part(need, bytes, last, out));
+    pub(crate) fn part(&mut self, need: px_ipc::page::NeedId, bytes: &[u8], last: bool) {
+        self.loading(|l, cx| l.part(need, bytes, last, cx));
     }
 
-    pub fn missing(&mut self, need: px_ipc::page::NeedId) {
-        self.loading(|l, out| l.missing(need, out));
+    pub(crate) fn missing(&mut self, need: px_ipc::page::NeedId) {
+        self.loading(|l, cx| l.missing(need, cx));
     }
 
-    pub fn stop(&mut self) {
+    pub(crate) fn stop(&mut self) {
         self.loading(Load::stop);
     }
 
-    fn loading(&mut self, f: impl FnOnce(&mut Load, &mut Vec<FromPage>)) {
-        let before = (self.load.is_ready(), self.load.is_whole());
-        f(&mut self.load, &mut self.out);
-        if before != (self.load.is_ready(), self.load.is_whole()) {
-            // With more in it than before: laid out again, where the reader is.
-            self.laid = None;
-            self.dirty = true;
-        }
+    pub(crate) fn loading(&mut self, f: impl FnOnce(&mut Load, &mut Around<'_>)) {
+        let mut cx = Around {
+            live: &mut self.live,
+            scripts: &mut self.scripts,
+            means: &self.means,
+            out: &mut self.out,
+        };
+        f(&mut self.load, &mut cx);
+        self.obey();
     }
 
     // -- what the window says -----------------------------------------------------
 
-    pub fn show(&mut self, look: Option<Look>) {
-        if look == self.look {
+    pub(crate) fn show(&mut self, look: Option<Look>) {
+        if look == self.live.look {
             return;
         }
         if look.is_none() {
             // It is painted whole when it is seen again.
             self.sent = None;
         }
-        self.look = look;
-        self.dirty = true;
+        let was = self.live.sight();
+        self.live.show(look);
+        let now = self.live.sight();
+        let resized = (was.size, was.zoom) != (now.size, now.zoom);
+        self.with_scripts(|h| {
+            h.set_seen(look.is_some());
+            if resized {
+                h.fire(
+                    px_script::Target::Window,
+                    &px_script::Fired::plain("resize"),
+                );
+            }
+        });
     }
 
-    pub fn place(&mut self, scrolled: Option<Scrolled>, fragment: Option<String>) {
+    pub(crate) fn place(&mut self, scrolled: Option<Scrolled>, fragment: Option<String>) {
         if scrolled.is_some() {
-            self.place = scrolled;
+            self.live.place = scrolled;
         }
-        self.seek = fragment;
-        self.dirty = true;
+        if let Some(f) = &fragment {
+            let end = self
+                .load
+                .address
+                .find('#')
+                .unwrap_or(self.load.address.len());
+            self.load.address.truncate(end);
+            self.load.address = format!("{}#{f}", self.load.address);
+            self.mark = None;
+            let address = self.load.address.clone();
+            // The reader followed a link within the page.
+            self.with_scripts(|h| h.travel(&address, None, false));
+        }
+        self.live.seek = fragment;
+        self.live.dirty = true;
+    }
+
+    /// The reader came back to a place in the history that is this page.
+    pub(crate) fn travel(&mut self, address: String, mark: Option<u32>) {
+        // Coming back from elsewhere to the place it was left at is nothing to it.
+        if (&self.load.address, self.mark) != (&address, mark) {
+            self.with_scripts(|h| h.travel(&address, mark, true));
+        }
+        self.mark = mark;
+        self.load.address = address;
+    }
+
+    /// Put it aside as it is, or go on with it.
+    pub(crate) fn sleep(&mut self, asleep: bool) {
+        if asleep == self.asleep {
+            return;
+        }
+        let kind = if asleep { "pagehide" } else { "pageshow" };
+        let event = px_script::Fired {
+            interface: "PageTransitionEvent",
+            ..px_script::Fired::plain(kind)
+        };
+        let event = event.with("persisted", px_script::Member::Flag(true));
+        self.with_scripts(|h| h.fire(px_script::Target::Window, &event));
+        self.asleep = asleep;
+    }
+
+    pub(crate) fn set_cookies(&mut self, cookies: String) {
+        self.live.cookies = cookies;
+    }
+
+    /// How long until the scripts have something to do, if ever.
+    fn scripts_wake(&self) -> Option<Duration> {
+        let host = self.scripts.as_ref()?.host();
+        let mut due = host.due();
+        if self.live.look.is_none() {
+            return due.map(|d| d.max(UNSEEN));
+        }
+        if host.wants_frame() {
+            let frame = self.beat.saturating_duration_since(Instant::now());
+            due = Some(due.map_or(frame, |d| d.min(frame)));
+        }
+        due
     }
 
     /// When to call [`View::on_time`], if ever.
@@ -257,134 +373,95 @@ impl View {
             .as_ref()
             .filter(|s| s.begun && self.beyond(s.last) != 0);
         let on = on.map(|s| GO_ON.saturating_sub(s.on.elapsed()));
-        [on, self.load.wakes()].into_iter().flatten().min()
+        if self.asleep {
+            return None;
+        }
+        let drawn = self.live.dirty && self.live.ready && self.live.look.is_some();
+        let drawn = drawn.then(|| self.next.saturating_duration_since(Instant::now()));
+        [on, self.load.wakes(), self.scripts_wake(), drawn]
+            .into_iter()
+            .flatten()
+            .min()
     }
 
-    pub fn on_time(&mut self) {
+    pub(crate) fn on_time(&mut self) {
+        if self.asleep {
+            return;
+        }
         self.loading(Load::late);
         self.select_on();
     }
 
-    // -- layout -------------------------------------------------------------------
+    // -- scripts ------------------------------------------------------------------
 
-    fn view(&self) -> P {
-        self.look
-            .map_or((1, 1), |l| (i32::from(l.size.0), i32::from(l.size.1)))
+    /// Have the page's scripts do something, if it has any, and then what they ask for.
+    pub(crate) fn with_scripts<R>(
+        &mut self,
+        f: impl FnOnce(&mut px_script::Host) -> R,
+    ) -> Option<R> {
+        let scripts = self.scripts.as_mut()?;
+        let out = scripts.with(&mut self.live, f);
+        self.obey();
+        Some(out)
     }
 
-    /// Open whatever sections hide the fragment that is waiting to be scrolled to.
-    /// Whether any was closed: then the page is to be laid out again.
-    fn unfold(&mut self) -> bool {
-        let (Some(name), Some(filling)) = (&self.seek, &mut self.filling) else {
-            return false;
-        };
-        filling.reveal(name) || percent_decode(name).is_some_and(|n| filling.reveal(&n))
+    /// Run what is due of the page's scripts, for a while.
+    fn run_scripts(&mut self) {
+        let since = Instant::now();
+        while since.elapsed() < TURN {
+            let due = self.scripts.as_ref().and_then(|s| s.host().due());
+            if due != Some(Duration::ZERO) {
+                return;
+            }
+            self.with_scripts(px_script::Host::step);
+        }
+    }
+
+    // -- layout -------------------------------------------------------------------
+
+    pub(crate) fn view(&self) -> P {
+        self.live.view()
     }
 
     /// Lay the page out for the area it is shown in, if it is not already.
-    fn ensure_layout(&mut self) {
-        let Some(look) = self.look.filter(|_| self.load.is_ready()) else {
-            return;
-        };
-        let size = (u32::from(look.size.0.max(1)), u32::from(look.size.1.max(1)));
-        let zoom = u32::from(look.zoom);
-        let opened = self.unfold();
-        let same = |l: &Laid| l.view == size && l.zoom == zoom;
-        if !opened && self.laid.as_ref().is_some_and(same) {
-            self.arrange();
+    pub(crate) fn ensure_layout(&mut self) {
+        self.live.ensure_layout();
+        if self.times == self.live.times {
             return;
         }
-        // Shown larger, the same words are further down.
-        if let Some(was) = self.laid.as_ref().map(|l| l.zoom).filter(|z| *z != zoom) {
-            let by = |v: &mut i32| {
-                let to = i64::from(*v) * i64::from(zoom) / i64::from(was.max(1));
-                *v = i32::try_from(to).unwrap_or(*v);
-            };
-            let all = self.scroll.boxes.values_mut();
-            for p in all.chain([&mut self.scroll.document]) {
-                by(&mut p.0);
-                by(&mut p.1);
-            }
-        }
-        let used = Use {
-            forms: self.filling.as_ref().map(|f| (f.forms(), f.focus())),
-            zoom,
-        };
-        let (source, res) = (&self.load.source, &self.load.res);
-        let laid = match page::layout_in_use(source, res, size.0, size.1, used) {
-            Ok(l) => l,
-            Err(why) => {
-                self.load.source = cannot(&why);
-                self.load.res = Resources::default();
-                self.filling = None;
-                match page::layout(&self.load.source, &Resources::default(), size.0, size.1) {
-                    Ok(l) => l,
-                    Err(_) => return,
-                }
-            }
-        };
-        self.dirty = true;
-        if self.filling.is_none() {
-            let mut filling = Filling::new(laid.forms.clone());
-            let again = filling.take_autofocus(&laid);
-            self.filling = Some(filling);
-            if self.unfold() || again {
-                // Once more, for how the page shows what has the keyboard, or what the
-                // address names.
-                self.ensure_layout();
-                return;
-            }
-            self.keys = None;
-        }
-        self.laid = Some(laid);
-        self.drag = None;
-        self.arrange();
-        self.scroll_with(|_, _, _| {});
+        self.times = self.live.times;
         let view = self.view();
-        if let (Some(f), Some(laid)) = (&mut self.finding, &self.laid) {
-            f.look(&laid.text, laid.first_in_sight(&self.scroll, view));
-        }
-    }
-
-    /// Put the page where it is waiting to be put.
-    fn arrange(&mut self) {
-        let view = self.view();
-        let Some(laid) = &self.laid else { return };
-        if let Some(to) = self.place.take() {
-            self.scroll = Positions {
-                document: to.document,
-                ..Positions::default()
-            };
-            for (number, x, y) in to.boxes.as_slice() {
-                laid.put_box(*number, (*x, *y), &mut self.scroll);
-            }
-            laid.clamp(&mut self.scroll, view);
-            self.dirty = true;
-        }
-        if let Some(fragment) = self.seek.take() {
-            laid.seek(&fragment, &mut self.scroll, view);
-            self.dirty = true;
+        let Some(laid) = &self.live.laid else { return };
+        // What scrolls may have another number now.
+        self.drag = self.drag.take().and_then(|d| {
+            let space = laid.space_of(d.of)?;
+            Some(Drag {
+                bar: Bar { space, ..d.bar },
+                ..d
+            })
+        });
+        if let Some(f) = &mut self.finding {
+            f.look(&laid.text, laid.first_in_sight(&self.live.scroll, view));
         }
     }
 
     // -- scrolling ----------------------------------------------------------------
 
     /// Change the scroll positions, once the page is laid out.
-    fn scroll_with(&mut self, f: impl FnOnce(&Laid, &mut Positions, P)) {
+    pub(crate) fn scroll_with(
+        &mut self,
+        f: impl FnOnce(&Laid, &mut px_layout::scroll::Positions, P),
+    ) {
         self.ensure_layout();
-        let view = self.view();
-        let Some(laid) = &self.laid else { return };
-        let before = self.scroll.clone();
-        f(laid, &mut self.scroll, view);
-        laid.clamp(&mut self.scroll, view);
-        self.dirty |= before != self.scroll;
+        self.live.scroll_with(f);
     }
 
     /// Scroll what the keyboard scrolls.
     fn scroll_keys(&mut self, by: P) {
         let keys = self.keys;
         self.scroll_with(|laid, at, view| {
-            let from = keys.unwrap_or_else(|| laid.main_scroller(view));
+            let from = keys.and_then(|n| laid.space_of(Some(n)));
+            let from = from.unwrap_or_else(|| laid.main_scroller(view));
             laid.scroll_from(from, by, at, view);
         });
     }
@@ -393,7 +470,8 @@ impl View {
     fn scroll_keys_to(&mut self, y: i32) {
         let keys = self.keys;
         self.scroll_with(|laid, at, view| {
-            let space = keys.unwrap_or_else(|| laid.main_scroller(view));
+            let space = keys.and_then(|n| laid.space_of(Some(n)));
+            let space = space.unwrap_or_else(|| laid.main_scroller(view));
             let x = laid.position(space, at, view).0;
             laid.put(space, (x, y), at);
         });
@@ -431,21 +509,14 @@ impl View {
     // -- the controls -------------------------------------------------------------
 
     /// Run `f` on what the reader has filled in, once the page is laid out.
-    fn fill<R>(&mut self, f: impl FnOnce(&mut Filling, At<'_>) -> R) -> Option<R> {
+    pub(crate) fn fill<R>(&mut self, f: impl FnOnce(&mut Filling, At<'_>) -> R) -> Option<R> {
         self.ensure_layout();
-        let view = self.view();
-        let (laid, filling) = (self.laid.as_ref()?, self.filling.as_mut()?);
-        let at = At {
-            laid,
-            scroll: &self.scroll,
-            view,
-        };
-        Some(f(filling, at))
+        self.live.fill(f)
     }
 
     /// As [`View::fill`], and do what `f` left to do. Returns whether it was for the
     /// page's controls.
-    fn fill_in(&mut self, f: impl FnOnce(&mut Filling, At<'_>) -> Did) -> bool {
+    pub(crate) fn fill_in(&mut self, f: impl FnOnce(&mut Filling, At<'_>) -> Did) -> bool {
         let Some((did, before, after)) = self.fill(|filling, at| {
             let before = filling.focus();
             let did = f(filling, at);
@@ -457,31 +528,15 @@ impl View {
         match did {
             Did::Nothing => return false,
             Did::Taken => {}
-            Did::Draw => self.dirty = true,
+            Did::Draw => self.live.dirty = true,
             Did::Restyle => {
-                self.laid = None;
-                self.dirty = true;
+                self.live.fold();
+                self.live.restyle();
             }
             Did::Follow(href) => self.follow(href),
-            Did::Send(s) => {
-                let send = match s.send {
-                    px_dom::form::Send::Get { query } => {
-                        LongText::new(query).ok().map(SendAs::Query)
-                    }
-                    px_dom::form::Send::Post { content_type, body } => {
-                        match (ShortText::new(content_type), Raw::new(body)) {
-                            (Ok(content_type), Ok(bytes)) => Some(SendAs::Body {
-                                content_type,
-                                bytes,
-                            }),
-                            _ => None,
-                        }
-                    }
-                };
-                if let (Ok(action), Some(send)) = (UrlText::new(s.action), send) {
-                    self.out.push(FromPage::Submit { page, action, send });
-                }
-            }
+            Did::Send(s) => self.send(s),
+            Did::Click(node) => self.click_on(node),
+            Did::Submit(form) => self.submit(form, None, (0, 0)),
             Did::Copy(text) => self.copy(text),
             Did::Paste => self.out.push(FromPage::Paste { page }),
         }
@@ -490,10 +545,35 @@ impl View {
         {
             self.scroll_with(|laid, at, view| laid.reveal(f.node, at, view));
         }
+        self.tell_of_changes();
         true
     }
 
-    fn follow(&mut self, href: String) {
+    /// Have a form sent.
+    pub(crate) fn send(&mut self, s: px_dom::form::Submission) {
+        let page = self.id;
+        let send = match s.send {
+            px_dom::form::Send::Get { query } => LongText::new(query).ok().map(SendAs::Query),
+            px_dom::form::Send::Post { content_type, body } => {
+                match (ShortText::new(content_type), Raw::new(body)) {
+                    (Ok(content_type), Ok(bytes)) => Some(SendAs::Body {
+                        content_type,
+                        bytes,
+                    }),
+                    _ => None,
+                }
+            }
+        };
+        if let (Ok(action), Some(send)) = (UrlText::new(s.action), send) {
+            self.out.push(FromPage::Submit { page, action, send });
+        }
+    }
+
+    pub(crate) fn follow(&mut self, href: String) {
+        if crate::load::is_script(&href) {
+            self.run_address(&href);
+            return;
+        }
         if let Ok(href) = UrlText::new(href) {
             self.out.push(FromPage::Follow {
                 page: self.id,
@@ -511,24 +591,50 @@ impl View {
 
     // -- input --------------------------------------------------------------------
 
-    pub fn input(&mut self, input: Input) {
+    pub(crate) fn input(&mut self, input: Input) {
         self.ensure_layout();
+        if self.acts.keeps(&input) {
+            // A script answered for the key that this text comes from.
+            return;
+        }
         match input {
-            Input::Key(key, mods) => self.key(KeyEvent::with(key_of(key), mods_of(mods))),
+            Input::Key(key, mods) => {
+                if self.tell_key("keydown", key, mods) {
+                    self.key(KeyEvent::with(key_of(key), mods_of(mods)));
+                }
+            }
+            Input::KeyUp(key, mods) => {
+                self.tell_key("keyup", key, mods);
+            }
             Input::Text(t) | Input::Paste(t) => {
                 self.fill_in(|f, at| f.insert(t.as_str(), at));
             }
             Input::Compose(t) => {
                 self.fill_in(|f, at| f.compose(t.map(|t| t.into_string()), at));
             }
-            Input::Wheel(point, by, mods) => self.wheel(point, by, mods_of(mods)),
-            Input::Pointer(kind, point, mods) => self.pointer(kind, point, mods_of(mods)),
+            Input::Wheel(point, by, mods) => {
+                if self.tell_wheel(point, by, mods) {
+                    self.wheel(point, by, mods_of(mods));
+                }
+            }
+            Input::Pointer(kind, point, mods) => {
+                // One that moves or lets go of what is held is not the page's.
+                let ours = self.drag.is_some();
+                let dragged = self.selecting.as_ref().is_some_and(|s| s.begun);
+                if ours || self.tell_pointer(kind, point, mods) {
+                    self.pointer(kind, point, mods_of(mods));
+                }
+                if kind == Pointer::Up && !ours {
+                    self.tell_click(point, mods, dragged);
+                }
+            }
             Input::Elsewhere => {
                 if self.fill(|f, _| f.close_menu()) == Some(true) {
-                    self.dirty = true;
+                    self.live.dirty = true;
                 }
             }
         }
+        self.tell_of_changes();
     }
 
     fn key(&mut self, k: KeyEvent) {
@@ -567,9 +673,9 @@ impl View {
                 self.copy(text);
             }
             Key::Char('a') if cmd => {
-                if let Some(laid) = &self.laid {
+                if let Some(laid) = &self.live.laid {
                     self.selection.all(&laid.text);
-                    self.dirty = true;
+                    self.live.dirty = true;
                 }
             }
             Key::Escape if self.selected_text().is_some() => self.clear_selection(),
@@ -606,17 +712,21 @@ impl View {
             && (0..view.1).contains(&point.1);
         let covered = inside && self.fill(|f, at| f.covers(point, at)) == Some(true);
         let bar = self
+            .live
             .laid
             .as_ref()
             .filter(|_| inside && !covered)
-            .and_then(|l| l.bar_at(point, &self.scroll, view));
+            .and_then(|l| l.bar_at(point, &self.live.scroll, view));
         if let (Some(bar), Pointer::Down) = (bar, kind) {
             let now = self
+                .live
                 .laid
                 .as_ref()
-                .map(|l| l.position(bar.space, &self.scroll, view));
+                .map(|l| l.position(bar.space, &self.live.scroll, view));
+            let of = self.live.laid.as_ref().and_then(|l| l.box_of(bar.space));
             self.drag = now.map(|now| Drag {
                 bar,
+                of,
                 from: (point, now),
             });
             self.pressed = None;
@@ -625,9 +735,10 @@ impl View {
         let (mut over, mut text) = (None, false);
         if inside && bar.is_none() && !covered {
             over = self
+                .live
                 .laid
                 .as_ref()
-                .and_then(|l| l.link_at(point, &self.scroll, view))
+                .and_then(|l| l.link_at(point, &self.live.scroll, view))
                 .map(str::to_string);
             text = self.fill(|f, at| {
                 f.is_over_text(point, at)
@@ -653,7 +764,9 @@ impl View {
                     return;
                 }
                 let pressed = self.pressed.take();
-                if let (Some(href), Some(down)) = (self.hover.clone(), pressed)
+                // With scripts, the click is told first, and does this.
+                if self.scripts.is_none()
+                    && let (Some(href), Some(down)) = (self.hover.clone(), pressed)
                     && href == down
                 {
                     self.follow(href);
@@ -679,11 +792,9 @@ impl View {
         self.begin_selecting(point, mods.shift);
         self.pressed = self.hover.clone();
         let view = self.view();
-        let laid = self.laid.as_ref();
+        let laid = self.live.laid.as_ref();
         // Nowhere in particular is the page, or what stands in for it.
-        self.keys = laid
-            .map(|l| l.scroller_at(point, &self.scroll, view))
-            .filter(|s| *s != SpaceId::DOCUMENT);
+        self.keys = laid.and_then(|l| l.box_of(l.scroller_at(point, &self.live.scroll, view)));
     }
 
     // -- selecting ----------------------------------------------------------------
@@ -691,7 +802,10 @@ impl View {
     fn text_at(&mut self, point: P) -> Option<usize> {
         self.ensure_layout();
         let view = self.view();
-        self.laid.as_ref()?.text_at(point, &self.scroll, view)
+        self.live
+            .laid
+            .as_ref()?
+            .text_at(point, &self.live.scroll, view)
     }
 
     /// A press on the page, beside its controls.
@@ -714,10 +828,10 @@ impl View {
             on: now,
         });
         if let Some(at) = self.text_at(point)
-            && let Some(laid) = &self.laid
+            && let Some(laid) = &self.live.laid
         {
             self.selection.press(&laid.text, at, times, extend);
-            self.dirty = true;
+            self.live.dirty = true;
         }
     }
 
@@ -752,7 +866,7 @@ impl View {
     fn select_to(&mut self, point: P) {
         if let Some(at) = self.text_at(point) {
             self.selection.drag(at);
-            self.dirty = true;
+            self.live.dirty = true;
         }
     }
 
@@ -780,20 +894,20 @@ impl View {
 
     fn clear_selection(&mut self) {
         self.selection.clear();
-        self.dirty = true;
+        self.live.dirty = true;
     }
 
     // -- finding ------------------------------------------------------------------
 
-    pub fn find(&mut self, what: String) {
+    pub(crate) fn find(&mut self, what: String) {
         self.ensure_layout();
         let view = self.view();
         // Typing on stays with the place it is at.
         let from = self.finding.as_ref().and_then(Finding::shown);
         let from = from.map(|r| r.start);
         let mut f = Finding::new(what);
-        if let Some(laid) = &self.laid {
-            let from = from.unwrap_or_else(|| laid.first_in_sight(&self.scroll, view));
+        if let Some(laid) = &self.live.laid {
+            let from = from.unwrap_or_else(|| laid.first_in_sight(&self.live.scroll, view));
             f.look(&laid.text, from);
         }
         self.finding = Some(f);
@@ -802,7 +916,7 @@ impl View {
         self.show_found();
     }
 
-    pub fn find_step(&mut self, back: bool) {
+    pub(crate) fn find_step(&mut self, back: bool) {
         self.ensure_layout();
         if let Some(f) = &mut self.finding {
             f.step(back);
@@ -810,16 +924,16 @@ impl View {
         self.show_found();
     }
 
-    pub fn find_end(&mut self, select: bool) {
+    pub(crate) fn find_end(&mut self, select: bool) {
         let shown = self.finding.take().and_then(|f| f.shown().cloned());
         if let Some(r) = shown.filter(|_| select) {
             self.selection.set(r);
         }
-        self.dirty = true;
+        self.live.dirty = true;
     }
 
     fn show_found(&mut self) {
-        self.dirty = true;
+        self.live.dirty = true;
         if let Some(r) = self.finding.as_ref().and_then(Finding::shown).cloned() {
             self.scroll_with(|laid, at, view| laid.reveal_text(&r, at, view));
         }
@@ -827,22 +941,52 @@ impl View {
 
     // -- what there is to say -----------------------------------------------------
 
-    /// Paint what changed, and say what is news.
-    pub fn settle(&mut self, out: &mut Vec<FromPage>) {
-        if self.load.is_ready() {
+    /// Paint what changed, and say what is news: at once when the window waits for it, and
+    /// otherwise no oftener than a page is drawn.
+    pub(crate) fn settle(&mut self, at_once: bool, out: &mut Vec<FromPage>) {
+        let now = Instant::now();
+        if self.scripts.is_some() && !self.asleep {
+            self.run_scripts();
+        }
+        let wants = self.live.look.is_some() && !self.asleep && now >= self.beat && {
+            let scripts = self.scripts.as_ref();
+            scripts.is_some_and(|s| s.host().wants_frame())
+        };
+        if self.live.ready && (at_once || wants || now >= self.next) {
+            if self.live.look.is_some() && !self.asleep {
+                self.tell_of_scrolling();
+            }
+            if wants {
+                self.with_scripts(px_script::Host::frame);
+            }
             self.ensure_layout();
+            if self.scripts.is_some() && self.live.has_news() {
+                self.loading(Load::look_again);
+                self.ensure_layout();
+            }
             self.paint();
             self.tell();
+            // A page that takes long to draw leaves as much time for everything else.
+            self.next = now + (now.elapsed() * 2).max(FRAME);
+            if wants {
+                self.beat = self.next;
+            }
+        }
+        self.live.tell_cookies(self.id, &mut self.out);
+        let astir = self.wakes().is_some();
+        if std::mem::replace(&mut self.astir, astir) != astir {
+            let page = self.id;
+            self.out.push(FromPage::Astir { page, astir });
         }
         out.append(&mut self.out);
     }
 
     fn paint(&mut self) {
-        let Some(look) = self.look.filter(|_| self.dirty) else {
+        let Some(look) = self.live.look.filter(|_| self.live.dirty) else {
             return;
         };
-        self.dirty = false;
-        let (Some(laid), Some(filling)) = (&self.laid, &self.filling) else {
+        self.live.dirty = false;
+        let (Some(laid), Some(filling)) = (&self.live.laid, &self.live.filling) else {
             return;
         };
         let marks = Marks {
@@ -850,7 +994,7 @@ impl View {
             finding: self.finding.as_ref(),
         };
         let (w, h) = (u32::from(look.size.0.max(1)), u32::from(look.size.1.max(1)));
-        let drawn = laid.render_with(&self.scroll, w, h, filling, look.active, marks);
+        let drawn = laid.render_with(&self.live.scroll, w, h, filling, look.active, marks);
         let Ok(canvas) = drawn else { return };
         let page = self.id;
         let row = canvas.width as usize * 4;
@@ -899,17 +1043,26 @@ impl View {
 
     fn tell(&mut self) {
         let page = self.id;
+        if let Some(s) = &self.scripts
+            && let Some(doc) = &self.live.doc
+        {
+            let version = s.host().version();
+            if self.told.version != version {
+                self.told.version = version;
+                self.load.title = crate::page::title_of(&doc.arena.borrow());
+            }
+        }
         if self.told.title != self.load.title {
             self.told.title.clone_from(&self.load.title);
             let title = TitleText::truncated(self.load.title.clone());
             self.out.push(FromPage::Title { page, title });
         }
         // Not while it waits to be put somewhere else.
-        if self.laid.is_some() {
-            let boxes = self.scroll.boxes.iter();
+        if self.live.laid.is_some() {
+            let boxes = self.live.scroll.boxes.iter();
             let boxes = boxes.map(|(n, (x, y))| (n.index(), *x, *y)).collect();
             let scrolled = Scrolled {
-                document: self.scroll.document,
+                document: self.live.scroll.document,
                 boxes: Bounded::truncated(boxes),
             };
             if scrolled != self.told.scrolled {
@@ -931,7 +1084,7 @@ impl View {
             self.told.typing = caret;
             self.out.push(FromPage::Typing { page, caret });
         }
-        let text = self.laid.as_ref().map(|l| &l.text);
+        let text = self.live.laid.as_ref().map(|l| &l.text);
         let range = text.and_then(|t| self.selection.range(t));
         let short = range.clone().filter(|r| r.len() <= MAX_FIND_BYTES);
         let short = short.and_then(|r| Some(text?.copied(r)));
@@ -959,7 +1112,7 @@ impl View {
         }
         if self.load.is_whole() && !self.told.whole {
             self.told.whole = true;
-            let pictures = u32::try_from(self.load.res.images.len()).unwrap_or(u32::MAX);
+            let pictures = u32::try_from(self.live.res.images.len()).unwrap_or(u32::MAX);
             self.out.push(FromPage::Whole { page, pictures });
         }
     }

@@ -9,7 +9,9 @@ use std::path::{Component, Path};
 use std::sync::Arc;
 
 use px_ipc::page::{Base, Home, Need, Opening, Shown, TitleText, UrlText};
-use px_net::browse::{MAX_FONT_BYTES, MAX_IMAGE_BYTES, MAX_STYLESHEET_BYTES, Source};
+use px_net::browse::{
+    MAX_FONT_BYTES, MAX_IMAGE_BYTES, MAX_SCRIPT_BYTES, MAX_STYLESHEET_BYTES, Source,
+};
 use px_ui::text::sanitize;
 
 /// The beginning of a page.
@@ -125,6 +127,7 @@ pub fn beside(page: &Path, need: &Need) -> Option<Vec<u8>> {
         Need::Sheet(p) => (p, MAX_STYLESHEET_BYTES),
         Need::Picture(p) => (p, MAX_IMAGE_BYTES),
         Need::Font(p) => (p, MAX_FONT_BYTES),
+        Need::Script { url, .. } => (url, MAX_SCRIPT_BYTES),
         // A file has no policy to ask.
         _ => return None,
     };

@@ -1,0 +1,247 @@
+//! What a script may ask of a page as it is laid out: where the box of an element is and
+//! what it says of its style (CSSOM View, and `getComputedStyle`).
+//!
+//! Layout is in pixels of the screen. A page that is shown larger is told of its own, so
+//! everything here is divided by how large it is shown.
+
+use std::cell::OnceCell;
+use std::collections::HashMap;
+
+use px_css::engine::StyleEngine;
+use px_css::view::StyleRoot;
+use px_dom::{Arena, NodeId};
+use px_layout::fragment::{FragmentId, FragmentKind, FragmentTree};
+use px_layout::geom::{Au, LogicalSize};
+use px_layout::scroll::{Area, Moves, Positions, SpaceId};
+use px_script::Boxed;
+
+/// One of the places an element is at: a box, or the piece of one on a line.
+#[derive(Clone, Copy)]
+struct Piece {
+    area: Area,
+    space: SpaceId,
+    /// The box itself, where it is one.
+    of: Option<FragmentId>,
+}
+
+/// The document as it was laid out.
+pub(crate) struct Kept {
+    // It goes before the engine whose rules it holds.
+    pub root: StyleRoot,
+    /// The copy of the document that was laid out, with what was generated in it.
+    pub arena: Arena,
+    pub tree: FragmentTree,
+    places: OnceCell<HashMap<NodeId, Vec<Piece>>>,
+}
+
+fn around(a: Area, b: Area) -> Area {
+    Area {
+        left: a.left.min(b.left),
+        top: a.top.min(b.top),
+        right: a.right.max(b.right),
+        bottom: a.bottom.max(b.bottom),
+    }
+}
+
+impl Kept {
+    pub fn new(root: StyleRoot, arena: Arena, tree: FragmentTree) -> Kept {
+        Kept {
+            root,
+            arena,
+            tree,
+            places: OnceCell::new(),
+        }
+    }
+
+    fn places(&self) -> &HashMap<NodeId, Vec<Piece>> {
+        self.places.get_or_init(|| {
+            let mut out: HashMap<NodeId, Vec<Piece>> = HashMap::new();
+            for (_, id) in self.tree.in_layout_order() {
+                let Some(f) = self.tree.get(id) else { continue };
+                let area = Area {
+                    left: f.inline_offset,
+                    top: f.block_offset,
+                    right: f.inline_offset + f.size.inline,
+                    bottom: f.block_offset + f.size.block,
+                };
+                let space = self.tree.scroll().space_of(id);
+                if let Some(node) = f.node
+                    && !matches!(f.kind, FragmentKind::Line)
+                {
+                    let of = Some(id);
+                    out.entry(node).or_default().push(Piece { area, space, of });
+                }
+                for run in self.tree.text_runs(id) {
+                    let Some(node) = run.node else { continue };
+                    let left = f.inline_offset + run.inline_offset;
+                    // As high as its line.
+                    let area = Area {
+                        left,
+                        right: left + run.width,
+                        ..area
+                    };
+                    let of = None;
+                    out.entry(node).or_default().push(Piece { area, space, of });
+                }
+            }
+            out
+        })
+    }
+
+    /// Everything of an element that is somewhere, and the first of its boxes. One that
+    /// makes no box of its own is where the text in it is.
+    fn place(&self, node: NodeId) -> Option<Piece> {
+        let places = self.places();
+        let mut found: Option<Piece> = None;
+        let mut add = |all: &[Piece]| {
+            for p in all {
+                match &mut found {
+                    None => found = Some(*p),
+                    Some(f) if f.space == p.space => f.area = around(f.area, p.area),
+                    Some(_) => {}
+                }
+            }
+        };
+        let own = places.get(&node).map(Vec::as_slice).unwrap_or_default();
+        if own.iter().any(|p| p.of.is_some()) {
+            let boxes: Vec<Piece> = own.iter().filter(|p| p.of.is_some()).copied().collect();
+            add(&boxes);
+        } else {
+            for n in std::iter::once(node).chain(self.arena.descendants(node)) {
+                add(places.get(&n).map(Vec::as_slice).unwrap_or_default());
+            }
+        }
+        found
+    }
+
+    /// The border widths of an element: top, right, bottom, left.
+    fn borders(&self, node: NodeId) -> [Au; 4] {
+        let style = px_css::view::with_dom(&self.arena, &self.root, |dom| {
+            px_css::paint::paint_style(dom, node)
+        });
+        style
+            .flatten()
+            .map_or([Au(0); 4], |s| s.borders.map(|b| b.width))
+    }
+
+    /// The furthest that anything in a box goes, right and down.
+    fn furthest(&self, of: FragmentId, mut to: (Au, Au)) -> (Au, Au) {
+        let mut left = vec![of];
+        while let Some(id) = left.pop() {
+            for c in self.tree.children(id) {
+                let Some(f) = self.tree.get(*c) else { continue };
+                to.0 = to.0.max(f.inline_offset + f.size.inline);
+                to.1 = to.1.max(f.block_offset + f.size.block);
+                if self.tree.scroll().inside(*c) == self.tree.scroll().inside(id) {
+                    left.push(*c);
+                }
+            }
+        }
+        to
+    }
+
+    /// See [`Boxed`]. `view` is the size of the page area, and `zoom` how large the page
+    /// is shown, in percent.
+    pub fn boxed(
+        &self,
+        engine: &StyleEngine,
+        node: NodeId,
+        at: &Positions,
+        view: LogicalSize,
+        zoom: u32,
+    ) -> Option<Boxed> {
+        let own = |a: Au| a.to_f64_px() * 100.0 / f64::from(zoom.max(1));
+        let whole = |n: i32| f64::from(n) * 100.0 / f64::from(zoom.max(1));
+        let p = self.place(node)?;
+        let scroll = self.tree.scroll();
+        let offsets = scroll.offsets(at, view);
+        let (dx, dy) = offsets.get(p.space.index()).copied().unwrap_or_default();
+        let [top, right, bottom, left] = self.borders(node);
+        let (wide, high) = (p.area.right - p.area.left, p.area.bottom - p.area.top);
+        let mut client = (
+            (wide - left - right).max(Au(0)),
+            (high - top - bottom).max(Au(0)),
+        );
+        let scroller = scroll
+            .spaces()
+            .iter()
+            .enumerate()
+            .find_map(|(i, s)| match s.moves {
+                Moves::Scroller(b) if b.node == node => Some((scroll.nth(i)?.0, b)),
+                _ => None,
+            });
+        let (scrolled, contents) = match (scroller, p.of) {
+            (Some((space, b)), _) => {
+                client = (b.port.right - b.port.left, b.port.bottom - b.port.top);
+                (
+                    scroll.position(space, at, view),
+                    (b.content.inline, b.content.block),
+                )
+            }
+            (None, Some(f)) => {
+                let end = (p.area.left + left + client.0, p.area.top + top + client.1);
+                let far = self.furthest(f, end);
+                let from = (p.area.left + left, p.area.top + top);
+                ((0, 0), (far.0 - from.0, far.1 - from.1))
+            }
+            (None, None) => ((0, 0), client),
+        };
+        // Text on a line has no box that could have an inside.
+        let inline = engine.computed(&self.arena, &self.root, node, "display") == "inline";
+        if inline {
+            client = (Au(0), Au(0));
+        }
+        let from = self.offset_parent(engine, node);
+        let origin = from.and_then(|n| {
+            let p = self.place(n)?;
+            // A static `<body>` counts from the page's corner.
+            if self.is(n, "body") && !self.is_positioned(engine, n) {
+                return Some((Au(0), Au(0)));
+            }
+            let [top, _, _, left] = self.borders(n);
+            Some((p.area.left + left, p.area.top + top))
+        });
+        let origin = origin.unwrap_or_default();
+        Some(Boxed {
+            border: [
+                own(p.area.left + dx),
+                own(p.area.top + dy),
+                own(wide),
+                own(high),
+            ],
+            client: [own(left), own(top), own(client.0), own(client.1)],
+            scrolled: (whole(scrolled.0), whole(scrolled.1)),
+            contents: (own(contents.0), own(contents.1)),
+            offset_parent: from,
+            offset: (own(p.area.left - origin.0), own(p.area.top - origin.1)),
+        })
+    }
+
+    fn is(&self, node: NodeId, name: &str) -> bool {
+        self.arena.get(node).is_some_and(|n| n.is_html(name))
+    }
+
+    fn is_positioned(&self, engine: &StyleEngine, node: NodeId) -> bool {
+        let position = engine.computed(&self.arena, &self.root, node, "position");
+        !matches!(position.as_str(), "" | "static")
+    }
+
+    /// CSSOM View, `offsetParent`.
+    fn offset_parent(&self, engine: &StyleEngine, node: NodeId) -> Option<NodeId> {
+        if self.is(node, "body") || self.is(node, "html") {
+            return None;
+        }
+        let of = |n| engine.computed(&self.arena, &self.root, n, "position");
+        let own = of(node);
+        if own == "fixed" {
+            return None;
+        }
+        self.arena.ancestors(node).find(|n| {
+            self.is(*n, "body")
+                || self.is_positioned(engine, *n)
+                    && self.arena.get(*n).is_some_and(|n| n.is_element())
+                || matches!(own.as_str(), "" | "static")
+                    && ["td", "th", "table"].iter().any(|t| self.is(*n, t))
+        })
+    }
+}

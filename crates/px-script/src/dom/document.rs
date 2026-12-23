@@ -375,11 +375,15 @@ impl host::DocumentHost for Page {
     }
 
     fn hidden(&mut self, _: H<Document>) -> R<bool> {
-        Ok(false)
+        Ok(!self.seen)
     }
 
     fn visibility_state(&mut self, _: H<Document>) -> R<host::DocumentVisibilityState> {
-        Ok(host::DocumentVisibilityState::Visible)
+        Ok(if self.seen {
+            host::DocumentVisibilityState::Visible
+        } else {
+            host::DocumentVisibilityState::Hidden
+        })
     }
 
     fn active_element(&mut self, this: H<Document>) -> R<Option<H<host::Element>>> {

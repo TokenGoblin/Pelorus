@@ -121,6 +121,8 @@ pub struct X11Window {
     clip: Option<String>,
     tried_string: bool,
     failed: Option<DisplayError>,
+    /// A key that was let go, until it is known whether it only repeats.
+    released: Option<proto::InputEv>,
 }
 
 impl X11Window {
@@ -153,6 +155,7 @@ impl X11Window {
         let wid = conn.alloc_id()?;
         let gc = conn.alloc_id()?;
         let mask = proto::MASK_KEY_PRESS
+            | proto::MASK_KEY_RELEASE
             | proto::MASK_BUTTON_PRESS
             | proto::MASK_BUTTON_RELEASE
             | proto::MASK_POINTER_MOTION
@@ -313,6 +316,7 @@ impl X11Window {
             clip: None,
             tried_string: false,
             failed: None,
+            released: None,
         })
     }
 
@@ -374,10 +378,31 @@ impl X11Window {
 
     // -- events ----------------------------------------------------------------------
 
+    fn key_up(&mut self, e: proto::InputEv) {
+        let base = self.keymap.lookup(e.detail);
+        let sym = self.keymap.keysym(e.detail, e.state);
+        let key = base
+            .zip(sym)
+            .and_then(|((l0, _), s)| keys::logical_key(l0, s));
+        if let Some(key) = key {
+            let key = KeyEvent::with(key, keys::modifiers(e.state));
+            self.out.push_back(DisplayEvent::Ui(Event::KeyUp(key)));
+        }
+    }
+
     fn handle(&mut self, ev: RawEvent) -> Result<(), DisplayError> {
         let raw = &ev.raw;
         let r = Reader::new(raw);
+        if let Some(up) = self.released.take() {
+            // A key that repeats is let go and pressed again at the same moment.
+            let e = proto::input_event(raw);
+            let repeats = ev.code == proto::EV_KEY_PRESS;
+            if !(repeats && (e.detail, e.time) == (up.detail, up.time)) {
+                self.key_up(up);
+            }
+        }
         match ev.code {
+            proto::EV_KEY_RELEASE => self.released = Some(proto::input_event(raw)),
             proto::EV_KEY_PRESS => {
                 let e = proto::input_event(raw);
                 if let (Some((l0, _)), Some(sym)) = (
@@ -989,6 +1014,9 @@ impl Display for X11Window {
             self.conn.drain_buffered()?;
             while let Some(ev) = self.conn.events.pop_front() {
                 self.handle(ev)?;
+            }
+            if let Some(up) = self.released.take() {
+                self.key_up(up);
             }
             if let Some(e) = self.failed.take() {
                 return Err(e);

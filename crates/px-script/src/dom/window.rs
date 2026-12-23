@@ -25,10 +25,12 @@ impl Page {
                     self.history_length = self.history_length.saturating_add(1);
                 }
                 self.history_state = rt::ScriptValue::Null;
+                let mark = self.mark_place();
                 self.ask(Ask::Moved {
                     address,
                     replace,
                     old: Some(old),
+                    mark,
                 });
             }
             return;
@@ -100,12 +102,21 @@ impl Page {
             self.history_length = self.history_length.saturating_add(1);
         }
         self.address = new.into();
+        let mark = self.mark_place();
         self.ask(Ask::Moved {
             address: self.address.clone(),
             replace,
             old: None,
+            mark,
         });
         Ok(())
+    }
+
+    /// Remember the state of the place in the history that the page is at now.
+    fn mark_place(&mut self) -> u32 {
+        let mark = u32::try_from(self.states.len()).unwrap_or(u32::MAX);
+        self.states.push(self.history_state.clone());
+        mark
     }
 }
 

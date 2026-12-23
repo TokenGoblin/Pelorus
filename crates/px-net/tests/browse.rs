@@ -70,8 +70,8 @@ fn redirect_then_stylesheet_with_policy_applied() {
     assert_eq!(doc.url, "http://site.test/home");
     assert_eq!(doc.status, 200);
     assert!(doc.body.starts_with(b"<link"));
-    // The CSP the page sent is enforced on inline style, fail closed.
-    assert!(!loader.allows_inline_style("p{}"));
+    // The policy the page came with, for whoever has the page.
+    assert_eq!(loader.policy().as_deref(), Some("style-src 'self'"));
     let css = loader.stylesheet("s.css").unwrap();
     assert_eq!(css, b"p{color:red}");
 

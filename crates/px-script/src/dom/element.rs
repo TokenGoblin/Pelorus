@@ -173,6 +173,9 @@ impl Page {
             if &*name.local == "src" && self.is_html(id, "script") && self.is_shown(id) {
                 self.later(super::Due::Script(id));
             }
+            if matches!(&*name.local, "src" | "srcset") && self.is_html(id, "img") {
+                self.ask(super::Ask::Picture { node: id });
+            }
         }
         self.record(
             id,

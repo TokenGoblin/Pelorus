@@ -18,9 +18,8 @@
 //!
 //! # What is not here
 //!
-//! Scripts and frames are not fetched (the engine cannot use them), so the embedder
-//! never asks for them. Images are ([`Loader::image`]) and web
-//! fonts are ([`Loader::font`]). HTTP/2 is not implemented
+//! Frames are not fetched (the engine cannot use them), so the embedder never asks for
+//! them. HTTP/2 is not implemented
 //! (ADR 015). A loader blocks the thread it is called on, in-process; the
 //! content/network process split is Phase 19.
 
@@ -59,6 +58,9 @@ pub const MAX_IMAGE_BYTES: usize = 8 << 20;
 /// compressed for WOFF/WOFF2; the font reader has its own caps on what it
 /// unwraps).
 pub const MAX_FONT_BYTES: usize = 8 << 20;
+
+/// The largest script the loader hands back.
+pub const MAX_SCRIPT_BYTES: usize = 8 << 20;
 
 /// What kind of picture a body is, by its first bytes (never by its name or by
 /// the server's say-so alone).
@@ -261,6 +263,18 @@ impl Ask {
             ..Ask::default()
         }
     }
+}
+
+/// A script that a page asks for, with what its element says about it.
+#[derive(Debug, Clone, Default)]
+pub struct ScriptAsk<'a> {
+    pub src: &'a str,
+    pub nonce: Option<&'a str>,
+    pub integrity: &'a str,
+    /// `crossorigin`: whether with cookies.
+    pub cors: Option<bool>,
+    /// It was in the markup.
+    pub parsed: bool,
 }
 
 /// An image body that passed the loader's checks.
@@ -478,18 +492,90 @@ impl Loader<'_> {
         })
     }
 
-    /// Whether the document's Content-Security-Policy allows an inline
-    /// `<style>` with this text (fail closed when there is no document).
+    /// The document's Content-Security-Policy, one enforced policy to a line, for what
+    /// the document has in itself and no request is made for. `None` when there is no
+    /// document whose policy that could be.
     #[must_use]
-    pub fn allows_inline_style(&self, text: &str) -> bool {
-        use px_websec::csp::InlineType;
-        match self.document.as_ref().and_then(|d| d.facts.as_ref()) {
-            Some(f) => !f
-                .csp
-                .check_inline(InlineType::Style, None, text)
-                .is_blocked(),
-            None => false,
+    pub fn policy(&self) -> Option<String> {
+        use px_websec::csp::Disposition;
+        let facts = self.document.as_ref()?.facts.as_ref()?;
+        let enforced = facts.csp.policies().iter();
+        let enforced = enforced.filter(|p| p.disposition() == Disposition::Enforce);
+        Some(
+            enforced
+                .map(|p| p.serialize().replace(['\r', '\n'], " "))
+                .collect::<Vec<_>>()
+                .join("\n"),
+        )
+    }
+
+    /// The address of the document, when it has cookies: one in a sandbox that takes its
+    /// origin away has none.
+    fn cookie_url(&self) -> Option<WUrl> {
+        let doc = self.document.as_ref()?;
+        let sandbox = doc.facts.as_ref()?.sandbox;
+        if sandbox.is_some_and(|s| s.forces_opaque_origin()) {
+            return None;
         }
+        WUrl::parse(&doc.url)
+    }
+
+    /// The cookies a script of the document may see.
+    #[must_use]
+    pub fn script_cookies(&self) -> String {
+        let url = self.cookie_url();
+        url.map_or_else(String::new, |u| self.fetcher.script_cookies(&u))
+    }
+
+    /// Set a cookie as a script of the document does.
+    pub fn set_script_cookie(&self, text: &str) {
+        if let Some(url) = self.cookie_url() {
+            self.fetcher.set_script_cookie(&url, text);
+        }
+    }
+
+    /// Fetch a classic script for the current document (HTML, "fetch a classic script").
+    ///
+    /// It runs the path of every subresource, `script-src` with the element's nonce and
+    /// `integrity` included. A script of another origin may be run and not read, but it is
+    /// read by the process that runs it, so what is plainly no script (a page, some data)
+    /// is not handed to it.
+    pub fn script(&self, ask: &ScriptAsk<'_>) -> Result<Vec<u8>, LoadError> {
+        let doc = self.document.as_ref().ok_or(LoadError::BadAddress)?;
+        let target = resolve(&doc.url, ask.src).ok_or(LoadError::BadAddress)?;
+        let mut ctx = FetchContext::top_level_document(&doc.url, Destination::Script)
+            .ok_or(LoadError::BadAddress)?;
+        if let Some(f) = &doc.facts {
+            ctx.csp = f.csp.clone();
+            ctx.document_referrer_policy = f.referrer_policy;
+        }
+        ctx.nonce = ask.nonce.map(str::to_string);
+        ctx.parser_inserted = ask.parsed;
+        ctx.integrity = (!ask.integrity.is_empty()).then(|| ask.integrity.to_string());
+        if let Some(with_cookies) = ask.cors {
+            ctx.mode = RequestMode::Cors;
+            ctx.credentials = if with_cookies {
+                CredentialsMode::Include
+            } else {
+                CredentialsMode::SameOrigin
+            };
+        }
+        let mut out = self.fetcher.fetch(&ctx, &target);
+        let Some(resp) = out.response.take() else {
+            return Err(failure(out));
+        };
+        if !(200..300).contains(&resp.embedder_status()) {
+            return Err(LoadError::NoResponse);
+        }
+        let same = WUrl::parse(&doc.url)
+            .is_some_and(|d| WOrigin::from_url(&d) == WOrigin::from_url(&resp.url));
+        let body = resp.embedder_body();
+        if body.len() > MAX_SCRIPT_BYTES
+            || !may_be_script(resp.embedder_headers(), body, same || ask.cors.is_some())
+        {
+            return Err(LoadError::NoResponse);
+        }
+        Ok(body.to_vec())
     }
 
     /// The document's base URL when its first `<base href>` says `href` (HTML
@@ -511,22 +597,6 @@ impl Loader<'_> {
                 .filter(allowed)
                 .unwrap_or_else(|| doc.url.clone()),
         )
-    }
-
-    /// Whether the document's Content-Security-Policy lets it use a `data:` URL as a
-    /// `destination` (fail closed when there is no document).
-    #[must_use]
-    pub fn allows_data_url(&self, destination: Destination) -> bool {
-        let Some(doc) = self.document.as_ref() else {
-            return false;
-        };
-        let Some(mut ctx) = FetchContext::top_level_document(&doc.url, destination) else {
-            return false;
-        };
-        if let Some(f) = &doc.facts {
-            ctx.csp = f.csp.clone();
-        }
-        self.fetcher.data_url_blocked_by(&ctx).is_none()
     }
 
     /// Decode a `data:` subresource of the current document. Nothing is
@@ -581,12 +651,12 @@ impl Loader<'_> {
         let Some(resp) = out.response.take() else {
             return Err(failure(out));
         };
-        if !(200..300).contains(&resp.status) {
+        if !(200..300).contains(&resp.embedder_status()) {
             return Err(LoadError::NoResponse);
         }
         let same = WUrl::parse(&doc.url)
             .is_some_and(|d| WOrigin::from_url(&d) == WOrigin::from_url(&resp.url));
-        if !same && !says_css(&resp.headers) {
+        if !same && !says_css(resp.embedder_headers()) {
             return Err(LoadError::NoResponse);
         }
         let body = resp.embedder_body();
@@ -634,7 +704,7 @@ impl Loader<'_> {
         let Some(resp) = out.response.take() else {
             return Err(failure(out));
         };
-        if !(200..300).contains(&resp.status) {
+        if !(200..300).contains(&resp.embedder_status()) {
             return Err(LoadError::NoResponse);
         }
         let body = resp.embedder_body();
@@ -681,7 +751,7 @@ impl Loader<'_> {
         let Some(resp) = out.response.take() else {
             return Err(failure(out));
         };
-        if !(200..300).contains(&resp.status) {
+        if !(200..300).contains(&resp.embedder_status()) {
             return Err(LoadError::NoResponse);
         }
         let content_type = resp
@@ -741,6 +811,41 @@ fn checked_inline_image(d: DataUrl) -> Option<FetchedImage> {
         kind,
         body: d.body,
     })
+}
+
+/// Whether an answer may be run: never a picture, a sound, a film or a table (Fetch,
+/// "should response to request be blocked due to its MIME type"), nothing but a script
+/// where the server says to take it at its word (`nosniff`), and from another site
+/// (`open` says it is not) nothing that is a page or data.
+fn may_be_script(headers: &[px_websec::cors::Header], body: &[u8], open: bool) -> bool {
+    let said = |name: &str| {
+        let found = headers.iter().find(|h| h.name.eq_ignore_ascii_case(name));
+        found.map(|h| {
+            String::from_utf8_lossy(&h.value)
+                .trim()
+                .to_ascii_lowercase()
+        })
+    };
+    let kind = said("content-type").unwrap_or_default();
+    let kind = kind.split(';').next().unwrap_or("").trim();
+    let family = kind.split('/').next().unwrap_or("");
+    if matches!(family, "image" | "audio" | "video") || kind == "text/csv" {
+        return false;
+    }
+    let is_script = kind.ends_with("javascript")
+        || kind.ends_with("ecmascript")
+        || kind.ends_with("jscript")
+        || kind.ends_with("livescript")
+        || kind.starts_with("text/javascript1.");
+    if said("x-content-type-options").is_some_and(|v| v.starts_with("nosniff")) && !is_script {
+        return false;
+    }
+    if open || is_script {
+        return true;
+    }
+    let data = kind == "text/html" || kind.ends_with("json") || kind.ends_with("xml");
+    let first = body.iter().find(|b| !b.is_ascii_whitespace());
+    !data && first != Some(&b'<')
 }
 
 /// Whether an answer calls itself a stylesheet, or nothing at all.

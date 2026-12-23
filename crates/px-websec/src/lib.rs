@@ -17,6 +17,7 @@ pub mod csp;
 pub mod data_url;
 pub mod frame;
 pub mod mixed;
+pub mod names;
 pub mod origin;
 pub mod reference;
 pub mod referrer;

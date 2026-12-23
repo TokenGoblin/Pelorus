@@ -84,7 +84,14 @@ fn script_confinement_the_positive_control_finds_boa_under_the_content_process()
 
 #[test]
 fn script_confinement_no_other_process_binary_links_the_engine() {
-    for package in ["px-ipc", "px-sandbox", "px-gpu", "px-net", "px-store"] {
+    for package in [
+        "px-ipc",
+        "px-sandbox",
+        "px-gpu",
+        "px-net",
+        "px-store",
+        "px-shell",
+    ] {
         let names = tree(package);
         let found = engine_crates(&names);
         assert!(found.is_empty(), "{package} links the engine: {found:?}");
@@ -92,7 +99,7 @@ fn script_confinement_no_other_process_binary_links_the_engine() {
 }
 
 /// The graph query is the property; this is the declaration it follows from:
-/// only `px-content` names `px-script`, and only `px-script` names `boa_*`.
+/// only `px-content` and the pages it holds (`px-page`, ADR 059) name `px-script`, and only `px-script` names `boa_*`.
 #[test]
 fn script_confinement_only_the_expected_manifests_name_the_engine() {
     let crates_dir = workspace_root().join("crates");
@@ -122,6 +129,6 @@ fn script_confinement_only_the_expected_manifests_name_the_engine() {
     script_dependents.dedup();
     boa_dependents.sort();
     boa_dependents.dedup();
-    assert_eq!(script_dependents, ["px-content"]);
+    assert_eq!(script_dependents, ["px-content", "px-page"]);
     assert_eq!(boa_dependents, ["px-script"]);
 }

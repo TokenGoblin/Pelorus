@@ -1,0 +1,526 @@
+//! The scripts of a page: their host, and what they may ask of the page they are in.
+//!
+//! The page is lent to them ([`Scripts::with`]): it is theirs from the moment a script
+//! runs until nothing of theirs is left to run, and then it is the reader's again.
+//! Lengths they are told are in the page's own pixels, however large it is shown.
+
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::sync::Arc;
+
+use px_css::script::Declarations;
+use px_dom::form::Kind;
+use px_dom::{Node, NodeId};
+use px_layout::geom::{LogicalSize, px};
+use px_script::{Boxed, Heartbeat, Held, Holds, Host, HostOptions, Outside, PageOptions, Sight};
+use px_websec::names::{LANGUAGE, USER_AGENT};
+
+use crate::live::Live;
+
+type Lent = Rc<RefCell<Option<Live>>>;
+
+/// What the process gives every page of it.
+#[derive(Clone, Default)]
+pub(crate) struct Means {
+    /// What random numbers are drawn from; no two pages get the same.
+    pub seed: u64,
+    /// Milliseconds since 1970, now.
+    pub now_ms: i64,
+    /// Watched by whoever ends a script that does not.
+    pub heartbeat: Arc<Heartbeat>,
+}
+
+/// See the module documentation.
+pub(crate) struct Scripts {
+    host: Host,
+    lent: Lent,
+}
+
+impl Scripts {
+    /// A host for the scripts of `live`, which is at `address`. `None` when there is no
+    /// document, or no engine to be had: then the page does without.
+    pub fn new(
+        live: &Live,
+        address: &str,
+        charset: &'static str,
+        means: &Means,
+    ) -> Option<Scripts> {
+        let doc = live.doc.as_ref()?;
+        let mut options = HostOptions::new(means.seed);
+        options.wall_epoch_ms = means.now_ms;
+        options.compiles_text = live.res.rules.allows_eval();
+        options.heartbeat = Arc::clone(&means.heartbeat);
+        let mut host = Host::with_options(options).ok()?;
+        let lent = Lent::default();
+        let opened = host.open(PageOptions {
+            arena: Rc::clone(&doc.arena),
+            outside: Box::new(Around(Rc::clone(&lent))),
+            address: address.to_owned(),
+            // No page is told where the reader came from but by the network's rules, and
+            // those are for servers.
+            referrer: String::new(),
+            charset,
+            quirks: doc.quirks == px_css::engine::QuirksMode::Quirks,
+        });
+        opened.ok()?;
+        Some(Scripts { host, lent })
+    }
+
+    /// Lend the page to the scripts and have the host do something.
+    pub fn with<R>(&mut self, live: &mut Live, f: impl FnOnce(&mut Host) -> R) -> R {
+        *self.lent.borrow_mut() = Some(std::mem::take(live));
+        let out = f(&mut self.host);
+        *live = self.lent.borrow_mut().take().unwrap_or_default();
+        out
+    }
+
+    /// What can be asked of the host while no script runs.
+    pub fn host(&self) -> &Host {
+        &self.host
+    }
+
+    pub fn host_mut(&mut self) -> &mut Host {
+        &mut self.host
+    }
+}
+
+/// The page, as its scripts reach it.
+struct Around(Lent);
+
+impl Around {
+    /// `otherwise` when the page is not lent, which it always is while a script runs.
+    fn page<R>(&self, otherwise: R, f: impl FnOnce(&mut Live) -> R) -> R {
+        match &mut *self.0.borrow_mut() {
+            Some(live) => f(live),
+            None => otherwise,
+        }
+    }
+}
+
+/// UTF-16 units before byte `at` of `text`, and back.
+fn units(text: &str, at: usize) -> usize {
+    text.get(..at).unwrap_or(text).encode_utf16().count()
+}
+
+fn bytes(text: &str, units: usize) -> usize {
+    let mut left = units;
+    for (i, c) in text.char_indices() {
+        match left.checked_sub(c.len_utf16()) {
+            Some(l) if left > 0 => left = l,
+            _ => return i,
+        }
+    }
+    text.len()
+}
+
+fn number(text: &str) -> f64 {
+    text.strip_suffix("px")
+        .and_then(|n| n.parse().ok())
+        .unwrap_or(0.0)
+}
+
+impl Live {
+    fn zoom(&self) -> f64 {
+        f64::from(self.sight().zoom.max(1)) / 100.0
+    }
+
+    /// The value a script gets for a property: computed, or used where CSSOM says so.
+    fn property(&mut self, node: NodeId, name: &str) -> String {
+        self.lay_out();
+        let Some(laid) = &self.laid else {
+            return String::new();
+        };
+        let Some(kept) = &laid.kept else {
+            return String::new();
+        };
+        let value = |n: &str| laid.engine.style.computed(&kept.arena, &kept.root, node, n);
+        let own = value(name);
+        if !matches!(name, "width" | "height") || own.is_empty() || value("display") == "inline" {
+            return own;
+        }
+        let Some(b) = self.boxed(node) else {
+            return own;
+        };
+        let value = |n: &str| number(&value(n));
+        let [_, _, wide, high] = b.border;
+        let (whole, sides) = match name {
+            "width" => (
+                wide,
+                [
+                    "padding-left",
+                    "padding-right",
+                    "border-left-width",
+                    "border-right-width",
+                ],
+            ),
+            _ => (
+                high,
+                [
+                    "padding-top",
+                    "padding-bottom",
+                    "border-top-width",
+                    "border-bottom-width",
+                ],
+            ),
+        };
+        let content = laid
+            .engine
+            .style
+            .computed(&kept.arena, &kept.root, node, "box-sizing")
+            != "border-box";
+        let around: f64 = sides.iter().map(|s| value(s)).sum();
+        let used = if content {
+            (whole - around).max(0.0)
+        } else {
+            whole
+        };
+        // No more digits than layout has.
+        let used = format!("{used:.4}");
+        let used = used.trim_end_matches('0').trim_end_matches('.');
+        format!("{used}px")
+    }
+
+    /// Where a box is, laid out as it is now.
+    fn boxed(&self, node: NodeId) -> Option<Boxed> {
+        let laid = self.laid.as_ref()?;
+        let (w, h) = self.sight_size();
+        let view = LogicalSize::new(px(w), px(h));
+        laid.kept
+            .as_ref()?
+            .boxed(&laid.engine.style, node, &self.scroll, view, laid.zoom)
+    }
+
+    fn held(&mut self, node: NodeId, what: Holds) -> Option<Held> {
+        let filling = self.controls()?;
+        let c = filling.forms().get(node)?;
+        match what {
+            Holds::Text => Some(Held::Text(c.value.clone())),
+            Holds::On => {
+                let ticks = matches!(c.kind, Kind::Checkbox | Kind::Radio);
+                ticks.then_some(Held::On(c.checked))
+            }
+            Holds::Chosen => {
+                let all = c.choices.iter().enumerate();
+                let on = all.filter(|(_, o)| o.selected).map(|(i, _)| i);
+                Some(Held::Chosen(on.collect()))
+            }
+            Holds::Selected => {
+                let (from, to) = filling.chosen_text(node)?;
+                Some(Held::Selected(units(&c.value, from), units(&c.value, to)))
+            }
+        }
+    }
+
+    fn hold(&mut self, node: NodeId, held: &Held) {
+        let Some(filling) = self.controls() else {
+            return;
+        };
+        if let Held::Selected(from, to) = held {
+            let text = filling.forms().get(node).map(|c| c.value.clone());
+            if let Some(t) = text {
+                filling.choose_text(node, bytes(&t, *from), bytes(&t, *to));
+                self.dirty = true;
+            }
+            return;
+        }
+        filling.hold(node, |forms| match held {
+            Held::On(true) => forms.switch_on(node),
+            Held::On(false) => {
+                if let Some(c) = forms.get_mut(node) {
+                    c.checked = false;
+                }
+            }
+            Held::Text(t) => {
+                if let Some(c) = forms.get_mut(node) {
+                    let touched = c.touched;
+                    c.set_text(t);
+                    c.touched = touched;
+                }
+            }
+            Held::Chosen(which) => {
+                if let Some(c) = forms.get_mut(node) {
+                    for (i, o) in c.choices.iter_mut().enumerate() {
+                        o.selected = which.contains(&i);
+                    }
+                }
+            }
+            Held::Selected(..) => {}
+        });
+        self.restyle();
+    }
+
+    fn can_focus(&mut self, node: NodeId) -> bool {
+        let marked = self.doc.as_ref().is_some_and(|d| {
+            let arena = d.arena.borrow();
+            arena.attribute(node, "tabindex").is_some() && {
+                let disabled = arena.attribute(node, "disabled").is_some();
+                !disabled
+            }
+        });
+        marked || self.controls().is_some_and(|f| f.takes_focus(node))
+    }
+}
+
+impl Outside for Around {
+    fn select(&mut self, root: NodeId, selector: &str, first: bool) -> Option<Vec<NodeId>> {
+        self.page(None, |p| {
+            let most = if first { 1 } else { usize::MAX };
+            p.select(|s, arena, states, quirks| s.all(arena, root, selector, most, states, quirks))?
+        })
+    }
+
+    fn matches(&mut self, node: NodeId, selector: &str) -> Option<bool> {
+        self.page(None, |p| {
+            p.select(|s, arena, states, quirks| s.matches(arena, node, selector, states, quirks))?
+        })
+    }
+
+    fn changed(&mut self) {
+        self.page((), Live::changed);
+    }
+
+    fn style(&mut self, text: &str) -> Vec<(String, String, bool)> {
+        let all = Declarations::parse(text);
+        let names = all.names().into_iter();
+        names
+            .map(|n| {
+                let (value, important) = all.get(&n);
+                (n, value, important)
+            })
+            .collect()
+    }
+
+    fn style_value(&mut self, text: &str, property: &str) -> (String, bool) {
+        Declarations::parse(text).get(property)
+    }
+
+    fn style_with(
+        &mut self,
+        text: &str,
+        property: &str,
+        value: &str,
+        important: bool,
+    ) -> Option<String> {
+        let mut all = Declarations::parse(text);
+        all.set(property, value, important).then(|| all.text())
+    }
+
+    fn style_without(&mut self, text: &str, property: &str) -> String {
+        let mut all = Declarations::parse(text);
+        all.remove(property);
+        all.text()
+    }
+
+    fn properties(&mut self) -> Vec<String> {
+        px_css::script::properties()
+    }
+
+    fn computed(&mut self, node: NodeId, property: &str) -> String {
+        self.page(String::new(), |p| p.property(node, property))
+    }
+
+    fn boxed(&mut self, node: NodeId) -> Option<Boxed> {
+        self.page(None, |p| {
+            p.lay_out();
+            p.boxed(node)
+        })
+    }
+
+    fn at_point(&mut self, x: f64, y: f64) -> Option<NodeId> {
+        self.page(None, |p| {
+            p.lay_out();
+            let zoom = p.zoom();
+            let node = p.node_at(((x * zoom) as i32, (y * zoom) as i32))?;
+            p.element_at(node)
+        })
+    }
+
+    fn sight(&mut self) -> Sight {
+        self.page(Sight::default(), |p| {
+            let zoom = p.zoom();
+            let own = |n: i32| (f64::from(n) / zoom).round();
+            let (w, h) = p.sight_size();
+            Sight {
+                width: own(w),
+                height: own(h),
+                scrolled: (own(p.scroll.document.0), own(p.scroll.document.1)),
+            }
+        })
+    }
+
+    fn scroll(&mut self, node: Option<NodeId>, x: f64, y: f64) {
+        self.page((), |p| {
+            p.lay_out();
+            let zoom = p.zoom();
+            let to = |v: f64| (v * zoom).round() as i32;
+            p.scroll_with(|laid, at, _| {
+                if let Some(space) = laid.space_of(node) {
+                    laid.put(space, (to(x), to(y)), at);
+                }
+            });
+        });
+    }
+
+    fn scroll_to_show(&mut self, node: NodeId) {
+        self.page((), |p| {
+            p.lay_out();
+            p.scroll_with(|laid, at, view| laid.reveal_box(node, at, view));
+        });
+    }
+
+    fn media(&mut self, query: &str) -> bool {
+        self.page(false, |p| {
+            if p.laid.is_none() {
+                p.lay_out();
+            }
+            let laid = p.laid.as_ref();
+            laid.is_some_and(|l| l.engine.style.matches_media(query))
+        })
+    }
+
+    fn picture(&mut self, node: NodeId) -> Option<(u32, u32)> {
+        self.page(None, |p| {
+            let wide = (f64::from(p.sight_size().0) / p.zoom()) as u32;
+            let arena = p.doc.as_ref()?.arena.borrow();
+            let all = crate::images::candidates(&arena, node, wide).into_iter();
+            all.filter_map(|raw| p.res.images.get(&p.res.key(&raw)?))
+                .map(|i| (i.width, i.height))
+                .next()
+        })
+    }
+
+    fn held(&mut self, node: NodeId, what: Holds) -> Option<Held> {
+        self.page(None, |p| p.held(node, what))
+    }
+
+    fn hold(&mut self, node: NodeId, held: Held) {
+        self.page((), |p| p.hold(node, &held));
+    }
+
+    fn may_submit(&mut self, form: NodeId, by: Option<NodeId>) -> bool {
+        self.page(true, |p| {
+            let ready = p.controls().is_none_or(|f| f.is_ready(form, by));
+            if !ready {
+                p.restyle();
+            }
+            ready
+        })
+    }
+
+    fn reset(&mut self, form: NodeId) {
+        self.page((), |p| {
+            if let Some(f) = p.controls() {
+                f.reset(form);
+            }
+            p.restyle();
+        });
+    }
+
+    fn focused(&mut self) -> Option<NodeId> {
+        self.page(None, |p| Some(p.controls()?.focus()?.node))
+    }
+
+    fn focus(&mut self, node: Option<NodeId>) -> bool {
+        self.page(false, |p| {
+            if node.is_some_and(|n| !p.can_focus(n)) {
+                return false;
+            }
+            let Some(f) = p.controls() else { return false };
+            if !f.give_focus(node) {
+                return false;
+            }
+            p.told_focus = node;
+            p.restyle();
+            if let Some(node) = node {
+                p.lay_out();
+                p.scroll_with(|laid, at, view| laid.reveal_box(node, at, view));
+            }
+            true
+        })
+    }
+
+    fn cookies(&mut self) -> String {
+        self.page(String::new(), |p| p.cookies.clone())
+    }
+
+    fn set_cookie(&mut self, cookie: &str) {
+        self.page((), |p| p.set_cookie(cookie));
+    }
+
+    fn names(&mut self) -> (String, String) {
+        (USER_AGENT.to_owned(), LANGUAGE.to_owned())
+    }
+
+    fn allows_script(&mut self, node: NodeId, text: &str) -> bool {
+        self.page(false, |p| {
+            let Some(doc) = &p.doc else { return false };
+            let arena = doc.arena.borrow();
+            let nonce = arena.get(node).and_then(|n: &Node| n.attribute("nonce"));
+            p.res.rules.allows_script(text, nonce)
+        })
+    }
+
+    fn allows_handler(&mut self, text: &str) -> bool {
+        self.page(false, |p| p.res.rules.allows_handler(text))
+    }
+}
+
+impl Live {
+    /// Set a cookie as a script does. Whoever keeps them decides whether it is one, and
+    /// says what there is then ([`px_ipc::page::ToPage::Cookies`]); until it has, a
+    /// script reads back what it wrote.
+    fn set_cookie(&mut self, cookie: &str) {
+        self.set.push(cookie.to_owned());
+        let mut parts = cookie.split(';');
+        let (name, value) = match parts.next().unwrap_or_default().split_once('=') {
+            Some((n, v)) => (n.trim(), v.trim()),
+            None => return,
+        };
+        let gone = parts.any(|p| {
+            let (n, v) = p.split_once('=').unwrap_or((p, ""));
+            n.trim().eq_ignore_ascii_case("max-age")
+                && v.trim().parse::<i64>().is_ok_and(|n| n <= 0)
+                || n.trim().eq_ignore_ascii_case("expires") && v.contains("1970")
+        });
+        let is = |c: &&str| c.split('=').next() != Some(name);
+        let mut all: Vec<String> = self
+            .cookies
+            .split("; ")
+            .filter(|c| !c.is_empty())
+            .filter(is)
+            .map(str::to_owned)
+            .collect();
+        if !gone {
+            all.push(format!("{name}={value}"));
+        }
+        self.cookies = all.join("; ");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn places_in_text_are_counted_as_script_counts_them() {
+        let t = "a\u{e9}\u{1f600}b";
+        assert_eq!((units(t, 0), units(t, 3), units(t, 7)), (0, 2, 4));
+        assert_eq!((bytes(t, 0), bytes(t, 2), bytes(t, 4)), (0, 3, 7));
+        assert_eq!(bytes(t, 99), t.len());
+        // Not in the middle of a character.
+        assert_eq!(bytes(t, 3), 3);
+    }
+
+    #[test]
+    fn a_script_reads_back_the_cookie_it_set() {
+        let mut p = Live::default();
+        p.set_cookie("a=1; path=/");
+        p.set_cookie("b = 2 ; Secure");
+        assert_eq!(p.cookies, "a=1; b=2");
+        p.set_cookie("a=3");
+        assert_eq!(p.cookies, "b=2; a=3");
+        p.set_cookie("b=; expires=Thu, 01 Jan 1970 00:00:00 GMT");
+        assert_eq!(p.cookies, "a=3");
+        assert_eq!(p.set.len(), 4);
+    }
+}

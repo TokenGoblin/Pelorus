@@ -3,11 +3,14 @@
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
-use std::time::Duration;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use px_ipc::page::{FromPage, Home, News, Opening, PageId, Pages, ToPage};
+use px_script::Heartbeat;
 use px_ui::input::PrimaryModifier;
 
+use crate::run::Means;
 use crate::view::View;
 
 /// The window said something that makes no sense, so there is no telling what it thinks
@@ -20,9 +23,43 @@ pub struct Broken;
 pub struct Host {
     primary: Option<PrimaryModifier>,
     pages: BTreeMap<PageId, View>,
+    /// What the window gave to draw random numbers from, and the time, with when that was.
+    begun: Option<(u64, i64, Instant)>,
+    heartbeat: Arc<Heartbeat>,
+}
+
+/// The next number drawn from a seed, which moves on.
+fn draw(seed: &mut u64) -> u64 {
+    // splitmix64.
+    *seed = seed.wrapping_add(0x9e37_79b9_7f4a_7c15);
+    let mut z = *seed;
+    z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    z ^ (z >> 31)
 }
 
 impl Host {
+    /// Says whether a script of any page is running, for whoever ends one that does not
+    /// stop.
+    #[must_use]
+    pub fn heartbeat(&self) -> Arc<Heartbeat> {
+        Arc::clone(&self.heartbeat)
+    }
+
+    /// What a new page gets.
+    fn means(&mut self) -> Means {
+        let mut means = Means {
+            heartbeat: Arc::clone(&self.heartbeat),
+            ..Means::default()
+        };
+        if let Some((seed, then, at)) = &mut self.begun {
+            means.seed = draw(seed);
+            let since = i64::try_from(at.elapsed().as_millis()).unwrap_or(i64::MAX);
+            means.now_ms = then.saturating_add(since);
+        }
+        means
+    }
+
     /// Do what the window says. What there is to answer goes to `out`.
     ///
     /// # Errors
@@ -30,7 +67,14 @@ impl Host {
     /// When it is out of order. A page that has been closed, or never was, is not: the
     /// two sides pass each other.
     pub fn take(&mut self, message: ToPage, out: &mut Vec<FromPage>) -> Result<(), Broken> {
-        if let ToPage::Begin { command, .. } = message {
+        if let ToPage::Begin {
+            command,
+            seed,
+            now_ms,
+            ..
+        } = message
+        {
+            self.begun = Some((seed, now_ms, Instant::now()));
             let primary = if command {
                 PrimaryModifier::Meta
             } else {
@@ -42,22 +86,25 @@ impl Host {
             };
         }
         let primary = self.primary.ok_or(Broken)?;
+        if let ToPage::Open { page, opening } = message {
+            let means = self.means();
+            let view = View::new(page, opening, primary, means);
+            return match self.pages.insert(page, view) {
+                None => Ok(()),
+                Some(_) => Err(Broken),
+            };
+        }
         let mut on = |page: PageId, f: &mut dyn FnMut(&mut View)| {
             if let Some(v) = self.pages.get_mut(&page) {
                 f(v);
             }
         };
         match message {
-            // For whoever reads the fonts.
-            ToPage::Begin { .. } | ToPage::Face(_) | ToPage::FaceBytes { .. } => {
-                return Err(Broken);
-            }
-            ToPage::Open { page, opening } => {
-                let view = View::new(page, opening, primary);
-                if self.pages.insert(page, view).is_some() {
-                    return Err(Broken);
-                }
-            }
+            // The first two have been seen to. The others are for whoever reads the fonts.
+            ToPage::Begin { .. }
+            | ToPage::Open { .. }
+            | ToPage::Face(_)
+            | ToPage::FaceBytes { .. } => return Err(Broken),
             ToPage::Body { page, bytes, last } => {
                 on(page, &mut |v| v.body(bytes.as_slice(), last));
             }
@@ -78,6 +125,15 @@ impl Host {
                 let fragment = fragment.as_ref().map(|f| f.as_str().to_string());
                 v.place(scrolled.clone(), fragment);
             }),
+            ToPage::Travel {
+                page,
+                address,
+                mark,
+            } => on(page, &mut |v| v.travel(address.as_str().to_owned(), mark)),
+            ToPage::Cookies { page, cookies } => {
+                on(page, &mut |v| v.set_cookies(cookies.as_str().to_owned()));
+            }
+            ToPage::Sleep { page, asleep } => on(page, &mut |v| v.sleep(asleep)),
             ToPage::Input { page, input } => on(page, &mut |v| v.input(input.clone())),
             ToPage::Find { page, what } => {
                 on(page, &mut |v| v.find(what.as_str().to_string()));
@@ -88,7 +144,7 @@ impl Host {
                 self.pages.remove(&page);
             }
             ToPage::Tick(n) => {
-                self.settle(out);
+                self.settle(true, out);
                 out.push(FromPage::Tock(n));
             }
         }
@@ -106,12 +162,12 @@ impl Host {
         for v in self.pages.values_mut() {
             v.on_time();
         }
-        self.settle(out);
+        self.settle(false, out);
     }
 
-    fn settle(&mut self, out: &mut Vec<FromPage>) {
+    fn settle(&mut self, at_once: bool, out: &mut Vec<FromPage>) {
         for v in self.pages.values_mut() {
-            v.settle(out);
+            v.settle(at_once, out);
         }
     }
 }
@@ -146,6 +202,11 @@ impl Local {
     #[must_use]
     pub fn count(&self) -> usize {
         self.0.borrow().host.pages.len()
+    }
+
+    /// Have something said as a page's process might that a site has taken over.
+    pub fn pretend(&self, message: FromPage) {
+        self.0.borrow_mut().out.push(message);
     }
 
     fn say(&self, message: ToPage) {

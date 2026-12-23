@@ -332,6 +332,10 @@ pub enum Ask {
         address: String,
         ordered: bool,
     },
+    /// A picture has another address, wherever it is.
+    Picture {
+        node: NodeId,
+    },
     /// Go to an address, in place of this one in the history or after it.
     Go {
         address: String,
@@ -346,6 +350,8 @@ pub enum Ask {
         address: String,
         replace: bool,
         old: Option<String>,
+        /// What [`crate::Host::travel`] knows it by.
+        mark: u32,
     },
     /// Fire a plain event.
     Fire {
@@ -396,6 +402,8 @@ pub(crate) struct Page {
     pub charset: &'static str,
     pub quirks: bool,
     pub ready: host::DocumentReadyState,
+    /// Somebody can see it.
+    pub seen: bool,
     pub script: Option<NodeId>,
     /// What `document.write` wrote and nobody has read yet.
     pub written: String,
@@ -406,6 +414,8 @@ pub(crate) struct Page {
     pub window_name: String,
     pub history_state: rt::ScriptValue,
     pub history_length: u32,
+    /// The states of the places in the history that are this page, by their marks.
+    pub states: Vec<rt::ScriptValue>,
     /// Documents that are not the page's own, and whether each is HTML.
     pub others: HashMap<NodeId, bool>,
     pub observers: observe::Observers,
@@ -457,6 +467,7 @@ impl Page {
             charset: o.charset,
             quirks: o.quirks,
             ready: host::DocumentReadyState::Loading,
+            seen: true,
             script: None,
             written: String::new(),
             reading: true,
@@ -465,6 +476,7 @@ impl Page {
             window_name: String::new(),
             history_state: rt::ScriptValue::Null,
             history_length: 1,
+            states: Vec::new(),
             others: HashMap::new(),
             observers: observe::Observers::default(),
             frames: Vec::new(),
@@ -641,6 +653,7 @@ impl ScriptHost for Page {
             .iter()
             .for_each(|m| things::value_held(m, held));
         things::value_held(&self.history_state, held);
+        self.states.iter().for_each(|s| things::value_held(s, held));
     }
 
     fn unsettled(&self) -> bool {

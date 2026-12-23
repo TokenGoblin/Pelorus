@@ -6,7 +6,7 @@
 //! context stylo needs before it will read anything, and drives the cascade.
 
 use px_dom::Arena;
-use style::context::QuirksMode;
+pub use style::context::QuirksMode;
 use style::media_queries::MediaType;
 use style::stylist::Stylist;
 
@@ -256,6 +256,12 @@ impl StyleEngine {
                 &self.style_attribute_parser(),
             ),
         )
+    }
+
+    /// Between two styles of a document that this engine makes, forget the rules that only
+    /// earlier ones went by.
+    pub fn tidy(&self) {
+        self.stylist.rule_tree().maybe_gc();
     }
 
     /// The stylist, for callers that need to resolve style themselves.
@@ -517,7 +523,13 @@ impl StyleEngine {
 /// exists rather than leaving callers to map it themselves.
 #[must_use]
 pub fn quirks_mode_of(dom: &px_dom::Dom) -> QuirksMode {
-    match dom.quirks_mode {
+    quirks_mode_from(dom.quirks_mode)
+}
+
+/// As [`quirks_mode_of`], for a document that is still being read.
+#[must_use]
+pub fn quirks_mode_from(mode: html5ever::interface::QuirksMode) -> QuirksMode {
+    match mode {
         html5ever::interface::QuirksMode::Quirks => QuirksMode::Quirks,
         html5ever::interface::QuirksMode::LimitedQuirks => QuirksMode::LimitedQuirks,
         html5ever::interface::QuirksMode::NoQuirks => QuirksMode::NoQuirks,

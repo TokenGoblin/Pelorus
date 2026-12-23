@@ -342,6 +342,12 @@ impl Life {
             others: true,
             generics,
             command: cfg!(target_os = "macos"),
+            seed: crate::fresh_seed(),
+            now_ms: std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .ok()
+                .and_then(|d| i64::try_from(d.as_millis()).ok())
+                .unwrap_or(0),
         };
         if channel.send(&begin).is_err() {
             return Lost::Ended;

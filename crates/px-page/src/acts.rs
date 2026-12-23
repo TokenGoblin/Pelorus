@@ -1,0 +1,576 @@
+//! What the reader does, as the page's scripts are told of it, and what the scripts want
+//! done.
+//!
+//! Every act is told first and done after, unless a script answered for it
+//! (`preventDefault`). What a click does is done here ([`View::activate`]) wherever the
+//! click came from: the pointer, a key, or a script.
+
+use std::time::{Duration, Instant};
+
+use px_css::controls::Focus;
+use px_dom::form::Kind;
+use px_dom::{Node, NodeId};
+use px_ipc::page::{FromPage, Input, Key, Mods, Pointer, UrlText};
+use px_layout::scroll::Positions;
+use px_script::{Ask, Fired, Member, Target};
+use px_websec::reference::percent_decode;
+
+use crate::forms::News;
+use crate::live::P;
+use crate::view::View;
+
+/// Two presses this close in time and place are one that counts double.
+const DOUBLE: Duration = Duration::from_millis(500);
+const NEAR: i32 = 3;
+/// How often in a row scripts are heard before everything else has its turn.
+const PATIENCE: usize = 64;
+
+/// What the scripts of a page have been told.
+#[derive(Default)]
+pub(crate) struct Acts {
+    /// The element under the pointer.
+    over: Option<NodeId>,
+    /// The one it was pressed on.
+    down: Option<NodeId>,
+    /// The last press, and how many in a row.
+    last: Option<(P, Instant, u32)>,
+    /// A script answered for the last key, so the text that comes of it goes nowhere.
+    quiet: bool,
+    scroll: Positions,
+}
+
+impl Acts {
+    /// Whether a script has already answered for this.
+    pub fn keeps(&self, input: &Input) -> bool {
+        self.quiet && matches!(input, Input::Text(_))
+    }
+}
+
+/// Unmodified, bubbling, and not to be stopped.
+fn told(interface: &'static str, kind: &str) -> Fired {
+    Fired {
+        interface,
+        bubbles: true,
+        ..Fired::plain(kind)
+    }
+}
+
+fn with_mods(e: Fired, m: Mods) -> Fired {
+    e.with("ctrlKey", Member::Flag(m.ctrl))
+        .with("shiftKey", Member::Flag(m.shift))
+        .with("altKey", Member::Flag(m.alt))
+        .with("metaKey", Member::Flag(m.meta))
+}
+
+/// What a key is called: `key`, `code` and the number old pages go by.
+fn names_of(key: Key) -> (String, String, u32) {
+    let named = |n: &str, code: u32| (n.to_owned(), n.to_owned(), code);
+    match key {
+        Key::Char(c) => {
+            let up = c.to_ascii_uppercase();
+            let (code, number) = match up {
+                'A'..='Z' => (format!("Key{up}"), u32::from(up)),
+                '0'..='9' => (format!("Digit{up}"), u32::from(up)),
+                ' ' => ("Space".to_owned(), 32),
+                ';' | ':' => ("Semicolon".to_owned(), 186),
+                '=' | '+' => ("Equal".to_owned(), 187),
+                ',' | '<' => ("Comma".to_owned(), 188),
+                '-' | '_' => ("Minus".to_owned(), 189),
+                '.' | '>' => ("Period".to_owned(), 190),
+                '/' | '?' => ("Slash".to_owned(), 191),
+                '`' | '~' => ("Backquote".to_owned(), 192),
+                '[' | '{' => ("BracketLeft".to_owned(), 219),
+                '\\' | '|' => ("Backslash".to_owned(), 220),
+                ']' | '}' => ("BracketRight".to_owned(), 221),
+                '\'' | '"' => ("Quote".to_owned(), 222),
+                _ => (String::new(), 0),
+            };
+            (c.to_string(), code, number)
+        }
+        Key::Enter => named("Enter", 13),
+        Key::Escape => named("Escape", 27),
+        Key::Backspace => named("Backspace", 8),
+        Key::Delete => named("Delete", 46),
+        Key::Tab => named("Tab", 9),
+        Key::Left => named("ArrowLeft", 37),
+        Key::Right => named("ArrowRight", 39),
+        Key::Up => named("ArrowUp", 38),
+        Key::Down => named("ArrowDown", 40),
+        Key::Home => named("Home", 36),
+        Key::End => named("End", 35),
+        Key::PageUp => named("PageUp", 33),
+        Key::PageDown => named("PageDown", 34),
+        Key::F(n) => named(&format!("F{n}"), 111 + u32::from(n)),
+    }
+}
+
+impl View {
+    // -- what the scripts want done -------------------------------------------------
+
+    /// Do what the scripts asked for, and what that leads to.
+    pub(crate) fn obey(&mut self) {
+        // Not again from within: whoever is at it goes on until there is nothing left.
+        if std::mem::replace(&mut self.obeying, true) {
+            return;
+        }
+        for _ in 0..PATIENCE {
+            self.live.tell_cookies(self.id, &mut self.out);
+            self.tell_focus();
+            let asks = self.scripts.as_mut().map(|s| s.host_mut().take_asks());
+            let asks = asks.unwrap_or_default();
+            if asks.is_empty() {
+                break;
+            }
+            for ask in asks {
+                self.do_what(ask);
+            }
+        }
+        self.obeying = false;
+    }
+
+    fn do_what(&mut self, ask: Ask) {
+        let page = self.id;
+        let to = |address: String| UrlText::new(address).ok();
+        match ask {
+            Ask::Script {
+                node,
+                address,
+                ordered,
+            } => self.loading(|l, cx| l.add_script(node, &address, ordered, cx)),
+            Ask::Picture { node } => self.loading(|l, cx| l.picture_changed(node, cx)),
+            Ask::Go { address, replace } => {
+                if let Some(address) = to(address) {
+                    self.out.push(FromPage::Go {
+                        page,
+                        address,
+                        replace,
+                    });
+                }
+            }
+            Ask::Reload => self.out.push(FromPage::Reload { page }),
+            Ask::Travel(by) => self.out.push(FromPage::Travel { page, by }),
+            Ask::Moved {
+                address,
+                replace,
+                old,
+                mark,
+            } => {
+                self.load.address.clone_from(&address);
+                self.mark = Some(mark);
+                let Some(whole) = to(address.clone()) else {
+                    return;
+                };
+                self.out.push(FromPage::Moved {
+                    page,
+                    address: whole,
+                    replace,
+                    mark,
+                });
+                if let Some(old) = old {
+                    let fragment = address.split_once('#').map(|(_, f)| f.to_owned());
+                    self.live.seek = Some(fragment.unwrap_or_default());
+                    self.live.dirty = true;
+                    self.with_scripts(|h| h.hash_changed(&old, &address));
+                }
+            }
+            Ask::Fire { node, event } => {
+                self.with_scripts(|h| h.fire(Target::Node(node), &Fired::plain(event)));
+            }
+            Ask::Message => {
+                self.with_scripts(px_script::Host::message);
+            }
+            Ask::Rewrite => {
+                let text = self.scripts.as_mut().map(|s| s.host_mut().take_written());
+                self.scripts = None;
+                self.loading(|l, cx| l.begin_again(text.unwrap_or_default(), cx));
+            }
+            Ask::Submit { form, by } => {
+                self.live.controls();
+                let filling = self.live.filling.as_ref();
+                let s = filling.and_then(|f| f.sending(form, by, (0, 0)));
+                if let Some(s) = s {
+                    self.send(s);
+                }
+            }
+            Ask::Activate { node } => self.activate(node, None),
+        }
+    }
+
+    // -- what a click does --------------------------------------------------------
+
+    /// Have something clicked by a key, or because its label was.
+    pub(crate) fn click_on(&mut self, node: NodeId) {
+        let event = Fired::of("PointerEvent", "click");
+        if let Some(Some(does)) = self.with_scripts(|h| h.click(node, &event)) {
+            self.activate(does, None);
+        }
+    }
+
+    /// Do what an element does when it is clicked: at a point of the page area, or by
+    /// other means.
+    pub(crate) fn activate(&mut self, node: NodeId, point: Option<P>) {
+        let Some(doc) = &self.live.doc else { return };
+        let (href, label) = {
+            let arena = doc.arena.borrow();
+            let Some(n) = arena.get(node) else { return };
+            let link = n.is_html("a") || n.is_html("area");
+            let href = n.attribute("href").filter(|_| link).map(str::to_owned);
+            (href, n.is_html("label"))
+        };
+        if let Some(href) = href {
+            self.follow(href);
+            return;
+        }
+        let known = self.live.controls().map(|f| f.forms());
+        if label {
+            let control = known.and_then(|f| f.touched_by(node));
+            if let Some(control) = control {
+                if point.is_some() {
+                    self.fill_in(|f, _| f.focus_labelled(control));
+                }
+                self.click_on(control);
+            }
+            return;
+        }
+        let control = known.and_then(|f| f.get(node));
+        let control = control.map(|c| (c.kind, c.form, c.disabled));
+        match control {
+            Some((_, _, true)) => {}
+            Some((Kind::Submit | Kind::Image, Some(form), _)) => {
+                let at = self.within(node, point);
+                self.submit(form, Some(node), at);
+            }
+            Some((Kind::Reset, Some(form), _)) => {
+                let event = Fired::of("Event", "reset");
+                let goes = self.with_scripts(|h| h.fire(Target::Node(form), &event));
+                if goes != Some(false) {
+                    self.fill_in(|f, at| f.act(node, at));
+                }
+            }
+            _ => {
+                self.fill_in(|f, at| f.act(node, at));
+            }
+        }
+    }
+
+    /// A point of the page area from the corner of what is in a control.
+    fn within(&mut self, node: NodeId, point: Option<P>) -> P {
+        let slot = point.zip(self.fill(|_, at| at.slot(node)).flatten());
+        slot.map_or((0, 0), |(p, s)| {
+            (
+                p.0 - s.content.x.to_nearest_px(),
+                p.1 - s.content.y.to_nearest_px(),
+            )
+        })
+    }
+
+    /// Send a form as the reader does: when it can go as it is filled in, and the page
+    /// lets it.
+    pub(crate) fn submit(&mut self, form: NodeId, by: Option<NodeId>, at: P) {
+        self.live.controls();
+        let ready = self
+            .live
+            .filling
+            .as_mut()
+            .is_none_or(|f| f.is_ready(form, by));
+        if !ready {
+            self.live.restyle();
+            return;
+        }
+        if self.with_scripts(|h| h.may_submit(form, by)) == Some(false) {
+            return;
+        }
+        self.live.controls();
+        let filling = self.live.filling.as_ref();
+        if let Some(s) = filling.and_then(|f| f.sending(form, by, at)) {
+            self.send(s);
+        }
+    }
+
+    /// Run what a `javascript:` address says.
+    pub(crate) fn run_address(&mut self, href: &str) {
+        let text = href.split_once(':').map_or("", |(_, t)| t);
+        let text = percent_decode(text).unwrap_or_else(|| text.to_owned());
+        if self.live.res.rules.allows_address(&text) {
+            self.with_scripts(|h| h.eval(&text));
+        }
+    }
+
+    // -- what the reader does -------------------------------------------------------
+
+    /// Tell the page that the keyboard is at something else now.
+    fn tell_focus(&mut self) {
+        let now = self.live.filling.as_ref().and_then(|f| f.focus());
+        let now = now.map(|f: Focus| f.node);
+        let before = std::mem::replace(&mut self.live.told_focus, now);
+        if before != now {
+            self.with_scripts(|h| h.focus_moved(before, now));
+        }
+    }
+
+    /// Tell the page what the reader has done to its controls and sections.
+    pub(crate) fn tell_of_changes(&mut self) {
+        let news = self.live.filling.as_mut().map(|f| f.take_news());
+        let folded = std::mem::take(&mut self.live.folded);
+        if self.scripts.is_none() {
+            return;
+        }
+        for n in news.unwrap_or_default() {
+            let (node, event) = match n {
+                News::Input(n) => (n, told("InputEvent", "input")),
+                News::Change(n) => (n, told("Event", "change")),
+            };
+            self.with_scripts(|h| h.fire(Target::Node(node), &event));
+        }
+        for node in folded {
+            self.with_scripts(|h| {
+                h.changed();
+                h.fire(Target::Node(node), &Fired::plain("toggle"))
+            });
+        }
+        self.tell_focus();
+    }
+
+    pub(crate) fn tell_of_scrolling(&mut self) {
+        if self.scripts.is_none() || self.acts.scroll == self.live.scroll {
+            return;
+        }
+        let old = std::mem::replace(&mut self.acts.scroll, self.live.scroll.clone());
+        let new = &self.live.scroll;
+        let moved: Vec<NodeId> = new
+            .boxes
+            .iter()
+            .filter(|(n, at)| old.boxes.get(n).copied().unwrap_or_default() != **at)
+            .map(|(n, _)| *n)
+            .collect();
+        if old.document != new.document {
+            let event = told("Event", "scroll");
+            self.with_scripts(|h| h.fire(Target::Document, &event));
+        }
+        for node in moved {
+            self.with_scripts(|h| h.fire(Target::Node(node), &Fired::plain("scroll")));
+        }
+    }
+
+    /// The element of the document that the pointer is on.
+    fn under(&mut self, point: P) -> Option<NodeId> {
+        let (w, h) = self.view();
+        if !(0..w).contains(&point.0) || !(0..h).contains(&point.1) {
+            return None;
+        }
+        // An open menu is over the page.
+        if self.fill(|f, at| f.covers(point, at)) == Some(true) {
+            return None;
+        }
+        self.live.element_at(self.live.node_at(point)?)
+    }
+
+    fn mouse(&self, e: Fired, (x, y): P, mods: Mods, pressed: bool) -> Fired {
+        let zoom = f64::from(self.live.sight().zoom.max(1)) / 100.0;
+        let (x, y) = (f64::from(x) / zoom, f64::from(y) / zoom);
+        let mut e = with_mods(e, mods)
+            .with("composed", Member::Flag(true))
+            .with("clientX", Member::Number(x))
+            .with("clientY", Member::Number(y))
+            // Where the window is on the screen is nobody's business.
+            .with("screenX", Member::Number(x))
+            .with("screenY", Member::Number(y))
+            .with("buttons", Member::Number(f64::from(u8::from(pressed))));
+        if e.interface == "PointerEvent" {
+            e = e
+                .with("pointerId", Member::Number(1.0))
+                .with("pointerType", Member::Text("mouse".to_owned()))
+                .with("isPrimary", Member::Flag(true));
+        }
+        e
+    }
+
+    /// Tell the page of the pointer. Returns whether it leaves what comes of it to us.
+    pub(crate) fn tell_pointer(&mut self, kind: Pointer, point: P, mods: Mods) -> bool {
+        if self.scripts.is_none() {
+            return true;
+        }
+        let now = match kind {
+            Pointer::Leave => None,
+            _ => self.under(point),
+        };
+        self.tell_over(now, point, mods);
+        let what = match kind {
+            Pointer::Move => "move",
+            Pointer::Down => "down",
+            Pointer::Up => "up",
+            Pointer::Leave => return true,
+        };
+        let pressed = kind == Pointer::Down || kind == Pointer::Move && self.acts.down.is_some();
+        let mut times = 0;
+        if kind == Pointer::Down {
+            self.acts.down = now;
+            let near = |a: P| (a.0 - point.0).abs() <= NEAR && (a.1 - point.1).abs() <= NEAR;
+            times = match self.acts.last {
+                Some((at, when, n)) if near(at) && when.elapsed() <= DOUBLE => n + 1,
+                _ => 1,
+            };
+            self.acts.last = Some((point, Instant::now(), times));
+        }
+        let Some(node) = now else { return true };
+        let mut left = true;
+        for interface in ["PointerEvent", "MouseEvent"] {
+            let name = if interface == "PointerEvent" {
+                "pointer"
+            } else {
+                "mouse"
+            };
+            let e = Fired::of(interface, &format!("{name}{what}"));
+            let e = self.mouse(e, point, mods, pressed);
+            let e = e.with("detail", Member::Number(f64::from(times)));
+            // Only the mouse event's answer counts.
+            left = self.with_scripts(|h| h.fire(Target::Node(node), &e)) != Some(false);
+        }
+        left || kind != Pointer::Down
+    }
+
+    /// The pointer is over another element, or none.
+    fn tell_over(&mut self, now: Option<NodeId>, point: P, mods: Mods) {
+        let before = self.acts.over;
+        if before == now {
+            return;
+        }
+        self.acts.over = now;
+        let chain = |n: Option<NodeId>| -> Vec<NodeId> {
+            let (Some(n), Some(doc)) = (n, &self.live.doc) else {
+                return Vec::new();
+            };
+            let arena = doc.arena.borrow();
+            let all = std::iter::once(n).chain(arena.ancestors(n));
+            all.filter(|n| arena.get(*n).is_some_and(Node::is_element))
+                .collect()
+        };
+        let (old, new) = (chain(before), chain(now));
+        let gone: Vec<NodeId> = old.iter().filter(|n| !new.contains(n)).copied().collect();
+        let come: Vec<NodeId> = new
+            .iter()
+            .rev()
+            .filter(|n| !old.contains(n))
+            .copied()
+            .collect();
+        let related = |n: Option<NodeId>| n.map_or(Member::Nothing, Member::Node);
+        let pressed = self.acts.down.is_some();
+        for (interface, name) in [("PointerEvent", "pointer"), ("MouseEvent", "mouse")] {
+            let mut all: Vec<(NodeId, Fired)> = Vec::new();
+            let bubbling = |what: &str| Fired::of(interface, &format!("{name}{what}"));
+            let single = |what: &str| Fired {
+                interface,
+                ..Fired::plain(&format!("{name}{what}"))
+            };
+            all.extend(before.map(|n| (n, bubbling("out").with("relatedTarget", related(now)))));
+            for n in &gone {
+                all.push((*n, single("leave").with("relatedTarget", related(now))));
+            }
+            all.extend(now.map(|n| (n, bubbling("over").with("relatedTarget", related(before)))));
+            for n in &come {
+                all.push((*n, single("enter").with("relatedTarget", related(before))));
+            }
+            for (node, e) in all {
+                let e = self.mouse(e, point, mods, pressed);
+                self.with_scripts(|h| h.fire(Target::Node(node), &e));
+            }
+        }
+    }
+
+    /// The pointer was let go of: that is a click on whatever it was pressed and let go
+    /// on.
+    pub(crate) fn tell_click(&mut self, point: P, mods: Mods, dragged: bool) {
+        let Some(down) = self.acts.down.take().filter(|_| !dragged) else {
+            return;
+        };
+        let up = self.under(point);
+        let on = up.and_then(|up| {
+            let arena = self.live.doc.as_ref()?.arena.borrow();
+            let around = |n: NodeId| std::iter::once(n).chain(arena.ancestors(n));
+            let mut over = around(up);
+            over.find(|n| {
+                around(down).any(|d| d == *n) && arena.get(*n).is_some_and(Node::is_element)
+            })
+        });
+        let Some(node) = on else { return };
+        let times = self.acts.last.map_or(1, |(_, _, n)| n);
+        let event = |kind: &str| {
+            let e = Fired::of("PointerEvent", kind);
+            self.mouse(e, point, mods, false)
+                .with("detail", Member::Number(f64::from(times)))
+        };
+        let (click, twice) = (event("click"), event("dblclick"));
+        if let Some(Some(does)) = self.with_scripts(|h| h.click(node, &click)) {
+            self.activate(does, Some(point));
+        }
+        if times == 2 {
+            let twice = Fired {
+                interface: "MouseEvent",
+                ..twice
+            };
+            self.with_scripts(|h| h.fire(Target::Node(node), &twice));
+        }
+    }
+
+    /// Tell the page of the wheel. Returns whether it leaves the scrolling to us.
+    pub(crate) fn tell_wheel(&mut self, point: P, by: P, mods: Mods) -> bool {
+        if self.scripts.is_none() {
+            return true;
+        }
+        let Some(node) = self.under(point) else {
+            return true;
+        };
+        let e = Fired::of("WheelEvent", "wheel");
+        let e = self
+            .mouse(e, point, mods, false)
+            .with("deltaX", Member::Number(f64::from(by.0)))
+            .with("deltaY", Member::Number(f64::from(by.1)));
+        self.with_scripts(|h| h.fire(Target::Node(node), &e)) != Some(false)
+    }
+
+    /// What has the keyboard, for its events.
+    fn keyed(&self) -> Option<NodeId> {
+        let focus = self.live.filling.as_ref().and_then(|f| f.focus());
+        let arena = self.live.doc.as_ref()?.arena.borrow();
+        let focus = focus.map(|f| f.node).filter(|n| arena.contains(*n));
+        focus.or_else(|| {
+            let mut all = arena.descendants(arena.document());
+            all.find(|n| arena.get(*n).is_some_and(|n| n.is_html("body")))
+        })
+    }
+
+    /// Tell the page of a key. Returns whether it leaves what that does to us.
+    pub(crate) fn tell_key(&mut self, kind: &str, key: Key, mods: Mods) -> bool {
+        self.acts.quiet = false;
+        let Some(node) = self.keyed().filter(|_| self.scripts.is_some()) else {
+            return true;
+        };
+        let (name, code, number) = names_of(key);
+        let event = |kind: &str, char_code: u32| {
+            with_mods(Fired::of("KeyboardEvent", kind), mods)
+                .with("composed", Member::Flag(true))
+                .with("key", Member::Text(name.clone()))
+                .with("code", Member::Text(code.clone()))
+                .with("charCode", Member::Number(f64::from(char_code)))
+                .with(
+                    "keyCode",
+                    Member::Number(f64::from(if char_code == 0 { number } else { char_code })),
+                )
+        };
+        let e = event(kind, 0);
+        let mut left = self.with_scripts(|h| h.fire(Target::Node(node), &e)) != Some(false);
+        if kind == "keydown" {
+            let types = match key {
+                Key::Char(c) if !(mods.ctrl || mods.alt || mods.meta) => Some(u32::from(c)),
+                Key::Enter => Some(13),
+                _ => None,
+            };
+            if let Some(c) = types.filter(|_| left) {
+                let e = event("keypress", c);
+                left = self.with_scripts(|h| h.fire(Target::Node(node), &e)) != Some(false);
+            }
+            self.acts.quiet = !left;
+        }
+        left
+    }
+}

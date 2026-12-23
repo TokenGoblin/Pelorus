@@ -93,6 +93,8 @@ pub enum Rejected {
     /// The same rule from the other side (RFC 6265bis 5.7, "leave Secure cookies
     /// alone"): the attacker does not need the flag to be believed.
     ShadowsSecure,
+    /// A script set one that scripts are not to see, or that is there already.
+    HttpOnly,
 }
 
 impl std::fmt::Display for Rejected {
@@ -110,6 +112,7 @@ impl std::fmt::Display for Rejected {
             Self::JarFull => write!(f, "this partition already holds the maximum cookies"),
             Self::InsecureOrigin => write!(f, "a Secure cookie cannot be set over plaintext"),
             Self::ShadowsSecure => write!(f, "plaintext cannot replace a Secure cookie"),
+            Self::HttpOnly => write!(f, "a script cannot set or replace an HttpOnly cookie"),
         }
     }
 }
@@ -131,8 +134,7 @@ pub struct Cookie {
     pub path: String,
     /// Sent only over TLS.
     pub secure: bool,
-    /// Not readable from script. Stored so a later phase can honour it; this
-    /// crate has no script to hide it from yet.
+    /// Not readable from script ([`Jar::for_script`]).
     pub http_only: bool,
     /// Cross-site sending rule.
     pub same_site: SameSite,
@@ -301,6 +303,41 @@ impl Jar {
         // keep insertion (creation) order.
         matching.sort_by_key(|cookie| std::cmp::Reverse(cookie.path.len()));
         matching
+    }
+
+    /// The cookies of `key`'s origin that a script of a page at `path` may see
+    /// (`document.cookie`): `name=value` with `; ` between.
+    #[must_use]
+    pub fn for_script(&self, key: &PartitionKey, path: &str) -> String {
+        self.cookies_for(key, path, Asker::SameSite)
+            .into_iter()
+            .filter(|c| !c.http_only)
+            .map(|c| format!("{}={}", c.name, c.value))
+            .collect::<Vec<_>>()
+            .join("; ")
+    }
+
+    /// Store a cookie that a script of `key`'s origin set (RFC 6265bis 5.7, a "non-HTTP"
+    /// API): it cannot make one that scripts do not see, nor touch one.
+    pub fn store_from_script(
+        &mut self,
+        psl: &PublicSuffixList,
+        key: &PartitionKey,
+        text: &str,
+    ) -> Result<(), Rejected> {
+        let cookie = parse(psl, key.origin(), text)?;
+        let shelf = key.top_level_site().to_owned();
+        let shelf = self.shelves.entry(shelf).or_default();
+        let hidden = |c: &Cookie| {
+            c.http_only
+                && c.name == cookie.name
+                && c.domain == cookie.domain
+                && c.path == cookie.path
+        };
+        if cookie.http_only || shelf.iter().any(hidden) {
+            return Err(Rejected::HttpOnly);
+        }
+        admit(shelf, cookie, key.origin().is_secure())
     }
 
     /// Every cookie that `key` shares a shelf with, for whoever keeps them.
