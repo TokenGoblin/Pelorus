@@ -277,7 +277,16 @@ impl Connections {
             }
         }
         let mut conn = self.open(key, spec)?;
-        let (mut response, reusable) = exchange(&mut conn, &request, spec)?;
+        let (mut response, reusable) = match exchange(&mut conn, &request, spec) {
+            // What reads for us ended before the server said a thing, so it was not this
+            // server that ended it: what was read for another page can have. There is
+            // another by now, and it is asked once.
+            Err(FetchError::Reader(_)) if repeatable && !conn.line.answered() => {
+                conn = self.open(key, spec)?;
+                exchange(&mut conn, &request, spec)?
+            }
+            other => other?,
+        };
         response.place = self.place(&conn, key, spec);
         self.put_back(key, conn, reusable);
         Ok(response)
