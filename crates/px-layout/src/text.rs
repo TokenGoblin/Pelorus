@@ -223,7 +223,7 @@ fn stands_for(name: &str) -> Option<GenericFamily> {
 /// What a style asks of whatever font it gets.
 fn want_of(style: &ComputedValues) -> Want {
     use style::values::computed::font::FontStyle as S;
-    let milli = |v: f32| (v * 1000.0).round() as i32;
+    let milli = |v: style::values::CSSFloat| (v * 1000.0).round() as i32;
     let slope = match style.clone_font_style() {
         s if s == S::NORMAL => FaceStyle::Normal,
         s if s == S::ITALIC => FaceStyle::Italic,
@@ -233,7 +233,7 @@ fn want_of(style: &ComputedValues) -> Want {
     let auto =
         style.clone_font_optical_sizing() == style::computed_values::font_optical_sizing::T::Auto;
     Want {
-        stretch: milli(style.clone_font_stretch().to_percentage().0 * 100.0),
+        stretch: milli(style.clone_font_stretch().to_percentage().0) * 100,
         size: auto.then(|| style.clone_font_size().computed_size().px().round() as i32),
         settings: settings
             .0
