@@ -27,6 +27,7 @@ pub mod fetch;
 pub mod hsts;
 pub mod http1;
 pub mod partition;
+pub mod place;
 pub mod pool;
 pub mod psl;
 pub mod redirect;

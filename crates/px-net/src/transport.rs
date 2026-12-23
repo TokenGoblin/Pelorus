@@ -39,6 +39,7 @@ use crate::fetch::{FetchError, RequestSpec, Response, build_request};
 use crate::hsts::PreloadList;
 use crate::http1::{self, Framing, Http1Error, ResponseHead};
 use crate::partition::PartitionKey;
+use crate::place::Place;
 use crate::pool::{ConnectionPool, Protocol};
 use crate::save;
 use crate::tls;
@@ -236,9 +237,14 @@ impl Connections {
             // means the server is closing them, and the new one below is next.
             let kept = self.pool().take(key, Protocol::Http11);
             if let Some(mut conn) = kept {
+                // Another page of the site may have been nearer than this one.
+                if self.place(&conn, key, spec) > spec.nearest {
+                    return Err(FetchError::TooNear);
+                }
                 let mut answered = false;
                 match exchange(&mut conn, &request, spec, &mut answered) {
-                    Ok((response, reusable)) => {
+                    Ok((mut response, reusable)) => {
+                        response.place = self.place(&conn, key, spec);
                         self.put_back(key, conn, reusable);
                         return Ok(response);
                     }
@@ -249,9 +255,29 @@ impl Connections {
             }
         }
         let mut conn = self.open(key, spec)?;
-        let (response, reusable) = exchange(&mut conn, &request, spec, &mut false)?;
+        let (mut response, reusable) = exchange(&mut conn, &request, spec, &mut false)?;
+        response.place = self.place(&conn, key, spec);
         self.put_back(key, conn, reusable);
         Ok(response)
+    }
+
+    /// Where the other end of a connection is; as near as can be if it does not say.
+    #[cfg_attr(
+        not(feature = "testing"),
+        expect(
+            clippy::unused_self,
+            unused_variables,
+            reason = "tests stand in for the internet"
+        )
+    )]
+    fn place(&self, conn: &Conn, key: &PartitionKey, spec: &RequestSpec) -> Place {
+        #[cfg(feature = "testing")]
+        if spec.connect_to.is_some() || crate::testing_proxy::applies_to(key.origin().host()) {
+            return Place::Internet;
+        }
+        conn.socket()
+            .peer_addr()
+            .map_or(Place::Computer, |a| Place::of(a.ip()))
     }
 
     fn put_back(&self, key: &PartitionKey, conn: Conn, reusable: bool) {
@@ -267,11 +293,11 @@ impl Connections {
             Some(addr) => TcpStream::connect(addr).map_err(FetchError::Connect)?,
             None => match crate::testing_proxy::connect(origin.host(), origin.port()) {
                 Some(tunnel) => tunnel.map_err(FetchError::Connect)?,
-                None => dial(origin.host(), origin.port(), &spec.cancel)?,
+                None => dial(origin.host(), origin.port(), spec)?,
             },
         };
         #[cfg(not(feature = "testing"))]
-        let stream = dial(origin.host(), origin.port(), &spec.cancel)?;
+        let stream = dial(origin.host(), origin.port(), spec)?;
         stream
             .set_read_timeout(Some(PATIENCE))
             .and_then(|()| stream.set_write_timeout(Some(PATIENCE)))
@@ -327,18 +353,27 @@ impl Connections {
     }
 }
 
-/// Connect to the first address of `host` that answers.
-fn dial(host: &str, port: u16, cancel: &Cancel) -> Result<TcpStream, FetchError> {
+/// Connect to the first address of `host` that answers, of those that are not nearer than
+/// the request may go.
+fn dial(host: &str, port: u16, spec: &RequestSpec) -> Result<TcpStream, FetchError> {
     let addresses = format!("{host}:{port}")
         .to_socket_addrs()
         .map_err(FetchError::Connect)?;
     let mut last = None;
+    let mut near = false;
     for address in addresses {
-        cancel.check()?;
+        spec.cancel.check()?;
+        if Place::of(address.ip()) > spec.nearest {
+            near = true;
+            continue;
+        }
         match TcpStream::connect_timeout(&address, CONNECT_PATIENCE) {
             Ok(stream) => return Ok(stream),
             Err(e) => last = Some(e),
         }
+    }
+    if near && last.is_none() {
+        return Err(FetchError::TooNear);
     }
     Err(FetchError::Connect(last.unwrap_or_else(|| {
         std::io::Error::new(ErrorKind::NotFound, "the name has no address")
@@ -556,5 +591,14 @@ fn exchange(
         Some(mut sink) => (Vec::new(), incoming.stream(framing, &mut *sink)?),
     };
     let reusable = clean && head.persistent && head.status != 101;
-    Ok((Response { head, body, taken }, reusable))
+    let place = Place::default();
+    Ok((
+        Response {
+            head,
+            body,
+            taken,
+            place,
+        },
+        reusable,
+    ))
 }

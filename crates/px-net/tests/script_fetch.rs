@@ -9,8 +9,9 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use px_net::browse::{
-    Fetched, LoadError, Loader, RedirectMode, Referrer, ScriptFetch, Seen, WebSession,
+    Ask, Fetched, LoadError, Loader, Post, RedirectMode, Referrer, ScriptFetch, Seen, WebSession,
 };
+use px_net::fetch::FetchError;
 use px_net::transport::Cancel;
 use px_websec::cors::{CredentialsMode, Header, RequestMode};
 
@@ -351,4 +352,70 @@ fn one_can_be_given_up_and_the_others_go_on() {
     let other = whole.within().within();
     whole.cancel();
     assert!(other.is_cancelled());
+}
+
+/// A page from the internet does not get to a server on the reader's own computer, by
+/// address, by name or by being sent there; one from the computer does.
+#[test]
+fn a_page_reaches_nothing_nearer_than_where_it_came_from() {
+    let (addr, seen) = serve(ROUTES);
+    let session = WebSession::new().unwrap();
+    let port = addr.port();
+    let near = format!("http://127.0.0.1:{port}/open");
+    // Read from the internet, as far as anybody can tell.
+    let mut loader = session.loader();
+    loader.connect_to(addr);
+    let page = loader.navigate("http://site.test/").unwrap();
+    // From here on with real connections.
+    loader.connect_to(None);
+    let refused = |r: Result<Fetched, LoadError>| {
+        assert!(
+            matches!(&r, Err(LoadError::Network(FetchError::TooNear))),
+            "{r:?}"
+        );
+    };
+    let before = seen.lock().unwrap().len();
+    refused(loader.fetch(&ask(&near), &Cancel::default()));
+    refused(loader.fetch(
+        &ask(&format!("http://localhost:{port}/open")),
+        &Cancel::default(),
+    ));
+    refused(loader.fetch(
+        &ScriptFetch {
+            mode: RequestMode::NoCors,
+            ..ask(&near)
+        },
+        &Cancel::default(),
+    ));
+    assert!(loader.image(&near).is_err());
+    // A form tells it something, and a link does not.
+    let sent = loader.navigate_to(&Ask {
+        post: Some(Arc::new(Post {
+            content_type: "text/plain".into(),
+            body: b"dns=6.6.6.6".to_vec(),
+        })),
+        form: true,
+        from: Some(page.source.clone()),
+        ..Ask::for_url(&near)
+    });
+    assert!(matches!(sent, Err(LoadError::Network(FetchError::TooNear))));
+    assert_eq!(seen.lock().unwrap().len(), before, "nothing was sent");
+    let mut by_link = session.loader();
+    let there = by_link
+        .navigate_to(&Ask {
+            from: Some(page.source.clone()),
+            ..Ask::for_url(&near)
+        })
+        .unwrap();
+    assert_eq!(there.status, 200);
+    // What is there may ask itself, and others that are there.
+    let got = by_link.fetch(&ask(&near), &Cancel::default()).unwrap();
+    assert_eq!(got.seen, Seen::Own);
+    let other = by_link
+        .fetch(
+            &ask(&format!("http://localhost:{port}/open")),
+            &Cancel::default(),
+        )
+        .unwrap();
+    assert_eq!(other.seen, Seen::Shared);
 }
