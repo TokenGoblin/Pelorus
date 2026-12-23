@@ -4,7 +4,7 @@ use crate::value::JsVariant;
 use crate::vm::opcode::{IndexOperand, RegisterOperand};
 use crate::{
     Context, JsNativeError, JsResult,
-    builtins::function::set_function_name,
+    builtins::{array::append_to_dense, function::set_function_name},
     object::{
         JsObject,
         internal_methods::InternalMethodPropertyContext,
@@ -240,6 +240,15 @@ impl SetPropertyByValue {
                 if object_borrowed
                     .properties_mut()
                     .set_dense_property(index.get(), &value)
+                {
+                    return Ok(());
+                }
+                drop(object_borrowed);
+                // One past the last, by itself.
+                let itself = receiver
+                    .as_object()
+                    .is_some_and(|r| JsObject::equals(&r, &object));
+                if itself && append_to_dense(&object, Some(index.get()), &value, context).is_some()
                 {
                     return Ok(());
                 }

@@ -144,3 +144,32 @@ fn functions_and_classes_say_what_they_are() {
     );
     check("String(class{static x=1})", "class{static x=1}");
 }
+
+/// Putting something after the last element of an array is quick, and is still a write to an
+/// element that is not there.
+#[test]
+fn an_array_grows_as_a_write_has_it() {
+    check(
+        "(function(){let a=[],r=[];r.push(a.push(1),a.push(2.5),a.push('x'),a.push());a[4]=1;a[5]=2;r.push(a.length,a.join('-'));return r.join()})()",
+        "1,2,3,3,6,1-2.5-x--1-2",
+    );
+    // Somebody gave a prototype an element.
+    check(
+        "(function(){let r='';Object.defineProperty(Array.prototype,'0',{set(v){r+='set'+v+','},configurable:true});let a=[];a[0]=5;r+=a.length+',';let n=a.push(6);r+=n+',';delete Array.prototype[0];return r+(0 in a)})()",
+        "set5,0,set6,1,false",
+    );
+    check(
+        "(function(){let r='';Object.defineProperty(Object.prototype,'1',{value:7,configurable:true});let a=[1];a[1]=5;r+=a.length+',';try{a.push(6)}catch(e){r+=e.name}delete Object.prototype[1];return r})()",
+        "1,TypeError",
+    );
+    // One that may not grow, or whose length stays.
+    check(
+        "(function(){let r=[],a=[1];Object.preventExtensions(a);a[1]=2;r.push(a.length);try{a.push(6)}catch(e){r.push(e.name)}let b=[1];Object.defineProperty(b,'length',{writable:false});b[1]=2;r.push(b.length);try{b.push(6)}catch(e){r.push(e.name)}return r.join()})()",
+        "1,TypeError,1,TypeError",
+    );
+    // Others than the plain ones.
+    check(
+        "(function(){class A extends Array{};let a=new A;a.push(1);a[1]=2;let r=[a.length,a instanceof A];let o={length:2};[].push.call(o,'x');r.push(o[2],o.length);let s=[];s.length=3;s.push(1);r.push(s.length,0 in s);let p=[];Object.setPrototypeOf(p,null);p[0]=1;r.push(p.length);let w=Reflect.set([],0,1,o);r.push(w,o[0]);return r.join()})()",
+        "2,true,x,3,4,false,1,true,1",
+    );
+}
