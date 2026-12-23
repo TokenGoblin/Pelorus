@@ -844,7 +844,7 @@ impl Gen<'_> {
         let this_ty = ty.as_str();
         for c in &i.constructors {
             let name = claims.claim("construct".to_owned());
-            if event_init(self.b, i).is_some() {
+            if event_init(self.b, i).is_some() || i.engine_constructor {
                 self.overload_types(c);
                 continue;
             }

@@ -245,6 +245,13 @@ impl View {
             .unwrap_or_default()
     }
 
+    /// What its scripts wrote to `console`, the last of it.
+    #[must_use]
+    pub fn console(&self) -> Vec<String> {
+        let host = self.scripts.as_ref().map(Scripts::host);
+        host.map(px_script::Host::console).unwrap_or_default()
+    }
+
     /// Where the link leads that the reader sees at a point.
     #[must_use]
     pub fn link_at(&self, point: (i32, i32)) -> Option<String> {

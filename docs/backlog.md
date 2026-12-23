@@ -2006,3 +2006,7 @@ ones that sites miss most first:
   it, and more often while it changes. Waking the window from outside would cost nothing
   while nothing is said; `px-display` has no way to.
 - Windows tells of a key that is let go; neither side tells of modifier keys alone.
+- Streams (`px_script::dom::streams`): the body of an answer is one piece, once all of it is
+  here, and nothing is sent piece by piece. There is no reading into the caller's own buffer
+  (`getReader({mode: 'byob'})`), and a stream cannot be given to another window.
+- `console` has no place to be read in the window. The last 100 lines are kept for tests.

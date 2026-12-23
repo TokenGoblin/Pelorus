@@ -535,3 +535,141 @@ partial interface mixin GlobalEventHandlers {
   attribute EventHandler ontransitionend;
   attribute EventHandler ontransitioncancel;
 };
+
+// Console (https://console.spec.whatwg.org/). There is nowhere to read it yet.
+[Exposed=Window]
+namespace console {
+  [PxEngine] undefined assert(optional boolean condition = false, any... data);
+  undefined clear();
+  [PxEngine] undefined debug(any... data);
+  [PxEngine] undefined error(any... data);
+  [PxEngine] undefined info(any... data);
+  [PxEngine] undefined log(any... data);
+  undefined table(optional any tabularData, optional sequence<DOMString> properties);
+  [PxEngine] undefined trace(any... data);
+  [PxEngine] undefined warn(any... data);
+  undefined dir(optional any item, optional object? options);
+  [PxEngine] undefined dirxml(any... data);
+  undefined count(optional DOMString label = "default");
+  undefined countReset(optional DOMString label = "default");
+  [PxEngine] undefined group(any... data);
+  [PxEngine] undefined groupCollapsed(any... data);
+  undefined groupEnd();
+  undefined time(optional DOMString label = "default");
+  undefined timeLog(optional DOMString label = "default", any... data);
+  undefined timeEnd(optional DOMString label = "default");
+};
+
+// Streams (https://streams.spec.whatwg.org/). A stream of bytes is read as any other: there
+// is no reading into the caller's own buffer.
+[Exposed=Window]
+interface ReadableStream {
+  [PxEngine] constructor(optional any underlyingSource, optional any strategy);
+  [PxEngine] static any from(any asyncIterable);
+  [PxEngine] readonly attribute boolean locked;
+  [PxEngine] any cancel(optional any reason);
+  [PxEngine] any getReader(optional any options);
+  [PxEngine] any pipeThrough(any transform, optional any options);
+  [PxEngine] any pipeTo(any destination, optional any options);
+  [PxEngine] any tee();
+  async_iterable<any>(optional any options);
+};
+
+[Exposed=Window]
+interface ReadableStreamDefaultReader {
+  [PxEngine] constructor(any stream);
+  [PxEngine] readonly attribute any closed;
+  [PxEngine] any cancel(optional any reason);
+  [PxEngine] any read();
+  [PxEngine] undefined releaseLock();
+};
+
+[Exposed=Window]
+interface ReadableStreamDefaultController {
+  [PxEngine] readonly attribute any desiredSize;
+  [PxEngine] undefined close();
+  [PxEngine] undefined enqueue(optional any chunk);
+  [PxEngine] undefined error(optional any e);
+};
+
+[Exposed=Window]
+interface ReadableByteStreamController {
+  [PxEngine] readonly attribute any byobRequest;
+  [PxEngine] readonly attribute any desiredSize;
+  [PxEngine] undefined close();
+  [PxEngine] undefined enqueue(any chunk);
+  [PxEngine] undefined error(optional any e);
+};
+
+[Exposed=Window]
+interface WritableStream {
+  [PxEngine] constructor(optional any underlyingSink, optional any strategy);
+  [PxEngine] readonly attribute boolean locked;
+  [PxEngine] any abort(optional any reason);
+  [PxEngine] any close();
+  [PxEngine] any getWriter();
+};
+
+[Exposed=Window]
+interface WritableStreamDefaultWriter {
+  [PxEngine] constructor(any stream);
+  [PxEngine] readonly attribute any closed;
+  [PxEngine] readonly attribute any desiredSize;
+  [PxEngine] readonly attribute any ready;
+  [PxEngine] any abort(optional any reason);
+  [PxEngine] any close();
+  [PxEngine] undefined releaseLock();
+  [PxEngine] any write(optional any chunk);
+};
+
+[Exposed=Window]
+interface WritableStreamDefaultController {
+  [PxEngine] readonly attribute any signal;
+  [PxEngine] undefined error(optional any e);
+};
+
+[Exposed=Window]
+interface TransformStream {
+  [PxEngine] constructor(optional any transformer, optional any writableStrategy, optional any readableStrategy);
+  [PxEngine] readonly attribute any readable;
+  [PxEngine] readonly attribute any writable;
+};
+
+[Exposed=Window]
+interface TransformStreamDefaultController {
+  [PxEngine] readonly attribute any desiredSize;
+  [PxEngine] undefined enqueue(optional any chunk);
+  [PxEngine] undefined error(optional any reason);
+  [PxEngine] undefined terminate();
+};
+
+dictionary QueuingStrategyInit {
+  required unrestricted double highWaterMark;
+};
+
+[Exposed=Window]
+interface ByteLengthQueuingStrategy {
+  constructor(QueuingStrategyInit init);
+  readonly attribute unrestricted double highWaterMark;
+  [PxEngine] readonly attribute any size;
+};
+
+[Exposed=Window]
+interface CountQueuingStrategy {
+  constructor(QueuingStrategyInit init);
+  readonly attribute unrestricted double highWaterMark;
+  [PxEngine] readonly attribute any size;
+};
+
+interface mixin GenericTransformStream {
+  [PxEngine] readonly attribute any readable;
+  [PxEngine] readonly attribute any writable;
+};
+
+partial interface mixin Body {
+  [PxEngine] readonly attribute any body;
+};
+
+partial interface Blob {
+  [PxEngine] any stream();
+};

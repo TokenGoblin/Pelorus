@@ -272,6 +272,8 @@ pub struct InterfaceBinding {
     pub flags: Flags,
     pub global: Option<Vec<String>>,
     pub constructors: Vec<Overload>,
+    /// `[PxEngine]` on a constructor: making one of them runs script.
+    pub engine_constructor: bool,
     pub constants: Vec<ConstBinding>,
     pub attributes: Vec<AttrBinding>,
     pub operations: Vec<OperationBinding>,
@@ -764,6 +766,7 @@ fn lower_container(
             _ => None,
         },
         constructors: Vec::new(),
+        engine_constructor: false,
         constants: Vec::new(),
         attributes: Vec::new(),
         operations: Vec::new(),
@@ -884,6 +887,7 @@ fn lower_member(
             b.html_constructor = true;
         }
         MemberKind::Constructor { args } => {
+            b.engine_constructor |= find_ext(&m.ext_attrs, "PxEngine").is_some();
             let ctor_ctx = format!("{ctx}, constructor");
             let makes = b.factory_of.clone().unwrap_or_else(|| b.name.clone());
             b.constructors.push(lower_overload(

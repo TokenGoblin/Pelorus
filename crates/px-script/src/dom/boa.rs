@@ -1319,7 +1319,7 @@ fn is_bytes(v: &JsValue, kind: &str) -> bool {
 
 /// A copy of what it holds.
 #[allow(dead_code)]
-fn conv_bytes(ctx: &mut Context, v: &JsValue, kind: &str) -> JsResult<rt::Bytes> {
+pub fn conv_bytes(ctx: &mut Context, v: &JsValue, kind: &str) -> JsResult<rt::Bytes> {
     let Some(o) = v.as_object().filter(|_| is_bytes(v, kind)) else {
         return Err(type_error("not a buffer"));
     };
@@ -1469,6 +1469,18 @@ fn def_array_methods(ctx: &mut Context, target: &JsObject, names: &[&'static str
     Ok(())
 }
 
+/// A value that is found by its name and not when going over them all.
+#[allow(dead_code)]
+fn def_hidden(ctx: &mut Context, target: &JsObject, name: &'static str, v: JsValue) -> JsResult<()> {
+    let own = PropertyDescriptor::builder()
+        .value(v)
+        .writable(true)
+        .enumerable(false)
+        .configurable(true);
+    target.define_property_or_throw(key_named(name), own, ctx)?;
+    Ok(())
+}
+
 #[allow(dead_code)]
 fn def_unscopables(ctx: &mut Context, target: &JsObject, names: &[&'static str]) -> JsResult<()> {
     let list = JsObject::with_null_proto();
@@ -1488,6 +1500,8 @@ fn def_unscopables(ctx: &mut Context, target: &JsObject, names: &[&'static str])
 fn key_named(name: &'static str) -> PropertyKey {
     if name == "@@iterator" {
         JsSymbol::iterator().into()
+    } else if name == "@@asyncIterator" {
+        JsSymbol::async_iterator().into()
     } else {
         JsString::from(name).into()
     }
@@ -1516,7 +1530,7 @@ fn def_method(
         PropertyDescriptor::builder()
             .value(func)
             .writable(true)
-            .enumerable(name != "@@iterator")
+            .enumerable(!name.starts_with("@@"))
             .configurable(true),
         ctx,
     )?;
@@ -1581,10 +1595,12 @@ pub static INTERFACES: &[Interface] = &[
     Interface { name: "AbortController", chain: &["AbortController"] },
     Interface { name: "AbstractRange", chain: &["AbstractRange"] },
     Interface { name: "Blob", chain: &["Blob"] },
+    Interface { name: "ByteLengthQueuingStrategy", chain: &["ByteLengthQueuingStrategy"] },
     Interface { name: "CSS", chain: &["CSS"] },
     Interface { name: "CSSRule", chain: &["CSSRule"] },
     Interface { name: "CSSRuleList", chain: &["CSSRuleList"] },
     Interface { name: "CSSStyleDeclaration", chain: &["CSSStyleDeclaration"] },
+    Interface { name: "CountQueuingStrategy", chain: &["CountQueuingStrategy"] },
     Interface { name: "Crypto", chain: &["Crypto"] },
     Interface { name: "CustomElementRegistry", chain: &["CustomElementRegistry"] },
     Interface { name: "DOMImplementation", chain: &["DOMImplementation"] },
@@ -1619,6 +1635,10 @@ pub static INTERFACES: &[Interface] = &[
     Interface { name: "PerformanceObserver", chain: &["PerformanceObserver"] },
     Interface { name: "PerformanceObserverEntryList", chain: &["PerformanceObserverEntryList"] },
     Interface { name: "PerformanceTiming", chain: &["PerformanceTiming"] },
+    Interface { name: "ReadableByteStreamController", chain: &["ReadableByteStreamController"] },
+    Interface { name: "ReadableStream", chain: &["ReadableStream"] },
+    Interface { name: "ReadableStreamDefaultController", chain: &["ReadableStreamDefaultController"] },
+    Interface { name: "ReadableStreamDefaultReader", chain: &["ReadableStreamDefaultReader"] },
     Interface { name: "Request", chain: &["Request"] },
     Interface { name: "ResizeObserver", chain: &["ResizeObserver"] },
     Interface { name: "ResizeObserverEntry", chain: &["ResizeObserverEntry"] },
@@ -1629,15 +1649,23 @@ pub static INTERFACES: &[Interface] = &[
     Interface { name: "StyleSheet", chain: &["StyleSheet"] },
     Interface { name: "StyleSheetList", chain: &["StyleSheetList"] },
     Interface { name: "TextDecoder", chain: &["TextDecoder"] },
+    Interface { name: "TextDecoderStream", chain: &["TextDecoderStream"] },
     Interface { name: "TextEncoder", chain: &["TextEncoder"] },
+    Interface { name: "TextEncoderStream", chain: &["TextEncoderStream"] },
+    Interface { name: "TransformStream", chain: &["TransformStream"] },
+    Interface { name: "TransformStreamDefaultController", chain: &["TransformStreamDefaultController"] },
     Interface { name: "TreeWalker", chain: &["TreeWalker"] },
     Interface { name: "URL", chain: &["URL"] },
     Interface { name: "URLSearchParams", chain: &["URLSearchParams"] },
     Interface { name: "ValidityState", chain: &["ValidityState"] },
+    Interface { name: "WritableStream", chain: &["WritableStream"] },
+    Interface { name: "WritableStreamDefaultController", chain: &["WritableStreamDefaultController"] },
+    Interface { name: "WritableStreamDefaultWriter", chain: &["WritableStreamDefaultWriter"] },
     Interface { name: "XMLSerializer", chain: &["XMLSerializer"] },
     Interface { name: "XPathEvaluator", chain: &["XPathEvaluator"] },
     Interface { name: "XPathExpression", chain: &["XPathExpression"] },
     Interface { name: "XPathResult", chain: &["XPathResult"] },
+    Interface { name: "console", chain: &["console"] },
     Interface { name: "AbortSignal", chain: &["AbortSignal", "EventTarget"] },
     Interface { name: "AnimationEvent", chain: &["AnimationEvent", "Event"] },
     Interface { name: "BeforeUnloadEvent", chain: &["BeforeUnloadEvent", "Event"] },
@@ -1789,7 +1817,7 @@ pub static UNSUPPORTED: &[&str] = &[
 
 /// Everything the glue needs from the embedder: all the host traits, what
 /// runs script, and the questions a handle cannot answer for itself.
-pub trait ScriptHost: AbortControllerHost + AbstractRangeHost + BlobHost + CSSHost + CSSRuleHost + CSSRuleListHost + CSSStyleDeclarationHost + CryptoHost + CustomElementRegistryHost + DOMImplementationHost + DOMParserHost + DOMRectListHost + DOMRectReadOnlyHost + DOMStringMapHost + DOMTokenListHost + EventHost + EventTargetHost + FontFaceHost + FormDataHost + FramedLocationHost + FramedWindowHost + HTMLCollectionHost + HeadersHost + HistoryHost + IdleDeadlineHost + IntersectionObserverHost + IntersectionObserverEntryHost + LocationHost + MediaListHost + MessageChannelHost + MutationObserverHost + MutationRecordHost + NamedNodeMapHost + NavigatorHost + NodeIteratorHost + NodeListHost + PerformanceEntryHost + PerformanceNavigationHost + PerformanceObserverHost + PerformanceObserverEntryListHost + PerformanceTimingHost + RequestHost + ResizeObserverHost + ResizeObserverEntryHost + ResizeObserverSizeHost + ResponseHost + ScreenHost + StorageHost + StyleSheetHost + StyleSheetListHost + TextDecoderHost + TextEncoderHost + TreeWalkerHost + URLHost + URLSearchParamsHost + ValidityStateHost + XMLSerializerHost + XPathEvaluatorHost + XPathExpressionHost + XPathResultHost + AbortSignalHost + AnimationEventHost + BeforeUnloadEventHost + CSSFontFaceRuleHost + CSSGroupingRuleHost + CSSImportRuleHost + CSSKeyframeRuleHost + CSSKeyframesRuleHost + CSSNamespaceRuleHost + CSSNestedDeclarationsHost + CSSStyleSheetHost + CustomEventHost + DOMRectHost + ErrorEventHost + FileHost + FileReaderHost + FontFaceSetHost + HTMLFormControlsCollectionHost + HTMLOptionsCollectionHost + HashChangeEventHost + MediaQueryListHost + MediaQueryListEventHost + MessageEventHost + MessagePortHost + NodeHost + NodeRangeHost + PageTransitionEventHost + PerformanceHost + PerformanceMarkHost + PerformanceMeasureHost + PerformanceNavigationTimingHost + PopStateEventHost + ProgressEventHost + PromiseRejectionEventHost + RadioNodeListHost + StorageEventHost + SubmitEventHost + TransitionEventHost + UIEventHost + VisualViewportHost + WindowHost + XMLHttpRequestEventTargetHost + AttrHost + CSSConditionRuleHost + CSSLayerBlockRuleHost + CSSStartingStyleRuleHost + CSSStyleRuleHost + CharacterDataHost + CompositionEventHost + DocumentHost + DocumentFragmentHost + DocumentTypeHost + ElementHost + FocusEventHost + InputEventHost + KeyboardEventHost + MouseEventHost + RangeHost + XMLHttpRequestHost + XMLHttpRequestUploadHost + CSSContainerRuleHost + CSSMediaRuleHost + CSSSupportsRuleHost + CommentHost + HTMLElementHost + MathMLElementHost + PointerEventHost + ProcessingInstructionHost + SVGElementHost + ShadowRootHost + TextHost + WheelEventHost + XMLDocumentHost + CDATASectionHost + HTMLAnchorElementHost + HTMLAreaElementHost + HTMLBRElementHost + HTMLBaseElementHost + HTMLBodyElementHost + HTMLButtonElementHost + HTMLCanvasElementHost + HTMLDListElementHost + HTMLDataElementHost + HTMLDataListElementHost + HTMLDetailsElementHost + HTMLDialogElementHost + HTMLDirectoryElementHost + HTMLDivElementHost + HTMLEmbedElementHost + HTMLFieldSetElementHost + HTMLFontElementHost + HTMLFormElementHost + HTMLHRElementHost + HTMLHeadElementHost + HTMLHeadingElementHost + HTMLHtmlElementHost + HTMLIFrameElementHost + HTMLImageElementHost + HTMLInputElementHost + HTMLLIElementHost + HTMLLabelElementHost + HTMLLegendElementHost + HTMLLinkElementHost + HTMLMapElementHost + HTMLMediaElementHost + HTMLMenuElementHost + HTMLMetaElementHost + HTMLMeterElementHost + HTMLModElementHost + HTMLOListElementHost + HTMLObjectElementHost + HTMLOptGroupElementHost + HTMLOptionElementHost + HTMLOutputElementHost + HTMLParagraphElementHost + HTMLParamElementHost + HTMLPictureElementHost + HTMLPreElementHost + HTMLProgressElementHost + HTMLQuoteElementHost + HTMLScriptElementHost + HTMLSelectElementHost + HTMLSlotElementHost + HTMLSourceElementHost + HTMLSpanElementHost + HTMLStyleElementHost + HTMLTableCaptionElementHost + HTMLTableCellElementHost + HTMLTableColElementHost + HTMLTableElementHost + HTMLTableRowElementHost + HTMLTableSectionElementHost + HTMLTemplateElementHost + HTMLTextAreaElementHost + HTMLTimeElementHost + HTMLTitleElementHost + HTMLUListElementHost + HTMLUnknownElementHost + HTMLAudioElementHost + HTMLVideoElementHost + AudioHost + ImageHost + OptionHost + Sized + 'static {
+pub trait ScriptHost: AbortControllerHost + AbstractRangeHost + BlobHost + ByteLengthQueuingStrategyHost + CSSHost + CSSRuleHost + CSSRuleListHost + CSSStyleDeclarationHost + CountQueuingStrategyHost + CryptoHost + CustomElementRegistryHost + DOMImplementationHost + DOMParserHost + DOMRectListHost + DOMRectReadOnlyHost + DOMStringMapHost + DOMTokenListHost + EventHost + EventTargetHost + FontFaceHost + FormDataHost + FramedLocationHost + FramedWindowHost + HTMLCollectionHost + HeadersHost + HistoryHost + IdleDeadlineHost + IntersectionObserverHost + IntersectionObserverEntryHost + LocationHost + MediaListHost + MessageChannelHost + MutationObserverHost + MutationRecordHost + NamedNodeMapHost + NavigatorHost + NodeIteratorHost + NodeListHost + PerformanceEntryHost + PerformanceNavigationHost + PerformanceObserverHost + PerformanceObserverEntryListHost + PerformanceTimingHost + ReadableByteStreamControllerHost + ReadableStreamHost + ReadableStreamDefaultControllerHost + ReadableStreamDefaultReaderHost + RequestHost + ResizeObserverHost + ResizeObserverEntryHost + ResizeObserverSizeHost + ResponseHost + ScreenHost + StorageHost + StyleSheetHost + StyleSheetListHost + TextDecoderHost + TextDecoderStreamHost + TextEncoderHost + TextEncoderStreamHost + TransformStreamHost + TransformStreamDefaultControllerHost + TreeWalkerHost + URLHost + URLSearchParamsHost + ValidityStateHost + WritableStreamHost + WritableStreamDefaultControllerHost + WritableStreamDefaultWriterHost + XMLSerializerHost + XPathEvaluatorHost + XPathExpressionHost + XPathResultHost + ConsoleHost + AbortSignalHost + AnimationEventHost + BeforeUnloadEventHost + CSSFontFaceRuleHost + CSSGroupingRuleHost + CSSImportRuleHost + CSSKeyframeRuleHost + CSSKeyframesRuleHost + CSSNamespaceRuleHost + CSSNestedDeclarationsHost + CSSStyleSheetHost + CustomEventHost + DOMRectHost + ErrorEventHost + FileHost + FileReaderHost + FontFaceSetHost + HTMLFormControlsCollectionHost + HTMLOptionsCollectionHost + HashChangeEventHost + MediaQueryListHost + MediaQueryListEventHost + MessageEventHost + MessagePortHost + NodeHost + NodeRangeHost + PageTransitionEventHost + PerformanceHost + PerformanceMarkHost + PerformanceMeasureHost + PerformanceNavigationTimingHost + PopStateEventHost + ProgressEventHost + PromiseRejectionEventHost + RadioNodeListHost + StorageEventHost + SubmitEventHost + TransitionEventHost + UIEventHost + VisualViewportHost + WindowHost + XMLHttpRequestEventTargetHost + AttrHost + CSSConditionRuleHost + CSSLayerBlockRuleHost + CSSStartingStyleRuleHost + CSSStyleRuleHost + CharacterDataHost + CompositionEventHost + DocumentHost + DocumentFragmentHost + DocumentTypeHost + ElementHost + FocusEventHost + InputEventHost + KeyboardEventHost + MouseEventHost + RangeHost + XMLHttpRequestHost + XMLHttpRequestUploadHost + CSSContainerRuleHost + CSSMediaRuleHost + CSSSupportsRuleHost + CommentHost + HTMLElementHost + MathMLElementHost + PointerEventHost + ProcessingInstructionHost + SVGElementHost + ShadowRootHost + TextHost + WheelEventHost + XMLDocumentHost + CDATASectionHost + HTMLAnchorElementHost + HTMLAreaElementHost + HTMLBRElementHost + HTMLBaseElementHost + HTMLBodyElementHost + HTMLButtonElementHost + HTMLCanvasElementHost + HTMLDListElementHost + HTMLDataElementHost + HTMLDataListElementHost + HTMLDetailsElementHost + HTMLDialogElementHost + HTMLDirectoryElementHost + HTMLDivElementHost + HTMLEmbedElementHost + HTMLFieldSetElementHost + HTMLFontElementHost + HTMLFormElementHost + HTMLHRElementHost + HTMLHeadElementHost + HTMLHeadingElementHost + HTMLHtmlElementHost + HTMLIFrameElementHost + HTMLImageElementHost + HTMLInputElementHost + HTMLLIElementHost + HTMLLabelElementHost + HTMLLegendElementHost + HTMLLinkElementHost + HTMLMapElementHost + HTMLMediaElementHost + HTMLMenuElementHost + HTMLMetaElementHost + HTMLMeterElementHost + HTMLModElementHost + HTMLOListElementHost + HTMLObjectElementHost + HTMLOptGroupElementHost + HTMLOptionElementHost + HTMLOutputElementHost + HTMLParagraphElementHost + HTMLParamElementHost + HTMLPictureElementHost + HTMLPreElementHost + HTMLProgressElementHost + HTMLQuoteElementHost + HTMLScriptElementHost + HTMLSelectElementHost + HTMLSlotElementHost + HTMLSourceElementHost + HTMLSpanElementHost + HTMLStyleElementHost + HTMLTableCaptionElementHost + HTMLTableCellElementHost + HTMLTableColElementHost + HTMLTableElementHost + HTMLTableRowElementHost + HTMLTableSectionElementHost + HTMLTemplateElementHost + HTMLTextAreaElementHost + HTMLTimeElementHost + HTMLTitleElementHost + HTMLUListElementHost + HTMLUnknownElementHost + HTMLAudioElementHost + HTMLVideoElementHost + AudioHost + ImageHost + OptionHost + Sized + 'static {
     /// The most derived interface of the object `index`/`generation`, when it
     /// is more specific than the static type of the place it was returned
     /// from (a `Node` that is an `Element`). It must name `static_interface`
@@ -1852,8 +1880,11 @@ pub trait ScriptHost: AbortControllerHost + AbstractRangeHost + BlobHost + CSSHo
     fn blob_text(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<Blob>) -> JsResult<JsValue>;
     fn blob_arraybuffer(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<Blob>) -> JsResult<JsValue>;
     fn blob_bytes(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<Blob>) -> JsResult<JsValue>;
+    fn blob_stream(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<Blob>) -> JsResult<JsValue>;
+    fn bytelengthqueuingstrategy_get_size(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<ByteLengthQueuingStrategy>) -> JsResult<JsValue>;
     /// The supported property names of a `CSSStyleDeclaration`, which also say what it has.
     fn cssstyledeclaration_supported_names(&mut self, this: rt::Handle<CSSStyleDeclaration>) -> rt::HostResult<::std::vec::Vec<DOMString>>;
+    fn countqueuingstrategy_get_size(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<CountQueuingStrategy>) -> JsResult<JsValue>;
     fn crypto_getrandomvalues(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<Crypto>, array: JsValue) -> JsResult<JsValue>;
     fn customelementregistry_define(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<CustomElementRegistry>, name: DOMString, constructor: JsValue, options: JsValue) -> JsResult<()>;
     fn customelementregistry_get(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<CustomElementRegistry>, name: DOMString) -> JsResult<JsValue>;
@@ -1874,13 +1905,44 @@ pub trait ScriptHost: AbortControllerHost + AbstractRangeHost + BlobHost + CSSHo
     fn nodeiterator_nextnode(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<NodeIterator>) -> JsResult<::std::option::Option<rt::Handle<Node>>>;
     fn nodeiterator_previousnode(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<NodeIterator>) -> JsResult<::std::option::Option<rt::Handle<Node>>>;
     fn performanceentry_tojson(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<PerformanceEntry>) -> JsResult<JsValue>;
+    fn readablebytestreamcontroller_get_byobrequest(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<ReadableByteStreamController>) -> JsResult<JsValue>;
+    fn readablebytestreamcontroller_get_desiredsize(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<ReadableByteStreamController>) -> JsResult<JsValue>;
+    fn readablebytestreamcontroller_close(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<ReadableByteStreamController>) -> JsResult<()>;
+    fn readablebytestreamcontroller_enqueue(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<ReadableByteStreamController>, chunk: JsValue) -> JsResult<()>;
+    fn readablebytestreamcontroller_error(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<ReadableByteStreamController>, e: JsValue) -> JsResult<()>;
+    fn readablestream_construct(ctx: &mut Context, host: &Rc<RefCell<Self>>, underlying_source: JsValue, strategy: JsValue) -> JsResult<rt::Handle<ReadableStream>>;
+    fn readablestream_get_locked(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<ReadableStream>) -> JsResult<bool>;
+    fn readablestream_from(ctx: &mut Context, host: &Rc<RefCell<Self>>, async_iterable: JsValue) -> JsResult<JsValue>;
+    fn readablestream_cancel(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<ReadableStream>, reason: JsValue) -> JsResult<JsValue>;
+    fn readablestream_getreader(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<ReadableStream>, options: JsValue) -> JsResult<JsValue>;
+    fn readablestream_pipethrough(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<ReadableStream>, transform: JsValue, options: JsValue) -> JsResult<JsValue>;
+    fn readablestream_pipeto(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<ReadableStream>, destination: JsValue, options: JsValue) -> JsResult<JsValue>;
+    fn readablestream_tee(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<ReadableStream>) -> JsResult<JsValue>;
+    /// The asynchronous iterator over one, with the options given for it.
+    fn readablestream_iterate(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<ReadableStream>, options: JsValue) -> JsResult<JsValue>;
+    fn readablestreamdefaultcontroller_get_desiredsize(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<ReadableStreamDefaultController>) -> JsResult<JsValue>;
+    fn readablestreamdefaultcontroller_close(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<ReadableStreamDefaultController>) -> JsResult<()>;
+    fn readablestreamdefaultcontroller_enqueue(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<ReadableStreamDefaultController>, chunk: JsValue) -> JsResult<()>;
+    fn readablestreamdefaultcontroller_error(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<ReadableStreamDefaultController>, e: JsValue) -> JsResult<()>;
+    fn readablestreamdefaultreader_construct(ctx: &mut Context, host: &Rc<RefCell<Self>>, stream: JsValue) -> JsResult<rt::Handle<ReadableStreamDefaultReader>>;
+    fn readablestreamdefaultreader_get_closed(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<ReadableStreamDefaultReader>) -> JsResult<JsValue>;
+    fn readablestreamdefaultreader_cancel(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<ReadableStreamDefaultReader>, reason: JsValue) -> JsResult<JsValue>;
+    fn readablestreamdefaultreader_read(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<ReadableStreamDefaultReader>) -> JsResult<JsValue>;
+    fn readablestreamdefaultreader_releaselock(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<ReadableStreamDefaultReader>) -> JsResult<()>;
+    fn request_get_bodyused(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<Request>) -> JsResult<bool>;
+    fn request_get_body(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<Request>) -> JsResult<JsValue>;
+    fn request_clone(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<Request>) -> JsResult<rt::Handle<Request>>;
     fn request_arraybuffer(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<Request>) -> JsResult<JsValue>;
     fn request_blob(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<Request>) -> JsResult<JsValue>;
     fn request_bytes(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<Request>) -> JsResult<JsValue>;
     fn request_formdata(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<Request>) -> JsResult<JsValue>;
     fn request_json(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<Request>) -> JsResult<JsValue>;
     fn request_text(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<Request>) -> JsResult<JsValue>;
+    fn response_construct(ctx: &mut Context, host: &Rc<RefCell<Self>>, body: ::std::option::Option<ReadableStreamOrBlobOrBufferSourceOrFormDataOrURLSearchParamsOrUsvString>, init: ResponseInit) -> JsResult<rt::Handle<Response>>;
+    fn response_get_bodyused(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<Response>) -> JsResult<bool>;
+    fn response_get_body(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<Response>) -> JsResult<JsValue>;
     fn response_static_json(ctx: &mut Context, host: &Rc<RefCell<Self>>, data: JsValue, init: ResponseInit) -> JsResult<rt::Handle<Response>>;
+    fn response_clone(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<Response>) -> JsResult<rt::Handle<Response>>;
     fn response_arraybuffer(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<Response>) -> JsResult<JsValue>;
     fn response_blob(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<Response>) -> JsResult<JsValue>;
     fn response_bytes(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<Response>) -> JsResult<JsValue>;
@@ -1889,7 +1951,20 @@ pub trait ScriptHost: AbortControllerHost + AbstractRangeHost + BlobHost + CSSHo
     fn response_text(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<Response>) -> JsResult<JsValue>;
     /// The supported property names of a `Storage`.
     fn storage_supported_names(&mut self, this: rt::Handle<Storage>) -> rt::HostResult<::std::vec::Vec<DOMString>>;
+    fn textdecoderstream_construct(ctx: &mut Context, host: &Rc<RefCell<Self>>, label: DOMString, options: TextDecoderOptions) -> JsResult<rt::Handle<TextDecoderStream>>;
+    fn textdecoderstream_get_readable(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<TextDecoderStream>) -> JsResult<JsValue>;
+    fn textdecoderstream_get_writable(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<TextDecoderStream>) -> JsResult<JsValue>;
     fn textencoder_encodeinto(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<TextEncoder>, source: USVString, destination: JsValue) -> JsResult<JsValue>;
+    fn textencoderstream_construct(ctx: &mut Context, host: &Rc<RefCell<Self>>) -> JsResult<rt::Handle<TextEncoderStream>>;
+    fn textencoderstream_get_readable(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<TextEncoderStream>) -> JsResult<JsValue>;
+    fn textencoderstream_get_writable(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<TextEncoderStream>) -> JsResult<JsValue>;
+    fn transformstream_construct(ctx: &mut Context, host: &Rc<RefCell<Self>>, transformer: JsValue, writable_strategy: JsValue, readable_strategy: JsValue) -> JsResult<rt::Handle<TransformStream>>;
+    fn transformstream_get_readable(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<TransformStream>) -> JsResult<JsValue>;
+    fn transformstream_get_writable(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<TransformStream>) -> JsResult<JsValue>;
+    fn transformstreamdefaultcontroller_get_desiredsize(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<TransformStreamDefaultController>) -> JsResult<JsValue>;
+    fn transformstreamdefaultcontroller_enqueue(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<TransformStreamDefaultController>, chunk: JsValue) -> JsResult<()>;
+    fn transformstreamdefaultcontroller_error(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<TransformStreamDefaultController>, reason: JsValue) -> JsResult<()>;
+    fn transformstreamdefaultcontroller_terminate(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<TransformStreamDefaultController>) -> JsResult<()>;
     fn treewalker_parentnode(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<TreeWalker>) -> JsResult<::std::option::Option<rt::Handle<Node>>>;
     fn treewalker_firstchild(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<TreeWalker>) -> JsResult<::std::option::Option<rt::Handle<Node>>>;
     fn treewalker_lastchild(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<TreeWalker>) -> JsResult<::std::option::Option<rt::Handle<Node>>>;
@@ -1897,8 +1972,33 @@ pub trait ScriptHost: AbortControllerHost + AbstractRangeHost + BlobHost + CSSHo
     fn treewalker_nextsibling(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<TreeWalker>) -> JsResult<::std::option::Option<rt::Handle<Node>>>;
     fn treewalker_previousnode(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<TreeWalker>) -> JsResult<::std::option::Option<rt::Handle<Node>>>;
     fn treewalker_nextnode(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<TreeWalker>) -> JsResult<::std::option::Option<rt::Handle<Node>>>;
+    fn writablestream_construct(ctx: &mut Context, host: &Rc<RefCell<Self>>, underlying_sink: JsValue, strategy: JsValue) -> JsResult<rt::Handle<WritableStream>>;
+    fn writablestream_get_locked(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<WritableStream>) -> JsResult<bool>;
+    fn writablestream_abort(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<WritableStream>, reason: JsValue) -> JsResult<JsValue>;
+    fn writablestream_close(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<WritableStream>) -> JsResult<JsValue>;
+    fn writablestream_getwriter(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<WritableStream>) -> JsResult<JsValue>;
+    fn writablestreamdefaultcontroller_get_signal(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<WritableStreamDefaultController>) -> JsResult<JsValue>;
+    fn writablestreamdefaultcontroller_error(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<WritableStreamDefaultController>, e: JsValue) -> JsResult<()>;
+    fn writablestreamdefaultwriter_construct(ctx: &mut Context, host: &Rc<RefCell<Self>>, stream: JsValue) -> JsResult<rt::Handle<WritableStreamDefaultWriter>>;
+    fn writablestreamdefaultwriter_get_closed(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<WritableStreamDefaultWriter>) -> JsResult<JsValue>;
+    fn writablestreamdefaultwriter_get_desiredsize(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<WritableStreamDefaultWriter>) -> JsResult<JsValue>;
+    fn writablestreamdefaultwriter_get_ready(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<WritableStreamDefaultWriter>) -> JsResult<JsValue>;
+    fn writablestreamdefaultwriter_abort(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<WritableStreamDefaultWriter>, reason: JsValue) -> JsResult<JsValue>;
+    fn writablestreamdefaultwriter_close(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<WritableStreamDefaultWriter>) -> JsResult<JsValue>;
+    fn writablestreamdefaultwriter_releaselock(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<WritableStreamDefaultWriter>) -> JsResult<()>;
+    fn writablestreamdefaultwriter_write(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<WritableStreamDefaultWriter>, chunk: JsValue) -> JsResult<JsValue>;
     fn xpathevaluator_createexpression(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<XPathEvaluator>, expression: DOMString, resolver: JsValue) -> JsResult<rt::Handle<XPathExpression>>;
     fn xpathevaluator_evaluate(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<XPathEvaluator>, expression: DOMString, context_node: rt::Handle<Node>, resolver: JsValue, r#type: u16, result: JsValue) -> JsResult<rt::Handle<XPathResult>>;
+    fn console_assert(ctx: &mut Context, host: &Rc<RefCell<Self>>, condition: bool, data: ::std::vec::Vec<JsValue>) -> JsResult<()>;
+    fn console_debug(ctx: &mut Context, host: &Rc<RefCell<Self>>, data: ::std::vec::Vec<JsValue>) -> JsResult<()>;
+    fn console_error(ctx: &mut Context, host: &Rc<RefCell<Self>>, data: ::std::vec::Vec<JsValue>) -> JsResult<()>;
+    fn console_info(ctx: &mut Context, host: &Rc<RefCell<Self>>, data: ::std::vec::Vec<JsValue>) -> JsResult<()>;
+    fn console_log(ctx: &mut Context, host: &Rc<RefCell<Self>>, data: ::std::vec::Vec<JsValue>) -> JsResult<()>;
+    fn console_trace(ctx: &mut Context, host: &Rc<RefCell<Self>>, data: ::std::vec::Vec<JsValue>) -> JsResult<()>;
+    fn console_warn(ctx: &mut Context, host: &Rc<RefCell<Self>>, data: ::std::vec::Vec<JsValue>) -> JsResult<()>;
+    fn console_dirxml(ctx: &mut Context, host: &Rc<RefCell<Self>>, data: ::std::vec::Vec<JsValue>) -> JsResult<()>;
+    fn console_group(ctx: &mut Context, host: &Rc<RefCell<Self>>, data: ::std::vec::Vec<JsValue>) -> JsResult<()>;
+    fn console_groupcollapsed(ctx: &mut Context, host: &Rc<RefCell<Self>>, data: ::std::vec::Vec<JsValue>) -> JsResult<()>;
     fn abortsignal_abort(ctx: &mut Context, host: &Rc<RefCell<Self>>, reason: JsValue) -> JsResult<rt::Handle<AbortSignal>>;
     fn abortsignal_timeout(ctx: &mut Context, host: &Rc<RefCell<Self>>, milliseconds: u64) -> JsResult<rt::Handle<AbortSignal>>;
     fn abortsignal_throwifaborted(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<AbortSignal>) -> JsResult<()>;
@@ -2236,7 +2336,7 @@ fn dict_textencoderencodeintoresult<H: ScriptHost>(ctx: &mut Context, v: &JsValu
 #[allow(dead_code)]
 fn dict_requestinit<H: ScriptHost>(ctx: &mut Context, v: &JsValue) -> JsResult<RequestInit> {
     must_be_dictionary(v)?;
-    let m2 = { let m = member(ctx, v, "body")?; if m.is_undefined() { None } else { Some(if (&m).is_null_or_undefined() { None } else { Some(union_bloborbuffersourceorformdataorurlsearchparamsorusvstring::<H>(ctx, (&m))?) }) } };
+    let m2 = { let m = member(ctx, v, "body")?; if m.is_undefined() { None } else { Some(if (&m).is_null_or_undefined() { None } else { Some(union_readablestreamorbloborbuffersourceorformdataorurlsearchparamsorusvstring::<H>(ctx, (&m))?) }) } };
     let m7 = { let m = member(ctx, v, "cache")?; if m.is_undefined() { None } else { Some(RequestCache::from_idl_str(&conv_string((&m), ctx, false)?).ok_or_else(|| type_error("not a valid RequestCache value"))?) } };
     let m6 = { let m = member(ctx, v, "credentials")?; if m.is_undefined() { None } else { Some(RequestCredentials::from_idl_str(&conv_string((&m), ctx, false)?).ok_or_else(|| type_error("not a valid RequestCredentials value"))?) } };
     let m12 = { let m = member(ctx, v, "duplex")?; if m.is_undefined() { None } else { Some(RequestDuplex::from_idl_str(&conv_string((&m), ctx, false)?).ok_or_else(|| type_error("not a valid RequestDuplex value"))?) } };
@@ -2750,6 +2850,14 @@ fn members_transitioneventinit(d: TransitionEventInit, out: &mut ::std::vec::Vec
     let x = d.pseudo_element; out.push(("pseudoElement", rt::ScriptValue::String(x)));
 }
 #[allow(dead_code)]
+fn dict_queuingstrategyinit<H: ScriptHost>(ctx: &mut Context, v: &JsValue) -> JsResult<QueuingStrategyInit> {
+    must_be_dictionary(v)?;
+    let m0 = { let m = member(ctx, v, "highWaterMark")?; if m.is_undefined() { return Err(type_error("QueuingStrategyInit.highWaterMark is required")) } else { conv_float((&m), ctx, true, true)? } };
+    Ok(QueuingStrategyInit {
+        high_water_mark: m0,
+    })
+}
+#[allow(dead_code)]
 fn dict_pointereventinit<H: ScriptHost>(ctx: &mut Context, v: &JsValue) -> JsResult<PointerEventInit> {
     must_be_dictionary(v)?;
     let p_parent = dict_mouseeventinit::<H>(ctx, v)?;
@@ -3006,6 +3114,16 @@ fn union_nodeordomstring<H: ScriptHost>(ctx: &mut Context, v: &JsValue) -> JsRes
     Ok(NodeOrDomString::DomString(conv_string(v, ctx, false)?))
 }
 #[allow(dead_code, unreachable_code)]
+fn union_readablestreamorbloborbuffersourceorformdataorurlsearchparamsorusvstring<H: ScriptHost>(ctx: &mut Context, v: &JsValue) -> JsResult<ReadableStreamOrBlobOrBufferSourceOrFormDataOrURLSearchParamsOrUsvString> {
+    let _ = &ctx;
+    if handle_of::<H>(ctx, v, ReadableStream::NAME)?.is_some() { return Ok(ReadableStreamOrBlobOrBufferSourceOrFormDataOrURLSearchParamsOrUsvString::ReadableStream(arg_handle::<H, ReadableStream>(ctx, v, ReadableStream::NAME)?)); }
+    if handle_of::<H>(ctx, v, Blob::NAME)?.is_some() { return Ok(ReadableStreamOrBlobOrBufferSourceOrFormDataOrURLSearchParamsOrUsvString::Blob(arg_handle::<H, Blob>(ctx, v, Blob::NAME)?)); }
+    if handle_of::<H>(ctx, v, FormData::NAME)?.is_some() { return Ok(ReadableStreamOrBlobOrBufferSourceOrFormDataOrURLSearchParamsOrUsvString::FormData(arg_handle::<H, FormData>(ctx, v, FormData::NAME)?)); }
+    if handle_of::<H>(ctx, v, URLSearchParams::NAME)?.is_some() { return Ok(ReadableStreamOrBlobOrBufferSourceOrFormDataOrURLSearchParamsOrUsvString::URLSearchParams(arg_handle::<H, URLSearchParams>(ctx, v, URLSearchParams::NAME)?)); }
+    if is_bytes(v, "BufferSource") { return Ok(ReadableStreamOrBlobOrBufferSourceOrFormDataOrURLSearchParamsOrUsvString::BufferSource(conv_bytes(ctx, v, "BufferSource")?)); }
+    Ok(ReadableStreamOrBlobOrBufferSourceOrFormDataOrURLSearchParamsOrUsvString::UsvString(conv_string(v, ctx, false)?))
+}
+#[allow(dead_code, unreachable_code)]
 fn union_requestorusvstring<H: ScriptHost>(ctx: &mut Context, v: &JsValue) -> JsResult<RequestOrUsvString> {
     let _ = &ctx;
     if handle_of::<H>(ctx, v, Request::NAME)?.is_some() { return Ok(RequestOrUsvString::Request(arg_handle::<H, Request>(ctx, v, Request::NAME)?)); }
@@ -3155,6 +3273,39 @@ fn blob_bytes_begin<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut C
 fn blob_bytes<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     let done = blob_bytes_begin::<H>(this, args, ctx);
     or_reject(ctx, done)
+}
+fn blob_stream<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, Blob>(ctx, this, Blob::NAME)?;
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::blob_stream(ctx, &host, this)?;
+    let r = r;
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn bytelengthqueuingstrategy_construct<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    must_be_new(this)?;
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; dict_queuingstrategyinit::<H>(ctx, v)? };
+    let r = with_host::<H, _>(ctx, |h| <H as ByteLengthQueuingStrategyHost>::construct(h, a0))?;
+    let r = wrap::<H, _>(ctx, ByteLengthQueuingStrategy::NAME, r)?;
+    subclass(ctx, this, &r)?;
+    Ok(r)
+}
+fn bytelengthqueuingstrategy_get_highwatermark<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, ByteLengthQueuingStrategy>(ctx, this, ByteLengthQueuingStrategy::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as ByteLengthQueuingStrategyHost>::high_water_mark(h, this))?;
+    let r = JsValue::from(r as f64);
+    Ok(r)
+}
+fn bytelengthqueuingstrategy_get_size<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, ByteLengthQueuingStrategy>(ctx, this, ByteLengthQueuingStrategy::NAME)?;
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::bytelengthqueuingstrategy_get_size(ctx, &host, this)?;
+    let r = r;
+    Ok(r)
 }
 fn css_escape<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     if args.len() < 1 { return Err(type_error("not enough arguments")); }
@@ -3315,6 +3466,30 @@ fn cssstyledeclaration_named_setter<H: ScriptHost>(this: &JsValue, args: &[JsVal
     let r = with_host::<H, _>(ctx, |h| <H as CSSStyleDeclarationHost>::anonymous_setter(h, this, a0, a1))?;
     let r = { let () = r; JsValue::undefined() };
     settle::<H>(ctx)?;
+    Ok(r)
+}
+fn countqueuingstrategy_construct<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    must_be_new(this)?;
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; dict_queuingstrategyinit::<H>(ctx, v)? };
+    let r = with_host::<H, _>(ctx, |h| <H as CountQueuingStrategyHost>::construct(h, a0))?;
+    let r = wrap::<H, _>(ctx, CountQueuingStrategy::NAME, r)?;
+    subclass(ctx, this, &r)?;
+    Ok(r)
+}
+fn countqueuingstrategy_get_highwatermark<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, CountQueuingStrategy>(ctx, this, CountQueuingStrategy::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as CountQueuingStrategyHost>::high_water_mark(h, this))?;
+    let r = JsValue::from(r as f64);
+    Ok(r)
+}
+fn countqueuingstrategy_get_size<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, CountQueuingStrategy>(ctx, this, CountQueuingStrategy::NAME)?;
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::countqueuingstrategy_get_size(ctx, &host, this)?;
+    let r = r;
     Ok(r)
 }
 fn crypto_getrandomvalues<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
@@ -5382,6 +5557,212 @@ fn performancetiming_get_loadeventend<H: ScriptHost>(this: &JsValue, args: &[JsV
     let r = JsValue::from(r as f64);
     Ok(r)
 }
+fn readablebytestreamcontroller_get_byobrequest<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, ReadableByteStreamController>(ctx, this, ReadableByteStreamController::NAME)?;
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::readablebytestreamcontroller_get_byobrequest(ctx, &host, this)?;
+    let r = r;
+    Ok(r)
+}
+fn readablebytestreamcontroller_get_desiredsize<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, ReadableByteStreamController>(ctx, this, ReadableByteStreamController::NAME)?;
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::readablebytestreamcontroller_get_desiredsize(ctx, &host, this)?;
+    let r = r;
+    Ok(r)
+}
+fn readablebytestreamcontroller_close<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, ReadableByteStreamController>(ctx, this, ReadableByteStreamController::NAME)?;
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::readablebytestreamcontroller_close(ctx, &host, this)?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn readablebytestreamcontroller_enqueue<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, ReadableByteStreamController>(ctx, this, ReadableByteStreamController::NAME)?;
+    let a0 = args.get(0).cloned().unwrap_or_default();
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::readablebytestreamcontroller_enqueue(ctx, &host, this, a0)?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn readablebytestreamcontroller_error<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let this = this_handle::<H, ReadableByteStreamController>(ctx, this, ReadableByteStreamController::NAME)?;
+    let a0 = args.get(0).cloned().unwrap_or_default();
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::readablebytestreamcontroller_error(ctx, &host, this, a0)?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn readablestream_construct<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    must_be_new(this)?;
+    let a0 = args.get(0).cloned().unwrap_or_default();
+    let a1 = args.get(1).cloned().unwrap_or_default();
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::readablestream_construct(ctx, &host, a0, a1)?;
+    let r = wrap::<H, _>(ctx, ReadableStream::NAME, r)?;
+    subclass(ctx, this, &r)?;
+    Ok(r)
+}
+fn readablestream_get_locked<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, ReadableStream>(ctx, this, ReadableStream::NAME)?;
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::readablestream_get_locked(ctx, &host, this)?;
+    let r = JsValue::from(r);
+    Ok(r)
+}
+fn readablestream_from<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let _ = this;
+    let a0 = args.get(0).cloned().unwrap_or_default();
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::readablestream_from(ctx, &host, a0)?;
+    let r = r;
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn readablestream_cancel<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let this = this_handle::<H, ReadableStream>(ctx, this, ReadableStream::NAME)?;
+    let a0 = args.get(0).cloned().unwrap_or_default();
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::readablestream_cancel(ctx, &host, this, a0)?;
+    let r = r;
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn readablestream_getreader<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let this = this_handle::<H, ReadableStream>(ctx, this, ReadableStream::NAME)?;
+    let a0 = args.get(0).cloned().unwrap_or_default();
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::readablestream_getreader(ctx, &host, this, a0)?;
+    let r = r;
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn readablestream_pipethrough<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, ReadableStream>(ctx, this, ReadableStream::NAME)?;
+    let a0 = args.get(0).cloned().unwrap_or_default();
+    let a1 = args.get(1).cloned().unwrap_or_default();
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::readablestream_pipethrough(ctx, &host, this, a0, a1)?;
+    let r = r;
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn readablestream_pipeto<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, ReadableStream>(ctx, this, ReadableStream::NAME)?;
+    let a0 = args.get(0).cloned().unwrap_or_default();
+    let a1 = args.get(1).cloned().unwrap_or_default();
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::readablestream_pipeto(ctx, &host, this, a0, a1)?;
+    let r = r;
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn readablestream_tee<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, ReadableStream>(ctx, this, ReadableStream::NAME)?;
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::readablestream_tee(ctx, &host, this)?;
+    let r = r;
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn readablestream_iterate<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let this = this_handle::<H, ReadableStream>(ctx, this, ReadableStream::NAME)?;
+    let host = host_of::<H>(ctx)?;
+    <H as ScriptHost>::readablestream_iterate(ctx, &host, this, args.first().cloned().unwrap_or_default())
+}
+fn readablestreamdefaultcontroller_get_desiredsize<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, ReadableStreamDefaultController>(ctx, this, ReadableStreamDefaultController::NAME)?;
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::readablestreamdefaultcontroller_get_desiredsize(ctx, &host, this)?;
+    let r = r;
+    Ok(r)
+}
+fn readablestreamdefaultcontroller_close<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, ReadableStreamDefaultController>(ctx, this, ReadableStreamDefaultController::NAME)?;
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::readablestreamdefaultcontroller_close(ctx, &host, this)?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn readablestreamdefaultcontroller_enqueue<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let this = this_handle::<H, ReadableStreamDefaultController>(ctx, this, ReadableStreamDefaultController::NAME)?;
+    let a0 = args.get(0).cloned().unwrap_or_default();
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::readablestreamdefaultcontroller_enqueue(ctx, &host, this, a0)?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn readablestreamdefaultcontroller_error<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let this = this_handle::<H, ReadableStreamDefaultController>(ctx, this, ReadableStreamDefaultController::NAME)?;
+    let a0 = args.get(0).cloned().unwrap_or_default();
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::readablestreamdefaultcontroller_error(ctx, &host, this, a0)?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn readablestreamdefaultreader_construct<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    must_be_new(this)?;
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let a0 = args.get(0).cloned().unwrap_or_default();
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::readablestreamdefaultreader_construct(ctx, &host, a0)?;
+    let r = wrap::<H, _>(ctx, ReadableStreamDefaultReader::NAME, r)?;
+    subclass(ctx, this, &r)?;
+    Ok(r)
+}
+fn readablestreamdefaultreader_get_closed<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, ReadableStreamDefaultReader>(ctx, this, ReadableStreamDefaultReader::NAME)?;
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::readablestreamdefaultreader_get_closed(ctx, &host, this)?;
+    let r = r;
+    Ok(r)
+}
+fn readablestreamdefaultreader_cancel<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let this = this_handle::<H, ReadableStreamDefaultReader>(ctx, this, ReadableStreamDefaultReader::NAME)?;
+    let a0 = args.get(0).cloned().unwrap_or_default();
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::readablestreamdefaultreader_cancel(ctx, &host, this, a0)?;
+    let r = r;
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn readablestreamdefaultreader_read<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, ReadableStreamDefaultReader>(ctx, this, ReadableStreamDefaultReader::NAME)?;
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::readablestreamdefaultreader_read(ctx, &host, this)?;
+    let r = r;
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn readablestreamdefaultreader_releaselock<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, ReadableStreamDefaultReader>(ctx, this, ReadableStreamDefaultReader::NAME)?;
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::readablestreamdefaultreader_releaselock(ctx, &host, this)?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
 fn request_construct<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     must_be_new(this)?;
     if args.len() < 1 { return Err(type_error("not enough arguments")); }
@@ -5493,14 +5874,24 @@ fn request_get_duplex<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut
 fn request_get_bodyused<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     let _ = args;
     let this = this_handle::<H, Request>(ctx, this, Request::NAME)?;
-    let r = with_host::<H, _>(ctx, |h| <H as RequestHost>::body_used(h, this))?;
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::request_get_bodyused(ctx, &host, this)?;
     let r = JsValue::from(r);
+    Ok(r)
+}
+fn request_get_body<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, Request>(ctx, this, Request::NAME)?;
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::request_get_body(ctx, &host, this)?;
+    let r = r;
     Ok(r)
 }
 fn request_clone<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     let _ = args;
     let this = this_handle::<H, Request>(ctx, this, Request::NAME)?;
-    let r = with_host::<H, _>(ctx, |h| <H as RequestHost>::clone(h, this))?;
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::request_clone(ctx, &host, this)?;
     let r = wrap::<H, _>(ctx, Request::NAME, r)?;
     settle::<H>(ctx)?;
     Ok(r)
@@ -5670,9 +6061,10 @@ fn resizeobserversize_get_blocksize<H: ScriptHost>(this: &JsValue, args: &[JsVal
 }
 fn response_construct<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     must_be_new(this)?;
-    let a0 = match args.get(0) { Some(v) if !v.is_undefined() => if v.is_null_or_undefined() { None } else { Some(union_bloborbuffersourceorformdataorurlsearchparamsorusvstring::<H>(ctx, v)?) }, _ => ::std::option::Option::None };
+    let a0 = match args.get(0) { Some(v) if !v.is_undefined() => if v.is_null_or_undefined() { None } else { Some(union_readablestreamorbloborbuffersourceorformdataorurlsearchparamsorusvstring::<H>(ctx, v)?) }, _ => ::std::option::Option::None };
     let a1 = match args.get(1) { Some(v) if !v.is_undefined() => dict_responseinit::<H>(ctx, v)?, _ => ::std::default::Default::default() };
-    let r = with_host::<H, _>(ctx, |h| <H as ResponseHost>::construct(h, a0, a1))?;
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::response_construct(ctx, &host, a0, a1)?;
     let r = wrap::<H, _>(ctx, Response::NAME, r)?;
     subclass(ctx, this, &r)?;
     Ok(r)
@@ -5729,8 +6121,17 @@ fn response_get_headers<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &m
 fn response_get_bodyused<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     let _ = args;
     let this = this_handle::<H, Response>(ctx, this, Response::NAME)?;
-    let r = with_host::<H, _>(ctx, |h| <H as ResponseHost>::body_used(h, this))?;
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::response_get_bodyused(ctx, &host, this)?;
     let r = JsValue::from(r);
+    Ok(r)
+}
+fn response_get_body<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, Response>(ctx, this, Response::NAME)?;
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::response_get_body(ctx, &host, this)?;
+    let r = r;
     Ok(r)
 }
 fn response_error<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
@@ -5765,7 +6166,8 @@ fn response_static_json<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &m
 fn response_clone<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     let _ = args;
     let this = this_handle::<H, Response>(ctx, this, Response::NAME)?;
-    let r = with_host::<H, _>(ctx, |h| <H as ResponseHost>::clone(h, this))?;
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::response_clone(ctx, &host, this)?;
     let r = wrap::<H, _>(ctx, Response::NAME, r)?;
     settle::<H>(ctx)?;
     Ok(r)
@@ -6055,6 +6457,53 @@ fn textdecoder_decode<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut
     settle::<H>(ctx)?;
     Ok(r)
 }
+fn textdecoderstream_construct<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    must_be_new(this)?;
+    let a0 = match args.get(0) { Some(v) if !v.is_undefined() => conv_string(v, ctx, false)?, _ => ::std::string::String::from("utf-8") };
+    let a1 = match args.get(1) { Some(v) if !v.is_undefined() => dict_textdecoderoptions::<H>(ctx, v)?, _ => ::std::default::Default::default() };
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::textdecoderstream_construct(ctx, &host, a0, a1)?;
+    let r = wrap::<H, _>(ctx, TextDecoderStream::NAME, r)?;
+    subclass(ctx, this, &r)?;
+    Ok(r)
+}
+fn textdecoderstream_get_encoding<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, TextDecoderStream>(ctx, this, TextDecoderStream::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as TextDecoderStreamHost>::encoding(h, this))?;
+    let r = JsValue::from(JsString::from(r.as_str()));
+    Ok(r)
+}
+fn textdecoderstream_get_fatal<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, TextDecoderStream>(ctx, this, TextDecoderStream::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as TextDecoderStreamHost>::fatal(h, this))?;
+    let r = JsValue::from(r);
+    Ok(r)
+}
+fn textdecoderstream_get_ignorebom<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, TextDecoderStream>(ctx, this, TextDecoderStream::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as TextDecoderStreamHost>::ignore_bom(h, this))?;
+    let r = JsValue::from(r);
+    Ok(r)
+}
+fn textdecoderstream_get_readable<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, TextDecoderStream>(ctx, this, TextDecoderStream::NAME)?;
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::textdecoderstream_get_readable(ctx, &host, this)?;
+    let r = r;
+    Ok(r)
+}
+fn textdecoderstream_get_writable<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, TextDecoderStream>(ctx, this, TextDecoderStream::NAME)?;
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::textdecoderstream_get_writable(ctx, &host, this)?;
+    let r = r;
+    Ok(r)
+}
 fn textencoder_construct<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     let _ = args;
     must_be_new(this)?;
@@ -6086,6 +6535,100 @@ fn textencoder_encodeinto<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: 
     let host = host_of::<H>(ctx)?;
     let r = <H as ScriptHost>::textencoder_encodeinto(ctx, &host, this, a0, a1)?;
     let r = r;
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn textencoderstream_construct<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    must_be_new(this)?;
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::textencoderstream_construct(ctx, &host)?;
+    let r = wrap::<H, _>(ctx, TextEncoderStream::NAME, r)?;
+    subclass(ctx, this, &r)?;
+    Ok(r)
+}
+fn textencoderstream_get_encoding<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, TextEncoderStream>(ctx, this, TextEncoderStream::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as TextEncoderStreamHost>::encoding(h, this))?;
+    let r = JsValue::from(JsString::from(r.as_str()));
+    Ok(r)
+}
+fn textencoderstream_get_readable<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, TextEncoderStream>(ctx, this, TextEncoderStream::NAME)?;
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::textencoderstream_get_readable(ctx, &host, this)?;
+    let r = r;
+    Ok(r)
+}
+fn textencoderstream_get_writable<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, TextEncoderStream>(ctx, this, TextEncoderStream::NAME)?;
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::textencoderstream_get_writable(ctx, &host, this)?;
+    let r = r;
+    Ok(r)
+}
+fn transformstream_construct<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    must_be_new(this)?;
+    let a0 = args.get(0).cloned().unwrap_or_default();
+    let a1 = args.get(1).cloned().unwrap_or_default();
+    let a2 = args.get(2).cloned().unwrap_or_default();
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::transformstream_construct(ctx, &host, a0, a1, a2)?;
+    let r = wrap::<H, _>(ctx, TransformStream::NAME, r)?;
+    subclass(ctx, this, &r)?;
+    Ok(r)
+}
+fn transformstream_get_readable<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, TransformStream>(ctx, this, TransformStream::NAME)?;
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::transformstream_get_readable(ctx, &host, this)?;
+    let r = r;
+    Ok(r)
+}
+fn transformstream_get_writable<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, TransformStream>(ctx, this, TransformStream::NAME)?;
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::transformstream_get_writable(ctx, &host, this)?;
+    let r = r;
+    Ok(r)
+}
+fn transformstreamdefaultcontroller_get_desiredsize<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, TransformStreamDefaultController>(ctx, this, TransformStreamDefaultController::NAME)?;
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::transformstreamdefaultcontroller_get_desiredsize(ctx, &host, this)?;
+    let r = r;
+    Ok(r)
+}
+fn transformstreamdefaultcontroller_enqueue<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let this = this_handle::<H, TransformStreamDefaultController>(ctx, this, TransformStreamDefaultController::NAME)?;
+    let a0 = args.get(0).cloned().unwrap_or_default();
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::transformstreamdefaultcontroller_enqueue(ctx, &host, this, a0)?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn transformstreamdefaultcontroller_error<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let this = this_handle::<H, TransformStreamDefaultController>(ctx, this, TransformStreamDefaultController::NAME)?;
+    let a0 = args.get(0).cloned().unwrap_or_default();
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::transformstreamdefaultcontroller_error(ctx, &host, this, a0)?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn transformstreamdefaultcontroller_terminate<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, TransformStreamDefaultController>(ctx, this, TransformStreamDefaultController::NAME)?;
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::transformstreamdefaultcontroller_terminate(ctx, &host, this)?;
+    let r = { let () = r; JsValue::undefined() };
     settle::<H>(ctx)?;
     Ok(r)
 }
@@ -6594,6 +7137,138 @@ fn validitystate_get_valid<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx:
     let r = JsValue::from(r);
     Ok(r)
 }
+fn writablestream_construct<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    must_be_new(this)?;
+    let a0 = args.get(0).cloned().unwrap_or_default();
+    let a1 = args.get(1).cloned().unwrap_or_default();
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::writablestream_construct(ctx, &host, a0, a1)?;
+    let r = wrap::<H, _>(ctx, WritableStream::NAME, r)?;
+    subclass(ctx, this, &r)?;
+    Ok(r)
+}
+fn writablestream_get_locked<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, WritableStream>(ctx, this, WritableStream::NAME)?;
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::writablestream_get_locked(ctx, &host, this)?;
+    let r = JsValue::from(r);
+    Ok(r)
+}
+fn writablestream_abort<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let this = this_handle::<H, WritableStream>(ctx, this, WritableStream::NAME)?;
+    let a0 = args.get(0).cloned().unwrap_or_default();
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::writablestream_abort(ctx, &host, this, a0)?;
+    let r = r;
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn writablestream_close<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, WritableStream>(ctx, this, WritableStream::NAME)?;
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::writablestream_close(ctx, &host, this)?;
+    let r = r;
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn writablestream_getwriter<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, WritableStream>(ctx, this, WritableStream::NAME)?;
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::writablestream_getwriter(ctx, &host, this)?;
+    let r = r;
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn writablestreamdefaultcontroller_get_signal<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, WritableStreamDefaultController>(ctx, this, WritableStreamDefaultController::NAME)?;
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::writablestreamdefaultcontroller_get_signal(ctx, &host, this)?;
+    let r = r;
+    Ok(r)
+}
+fn writablestreamdefaultcontroller_error<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let this = this_handle::<H, WritableStreamDefaultController>(ctx, this, WritableStreamDefaultController::NAME)?;
+    let a0 = args.get(0).cloned().unwrap_or_default();
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::writablestreamdefaultcontroller_error(ctx, &host, this, a0)?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn writablestreamdefaultwriter_construct<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    must_be_new(this)?;
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let a0 = args.get(0).cloned().unwrap_or_default();
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::writablestreamdefaultwriter_construct(ctx, &host, a0)?;
+    let r = wrap::<H, _>(ctx, WritableStreamDefaultWriter::NAME, r)?;
+    subclass(ctx, this, &r)?;
+    Ok(r)
+}
+fn writablestreamdefaultwriter_get_closed<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, WritableStreamDefaultWriter>(ctx, this, WritableStreamDefaultWriter::NAME)?;
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::writablestreamdefaultwriter_get_closed(ctx, &host, this)?;
+    let r = r;
+    Ok(r)
+}
+fn writablestreamdefaultwriter_get_desiredsize<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, WritableStreamDefaultWriter>(ctx, this, WritableStreamDefaultWriter::NAME)?;
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::writablestreamdefaultwriter_get_desiredsize(ctx, &host, this)?;
+    let r = r;
+    Ok(r)
+}
+fn writablestreamdefaultwriter_get_ready<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, WritableStreamDefaultWriter>(ctx, this, WritableStreamDefaultWriter::NAME)?;
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::writablestreamdefaultwriter_get_ready(ctx, &host, this)?;
+    let r = r;
+    Ok(r)
+}
+fn writablestreamdefaultwriter_abort<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let this = this_handle::<H, WritableStreamDefaultWriter>(ctx, this, WritableStreamDefaultWriter::NAME)?;
+    let a0 = args.get(0).cloned().unwrap_or_default();
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::writablestreamdefaultwriter_abort(ctx, &host, this, a0)?;
+    let r = r;
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn writablestreamdefaultwriter_close<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, WritableStreamDefaultWriter>(ctx, this, WritableStreamDefaultWriter::NAME)?;
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::writablestreamdefaultwriter_close(ctx, &host, this)?;
+    let r = r;
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn writablestreamdefaultwriter_releaselock<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, WritableStreamDefaultWriter>(ctx, this, WritableStreamDefaultWriter::NAME)?;
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::writablestreamdefaultwriter_releaselock(ctx, &host, this)?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn writablestreamdefaultwriter_write<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let this = this_handle::<H, WritableStreamDefaultWriter>(ctx, this, WritableStreamDefaultWriter::NAME)?;
+    let a0 = args.get(0).cloned().unwrap_or_default();
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::writablestreamdefaultwriter_write(ctx, &host, this, a0)?;
+    let r = r;
+    settle::<H>(ctx)?;
+    Ok(r)
+}
 fn xmlserializer_construct<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     let _ = args;
     must_be_new(this)?;
@@ -6727,6 +7402,173 @@ fn xpathresult_snapshotitem<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx
     let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_int(v, ctx, 32, false, ConvMode::Wrap)? as u32 };
     let r = with_host::<H, _>(ctx, |h| <H as XPathResultHost>::snapshot_item(h, this, a0))?;
     let r = match r { None => JsValue::null(), Some(x0) => wrap::<H, _>(ctx, Node::NAME, x0)? };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn console_assert<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = this;
+    let a0 = match args.get(0) { Some(v) if !v.is_undefined() => v.to_boolean(), _ => false };
+    let a1: ::std::vec::Vec<JsValue> = args.iter().skip(1).cloned().collect();
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::console_assert(ctx, &host, a0, a1)?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn console_clear<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let _ = this;
+    let r = with_host::<H, _>(ctx, |h| <H as ConsoleHost>::clear(h))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn console_debug<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = this;
+    let a0: ::std::vec::Vec<JsValue> = args.iter().skip(0).cloned().collect();
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::console_debug(ctx, &host, a0)?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn console_error<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = this;
+    let a0: ::std::vec::Vec<JsValue> = args.iter().skip(0).cloned().collect();
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::console_error(ctx, &host, a0)?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn console_info<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = this;
+    let a0: ::std::vec::Vec<JsValue> = args.iter().skip(0).cloned().collect();
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::console_info(ctx, &host, a0)?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn console_log<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = this;
+    let a0: ::std::vec::Vec<JsValue> = args.iter().skip(0).cloned().collect();
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::console_log(ctx, &host, a0)?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn console_table<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = this;
+    let a0 = match args.get(0) { Some(v) if !v.is_undefined() => Some(conv_any(ctx, v)?), _ => None };
+    let a1 = match args.get(1) { Some(v) if !v.is_undefined() => Some({ let mut out = ::std::vec::Vec::new(); for item in iterate(ctx, v)? { out.push(conv_string((&item), ctx, false)?); } out }), _ => None };
+    let r = with_host::<H, _>(ctx, |h| <H as ConsoleHost>::table(h, a0, a1))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn console_trace<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = this;
+    let a0: ::std::vec::Vec<JsValue> = args.iter().skip(0).cloned().collect();
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::console_trace(ctx, &host, a0)?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn console_warn<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = this;
+    let a0: ::std::vec::Vec<JsValue> = args.iter().skip(0).cloned().collect();
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::console_warn(ctx, &host, a0)?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn console_dir<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = this;
+    let a0 = match args.get(0) { Some(v) if !v.is_undefined() => Some(conv_any(ctx, v)?), _ => None };
+    let a1 = match args.get(1) { Some(v) if !v.is_undefined() => Some(if v.is_null_or_undefined() { None } else { Some(rt::ObjectHandle(keep_object(ctx, v)?)) }), _ => None };
+    let r = with_host::<H, _>(ctx, |h| <H as ConsoleHost>::dir(h, a0, a1))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn console_dirxml<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = this;
+    let a0: ::std::vec::Vec<JsValue> = args.iter().skip(0).cloned().collect();
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::console_dirxml(ctx, &host, a0)?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn console_count<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = this;
+    let a0 = match args.get(0) { Some(v) if !v.is_undefined() => conv_string(v, ctx, false)?, _ => ::std::string::String::from("default") };
+    let r = with_host::<H, _>(ctx, |h| <H as ConsoleHost>::count(h, a0))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn console_countreset<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = this;
+    let a0 = match args.get(0) { Some(v) if !v.is_undefined() => conv_string(v, ctx, false)?, _ => ::std::string::String::from("default") };
+    let r = with_host::<H, _>(ctx, |h| <H as ConsoleHost>::count_reset(h, a0))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn console_group<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = this;
+    let a0: ::std::vec::Vec<JsValue> = args.iter().skip(0).cloned().collect();
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::console_group(ctx, &host, a0)?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn console_groupcollapsed<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = this;
+    let a0: ::std::vec::Vec<JsValue> = args.iter().skip(0).cloned().collect();
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::console_groupcollapsed(ctx, &host, a0)?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn console_groupend<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let _ = this;
+    let r = with_host::<H, _>(ctx, |h| <H as ConsoleHost>::group_end(h))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn console_time<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = this;
+    let a0 = match args.get(0) { Some(v) if !v.is_undefined() => conv_string(v, ctx, false)?, _ => ::std::string::String::from("default") };
+    let r = with_host::<H, _>(ctx, |h| <H as ConsoleHost>::time(h, a0))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn console_timelog<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = this;
+    let a0 = match args.get(0) { Some(v) if !v.is_undefined() => conv_string(v, ctx, false)?, _ => ::std::string::String::from("default") };
+    let mut a1 = ::std::vec::Vec::new();
+    for v in args.iter().skip(1) { a1.push(conv_any(ctx, v)?); }
+    let r = with_host::<H, _>(ctx, |h| <H as ConsoleHost>::time_log(h, a0, a1))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn console_timeend<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = this;
+    let a0 = match args.get(0) { Some(v) if !v.is_undefined() => conv_string(v, ctx, false)?, _ => ::std::string::String::from("default") };
+    let r = with_host::<H, _>(ctx, |h| <H as ConsoleHost>::time_end(h, a0))?;
+    let r = { let () = r; JsValue::undefined() };
     settle::<H>(ctx)?;
     Ok(r)
 }
@@ -14839,7 +15681,16 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     def_method(ctx, &o_blob, "text", blob_text::<H>, 0)?;
     def_method(ctx, &o_blob, "arrayBuffer", blob_arraybuffer::<H>, 0)?;
     def_method(ctx, &o_blob, "bytes", blob_bytes::<H>, 0)?;
+    def_method(ctx, &o_blob, "stream", blob_stream::<H>, 0)?;
     ctx.register_global_property(js_string!("Blob"), o_blob_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
+    // ByteLengthQueuingStrategy
+    let o_bytelengthqueuingstrategy = make_proto(ctx, "ByteLengthQueuingStrategy", None)?;
+    let o_bytelengthqueuingstrategy_ctor = make_constructor(ctx, "ByteLengthQueuingStrategy", bytelengthqueuingstrategy_construct::<H>, 1, &o_bytelengthqueuingstrategy, None)?;
+    protos.insert(ByteLengthQueuingStrategy::NAME, o_bytelengthqueuingstrategy.clone());
+    ctors.insert(ByteLengthQueuingStrategy::NAME, o_bytelengthqueuingstrategy_ctor.clone());
+    def_accessor(ctx, &o_bytelengthqueuingstrategy, "highWaterMark", Some(native(bytelengthqueuingstrategy_get_highwatermark::<H>)), None)?;
+    def_accessor(ctx, &o_bytelengthqueuingstrategy, "size", Some(native(bytelengthqueuingstrategy_get_size::<H>)), None)?;
+    ctx.register_global_property(js_string!("ByteLengthQueuingStrategy"), o_bytelengthqueuingstrategy_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
     // CSS
     let o_css = ObjectInitializer::new(ctx).build();
     def_method(ctx, &o_css, "escape", css_escape::<H>, 1)?;
@@ -14902,6 +15753,14 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     def_method(ctx, &o_cssstyledeclaration, "removeProperty", cssstyledeclaration_removeproperty::<H>, 1)?;
     def_array_methods(ctx, &o_cssstyledeclaration, &["@@iterator"])?;
     ctx.register_global_property(js_string!("CSSStyleDeclaration"), o_cssstyledeclaration_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
+    // CountQueuingStrategy
+    let o_countqueuingstrategy = make_proto(ctx, "CountQueuingStrategy", None)?;
+    let o_countqueuingstrategy_ctor = make_constructor(ctx, "CountQueuingStrategy", countqueuingstrategy_construct::<H>, 1, &o_countqueuingstrategy, None)?;
+    protos.insert(CountQueuingStrategy::NAME, o_countqueuingstrategy.clone());
+    ctors.insert(CountQueuingStrategy::NAME, o_countqueuingstrategy_ctor.clone());
+    def_accessor(ctx, &o_countqueuingstrategy, "highWaterMark", Some(native(countqueuingstrategy_get_highwatermark::<H>)), None)?;
+    def_accessor(ctx, &o_countqueuingstrategy, "size", Some(native(countqueuingstrategy_get_size::<H>)), None)?;
+    ctx.register_global_property(js_string!("CountQueuingStrategy"), o_countqueuingstrategy_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
     // Crypto
     let o_crypto = make_proto(ctx, "Crypto", None)?;
     let o_crypto_ctor = make_constructor(ctx, "Crypto", illegal_constructor, 0, &o_crypto, None)?;
@@ -15359,6 +16218,53 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     def_accessor(ctx, &o_performancetiming, "loadEventStart", Some(native(performancetiming_get_loadeventstart::<H>)), None)?;
     def_accessor(ctx, &o_performancetiming, "loadEventEnd", Some(native(performancetiming_get_loadeventend::<H>)), None)?;
     ctx.register_global_property(js_string!("PerformanceTiming"), o_performancetiming_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
+    // ReadableByteStreamController
+    let o_readablebytestreamcontroller = make_proto(ctx, "ReadableByteStreamController", None)?;
+    let o_readablebytestreamcontroller_ctor = make_constructor(ctx, "ReadableByteStreamController", illegal_constructor, 0, &o_readablebytestreamcontroller, None)?;
+    protos.insert(ReadableByteStreamController::NAME, o_readablebytestreamcontroller.clone());
+    ctors.insert(ReadableByteStreamController::NAME, o_readablebytestreamcontroller_ctor.clone());
+    def_accessor(ctx, &o_readablebytestreamcontroller, "byobRequest", Some(native(readablebytestreamcontroller_get_byobrequest::<H>)), None)?;
+    def_accessor(ctx, &o_readablebytestreamcontroller, "desiredSize", Some(native(readablebytestreamcontroller_get_desiredsize::<H>)), None)?;
+    def_method(ctx, &o_readablebytestreamcontroller, "close", readablebytestreamcontroller_close::<H>, 0)?;
+    def_method(ctx, &o_readablebytestreamcontroller, "enqueue", readablebytestreamcontroller_enqueue::<H>, 1)?;
+    def_method(ctx, &o_readablebytestreamcontroller, "error", readablebytestreamcontroller_error::<H>, 0)?;
+    ctx.register_global_property(js_string!("ReadableByteStreamController"), o_readablebytestreamcontroller_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
+    // ReadableStream
+    let o_readablestream = make_proto(ctx, "ReadableStream", None)?;
+    let o_readablestream_ctor = make_constructor(ctx, "ReadableStream", readablestream_construct::<H>, 0, &o_readablestream, None)?;
+    protos.insert(ReadableStream::NAME, o_readablestream.clone());
+    ctors.insert(ReadableStream::NAME, o_readablestream_ctor.clone());
+    def_accessor(ctx, &o_readablestream, "locked", Some(native(readablestream_get_locked::<H>)), None)?;
+    def_method(ctx, &o_readablestream_ctor, "from", readablestream_from::<H>, 1)?;
+    def_method(ctx, &o_readablestream, "cancel", readablestream_cancel::<H>, 0)?;
+    def_method(ctx, &o_readablestream, "getReader", readablestream_getreader::<H>, 0)?;
+    def_method(ctx, &o_readablestream, "pipeThrough", readablestream_pipethrough::<H>, 1)?;
+    def_method(ctx, &o_readablestream, "pipeTo", readablestream_pipeto::<H>, 1)?;
+    def_method(ctx, &o_readablestream, "tee", readablestream_tee::<H>, 0)?;
+    def_method(ctx, &o_readablestream, "values", readablestream_iterate::<H>, 0)?;
+    let values = o_readablestream.get(JsString::from("values"), ctx)?;
+    def_hidden(ctx, &o_readablestream, "@@asyncIterator", values)?;
+    ctx.register_global_property(js_string!("ReadableStream"), o_readablestream_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
+    // ReadableStreamDefaultController
+    let o_readablestreamdefaultcontroller = make_proto(ctx, "ReadableStreamDefaultController", None)?;
+    let o_readablestreamdefaultcontroller_ctor = make_constructor(ctx, "ReadableStreamDefaultController", illegal_constructor, 0, &o_readablestreamdefaultcontroller, None)?;
+    protos.insert(ReadableStreamDefaultController::NAME, o_readablestreamdefaultcontroller.clone());
+    ctors.insert(ReadableStreamDefaultController::NAME, o_readablestreamdefaultcontroller_ctor.clone());
+    def_accessor(ctx, &o_readablestreamdefaultcontroller, "desiredSize", Some(native(readablestreamdefaultcontroller_get_desiredsize::<H>)), None)?;
+    def_method(ctx, &o_readablestreamdefaultcontroller, "close", readablestreamdefaultcontroller_close::<H>, 0)?;
+    def_method(ctx, &o_readablestreamdefaultcontroller, "enqueue", readablestreamdefaultcontroller_enqueue::<H>, 0)?;
+    def_method(ctx, &o_readablestreamdefaultcontroller, "error", readablestreamdefaultcontroller_error::<H>, 0)?;
+    ctx.register_global_property(js_string!("ReadableStreamDefaultController"), o_readablestreamdefaultcontroller_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
+    // ReadableStreamDefaultReader
+    let o_readablestreamdefaultreader = make_proto(ctx, "ReadableStreamDefaultReader", None)?;
+    let o_readablestreamdefaultreader_ctor = make_constructor(ctx, "ReadableStreamDefaultReader", readablestreamdefaultreader_construct::<H>, 1, &o_readablestreamdefaultreader, None)?;
+    protos.insert(ReadableStreamDefaultReader::NAME, o_readablestreamdefaultreader.clone());
+    ctors.insert(ReadableStreamDefaultReader::NAME, o_readablestreamdefaultreader_ctor.clone());
+    def_accessor(ctx, &o_readablestreamdefaultreader, "closed", Some(native(readablestreamdefaultreader_get_closed::<H>)), None)?;
+    def_method(ctx, &o_readablestreamdefaultreader, "cancel", readablestreamdefaultreader_cancel::<H>, 0)?;
+    def_method(ctx, &o_readablestreamdefaultreader, "read", readablestreamdefaultreader_read::<H>, 0)?;
+    def_method(ctx, &o_readablestreamdefaultreader, "releaseLock", readablestreamdefaultreader_releaselock::<H>, 0)?;
+    ctx.register_global_property(js_string!("ReadableStreamDefaultReader"), o_readablestreamdefaultreader_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
     // Request
     let o_request = make_proto(ctx, "Request", None)?;
     let o_request_ctor = make_constructor(ctx, "Request", request_construct::<H>, 1, &o_request, None)?;
@@ -15379,6 +16285,7 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     def_accessor(ctx, &o_request, "signal", Some(native(request_get_signal::<H>)), None)?;
     def_accessor(ctx, &o_request, "duplex", Some(native(request_get_duplex::<H>)), None)?;
     def_accessor(ctx, &o_request, "bodyUsed", Some(native(request_get_bodyused::<H>)), None)?;
+    def_accessor(ctx, &o_request, "body", Some(native(request_get_body::<H>)), None)?;
     def_method(ctx, &o_request, "clone", request_clone::<H>, 0)?;
     def_method(ctx, &o_request, "arrayBuffer", request_arraybuffer::<H>, 0)?;
     def_method(ctx, &o_request, "blob", request_blob::<H>, 0)?;
@@ -15428,6 +16335,7 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     def_accessor(ctx, &o_response, "statusText", Some(native(response_get_statustext::<H>)), None)?;
     def_accessor(ctx, &o_response, "headers", Some(native(response_get_headers::<H>)), None)?;
     def_accessor(ctx, &o_response, "bodyUsed", Some(native(response_get_bodyused::<H>)), None)?;
+    def_accessor(ctx, &o_response, "body", Some(native(response_get_body::<H>)), None)?;
     def_method(ctx, &o_response_ctor, "error", response_error::<H>, 0)?;
     def_method(ctx, &o_response_ctor, "redirect", response_redirect::<H>, 1)?;
     def_method(ctx, &o_response_ctor, "json", response_static_json::<H>, 1)?;
@@ -15496,6 +16404,17 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     def_accessor(ctx, &o_textdecoder, "ignoreBOM", Some(native(textdecoder_get_ignorebom::<H>)), None)?;
     def_method(ctx, &o_textdecoder, "decode", textdecoder_decode::<H>, 0)?;
     ctx.register_global_property(js_string!("TextDecoder"), o_textdecoder_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
+    // TextDecoderStream
+    let o_textdecoderstream = make_proto(ctx, "TextDecoderStream", None)?;
+    let o_textdecoderstream_ctor = make_constructor(ctx, "TextDecoderStream", textdecoderstream_construct::<H>, 0, &o_textdecoderstream, None)?;
+    protos.insert(TextDecoderStream::NAME, o_textdecoderstream.clone());
+    ctors.insert(TextDecoderStream::NAME, o_textdecoderstream_ctor.clone());
+    def_accessor(ctx, &o_textdecoderstream, "encoding", Some(native(textdecoderstream_get_encoding::<H>)), None)?;
+    def_accessor(ctx, &o_textdecoderstream, "fatal", Some(native(textdecoderstream_get_fatal::<H>)), None)?;
+    def_accessor(ctx, &o_textdecoderstream, "ignoreBOM", Some(native(textdecoderstream_get_ignorebom::<H>)), None)?;
+    def_accessor(ctx, &o_textdecoderstream, "readable", Some(native(textdecoderstream_get_readable::<H>)), None)?;
+    def_accessor(ctx, &o_textdecoderstream, "writable", Some(native(textdecoderstream_get_writable::<H>)), None)?;
+    ctx.register_global_property(js_string!("TextDecoderStream"), o_textdecoderstream_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
     // TextEncoder
     let o_textencoder = make_proto(ctx, "TextEncoder", None)?;
     let o_textencoder_ctor = make_constructor(ctx, "TextEncoder", textencoder_construct::<H>, 0, &o_textencoder, None)?;
@@ -15505,6 +16424,33 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     def_method(ctx, &o_textencoder, "encode", textencoder_encode::<H>, 0)?;
     def_method(ctx, &o_textencoder, "encodeInto", textencoder_encodeinto::<H>, 2)?;
     ctx.register_global_property(js_string!("TextEncoder"), o_textencoder_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
+    // TextEncoderStream
+    let o_textencoderstream = make_proto(ctx, "TextEncoderStream", None)?;
+    let o_textencoderstream_ctor = make_constructor(ctx, "TextEncoderStream", textencoderstream_construct::<H>, 0, &o_textencoderstream, None)?;
+    protos.insert(TextEncoderStream::NAME, o_textencoderstream.clone());
+    ctors.insert(TextEncoderStream::NAME, o_textencoderstream_ctor.clone());
+    def_accessor(ctx, &o_textencoderstream, "encoding", Some(native(textencoderstream_get_encoding::<H>)), None)?;
+    def_accessor(ctx, &o_textencoderstream, "readable", Some(native(textencoderstream_get_readable::<H>)), None)?;
+    def_accessor(ctx, &o_textencoderstream, "writable", Some(native(textencoderstream_get_writable::<H>)), None)?;
+    ctx.register_global_property(js_string!("TextEncoderStream"), o_textencoderstream_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
+    // TransformStream
+    let o_transformstream = make_proto(ctx, "TransformStream", None)?;
+    let o_transformstream_ctor = make_constructor(ctx, "TransformStream", transformstream_construct::<H>, 0, &o_transformstream, None)?;
+    protos.insert(TransformStream::NAME, o_transformstream.clone());
+    ctors.insert(TransformStream::NAME, o_transformstream_ctor.clone());
+    def_accessor(ctx, &o_transformstream, "readable", Some(native(transformstream_get_readable::<H>)), None)?;
+    def_accessor(ctx, &o_transformstream, "writable", Some(native(transformstream_get_writable::<H>)), None)?;
+    ctx.register_global_property(js_string!("TransformStream"), o_transformstream_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
+    // TransformStreamDefaultController
+    let o_transformstreamdefaultcontroller = make_proto(ctx, "TransformStreamDefaultController", None)?;
+    let o_transformstreamdefaultcontroller_ctor = make_constructor(ctx, "TransformStreamDefaultController", illegal_constructor, 0, &o_transformstreamdefaultcontroller, None)?;
+    protos.insert(TransformStreamDefaultController::NAME, o_transformstreamdefaultcontroller.clone());
+    ctors.insert(TransformStreamDefaultController::NAME, o_transformstreamdefaultcontroller_ctor.clone());
+    def_accessor(ctx, &o_transformstreamdefaultcontroller, "desiredSize", Some(native(transformstreamdefaultcontroller_get_desiredsize::<H>)), None)?;
+    def_method(ctx, &o_transformstreamdefaultcontroller, "enqueue", transformstreamdefaultcontroller_enqueue::<H>, 0)?;
+    def_method(ctx, &o_transformstreamdefaultcontroller, "error", transformstreamdefaultcontroller_error::<H>, 0)?;
+    def_method(ctx, &o_transformstreamdefaultcontroller, "terminate", transformstreamdefaultcontroller_terminate::<H>, 0)?;
+    ctx.register_global_property(js_string!("TransformStreamDefaultController"), o_transformstreamdefaultcontroller_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
     // TreeWalker
     let o_treewalker = make_proto(ctx, "TreeWalker", None)?;
     let o_treewalker_ctor = make_constructor(ctx, "TreeWalker", illegal_constructor, 0, &o_treewalker, None)?;
@@ -15582,6 +16528,37 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     def_accessor(ctx, &o_validitystate, "customError", Some(native(validitystate_get_customerror::<H>)), None)?;
     def_accessor(ctx, &o_validitystate, "valid", Some(native(validitystate_get_valid::<H>)), None)?;
     ctx.register_global_property(js_string!("ValidityState"), o_validitystate_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
+    // WritableStream
+    let o_writablestream = make_proto(ctx, "WritableStream", None)?;
+    let o_writablestream_ctor = make_constructor(ctx, "WritableStream", writablestream_construct::<H>, 0, &o_writablestream, None)?;
+    protos.insert(WritableStream::NAME, o_writablestream.clone());
+    ctors.insert(WritableStream::NAME, o_writablestream_ctor.clone());
+    def_accessor(ctx, &o_writablestream, "locked", Some(native(writablestream_get_locked::<H>)), None)?;
+    def_method(ctx, &o_writablestream, "abort", writablestream_abort::<H>, 0)?;
+    def_method(ctx, &o_writablestream, "close", writablestream_close::<H>, 0)?;
+    def_method(ctx, &o_writablestream, "getWriter", writablestream_getwriter::<H>, 0)?;
+    ctx.register_global_property(js_string!("WritableStream"), o_writablestream_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
+    // WritableStreamDefaultController
+    let o_writablestreamdefaultcontroller = make_proto(ctx, "WritableStreamDefaultController", None)?;
+    let o_writablestreamdefaultcontroller_ctor = make_constructor(ctx, "WritableStreamDefaultController", illegal_constructor, 0, &o_writablestreamdefaultcontroller, None)?;
+    protos.insert(WritableStreamDefaultController::NAME, o_writablestreamdefaultcontroller.clone());
+    ctors.insert(WritableStreamDefaultController::NAME, o_writablestreamdefaultcontroller_ctor.clone());
+    def_accessor(ctx, &o_writablestreamdefaultcontroller, "signal", Some(native(writablestreamdefaultcontroller_get_signal::<H>)), None)?;
+    def_method(ctx, &o_writablestreamdefaultcontroller, "error", writablestreamdefaultcontroller_error::<H>, 0)?;
+    ctx.register_global_property(js_string!("WritableStreamDefaultController"), o_writablestreamdefaultcontroller_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
+    // WritableStreamDefaultWriter
+    let o_writablestreamdefaultwriter = make_proto(ctx, "WritableStreamDefaultWriter", None)?;
+    let o_writablestreamdefaultwriter_ctor = make_constructor(ctx, "WritableStreamDefaultWriter", writablestreamdefaultwriter_construct::<H>, 1, &o_writablestreamdefaultwriter, None)?;
+    protos.insert(WritableStreamDefaultWriter::NAME, o_writablestreamdefaultwriter.clone());
+    ctors.insert(WritableStreamDefaultWriter::NAME, o_writablestreamdefaultwriter_ctor.clone());
+    def_accessor(ctx, &o_writablestreamdefaultwriter, "closed", Some(native(writablestreamdefaultwriter_get_closed::<H>)), None)?;
+    def_accessor(ctx, &o_writablestreamdefaultwriter, "desiredSize", Some(native(writablestreamdefaultwriter_get_desiredsize::<H>)), None)?;
+    def_accessor(ctx, &o_writablestreamdefaultwriter, "ready", Some(native(writablestreamdefaultwriter_get_ready::<H>)), None)?;
+    def_method(ctx, &o_writablestreamdefaultwriter, "abort", writablestreamdefaultwriter_abort::<H>, 0)?;
+    def_method(ctx, &o_writablestreamdefaultwriter, "close", writablestreamdefaultwriter_close::<H>, 0)?;
+    def_method(ctx, &o_writablestreamdefaultwriter, "releaseLock", writablestreamdefaultwriter_releaselock::<H>, 0)?;
+    def_method(ctx, &o_writablestreamdefaultwriter, "write", writablestreamdefaultwriter_write::<H>, 0)?;
+    ctx.register_global_property(js_string!("WritableStreamDefaultWriter"), o_writablestreamdefaultwriter_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
     // XMLSerializer
     let o_xmlserializer = make_proto(ctx, "XMLSerializer", None)?;
     let o_xmlserializer_ctor = make_constructor(ctx, "XMLSerializer", xmlserializer_construct::<H>, 0, &o_xmlserializer, None)?;
@@ -15640,6 +16617,28 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     def_method(ctx, &o_xpathresult, "iterateNext", xpathresult_iteratenext::<H>, 0)?;
     def_method(ctx, &o_xpathresult, "snapshotItem", xpathresult_snapshotitem::<H>, 1)?;
     ctx.register_global_property(js_string!("XPathResult"), o_xpathresult_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
+    // console
+    let o_console = ObjectInitializer::new(ctx).build();
+    def_method(ctx, &o_console, "assert", console_assert::<H>, 0)?;
+    def_method(ctx, &o_console, "clear", console_clear::<H>, 0)?;
+    def_method(ctx, &o_console, "debug", console_debug::<H>, 0)?;
+    def_method(ctx, &o_console, "error", console_error::<H>, 0)?;
+    def_method(ctx, &o_console, "info", console_info::<H>, 0)?;
+    def_method(ctx, &o_console, "log", console_log::<H>, 0)?;
+    def_method(ctx, &o_console, "table", console_table::<H>, 0)?;
+    def_method(ctx, &o_console, "trace", console_trace::<H>, 0)?;
+    def_method(ctx, &o_console, "warn", console_warn::<H>, 0)?;
+    def_method(ctx, &o_console, "dir", console_dir::<H>, 0)?;
+    def_method(ctx, &o_console, "dirxml", console_dirxml::<H>, 0)?;
+    def_method(ctx, &o_console, "count", console_count::<H>, 0)?;
+    def_method(ctx, &o_console, "countReset", console_countreset::<H>, 0)?;
+    def_method(ctx, &o_console, "group", console_group::<H>, 0)?;
+    def_method(ctx, &o_console, "groupCollapsed", console_groupcollapsed::<H>, 0)?;
+    def_method(ctx, &o_console, "groupEnd", console_groupend::<H>, 0)?;
+    def_method(ctx, &o_console, "time", console_time::<H>, 0)?;
+    def_method(ctx, &o_console, "timeLog", console_timelog::<H>, 0)?;
+    def_method(ctx, &o_console, "timeEnd", console_timeend::<H>, 0)?;
+    ctx.register_global_property(js_string!("console"), o_console.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
     // AbortSignal
     let o_abortsignal = make_proto(ctx, "AbortSignal", protos.get("EventTarget").cloned())?;
     let o_abortsignal_ctor = make_constructor(ctx, "AbortSignal", illegal_constructor, 0, &o_abortsignal, ctors.get("EventTarget").cloned())?;

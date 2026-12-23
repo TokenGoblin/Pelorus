@@ -1351,7 +1351,7 @@ pub struct RequestInit {
     /// `headers`
     pub headers: ::std::option::Option<SequenceOfSequenceOfByteStringOrRecordOfByteString>,
     /// `body`
-    pub body: ::std::option::Option<::std::option::Option<BlobOrBufferSourceOrFormDataOrURLSearchParamsOrUsvString>>,
+    pub body: ::std::option::Option<::std::option::Option<ReadableStreamOrBlobOrBufferSourceOrFormDataOrURLSearchParamsOrUsvString>>,
     /// `referrer`
     pub referrer: ::std::option::Option<USVString>,
     /// `referrerPolicy`
@@ -2059,6 +2059,15 @@ impl ::std::default::Default for TransitionEventInit {
             pseudo_element: ::std::string::String::from(""),
         }
     }
+}
+
+/// IDL dictionary `QueuingStrategyInit`.
+/// Script-object conversion order: QueuingStrategyInit.highWaterMark.
+#[allow(non_camel_case_types)]
+#[derive(Debug, Clone, PartialEq)]
+pub struct QueuingStrategyInit {
+    /// `highWaterMark`
+    pub high_water_mark: f64,
 }
 
 /// IDL dictionary `PointerEventInit`.
@@ -3890,6 +3899,38 @@ pub trait TextEncoderHost {
     fn encode(&mut self, this: rt::Handle<TextEncoder>, input: USVString) -> rt::HostResult<rt::Bytes>;
 }
 
+/// Interface `TextDecoderStream`, exposed everywhere.
+#[allow(non_camel_case_types)]
+pub enum TextDecoderStream {}
+impl TextDecoderStream {
+    pub const NAME: &'static str = "TextDecoderStream";
+}
+
+/// What the host implements for `TextDecoderStream`.
+#[allow(non_camel_case_types)]
+pub trait TextDecoderStreamHost {
+    /// Getter for `encoding`.
+    fn encoding(&mut self, this: rt::Handle<TextDecoderStream>) -> rt::HostResult<DOMString>;
+    /// Getter for `fatal`.
+    fn fatal(&mut self, this: rt::Handle<TextDecoderStream>) -> rt::HostResult<bool>;
+    /// Getter for `ignoreBOM`.
+    fn ignore_bom(&mut self, this: rt::Handle<TextDecoderStream>) -> rt::HostResult<bool>;
+}
+
+/// Interface `TextEncoderStream`, exposed everywhere.
+#[allow(non_camel_case_types)]
+pub enum TextEncoderStream {}
+impl TextEncoderStream {
+    pub const NAME: &'static str = "TextEncoderStream";
+}
+
+/// What the host implements for `TextEncoderStream`.
+#[allow(non_camel_case_types)]
+pub trait TextEncoderStreamHost {
+    /// Getter for `encoding`.
+    fn encoding(&mut self, this: rt::Handle<TextEncoderStream>) -> rt::HostResult<DOMString>;
+}
+
 /// Interface `Headers`, exposed in Window, Worker.
 #[allow(non_camel_case_types)]
 pub enum Headers {}
@@ -3958,10 +3999,6 @@ pub trait RequestHost {
     fn signal(&mut self, this: rt::Handle<Request>) -> rt::HostResult<rt::Handle<AbortSignal>>;
     /// Getter for `duplex`.
     fn duplex(&mut self, this: rt::Handle<Request>) -> rt::HostResult<RequestDuplex>;
-    /// Getter for `bodyUsed`.
-    fn body_used(&mut self, this: rt::Handle<Request>) -> rt::HostResult<bool>;
-    /// Operation. [NewObject]: returns a fresh object.
-    fn clone(&mut self, this: rt::Handle<Request>) -> rt::HostResult<rt::Handle<Request>>;
 }
 
 /// Interface `Response`, exposed in Window, Worker.
@@ -3974,8 +4011,6 @@ impl Response {
 /// What the host implements for `Response`.
 #[allow(non_camel_case_types)]
 pub trait ResponseHost {
-    /// Constructor.
-    fn construct(&mut self, body: ::std::option::Option<BlobOrBufferSourceOrFormDataOrURLSearchParamsOrUsvString>, init: ResponseInit) -> rt::HostResult<rt::Handle<Response>>;
     /// Getter for `type`.
     fn r#type(&mut self, this: rt::Handle<Response>) -> rt::HostResult<ResponseType>;
     /// Getter for `url`.
@@ -3990,14 +4025,10 @@ pub trait ResponseHost {
     fn status_text(&mut self, this: rt::Handle<Response>) -> rt::HostResult<ByteString>;
     /// Getter for `headers`. [SameObject]: return the same object each time
     fn headers(&mut self, this: rt::Handle<Response>) -> rt::HostResult<rt::Handle<Headers>>;
-    /// Getter for `bodyUsed`.
-    fn body_used(&mut self, this: rt::Handle<Response>) -> rt::HostResult<bool>;
     /// Static operation. [NewObject]: returns a fresh object.
     fn error(&mut self) -> rt::HostResult<rt::Handle<Response>>;
     /// Static operation. [NewObject]: returns a fresh object.
     fn redirect(&mut self, url: USVString, status: u16) -> rt::HostResult<rt::Handle<Response>>;
-    /// Operation. [NewObject]: returns a fresh object.
-    fn clone(&mut self, this: rt::Handle<Response>) -> rt::HostResult<rt::Handle<Response>>;
 }
 
 /// Interface `Blob`, exposed in Window, Worker.
@@ -7329,6 +7360,185 @@ pub trait TransitionEventHost: EventHost {
 }
 impl<T: EventHost> TransitionEventHost for T {}
 
+/// Namespace `console`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum Console {}
+impl Console {
+    pub const NAME: &'static str = "console";
+}
+
+/// What the host implements for `console`.
+#[allow(non_camel_case_types)]
+pub trait ConsoleHost {
+    /// Static operation.
+    fn clear(&mut self) -> rt::HostResult<()>;
+    /// Static operation.
+    fn table(&mut self, tabular_data: ::std::option::Option<rt::ScriptValue>, properties: ::std::option::Option<::std::vec::Vec<DOMString>>) -> rt::HostResult<()>;
+    /// Static operation.
+    fn dir(&mut self, item: ::std::option::Option<rt::ScriptValue>, options: ::std::option::Option<::std::option::Option<rt::ObjectHandle>>) -> rt::HostResult<()>;
+    /// Static operation.
+    fn count(&mut self, label: DOMString) -> rt::HostResult<()>;
+    /// Static operation.
+    fn count_reset(&mut self, label: DOMString) -> rt::HostResult<()>;
+    /// Static operation.
+    fn group_end(&mut self) -> rt::HostResult<()>;
+    /// Static operation.
+    fn time(&mut self, label: DOMString) -> rt::HostResult<()>;
+    /// Static operation.
+    fn time_log(&mut self, label: DOMString, data: ::std::vec::Vec<rt::ScriptValue>) -> rt::HostResult<()>;
+    /// Static operation.
+    fn time_end(&mut self, label: DOMString) -> rt::HostResult<()>;
+}
+
+/// Interface `ReadableStream`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum ReadableStream {}
+impl ReadableStream {
+    pub const NAME: &'static str = "ReadableStream";
+}
+
+/// What the host implements for `ReadableStream`.
+#[allow(non_camel_case_types)]
+pub trait ReadableStreamHost {
+    // `async_iterable` is recorded in the IR; the engine emitter binds it.
+}
+
+/// Interface `ReadableStreamDefaultReader`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum ReadableStreamDefaultReader {}
+impl ReadableStreamDefaultReader {
+    pub const NAME: &'static str = "ReadableStreamDefaultReader";
+}
+
+/// What the host implements for `ReadableStreamDefaultReader`.
+#[allow(non_camel_case_types)]
+pub trait ReadableStreamDefaultReaderHost {
+}
+impl<T> ReadableStreamDefaultReaderHost for T {}
+
+/// Interface `ReadableStreamDefaultController`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum ReadableStreamDefaultController {}
+impl ReadableStreamDefaultController {
+    pub const NAME: &'static str = "ReadableStreamDefaultController";
+}
+
+/// What the host implements for `ReadableStreamDefaultController`.
+#[allow(non_camel_case_types)]
+pub trait ReadableStreamDefaultControllerHost {
+}
+impl<T> ReadableStreamDefaultControllerHost for T {}
+
+/// Interface `ReadableByteStreamController`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum ReadableByteStreamController {}
+impl ReadableByteStreamController {
+    pub const NAME: &'static str = "ReadableByteStreamController";
+}
+
+/// What the host implements for `ReadableByteStreamController`.
+#[allow(non_camel_case_types)]
+pub trait ReadableByteStreamControllerHost {
+}
+impl<T> ReadableByteStreamControllerHost for T {}
+
+/// Interface `WritableStream`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum WritableStream {}
+impl WritableStream {
+    pub const NAME: &'static str = "WritableStream";
+}
+
+/// What the host implements for `WritableStream`.
+#[allow(non_camel_case_types)]
+pub trait WritableStreamHost {
+}
+impl<T> WritableStreamHost for T {}
+
+/// Interface `WritableStreamDefaultWriter`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum WritableStreamDefaultWriter {}
+impl WritableStreamDefaultWriter {
+    pub const NAME: &'static str = "WritableStreamDefaultWriter";
+}
+
+/// What the host implements for `WritableStreamDefaultWriter`.
+#[allow(non_camel_case_types)]
+pub trait WritableStreamDefaultWriterHost {
+}
+impl<T> WritableStreamDefaultWriterHost for T {}
+
+/// Interface `WritableStreamDefaultController`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum WritableStreamDefaultController {}
+impl WritableStreamDefaultController {
+    pub const NAME: &'static str = "WritableStreamDefaultController";
+}
+
+/// What the host implements for `WritableStreamDefaultController`.
+#[allow(non_camel_case_types)]
+pub trait WritableStreamDefaultControllerHost {
+}
+impl<T> WritableStreamDefaultControllerHost for T {}
+
+/// Interface `TransformStream`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum TransformStream {}
+impl TransformStream {
+    pub const NAME: &'static str = "TransformStream";
+}
+
+/// What the host implements for `TransformStream`.
+#[allow(non_camel_case_types)]
+pub trait TransformStreamHost {
+}
+impl<T> TransformStreamHost for T {}
+
+/// Interface `TransformStreamDefaultController`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum TransformStreamDefaultController {}
+impl TransformStreamDefaultController {
+    pub const NAME: &'static str = "TransformStreamDefaultController";
+}
+
+/// What the host implements for `TransformStreamDefaultController`.
+#[allow(non_camel_case_types)]
+pub trait TransformStreamDefaultControllerHost {
+}
+impl<T> TransformStreamDefaultControllerHost for T {}
+
+/// Interface `ByteLengthQueuingStrategy`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum ByteLengthQueuingStrategy {}
+impl ByteLengthQueuingStrategy {
+    pub const NAME: &'static str = "ByteLengthQueuingStrategy";
+}
+
+/// What the host implements for `ByteLengthQueuingStrategy`.
+#[allow(non_camel_case_types)]
+pub trait ByteLengthQueuingStrategyHost {
+    /// Constructor.
+    fn construct(&mut self, init: QueuingStrategyInit) -> rt::HostResult<rt::Handle<ByteLengthQueuingStrategy>>;
+    /// Getter for `highWaterMark`.
+    fn high_water_mark(&mut self, this: rt::Handle<ByteLengthQueuingStrategy>) -> rt::HostResult<f64>;
+}
+
+/// Interface `CountQueuingStrategy`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum CountQueuingStrategy {}
+impl CountQueuingStrategy {
+    pub const NAME: &'static str = "CountQueuingStrategy";
+}
+
+/// What the host implements for `CountQueuingStrategy`.
+#[allow(non_camel_case_types)]
+pub trait CountQueuingStrategyHost {
+    /// Constructor.
+    fn construct(&mut self, init: QueuingStrategyInit) -> rt::HostResult<rt::Handle<CountQueuingStrategy>>;
+    /// Getter for `highWaterMark`.
+    fn high_water_mark(&mut self, this: rt::Handle<CountQueuingStrategy>) -> rt::HostResult<f64>;
+}
+
 /// Interface `PointerEvent`, exposed in Window.
 #[allow(non_camel_case_types)]
 pub enum PointerEvent {}
@@ -7857,6 +8067,18 @@ pub enum NodeOrDomString {
 pub enum RadioNodeListOrElement {
     RadioNodeList(rt::Handle<RadioNodeList>),
     Element(rt::Handle<Element>),
+}
+
+/// Flattened IDL union.
+#[allow(non_camel_case_types)]
+#[derive(Debug, Clone, PartialEq)]
+pub enum ReadableStreamOrBlobOrBufferSourceOrFormDataOrURLSearchParamsOrUsvString {
+    ReadableStream(rt::Handle<ReadableStream>),
+    Blob(rt::Handle<Blob>),
+    BufferSource(rt::Bytes),
+    FormData(rt::Handle<FormData>),
+    URLSearchParams(rt::Handle<URLSearchParams>),
+    UsvString(USVString),
 }
 
 /// Flattened IDL union.

@@ -158,3 +158,19 @@ fn text_is_put_in_the_place_of_other_text() {
         "1 two|1 three|27",
     );
 }
+
+#[test]
+fn a_page_writes_to_the_console_and_nobody_minds() {
+    let mut p = Page::new("<p id=x>");
+    let js = "let {log, error} = console; log('a', 1, null, [1], {b: 2}, () => 1); error(new TypeError('no')); \
+              console.assert(true, 'x'); console.assert(false, 'y'); console.group(); console.time(); console.table([{a: 1}]); \
+              console.count('c'); console.dir(document); typeof console.groupEnd()";
+    assert_eq!(p.run(js), "undefined");
+    let said = p.host.console();
+    assert_eq!(said[0], "log: a 1 null […] {…} function");
+    assert!(said[1].starts_with("error: TypeError: no"), "{}", said[1]);
+    assert_eq!(said[2..], ["assert: y", "group:"]);
+    p.run("for (let i = 0; i < 300; i++) console.log('x'.repeat(5000)); ''");
+    let said = p.host.console();
+    assert_eq!((said.len(), said[0].len()), (100, 500));
+}

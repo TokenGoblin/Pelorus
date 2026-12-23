@@ -450,6 +450,13 @@ impl Host {
         self.shared.uncaught()
     }
 
+    /// The last lines that scripts wrote to `console`.
+    pub fn console(&self) -> Vec<String> {
+        let page = self.shared.page.borrow().clone();
+        page.and_then(|p| Some(p.try_borrow().ok()?.said.iter().cloned().collect()))
+            .unwrap_or_default()
+    }
+
     /// Jobs the engine queued that this host never runs (async, timeout and
     /// finalization jobs).
     pub fn dropped_job_count(&self) -> u64 {
