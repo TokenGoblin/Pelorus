@@ -1609,6 +1609,7 @@ pub static INTERFACES: &[Interface] = &[
     Interface { name: "CSSStyleDeclaration", chain: &["CSSStyleDeclaration"] },
     Interface { name: "CountQueuingStrategy", chain: &["CountQueuingStrategy"] },
     Interface { name: "Crypto", chain: &["Crypto"] },
+    Interface { name: "CryptoKey", chain: &["CryptoKey"] },
     Interface { name: "CustomElementRegistry", chain: &["CustomElementRegistry"] },
     Interface { name: "DOMImplementation", chain: &["DOMImplementation"] },
     Interface { name: "DOMParser", chain: &["DOMParser"] },
@@ -1660,6 +1661,7 @@ pub static INTERFACES: &[Interface] = &[
     Interface { name: "Storage", chain: &["Storage"] },
     Interface { name: "StyleSheet", chain: &["StyleSheet"] },
     Interface { name: "StyleSheetList", chain: &["StyleSheetList"] },
+    Interface { name: "SubtleCrypto", chain: &["SubtleCrypto"] },
     Interface { name: "TextDecoder", chain: &["TextDecoder"] },
     Interface { name: "TextDecoderStream", chain: &["TextDecoderStream"] },
     Interface { name: "TextEncoder", chain: &["TextEncoder"] },
@@ -1835,7 +1837,7 @@ pub static UNSUPPORTED: &[&str] = &[
 
 /// Everything the glue needs from the embedder: all the host traits, what
 /// runs script, and the questions a handle cannot answer for itself.
-pub trait ScriptHost: AbortControllerHost + AbstractRangeHost + AnimationEffectHost + AnimationTimelineHost + BarPropHost + BlobHost + ByteLengthQueuingStrategyHost + CSSHost + CSSRuleHost + CSSRuleListHost + CSSStyleDeclarationHost + CountQueuingStrategyHost + CryptoHost + CustomElementRegistryHost + DOMImplementationHost + DOMParserHost + DOMRectListHost + DOMRectReadOnlyHost + DOMStringMapHost + DOMTokenListHost + EventHost + EventTargetHost + FontFaceHost + FormDataHost + FramedLocationHost + FramedWindowHost + HTMLCollectionHost + HeadersHost + HistoryHost + IdleDeadlineHost + IntersectionObserverHost + IntersectionObserverEntryHost + LocationHost + MediaListHost + MessageChannelHost + MimeTypeHost + MimeTypeArrayHost + MutationObserverHost + MutationRecordHost + NamedNodeMapHost + NavigatorHost + NodeIteratorHost + NodeListHost + PerformanceEntryHost + PerformanceNavigationHost + PerformanceObserverHost + PerformanceObserverEntryListHost + PerformanceTimingHost + PluginHost + PluginArrayHost + ReadableByteStreamControllerHost + ReadableStreamHost + ReadableStreamDefaultControllerHost + ReadableStreamDefaultReaderHost + RequestHost + ResizeObserverHost + ResizeObserverEntryHost + ResizeObserverSizeHost + ResponseHost + ScreenHost + SelectionHost + StorageHost + StyleSheetHost + StyleSheetListHost + TextDecoderHost + TextDecoderStreamHost + TextEncoderHost + TextEncoderStreamHost + TransformStreamHost + TransformStreamDefaultControllerHost + TreeWalkerHost + URLHost + URLSearchParamsHost + ValidityStateHost + WritableStreamHost + WritableStreamDefaultControllerHost + WritableStreamDefaultWriterHost + XMLSerializerHost + XPathEvaluatorHost + XPathExpressionHost + XPathResultHost + ConsoleHost + AbortSignalHost + AnimationHost + AnimationEventHost + AnimationPlaybackEventHost + BeforeUnloadEventHost + CSSFontFaceRuleHost + CSSGroupingRuleHost + CSSImportRuleHost + CSSKeyframeRuleHost + CSSKeyframesRuleHost + CSSNamespaceRuleHost + CSSNestedDeclarationsHost + CSSStyleSheetHost + CommandEventHost + CustomEventHost + DOMRectHost + DocumentTimelineHost + ErrorEventHost + FileHost + FileReaderHost + FontFaceSetHost + HTMLFormControlsCollectionHost + HTMLOptionsCollectionHost + HashChangeEventHost + KeyframeEffectHost + MediaQueryListHost + MediaQueryListEventHost + MessageEventHost + MessagePortHost + NodeHost + NodeRangeHost + PageTransitionEventHost + PerformanceHost + PerformanceMarkHost + PerformanceMeasureHost + PerformanceNavigationTimingHost + PopStateEventHost + ProgressEventHost + PromiseRejectionEventHost + RadioNodeListHost + StorageEventHost + SubmitEventHost + ToggleEventHost + TransitionEventHost + UIEventHost + VisualViewportHost + WindowHost + XMLHttpRequestEventTargetHost + AttrHost + CSSConditionRuleHost + CSSLayerBlockRuleHost + CSSStartingStyleRuleHost + CSSStyleRuleHost + CharacterDataHost + CompositionEventHost + DocumentHost + DocumentFragmentHost + DocumentTypeHost + ElementHost + FocusEventHost + InputEventHost + KeyboardEventHost + MouseEventHost + RangeHost + XMLHttpRequestHost + XMLHttpRequestUploadHost + CSSContainerRuleHost + CSSMediaRuleHost + CSSSupportsRuleHost + CommentHost + HTMLElementHost + MathMLElementHost + PointerEventHost + ProcessingInstructionHost + SVGElementHost + ShadowRootHost + TextHost + WheelEventHost + XMLDocumentHost + CDATASectionHost + HTMLAnchorElementHost + HTMLAreaElementHost + HTMLBRElementHost + HTMLBaseElementHost + HTMLBodyElementHost + HTMLButtonElementHost + HTMLCanvasElementHost + HTMLDListElementHost + HTMLDataElementHost + HTMLDataListElementHost + HTMLDetailsElementHost + HTMLDialogElementHost + HTMLDirectoryElementHost + HTMLDivElementHost + HTMLEmbedElementHost + HTMLFieldSetElementHost + HTMLFontElementHost + HTMLFormElementHost + HTMLHRElementHost + HTMLHeadElementHost + HTMLHeadingElementHost + HTMLHtmlElementHost + HTMLIFrameElementHost + HTMLImageElementHost + HTMLInputElementHost + HTMLLIElementHost + HTMLLabelElementHost + HTMLLegendElementHost + HTMLLinkElementHost + HTMLMapElementHost + HTMLMediaElementHost + HTMLMenuElementHost + HTMLMetaElementHost + HTMLMeterElementHost + HTMLModElementHost + HTMLOListElementHost + HTMLObjectElementHost + HTMLOptGroupElementHost + HTMLOptionElementHost + HTMLOutputElementHost + HTMLParagraphElementHost + HTMLParamElementHost + HTMLPictureElementHost + HTMLPreElementHost + HTMLProgressElementHost + HTMLQuoteElementHost + HTMLScriptElementHost + HTMLSelectElementHost + HTMLSlotElementHost + HTMLSourceElementHost + HTMLSpanElementHost + HTMLStyleElementHost + HTMLTableCaptionElementHost + HTMLTableCellElementHost + HTMLTableColElementHost + HTMLTableElementHost + HTMLTableRowElementHost + HTMLTableSectionElementHost + HTMLTemplateElementHost + HTMLTextAreaElementHost + HTMLTimeElementHost + HTMLTitleElementHost + HTMLUListElementHost + HTMLUnknownElementHost + HTMLAudioElementHost + HTMLVideoElementHost + AudioHost + ImageHost + OptionHost + Sized + 'static {
+pub trait ScriptHost: AbortControllerHost + AbstractRangeHost + AnimationEffectHost + AnimationTimelineHost + BarPropHost + BlobHost + ByteLengthQueuingStrategyHost + CSSHost + CSSRuleHost + CSSRuleListHost + CSSStyleDeclarationHost + CountQueuingStrategyHost + CryptoHost + CryptoKeyHost + CustomElementRegistryHost + DOMImplementationHost + DOMParserHost + DOMRectListHost + DOMRectReadOnlyHost + DOMStringMapHost + DOMTokenListHost + EventHost + EventTargetHost + FontFaceHost + FormDataHost + FramedLocationHost + FramedWindowHost + HTMLCollectionHost + HeadersHost + HistoryHost + IdleDeadlineHost + IntersectionObserverHost + IntersectionObserverEntryHost + LocationHost + MediaListHost + MessageChannelHost + MimeTypeHost + MimeTypeArrayHost + MutationObserverHost + MutationRecordHost + NamedNodeMapHost + NavigatorHost + NodeIteratorHost + NodeListHost + PerformanceEntryHost + PerformanceNavigationHost + PerformanceObserverHost + PerformanceObserverEntryListHost + PerformanceTimingHost + PluginHost + PluginArrayHost + ReadableByteStreamControllerHost + ReadableStreamHost + ReadableStreamDefaultControllerHost + ReadableStreamDefaultReaderHost + RequestHost + ResizeObserverHost + ResizeObserverEntryHost + ResizeObserverSizeHost + ResponseHost + ScreenHost + SelectionHost + StorageHost + StyleSheetHost + StyleSheetListHost + SubtleCryptoHost + TextDecoderHost + TextDecoderStreamHost + TextEncoderHost + TextEncoderStreamHost + TransformStreamHost + TransformStreamDefaultControllerHost + TreeWalkerHost + URLHost + URLSearchParamsHost + ValidityStateHost + WritableStreamHost + WritableStreamDefaultControllerHost + WritableStreamDefaultWriterHost + XMLSerializerHost + XPathEvaluatorHost + XPathExpressionHost + XPathResultHost + ConsoleHost + AbortSignalHost + AnimationHost + AnimationEventHost + AnimationPlaybackEventHost + BeforeUnloadEventHost + CSSFontFaceRuleHost + CSSGroupingRuleHost + CSSImportRuleHost + CSSKeyframeRuleHost + CSSKeyframesRuleHost + CSSNamespaceRuleHost + CSSNestedDeclarationsHost + CSSStyleSheetHost + CommandEventHost + CustomEventHost + DOMRectHost + DocumentTimelineHost + ErrorEventHost + FileHost + FileReaderHost + FontFaceSetHost + HTMLFormControlsCollectionHost + HTMLOptionsCollectionHost + HashChangeEventHost + KeyframeEffectHost + MediaQueryListHost + MediaQueryListEventHost + MessageEventHost + MessagePortHost + NodeHost + NodeRangeHost + PageTransitionEventHost + PerformanceHost + PerformanceMarkHost + PerformanceMeasureHost + PerformanceNavigationTimingHost + PopStateEventHost + ProgressEventHost + PromiseRejectionEventHost + RadioNodeListHost + StorageEventHost + SubmitEventHost + ToggleEventHost + TransitionEventHost + UIEventHost + VisualViewportHost + WindowHost + XMLHttpRequestEventTargetHost + AttrHost + CSSConditionRuleHost + CSSLayerBlockRuleHost + CSSStartingStyleRuleHost + CSSStyleRuleHost + CharacterDataHost + CompositionEventHost + DocumentHost + DocumentFragmentHost + DocumentTypeHost + ElementHost + FocusEventHost + InputEventHost + KeyboardEventHost + MouseEventHost + RangeHost + XMLHttpRequestHost + XMLHttpRequestUploadHost + CSSContainerRuleHost + CSSMediaRuleHost + CSSSupportsRuleHost + CommentHost + HTMLElementHost + MathMLElementHost + PointerEventHost + ProcessingInstructionHost + SVGElementHost + ShadowRootHost + TextHost + WheelEventHost + XMLDocumentHost + CDATASectionHost + HTMLAnchorElementHost + HTMLAreaElementHost + HTMLBRElementHost + HTMLBaseElementHost + HTMLBodyElementHost + HTMLButtonElementHost + HTMLCanvasElementHost + HTMLDListElementHost + HTMLDataElementHost + HTMLDataListElementHost + HTMLDetailsElementHost + HTMLDialogElementHost + HTMLDirectoryElementHost + HTMLDivElementHost + HTMLEmbedElementHost + HTMLFieldSetElementHost + HTMLFontElementHost + HTMLFormElementHost + HTMLHRElementHost + HTMLHeadElementHost + HTMLHeadingElementHost + HTMLHtmlElementHost + HTMLIFrameElementHost + HTMLImageElementHost + HTMLInputElementHost + HTMLLIElementHost + HTMLLabelElementHost + HTMLLegendElementHost + HTMLLinkElementHost + HTMLMapElementHost + HTMLMediaElementHost + HTMLMenuElementHost + HTMLMetaElementHost + HTMLMeterElementHost + HTMLModElementHost + HTMLOListElementHost + HTMLObjectElementHost + HTMLOptGroupElementHost + HTMLOptionElementHost + HTMLOutputElementHost + HTMLParagraphElementHost + HTMLParamElementHost + HTMLPictureElementHost + HTMLPreElementHost + HTMLProgressElementHost + HTMLQuoteElementHost + HTMLScriptElementHost + HTMLSelectElementHost + HTMLSlotElementHost + HTMLSourceElementHost + HTMLSpanElementHost + HTMLStyleElementHost + HTMLTableCaptionElementHost + HTMLTableCellElementHost + HTMLTableColElementHost + HTMLTableElementHost + HTMLTableRowElementHost + HTMLTableSectionElementHost + HTMLTemplateElementHost + HTMLTextAreaElementHost + HTMLTimeElementHost + HTMLTitleElementHost + HTMLUListElementHost + HTMLUnknownElementHost + HTMLAudioElementHost + HTMLVideoElementHost + AudioHost + ImageHost + OptionHost + Sized + 'static {
     /// The most derived interface of the object `index`/`generation`, when it
     /// is more specific than the static type of the place it was returned
     /// from (a `Node` that is an `Element`). It must name `static_interface`
@@ -1906,7 +1908,10 @@ pub trait ScriptHost: AbortControllerHost + AbstractRangeHost + AnimationEffectH
     /// The supported property names of a `CSSStyleDeclaration`, which also say what it has.
     fn cssstyledeclaration_supported_names(&mut self, this: rt::Handle<CSSStyleDeclaration>) -> rt::HostResult<::std::vec::Vec<DOMString>>;
     fn countqueuingstrategy_get_size(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<CountQueuingStrategy>) -> JsResult<JsValue>;
+    fn crypto_get_subtle(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<Crypto>) -> JsResult<JsValue>;
     fn crypto_getrandomvalues(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<Crypto>, array: JsValue) -> JsResult<JsValue>;
+    fn cryptokey_get_algorithm(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<CryptoKey>) -> JsResult<JsValue>;
+    fn cryptokey_get_usages(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<CryptoKey>) -> JsResult<JsValue>;
     fn customelementregistry_define(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<CustomElementRegistry>, name: DOMString, constructor: JsValue, options: JsValue) -> JsResult<()>;
     fn customelementregistry_get(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<CustomElementRegistry>, name: DOMString) -> JsResult<JsValue>;
     fn customelementregistry_getname(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<CustomElementRegistry>, constructor: JsValue) -> JsResult<::std::option::Option<DOMString>>;
@@ -1978,6 +1983,18 @@ pub trait ScriptHost: AbortControllerHost + AbstractRangeHost + AnimationEffectH
     fn response_text(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<Response>) -> JsResult<JsValue>;
     /// The supported property names of a `Storage`.
     fn storage_supported_names(&mut self, this: rt::Handle<Storage>) -> rt::HostResult<::std::vec::Vec<DOMString>>;
+    fn subtlecrypto_digest(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<SubtleCrypto>, algorithm: JsValue, data: rt::Bytes) -> JsResult<JsValue>;
+    fn subtlecrypto_importkey(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<SubtleCrypto>, format: DOMString, key_data: JsValue, algorithm: JsValue, extractable: bool, key_usages: ::std::vec::Vec<DOMString>) -> JsResult<JsValue>;
+    fn subtlecrypto_exportkey(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<SubtleCrypto>, format: DOMString, key: rt::Handle<CryptoKey>) -> JsResult<JsValue>;
+    fn subtlecrypto_generatekey(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<SubtleCrypto>, algorithm: JsValue, extractable: bool, key_usages: ::std::vec::Vec<DOMString>) -> JsResult<JsValue>;
+    fn subtlecrypto_sign(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<SubtleCrypto>, algorithm: JsValue, key: rt::Handle<CryptoKey>, data: rt::Bytes) -> JsResult<JsValue>;
+    fn subtlecrypto_verify(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<SubtleCrypto>, algorithm: JsValue, key: rt::Handle<CryptoKey>, signature: rt::Bytes, data: rt::Bytes) -> JsResult<JsValue>;
+    fn subtlecrypto_derivebits(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<SubtleCrypto>, algorithm: JsValue, base_key: rt::Handle<CryptoKey>, length: ::std::option::Option<u32>) -> JsResult<JsValue>;
+    fn subtlecrypto_derivekey(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<SubtleCrypto>, algorithm: JsValue, base_key: JsValue, derived_key_type: JsValue, extractable: JsValue, key_usages: JsValue) -> JsResult<JsValue>;
+    fn subtlecrypto_encrypt(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<SubtleCrypto>, algorithm: JsValue, key: JsValue, data: JsValue) -> JsResult<JsValue>;
+    fn subtlecrypto_decrypt(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<SubtleCrypto>, algorithm: JsValue, key: JsValue, data: JsValue) -> JsResult<JsValue>;
+    fn subtlecrypto_wrapkey(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<SubtleCrypto>, format: JsValue, key: JsValue, wrapping_key: JsValue, wrap_algorithm: JsValue) -> JsResult<JsValue>;
+    fn subtlecrypto_unwrapkey(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<SubtleCrypto>, format: JsValue, wrapped_key: JsValue, unwrapping_key: JsValue, unwrap_algorithm: JsValue, unwrapped_key_algorithm: JsValue, extractable: JsValue, key_usages: JsValue) -> JsResult<JsValue>;
     fn textdecoderstream_construct(ctx: &mut Context, host: &Rc<RefCell<Self>>, label: DOMString, options: TextDecoderOptions) -> JsResult<rt::Handle<TextDecoderStream>>;
     fn textdecoderstream_get_readable(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<TextDecoderStream>) -> JsResult<JsValue>;
     fn textdecoderstream_get_writable(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<TextDecoderStream>) -> JsResult<JsValue>;
@@ -3657,6 +3674,14 @@ fn countqueuingstrategy_get_size<H: ScriptHost>(this: &JsValue, args: &[JsValue]
     let r = r;
     Ok(r)
 }
+fn crypto_get_subtle<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, Crypto>(ctx, this, Crypto::NAME)?;
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::crypto_get_subtle(ctx, &host, this)?;
+    let r = r;
+    Ok(r)
+}
 fn crypto_getrandomvalues<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     if args.len() < 1 { return Err(type_error("not enough arguments")); }
     let this = this_handle::<H, Crypto>(ctx, this, Crypto::NAME)?;
@@ -3673,6 +3698,36 @@ fn crypto_randomuuid<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut 
     let r = with_host::<H, _>(ctx, |h| <H as CryptoHost>::random_uuid(h, this))?;
     let r = JsValue::from(JsString::from(r.as_str()));
     settle::<H>(ctx)?;
+    Ok(r)
+}
+fn cryptokey_get_type<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, CryptoKey>(ctx, this, CryptoKey::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as CryptoKeyHost>::r#type(h, this))?;
+    let r = JsValue::from(JsString::from(r.as_str()));
+    Ok(r)
+}
+fn cryptokey_get_extractable<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, CryptoKey>(ctx, this, CryptoKey::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as CryptoKeyHost>::extractable(h, this))?;
+    let r = JsValue::from(r);
+    Ok(r)
+}
+fn cryptokey_get_algorithm<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, CryptoKey>(ctx, this, CryptoKey::NAME)?;
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::cryptokey_get_algorithm(ctx, &host, this)?;
+    let r = r;
+    Ok(r)
+}
+fn cryptokey_get_usages<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, CryptoKey>(ctx, this, CryptoKey::NAME)?;
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::cryptokey_get_usages(ctx, &host, this)?;
+    let r = r;
     Ok(r)
 }
 fn customelementregistry_upgrade<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
@@ -6929,6 +6984,206 @@ fn stylesheetlist_item_getter<H: ScriptHost>(this: &JsValue, args: &[JsValue], c
     let r = match r { None => JsValue::null(), Some(x0) => wrap::<H, _>(ctx, CSSStyleSheet::NAME, x0)? };
     settle::<H>(ctx)?;
     Ok(r)
+}
+fn subtlecrypto_digest_begin<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 2 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, SubtleCrypto>(ctx, this, SubtleCrypto::NAME)?;
+    let a0 = args.get(0).cloned().unwrap_or_default();
+    let a1 = { let v = args.get(1).cloned().unwrap_or_default(); let v = &v; conv_bytes(ctx, v, "BufferSource")? };
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::subtlecrypto_digest(ctx, &host, this, a0, a1)?;
+    let r = r;
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn subtlecrypto_digest<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let done = subtlecrypto_digest_begin::<H>(this, args, ctx);
+    or_reject(ctx, done)
+}
+fn subtlecrypto_importkey_begin<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 5 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, SubtleCrypto>(ctx, this, SubtleCrypto::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_string(v, ctx, false)? };
+    let a1 = args.get(1).cloned().unwrap_or_default();
+    let a2 = args.get(2).cloned().unwrap_or_default();
+    let a3 = { let v = args.get(3).cloned().unwrap_or_default(); let v = &v; v.to_boolean() };
+    let a4 = { let v = args.get(4).cloned().unwrap_or_default(); let v = &v; { let mut out = ::std::vec::Vec::new(); for item in iterate(ctx, v)? { out.push(conv_string((&item), ctx, false)?); } out } };
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::subtlecrypto_importkey(ctx, &host, this, a0, a1, a2, a3, a4)?;
+    let r = r;
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn subtlecrypto_importkey<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let done = subtlecrypto_importkey_begin::<H>(this, args, ctx);
+    or_reject(ctx, done)
+}
+fn subtlecrypto_exportkey_begin<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 2 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, SubtleCrypto>(ctx, this, SubtleCrypto::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_string(v, ctx, false)? };
+    let a1 = { let v = args.get(1).cloned().unwrap_or_default(); let v = &v; arg_handle::<H, CryptoKey>(ctx, v, CryptoKey::NAME)? };
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::subtlecrypto_exportkey(ctx, &host, this, a0, a1)?;
+    let r = r;
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn subtlecrypto_exportkey<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let done = subtlecrypto_exportkey_begin::<H>(this, args, ctx);
+    or_reject(ctx, done)
+}
+fn subtlecrypto_generatekey_begin<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 3 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, SubtleCrypto>(ctx, this, SubtleCrypto::NAME)?;
+    let a0 = args.get(0).cloned().unwrap_or_default();
+    let a1 = { let v = args.get(1).cloned().unwrap_or_default(); let v = &v; v.to_boolean() };
+    let a2 = { let v = args.get(2).cloned().unwrap_or_default(); let v = &v; { let mut out = ::std::vec::Vec::new(); for item in iterate(ctx, v)? { out.push(conv_string((&item), ctx, false)?); } out } };
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::subtlecrypto_generatekey(ctx, &host, this, a0, a1, a2)?;
+    let r = r;
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn subtlecrypto_generatekey<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let done = subtlecrypto_generatekey_begin::<H>(this, args, ctx);
+    or_reject(ctx, done)
+}
+fn subtlecrypto_sign_begin<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 3 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, SubtleCrypto>(ctx, this, SubtleCrypto::NAME)?;
+    let a0 = args.get(0).cloned().unwrap_or_default();
+    let a1 = { let v = args.get(1).cloned().unwrap_or_default(); let v = &v; arg_handle::<H, CryptoKey>(ctx, v, CryptoKey::NAME)? };
+    let a2 = { let v = args.get(2).cloned().unwrap_or_default(); let v = &v; conv_bytes(ctx, v, "BufferSource")? };
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::subtlecrypto_sign(ctx, &host, this, a0, a1, a2)?;
+    let r = r;
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn subtlecrypto_sign<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let done = subtlecrypto_sign_begin::<H>(this, args, ctx);
+    or_reject(ctx, done)
+}
+fn subtlecrypto_verify_begin<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 4 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, SubtleCrypto>(ctx, this, SubtleCrypto::NAME)?;
+    let a0 = args.get(0).cloned().unwrap_or_default();
+    let a1 = { let v = args.get(1).cloned().unwrap_or_default(); let v = &v; arg_handle::<H, CryptoKey>(ctx, v, CryptoKey::NAME)? };
+    let a2 = { let v = args.get(2).cloned().unwrap_or_default(); let v = &v; conv_bytes(ctx, v, "BufferSource")? };
+    let a3 = { let v = args.get(3).cloned().unwrap_or_default(); let v = &v; conv_bytes(ctx, v, "BufferSource")? };
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::subtlecrypto_verify(ctx, &host, this, a0, a1, a2, a3)?;
+    let r = r;
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn subtlecrypto_verify<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let done = subtlecrypto_verify_begin::<H>(this, args, ctx);
+    or_reject(ctx, done)
+}
+fn subtlecrypto_derivebits_begin<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 2 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, SubtleCrypto>(ctx, this, SubtleCrypto::NAME)?;
+    let a0 = args.get(0).cloned().unwrap_or_default();
+    let a1 = { let v = args.get(1).cloned().unwrap_or_default(); let v = &v; arg_handle::<H, CryptoKey>(ctx, v, CryptoKey::NAME)? };
+    let a2 = match args.get(2) { Some(v) if !v.is_undefined() => if v.is_null_or_undefined() { None } else { Some(conv_int(v, ctx, 32, false, ConvMode::Wrap)? as u32) }, _ => ::std::option::Option::None };
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::subtlecrypto_derivebits(ctx, &host, this, a0, a1, a2)?;
+    let r = r;
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn subtlecrypto_derivebits<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let done = subtlecrypto_derivebits_begin::<H>(this, args, ctx);
+    or_reject(ctx, done)
+}
+fn subtlecrypto_derivekey_begin<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 5 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, SubtleCrypto>(ctx, this, SubtleCrypto::NAME)?;
+    let a0 = args.get(0).cloned().unwrap_or_default();
+    let a1 = args.get(1).cloned().unwrap_or_default();
+    let a2 = args.get(2).cloned().unwrap_or_default();
+    let a3 = args.get(3).cloned().unwrap_or_default();
+    let a4 = args.get(4).cloned().unwrap_or_default();
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::subtlecrypto_derivekey(ctx, &host, this, a0, a1, a2, a3, a4)?;
+    let r = r;
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn subtlecrypto_derivekey<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let done = subtlecrypto_derivekey_begin::<H>(this, args, ctx);
+    or_reject(ctx, done)
+}
+fn subtlecrypto_encrypt_begin<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 3 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, SubtleCrypto>(ctx, this, SubtleCrypto::NAME)?;
+    let a0 = args.get(0).cloned().unwrap_or_default();
+    let a1 = args.get(1).cloned().unwrap_or_default();
+    let a2 = args.get(2).cloned().unwrap_or_default();
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::subtlecrypto_encrypt(ctx, &host, this, a0, a1, a2)?;
+    let r = r;
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn subtlecrypto_encrypt<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let done = subtlecrypto_encrypt_begin::<H>(this, args, ctx);
+    or_reject(ctx, done)
+}
+fn subtlecrypto_decrypt_begin<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 3 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, SubtleCrypto>(ctx, this, SubtleCrypto::NAME)?;
+    let a0 = args.get(0).cloned().unwrap_or_default();
+    let a1 = args.get(1).cloned().unwrap_or_default();
+    let a2 = args.get(2).cloned().unwrap_or_default();
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::subtlecrypto_decrypt(ctx, &host, this, a0, a1, a2)?;
+    let r = r;
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn subtlecrypto_decrypt<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let done = subtlecrypto_decrypt_begin::<H>(this, args, ctx);
+    or_reject(ctx, done)
+}
+fn subtlecrypto_wrapkey_begin<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 4 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, SubtleCrypto>(ctx, this, SubtleCrypto::NAME)?;
+    let a0 = args.get(0).cloned().unwrap_or_default();
+    let a1 = args.get(1).cloned().unwrap_or_default();
+    let a2 = args.get(2).cloned().unwrap_or_default();
+    let a3 = args.get(3).cloned().unwrap_or_default();
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::subtlecrypto_wrapkey(ctx, &host, this, a0, a1, a2, a3)?;
+    let r = r;
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn subtlecrypto_wrapkey<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let done = subtlecrypto_wrapkey_begin::<H>(this, args, ctx);
+    or_reject(ctx, done)
+}
+fn subtlecrypto_unwrapkey_begin<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 7 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, SubtleCrypto>(ctx, this, SubtleCrypto::NAME)?;
+    let a0 = args.get(0).cloned().unwrap_or_default();
+    let a1 = args.get(1).cloned().unwrap_or_default();
+    let a2 = args.get(2).cloned().unwrap_or_default();
+    let a3 = args.get(3).cloned().unwrap_or_default();
+    let a4 = args.get(4).cloned().unwrap_or_default();
+    let a5 = args.get(5).cloned().unwrap_or_default();
+    let a6 = args.get(6).cloned().unwrap_or_default();
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::subtlecrypto_unwrapkey(ctx, &host, this, a0, a1, a2, a3, a4, a5, a6)?;
+    let r = r;
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn subtlecrypto_unwrapkey<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let done = subtlecrypto_unwrapkey_begin::<H>(this, args, ctx);
+    or_reject(ctx, done)
 }
 fn textdecoder_construct<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     must_be_new(this)?;
@@ -17336,9 +17591,20 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     let o_crypto_ctor = make_constructor(ctx, "Crypto", illegal_constructor, 0, &o_crypto, None)?;
     protos.insert(Crypto::NAME, o_crypto.clone());
     ctors.insert(Crypto::NAME, o_crypto_ctor.clone());
+    def_accessor(ctx, &o_crypto, "subtle", Some(native(crypto_get_subtle::<H>)), None)?;
     def_method(ctx, &o_crypto, "getRandomValues", crypto_getrandomvalues::<H>, 1)?;
     def_method(ctx, &o_crypto, "randomUUID", crypto_randomuuid::<H>, 0)?;
     ctx.register_global_property(js_string!("Crypto"), o_crypto_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
+    // CryptoKey
+    let o_cryptokey = make_proto(ctx, "CryptoKey", None)?;
+    let o_cryptokey_ctor = make_constructor(ctx, "CryptoKey", illegal_constructor, 0, &o_cryptokey, None)?;
+    protos.insert(CryptoKey::NAME, o_cryptokey.clone());
+    ctors.insert(CryptoKey::NAME, o_cryptokey_ctor.clone());
+    def_accessor(ctx, &o_cryptokey, "type", Some(native(cryptokey_get_type::<H>)), None)?;
+    def_accessor(ctx, &o_cryptokey, "extractable", Some(native(cryptokey_get_extractable::<H>)), None)?;
+    def_accessor(ctx, &o_cryptokey, "algorithm", Some(native(cryptokey_get_algorithm::<H>)), None)?;
+    def_accessor(ctx, &o_cryptokey, "usages", Some(native(cryptokey_get_usages::<H>)), None)?;
+    ctx.register_global_property(js_string!("CryptoKey"), o_cryptokey_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
     // CustomElementRegistry
     let o_customelementregistry = make_proto(ctx, "CustomElementRegistry", None)?;
     let o_customelementregistry_ctor = make_constructor(ctx, "CustomElementRegistry", illegal_constructor, 0, &o_customelementregistry, None)?;
@@ -18040,6 +18306,24 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     def_method(ctx, &o_stylesheetlist, "item", stylesheetlist_item_getter::<H>, 1)?;
     def_array_methods(ctx, &o_stylesheetlist, &["@@iterator"])?;
     ctx.register_global_property(js_string!("StyleSheetList"), o_stylesheetlist_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
+    // SubtleCrypto
+    let o_subtlecrypto = make_proto(ctx, "SubtleCrypto", None)?;
+    let o_subtlecrypto_ctor = make_constructor(ctx, "SubtleCrypto", illegal_constructor, 0, &o_subtlecrypto, None)?;
+    protos.insert(SubtleCrypto::NAME, o_subtlecrypto.clone());
+    ctors.insert(SubtleCrypto::NAME, o_subtlecrypto_ctor.clone());
+    def_method(ctx, &o_subtlecrypto, "digest", subtlecrypto_digest::<H>, 2)?;
+    def_method(ctx, &o_subtlecrypto, "importKey", subtlecrypto_importkey::<H>, 5)?;
+    def_method(ctx, &o_subtlecrypto, "exportKey", subtlecrypto_exportkey::<H>, 2)?;
+    def_method(ctx, &o_subtlecrypto, "generateKey", subtlecrypto_generatekey::<H>, 3)?;
+    def_method(ctx, &o_subtlecrypto, "sign", subtlecrypto_sign::<H>, 3)?;
+    def_method(ctx, &o_subtlecrypto, "verify", subtlecrypto_verify::<H>, 4)?;
+    def_method(ctx, &o_subtlecrypto, "deriveBits", subtlecrypto_derivebits::<H>, 2)?;
+    def_method(ctx, &o_subtlecrypto, "deriveKey", subtlecrypto_derivekey::<H>, 5)?;
+    def_method(ctx, &o_subtlecrypto, "encrypt", subtlecrypto_encrypt::<H>, 3)?;
+    def_method(ctx, &o_subtlecrypto, "decrypt", subtlecrypto_decrypt::<H>, 3)?;
+    def_method(ctx, &o_subtlecrypto, "wrapKey", subtlecrypto_wrapkey::<H>, 4)?;
+    def_method(ctx, &o_subtlecrypto, "unwrapKey", subtlecrypto_unwrapkey::<H>, 7)?;
+    ctx.register_global_property(js_string!("SubtleCrypto"), o_subtlecrypto_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
     // TextDecoder
     let o_textdecoder = make_proto(ctx, "TextDecoder", None)?;
     let o_textdecoder_ctor = make_constructor(ctx, "TextDecoder", textdecoder_construct::<H>, 0, &o_textdecoder, None)?;

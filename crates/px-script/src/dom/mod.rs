@@ -56,6 +56,7 @@ mod sheets;
 mod sight;
 mod storage;
 mod style;
+mod subtle;
 mod things;
 mod timing;
 mod url;
@@ -165,6 +166,7 @@ pub(crate) enum Kind {
     Mimes,
     /// The timeline of animations.
     Timeline,
+    Subtle,
 }
 
 const KINDS: &[Kind] = &[
@@ -221,6 +223,7 @@ const KINDS: &[Kind] = &[
     Kind::Plugins,
     Kind::Mimes,
     Kind::Timeline,
+    Kind::Subtle,
 ];
 
 /// The attributes that are lists of words, and the kinds of their lists.
@@ -2773,6 +2776,170 @@ impl ScriptHost for Page {
         array: JsValue,
     ) -> JsResult<JsValue> {
         blob::random_values(ctx, page, array)
+    }
+
+    fn crypto_get_subtle(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        _: H<host::Crypto>,
+    ) -> JsResult<JsValue> {
+        subtle::subtle(ctx, page)
+    }
+
+    fn cryptokey_get_algorithm(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::CryptoKey>,
+    ) -> JsResult<JsValue> {
+        subtle::algorithm(ctx, page, this)
+    }
+
+    fn cryptokey_get_usages(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::CryptoKey>,
+    ) -> JsResult<JsValue> {
+        subtle::usages(ctx, page, this)
+    }
+
+    fn subtlecrypto_digest(
+        ctx: &mut Context,
+        _: &Rc<RefCell<Self>>,
+        _: H<host::SubtleCrypto>,
+        algorithm: JsValue,
+        data: rt::Bytes,
+    ) -> JsResult<JsValue> {
+        subtle::digest(ctx, &algorithm, &data.0)
+    }
+
+    fn subtlecrypto_importkey(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        _: H<host::SubtleCrypto>,
+        format: String,
+        data: JsValue,
+        algorithm: JsValue,
+        extractable: bool,
+        usages: Vec<String>,
+    ) -> JsResult<JsValue> {
+        subtle::import(ctx, page, &format, &data, &algorithm, extractable, &usages)
+    }
+
+    fn subtlecrypto_exportkey(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        _: H<host::SubtleCrypto>,
+        format: String,
+        key: H<host::CryptoKey>,
+    ) -> JsResult<JsValue> {
+        subtle::export(ctx, page, &format, key)
+    }
+
+    fn subtlecrypto_generatekey(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        _: H<host::SubtleCrypto>,
+        algorithm: JsValue,
+        extractable: bool,
+        usages: Vec<String>,
+    ) -> JsResult<JsValue> {
+        subtle::generate(ctx, page, &algorithm, extractable, &usages)
+    }
+
+    fn subtlecrypto_sign(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        _: H<host::SubtleCrypto>,
+        algorithm: JsValue,
+        key: H<host::CryptoKey>,
+        data: rt::Bytes,
+    ) -> JsResult<JsValue> {
+        subtle::sign(ctx, page, &algorithm, key, &data.0)
+    }
+
+    fn subtlecrypto_verify(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        _: H<host::SubtleCrypto>,
+        algorithm: JsValue,
+        key: H<host::CryptoKey>,
+        signature: rt::Bytes,
+        data: rt::Bytes,
+    ) -> JsResult<JsValue> {
+        subtle::verify(ctx, page, &algorithm, key, &signature.0, &data.0)
+    }
+
+    fn subtlecrypto_derivebits(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        _: H<host::SubtleCrypto>,
+        algorithm: JsValue,
+        key: H<host::CryptoKey>,
+        length: Option<u32>,
+    ) -> JsResult<JsValue> {
+        subtle::derive_bits(ctx, page, &algorithm, key, length)
+    }
+
+    fn subtlecrypto_derivekey(
+        ctx: &mut Context,
+        _: &Rc<RefCell<Self>>,
+        _: H<host::SubtleCrypto>,
+        _: JsValue,
+        _: JsValue,
+        _: JsValue,
+        _: JsValue,
+        _: JsValue,
+    ) -> JsResult<JsValue> {
+        subtle::refuse(ctx)
+    }
+
+    fn subtlecrypto_encrypt(
+        ctx: &mut Context,
+        _: &Rc<RefCell<Self>>,
+        _: H<host::SubtleCrypto>,
+        _: JsValue,
+        _: JsValue,
+        _: JsValue,
+    ) -> JsResult<JsValue> {
+        subtle::refuse(ctx)
+    }
+
+    fn subtlecrypto_decrypt(
+        ctx: &mut Context,
+        _: &Rc<RefCell<Self>>,
+        _: H<host::SubtleCrypto>,
+        _: JsValue,
+        _: JsValue,
+        _: JsValue,
+    ) -> JsResult<JsValue> {
+        subtle::refuse(ctx)
+    }
+
+    fn subtlecrypto_wrapkey(
+        ctx: &mut Context,
+        _: &Rc<RefCell<Self>>,
+        _: H<host::SubtleCrypto>,
+        _: JsValue,
+        _: JsValue,
+        _: JsValue,
+        _: JsValue,
+    ) -> JsResult<JsValue> {
+        subtle::refuse(ctx)
+    }
+
+    fn subtlecrypto_unwrapkey(
+        ctx: &mut Context,
+        _: &Rc<RefCell<Self>>,
+        _: H<host::SubtleCrypto>,
+        _: JsValue,
+        _: JsValue,
+        _: JsValue,
+        _: JsValue,
+        _: JsValue,
+        _: JsValue,
+        _: JsValue,
+    ) -> JsResult<JsValue> {
+        subtle::refuse(ctx)
     }
 
     fn textencoder_encodeinto(

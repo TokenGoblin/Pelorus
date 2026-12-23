@@ -169,11 +169,37 @@ partial interface Window {
   [PxEngine] undefined postMessage(any message, optional (WindowPostMessageOptions or USVString) options = {}, optional sequence<object> transfer = []);
 };
 
-// Web Cryptography (https://w3c.github.io/webcrypto/), the part that is not ciphers.
+// Web Cryptography (https://w3c.github.io/webcrypto/), the part that is not ciphers nor
+// public keys (ADR 068): those that are missing say so when they are asked for.
 [Exposed=Window]
 interface Crypto {
+  [PxEngine] readonly attribute any subtle;
   [PxEngine] object getRandomValues(object array);
   DOMString randomUUID();
+};
+
+[Exposed=Window]
+interface CryptoKey {
+  readonly attribute DOMString type;
+  readonly attribute boolean extractable;
+  [PxEngine] readonly attribute any algorithm;
+  [PxEngine] readonly attribute any usages;
+};
+
+[Exposed=Window]
+interface SubtleCrypto {
+  [PxEngine] Promise<any> digest(any algorithm, BufferSource data);
+  [PxEngine] Promise<any> importKey(DOMString format, any keyData, any algorithm, boolean extractable, sequence<DOMString> keyUsages);
+  [PxEngine] Promise<any> exportKey(DOMString format, CryptoKey key);
+  [PxEngine] Promise<any> generateKey(any algorithm, boolean extractable, sequence<DOMString> keyUsages);
+  [PxEngine] Promise<any> sign(any algorithm, CryptoKey key, BufferSource data);
+  [PxEngine] Promise<any> verify(any algorithm, CryptoKey key, BufferSource signature, BufferSource data);
+  [PxEngine] Promise<any> deriveBits(any algorithm, CryptoKey baseKey, optional unsigned long? length = null);
+  [PxEngine] Promise<any> deriveKey(any algorithm, any baseKey, any derivedKeyType, any extractable, any keyUsages);
+  [PxEngine] Promise<any> encrypt(any algorithm, any key, any data);
+  [PxEngine] Promise<any> decrypt(any algorithm, any key, any data);
+  [PxEngine] Promise<any> wrapKey(any format, any key, any wrappingKey, any wrapAlgorithm);
+  [PxEngine] Promise<any> unwrapKey(any format, any wrappedKey, any unwrappingKey, any unwrapAlgorithm, any unwrappedKeyAlgorithm, any extractable, any keyUsages);
 };
 
 partial interface Window {
