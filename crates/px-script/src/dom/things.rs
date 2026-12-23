@@ -57,6 +57,16 @@ pub(crate) enum Thing {
     Walker(super::walk::Walker),
     Observer(u64),
     Record(Box<super::observe::Record>),
+    /// An `IntersectionObserver`, a `ResizeObserver`, and what they are told.
+    Crossing(Box<super::sight::Crossing>),
+    Crossed(Box<super::sight::Crossed>),
+    Sizing(Box<super::sight::Sizing>),
+    Sized(Box<super::sight::Measured>),
+    Extent(f64, f64),
+    Channel([Key; 2]),
+    Port(super::ports::Port),
+    /// Until when one that waited for the page to be idle may go on.
+    Idle(f64),
     Url(Box<super::url::Address>),
     Params(super::url::Params),
     Rect([f64; 4]),
@@ -103,6 +113,9 @@ impl Thing {
                 | Thing::Controller { .. }
                 | Thing::Signal { .. }
                 | Thing::Observer(_)
+                | Thing::Crossing(_)
+                | Thing::Sizing(_)
+                | Thing::Port(_)
                 | Thing::Media(_)
         )
     }
@@ -185,6 +198,9 @@ impl Things {
                 Thing::Iterator(i) => i.filter.iter().for_each(|f| held(*f)),
                 Thing::Walker(w) => w.filter.iter().for_each(|f| held(*f)),
                 Thing::Observer(callback) => held(*callback),
+                Thing::Crossing(c) => held(c.callback),
+                Thing::Sizing(s) => held(s.callback),
+                Thing::Port(p) => p.held(held),
                 Thing::Xhr(x) => x.shown.iter().for_each(|id| held(*id)),
                 _ => {}
             }

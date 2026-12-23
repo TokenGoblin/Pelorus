@@ -1897,8 +1897,12 @@ Ctrl+Shift+O, Ctrl+H; ADR 056). Not done:
 `px_script::dom`, `px_page::{live,run,load,acts}`, `px_shell::shell::going`. Not done, the
 ones that sites miss most first:
 
-- **`MessageChannel`, custom elements and shadow DOM, `IntersectionObserver`,
-  `ResizeObserver`, the stylesheet objects, `<canvas>`**: step 12.
+- **Custom elements and shadow DOM, the stylesheet objects, `<canvas>`**: step 12.
+- Observers (`px_script::dom::sight`): an `SVGElement` has no size of its own, a sheet
+  that is `vertical` is measured as if it were not, and a clip by `clip-path` or a corner
+  that is round is not one. A page nobody sees is told nothing until somebody does.
+- `requestIdleCallback` runs once what waits now has run, whether or not more comes.
+- A `MessagePort` stays for as long as its page, also when nobody can reach it any more.
 - **What sites keep by script is gone when the window closes** (ADR 062), also where the
   reader has cookies kept. For the owner: should the one switch cover both? Its wording
   speaks of cookies only.
@@ -1927,7 +1931,6 @@ ones that sites miss most first:
 - `window.open`, `getSelection`, `setTimeout` with text, form validity
   (`checkValidity`), `beforeinput` and `:hover` do nothing or are not there. `alert`,
   `confirm` and `prompt` show nothing.
-- `postMessage` and `history.pushState` keep the value itself and not a copy of it.
 - `MutationObserver` is not told of what the parser adds, and has no transient observers.
 - A cookie that another tab, or the answer to another request, sets is seen by a page's
   scripts only once something of the page's own is answered.

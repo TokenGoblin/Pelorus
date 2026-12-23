@@ -1,12 +1,16 @@
 //! The window, and what hangs on it: where the page is, where it has been, and by what
 //! names the browser goes.
 
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use boa_engine::{Context, JsResult, JsValue};
 use px_dom::NodeId;
 use px_websec::storage::Store;
 
 use super::host::{self, Location, Navigator, Window, rt};
 use super::things::Thing;
-use super::{Ask, H, Kind, Page, R, dom, from_key, on};
+use super::{Ask, H, Kind, Page, R, boa, dom, from_key, key, on};
 
 impl Page {
     /// Go to an address (HTML, "location-object navigate").
@@ -63,7 +67,7 @@ impl Page {
         Ok(())
     }
 
-    fn origin_text(&self) -> String {
+    pub(super) fn origin_text(&self) -> String {
         url::Url::parse(&self.address)
             .map_or_else(|_| "null".to_owned(), |u| url::quirks::origin(&u))
     }
@@ -364,33 +368,6 @@ impl host::WindowHost for Page {
         Ok(Kind::Crypto.only())
     }
 
-    fn post_message(
-        &mut self,
-        _: H<Window>,
-        message: rt::ScriptValue,
-        options: host::WindowPostMessageOptionsOrUsvString,
-        _: Vec<rt::ObjectHandle>,
-    ) -> R<()> {
-        let to = match options {
-            host::WindowPostMessageOptionsOrUsvString::UsvString(s) => s,
-            host::WindowPostMessageOptionsOrUsvString::WindowPostMessageOptions(o) => {
-                o.target_origin
-            }
-        };
-        let here = match to.as_str() {
-            "*" | "/" => true,
-            other => match url::Url::parse(other) {
-                Ok(u) => url::quirks::origin(&u) == self.origin_text(),
-                Err(_) => return dom("SyntaxError", &format!("'{other}' is not an address")),
-            },
-        };
-        if here {
-            self.messages.push_back(message);
-            self.ask(Ask::Message);
-        }
-        Ok(())
-    }
-
     fn btoa(&mut self, _: H<Window>, data: String) -> R<String> {
         let mut bytes = Vec::with_capacity(data.len());
         for c in data.chars() {
@@ -422,6 +399,74 @@ impl host::WindowHost for Page {
     fn cancel_animation_frame(&mut self, _: H<Window>, handle: u32) -> R<()> {
         self.frames.retain(|f| f.0 != handle);
         Ok(())
+    }
+
+    fn cancel_idle_callback(&mut self, _: H<Window>, handle: u32) -> R<()> {
+        self.idle.retain(|f| f.0 != handle);
+        Ok(())
+    }
+}
+
+/// `history.pushState` and `replaceState`.
+pub(super) fn set_state(
+    ctx: &mut Context,
+    page: &Rc<RefCell<Page>>,
+    data: &JsValue,
+    address: Option<String>,
+    replace: bool,
+) -> JsResult<()> {
+    let data = super::clone::send(ctx, page, data, &[])?.value;
+    let data = boa::conv_any(ctx, &data)?;
+    let done = page.borrow_mut().change_state(data, address, replace);
+    done.map_err(|e| boa::host_error(ctx, e))
+}
+
+/// How long one that waited may go on, in milliseconds.
+const IDLE: f64 = 50.0;
+
+/// `requestIdleCallback`. The page is idle once everything has run that waits now, so none
+/// is ever told that its time ran out before that.
+pub(super) fn when_idle(
+    ctx: &mut Context,
+    page: &Rc<RefCell<Page>>,
+    callback: u64,
+) -> JsResult<u32> {
+    let number = {
+        let mut p = page.borrow_mut();
+        p.next_frame = p.next_frame.wrapping_add(1).max(1);
+        let number = p.next_frame;
+        p.idle.push((number, callback));
+        number
+    };
+    crate::runtime::later(ctx, page, 1, move |ctx, page| {
+        let (callback, deadline) = {
+            let mut p = page.borrow_mut();
+            let Some(at) = p.idle.iter().position(|f| f.0 == number) else {
+                return Ok(());
+            };
+            let until = (p.now_ms)() + IDLE;
+            let deadline: H<host::IdleDeadline> = from_key(p.things.add(Thing::Idle(until)));
+            (p.idle.remove(at).1, deadline)
+        };
+        let deadline = boa::wrap::<Page, _>(ctx, "IdleDeadline", deadline)?;
+        if let Some(f) = boa::kept_value(ctx, callback)?.as_object() {
+            f.call(&JsValue::undefined(), &[deadline], ctx)?;
+        }
+        Ok(())
+    });
+    Ok(number)
+}
+
+impl host::IdleDeadlineHost for Page {
+    fn did_timeout(&mut self, _: H<host::IdleDeadline>) -> R<bool> {
+        Ok(false)
+    }
+
+    fn time_remaining(&mut self, this: H<host::IdleDeadline>) -> R<f64> {
+        match self.things.get(key(this)) {
+            Some(Thing::Idle(until)) => Ok((until - (self.now_ms)()).max(0.0)),
+            _ => Err(rt::HostError::Stale),
+        }
     }
 }
 
@@ -523,26 +568,6 @@ impl host::HistoryHost for Page {
     fn forward(&mut self, _: H<host::History>) -> R<()> {
         self.ask(Ask::Travel(1));
         Ok(())
-    }
-
-    fn push_state(
-        &mut self,
-        _: H<host::History>,
-        data: rt::ScriptValue,
-        _: String,
-        address: Option<String>,
-    ) -> R<()> {
-        self.change_state(data, address, false)
-    }
-
-    fn replace_state(
-        &mut self,
-        _: H<host::History>,
-        data: rt::ScriptValue,
-        _: String,
-        address: Option<String>,
-    ) -> R<()> {
-        self.change_state(data, address, true)
     }
 }
 

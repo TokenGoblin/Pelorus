@@ -790,3 +790,59 @@ fn a_sites_policy_holds_for_its_modules() {
     );
     assert_eq!(w.title(), "a yes there");
 }
+
+#[test]
+fn a_page_is_told_what_comes_into_view() {
+    const PAGE: &str = "<title></title><style>body{margin:0}#gap{height:2000px}#a{height:100px;width:200px}\
+             #b{overflow:auto;height:50px;width:100px}#c{height:40px;width:20px}#d{height:200px}</style>\
+             <div id=b><div id=d></div><div id=c></div></div>\
+             <div id=gap></div><div id=a></div>\
+             <script>onkeydown = e => { document.title = ''; steps[e.key]() }; let say = e => document.title += e.target.id + e.isIntersecting + e.intersectionRatio + ';';\
+             let o = new IntersectionObserver(l => l.forEach(say), {threshold: [0, .5, 1]});\
+             o.observe(a); o.observe(c);\
+             let inner = new IntersectionObserver((l, me) => { let e = l[0]; document.title += 'in' + e.isIntersecting + e.rootBounds.height + (me === inner) + ';' }, {root: b, rootMargin: '0px 0px 160px 0px'});\
+             inner.observe(c);\
+             let steps = {1: () => b.scrollTop = 170, 2: () => b.scrollTop = 1000, 3: () => a.scrollIntoView(),\
+               4: () => c.style.display = 'none', 5: () => { o.disconnect(); c.style.display = ''; scrollTo(0, 0) }}</script>";
+    let mut w = open(&[("/", "", PAGE)], "/");
+    assert_eq!(w.title(), "afalse0;cfalse0;intrue210true;");
+    w.click(400, 300);
+    w.write("1");
+    assert_eq!(w.title(), "ctrue0.5;");
+    w.write("2");
+    assert_eq!(w.title(), "ctrue1;");
+    w.write("3");
+    assert_eq!(w.title(), "atrue1;cfalse0;");
+    w.write("4");
+    assert_eq!(w.title(), "infalse210true;");
+    w.write("5");
+    assert_eq!(w.title(), "intrue210true;");
+}
+
+#[test]
+fn a_page_is_told_when_a_box_is_another_size() {
+    const PAGE: &str = "<title></title><style>body{margin:0}#a{width:50%;padding:5px 10px;border:1px solid;height:30px}#i{border:1px solid}</style>\
+             <div id=a><span id=i>t</span></div><div id=n style='display:none'></div>\
+             <script>onkeydown = e => { document.title = ''; steps[e.key]() }; let r = new ResizeObserver((l, me) => { for (let e of l) { let b = e.borderBoxSize[0], c = e.contentRect;\
+               document.title += [e.target.id, c.x, c.y, c.height, e.contentBoxSize[0].inlineSize === c.width, b.blockSize, b.inlineSize - c.width, me === r].join() + ';' } });\
+             r.observe(a); r.observe(i); r.observe(n);\
+             let loop, steps = {1: () => a.style.height = '44px', 2: () => a.style.color = 'red', 3: () => n.style.cssText = 'width:7px;height:8px',\
+               4: () => { r.disconnect(); a.style.height = '1px'; loop = new ResizeObserver(l => { document.title += 'again;'; a.style.height = a.clientHeight + 5 + 'px' }); onerror = m => document.title += m.slice(0, 19); setTimeout(() => loop.disconnect(), 60); loop.observe(a) }}</script>";
+    let mut w = open(&[("/", "", PAGE)], "/");
+    assert_eq!(w.title(), "a,10,5,30,true,42,22,true;");
+    w.click(400, 300);
+    w.write("1");
+    assert_eq!(w.title(), "a,10,5,44,true,56,22,true;");
+    w.write("2");
+    assert_eq!(w.title(), "site.test", "nothing");
+    w.write("3");
+    assert_eq!(w.title(), "n,0,0,8,true,8,0,true;");
+    // One that changes what it watches is told of it with the next picture, not for ever
+    // with this one.
+    w.write("4");
+    let said = w.title();
+    assert!(
+        said.starts_with("again;ResizeObserver loopagain;"),
+        "{said}"
+    );
+}

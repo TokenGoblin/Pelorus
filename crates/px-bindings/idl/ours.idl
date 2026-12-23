@@ -166,7 +166,7 @@ partial interface Document {
 
 // The two forms of it differ in type and not in number of arguments.
 partial interface Window {
-  undefined postMessage(any message, optional (WindowPostMessageOptions or USVString) options = {}, optional sequence<object> transfer = []);
+  [PxEngine] undefined postMessage(any message, optional (WindowPostMessageOptions or USVString) options = {}, optional sequence<object> transfer = []);
 };
 
 // Web Cryptography (https://w3c.github.io/webcrypto/), the part that is not ciphers.
@@ -179,6 +179,24 @@ interface Crypto {
 partial interface Window {
   [SameObject] readonly attribute Crypto crypto;
 };
+
+// requestIdleCallback (https://w3c.github.io/requestidlecallback/).
+partial interface Window {
+  [PxEngine] unsigned long requestIdleCallback(IdleRequestCallback callback, optional IdleRequestOptions options = {});
+  undefined cancelIdleCallback(unsigned long handle);
+};
+
+dictionary IdleRequestOptions {
+  unsigned long timeout;
+};
+
+[Exposed=Window]
+interface IdleDeadline {
+  DOMHighResTimeStamp timeRemaining();
+  readonly attribute boolean didTimeout;
+};
+
+callback IdleRequestCallback = undefined (IdleDeadline deadline);
 
 // Referrer Policy (https://w3c.github.io/webappsec-referrer-policy/).
 enum ReferrerPolicy {

@@ -21,9 +21,13 @@ that day:
                       67f1749e49e4c10c68fa2088fb433d89a0601362
   cssom.idl           w3c/csswg-drafts, cssom-1/Overview.bs
   cssom-view.idl      w3c/csswg-drafts, cssom-view-1/Overview.bs
+  resize-observer.idl w3c/csswg-drafts, resize-observer-1/Overview.bs
                       59cadb25386fe5def0010c24fcf00aeb1d8dd866
   pointer-events.idl  w3c/pointerevents, index.html
                       6917ff890fc21b7f7a123c48e1c0d636ead047c3
+  intersection-observer.idl
+                      w3c/IntersectionObserver, index.bs
+                      a001b855df0b047500a3ed604b222ad603576659
 
 The files were read from raw.githubusercontent.com and the commits a little
 later: if a repository moved in between, diff against that commit before
@@ -35,7 +39,9 @@ tables rather than in IDL blocks, the typedef DOMHighResTimeStamp of High
 Resolution Time, DOMRect of Geometry Interfaces without its matrices, Crypto of
 Web Cryptography (w3c/webcrypto, 9c45cc567f6fc0f3c7f6c130b244015879926837) without
 its ciphers, ReferrerPolicy of Referrer Policy (w3c/webappsec-referrer-policy,
-cc435b05ca4a94f7f1a139be5074b168d20014db), and the
+cc435b05ca4a94f7f1a139be5074b168d20014db), IdleDeadline and
+requestIdleCallback (w3c/requestidlecallback,
+728668f50210017872869e559dd59c8a75ef0122), and the
 members listed under "Chosen" below that stand in for ones cut elsewhere.
 
 The grammar the parser implements was checked against the WebIDL source,
@@ -51,7 +57,8 @@ copied into source files are such portions, so dom.idl, html.idl, url.idl,
 fetch.idl, xhr.idl and encoding.idl are BSD-3-Clause.
 https://github.com/whatwg/dom/blob/main/LICENSE
 
-The CSSOM, CSSOM View, Pointer Events and File API drafts are Copyright (c) W3C, under the
+The CSSOM, CSSOM View, Resize Observer, Intersection Observer, Pointer Events and
+File API drafts are Copyright (c) W3C, under the
 W3C Software and Document License, which allows code in them to be copied and
 changed with this notice:
 https://www.w3.org/copyright/software-license-2023/
@@ -71,7 +78,7 @@ Mechanical, everywhere:
   * A block that is commented out in the source is left out.
   * Members and dictionary entries that name a type that is not here are left
     out. So are whole interfaces: frames, slots, custom elements, shadow trees,
-    media tracks, canvas contexts, storage, messages between ports, workers.
+    media tracks, canvas contexts, workers.
 
 Chosen, because something behind them is not built yet (docs/backlog.md has what
 is to come): streams, what is in the body of a request while it is read, addresses of
@@ -94,4 +101,7 @@ Changed:
     `priority`.
   * FormData's `append` and `set` take a file or text by its type, where the
     standard has an overload for each.
+  * MessageEvent's `ports` and what MessagePort's `postMessage` is given are `any`,
+    because the engine layer makes the one list and reads the other.
+  * IntersectionObserver is without version 2: no `delay`, no `trackVisibility`.
   * `hidden` is a boolean: `until-found` is not supported.

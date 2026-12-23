@@ -1003,6 +1003,7 @@ impl View {
                 self.loading(Load::look_again);
                 self.ensure_layout();
             }
+            self.tell_of_boxes();
             self.paint();
             self.tell();
             // A page that takes long to draw leaves as much time for everything else.
@@ -1018,6 +1019,17 @@ impl View {
             self.out.push(FromPage::Astir { page, astir });
         }
         out.append(&mut self.out);
+    }
+
+    /// Tell the page where the boxes are that it watches, once something is another than when
+    /// it was last told.
+    fn tell_of_boxes(&mut self) {
+        let host = self.scripts.as_ref().map(super::run::Scripts::host);
+        let due = host.is_some_and(|h| h.watches_boxes() && (self.live.dirty || h.wants_look()));
+        if due && self.live.look.is_some() && !self.asleep {
+            self.with_scripts(px_script::Host::look);
+            self.ensure_layout();
+        }
     }
 
     fn paint(&mut self) {

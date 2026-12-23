@@ -198,7 +198,7 @@ impl Host {
         Ok(())
     }
 
-    fn page(&self) -> Option<Rc<RefCell<Page>>> {
+    pub(super) fn page(&self) -> Option<Rc<RefCell<Page>>> {
         self.shared.page.borrow().clone()
     }
 
@@ -212,7 +212,7 @@ impl Host {
 
     /// Run something of the engine's as a task of its own: with the watchdog told, and
     /// everything it leads to done at the end.
-    fn task<A>(
+    pub(super) fn task<A>(
         &mut self,
         otherwise: A,
         f: impl FnOnce(&mut Context, &Rc<RefCell<Page>>) -> JsResult<A>,
@@ -364,7 +364,10 @@ impl Host {
 
     /// Whether anything waits for the next picture to be drawn.
     pub fn wants_frame(&self) -> bool {
-        self.page().is_some_and(|p| !p.borrow().frames.is_empty())
+        self.page().is_some_and(|p| {
+            let p = p.borrow();
+            !p.frames.is_empty() || p.sights.wants_look()
+        })
     }
 
     /// Run what waits for the next picture.
@@ -442,16 +445,14 @@ impl Host {
                 let Some(message) = p.messages.pop_front() else {
                     return Ok(());
                 };
+                let mut members = message.members();
                 let origin = url::Url::parse(&p.address)
                     .map(|u| url::quirks::origin(&u))
                     .unwrap_or_default();
                 let window = key::<host::Window>(Kind::Window.only());
                 let source = rt::ScriptValue::Platform(window.0, window.1, "Window");
-                let members = vec![
-                    ("data", message),
-                    ("origin", rt::ScriptValue::String(origin)),
-                    ("source", source),
-                ];
+                members.push(("origin", rt::ScriptValue::String(origin)));
+                members.push(("source", source));
                 let kind = "message".to_owned();
                 let mut e = events::Event::new("MessageEvent", kind, members, (p.now_ms)());
                 e.trusted = true;

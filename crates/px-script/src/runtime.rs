@@ -377,6 +377,28 @@ pub(crate) fn later(
     after(page, delay_ms, f.into());
 }
 
+/// Run something of ours as a task, with nothing in between that keeps it back.
+pub(crate) fn as_a_task(
+    ctx: &mut Context,
+    page: &Rc<RefCell<Page>>,
+    f: impl Fn(&mut Context, &Rc<RefCell<Page>>) -> JsResult<()> + Copy + 'static,
+) {
+    let f = NativeFunction::from_copy_closure(move |_, _, ctx| {
+        let page = crate::dom::boa::host_of::<Page>(ctx)?;
+        f(ctx, &page)?;
+        Ok(JsValue::undefined())
+    });
+    let callback = FunctionObjectBuilder::new(ctx.realm(), f).build().into();
+    let shared = page.borrow().shared.upgrade();
+    if let Some(shared) = shared {
+        let args = Vec::new();
+        shared
+            .core
+            .borrow_mut()
+            .add_task(TimerCall { callback, args });
+    }
+}
+
 /// Once everything before it is done.
 pub(crate) fn soon(
     ctx: &mut Context,

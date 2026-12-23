@@ -22,6 +22,8 @@ struct Piece {
     space: SpaceId,
     /// The box itself, where it is one.
     of: Option<FragmentId>,
+    /// The box it is, or the line it is on.
+    at: FragmentId,
 }
 
 /// The document as it was laid out.
@@ -68,8 +70,14 @@ impl Kept {
                 if let Some(node) = f.node
                     && !matches!(f.kind, FragmentKind::Line)
                 {
-                    let of = Some(id);
-                    out.entry(node).or_default().push(Piece { area, space, of });
+                    let (of, at) = (Some(id), id);
+                    let piece = Piece {
+                        area,
+                        space,
+                        of,
+                        at,
+                    };
+                    out.entry(node).or_default().push(piece);
                 }
                 for run in self.tree.text_runs(id) {
                     let Some(node) = run.node else { continue };
@@ -80,8 +88,14 @@ impl Kept {
                         right: left + run.width,
                         ..area
                     };
-                    let of = None;
-                    out.entry(node).or_default().push(Piece { area, space, of });
+                    let (of, at) = (None, id);
+                    let piece = Piece {
+                        area,
+                        space,
+                        of,
+                        at,
+                    };
+                    out.entry(node).or_default().push(piece);
                 }
             }
             out
@@ -112,6 +126,17 @@ impl Kept {
             }
         }
         found
+    }
+
+    /// The elements whose boxes clip this one, from the inside out.
+    pub fn cut_by(&self, node: NodeId) -> Vec<NodeId> {
+        let Some(p) = self.place(node) else {
+            return Vec::new();
+        };
+        let out = |f: &FragmentId| self.tree.scroll().clip_of(*f);
+        std::iter::successors(out(&p.at), out)
+            .filter_map(|f| self.tree.get(f)?.node)
+            .collect()
     }
 
     /// The border widths of an element: top, right, bottom, left.

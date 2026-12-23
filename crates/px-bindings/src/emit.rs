@@ -1071,7 +1071,7 @@ fn event_member<'a>(
     i: &InterfaceBinding,
     a: &AttrBinding,
 ) -> Option<&'a DictMemberBinding> {
-    let mut at = event_init(b, i).filter(|_| i.name != "Event" && a.readonly);
+    let mut at = event_init(b, i).filter(|_| i.name != "Event" && a.readonly && !a.flags.engine);
     while let Some(d) = at {
         if let Some(m) = d.members.iter().find(|m| m.name == a.name) {
             return Some(m);
