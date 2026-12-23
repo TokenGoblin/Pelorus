@@ -876,9 +876,13 @@ fn modules_run_when_all_is_there_and_in_their_order() {
         ],
         "/",
     );
+    // What a module asks for as it runs is waited for by nothing: it can come before the
+    // window is told that all is loaded, and after.
+    let title = w.title();
+    assert_eq!(title.matches(" later").count(), 1, "{title}");
     assert_eq!(
-        w.title(),
-        "classic lib a17 load:a b1 error:c error:d n http://cdn.test/v2/m.js read load:window later"
+        title.replace(" later", ""),
+        "classic lib a17 load:a b1 error:c error:d n http://cdn.test/v2/m.js read load:window"
     );
 }
 
