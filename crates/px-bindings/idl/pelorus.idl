@@ -102,7 +102,7 @@ interface DOMRectReadOnly {
   readonly attribute unrestricted double right;
   readonly attribute unrestricted double bottom;
   readonly attribute unrestricted double left;
-  object toJSON();
+  [Default] object toJSON();
 };
 
 [Exposed=Window]

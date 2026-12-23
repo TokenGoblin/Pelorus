@@ -866,6 +866,26 @@ impl Arena {
         Some(after_start != Position::Before && before_end != Position::After)
     }
 
+    pub(crate) fn replace_range(&mut self, id: RangeId, with: Range) -> bool {
+        let slot = self.ranges.get_mut(id.index() as usize);
+        let Some(slot) = slot.filter(|s| s.generation == id.generation()) else {
+            return false;
+        };
+        if let Some(range) = slot.range.as_mut() {
+            *range = with;
+            return true;
+        }
+        false
+    }
+
+    /// Every live range, to be moved: for the rules on text, in [`crate::text`].
+    pub(crate) fn each_range(&mut self, mut f: impl FnMut(&mut Range)) {
+        self.ranges
+            .iter_mut()
+            .filter_map(|slot| slot.range.as_mut())
+            .for_each(&mut f);
+    }
+
     /// The DOM insertion rule for live ranges.
     ///
     /// <https://dom.spec.whatwg.org/#concept-node-insert>

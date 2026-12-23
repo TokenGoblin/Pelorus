@@ -18,6 +18,7 @@
 //! checkpoint, and [`Host::step`] runs one timer task then its checkpoint.
 
 pub mod clock;
+mod dom;
 pub mod queue;
 mod runtime;
 pub mod watch;
@@ -37,6 +38,10 @@ use clock::{RawClock, StdClock};
 use queue::{Caps, Task};
 use runtime::Shared;
 
+pub use dom::{
+    Ask, Boxed, Fired, Held, Holds, Member, Outside, PageOptions, ScriptKind, Sight, Target,
+    kind_of_script,
+};
 pub use queue::TerminateReason;
 #[cfg(feature = "testing")]
 pub use queue::{COUNTERS_MARKER, HighWater};
@@ -180,6 +185,9 @@ impl Drop for Host {
     fn drop(&mut self) {
         // Free every callback, then forget the registry entry, before the
         // context goes.
+        if self.shared.page.borrow_mut().take().is_some() {
+            dom::close(&mut self.context);
+        }
         self.shared.core.borrow_mut().discard();
         runtime::unregister(self.id);
     }
@@ -292,6 +300,7 @@ impl Host {
         if let Err(error) = &result {
             self.shared.note_error(error);
         }
+        self.shared.settle(&mut self.context);
         // A job queued by this script runs now, before anything else: the
         // microtask checkpoint after a script (HTML "clean up after running
         // script").
@@ -320,6 +329,7 @@ impl Host {
         let _running = heartbeat.enter();
         if let Some(Task::Timer(id)) = runtime::next_task(&self.shared) {
             self.shared.run_timer_task(id, &mut self.context);
+            self.tidy();
             return match self.terminated() {
                 Some(reason) => Step::Terminated(reason),
                 None => Step::Ran,

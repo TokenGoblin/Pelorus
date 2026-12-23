@@ -827,6 +827,33 @@ impl<'a> BoaGen<'a> {
         }
     }
 
+    /// A callback interface with constants has an object that holds them, and that is
+    /// no constructor (WebIDL, "legacy callback interface object").
+    fn callback_interface(&mut self, i: &InterfaceBinding) {
+        if i.constants.is_empty() {
+            return;
+        }
+        let var = format!("o_{}", ident_part(&i.name));
+        let _ = writeln!(
+            self.install,
+            "    // {}\n    let {var} = make_function(ctx, {:?}, illegal_constructor, 0);\n    if let Some(o) = {var}.as_object() {{",
+            i.name, i.name
+        );
+        for c in &i.constants {
+            let _ = writeln!(
+                self.install,
+                "        def_const(ctx, &o, {:?}, {})?;",
+                c.name,
+                constant(&c.value)
+            );
+        }
+        let _ = writeln!(
+            self.install,
+            "    }}\n    ctx.register_global_property(js_string!({:?}), {var}, Attribute::WRITABLE | Attribute::CONFIGURABLE)?;",
+            i.name
+        );
+    }
+
     fn interface(&mut self, i: &InterfaceBinding, fns: &mut String) {
         let ty = type_ident(&i.name);
         let var = format!("o_{}", ident_part(&i.name));
@@ -870,14 +897,7 @@ impl<'a> BoaGen<'a> {
             );
         }
         for c in &i.constants {
-            let v = match &c.value {
-                IrConst::Bool(b) => format!("JsValue::from({b})"),
-                IrConst::Int(n) => format!("JsValue::from({n}_f64)"),
-                IrConst::Float(f) => format!("JsValue::from({f:?}_f64)"),
-                IrConst::Infinity => "JsValue::from(f64::INFINITY)".to_owned(),
-                IrConst::NegInfinity => "JsValue::from(f64::NEG_INFINITY)".to_owned(),
-                IrConst::NaN => "JsValue::from(f64::NAN)".to_owned(),
-            };
+            let v = constant(&c.value);
             let _ = writeln!(
                 self.install,
                 "    def_const(ctx, &{holder}, {:?}, {v})?;",
@@ -925,8 +945,27 @@ impl<'a> BoaGen<'a> {
         }
         for (op, hn) in i.operations.iter().zip(&names.ops) {
             let shown = op.name.clone();
+            if op.flags.default_json {
+                let of: Vec<&str> = i
+                    .attributes
+                    .iter()
+                    .filter(|a| !a.is_static)
+                    .map(|a| a.name.as_str())
+                    .collect();
+                let _ = writeln!(self.install, "    def_json(ctx, &{var}, &{of:?})?;");
+                continue;
+            }
             let name = shown.clone().unwrap_or_else(|| special_name(op.special));
-            let part = if op.special.is_some() && shown.is_some() {
+            let by_number = op
+                .overloads
+                .first()
+                .and_then(|o| o.args.first())
+                .is_some_and(|a| matches!(a.conv, Conv::Integer { .. }));
+            let part = if op.special.is_some() && shown.is_none() {
+                // An interface can have one by number and one by name.
+                let which = if by_number { "indexed" } else { "named" };
+                format!("{which}_{name}")
+            } else if op.special.is_some() {
                 format!("{}_{}", ident_part(&name), special_name(op.special))
             } else {
                 ident_part(&name)
@@ -990,6 +1029,9 @@ impl<'a> BoaGen<'a> {
         }
         self.collection(i, &names, &prefix, &var, fns);
         if i.global.is_some() {
+            if self.exotics.get(&i.name).is_some_and(|e| e.named.is_some()) {
+                let _ = writeln!(self.install, "    def_global_names::<H>(ctx, &{var})?;");
+            }
             let _ = writeln!(
                 self.install,
                 "    ctx.global_object().set_prototype(Some({var}.clone()));"
@@ -1359,7 +1401,9 @@ fn {prefix}_for_each<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut 
             Some(e) => {
                 let _ = writeln!(s, "    {e}");
             }
-            None => s.push_str("    Err(type_error(\"the value has none of the types asked for\"))\n"),
+            None => {
+                s.push_str("    Err(type_error(\"the value has none of the types asked for\"))\n")
+            }
         }
         s.push_str("}\n");
         s
@@ -1470,10 +1514,7 @@ fn {prefix}_for_each<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut 
         supers.push("'static".to_owned());
         self.w("/// Everything the glue needs from the embedder: all the host traits, what");
         self.w("/// runs script, and the questions a handle cannot answer for itself.");
-        self.w(&format!(
-            "pub trait ScriptHost: {} {{",
-            supers.join(" + ")
-        ));
+        self.w(&format!("pub trait ScriptHost: {} {{", supers.join(" + ")));
         self.out.push_str(HOST_QUESTIONS);
         if self.iface_known("Element") {
             self.out.push_str(REFLECTING);
@@ -1484,7 +1525,9 @@ fn {prefix}_for_each<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut 
         }
         if self.iface_known("EventTarget") {
             if self.iface_known("Event") {
-                self.w("    /// Make an event of this interface, with the members of its dictionary.");
+                self.w(
+                    "    /// Make an event of this interface, with the members of its dictionary.",
+                );
                 self.w("    fn new_event(&mut self, interface: &'static str, kind: DOMString, members: ::std::vec::Vec<(&'static str, rt::ScriptValue)>) -> rt::HostResult<(u32, NonZeroU32)>;");
                 self.w("    /// One of those members, if it was given.");
                 self.w("    fn event_member(&mut self, this: rt::Handle<Event>, name: &'static str) -> rt::HostResult<Option<rt::ScriptValue>>;");
@@ -1511,6 +1554,11 @@ fn {prefix}_for_each<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut 
         let mut fns = String::new();
         for i in &ifaces {
             self.interface(i, &mut fns);
+        }
+
+        let filters = b.interfaces.iter();
+        for i in filters.filter(|i| i.kind == ContainerKind::CallbackInterface) {
+            self.callback_interface(i);
         }
 
         self.w("// @generated by px-bindings (emitter `boa-glue`). Do not edit.");
@@ -1617,7 +1665,10 @@ fn mirror(r: &Reflect, c: &Conv) -> Expr {
             or(f64::from(u8::from(positive)))
         ),
         (Conv::Float { .. }, _) => {
-            format!("Mirror::Double {{ or: {:?}, positive: {positive} }}", or(0.0))
+            format!(
+                "Mirror::Double {{ or: {:?}, positive: {positive} }}",
+                or(0.0)
+            )
         }
         (Conv::Interface(n), _) if n == "DOMTokenList" => "Mirror::Tokens".to_owned(),
         _ => return Err(format!("no way to mirror {}", kind_of(c))),
@@ -1654,6 +1705,18 @@ fn special_name(s: Option<Special>) -> String {
         None => "anonymous",
     }
     .to_owned()
+}
+
+/// A constant as a script value.
+fn constant(c: &IrConst) -> String {
+    match c {
+        IrConst::Bool(b) => format!("JsValue::from({b})"),
+        IrConst::Int(n) => format!("JsValue::from({n}_f64)"),
+        IrConst::Float(f) => format!("JsValue::from({f:?}_f64)"),
+        IrConst::Infinity => "JsValue::from(f64::INFINITY)".to_owned(),
+        IrConst::NegInfinity => "JsValue::from(f64::NEG_INFINITY)".to_owned(),
+        IrConst::NaN => "JsValue::from(f64::NAN)".to_owned(),
+    }
 }
 
 /// `[LegacyWindowAlias]`.

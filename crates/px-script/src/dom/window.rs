@@ -1,0 +1,755 @@
+//! The window, and what hangs on it: where the page is, where it has been, and by what
+//! names the browser goes.
+
+use px_dom::NodeId;
+
+use super::host::{self, Location, Navigator, Window, rt};
+use super::things::Thing;
+use super::{Ask, H, Kind, Page, R, dom, from_key, on};
+
+impl Page {
+    /// Go to an address (HTML, "location-object navigate").
+    pub fn go_to(&mut self, to: url::Url, replace: bool) {
+        let own = url::Url::parse(&self.address).ok();
+        let same = own.is_some_and(|mut own| {
+            let mut other = to.clone();
+            own.set_fragment(None);
+            other.set_fragment(None);
+            own == other
+        });
+        let address = String::from(to.clone());
+        if same && to.fragment().is_some() {
+            if address != self.address {
+                let old = std::mem::replace(&mut self.address, address.clone());
+                if !replace {
+                    self.history_length = self.history_length.saturating_add(1);
+                }
+                self.history_state = rt::ScriptValue::Null;
+                self.ask(Ask::Moved {
+                    address,
+                    replace,
+                    old: Some(old),
+                });
+            }
+            return;
+        }
+        // A page that goes elsewhere before it is there itself is not one to come back to.
+        let replace = replace || self.ready != host::DocumentReadyState::Complete;
+        self.ask(Ask::Go { address, replace });
+    }
+
+    fn go(&mut self, address: &str, replace: bool) -> R<()> {
+        match self.resolve_url(address) {
+            Some(u) if u.scheme() == "javascript" => Ok(()),
+            Some(u) => {
+                self.go_to(u, replace);
+                Ok(())
+            }
+            None => dom("SyntaxError", &format!("'{address}' is not an address")),
+        }
+    }
+
+    fn scroll_window(&mut self, x: Option<f64>, y: Option<f64>, by: bool) -> R<()> {
+        let at = self.outside.sight().scrolled;
+        let to = |given: Option<f64>, now: f64| match given.filter(|g| g.is_finite()) {
+            Some(g) if by => now + g,
+            Some(g) => g,
+            None => now,
+        };
+        self.outside.scroll(None, to(x, at.0), to(y, at.1));
+        Ok(())
+    }
+
+    fn origin_text(&self) -> String {
+        url::Url::parse(&self.address)
+            .map_or_else(|_| "null".to_owned(), |u| url::quirks::origin(&u))
+    }
+
+    /// `pushState` and `replaceState`.
+    fn change_state(
+        &mut self,
+        data: rt::ScriptValue,
+        address: Option<String>,
+        replace: bool,
+    ) -> R<()> {
+        let new = match address {
+            Some(a) => match self.resolve_url(&a) {
+                Some(u) => u,
+                None => return dom("SecurityError", "that is not an address"),
+            },
+            None => match url::Url::parse(&self.address) {
+                Ok(u) => u,
+                Err(_) => return Ok(()),
+            },
+        };
+        let own = url::Url::parse(&self.address).ok();
+        let allowed = own.is_some_and(|o| {
+            let same = o.scheme() == new.scheme()
+                && o.username() == new.username()
+                && o.password() == new.password()
+                && o.host_str() == new.host_str()
+                && o.port() == new.port();
+            let free = matches!(new.scheme(), "http" | "https");
+            same && (free || o.path() == new.path())
+        });
+        if !allowed {
+            return dom("SecurityError", "a page can only say it is on its own site");
+        }
+        self.history_state = data;
+        if !replace {
+            self.history_length = self.history_length.saturating_add(1);
+        }
+        self.address = new.into();
+        self.ask(Ask::Moved {
+            address: self.address.clone(),
+            replace,
+            old: None,
+        });
+        Ok(())
+    }
+}
+
+fn whole(n: f64) -> i32 {
+    n.round() as i32
+}
+
+impl host::WindowHost for Page {
+    fn window(&mut self, this: H<Window>) -> R<H<Window>> {
+        Ok(this)
+    }
+
+    fn self_(&mut self, this: H<Window>) -> R<H<Window>> {
+        Ok(this)
+    }
+
+    fn document(&mut self, _: H<Window>) -> R<H<host::Document>> {
+        Ok(on(self.document_node()))
+    }
+
+    fn name(&mut self, _: H<Window>) -> R<String> {
+        Ok(self.window_name.clone())
+    }
+
+    fn set_name(&mut self, _: H<Window>, value: String) -> R<()> {
+        self.window_name = value;
+        Ok(())
+    }
+
+    fn location(&mut self, _: H<Window>) -> R<H<Location>> {
+        Ok(Kind::Location.only())
+    }
+
+    fn history(&mut self, _: H<Window>) -> R<H<host::History>> {
+        Ok(Kind::History.only())
+    }
+
+    fn closed(&mut self, _: H<Window>) -> R<bool> {
+        Ok(false)
+    }
+
+    fn length(&mut self, _: H<Window>) -> R<u32> {
+        Ok(0)
+    }
+
+    fn frames(&mut self, this: H<Window>) -> R<H<Window>> {
+        Ok(this)
+    }
+
+    fn anonymous_getter(
+        &mut self,
+        _: H<Window>,
+        name: String,
+    ) -> R<Option<host::ElementOrHTMLCollection>> {
+        self.named_on_window(&name)
+    }
+
+    fn stop(&mut self, _: H<Window>) -> R<()> {
+        Ok(())
+    }
+
+    fn print(&mut self, _: H<Window>) -> R<()> {
+        Ok(())
+    }
+
+    // A page does not open windows: a person does, by a link.
+    fn open(&mut self, _: H<Window>, _: String, _: String, _: String) -> R<Option<H<Window>>> {
+        Ok(None)
+    }
+
+    fn top(&mut self, this: H<Window>) -> R<Option<H<Window>>> {
+        Ok(Some(this))
+    }
+
+    fn parent(&mut self, this: H<Window>) -> R<Option<H<Window>>> {
+        Ok(Some(this))
+    }
+
+    fn navigator(&mut self, _: H<Window>) -> R<H<Navigator>> {
+        Ok(Kind::Navigator.only())
+    }
+
+    fn client_information(&mut self, this: H<Window>) -> R<H<Navigator>> {
+        self.navigator(this)
+    }
+
+    fn screen(&mut self, _: H<Window>) -> R<H<host::Screen>> {
+        Ok(Kind::Screen.only())
+    }
+
+    fn inner_width(&mut self, _: H<Window>) -> R<i32> {
+        Ok(whole(self.outside.sight().width))
+    }
+
+    fn inner_height(&mut self, _: H<Window>) -> R<i32> {
+        Ok(whole(self.outside.sight().height))
+    }
+
+    fn scroll_x(&mut self, _: H<Window>) -> R<f64> {
+        Ok(self.outside.sight().scrolled.0)
+    }
+
+    fn page_x_offset(&mut self, this: H<Window>) -> R<f64> {
+        self.scroll_x(this)
+    }
+
+    fn scroll_y(&mut self, _: H<Window>) -> R<f64> {
+        Ok(self.outside.sight().scrolled.1)
+    }
+
+    fn page_y_offset(&mut self, this: H<Window>) -> R<f64> {
+        self.scroll_y(this)
+    }
+
+    // Where the window is on the screen, how much frame it has and what the screen is like
+    // are nobody's business but the person's: a page is told of the part it is seen in.
+    fn screen_x(&mut self, _: H<Window>) -> R<i32> {
+        Ok(0)
+    }
+
+    fn screen_left(&mut self, _: H<Window>) -> R<i32> {
+        Ok(0)
+    }
+
+    fn screen_y(&mut self, _: H<Window>) -> R<i32> {
+        Ok(0)
+    }
+
+    fn screen_top(&mut self, _: H<Window>) -> R<i32> {
+        Ok(0)
+    }
+
+    fn outer_width(&mut self, this: H<Window>) -> R<i32> {
+        self.inner_width(this)
+    }
+
+    fn outer_height(&mut self, this: H<Window>) -> R<i32> {
+        self.inner_height(this)
+    }
+
+    fn device_pixel_ratio(&mut self, _: H<Window>) -> R<f64> {
+        Ok(1.0)
+    }
+
+    fn origin(&mut self, _: H<Window>) -> R<String> {
+        Ok(self.origin_text())
+    }
+
+    fn is_secure_context(&mut self, _: H<Window>) -> R<bool> {
+        let Ok(u) = url::Url::parse(&self.address) else {
+            return Ok(false);
+        };
+        let local = match u.host() {
+            Some(url::Host::Domain(d)) => d == "localhost" || d.ends_with(".localhost"),
+            Some(url::Host::Ipv4(a)) => a.is_loopback(),
+            Some(url::Host::Ipv6(a)) => a.is_loopback(),
+            None => false,
+        };
+        Ok(u.scheme() == "https" || u.scheme() == "file" || local)
+    }
+
+    fn cross_origin_isolated(&mut self, _: H<Window>) -> R<bool> {
+        Ok(false)
+    }
+
+    // A window the person opened is theirs to close, and to look at.
+    fn close(&mut self, _: H<Window>) -> R<()> {
+        Ok(())
+    }
+
+    fn focus(&mut self, _: H<Window>) -> R<()> {
+        Ok(())
+    }
+
+    fn blur(&mut self, _: H<Window>) -> R<()> {
+        Ok(())
+    }
+
+    // Nothing is shown for these yet, and the standard lets a browser answer for a person
+    // who was not asked: with no, and with nothing.
+    fn alert(&mut self, _: H<Window>) -> R<()> {
+        Ok(())
+    }
+
+    fn alert_1(&mut self, _: H<Window>, _: String) -> R<()> {
+        Ok(())
+    }
+
+    fn confirm(&mut self, _: H<Window>, _: String) -> R<bool> {
+        Ok(false)
+    }
+
+    fn prompt(&mut self, _: H<Window>, _: String, _: String) -> R<Option<String>> {
+        Ok(None)
+    }
+
+    fn match_media(&mut self, _: H<Window>, query: String) -> R<H<host::MediaQueryList>> {
+        Ok(from_key(self.things.add(Thing::Media(query))))
+    }
+
+    fn scroll(&mut self, _: H<Window>, o: host::ScrollToOptions) -> R<()> {
+        self.scroll_window(o.left, o.top, false)
+    }
+
+    fn scroll_1(&mut self, _: H<Window>, x: f64, y: f64) -> R<()> {
+        self.scroll_window(Some(x), Some(y), false)
+    }
+
+    fn scroll_to(&mut self, _: H<Window>, o: host::ScrollToOptions) -> R<()> {
+        self.scroll_window(o.left, o.top, false)
+    }
+
+    fn scroll_to_1(&mut self, _: H<Window>, x: f64, y: f64) -> R<()> {
+        self.scroll_window(Some(x), Some(y), false)
+    }
+
+    fn scroll_by(&mut self, _: H<Window>, o: host::ScrollToOptions) -> R<()> {
+        self.scroll_window(o.left, o.top, true)
+    }
+
+    fn scroll_by_1(&mut self, _: H<Window>, x: f64, y: f64) -> R<()> {
+        self.scroll_window(Some(x), Some(y), true)
+    }
+
+    fn get_computed_style(
+        &mut self,
+        _: H<Window>,
+        element: H<host::Element>,
+        _: Option<Option<String>>,
+    ) -> R<H<host::CSSStyleDeclaration>> {
+        let id = self.node(element)?;
+        Ok(self.computed_style(id))
+    }
+
+    fn post_message(
+        &mut self,
+        _: H<Window>,
+        message: rt::ScriptValue,
+        options: host::WindowPostMessageOptionsOrUsvString,
+        _: Vec<rt::ObjectHandle>,
+    ) -> R<()> {
+        let to = match options {
+            host::WindowPostMessageOptionsOrUsvString::UsvString(s) => s,
+            host::WindowPostMessageOptionsOrUsvString::WindowPostMessageOptions(o) => {
+                o.target_origin
+            }
+        };
+        let here = match to.as_str() {
+            "*" | "/" => true,
+            other => match url::Url::parse(other) {
+                Ok(u) => url::quirks::origin(&u) == self.origin_text(),
+                Err(_) => return dom("SyntaxError", &format!("'{other}' is not an address")),
+            },
+        };
+        if here {
+            self.messages.push_back(message);
+            self.ask(Ask::Message);
+        }
+        Ok(())
+    }
+
+    fn btoa(&mut self, _: H<Window>, data: String) -> R<String> {
+        let mut bytes = Vec::with_capacity(data.len());
+        for c in data.chars() {
+            match u8::try_from(u32::from(c)) {
+                Ok(b) => bytes.push(b),
+                Err(_) => return dom("InvalidCharacterError", "a character is past U+00FF"),
+            }
+        }
+        Ok(encode64(&bytes))
+    }
+
+    fn atob(&mut self, _: H<Window>, data: String) -> R<Vec<u8>> {
+        match decode64(&data) {
+            Some(b) => Ok(b),
+            None => dom("InvalidCharacterError", "the text is not base64"),
+        }
+    }
+
+    fn request_animation_frame(
+        &mut self,
+        _: H<Window>,
+        callback: rt::Callback<host::FrameRequestCallback>,
+    ) -> R<u32> {
+        self.next_frame = self.next_frame.wrapping_add(1).max(1);
+        self.frames.push((self.next_frame, callback.id));
+        Ok(self.next_frame)
+    }
+
+    fn cancel_animation_frame(&mut self, _: H<Window>, handle: u32) -> R<()> {
+        self.frames.retain(|f| f.0 != handle);
+        Ok(())
+    }
+}
+
+const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+fn encode64(bytes: &[u8]) -> String {
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for part in bytes.chunks(3) {
+        let at = |i: usize| u32::from(part.get(i).copied().unwrap_or(0));
+        let all = (at(0) << 16) | (at(1) << 8) | at(2);
+        for i in 0..4 {
+            if i > part.len() {
+                out.push('=');
+                continue;
+            }
+            let six = (all >> (18 - 6 * i)) & 63;
+            let c = ALPHABET.get(six as usize).copied().unwrap_or(b'A');
+            out.push(char::from(c));
+        }
+    }
+    out
+}
+
+/// Infra, "forgiving-base64 decode".
+fn decode64(text: &str) -> Option<Vec<u8>> {
+    let mut all: Vec<char> = text.chars().filter(|c| !c.is_ascii_whitespace()).collect();
+    if all.len().is_multiple_of(4) {
+        for _ in 0..2 {
+            if all.last() == Some(&'=') {
+                all.pop();
+            }
+        }
+    }
+    if all.len() % 4 == 1 {
+        return None;
+    }
+    let mut out = Vec::new();
+    let (mut bits, mut have) = (0u32, 0u32);
+    for c in all {
+        let six = ALPHABET.iter().position(|a| char::from(*a) == c)?;
+        bits = ((bits << 6) | u32::try_from(six).ok()?) & 0xFF_FFFF;
+        have += 6;
+        if have >= 8 {
+            have -= 8;
+            out.push(((bits >> have) & 0xFF) as u8);
+        }
+    }
+    Some(out)
+}
+
+impl host::LocationHost for Page {
+    fn href(&mut self, _: H<Location>) -> R<String> {
+        Ok(self.address.clone())
+    }
+
+    fn set_href(&mut self, _: H<Location>, value: String) -> R<()> {
+        self.go(&value, false)
+    }
+
+    fn assign(&mut self, _: H<Location>, value: String) -> R<()> {
+        self.go(&value, false)
+    }
+
+    fn replace(&mut self, _: H<Location>, value: String) -> R<()> {
+        self.go(&value, true)
+    }
+
+    fn reload(&mut self, _: H<Location>) -> R<()> {
+        self.ask(Ask::Reload);
+        Ok(())
+    }
+
+    super::url::all_address_parts!(Location);
+}
+
+impl host::HistoryHost for Page {
+    fn length(&mut self, _: H<host::History>) -> R<u32> {
+        Ok(self.history_length)
+    }
+
+    fn state(&mut self, _: H<host::History>) -> R<rt::ScriptValue> {
+        Ok(self.history_state.clone())
+    }
+
+    fn go(&mut self, _: H<host::History>, delta: i32) -> R<()> {
+        self.ask(if delta == 0 {
+            Ask::Reload
+        } else {
+            Ask::Travel(delta)
+        });
+        Ok(())
+    }
+
+    fn back(&mut self, _: H<host::History>) -> R<()> {
+        self.ask(Ask::Travel(-1));
+        Ok(())
+    }
+
+    fn forward(&mut self, _: H<host::History>) -> R<()> {
+        self.ask(Ask::Travel(1));
+        Ok(())
+    }
+
+    fn push_state(
+        &mut self,
+        _: H<host::History>,
+        data: rt::ScriptValue,
+        _: String,
+        address: Option<String>,
+    ) -> R<()> {
+        self.change_state(data, address, false)
+    }
+
+    fn replace_state(
+        &mut self,
+        _: H<host::History>,
+        data: rt::ScriptValue,
+        _: String,
+        address: Option<String>,
+    ) -> R<()> {
+        self.change_state(data, address, true)
+    }
+}
+
+/// What a page is told of the machine: what the standard fixes, and what is the same for
+/// everyone.
+impl host::NavigatorHost for Page {
+    fn app_code_name(&mut self, _: H<Navigator>) -> R<String> {
+        Ok("Mozilla".to_owned())
+    }
+
+    fn app_name(&mut self, _: H<Navigator>) -> R<String> {
+        Ok("Netscape".to_owned())
+    }
+
+    fn app_version(&mut self, _: H<Navigator>) -> R<String> {
+        let agent = self.outside.names().0;
+        let after = agent.strip_prefix("Mozilla/").map(str::to_owned);
+        Ok(after.unwrap_or(agent))
+    }
+
+    fn platform(&mut self, _: H<Navigator>) -> R<String> {
+        Ok(String::new())
+    }
+
+    fn product(&mut self, _: H<Navigator>) -> R<String> {
+        Ok("Gecko".to_owned())
+    }
+
+    fn product_sub(&mut self, _: H<Navigator>) -> R<String> {
+        Ok("20030107".to_owned())
+    }
+
+    fn user_agent(&mut self, _: H<Navigator>) -> R<String> {
+        Ok(self.outside.names().0)
+    }
+
+    fn vendor(&mut self, _: H<Navigator>) -> R<String> {
+        Ok(String::new())
+    }
+
+    fn vendor_sub(&mut self, _: H<Navigator>) -> R<String> {
+        Ok(String::new())
+    }
+
+    fn language(&mut self, _: H<Navigator>) -> R<String> {
+        Ok(self.outside.names().1)
+    }
+
+    fn languages(&mut self, _: H<Navigator>) -> R<Vec<String>> {
+        Ok(vec![self.outside.names().1])
+    }
+
+    fn on_line(&mut self, _: H<Navigator>) -> R<bool> {
+        Ok(true)
+    }
+
+    fn cookie_enabled(&mut self, _: H<Navigator>) -> R<bool> {
+        Ok(true)
+    }
+
+    fn pdf_viewer_enabled(&mut self, _: H<Navigator>) -> R<bool> {
+        Ok(false)
+    }
+
+    fn hardware_concurrency(&mut self, _: H<Navigator>) -> R<u64> {
+        Ok(4)
+    }
+
+    fn java_enabled(&mut self, _: H<Navigator>) -> R<bool> {
+        Ok(false)
+    }
+}
+
+impl host::ScreenHost for Page {
+    fn avail_width(&mut self, _: H<host::Screen>) -> R<i32> {
+        Ok(whole(self.outside.sight().width))
+    }
+
+    fn avail_height(&mut self, _: H<host::Screen>) -> R<i32> {
+        Ok(whole(self.outside.sight().height))
+    }
+
+    fn width(&mut self, _: H<host::Screen>) -> R<i32> {
+        Ok(whole(self.outside.sight().width))
+    }
+
+    fn height(&mut self, _: H<host::Screen>) -> R<i32> {
+        Ok(whole(self.outside.sight().height))
+    }
+
+    fn color_depth(&mut self, _: H<host::Screen>) -> R<u32> {
+        Ok(24)
+    }
+
+    fn pixel_depth(&mut self, _: H<host::Screen>) -> R<u32> {
+        Ok(24)
+    }
+}
+
+// ---- what events say of themselves ------------------------------------------
+
+impl Page {
+    fn event_number<T>(&mut self, this: H<T>, name: &str) -> R<f64> {
+        let e = self.event(this)?;
+        Ok(match e.members.iter().find(|m| m.0 == name) {
+            Some((_, rt::ScriptValue::Number(n))) => *n,
+            _ => 0.0,
+        })
+    }
+
+    fn event_modifier<T>(&mut self, this: H<T>, wanted: &str) -> R<bool> {
+        let name = match wanted {
+            "Alt" => "altKey",
+            "Control" => "ctrlKey",
+            "Meta" => "metaKey",
+            "Shift" => "shiftKey",
+            _ => return Ok(false),
+        };
+        let e = self.event(this)?;
+        let mut all = e.members.iter();
+        Ok(all.any(|m| m.0 == name && m.1 == rt::ScriptValue::Boolean(true)))
+    }
+
+    fn event_node<T>(&mut self, this: H<T>) -> R<Option<NodeId>> {
+        let target = self.event(this)?.target;
+        Ok(target.and_then(|t| self.node::<host::Node>(from_key(t)).ok()))
+    }
+}
+
+impl host::UIEventHost for Page {
+    fn which(&mut self, this: H<host::UIEvent>) -> R<u32> {
+        if self.event(this)?.interface == "KeyboardEvent" {
+            let code = self.event_number(this, "keyCode")?;
+            let code = if code == 0.0 {
+                self.event_number(this, "charCode")?
+            } else {
+                code
+            };
+            return Ok(code as u32);
+        }
+        let pressed = !matches!(self.event(this)?.kind.as_str(), "mousemove" | "pointermove");
+        let button = self.event_number(this, "button")?;
+        let mouse = self.event(this)?.members.iter().any(|m| m.0 == "clientX");
+        Ok(if mouse && pressed {
+            button as u32 + 1
+        } else {
+            0
+        })
+    }
+}
+
+impl host::KeyboardEventHost for Page {
+    fn get_modifier_state(&mut self, this: H<host::KeyboardEvent>, name: String) -> R<bool> {
+        self.event_modifier(this, &name)
+    }
+}
+
+impl host::MouseEventHost for Page {
+    fn page_x(&mut self, this: H<host::MouseEvent>) -> R<f64> {
+        Ok(self.event_number(this, "clientX")? + self.outside.sight().scrolled.0)
+    }
+
+    fn page_y(&mut self, this: H<host::MouseEvent>) -> R<f64> {
+        Ok(self.event_number(this, "clientY")? + self.outside.sight().scrolled.1)
+    }
+
+    fn x(&mut self, this: H<host::MouseEvent>) -> R<f64> {
+        self.event_number(this, "clientX")
+    }
+
+    fn y(&mut self, this: H<host::MouseEvent>) -> R<f64> {
+        self.event_number(this, "clientY")
+    }
+
+    fn offset_x(&mut self, this: H<host::MouseEvent>) -> R<f64> {
+        let x = self.event_number(this, "clientX")?;
+        let node = self.event_node(this)?;
+        let b = node.and_then(|n| self.boxed(n)).unwrap_or_default();
+        Ok(x - b.border[0] - b.client[0])
+    }
+
+    fn offset_y(&mut self, this: H<host::MouseEvent>) -> R<f64> {
+        let y = self.event_number(this, "clientY")?;
+        let node = self.event_node(this)?;
+        let b = node.and_then(|n| self.boxed(n)).unwrap_or_default();
+        Ok(y - b.border[1] - b.client[1])
+    }
+
+    fn get_modifier_state(&mut self, this: H<host::MouseEvent>, name: String) -> R<bool> {
+        self.event_modifier(this, &name)
+    }
+}
+
+impl host::BeforeUnloadEventHost for Page {
+    fn return_value(&mut self, this: H<host::BeforeUnloadEvent>) -> R<String> {
+        let e = self.event(this)?;
+        Ok(match e.members.iter().find(|m| m.0 == "returnValue") {
+            Some((_, rt::ScriptValue::String(s))) => s.clone(),
+            _ => String::new(),
+        })
+    }
+
+    fn set_return_value(&mut self, this: H<host::BeforeUnloadEvent>, value: String) -> R<()> {
+        let e = self.event(this)?;
+        e.members.retain(|m| m.0 != "returnValue");
+        e.members
+            .push(("returnValue", rt::ScriptValue::String(value)));
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{decode64, encode64};
+
+    #[test]
+    fn base64_goes_there_and_back() {
+        for (plain, coded) in [
+            ("", ""),
+            ("f", "Zg=="),
+            ("fo", "Zm8="),
+            ("foo", "Zm9v"),
+            ("foob", "Zm9vYg=="),
+        ] {
+            assert_eq!(encode64(plain.as_bytes()), coded);
+            assert_eq!(decode64(coded).as_deref(), Some(plain.as_bytes()));
+        }
+        assert_eq!(decode64("Zm 9v\n").as_deref(), Some(&b"foo"[..]));
+        assert_eq!(decode64("Zg").as_deref(), Some(&b"f"[..]));
+        assert_eq!(decode64("Z"), None);
+        assert_eq!(decode64("Zg="), None);
+        assert_eq!(decode64("Zm9v*"), None);
+    }
+}

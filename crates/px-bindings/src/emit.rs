@@ -23,8 +23,8 @@
 
 use crate::ast::{Special, StringType};
 use crate::ir::{
-    AttrBinding, Bindings, DictMemberBinding, CollectionKind, Conv, DictionaryBinding, InterfaceBinding, IrConst, IrDefault,
-    Overload,
+    AttrBinding, Bindings, CollectionKind, Conv, DictMemberBinding, DictionaryBinding,
+    InterfaceBinding, IrConst, IrDefault, Overload,
 };
 use crate::resolve::{ContainerKind, Exposure};
 use std::collections::{BTreeMap, BTreeSet};
@@ -912,6 +912,9 @@ impl Gen<'_> {
                 };
                 let ident = value_ident(&claims.claim(ident));
                 let ret = self.rust_type(&ov.ret);
+                if op.flags.default_json {
+                    continue;
+                }
                 if op.flags.engine {
                     self.overload_types(ov);
                     continue;

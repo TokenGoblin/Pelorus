@@ -8,6 +8,8 @@ use ::boa_engine::{
 use ::std::cell::{Cell, RefCell};
 use ::std::collections::{BTreeMap, HashMap, HashSet};
 use ::std::num::NonZeroU32;
+// By name: the web has an interface called `Option`.
+use ::std::option::Option;
 use ::std::rc::Rc;
 
 /// Native data of every platform object: handle index, handle generation,
@@ -101,6 +103,13 @@ pub fn clear(ctx: &Context) {
         g.weak.take();
         g.kept.take();
     }
+}
+
+/// Forget them, and the host as well: nothing script still has reaches it any more.
+#[allow(dead_code)]
+pub fn uninstall<H: 'static>(ctx: &mut Context) {
+    clear(ctx);
+    ctx.remove_data::<HostSlot<H>>();
 }
 
 /// Whether enough has gathered for [`sweep`] to be worth its while.
@@ -527,6 +536,26 @@ pub fn wrap<H: ScriptHost, T>(
         g.weak.borrow_mut().insert(key, r);
     }
     Ok(obj.into())
+}
+
+/// The names a page gives the global object, like the `id`s of its elements. They are
+/// behind everything the global object has of its own: on an object between its
+/// prototype and what that is from (WebIDL, "named properties object").
+#[allow(dead_code)]
+fn def_global_names<H: ScriptHost>(ctx: &mut Context, proto: &JsObject) -> JsResult<()> {
+    let host = host_of::<H>(ctx)?;
+    let Some((index, generation, name)) = host.borrow_mut().global() else {
+        return Ok(());
+    };
+    let id = interface_index(name).ok_or_else(|| type_error("unknown interface"))?;
+    let names = JsObject::from_proto_and_data(proto.prototype(), (index, generation.get(), id));
+    // Setting one is left to the object that was set on.
+    let names = JsProxyBuilder::new(names)
+        .get(trap_get::<H>)
+        .has(trap_has::<H>)
+        .build(ctx)?;
+    proto.set_prototype(Some(names.into()));
+    Ok(())
 }
 
 // ---- indexed and named properties ------------------------------------------
@@ -1096,6 +1125,35 @@ fn def_handler<H: ScriptHost>(
     def_accessor(ctx, target, name, Some(get), Some(set))
 }
 @@/EV
+/// `[Default] object toJSON()`: a plain object of the attributes.
+#[allow(dead_code)]
+fn def_json(
+    ctx: &mut Context,
+    target: &JsObject,
+    names: &'static [&'static str],
+) -> JsResult<()> {
+    let f = NativeFunction::from_copy_closure(move |this, _, ctx| {
+        let o = this.as_object().ok_or_else(|| type_error("not a platform object"))?;
+        let made = ObjectInitializer::new(ctx).build();
+        for name in names {
+            let v = o.get(JsString::from(*name), ctx)?;
+            made.set(JsString::from(*name), v, true, ctx)?;
+        }
+        Ok(made.into())
+    });
+    let f = FunctionObjectBuilder::new(ctx.realm(), f)
+        .name(js_string!("toJSON"))
+        .length(0)
+        .build();
+    let own = PropertyDescriptor::builder()
+        .value(f)
+        .writable(true)
+        .enumerable(true)
+        .configurable(true);
+    target.define_property_or_throw(js_string!("toJSON"), own, ctx)?;
+    Ok(())
+}
+
 /// `[PutForwards]`: setting it sets `to` on what it holds.
 #[allow(dead_code)]
 fn def_forward(

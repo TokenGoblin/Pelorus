@@ -1554,6 +1554,9 @@ name = "px-script"
 version = "0.0.0"
 dependencies = [
  "boa_engine",
+ "px-bindings",
+ "px-dom",
+ "url",
 ]
 
 [[package]]

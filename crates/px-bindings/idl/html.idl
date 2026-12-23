@@ -712,6 +712,11 @@ interface mixin ElementContentEditable {
   undefined alert(DOMString message);
   boolean confirm(optional DOMString message = "");
   DOMString? prompt(optional DOMString message = "", optional DOMString default = "");
+  readonly attribute Window frames;
+  getter (Element or HTMLCollection)? (DOMString name);
+  undefined stop();
+  undefined print();
+  Window? open(optional USVString url = "", optional DOMString target = "_blank", optional DOMString features = "");
 };
 
 Window includes GlobalEventHandlers;
@@ -1023,12 +1028,14 @@ Window includes AnimationFrameProvider;
   readonly attribute any data;
   readonly attribute USVString origin;
   readonly attribute DOMString lastEventId;
+  readonly attribute Window? source;
 };
 
 dictionary MessageEventInit : EventInit {
   any data = null;
   USVString origin = "";
   DOMString lastEventId = "";
+  Window? source = null;
 };
 
 dictionary StructuredSerializeOptions {

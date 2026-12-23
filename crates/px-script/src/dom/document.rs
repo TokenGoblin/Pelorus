@@ -1,0 +1,762 @@
+//! Documents: what is in them, and what they make.
+
+use std::collections::HashMap;
+
+use px_dom::{HTML, Node, NodeData, NodeId, SVG};
+
+use super::element::{extract, is_element_name, is_name, parent_node, words};
+use super::events::Event;
+use super::host::{self, Document, NodeOrDomString, rt};
+use super::things::{Thing, Which};
+use super::{Ask, H, Kind, Page, R, cast, dom, on, refused};
+
+/// The elements a label may stand for, and whose names a form knows.
+const EVENT_INTERFACES: &[(&str, &str)] = &[
+    ("beforeunloadevent", "BeforeUnloadEvent"),
+    ("compositionevent", "CompositionEvent"),
+    ("customevent", "CustomEvent"),
+    ("event", "Event"),
+    ("events", "Event"),
+    ("focusevent", "FocusEvent"),
+    ("hashchangeevent", "HashChangeEvent"),
+    ("htmlevents", "Event"),
+    ("keyboardevent", "KeyboardEvent"),
+    ("messageevent", "MessageEvent"),
+    ("mouseevent", "MouseEvent"),
+    ("mouseevents", "MouseEvent"),
+    ("svgevents", "Event"),
+    ("uievent", "UIEvent"),
+    ("uievents", "UIEvent"),
+];
+
+impl Page {
+    /// A new document besides the page's own.
+    pub fn new_document(&mut self, html: bool) -> R<NodeId> {
+        let id = self.new_fragment()?;
+        self.others.insert(id, html);
+        Ok(id)
+    }
+
+    /// `<html>` of the page's own document.
+    pub fn root(&self) -> Option<NodeId> {
+        self.first_element(self.document_node())
+    }
+
+    fn in_root(&self, document: NodeId, names: &[&str]) -> Option<NodeId> {
+        let root = self
+            .first_element(document)
+            .filter(|r| self.is_html(*r, "html"))?;
+        self.element_children(root)
+            .into_iter()
+            .find(|c| names.iter().any(|n| self.is_html(*c, n)))
+    }
+
+    pub fn body_of(&self, document: NodeId) -> Option<NodeId> {
+        self.in_root(document, &["body", "frameset"])
+    }
+
+    pub fn body_element(&self) -> Option<NodeId> {
+        self.body_of(self.document_node())
+    }
+
+    /// The first element in a tree with this id.
+    pub fn by_id(&mut self, root: NodeId, wanted: &str) -> Option<NodeId> {
+        if wanted.is_empty() {
+            return None;
+        }
+        if root != self.document_node() {
+            let arena = self.arena.borrow();
+            return arena
+                .descendants(root)
+                .find(|n| arena.attribute(*n, "id") == Some(wanted));
+        }
+        if let Some((version, ids)) = &self.ids
+            && *version == self.version
+        {
+            return ids.get(wanted).copied();
+        }
+        let mut ids = HashMap::new();
+        {
+            let arena = self.arena.borrow();
+            for n in arena.descendants(root) {
+                if let Some(id) = arena.attribute(n, "id") {
+                    ids.entry(id.to_owned()).or_insert(n);
+                }
+            }
+        }
+        let found = ids.get(wanted).copied();
+        self.ids = Some((self.version, ids));
+        found
+    }
+
+    fn title_element(&self, document: NodeId) -> Option<NodeId> {
+        let arena = self.arena.borrow();
+        let svg = arena
+            .child_ids(document)
+            .find(|c| arena.get(*c).is_some_and(Node::is_element))
+            .filter(|r| {
+                let name = arena.get(*r).and_then(Node::element_name);
+                name.is_some_and(|n| &*n.ns == SVG)
+            });
+        if let Some(svg) = svg {
+            return arena.child_ids(svg).find(|c| {
+                let name = arena.get(*c).and_then(Node::element_name);
+                name.is_some_and(|n| &*n.ns == SVG && &*n.local == "title")
+            });
+        }
+        arena
+            .descendants(document)
+            .find(|n| arena.get(*n).is_some_and(|n| n.is_html("title")))
+    }
+
+    /// The page's title, tidied.
+    pub fn title_text(&self, document: NodeId) -> String {
+        let text = self.title_element(document).map(|t| self.child_text(t));
+        words_of(&text.unwrap_or_default())
+    }
+
+    fn only(&self, h: H<Document>, kind: Kind) -> R<H<host::HTMLCollection>> {
+        Ok(kind.on(self.node(h)?))
+    }
+
+    /// The name of an element that is made by script, in small letters in an HTML document.
+    fn made(&mut self, document: H<Document>, name: &str) -> R<H<host::Element>> {
+        let id = self.node(document)?;
+        let html = self.others.get(&id).copied().unwrap_or(true);
+        if !is_element_name(name) {
+            return dom("InvalidCharacterError", &format!("'{name}' is not a name"));
+        }
+        let made = if html {
+            self.new_html(&name.to_ascii_lowercase())?
+        } else {
+            self.new_element(px_dom::name_of("", None, name))?
+        };
+        Ok(on(made))
+    }
+
+    fn doctype(&mut self, name: &str, public: &str, system: &str) -> R<NodeId> {
+        let made = self.arena.borrow_mut().create(NodeData::Doctype {
+            name: name.into(),
+            public_id: public.into(),
+            system_id: system.into(),
+        });
+        made.map_err(refused)
+    }
+
+    /// A whole document of its own, of text.
+    pub fn read_document(&mut self, html: &str) -> R<NodeId> {
+        let read = px_dom::parse_with(html, px_dom::ParseOptions { scripting: false });
+        let to = self.new_document(true)?;
+        for c in read.arena.children(read.document()).unwrap_or_default() {
+            let mut arena = self.arena.borrow_mut();
+            let c = arena.take_from(&read.arena, c).map_err(refused)?;
+            arena.append_child(to, c).map_err(refused)?;
+        }
+        Ok(to)
+    }
+
+    fn write_text(&mut self, text: Vec<String>, end: &str) {
+        if !self.reading && self.written.is_empty() {
+            self.ask(Ask::Rewrite);
+        }
+        for t in text {
+            self.written.push_str(&t);
+        }
+        self.written.push_str(end);
+    }
+}
+
+/// Text with its spaces tidied: none at the ends, one between words.
+pub(crate) fn words_of(text: &str) -> String {
+    let parts = text.split([' ', '\t', '\n', '\x0C', '\r']);
+    parts
+        .filter(|p| !p.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+impl host::DocumentHost for Page {
+    fn construct(&mut self) -> R<H<Document>> {
+        Ok(on(self.new_document(false)?))
+    }
+
+    fn implementation(&mut self, this: H<Document>) -> R<H<host::DOMImplementation>> {
+        Ok(Kind::Implementation.on(self.node(this)?))
+    }
+
+    fn url(&mut self, this: H<Document>) -> R<String> {
+        let id = self.node(this)?;
+        let own = id == self.document_node();
+        Ok(if own {
+            self.address.clone()
+        } else {
+            "about:blank".to_owned()
+        })
+    }
+
+    fn document_uri(&mut self, this: H<Document>) -> R<String> {
+        self.url(this)
+    }
+
+    fn compat_mode(&mut self, _: H<Document>) -> R<String> {
+        let mode = if self.quirks {
+            "BackCompat"
+        } else {
+            "CSS1Compat"
+        };
+        Ok(mode.to_owned())
+    }
+
+    fn character_set(&mut self, _: H<Document>) -> R<String> {
+        Ok(self.charset.to_owned())
+    }
+
+    fn charset(&mut self, this: H<Document>) -> R<String> {
+        self.character_set(this)
+    }
+
+    fn input_encoding(&mut self, this: H<Document>) -> R<String> {
+        self.character_set(this)
+    }
+
+    fn content_type(&mut self, this: H<Document>) -> R<String> {
+        let id = self.node(this)?;
+        let html = self.others.get(&id).copied().unwrap_or(true);
+        Ok(if html { "text/html" } else { "application/xml" }.to_owned())
+    }
+
+    fn doctype(&mut self, this: H<Document>) -> R<Option<H<host::DocumentType>>> {
+        let id = self.node(this)?;
+        let arena = self.arena.borrow();
+        let found = arena.child_ids(id).find(|c| {
+            matches!(
+                arena.get(*c).map(Node::data),
+                Some(NodeData::Doctype { .. })
+            )
+        });
+        Ok(found.map(on))
+    }
+
+    fn document_element(&mut self, this: H<Document>) -> R<Option<H<host::Element>>> {
+        let id = self.node(this)?;
+        Ok(self.first_element(id).map(on))
+    }
+
+    fn scrolling_element(&mut self, this: H<Document>) -> R<Option<H<host::Element>>> {
+        let id = self.node(this)?;
+        let e = if self.quirks {
+            self.body_of(id)
+        } else {
+            self.first_element(id)
+        };
+        Ok(e.map(on))
+    }
+
+    fn location(&mut self, this: H<Document>) -> R<Option<H<host::Location>>> {
+        let id = self.node(this)?;
+        Ok((id == self.document_node()).then(|| Kind::Location.only()))
+    }
+
+    fn referrer(&mut self, _: H<Document>) -> R<String> {
+        Ok(self.referrer.clone())
+    }
+
+    fn cookie(&mut self, this: H<Document>) -> R<String> {
+        let id = self.node(this)?;
+        if id != self.document_node() {
+            return Ok(String::new());
+        }
+        Ok(self.outside.cookies())
+    }
+
+    fn set_cookie(&mut self, this: H<Document>, value: String) -> R<()> {
+        if self.node(this)? == self.document_node() {
+            self.outside.set_cookie(&value);
+        }
+        Ok(())
+    }
+
+    fn ready_state(&mut self, this: H<Document>) -> R<host::DocumentReadyState> {
+        let own = self.node(this)? == self.document_node();
+        Ok(if own {
+            self.ready
+        } else {
+            host::DocumentReadyState::Complete
+        })
+    }
+
+    fn title(&mut self, this: H<Document>) -> R<String> {
+        let id = self.node(this)?;
+        Ok(self.title_text(id))
+    }
+
+    fn set_title(&mut self, this: H<Document>, value: String) -> R<()> {
+        let id = self.node(this)?;
+        let element = match self.title_element(id) {
+            Some(t) => t,
+            None => {
+                let Some(head) = self.in_root(id, &["head"]) else {
+                    return Ok(());
+                };
+                let t = self.new_html("title")?;
+                self.insert(head, t, None)?;
+                t
+            }
+        };
+        self.set_text_of(element, &value)
+    }
+
+    fn dir(&mut self, this: H<Document>) -> R<String> {
+        match self.document_element(this)? {
+            Some(e) => host::HTMLElementHost::dir(self, cast(e)),
+            None => Ok(String::new()),
+        }
+    }
+
+    fn set_dir(&mut self, this: H<Document>, value: String) -> R<()> {
+        match self.document_element(this)? {
+            Some(e) => self.set_plain(e, "dir", &value),
+            None => Ok(()),
+        }
+    }
+
+    fn body(&mut self, this: H<Document>) -> R<Option<H<host::HTMLElement>>> {
+        let id = self.node(this)?;
+        Ok(self.body_of(id).map(on))
+    }
+
+    fn set_body(&mut self, this: H<Document>, value: Option<H<host::HTMLElement>>) -> R<()> {
+        let id = self.node(this)?;
+        let new = value.map(|v| self.node(v)).transpose()?;
+        let new = new.filter(|n| self.is_html(*n, "body") || self.is_html(*n, "frameset"));
+        let Some(new) = new else {
+            return dom("HierarchyRequestError", "the element is no body");
+        };
+        match (self.body_of(id), self.first_element(id)) {
+            (Some(old), _) if old == new => Ok(()),
+            (Some(old), Some(root)) => self.replace(root, new, old),
+            (None, Some(root)) => self.insert(root, new, None),
+            _ => dom("HierarchyRequestError", "the document has no root element"),
+        }
+    }
+
+    fn head(&mut self, this: H<Document>) -> R<Option<H<host::HTMLHeadElement>>> {
+        let id = self.node(this)?;
+        Ok(self.in_root(id, &["head"]).map(on))
+    }
+
+    fn images(&mut self, this: H<Document>) -> R<H<host::HTMLCollection>> {
+        self.only(this, Kind::Images)
+    }
+
+    fn embeds(&mut self, this: H<Document>) -> R<H<host::HTMLCollection>> {
+        self.only(this, Kind::Embeds)
+    }
+
+    fn links(&mut self, this: H<Document>) -> R<H<host::HTMLCollection>> {
+        self.only(this, Kind::Links)
+    }
+
+    fn forms(&mut self, this: H<Document>) -> R<H<host::HTMLCollection>> {
+        self.only(this, Kind::Forms)
+    }
+
+    fn scripts(&mut self, this: H<Document>) -> R<H<host::HTMLCollection>> {
+        self.only(this, Kind::Scripts)
+    }
+
+    fn current_script(&mut self, _: H<Document>) -> R<Option<H<host::HTMLScriptElement>>> {
+        Ok(self.script.map(on))
+    }
+
+    fn default_view(&mut self, this: H<Document>) -> R<Option<H<host::Window>>> {
+        let own = self.node(this)? == self.document_node();
+        Ok(own.then(|| Kind::Window.only()))
+    }
+
+    fn hidden(&mut self, _: H<Document>) -> R<bool> {
+        Ok(false)
+    }
+
+    fn visibility_state(&mut self, _: H<Document>) -> R<host::DocumentVisibilityState> {
+        Ok(host::DocumentVisibilityState::Visible)
+    }
+
+    fn active_element(&mut self, this: H<Document>) -> R<Option<H<host::Element>>> {
+        let id = self.node(this)?;
+        if id != self.document_node() {
+            return Ok(None);
+        }
+        let focused = self.outside.focused().filter(|f| self.is_shown(*f));
+        Ok(focused
+            .or_else(|| self.body_of(id))
+            .or_else(|| self.first_element(id))
+            .map(on))
+    }
+
+    fn get_elements_by_tag_name(
+        &mut self,
+        this: H<Document>,
+        name: String,
+    ) -> R<H<host::HTMLCollection>> {
+        let id = self.node(this)?;
+        Ok(self.live(id, Which::Tag(name), false))
+    }
+
+    fn get_elements_by_tag_name_ns(
+        &mut self,
+        this: H<Document>,
+        namespace: Option<String>,
+        local: String,
+    ) -> R<H<host::HTMLCollection>> {
+        let id = self.node(this)?;
+        Ok(self.live(id, Which::Name(namespace, local), false))
+    }
+
+    fn get_elements_by_class_name(
+        &mut self,
+        this: H<Document>,
+        names: String,
+    ) -> R<H<host::HTMLCollection>> {
+        let id = self.node(this)?;
+        Ok(self.live(id, Which::Class(words(&names)), false))
+    }
+
+    fn get_elements_by_name(&mut self, this: H<Document>, name: String) -> R<H<host::NodeList>> {
+        let id = self.node(this)?;
+        Ok(cast(self.live(id, Which::Named(name), true)))
+    }
+
+    fn create_element(
+        &mut self,
+        this: H<Document>,
+        name: String,
+        _: host::DomStringOrElementCreationOptions,
+    ) -> R<H<host::Element>> {
+        self.made(this, &name)
+    }
+
+    fn create_element_ns(
+        &mut self,
+        _: H<Document>,
+        namespace: Option<String>,
+        name: String,
+        _: host::DomStringOrElementCreationOptions,
+    ) -> R<H<host::Element>> {
+        let name = extract(namespace, &name, is_element_name)?;
+        Ok(on(self.new_element(name)?))
+    }
+
+    fn create_document_fragment(&mut self, _: H<Document>) -> R<H<host::DocumentFragment>> {
+        Ok(on(self.new_fragment()?))
+    }
+
+    fn create_text_node(&mut self, _: H<Document>, data: String) -> R<H<host::Text>> {
+        Ok(on(self.new_text(&data)?))
+    }
+
+    fn create_cdata_section(&mut self, _: H<Document>, _: String) -> R<H<host::CDATASection>> {
+        dom("NotSupportedError", "HTML has no CDATA sections")
+    }
+
+    fn create_comment(&mut self, _: H<Document>, data: String) -> R<H<host::Comment>> {
+        host::CommentHost::construct(self, data)
+    }
+
+    fn create_processing_instruction(
+        &mut self,
+        _: H<Document>,
+        target: String,
+        data: String,
+    ) -> R<H<host::ProcessingInstruction>> {
+        if !is_name(&target) || data.contains("?>") {
+            return dom("InvalidCharacterError", "that cannot be written so");
+        }
+        let made = self
+            .arena
+            .borrow_mut()
+            .create(NodeData::ProcessingInstruction {
+                target: target.as_str().into(),
+                contents: data.as_str().into(),
+            });
+        Ok(on(made.map_err(refused)?))
+    }
+
+    fn adopt_node(&mut self, _: H<Document>, node: H<host::Node>) -> R<H<host::Node>> {
+        let id = self.node(node)?;
+        if self.is_document(id) {
+            return dom("NotSupportedError", "a document is in no other");
+        }
+        self.take_out(id, true)?;
+        Ok(node)
+    }
+
+    fn create_attribute(&mut self, _: H<Document>, name: String) -> R<H<host::Attr>> {
+        if !is_name(&name) {
+            return dom("InvalidCharacterError", &format!("'{name}' is not a name"));
+        }
+        self.loose_attr(px_dom::name_of("", None, &name.to_ascii_lowercase()))
+    }
+
+    fn create_attribute_ns(
+        &mut self,
+        _: H<Document>,
+        namespace: Option<String>,
+        name: String,
+    ) -> R<H<host::Attr>> {
+        self.loose_attr(extract(namespace, &name, is_name)?)
+    }
+
+    fn create_event(&mut self, _: H<Document>, interface: String) -> R<H<host::Event>> {
+        let asked = interface.to_ascii_lowercase();
+        let Some((_, interface)) = EVENT_INTERFACES.iter().find(|e| e.0 == asked) else {
+            return dom("NotSupportedError", &format!("there is no '{interface}'"));
+        };
+        let event = Event::new(interface, String::new(), Vec::new(), (self.now_ms)());
+        let (i, g) = self.things.add(Thing::Event(Box::new(event)));
+        Ok(rt::Handle::new(i, g))
+    }
+
+    fn create_range(&mut self, this: H<Document>) -> R<H<host::Range>> {
+        let id = self.node(this)?;
+        self.new_range(id)
+    }
+
+    fn create_node_iterator(
+        &mut self,
+        _: H<Document>,
+        root: H<host::Node>,
+        what_to_show: u32,
+        filter: Option<rt::Callback<host::NodeFilter>>,
+    ) -> R<H<host::NodeIterator>> {
+        let root = self.node(root)?;
+        let i = super::walk::Iterator::new(root, what_to_show, filter.map(|f| f.id));
+        let (i, g) = self.things.add(Thing::Iterator(i));
+        Ok(rt::Handle::new(i, g))
+    }
+
+    fn create_tree_walker(
+        &mut self,
+        _: H<Document>,
+        root: H<host::Node>,
+        what_to_show: u32,
+        filter: Option<rt::Callback<host::NodeFilter>>,
+    ) -> R<H<host::TreeWalker>> {
+        let root = self.node(root)?;
+        let w = super::walk::Walker::new(root, what_to_show, filter.map(|f| f.id));
+        let (i, g) = self.things.add(Thing::Walker(w));
+        Ok(rt::Handle::new(i, g))
+    }
+
+    fn element_from_point(
+        &mut self,
+        this: H<Document>,
+        x: f64,
+        y: f64,
+    ) -> R<Option<H<host::Element>>> {
+        if self.node(this)? != self.document_node() {
+            return Ok(None);
+        }
+        let sight = self.outside.sight();
+        if x < 0.0 || y < 0.0 || x > sight.width || y > sight.height {
+            return Ok(None);
+        }
+        Ok(self.outside.at_point(x, y).or_else(|| self.root()).map(on))
+    }
+
+    fn write(&mut self, _: H<Document>, text: Vec<String>) -> R<()> {
+        self.write_text(text, "");
+        Ok(())
+    }
+
+    fn writeln(&mut self, _: H<Document>, text: Vec<String>) -> R<()> {
+        self.write_text(text, "\n");
+        Ok(())
+    }
+
+    fn open(&mut self, this: H<Document>, _: Option<String>, _: Option<String>) -> R<H<Document>> {
+        self.write_text(Vec::new(), "");
+        Ok(this)
+    }
+
+    fn close(&mut self, _: H<Document>) -> R<()> {
+        Ok(())
+    }
+
+    fn has_focus(&mut self, _: H<Document>) -> R<bool> {
+        Ok(true)
+    }
+
+    fn import_node(&mut self, _: H<Document>, node: H<host::Node>, deep: bool) -> R<H<host::Node>> {
+        if self.node(node).is_ok_and(|id| self.is_document(id)) {
+            return dom("NotSupportedError", "a document is in no other");
+        }
+        host::NodeHost::clone_node(self, node, deep)
+    }
+
+    fn get_element_by_id(
+        &mut self,
+        this: H<Document>,
+        wanted: String,
+    ) -> R<Option<H<host::Element>>> {
+        let id = self.node(this)?;
+        Ok(self.by_id(id, &wanted).map(on))
+    }
+
+    parent_node!(Document);
+}
+
+impl Page {
+    fn loose_attr(&mut self, name: px_dom::QualName) -> R<H<host::Attr>> {
+        let (i, g) = self.things.add(Thing::Attr {
+            owner: None,
+            name,
+            value: String::new(),
+        });
+        Ok(rt::Handle::new(i, g))
+    }
+}
+
+impl host::DocumentFragmentHost for Page {
+    fn construct(&mut self) -> R<H<host::DocumentFragment>> {
+        Ok(on(self.new_fragment()?))
+    }
+
+    fn get_element_by_id(
+        &mut self,
+        this: H<host::DocumentFragment>,
+        wanted: String,
+    ) -> R<Option<H<host::Element>>> {
+        let id = self.node(this)?;
+        Ok(self.by_id(id, &wanted).map(on))
+    }
+
+    parent_node!(host::DocumentFragment);
+}
+
+impl host::DOMImplementationHost for Page {
+    fn create_document_type(
+        &mut self,
+        _: H<host::DOMImplementation>,
+        name: String,
+        public: String,
+        system: String,
+    ) -> R<H<host::DocumentType>> {
+        if name.contains(['\t', '\n', '\x0C', '\r', ' ', '\0', '>']) {
+            return dom("InvalidCharacterError", &format!("'{name}' is not a name"));
+        }
+        Ok(on(self.doctype(&name, &public, &system)?))
+    }
+
+    fn create_document(
+        &mut self,
+        _: H<host::DOMImplementation>,
+        namespace: Option<String>,
+        name: String,
+        doctype: Option<H<host::DocumentType>>,
+    ) -> R<H<host::XMLDocument>> {
+        let root = if name.is_empty() {
+            None
+        } else {
+            let name = extract(namespace, &name, is_element_name)?;
+            Some(self.new_element(name)?)
+        };
+        let id = self.new_document(false)?;
+        if let Some(d) = doctype {
+            let d = self.node(d)?;
+            self.insert(id, d, None)?;
+        }
+        if let Some(root) = root {
+            self.insert(id, root, None)?;
+        }
+        Ok(on(id))
+    }
+
+    fn create_html_document(
+        &mut self,
+        _: H<host::DOMImplementation>,
+        title: Option<String>,
+    ) -> R<H<Document>> {
+        let id = self.new_document(true)?;
+        let d = self.doctype("html", "", "")?;
+        let html = self.new_html("html")?;
+        let head = self.new_html("head")?;
+        let body = self.new_html("body")?;
+        if let Some(title) = title {
+            let t = self.new_html("title")?;
+            self.set_text_of(t, &title)?;
+            self.insert(head, t, None)?;
+        }
+        self.insert(html, head, None)?;
+        self.insert(html, body, None)?;
+        self.insert(id, d, None)?;
+        self.insert(id, html, None)?;
+        Ok(on(id))
+    }
+
+    fn has_feature(&mut self, _: H<host::DOMImplementation>) -> R<bool> {
+        Ok(true)
+    }
+}
+
+impl host::DOMParserHost for Page {
+    fn construct(&mut self) -> R<H<host::DOMParser>> {
+        let (i, g) = self.things.add(Thing::Parser);
+        Ok(rt::Handle::new(i, g))
+    }
+
+    fn parse_from_string(
+        &mut self,
+        _: H<host::DOMParser>,
+        text: String,
+        kind: host::DOMParserSupportedType,
+    ) -> R<H<Document>> {
+        if kind != host::DOMParserSupportedType::TextHtml {
+            // There is no reader for XML. The standard has a document that says that the
+            // text could not be read, and a script knows it by this element.
+            let id = self.new_document(false)?;
+            let ns = "http://www.mozilla.org/newlayout/xml/parsererror.xml";
+            let e = self.new_element(px_dom::name_of(ns, None, "parsererror"))?;
+            self.set_text_of(e, "XML is not read yet")?;
+            self.insert(id, e, None)?;
+            return Ok(on(id));
+        }
+        Ok(on(self.read_document(&text)?))
+    }
+}
+
+impl host::XMLSerializerHost for Page {
+    fn construct(&mut self) -> R<H<host::XMLSerializer>> {
+        let (i, g) = self.things.add(Thing::Serializer);
+        Ok(rt::Handle::new(i, g))
+    }
+
+    fn serialize_to_string(&mut self, _: H<host::XMLSerializer>, root: H<host::Node>) -> R<String> {
+        let id = self.node(root)?;
+        let arena = self.arena.borrow();
+        let whole = !arena.get(id).is_some_and(Node::is_element);
+        let mut text = if whole && arena.get(id).is_some_and(|n| n.characters().is_none()) {
+            px_dom::html_of(&arena, id)
+        } else {
+            px_dom::outer_html_of(&arena, id)
+        };
+        // What it is in has to be said, as it is in no document.
+        let name = arena.get(id).and_then(Node::element_name);
+        if let Some(name) = name.filter(|n| !n.ns.is_empty())
+            && arena.attribute(id, "xmlns").is_none()
+            && name.prefix.is_none()
+        {
+            let at = 1 + name.local.len();
+            if text.is_char_boundary(at) {
+                text.insert_str(at, &format!(" xmlns=\"{}\"", name.ns));
+            }
+        }
+        Ok(text)
+    }
+}
+
+/// Whether an element is HTML's.
+pub(crate) fn html_name(n: &Node) -> Option<&str> {
+    let name = n.element_name()?;
+    (&*name.ns == HTML).then_some(&*name.local)
+}

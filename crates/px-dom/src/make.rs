@@ -78,23 +78,6 @@ impl Arena {
         self.set_attribute(id, name_of("", None, name), StrTendril::from(value))
     }
 
-    /// Give a text, a comment or a processing instruction other text. Returns whether it
-    /// is one.
-    pub fn set_text(&mut self, id: NodeId, text: &str) -> bool {
-        let Some(node) = self.get_mut(id) else {
-            return false;
-        };
-        match node.data_mut() {
-            NodeData::Text { contents }
-            | NodeData::Comment { contents }
-            | NodeData::ProcessingInstruction { contents, .. } => {
-                *contents = StrTendril::from(text);
-                true
-            }
-            _ => false,
-        }
-    }
-
     /// Say that a `<script>` has had its turn.
     pub fn start_script(&mut self, id: NodeId) {
         if let Some(NodeData::Element {

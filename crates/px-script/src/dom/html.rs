@@ -1,0 +1,2571 @@
+//! What HTML's elements do beyond their attributes.
+
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use boa_engine::{Context, JsResult};
+use px_dom::{Node, NodeId};
+
+use super::document::html_name;
+use super::events::{self, Fired};
+use super::host::{self, HTMLElement, HTMLFormElement, rt};
+use super::node::length;
+use super::things::Thing;
+use super::{Ask, H, Held, Holds, Key, Kind, Page, R, boa, dom, from_key, key, on};
+
+/// The interfaces of HTML's elements by name. What is not here is an unknown element.
+const INTERFACES: &[(&str, &str)] = &[
+    ("a", "HTMLAnchorElement"),
+    ("area", "HTMLAreaElement"),
+    ("audio", "HTMLAudioElement"),
+    ("base", "HTMLBaseElement"),
+    ("blockquote", "HTMLQuoteElement"),
+    ("body", "HTMLBodyElement"),
+    ("br", "HTMLBRElement"),
+    ("button", "HTMLButtonElement"),
+    ("canvas", "HTMLCanvasElement"),
+    ("caption", "HTMLTableCaptionElement"),
+    ("col", "HTMLTableColElement"),
+    ("colgroup", "HTMLTableColElement"),
+    ("data", "HTMLDataElement"),
+    ("datalist", "HTMLDataListElement"),
+    ("del", "HTMLModElement"),
+    ("details", "HTMLDetailsElement"),
+    ("dialog", "HTMLDialogElement"),
+    ("dir", "HTMLDirectoryElement"),
+    ("div", "HTMLDivElement"),
+    ("dl", "HTMLDListElement"),
+    ("embed", "HTMLEmbedElement"),
+    ("fieldset", "HTMLFieldSetElement"),
+    ("font", "HTMLFontElement"),
+    ("form", "HTMLFormElement"),
+    ("h1", "HTMLHeadingElement"),
+    ("h2", "HTMLHeadingElement"),
+    ("h3", "HTMLHeadingElement"),
+    ("h4", "HTMLHeadingElement"),
+    ("h5", "HTMLHeadingElement"),
+    ("h6", "HTMLHeadingElement"),
+    ("head", "HTMLHeadElement"),
+    ("hr", "HTMLHRElement"),
+    ("html", "HTMLHtmlElement"),
+    ("iframe", "HTMLIFrameElement"),
+    ("img", "HTMLImageElement"),
+    ("input", "HTMLInputElement"),
+    ("ins", "HTMLModElement"),
+    ("label", "HTMLLabelElement"),
+    ("legend", "HTMLLegendElement"),
+    ("li", "HTMLLIElement"),
+    ("link", "HTMLLinkElement"),
+    ("listing", "HTMLPreElement"),
+    ("map", "HTMLMapElement"),
+    ("menu", "HTMLMenuElement"),
+    ("meta", "HTMLMetaElement"),
+    ("meter", "HTMLMeterElement"),
+    ("object", "HTMLObjectElement"),
+    ("ol", "HTMLOListElement"),
+    ("optgroup", "HTMLOptGroupElement"),
+    ("option", "HTMLOptionElement"),
+    ("output", "HTMLOutputElement"),
+    ("p", "HTMLParagraphElement"),
+    ("param", "HTMLParamElement"),
+    ("picture", "HTMLPictureElement"),
+    ("pre", "HTMLPreElement"),
+    ("progress", "HTMLProgressElement"),
+    ("q", "HTMLQuoteElement"),
+    ("script", "HTMLScriptElement"),
+    ("select", "HTMLSelectElement"),
+    ("source", "HTMLSourceElement"),
+    ("span", "HTMLSpanElement"),
+    ("style", "HTMLStyleElement"),
+    ("table", "HTMLTableElement"),
+    ("tbody", "HTMLTableSectionElement"),
+    ("td", "HTMLTableCellElement"),
+    ("template", "HTMLTemplateElement"),
+    ("textarea", "HTMLTextAreaElement"),
+    ("tfoot", "HTMLTableSectionElement"),
+    ("th", "HTMLTableCellElement"),
+    ("thead", "HTMLTableSectionElement"),
+    ("time", "HTMLTimeElement"),
+    ("title", "HTMLTitleElement"),
+    ("tr", "HTMLTableRowElement"),
+    ("ul", "HTMLUListElement"),
+    ("video", "HTMLVideoElement"),
+    ("xmp", "HTMLPreElement"),
+];
+
+/// Those that have none of their own.
+const PLAIN: &[&str] = &[
+    "abbr",
+    "acronym",
+    "address",
+    "article",
+    "aside",
+    "b",
+    "basefont",
+    "bdi",
+    "bdo",
+    "big",
+    "center",
+    "cite",
+    "code",
+    "dd",
+    "dfn",
+    "dt",
+    "em",
+    "figcaption",
+    "figure",
+    "footer",
+    "header",
+    "hgroup",
+    "i",
+    "kbd",
+    "main",
+    "mark",
+    "nav",
+    "nobr",
+    "noembed",
+    "noframes",
+    "noscript",
+    "plaintext",
+    "rb",
+    "rp",
+    "rt",
+    "rtc",
+    "ruby",
+    "s",
+    "samp",
+    "search",
+    "section",
+    "small",
+    "strike",
+    "strong",
+    "sub",
+    "summary",
+    "sup",
+    "tt",
+    "u",
+    "var",
+    "wbr",
+];
+
+pub(crate) fn interface_of(local: &str) -> &'static str {
+    if let Ok(i) = INTERFACES.binary_search_by(|e| e.0.cmp(local)) {
+        return INTERFACES.get(i).map_or("HTMLElement", |e| e.1);
+    }
+    // A name with a hyphen is one a page may give a meaning to.
+    if PLAIN.binary_search(&local).is_ok() || local.contains('-') {
+        "HTMLElement"
+    } else {
+        "HTMLUnknownElement"
+    }
+}
+
+/// What script set about sound and video that is not played.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Media {
+    volume: f64,
+    rate: f64,
+    muted: Option<bool>,
+}
+
+impl Default for Media {
+    fn default() -> Self {
+        Media {
+            volume: 1.0,
+            rate: 1.0,
+            muted: None,
+        }
+    }
+}
+
+const LISTED: &[&str] = &[
+    "button", "fieldset", "input", "object", "output", "select", "textarea",
+];
+
+const TEXT_TYPES: &[&str] = &[
+    "text",
+    "search",
+    "tel",
+    "url",
+    "email",
+    "password",
+    "date",
+    "month",
+    "week",
+    "time",
+    "datetime-local",
+    "number",
+    "range",
+    "color",
+];
+
+const INPUT_TYPES: &[&str] = &[
+    "hidden",
+    "text",
+    "search",
+    "tel",
+    "url",
+    "email",
+    "password",
+    "date",
+    "month",
+    "week",
+    "time",
+    "datetime-local",
+    "number",
+    "range",
+    "color",
+    "checkbox",
+    "radio",
+    "file",
+    "submit",
+    "image",
+    "reset",
+    "button",
+];
+
+// ---- forms and what is in them ----------------------------------------------
+
+impl Page {
+    /// The form an element belongs to.
+    pub fn form_of(&self, id: NodeId) -> Option<NodeId> {
+        if self.is_connected_node(id)
+            && let Some(named) = self.attribute_of(id, "form")
+        {
+            let arena = self.arena.borrow();
+            let root = arena.ancestors(id).last()?;
+            let mut all = arena.descendants(root);
+            return all
+                .find(|n| arena.attribute(*n, "id") == Some(named.as_str()))
+                .filter(|n| arena.get(*n).is_some_and(|n| n.is_html("form")));
+        }
+        let arena = self.arena.borrow();
+        arena
+            .ancestors(id)
+            .find(|a| *a != id && arena.get(*a).is_some_and(|n| n.is_html("form")))
+    }
+
+    fn form_handle<T>(&self, this: H<T>) -> R<Option<H<HTMLFormElement>>> {
+        let id = self.node(this)?;
+        Ok(self.form_of(id).map(on))
+    }
+
+    /// The controls of a form, or of a set of fields.
+    pub fn controls_of(&self, owner: NodeId) -> Vec<NodeId> {
+        let set = self.is_html(owner, "fieldset");
+        let all: Vec<NodeId> = {
+            let arena = self.arena.borrow();
+            let root = if set {
+                owner
+            } else {
+                arena.ancestors(owner).last().unwrap_or(owner)
+            };
+            let listed = |n: &Node| {
+                html_name(n).is_some_and(|l| LISTED.contains(&l))
+                    && !(n.is_html("input")
+                        && n.attribute("type")
+                            .is_some_and(|t| t.eq_ignore_ascii_case("image")))
+            };
+            arena
+                .descendants(root)
+                .filter(|n| *n != owner && arena.get(*n).is_some_and(listed))
+                .collect()
+        };
+        if set {
+            return all;
+        }
+        all.into_iter()
+            .filter(|c| self.form_of(*c) == Some(owner))
+            .collect()
+    }
+
+    /// The value of an attribute that has to be one of some words.
+    fn choice<T>(
+        &self,
+        this: H<T>,
+        name: &str,
+        known: &[&'static str],
+        missing: &'static str,
+        invalid: &'static str,
+    ) -> R<String> {
+        let id = self.node(this)?;
+        let Some(value) = self.attribute_of(id, name) else {
+            return Ok(missing.to_owned());
+        };
+        let found = known.iter().find(|k| k.eq_ignore_ascii_case(&value));
+        Ok((*found.unwrap_or(&invalid)).to_owned())
+    }
+
+    pub fn input_type(&self, id: NodeId) -> String {
+        let given = self.attribute_of(id, "type").unwrap_or_default();
+        let given = given.to_ascii_lowercase();
+        if INPUT_TYPES.contains(&given.as_str()) {
+            given
+        } else {
+            "text".to_owned()
+        }
+    }
+
+    pub fn is_radio(&self, id: NodeId) -> bool {
+        self.is_html(id, "input") && self.input_type(id) == "radio"
+    }
+
+    /// What a control holds: what the page knows of it, or what script gave it before it
+    /// was in the page.
+    fn held(&mut self, id: NodeId, what: Holds) -> Option<Held> {
+        if !self.is_shown(id) {
+            return self.loose.get(&(id, what)).cloned();
+        }
+        if let Some(held) = self.loose.remove(&(id, what)) {
+            self.outside.hold(id, held);
+        }
+        self.outside.held(id, what)
+    }
+
+    fn hold(&mut self, id: NodeId, what: Holds, held: Held) {
+        if self.is_shown(id) {
+            self.loose.remove(&(id, what));
+            self.outside.hold(id, held);
+        } else {
+            self.loose.insert((id, what), held);
+        }
+        self.changed();
+    }
+
+    /// Give the page what script put in controls that have come into it since.
+    pub fn hand_over(&mut self) {
+        let mut ready: Vec<(NodeId, Holds)> = self.loose.keys().copied().collect();
+        ready.retain(|(id, _)| self.is_shown(*id));
+        for k in ready {
+            if let Some(held) = self.loose.remove(&k) {
+                self.outside.hold(k.0, held);
+            }
+        }
+    }
+
+    pub fn is_on(&mut self, id: NodeId) -> bool {
+        match self.held(id, Holds::On) {
+            Some(Held::On(on)) => on,
+            _ => self.attribute_of(id, "checked").is_some(),
+        }
+    }
+
+    pub fn turn(&mut self, id: NodeId, on: bool) {
+        if on && self.is_radio(id) && !self.is_shown(id) {
+            // The page puts out the others of its own.
+            let name = self.attribute_of(id, "name");
+            let form = self.form_of(id);
+            let others = form.map(|f| self.controls_of(f)).unwrap_or_default();
+            for o in others {
+                if o != id && self.is_radio(o) && self.attribute_of(o, "name") == name {
+                    self.hold(o, Holds::On, Held::On(false));
+                }
+            }
+        }
+        self.hold(id, Holds::On, Held::On(on));
+    }
+
+    /// Which options of a select are chosen, by number.
+    pub fn chosen(&mut self, select: NodeId) -> Vec<usize> {
+        if let Some(Held::Chosen(c)) = self.held(select, Holds::Chosen) {
+            return c;
+        }
+        let options = self.options_of(select).unwrap_or_default();
+        let has = |o: &NodeId, name: &str| self.attribute_of(*o, name).is_some();
+        let said: Vec<usize> = options
+            .iter()
+            .enumerate()
+            .filter(|(_, o)| has(o, "selected"))
+            .map(|(i, _)| i)
+            .collect();
+        if has(&select, "multiple") {
+            return said;
+        }
+        let first = || options.iter().position(|o| !has(o, "disabled"));
+        said.last().copied().or_else(first).into_iter().collect()
+    }
+
+    fn choose(&mut self, select: NodeId, which: Vec<usize>) {
+        self.hold(select, Holds::Chosen, Held::Chosen(which));
+    }
+
+    /// The text a text field or a text area holds.
+    fn text_held(&mut self, id: NodeId) -> String {
+        match self.held(id, Holds::Text) {
+            Some(Held::Text(t)) => t,
+            _ if self.is_html(id, "textarea") => self.child_text(id),
+            _ => self.attribute_of(id, "value").unwrap_or_default(),
+        }
+    }
+
+    fn selection(&mut self, id: NodeId) -> (usize, usize) {
+        match self.held(id, Holds::Selected) {
+            Some(Held::Selected(a, b)) => (a, b),
+            _ => {
+                let end = self.text_held(id).encode_utf16().count();
+                (end, end)
+            }
+        }
+    }
+
+    fn select_text(&mut self, id: NodeId, start: usize, end: usize) {
+        let most = self.text_held(id).encode_utf16().count();
+        let end = end.min(most);
+        self.hold(id, Holds::Selected, Held::Selected(start.min(end), end));
+    }
+
+    /// The labels of a control.
+    fn labels_of<T>(&mut self, this: H<T>) -> R<H<host::NodeList>> {
+        let id = self.node(this)?;
+        let labels: Vec<NodeId> = {
+            let arena = self.arena.borrow();
+            let root = arena.ancestors(id).last().unwrap_or(id);
+            arena
+                .descendants(root)
+                .filter(|n| arena.get(*n).is_some_and(|n| n.is_html("label")))
+                .collect()
+        };
+        let mine = labels
+            .into_iter()
+            .filter(|l| self.labelled(*l) == Some(id))
+            .collect();
+        Ok(from_key(self.things.add(Thing::List(mine))))
+    }
+
+    /// The control a label is for.
+    pub fn labelled(&self, label: NodeId) -> Option<NodeId> {
+        let arena = self.arena.borrow();
+        let can = |id: &NodeId| {
+            arena.get(*id).is_some_and(|n| {
+                let hidden = n
+                    .attribute("type")
+                    .is_some_and(|t| t.eq_ignore_ascii_case("hidden"));
+                match html_name(n) {
+                    Some("input") => !hidden,
+                    Some("button" | "meter" | "output" | "progress" | "select" | "textarea") => {
+                        true
+                    }
+                    _ => false,
+                }
+            })
+        };
+        if let Some(wanted) = arena.attribute(label, "for") {
+            let root = arena.ancestors(label).last()?;
+            let mut all = arena.descendants(root);
+            return all
+                .find(|n| arena.attribute(*n, "id") == Some(wanted))
+                .filter(can);
+        }
+        let mut inside = arena.descendants(label);
+        inside.find(can)
+    }
+
+    fn address_attribute<T>(&self, this: H<T>, name: &str) -> R<String> {
+        let id = self.node(this)?;
+        let value = self.attribute_of(id, name).unwrap_or_default();
+        if value.is_empty() {
+            return Ok(self.address.clone());
+        }
+        Ok(self.resolve(&value).unwrap_or(value))
+    }
+
+    fn number_attribute<T>(&self, this: H<T>, name: &str, missing: u32) -> R<u32> {
+        let text = self.plain(this, name)?;
+        Ok(leading_number(&text).unwrap_or(missing))
+    }
+
+    fn offset<T>(&mut self, this: H<T>) -> R<super::Boxed> {
+        let id = self.node(this)?;
+        Ok(self.boxed(id).unwrap_or_default())
+    }
+
+    fn tab_index_of<T>(&self, this: H<T>) -> R<i32> {
+        let id = self.node(this)?;
+        let given = self.attribute_of(id, "tabindex");
+        if let Some(n) = given.and_then(|g| g.trim().parse().ok()) {
+            return Ok(n);
+        }
+        let takes = self.look(id, |n| match html_name(n) {
+            Some("a" | "area") => n.attribute("href").is_some(),
+            Some("button" | "input" | "select" | "textarea" | "iframe" | "summary") => true,
+            _ => false,
+        })?;
+        Ok(if takes { 0 } else { -1 })
+    }
+}
+
+fn leading_number(text: &str) -> Option<u32> {
+    let text = text.trim_start();
+    let end = text
+        .find(|c: char| !c.is_ascii_digit())
+        .unwrap_or(text.len());
+    text.get(..end)?.parse().ok()
+}
+
+const METHODS: &[&str] = &["get", "post", "dialog"];
+const ENCODINGS: &[&str] = &[
+    "application/x-www-form-urlencoded",
+    "multipart/form-data",
+    "text/plain",
+];
+const URLENCODED: &str = "application/x-www-form-urlencoded";
+const LOADING: &[&str] = &["lazy", "eager"];
+
+fn whole(n: f64) -> i32 {
+    n.round() as i32
+}
+
+// ---- clicks, focus and sending ----------------------------------------------
+
+/// Events a control fires when the person, or a click by script, changes it.
+fn tell_changed(ctx: &mut Context, page: &Rc<RefCell<Page>>, at: Key) -> JsResult<()> {
+    for name in ["input", "change"] {
+        let event = Fired {
+            bubbles: true,
+            ..Fired::plain(name)
+        };
+        events::fire(ctx, page, at, &event, true)?;
+    }
+    Ok(())
+}
+
+/// The element that does something when `at` is clicked: itself, or the nearest it is in.
+fn doer(p: &Page, at: NodeId) -> Option<NodeId> {
+    let arena = p.arena.borrow();
+    let does = |id: &NodeId| {
+        arena.get(*id).is_some_and(|n| match html_name(n) {
+            Some("a" | "area") => n.attribute("href").is_some(),
+            Some("button" | "input" | "label" | "summary") => true,
+            _ => false,
+        })
+    };
+    std::iter::once(at).chain(arena.ancestors(at)).find(does)
+}
+
+/// Send a click on its way, and turn a box or a button that can be on or off. Returns the
+/// element that is to do what else it does, when nobody stopped it.
+pub(crate) fn send_click(
+    ctx: &mut Context,
+    page: &Rc<RefCell<Page>>,
+    at: Key,
+    event: Key,
+    from_script: bool,
+) -> JsResult<(bool, Option<NodeId>)> {
+    let does = {
+        let p = page.borrow();
+        let id = p.node::<host::Node>(from_key(at)).ok();
+        id.and_then(|id| doer(&p, id))
+    };
+    // It is turned before anybody is told, and turned back if somebody says no.
+    let before = does.and_then(|d| {
+        let mut p = page.borrow_mut();
+        if !p.is_html(d, "input") || p.attribute_of(d, "disabled").is_some() {
+            return None;
+        }
+        let radio = match p.input_type(d).as_str() {
+            "checkbox" => false,
+            "radio" => true,
+            _ => return None,
+        };
+        let was = p.is_on(d);
+        let others: Vec<NodeId> = if radio { p.radios_like(d) } else { Vec::new() };
+        let mut on_before = None;
+        for o in others {
+            if o != d && p.is_on(o) {
+                on_before = Some(o);
+            }
+        }
+        p.turn(d, radio || !was);
+        Some((d, was, on_before))
+    });
+    let left = events::dispatch(ctx, page, at, event, from_script)?;
+    if let Some((d, was, on_before)) = before {
+        if left {
+            let is = page.borrow_mut().is_on(d);
+            if is != was && page.borrow().is_shown(d) {
+                tell_changed(ctx, page, Page::target_of(d))?;
+            }
+        } else {
+            let mut p = page.borrow_mut();
+            p.turn(d, was);
+            if let Some(o) = on_before {
+                p.turn(o, true);
+            }
+        }
+        return Ok((left, None));
+    }
+    Ok((left, does.filter(|_| left)))
+}
+
+impl Page {
+    /// The radio buttons of the same group.
+    fn radios_like(&self, id: NodeId) -> Vec<NodeId> {
+        let name = self.attribute_of(id, "name");
+        let form = self.form_of(id);
+        if name.as_deref().unwrap_or_default().is_empty() {
+            return vec![id];
+        }
+        let all: Vec<NodeId> = {
+            let arena = self.arena.borrow();
+            let root = arena.ancestors(id).last().unwrap_or(id);
+            arena
+                .descendants(root)
+                .filter(|n| arena.get(*n).is_some_and(|n| n.is_html("input")))
+                .collect()
+        };
+        all.into_iter()
+            .filter(|n| {
+                self.is_radio(*n)
+                    && self.attribute_of(*n, "name") == name
+                    && self.form_of(*n) == form
+            })
+            .collect()
+    }
+}
+
+/// `element.click()`.
+pub(crate) fn click(ctx: &mut Context, page: &Rc<RefCell<Page>>, at: Key) -> JsResult<()> {
+    let event = {
+        let mut p = page.borrow_mut();
+        let id = p.node::<HTMLElement>(from_key(at)).ok();
+        if id.is_some_and(|id| {
+            p.attribute_of(id, "disabled").is_some()
+                && p.look(id, |n| html_name(n).is_some_and(|l| LISTED.contains(&l)))
+                    .unwrap_or(false)
+        }) {
+            return Ok(());
+        }
+        let now = (p.now_ms)();
+        let kind = "click".to_owned();
+        let mut e = events::Event::new("PointerEvent", kind, Vec::new(), now);
+        e.bubbles = true;
+        e.cancelable = true;
+        e.composed = true;
+        p.things.add(Thing::Event(Box::new(e)))
+    };
+    let (_, does) = send_click(ctx, page, at, event, true)?;
+    if let Some(node) = does {
+        page.borrow_mut().ask(Ask::Activate { node });
+    }
+    Ok(())
+}
+
+/// Give the keyboard to an element, or take it away, and tell both.
+pub(crate) fn focus(
+    ctx: &mut Context,
+    page: &Rc<RefCell<Page>>,
+    at: Key,
+    to: bool,
+) -> JsResult<()> {
+    let (old, new) = {
+        let mut p = page.borrow_mut();
+        let Ok(id) = p.node::<HTMLElement>(from_key(at)) else {
+            return Ok(());
+        };
+        if !p.is_shown(id) {
+            return Ok(());
+        }
+        let old = p.outside.focused();
+        let new = to.then_some(id);
+        if old == new || (!to && old != Some(id)) || !p.outside.focus(new) {
+            return Ok(());
+        }
+        (old, new)
+    };
+    tell_focus(ctx, page, old, new)
+}
+
+/// Tell the page that the keyboard has gone from one element to another.
+pub(crate) fn tell_focus(
+    ctx: &mut Context,
+    page: &Rc<RefCell<Page>>,
+    old: Option<NodeId>,
+    new: Option<NodeId>,
+) -> JsResult<()> {
+    let related = |n: Option<NodeId>| n.map_or(events::Member::Nothing, events::Member::Node);
+    for (at, other, names) in [
+        (old, new, ["blur", "focusout"]),
+        (new, old, ["focus", "focusin"]),
+    ] {
+        let Some(at) = at else {
+            continue;
+        };
+        for name in names {
+            let event = Fired {
+                interface: "FocusEvent",
+                bubbles: name.starts_with("focus") && name.len() > "focus".len(),
+                ..Fired::plain(name)
+            }
+            .with("relatedTarget", related(other));
+            events::fire(ctx, page, Page::target_of(at), &event, true)?;
+        }
+    }
+    Ok(())
+}
+
+/// Ask the page whether a form may go. Returns whether it may.
+pub(crate) fn tell_submit(
+    ctx: &mut Context,
+    page: &Rc<RefCell<Page>>,
+    form: NodeId,
+    by: Option<NodeId>,
+) -> JsResult<bool> {
+    let by = by.map_or(events::Member::Nothing, events::Member::Node);
+    let event = Fired::of("SubmitEvent", "submit").with("submitter", by);
+    events::fire(ctx, page, Page::target_of(form), &event, true)
+}
+
+/// `form.requestSubmit()`.
+pub(crate) fn request_submit(
+    ctx: &mut Context,
+    page: &Rc<RefCell<Page>>,
+    this: H<HTMLFormElement>,
+    by: Option<H<HTMLElement>>,
+) -> JsResult<()> {
+    let asked = {
+        let mut p = page.borrow_mut();
+        p.may_submit(this, by)
+    };
+    match asked {
+        Ok(Some((form, by))) => {
+            if tell_submit(ctx, page, form, by)? {
+                page.borrow_mut().ask(Ask::Submit { form, by });
+            }
+            Ok(())
+        }
+        Ok(None) => Ok(()),
+        Err(e) => Err(boa::host_error(ctx, e)),
+    }
+}
+
+/// A form, and the button it is sent with.
+type Sending = (NodeId, Option<NodeId>);
+
+impl Page {
+    fn may_submit(
+        &mut self,
+        this: H<HTMLFormElement>,
+        by: Option<H<HTMLElement>>,
+    ) -> R<Option<Sending>> {
+        let form = self.node(this)?;
+        let by = by.map(|b| self.node(b)).transpose()?;
+        if let Some(b) = by {
+            let sends = match self
+                .look(b, |n| html_name(n).map(str::to_owned))?
+                .as_deref()
+            {
+                Some("button") => self.button_type(b) == "submit",
+                Some("input") => matches!(self.input_type(b).as_str(), "submit" | "image"),
+                _ => false,
+            };
+            if !sends {
+                return Err(rt::HostError::Type("that button sends nothing".to_owned()));
+            }
+            if self.form_of(b) != Some(form) {
+                return dom("NotFoundError", "the button is another form's");
+            }
+        }
+        if !self.is_shown(form) || !self.outside.may_submit(form, by) {
+            return Ok(None);
+        }
+        Ok(Some((form, by)))
+    }
+
+    fn button_type(&self, id: NodeId) -> String {
+        let given = self.attribute_of(id, "type").unwrap_or_default();
+        match given.to_ascii_lowercase().as_str() {
+            "reset" => "reset",
+            "button" => "button",
+            _ => "submit",
+        }
+        .to_owned()
+    }
+}
+
+/// `form.reset()`.
+pub(crate) fn reset(
+    ctx: &mut Context,
+    page: &Rc<RefCell<Page>>,
+    this: H<HTMLFormElement>,
+) -> JsResult<()> {
+    if !events::fire(ctx, page, key(this), &Fired::of("Event", "reset"), true)? {
+        return Ok(());
+    }
+    let mut p = page.borrow_mut();
+    let Ok(form) = p.node(this) else {
+        return Ok(());
+    };
+    for c in p.controls_of(form) {
+        p.loose.retain(|k, _| k.0 != c);
+    }
+    if p.is_shown(form) {
+        p.outside.reset(form);
+    }
+    p.changed();
+    Ok(())
+}
+
+// ---- what every element has -------------------------------------------------
+
+impl host::HTMLElementHost for Page {
+    fn translate(&mut self, this: H<HTMLElement>) -> R<bool> {
+        let mut at = Some(self.node(this)?);
+        while let Some(id) = at {
+            match self.attribute_of(id, "translate").as_deref() {
+                Some("" | "yes") => return Ok(true),
+                Some("no") => return Ok(false),
+                _ => at = self.parent_of(id),
+            }
+        }
+        Ok(true)
+    }
+
+    fn set_translate(&mut self, this: H<HTMLElement>, value: bool) -> R<()> {
+        self.set_plain(this, "translate", if value { "yes" } else { "no" })
+    }
+
+    fn dir(&mut self, this: H<HTMLElement>) -> R<String> {
+        self.choice(this, "dir", &["ltr", "rtl", "auto"], "", "")
+    }
+
+    fn set_dir(&mut self, this: H<HTMLElement>, value: String) -> R<()> {
+        self.set_plain(this, "dir", &value)
+    }
+
+    fn draggable(&mut self, this: H<HTMLElement>) -> R<bool> {
+        let id = self.node(this)?;
+        Ok(match self.attribute_of(id, "draggable").as_deref() {
+            Some("true") => true,
+            Some("false") => false,
+            _ => {
+                self.is_html(id, "img")
+                    || (self.is_html(id, "a") && self.attribute_of(id, "href").is_some())
+            }
+        })
+    }
+
+    fn set_draggable(&mut self, this: H<HTMLElement>, value: bool) -> R<()> {
+        self.set_plain(this, "draggable", if value { "true" } else { "false" })
+    }
+
+    fn spellcheck(&mut self, this: H<HTMLElement>) -> R<bool> {
+        Ok(self.plain(this, "spellcheck")? != "false")
+    }
+
+    fn set_spellcheck(&mut self, this: H<HTMLElement>, value: bool) -> R<()> {
+        self.set_plain(this, "spellcheck", if value { "true" } else { "false" })
+    }
+
+    fn autocapitalize(&mut self, this: H<HTMLElement>) -> R<String> {
+        let known = &["none", "sentences", "words", "characters"];
+        self.choice(this, "autocapitalize", known, "", "sentences")
+    }
+
+    fn inner_text(&mut self, this: H<HTMLElement>) -> R<String> {
+        let id = self.node(this)?;
+        if self.boxed(id).is_none() {
+            return Ok(self.text_of(id));
+        }
+        Ok(self.seen_text(id))
+    }
+
+    fn set_inner_text(&mut self, this: H<HTMLElement>, value: String) -> R<()> {
+        let id = self.node(this)?;
+        let into = self.new_fragment()?;
+        let value = value.replace("\r\n", "\n").replace('\r', "\n");
+        for (i, line) in value.split('\n').enumerate() {
+            if i > 0 {
+                let br = self.new_html("br")?;
+                self.insert(into, br, None)?;
+            }
+            if !line.is_empty() {
+                let t = self.new_text(line)?;
+                self.insert(into, t, None)?;
+            }
+        }
+        self.replace_all(id, Some(into))
+    }
+
+    fn offset_parent(&mut self, this: H<HTMLElement>) -> R<Option<H<host::Element>>> {
+        Ok(self.offset(this)?.offset_parent.map(on))
+    }
+
+    fn offset_top(&mut self, this: H<HTMLElement>) -> R<i32> {
+        Ok(whole(self.offset(this)?.offset.1))
+    }
+
+    fn offset_left(&mut self, this: H<HTMLElement>) -> R<i32> {
+        Ok(whole(self.offset(this)?.offset.0))
+    }
+
+    fn offset_width(&mut self, this: H<HTMLElement>) -> R<i32> {
+        Ok(whole(self.offset(this)?.border[2]))
+    }
+
+    fn offset_height(&mut self, this: H<HTMLElement>) -> R<i32> {
+        Ok(whole(self.offset(this)?.border[3]))
+    }
+
+    fn style(&mut self, this: H<HTMLElement>) -> R<H<host::CSSStyleDeclaration>> {
+        Ok(Kind::Style.on(self.node(this)?))
+    }
+
+    fn content_editable(&mut self, this: H<HTMLElement>) -> R<String> {
+        let id = self.node(this)?;
+        let value = self.attribute_of(id, "contenteditable");
+        Ok(match value.map(|v| v.to_ascii_lowercase()).as_deref() {
+            Some("" | "true") => "true",
+            Some("false") => "false",
+            Some("plaintext-only") => "plaintext-only",
+            _ => "inherit",
+        }
+        .to_owned())
+    }
+
+    fn set_content_editable(&mut self, this: H<HTMLElement>, value: String) -> R<()> {
+        match value.to_ascii_lowercase().as_str() {
+            "inherit" => self.drop_plain(this, "contenteditable"),
+            v @ ("true" | "false" | "plaintext-only") => self.set_plain(this, "contenteditable", v),
+            _ => dom("SyntaxError", &format!("'{value}' says nothing here")),
+        }
+    }
+
+    fn input_mode(&mut self, this: H<HTMLElement>) -> R<String> {
+        let known = &[
+            "none", "text", "tel", "url", "email", "numeric", "decimal", "search",
+        ];
+        self.choice(this, "inputmode", known, "", "")
+    }
+
+    fn set_input_mode(&mut self, this: H<HTMLElement>, value: String) -> R<()> {
+        self.set_plain(this, "inputmode", &value)
+    }
+
+    fn dataset(&mut self, this: H<HTMLElement>) -> R<H<host::DOMStringMap>> {
+        Ok(Kind::Dataset.on(self.node(this)?))
+    }
+
+    fn nonce(&mut self, this: H<HTMLElement>) -> R<String> {
+        self.plain(this, "nonce")
+    }
+
+    fn set_nonce(&mut self, this: H<HTMLElement>, value: String) -> R<()> {
+        self.set_plain(this, "nonce", &value)
+    }
+
+    fn tab_index(&mut self, this: H<HTMLElement>) -> R<i32> {
+        self.tab_index_of(this)
+    }
+}
+
+/// Those members again, for the elements of other languages.
+macro_rules! foreign {
+    ($host:ident, $t:ident) => {
+        impl host::$host for Page {
+            fn style(&mut self, this: H<host::$t>) -> R<H<host::CSSStyleDeclaration>> {
+                Ok(Kind::Style.on(self.node(this)?))
+            }
+
+            fn dataset(&mut self, this: H<host::$t>) -> R<H<host::DOMStringMap>> {
+                Ok(Kind::Dataset.on(self.node(this)?))
+            }
+
+            fn nonce(&mut self, this: H<host::$t>) -> R<String> {
+                self.plain(this, "nonce")
+            }
+
+            fn set_nonce(&mut self, this: H<host::$t>, value: String) -> R<()> {
+                self.set_plain(this, "nonce", &value)
+            }
+
+            fn tab_index(&mut self, this: H<host::$t>) -> R<i32> {
+                self.tab_index_of(this)
+            }
+        }
+    };
+}
+foreign!(SVGElementHost, SVGElement);
+foreign!(MathMLElementHost, MathMLElement);
+
+/// A step of a walk for `innerText`.
+enum Say {
+    Node(NodeId),
+    /// So many line breaks at least.
+    Break(u32),
+    Tab,
+}
+
+impl Page {
+    /// The text of an element as it is seen (HTML, "rendered text").
+    fn seen_text(&mut self, id: NodeId) -> String {
+        let mut left = vec![Say::Node(id)];
+        let mut out = String::new();
+        let mut breaks = 0;
+        let mut space = false;
+        while let Some(say) = left.pop() {
+            let node = match say {
+                Say::Break(n) => {
+                    breaks = breaks.max(n);
+                    space = false;
+                    continue;
+                }
+                Say::Tab => {
+                    out.push('\t');
+                    space = false;
+                    continue;
+                }
+                Say::Node(n) => n,
+            };
+            let text = self.look(node, |n| n.text().map(ToString::to_string));
+            if let Ok(Some(text)) = text {
+                let near = self.element_from(self.parent_of(node), Node::parent);
+                let style = |p: &mut Page, name: &str| {
+                    near.map(|n| p.outside.computed(n, name))
+                        .unwrap_or_default()
+                };
+                if style(self, "visibility") == "hidden" {
+                    continue;
+                }
+                let keep = style(self, "white-space-collapse").starts_with("preserve");
+                for c in text.chars() {
+                    if !keep && matches!(c, ' ' | '\t' | '\n' | '\r' | '\x0C') {
+                        space = true;
+                        continue;
+                    }
+                    if breaks > 0 {
+                        if !out.is_empty() {
+                            (0..breaks).for_each(|_| out.push('\n'));
+                        }
+                        breaks = 0;
+                        space = false;
+                    }
+                    if std::mem::take(&mut space) && !out.is_empty() && !out.ends_with(['\n', '\t'])
+                    {
+                        out.push(' ');
+                    }
+                    out.push(c);
+                }
+                continue;
+            }
+            if self.is_html(node, "br") {
+                (0..std::mem::take(&mut breaks)).for_each(|_| out.push('\n'));
+                out.push('\n');
+                space = false;
+                continue;
+            }
+            let element = self.look(node, Node::is_element).unwrap_or(false);
+            let display = if element {
+                self.outside.computed(node, "display")
+            } else {
+                String::new()
+            };
+            if display == "none" {
+                continue;
+            }
+            let around = match display.as_str() {
+                _ if self.is_html(node, "p") => 2,
+                "block" | "flex" | "grid" | "list-item" | "table" | "table-caption"
+                | "flow-root" | "table-row" => 1,
+                _ => 0,
+            };
+            if around > 0 {
+                left.push(Say::Break(around));
+            }
+            if display == "table-cell"
+                && self
+                    .look(node, Node::next_sibling)
+                    .is_ok_and(|n| self.element_from(n, Node::next_sibling).is_some())
+            {
+                left.push(Say::Tab);
+            }
+            let children = self.children_of(node);
+            left.extend(children.into_iter().rev().map(Say::Node));
+            if around > 0 {
+                left.push(Say::Break(around));
+            }
+        }
+        out
+    }
+}
+
+// ---- links, pictures and other things from elsewhere ------------------------
+
+impl host::HTMLTitleElementHost for Page {
+    fn text(&mut self, this: H<host::HTMLTitleElement>) -> R<String> {
+        let id = self.node(this)?;
+        Ok(self.child_text(id))
+    }
+
+    fn set_text(&mut self, this: H<host::HTMLTitleElement>, value: String) -> R<()> {
+        let id = self.node(this)?;
+        self.set_text_of(id, &value)
+    }
+}
+
+impl host::HTMLBaseElementHost for Page {
+    fn href(&mut self, this: H<host::HTMLBaseElement>) -> R<String> {
+        let href = self.plain(this, "href")?;
+        let own = ::url::Url::parse(&self.address).ok();
+        Ok(own
+            .and_then(|o| o.join(&href).ok())
+            .map_or(href, String::from))
+    }
+}
+
+impl host::HTMLAnchorElementHost for Page {
+    fn text(&mut self, this: H<host::HTMLAnchorElement>) -> R<String> {
+        let id = self.node(this)?;
+        Ok(self.text_of(id))
+    }
+
+    fn set_text(&mut self, this: H<host::HTMLAnchorElement>, value: String) -> R<()> {
+        let id = self.node(this)?;
+        self.set_text_of(id, &value)
+    }
+
+    fn href(&mut self, this: H<host::HTMLAnchorElement>) -> R<String> {
+        self.link(this)
+    }
+
+    super::url::all_address_parts!(host::HTMLAnchorElement);
+    super::url::address_names!(host::HTMLAnchorElement);
+}
+
+impl host::HTMLAreaElementHost for Page {
+    fn href(&mut self, this: H<host::HTMLAreaElement>) -> R<String> {
+        self.link(this)
+    }
+
+    super::url::all_address_parts!(host::HTMLAreaElement);
+    super::url::address_names!(host::HTMLAreaElement);
+}
+
+impl Page {
+    fn link<T>(&self, this: H<T>) -> R<String> {
+        let id = self.node(this)?;
+        let Some(href) = self.attribute_of(id, "href") else {
+            return Ok(String::new());
+        };
+        Ok(self.resolve(&href).unwrap_or(href))
+    }
+
+    fn picture_size<T>(&mut self, this: H<T>) -> R<(u32, u32)> {
+        let id = self.node(this)?;
+        if !self.is_shown(id) {
+            return Ok((0, 0));
+        }
+        Ok(self.outside.picture(id).unwrap_or_default())
+    }
+
+    /// The size of a picture as it is shown, or as it says, or its own.
+    fn shown_size<T>(&mut self, this: H<T>) -> R<(u32, u32)> {
+        let id = self.node(this)?;
+        if let Some(b) = self.boxed(id) {
+            return Ok((b.client[2].round() as u32, b.client[3].round() as u32));
+        }
+        let own = self.picture_size(this)?;
+        Ok((
+            self.number_attribute(this, "width", own.0)?,
+            self.number_attribute(this, "height", own.1)?,
+        ))
+    }
+}
+
+impl host::HTMLImageElementHost for Page {
+    fn width(&mut self, this: H<host::HTMLImageElement>) -> R<u32> {
+        Ok(self.shown_size(this)?.0)
+    }
+
+    fn height(&mut self, this: H<host::HTMLImageElement>) -> R<u32> {
+        Ok(self.shown_size(this)?.1)
+    }
+
+    fn natural_width(&mut self, this: H<host::HTMLImageElement>) -> R<u32> {
+        Ok(self.picture_size(this)?.0)
+    }
+
+    fn natural_height(&mut self, this: H<host::HTMLImageElement>) -> R<u32> {
+        Ok(self.picture_size(this)?.1)
+    }
+
+    fn complete(&mut self, this: H<host::HTMLImageElement>) -> R<bool> {
+        let none = self.plain(this, "src")?.is_empty() && self.plain(this, "srcset")?.is_empty();
+        Ok(none || self.picture_size(this)? != (0, 0))
+    }
+
+    fn current_src(&mut self, this: H<host::HTMLImageElement>) -> R<String> {
+        let src = self.plain(this, "src")?;
+        if src.is_empty() {
+            return Ok(src);
+        }
+        Ok(self.resolve(&src).unwrap_or(src))
+    }
+
+    fn loading(&mut self, this: H<host::HTMLImageElement>) -> R<String> {
+        self.choice(this, "loading", LOADING, "eager", "eager")
+    }
+
+    fn set_loading(&mut self, this: H<host::HTMLImageElement>, value: String) -> R<()> {
+        self.set_plain(this, "loading", &value)
+    }
+
+    fn x(&mut self, this: H<host::HTMLImageElement>) -> R<i32> {
+        Ok(whole(self.offset(this)?.border[0]))
+    }
+
+    fn y(&mut self, this: H<host::HTMLImageElement>) -> R<i32> {
+        Ok(whole(self.offset(this)?.border[1]))
+    }
+}
+
+impl host::ImageHost for Page {
+    fn construct(
+        &mut self,
+        width: Option<u32>,
+        height: Option<u32>,
+    ) -> R<H<host::HTMLImageElement>> {
+        let made = on(self.new_html("img")?);
+        for (name, size) in [("width", width), ("height", height)] {
+            if let Some(size) = size {
+                self.set_plain(made, name, &size.to_string())?;
+            }
+        }
+        Ok(made)
+    }
+}
+
+impl host::HTMLIFrameElementHost for Page {
+    fn loading(&mut self, this: H<host::HTMLIFrameElement>) -> R<String> {
+        self.choice(this, "loading", LOADING, "eager", "eager")
+    }
+
+    fn set_loading(&mut self, this: H<host::HTMLIFrameElement>, value: String) -> R<()> {
+        self.set_plain(this, "loading", &value)
+    }
+}
+
+impl host::HTMLObjectElementHost for Page {
+    fn form(&mut self, this: H<host::HTMLObjectElement>) -> R<Option<H<HTMLFormElement>>> {
+        self.form_handle(this)
+    }
+}
+
+impl host::HTMLMapElementHost for Page {
+    fn areas(&mut self, this: H<host::HTMLMapElement>) -> R<H<host::HTMLCollection>> {
+        Ok(Kind::Areas.on(self.node(this)?))
+    }
+}
+
+impl host::HTMLVideoElementHost for Page {
+    fn video_width(&mut self, _: H<host::HTMLVideoElement>) -> R<u32> {
+        Ok(0)
+    }
+
+    fn video_height(&mut self, _: H<host::HTMLVideoElement>) -> R<u32> {
+        Ok(0)
+    }
+}
+
+impl Page {
+    fn sound<T>(&mut self, this: H<T>) -> R<&mut Media> {
+        let id = self.node(this)?;
+        Ok(self.media.entry(id).or_default())
+    }
+}
+
+/// Sound and video are not played: these say so, and keep what script sets.
+impl host::HTMLMediaElementHost for Page {
+    fn ready_state(&mut self, _: H<host::HTMLMediaElement>) -> R<u16> {
+        Ok(0)
+    }
+
+    fn current_time(&mut self, _: H<host::HTMLMediaElement>) -> R<f64> {
+        Ok(0.0)
+    }
+
+    fn set_current_time(&mut self, _: H<host::HTMLMediaElement>, _: f64) -> R<()> {
+        Ok(())
+    }
+
+    fn duration(&mut self, _: H<host::HTMLMediaElement>) -> R<f64> {
+        Ok(f64::NAN)
+    }
+
+    fn paused(&mut self, _: H<host::HTMLMediaElement>) -> R<bool> {
+        Ok(true)
+    }
+
+    fn playback_rate(&mut self, this: H<host::HTMLMediaElement>) -> R<f64> {
+        Ok(self.sound(this)?.rate)
+    }
+
+    fn set_playback_rate(&mut self, this: H<host::HTMLMediaElement>, value: f64) -> R<()> {
+        self.sound(this)?.rate = value;
+        Ok(())
+    }
+
+    fn ended(&mut self, _: H<host::HTMLMediaElement>) -> R<bool> {
+        Ok(false)
+    }
+
+    fn volume(&mut self, this: H<host::HTMLMediaElement>) -> R<f64> {
+        Ok(self.sound(this)?.volume)
+    }
+
+    fn set_volume(&mut self, this: H<host::HTMLMediaElement>, value: f64) -> R<()> {
+        if !(0.0..=1.0).contains(&value) {
+            return dom("IndexSizeError", "the volume is between 0 and 1");
+        }
+        self.sound(this)?.volume = value;
+        Ok(())
+    }
+
+    fn muted(&mut self, this: H<host::HTMLMediaElement>) -> R<bool> {
+        let id = self.node(this)?;
+        let said = self.attribute_of(id, "muted").is_some();
+        Ok(self.sound(this)?.muted.unwrap_or(said))
+    }
+
+    fn set_muted(&mut self, this: H<host::HTMLMediaElement>, value: bool) -> R<()> {
+        self.sound(this)?.muted = Some(value);
+        Ok(())
+    }
+
+    fn load(&mut self, _: H<host::HTMLMediaElement>) -> R<()> {
+        Ok(())
+    }
+
+    fn can_play_type(
+        &mut self,
+        _: H<host::HTMLMediaElement>,
+        _: String,
+    ) -> R<host::CanPlayTypeResult> {
+        Ok(host::CanPlayTypeResult::Empty)
+    }
+
+    fn pause(&mut self, _: H<host::HTMLMediaElement>) -> R<()> {
+        Ok(())
+    }
+}
+
+impl host::AudioHost for Page {
+    fn construct(&mut self, src: Option<String>) -> R<H<host::HTMLAudioElement>> {
+        let made = on(self.new_html("audio")?);
+        self.set_plain(made, "preload", "auto")?;
+        if let Some(src) = src {
+            self.set_plain(made, "src", &src)?;
+        }
+        Ok(made)
+    }
+}
+
+// ---- tables -----------------------------------------------------------------
+
+impl Page {
+    fn child_named(&self, id: NodeId, local: &str) -> Option<NodeId> {
+        self.element_children(id)
+            .into_iter()
+            .find(|c| self.is_html(*c, local))
+    }
+
+    /// Put a part into a table in the place of the one there is.
+    fn put_part<T>(&mut self, table: NodeId, local: &str, new: Option<H<T>>) -> R<()> {
+        let new = new.map(|n| self.node(n)).transpose()?;
+        if new.is_some_and(|n| !self.is_html(n, local)) {
+            return dom(
+                "HierarchyRequestError",
+                &format!("the element is no {local}"),
+            );
+        }
+        if let Some(old) = self.child_named(table, local) {
+            self.take_out(old, true)?;
+        }
+        if let Some(new) = new {
+            let before = self.place_for(table, local);
+            self.insert(table, new, before)?;
+        }
+        Ok(())
+    }
+
+    /// What a new part of a table comes before.
+    fn place_for(&self, table: NodeId, local: &str) -> Option<NodeId> {
+        let past: &[&str] = match local {
+            "caption" => &[],
+            "thead" => &["caption", "colgroup"],
+            _ => return None,
+        };
+        self.element_children(table)
+            .into_iter()
+            .find(|c| !past.iter().any(|p| self.is_html(*c, p)))
+    }
+
+    fn part<T, U>(&mut self, this: H<T>, local: &str) -> R<H<U>> {
+        let table = self.node(this)?;
+        if let Some(there) = self.child_named(table, local) {
+            return Ok(on(there));
+        }
+        let new = self.new_html(local)?;
+        let before = self.place_for(table, local);
+        self.insert(table, new, before)?;
+        Ok(on(new))
+    }
+
+    fn drop_part<T>(&mut self, this: H<T>, local: &str) -> R<()> {
+        let table = self.node(this)?;
+        match self.child_named(table, local) {
+            Some(there) => self.take_out(there, true),
+            None => Ok(()),
+        }
+    }
+
+    /// Which of `count` an index is: past the end is -1, and more is an error.
+    fn place(index: i32, count: usize) -> R<Option<usize>> {
+        match usize::try_from(index) {
+            Ok(i) if i < count => Ok(Some(i)),
+            Ok(i) if i == count => Ok(None),
+            Err(_) if index == -1 => Ok(None),
+            _ => dom("IndexSizeError", "there are not so many"),
+        }
+    }
+
+    fn rows_in(&mut self, id: NodeId) -> R<Rc<Vec<NodeId>>> {
+        self.list(key::<host::HTMLCollection>(Kind::Rows.on(id)))
+    }
+
+    fn drop_row<T>(&mut self, this: H<T>, index: i32, kind: Kind) -> R<()> {
+        let id = self.node(this)?;
+        let all = self.list(key::<host::HTMLCollection>(kind.on(id)))?;
+        let at = match usize::try_from(index) {
+            Ok(i) => i,
+            Err(_) if index == -1 && all.is_empty() => return Ok(()),
+            Err(_) if index == -1 => all.len() - 1,
+            Err(_) => usize::MAX,
+        };
+        match all.get(at) {
+            Some(r) => self.take_out(*r, true),
+            None => dom("IndexSizeError", "there are not so many"),
+        }
+    }
+}
+
+type Table = host::HTMLTableElement;
+type Section = host::HTMLTableSectionElement;
+type Row = host::HTMLTableRowElement;
+type Caption = host::HTMLTableCaptionElement;
+
+impl host::HTMLTableElementHost for Page {
+    fn caption(&mut self, this: H<Table>) -> R<Option<H<Caption>>> {
+        let id = self.node(this)?;
+        Ok(self.child_named(id, "caption").map(on))
+    }
+
+    fn set_caption(&mut self, this: H<Table>, value: Option<H<Caption>>) -> R<()> {
+        let id = self.node(this)?;
+        self.put_part(id, "caption", value)
+    }
+
+    fn t_head(&mut self, this: H<Table>) -> R<Option<H<Section>>> {
+        let id = self.node(this)?;
+        Ok(self.child_named(id, "thead").map(on))
+    }
+
+    fn set_t_head(&mut self, this: H<Table>, value: Option<H<Section>>) -> R<()> {
+        let id = self.node(this)?;
+        self.put_part(id, "thead", value)
+    }
+
+    fn t_foot(&mut self, this: H<Table>) -> R<Option<H<Section>>> {
+        let id = self.node(this)?;
+        Ok(self.child_named(id, "tfoot").map(on))
+    }
+
+    fn set_t_foot(&mut self, this: H<Table>, value: Option<H<Section>>) -> R<()> {
+        let id = self.node(this)?;
+        self.put_part(id, "tfoot", value)
+    }
+
+    fn t_bodies(&mut self, this: H<Table>) -> R<H<host::HTMLCollection>> {
+        Ok(Kind::Bodies.on(self.node(this)?))
+    }
+
+    fn rows(&mut self, this: H<Table>) -> R<H<host::HTMLCollection>> {
+        Ok(Kind::Rows.on(self.node(this)?))
+    }
+
+    fn create_caption(&mut self, this: H<Table>) -> R<H<Caption>> {
+        self.part(this, "caption")
+    }
+
+    fn delete_caption(&mut self, this: H<Table>) -> R<()> {
+        self.drop_part(this, "caption")
+    }
+
+    fn create_t_head(&mut self, this: H<Table>) -> R<H<Section>> {
+        self.part(this, "thead")
+    }
+
+    fn delete_t_head(&mut self, this: H<Table>) -> R<()> {
+        self.drop_part(this, "thead")
+    }
+
+    fn create_t_foot(&mut self, this: H<Table>) -> R<H<Section>> {
+        self.part(this, "tfoot")
+    }
+
+    fn delete_t_foot(&mut self, this: H<Table>) -> R<()> {
+        self.drop_part(this, "tfoot")
+    }
+
+    fn create_t_body(&mut self, this: H<Table>) -> R<H<Section>> {
+        let id = self.node(this)?;
+        let new = self.new_html("tbody")?;
+        let mut after = self.element_children(id).into_iter().rev();
+        let last = after.find(|c| self.is_html(*c, "tbody"));
+        let before = match last {
+            Some(l) => self.look(l, Node::next_sibling)?,
+            None => None,
+        };
+        self.insert(id, new, before)?;
+        Ok(on(new))
+    }
+
+    fn insert_row(&mut self, this: H<Table>, index: i32) -> R<H<Row>> {
+        let id = self.node(this)?;
+        let rows = self.rows_in(id)?;
+        let at = Page::place(index, rows.len())?;
+        let row = self.new_html("tr")?;
+        let next = at.and_then(|a| rows.get(a).copied());
+        if let Some(next) = next
+            && let Some(parent) = self.parent_of(next)
+        {
+            self.insert(parent, row, Some(next))?;
+            return Ok(on(row));
+        }
+        let into = match rows.last().and_then(|l| self.parent_of(*l)) {
+            Some(parent) => parent,
+            None => {
+                let mut all = self.element_children(id).into_iter().rev();
+                match all.find(|c| self.is_html(*c, "tbody")) {
+                    Some(b) => b,
+                    None => self.create_t_body(this).and_then(|b| self.node(b))?,
+                }
+            }
+        };
+        self.insert(into, row, None)?;
+        Ok(on(row))
+    }
+
+    fn delete_row(&mut self, this: H<Table>, index: i32) -> R<()> {
+        self.drop_row(this, index, Kind::Rows)
+    }
+}
+
+impl host::HTMLTableSectionElementHost for Page {
+    fn rows(&mut self, this: H<Section>) -> R<H<host::HTMLCollection>> {
+        Ok(Kind::Rows.on(self.node(this)?))
+    }
+
+    fn insert_row(&mut self, this: H<Section>, index: i32) -> R<H<Row>> {
+        let id = self.node(this)?;
+        let rows = self.rows_in(id)?;
+        let at = Page::place(index, rows.len())?;
+        let row = self.new_html("tr")?;
+        self.insert(id, row, at.and_then(|a| rows.get(a).copied()))?;
+        Ok(on(row))
+    }
+
+    fn delete_row(&mut self, this: H<Section>, index: i32) -> R<()> {
+        self.drop_row(this, index, Kind::Rows)
+    }
+}
+
+/// Where something is in a list, or -1.
+fn index_in(list: &[NodeId], id: NodeId) -> i32 {
+    let at = list.iter().position(|r| *r == id);
+    at.and_then(|a| i32::try_from(a).ok()).unwrap_or(-1)
+}
+
+impl host::HTMLTableRowElementHost for Page {
+    fn row_index(&mut self, this: H<Row>) -> R<i32> {
+        let id = self.node(this)?;
+        let mut at = self.parent_of(id);
+        while let Some(up) = at {
+            if self.is_html(up, "table") {
+                return Ok(index_in(&self.rows_in(up)?, id));
+            }
+            at = self.parent_of(up);
+        }
+        Ok(-1)
+    }
+
+    fn section_row_index(&mut self, this: H<Row>) -> R<i32> {
+        let id = self.node(this)?;
+        match self.parent_of(id) {
+            Some(up) => Ok(index_in(&self.rows_in(up)?, id)),
+            None => Ok(-1),
+        }
+    }
+
+    fn cells(&mut self, this: H<Row>) -> R<H<host::HTMLCollection>> {
+        Ok(Kind::Cells.on(self.node(this)?))
+    }
+
+    fn insert_cell(&mut self, this: H<Row>, index: i32) -> R<H<host::HTMLTableCellElement>> {
+        let id = self.node(this)?;
+        let cells = self.list(key::<host::HTMLCollection>(Kind::Cells.on(id)))?;
+        let at = Page::place(index, cells.len())?;
+        let cell = self.new_html("td")?;
+        self.insert(id, cell, at.and_then(|a| cells.get(a).copied()))?;
+        Ok(on(cell))
+    }
+
+    fn delete_cell(&mut self, this: H<Row>, index: i32) -> R<()> {
+        self.drop_row(this, index, Kind::Cells)
+    }
+}
+
+impl host::HTMLTableCellElementHost for Page {
+    fn cell_index(&mut self, this: H<host::HTMLTableCellElement>) -> R<i32> {
+        let id = self.node(this)?;
+        let Some(row) = self.parent_of(id).filter(|p| self.is_html(*p, "tr")) else {
+            return Ok(-1);
+        };
+        let cells = self.list(key::<host::HTMLCollection>(Kind::Cells.on(row)))?;
+        Ok(index_in(&cells, id))
+    }
+
+    fn scope(&mut self, this: H<host::HTMLTableCellElement>) -> R<String> {
+        let known = &["row", "col", "rowgroup", "colgroup"];
+        self.choice(this, "scope", known, "", "")
+    }
+
+    fn set_scope(&mut self, this: H<host::HTMLTableCellElement>, value: String) -> R<()> {
+        self.set_plain(this, "scope", &value)
+    }
+}
+
+// ---- controls ---------------------------------------------------------------
+
+impl host::HTMLFormElementHost for Page {
+    fn action(&mut self, this: H<HTMLFormElement>) -> R<String> {
+        self.address_attribute(this, "action")
+    }
+
+    fn autocomplete(&mut self, this: H<HTMLFormElement>) -> R<String> {
+        self.choice(this, "autocomplete", &["on", "off"], "on", "on")
+    }
+
+    fn set_autocomplete(&mut self, this: H<HTMLFormElement>, value: String) -> R<()> {
+        self.set_plain(this, "autocomplete", &value)
+    }
+
+    fn enctype(&mut self, this: H<HTMLFormElement>) -> R<String> {
+        self.choice(this, "enctype", ENCODINGS, URLENCODED, URLENCODED)
+    }
+
+    fn set_enctype(&mut self, this: H<HTMLFormElement>, value: String) -> R<()> {
+        self.set_plain(this, "enctype", &value)
+    }
+
+    fn encoding(&mut self, this: H<HTMLFormElement>) -> R<String> {
+        host::HTMLFormElementHost::enctype(self, this)
+    }
+
+    fn set_encoding(&mut self, this: H<HTMLFormElement>, value: String) -> R<()> {
+        self.set_plain(this, "enctype", &value)
+    }
+
+    fn method(&mut self, this: H<HTMLFormElement>) -> R<String> {
+        self.choice(this, "method", METHODS, "get", "get")
+    }
+
+    fn set_method(&mut self, this: H<HTMLFormElement>, value: String) -> R<()> {
+        self.set_plain(this, "method", &value)
+    }
+
+    fn elements(&mut self, this: H<HTMLFormElement>) -> R<H<host::HTMLFormControlsCollection>> {
+        Ok(Kind::Elements.on(self.node(this)?))
+    }
+
+    fn length(&mut self, this: H<HTMLFormElement>) -> R<u32> {
+        let id = self.node(this)?;
+        Ok(length(self.controls_of(id).len()))
+    }
+
+    fn anonymous_getter(&mut self, this: H<HTMLFormElement>, index: u32) -> R<H<host::Element>> {
+        let id = self.node(this)?;
+        match self.controls_of(id).get(index as usize) {
+            Some(c) => Ok(on(*c)),
+            None => Err(rt::HostError::Range("there are not so many".to_owned())),
+        }
+    }
+
+    fn anonymous_getter_2(
+        &mut self,
+        this: H<HTMLFormElement>,
+        name: String,
+    ) -> R<Option<host::RadioNodeListOrElement>> {
+        let id = self.node(this)?;
+        self.named_control(id, &name)
+    }
+
+    fn submit(&mut self, this: H<HTMLFormElement>) -> R<()> {
+        let form = self.node(this)?;
+        if self.is_shown(form) {
+            self.ask(Ask::Submit { form, by: None });
+        }
+        Ok(())
+    }
+}
+
+impl host::HTMLLabelElementHost for Page {
+    fn form(&mut self, this: H<host::HTMLLabelElement>) -> R<Option<H<HTMLFormElement>>> {
+        let id = self.node(this)?;
+        let control = self.labelled(id);
+        Ok(control.and_then(|c| self.form_of(c)).map(on))
+    }
+
+    fn control(&mut self, this: H<host::HTMLLabelElement>) -> R<Option<H<HTMLElement>>> {
+        let id = self.node(this)?;
+        Ok(self.labelled(id).map(on))
+    }
+}
+
+/// How an input's `value` goes with its attribute.
+#[derive(PartialEq, Eq)]
+enum ValueMode {
+    Value,
+    Default,
+    On,
+    Files,
+}
+
+fn value_mode(kind: &str) -> ValueMode {
+    match kind {
+        "checkbox" | "radio" => ValueMode::On,
+        "file" => ValueMode::Files,
+        k if TEXT_TYPES.contains(&k) => ValueMode::Value,
+        _ => ValueMode::Default,
+    }
+}
+
+type Input = host::HTMLInputElement;
+
+impl Page {
+    /// The text field this is, or an error for a member it has not.
+    fn selectable(&self, this: H<Input>) -> R<Option<NodeId>> {
+        let id = self.node(this)?;
+        let kind = self.input_type(id);
+        let has = matches!(
+            kind.as_str(),
+            "text" | "search" | "tel" | "url" | "password"
+        );
+        Ok(has.then_some(id))
+    }
+
+    fn must_select(&self, this: H<Input>) -> R<NodeId> {
+        match self.selectable(this)? {
+            Some(id) => Ok(id),
+            None => dom("InvalidStateError", "no text can be selected in it"),
+        }
+    }
+
+    fn step(&mut self, this: H<Input>, by: i32) -> R<()> {
+        let id = self.node(this)?;
+        if !matches!(self.input_type(id).as_str(), "number" | "range") {
+            return dom("InvalidStateError", "its value is no number");
+        }
+        let number =
+            |p: &Page, name: &str| -> Option<f64> { p.attribute_of(id, name)?.trim().parse().ok() };
+        if self.attribute_of(id, "step").as_deref() == Some("any") {
+            return dom("InvalidStateError", "it has no steps");
+        }
+        let step = number(self, "step").filter(|s| *s > 0.0).unwrap_or(1.0);
+        let base = number(self, "min").unwrap_or(0.0);
+        let now = self.text_held(id).trim().parse::<f64>().unwrap_or(0.0);
+        let steps = (now - base) / step;
+        let whole = (steps - steps.round()).abs() < 1e-9;
+        let by = f64::from(by);
+        let to = if whole {
+            steps.round() + by
+        } else if by > 0.0 {
+            steps.ceil() + by - 1.0
+        } else {
+            steps.floor() + by + 1.0
+        };
+        let mut new = base + to * step;
+        if let Some(max) = number(self, "max") {
+            new = new.min(max);
+        }
+        if let Some(min) = number(self, "min") {
+            new = new.max(min);
+        }
+        let text = format!("{}", (new * 1e9).round() / 1e9);
+        self.hold(id, Holds::Text, Held::Text(text));
+        Ok(())
+    }
+}
+
+impl host::HTMLInputElementHost for Page {
+    fn autocomplete(&mut self, this: H<Input>) -> R<String> {
+        Ok(self.plain(this, "autocomplete")?.to_ascii_lowercase())
+    }
+
+    fn checked(&mut self, this: H<Input>) -> R<bool> {
+        let id = self.node(this)?;
+        Ok(self.is_on(id))
+    }
+
+    fn set_checked(&mut self, this: H<Input>, value: bool) -> R<()> {
+        let id = self.node(this)?;
+        self.turn(id, value);
+        Ok(())
+    }
+
+    fn form(&mut self, this: H<Input>) -> R<Option<H<HTMLFormElement>>> {
+        self.form_handle(this)
+    }
+
+    fn form_action(&mut self, this: H<Input>) -> R<String> {
+        self.address_attribute(this, "formaction")
+    }
+
+    fn form_enctype(&mut self, this: H<Input>) -> R<String> {
+        self.choice(this, "formenctype", ENCODINGS, "", URLENCODED)
+    }
+
+    fn set_form_enctype(&mut self, this: H<Input>, value: String) -> R<()> {
+        self.set_plain(this, "formenctype", &value)
+    }
+
+    fn form_method(&mut self, this: H<Input>) -> R<String> {
+        self.choice(this, "formmethod", METHODS, "", "get")
+    }
+
+    fn set_form_method(&mut self, this: H<Input>, value: String) -> R<()> {
+        self.set_plain(this, "formmethod", &value)
+    }
+
+    fn height(&mut self, this: H<Input>) -> R<u32> {
+        Ok(self.shown_size(this)?.1)
+    }
+
+    fn indeterminate(&mut self, this: H<Input>) -> R<bool> {
+        let id = self.node(this)?;
+        Ok(self.undecided.contains(&id))
+    }
+
+    fn set_indeterminate(&mut self, this: H<Input>, value: bool) -> R<()> {
+        let id = self.node(this)?;
+        if value {
+            self.undecided.insert(id);
+        } else {
+            self.undecided.remove(&id);
+        }
+        Ok(())
+    }
+
+    fn r#type(&mut self, this: H<Input>) -> R<String> {
+        let id = self.node(this)?;
+        Ok(self.input_type(id))
+    }
+
+    fn set_type(&mut self, this: H<Input>, value: String) -> R<()> {
+        self.set_plain(this, "type", &value)
+    }
+
+    fn value(&mut self, this: H<Input>) -> R<String> {
+        let id = self.node(this)?;
+        let given = self.attribute_of(id, "value");
+        Ok(match value_mode(&self.input_type(id)) {
+            ValueMode::Value => self.text_held(id),
+            ValueMode::Default => given.unwrap_or_default(),
+            ValueMode::On => given.unwrap_or_else(|| "on".to_owned()),
+            ValueMode::Files => String::new(),
+        })
+    }
+
+    fn set_value(&mut self, this: H<Input>, value: String) -> R<()> {
+        let id = self.node(this)?;
+        match value_mode(&self.input_type(id)) {
+            ValueMode::Value => {
+                let value = value.replace(['\n', '\r'], "");
+                if self.text_held(id) != value {
+                    self.hold(id, Holds::Text, Held::Text(value));
+                    let end = self.text_held(id).encode_utf16().count();
+                    self.select_text(id, end, end);
+                }
+                Ok(())
+            }
+            ValueMode::Default | ValueMode::On => self.set_plain(this, "value", &value),
+            ValueMode::Files if value.is_empty() => Ok(()),
+            ValueMode::Files => dom("InvalidStateError", "a page cannot choose a file"),
+        }
+    }
+
+    fn value_as_number(&mut self, this: H<Input>) -> R<f64> {
+        let id = self.node(this)?;
+        if !matches!(self.input_type(id).as_str(), "number" | "range") {
+            return Ok(f64::NAN);
+        }
+        Ok(self.text_held(id).trim().parse().unwrap_or(f64::NAN))
+    }
+
+    fn set_value_as_number(&mut self, this: H<Input>, value: f64) -> R<()> {
+        let id = self.node(this)?;
+        if !matches!(self.input_type(id).as_str(), "number" | "range") {
+            return dom("InvalidStateError", "its value is no number");
+        }
+        let text = if value.is_nan() {
+            String::new()
+        } else {
+            value.to_string()
+        };
+        self.hold(id, Holds::Text, Held::Text(text));
+        Ok(())
+    }
+
+    fn width(&mut self, this: H<Input>) -> R<u32> {
+        Ok(self.shown_size(this)?.0)
+    }
+
+    fn labels(&mut self, this: H<Input>) -> R<Option<H<host::NodeList>>> {
+        let id = self.node(this)?;
+        if self.input_type(id) == "hidden" {
+            return Ok(None);
+        }
+        self.labels_of(this).map(Some)
+    }
+
+    fn selection_start(&mut self, this: H<Input>) -> R<Option<u32>> {
+        let id = self.selectable(this)?;
+        Ok(id.map(|id| length(self.selection(id).0)))
+    }
+
+    fn set_selection_start(&mut self, this: H<Input>, value: Option<u32>) -> R<()> {
+        let id = self.must_select(this)?;
+        let start = value.unwrap_or(0) as usize;
+        let end = self.selection(id).1.max(start);
+        self.select_text(id, start, end);
+        Ok(())
+    }
+
+    fn selection_end(&mut self, this: H<Input>) -> R<Option<u32>> {
+        let id = self.selectable(this)?;
+        Ok(id.map(|id| length(self.selection(id).1)))
+    }
+
+    fn set_selection_end(&mut self, this: H<Input>, value: Option<u32>) -> R<()> {
+        let id = self.must_select(this)?;
+        let start = self.selection(id).0;
+        self.select_text(id, start, value.unwrap_or(0) as usize);
+        Ok(())
+    }
+
+    fn selection_direction(&mut self, this: H<Input>) -> R<Option<String>> {
+        Ok(self.selectable(this)?.map(|_| "none".to_owned()))
+    }
+
+    fn set_selection_direction(&mut self, this: H<Input>, _: Option<String>) -> R<()> {
+        self.must_select(this).map(|_| ())
+    }
+
+    fn step_up(&mut self, this: H<Input>, n: i32) -> R<()> {
+        self.step(this, n)
+    }
+
+    fn step_down(&mut self, this: H<Input>, n: i32) -> R<()> {
+        self.step(this, n.saturating_neg())
+    }
+
+    fn select(&mut self, this: H<Input>) -> R<()> {
+        if let Some(id) = self.selectable(this)? {
+            self.select_text(id, 0, usize::MAX);
+        }
+        Ok(())
+    }
+
+    fn set_selection_range(
+        &mut self,
+        this: H<Input>,
+        start: u32,
+        end: u32,
+        _: Option<String>,
+    ) -> R<()> {
+        let id = self.must_select(this)?;
+        self.select_text(id, start as usize, end as usize);
+        Ok(())
+    }
+}
+
+type Button = host::HTMLButtonElement;
+
+impl host::HTMLButtonElementHost for Page {
+    fn form(&mut self, this: H<Button>) -> R<Option<H<HTMLFormElement>>> {
+        self.form_handle(this)
+    }
+
+    fn form_action(&mut self, this: H<Button>) -> R<String> {
+        self.address_attribute(this, "formaction")
+    }
+
+    fn form_enctype(&mut self, this: H<Button>) -> R<String> {
+        self.choice(this, "formenctype", ENCODINGS, "", URLENCODED)
+    }
+
+    fn set_form_enctype(&mut self, this: H<Button>, value: String) -> R<()> {
+        self.set_plain(this, "formenctype", &value)
+    }
+
+    fn form_method(&mut self, this: H<Button>) -> R<String> {
+        self.choice(this, "formmethod", METHODS, "", "get")
+    }
+
+    fn set_form_method(&mut self, this: H<Button>, value: String) -> R<()> {
+        self.set_plain(this, "formmethod", &value)
+    }
+
+    fn r#type(&mut self, this: H<Button>) -> R<String> {
+        let id = self.node(this)?;
+        Ok(self.button_type(id))
+    }
+
+    fn labels(&mut self, this: H<Button>) -> R<H<host::NodeList>> {
+        self.labels_of(this)
+    }
+}
+
+type Select = host::HTMLSelectElement;
+type Choice = host::HTMLOptionElement;
+
+impl Page {
+    fn option_text(&self, option: NodeId) -> String {
+        super::document::words_of(&self.text_of(option))
+    }
+
+    fn option_value(&self, option: NodeId) -> String {
+        self.attribute_of(option, "value")
+            .unwrap_or_else(|| self.option_text(option))
+    }
+
+    /// The select an option is in, and which of its options it is.
+    fn select_with(&mut self, option: NodeId) -> R<Option<(NodeId, usize)>> {
+        let mut at = self.parent_of(option);
+        if let Some(group) = at.filter(|a| self.is_html(*a, "optgroup")) {
+            at = self.parent_of(group);
+        }
+        let Some(select) = at.filter(|a| self.is_html(*a, "select")) else {
+            return Ok(None);
+        };
+        let all = self.options_of(select)?;
+        Ok(all.iter().position(|o| *o == option).map(|i| (select, i)))
+    }
+}
+
+impl host::HTMLSelectElementHost for Page {
+    fn autocomplete(&mut self, this: H<Select>) -> R<String> {
+        Ok(self.plain(this, "autocomplete")?.to_ascii_lowercase())
+    }
+
+    fn form(&mut self, this: H<Select>) -> R<Option<H<HTMLFormElement>>> {
+        self.form_handle(this)
+    }
+
+    fn r#type(&mut self, this: H<Select>) -> R<String> {
+        let id = self.node(this)?;
+        let several = self.attribute_of(id, "multiple").is_some();
+        Ok(if several {
+            "select-multiple"
+        } else {
+            "select-one"
+        }
+        .to_owned())
+    }
+
+    fn options(&mut self, this: H<Select>) -> R<H<host::HTMLOptionsCollection>> {
+        Ok(Kind::Options.on(self.node(this)?))
+    }
+
+    fn length(&mut self, this: H<Select>) -> R<u32> {
+        let id = self.node(this)?;
+        Ok(length(self.options_of(id)?.len()))
+    }
+
+    fn set_length(&mut self, this: H<Select>, value: u32) -> R<()> {
+        let id = self.node(this)?;
+        self.set_option_count(id, value)
+    }
+
+    fn selected_options(&mut self, this: H<Select>) -> R<H<host::HTMLCollection>> {
+        Ok(Kind::SelectedOptions.on(self.node(this)?))
+    }
+
+    fn selected_index(&mut self, this: H<Select>) -> R<i32> {
+        let id = self.node(this)?;
+        let first = self.chosen(id).first().copied();
+        Ok(first.and_then(|f| i32::try_from(f).ok()).unwrap_or(-1))
+    }
+
+    fn set_selected_index(&mut self, this: H<Select>, value: i32) -> R<()> {
+        let id = self.node(this)?;
+        let count = self.options_of(id)?.len();
+        let which = usize::try_from(value).ok().filter(|v| *v < count);
+        self.choose(id, which.into_iter().collect());
+        Ok(())
+    }
+
+    fn value(&mut self, this: H<Select>) -> R<String> {
+        let id = self.node(this)?;
+        let first = self.chosen(id).first().copied();
+        let all = self.options_of(id)?;
+        let option = first.and_then(|f| all.get(f));
+        Ok(option.map(|o| self.option_value(*o)).unwrap_or_default())
+    }
+
+    fn set_value(&mut self, this: H<Select>, value: String) -> R<()> {
+        let id = self.node(this)?;
+        let all = self.options_of(id)?;
+        let which = all.iter().position(|o| self.option_value(*o) == value);
+        self.choose(id, which.into_iter().collect());
+        Ok(())
+    }
+
+    fn labels(&mut self, this: H<Select>) -> R<H<host::NodeList>> {
+        self.labels_of(this)
+    }
+
+    fn item(&mut self, this: H<Select>, index: u32) -> R<Option<H<Choice>>> {
+        let id = self.node(this)?;
+        Ok(self.options_of(id)?.get(index as usize).copied().map(on))
+    }
+
+    fn named_item(&mut self, this: H<Select>, name: String) -> R<Option<H<Choice>>> {
+        let id = self.node(this)?;
+        let list: H<host::HTMLCollection> = Kind::Options.on(id);
+        let found = host::HTMLCollectionHost::named_item(self, list, name)?;
+        Ok(found.map(super::cast))
+    }
+
+    fn add(
+        &mut self,
+        this: H<Select>,
+        element: host::HTMLOptionElementOrHTMLOptGroupElement,
+        before: Option<host::HTMLElementOrLong>,
+    ) -> R<()> {
+        let id = self.node(this)?;
+        self.add_option(id, element, before)
+    }
+
+    fn anonymous_setter(
+        &mut self,
+        this: H<Select>,
+        index: u32,
+        option: Option<H<Choice>>,
+    ) -> R<()> {
+        let id = self.node(this)?;
+        self.set_option(id, index, option)
+    }
+
+    fn remove(&mut self, this: H<Select>, index: Option<i32>) -> R<()> {
+        let id = self.node(this)?;
+        match index {
+            Some(i) => self.remove_option(id, i),
+            None => self.take_out(id, true),
+        }
+    }
+}
+
+impl host::HTMLDataListElementHost for Page {
+    fn options(&mut self, this: H<host::HTMLDataListElement>) -> R<H<host::HTMLCollection>> {
+        Ok(Kind::DataOptions.on(self.node(this)?))
+    }
+}
+
+impl host::HTMLOptionElementHost for Page {
+    fn form(&mut self, this: H<Choice>) -> R<Option<H<HTMLFormElement>>> {
+        let id = self.node(this)?;
+        let select = self.select_with(id)?;
+        Ok(select.and_then(|s| self.form_of(s.0)).map(on))
+    }
+
+    fn label(&mut self, this: H<Choice>) -> R<String> {
+        let id = self.node(this)?;
+        let label = self.attribute_of(id, "label").filter(|l| !l.is_empty());
+        Ok(label.unwrap_or_else(|| self.option_text(id)))
+    }
+
+    fn selected(&mut self, this: H<Choice>) -> R<bool> {
+        let id = self.node(this)?;
+        match self.select_with(id)? {
+            Some((select, i)) => Ok(self.chosen(select).contains(&i)),
+            None => Ok(match self.loose.get(&(id, Holds::On)) {
+                Some(Held::On(on)) => *on,
+                _ => self.attribute_of(id, "selected").is_some(),
+            }),
+        }
+    }
+
+    fn set_selected(&mut self, this: H<Choice>, value: bool) -> R<()> {
+        let id = self.node(this)?;
+        let Some((select, i)) = self.select_with(id)? else {
+            self.loose.insert((id, Holds::On), Held::On(value));
+            return Ok(());
+        };
+        let several = self.attribute_of(select, "multiple").is_some();
+        let mut chosen = self.chosen(select);
+        chosen.retain(|c| *c != i && several);
+        if value {
+            chosen.push(i);
+            chosen.sort_unstable();
+        } else if !several && !chosen.is_empty() {
+            return Ok(());
+        }
+        self.choose(select, chosen);
+        Ok(())
+    }
+
+    fn value(&mut self, this: H<Choice>) -> R<String> {
+        let id = self.node(this)?;
+        Ok(self.option_value(id))
+    }
+
+    fn text(&mut self, this: H<Choice>) -> R<String> {
+        let id = self.node(this)?;
+        Ok(self.option_text(id))
+    }
+
+    fn set_text(&mut self, this: H<Choice>, value: String) -> R<()> {
+        let id = self.node(this)?;
+        self.set_text_of(id, &value)
+    }
+
+    fn index(&mut self, this: H<Choice>) -> R<i32> {
+        let id = self.node(this)?;
+        let at = self.select_with(id)?.map_or(0, |s| s.1);
+        Ok(i32::try_from(at).unwrap_or(0))
+    }
+}
+
+impl host::OptionHost for Page {
+    fn construct(
+        &mut self,
+        text: String,
+        value: Option<String>,
+        default_selected: bool,
+        selected: bool,
+    ) -> R<H<Choice>> {
+        let id = self.new_html("option")?;
+        self.set_text_of(id, &text)?;
+        let made = on(id);
+        if let Some(v) = value {
+            self.set_plain(made, "value", &v)?;
+        }
+        if default_selected {
+            self.set_plain(made, "selected", "")?;
+        }
+        self.loose.insert((id, Holds::On), Held::On(selected));
+        Ok(made)
+    }
+}
+
+type Area = host::HTMLTextAreaElement;
+
+impl host::HTMLTextAreaElementHost for Page {
+    fn autocomplete(&mut self, this: H<Area>) -> R<String> {
+        Ok(self.plain(this, "autocomplete")?.to_ascii_lowercase())
+    }
+
+    fn form(&mut self, this: H<Area>) -> R<Option<H<HTMLFormElement>>> {
+        self.form_handle(this)
+    }
+
+    fn r#type(&mut self, _: H<Area>) -> R<String> {
+        Ok("textarea".to_owned())
+    }
+
+    fn default_value(&mut self, this: H<Area>) -> R<String> {
+        let id = self.node(this)?;
+        Ok(self.child_text(id))
+    }
+
+    fn set_default_value(&mut self, this: H<Area>, value: String) -> R<()> {
+        let id = self.node(this)?;
+        self.set_text_of(id, &value)
+    }
+
+    fn value(&mut self, this: H<Area>) -> R<String> {
+        let id = self.node(this)?;
+        Ok(self.text_held(id))
+    }
+
+    fn set_value(&mut self, this: H<Area>, value: String) -> R<()> {
+        let id = self.node(this)?;
+        let value = value.replace("\r\n", "\n").replace('\r', "\n");
+        if self.text_held(id) != value {
+            self.hold(id, Holds::Text, Held::Text(value));
+            let end = self.text_held(id).encode_utf16().count();
+            self.select_text(id, end, end);
+        }
+        Ok(())
+    }
+
+    fn text_length(&mut self, this: H<Area>) -> R<u32> {
+        let id = self.node(this)?;
+        Ok(length(self.text_held(id).encode_utf16().count()))
+    }
+
+    fn labels(&mut self, this: H<Area>) -> R<H<host::NodeList>> {
+        self.labels_of(this)
+    }
+
+    fn selection_start(&mut self, this: H<Area>) -> R<u32> {
+        let id = self.node(this)?;
+        Ok(length(self.selection(id).0))
+    }
+
+    fn set_selection_start(&mut self, this: H<Area>, value: u32) -> R<()> {
+        let id = self.node(this)?;
+        let end = self.selection(id).1.max(value as usize);
+        self.select_text(id, value as usize, end);
+        Ok(())
+    }
+
+    fn selection_end(&mut self, this: H<Area>) -> R<u32> {
+        let id = self.node(this)?;
+        Ok(length(self.selection(id).1))
+    }
+
+    fn set_selection_end(&mut self, this: H<Area>, value: u32) -> R<()> {
+        let id = self.node(this)?;
+        let start = self.selection(id).0;
+        self.select_text(id, start, value as usize);
+        Ok(())
+    }
+
+    fn selection_direction(&mut self, _: H<Area>) -> R<String> {
+        Ok("none".to_owned())
+    }
+
+    fn set_selection_direction(&mut self, _: H<Area>, _: String) -> R<()> {
+        Ok(())
+    }
+
+    fn select(&mut self, this: H<Area>) -> R<()> {
+        let id = self.node(this)?;
+        self.select_text(id, 0, usize::MAX);
+        Ok(())
+    }
+
+    fn set_selection_range(
+        &mut self,
+        this: H<Area>,
+        start: u32,
+        end: u32,
+        _: Option<String>,
+    ) -> R<()> {
+        let id = self.node(this)?;
+        self.select_text(id, start as usize, end as usize);
+        Ok(())
+    }
+}
+
+type Output = host::HTMLOutputElement;
+
+impl host::HTMLOutputElementHost for Page {
+    fn form(&mut self, this: H<Output>) -> R<Option<H<HTMLFormElement>>> {
+        self.form_handle(this)
+    }
+
+    fn r#type(&mut self, _: H<Output>) -> R<String> {
+        Ok("output".to_owned())
+    }
+
+    fn default_value(&mut self, this: H<Output>) -> R<String> {
+        host::HTMLOutputElementHost::value(self, this)
+    }
+
+    fn set_default_value(&mut self, this: H<Output>, value: String) -> R<()> {
+        host::HTMLOutputElementHost::set_value(self, this, value)
+    }
+
+    fn value(&mut self, this: H<Output>) -> R<String> {
+        let id = self.node(this)?;
+        Ok(self.text_of(id))
+    }
+
+    fn set_value(&mut self, this: H<Output>, value: String) -> R<()> {
+        let id = self.node(this)?;
+        self.set_text_of(id, &value)
+    }
+
+    fn labels(&mut self, this: H<Output>) -> R<H<host::NodeList>> {
+        self.labels_of(this)
+    }
+}
+
+impl host::HTMLProgressElementHost for Page {
+    fn labels(&mut self, this: H<host::HTMLProgressElement>) -> R<H<host::NodeList>> {
+        self.labels_of(this)
+    }
+}
+
+impl host::HTMLMeterElementHost for Page {
+    fn labels(&mut self, this: H<host::HTMLMeterElement>) -> R<H<host::NodeList>> {
+        self.labels_of(this)
+    }
+}
+
+impl host::HTMLFieldSetElementHost for Page {
+    fn form(&mut self, this: H<host::HTMLFieldSetElement>) -> R<Option<H<HTMLFormElement>>> {
+        self.form_handle(this)
+    }
+
+    fn r#type(&mut self, _: H<host::HTMLFieldSetElement>) -> R<String> {
+        Ok("fieldset".to_owned())
+    }
+
+    fn elements(&mut self, this: H<host::HTMLFieldSetElement>) -> R<H<host::HTMLCollection>> {
+        Ok(Kind::Elements.on(self.node(this)?))
+    }
+}
+
+impl host::HTMLLegendElementHost for Page {
+    fn form(&mut self, this: H<host::HTMLLegendElement>) -> R<Option<H<HTMLFormElement>>> {
+        let id = self.node(this)?;
+        let set = self.parent_of(id).filter(|p| self.is_html(*p, "fieldset"));
+        Ok(set.and_then(|s| self.form_of(s)).map(on))
+    }
+}
+
+// ---- the rest ---------------------------------------------------------------
+
+type Dialog = host::HTMLDialogElement;
+
+impl host::HTMLDialogElementHost for Page {
+    fn return_value(&mut self, this: H<Dialog>) -> R<String> {
+        let id = self.node(this)?;
+        Ok(self.answers.get(&id).cloned().unwrap_or_default())
+    }
+
+    fn set_return_value(&mut self, this: H<Dialog>, value: String) -> R<()> {
+        let id = self.node(this)?;
+        self.answers.insert(id, value);
+        Ok(())
+    }
+
+    fn show(&mut self, this: H<Dialog>) -> R<()> {
+        self.set_flag(this, "open", true)
+    }
+
+    fn show_modal(&mut self, this: H<Dialog>) -> R<()> {
+        let id = self.node(this)?;
+        if self.attribute_of(id, "open").is_some() || !self.is_connected_node(id) {
+            return dom(
+                "InvalidStateError",
+                "it is open already, or not in the page",
+            );
+        }
+        self.set_flag(this, "open", true)
+    }
+
+    fn close(&mut self, this: H<Dialog>, value: Option<String>) -> R<()> {
+        let id = self.node(this)?;
+        if self.attribute_of(id, "open").is_none() {
+            return Ok(());
+        }
+        self.set_flag(this, "open", false)?;
+        if let Some(v) = value {
+            self.answers.insert(id, v);
+        }
+        self.ask(Ask::Fire {
+            node: id,
+            event: "close",
+        });
+        Ok(())
+    }
+}
+
+type Script = host::HTMLScriptElement;
+
+impl host::HTMLScriptElementHost for Page {
+    fn src(&mut self, this: H<Script>) -> R<String> {
+        let src = self.plain(this, "src")?;
+        if src.is_empty() {
+            return Ok(src);
+        }
+        Ok(self.resolve(&src).unwrap_or(src))
+    }
+
+    fn set_src(&mut self, this: H<Script>, value: String) -> R<()> {
+        self.set_plain(this, "src", &value)
+    }
+
+    fn r#async(&mut self, this: H<Script>) -> R<bool> {
+        let id = self.node(this)?;
+        Ok(self.eager.contains(&id) || self.attribute_of(id, "async").is_some())
+    }
+
+    fn set_async(&mut self, this: H<Script>, value: bool) -> R<()> {
+        let id = self.node(this)?;
+        self.eager.remove(&id);
+        self.set_flag(this, "async", value)
+    }
+
+    fn text(&mut self, this: H<Script>) -> R<String> {
+        let id = self.node(this)?;
+        Ok(self.child_text(id))
+    }
+
+    fn set_text(&mut self, this: H<Script>, value: String) -> R<()> {
+        let id = self.node(this)?;
+        self.set_text_of(id, &value)
+    }
+
+    fn supports(&mut self, kind: String) -> R<bool> {
+        Ok(kind == "classic")
+    }
+}
+
+impl host::HTMLTemplateElementHost for Page {
+    fn content(&mut self, this: H<host::HTMLTemplateElement>) -> R<H<host::DocumentFragment>> {
+        let id = self.node(this)?;
+        let contents = self.arena.borrow().template_contents(id);
+        contents.map(on).ok_or(rt::HostError::Stale)
+    }
+}
+
+type Canvas = host::HTMLCanvasElement;
+
+impl host::HTMLCanvasElementHost for Page {
+    fn width(&mut self, this: H<Canvas>) -> R<u32> {
+        self.number_attribute(this, "width", 300)
+    }
+
+    fn set_width(&mut self, this: H<Canvas>, value: u32) -> R<()> {
+        self.set_plain(this, "width", &value.to_string())
+    }
+
+    fn height(&mut self, this: H<Canvas>) -> R<u32> {
+        self.number_attribute(this, "height", 150)
+    }
+
+    fn set_height(&mut self, this: H<Canvas>, value: u32) -> R<()> {
+        self.set_plain(this, "height", &value.to_string())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{INTERFACES, PLAIN, interface_of};
+
+    #[test]
+    fn the_names_are_in_order_and_say_what_an_element_is() {
+        assert!(INTERFACES.is_sorted_by(|a, b| a.0 < b.0));
+        assert!(PLAIN.is_sorted_by(|a, b| a < b));
+        assert_eq!(interface_of("div"), "HTMLDivElement");
+        assert_eq!(interface_of("a"), "HTMLAnchorElement");
+        assert_eq!(interface_of("section"), "HTMLElement");
+        assert_eq!(interface_of("my-thing"), "HTMLElement");
+        assert_eq!(interface_of("blink"), "HTMLUnknownElement");
+    }
+}

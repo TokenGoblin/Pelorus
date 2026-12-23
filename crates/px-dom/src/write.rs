@@ -144,9 +144,7 @@ fn is_html(ns: &str) -> bool {
 }
 
 fn is_known(ns: &str) -> bool {
-    is_html(ns)
-        || ns == "http://www.w3.org/2000/svg"
-        || ns == "http://www.w3.org/1998/Math/MathML"
+    is_html(ns) || ns == "http://www.w3.org/2000/svg" || ns == "http://www.w3.org/1998/Math/MathML"
 }
 
 fn escape(text: &str, attribute: bool, out: &mut String) {

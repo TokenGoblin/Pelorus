@@ -39,12 +39,13 @@ mod node;
 mod range;
 mod sink;
 mod snapshot;
+mod text;
 mod write;
 
 pub use arena::{Arena, MAX_DEPTH, TreeError};
 pub use handle::{NodeId, OpaqueNodeId};
-pub use iter::{Ancestors, Children, Descendants};
 pub use html5ever::{Attribute, QualName, tendril::StrTendril};
+pub use iter::{Ancestors, Children, Descendants};
 pub use make::{HTML, MATHML, SVG, is_named, name_of, qualified};
 pub use node::{Node, NodeData};
 pub use range::{BoundaryPoint, Position, Range, RangeId};

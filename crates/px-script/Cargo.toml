@@ -11,6 +11,14 @@ publish.workspace = true
 # 2), `annex-b` on (decision 1). Only this crate links it: the broker and every
 # other process do not, and `script_confinement_` tests that.
 boa_engine = { version = "=0.22.0", default-features = false, features = ["annex-b"] }
+# The document script works on, and addresses as the web writes them (ADR 059). `url` is
+# the crate the CSS engine and the broker use already.
+px-dom = { path = "../px-dom" }
+url = "2.5.8"
+
+[dev-dependencies]
+# `tests/generated.rs` makes `src/dom/{host,boa}.rs` again and compares.
+px-bindings = { path = "../px-bindings" }
 
 [features]
 # build-spec 14.4: the high-water-mark counters and the raw clock log exist only

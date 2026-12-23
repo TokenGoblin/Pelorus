@@ -68,11 +68,11 @@ dictionary AddEventListenerOptions : EventListenerOptions {
 };
 
 [Exposed=*] interface AbortSignal : EventTarget {
-  [NewObject] static AbortSignal abort(optional any reason);
-  [Exposed=(Window,Worker), NewObject] static AbortSignal timeout([EnforceRange] unsigned long long milliseconds);
+  [PxEngine, NewObject] static AbortSignal abort(optional any reason);
+  [PxEngine, Exposed=(Window,Worker), NewObject] static AbortSignal timeout([EnforceRange] unsigned long long milliseconds);
   readonly attribute boolean aborted;
   readonly attribute any reason;
-  undefined throwIfAborted();
+  [PxEngine] undefined throwIfAborted();
   attribute EventHandler onabort;
 };
 
@@ -255,6 +255,8 @@ dictionary GetRootNodeOptions {
   [NewObject] Range createRange();
   [NewObject] NodeIterator createNodeIterator(Node root, optional unsigned long whatToShow = 0xFFFFFFFF, optional NodeFilter? filter = null);
   [NewObject] TreeWalker createTreeWalker(Node root, optional unsigned long whatToShow = 0xFFFFFFFF, optional NodeFilter? filter = null);
+  Document open(optional DOMString unused1, optional DOMString unused2);
+  undefined close();
 };
 
 [Exposed=Window] interface XMLDocument : Document {

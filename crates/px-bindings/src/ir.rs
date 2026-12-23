@@ -172,6 +172,9 @@ pub struct Flags {
     /// `[PxEngine]`, this project's own: the member runs script, so the engine
     /// layer implements it (`boa::ScriptHost`) and the host trait has no method.
     pub engine: bool,
+    /// `[Default] object toJSON()`: an object of the attributes, which the
+    /// engine layer makes by itself.
+    pub default_json: bool,
 }
 
 /// How an attribute mirrors a content attribute (HTML, "reflecting content
@@ -678,6 +681,7 @@ fn flags(attrs: &[ExtAttr], owner_secure: bool) -> Flags {
         cross_origin_isolated: has("CrossOriginIsolated"),
         unscopable: has("Unscopable"),
         engine: has("PxEngine"),
+        default_json: has("Default"),
     }
 }
 
@@ -805,6 +809,8 @@ fn lower_member(
     group_of: &mut BTreeMap<(bool, u8, String), usize>,
 ) -> Result<(), LowerError> {
     let fl = flags(&m.ext_attrs, owner_secure);
+    // A namespace has no objects: all it has is on itself.
+    let on_itself = b.kind == ContainerKind::Namespace;
     match &m.kind {
         MemberKind::Const { name, ty, value } => {
             let value = const_ir(value, ty).map_err(|message| LowerError {
@@ -826,7 +832,7 @@ fn lower_member(
             stringifier,
         } => b.attributes.push(AttrBinding {
             name: name.clone(),
-            is_static: *is_static,
+            is_static: *is_static || on_itself,
             readonly: *readonly,
             inherit: *inherit,
             stringifier: *stringifier,
@@ -862,7 +868,7 @@ fn lower_member(
                     }
                     b.operations.push(OperationBinding {
                         name: name.clone(),
-                        is_static: *is_static,
+                        is_static: *is_static || on_itself,
                         special: *special,
                         stringifier: *stringifier,
                         overloads: vec![ov],

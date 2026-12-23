@@ -1,0 +1,187 @@
+//! What script has that is no node: events, lists, ranges, addresses, watchers.
+
+use std::num::NonZeroU32;
+
+use px_dom::{NodeId, QualName, RangeId};
+
+use super::events::Event;
+use super::host::rt;
+use super::{Key, Kind, NUMBER, NUMBER_BITS};
+
+/// Which elements a live list has.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum Which {
+    /// By qualified name, `*` for all.
+    Tag(String),
+    /// By namespace (`None` for any) and local name.
+    Name(Option<String>, String),
+    Class(Vec<String>),
+    /// `getElementsByName`.
+    Named(String),
+    /// What a name on the window is for.
+    OnWindow(String),
+}
+
+pub(crate) enum Thing {
+    Event(Box<Event>),
+    /// A list that stays as it is.
+    List(Vec<NodeId>),
+    /// Elements in `root` that there are now. `nodes` when it is a `NodeList`.
+    Live {
+        root: NodeId,
+        which: Which,
+        nodes: bool,
+    },
+    /// The radio buttons of a form that share a name.
+    Radios {
+        form: NodeId,
+        name: String,
+    },
+    Attr {
+        owner: Option<NodeId>,
+        name: QualName,
+        /// While it is on no element.
+        value: String,
+    },
+    /// `new EventTarget()`.
+    Target,
+    Controller {
+        signal: Key,
+    },
+    Signal {
+        aborted: bool,
+        reason: rt::ScriptValue,
+    },
+    Range(RangeId),
+    Iterator(super::walk::Iterator),
+    Walker(super::walk::Walker),
+    Observer(u64),
+    Record(Box<super::observe::Record>),
+    Url(Box<super::url::Address>),
+    Params(super::url::Params),
+    Rect([f64; 4]),
+    Rects(Vec<[f64; 4]>),
+    Media(String),
+    /// `getComputedStyle`.
+    Computed(NodeId),
+    Parser,
+    Serializer,
+}
+
+impl Thing {
+    pub fn interface(&self) -> Option<&'static str> {
+        Some(match self {
+            Thing::Event(e) => e.interface,
+            Thing::Radios { .. } => "RadioNodeList",
+            Thing::Signal { .. } => "AbortSignal",
+            Thing::Media(_) => "MediaQueryList",
+            Thing::Range(_) => "Range",
+            Thing::Attr { .. } => "Attr",
+            _ => return None,
+        })
+    }
+
+    /// Whether script can have put something on it that must not get lost: what is told
+    /// of events is, for as long as the page is.
+    pub fn lasts(&self) -> bool {
+        matches!(
+            self,
+            Thing::Target
+                | Thing::Controller { .. }
+                | Thing::Signal { .. }
+                | Thing::Observer(_)
+                | Thing::Media(_)
+        )
+    }
+}
+
+/// The script values a value is or holds.
+pub(crate) fn value_held(v: &rt::ScriptValue, held: &mut dyn FnMut(u64)) {
+    if let rt::ScriptValue::Object(o) = v {
+        held(o.0);
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct Things {
+    slots: Vec<(NonZeroU32, Option<Thing>)>,
+    free: Vec<usize>,
+}
+
+impl Things {
+    pub fn add(&mut self, thing: Thing) -> Key {
+        let at = match self.free.pop() {
+            Some(at) => at,
+            None => {
+                self.slots.push((NonZeroU32::MIN, None));
+                self.slots.len() - 1
+            }
+        };
+        let generation = match self.slots.get_mut(at) {
+            Some(slot) => {
+                slot.1 = Some(thing);
+                slot.0
+            }
+            None => NonZeroU32::MIN,
+        };
+        // Beyond what a number can say a thing is not found again, and a script that made
+        // that many has other trouble.
+        let number = u32::try_from(at).unwrap_or(NUMBER).min(NUMBER);
+        (((Kind::Thing as u32) << NUMBER_BITS) | number, generation)
+    }
+
+    fn slot(&self, key: Key) -> Option<usize> {
+        if Kind::of(key.0) != Some(Kind::Thing) {
+            return None;
+        }
+        usize::try_from(key.0 & NUMBER).ok()
+    }
+
+    pub fn get(&self, key: Key) -> Option<&Thing> {
+        let slot = self.slots.get(self.slot(key)?)?;
+        slot.1.as_ref().filter(|_| slot.0 == key.1)
+    }
+
+    pub fn get_mut(&mut self, key: Key) -> Option<&mut Thing> {
+        let at = self.slot(key)?;
+        let slot = self.slots.get_mut(at)?;
+        if slot.0 != key.1 {
+            return None;
+        }
+        slot.1.as_mut()
+    }
+
+    pub fn remove(&mut self, key: Key) -> Option<Thing> {
+        self.get(key)?;
+        let at = self.slot(key)?;
+        let slot = self.slots.get_mut(at)?;
+        let thing = slot.1.take();
+        // One that has had every generation is not used again.
+        if let Some(next) = slot.0.checked_add(1) {
+            slot.0 = next;
+            self.free.push(at);
+        }
+        thing
+    }
+
+    pub fn held(&self, held: &mut dyn FnMut(u64)) {
+        for thing in self.slots.iter().filter_map(|s| s.1.as_ref()) {
+            match thing {
+                Thing::Event(e) => e.members.iter().for_each(|m| value_held(&m.1, held)),
+                Thing::Signal { reason, .. } => value_held(reason, held),
+                Thing::Iterator(i) => i.filter.iter().for_each(|f| held(*f)),
+                Thing::Walker(w) => w.filter.iter().for_each(|f| held(*f)),
+                Thing::Observer(callback) => held(*callback),
+                _ => {}
+            }
+        }
+    }
+
+    pub fn each_iterator(&mut self, mut f: impl FnMut(&mut super::walk::Iterator)) {
+        for slot in &mut self.slots {
+            if let Some(Thing::Iterator(i)) = &mut slot.1 {
+                f(i);
+            }
+        }
+    }
+}
