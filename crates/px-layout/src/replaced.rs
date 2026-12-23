@@ -11,11 +11,10 @@
 //!
 //! A replaced element has an intrinsic width, height and ratio (the picture's;
 //! the ratio is `width / height`). The *specified* width and height are the
-//! computed `width` and `height` when they are not `auto`, else the element's
-//! `width` and `height` attributes (HTML maps them to presentational hints of
-//! zero specificity, so any author `width` wins; an integer or a decimal means
-//! pixels, `N%` a percentage of the containing block's width, which for the
-//! height needs a definite containing height and so counts as `auto`).
+//! computed `width` and `height` when they are not `auto`. The `width` and `height`
+//! attributes are among them: HTML maps them to presentational hints of zero
+//! specificity, so any author `width` wins, `auto` too (`px_css::hints`). The ratio is that
+//! of `aspect-ratio` where that is stated without `auto`, or the element has none.
 //!
 //! - both specified: used as given;
 //! - one specified: the other follows the intrinsic ratio;
@@ -155,9 +154,11 @@ pub fn layout_document_with_frames(
 ) -> Option<FragmentTree> {
     let table: BTreeMap<NodeId, (u32, u32)> = images
         .iter()
-        // A canvas may have no pixels, and what is in it is not shown for that.
+        // A canvas may have no pixels, and a picture that is still on its way none yet: what
+        // is in them is not shown for that.
         .filter(|(k, (w, h))| {
-            *w > 0 && *h > 0 || arena.get(**k).is_some_and(|n| n.is_html("canvas"))
+            let is = |name| arena.get(**k).is_some_and(|n| n.is_html(name));
+            *w > 0 && *h > 0 || is("canvas") || is("img")
         })
         .map(|(k, v)| (*k, *v))
         .collect();
@@ -214,34 +215,6 @@ pub(crate) fn alt_text(node_id: NodeId, node: &Node) -> Option<String> {
     (!alt.trim().is_empty()).then(|| alt.to_string())
 }
 
-/// An HTML "rules for parsing dimension values", reduced: optional leading
-/// whitespace, digits with an optional fraction, then an optional `%`. Anything
-/// after that is ignored; no digits is `None`.
-fn dimension(value: &str) -> Option<(i64, bool)> {
-    let v = value.trim_start();
-    let end = v
-        .find(|c: char| !(c.is_ascii_digit() || c == '.'))
-        .unwrap_or(v.len());
-    let number = v.get(..end)?;
-    if number.is_empty() || number == "." {
-        return None;
-    }
-    let (whole, frac) = number.split_once('.').unwrap_or((number, ""));
-    let whole: i64 = if whole.is_empty() {
-        0
-    } else {
-        whole.parse().ok()?
-    };
-    // Thousandths, truncated, so no float is involved.
-    let mut milli = 0i64;
-    for (i, c) in frac.chars().take(3).enumerate() {
-        milli += i64::from(c.to_digit(10)?) * [100, 10, 1][i];
-    }
-    let thousandths = whole.checked_mul(1000)?.checked_add(milli)?;
-    let percent = v.get(end..).is_some_and(|r| r.starts_with('%'));
-    Some((thousandths, percent))
-}
-
 fn px_to_au(px: i64) -> Au {
     au((px.clamp(0, MAX_PX) * AU_PER_PX) as i32)
 }
@@ -249,7 +222,6 @@ fn px_to_au(px: i64) -> Au {
 /// The inputs the used-size computation needs from the box walk.
 pub(crate) struct Inputs<'a> {
     pub node_id: NodeId,
-    pub node: &'a Node,
     pub style: &'a ComputedValues,
     /// The containing block's inline size.
     pub containing: Au,
@@ -269,6 +241,23 @@ pub(crate) struct Inputs<'a> {
 /// The size of a frame that says nothing about it, in px.
 const FRAME: (i64, i64) = (300, 150);
 
+/// The width and height of a shape, in 16.16 fixed point.
+type Ratio = (i64, i64);
+
+/// The shape that `aspect-ratio` gives, and whether it is only for as long as the element
+/// has none of its own (`auto`).
+fn stated_ratio(style: &ComputedValues) -> Option<(Ratio, bool)> {
+    use style::values::generics::position::PreferredRatio;
+    let ratio = style.clone_aspect_ratio();
+    let PreferredRatio::Ratio(r) = ratio.ratio else {
+        return None;
+    };
+    // Small enough to be multiplied by any length.
+    let fixed = |v: style::values::CSSFloat| ((v * 65_536.0) as i64).min(1 << 31);
+    let (w, h) = (fixed(r.0.0), fixed(r.1.0));
+    (w > 0 && h > 0).then_some(((w, h), ratio.auto))
+}
+
 /// The used content-box size of a replaced element with a picture.
 pub(crate) fn used_size(i: &Inputs<'_>) -> Option<(Au, Au)> {
     use style::computed_values::box_sizing::T as BoxSizing;
@@ -278,8 +267,6 @@ pub(crate) fn used_size(i: &Inputs<'_>) -> Option<(Au, Au)> {
         return Some(size);
     }
     let frame = is_frame(i.node_id);
-    // Its attributes say how many pixels a canvas has, and only that.
-    let says = |name| (!i.node.is_html("canvas")).then(|| attr(i.node, name))?;
     let (iw, ih) = match intrinsic(i.node_id) {
         Some((w, h)) => (i64::from(w), i64::from(h)),
         None if frame => FRAME,
@@ -312,37 +299,28 @@ pub(crate) fn used_size(i: &Inputs<'_>) -> Option<(Au, Au)> {
         }
         _ => None,
     };
-    if w.is_none()
-        && let Some((n, pct)) = says("width").and_then(dimension)
-        && !(pct && i.unsized_container)
-    {
-        let v = if pct {
-            au(((i64::from(i.containing.0) * n) / 100_000).clamp(0, i64::from(i32::MAX)) as i32)
-        } else {
-            au((n * AU_PER_PX / 1000).clamp(0, MAX_PX * AU_PER_PX) as i32)
-        };
-        w = Some(v);
-    }
-    if h.is_none()
-        && let Some((n, pct)) = says("height").and_then(dimension)
-    {
-        h = match (pct, i.containing_block) {
-            (false, _) => Some(n * AU_PER_PX / 1000),
-            (true, Some(of)) => Some(i64::from(of.0) * n / 100_000),
-            (true, None) => None,
-        }
-        .map(|v| au(v.clamp(0, MAX_PX * AU_PER_PX) as i32));
-    }
+    // The shape that the style gives it, or its own; 16.16 fixed point in the first case.
+    let stated = stated_ratio(i.style).filter(|(_, auto)| !auto || frame || iw * ih == 0);
     if frame {
-        w = w.or(Some(px_to_au(FRAME.0)));
-        h = h.or(Some(px_to_au(FRAME.1)));
+        // One has no shape of its own.
+        w = w.or((h.is_none() || stated.is_none()).then(|| px_to_au(FRAME.0)));
+        h = h.or(stated.is_none().then(|| px_to_au(FRAME.1)));
     }
+    let (rw, rh) = stated.map_or((iw, ih), |(ratio, _)| ratio);
+    // Which box has that shape (CSS Sizing 4, section 4.1).
+    let around = match stated {
+        Some((_, false)) if border_box => i.surround,
+        _ => (Au(0), Au(0)),
+    };
 
     // Following the ratio, rounding to the nearest Au.
-    let by_ratio_h =
-        |w: Au| au(((i64::from(w.0) * ih + iw / 2) / iw.max(1)).clamp(0, i64::MAX >> 33) as i32);
-    let by_ratio_w =
-        |h: Au| au(((i64::from(h.0) * iw + ih / 2) / ih.max(1)).clamp(0, i64::MAX >> 33) as i32);
+    let follow = |v: Au, (num, den): (i64, i64), (from, to): (Au, Au)| {
+        let long = i64::from((v + from).0) * num + den / 2;
+        let long = (long / den.max(1)).clamp(0, i64::MAX >> 33) as i32;
+        (au(long) - to).max(Au(0))
+    };
+    let by_ratio_h = |w: Au| follow(w, (rh, rw), around);
+    let by_ratio_w = |h: Au| follow(h, (rw, rh), (around.1, around.0));
     let clamp = |v: Au, (min, max): (Au, Option<Au>)| {
         let capped = max.map_or(v, |m| v.min(m));
         capped.max(min)
@@ -364,6 +342,8 @@ pub(crate) fn used_size(i: &Inputs<'_>) -> Option<(Au, Au)> {
                     // pass has no containing block and takes the intrinsic size).
                     let w = (i.containing - i.surround.0).max(Au(0));
                     (w, by_ratio_h(w))
+                } else if stated.is_some() {
+                    (px_to_au(iw), by_ratio_h(px_to_au(iw)))
                 } else {
                     (px_to_au(iw), px_to_au(ih))
                 };
@@ -379,24 +359,4 @@ pub(crate) fn used_size(i: &Inputs<'_>) -> Option<(Au, Au)> {
     };
     let cap = au((MAX_PX * AU_PER_PX) as i32);
     Some((wu.min(cap).max(Au(0)), hu.min(cap).max(Au(0))))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn dimension_values_parse_like_html() {
-        assert_eq!(dimension("100"), Some((100_000, false)));
-        assert_eq!(dimension(" 12px"), Some((12_000, false)));
-        assert_eq!(dimension("50%"), Some((50_000, true)));
-        assert_eq!(dimension("1.5"), Some((1_500, false)));
-        assert_eq!(dimension(".25"), Some((250, false)));
-        assert_eq!(dimension(""), None);
-        assert_eq!(dimension("auto"), None);
-        assert_eq!(dimension("-3"), None);
-        assert_eq!(dimension("."), None);
-        // Absurd values saturate rather than overflow.
-        assert!(dimension("99999999999999999999").is_none());
-    }
 }

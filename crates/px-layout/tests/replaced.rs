@@ -391,3 +391,62 @@ fn a_picture_with_a_relative_width_does_not_keep_its_box_from_shrinking() {
     assert_eq!(l.size("b").0, 50);
     assert_eq!(l.size("i"), (10, 5));
 }
+
+/// What nearly every shop writes: how large the file is in its attributes, so that a browser
+/// knows its shape at once, and in the style that it is as wide as there is room for.
+#[test]
+fn a_style_of_auto_wins_over_the_attribute() {
+    let body = "<div style='width:300px'><img id=a width=800 height=600 style='width:100%;height:auto'>\
+                <img id=b width=800 height=600 style='max-width:100%;height:auto'>\
+                <img id=c width=80 height=60 style='width:auto'></div>";
+    let css = "img { display: block }";
+    let there = lay(
+        body,
+        css,
+        &[("a", 400, 300), ("b", 400, 300), ("c", 40, 40)],
+    );
+    assert_eq!(there.size("a"), (300, 225));
+    assert_eq!(there.size("b"), (300, 225));
+    assert_eq!(there.size("c"), (60, 60));
+    // Before they are there they have the same room, by the shape in their attributes.
+    let coming = lay(body, css, &[("a", 0, 0), ("b", 0, 0), ("c", 0, 0)]);
+    assert_eq!(coming.size("a"), (300, 225));
+    assert_eq!(coming.size("b"), (300, 225));
+    assert_eq!(coming.size("c"), (80, 60));
+}
+
+#[test]
+fn a_picture_on_its_way_that_says_nothing_has_no_size() {
+    let l = lay(
+        "<img id=a><img id=b width=50><img id=c style='width:30px;height:20px'>",
+        "img { display: block }",
+        &[("a", 0, 0), ("b", 0, 0), ("c", 0, 0)],
+    );
+    assert_eq!(l.size("a"), (0, 0));
+    assert_eq!(l.size("b"), (50, 0));
+    assert_eq!(l.size("c"), (30, 20));
+}
+
+#[test]
+fn the_style_gives_a_picture_another_shape() {
+    let l = lay(
+        "<img id=a style='width:100px;aspect-ratio:1/1'>\
+         <img id=b style='width:100px;aspect-ratio:auto 1/1'>\
+         <img id=c style='aspect-ratio:2'><img id=d style='height:50px;aspect-ratio:3/2'>\
+         <img id=e style='width:100px;aspect-ratio:1;padding:0 10px;box-sizing:border-box'>",
+        "img { display: block }",
+        &[
+            ("a", 40, 20),
+            ("b", 40, 20),
+            ("c", 40, 40),
+            ("d", 9, 9),
+            ("e", 40, 20),
+        ],
+    );
+    assert_eq!(l.size("a"), (100, 100));
+    assert_eq!(l.size("b"), (100, 50));
+    assert_eq!(l.size("c"), (40, 20));
+    assert_eq!(l.size("d"), (75, 50));
+    // As wide as it is high with its padding.
+    assert_eq!(l.size("e"), (100, 100));
+}

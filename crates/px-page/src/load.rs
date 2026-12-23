@@ -783,6 +783,7 @@ impl Load {
             self.pixels <= images::MAX_TOTAL_BYTES
         });
         let Some((image, vector)) = picture else {
+            live.res.lost_pictures.insert(key.clone());
             self.lost.insert(key);
             return;
         };
@@ -1402,7 +1403,11 @@ impl Load {
         let url = UrlText::new(key.clone()).ok();
         let what = What::Picture(key.clone(), false);
         if !url.is_some_and(|u| self.need(what, Need::Picture(u), cx)) {
+            cx.live.res.lost_pictures.insert(key.clone());
             self.lost.insert(key);
+            if self.stage == Stage::Whole {
+                cx.live.restyle();
+            }
         }
     }
 

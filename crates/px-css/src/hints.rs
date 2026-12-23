@@ -35,17 +35,24 @@ fn legacy_color(value: &str) -> Option<String> {
 /// HTML's "rules for parsing a dimension value", reduced to what pages write: a
 /// non-negative integer (pixels) or an integer followed by `%`.
 fn dimension(value: &str) -> Option<String> {
+    let (number, percent) = quantity(value)?;
+    let unit = if percent { "%" } else { "px" };
+    Some(format!("{number}{unit}"))
+}
+
+/// The number at the beginning of a dimension, and whether a `%` comes after it.
+fn quantity(value: &str) -> Option<(&str, bool)> {
     let v = value.trim();
-    let digits: String = v.chars().take_while(char::is_ascii_digit).collect();
-    if digits.is_empty() {
+    let digits = |s: &str| s.bytes().take_while(u8::is_ascii_digit).count();
+    let whole = digits(v);
+    if whole == 0 {
         return None;
     }
-    let rest = v[digits.len()..].trim_start_matches(|c: char| c == '.' || c.is_ascii_digit());
-    if rest.starts_with('%') {
-        Some(format!("{digits}%"))
-    } else {
-        Some(format!("{digits}px"))
-    }
+    let rest = v.get(whole..)?;
+    let part = rest.strip_prefix('.').map_or(0, digits);
+    let end = if part > 0 { whole + 1 + part } else { whole };
+    let after = rest.trim_start_matches(|c: char| c == '.' || c.is_ascii_digit());
+    Some((v.get(..end)?, after.starts_with('%')))
 }
 
 /// HTML's "rules for parsing non-negative integers", pixels.
@@ -308,6 +315,44 @@ pub fn css_for(arena: &Arena, id: NodeId) -> Option<String> {
                 css.push_str("white-space:nowrap;");
             }
         }
+        // HTML section 15.4.3 ("Attributes for embedded content and images").
+        "img" | "video" | "iframe" | "embed" | "object" | "canvas" | "input" => {
+            let kind = &*name.local;
+            if kind == "input"
+                && !get("type").is_some_and(|t| t.trim().eq_ignore_ascii_case("image"))
+            {
+                return None;
+            }
+            let both = [get("width"), get("height")];
+            // The attributes of a canvas say how many pixels it has.
+            if kind != "canvas" {
+                for (name, value) in ["width", "height"].into_iter().zip(both) {
+                    if let Some(d) = value.and_then(dimension) {
+                        css.push_str(&format!("{name}:{d};"));
+                    }
+                }
+            }
+            // Its shape, until there is a picture to say it.
+            if matches!(kind, "img" | "video" | "canvas" | "input")
+                && let [Some((w, false)), Some((h, false))] = both.map(|v| v.and_then(quantity))
+            {
+                css.push_str(&format!("aspect-ratio:auto {w}/{h};"));
+            }
+            for (name, sides) in [
+                ("hspace", ["margin-left", "margin-right"]),
+                ("vspace", ["margin-top", "margin-bottom"]),
+            ] {
+                if let Some(d) = get(name).and_then(dimension).filter(|_| kind == "img") {
+                    for side in sides {
+                        css.push_str(&format!("{side}:{d};"));
+                    }
+                }
+            }
+            let border = get("border").and_then(non_negative);
+            if let Some(n) = border.filter(|n| *n > 0 && kind == "img") {
+                css.push_str(&format!("border:{n}px solid;"));
+            }
+        }
         // HTML section 15.3.6 (Lists): the default `list-style-type` of each list
         // by nesting depth, and the legacy `type` attribute. At this level so
         // every embedder gets them without carrying a rule table (as for tables);
@@ -404,23 +449,6 @@ pub fn css_for(arena: &Arena, id: NodeId) -> Option<String> {
             }
             if let Some(d) = get("width").and_then(dimension) {
                 css.push_str(&format!("width:{d};"));
-            }
-        }
-        // 15.4.3 (Attributes for embedded content and images). Their size is layout's,
-        // which has the picture's own to go by.
-        "img" => {
-            for (name, sides) in [
-                ("hspace", ["margin-left", "margin-right"]),
-                ("vspace", ["margin-top", "margin-bottom"]),
-            ] {
-                if let Some(d) = get(name).and_then(dimension) {
-                    for side in sides {
-                        css.push_str(&format!("{side}:{d};"));
-                    }
-                }
-            }
-            if let Some(n) = get("border").and_then(non_negative).filter(|n| *n > 0) {
-                css.push_str(&format!("border:{n}px solid;"));
             }
         }
         "br" => {

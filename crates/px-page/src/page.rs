@@ -231,6 +231,8 @@ pub struct Resources {
     /// Decoded pictures by key (see [`Resources::key`]): what the image loader
     /// fetched and `px-image` decoded. A picture that failed is simply absent.
     pub images: HashMap<String, Arc<px_paint::ImageData>>,
+    /// The keys of those that will not come.
+    pub lost_pictures: HashSet<String>,
     /// The keys of those that the page's scripts may read.
     pub own_pictures: HashSet<String>,
     /// For a key in `images` that is an SVG: its document, which paint renders
@@ -967,6 +969,11 @@ fn image_tables(
             .into_iter()
             .filter_map(|raw| res.key(&raw))
             .collect();
+        // One that is on its way has its room already, and one that nothing is said in the
+        // place of has a box all the same (HTML section 15.4.2).
+        if node.is_html("img") && !is_told_in_words(node, &keys, res) {
+            sizes.insert(id, (0, 0));
+        }
         if let Some(best) = keys.first().filter(|k| !res.images.contains_key(*k)) {
             if may_wait && crate::images::is_lazy(arena, id) {
                 lazy.push((id, best.clone()));
@@ -1010,6 +1017,11 @@ fn image_tables(
         wants,
         lazy,
     }
+}
+
+/// Whether an `<img>` shows what is written in its place.
+fn is_told_in_words(img: &px_dom::Node, keys: &[String], res: &Resources) -> bool {
+    img.attribute("alt").is_some() && keys.first().is_none_or(|k| res.lost_pictures.contains(k))
 }
 
 /// The images a page asks for, as keys (see [`Resources::key`]) in request
