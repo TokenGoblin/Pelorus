@@ -65,6 +65,7 @@ mod storage;
 mod style;
 mod subtle;
 mod svg;
+mod svg_values;
 mod things;
 mod timing;
 mod transfer;

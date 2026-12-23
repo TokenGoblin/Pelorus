@@ -2622,7 +2622,7 @@ impl ::std::default::Default for CloseEventInit {
 }
 
 /// IDL dictionary `PointerEventInit`.
-/// Script-object conversion order: EventInit.bubbles, EventInit.cancelable, EventInit.composed, UIEventInit.detail, UIEventInit.view, EventModifierInit.altKey, EventModifierInit.ctrlKey, EventModifierInit.metaKey, EventModifierInit.shiftKey, MouseEventInit.button, MouseEventInit.buttons, MouseEventInit.clientX, MouseEventInit.clientY, MouseEventInit.relatedTarget, MouseEventInit.screenX, MouseEventInit.screenY, PointerEventInit.height, PointerEventInit.isPrimary, PointerEventInit.pointerId, PointerEventInit.pointerType, PointerEventInit.pressure, PointerEventInit.tangentialPressure, PointerEventInit.tiltX, PointerEventInit.tiltY, PointerEventInit.twist, PointerEventInit.width.
+/// Script-object conversion order: EventInit.bubbles, EventInit.cancelable, EventInit.composed, UIEventInit.detail, UIEventInit.view, EventModifierInit.altKey, EventModifierInit.ctrlKey, EventModifierInit.metaKey, EventModifierInit.shiftKey, MouseEventInit.button, MouseEventInit.buttons, MouseEventInit.clientX, MouseEventInit.clientY, MouseEventInit.movementX, MouseEventInit.movementY, MouseEventInit.relatedTarget, MouseEventInit.screenX, MouseEventInit.screenY, PointerEventInit.height, PointerEventInit.isPrimary, PointerEventInit.pointerId, PointerEventInit.pointerType, PointerEventInit.pressure, PointerEventInit.tangentialPressure, PointerEventInit.tiltX, PointerEventInit.tiltY, PointerEventInit.twist, PointerEventInit.width.
 #[allow(non_camel_case_types)]
 #[derive(Debug, Clone, PartialEq)]
 pub struct PointerEventInit {
@@ -2668,7 +2668,7 @@ impl ::std::default::Default for PointerEventInit {
 }
 
 /// IDL dictionary `MouseEventInit`.
-/// Script-object conversion order: EventInit.bubbles, EventInit.cancelable, EventInit.composed, UIEventInit.detail, UIEventInit.view, EventModifierInit.altKey, EventModifierInit.ctrlKey, EventModifierInit.metaKey, EventModifierInit.shiftKey, MouseEventInit.button, MouseEventInit.buttons, MouseEventInit.clientX, MouseEventInit.clientY, MouseEventInit.relatedTarget, MouseEventInit.screenX, MouseEventInit.screenY.
+/// Script-object conversion order: EventInit.bubbles, EventInit.cancelable, EventInit.composed, UIEventInit.detail, UIEventInit.view, EventModifierInit.altKey, EventModifierInit.ctrlKey, EventModifierInit.metaKey, EventModifierInit.shiftKey, MouseEventInit.button, MouseEventInit.buttons, MouseEventInit.clientX, MouseEventInit.clientY, MouseEventInit.movementX, MouseEventInit.movementY, MouseEventInit.relatedTarget, MouseEventInit.screenX, MouseEventInit.screenY.
 #[allow(non_camel_case_types)]
 #[derive(Debug, Clone, PartialEq)]
 pub struct MouseEventInit {
@@ -2688,6 +2688,10 @@ pub struct MouseEventInit {
     pub client_x: f64,
     /// `clientY`
     pub client_y: f64,
+    /// `movementX`
+    pub movement_x: i32,
+    /// `movementY`
+    pub movement_y: i32,
 }
 impl ::std::default::Default for MouseEventInit {
     fn default() -> Self {
@@ -2700,12 +2704,14 @@ impl ::std::default::Default for MouseEventInit {
             screen_y: 0.0,
             client_x: 0.0,
             client_y: 0.0,
+            movement_x: 0,
+            movement_y: 0,
         }
     }
 }
 
 /// IDL dictionary `WheelEventInit`.
-/// Script-object conversion order: EventInit.bubbles, EventInit.cancelable, EventInit.composed, UIEventInit.detail, UIEventInit.view, EventModifierInit.altKey, EventModifierInit.ctrlKey, EventModifierInit.metaKey, EventModifierInit.shiftKey, MouseEventInit.button, MouseEventInit.buttons, MouseEventInit.clientX, MouseEventInit.clientY, MouseEventInit.relatedTarget, MouseEventInit.screenX, MouseEventInit.screenY, WheelEventInit.deltaMode, WheelEventInit.deltaX, WheelEventInit.deltaY, WheelEventInit.deltaZ.
+/// Script-object conversion order: EventInit.bubbles, EventInit.cancelable, EventInit.composed, UIEventInit.detail, UIEventInit.view, EventModifierInit.altKey, EventModifierInit.ctrlKey, EventModifierInit.metaKey, EventModifierInit.shiftKey, MouseEventInit.button, MouseEventInit.buttons, MouseEventInit.clientX, MouseEventInit.clientY, MouseEventInit.movementX, MouseEventInit.movementY, MouseEventInit.relatedTarget, MouseEventInit.screenX, MouseEventInit.screenY, WheelEventInit.deltaMode, WheelEventInit.deltaX, WheelEventInit.deltaY, WheelEventInit.deltaZ.
 #[allow(non_camel_case_types)]
 #[derive(Debug, Clone, PartialEq)]
 pub struct WheelEventInit {
@@ -7550,6 +7556,8 @@ pub trait SVGElementHost: ElementHost {
     fn owner_svg_element(&mut self, this: rt::Handle<SVGElement>) -> rt::HostResult<::std::option::Option<rt::Handle<SVGSVGElement>>>;
     /// Getter for `viewportElement`.
     fn viewport_element(&mut self, this: rt::Handle<SVGElement>) -> rt::HostResult<::std::option::Option<rt::Handle<SVGElement>>>;
+    /// Getter for `className`.
+    fn class_name(&mut self, this: rt::Handle<SVGElement>) -> rt::HostResult<rt::Handle<SVGAnimatedString>>;
     /// Getter for `style`. [SameObject]: return the same object each time
     fn style(&mut self, this: rt::Handle<SVGElement>) -> rt::HostResult<rt::Handle<CSSStyleDeclaration>>;
     /// Getter for `dataset`. [SameObject]: return the same object each time
@@ -7576,6 +7584,8 @@ impl rt::Upcast<EventTarget> for SVGGraphicsElement {}
 /// What the host implements for `SVGGraphicsElement`.
 #[allow(non_camel_case_types)]
 pub trait SVGGraphicsElementHost: SVGElementHost {
+    /// Getter for `transform`.
+    fn transform(&mut self, this: rt::Handle<SVGGraphicsElement>) -> rt::HostResult<rt::Handle<SVGAnimatedTransformList>>;
     /// Operation.
     fn get_b_box(&mut self, this: rt::Handle<SVGGraphicsElement>) -> rt::HostResult<rt::Handle<DOMRect>>;
     /// Operation.
@@ -7599,6 +7609,8 @@ impl rt::Upcast<EventTarget> for SVGGeometryElement {}
 /// What the host implements for `SVGGeometryElement`.
 #[allow(non_camel_case_types)]
 pub trait SVGGeometryElementHost: SVGGraphicsElementHost {
+    /// Getter for `pathLength`.
+    fn path_length(&mut self, this: rt::Handle<SVGGeometryElement>) -> rt::HostResult<rt::Handle<SVGAnimatedNumber>>;
     /// Operation.
     fn get_total_length(&mut self, this: rt::Handle<SVGGeometryElement>) -> rt::HostResult<f64>;
     /// Operation.
@@ -7620,12 +7632,40 @@ impl rt::Upcast<EventTarget> for SVGSVGElement {}
 /// What the host implements for `SVGSVGElement`.
 #[allow(non_camel_case_types)]
 pub trait SVGSVGElementHost: SVGGraphicsElementHost {
+    /// Getter for `x`.
+    fn x(&mut self, this: rt::Handle<SVGSVGElement>) -> rt::HostResult<rt::Handle<SVGAnimatedLength>>;
+    /// Getter for `y`.
+    fn y(&mut self, this: rt::Handle<SVGSVGElement>) -> rt::HostResult<rt::Handle<SVGAnimatedLength>>;
+    /// Getter for `width`.
+    fn width(&mut self, this: rt::Handle<SVGSVGElement>) -> rt::HostResult<rt::Handle<SVGAnimatedLength>>;
+    /// Getter for `height`.
+    fn height(&mut self, this: rt::Handle<SVGSVGElement>) -> rt::HostResult<rt::Handle<SVGAnimatedLength>>;
+    /// Getter for `viewBox`.
+    fn view_box(&mut self, this: rt::Handle<SVGSVGElement>) -> rt::HostResult<rt::Handle<SVGAnimatedRect>>;
     /// Operation.
     fn create_svg_point(&mut self, this: rt::Handle<SVGSVGElement>) -> rt::HostResult<rt::Handle<DOMPoint>>;
     /// Operation.
     fn create_svg_matrix(&mut self, this: rt::Handle<SVGSVGElement>) -> rt::HostResult<rt::Handle<DOMMatrix>>;
     /// Operation.
     fn create_svg_rect(&mut self, this: rt::Handle<SVGSVGElement>) -> rt::HostResult<rt::Handle<DOMRect>>;
+    /// Operation.
+    fn create_svg_length(&mut self, this: rt::Handle<SVGSVGElement>) -> rt::HostResult<rt::Handle<SVGLength>>;
+    /// Operation.
+    fn create_svg_number(&mut self, this: rt::Handle<SVGSVGElement>) -> rt::HostResult<rt::Handle<SVGNumber>>;
+    /// Operation.
+    fn create_svg_transform(&mut self, this: rt::Handle<SVGSVGElement>) -> rt::HostResult<rt::Handle<SVGTransform>>;
+    /// Operation.
+    fn create_svg_transform_from_matrix(&mut self, this: rt::Handle<SVGSVGElement>, matrix: rt::Handle<DOMMatrixReadOnly>) -> rt::HostResult<rt::Handle<SVGTransform>>;
+    /// Operation.
+    fn get_element_by_id(&mut self, this: rt::Handle<SVGSVGElement>, element_id: DOMString) -> rt::HostResult<::std::option::Option<rt::Handle<Element>>>;
+    /// Operation.
+    fn suspend_redraw(&mut self, this: rt::Handle<SVGSVGElement>, max_wait_milliseconds: u32) -> rt::HostResult<u32>;
+    /// Operation.
+    fn unsuspend_redraw(&mut self, this: rt::Handle<SVGSVGElement>, suspend_handle_id: u32) -> rt::HostResult<()>;
+    /// Operation.
+    fn unsuspend_redraw_all(&mut self, this: rt::Handle<SVGSVGElement>) -> rt::HostResult<()>;
+    /// Operation.
+    fn force_redraw(&mut self, this: rt::Handle<SVGSVGElement>) -> rt::HostResult<()>;
 }
 
 /// Interface `SVGPathElement`, exposed in Window.
@@ -7663,8 +7703,19 @@ impl rt::Upcast<EventTarget> for SVGRectElement {}
 /// What the host implements for `SVGRectElement`.
 #[allow(non_camel_case_types)]
 pub trait SVGRectElementHost: SVGGeometryElementHost {
+    /// Getter for `x`.
+    fn x(&mut self, this: rt::Handle<SVGRectElement>) -> rt::HostResult<rt::Handle<SVGAnimatedLength>>;
+    /// Getter for `y`.
+    fn y(&mut self, this: rt::Handle<SVGRectElement>) -> rt::HostResult<rt::Handle<SVGAnimatedLength>>;
+    /// Getter for `width`.
+    fn width(&mut self, this: rt::Handle<SVGRectElement>) -> rt::HostResult<rt::Handle<SVGAnimatedLength>>;
+    /// Getter for `height`.
+    fn height(&mut self, this: rt::Handle<SVGRectElement>) -> rt::HostResult<rt::Handle<SVGAnimatedLength>>;
+    /// Getter for `rx`.
+    fn rx(&mut self, this: rt::Handle<SVGRectElement>) -> rt::HostResult<rt::Handle<SVGAnimatedLength>>;
+    /// Getter for `ry`.
+    fn ry(&mut self, this: rt::Handle<SVGRectElement>) -> rt::HostResult<rt::Handle<SVGAnimatedLength>>;
 }
-impl<T: SVGGeometryElementHost> SVGRectElementHost for T {}
 
 /// Interface `SVGCircleElement`, exposed in Window.
 #[allow(non_camel_case_types)]
@@ -7682,8 +7733,13 @@ impl rt::Upcast<EventTarget> for SVGCircleElement {}
 /// What the host implements for `SVGCircleElement`.
 #[allow(non_camel_case_types)]
 pub trait SVGCircleElementHost: SVGGeometryElementHost {
+    /// Getter for `cx`.
+    fn cx(&mut self, this: rt::Handle<SVGCircleElement>) -> rt::HostResult<rt::Handle<SVGAnimatedLength>>;
+    /// Getter for `cy`.
+    fn cy(&mut self, this: rt::Handle<SVGCircleElement>) -> rt::HostResult<rt::Handle<SVGAnimatedLength>>;
+    /// Getter for `r`.
+    fn r(&mut self, this: rt::Handle<SVGCircleElement>) -> rt::HostResult<rt::Handle<SVGAnimatedLength>>;
 }
-impl<T: SVGGeometryElementHost> SVGCircleElementHost for T {}
 
 /// Interface `SVGEllipseElement`, exposed in Window.
 #[allow(non_camel_case_types)]
@@ -7701,8 +7757,15 @@ impl rt::Upcast<EventTarget> for SVGEllipseElement {}
 /// What the host implements for `SVGEllipseElement`.
 #[allow(non_camel_case_types)]
 pub trait SVGEllipseElementHost: SVGGeometryElementHost {
+    /// Getter for `cx`.
+    fn cx(&mut self, this: rt::Handle<SVGEllipseElement>) -> rt::HostResult<rt::Handle<SVGAnimatedLength>>;
+    /// Getter for `cy`.
+    fn cy(&mut self, this: rt::Handle<SVGEllipseElement>) -> rt::HostResult<rt::Handle<SVGAnimatedLength>>;
+    /// Getter for `rx`.
+    fn rx(&mut self, this: rt::Handle<SVGEllipseElement>) -> rt::HostResult<rt::Handle<SVGAnimatedLength>>;
+    /// Getter for `ry`.
+    fn ry(&mut self, this: rt::Handle<SVGEllipseElement>) -> rt::HostResult<rt::Handle<SVGAnimatedLength>>;
 }
-impl<T: SVGGeometryElementHost> SVGEllipseElementHost for T {}
 
 /// Interface `SVGLineElement`, exposed in Window.
 #[allow(non_camel_case_types)]
@@ -7720,8 +7783,15 @@ impl rt::Upcast<EventTarget> for SVGLineElement {}
 /// What the host implements for `SVGLineElement`.
 #[allow(non_camel_case_types)]
 pub trait SVGLineElementHost: SVGGeometryElementHost {
+    /// Getter for `x1`.
+    fn x1(&mut self, this: rt::Handle<SVGLineElement>) -> rt::HostResult<rt::Handle<SVGAnimatedLength>>;
+    /// Getter for `y1`.
+    fn y1(&mut self, this: rt::Handle<SVGLineElement>) -> rt::HostResult<rt::Handle<SVGAnimatedLength>>;
+    /// Getter for `x2`.
+    fn x2(&mut self, this: rt::Handle<SVGLineElement>) -> rt::HostResult<rt::Handle<SVGAnimatedLength>>;
+    /// Getter for `y2`.
+    fn y2(&mut self, this: rt::Handle<SVGLineElement>) -> rt::HostResult<rt::Handle<SVGAnimatedLength>>;
 }
-impl<T: SVGGeometryElementHost> SVGLineElementHost for T {}
 
 /// Interface `SVGPolylineElement`, exposed in Window.
 #[allow(non_camel_case_types)]
@@ -7739,8 +7809,11 @@ impl rt::Upcast<EventTarget> for SVGPolylineElement {}
 /// What the host implements for `SVGPolylineElement`.
 #[allow(non_camel_case_types)]
 pub trait SVGPolylineElementHost: SVGGeometryElementHost {
+    /// Getter for `points`.
+    fn points(&mut self, this: rt::Handle<SVGPolylineElement>) -> rt::HostResult<rt::Handle<SVGPointList>>;
+    /// Getter for `animatedPoints`.
+    fn animated_points(&mut self, this: rt::Handle<SVGPolylineElement>) -> rt::HostResult<rt::Handle<SVGPointList>>;
 }
-impl<T: SVGGeometryElementHost> SVGPolylineElementHost for T {}
 
 /// Interface `SVGPolygonElement`, exposed in Window.
 #[allow(non_camel_case_types)]
@@ -7758,8 +7831,11 @@ impl rt::Upcast<EventTarget> for SVGPolygonElement {}
 /// What the host implements for `SVGPolygonElement`.
 #[allow(non_camel_case_types)]
 pub trait SVGPolygonElementHost: SVGGeometryElementHost {
+    /// Getter for `points`.
+    fn points(&mut self, this: rt::Handle<SVGPolygonElement>) -> rt::HostResult<rt::Handle<SVGPointList>>;
+    /// Getter for `animatedPoints`.
+    fn animated_points(&mut self, this: rt::Handle<SVGPolygonElement>) -> rt::HostResult<rt::Handle<SVGPointList>>;
 }
-impl<T: SVGGeometryElementHost> SVGPolygonElementHost for T {}
 
 /// Interface `SVGGElement`, exposed in Window.
 #[allow(non_camel_case_types)]
@@ -7812,8 +7888,17 @@ impl rt::Upcast<EventTarget> for SVGUseElement {}
 /// What the host implements for `SVGUseElement`.
 #[allow(non_camel_case_types)]
 pub trait SVGUseElementHost: SVGGraphicsElementHost {
+    /// Getter for `x`.
+    fn x(&mut self, this: rt::Handle<SVGUseElement>) -> rt::HostResult<rt::Handle<SVGAnimatedLength>>;
+    /// Getter for `y`.
+    fn y(&mut self, this: rt::Handle<SVGUseElement>) -> rt::HostResult<rt::Handle<SVGAnimatedLength>>;
+    /// Getter for `width`.
+    fn width(&mut self, this: rt::Handle<SVGUseElement>) -> rt::HostResult<rt::Handle<SVGAnimatedLength>>;
+    /// Getter for `height`.
+    fn height(&mut self, this: rt::Handle<SVGUseElement>) -> rt::HostResult<rt::Handle<SVGAnimatedLength>>;
+    /// Getter for `href`.
+    fn href(&mut self, this: rt::Handle<SVGUseElement>) -> rt::HostResult<rt::Handle<SVGAnimatedString>>;
 }
-impl<T: SVGGraphicsElementHost> SVGUseElementHost for T {}
 
 /// Interface `SVGImageElement`, exposed in Window.
 #[allow(non_camel_case_types)]
@@ -7830,8 +7915,17 @@ impl rt::Upcast<EventTarget> for SVGImageElement {}
 /// What the host implements for `SVGImageElement`.
 #[allow(non_camel_case_types)]
 pub trait SVGImageElementHost: SVGGraphicsElementHost {
+    /// Getter for `x`.
+    fn x(&mut self, this: rt::Handle<SVGImageElement>) -> rt::HostResult<rt::Handle<SVGAnimatedLength>>;
+    /// Getter for `y`.
+    fn y(&mut self, this: rt::Handle<SVGImageElement>) -> rt::HostResult<rt::Handle<SVGAnimatedLength>>;
+    /// Getter for `width`.
+    fn width(&mut self, this: rt::Handle<SVGImageElement>) -> rt::HostResult<rt::Handle<SVGAnimatedLength>>;
+    /// Getter for `height`.
+    fn height(&mut self, this: rt::Handle<SVGImageElement>) -> rt::HostResult<rt::Handle<SVGAnimatedLength>>;
+    /// Getter for `href`.
+    fn href(&mut self, this: rt::Handle<SVGImageElement>) -> rt::HostResult<rt::Handle<SVGAnimatedString>>;
 }
-impl<T: SVGGraphicsElementHost> SVGImageElementHost for T {}
 
 /// Interface `SVGTextElement`, exposed in Window.
 #[allow(non_camel_case_types)]
@@ -7839,6 +7933,8 @@ pub enum SVGTextElement {}
 impl SVGTextElement {
     pub const NAME: &'static str = "SVGTextElement";
 }
+impl rt::Upcast<SVGTextPositioningElement> for SVGTextElement {}
+impl rt::Upcast<SVGTextContentElement> for SVGTextElement {}
 impl rt::Upcast<SVGGraphicsElement> for SVGTextElement {}
 impl rt::Upcast<SVGElement> for SVGTextElement {}
 impl rt::Upcast<Element> for SVGTextElement {}
@@ -7847,9 +7943,9 @@ impl rt::Upcast<EventTarget> for SVGTextElement {}
 
 /// What the host implements for `SVGTextElement`.
 #[allow(non_camel_case_types)]
-pub trait SVGTextElementHost: SVGGraphicsElementHost {
+pub trait SVGTextElementHost: SVGTextPositioningElementHost {
 }
-impl<T: SVGGraphicsElementHost> SVGTextElementHost for T {}
+impl<T: SVGTextPositioningElementHost> SVGTextElementHost for T {}
 
 /// Interface `SVGTSpanElement`, exposed in Window.
 #[allow(non_camel_case_types)]
@@ -7857,6 +7953,8 @@ pub enum SVGTSpanElement {}
 impl SVGTSpanElement {
     pub const NAME: &'static str = "SVGTSpanElement";
 }
+impl rt::Upcast<SVGTextPositioningElement> for SVGTSpanElement {}
+impl rt::Upcast<SVGTextContentElement> for SVGTSpanElement {}
 impl rt::Upcast<SVGGraphicsElement> for SVGTSpanElement {}
 impl rt::Upcast<SVGElement> for SVGTSpanElement {}
 impl rt::Upcast<Element> for SVGTSpanElement {}
@@ -7865,9 +7963,9 @@ impl rt::Upcast<EventTarget> for SVGTSpanElement {}
 
 /// What the host implements for `SVGTSpanElement`.
 #[allow(non_camel_case_types)]
-pub trait SVGTSpanElementHost: SVGGraphicsElementHost {
+pub trait SVGTSpanElementHost: SVGTextPositioningElementHost {
 }
-impl<T: SVGGraphicsElementHost> SVGTSpanElementHost for T {}
+impl<T: SVGTextPositioningElementHost> SVGTSpanElementHost for T {}
 
 /// Interface `MathMLElement`, exposed in Window.
 #[allow(non_camel_case_types)]
@@ -9720,6 +9818,649 @@ pub trait BroadcastChannelHost: EventTargetHost {
     fn close(&mut self, this: rt::Handle<BroadcastChannel>) -> rt::HostResult<()>;
 }
 
+/// Interface `SVGTextContentElement`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum SVGTextContentElement {}
+impl SVGTextContentElement {
+    pub const NAME: &'static str = "SVGTextContentElement";
+}
+impl rt::Upcast<SVGGraphicsElement> for SVGTextContentElement {}
+impl rt::Upcast<SVGElement> for SVGTextContentElement {}
+impl rt::Upcast<Element> for SVGTextContentElement {}
+impl rt::Upcast<Node> for SVGTextContentElement {}
+impl rt::Upcast<EventTarget> for SVGTextContentElement {}
+
+/// What the host implements for `SVGTextContentElement`.
+#[allow(non_camel_case_types)]
+pub trait SVGTextContentElementHost: SVGGraphicsElementHost {
+    /// Operation.
+    fn get_number_of_chars(&mut self, this: rt::Handle<SVGTextContentElement>) -> rt::HostResult<i32>;
+    /// Operation.
+    fn get_computed_text_length(&mut self, this: rt::Handle<SVGTextContentElement>) -> rt::HostResult<f32>;
+}
+
+/// Interface `SVGTextPositioningElement`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum SVGTextPositioningElement {}
+impl SVGTextPositioningElement {
+    pub const NAME: &'static str = "SVGTextPositioningElement";
+}
+impl rt::Upcast<SVGTextContentElement> for SVGTextPositioningElement {}
+impl rt::Upcast<SVGGraphicsElement> for SVGTextPositioningElement {}
+impl rt::Upcast<SVGElement> for SVGTextPositioningElement {}
+impl rt::Upcast<Element> for SVGTextPositioningElement {}
+impl rt::Upcast<Node> for SVGTextPositioningElement {}
+impl rt::Upcast<EventTarget> for SVGTextPositioningElement {}
+
+/// What the host implements for `SVGTextPositioningElement`.
+#[allow(non_camel_case_types)]
+pub trait SVGTextPositioningElementHost: SVGTextContentElementHost {
+}
+impl<T: SVGTextContentElementHost> SVGTextPositioningElementHost for T {}
+
+/// Interface `SVGTextPathElement`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum SVGTextPathElement {}
+impl SVGTextPathElement {
+    pub const NAME: &'static str = "SVGTextPathElement";
+}
+impl rt::Upcast<SVGTextContentElement> for SVGTextPathElement {}
+impl rt::Upcast<SVGGraphicsElement> for SVGTextPathElement {}
+impl rt::Upcast<SVGElement> for SVGTextPathElement {}
+impl rt::Upcast<Element> for SVGTextPathElement {}
+impl rt::Upcast<Node> for SVGTextPathElement {}
+impl rt::Upcast<EventTarget> for SVGTextPathElement {}
+
+/// What the host implements for `SVGTextPathElement`.
+#[allow(non_camel_case_types)]
+pub trait SVGTextPathElementHost: SVGTextContentElementHost {
+    /// Getter for `href`.
+    fn href(&mut self, this: rt::Handle<SVGTextPathElement>) -> rt::HostResult<rt::Handle<SVGAnimatedString>>;
+}
+
+/// Interface `SVGAElement`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum SVGAElement {}
+impl SVGAElement {
+    pub const NAME: &'static str = "SVGAElement";
+}
+impl rt::Upcast<SVGGraphicsElement> for SVGAElement {}
+impl rt::Upcast<SVGElement> for SVGAElement {}
+impl rt::Upcast<Element> for SVGAElement {}
+impl rt::Upcast<Node> for SVGAElement {}
+impl rt::Upcast<EventTarget> for SVGAElement {}
+
+/// What the host implements for `SVGAElement`.
+#[allow(non_camel_case_types)]
+pub trait SVGAElementHost: SVGGraphicsElementHost {
+    /// Getter for `target`.
+    fn target(&mut self, this: rt::Handle<SVGAElement>) -> rt::HostResult<rt::Handle<SVGAnimatedString>>;
+    /// Getter for `href`.
+    fn href(&mut self, this: rt::Handle<SVGAElement>) -> rt::HostResult<rt::Handle<SVGAnimatedString>>;
+}
+
+/// Interface `SVGSwitchElement`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum SVGSwitchElement {}
+impl SVGSwitchElement {
+    pub const NAME: &'static str = "SVGSwitchElement";
+}
+impl rt::Upcast<SVGGraphicsElement> for SVGSwitchElement {}
+impl rt::Upcast<SVGElement> for SVGSwitchElement {}
+impl rt::Upcast<Element> for SVGSwitchElement {}
+impl rt::Upcast<Node> for SVGSwitchElement {}
+impl rt::Upcast<EventTarget> for SVGSwitchElement {}
+
+/// What the host implements for `SVGSwitchElement`.
+#[allow(non_camel_case_types)]
+pub trait SVGSwitchElementHost: SVGGraphicsElementHost {
+}
+impl<T: SVGGraphicsElementHost> SVGSwitchElementHost for T {}
+
+/// Interface `SVGForeignObjectElement`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum SVGForeignObjectElement {}
+impl SVGForeignObjectElement {
+    pub const NAME: &'static str = "SVGForeignObjectElement";
+}
+impl rt::Upcast<SVGGraphicsElement> for SVGForeignObjectElement {}
+impl rt::Upcast<SVGElement> for SVGForeignObjectElement {}
+impl rt::Upcast<Element> for SVGForeignObjectElement {}
+impl rt::Upcast<Node> for SVGForeignObjectElement {}
+impl rt::Upcast<EventTarget> for SVGForeignObjectElement {}
+
+/// What the host implements for `SVGForeignObjectElement`.
+#[allow(non_camel_case_types)]
+pub trait SVGForeignObjectElementHost: SVGGraphicsElementHost {
+    /// Getter for `x`.
+    fn x(&mut self, this: rt::Handle<SVGForeignObjectElement>) -> rt::HostResult<rt::Handle<SVGAnimatedLength>>;
+    /// Getter for `y`.
+    fn y(&mut self, this: rt::Handle<SVGForeignObjectElement>) -> rt::HostResult<rt::Handle<SVGAnimatedLength>>;
+    /// Getter for `width`.
+    fn width(&mut self, this: rt::Handle<SVGForeignObjectElement>) -> rt::HostResult<rt::Handle<SVGAnimatedLength>>;
+    /// Getter for `height`.
+    fn height(&mut self, this: rt::Handle<SVGForeignObjectElement>) -> rt::HostResult<rt::Handle<SVGAnimatedLength>>;
+}
+
+/// Interface `SVGSymbolElement`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum SVGSymbolElement {}
+impl SVGSymbolElement {
+    pub const NAME: &'static str = "SVGSymbolElement";
+}
+impl rt::Upcast<SVGGraphicsElement> for SVGSymbolElement {}
+impl rt::Upcast<SVGElement> for SVGSymbolElement {}
+impl rt::Upcast<Element> for SVGSymbolElement {}
+impl rt::Upcast<Node> for SVGSymbolElement {}
+impl rt::Upcast<EventTarget> for SVGSymbolElement {}
+
+/// What the host implements for `SVGSymbolElement`.
+#[allow(non_camel_case_types)]
+pub trait SVGSymbolElementHost: SVGGraphicsElementHost {
+    /// Getter for `viewBox`.
+    fn view_box(&mut self, this: rt::Handle<SVGSymbolElement>) -> rt::HostResult<rt::Handle<SVGAnimatedRect>>;
+}
+
+/// Interface `SVGClipPathElement`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum SVGClipPathElement {}
+impl SVGClipPathElement {
+    pub const NAME: &'static str = "SVGClipPathElement";
+}
+impl rt::Upcast<SVGElement> for SVGClipPathElement {}
+impl rt::Upcast<Element> for SVGClipPathElement {}
+impl rt::Upcast<Node> for SVGClipPathElement {}
+impl rt::Upcast<EventTarget> for SVGClipPathElement {}
+
+/// What the host implements for `SVGClipPathElement`.
+#[allow(non_camel_case_types)]
+pub trait SVGClipPathElementHost: SVGElementHost {
+}
+impl<T: SVGElementHost> SVGClipPathElementHost for T {}
+
+/// Interface `SVGMaskElement`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum SVGMaskElement {}
+impl SVGMaskElement {
+    pub const NAME: &'static str = "SVGMaskElement";
+}
+impl rt::Upcast<SVGElement> for SVGMaskElement {}
+impl rt::Upcast<Element> for SVGMaskElement {}
+impl rt::Upcast<Node> for SVGMaskElement {}
+impl rt::Upcast<EventTarget> for SVGMaskElement {}
+
+/// What the host implements for `SVGMaskElement`.
+#[allow(non_camel_case_types)]
+pub trait SVGMaskElementHost: SVGElementHost {
+    /// Getter for `x`.
+    fn x(&mut self, this: rt::Handle<SVGMaskElement>) -> rt::HostResult<rt::Handle<SVGAnimatedLength>>;
+    /// Getter for `y`.
+    fn y(&mut self, this: rt::Handle<SVGMaskElement>) -> rt::HostResult<rt::Handle<SVGAnimatedLength>>;
+    /// Getter for `width`.
+    fn width(&mut self, this: rt::Handle<SVGMaskElement>) -> rt::HostResult<rt::Handle<SVGAnimatedLength>>;
+    /// Getter for `height`.
+    fn height(&mut self, this: rt::Handle<SVGMaskElement>) -> rt::HostResult<rt::Handle<SVGAnimatedLength>>;
+}
+
+/// Interface `SVGPatternElement`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum SVGPatternElement {}
+impl SVGPatternElement {
+    pub const NAME: &'static str = "SVGPatternElement";
+}
+impl rt::Upcast<SVGElement> for SVGPatternElement {}
+impl rt::Upcast<Element> for SVGPatternElement {}
+impl rt::Upcast<Node> for SVGPatternElement {}
+impl rt::Upcast<EventTarget> for SVGPatternElement {}
+
+/// What the host implements for `SVGPatternElement`.
+#[allow(non_camel_case_types)]
+pub trait SVGPatternElementHost: SVGElementHost {
+    /// Getter for `x`.
+    fn x(&mut self, this: rt::Handle<SVGPatternElement>) -> rt::HostResult<rt::Handle<SVGAnimatedLength>>;
+    /// Getter for `y`.
+    fn y(&mut self, this: rt::Handle<SVGPatternElement>) -> rt::HostResult<rt::Handle<SVGAnimatedLength>>;
+    /// Getter for `width`.
+    fn width(&mut self, this: rt::Handle<SVGPatternElement>) -> rt::HostResult<rt::Handle<SVGAnimatedLength>>;
+    /// Getter for `height`.
+    fn height(&mut self, this: rt::Handle<SVGPatternElement>) -> rt::HostResult<rt::Handle<SVGAnimatedLength>>;
+    /// Getter for `href`.
+    fn href(&mut self, this: rt::Handle<SVGPatternElement>) -> rt::HostResult<rt::Handle<SVGAnimatedString>>;
+}
+
+/// Interface `SVGGradientElement`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum SVGGradientElement {}
+impl SVGGradientElement {
+    pub const NAME: &'static str = "SVGGradientElement";
+}
+impl rt::Upcast<SVGElement> for SVGGradientElement {}
+impl rt::Upcast<Element> for SVGGradientElement {}
+impl rt::Upcast<Node> for SVGGradientElement {}
+impl rt::Upcast<EventTarget> for SVGGradientElement {}
+
+/// What the host implements for `SVGGradientElement`.
+#[allow(non_camel_case_types)]
+pub trait SVGGradientElementHost: SVGElementHost {
+    /// Getter for `href`.
+    fn href(&mut self, this: rt::Handle<SVGGradientElement>) -> rt::HostResult<rt::Handle<SVGAnimatedString>>;
+}
+
+/// Interface `SVGLinearGradientElement`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum SVGLinearGradientElement {}
+impl SVGLinearGradientElement {
+    pub const NAME: &'static str = "SVGLinearGradientElement";
+}
+impl rt::Upcast<SVGGradientElement> for SVGLinearGradientElement {}
+impl rt::Upcast<SVGElement> for SVGLinearGradientElement {}
+impl rt::Upcast<Element> for SVGLinearGradientElement {}
+impl rt::Upcast<Node> for SVGLinearGradientElement {}
+impl rt::Upcast<EventTarget> for SVGLinearGradientElement {}
+
+/// What the host implements for `SVGLinearGradientElement`.
+#[allow(non_camel_case_types)]
+pub trait SVGLinearGradientElementHost: SVGGradientElementHost {
+    /// Getter for `x1`.
+    fn x1(&mut self, this: rt::Handle<SVGLinearGradientElement>) -> rt::HostResult<rt::Handle<SVGAnimatedLength>>;
+    /// Getter for `y1`.
+    fn y1(&mut self, this: rt::Handle<SVGLinearGradientElement>) -> rt::HostResult<rt::Handle<SVGAnimatedLength>>;
+    /// Getter for `x2`.
+    fn x2(&mut self, this: rt::Handle<SVGLinearGradientElement>) -> rt::HostResult<rt::Handle<SVGAnimatedLength>>;
+    /// Getter for `y2`.
+    fn y2(&mut self, this: rt::Handle<SVGLinearGradientElement>) -> rt::HostResult<rt::Handle<SVGAnimatedLength>>;
+}
+
+/// Interface `SVGRadialGradientElement`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum SVGRadialGradientElement {}
+impl SVGRadialGradientElement {
+    pub const NAME: &'static str = "SVGRadialGradientElement";
+}
+impl rt::Upcast<SVGGradientElement> for SVGRadialGradientElement {}
+impl rt::Upcast<SVGElement> for SVGRadialGradientElement {}
+impl rt::Upcast<Element> for SVGRadialGradientElement {}
+impl rt::Upcast<Node> for SVGRadialGradientElement {}
+impl rt::Upcast<EventTarget> for SVGRadialGradientElement {}
+
+/// What the host implements for `SVGRadialGradientElement`.
+#[allow(non_camel_case_types)]
+pub trait SVGRadialGradientElementHost: SVGGradientElementHost {
+    /// Getter for `cx`.
+    fn cx(&mut self, this: rt::Handle<SVGRadialGradientElement>) -> rt::HostResult<rt::Handle<SVGAnimatedLength>>;
+    /// Getter for `cy`.
+    fn cy(&mut self, this: rt::Handle<SVGRadialGradientElement>) -> rt::HostResult<rt::Handle<SVGAnimatedLength>>;
+    /// Getter for `r`.
+    fn r(&mut self, this: rt::Handle<SVGRadialGradientElement>) -> rt::HostResult<rt::Handle<SVGAnimatedLength>>;
+    /// Getter for `fx`.
+    fn fx(&mut self, this: rt::Handle<SVGRadialGradientElement>) -> rt::HostResult<rt::Handle<SVGAnimatedLength>>;
+    /// Getter for `fy`.
+    fn fy(&mut self, this: rt::Handle<SVGRadialGradientElement>) -> rt::HostResult<rt::Handle<SVGAnimatedLength>>;
+    /// Getter for `fr`.
+    fn fr(&mut self, this: rt::Handle<SVGRadialGradientElement>) -> rt::HostResult<rt::Handle<SVGAnimatedLength>>;
+}
+
+/// Interface `SVGStopElement`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum SVGStopElement {}
+impl SVGStopElement {
+    pub const NAME: &'static str = "SVGStopElement";
+}
+impl rt::Upcast<SVGElement> for SVGStopElement {}
+impl rt::Upcast<Element> for SVGStopElement {}
+impl rt::Upcast<Node> for SVGStopElement {}
+impl rt::Upcast<EventTarget> for SVGStopElement {}
+
+/// What the host implements for `SVGStopElement`.
+#[allow(non_camel_case_types)]
+pub trait SVGStopElementHost: SVGElementHost {
+}
+impl<T: SVGElementHost> SVGStopElementHost for T {}
+
+/// Interface `SVGMarkerElement`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum SVGMarkerElement {}
+impl SVGMarkerElement {
+    pub const NAME: &'static str = "SVGMarkerElement";
+}
+impl rt::Upcast<SVGElement> for SVGMarkerElement {}
+impl rt::Upcast<Element> for SVGMarkerElement {}
+impl rt::Upcast<Node> for SVGMarkerElement {}
+impl rt::Upcast<EventTarget> for SVGMarkerElement {}
+
+/// What the host implements for `SVGMarkerElement`.
+#[allow(non_camel_case_types)]
+pub trait SVGMarkerElementHost: SVGElementHost {
+}
+impl<T: SVGElementHost> SVGMarkerElementHost for T {}
+
+/// Interface `SVGTitleElement`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum SVGTitleElement {}
+impl SVGTitleElement {
+    pub const NAME: &'static str = "SVGTitleElement";
+}
+impl rt::Upcast<SVGElement> for SVGTitleElement {}
+impl rt::Upcast<Element> for SVGTitleElement {}
+impl rt::Upcast<Node> for SVGTitleElement {}
+impl rt::Upcast<EventTarget> for SVGTitleElement {}
+
+/// What the host implements for `SVGTitleElement`.
+#[allow(non_camel_case_types)]
+pub trait SVGTitleElementHost: SVGElementHost {
+}
+impl<T: SVGElementHost> SVGTitleElementHost for T {}
+
+/// Interface `SVGDescElement`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum SVGDescElement {}
+impl SVGDescElement {
+    pub const NAME: &'static str = "SVGDescElement";
+}
+impl rt::Upcast<SVGElement> for SVGDescElement {}
+impl rt::Upcast<Element> for SVGDescElement {}
+impl rt::Upcast<Node> for SVGDescElement {}
+impl rt::Upcast<EventTarget> for SVGDescElement {}
+
+/// What the host implements for `SVGDescElement`.
+#[allow(non_camel_case_types)]
+pub trait SVGDescElementHost: SVGElementHost {
+}
+impl<T: SVGElementHost> SVGDescElementHost for T {}
+
+/// Interface `SVGMetadataElement`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum SVGMetadataElement {}
+impl SVGMetadataElement {
+    pub const NAME: &'static str = "SVGMetadataElement";
+}
+impl rt::Upcast<SVGElement> for SVGMetadataElement {}
+impl rt::Upcast<Element> for SVGMetadataElement {}
+impl rt::Upcast<Node> for SVGMetadataElement {}
+impl rt::Upcast<EventTarget> for SVGMetadataElement {}
+
+/// What the host implements for `SVGMetadataElement`.
+#[allow(non_camel_case_types)]
+pub trait SVGMetadataElementHost: SVGElementHost {
+}
+impl<T: SVGElementHost> SVGMetadataElementHost for T {}
+
+/// Interface `SVGStyleElement`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum SVGStyleElement {}
+impl SVGStyleElement {
+    pub const NAME: &'static str = "SVGStyleElement";
+}
+impl rt::Upcast<SVGElement> for SVGStyleElement {}
+impl rt::Upcast<Element> for SVGStyleElement {}
+impl rt::Upcast<Node> for SVGStyleElement {}
+impl rt::Upcast<EventTarget> for SVGStyleElement {}
+
+/// What the host implements for `SVGStyleElement`.
+#[allow(non_camel_case_types)]
+pub trait SVGStyleElementHost: SVGElementHost {
+}
+impl<T: SVGElementHost> SVGStyleElementHost for T {}
+
+/// Interface `SVGScriptElement`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum SVGScriptElement {}
+impl SVGScriptElement {
+    pub const NAME: &'static str = "SVGScriptElement";
+}
+impl rt::Upcast<SVGElement> for SVGScriptElement {}
+impl rt::Upcast<Element> for SVGScriptElement {}
+impl rt::Upcast<Node> for SVGScriptElement {}
+impl rt::Upcast<EventTarget> for SVGScriptElement {}
+
+/// What the host implements for `SVGScriptElement`.
+#[allow(non_camel_case_types)]
+pub trait SVGScriptElementHost: SVGElementHost {
+}
+impl<T: SVGElementHost> SVGScriptElementHost for T {}
+
+/// Interface `SVGAnimatedString`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum SVGAnimatedString {}
+impl SVGAnimatedString {
+    pub const NAME: &'static str = "SVGAnimatedString";
+}
+
+/// What the host implements for `SVGAnimatedString`.
+#[allow(non_camel_case_types)]
+pub trait SVGAnimatedStringHost {
+    /// Getter for `baseVal`.
+    fn base_val(&mut self, this: rt::Handle<SVGAnimatedString>) -> rt::HostResult<DOMString>;
+    /// Setter for `baseVal`.
+    fn set_base_val(&mut self, this: rt::Handle<SVGAnimatedString>, value: DOMString) -> rt::HostResult<()>;
+    /// Getter for `animVal`.
+    fn anim_val(&mut self, this: rt::Handle<SVGAnimatedString>) -> rt::HostResult<DOMString>;
+}
+
+/// Interface `SVGAnimatedNumber`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum SVGAnimatedNumber {}
+impl SVGAnimatedNumber {
+    pub const NAME: &'static str = "SVGAnimatedNumber";
+}
+
+/// What the host implements for `SVGAnimatedNumber`.
+#[allow(non_camel_case_types)]
+pub trait SVGAnimatedNumberHost {
+    /// Getter for `baseVal`.
+    fn base_val(&mut self, this: rt::Handle<SVGAnimatedNumber>) -> rt::HostResult<f32>;
+    /// Setter for `baseVal`.
+    fn set_base_val(&mut self, this: rt::Handle<SVGAnimatedNumber>, value: f32) -> rt::HostResult<()>;
+    /// Getter for `animVal`.
+    fn anim_val(&mut self, this: rt::Handle<SVGAnimatedNumber>) -> rt::HostResult<f32>;
+}
+
+/// Interface `SVGAnimatedLength`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum SVGAnimatedLength {}
+impl SVGAnimatedLength {
+    pub const NAME: &'static str = "SVGAnimatedLength";
+}
+
+/// What the host implements for `SVGAnimatedLength`.
+#[allow(non_camel_case_types)]
+pub trait SVGAnimatedLengthHost {
+    /// Getter for `baseVal`.
+    fn base_val(&mut self, this: rt::Handle<SVGAnimatedLength>) -> rt::HostResult<rt::Handle<SVGLength>>;
+    /// Getter for `animVal`.
+    fn anim_val(&mut self, this: rt::Handle<SVGAnimatedLength>) -> rt::HostResult<rt::Handle<SVGLength>>;
+}
+
+/// Interface `SVGAnimatedRect`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum SVGAnimatedRect {}
+impl SVGAnimatedRect {
+    pub const NAME: &'static str = "SVGAnimatedRect";
+}
+
+/// What the host implements for `SVGAnimatedRect`.
+#[allow(non_camel_case_types)]
+pub trait SVGAnimatedRectHost {
+    /// Getter for `baseVal`.
+    fn base_val(&mut self, this: rt::Handle<SVGAnimatedRect>) -> rt::HostResult<::std::option::Option<rt::Handle<DOMRect>>>;
+    /// Getter for `animVal`.
+    fn anim_val(&mut self, this: rt::Handle<SVGAnimatedRect>) -> rt::HostResult<::std::option::Option<rt::Handle<DOMRectReadOnly>>>;
+}
+
+/// Interface `SVGAnimatedTransformList`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum SVGAnimatedTransformList {}
+impl SVGAnimatedTransformList {
+    pub const NAME: &'static str = "SVGAnimatedTransformList";
+}
+
+/// What the host implements for `SVGAnimatedTransformList`.
+#[allow(non_camel_case_types)]
+pub trait SVGAnimatedTransformListHost {
+    /// Getter for `baseVal`.
+    fn base_val(&mut self, this: rt::Handle<SVGAnimatedTransformList>) -> rt::HostResult<rt::Handle<SVGTransformList>>;
+    /// Getter for `animVal`.
+    fn anim_val(&mut self, this: rt::Handle<SVGAnimatedTransformList>) -> rt::HostResult<rt::Handle<SVGTransformList>>;
+}
+
+/// Interface `SVGNumber`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum SVGNumber {}
+impl SVGNumber {
+    pub const NAME: &'static str = "SVGNumber";
+}
+
+/// What the host implements for `SVGNumber`.
+#[allow(non_camel_case_types)]
+pub trait SVGNumberHost {
+    /// Getter for `value`.
+    fn value(&mut self, this: rt::Handle<SVGNumber>) -> rt::HostResult<f32>;
+    /// Setter for `value`.
+    fn set_value(&mut self, this: rt::Handle<SVGNumber>, value: f32) -> rt::HostResult<()>;
+}
+
+/// Interface `SVGLength`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum SVGLength {}
+impl SVGLength {
+    pub const NAME: &'static str = "SVGLength";
+    pub const SVG_LENGTHTYPE_UNKNOWN: u16 = 0;
+    pub const SVG_LENGTHTYPE_NUMBER: u16 = 1;
+    pub const SVG_LENGTHTYPE_PERCENTAGE: u16 = 2;
+    pub const SVG_LENGTHTYPE_EMS: u16 = 3;
+    pub const SVG_LENGTHTYPE_EXS: u16 = 4;
+    pub const SVG_LENGTHTYPE_PX: u16 = 5;
+    pub const SVG_LENGTHTYPE_CM: u16 = 6;
+    pub const SVG_LENGTHTYPE_MM: u16 = 7;
+    pub const SVG_LENGTHTYPE_IN: u16 = 8;
+    pub const SVG_LENGTHTYPE_PT: u16 = 9;
+    pub const SVG_LENGTHTYPE_PC: u16 = 10;
+}
+
+/// What the host implements for `SVGLength`.
+#[allow(non_camel_case_types)]
+pub trait SVGLengthHost {
+    /// Getter for `unitType`.
+    fn unit_type(&mut self, this: rt::Handle<SVGLength>) -> rt::HostResult<u16>;
+    /// Getter for `value`.
+    fn value(&mut self, this: rt::Handle<SVGLength>) -> rt::HostResult<f32>;
+    /// Setter for `value`.
+    fn set_value(&mut self, this: rt::Handle<SVGLength>, value: f32) -> rt::HostResult<()>;
+    /// Getter for `valueInSpecifiedUnits`.
+    fn value_in_specified_units(&mut self, this: rt::Handle<SVGLength>) -> rt::HostResult<f32>;
+    /// Setter for `valueInSpecifiedUnits`.
+    fn set_value_in_specified_units(&mut self, this: rt::Handle<SVGLength>, value: f32) -> rt::HostResult<()>;
+    /// Getter for `valueAsString`.
+    fn value_as_string(&mut self, this: rt::Handle<SVGLength>) -> rt::HostResult<DOMString>;
+    /// Setter for `valueAsString`.
+    fn set_value_as_string(&mut self, this: rt::Handle<SVGLength>, value: DOMString) -> rt::HostResult<()>;
+    /// Operation.
+    fn new_value_specified_units(&mut self, this: rt::Handle<SVGLength>, unit_type: u16, value_in_specified_units: f32) -> rt::HostResult<()>;
+    /// Operation.
+    fn convert_to_specified_units(&mut self, this: rt::Handle<SVGLength>, unit_type: u16) -> rt::HostResult<()>;
+}
+
+/// Interface `SVGPointList`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum SVGPointList {}
+impl SVGPointList {
+    pub const NAME: &'static str = "SVGPointList";
+}
+
+/// What the host implements for `SVGPointList`.
+#[allow(non_camel_case_types)]
+pub trait SVGPointListHost {
+    /// Getter for `length`.
+    fn length(&mut self, this: rt::Handle<SVGPointList>) -> rt::HostResult<u32>;
+    /// Getter for `numberOfItems`.
+    fn number_of_items(&mut self, this: rt::Handle<SVGPointList>) -> rt::HostResult<u32>;
+    /// Operation.
+    fn clear(&mut self, this: rt::Handle<SVGPointList>) -> rt::HostResult<()>;
+    /// Operation.
+    fn initialize(&mut self, this: rt::Handle<SVGPointList>, new_item: rt::Handle<DOMPoint>) -> rt::HostResult<rt::Handle<DOMPoint>>;
+    /// Special operation: getter.
+    fn get_item(&mut self, this: rt::Handle<SVGPointList>, index: u32) -> rt::HostResult<rt::Handle<DOMPoint>>;
+    /// Operation.
+    fn insert_item_before(&mut self, this: rt::Handle<SVGPointList>, new_item: rt::Handle<DOMPoint>, index: u32) -> rt::HostResult<rt::Handle<DOMPoint>>;
+    /// Operation.
+    fn replace_item(&mut self, this: rt::Handle<SVGPointList>, new_item: rt::Handle<DOMPoint>, index: u32) -> rt::HostResult<rt::Handle<DOMPoint>>;
+    /// Operation.
+    fn remove_item(&mut self, this: rt::Handle<SVGPointList>, index: u32) -> rt::HostResult<rt::Handle<DOMPoint>>;
+    /// Operation.
+    fn append_item(&mut self, this: rt::Handle<SVGPointList>, new_item: rt::Handle<DOMPoint>) -> rt::HostResult<rt::Handle<DOMPoint>>;
+}
+
+/// Interface `SVGTransform`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum SVGTransform {}
+impl SVGTransform {
+    pub const NAME: &'static str = "SVGTransform";
+    pub const SVG_TRANSFORM_UNKNOWN: u16 = 0;
+    pub const SVG_TRANSFORM_MATRIX: u16 = 1;
+    pub const SVG_TRANSFORM_TRANSLATE: u16 = 2;
+    pub const SVG_TRANSFORM_SCALE: u16 = 3;
+    pub const SVG_TRANSFORM_ROTATE: u16 = 4;
+    pub const SVG_TRANSFORM_SKEWX: u16 = 5;
+    pub const SVG_TRANSFORM_SKEWY: u16 = 6;
+}
+
+/// What the host implements for `SVGTransform`.
+#[allow(non_camel_case_types)]
+pub trait SVGTransformHost {
+    /// Getter for `type`.
+    fn r#type(&mut self, this: rt::Handle<SVGTransform>) -> rt::HostResult<u16>;
+    /// Getter for `matrix`.
+    fn matrix(&mut self, this: rt::Handle<SVGTransform>) -> rt::HostResult<rt::Handle<DOMMatrix>>;
+    /// Getter for `angle`.
+    fn angle(&mut self, this: rt::Handle<SVGTransform>) -> rt::HostResult<f32>;
+    /// Operation.
+    fn set_matrix(&mut self, this: rt::Handle<SVGTransform>, matrix: rt::Handle<DOMMatrixReadOnly>) -> rt::HostResult<()>;
+    /// Operation.
+    fn set_translate(&mut self, this: rt::Handle<SVGTransform>, tx: f32, ty: f32) -> rt::HostResult<()>;
+    /// Operation.
+    fn set_scale(&mut self, this: rt::Handle<SVGTransform>, sx: f32, sy: f32) -> rt::HostResult<()>;
+    /// Operation.
+    fn set_rotate(&mut self, this: rt::Handle<SVGTransform>, angle: f32, cx: f32, cy: f32) -> rt::HostResult<()>;
+    /// Operation.
+    fn set_skew_x(&mut self, this: rt::Handle<SVGTransform>, angle: f32) -> rt::HostResult<()>;
+    /// Operation.
+    fn set_skew_y(&mut self, this: rt::Handle<SVGTransform>, angle: f32) -> rt::HostResult<()>;
+}
+
+/// Interface `SVGTransformList`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum SVGTransformList {}
+impl SVGTransformList {
+    pub const NAME: &'static str = "SVGTransformList";
+}
+
+/// What the host implements for `SVGTransformList`.
+#[allow(non_camel_case_types)]
+pub trait SVGTransformListHost {
+    /// Getter for `length`.
+    fn length(&mut self, this: rt::Handle<SVGTransformList>) -> rt::HostResult<u32>;
+    /// Getter for `numberOfItems`.
+    fn number_of_items(&mut self, this: rt::Handle<SVGTransformList>) -> rt::HostResult<u32>;
+    /// Operation.
+    fn clear(&mut self, this: rt::Handle<SVGTransformList>) -> rt::HostResult<()>;
+    /// Operation.
+    fn initialize(&mut self, this: rt::Handle<SVGTransformList>, new_item: rt::Handle<SVGTransform>) -> rt::HostResult<rt::Handle<SVGTransform>>;
+    /// Special operation: getter.
+    fn get_item(&mut self, this: rt::Handle<SVGTransformList>, index: u32) -> rt::HostResult<rt::Handle<SVGTransform>>;
+    /// Operation.
+    fn insert_item_before(&mut self, this: rt::Handle<SVGTransformList>, new_item: rt::Handle<SVGTransform>, index: u32) -> rt::HostResult<rt::Handle<SVGTransform>>;
+    /// Operation.
+    fn replace_item(&mut self, this: rt::Handle<SVGTransformList>, new_item: rt::Handle<SVGTransform>, index: u32) -> rt::HostResult<rt::Handle<SVGTransform>>;
+    /// Operation.
+    fn remove_item(&mut self, this: rt::Handle<SVGTransformList>, index: u32) -> rt::HostResult<rt::Handle<SVGTransform>>;
+    /// Operation.
+    fn append_item(&mut self, this: rt::Handle<SVGTransformList>, new_item: rt::Handle<SVGTransform>) -> rt::HostResult<rt::Handle<SVGTransform>>;
+    /// Operation.
+    fn create_svg_transform_from_matrix(&mut self, this: rt::Handle<SVGTransformList>, matrix: rt::Handle<DOMMatrixReadOnly>) -> rt::HostResult<rt::Handle<SVGTransform>>;
+    /// Operation.
+    fn consolidate(&mut self, this: rt::Handle<SVGTransformList>) -> rt::HostResult<::std::option::Option<rt::Handle<SVGTransform>>>;
+}
+
 /// Interface `PointerEvent`, exposed in Window.
 #[allow(non_camel_case_types)]
 pub enum PointerEvent {}
@@ -9789,8 +10530,13 @@ impl rt::Upcast<Event> for WheelEvent {}
 /// What the host implements for `WheelEvent`.
 #[allow(non_camel_case_types)]
 pub trait WheelEventHost: MouseEventHost {
+    /// Getter for `wheelDelta`.
+    fn wheel_delta(&mut self, this: rt::Handle<WheelEvent>) -> rt::HostResult<i32>;
+    /// Getter for `wheelDeltaX`.
+    fn wheel_delta_x(&mut self, this: rt::Handle<WheelEvent>) -> rt::HostResult<i32>;
+    /// Getter for `wheelDeltaY`.
+    fn wheel_delta_y(&mut self, this: rt::Handle<WheelEvent>) -> rt::HostResult<i32>;
 }
-impl<T: MouseEventHost> WheelEventHost for T {}
 
 /// Interface `ResizeObserver`, exposed in Window.
 #[allow(non_camel_case_types)]

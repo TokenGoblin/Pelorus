@@ -1670,6 +1670,16 @@ pub static INTERFACES: &[Interface] = &[
     Interface { name: "ResizeObserverEntry", chain: &["ResizeObserverEntry"] },
     Interface { name: "ResizeObserverSize", chain: &["ResizeObserverSize"] },
     Interface { name: "Response", chain: &["Response"] },
+    Interface { name: "SVGAnimatedLength", chain: &["SVGAnimatedLength"] },
+    Interface { name: "SVGAnimatedNumber", chain: &["SVGAnimatedNumber"] },
+    Interface { name: "SVGAnimatedRect", chain: &["SVGAnimatedRect"] },
+    Interface { name: "SVGAnimatedString", chain: &["SVGAnimatedString"] },
+    Interface { name: "SVGAnimatedTransformList", chain: &["SVGAnimatedTransformList"] },
+    Interface { name: "SVGLength", chain: &["SVGLength"] },
+    Interface { name: "SVGNumber", chain: &["SVGNumber"] },
+    Interface { name: "SVGPointList", chain: &["SVGPointList"] },
+    Interface { name: "SVGTransform", chain: &["SVGTransform"] },
+    Interface { name: "SVGTransformList", chain: &["SVGTransformList"] },
     Interface { name: "Screen", chain: &["Screen"] },
     Interface { name: "Selection", chain: &["Selection"] },
     Interface { name: "Storage", chain: &["Storage"] },
@@ -1848,16 +1858,32 @@ pub static INTERFACES: &[Interface] = &[
     Interface { name: "HTMLTitleElement", chain: &["HTMLTitleElement", "HTMLElement", "Element", "Node", "EventTarget"] },
     Interface { name: "HTMLUListElement", chain: &["HTMLUListElement", "HTMLElement", "Element", "Node", "EventTarget"] },
     Interface { name: "HTMLUnknownElement", chain: &["HTMLUnknownElement", "HTMLElement", "Element", "Node", "EventTarget"] },
+    Interface { name: "SVGClipPathElement", chain: &["SVGClipPathElement", "SVGElement", "Element", "Node", "EventTarget"] },
+    Interface { name: "SVGDescElement", chain: &["SVGDescElement", "SVGElement", "Element", "Node", "EventTarget"] },
+    Interface { name: "SVGGradientElement", chain: &["SVGGradientElement", "SVGElement", "Element", "Node", "EventTarget"] },
     Interface { name: "SVGGraphicsElement", chain: &["SVGGraphicsElement", "SVGElement", "Element", "Node", "EventTarget"] },
+    Interface { name: "SVGMarkerElement", chain: &["SVGMarkerElement", "SVGElement", "Element", "Node", "EventTarget"] },
+    Interface { name: "SVGMaskElement", chain: &["SVGMaskElement", "SVGElement", "Element", "Node", "EventTarget"] },
+    Interface { name: "SVGMetadataElement", chain: &["SVGMetadataElement", "SVGElement", "Element", "Node", "EventTarget"] },
+    Interface { name: "SVGPatternElement", chain: &["SVGPatternElement", "SVGElement", "Element", "Node", "EventTarget"] },
+    Interface { name: "SVGScriptElement", chain: &["SVGScriptElement", "SVGElement", "Element", "Node", "EventTarget"] },
+    Interface { name: "SVGStopElement", chain: &["SVGStopElement", "SVGElement", "Element", "Node", "EventTarget"] },
+    Interface { name: "SVGStyleElement", chain: &["SVGStyleElement", "SVGElement", "Element", "Node", "EventTarget"] },
+    Interface { name: "SVGTitleElement", chain: &["SVGTitleElement", "SVGElement", "Element", "Node", "EventTarget"] },
     Interface { name: "HTMLAudioElement", chain: &["HTMLAudioElement", "HTMLMediaElement", "HTMLElement", "Element", "Node", "EventTarget"] },
     Interface { name: "HTMLVideoElement", chain: &["HTMLVideoElement", "HTMLMediaElement", "HTMLElement", "Element", "Node", "EventTarget"] },
+    Interface { name: "SVGAElement", chain: &["SVGAElement", "SVGGraphicsElement", "SVGElement", "Element", "Node", "EventTarget"] },
     Interface { name: "SVGDefsElement", chain: &["SVGDefsElement", "SVGGraphicsElement", "SVGElement", "Element", "Node", "EventTarget"] },
+    Interface { name: "SVGForeignObjectElement", chain: &["SVGForeignObjectElement", "SVGGraphicsElement", "SVGElement", "Element", "Node", "EventTarget"] },
     Interface { name: "SVGGElement", chain: &["SVGGElement", "SVGGraphicsElement", "SVGElement", "Element", "Node", "EventTarget"] },
     Interface { name: "SVGGeometryElement", chain: &["SVGGeometryElement", "SVGGraphicsElement", "SVGElement", "Element", "Node", "EventTarget"] },
     Interface { name: "SVGImageElement", chain: &["SVGImageElement", "SVGGraphicsElement", "SVGElement", "Element", "Node", "EventTarget"] },
+    Interface { name: "SVGLinearGradientElement", chain: &["SVGLinearGradientElement", "SVGGradientElement", "SVGElement", "Element", "Node", "EventTarget"] },
+    Interface { name: "SVGRadialGradientElement", chain: &["SVGRadialGradientElement", "SVGGradientElement", "SVGElement", "Element", "Node", "EventTarget"] },
     Interface { name: "SVGSVGElement", chain: &["SVGSVGElement", "SVGGraphicsElement", "SVGElement", "Element", "Node", "EventTarget"] },
-    Interface { name: "SVGTSpanElement", chain: &["SVGTSpanElement", "SVGGraphicsElement", "SVGElement", "Element", "Node", "EventTarget"] },
-    Interface { name: "SVGTextElement", chain: &["SVGTextElement", "SVGGraphicsElement", "SVGElement", "Element", "Node", "EventTarget"] },
+    Interface { name: "SVGSwitchElement", chain: &["SVGSwitchElement", "SVGGraphicsElement", "SVGElement", "Element", "Node", "EventTarget"] },
+    Interface { name: "SVGSymbolElement", chain: &["SVGSymbolElement", "SVGGraphicsElement", "SVGElement", "Element", "Node", "EventTarget"] },
+    Interface { name: "SVGTextContentElement", chain: &["SVGTextContentElement", "SVGGraphicsElement", "SVGElement", "Element", "Node", "EventTarget"] },
     Interface { name: "SVGUseElement", chain: &["SVGUseElement", "SVGGraphicsElement", "SVGElement", "Element", "Node", "EventTarget"] },
     Interface { name: "SVGCircleElement", chain: &["SVGCircleElement", "SVGGeometryElement", "SVGGraphicsElement", "SVGElement", "Element", "Node", "EventTarget"] },
     Interface { name: "SVGEllipseElement", chain: &["SVGEllipseElement", "SVGGeometryElement", "SVGGraphicsElement", "SVGElement", "Element", "Node", "EventTarget"] },
@@ -1866,6 +1892,10 @@ pub static INTERFACES: &[Interface] = &[
     Interface { name: "SVGPolygonElement", chain: &["SVGPolygonElement", "SVGGeometryElement", "SVGGraphicsElement", "SVGElement", "Element", "Node", "EventTarget"] },
     Interface { name: "SVGPolylineElement", chain: &["SVGPolylineElement", "SVGGeometryElement", "SVGGraphicsElement", "SVGElement", "Element", "Node", "EventTarget"] },
     Interface { name: "SVGRectElement", chain: &["SVGRectElement", "SVGGeometryElement", "SVGGraphicsElement", "SVGElement", "Element", "Node", "EventTarget"] },
+    Interface { name: "SVGTextPathElement", chain: &["SVGTextPathElement", "SVGTextContentElement", "SVGGraphicsElement", "SVGElement", "Element", "Node", "EventTarget"] },
+    Interface { name: "SVGTextPositioningElement", chain: &["SVGTextPositioningElement", "SVGTextContentElement", "SVGGraphicsElement", "SVGElement", "Element", "Node", "EventTarget"] },
+    Interface { name: "SVGTSpanElement", chain: &["SVGTSpanElement", "SVGTextPositioningElement", "SVGTextContentElement", "SVGGraphicsElement", "SVGElement", "Element", "Node", "EventTarget"] },
+    Interface { name: "SVGTextElement", chain: &["SVGTextElement", "SVGTextPositioningElement", "SVGTextContentElement", "SVGGraphicsElement", "SVGElement", "Element", "Node", "EventTarget"] },
     Interface { name: "Audio", chain: &["Audio"] },
     Interface { name: "Image", chain: &["Image"] },
     Interface { name: "Option", chain: &["Option"] },
@@ -1877,7 +1907,7 @@ pub static UNSUPPORTED: &[&str] = &[
 
 /// Everything the glue needs from the embedder: all the host traits, what
 /// runs script, and the questions a handle cannot answer for itself.
-pub trait ScriptHost: AbortControllerHost + AbstractRangeHost + AnimationEffectHost + AnimationTimelineHost + BarPropHost + BlobHost + ByteLengthQueuingStrategyHost + CSSHost + CSSRuleHost + CSSRuleListHost + CSSStyleDeclarationHost + CanvasGradientHost + CanvasPatternHost + CanvasRenderingContext2DHost + CountQueuingStrategyHost + CryptoHost + CryptoKeyHost + CustomElementRegistryHost + CustomStateSetHost + DOMImplementationHost + DOMMatrixReadOnlyHost + DOMParserHost + DOMPointReadOnlyHost + DOMRectListHost + DOMRectReadOnlyHost + DOMStringMapHost + DOMTokenListHost + DataTransferHost + DataTransferItemHost + DataTransferItemListHost + ElementInternalsHost + EventHost + EventTargetHost + FileListHost + FontFaceHost + FormDataHost + FramedLocationHost + FramedWindowHost + HTMLCollectionHost + HeadersHost + HistoryHost + IdleDeadlineHost + ImageDataHost + IntersectionObserverHost + IntersectionObserverEntryHost + LocationHost + MediaErrorHost + MediaListHost + MessageChannelHost + MimeTypeHost + MimeTypeArrayHost + MutationObserverHost + MutationRecordHost + NamedNodeMapHost + NavigatorHost + NodeIteratorHost + NodeListHost + Path2DHost + PerformanceEntryHost + PerformanceNavigationHost + PerformanceObserverHost + PerformanceObserverEntryListHost + PerformanceTimingHost + PluginHost + PluginArrayHost + ReadableByteStreamControllerHost + ReadableStreamHost + ReadableStreamDefaultControllerHost + ReadableStreamDefaultReaderHost + RequestHost + ResizeObserverHost + ResizeObserverEntryHost + ResizeObserverSizeHost + ResponseHost + ScreenHost + SelectionHost + StorageHost + StyleSheetHost + StyleSheetListHost + SubtleCryptoHost + TextDecoderHost + TextDecoderStreamHost + TextEncoderHost + TextEncoderStreamHost + TextMetricsHost + TimeRangesHost + TransformStreamHost + TransformStreamDefaultControllerHost + TreeWalkerHost + URLHost + URLSearchParamsHost + ValidityStateHost + WritableStreamHost + WritableStreamDefaultControllerHost + WritableStreamDefaultWriterHost + XMLSerializerHost + XPathEvaluatorHost + XPathExpressionHost + XPathResultHost + ConsoleHost + AbortSignalHost + AnimationHost + AnimationEventHost + AnimationPlaybackEventHost + BeforeUnloadEventHost + BroadcastChannelHost + CSSFontFaceRuleHost + CSSGroupingRuleHost + CSSImportRuleHost + CSSKeyframeRuleHost + CSSKeyframesRuleHost + CSSNamespaceRuleHost + CSSNestedDeclarationsHost + CSSStyleSheetHost + ClipboardEventHost + CloseEventHost + CommandEventHost + CustomEventHost + DOMMatrixHost + DOMPointHost + DOMRectHost + DocumentTimelineHost + ErrorEventHost + EventSourceHost + FileHost + FileReaderHost + FontFaceSetHost + HTMLFormControlsCollectionHost + HTMLOptionsCollectionHost + HashChangeEventHost + KeyframeEffectHost + MediaQueryListHost + MediaQueryListEventHost + MessageEventHost + MessagePortHost + NodeHost + NodeRangeHost + PageTransitionEventHost + PerformanceHost + PerformanceMarkHost + PerformanceMeasureHost + PerformanceNavigationTimingHost + PopStateEventHost + ProgressEventHost + PromiseRejectionEventHost + RadioNodeListHost + StorageEventHost + SubmitEventHost + TextTrackHost + ToggleEventHost + TransitionEventHost + UIEventHost + VisualViewportHost + WebSocketHost + WindowHost + XMLHttpRequestEventTargetHost + AttrHost + CSSConditionRuleHost + CSSLayerBlockRuleHost + CSSStartingStyleRuleHost + CSSStyleRuleHost + CharacterDataHost + CompositionEventHost + DocumentHost + DocumentFragmentHost + DocumentTypeHost + ElementHost + FocusEventHost + InputEventHost + KeyboardEventHost + MouseEventHost + RangeHost + XMLHttpRequestHost + XMLHttpRequestUploadHost + CSSContainerRuleHost + CSSMediaRuleHost + CSSSupportsRuleHost + CommentHost + HTMLElementHost + MathMLElementHost + PointerEventHost + ProcessingInstructionHost + SVGElementHost + ShadowRootHost + TextHost + WheelEventHost + XMLDocumentHost + CDATASectionHost + HTMLAnchorElementHost + HTMLAreaElementHost + HTMLBRElementHost + HTMLBaseElementHost + HTMLBodyElementHost + HTMLButtonElementHost + HTMLCanvasElementHost + HTMLDListElementHost + HTMLDataElementHost + HTMLDataListElementHost + HTMLDetailsElementHost + HTMLDialogElementHost + HTMLDirectoryElementHost + HTMLDivElementHost + HTMLEmbedElementHost + HTMLFieldSetElementHost + HTMLFontElementHost + HTMLFormElementHost + HTMLHRElementHost + HTMLHeadElementHost + HTMLHeadingElementHost + HTMLHtmlElementHost + HTMLIFrameElementHost + HTMLImageElementHost + HTMLInputElementHost + HTMLLIElementHost + HTMLLabelElementHost + HTMLLegendElementHost + HTMLLinkElementHost + HTMLMapElementHost + HTMLMediaElementHost + HTMLMenuElementHost + HTMLMetaElementHost + HTMLMeterElementHost + HTMLModElementHost + HTMLOListElementHost + HTMLObjectElementHost + HTMLOptGroupElementHost + HTMLOptionElementHost + HTMLOutputElementHost + HTMLParagraphElementHost + HTMLParamElementHost + HTMLPictureElementHost + HTMLPreElementHost + HTMLProgressElementHost + HTMLQuoteElementHost + HTMLScriptElementHost + HTMLSelectElementHost + HTMLSlotElementHost + HTMLSourceElementHost + HTMLSpanElementHost + HTMLStyleElementHost + HTMLTableCaptionElementHost + HTMLTableCellElementHost + HTMLTableColElementHost + HTMLTableElementHost + HTMLTableRowElementHost + HTMLTableSectionElementHost + HTMLTemplateElementHost + HTMLTextAreaElementHost + HTMLTimeElementHost + HTMLTitleElementHost + HTMLUListElementHost + HTMLUnknownElementHost + SVGGraphicsElementHost + HTMLAudioElementHost + HTMLVideoElementHost + SVGDefsElementHost + SVGGElementHost + SVGGeometryElementHost + SVGImageElementHost + SVGSVGElementHost + SVGTSpanElementHost + SVGTextElementHost + SVGUseElementHost + SVGCircleElementHost + SVGEllipseElementHost + SVGLineElementHost + SVGPathElementHost + SVGPolygonElementHost + SVGPolylineElementHost + SVGRectElementHost + AudioHost + ImageHost + OptionHost + Sized + 'static {
+pub trait ScriptHost: AbortControllerHost + AbstractRangeHost + AnimationEffectHost + AnimationTimelineHost + BarPropHost + BlobHost + ByteLengthQueuingStrategyHost + CSSHost + CSSRuleHost + CSSRuleListHost + CSSStyleDeclarationHost + CanvasGradientHost + CanvasPatternHost + CanvasRenderingContext2DHost + CountQueuingStrategyHost + CryptoHost + CryptoKeyHost + CustomElementRegistryHost + CustomStateSetHost + DOMImplementationHost + DOMMatrixReadOnlyHost + DOMParserHost + DOMPointReadOnlyHost + DOMRectListHost + DOMRectReadOnlyHost + DOMStringMapHost + DOMTokenListHost + DataTransferHost + DataTransferItemHost + DataTransferItemListHost + ElementInternalsHost + EventHost + EventTargetHost + FileListHost + FontFaceHost + FormDataHost + FramedLocationHost + FramedWindowHost + HTMLCollectionHost + HeadersHost + HistoryHost + IdleDeadlineHost + ImageDataHost + IntersectionObserverHost + IntersectionObserverEntryHost + LocationHost + MediaErrorHost + MediaListHost + MessageChannelHost + MimeTypeHost + MimeTypeArrayHost + MutationObserverHost + MutationRecordHost + NamedNodeMapHost + NavigatorHost + NodeIteratorHost + NodeListHost + Path2DHost + PerformanceEntryHost + PerformanceNavigationHost + PerformanceObserverHost + PerformanceObserverEntryListHost + PerformanceTimingHost + PluginHost + PluginArrayHost + ReadableByteStreamControllerHost + ReadableStreamHost + ReadableStreamDefaultControllerHost + ReadableStreamDefaultReaderHost + RequestHost + ResizeObserverHost + ResizeObserverEntryHost + ResizeObserverSizeHost + ResponseHost + SVGAnimatedLengthHost + SVGAnimatedNumberHost + SVGAnimatedRectHost + SVGAnimatedStringHost + SVGAnimatedTransformListHost + SVGLengthHost + SVGNumberHost + SVGPointListHost + SVGTransformHost + SVGTransformListHost + ScreenHost + SelectionHost + StorageHost + StyleSheetHost + StyleSheetListHost + SubtleCryptoHost + TextDecoderHost + TextDecoderStreamHost + TextEncoderHost + TextEncoderStreamHost + TextMetricsHost + TimeRangesHost + TransformStreamHost + TransformStreamDefaultControllerHost + TreeWalkerHost + URLHost + URLSearchParamsHost + ValidityStateHost + WritableStreamHost + WritableStreamDefaultControllerHost + WritableStreamDefaultWriterHost + XMLSerializerHost + XPathEvaluatorHost + XPathExpressionHost + XPathResultHost + ConsoleHost + AbortSignalHost + AnimationHost + AnimationEventHost + AnimationPlaybackEventHost + BeforeUnloadEventHost + BroadcastChannelHost + CSSFontFaceRuleHost + CSSGroupingRuleHost + CSSImportRuleHost + CSSKeyframeRuleHost + CSSKeyframesRuleHost + CSSNamespaceRuleHost + CSSNestedDeclarationsHost + CSSStyleSheetHost + ClipboardEventHost + CloseEventHost + CommandEventHost + CustomEventHost + DOMMatrixHost + DOMPointHost + DOMRectHost + DocumentTimelineHost + ErrorEventHost + EventSourceHost + FileHost + FileReaderHost + FontFaceSetHost + HTMLFormControlsCollectionHost + HTMLOptionsCollectionHost + HashChangeEventHost + KeyframeEffectHost + MediaQueryListHost + MediaQueryListEventHost + MessageEventHost + MessagePortHost + NodeHost + NodeRangeHost + PageTransitionEventHost + PerformanceHost + PerformanceMarkHost + PerformanceMeasureHost + PerformanceNavigationTimingHost + PopStateEventHost + ProgressEventHost + PromiseRejectionEventHost + RadioNodeListHost + StorageEventHost + SubmitEventHost + TextTrackHost + ToggleEventHost + TransitionEventHost + UIEventHost + VisualViewportHost + WebSocketHost + WindowHost + XMLHttpRequestEventTargetHost + AttrHost + CSSConditionRuleHost + CSSLayerBlockRuleHost + CSSStartingStyleRuleHost + CSSStyleRuleHost + CharacterDataHost + CompositionEventHost + DocumentHost + DocumentFragmentHost + DocumentTypeHost + ElementHost + FocusEventHost + InputEventHost + KeyboardEventHost + MouseEventHost + RangeHost + XMLHttpRequestHost + XMLHttpRequestUploadHost + CSSContainerRuleHost + CSSMediaRuleHost + CSSSupportsRuleHost + CommentHost + HTMLElementHost + MathMLElementHost + PointerEventHost + ProcessingInstructionHost + SVGElementHost + ShadowRootHost + TextHost + WheelEventHost + XMLDocumentHost + CDATASectionHost + HTMLAnchorElementHost + HTMLAreaElementHost + HTMLBRElementHost + HTMLBaseElementHost + HTMLBodyElementHost + HTMLButtonElementHost + HTMLCanvasElementHost + HTMLDListElementHost + HTMLDataElementHost + HTMLDataListElementHost + HTMLDetailsElementHost + HTMLDialogElementHost + HTMLDirectoryElementHost + HTMLDivElementHost + HTMLEmbedElementHost + HTMLFieldSetElementHost + HTMLFontElementHost + HTMLFormElementHost + HTMLHRElementHost + HTMLHeadElementHost + HTMLHeadingElementHost + HTMLHtmlElementHost + HTMLIFrameElementHost + HTMLImageElementHost + HTMLInputElementHost + HTMLLIElementHost + HTMLLabelElementHost + HTMLLegendElementHost + HTMLLinkElementHost + HTMLMapElementHost + HTMLMediaElementHost + HTMLMenuElementHost + HTMLMetaElementHost + HTMLMeterElementHost + HTMLModElementHost + HTMLOListElementHost + HTMLObjectElementHost + HTMLOptGroupElementHost + HTMLOptionElementHost + HTMLOutputElementHost + HTMLParagraphElementHost + HTMLParamElementHost + HTMLPictureElementHost + HTMLPreElementHost + HTMLProgressElementHost + HTMLQuoteElementHost + HTMLScriptElementHost + HTMLSelectElementHost + HTMLSlotElementHost + HTMLSourceElementHost + HTMLSpanElementHost + HTMLStyleElementHost + HTMLTableCaptionElementHost + HTMLTableCellElementHost + HTMLTableColElementHost + HTMLTableElementHost + HTMLTableRowElementHost + HTMLTableSectionElementHost + HTMLTemplateElementHost + HTMLTextAreaElementHost + HTMLTimeElementHost + HTMLTitleElementHost + HTMLUListElementHost + HTMLUnknownElementHost + SVGClipPathElementHost + SVGDescElementHost + SVGGradientElementHost + SVGGraphicsElementHost + SVGMarkerElementHost + SVGMaskElementHost + SVGMetadataElementHost + SVGPatternElementHost + SVGScriptElementHost + SVGStopElementHost + SVGStyleElementHost + SVGTitleElementHost + HTMLAudioElementHost + HTMLVideoElementHost + SVGAElementHost + SVGDefsElementHost + SVGForeignObjectElementHost + SVGGElementHost + SVGGeometryElementHost + SVGImageElementHost + SVGLinearGradientElementHost + SVGRadialGradientElementHost + SVGSVGElementHost + SVGSwitchElementHost + SVGSymbolElementHost + SVGTextContentElementHost + SVGUseElementHost + SVGCircleElementHost + SVGEllipseElementHost + SVGLineElementHost + SVGPathElementHost + SVGPolygonElementHost + SVGPolylineElementHost + SVGRectElementHost + SVGTextPathElementHost + SVGTextPositioningElementHost + SVGTSpanElementHost + SVGTextElementHost + AudioHost + ImageHost + OptionHost + Sized + 'static {
     /// The most derived interface of the object `index`/`generation`, when it
     /// is more specific than the static type of the place it was returned
     /// from (a `Node` that is an `Element`). It must name `static_interface`
@@ -2249,6 +2279,8 @@ fn exotic_of<H: ScriptHost>(at: u32) -> Option<Exotic> {
         "CSSKeyframesRule" => Exotic { length: Some(csskeyframesrule_get_length::<H>), item: Some(csskeyframesrule_indexed_getter::<H>), set_item: None, named: None, set_named: None, delete_named: None, names: None, overrides: false, unlisted: false },
         "DataTransferItemList" => Exotic { length: Some(datatransferitemlist_get_length::<H>), item: Some(datatransferitemlist_indexed_getter::<H>), set_item: None, named: None, set_named: None, delete_named: None, names: None, overrides: false, unlisted: false },
         "FileList" => Exotic { length: Some(filelist_get_length::<H>), item: Some(filelist_item_getter::<H>), set_item: None, named: None, set_named: None, delete_named: None, names: None, overrides: false, unlisted: false },
+        "SVGPointList" => Exotic { length: Some(svgpointlist_get_length::<H>), item: Some(svgpointlist_getitem_getter::<H>), set_item: None, named: None, set_named: None, delete_named: None, names: None, overrides: false, unlisted: false },
+        "SVGTransformList" => Exotic { length: Some(svgtransformlist_get_length::<H>), item: Some(svgtransformlist_getitem_getter::<H>), set_item: None, named: None, set_named: None, delete_named: None, names: None, overrides: false, unlisted: false },
         _ => return None,
     })
 }
@@ -3205,6 +3237,8 @@ fn dict_mouseeventinit<H: ScriptHost>(ctx: &mut Context, v: &JsValue) -> JsResul
     let m1 = { let m = member(ctx, v, "buttons")?; if m.is_undefined() { 0 } else { conv_int((&m), ctx, 16, false, ConvMode::Wrap)? as u16 } };
     let m5 = { let m = member(ctx, v, "clientX")?; if m.is_undefined() { 0.0 } else { conv_float((&m), ctx, true, false)? } };
     let m6 = { let m = member(ctx, v, "clientY")?; if m.is_undefined() { 0.0 } else { conv_float((&m), ctx, true, false)? } };
+    let m7 = { let m = member(ctx, v, "movementX")?; if m.is_undefined() { 0 } else { conv_int((&m), ctx, 32, true, ConvMode::Wrap)? as i32 } };
+    let m8 = { let m = member(ctx, v, "movementY")?; if m.is_undefined() { 0 } else { conv_int((&m), ctx, 32, true, ConvMode::Wrap)? as i32 } };
     let m2 = { let m = member(ctx, v, "relatedTarget")?; if m.is_undefined() { ::std::option::Option::None } else { if (&m).is_null_or_undefined() { None } else { Some(arg_handle::<H, EventTarget>(ctx, (&m), EventTarget::NAME)?) } } };
     let m3 = { let m = member(ctx, v, "screenX")?; if m.is_undefined() { 0.0 } else { conv_float((&m), ctx, true, false)? } };
     let m4 = { let m = member(ctx, v, "screenY")?; if m.is_undefined() { 0.0 } else { conv_float((&m), ctx, true, false)? } };
@@ -3217,6 +3251,8 @@ fn dict_mouseeventinit<H: ScriptHost>(ctx: &mut Context, v: &JsValue) -> JsResul
         screen_y: m4,
         client_x: m5,
         client_y: m6,
+        movement_x: m7,
+        movement_y: m8,
     })
 }
 #[allow(dead_code)]
@@ -3229,6 +3265,8 @@ fn members_mouseeventinit(d: MouseEventInit, out: &mut ::std::vec::Vec<(&'static
     let x = d.screen_y; out.push(("screenY", rt::ScriptValue::Number(x as f64)));
     let x = d.client_x; out.push(("clientX", rt::ScriptValue::Number(x as f64)));
     let x = d.client_y; out.push(("clientY", rt::ScriptValue::Number(x as f64)));
+    let x = d.movement_x; out.push(("movementX", rt::ScriptValue::Number(x as f64)));
+    let x = d.movement_y; out.push(("movementY", rt::ScriptValue::Number(x as f64)));
 }
 #[allow(dead_code)]
 fn dict_wheeleventinit<H: ScriptHost>(ctx: &mut Context, v: &JsValue) -> JsResult<WheelEventInit> {
@@ -8528,6 +8566,436 @@ fn response_text_begin<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mu
 fn response_text<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     let done = response_text_begin::<H>(this, args, ctx);
     or_reject(ctx, done)
+}
+fn svganimatedlength_get_baseval<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, SVGAnimatedLength>(ctx, this, SVGAnimatedLength::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as SVGAnimatedLengthHost>::base_val(h, this))?;
+    let r = wrap::<H, _>(ctx, SVGLength::NAME, r)?;
+    Ok(r)
+}
+fn svganimatedlength_get_animval<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, SVGAnimatedLength>(ctx, this, SVGAnimatedLength::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as SVGAnimatedLengthHost>::anim_val(h, this))?;
+    let r = wrap::<H, _>(ctx, SVGLength::NAME, r)?;
+    Ok(r)
+}
+fn svganimatednumber_get_baseval<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, SVGAnimatedNumber>(ctx, this, SVGAnimatedNumber::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as SVGAnimatedNumberHost>::base_val(h, this))?;
+    let r = JsValue::from(r as f64);
+    Ok(r)
+}
+fn svganimatednumber_set_baseval<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, SVGAnimatedNumber>(ctx, this, SVGAnimatedNumber::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, false, false)? as f32 };
+    let r = with_host::<H, _>(ctx, |h| <H as SVGAnimatedNumberHost>::set_base_val(h, this, a0))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn svganimatednumber_get_animval<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, SVGAnimatedNumber>(ctx, this, SVGAnimatedNumber::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as SVGAnimatedNumberHost>::anim_val(h, this))?;
+    let r = JsValue::from(r as f64);
+    Ok(r)
+}
+fn svganimatedrect_get_baseval<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, SVGAnimatedRect>(ctx, this, SVGAnimatedRect::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as SVGAnimatedRectHost>::base_val(h, this))?;
+    let r = match r { None => JsValue::null(), Some(x0) => wrap::<H, _>(ctx, DOMRect::NAME, x0)? };
+    Ok(r)
+}
+fn svganimatedrect_get_animval<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, SVGAnimatedRect>(ctx, this, SVGAnimatedRect::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as SVGAnimatedRectHost>::anim_val(h, this))?;
+    let r = match r { None => JsValue::null(), Some(x0) => wrap::<H, _>(ctx, DOMRectReadOnly::NAME, x0)? };
+    Ok(r)
+}
+fn svganimatedstring_get_baseval<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, SVGAnimatedString>(ctx, this, SVGAnimatedString::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as SVGAnimatedStringHost>::base_val(h, this))?;
+    let r = JsValue::from(JsString::from(r.as_str()));
+    Ok(r)
+}
+fn svganimatedstring_set_baseval<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, SVGAnimatedString>(ctx, this, SVGAnimatedString::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_string(v, ctx, false)? };
+    let r = with_host::<H, _>(ctx, |h| <H as SVGAnimatedStringHost>::set_base_val(h, this, a0))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn svganimatedstring_get_animval<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, SVGAnimatedString>(ctx, this, SVGAnimatedString::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as SVGAnimatedStringHost>::anim_val(h, this))?;
+    let r = JsValue::from(JsString::from(r.as_str()));
+    Ok(r)
+}
+fn svganimatedtransformlist_get_baseval<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, SVGAnimatedTransformList>(ctx, this, SVGAnimatedTransformList::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as SVGAnimatedTransformListHost>::base_val(h, this))?;
+    let r = wrap::<H, _>(ctx, SVGTransformList::NAME, r)?;
+    Ok(r)
+}
+fn svganimatedtransformlist_get_animval<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, SVGAnimatedTransformList>(ctx, this, SVGAnimatedTransformList::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as SVGAnimatedTransformListHost>::anim_val(h, this))?;
+    let r = wrap::<H, _>(ctx, SVGTransformList::NAME, r)?;
+    Ok(r)
+}
+fn svglength_get_unittype<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, SVGLength>(ctx, this, SVGLength::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as SVGLengthHost>::unit_type(h, this))?;
+    let r = JsValue::from(r as f64);
+    Ok(r)
+}
+fn svglength_get_value<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, SVGLength>(ctx, this, SVGLength::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as SVGLengthHost>::value(h, this))?;
+    let r = JsValue::from(r as f64);
+    Ok(r)
+}
+fn svglength_set_value<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, SVGLength>(ctx, this, SVGLength::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, false, false)? as f32 };
+    let r = with_host::<H, _>(ctx, |h| <H as SVGLengthHost>::set_value(h, this, a0))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn svglength_get_valueinspecifiedunits<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, SVGLength>(ctx, this, SVGLength::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as SVGLengthHost>::value_in_specified_units(h, this))?;
+    let r = JsValue::from(r as f64);
+    Ok(r)
+}
+fn svglength_set_valueinspecifiedunits<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, SVGLength>(ctx, this, SVGLength::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, false, false)? as f32 };
+    let r = with_host::<H, _>(ctx, |h| <H as SVGLengthHost>::set_value_in_specified_units(h, this, a0))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn svglength_get_valueasstring<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, SVGLength>(ctx, this, SVGLength::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as SVGLengthHost>::value_as_string(h, this))?;
+    let r = JsValue::from(JsString::from(r.as_str()));
+    Ok(r)
+}
+fn svglength_set_valueasstring<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, SVGLength>(ctx, this, SVGLength::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_string(v, ctx, false)? };
+    let r = with_host::<H, _>(ctx, |h| <H as SVGLengthHost>::set_value_as_string(h, this, a0))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn svglength_newvaluespecifiedunits<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 2 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, SVGLength>(ctx, this, SVGLength::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_int(v, ctx, 16, false, ConvMode::Wrap)? as u16 };
+    let a1 = { let v = args.get(1).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, false, false)? as f32 };
+    let r = with_host::<H, _>(ctx, |h| <H as SVGLengthHost>::new_value_specified_units(h, this, a0, a1))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn svglength_converttospecifiedunits<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, SVGLength>(ctx, this, SVGLength::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_int(v, ctx, 16, false, ConvMode::Wrap)? as u16 };
+    let r = with_host::<H, _>(ctx, |h| <H as SVGLengthHost>::convert_to_specified_units(h, this, a0))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn svgnumber_get_value<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, SVGNumber>(ctx, this, SVGNumber::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as SVGNumberHost>::value(h, this))?;
+    let r = JsValue::from(r as f64);
+    Ok(r)
+}
+fn svgnumber_set_value<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, SVGNumber>(ctx, this, SVGNumber::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, false, false)? as f32 };
+    let r = with_host::<H, _>(ctx, |h| <H as SVGNumberHost>::set_value(h, this, a0))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn svgpointlist_get_length<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, SVGPointList>(ctx, this, SVGPointList::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as SVGPointListHost>::length(h, this))?;
+    let r = JsValue::from(r as f64);
+    Ok(r)
+}
+fn svgpointlist_get_numberofitems<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, SVGPointList>(ctx, this, SVGPointList::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as SVGPointListHost>::number_of_items(h, this))?;
+    let r = JsValue::from(r as f64);
+    Ok(r)
+}
+fn svgpointlist_clear<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, SVGPointList>(ctx, this, SVGPointList::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as SVGPointListHost>::clear(h, this))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn svgpointlist_initialize<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, SVGPointList>(ctx, this, SVGPointList::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; arg_handle::<H, DOMPoint>(ctx, v, DOMPoint::NAME)? };
+    let r = with_host::<H, _>(ctx, |h| <H as SVGPointListHost>::initialize(h, this, a0))?;
+    let r = wrap::<H, _>(ctx, DOMPoint::NAME, r)?;
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn svgpointlist_getitem_getter<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, SVGPointList>(ctx, this, SVGPointList::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_int(v, ctx, 32, false, ConvMode::Wrap)? as u32 };
+    let r = with_host::<H, _>(ctx, |h| <H as SVGPointListHost>::get_item(h, this, a0))?;
+    let r = wrap::<H, _>(ctx, DOMPoint::NAME, r)?;
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn svgpointlist_insertitembefore<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 2 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, SVGPointList>(ctx, this, SVGPointList::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; arg_handle::<H, DOMPoint>(ctx, v, DOMPoint::NAME)? };
+    let a1 = { let v = args.get(1).cloned().unwrap_or_default(); let v = &v; conv_int(v, ctx, 32, false, ConvMode::Wrap)? as u32 };
+    let r = with_host::<H, _>(ctx, |h| <H as SVGPointListHost>::insert_item_before(h, this, a0, a1))?;
+    let r = wrap::<H, _>(ctx, DOMPoint::NAME, r)?;
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn svgpointlist_replaceitem<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 2 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, SVGPointList>(ctx, this, SVGPointList::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; arg_handle::<H, DOMPoint>(ctx, v, DOMPoint::NAME)? };
+    let a1 = { let v = args.get(1).cloned().unwrap_or_default(); let v = &v; conv_int(v, ctx, 32, false, ConvMode::Wrap)? as u32 };
+    let r = with_host::<H, _>(ctx, |h| <H as SVGPointListHost>::replace_item(h, this, a0, a1))?;
+    let r = wrap::<H, _>(ctx, DOMPoint::NAME, r)?;
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn svgpointlist_removeitem<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, SVGPointList>(ctx, this, SVGPointList::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_int(v, ctx, 32, false, ConvMode::Wrap)? as u32 };
+    let r = with_host::<H, _>(ctx, |h| <H as SVGPointListHost>::remove_item(h, this, a0))?;
+    let r = wrap::<H, _>(ctx, DOMPoint::NAME, r)?;
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn svgpointlist_appenditem<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, SVGPointList>(ctx, this, SVGPointList::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; arg_handle::<H, DOMPoint>(ctx, v, DOMPoint::NAME)? };
+    let r = with_host::<H, _>(ctx, |h| <H as SVGPointListHost>::append_item(h, this, a0))?;
+    let r = wrap::<H, _>(ctx, DOMPoint::NAME, r)?;
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn svgtransform_get_type<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, SVGTransform>(ctx, this, SVGTransform::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as SVGTransformHost>::r#type(h, this))?;
+    let r = JsValue::from(r as f64);
+    Ok(r)
+}
+fn svgtransform_get_matrix<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, SVGTransform>(ctx, this, SVGTransform::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as SVGTransformHost>::matrix(h, this))?;
+    let r = wrap::<H, _>(ctx, DOMMatrix::NAME, r)?;
+    Ok(r)
+}
+fn svgtransform_get_angle<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, SVGTransform>(ctx, this, SVGTransform::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as SVGTransformHost>::angle(h, this))?;
+    let r = JsValue::from(r as f64);
+    Ok(r)
+}
+fn svgtransform_setmatrix<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, SVGTransform>(ctx, this, SVGTransform::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; arg_handle::<H, DOMMatrixReadOnly>(ctx, v, DOMMatrixReadOnly::NAME)? };
+    let r = with_host::<H, _>(ctx, |h| <H as SVGTransformHost>::set_matrix(h, this, a0))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn svgtransform_settranslate<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 2 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, SVGTransform>(ctx, this, SVGTransform::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, false, false)? as f32 };
+    let a1 = { let v = args.get(1).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, false, false)? as f32 };
+    let r = with_host::<H, _>(ctx, |h| <H as SVGTransformHost>::set_translate(h, this, a0, a1))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn svgtransform_setscale<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 2 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, SVGTransform>(ctx, this, SVGTransform::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, false, false)? as f32 };
+    let a1 = { let v = args.get(1).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, false, false)? as f32 };
+    let r = with_host::<H, _>(ctx, |h| <H as SVGTransformHost>::set_scale(h, this, a0, a1))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn svgtransform_setrotate<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 3 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, SVGTransform>(ctx, this, SVGTransform::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, false, false)? as f32 };
+    let a1 = { let v = args.get(1).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, false, false)? as f32 };
+    let a2 = { let v = args.get(2).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, false, false)? as f32 };
+    let r = with_host::<H, _>(ctx, |h| <H as SVGTransformHost>::set_rotate(h, this, a0, a1, a2))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn svgtransform_setskewx<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, SVGTransform>(ctx, this, SVGTransform::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, false, false)? as f32 };
+    let r = with_host::<H, _>(ctx, |h| <H as SVGTransformHost>::set_skew_x(h, this, a0))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn svgtransform_setskewy<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, SVGTransform>(ctx, this, SVGTransform::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, false, false)? as f32 };
+    let r = with_host::<H, _>(ctx, |h| <H as SVGTransformHost>::set_skew_y(h, this, a0))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn svgtransformlist_get_length<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, SVGTransformList>(ctx, this, SVGTransformList::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as SVGTransformListHost>::length(h, this))?;
+    let r = JsValue::from(r as f64);
+    Ok(r)
+}
+fn svgtransformlist_get_numberofitems<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, SVGTransformList>(ctx, this, SVGTransformList::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as SVGTransformListHost>::number_of_items(h, this))?;
+    let r = JsValue::from(r as f64);
+    Ok(r)
+}
+fn svgtransformlist_clear<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, SVGTransformList>(ctx, this, SVGTransformList::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as SVGTransformListHost>::clear(h, this))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn svgtransformlist_initialize<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, SVGTransformList>(ctx, this, SVGTransformList::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; arg_handle::<H, SVGTransform>(ctx, v, SVGTransform::NAME)? };
+    let r = with_host::<H, _>(ctx, |h| <H as SVGTransformListHost>::initialize(h, this, a0))?;
+    let r = wrap::<H, _>(ctx, SVGTransform::NAME, r)?;
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn svgtransformlist_getitem_getter<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, SVGTransformList>(ctx, this, SVGTransformList::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_int(v, ctx, 32, false, ConvMode::Wrap)? as u32 };
+    let r = with_host::<H, _>(ctx, |h| <H as SVGTransformListHost>::get_item(h, this, a0))?;
+    let r = wrap::<H, _>(ctx, SVGTransform::NAME, r)?;
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn svgtransformlist_insertitembefore<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 2 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, SVGTransformList>(ctx, this, SVGTransformList::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; arg_handle::<H, SVGTransform>(ctx, v, SVGTransform::NAME)? };
+    let a1 = { let v = args.get(1).cloned().unwrap_or_default(); let v = &v; conv_int(v, ctx, 32, false, ConvMode::Wrap)? as u32 };
+    let r = with_host::<H, _>(ctx, |h| <H as SVGTransformListHost>::insert_item_before(h, this, a0, a1))?;
+    let r = wrap::<H, _>(ctx, SVGTransform::NAME, r)?;
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn svgtransformlist_replaceitem<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 2 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, SVGTransformList>(ctx, this, SVGTransformList::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; arg_handle::<H, SVGTransform>(ctx, v, SVGTransform::NAME)? };
+    let a1 = { let v = args.get(1).cloned().unwrap_or_default(); let v = &v; conv_int(v, ctx, 32, false, ConvMode::Wrap)? as u32 };
+    let r = with_host::<H, _>(ctx, |h| <H as SVGTransformListHost>::replace_item(h, this, a0, a1))?;
+    let r = wrap::<H, _>(ctx, SVGTransform::NAME, r)?;
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn svgtransformlist_removeitem<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, SVGTransformList>(ctx, this, SVGTransformList::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_int(v, ctx, 32, false, ConvMode::Wrap)? as u32 };
+    let r = with_host::<H, _>(ctx, |h| <H as SVGTransformListHost>::remove_item(h, this, a0))?;
+    let r = wrap::<H, _>(ctx, SVGTransform::NAME, r)?;
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn svgtransformlist_appenditem<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, SVGTransformList>(ctx, this, SVGTransformList::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; arg_handle::<H, SVGTransform>(ctx, v, SVGTransform::NAME)? };
+    let r = with_host::<H, _>(ctx, |h| <H as SVGTransformListHost>::append_item(h, this, a0))?;
+    let r = wrap::<H, _>(ctx, SVGTransform::NAME, r)?;
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn svgtransformlist_createsvgtransformfrommatrix<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, SVGTransformList>(ctx, this, SVGTransformList::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; arg_handle::<H, DOMMatrixReadOnly>(ctx, v, DOMMatrixReadOnly::NAME)? };
+    let r = with_host::<H, _>(ctx, |h| <H as SVGTransformListHost>::create_svg_transform_from_matrix(h, this, a0))?;
+    let r = wrap::<H, _>(ctx, SVGTransform::NAME, r)?;
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn svgtransformlist_consolidate<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, SVGTransformList>(ctx, this, SVGTransformList::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as SVGTransformListHost>::consolidate(h, this))?;
+    let r = match r { None => JsValue::null(), Some(x0) => wrap::<H, _>(ctx, SVGTransform::NAME, x0)? };
+    settle::<H>(ctx)?;
+    Ok(r)
 }
 fn screen_get_availwidth<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     let _ = args;
@@ -15922,6 +16390,16 @@ fn mouseevent_get_offsety<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: 
     let r = JsValue::from(r as f64);
     Ok(r)
 }
+fn mouseevent_get_movementx<H: ScriptHost>(this: &JsValue, _: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let this = this_handle::<H, Event>(ctx, this, MouseEvent::NAME)?;
+    let v = with_host::<H, _>(ctx, |h| h.event_member(this, "movementX"))?;
+    platform_value::<H>(ctx, v.unwrap_or_else(|| rt::ScriptValue::Number(0_f64)))
+}
+fn mouseevent_get_movementy<H: ScriptHost>(this: &JsValue, _: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let this = this_handle::<H, Event>(ctx, this, MouseEvent::NAME)?;
+    let v = with_host::<H, _>(ctx, |h| h.event_member(this, "movementY"))?;
+    platform_value::<H>(ctx, v.unwrap_or_else(|| rt::ScriptValue::Number(0_f64)))
+}
 fn mouseevent_get_layerx<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     let _ = args;
     let this = this_handle::<H, MouseEvent>(ctx, this, MouseEvent::NAME)?;
@@ -16878,6 +17356,13 @@ fn svgelement_get_viewportelement<H: ScriptHost>(this: &JsValue, args: &[JsValue
     let r = match r { None => JsValue::null(), Some(x0) => wrap::<H, _>(ctx, SVGElement::NAME, x0)? };
     Ok(r)
 }
+fn svgelement_get_classname<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, SVGElement>(ctx, this, SVGElement::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as SVGElementHost>::class_name(h, this))?;
+    let r = wrap::<H, _>(ctx, SVGAnimatedString::NAME, r)?;
+    Ok(r)
+}
 fn svgelement_get_style<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     let _ = args;
     let this = this_handle::<H, SVGElement>(ctx, this, SVGElement::NAME)?;
@@ -17074,6 +17559,27 @@ fn wheelevent_get_deltamode<H: ScriptHost>(this: &JsValue, _: &[JsValue], ctx: &
     let this = this_handle::<H, Event>(ctx, this, WheelEvent::NAME)?;
     let v = with_host::<H, _>(ctx, |h| h.event_member(this, "deltaMode"))?;
     platform_value::<H>(ctx, v.unwrap_or_else(|| rt::ScriptValue::Number(0_f64)))
+}
+fn wheelevent_get_wheeldelta<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, WheelEvent>(ctx, this, WheelEvent::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as WheelEventHost>::wheel_delta(h, this))?;
+    let r = JsValue::from(r as f64);
+    Ok(r)
+}
+fn wheelevent_get_wheeldeltax<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, WheelEvent>(ctx, this, WheelEvent::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as WheelEventHost>::wheel_delta_x(h, this))?;
+    let r = JsValue::from(r as f64);
+    Ok(r)
+}
+fn wheelevent_get_wheeldeltay<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, WheelEvent>(ctx, this, WheelEvent::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as WheelEventHost>::wheel_delta_y(h, this))?;
+    let r = JsValue::from(r as f64);
+    Ok(r)
 }
 fn htmlanchorelement_construct<H: ScriptHost>(this: &JsValue, _args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     must_be_new(this)?;
@@ -20318,6 +20824,20 @@ fn htmlulistelement_construct<H: ScriptHost>(this: &JsValue, _args: &[JsValue], 
     let host = host_of::<H>(ctx)?;
     H::html_constructor(ctx, &host, this, HTMLUListElement::NAME)
 }
+fn svggradientelement_get_href<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, SVGGradientElement>(ctx, this, SVGGradientElement::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as SVGGradientElementHost>::href(h, this))?;
+    let r = wrap::<H, _>(ctx, SVGAnimatedString::NAME, r)?;
+    Ok(r)
+}
+fn svggraphicselement_get_transform<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, SVGGraphicsElement>(ctx, this, SVGGraphicsElement::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as SVGGraphicsElementHost>::transform(h, this))?;
+    let r = wrap::<H, _>(ctx, SVGAnimatedTransformList::NAME, r)?;
+    Ok(r)
+}
 fn svggraphicselement_getbbox<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     let _ = args;
     let this = this_handle::<H, SVGGraphicsElement>(ctx, this, SVGGraphicsElement::NAME)?;
@@ -20340,6 +20860,69 @@ fn svggraphicselement_getscreenctm<H: ScriptHost>(this: &JsValue, args: &[JsValu
     let r = with_host::<H, _>(ctx, |h| <H as SVGGraphicsElementHost>::get_screen_ctm(h, this))?;
     let r = match r { None => JsValue::null(), Some(x0) => wrap::<H, _>(ctx, DOMMatrix::NAME, x0)? };
     settle::<H>(ctx)?;
+    Ok(r)
+}
+fn svgmaskelement_get_x<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, SVGMaskElement>(ctx, this, SVGMaskElement::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as SVGMaskElementHost>::x(h, this))?;
+    let r = wrap::<H, _>(ctx, SVGAnimatedLength::NAME, r)?;
+    Ok(r)
+}
+fn svgmaskelement_get_y<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, SVGMaskElement>(ctx, this, SVGMaskElement::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as SVGMaskElementHost>::y(h, this))?;
+    let r = wrap::<H, _>(ctx, SVGAnimatedLength::NAME, r)?;
+    Ok(r)
+}
+fn svgmaskelement_get_width<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, SVGMaskElement>(ctx, this, SVGMaskElement::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as SVGMaskElementHost>::width(h, this))?;
+    let r = wrap::<H, _>(ctx, SVGAnimatedLength::NAME, r)?;
+    Ok(r)
+}
+fn svgmaskelement_get_height<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, SVGMaskElement>(ctx, this, SVGMaskElement::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as SVGMaskElementHost>::height(h, this))?;
+    let r = wrap::<H, _>(ctx, SVGAnimatedLength::NAME, r)?;
+    Ok(r)
+}
+fn svgpatternelement_get_x<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, SVGPatternElement>(ctx, this, SVGPatternElement::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as SVGPatternElementHost>::x(h, this))?;
+    let r = wrap::<H, _>(ctx, SVGAnimatedLength::NAME, r)?;
+    Ok(r)
+}
+fn svgpatternelement_get_y<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, SVGPatternElement>(ctx, this, SVGPatternElement::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as SVGPatternElementHost>::y(h, this))?;
+    let r = wrap::<H, _>(ctx, SVGAnimatedLength::NAME, r)?;
+    Ok(r)
+}
+fn svgpatternelement_get_width<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, SVGPatternElement>(ctx, this, SVGPatternElement::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as SVGPatternElementHost>::width(h, this))?;
+    let r = wrap::<H, _>(ctx, SVGAnimatedLength::NAME, r)?;
+    Ok(r)
+}
+fn svgpatternelement_get_height<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, SVGPatternElement>(ctx, this, SVGPatternElement::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as SVGPatternElementHost>::height(h, this))?;
+    let r = wrap::<H, _>(ctx, SVGAnimatedLength::NAME, r)?;
+    Ok(r)
+}
+fn svgpatternelement_get_href<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, SVGPatternElement>(ctx, this, SVGPatternElement::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as SVGPatternElementHost>::href(h, this))?;
+    let r = wrap::<H, _>(ctx, SVGAnimatedString::NAME, r)?;
     Ok(r)
 }
 fn htmlaudioelement_construct<H: ScriptHost>(this: &JsValue, _args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
@@ -20366,6 +20949,55 @@ fn htmlvideoelement_get_videoheight<H: ScriptHost>(this: &JsValue, args: &[JsVal
     let r = JsValue::from(r as f64);
     Ok(r)
 }
+fn svgaelement_get_target<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, SVGAElement>(ctx, this, SVGAElement::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as SVGAElementHost>::target(h, this))?;
+    let r = wrap::<H, _>(ctx, SVGAnimatedString::NAME, r)?;
+    Ok(r)
+}
+fn svgaelement_get_href<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, SVGAElement>(ctx, this, SVGAElement::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as SVGAElementHost>::href(h, this))?;
+    let r = wrap::<H, _>(ctx, SVGAnimatedString::NAME, r)?;
+    Ok(r)
+}
+fn svgforeignobjectelement_get_x<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, SVGForeignObjectElement>(ctx, this, SVGForeignObjectElement::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as SVGForeignObjectElementHost>::x(h, this))?;
+    let r = wrap::<H, _>(ctx, SVGAnimatedLength::NAME, r)?;
+    Ok(r)
+}
+fn svgforeignobjectelement_get_y<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, SVGForeignObjectElement>(ctx, this, SVGForeignObjectElement::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as SVGForeignObjectElementHost>::y(h, this))?;
+    let r = wrap::<H, _>(ctx, SVGAnimatedLength::NAME, r)?;
+    Ok(r)
+}
+fn svgforeignobjectelement_get_width<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, SVGForeignObjectElement>(ctx, this, SVGForeignObjectElement::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as SVGForeignObjectElementHost>::width(h, this))?;
+    let r = wrap::<H, _>(ctx, SVGAnimatedLength::NAME, r)?;
+    Ok(r)
+}
+fn svgforeignobjectelement_get_height<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, SVGForeignObjectElement>(ctx, this, SVGForeignObjectElement::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as SVGForeignObjectElementHost>::height(h, this))?;
+    let r = wrap::<H, _>(ctx, SVGAnimatedLength::NAME, r)?;
+    Ok(r)
+}
+fn svggeometryelement_get_pathlength<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, SVGGeometryElement>(ctx, this, SVGGeometryElement::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as SVGGeometryElementHost>::path_length(h, this))?;
+    let r = wrap::<H, _>(ctx, SVGAnimatedNumber::NAME, r)?;
+    Ok(r)
+}
 fn svggeometryelement_gettotallength<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     let _ = args;
     let this = this_handle::<H, SVGGeometryElement>(ctx, this, SVGGeometryElement::NAME)?;
@@ -20381,6 +21013,146 @@ fn svggeometryelement_getpointatlength<H: ScriptHost>(this: &JsValue, args: &[Js
     let r = with_host::<H, _>(ctx, |h| <H as SVGGeometryElementHost>::get_point_at_length(h, this, a0))?;
     let r = wrap::<H, _>(ctx, DOMPoint::NAME, r)?;
     settle::<H>(ctx)?;
+    Ok(r)
+}
+fn svgimageelement_get_x<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, SVGImageElement>(ctx, this, SVGImageElement::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as SVGImageElementHost>::x(h, this))?;
+    let r = wrap::<H, _>(ctx, SVGAnimatedLength::NAME, r)?;
+    Ok(r)
+}
+fn svgimageelement_get_y<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, SVGImageElement>(ctx, this, SVGImageElement::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as SVGImageElementHost>::y(h, this))?;
+    let r = wrap::<H, _>(ctx, SVGAnimatedLength::NAME, r)?;
+    Ok(r)
+}
+fn svgimageelement_get_width<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, SVGImageElement>(ctx, this, SVGImageElement::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as SVGImageElementHost>::width(h, this))?;
+    let r = wrap::<H, _>(ctx, SVGAnimatedLength::NAME, r)?;
+    Ok(r)
+}
+fn svgimageelement_get_height<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, SVGImageElement>(ctx, this, SVGImageElement::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as SVGImageElementHost>::height(h, this))?;
+    let r = wrap::<H, _>(ctx, SVGAnimatedLength::NAME, r)?;
+    Ok(r)
+}
+fn svgimageelement_get_href<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, SVGImageElement>(ctx, this, SVGImageElement::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as SVGImageElementHost>::href(h, this))?;
+    let r = wrap::<H, _>(ctx, SVGAnimatedString::NAME, r)?;
+    Ok(r)
+}
+fn svglineargradientelement_get_x1<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, SVGLinearGradientElement>(ctx, this, SVGLinearGradientElement::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as SVGLinearGradientElementHost>::x1(h, this))?;
+    let r = wrap::<H, _>(ctx, SVGAnimatedLength::NAME, r)?;
+    Ok(r)
+}
+fn svglineargradientelement_get_y1<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, SVGLinearGradientElement>(ctx, this, SVGLinearGradientElement::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as SVGLinearGradientElementHost>::y1(h, this))?;
+    let r = wrap::<H, _>(ctx, SVGAnimatedLength::NAME, r)?;
+    Ok(r)
+}
+fn svglineargradientelement_get_x2<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, SVGLinearGradientElement>(ctx, this, SVGLinearGradientElement::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as SVGLinearGradientElementHost>::x2(h, this))?;
+    let r = wrap::<H, _>(ctx, SVGAnimatedLength::NAME, r)?;
+    Ok(r)
+}
+fn svglineargradientelement_get_y2<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, SVGLinearGradientElement>(ctx, this, SVGLinearGradientElement::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as SVGLinearGradientElementHost>::y2(h, this))?;
+    let r = wrap::<H, _>(ctx, SVGAnimatedLength::NAME, r)?;
+    Ok(r)
+}
+fn svgradialgradientelement_get_cx<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, SVGRadialGradientElement>(ctx, this, SVGRadialGradientElement::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as SVGRadialGradientElementHost>::cx(h, this))?;
+    let r = wrap::<H, _>(ctx, SVGAnimatedLength::NAME, r)?;
+    Ok(r)
+}
+fn svgradialgradientelement_get_cy<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, SVGRadialGradientElement>(ctx, this, SVGRadialGradientElement::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as SVGRadialGradientElementHost>::cy(h, this))?;
+    let r = wrap::<H, _>(ctx, SVGAnimatedLength::NAME, r)?;
+    Ok(r)
+}
+fn svgradialgradientelement_get_r<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, SVGRadialGradientElement>(ctx, this, SVGRadialGradientElement::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as SVGRadialGradientElementHost>::r(h, this))?;
+    let r = wrap::<H, _>(ctx, SVGAnimatedLength::NAME, r)?;
+    Ok(r)
+}
+fn svgradialgradientelement_get_fx<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, SVGRadialGradientElement>(ctx, this, SVGRadialGradientElement::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as SVGRadialGradientElementHost>::fx(h, this))?;
+    let r = wrap::<H, _>(ctx, SVGAnimatedLength::NAME, r)?;
+    Ok(r)
+}
+fn svgradialgradientelement_get_fy<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, SVGRadialGradientElement>(ctx, this, SVGRadialGradientElement::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as SVGRadialGradientElementHost>::fy(h, this))?;
+    let r = wrap::<H, _>(ctx, SVGAnimatedLength::NAME, r)?;
+    Ok(r)
+}
+fn svgradialgradientelement_get_fr<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, SVGRadialGradientElement>(ctx, this, SVGRadialGradientElement::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as SVGRadialGradientElementHost>::fr(h, this))?;
+    let r = wrap::<H, _>(ctx, SVGAnimatedLength::NAME, r)?;
+    Ok(r)
+}
+fn svgsvgelement_get_x<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, SVGSVGElement>(ctx, this, SVGSVGElement::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as SVGSVGElementHost>::x(h, this))?;
+    let r = wrap::<H, _>(ctx, SVGAnimatedLength::NAME, r)?;
+    Ok(r)
+}
+fn svgsvgelement_get_y<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, SVGSVGElement>(ctx, this, SVGSVGElement::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as SVGSVGElementHost>::y(h, this))?;
+    let r = wrap::<H, _>(ctx, SVGAnimatedLength::NAME, r)?;
+    Ok(r)
+}
+fn svgsvgelement_get_width<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, SVGSVGElement>(ctx, this, SVGSVGElement::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as SVGSVGElementHost>::width(h, this))?;
+    let r = wrap::<H, _>(ctx, SVGAnimatedLength::NAME, r)?;
+    Ok(r)
+}
+fn svgsvgelement_get_height<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, SVGSVGElement>(ctx, this, SVGSVGElement::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as SVGSVGElementHost>::height(h, this))?;
+    let r = wrap::<H, _>(ctx, SVGAnimatedLength::NAME, r)?;
+    Ok(r)
+}
+fn svgsvgelement_get_viewbox<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, SVGSVGElement>(ctx, this, SVGSVGElement::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as SVGSVGElementHost>::view_box(h, this))?;
+    let r = wrap::<H, _>(ctx, SVGAnimatedRect::NAME, r)?;
     Ok(r)
 }
 fn svgsvgelement_createsvgpoint<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
@@ -20405,6 +21177,294 @@ fn svgsvgelement_createsvgrect<H: ScriptHost>(this: &JsValue, args: &[JsValue], 
     let r = with_host::<H, _>(ctx, |h| <H as SVGSVGElementHost>::create_svg_rect(h, this))?;
     let r = wrap::<H, _>(ctx, DOMRect::NAME, r)?;
     settle::<H>(ctx)?;
+    Ok(r)
+}
+fn svgsvgelement_createsvglength<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, SVGSVGElement>(ctx, this, SVGSVGElement::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as SVGSVGElementHost>::create_svg_length(h, this))?;
+    let r = wrap::<H, _>(ctx, SVGLength::NAME, r)?;
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn svgsvgelement_createsvgnumber<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, SVGSVGElement>(ctx, this, SVGSVGElement::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as SVGSVGElementHost>::create_svg_number(h, this))?;
+    let r = wrap::<H, _>(ctx, SVGNumber::NAME, r)?;
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn svgsvgelement_createsvgtransform<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, SVGSVGElement>(ctx, this, SVGSVGElement::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as SVGSVGElementHost>::create_svg_transform(h, this))?;
+    let r = wrap::<H, _>(ctx, SVGTransform::NAME, r)?;
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn svgsvgelement_createsvgtransformfrommatrix<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, SVGSVGElement>(ctx, this, SVGSVGElement::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; arg_handle::<H, DOMMatrixReadOnly>(ctx, v, DOMMatrixReadOnly::NAME)? };
+    let r = with_host::<H, _>(ctx, |h| <H as SVGSVGElementHost>::create_svg_transform_from_matrix(h, this, a0))?;
+    let r = wrap::<H, _>(ctx, SVGTransform::NAME, r)?;
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn svgsvgelement_getelementbyid<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, SVGSVGElement>(ctx, this, SVGSVGElement::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_string(v, ctx, false)? };
+    let r = with_host::<H, _>(ctx, |h| <H as SVGSVGElementHost>::get_element_by_id(h, this, a0))?;
+    let r = match r { None => JsValue::null(), Some(x0) => wrap::<H, _>(ctx, Element::NAME, x0)? };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn svgsvgelement_suspendredraw<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, SVGSVGElement>(ctx, this, SVGSVGElement::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_int(v, ctx, 32, false, ConvMode::Wrap)? as u32 };
+    let r = with_host::<H, _>(ctx, |h| <H as SVGSVGElementHost>::suspend_redraw(h, this, a0))?;
+    let r = JsValue::from(r as f64);
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn svgsvgelement_unsuspendredraw<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, SVGSVGElement>(ctx, this, SVGSVGElement::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_int(v, ctx, 32, false, ConvMode::Wrap)? as u32 };
+    let r = with_host::<H, _>(ctx, |h| <H as SVGSVGElementHost>::unsuspend_redraw(h, this, a0))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn svgsvgelement_unsuspendredrawall<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, SVGSVGElement>(ctx, this, SVGSVGElement::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as SVGSVGElementHost>::unsuspend_redraw_all(h, this))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn svgsvgelement_forceredraw<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, SVGSVGElement>(ctx, this, SVGSVGElement::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as SVGSVGElementHost>::force_redraw(h, this))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn svgsymbolelement_get_viewbox<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, SVGSymbolElement>(ctx, this, SVGSymbolElement::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as SVGSymbolElementHost>::view_box(h, this))?;
+    let r = wrap::<H, _>(ctx, SVGAnimatedRect::NAME, r)?;
+    Ok(r)
+}
+fn svgtextcontentelement_getnumberofchars<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, SVGTextContentElement>(ctx, this, SVGTextContentElement::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as SVGTextContentElementHost>::get_number_of_chars(h, this))?;
+    let r = JsValue::from(r as f64);
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn svgtextcontentelement_getcomputedtextlength<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, SVGTextContentElement>(ctx, this, SVGTextContentElement::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as SVGTextContentElementHost>::get_computed_text_length(h, this))?;
+    let r = JsValue::from(r as f64);
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn svguseelement_get_x<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, SVGUseElement>(ctx, this, SVGUseElement::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as SVGUseElementHost>::x(h, this))?;
+    let r = wrap::<H, _>(ctx, SVGAnimatedLength::NAME, r)?;
+    Ok(r)
+}
+fn svguseelement_get_y<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, SVGUseElement>(ctx, this, SVGUseElement::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as SVGUseElementHost>::y(h, this))?;
+    let r = wrap::<H, _>(ctx, SVGAnimatedLength::NAME, r)?;
+    Ok(r)
+}
+fn svguseelement_get_width<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, SVGUseElement>(ctx, this, SVGUseElement::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as SVGUseElementHost>::width(h, this))?;
+    let r = wrap::<H, _>(ctx, SVGAnimatedLength::NAME, r)?;
+    Ok(r)
+}
+fn svguseelement_get_height<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, SVGUseElement>(ctx, this, SVGUseElement::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as SVGUseElementHost>::height(h, this))?;
+    let r = wrap::<H, _>(ctx, SVGAnimatedLength::NAME, r)?;
+    Ok(r)
+}
+fn svguseelement_get_href<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, SVGUseElement>(ctx, this, SVGUseElement::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as SVGUseElementHost>::href(h, this))?;
+    let r = wrap::<H, _>(ctx, SVGAnimatedString::NAME, r)?;
+    Ok(r)
+}
+fn svgcircleelement_get_cx<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, SVGCircleElement>(ctx, this, SVGCircleElement::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as SVGCircleElementHost>::cx(h, this))?;
+    let r = wrap::<H, _>(ctx, SVGAnimatedLength::NAME, r)?;
+    Ok(r)
+}
+fn svgcircleelement_get_cy<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, SVGCircleElement>(ctx, this, SVGCircleElement::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as SVGCircleElementHost>::cy(h, this))?;
+    let r = wrap::<H, _>(ctx, SVGAnimatedLength::NAME, r)?;
+    Ok(r)
+}
+fn svgcircleelement_get_r<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, SVGCircleElement>(ctx, this, SVGCircleElement::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as SVGCircleElementHost>::r(h, this))?;
+    let r = wrap::<H, _>(ctx, SVGAnimatedLength::NAME, r)?;
+    Ok(r)
+}
+fn svgellipseelement_get_cx<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, SVGEllipseElement>(ctx, this, SVGEllipseElement::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as SVGEllipseElementHost>::cx(h, this))?;
+    let r = wrap::<H, _>(ctx, SVGAnimatedLength::NAME, r)?;
+    Ok(r)
+}
+fn svgellipseelement_get_cy<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, SVGEllipseElement>(ctx, this, SVGEllipseElement::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as SVGEllipseElementHost>::cy(h, this))?;
+    let r = wrap::<H, _>(ctx, SVGAnimatedLength::NAME, r)?;
+    Ok(r)
+}
+fn svgellipseelement_get_rx<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, SVGEllipseElement>(ctx, this, SVGEllipseElement::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as SVGEllipseElementHost>::rx(h, this))?;
+    let r = wrap::<H, _>(ctx, SVGAnimatedLength::NAME, r)?;
+    Ok(r)
+}
+fn svgellipseelement_get_ry<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, SVGEllipseElement>(ctx, this, SVGEllipseElement::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as SVGEllipseElementHost>::ry(h, this))?;
+    let r = wrap::<H, _>(ctx, SVGAnimatedLength::NAME, r)?;
+    Ok(r)
+}
+fn svglineelement_get_x1<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, SVGLineElement>(ctx, this, SVGLineElement::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as SVGLineElementHost>::x1(h, this))?;
+    let r = wrap::<H, _>(ctx, SVGAnimatedLength::NAME, r)?;
+    Ok(r)
+}
+fn svglineelement_get_y1<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, SVGLineElement>(ctx, this, SVGLineElement::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as SVGLineElementHost>::y1(h, this))?;
+    let r = wrap::<H, _>(ctx, SVGAnimatedLength::NAME, r)?;
+    Ok(r)
+}
+fn svglineelement_get_x2<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, SVGLineElement>(ctx, this, SVGLineElement::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as SVGLineElementHost>::x2(h, this))?;
+    let r = wrap::<H, _>(ctx, SVGAnimatedLength::NAME, r)?;
+    Ok(r)
+}
+fn svglineelement_get_y2<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, SVGLineElement>(ctx, this, SVGLineElement::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as SVGLineElementHost>::y2(h, this))?;
+    let r = wrap::<H, _>(ctx, SVGAnimatedLength::NAME, r)?;
+    Ok(r)
+}
+fn svgpolygonelement_get_points<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, SVGPolygonElement>(ctx, this, SVGPolygonElement::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as SVGPolygonElementHost>::points(h, this))?;
+    let r = wrap::<H, _>(ctx, SVGPointList::NAME, r)?;
+    Ok(r)
+}
+fn svgpolygonelement_get_animatedpoints<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, SVGPolygonElement>(ctx, this, SVGPolygonElement::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as SVGPolygonElementHost>::animated_points(h, this))?;
+    let r = wrap::<H, _>(ctx, SVGPointList::NAME, r)?;
+    Ok(r)
+}
+fn svgpolylineelement_get_points<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, SVGPolylineElement>(ctx, this, SVGPolylineElement::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as SVGPolylineElementHost>::points(h, this))?;
+    let r = wrap::<H, _>(ctx, SVGPointList::NAME, r)?;
+    Ok(r)
+}
+fn svgpolylineelement_get_animatedpoints<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, SVGPolylineElement>(ctx, this, SVGPolylineElement::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as SVGPolylineElementHost>::animated_points(h, this))?;
+    let r = wrap::<H, _>(ctx, SVGPointList::NAME, r)?;
+    Ok(r)
+}
+fn svgrectelement_get_x<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, SVGRectElement>(ctx, this, SVGRectElement::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as SVGRectElementHost>::x(h, this))?;
+    let r = wrap::<H, _>(ctx, SVGAnimatedLength::NAME, r)?;
+    Ok(r)
+}
+fn svgrectelement_get_y<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, SVGRectElement>(ctx, this, SVGRectElement::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as SVGRectElementHost>::y(h, this))?;
+    let r = wrap::<H, _>(ctx, SVGAnimatedLength::NAME, r)?;
+    Ok(r)
+}
+fn svgrectelement_get_width<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, SVGRectElement>(ctx, this, SVGRectElement::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as SVGRectElementHost>::width(h, this))?;
+    let r = wrap::<H, _>(ctx, SVGAnimatedLength::NAME, r)?;
+    Ok(r)
+}
+fn svgrectelement_get_height<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, SVGRectElement>(ctx, this, SVGRectElement::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as SVGRectElementHost>::height(h, this))?;
+    let r = wrap::<H, _>(ctx, SVGAnimatedLength::NAME, r)?;
+    Ok(r)
+}
+fn svgrectelement_get_rx<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, SVGRectElement>(ctx, this, SVGRectElement::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as SVGRectElementHost>::rx(h, this))?;
+    let r = wrap::<H, _>(ctx, SVGAnimatedLength::NAME, r)?;
+    Ok(r)
+}
+fn svgrectelement_get_ry<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, SVGRectElement>(ctx, this, SVGRectElement::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as SVGRectElementHost>::ry(h, this))?;
+    let r = wrap::<H, _>(ctx, SVGAnimatedLength::NAME, r)?;
+    Ok(r)
+}
+fn svgtextpathelement_get_href<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, SVGTextPathElement>(ctx, this, SVGTextPathElement::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as SVGTextPathElementHost>::href(h, this))?;
+    let r = wrap::<H, _>(ctx, SVGAnimatedString::NAME, r)?;
     Ok(r)
 }
 fn audio_construct<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
@@ -21481,6 +22541,150 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     def_method(ctx, &o_response, "json", response_json::<H>, 0)?;
     def_method(ctx, &o_response, "text", response_text::<H>, 0)?;
     ctx.register_global_property(js_string!("Response"), o_response_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
+    // SVGAnimatedLength
+    let o_svganimatedlength = make_proto(ctx, "SVGAnimatedLength", None)?;
+    let o_svganimatedlength_ctor = make_constructor(ctx, "SVGAnimatedLength", illegal_constructor, 0, &o_svganimatedlength, None)?;
+    protos.insert(SVGAnimatedLength::NAME, o_svganimatedlength.clone());
+    ctors.insert(SVGAnimatedLength::NAME, o_svganimatedlength_ctor.clone());
+    def_accessor(ctx, &o_svganimatedlength, "baseVal", Some(native(svganimatedlength_get_baseval::<H>)), None)?;
+    def_accessor(ctx, &o_svganimatedlength, "animVal", Some(native(svganimatedlength_get_animval::<H>)), None)?;
+    ctx.register_global_property(js_string!("SVGAnimatedLength"), o_svganimatedlength_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
+    // SVGAnimatedNumber
+    let o_svganimatednumber = make_proto(ctx, "SVGAnimatedNumber", None)?;
+    let o_svganimatednumber_ctor = make_constructor(ctx, "SVGAnimatedNumber", illegal_constructor, 0, &o_svganimatednumber, None)?;
+    protos.insert(SVGAnimatedNumber::NAME, o_svganimatednumber.clone());
+    ctors.insert(SVGAnimatedNumber::NAME, o_svganimatednumber_ctor.clone());
+    def_accessor(ctx, &o_svganimatednumber, "baseVal", Some(native(svganimatednumber_get_baseval::<H>)), Some(native(svganimatednumber_set_baseval::<H>)))?;
+    def_accessor(ctx, &o_svganimatednumber, "animVal", Some(native(svganimatednumber_get_animval::<H>)), None)?;
+    ctx.register_global_property(js_string!("SVGAnimatedNumber"), o_svganimatednumber_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
+    // SVGAnimatedRect
+    let o_svganimatedrect = make_proto(ctx, "SVGAnimatedRect", None)?;
+    let o_svganimatedrect_ctor = make_constructor(ctx, "SVGAnimatedRect", illegal_constructor, 0, &o_svganimatedrect, None)?;
+    protos.insert(SVGAnimatedRect::NAME, o_svganimatedrect.clone());
+    ctors.insert(SVGAnimatedRect::NAME, o_svganimatedrect_ctor.clone());
+    def_accessor(ctx, &o_svganimatedrect, "baseVal", Some(native(svganimatedrect_get_baseval::<H>)), None)?;
+    def_accessor(ctx, &o_svganimatedrect, "animVal", Some(native(svganimatedrect_get_animval::<H>)), None)?;
+    ctx.register_global_property(js_string!("SVGAnimatedRect"), o_svganimatedrect_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
+    // SVGAnimatedString
+    let o_svganimatedstring = make_proto(ctx, "SVGAnimatedString", None)?;
+    let o_svganimatedstring_ctor = make_constructor(ctx, "SVGAnimatedString", illegal_constructor, 0, &o_svganimatedstring, None)?;
+    protos.insert(SVGAnimatedString::NAME, o_svganimatedstring.clone());
+    ctors.insert(SVGAnimatedString::NAME, o_svganimatedstring_ctor.clone());
+    def_accessor(ctx, &o_svganimatedstring, "baseVal", Some(native(svganimatedstring_get_baseval::<H>)), Some(native(svganimatedstring_set_baseval::<H>)))?;
+    def_accessor(ctx, &o_svganimatedstring, "animVal", Some(native(svganimatedstring_get_animval::<H>)), None)?;
+    ctx.register_global_property(js_string!("SVGAnimatedString"), o_svganimatedstring_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
+    // SVGAnimatedTransformList
+    let o_svganimatedtransformlist = make_proto(ctx, "SVGAnimatedTransformList", None)?;
+    let o_svganimatedtransformlist_ctor = make_constructor(ctx, "SVGAnimatedTransformList", illegal_constructor, 0, &o_svganimatedtransformlist, None)?;
+    protos.insert(SVGAnimatedTransformList::NAME, o_svganimatedtransformlist.clone());
+    ctors.insert(SVGAnimatedTransformList::NAME, o_svganimatedtransformlist_ctor.clone());
+    def_accessor(ctx, &o_svganimatedtransformlist, "baseVal", Some(native(svganimatedtransformlist_get_baseval::<H>)), None)?;
+    def_accessor(ctx, &o_svganimatedtransformlist, "animVal", Some(native(svganimatedtransformlist_get_animval::<H>)), None)?;
+    ctx.register_global_property(js_string!("SVGAnimatedTransformList"), o_svganimatedtransformlist_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
+    // SVGLength
+    let o_svglength = make_proto(ctx, "SVGLength", None)?;
+    let o_svglength_ctor = make_constructor(ctx, "SVGLength", illegal_constructor, 0, &o_svglength, None)?;
+    protos.insert(SVGLength::NAME, o_svglength.clone());
+    ctors.insert(SVGLength::NAME, o_svglength_ctor.clone());
+    def_const(ctx, &o_svglength_ctor, "SVG_LENGTHTYPE_UNKNOWN", JsValue::from(0_f64))?;
+    def_const(ctx, &o_svglength, "SVG_LENGTHTYPE_UNKNOWN", JsValue::from(0_f64))?;
+    def_const(ctx, &o_svglength_ctor, "SVG_LENGTHTYPE_NUMBER", JsValue::from(1_f64))?;
+    def_const(ctx, &o_svglength, "SVG_LENGTHTYPE_NUMBER", JsValue::from(1_f64))?;
+    def_const(ctx, &o_svglength_ctor, "SVG_LENGTHTYPE_PERCENTAGE", JsValue::from(2_f64))?;
+    def_const(ctx, &o_svglength, "SVG_LENGTHTYPE_PERCENTAGE", JsValue::from(2_f64))?;
+    def_const(ctx, &o_svglength_ctor, "SVG_LENGTHTYPE_EMS", JsValue::from(3_f64))?;
+    def_const(ctx, &o_svglength, "SVG_LENGTHTYPE_EMS", JsValue::from(3_f64))?;
+    def_const(ctx, &o_svglength_ctor, "SVG_LENGTHTYPE_EXS", JsValue::from(4_f64))?;
+    def_const(ctx, &o_svglength, "SVG_LENGTHTYPE_EXS", JsValue::from(4_f64))?;
+    def_const(ctx, &o_svglength_ctor, "SVG_LENGTHTYPE_PX", JsValue::from(5_f64))?;
+    def_const(ctx, &o_svglength, "SVG_LENGTHTYPE_PX", JsValue::from(5_f64))?;
+    def_const(ctx, &o_svglength_ctor, "SVG_LENGTHTYPE_CM", JsValue::from(6_f64))?;
+    def_const(ctx, &o_svglength, "SVG_LENGTHTYPE_CM", JsValue::from(6_f64))?;
+    def_const(ctx, &o_svglength_ctor, "SVG_LENGTHTYPE_MM", JsValue::from(7_f64))?;
+    def_const(ctx, &o_svglength, "SVG_LENGTHTYPE_MM", JsValue::from(7_f64))?;
+    def_const(ctx, &o_svglength_ctor, "SVG_LENGTHTYPE_IN", JsValue::from(8_f64))?;
+    def_const(ctx, &o_svglength, "SVG_LENGTHTYPE_IN", JsValue::from(8_f64))?;
+    def_const(ctx, &o_svglength_ctor, "SVG_LENGTHTYPE_PT", JsValue::from(9_f64))?;
+    def_const(ctx, &o_svglength, "SVG_LENGTHTYPE_PT", JsValue::from(9_f64))?;
+    def_const(ctx, &o_svglength_ctor, "SVG_LENGTHTYPE_PC", JsValue::from(10_f64))?;
+    def_const(ctx, &o_svglength, "SVG_LENGTHTYPE_PC", JsValue::from(10_f64))?;
+    def_accessor(ctx, &o_svglength, "unitType", Some(native(svglength_get_unittype::<H>)), None)?;
+    def_accessor(ctx, &o_svglength, "value", Some(native(svglength_get_value::<H>)), Some(native(svglength_set_value::<H>)))?;
+    def_accessor(ctx, &o_svglength, "valueInSpecifiedUnits", Some(native(svglength_get_valueinspecifiedunits::<H>)), Some(native(svglength_set_valueinspecifiedunits::<H>)))?;
+    def_accessor(ctx, &o_svglength, "valueAsString", Some(native(svglength_get_valueasstring::<H>)), Some(native(svglength_set_valueasstring::<H>)))?;
+    def_method(ctx, &o_svglength, "newValueSpecifiedUnits", svglength_newvaluespecifiedunits::<H>, 2)?;
+    def_method(ctx, &o_svglength, "convertToSpecifiedUnits", svglength_converttospecifiedunits::<H>, 1)?;
+    ctx.register_global_property(js_string!("SVGLength"), o_svglength_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
+    // SVGNumber
+    let o_svgnumber = make_proto(ctx, "SVGNumber", None)?;
+    let o_svgnumber_ctor = make_constructor(ctx, "SVGNumber", illegal_constructor, 0, &o_svgnumber, None)?;
+    protos.insert(SVGNumber::NAME, o_svgnumber.clone());
+    ctors.insert(SVGNumber::NAME, o_svgnumber_ctor.clone());
+    def_accessor(ctx, &o_svgnumber, "value", Some(native(svgnumber_get_value::<H>)), Some(native(svgnumber_set_value::<H>)))?;
+    ctx.register_global_property(js_string!("SVGNumber"), o_svgnumber_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
+    // SVGPointList
+    let o_svgpointlist = make_proto(ctx, "SVGPointList", None)?;
+    let o_svgpointlist_ctor = make_constructor(ctx, "SVGPointList", illegal_constructor, 0, &o_svgpointlist, None)?;
+    protos.insert(SVGPointList::NAME, o_svgpointlist.clone());
+    ctors.insert(SVGPointList::NAME, o_svgpointlist_ctor.clone());
+    def_accessor(ctx, &o_svgpointlist, "length", Some(native(svgpointlist_get_length::<H>)), None)?;
+    def_accessor(ctx, &o_svgpointlist, "numberOfItems", Some(native(svgpointlist_get_numberofitems::<H>)), None)?;
+    def_method(ctx, &o_svgpointlist, "clear", svgpointlist_clear::<H>, 0)?;
+    def_method(ctx, &o_svgpointlist, "initialize", svgpointlist_initialize::<H>, 1)?;
+    def_method(ctx, &o_svgpointlist, "getItem", svgpointlist_getitem_getter::<H>, 1)?;
+    def_method(ctx, &o_svgpointlist, "insertItemBefore", svgpointlist_insertitembefore::<H>, 2)?;
+    def_method(ctx, &o_svgpointlist, "replaceItem", svgpointlist_replaceitem::<H>, 2)?;
+    def_method(ctx, &o_svgpointlist, "removeItem", svgpointlist_removeitem::<H>, 1)?;
+    def_method(ctx, &o_svgpointlist, "appendItem", svgpointlist_appenditem::<H>, 1)?;
+    def_array_methods(ctx, &o_svgpointlist, &["@@iterator"])?;
+    ctx.register_global_property(js_string!("SVGPointList"), o_svgpointlist_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
+    // SVGTransform
+    let o_svgtransform = make_proto(ctx, "SVGTransform", None)?;
+    let o_svgtransform_ctor = make_constructor(ctx, "SVGTransform", illegal_constructor, 0, &o_svgtransform, None)?;
+    protos.insert(SVGTransform::NAME, o_svgtransform.clone());
+    ctors.insert(SVGTransform::NAME, o_svgtransform_ctor.clone());
+    def_const(ctx, &o_svgtransform_ctor, "SVG_TRANSFORM_UNKNOWN", JsValue::from(0_f64))?;
+    def_const(ctx, &o_svgtransform, "SVG_TRANSFORM_UNKNOWN", JsValue::from(0_f64))?;
+    def_const(ctx, &o_svgtransform_ctor, "SVG_TRANSFORM_MATRIX", JsValue::from(1_f64))?;
+    def_const(ctx, &o_svgtransform, "SVG_TRANSFORM_MATRIX", JsValue::from(1_f64))?;
+    def_const(ctx, &o_svgtransform_ctor, "SVG_TRANSFORM_TRANSLATE", JsValue::from(2_f64))?;
+    def_const(ctx, &o_svgtransform, "SVG_TRANSFORM_TRANSLATE", JsValue::from(2_f64))?;
+    def_const(ctx, &o_svgtransform_ctor, "SVG_TRANSFORM_SCALE", JsValue::from(3_f64))?;
+    def_const(ctx, &o_svgtransform, "SVG_TRANSFORM_SCALE", JsValue::from(3_f64))?;
+    def_const(ctx, &o_svgtransform_ctor, "SVG_TRANSFORM_ROTATE", JsValue::from(4_f64))?;
+    def_const(ctx, &o_svgtransform, "SVG_TRANSFORM_ROTATE", JsValue::from(4_f64))?;
+    def_const(ctx, &o_svgtransform_ctor, "SVG_TRANSFORM_SKEWX", JsValue::from(5_f64))?;
+    def_const(ctx, &o_svgtransform, "SVG_TRANSFORM_SKEWX", JsValue::from(5_f64))?;
+    def_const(ctx, &o_svgtransform_ctor, "SVG_TRANSFORM_SKEWY", JsValue::from(6_f64))?;
+    def_const(ctx, &o_svgtransform, "SVG_TRANSFORM_SKEWY", JsValue::from(6_f64))?;
+    def_accessor(ctx, &o_svgtransform, "type", Some(native(svgtransform_get_type::<H>)), None)?;
+    def_accessor(ctx, &o_svgtransform, "matrix", Some(native(svgtransform_get_matrix::<H>)), None)?;
+    def_accessor(ctx, &o_svgtransform, "angle", Some(native(svgtransform_get_angle::<H>)), None)?;
+    def_method(ctx, &o_svgtransform, "setMatrix", svgtransform_setmatrix::<H>, 1)?;
+    def_method(ctx, &o_svgtransform, "setTranslate", svgtransform_settranslate::<H>, 2)?;
+    def_method(ctx, &o_svgtransform, "setScale", svgtransform_setscale::<H>, 2)?;
+    def_method(ctx, &o_svgtransform, "setRotate", svgtransform_setrotate::<H>, 3)?;
+    def_method(ctx, &o_svgtransform, "setSkewX", svgtransform_setskewx::<H>, 1)?;
+    def_method(ctx, &o_svgtransform, "setSkewY", svgtransform_setskewy::<H>, 1)?;
+    ctx.register_global_property(js_string!("SVGTransform"), o_svgtransform_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
+    // SVGTransformList
+    let o_svgtransformlist = make_proto(ctx, "SVGTransformList", None)?;
+    let o_svgtransformlist_ctor = make_constructor(ctx, "SVGTransformList", illegal_constructor, 0, &o_svgtransformlist, None)?;
+    protos.insert(SVGTransformList::NAME, o_svgtransformlist.clone());
+    ctors.insert(SVGTransformList::NAME, o_svgtransformlist_ctor.clone());
+    def_accessor(ctx, &o_svgtransformlist, "length", Some(native(svgtransformlist_get_length::<H>)), None)?;
+    def_accessor(ctx, &o_svgtransformlist, "numberOfItems", Some(native(svgtransformlist_get_numberofitems::<H>)), None)?;
+    def_method(ctx, &o_svgtransformlist, "clear", svgtransformlist_clear::<H>, 0)?;
+    def_method(ctx, &o_svgtransformlist, "initialize", svgtransformlist_initialize::<H>, 1)?;
+    def_method(ctx, &o_svgtransformlist, "getItem", svgtransformlist_getitem_getter::<H>, 1)?;
+    def_method(ctx, &o_svgtransformlist, "insertItemBefore", svgtransformlist_insertitembefore::<H>, 2)?;
+    def_method(ctx, &o_svgtransformlist, "replaceItem", svgtransformlist_replaceitem::<H>, 2)?;
+    def_method(ctx, &o_svgtransformlist, "removeItem", svgtransformlist_removeitem::<H>, 1)?;
+    def_method(ctx, &o_svgtransformlist, "appendItem", svgtransformlist_appenditem::<H>, 1)?;
+    def_method(ctx, &o_svgtransformlist, "createSVGTransformFromMatrix", svgtransformlist_createsvgtransformfrommatrix::<H>, 1)?;
+    def_method(ctx, &o_svgtransformlist, "consolidate", svgtransformlist_consolidate::<H>, 0)?;
+    def_array_methods(ctx, &o_svgtransformlist, &["@@iterator"])?;
+    ctx.register_global_property(js_string!("SVGTransformList"), o_svgtransformlist_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
     // Screen
     let o_screen = make_proto(ctx, "Screen", None)?;
     let o_screen_ctor = make_constructor(ctx, "Screen", illegal_constructor, 0, &o_screen, None)?;
@@ -23247,6 +24451,8 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     def_accessor(ctx, &o_mouseevent, "y", Some(native(mouseevent_get_y::<H>)), None)?;
     def_accessor(ctx, &o_mouseevent, "offsetX", Some(native(mouseevent_get_offsetx::<H>)), None)?;
     def_accessor(ctx, &o_mouseevent, "offsetY", Some(native(mouseevent_get_offsety::<H>)), None)?;
+    def_accessor(ctx, &o_mouseevent, "movementX", Some(native(mouseevent_get_movementx::<H>)), None)?;
+    def_accessor(ctx, &o_mouseevent, "movementY", Some(native(mouseevent_get_movementy::<H>)), None)?;
     def_accessor(ctx, &o_mouseevent, "layerX", Some(native(mouseevent_get_layerx::<H>)), None)?;
     def_accessor(ctx, &o_mouseevent, "layerY", Some(native(mouseevent_get_layery::<H>)), None)?;
     def_method(ctx, &o_mouseevent, "getModifierState", mouseevent_getmodifierstate::<H>, 1)?;
@@ -23636,6 +24842,7 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     ctors.insert(SVGElement::NAME, o_svgelement_ctor.clone());
     def_accessor(ctx, &o_svgelement, "ownerSVGElement", Some(native(svgelement_get_ownersvgelement::<H>)), None)?;
     def_accessor(ctx, &o_svgelement, "viewportElement", Some(native(svgelement_get_viewportelement::<H>)), None)?;
+    def_accessor(ctx, &o_svgelement, "className", Some(native(svgelement_get_classname::<H>)), None)?;
     def_accessor(ctx, &o_svgelement, "style", Some(native(svgelement_get_style::<H>)), None)?;
     def_forward(ctx, &o_svgelement, "style", "cssText")?;
     def_handler::<H>(ctx, &o_svgelement, SVGElement::NAME, "onabort", "abort")?;
@@ -23779,6 +24986,9 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     def_accessor(ctx, &o_wheelevent, "deltaY", Some(native(wheelevent_get_deltay::<H>)), None)?;
     def_accessor(ctx, &o_wheelevent, "deltaZ", Some(native(wheelevent_get_deltaz::<H>)), None)?;
     def_accessor(ctx, &o_wheelevent, "deltaMode", Some(native(wheelevent_get_deltamode::<H>)), None)?;
+    def_accessor(ctx, &o_wheelevent, "wheelDelta", Some(native(wheelevent_get_wheeldelta::<H>)), None)?;
+    def_accessor(ctx, &o_wheelevent, "wheelDeltaX", Some(native(wheelevent_get_wheeldeltax::<H>)), None)?;
+    def_accessor(ctx, &o_wheelevent, "wheelDeltaY", Some(native(wheelevent_get_wheeldeltay::<H>)), None)?;
     ctx.register_global_property(js_string!("WheelEvent"), o_wheelevent_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
     // XMLDocument
     let o_xmldocument = make_proto(ctx, "XMLDocument", protos.get("Document").cloned())?;
@@ -24752,15 +25962,92 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     protos.insert(HTMLUnknownElement::NAME, o_htmlunknownelement.clone());
     ctors.insert(HTMLUnknownElement::NAME, o_htmlunknownelement_ctor.clone());
     ctx.register_global_property(js_string!("HTMLUnknownElement"), o_htmlunknownelement_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
+    // SVGClipPathElement
+    let o_svgclippathelement = make_proto(ctx, "SVGClipPathElement", protos.get("SVGElement").cloned())?;
+    let o_svgclippathelement_ctor = make_constructor(ctx, "SVGClipPathElement", illegal_constructor, 0, &o_svgclippathelement, ctors.get("SVGElement").cloned())?;
+    protos.insert(SVGClipPathElement::NAME, o_svgclippathelement.clone());
+    ctors.insert(SVGClipPathElement::NAME, o_svgclippathelement_ctor.clone());
+    ctx.register_global_property(js_string!("SVGClipPathElement"), o_svgclippathelement_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
+    // SVGDescElement
+    let o_svgdescelement = make_proto(ctx, "SVGDescElement", protos.get("SVGElement").cloned())?;
+    let o_svgdescelement_ctor = make_constructor(ctx, "SVGDescElement", illegal_constructor, 0, &o_svgdescelement, ctors.get("SVGElement").cloned())?;
+    protos.insert(SVGDescElement::NAME, o_svgdescelement.clone());
+    ctors.insert(SVGDescElement::NAME, o_svgdescelement_ctor.clone());
+    ctx.register_global_property(js_string!("SVGDescElement"), o_svgdescelement_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
+    // SVGGradientElement
+    let o_svggradientelement = make_proto(ctx, "SVGGradientElement", protos.get("SVGElement").cloned())?;
+    let o_svggradientelement_ctor = make_constructor(ctx, "SVGGradientElement", illegal_constructor, 0, &o_svggradientelement, ctors.get("SVGElement").cloned())?;
+    protos.insert(SVGGradientElement::NAME, o_svggradientelement.clone());
+    ctors.insert(SVGGradientElement::NAME, o_svggradientelement_ctor.clone());
+    def_accessor(ctx, &o_svggradientelement, "href", Some(native(svggradientelement_get_href::<H>)), None)?;
+    ctx.register_global_property(js_string!("SVGGradientElement"), o_svggradientelement_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
     // SVGGraphicsElement
     let o_svggraphicselement = make_proto(ctx, "SVGGraphicsElement", protos.get("SVGElement").cloned())?;
     let o_svggraphicselement_ctor = make_constructor(ctx, "SVGGraphicsElement", illegal_constructor, 0, &o_svggraphicselement, ctors.get("SVGElement").cloned())?;
     protos.insert(SVGGraphicsElement::NAME, o_svggraphicselement.clone());
     ctors.insert(SVGGraphicsElement::NAME, o_svggraphicselement_ctor.clone());
+    def_accessor(ctx, &o_svggraphicselement, "transform", Some(native(svggraphicselement_get_transform::<H>)), None)?;
     def_method(ctx, &o_svggraphicselement, "getBBox", svggraphicselement_getbbox::<H>, 0)?;
     def_method(ctx, &o_svggraphicselement, "getCTM", svggraphicselement_getctm::<H>, 0)?;
     def_method(ctx, &o_svggraphicselement, "getScreenCTM", svggraphicselement_getscreenctm::<H>, 0)?;
     ctx.register_global_property(js_string!("SVGGraphicsElement"), o_svggraphicselement_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
+    // SVGMarkerElement
+    let o_svgmarkerelement = make_proto(ctx, "SVGMarkerElement", protos.get("SVGElement").cloned())?;
+    let o_svgmarkerelement_ctor = make_constructor(ctx, "SVGMarkerElement", illegal_constructor, 0, &o_svgmarkerelement, ctors.get("SVGElement").cloned())?;
+    protos.insert(SVGMarkerElement::NAME, o_svgmarkerelement.clone());
+    ctors.insert(SVGMarkerElement::NAME, o_svgmarkerelement_ctor.clone());
+    ctx.register_global_property(js_string!("SVGMarkerElement"), o_svgmarkerelement_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
+    // SVGMaskElement
+    let o_svgmaskelement = make_proto(ctx, "SVGMaskElement", protos.get("SVGElement").cloned())?;
+    let o_svgmaskelement_ctor = make_constructor(ctx, "SVGMaskElement", illegal_constructor, 0, &o_svgmaskelement, ctors.get("SVGElement").cloned())?;
+    protos.insert(SVGMaskElement::NAME, o_svgmaskelement.clone());
+    ctors.insert(SVGMaskElement::NAME, o_svgmaskelement_ctor.clone());
+    def_accessor(ctx, &o_svgmaskelement, "x", Some(native(svgmaskelement_get_x::<H>)), None)?;
+    def_accessor(ctx, &o_svgmaskelement, "y", Some(native(svgmaskelement_get_y::<H>)), None)?;
+    def_accessor(ctx, &o_svgmaskelement, "width", Some(native(svgmaskelement_get_width::<H>)), None)?;
+    def_accessor(ctx, &o_svgmaskelement, "height", Some(native(svgmaskelement_get_height::<H>)), None)?;
+    ctx.register_global_property(js_string!("SVGMaskElement"), o_svgmaskelement_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
+    // SVGMetadataElement
+    let o_svgmetadataelement = make_proto(ctx, "SVGMetadataElement", protos.get("SVGElement").cloned())?;
+    let o_svgmetadataelement_ctor = make_constructor(ctx, "SVGMetadataElement", illegal_constructor, 0, &o_svgmetadataelement, ctors.get("SVGElement").cloned())?;
+    protos.insert(SVGMetadataElement::NAME, o_svgmetadataelement.clone());
+    ctors.insert(SVGMetadataElement::NAME, o_svgmetadataelement_ctor.clone());
+    ctx.register_global_property(js_string!("SVGMetadataElement"), o_svgmetadataelement_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
+    // SVGPatternElement
+    let o_svgpatternelement = make_proto(ctx, "SVGPatternElement", protos.get("SVGElement").cloned())?;
+    let o_svgpatternelement_ctor = make_constructor(ctx, "SVGPatternElement", illegal_constructor, 0, &o_svgpatternelement, ctors.get("SVGElement").cloned())?;
+    protos.insert(SVGPatternElement::NAME, o_svgpatternelement.clone());
+    ctors.insert(SVGPatternElement::NAME, o_svgpatternelement_ctor.clone());
+    def_accessor(ctx, &o_svgpatternelement, "x", Some(native(svgpatternelement_get_x::<H>)), None)?;
+    def_accessor(ctx, &o_svgpatternelement, "y", Some(native(svgpatternelement_get_y::<H>)), None)?;
+    def_accessor(ctx, &o_svgpatternelement, "width", Some(native(svgpatternelement_get_width::<H>)), None)?;
+    def_accessor(ctx, &o_svgpatternelement, "height", Some(native(svgpatternelement_get_height::<H>)), None)?;
+    def_accessor(ctx, &o_svgpatternelement, "href", Some(native(svgpatternelement_get_href::<H>)), None)?;
+    ctx.register_global_property(js_string!("SVGPatternElement"), o_svgpatternelement_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
+    // SVGScriptElement
+    let o_svgscriptelement = make_proto(ctx, "SVGScriptElement", protos.get("SVGElement").cloned())?;
+    let o_svgscriptelement_ctor = make_constructor(ctx, "SVGScriptElement", illegal_constructor, 0, &o_svgscriptelement, ctors.get("SVGElement").cloned())?;
+    protos.insert(SVGScriptElement::NAME, o_svgscriptelement.clone());
+    ctors.insert(SVGScriptElement::NAME, o_svgscriptelement_ctor.clone());
+    ctx.register_global_property(js_string!("SVGScriptElement"), o_svgscriptelement_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
+    // SVGStopElement
+    let o_svgstopelement = make_proto(ctx, "SVGStopElement", protos.get("SVGElement").cloned())?;
+    let o_svgstopelement_ctor = make_constructor(ctx, "SVGStopElement", illegal_constructor, 0, &o_svgstopelement, ctors.get("SVGElement").cloned())?;
+    protos.insert(SVGStopElement::NAME, o_svgstopelement.clone());
+    ctors.insert(SVGStopElement::NAME, o_svgstopelement_ctor.clone());
+    ctx.register_global_property(js_string!("SVGStopElement"), o_svgstopelement_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
+    // SVGStyleElement
+    let o_svgstyleelement = make_proto(ctx, "SVGStyleElement", protos.get("SVGElement").cloned())?;
+    let o_svgstyleelement_ctor = make_constructor(ctx, "SVGStyleElement", illegal_constructor, 0, &o_svgstyleelement, ctors.get("SVGElement").cloned())?;
+    protos.insert(SVGStyleElement::NAME, o_svgstyleelement.clone());
+    ctors.insert(SVGStyleElement::NAME, o_svgstyleelement_ctor.clone());
+    ctx.register_global_property(js_string!("SVGStyleElement"), o_svgstyleelement_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
+    // SVGTitleElement
+    let o_svgtitleelement = make_proto(ctx, "SVGTitleElement", protos.get("SVGElement").cloned())?;
+    let o_svgtitleelement_ctor = make_constructor(ctx, "SVGTitleElement", illegal_constructor, 0, &o_svgtitleelement, ctors.get("SVGElement").cloned())?;
+    protos.insert(SVGTitleElement::NAME, o_svgtitleelement.clone());
+    ctors.insert(SVGTitleElement::NAME, o_svgtitleelement_ctor.clone());
+    ctx.register_global_property(js_string!("SVGTitleElement"), o_svgtitleelement_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
     // HTMLAudioElement
     let o_htmlaudioelement = make_proto(ctx, "HTMLAudioElement", protos.get("HTMLMediaElement").cloned())?;
     let o_htmlaudioelement_ctor = make_constructor(ctx, "HTMLAudioElement", htmlaudioelement_construct::<H>, 0, &o_htmlaudioelement, ctors.get("HTMLMediaElement").cloned())?;
@@ -24779,12 +26066,30 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     def_mirror::<H>(ctx, &o_htmlvideoelement, HTMLVideoElement::NAME, "poster", "poster", Mirror::Address, true)?;
     def_mirror::<H>(ctx, &o_htmlvideoelement, HTMLVideoElement::NAME, "playsInline", "playsinline", Mirror::Flag, true)?;
     ctx.register_global_property(js_string!("HTMLVideoElement"), o_htmlvideoelement_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
+    // SVGAElement
+    let o_svgaelement = make_proto(ctx, "SVGAElement", protos.get("SVGGraphicsElement").cloned())?;
+    let o_svgaelement_ctor = make_constructor(ctx, "SVGAElement", illegal_constructor, 0, &o_svgaelement, ctors.get("SVGGraphicsElement").cloned())?;
+    protos.insert(SVGAElement::NAME, o_svgaelement.clone());
+    ctors.insert(SVGAElement::NAME, o_svgaelement_ctor.clone());
+    def_accessor(ctx, &o_svgaelement, "target", Some(native(svgaelement_get_target::<H>)), None)?;
+    def_accessor(ctx, &o_svgaelement, "href", Some(native(svgaelement_get_href::<H>)), None)?;
+    ctx.register_global_property(js_string!("SVGAElement"), o_svgaelement_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
     // SVGDefsElement
     let o_svgdefselement = make_proto(ctx, "SVGDefsElement", protos.get("SVGGraphicsElement").cloned())?;
     let o_svgdefselement_ctor = make_constructor(ctx, "SVGDefsElement", illegal_constructor, 0, &o_svgdefselement, ctors.get("SVGGraphicsElement").cloned())?;
     protos.insert(SVGDefsElement::NAME, o_svgdefselement.clone());
     ctors.insert(SVGDefsElement::NAME, o_svgdefselement_ctor.clone());
     ctx.register_global_property(js_string!("SVGDefsElement"), o_svgdefselement_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
+    // SVGForeignObjectElement
+    let o_svgforeignobjectelement = make_proto(ctx, "SVGForeignObjectElement", protos.get("SVGGraphicsElement").cloned())?;
+    let o_svgforeignobjectelement_ctor = make_constructor(ctx, "SVGForeignObjectElement", illegal_constructor, 0, &o_svgforeignobjectelement, ctors.get("SVGGraphicsElement").cloned())?;
+    protos.insert(SVGForeignObjectElement::NAME, o_svgforeignobjectelement.clone());
+    ctors.insert(SVGForeignObjectElement::NAME, o_svgforeignobjectelement_ctor.clone());
+    def_accessor(ctx, &o_svgforeignobjectelement, "x", Some(native(svgforeignobjectelement_get_x::<H>)), None)?;
+    def_accessor(ctx, &o_svgforeignobjectelement, "y", Some(native(svgforeignobjectelement_get_y::<H>)), None)?;
+    def_accessor(ctx, &o_svgforeignobjectelement, "width", Some(native(svgforeignobjectelement_get_width::<H>)), None)?;
+    def_accessor(ctx, &o_svgforeignobjectelement, "height", Some(native(svgforeignobjectelement_get_height::<H>)), None)?;
+    ctx.register_global_property(js_string!("SVGForeignObjectElement"), o_svgforeignobjectelement_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
     // SVGGElement
     let o_svggelement = make_proto(ctx, "SVGGElement", protos.get("SVGGraphicsElement").cloned())?;
     let o_svggelement_ctor = make_constructor(ctx, "SVGGElement", illegal_constructor, 0, &o_svggelement, ctors.get("SVGGraphicsElement").cloned())?;
@@ -24796,6 +26101,7 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     let o_svggeometryelement_ctor = make_constructor(ctx, "SVGGeometryElement", illegal_constructor, 0, &o_svggeometryelement, ctors.get("SVGGraphicsElement").cloned())?;
     protos.insert(SVGGeometryElement::NAME, o_svggeometryelement.clone());
     ctors.insert(SVGGeometryElement::NAME, o_svggeometryelement_ctor.clone());
+    def_accessor(ctx, &o_svggeometryelement, "pathLength", Some(native(svggeometryelement_get_pathlength::<H>)), None)?;
     def_method(ctx, &o_svggeometryelement, "getTotalLength", svggeometryelement_gettotallength::<H>, 0)?;
     def_method(ctx, &o_svggeometryelement, "getPointAtLength", svggeometryelement_getpointatlength::<H>, 1)?;
     ctx.register_global_property(js_string!("SVGGeometryElement"), o_svggeometryelement_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
@@ -24804,51 +26110,117 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     let o_svgimageelement_ctor = make_constructor(ctx, "SVGImageElement", illegal_constructor, 0, &o_svgimageelement, ctors.get("SVGGraphicsElement").cloned())?;
     protos.insert(SVGImageElement::NAME, o_svgimageelement.clone());
     ctors.insert(SVGImageElement::NAME, o_svgimageelement_ctor.clone());
+    def_accessor(ctx, &o_svgimageelement, "x", Some(native(svgimageelement_get_x::<H>)), None)?;
+    def_accessor(ctx, &o_svgimageelement, "y", Some(native(svgimageelement_get_y::<H>)), None)?;
+    def_accessor(ctx, &o_svgimageelement, "width", Some(native(svgimageelement_get_width::<H>)), None)?;
+    def_accessor(ctx, &o_svgimageelement, "height", Some(native(svgimageelement_get_height::<H>)), None)?;
+    def_accessor(ctx, &o_svgimageelement, "href", Some(native(svgimageelement_get_href::<H>)), None)?;
     ctx.register_global_property(js_string!("SVGImageElement"), o_svgimageelement_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
+    // SVGLinearGradientElement
+    let o_svglineargradientelement = make_proto(ctx, "SVGLinearGradientElement", protos.get("SVGGradientElement").cloned())?;
+    let o_svglineargradientelement_ctor = make_constructor(ctx, "SVGLinearGradientElement", illegal_constructor, 0, &o_svglineargradientelement, ctors.get("SVGGradientElement").cloned())?;
+    protos.insert(SVGLinearGradientElement::NAME, o_svglineargradientelement.clone());
+    ctors.insert(SVGLinearGradientElement::NAME, o_svglineargradientelement_ctor.clone());
+    def_accessor(ctx, &o_svglineargradientelement, "x1", Some(native(svglineargradientelement_get_x1::<H>)), None)?;
+    def_accessor(ctx, &o_svglineargradientelement, "y1", Some(native(svglineargradientelement_get_y1::<H>)), None)?;
+    def_accessor(ctx, &o_svglineargradientelement, "x2", Some(native(svglineargradientelement_get_x2::<H>)), None)?;
+    def_accessor(ctx, &o_svglineargradientelement, "y2", Some(native(svglineargradientelement_get_y2::<H>)), None)?;
+    ctx.register_global_property(js_string!("SVGLinearGradientElement"), o_svglineargradientelement_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
+    // SVGRadialGradientElement
+    let o_svgradialgradientelement = make_proto(ctx, "SVGRadialGradientElement", protos.get("SVGGradientElement").cloned())?;
+    let o_svgradialgradientelement_ctor = make_constructor(ctx, "SVGRadialGradientElement", illegal_constructor, 0, &o_svgradialgradientelement, ctors.get("SVGGradientElement").cloned())?;
+    protos.insert(SVGRadialGradientElement::NAME, o_svgradialgradientelement.clone());
+    ctors.insert(SVGRadialGradientElement::NAME, o_svgradialgradientelement_ctor.clone());
+    def_accessor(ctx, &o_svgradialgradientelement, "cx", Some(native(svgradialgradientelement_get_cx::<H>)), None)?;
+    def_accessor(ctx, &o_svgradialgradientelement, "cy", Some(native(svgradialgradientelement_get_cy::<H>)), None)?;
+    def_accessor(ctx, &o_svgradialgradientelement, "r", Some(native(svgradialgradientelement_get_r::<H>)), None)?;
+    def_accessor(ctx, &o_svgradialgradientelement, "fx", Some(native(svgradialgradientelement_get_fx::<H>)), None)?;
+    def_accessor(ctx, &o_svgradialgradientelement, "fy", Some(native(svgradialgradientelement_get_fy::<H>)), None)?;
+    def_accessor(ctx, &o_svgradialgradientelement, "fr", Some(native(svgradialgradientelement_get_fr::<H>)), None)?;
+    ctx.register_global_property(js_string!("SVGRadialGradientElement"), o_svgradialgradientelement_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
     // SVGSVGElement
     let o_svgsvgelement = make_proto(ctx, "SVGSVGElement", protos.get("SVGGraphicsElement").cloned())?;
     let o_svgsvgelement_ctor = make_constructor(ctx, "SVGSVGElement", illegal_constructor, 0, &o_svgsvgelement, ctors.get("SVGGraphicsElement").cloned())?;
     protos.insert(SVGSVGElement::NAME, o_svgsvgelement.clone());
     ctors.insert(SVGSVGElement::NAME, o_svgsvgelement_ctor.clone());
+    def_accessor(ctx, &o_svgsvgelement, "x", Some(native(svgsvgelement_get_x::<H>)), None)?;
+    def_accessor(ctx, &o_svgsvgelement, "y", Some(native(svgsvgelement_get_y::<H>)), None)?;
+    def_accessor(ctx, &o_svgsvgelement, "width", Some(native(svgsvgelement_get_width::<H>)), None)?;
+    def_accessor(ctx, &o_svgsvgelement, "height", Some(native(svgsvgelement_get_height::<H>)), None)?;
+    def_accessor(ctx, &o_svgsvgelement, "viewBox", Some(native(svgsvgelement_get_viewbox::<H>)), None)?;
     def_method(ctx, &o_svgsvgelement, "createSVGPoint", svgsvgelement_createsvgpoint::<H>, 0)?;
     def_method(ctx, &o_svgsvgelement, "createSVGMatrix", svgsvgelement_createsvgmatrix::<H>, 0)?;
     def_method(ctx, &o_svgsvgelement, "createSVGRect", svgsvgelement_createsvgrect::<H>, 0)?;
+    def_method(ctx, &o_svgsvgelement, "createSVGLength", svgsvgelement_createsvglength::<H>, 0)?;
+    def_method(ctx, &o_svgsvgelement, "createSVGNumber", svgsvgelement_createsvgnumber::<H>, 0)?;
+    def_method(ctx, &o_svgsvgelement, "createSVGTransform", svgsvgelement_createsvgtransform::<H>, 0)?;
+    def_method(ctx, &o_svgsvgelement, "createSVGTransformFromMatrix", svgsvgelement_createsvgtransformfrommatrix::<H>, 1)?;
+    def_method(ctx, &o_svgsvgelement, "getElementById", svgsvgelement_getelementbyid::<H>, 1)?;
+    def_method(ctx, &o_svgsvgelement, "suspendRedraw", svgsvgelement_suspendredraw::<H>, 1)?;
+    def_method(ctx, &o_svgsvgelement, "unsuspendRedraw", svgsvgelement_unsuspendredraw::<H>, 1)?;
+    def_method(ctx, &o_svgsvgelement, "unsuspendRedrawAll", svgsvgelement_unsuspendredrawall::<H>, 0)?;
+    def_method(ctx, &o_svgsvgelement, "forceRedraw", svgsvgelement_forceredraw::<H>, 0)?;
     ctx.register_global_property(js_string!("SVGSVGElement"), o_svgsvgelement_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
-    // SVGTSpanElement
-    let o_svgtspanelement = make_proto(ctx, "SVGTSpanElement", protos.get("SVGGraphicsElement").cloned())?;
-    let o_svgtspanelement_ctor = make_constructor(ctx, "SVGTSpanElement", illegal_constructor, 0, &o_svgtspanelement, ctors.get("SVGGraphicsElement").cloned())?;
-    protos.insert(SVGTSpanElement::NAME, o_svgtspanelement.clone());
-    ctors.insert(SVGTSpanElement::NAME, o_svgtspanelement_ctor.clone());
-    ctx.register_global_property(js_string!("SVGTSpanElement"), o_svgtspanelement_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
-    // SVGTextElement
-    let o_svgtextelement = make_proto(ctx, "SVGTextElement", protos.get("SVGGraphicsElement").cloned())?;
-    let o_svgtextelement_ctor = make_constructor(ctx, "SVGTextElement", illegal_constructor, 0, &o_svgtextelement, ctors.get("SVGGraphicsElement").cloned())?;
-    protos.insert(SVGTextElement::NAME, o_svgtextelement.clone());
-    ctors.insert(SVGTextElement::NAME, o_svgtextelement_ctor.clone());
-    ctx.register_global_property(js_string!("SVGTextElement"), o_svgtextelement_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
+    // SVGSwitchElement
+    let o_svgswitchelement = make_proto(ctx, "SVGSwitchElement", protos.get("SVGGraphicsElement").cloned())?;
+    let o_svgswitchelement_ctor = make_constructor(ctx, "SVGSwitchElement", illegal_constructor, 0, &o_svgswitchelement, ctors.get("SVGGraphicsElement").cloned())?;
+    protos.insert(SVGSwitchElement::NAME, o_svgswitchelement.clone());
+    ctors.insert(SVGSwitchElement::NAME, o_svgswitchelement_ctor.clone());
+    ctx.register_global_property(js_string!("SVGSwitchElement"), o_svgswitchelement_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
+    // SVGSymbolElement
+    let o_svgsymbolelement = make_proto(ctx, "SVGSymbolElement", protos.get("SVGGraphicsElement").cloned())?;
+    let o_svgsymbolelement_ctor = make_constructor(ctx, "SVGSymbolElement", illegal_constructor, 0, &o_svgsymbolelement, ctors.get("SVGGraphicsElement").cloned())?;
+    protos.insert(SVGSymbolElement::NAME, o_svgsymbolelement.clone());
+    ctors.insert(SVGSymbolElement::NAME, o_svgsymbolelement_ctor.clone());
+    def_accessor(ctx, &o_svgsymbolelement, "viewBox", Some(native(svgsymbolelement_get_viewbox::<H>)), None)?;
+    ctx.register_global_property(js_string!("SVGSymbolElement"), o_svgsymbolelement_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
+    // SVGTextContentElement
+    let o_svgtextcontentelement = make_proto(ctx, "SVGTextContentElement", protos.get("SVGGraphicsElement").cloned())?;
+    let o_svgtextcontentelement_ctor = make_constructor(ctx, "SVGTextContentElement", illegal_constructor, 0, &o_svgtextcontentelement, ctors.get("SVGGraphicsElement").cloned())?;
+    protos.insert(SVGTextContentElement::NAME, o_svgtextcontentelement.clone());
+    ctors.insert(SVGTextContentElement::NAME, o_svgtextcontentelement_ctor.clone());
+    def_method(ctx, &o_svgtextcontentelement, "getNumberOfChars", svgtextcontentelement_getnumberofchars::<H>, 0)?;
+    def_method(ctx, &o_svgtextcontentelement, "getComputedTextLength", svgtextcontentelement_getcomputedtextlength::<H>, 0)?;
+    ctx.register_global_property(js_string!("SVGTextContentElement"), o_svgtextcontentelement_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
     // SVGUseElement
     let o_svguseelement = make_proto(ctx, "SVGUseElement", protos.get("SVGGraphicsElement").cloned())?;
     let o_svguseelement_ctor = make_constructor(ctx, "SVGUseElement", illegal_constructor, 0, &o_svguseelement, ctors.get("SVGGraphicsElement").cloned())?;
     protos.insert(SVGUseElement::NAME, o_svguseelement.clone());
     ctors.insert(SVGUseElement::NAME, o_svguseelement_ctor.clone());
+    def_accessor(ctx, &o_svguseelement, "x", Some(native(svguseelement_get_x::<H>)), None)?;
+    def_accessor(ctx, &o_svguseelement, "y", Some(native(svguseelement_get_y::<H>)), None)?;
+    def_accessor(ctx, &o_svguseelement, "width", Some(native(svguseelement_get_width::<H>)), None)?;
+    def_accessor(ctx, &o_svguseelement, "height", Some(native(svguseelement_get_height::<H>)), None)?;
+    def_accessor(ctx, &o_svguseelement, "href", Some(native(svguseelement_get_href::<H>)), None)?;
     ctx.register_global_property(js_string!("SVGUseElement"), o_svguseelement_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
     // SVGCircleElement
     let o_svgcircleelement = make_proto(ctx, "SVGCircleElement", protos.get("SVGGeometryElement").cloned())?;
     let o_svgcircleelement_ctor = make_constructor(ctx, "SVGCircleElement", illegal_constructor, 0, &o_svgcircleelement, ctors.get("SVGGeometryElement").cloned())?;
     protos.insert(SVGCircleElement::NAME, o_svgcircleelement.clone());
     ctors.insert(SVGCircleElement::NAME, o_svgcircleelement_ctor.clone());
+    def_accessor(ctx, &o_svgcircleelement, "cx", Some(native(svgcircleelement_get_cx::<H>)), None)?;
+    def_accessor(ctx, &o_svgcircleelement, "cy", Some(native(svgcircleelement_get_cy::<H>)), None)?;
+    def_accessor(ctx, &o_svgcircleelement, "r", Some(native(svgcircleelement_get_r::<H>)), None)?;
     ctx.register_global_property(js_string!("SVGCircleElement"), o_svgcircleelement_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
     // SVGEllipseElement
     let o_svgellipseelement = make_proto(ctx, "SVGEllipseElement", protos.get("SVGGeometryElement").cloned())?;
     let o_svgellipseelement_ctor = make_constructor(ctx, "SVGEllipseElement", illegal_constructor, 0, &o_svgellipseelement, ctors.get("SVGGeometryElement").cloned())?;
     protos.insert(SVGEllipseElement::NAME, o_svgellipseelement.clone());
     ctors.insert(SVGEllipseElement::NAME, o_svgellipseelement_ctor.clone());
+    def_accessor(ctx, &o_svgellipseelement, "cx", Some(native(svgellipseelement_get_cx::<H>)), None)?;
+    def_accessor(ctx, &o_svgellipseelement, "cy", Some(native(svgellipseelement_get_cy::<H>)), None)?;
+    def_accessor(ctx, &o_svgellipseelement, "rx", Some(native(svgellipseelement_get_rx::<H>)), None)?;
+    def_accessor(ctx, &o_svgellipseelement, "ry", Some(native(svgellipseelement_get_ry::<H>)), None)?;
     ctx.register_global_property(js_string!("SVGEllipseElement"), o_svgellipseelement_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
     // SVGLineElement
     let o_svglineelement = make_proto(ctx, "SVGLineElement", protos.get("SVGGeometryElement").cloned())?;
     let o_svglineelement_ctor = make_constructor(ctx, "SVGLineElement", illegal_constructor, 0, &o_svglineelement, ctors.get("SVGGeometryElement").cloned())?;
     protos.insert(SVGLineElement::NAME, o_svglineelement.clone());
     ctors.insert(SVGLineElement::NAME, o_svglineelement_ctor.clone());
+    def_accessor(ctx, &o_svglineelement, "x1", Some(native(svglineelement_get_x1::<H>)), None)?;
+    def_accessor(ctx, &o_svglineelement, "y1", Some(native(svglineelement_get_y1::<H>)), None)?;
+    def_accessor(ctx, &o_svglineelement, "x2", Some(native(svglineelement_get_x2::<H>)), None)?;
+    def_accessor(ctx, &o_svglineelement, "y2", Some(native(svglineelement_get_y2::<H>)), None)?;
     ctx.register_global_property(js_string!("SVGLineElement"), o_svglineelement_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
     // SVGPathElement
     let o_svgpathelement = make_proto(ctx, "SVGPathElement", protos.get("SVGGeometryElement").cloned())?;
@@ -24861,19 +26233,54 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     let o_svgpolygonelement_ctor = make_constructor(ctx, "SVGPolygonElement", illegal_constructor, 0, &o_svgpolygonelement, ctors.get("SVGGeometryElement").cloned())?;
     protos.insert(SVGPolygonElement::NAME, o_svgpolygonelement.clone());
     ctors.insert(SVGPolygonElement::NAME, o_svgpolygonelement_ctor.clone());
+    def_accessor(ctx, &o_svgpolygonelement, "points", Some(native(svgpolygonelement_get_points::<H>)), None)?;
+    def_accessor(ctx, &o_svgpolygonelement, "animatedPoints", Some(native(svgpolygonelement_get_animatedpoints::<H>)), None)?;
     ctx.register_global_property(js_string!("SVGPolygonElement"), o_svgpolygonelement_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
     // SVGPolylineElement
     let o_svgpolylineelement = make_proto(ctx, "SVGPolylineElement", protos.get("SVGGeometryElement").cloned())?;
     let o_svgpolylineelement_ctor = make_constructor(ctx, "SVGPolylineElement", illegal_constructor, 0, &o_svgpolylineelement, ctors.get("SVGGeometryElement").cloned())?;
     protos.insert(SVGPolylineElement::NAME, o_svgpolylineelement.clone());
     ctors.insert(SVGPolylineElement::NAME, o_svgpolylineelement_ctor.clone());
+    def_accessor(ctx, &o_svgpolylineelement, "points", Some(native(svgpolylineelement_get_points::<H>)), None)?;
+    def_accessor(ctx, &o_svgpolylineelement, "animatedPoints", Some(native(svgpolylineelement_get_animatedpoints::<H>)), None)?;
     ctx.register_global_property(js_string!("SVGPolylineElement"), o_svgpolylineelement_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
     // SVGRectElement
     let o_svgrectelement = make_proto(ctx, "SVGRectElement", protos.get("SVGGeometryElement").cloned())?;
     let o_svgrectelement_ctor = make_constructor(ctx, "SVGRectElement", illegal_constructor, 0, &o_svgrectelement, ctors.get("SVGGeometryElement").cloned())?;
     protos.insert(SVGRectElement::NAME, o_svgrectelement.clone());
     ctors.insert(SVGRectElement::NAME, o_svgrectelement_ctor.clone());
+    def_accessor(ctx, &o_svgrectelement, "x", Some(native(svgrectelement_get_x::<H>)), None)?;
+    def_accessor(ctx, &o_svgrectelement, "y", Some(native(svgrectelement_get_y::<H>)), None)?;
+    def_accessor(ctx, &o_svgrectelement, "width", Some(native(svgrectelement_get_width::<H>)), None)?;
+    def_accessor(ctx, &o_svgrectelement, "height", Some(native(svgrectelement_get_height::<H>)), None)?;
+    def_accessor(ctx, &o_svgrectelement, "rx", Some(native(svgrectelement_get_rx::<H>)), None)?;
+    def_accessor(ctx, &o_svgrectelement, "ry", Some(native(svgrectelement_get_ry::<H>)), None)?;
     ctx.register_global_property(js_string!("SVGRectElement"), o_svgrectelement_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
+    // SVGTextPathElement
+    let o_svgtextpathelement = make_proto(ctx, "SVGTextPathElement", protos.get("SVGTextContentElement").cloned())?;
+    let o_svgtextpathelement_ctor = make_constructor(ctx, "SVGTextPathElement", illegal_constructor, 0, &o_svgtextpathelement, ctors.get("SVGTextContentElement").cloned())?;
+    protos.insert(SVGTextPathElement::NAME, o_svgtextpathelement.clone());
+    ctors.insert(SVGTextPathElement::NAME, o_svgtextpathelement_ctor.clone());
+    def_accessor(ctx, &o_svgtextpathelement, "href", Some(native(svgtextpathelement_get_href::<H>)), None)?;
+    ctx.register_global_property(js_string!("SVGTextPathElement"), o_svgtextpathelement_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
+    // SVGTextPositioningElement
+    let o_svgtextpositioningelement = make_proto(ctx, "SVGTextPositioningElement", protos.get("SVGTextContentElement").cloned())?;
+    let o_svgtextpositioningelement_ctor = make_constructor(ctx, "SVGTextPositioningElement", illegal_constructor, 0, &o_svgtextpositioningelement, ctors.get("SVGTextContentElement").cloned())?;
+    protos.insert(SVGTextPositioningElement::NAME, o_svgtextpositioningelement.clone());
+    ctors.insert(SVGTextPositioningElement::NAME, o_svgtextpositioningelement_ctor.clone());
+    ctx.register_global_property(js_string!("SVGTextPositioningElement"), o_svgtextpositioningelement_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
+    // SVGTSpanElement
+    let o_svgtspanelement = make_proto(ctx, "SVGTSpanElement", protos.get("SVGTextPositioningElement").cloned())?;
+    let o_svgtspanelement_ctor = make_constructor(ctx, "SVGTSpanElement", illegal_constructor, 0, &o_svgtspanelement, ctors.get("SVGTextPositioningElement").cloned())?;
+    protos.insert(SVGTSpanElement::NAME, o_svgtspanelement.clone());
+    ctors.insert(SVGTSpanElement::NAME, o_svgtspanelement_ctor.clone());
+    ctx.register_global_property(js_string!("SVGTSpanElement"), o_svgtspanelement_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
+    // SVGTextElement
+    let o_svgtextelement = make_proto(ctx, "SVGTextElement", protos.get("SVGTextPositioningElement").cloned())?;
+    let o_svgtextelement_ctor = make_constructor(ctx, "SVGTextElement", illegal_constructor, 0, &o_svgtextelement, ctors.get("SVGTextPositioningElement").cloned())?;
+    protos.insert(SVGTextElement::NAME, o_svgtextelement.clone());
+    ctors.insert(SVGTextElement::NAME, o_svgtextelement_ctor.clone());
+    ctx.register_global_property(js_string!("SVGTextElement"), o_svgtextelement_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
     // Audio
     if let Some(of) = protos.get("HTMLAudioElement").cloned() {
         let made = make_function_object(ctx, "Audio", audio_construct::<H>, 0, &of)?;

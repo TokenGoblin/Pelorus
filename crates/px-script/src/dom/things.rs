@@ -65,6 +65,8 @@ pub(crate) enum Thing {
     Sizing(Box<super::sight::Sizing>),
     Sized(Box<super::sight::Measured>),
     Extent(f64, f64),
+    /// What an attribute of a drawing is read and written through.
+    Svg(Box<super::svg_values::Value>),
     Channel([Key; 2]),
     Port(super::ports::Port),
     /// Until when one that waited for the page to be idle may go on.

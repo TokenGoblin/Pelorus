@@ -1046,6 +1046,25 @@ impl host::MouseEventHost for Page {
     }
 }
 
+/// How far a wheel was turned, as was said before it had a unit: 120 for a notch, which is
+/// about 100 pixels, and up is more.
+impl host::WheelEventHost for Page {
+    fn wheel_delta(&mut self, this: H<host::WheelEvent>) -> R<i32> {
+        match self.wheel_delta_y(this)? {
+            0 => self.wheel_delta_x(this),
+            y => Ok(y),
+        }
+    }
+
+    fn wheel_delta_x(&mut self, this: H<host::WheelEvent>) -> R<i32> {
+        Ok((self.event_number(this, "deltaX")? * -1.2) as i32)
+    }
+
+    fn wheel_delta_y(&mut self, this: H<host::WheelEvent>) -> R<i32> {
+        Ok((self.event_number(this, "deltaY")? * -1.2) as i32)
+    }
+}
+
 impl host::BeforeUnloadEventHost for Page {
     fn return_value(&mut self, this: H<host::BeforeUnloadEvent>) -> R<String> {
         let e = self.event(this)?;

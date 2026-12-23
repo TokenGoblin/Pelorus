@@ -1102,6 +1102,10 @@ foreign!(SVGElementHost, SVGElement, {
     fn viewport_element(&mut self, this: H<host::SVGElement>) -> R<Option<H<host::SVGElement>>> {
         self.owner_svg(this)
     }
+
+    fn class_name(&mut self, this: H<host::SVGElement>) -> R<H<host::SVGAnimatedString>> {
+        self.svg_of(this, "class")
+    }
 });
 foreign!(MathMLElementHost, MathMLElement, {});
 

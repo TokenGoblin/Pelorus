@@ -375,7 +375,7 @@ impl Page {
         from_key(self.things.add(Thing::Matrix(Box::new(m))))
     }
 
-    fn matrix<T>(&self, this: H<T>) -> R<Matrix> {
+    pub(super) fn matrix<T>(&self, this: H<T>) -> R<Matrix> {
         match self.things.get(key(this)) {
             Some(Thing::Matrix(m)) => Ok(**m),
             _ => Err(rt::HostError::Stale),

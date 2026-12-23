@@ -10,6 +10,7 @@ use super::host::{
     self, DOMMatrix, DOMPoint, DOMRect, SVGElement, SVGGeometryElement, SVGGraphicsElement,
     SVGSVGElement,
 };
+use super::svg_values::Value;
 use super::things::Thing;
 use super::{H, Page, R, from_key, on};
 
@@ -38,12 +39,29 @@ pub(super) fn interface_of(name: &str) -> &'static str {
         "use" => "SVGUseElement",
         "image" => "SVGImageElement",
         "defs" => "SVGDefsElement",
+        "a" => "SVGAElement",
+        "symbol" => "SVGSymbolElement",
+        "switch" => "SVGSwitchElement",
+        "foreignObject" => "SVGForeignObjectElement",
+        "textPath" => "SVGTextPathElement",
+        "clipPath" => "SVGClipPathElement",
+        "mask" => "SVGMaskElement",
+        "pattern" => "SVGPatternElement",
+        "linearGradient" => "SVGLinearGradientElement",
+        "radialGradient" => "SVGRadialGradientElement",
+        "stop" => "SVGStopElement",
+        "marker" => "SVGMarkerElement",
+        "title" => "SVGTitleElement",
+        "desc" => "SVGDescElement",
+        "metadata" => "SVGMetadataElement",
+        "style" => "SVGStyleElement",
+        "script" => "SVGScriptElement",
         _ => "SVGElement",
     }
 }
 
 /// The numbers in a text, whatever is between them.
-fn numbers(text: &str) -> Vec<f64> {
+pub(super) fn numbers(text: &str) -> Vec<f64> {
     let mut out = Vec::new();
     let mut word = String::new();
     let mut put = |word: &mut String| {
@@ -71,7 +89,7 @@ fn numbers(text: &str) -> Vec<f64> {
 }
 
 /// The matrix of a `transform` attribute. What is wrong in it makes all of it nothing.
-fn transform(text: &str) -> Matrix {
+pub(super) fn transform(text: &str) -> Matrix {
     let mut out = Matrix::IDENTITY;
     let mut rest = text.trim();
     while let Some((name, more)) = rest.split_once('(') {
@@ -209,7 +227,7 @@ fn long((a, b): (Point, Point)) -> f64 {
 
 impl Page {
     /// The name of an SVG element.
-    fn svg_name(&self, id: NodeId) -> Option<String> {
+    pub(super) fn svg_name(&self, id: NodeId) -> Option<String> {
         self.look(id, |n| {
             let name = n.element_name().filter(|n| &*n.ns == SVG);
             name.map(|n| n.local.to_string())
@@ -430,12 +448,28 @@ impl Page {
         None
     }
 
+    /// How large what an element is in counts itself: what a part of it (`50%`) is of.
+    pub(super) fn view_of(&mut self, id: NodeId) -> Point {
+        let Some(svg) = self.svg_around(id) else {
+            // The outermost one is a box of the page's.
+            let parent = self.arena.borrow().get(id).and_then(Node::parent);
+            let [_, _, w, h] = parent.map_or([0.; 4], |p| self.inside(p));
+            return (w, h);
+        };
+        let given = numbers(&self.attribute_of(svg, "viewBox").unwrap_or_default());
+        if let [_, _, w, h] = given.as_slice() {
+            return (*w, *h);
+        }
+        let [_, _, w, h] = self.inside(svg);
+        (w, h)
+    }
+
     pub(super) fn owner_svg<T>(&mut self, this: H<SVGElement>) -> R<Option<H<T>>> {
         let id = self.node(this)?;
         Ok(self.svg_around(id).map(on))
     }
 
-    fn new_point<T>(&mut self, (x, y): Point) -> H<T> {
+    pub(super) fn new_point<T>(&mut self, (x, y): Point) -> H<T> {
         from_key(self.things.add(Thing::Point([x, y, 0., 1.])))
     }
 }
@@ -460,6 +494,10 @@ impl host::SVGGraphicsElementHost for Page {
         let id = self.node(this)?;
         let m = self.matrix_out_of(id, true);
         Ok(m.map(|m| self.new_matrix(m)))
+    }
+
+    fn transform(&mut self, this: H<SVGGraphicsElement>) -> R<H<host::SVGAnimatedTransformList>> {
+        self.svg_of(this, "transform")
     }
 }
 
@@ -495,6 +533,23 @@ impl host::SVGGeometryElementHost for Page {
         }
         Ok(self.new_point(found))
     }
+
+    fn path_length(&mut self, this: H<SVGGeometryElement>) -> R<H<host::SVGAnimatedNumber>> {
+        self.svg_of(this, "pathLength")
+    }
+}
+
+impl host::SVGTextContentElementHost for Page {
+    fn get_number_of_chars(&mut self, this: H<host::SVGTextContentElement>) -> R<i32> {
+        let id = self.node(this)?;
+        Ok(self.text_of(id).encode_utf16().count() as i32)
+    }
+
+    fn get_computed_text_length(&mut self, this: H<host::SVGTextContentElement>) -> R<f32> {
+        let id = self.node(this)?;
+        let [_, _, wide, _] = self.words_box(id);
+        Ok(wide as f32)
+    }
 }
 
 impl host::SVGSVGElementHost for Page {
@@ -508,6 +563,72 @@ impl host::SVGSVGElementHost for Page {
 
     fn create_svg_rect(&mut self, _: H<SVGSVGElement>) -> R<H<DOMRect>> {
         Ok(from_key(self.things.add(Thing::Rect([0.; 4]))))
+    }
+
+    fn create_svg_length(&mut self, _: H<SVGSVGElement>) -> R<H<host::SVGLength>> {
+        Ok(self.new_length())
+    }
+
+    fn create_svg_number(&mut self, _: H<SVGSVGElement>) -> R<H<host::SVGNumber>> {
+        Ok(self.svg_new(Value::Number(0.)))
+    }
+
+    fn create_svg_transform(&mut self, _: H<SVGSVGElement>) -> R<H<host::SVGTransform>> {
+        Ok(self.new_transform(Matrix::IDENTITY))
+    }
+
+    fn create_svg_transform_from_matrix(
+        &mut self,
+        _: H<SVGSVGElement>,
+        matrix: H<host::DOMMatrixReadOnly>,
+    ) -> R<H<host::SVGTransform>> {
+        let m = self.matrix(matrix)?;
+        Ok(self.new_transform(m))
+    }
+
+    fn get_element_by_id(
+        &mut self,
+        this: H<SVGSVGElement>,
+        wanted: String,
+    ) -> R<Option<H<host::Element>>> {
+        let id = self.node(this)?;
+        Ok(self.by_id(id, &wanted).map(on))
+    }
+
+    fn x(&mut self, this: H<SVGSVGElement>) -> R<H<host::SVGAnimatedLength>> {
+        self.svg_of(this, "x")
+    }
+
+    fn y(&mut self, this: H<SVGSVGElement>) -> R<H<host::SVGAnimatedLength>> {
+        self.svg_of(this, "y")
+    }
+
+    fn width(&mut self, this: H<SVGSVGElement>) -> R<H<host::SVGAnimatedLength>> {
+        self.svg_of(this, "width")
+    }
+
+    fn height(&mut self, this: H<SVGSVGElement>) -> R<H<host::SVGAnimatedLength>> {
+        self.svg_of(this, "height")
+    }
+
+    fn view_box(&mut self, this: H<SVGSVGElement>) -> R<H<host::SVGAnimatedRect>> {
+        self.svg_of(this, "viewBox")
+    }
+
+    fn suspend_redraw(&mut self, _: H<SVGSVGElement>, _: u32) -> R<u32> {
+        Ok(1)
+    }
+
+    fn unsuspend_redraw(&mut self, _: H<SVGSVGElement>, _: u32) -> R<()> {
+        Ok(())
+    }
+
+    fn unsuspend_redraw_all(&mut self, _: H<SVGSVGElement>) -> R<()> {
+        Ok(())
+    }
+
+    fn force_redraw(&mut self, _: H<SVGSVGElement>) -> R<()> {
+        Ok(())
     }
 }
 
