@@ -2035,8 +2035,10 @@ ones that sites miss most first:
   that nonce, so a policy with a nonce and without `strict-dynamic` refuses it. There are
   no modules of CSS, and `<link rel=modulepreload>` asks for nothing.
 - XPath (`px_dom::xpath`): the namespace axis has nothing on it.
-- **The whole page is laid out and styled again** whenever anything asks after a change.
-  Step 13.
+- What is worked out from a page after a change still grows with the page, not with the change
+  (ADR 072): the document is compared, the tree copied, and offsets, transforms and scrolling
+  are done to all of it. A page with `:has()` in its rules, with shadow trees or with container
+  queries is styled from nothing. The scene is always made from nothing.
 - **There is no switch for scripts,** for one site or for all.
 - `getSelection`, `setTimeout` with text, and `beforeinput` do nothing or are not there. `alert`,
   `confirm` and `prompt` show nothing.

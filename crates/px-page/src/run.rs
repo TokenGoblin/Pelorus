@@ -164,9 +164,7 @@ impl Live {
         let Some(laid) = &self.laid else {
             return String::new();
         };
-        let Some(kept) = &laid.kept else {
-            return String::new();
-        };
+        let kept = &laid.kept;
         let value = |n: &str| laid.engine.style.computed(&kept.arena, &kept.root, node, n);
         let own = value(name);
         if !matches!(name, "width" | "height") || own.is_empty() || value("display") == "inline" {
@@ -219,9 +217,9 @@ impl Live {
         let laid = self.laid.as_ref()?;
         let (w, h) = self.sight_size();
         let view = LogicalSize::new(px(w), px(h));
-        laid.kept.as_ref()?.boxed(
+        laid.kept.boxed(
             &laid.engine.style,
-            laid.scene(),
+            || laid.scene(),
             node,
             &self.scroll,
             view,
@@ -234,7 +232,7 @@ impl Live {
     /// is before it ends, or where what is around it begins. `None` for what is not shown.
     pub(crate) fn stands_at(&self, node: NodeId) -> Option<(f64, f64)> {
         let laid = self.laid.as_ref()?;
-        let kept = laid.kept.as_ref()?;
+        let kept = &laid.kept;
         let link = |n: NodeId, up: bool| {
             let n = kept.arena.get(n)?;
             if up { n.parent() } else { n.prev_sibling() }
@@ -449,7 +447,7 @@ impl Outside for Around {
     fn cut_by(&mut self, node: NodeId) -> Vec<NodeId> {
         self.page(Vec::new(), |p| {
             p.lay_out();
-            let kept = p.laid.as_ref().and_then(|l| l.kept.as_ref());
+            let kept = p.laid.as_ref().map(|l| &l.kept);
             kept.map(|k| k.cut_by(node)).unwrap_or_default()
         })
     }

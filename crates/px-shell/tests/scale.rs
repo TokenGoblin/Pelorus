@@ -106,6 +106,8 @@ impl Window {
 #[test]
 fn a_page_is_drawn_in_the_pixels_of_the_screen_and_told_nothing_of_it() {
     let said = open(96).title();
+    let width = open(96).s.view().w;
+    assert!(said.starts_with(&format!("{width} ")), "{said}");
     for dpi in [120, 144, 168, 192, 288] {
         let mut w = open(dpi);
         let k = w.w.scale();

@@ -5,21 +5,22 @@
 //! it out. None of it changes while a document is laid out, and none of it outlives that.
 
 use std::cell::RefCell;
-use std::collections::HashMap;
 
 use px_dom::NodeId;
 use style::properties::ComputedValues;
 
 use crate::block::{Content, Intrinsic};
+use crate::quick::Map;
 use crate::text::TextStyle;
 
 #[derive(Default)]
 struct Known {
     /// By where the style is, which is there until the pass is over: layout reads styles
     /// and makes none.
-    styles: HashMap<usize, TextStyle>,
-    intrinsic: HashMap<NodeId, Intrinsic>,
-    content: HashMap<NodeId, Vec<Content>>,
+    styles: Map<usize, TextStyle>,
+    /// Of an element, and whether that is without what it says of its own width.
+    intrinsic: Map<(NodeId, bool), Intrinsic>,
+    content: Map<NodeId, Vec<Content>>,
 }
 
 thread_local! {
@@ -59,13 +60,27 @@ pub(crate) fn text_style(style: &ComputedValues, read: impl FnOnce() -> TextStyl
     found
 }
 
-/// How wide `node`'s margin box wants to be, if that was found before.
-pub(crate) fn intrinsic(node: NodeId) -> Option<Intrinsic> {
-    known(|k| k.intrinsic.get(&node).copied())
+/// How wide `node`'s margin box wants to be, if that was found before: as it says itself, or
+/// as its content does (`bare`).
+pub(crate) fn intrinsic(node: NodeId, bare: bool) -> Option<Intrinsic> {
+    known(|k| k.intrinsic.get(&(node, bare)).copied())
 }
 
-pub(crate) fn keep_intrinsic(node: NodeId, size: Intrinsic) {
-    known(|k| k.intrinsic.insert(node, size));
+pub(crate) fn keep_intrinsic(node: NodeId, bare: bool, size: Intrinsic) {
+    known(|k| k.intrinsic.insert((node, bare), size));
+}
+
+/// Everything [`intrinsic`] knows, for the next pass.
+pub(crate) fn widths() -> Map<(NodeId, bool), Intrinsic> {
+    known(|k| Some(std::mem::take(&mut k.intrinsic))).unwrap_or_default()
+}
+
+/// What another pass found that holds in this one.
+pub(crate) fn recall(all: impl Iterator<Item = ((NodeId, bool), Intrinsic)>) {
+    known(|k| {
+        k.intrinsic.extend(all);
+        Some(())
+    });
 }
 
 /// The content of `node`, if it was split up before. It is given out once.

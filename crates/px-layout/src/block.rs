@@ -43,7 +43,14 @@ use style::properties::ComputedValues;
 use crate::fragment::{Fragment, FragmentId, FragmentKind, FragmentTree};
 use crate::geom::{LogicalEdges, LogicalSize, au};
 use crate::grid;
+use crate::quick::Map;
 use crate::relay::{Had, Natural, Relay, Stated, Who};
+
+mod graft;
+
+pub(crate) use graft::Natures;
+pub use graft::{Before, Memo};
+use graft::{Entry, Made, Past};
 
 /// The containing blocks out-of-flow content inside a box resolves against
 /// (§10.1): the two differ in what establishes them.
@@ -99,6 +106,9 @@ enum Step {
     /// Its height is known: look at the absolutely positioned boxes it contains, whose
     /// height may follow from it.
     Settle { fragment: FragmentId },
+    /// Nothing in this box changes any more. The one around it may still move it, or say how
+    /// tall it is.
+    Done { fragment: FragmentId },
     /// Put what is in the slot now where `old` was: a box out of the flow that was laid
     /// out again after its parent was done.
     Swap {
@@ -199,6 +209,8 @@ struct Tables {
     /// The absolutely positioned boxes a fragment contains, whose height follows from
     /// its own.
     waiting: Vec<Vec<Waiting>>,
+    /// Which fragment each of those waits for.
+    waited: Map<FragmentId, FragmentId>,
     /// Whether this fragment establishes a block formatting context (§9.4.1).
     ///
     /// Read on the way up, where it decides whether the box's `height: auto`
@@ -291,6 +303,7 @@ impl Tables {
             again: vec![false],
             blocks: vec![None],
             waiting: vec![Vec::new()],
+            waited: Map::default(),
             // The initial containing block is a formatting context root: there
             // is no outer context for a float in it to escape into.
             formatting_context_roots: vec![true],
@@ -308,6 +321,31 @@ impl Tables {
             atomic: vec![None],
             outside_marker: vec![false],
         }
+    }
+
+    /// Make room for so many rows at once.
+    fn reserve(&mut self, rows: usize) {
+        self.pending.reserve(rows);
+        self.inline_sizes.reserve(rows);
+        self.specified_block_sizes.reserve(rows);
+        self.percent_basis.reserve(rows);
+        self.outer_basis.reserve(rows);
+        self.again.reserve(rows);
+        self.blocks.reserve(rows);
+        self.waiting.reserve(rows);
+        self.formatting_context_roots.reserve(rows);
+        self.padding_box_inline.reserve(rows);
+        self.absolute.reserve(rows);
+        self.relative.reserve(rows);
+        self.block_bounds.reserve(rows);
+        self.self_collapsing.reserve(rows);
+        self.collapsed_margins.reserve(rows);
+        self.clear_sides.reserve(rows);
+        self.float_sides.reserve(rows);
+        self.inline_runs.reserve(rows);
+        self.edges.reserve(rows);
+        self.atomic.reserve(rows);
+        self.outside_marker.reserve(rows);
     }
 
     /// Extend every table so that `index` is addressable in all of them.
@@ -335,6 +373,52 @@ impl Tables {
             self.atomic.push(None);
             self.outside_marker.push(false);
         }
+    }
+
+    /// What `from` had in its row `was`, in the row `now`: of a box that is done.
+    fn copy_row(&mut self, from: &Tables, was: usize, now: usize) {
+        fn copy<T: Clone>(to: &mut [T], from: &[T], was: usize, now: usize) {
+            if let (Some(to), Some(from)) = (to.get_mut(now), from.get(was)) {
+                to.clone_from(from);
+            }
+        }
+        copy(&mut self.inline_sizes, &from.inline_sizes, was, now);
+        copy(
+            &mut self.specified_block_sizes,
+            &from.specified_block_sizes,
+            was,
+            now,
+        );
+        copy(&mut self.percent_basis, &from.percent_basis, was, now);
+        copy(&mut self.outer_basis, &from.outer_basis, was, now);
+        copy(&mut self.again, &from.again, was, now);
+        copy(
+            &mut self.formatting_context_roots,
+            &from.formatting_context_roots,
+            was,
+            now,
+        );
+        copy(
+            &mut self.padding_box_inline,
+            &from.padding_box_inline,
+            was,
+            now,
+        );
+        copy(&mut self.absolute, &from.absolute, was, now);
+        copy(&mut self.relative, &from.relative, was, now);
+        copy(&mut self.block_bounds, &from.block_bounds, was, now);
+        copy(&mut self.self_collapsing, &from.self_collapsing, was, now);
+        copy(
+            &mut self.collapsed_margins,
+            &from.collapsed_margins,
+            was,
+            now,
+        );
+        copy(&mut self.clear_sides, &from.clear_sides, was, now);
+        copy(&mut self.float_sides, &from.float_sides, was, now);
+        copy(&mut self.edges, &from.edges, was, now);
+        copy(&mut self.atomic, &from.atomic, was, now);
+        copy(&mut self.outside_marker, &from.outside_marker, was, now);
     }
 }
 
@@ -429,7 +513,7 @@ struct PendingRun {
 /// easy to get backwards: the spec applies `max` first and `min` second, so a box
 /// whose `min-width` exceeds its `max-width` gets the **minimum**. Clamping in the
 /// other order silently gives the maximum and looks identical everywhere else.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Bounds {
     pub(crate) min: Au,
     pub(crate) max: Option<Au>,
@@ -482,6 +566,8 @@ struct AbsolutePlacement {
     block_bounds: Bounds,
     /// `position: fixed`.
     fixed: bool,
+    /// It is in the top layer.
+    raised: bool,
     /// The style, when `height`, `min-height` or `max-height` is a percentage: of
     /// the containing block's padding box, whose height only the post-pass knows.
     late: Option<style::servo_arc::Arc<ComputedValues>>,
@@ -527,7 +613,7 @@ struct RelativeOffsets {
 /// `Copy`, like everything geometric in this crate: three [`LogicalEdges`], each
 /// four `Au`. Making it move would mean a `.clone()` at every point a box's edges
 /// are both stored and read, which is most of them.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Edges {
     pub(crate) margin: LogicalEdges,
     pub(crate) border: LogicalEdges,
@@ -581,18 +667,35 @@ pub fn layout_document_in(
     viewport_inline_size: Au,
     viewport_block_size: Option<Au>,
 ) -> Option<FragmentTree> {
+    let view = (viewport_inline_size, viewport_block_size);
+    let done = layout_document_again(arena, root, view, Natures::default(), false, None);
+    done.map(|d| d.0)
+}
+
+/// [`layout_document_in`], with what is still true of the last layout of the same page. With
+/// `keep` it leaves the same for the next.
+pub(crate) fn layout_document_again(
+    arena: &Arena,
+    root: &px_css::view::StyleRoot,
+    view: (Au, Option<Au>),
+    natures: Natures,
+    keep: bool,
+    before: Option<Before<'_>>,
+) -> Option<(FragmentTree, Option<Memo>)> {
     let pass = crate::pass::Pass::begin();
-    let tree = lay_out(arena, root, viewport_inline_size, viewport_block_size);
+    let done = lay_out(arena, root, view, natures, keep, before);
     drop(pass);
-    tree
+    done
 }
 
 fn lay_out(
     arena: &Arena,
     root: &px_css::view::StyleRoot,
-    viewport_inline_size: Au,
-    viewport_block_size: Option<Au>,
-) -> Option<FragmentTree> {
+    (viewport_inline_size, viewport_block_size): (Au, Option<Au>),
+    natures: Natures,
+    keep: bool,
+    before: Option<Before<'_>>,
+) -> Option<(FragmentTree, Option<Memo>)> {
     let mut tree = FragmentTree::new();
 
     // The initial containing block. One fragment, viewport-wide, whose block size
@@ -649,6 +752,14 @@ fn lay_out(
     let viewport_overflow = px_css::view::with_dom(arena, root, |dom| {
         crate::scroll::viewport_overflow(arena, dom)
     })?;
+
+    let view = (viewport_inline_size, viewport_block_size);
+    let mut made = Made::default();
+    let mut past = before.and_then(|b| Past::of(b, arena, root, &natures, view, viewport_overflow));
+    if let Some(past) = &past {
+        past.recall();
+        past.reserve(&mut tree, &mut tables);
+    }
 
     px_css::view::with_dom(arena, root, |dom| {
         while let Some(step) = stack.pop() {
@@ -941,6 +1052,7 @@ fn lay_out(
                         auto_margin_inline: auto_margins(&style, true),
                         auto_margin_block: auto_margins(&style, false),
                         fixed,
+                        raised: arena.raised(node).is_some(),
                         height_auto: matches!(
                             style.clone_height(),
                             style::values::computed::Size::Auto
@@ -1029,6 +1141,7 @@ fn lay_out(
                             blocks,
                         };
                         if let Some(list) = tables.waiting.get_mut(containing_block.index()) {
+                            tables.waited.insert(fragment, containing_block);
                             // One that was laid out again is there instead of itself.
                             list.retain(|w| w.node != node);
                             list.push(entry);
@@ -1058,6 +1171,59 @@ fn lay_out(
                         .and_then(|kids| kids.get_mut(slot))
                     {
                         *reserved = Some(fragment);
+                    }
+
+                    // The table that is made up around a lone cell is entered in its name.
+                    let own = tree.get(fragment).is_some_and(|f| f.node == Some(node));
+                    if own && (keep || past.is_some()) {
+                        let around = |f: FragmentId| {
+                            let i = f.index();
+                            let wide = tables.padding_box_inline.get(i).copied();
+                            let tall = tables.percent_basis.get(i).copied().flatten();
+                            let padding = tables.edges.get(i).map(|e| e.padding.block_sum());
+                            let tall = tall.map(|h| h + padding.unwrap_or(Au(0)));
+                            (wide.unwrap_or(Au(0)), tall)
+                        };
+                        let entry = Entry {
+                            containing,
+                            content_inline,
+                            inline: tree.get(fragment).map_or(Au(0), |f| f.size.inline),
+                            basis,
+                            percent_basis: tables.percent_basis[fragment.index()],
+                            specified: tables.specified_block_sizes[fragment.index()],
+                            again: tables.again[fragment.index()],
+                            bounds: tables.block_bounds[fragment.index()],
+                            edges: tables.edges[fragment.index()],
+                            root: tables.formatting_context_roots[fragment.index()],
+                            item: flex.is_item(node),
+                            clamp: clamp_of(dom, arena, node, &style),
+                            around: [around(blocks.absolute), around(blocks.fixed)],
+                        };
+                        if keep {
+                            made.enter(fragment, entry);
+                        }
+                        let stays = past.as_mut().is_some_and(|p| {
+                            p.graft(
+                                &mut tree,
+                                &mut tables,
+                                &mut made,
+                                &mut centred,
+                                &mut relay,
+                                node,
+                                fragment,
+                                &entry,
+                                (blocks, icb),
+                            )
+                        });
+                        if stays {
+                            if keep {
+                                made.exit(&tree, fragment);
+                            }
+                            continue;
+                        }
+                        if keep {
+                            stack.push(Step::Done { fragment });
+                        }
                     }
 
                     if let Some(p) = table_plan {
@@ -1398,6 +1564,10 @@ fn lay_out(
                             });
                         }
                     }
+                }
+
+                Step::Done { fragment } => {
+                    made.exit(&tree, fragment);
                 }
 
                 Step::Swap { parent, slot, old } => {
@@ -2042,8 +2212,9 @@ fn lay_out(
         }
     })?;
 
+    let memo = keep.then(|| tree.snapshot());
     // A button its container made taller has its content in the middle still.
-    for (button, taken, had) in centred {
+    for (button, taken, had) in centred.iter().copied() {
         let height = tree.get(button).map_or(Au(0), |f| f.size.block);
         let spare = crate::control::centred(height, taken).max(Au(0));
         shift_children(&mut tree, button, spare - had);
@@ -2076,7 +2247,21 @@ fn lay_out(
         crate::scroll::build(&tree, &inputs)
     })?;
     tree.set_scroll(scroll);
-    Some(tree)
+    let memo = memo.map(|fragments| {
+        let mut memo = Memo::new(
+            fragments,
+            tables,
+            made,
+            centred,
+            relay,
+            natures,
+            view,
+            viewport_overflow,
+        );
+        memo.finish(&tree);
+        memo
+    });
+    Some((tree, memo))
 }
 
 /// Shift each box by its `transform: translate(..)` / `translate` property.
@@ -2840,7 +3025,7 @@ pub(crate) fn is_absolutely_positioned(style: &ComputedValues) -> bool {
 /// `<span>` cannot shift anything directly. What it can do, and what CSS 2.1
 /// 9.2.1.1 requires of a span that contains blocks, is move the block-level boxes
 /// that interrupt it: they are its continuation. This walks from `node` up to the
-/// nearest block-level ancestor and sums the `left`/`top` (or negated `right`/
+/// nearest ancestor with a box and sums the `left`/`top` (or negated `right`/
 /// `bottom`) of every relative inline element on the way. Percentages in the block
 /// axis resolve to zero, as for a block (the height is not known here).
 ///
@@ -2858,7 +3043,7 @@ fn inline_relative_shift(
         let Some(style) = computed_style(dom, id) else {
             break;
         };
-        if is_block_level(&style) {
+        if !is_in_the_text(&style) {
             break;
         }
         if is_relatively_positioned(&style) {
@@ -3189,6 +3374,17 @@ pub(crate) fn partition_nodes(
     out
 }
 
+/// Whether an element is a stretch of the text it is in, with no box that holds what is in
+/// it.
+fn is_in_the_text(style: &ComputedValues) -> bool {
+    use style::values::specified::box_::{DisplayInside, DisplayOutside};
+    let display = style.clone_display();
+    match display.inside() {
+        DisplayInside::Flow => matches!(display.outside(), DisplayOutside::Inline),
+        inside => matches!(inside, DisplayInside::Contents),
+    }
+}
+
 /// Whether this box is an `inline-block`: a block container that sits on a line
 /// as one atomic inline (CSS 2.1 §9.2.2, §10.3.9).
 pub(crate) fn is_inline_block(style: &ComputedValues) -> bool {
@@ -3302,17 +3498,7 @@ impl RunBuilder {
         } else {
             resolve_edges(style, Au(0))
         };
-        let b = edges.border;
-        let paint = px_css::paint::paint_style_of(style);
-        let decorated = !contents
-            && (b.block_start > Au(0)
-                || b.inline_end > Au(0)
-                || b.block_end > Au(0)
-                || b.inline_start > Au(0)
-                || paint.background[3] > 0
-                || paint.has_background_image
-                || paint.has_shadows
-                || paint.outline.is_some());
+        let decorated = !contents && px_css::paint::is_decorated(style);
         let text = crate::text::TextStyle::of(style);
         // `top` and `bottom` align a whole subtree to the line box, which is not
         // done for text: those, and `middle`, are `baseline` here. The shifts
@@ -3603,7 +3789,14 @@ pub(crate) fn intrinsic_inline_size_with(
     root: NodeId,
     ignore_root_width: bool,
 ) -> Intrinsic {
-    intrinsic_walk(dom, arena, root, ignore_root_width, None)
+    if let Some(known) = crate::pass::intrinsic(root, true).filter(|_| ignore_root_width) {
+        return known;
+    }
+    let found = intrinsic_walk(dom, arena, root, ignore_root_width, None);
+    if ignore_root_width {
+        crate::pass::keep_intrinsic(root, true, found);
+    }
+    found
 }
 
 fn intrinsic_walk(
@@ -3658,7 +3851,7 @@ fn intrinsic_walk(
                 let whole = own_contents.is_none()
                     && !(node == root && ignore_root_width)
                     && !crate::table::is_internal(&style);
-                if whole && let Some(known) = crate::pass::intrinsic(node) {
+                if whole && let Some(known) = crate::pass::intrinsic(node, false) {
                     contribute(&mut frames, &mut result, known);
                     continue;
                 }
@@ -3887,7 +4080,7 @@ fn intrinsic_walk(
                     max: frame.max + frame.surround,
                 };
                 if whole {
-                    crate::pass::keep_intrinsic(node, value);
+                    crate::pass::keep_intrinsic(node, false, value);
                 }
                 contribute(&mut frames, &mut result, value);
             }

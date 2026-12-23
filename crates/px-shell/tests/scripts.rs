@@ -944,7 +944,7 @@ fn a_page_is_told_when_a_box_is_another_size() {
                document.title += [e.target.id, c.x, c.y, c.height, e.contentBoxSize[0].inlineSize === c.width, b.blockSize, b.inlineSize - c.width, me === r].join() + ';' } });\
              r.observe(a); r.observe(i); r.observe(n);\
              let loop, steps = {1: () => a.style.height = '44px', 2: () => a.style.color = 'red', 3: () => n.style.cssText = 'width:7px;height:8px',\
-               4: () => { r.disconnect(); a.style.height = '1px'; loop = new ResizeObserver(l => { document.title += 'again;'; a.style.height = a.clientHeight + 5 + 'px' }); onerror = m => document.title += m.slice(0, 19); setTimeout(() => loop.disconnect(), 60); loop.observe(a) }}</script>";
+               4: () => { r.disconnect(); a.style.height = '1px'; loop = new ResizeObserver(l => { document.title += 'again;'; a.style.height = a.clientHeight + 5 + 'px' }); onerror = m => document.title += m.slice(0, 19); setTimeout(() => loop.disconnect(), 400); loop.observe(a) }}</script>";
     let mut w = open(&[("/", "", PAGE)], "/");
     assert_eq!(w.title(), "a,10,5,30,true,42,22,true;");
     w.click(400, 300);

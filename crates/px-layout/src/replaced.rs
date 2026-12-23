@@ -147,11 +147,27 @@ pub fn layout_document_with_controls(
 pub fn layout_document_with_frames(
     arena: &Arena,
     root: &px_css::view::StyleRoot,
-    (viewport_inline_size, viewport_block_size): (Au, Option<Au>),
-    (images, ratio_only): (&BTreeMap<NodeId, (u32, u32)>, &BTreeSet<NodeId>),
+    view: (Au, Option<Au>),
+    pictures: (&BTreeMap<NodeId, (u32, u32)>, &BTreeSet<NodeId>),
     controls: BTreeMap<NodeId, crate::control::Natural>,
     frames: BTreeSet<NodeId>,
 ) -> Option<FragmentTree> {
+    let keep = (false, None);
+    layout_page(arena, root, view, pictures, controls, frames, keep).map(|d| d.0)
+}
+
+/// [`layout_document_with_frames`], with what is still true of the last layout of the same
+/// page (see [`crate::block::Before`]), and whether to leave something for the next.
+#[must_use]
+pub fn layout_page(
+    arena: &Arena,
+    root: &px_css::view::StyleRoot,
+    view: (Au, Option<Au>),
+    (images, ratio_only): (&BTreeMap<NodeId, (u32, u32)>, &BTreeSet<NodeId>),
+    controls: BTreeMap<NodeId, crate::control::Natural>,
+    frames: BTreeSet<NodeId>,
+    (keep, before): (bool, Option<crate::block::Before<'_>>),
+) -> Option<(FragmentTree, Option<crate::block::Memo>)> {
     let table: BTreeMap<NodeId, (u32, u32)> = images
         .iter()
         // A canvas may have no pixels, and a picture that is still on its way none yet: what
@@ -162,12 +178,18 @@ pub fn layout_document_with_frames(
         })
         .map(|(k, v)| (*k, *v))
         .collect();
+    let natures = crate::block::Natures {
+        pictures: table.clone(),
+        shapes: ratio_only.clone(),
+        controls: controls.clone(),
+        frames: frames.clone(),
+    };
     TABLE.with(|t| *t.borrow_mut() = Some(table));
     RATIO_ONLY.with(|t| *t.borrow_mut() = ratio_only.clone());
     FRAMES.with(|t| *t.borrow_mut() = frames);
     crate::control::install(controls);
     let _guard = Installed;
-    crate::block::layout_document_in(arena, root, viewport_inline_size, viewport_block_size)
+    crate::block::layout_document_again(arena, root, view, natures, keep, before)
 }
 
 /// The intrinsic size of `node`'s picture, if it has one.

@@ -275,7 +275,7 @@ impl View {
     /// The selected text.
     #[must_use]
     pub fn selected_text(&self) -> Option<String> {
-        let text = &self.live.laid.as_ref()?.text;
+        let text = self.live.laid.as_ref()?.text();
         Some(text.copied(self.selection.range(text)?))
     }
 
@@ -511,7 +511,7 @@ impl View {
             })
         });
         if let Some(f) = &mut self.finding {
-            f.look(&laid.text, laid.first_in_sight(&self.live.scroll, view));
+            f.look(laid.text(), laid.first_in_sight(&self.live.scroll, view));
         }
     }
 
@@ -789,7 +789,7 @@ impl View {
             }
             Key::Char('a') if cmd => {
                 if let Some(laid) = &self.live.laid {
-                    self.selection.all(&laid.text);
+                    self.selection.all(laid.text());
                     self.live.dirty = true;
                 }
             }
@@ -949,7 +949,7 @@ impl View {
         if let Some(at) = self.text_at(point)
             && let Some(laid) = &self.live.laid
         {
-            self.selection.press(&laid.text, at, times, extend);
+            self.selection.press(laid.text(), at, times, extend);
             self.live.dirty = true;
         }
     }
@@ -1027,7 +1027,7 @@ impl View {
         let mut f = Finding::new(what);
         if let Some(laid) = &self.live.laid {
             let from = from.unwrap_or_else(|| laid.first_in_sight(&self.live.scroll, view));
-            f.look(&laid.text, from);
+            f.look(laid.text(), from);
         }
         self.finding = Some(f);
         // Said even if it is the same number of places as before.
@@ -1164,7 +1164,7 @@ impl View {
             return;
         };
         let marks = Marks {
-            chosen: self.selection.range(&laid.text).map(|r| (r.start, r.end)),
+            chosen: self.selection.range(laid.text()).map(|r| (r.start, r.end)),
             finding: self.finding.as_ref(),
         };
         let (w, h) = (u32::from(look.size.0.max(1)), u32::from(look.size.1.max(1)));
@@ -1264,7 +1264,7 @@ impl View {
             self.told.typing = caret;
             self.out.push(FromPage::Typing { page, caret });
         }
-        let text = self.live.laid.as_ref().map(|l| &l.text);
+        let text = self.live.laid.as_ref().map(|l| l.text());
         let range = text.and_then(|t| self.selection.range(t));
         let short = range.clone().filter(|r| r.len() <= MAX_FIND_BYTES);
         let short = short.and_then(|r| Some(text?.copied(r)));

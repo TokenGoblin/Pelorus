@@ -163,7 +163,7 @@ fn a_closed_section_is_closed_whatever_the_page_makes_of_its_boxes() {
         "<style>details * { display: block !important }</style>\
          <details><summary>A</summary>text<div>B</div></details>",
     );
-    assert_eq!(page.text.text().trim(), "A");
+    assert_eq!(page.text().text().trim(), "A");
 }
 
 #[test]
@@ -171,7 +171,7 @@ fn elements_look_the_way_the_standard_says_before_a_page_does() {
     // Looked for every five px. Where the words start says how far in they are set, and how far down.
     let at = |body: &str, word: &str| {
         let page = laid(body);
-        let from = page.text.text().find(word).unwrap();
+        let from = page.text().text().find(word).unwrap();
         let p = (0..400)
             .flat_map(|y| (0..800).step_by(5).map(move |x| (x, y)))
             .find(|p| {
@@ -204,7 +204,7 @@ fn text_of_elements_nobody_sees_is_not_there() {
         "<noframes>old</noframes><iframe>raw</iframe><dialog>shut</dialog>\
          <rp>(</rp><p hidden>gone</p><q>said</q>",
     );
-    assert_eq!(page.text.text().trim(), "\u{201c}said\u{201d}");
+    assert_eq!(page.text().text().trim(), "\u{201c}said\u{201d}");
 }
 
 /// A page with a header that stays says how much room to leave over what an address names.

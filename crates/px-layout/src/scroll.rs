@@ -202,6 +202,35 @@ pub struct ScrollTree {
 }
 
 impl ScrollTree {
+    /// What moves and clips a fragment, with fragments by their place in `at`.
+    #[cfg(any(test, feature = "checked"))]
+    pub(crate) fn told(
+        &self,
+        f: FragmentId,
+        at: &std::collections::HashMap<FragmentId, usize>,
+    ) -> String {
+        let p = self.place(f);
+        let of = |c: Option<FragmentId>| c.map(|c| at.get(&c).copied());
+        let space = |s: SpaceId| {
+            let s = self.spaces.get(s.index())?;
+            Some(match &s.moves {
+                Moves::Scroller(b) => {
+                    format!("{:?} {:?} {:?} {:?}", b.node, b.port, b.content, b.by_hand)
+                }
+                other => format!("{other:?}"),
+            })
+        };
+        format!(
+            "{:?} {:?} {:?} {:?} {:?} {:?}",
+            p.own,
+            p.content,
+            space(p.own),
+            space(p.content),
+            of(p.clip),
+            of(p.content_clip),
+        )
+    }
+
     /// Every space, parents first.
     #[must_use]
     pub fn spaces(&self) -> &[Space] {

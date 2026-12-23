@@ -85,7 +85,8 @@ pub struct StyleEngine {
     /// references in an inline style resolve against it, so it is the document's
     /// URL rather than a stylesheet's.
     url_data: style::stylesheets::UrlExtraData,
-    snapshots: style::selector_parser::SnapshotMap,
+    /// Rules of the page ask what is in an element (`:has()`).
+    asks_within: bool,
     painters: NoPainters,
     authored: crate::shadow::Authored,
     containers: crate::container::Sizes,
@@ -150,7 +151,7 @@ impl StyleEngine {
             url_data: style::stylesheets::UrlExtraData(style::servo_arc::Arc::new(
                 url::Url::parse("about:blank").expect("a valid literal"),
             )),
-            snapshots: style::selector_parser::SnapshotMap::new(),
+            asks_within: false,
             painters: NoPainters,
             authored: Default::default(),
             containers: Default::default(),
@@ -228,7 +229,15 @@ impl StyleEngine {
         media: &str,
         lookup: &crate::import::Lookup<'_>,
     ) {
-        let sheet = crate::import::parse(css, url, media, origin, &self.shared_lock, lookup);
+        let within = std::cell::Cell::new(crate::restyle::asks_within(css));
+        let imported = |url: &str| {
+            let css = lookup(url)?;
+            within.set(within.get() || crate::restyle::asks_within(&css));
+            Some(css)
+        };
+        let lock = &self.shared_lock;
+        let sheet = crate::import::parse(css, url, media, origin, lock, &imported);
+        self.asks_within |= within.get();
         let guard = self.shared_lock.read();
         self.stylist.append_stylesheet(
             style::stylesheets::DocumentStyleSheet(style::servo_arc::Arc::new(sheet)),
@@ -331,6 +340,12 @@ impl StyleEngine {
         changed
     }
 
+    /// Whether what a page got the last time tells what it gets now (see
+    /// [`crate::restyle`]).
+    pub(crate) fn can_go_by_the_last(&self, root: &crate::view::StyleRoot) -> bool {
+        !self.asks_within && self.containers.is_empty() && root.shadows().is_empty()
+    }
+
     /// Between two styles of a document that this engine makes, forget the rules that only
     /// earlier ones went by.
     pub fn tidy(&self) {
@@ -347,6 +362,7 @@ impl StyleEngine {
     fn shared_context<'a>(
         &'a self,
         guard: &'a style::shared_lock::SharedRwLockReadGuard<'a>,
+        snapshots: &'a style::selector_parser::SnapshotMap,
     ) -> style::context::SharedStyleContext<'a> {
         style::context::SharedStyleContext {
             stylist: &self.stylist,
@@ -358,7 +374,7 @@ impl StyleEngine {
             // it is.
             current_time_for_animations: self.motion.seconds(),
             traversal_flags: style::traversal_flags::TraversalFlags::empty(),
-            snapshot_map: &self.snapshots,
+            snapshot_map: snapshots,
             animations: self.motion.sets.clone(),
             registered_speculative_painters: &self.painters,
         }
@@ -506,7 +522,7 @@ impl StyleEngine {
         crate::view::with_dom(arena, root, |dom| {
             let element = crate::dom::StyleElement::new(dom.node(id)?)?;
             let guard = self.shared_lock.read();
-            let shared = self.shared_context(&guard);
+            let shared = self.shared_context(&guard, root.snapshots());
             let mut local = style::context::ThreadLocalStyleContext::new();
             let mut context = style::context::StyleContext {
                 shared: &shared,
@@ -551,7 +567,7 @@ impl StyleEngine {
 
         let guard = self.shared_lock.read();
         let traversal = StyleTraversal {
-            shared: self.shared_context(&guard),
+            shared: self.shared_context(&guard, dom.root().snapshots()),
         };
 
         let token = <StyleTraversal<'_> as style::traversal::DomTraversal<

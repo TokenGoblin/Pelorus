@@ -43,8 +43,6 @@
 //! afterwards, so a repeat run cannot differ in the order operations happened in.
 //! Products that can leave `i64` go through `i128`.
 
-use std::collections::HashMap;
-
 use app_units::Au;
 use px_dom::{Arena, NodeId};
 use style::computed_values::box_sizing::T as BoxSizing;
@@ -63,6 +61,7 @@ use crate::block::{
 };
 use crate::fragment::{FragmentId, FragmentTree};
 use crate::geom::au;
+use crate::quick::Map;
 use crate::relay::{Had, Natural, Relay, Stated, Who};
 
 /// Flex factors are held in 16.16 fixed point.
@@ -297,8 +296,8 @@ struct Cont {
 /// Flex state for one layout run.
 pub(crate) struct FlexState {
     /// Inner inline size to give each flex item when it is entered.
-    forced: HashMap<NodeId, Au>,
-    containers: HashMap<FragmentId, Cont>,
+    forced: Map<NodeId, Au>,
+    containers: Map<FragmentId, Cont>,
 }
 
 /// Whether `style` generates a flex container.
@@ -554,8 +553,8 @@ fn anonymous_item(text: &str, cont: &Cont) -> Item {
 impl FlexState {
     pub(crate) fn new() -> Self {
         Self {
-            forced: HashMap::new(),
-            containers: HashMap::new(),
+            forced: Map::default(),
+            containers: Map::default(),
         }
     }
 

@@ -47,6 +47,7 @@ impl Page {
             &forms,
             Attention::default(),
             Shadows::default(),
+            None,
         );
         self.root = Some(styled.expect("a root element"));
     }

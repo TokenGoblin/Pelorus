@@ -23,3 +23,7 @@ px-ui = { path = "../px-ui", version = "0.0.0" }
 px-script = { path = "../px-script", version = "0.0.0" }
 # What an address refers to, `data:` ones, and what a site's policy allows. Pure text.
 px-websec = { path = "../px-websec", version = "0.0.0" }
+
+[features]
+# Test-only: every layout that goes by the last one is compared with one that does not.
+checked = ["px-layout/checked"]

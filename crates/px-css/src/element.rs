@@ -227,12 +227,11 @@ impl<'a> style::dom::TElement for StyleElement<'a> {
         self.data().has_dirty_descendants(self.node().id())
     }
 
-    /// Whether `px-dom` recorded a pre-mutation snapshot for this element.
-    ///
-    /// Phase 4 built those for exactly this consumer: stylo compares an element's
-    /// prior state against its current one to decide what to invalidate.
+    /// Whether it is known what this element was before it changed: stylo compares its
+    /// prior state against its current one to decide what to invalidate
+    /// ([`crate::restyle`]).
     fn has_snapshot(&self) -> bool {
-        self.node().arena().has_snapshot(self.node().id())
+        self.node().dom().root().snapshots().get(self).is_some()
     }
 
     fn handled_snapshot(&self) -> bool {

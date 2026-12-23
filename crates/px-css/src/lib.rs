@@ -32,6 +32,7 @@
 //! Phase 0 skeleton: no implementation. Phase 5 fills this in;
 //! see docs/build-spec.md §9 and this crate's CLAUDE.md.
 
+pub mod changed;
 pub mod container;
 pub mod controls;
 pub mod data;
@@ -48,6 +49,7 @@ pub mod import;
 pub mod lacking;
 pub mod motion;
 pub mod paint;
+pub mod restyle;
 pub mod rules;
 pub mod script;
 pub mod scripted;

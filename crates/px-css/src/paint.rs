@@ -519,6 +519,40 @@ fn turned(style: &ComputedValues) -> Option<Turned> {
     })
 }
 
+/// Whether an element that has been styled is turned or stretched.
+#[must_use]
+pub fn is_turned(root: &crate::view::StyleRoot, id: NodeId) -> bool {
+    let data = root.data().borrow(id);
+    let style = data.as_ref().and_then(|d| d.styles.get_primary());
+    style.is_some_and(|s| turned(s).is_some())
+}
+
+/// The widths of the borders of an element that has been styled: top, right, bottom, left.
+#[must_use]
+pub fn border_widths(root: &crate::view::StyleRoot, id: NodeId) -> Option<[Au; 4]> {
+    let data = root.data().borrow(id)?;
+    Some(
+        paint_style_of(data.styles.get_primary()?)
+            .borders
+            .map(|b| b.width),
+    )
+}
+
+/// Whether anything is drawn of a box itself: a border, a background, a shadow or an
+/// outline.
+#[must_use]
+pub fn is_decorated(style: &ComputedValues) -> bool {
+    let paint = paint_style_of(style);
+    paint.borders.iter().any(|b| b.width > Au(0))
+        || paint.background[3] > 0
+        || paint.has_background_image
+        || paint.has_shadows
+        || paint.outline.is_some()
+}
+
+/// `corner-shape: squircle`.
+const SQUIRCLE: CornerKind = CornerKind::Convex(64);
+
 /// Read the paint-relevant parts of `style`.
 #[must_use]
 pub fn paint_style_of(style: &ComputedValues) -> PaintStyle {
@@ -533,11 +567,14 @@ pub fn paint_style_of(style: &ComputedValues) -> PaintStyle {
     };
     let corner = |r: &style::values::computed::BorderCornerRadius,
                   shape: style::values::computed::corner_shape::CornerShape| {
-        PaintCorner {
-            x: radius_len(&r.0.width),
-            y: radius_len(&r.0.height),
-            kind: corner_kind(shape),
-        }
+        let (x, y) = (radius_len(&r.0.width), radius_len(&r.0.height));
+        let kind = match corner_kind(shape) {
+            // Ours are for the corners that we gave it.
+            crate::controls::CORNERS if crate::controls::is_own_corner(style, x) => SQUIRCLE,
+            crate::controls::CORNERS => CornerKind::ROUND,
+            kind => kind,
+        };
+        PaintCorner { x, y, kind }
     };
     let mut borders = [
         border(

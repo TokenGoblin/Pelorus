@@ -42,3 +42,5 @@ path = "src/main.rs"
 # Test-only: lets live-web checks run behind an egress proxy (px-net/testing).
 # Never in a shipping build; scanned for by cargo xtask network.
 testing = ["px-net/testing"]
+# Test-only: see px-page.
+checked = ["px-page/checked"]
