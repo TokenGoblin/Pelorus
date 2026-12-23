@@ -38,6 +38,7 @@ mod node;
 mod range;
 mod sink;
 mod snapshot;
+mod write;
 
 pub use arena::{Arena, MAX_DEPTH, TreeError};
 pub use handle::{NodeId, OpaqueNodeId};
@@ -45,9 +46,10 @@ pub use iter::{Ancestors, Children, Descendants};
 pub use node::{Node, NodeData};
 pub use range::{BoundaryPoint, Position, Range, RangeId};
 pub use sink::{
-    Dom, MAX_RECORDED_ERRORS, MAX_REFUSALS_BEFORE_ABANDONING, ParseOptions, Sink, parse,
-    parse_fragment, parse_with,
+    Dom, MAX_RECORDED_ERRORS, MAX_REFUSALS_BEFORE_ABANDONING, ParseOptions, Pause, Reader, Sink,
+    parse, parse_fragment, parse_with,
 };
+pub use write::{html_of, outer_html_of, text_of};
 pub use snapshot::ElementSnapshot;
 
 impl Arena {

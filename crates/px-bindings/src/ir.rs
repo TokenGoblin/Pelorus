@@ -167,6 +167,36 @@ pub struct Flags {
     pub replaceable: bool,
     pub put_forwards: Option<String>,
     pub cross_origin_isolated: bool,
+    /// `[Unscopable]`: hidden from `with`.
+    pub unscopable: bool,
+    /// `[PxEngine]`, this project's own: the member runs script, so the engine
+    /// layer implements it (`boa::ScriptHost`) and the host trait has no method.
+    pub engine: bool,
+}
+
+/// How an attribute mirrors a content attribute (HTML, "reflecting content
+/// attributes in IDL attributes").
+#[derive(Debug, Clone, PartialEq)]
+pub struct Reflect {
+    /// The content attribute.
+    pub attribute: String,
+    pub rule: ReflectRule,
+    /// `[ReflectSetter]`: only setting it does.
+    pub setter_only: bool,
+    /// `[ReflectDefault]`.
+    pub default: Option<f64>,
+    /// `[ReflectRange]`.
+    pub range: Option<(f64, f64)>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReflectRule {
+    Plain,
+    /// `[ReflectURL]`: resolved against the document.
+    Url,
+    NonNegative,
+    Positive,
+    PositiveWithFallback,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -195,6 +225,7 @@ pub struct AttrBinding {
     pub stringifier: bool,
     pub conv: Conv,
     pub flags: Flags,
+    pub reflect: Option<Reflect>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -243,6 +274,12 @@ pub struct InterfaceBinding {
     pub operations: Vec<OperationBinding>,
     pub collection: Option<CollectionBinding>,
     pub has_bare_stringifier: bool,
+    /// `[HTMLConstructor]`: made by whoever defines a custom element.
+    pub html_constructor: bool,
+    /// `[PxFactoryOf=X]`, this project's own way to write a
+    /// `[LegacyFactoryFunction]` of `X`: an interface object whose constructor
+    /// makes an `X` and whose prototype object is that of `X`.
+    pub factory_of: Option<String>,
     pub ext_attrs: Vec<ExtAttr>,
 }
 
@@ -284,6 +321,8 @@ pub struct EnumBinding {
 pub struct CallbackBinding {
     pub name: String,
     pub overload: Overload,
+    /// `[LegacyTreatNonObjectAsNull]`.
+    pub non_object_as_null: bool,
 }
 
 /// Everything an emitter needs. Vectors are in definition order.
@@ -316,6 +355,7 @@ pub fn lower(model: &Model) -> Result<Bindings, LowerError> {
         out.callbacks.push(CallbackBinding {
             name: c.name.clone(),
             overload: lower_overload(model, &ctx, &c.args, &c.ret)?,
+            non_object_as_null: find_ext(&c.ext_attrs, "LegacyTreatNonObjectAsNull").is_some(),
         });
     }
     Ok(out)
@@ -636,7 +676,49 @@ fn flags(attrs: &[ExtAttr], owner_secure: bool) -> Flags {
         replaceable: has("Replaceable"),
         put_forwards: ident("PutForwards"),
         cross_origin_isolated: has("CrossOriginIsolated"),
+        unscopable: has("Unscopable"),
+        engine: has("PxEngine"),
     }
+}
+
+/// The numbers an extended attribute is given: `=1`, `=1.5`, `=(1, 1000)`.
+fn numbers(v: &ExtAttrValue) -> Vec<f64> {
+    match v {
+        ExtAttrValue::Integer(t) | ExtAttrValue::Decimal(t) => {
+            decimal_to_f64(t).into_iter().collect()
+        }
+        ExtAttrValue::Other(tokens) => tokens.iter().filter_map(|t| decimal_to_f64(t)).collect(),
+        _ => Vec::new(),
+    }
+}
+
+fn reflect(attrs: &[ExtAttr], idl_name: &str) -> Option<Reflect> {
+    let kinds = [
+        ("Reflect", ReflectRule::Plain, false),
+        ("ReflectURL", ReflectRule::Url, false),
+        ("ReflectNonNegative", ReflectRule::NonNegative, false),
+        ("ReflectPositive", ReflectRule::Positive, false),
+        (
+            "ReflectPositiveWithFallback",
+            ReflectRule::PositiveWithFallback,
+            false,
+        ),
+        ("ReflectSetter", ReflectRule::Plain, true),
+    ];
+    let (found, rule, setter_only) = kinds
+        .into_iter()
+        .find_map(|(n, r, s)| Some((find_ext(attrs, n)?, r, s)))?;
+    let given = |n: &str| find_ext(attrs, n).map(|a| numbers(&a.value));
+    Some(Reflect {
+        attribute: match &found.value {
+            ExtAttrValue::String(s) => s.trim_matches('"').to_owned(),
+            _ => idl_name.to_ascii_lowercase(),
+        },
+        rule,
+        setter_only,
+        default: given("ReflectDefault").and_then(|n| n.first().copied()),
+        range: given("ReflectRange").and_then(|n| Some((*n.first()?, *n.get(1)?))),
+    })
 }
 
 fn const_ir(v: &ConstValue, ty: &RType) -> Result<IrConst, String> {
@@ -681,6 +763,11 @@ fn lower_container(
         operations: Vec::new(),
         collection: None,
         has_bare_stringifier: false,
+        html_constructor: false,
+        factory_of: match find_ext(&c.ext_attrs, "PxFactoryOf").map(|a| &a.value) {
+            Some(ExtAttrValue::Ident(s)) => Some(s.clone()),
+            _ => None,
+        },
         ext_attrs: c.ext_attrs.clone(),
     };
     // Overload groups: named operations sharing (static, special, name).
@@ -745,6 +832,7 @@ fn lower_member(
             stringifier: *stringifier,
             conv: conv(ty),
             flags: fl,
+            reflect: reflect(&m.ext_attrs, name),
         }),
         MemberKind::Operation {
             name,
@@ -783,13 +871,17 @@ fn lower_member(
                 }
             }
         }
+        MemberKind::Constructor { .. } if find_ext(&m.ext_attrs, "HTMLConstructor").is_some() => {
+            b.html_constructor = true;
+        }
         MemberKind::Constructor { args } => {
             let ctor_ctx = format!("{ctx}, constructor");
+            let makes = b.factory_of.clone().unwrap_or_else(|| b.name.clone());
             b.constructors.push(lower_overload(
                 model,
                 &ctor_ctx,
                 args,
-                &RType::plain(RKind::Interface(b.name.clone())),
+                &RType::plain(RKind::Interface(makes)),
             )?);
         }
         MemberKind::Stringifier => b.has_bare_stringifier = true,

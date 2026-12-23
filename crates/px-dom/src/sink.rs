@@ -125,7 +125,8 @@ static NOT_AN_ELEMENT: LazyLock<QualName> =
 
 /// Builds a [`Dom`] from html5ever's tree-construction callbacks.
 pub struct Sink {
-    arena: RefCell<Arena>,
+    /// Shared with whoever runs script while the document is being read ([`Reader`]).
+    arena: Rc<RefCell<Arena>>,
     quirks_mode: RefCell<QuirksMode>,
     errors: RefCell<Vec<Cow<'static, str>>>,
     error_count: RefCell<usize>,
@@ -141,14 +142,22 @@ pub struct Sink {
 
 impl Sink {
     pub fn new() -> Self {
-        let mut arena = Arena::new();
-        let document = arena.document();
-        // A fresh arena has slots; if it somehow does not, the document node
-        // is a safe stand-in because appending to it is still better than
-        // having no handle to return at all.
-        let void = arena.create(NodeData::Fragment).unwrap_or(document);
+        Self::into(Rc::new(RefCell::new(Arena::new())))
+    }
+
+    /// Builds in an arena that somebody else can look into between two steps.
+    fn into(arena: Rc<RefCell<Arena>>) -> Self {
+        let (document, void) = {
+            let mut arena = arena.borrow_mut();
+            let document = arena.document();
+            // A fresh arena has slots; if it somehow does not, the document node
+            // is a safe stand-in because appending to it is still better than
+            // having no handle to return at all.
+            let void = arena.create(NodeData::Fragment).unwrap_or(document);
+            (document, void)
+        };
         Self {
-            arena: RefCell::new(arena),
+            arena,
             quirks_mode: RefCell::new(QuirksMode::NoQuirks),
             errors: RefCell::new(Vec::new()),
             error_count: RefCell::new(0),
@@ -222,7 +231,11 @@ impl TreeSink for Sink {
 
     fn finish(self) -> Dom {
         Dom {
-            arena: self.arena.into_inner(),
+            // Where it is shared, `Reader::finish` puts it back.
+            arena: match Rc::try_unwrap(self.arena) {
+                Ok(arena) => arena.into_inner(),
+                Err(shared) => shared.replace(Arena::new()),
+            },
             quirks_mode: self.quirks_mode.into_inner(),
             errors: self.errors.into_inner(),
             error_count: self.error_count.into_inner(),
@@ -676,6 +689,96 @@ pub fn parse_with(html: &str, options: ParseOptions) -> Dom {
     let mut opts = html5ever::ParseOpts::default();
     opts.tree_builder.scripting_enabled = options.scripting;
     feed(html5ever::parse_document(sink, opts), html, &truncated)
+}
+
+/// Why a [`Reader`] stopped.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pause {
+    /// At the end tag of this `<script>`: whatever it does, it does now, to the
+    /// document as far as it has been read.
+    Script(NodeId),
+    /// Everything there was has been read.
+    End,
+}
+
+/// A document that is read with script running in it (HTML, "parsing", with the
+/// scripting flag on).
+pub struct Reader {
+    parser: html5ever::Parser<Sink>,
+    arena: Rc<RefCell<Arena>>,
+    truncated: Rc<Cell<usize>>,
+    html: String,
+    at: usize,
+    abandoned: bool,
+}
+
+impl Reader {
+    pub fn new(html: String, arena: Rc<RefCell<Arena>>) -> Self {
+        let sink = Sink::into(Rc::clone(&arena));
+        let truncated = Rc::clone(&sink.truncated);
+        let mut opts = html5ever::ParseOpts::default();
+        opts.tree_builder.scripting_enabled = true;
+        Self {
+            parser: html5ever::parse_document(sink, opts),
+            arena,
+            truncated,
+            html,
+            at: 0,
+            abandoned: false,
+        }
+    }
+
+    /// Read on, to the next script or the end.
+    pub fn read_on(&mut self) -> Pause {
+        use html5ever::TokenizerResult;
+        loop {
+            match self.parser.tokenizer.feed(&self.parser.input_buffer) {
+                TokenizerResult::Script(node) => return Pause::Script(node),
+                // The encoding was settled before any of this was text.
+                TokenizerResult::EncodingIndicator(_) => continue,
+                TokenizerResult::Done => {}
+            }
+            let rest = self.html.get(self.at..).unwrap_or_default();
+            if rest.is_empty() {
+                return Pause::End;
+            }
+            if self.truncated.get() >= MAX_REFUSALS_BEFORE_ABANDONING {
+                self.abandoned = true;
+                self.at = self.html.len();
+                return Pause::End;
+            }
+            let end = chunk_end(rest);
+            let chunk = StrTendril::from(rest.get(..end).unwrap_or_default());
+            self.at += end;
+            self.parser.input_buffer.push_back(chunk);
+        }
+    }
+
+    /// What script wrote: it is read before the rest is (`document.write`).
+    pub fn write(&mut self, html: &str) {
+        self.parser.input_buffer.push_front(StrTendril::from(html));
+    }
+
+    /// Close what is open. The document is in the arena this was made with, and
+    /// the [`Dom`] has everything else about it.
+    pub fn finish(self) -> Dom {
+        use html5ever::tendril::TendrilSink as _;
+        let mut dom = self.parser.finish();
+        let made = core::mem::take(&mut dom.arena);
+        *self.arena.borrow_mut() = made;
+        dom.truncated = self.truncated.get();
+        dom.abandoned = self.abandoned;
+        dom
+    }
+}
+
+/// Where to cut the next chunk off `rest`, on a character boundary.
+fn chunk_end(rest: &str) -> usize {
+    let mut end = FEED_CHUNK_BYTES.min(rest.len());
+    while end > 0 && !rest.is_char_boundary(end) {
+        end -= 1;
+    }
+    if end == 0 { rest.len() } else { end }
 }
 
 /// Parse an HTML fragment in the context of `context`, the way `innerHTML`
