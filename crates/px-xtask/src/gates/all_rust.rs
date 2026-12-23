@@ -23,6 +23,8 @@ const EXCLUDED_PREFIXES: &[&str] = &[
     "tests/html5lib/",
     "tests/test262/",
     "fuzz/corpus/",
+    // Copies of crates we do not author (ADR 070).
+    "third_party/",
 ];
 
 /// Single files excluded by rule. `build-python/requirements.txt` is data that
