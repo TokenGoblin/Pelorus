@@ -3367,6 +3367,25 @@ fn intrinsic_walk(
                     continue;
                 }
 
+                // Nothing inside says how wide a box is that what is inside asks about
+                // (CSS Containment 3, "inline-size containment").
+                if px_css::paint::is_container(&style) && own_contents.is_none() {
+                    let total = definite_inline_size(
+                        &style,
+                        None,
+                        edges.border.inline_sum() + edges.padding.inline_sum(),
+                    )
+                    .filter(|_| !(ignore_root_width && node == root))
+                    .unwrap_or(Au(0))
+                        + surround;
+                    let same = Intrinsic {
+                        min: total,
+                        max: total,
+                    };
+                    contribute(&mut frames, &mut result, same);
+                    continue;
+                }
+
                 // A definite width makes both figures the same and stops the
                 // walk: nothing inside can widen a box whose width is stated.
                 if let Some(width) = definite_inline_size(
@@ -3764,6 +3783,45 @@ fn establishes_formatting_context(style: &ComputedValues) -> bool {
     ) || float_side(style).is_some()
         || style.clone_overflow_x() != Overflow::Visible
         || style.clone_overflow_y() != Overflow::Visible
+}
+
+/// The content boxes of the elements that `@container` may ask about, in the pixels of a
+/// page that is shown at `zoom` percent.
+#[must_use]
+pub fn containers(
+    arena: &Arena,
+    root: &px_css::view::StyleRoot,
+    tree: &FragmentTree,
+    zoom: u32,
+) -> std::collections::BTreeMap<NodeId, (Au, Option<Au>)> {
+    let mut out = std::collections::BTreeMap::new();
+    let own = |v: Au| Au((i64::from(v.0.max(0)) * 100 / i64::from(zoom.max(1))) as i32);
+    px_css::view::with_dom(arena, root, |dom| {
+        // How wide the box around each is, which its padding may be a part of.
+        let mut stack: Vec<_> = tree.root().map(|r| (r, Au(0))).into_iter().collect();
+        while let Some((id, around)) = stack.pop() {
+            let Some(f) = tree.get(id) else { continue };
+            let boxed = f.kind == FragmentKind::Block;
+            let style = f
+                .node
+                .filter(|_| boxed)
+                .and_then(|n| computed_style(dom, n));
+            if let (Some(node), Some(style)) = (f.node, &style)
+                && px_css::paint::is_container(style)
+            {
+                let e = resolve_edges(style, around);
+                let wide = f.size.inline - e.border.inline_sum() - e.padding.inline_sum();
+                let high = f.size.block - e.border.block_sum() - e.padding.block_sum();
+                out.entry(node).or_insert((
+                    own(wide),
+                    px_css::paint::is_high_container(style).then(|| own(high)),
+                ));
+            }
+            let around = if boxed { f.size.inline } else { around };
+            stack.extend(tree.children(id).iter().map(|k| (*k, around)));
+        }
+    });
+    out
 }
 
 /// Resolve margins, borders and padding against the containing block's inline/// Resolve margins, borders and padding against the containing block's inline

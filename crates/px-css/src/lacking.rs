@@ -6,11 +6,14 @@
 //! does, with its layer, its importance and its `var()`s, and nothing of stylo is changed.
 //! What script is told has the names that the page wrote ([`written`]).
 //!
+//! `@container` is gone about in the same way: see [`readable`].
+//!
 //! A custom property takes any value, so one that cannot be read counts as the initial one
 //! and does not leave the declaration before it in place.
 
 use std::borrow::Cow;
 
+use app_units::Au;
 use style::properties::ComputedValues;
 use style::values::computed::Color;
 use style::values::specified::box_::DisplayInside;
@@ -82,8 +85,22 @@ pub(crate) fn names() -> impl Iterator<Item = &'static str> {
     ALL.iter().map(|p| p.name)
 }
 
-/// Text that stylo wrote, with the names that a page knows.
-pub(crate) fn written(text: String) -> String {
+/// Text that stylo wrote, with the names and the units that a page knows.
+pub(crate) fn written(mut text: String) -> String {
+    let unit = format!("var({MARK}cq");
+    while let Some(at) = text.find(&unit) {
+        // `calc(10 * var(--?cqw,1vw))`, as `readable` wrote it.
+        let start = text.get(..at).and_then(|t| t.rfind("calc("));
+        let end = text.get(at..).and_then(|t| t.find("))")).map(|n| at + n);
+        let (Some(start), Some(end)) = (start, end) else {
+            break;
+        };
+        let number = text.get(start + 5..at).unwrap_or_default();
+        let number = number.trim_end_matches([' ', '*']).to_owned();
+        let name = text.get(at + 4 + MARK.len()..end).unwrap_or_default();
+        let name = name.split(',').next().unwrap_or_default().to_owned();
+        text.replace_range(start..end + 2, &(number + &name));
+    }
     if text.contains(MARK) {
         text.replace(MARK, "")
     } else {
@@ -126,15 +143,161 @@ fn past(css: &[u8], at: usize) -> Option<usize> {
     (head.eq_ignore_ascii_case(b"url(") && !quoted).then(|| end_of(4, b")"))
 }
 
+/// What a block that is open is.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Block {
+    /// Rules, as in `@media`, and how many of the conditions around it hold for them.
+    Rules(usize),
+    /// Declarations, and rules nested in them.
+    Style,
+    /// Something that has no elements, like `@keyframes`.
+    Other,
+}
+
+/// The units that are parts of a container's box, and what they are where there is none.
+const UNITS: [(&str, &str); 6] = [
+    ("cqw", "1vw"),
+    ("cqh", "1vh"),
+    ("cqi", "1vw"),
+    ("cqb", "1vh"),
+    ("cqmin", "1vmin"),
+    ("cqmax", "1vmax"),
+];
+
+/// The declarations that say how long those units are inside a box this large. Its height
+/// is `None` where only its width may be asked about.
+pub(crate) fn units_in((wide, high): (Au, Option<Au>)) -> String {
+    let part = |v: Au| f64::from(v.0) / 6000.0;
+    let mut out = String::new();
+    let mut say = |name: &str, v: f64| out.push_str(&format!("{MARK}{name}:{v}px;"));
+    let w = part(wide);
+    say("cqw", w);
+    say("cqi", w);
+    if let Some(h) = high.map(part) {
+        say("cqh", h);
+        say("cqb", h);
+        say("cqmin", w.min(h));
+        say("cqmax", w.max(h));
+    }
+    out
+}
+
+/// The state that an element has when a `@container` with this prelude goes for it.
+fn state_of(prelude: &str) -> String {
+    let mut out = String::from("\u{F8FF}");
+    for b in prelude.trim().bytes() {
+        out.push_str(&format!("{b:02x}"));
+    }
+    out
+}
+
+/// The prelude that such a state stands for.
+pub(crate) fn asked_by(state: &str) -> Option<String> {
+    let hex = state.strip_prefix('\u{F8FF}')?.as_bytes();
+    let digit = |b: &u8| char::from(*b).to_digit(16);
+    let byte = |p: &[u8; 2]| {
+        let [high, low] = p;
+        u8::try_from(digit(high)? * 16 + digit(low)?).ok()
+    };
+    let (pairs, []) = hex.as_chunks::<2>() else {
+        return None;
+    };
+    String::from_utf8(pairs.iter().map(byte).collect::<Option<_>>()?).ok()
+}
+
+/// Selectors that go only for elements with these states: `a, b::before` is
+/// `a:where(…), b:where(…)::before`.
+fn only_in(selectors: &str, states: &[String]) -> String {
+    let which: String = states
+        .iter()
+        .map(|s| format!(":where(:state({s}))"))
+        .collect();
+    let bytes = selectors.as_bytes();
+    let mut out = String::new();
+    let (mut at, mut copied, mut depth) = (0, 0, 0_usize);
+    // Where the pseudo-element of the selector starts, or where its last name ends.
+    let mut pseudo = None;
+    let mut last = 0;
+    loop {
+        let b = bytes.get(at).copied();
+        if b.is_none() || (b == Some(b',') && depth == 0) {
+            let put = pseudo.take().unwrap_or(last);
+            out.push_str(selectors.get(copied..put).unwrap_or_default());
+            out.push_str(&which);
+            copied = put;
+        }
+        let Some(b) = b else { break };
+        if let Some(next) = past(bytes, at) {
+            if b != b'/' {
+                last = next;
+            }
+            at = next;
+            continue;
+        }
+        match b {
+            b'(' | b'[' => depth += 1,
+            b')' | b']' => depth = depth.saturating_sub(1),
+            b':' if depth == 0 && pseudo.is_none() => {
+                let rest = bytes.get(at + 1..).unwrap_or_default();
+                let old = [
+                    b"before".as_slice(),
+                    b"after",
+                    b"first-line",
+                    b"first-letter",
+                ];
+                let starts = |n: &&[u8]| {
+                    let head = rest.get(..n.len());
+                    head.is_some_and(|h| h.eq_ignore_ascii_case(n))
+                        && !rest.get(n.len()).is_some_and(|b| is_name(*b))
+                };
+                if rest.first() == Some(&b':') || old.iter().any(starts) {
+                    pseudo = Some(at);
+                }
+            }
+            _ => {}
+        }
+        at += 1;
+        if !b.is_ascii_whitespace() && b != b',' {
+            last = at;
+        }
+    }
+    out.push_str(selectors.get(copied..).unwrap_or_default());
+    out
+}
+
+/// Reads a text once, and writes only what is different.
+struct Reader<'a> {
+    css: &'a str,
+    out: String,
+    /// What is in `out` already.
+    copied: usize,
+}
+
+impl Reader<'_> {
+    /// Put this in place of what is from `from` to `to`.
+    fn put(&mut self, from: usize, to: usize, text: &str) {
+        self.out
+            .push_str(self.css.get(self.copied..from).unwrap_or_default());
+        self.out.push_str(text);
+        self.copied = to;
+    }
+}
+
 /// A stylesheet, the text of a `style` attribute or a condition as stylo can read it.
 pub(crate) fn readable(css: &str) -> Cow<'_, str> {
     let bytes = css.as_bytes();
-    let mut out = String::new();
-    // What is in `out` already.
-    let mut copied = 0;
+    let mut to = Reader {
+        css,
+        out: String::new(),
+        copied: 0,
+    };
     let mut at = 0;
     // Whether a declaration may start here.
     let mut may_start = true;
+    // Where what may be the prelude of a block starts.
+    let mut head = 0;
+    let mut open: Vec<Block> = Vec::new();
+    let mut states: Vec<String> = Vec::new();
     while let Some(b) = bytes.get(at) {
         if let Some(next) = past(bytes, at) {
             may_start &= *b == b'/';
@@ -142,8 +305,31 @@ pub(crate) fn readable(css: &str) -> Cow<'_, str> {
             continue;
         }
         if !is_name(*b) {
-            may_start = matches!(b, b'{' | b'}' | b';' | b'(') || may_start && b.is_ascii_whitespace();
+            may_start =
+                matches!(b, b'{' | b'}' | b';' | b'(') || may_start && b.is_ascii_whitespace();
+            if *b == b'{' {
+                let around = open.last().copied().unwrap_or(Block::Rules(0));
+                let prelude = css.get(head..at).unwrap_or_default();
+                // Not in one that has been changed already.
+                let whole = to.copied <= head;
+                let block = opened(prelude, around, &mut states, |text| {
+                    if whole {
+                        to.put(head, at, text);
+                    }
+                });
+                open.push(block);
+            } else if *b == b'}' {
+                open.pop();
+                if let Some(Block::Rules(n)) = open.last() {
+                    states.truncate(*n);
+                } else if open.is_empty() {
+                    states.clear();
+                }
+            }
             at += 1;
+            if matches!(b, b'{' | b'}' | b';') {
+                head = at;
+            }
             continue;
         }
         let len = bytes.get(at..).unwrap_or_default();
@@ -154,40 +340,112 @@ pub(crate) fn readable(css: &str) -> Cow<'_, str> {
         let colon = end + space.take_while(|b| b.is_ascii_whitespace()).count();
         if std::mem::replace(&mut may_start, false) && bytes.get(colon) == Some(&b':') {
             if ALL.iter().any(|p| p.name.eq_ignore_ascii_case(name)) {
-                out.push_str(css.get(copied..at).unwrap_or_default());
-                out.push_str(MARK);
-                out.push_str(&name.to_ascii_lowercase());
-                copied = end;
+                let name = format!("{MARK}{}", name.to_ascii_lowercase());
+                to.put(at, end, &name);
             } else if let Some((now, until)) = value_at(css, name, colon + 1) {
-                out.push_str(css.get(copied..at).unwrap_or_default());
-                out.push_str(now);
-                copied = until;
+                to.put(at, until, &now);
                 at = until;
                 continue;
+            }
+        } else if b.is_ascii_digit()
+            && !matches!(open.last(), Some(Block::Rules(_)))
+            && let Some((unit, or)) = UNITS.iter().find(|u| {
+                let digits = name.trim_end_matches(|c: char| c.is_ascii_alphabetic());
+                name.get(digits.len()..)
+                    .is_some_and(|n| n.eq_ignore_ascii_case(u.0))
+            })
+        {
+            // `-1.5` is not a name.
+            let before = css.get(..at).unwrap_or_default();
+            let whole = before.trim_end_matches(|c: char| c == '.' || c.is_ascii_digit());
+            let sign = whole.ends_with(['-', '+']);
+            let from = whole.len() - usize::from(sign);
+            let number = css.get(from..end - unit.len()).unwrap_or_default();
+            if from >= to.copied {
+                let text = format!("calc({number} * var({MARK}{unit},{or}))");
+                to.put(from, end, &text);
             }
         }
         at = end;
     }
-    if copied == 0 {
+    if to.copied == 0 && to.out.is_empty() {
         return Cow::Borrowed(css);
     }
-    out.push_str(css.get(copied..).unwrap_or_default());
-    Cow::Owned(out)
+    to.put(css.len(), css.len(), "");
+    Cow::Owned(to.out)
+}
+
+/// The kind of the block after this prelude, which `put` may write in another way:
+/// stylo's Servo half has no `@container`. Its rules go for elements with a state of ours,
+/// and whether an element has that is for the condition to say (see
+/// [`crate::view::StyleRoot`]).
+fn opened(
+    prelude: &str,
+    around: Block,
+    states: &mut Vec<String>,
+    mut put: impl FnMut(&str),
+) -> Block {
+    let mut text = prelude.trim_start();
+    while let Some(rest) = text.strip_prefix("/*") {
+        text = rest.split_once("*/").map_or("", |(_, t)| t).trim_start();
+    }
+    if let Some(at_rule) = text.strip_prefix('@') {
+        let len = at_rule.bytes().take_while(|b| is_name(*b)).count();
+        let (name, rest) = at_rule.split_at_checked(len).unwrap_or((at_rule, ""));
+        let name = name.to_ascii_lowercase();
+        if name == "container" {
+            let state = state_of(rest);
+            return if let Block::Rules(_) = around {
+                states.push(state);
+                put("@media all");
+                Block::Rules(states.len())
+            } else {
+                put(&format!("&:where(:state({state}))"));
+                Block::Style
+            };
+        }
+        let group = matches!(
+            &*name,
+            "media" | "supports" | "layer" | "scope" | "starting-style"
+        );
+        return match around {
+            _ if !group => Block::Other,
+            Block::Rules(_) => Block::Rules(states.len()),
+            other => other,
+        };
+    }
+    if around == Block::Rules(states.len()) && !states.is_empty() {
+        put(&only_in(prelude, states));
+    }
+    if around == Block::Other {
+        Block::Other
+    } else {
+        Block::Style
+    }
 }
 
 /// What stands for the declaration of `name` whose value starts at `at`, and where it ends,
 /// when the value is one that stylo does not know.
-fn value_at(css: &str, name: &str, at: usize) -> Option<(&'static str, usize)> {
+fn value_at(css: &str, name: &str, at: usize) -> Option<(Cow<'static, str>, usize)> {
     let mut of = VALUES
         .iter()
         .filter(|v| v.0.eq_ignore_ascii_case(name))
         .peekable();
-    of.peek()?;
+    let both = name.eq_ignore_ascii_case("container");
+    if of.peek().is_none() && !both {
+        return None;
+    }
     let rest = css.get(at..)?;
     let end = rest.find([';', '}', ')', '!', '{']).unwrap_or(rest.len());
     let value = rest.get(..end)?.trim();
+    if both {
+        // A shorthand that is left out with the rule it is for.
+        let (name, kind) = value.split_once('/').unwrap_or((value, "normal"));
+        let long = format!("container-name:{};container-type:{kind}", name.trim());
+        return Some((long.into(), at + end));
+    }
     let known = of.find(|v| v.1.eq_ignore_ascii_case(value))?;
-    Some((known.2, at + end))
+    Some((known.2.into(), at + end))
 }
 
 /// What the cascade gives a property that is ours, as text.

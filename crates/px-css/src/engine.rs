@@ -88,6 +88,8 @@ pub struct StyleEngine {
     snapshots: style::selector_parser::SnapshotMap,
     painters: NoPainters,
     authored: crate::shadow::Authored,
+    containers: crate::container::Sizes,
+    queries: std::rc::Rc<crate::container::Queries>,
     /// What moves.
     pub motion: crate::motion::Motion,
 }
@@ -113,33 +115,37 @@ impl StyleEngine {
         enable_the_css_this_engine_claims_to_support();
 
         let viewport = euclid::Size2D::new(width, height);
-        let device = style::device::Device::new(
-            MediaType::screen(),
-            quirks_mode,
-            viewport,
-            // Device pixels equal CSS pixels: no HiDPI scaling to model before
-            // there is a window (Phase 8 owns the surface).
-            euclid::Size2D::new(width, height),
-            euclid::Scale::new(1.0),
-            Box::new(InitialFontMetrics),
-            style::properties::ComputedValues::initial_values_with_font_override(
-                style::properties::style_structs::Font::initial_values(),
-            ),
-            // Light, and not read from the OS. A user-agent that follows the
-            // system theme is a fingerprinting surface (§1's threat model names
-            // the cross-site tracker), so this is a deliberate constant until
-            // there is a setting for it.
-            if dark {
-                style::queries::values::PrefersColorScheme::Dark
-            } else {
-                style::queries::values::PrefersColorScheme::Light
-            },
-            style::servo::media_features::PointerCapabilities::FINE,
-            style::servo::media_features::PointerCapabilities::FINE,
-        );
+        let device = || {
+            style::device::Device::new(
+                MediaType::screen(),
+                quirks_mode,
+                viewport,
+                // Device pixels equal CSS pixels: no HiDPI scaling to model before
+                // there is a window (Phase 8 owns the surface).
+                euclid::Size2D::new(width, height),
+                euclid::Scale::new(1.0),
+                Box::new(InitialFontMetrics),
+                style::properties::ComputedValues::initial_values_with_font_override(
+                    style::properties::style_structs::Font::initial_values(),
+                ),
+                // Light, and not read from the OS. A user-agent that follows the
+                // system theme is a fingerprinting surface (§1's threat model names
+                // the cross-site tracker), so this is a deliberate constant until
+                // there is a setting for it.
+                if dark {
+                    style::queries::values::PrefersColorScheme::Dark
+                } else {
+                    style::queries::values::PrefersColorScheme::Light
+                },
+                style::servo::media_features::PointerCapabilities::FINE,
+                style::servo::media_features::PointerCapabilities::FINE,
+            )
+        };
+        // One to answer `@container` with, which cannot borrow what is being used.
+        let queries = crate::container::Queries::new(device(), quirks_mode);
 
         let mut engine = Self {
-            stylist: Stylist::new(device, quirks_mode),
+            stylist: Stylist::new(device(), quirks_mode),
             shared_lock: style::shared_lock::SharedRwLock::new(),
             url_data: style::stylesheets::UrlExtraData(style::servo_arc::Arc::new(
                 url::Url::parse("about:blank").expect("a valid literal"),
@@ -147,6 +153,8 @@ impl StyleEngine {
             snapshots: style::selector_parser::SnapshotMap::new(),
             painters: NoPainters,
             authored: Default::default(),
+            containers: Default::default(),
+            queries: queries.into(),
             motion: crate::motion::Motion::default(),
         };
         engine.add_user_agent_stylesheet(&crate::lacking::registrations(), "about:lacking");
@@ -306,9 +314,21 @@ impl StyleEngine {
             self.stylist.quirks_mode(),
             crate::data::StyleData::for_arena_with_style_attributes(
                 arena,
-                &self.style_attribute_parser(),
+                &self
+                    .style_attribute_parser()
+                    .with_containers(&self.containers),
             ),
         )
+        .with_containers(self.containers.clone(), self.queries.clone())
+    }
+
+    /// How large the boxes that `@container` asks about came out in the last layout. A page
+    /// has to be styled and laid out again when that is not what its style went by. Returns
+    /// whether it is not.
+    pub fn set_containers(&mut self, now: crate::container::Sizes) -> bool {
+        let changed = self.containers != now;
+        self.containers = now;
+        changed
     }
 
     /// Between two styles of a document that this engine makes, forget the rules that only
@@ -662,6 +682,8 @@ pub(crate) fn enable_the_css_this_engine_claims_to_support() {
     stylo_static_prefs::set_pref!("layout.css.has-selector.enabled", true);
     stylo_static_prefs::set_pref!("layout.css.nth-child-of.enabled", true);
     stylo_static_prefs::set_pref!("layout.css.at-scope.enabled", true);
+    // `@container`: see `StyleEngine::set_containers`.
+    stylo_static_prefs::set_pref!("layout.container-queries.enabled", true);
     // Gates `corner-shape` and its longhands (CSS Borders 4), which paint reads.
     // The same pref gates other properties stylo does not lay out (`zoom`,
     // `contain`, counters, ...); see `the_pref_that_enables_corner_shape_also_enables_zoom` in

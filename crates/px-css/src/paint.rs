@@ -597,3 +597,18 @@ pub fn paint_style(dom: Dom<'_>, node: NodeId) -> Option<PaintStyle> {
     }
     Some(paint)
 }
+
+/// Whether `@container` may ask how large the box of an element is.
+#[must_use]
+pub fn is_container(style: &ComputedValues) -> bool {
+    use style::values::computed::ContainerType;
+    let sizes = ContainerType::SIZE | ContainerType::INLINE_SIZE;
+    style.clone_container_type().intersects(sizes)
+}
+
+/// Whether it may ask how high it is too.
+#[must_use]
+pub fn is_high_container(style: &ComputedValues) -> bool {
+    use style::values::computed::ContainerType;
+    style.clone_container_type().contains(ContainerType::SIZE)
+}

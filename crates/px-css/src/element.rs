@@ -408,14 +408,14 @@ impl<'a> style::dom::TElement for StyleElement<'a> {
 
     /// The containing block size for container queries.
     ///
-    /// Unknown in both axes, which is what `None` means. Container queries need
-    /// layout to have run and layout is Phase 6 — a size invented here would be a
-    /// wrong answer rather than a missing one.
+    /// What the last layout made of it; unknown, which is what `None` means, before the
+    /// first (see `StyleEngine::set_containers`).
     fn query_container_size(
         &self,
         _: &style::values::computed::Display,
     ) -> euclid::Size2D<Option<app_units::Au>, euclid::UnknownUnit> {
-        euclid::Size2D::new(None, None)
+        let known = self.node().dom().root().container(self.node().id());
+        euclid::Size2D::new(known.map(|k| k.0), known.and_then(|k| k.1))
     }
 
     fn has_selector_flags(&self, flags: selectors::matching::ElementSelectorFlags) -> bool {

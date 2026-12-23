@@ -65,3 +65,32 @@ fn what_only_looks_like_a_declaration_is_left_alone() {
     let rules = px_css::rules::rules_of("a{-webkit-line-clamp:2;color:red}", "about:blank");
     assert_eq!(rules[0].style, "-webkit-line-clamp: 2; color: red;");
 }
+
+#[test]
+fn rules_in_a_container_query_are_read() {
+    let of = |css: &str| {
+        let rules = px_css::rules::rules_of(css, "about:blank");
+        format!("{rules:?}")
+    };
+    let all = of("@container (width>1px){@media (width>2px){.a,.b:hover::before{color:red}}}");
+    assert!(all.contains("Media"), "{all}");
+    assert_eq!(all.matches(":where(:state(").count(), 2, "{all}");
+    assert!(all.contains("::before"), "{all}");
+    // What comes after it is no part of it, and what has no selectors is left alone.
+    let all = of("@container x{@keyframes k{from{color:red}}}.z{color:red}");
+    assert!(
+        all.contains("Keyframe") && !all.contains(":where("),
+        "{all}"
+    );
+    let all = of(".p{@container (width>1px){color:red;.q{color:red}}}");
+    assert_eq!(all.matches("&:where(:state(").count(), 1, "{all}");
+}
+
+#[test]
+fn units_of_a_container_come_back_as_they_were() {
+    let d = Declarations::parse("width:10cqw;margin:-1.5cqi 2px;height:min(5cqmin,3px)");
+    assert_eq!(d.get("width").0, "10cqw");
+    assert!(d.text().contains("-1.5cqi 2px"), "{}", d.text());
+    assert!(d.text().contains("min(5cqmin,3px)"), "{}", d.text());
+    assert_eq!(Declarations::parse(&d.text()).text(), d.text());
+}

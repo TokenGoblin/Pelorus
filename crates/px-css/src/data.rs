@@ -276,8 +276,14 @@ impl StyleData {
                 continue;
             }
             let Some(attrs) = node.attrs() else { continue };
-            let hint = style_attrs
-                .and_then(|parser| crate::hints::css_for(arena, id).map(|css| parser.parse(&css)));
+            let hint = style_attrs.and_then(|parser| {
+                let own = crate::hints::css_for(arena, id);
+                let css = match (own, parser.units_for(arena, id)) {
+                    (Some(own), Some(units)) => own + &units,
+                    (own, units) => own.or(units)?,
+                };
+                Some(parser.parse(&css))
+            });
             let Some(slot) = self.slots.get_mut(id.index() as usize) else {
                 continue;
             };
@@ -482,9 +488,23 @@ pub struct StyleAttributeParser<'a> {
     url_data: &'a style::stylesheets::UrlExtraData,
     shared_lock: &'a style::shared_lock::SharedRwLock,
     quirks_mode: style::context::QuirksMode,
+    containers: Option<&'a crate::container::Sizes>,
 }
 
 impl<'a> StyleAttributeParser<'a> {
+    /// The same, knowing how large the boxes are whose parts some units are.
+    pub(crate) fn with_containers(self, containers: &'a crate::container::Sizes) -> Self {
+        let containers = Some(containers);
+        Self { containers, ..self }
+    }
+
+    /// What the box around an element adds to its hints.
+    fn units_for(&self, arena: &Arena, id: NodeId) -> Option<String> {
+        let sizes = self.containers.filter(|c| !c.is_empty())?;
+        let around = arena.get(id)?.parent()?;
+        sizes.get(&around).map(|s| crate::lacking::units_in(*s))
+    }
+
     /// Collect what parsing needs.
     #[must_use]
     pub fn new(
@@ -496,6 +516,7 @@ impl<'a> StyleAttributeParser<'a> {
             url_data,
             shared_lock,
             quirks_mode,
+            containers: None,
         }
     }
 

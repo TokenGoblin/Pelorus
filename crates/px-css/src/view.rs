@@ -51,12 +51,17 @@
 //! that "dozens of its methods are infallible"; for `TNode` that is not so, and
 //! the accessors line up with §4.1 without any adaptation.
 
+use std::rc::Rc;
+
+use app_units::Au;
 use px_dom::{Arena, NodeId};
 use style::context::QuirksMode;
 use style::shared_lock::SharedRwLock;
 
+use crate::container::{Queries, Sizes};
 use crate::controls::{Placeholders, States};
 use crate::data::StyleData;
+use crate::dom::StyleElement;
 use crate::shadow::Shadows;
 
 /// Everything a style pass needs that is not the DOM itself.
@@ -73,6 +78,9 @@ pub struct StyleRoot {
     states: States,
     placeholders: Placeholders,
     shadows: Shadows,
+    /// How large the boxes are that `@container` asks about, and what answers it.
+    containers: Sizes,
+    queries: Option<Rc<Queries>>,
 }
 
 impl StyleRoot {
@@ -97,6 +105,8 @@ impl StyleRoot {
             states: States::default(),
             placeholders: Placeholders::new(),
             shadows: Shadows::default(),
+            containers: Sizes::default(),
+            queries: None,
         }
     }
 
@@ -114,7 +124,28 @@ impl StyleRoot {
             states: States::default(),
             placeholders: Placeholders::new(),
             shadows: Shadows::default(),
+            containers: Sizes::default(),
+            queries: None,
         }
+    }
+
+    /// The same, with how large the boxes are that `@container` asks about.
+    #[must_use]
+    pub(crate) fn with_containers(self, containers: Sizes, queries: Rc<Queries>) -> Self {
+        Self {
+            containers,
+            queries: Some(queries),
+            ..self
+        }
+    }
+
+    pub(crate) fn container(&self, id: NodeId) -> Option<(Au, Option<Au>)> {
+        self.containers.get(&id).copied()
+    }
+
+    /// Whether a condition holds for an element: see [`crate::container`].
+    pub(crate) fn has_state(&self, of: StyleElement<'_>, state: &style::values::AtomIdent) -> bool {
+        self.queries.as_ref().is_some_and(|q| q.is_so(of, state))
     }
 
     /// The same, for the flat tree of a document that has shadow trees.

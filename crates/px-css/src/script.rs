@@ -88,7 +88,10 @@ impl Declarations {
             return (out, false);
         };
         let _ = self.0.property_value_to_css(&id, &mut out);
-        (out, self.0.property_priority(&id).important())
+        (
+            lacking::written(out),
+            self.0.property_priority(&id).important(),
+        )
     }
 
     /// Set a property. Returns whether there is such a one and it can have this value.
