@@ -268,7 +268,6 @@ fn sandbox_pages_sites_do_not_share_a_process_and_a_closed_one_leaves_none() {
 
 /// When a process dies its tab says so, the others do not notice, and the page comes
 /// back when it is asked for again.
-#[cfg(target_os = "linux")]
 #[test]
 fn sandbox_pages_a_process_that_dies_takes_only_its_own_page_with_it() {
     if !can_sandbox() {
@@ -283,8 +282,14 @@ fn sandbox_pages_a_process_that_dies_takes_only_its_own_page_with_it() {
     let before = s.frame().unwrap();
     let ids = pages.ids();
     let dies = ids.iter().find(|i| !first.contains(i)).unwrap();
-    let killed = std::process::Command::new("kill")
-        .args(["-9", &dies.to_string()])
+    let (program, how) = if cfg!(windows) {
+        ("taskkill", ["/F", "/PID"].as_slice())
+    } else {
+        ("kill", ["-9"].as_slice())
+    };
+    let killed = std::process::Command::new(program)
+        .args(how)
+        .arg(dies.to_string())
         .status();
     assert!(killed.unwrap().success());
     until(&mut s, &mut w, "nobody noticed", Shell::has_failed);

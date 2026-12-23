@@ -189,6 +189,12 @@ impl OwnedHandle {
     }
 }
 
+// SAFETY: a kernel handle is a number that means the same on every thread of the process,
+// and the calls made with one (wait, terminate, query, close) may come from any of them.
+// This type owns it, so there is one closer, whichever thread that is. The standard
+// library's own `OwnedHandle` is `Send` for the same reason. `Sync` is not claimed.
+unsafe impl Send for OwnedHandle {}
+
 impl Drop for OwnedHandle {
     fn drop(&mut self) {
         // SAFETY: self.0 came from an API that transferred ownership of it
