@@ -151,11 +151,37 @@ fn list_type(local: &str, value: &str) -> Option<&'static str> {
     }
 }
 
+/// SVG 2, "presentation attributes": a number is a length in pixels.
+fn svg_css_for(arena: &Arena, id: NodeId) -> Option<String> {
+    let mut css = String::new();
+    let attrs = arena.get(id)?.attrs()?.iter();
+    for a in attrs.filter(|a| a.name.ns == html5ever::ns!()) {
+        let name = &*a.name.local;
+        let value = a.value.trim();
+        // One value, and nothing after it that would be another declaration.
+        let one = !value.is_empty() && !value.contains([';', '{', '}', '!']);
+        if !one || !(name == "display" || crate::svg_style::HINTS.contains(&name)) {
+            continue;
+        }
+        let number = value.bytes().all(|b| b.is_ascii_digit() || b == b'.');
+        let unit = if number && matches!(name, "stroke-width" | "stroke-dashoffset") {
+            "px"
+        } else {
+            ""
+        };
+        css.push_str(&format!("{name}:{value}{unit};"));
+    }
+    (!css.is_empty()).then_some(css)
+}
+
 /// The declarations for element `id`, or `None` when it has none.
 #[must_use]
 pub fn css_for(arena: &Arena, id: NodeId) -> Option<String> {
     let node = arena.get(id)?;
     let name = node.element_name()?;
+    if name.ns == html5ever::ns!(svg) {
+        return svg_css_for(arena, id);
+    }
     if name.ns != html5ever::ns!(html) {
         return None;
     }

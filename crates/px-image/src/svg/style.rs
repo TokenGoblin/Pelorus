@@ -1,7 +1,7 @@
 //! Computed style: the presentation properties the renderer understands.
 
 use super::css::{Rule, parse_decls};
-use super::doc::Doc;
+use super::doc::{Doc, El};
 use super::fixed::Q;
 use super::stroke::{Cap, Join};
 use super::values::{Color, Len, number_list, parse_color, parse_fraction, parse_length};
@@ -262,24 +262,44 @@ fn unit(q: Q) -> Q {
 pub fn compute(doc: &Doc, rules: &[Rule], el: u32, parent: &Style) -> Style {
     let mut s = parent.child_of();
     let Some(e) = doc.get(el) else { return s };
+    if let Some(all) = &e.cascaded {
+        // The page's cascade has been through its attributes and its rules, but for the
+        // properties it does not know.
+        let known = |n: &str| !matches!(n, "clip-rule" | "stop-color" | "stop-opacity");
+        let mut rest = parent.child_of();
+        own_rules(doc, rules, el, e, &mut |n, v| {
+            if !known(n) {
+                apply(&mut rest, n, v);
+            }
+        });
+        for (n, v) in all {
+            apply(&mut rest, n, v);
+        }
+        return rest;
+    }
+    own_rules(doc, rules, el, e, &mut |n, v| apply(&mut s, n, v));
+    s
+}
+
+/// What the element's own document says of it, the last word last.
+fn own_rules(doc: &Doc, rules: &[Rule], el: u32, e: &El, say: &mut dyn FnMut(&str, &str)) {
     for (n, v) in &e.attrs {
         if PRESENTATION.contains(&n.as_str()) {
-            apply(&mut s, n, v);
+            say(n, v);
         }
     }
     let mut hits: Vec<&Rule> = rules.iter().filter(|r| r.matches(doc, el)).collect();
     hits.sort_by_key(|r| (r.specificity, r.order));
     for r in hits {
         for (n, v) in &r.decls {
-            apply(&mut s, n, v);
+            say(n, v);
         }
     }
     if let Some(st) = e.attr("style") {
         for (n, v) in parse_decls(st) {
-            apply(&mut s, &n, &v);
+            say(&n, &v);
         }
     }
-    s
 }
 
 /// A number list attribute, for `viewBox` and the like.

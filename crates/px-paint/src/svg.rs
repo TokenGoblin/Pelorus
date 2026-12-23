@@ -9,15 +9,17 @@
 //! `<img>`'s picture, and the document goes into [`crate::ImageSet::vectors`]
 //! so paint renders it again at the size it is drawn (ADR 051).
 //!
-//! The subtree's own markup is used: its attributes, its `style=""`, its
-//! `<style>` element. The page's author CSS reaches inside too, as in a
-//! browser (`.icon path { fill: red }`), through the selector subset
-//! `px-image` understands: type, class and id compounds with descendant and
-//! child combinators, matched against the element's HTML ancestors as well.
-//! Rules using anything else are dropped. Nothing inside is scripted or
-//! fetched. The same limits as an SVG image apply, plus [`MAX_INLINE`] and
-//! [`MAX_INLINE_BYTES`] per page.
+//! The page's cascade styles the elements inside as it does all others
+//! ([`px_css::svg_style`]), the attributes among them that are style included. What a
+//! `<use>` or a `url(#id)` names in another `<svg>` of the page is copied too: a page
+//! often has all its icons in one that is not shown. Nothing inside is scripted or
+//! fetched. The same limits as an SVG image apply, plus [`MAX_INLINE`] and [`MAX_NAMED`].
+//!
+//! Icons that come to the same are one document, so each is drawn once
+//! ([`crate::imgpaint::Vector`]).
 
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write;
 use std::sync::Arc;
 
 use px_dom::{Arena, NodeId};
@@ -28,18 +30,10 @@ use crate::imgpaint::Vector;
 
 /// Most inline SVG elements drawn per page.
 pub const MAX_INLINE: usize = 4096;
-/// Most pixel bytes of inline SVG per page.
-pub const MAX_INLINE_BYTES: usize = 64 << 20;
+/// Most elements copied from elsewhere into one, for being named in it.
+pub const MAX_NAMED: usize = 256;
 
 const SVG_NS: &str = "http://www.w3.org/2000/svg";
-
-fn limits() -> px_image::Limits {
-    px_image::Limits {
-        max_pixels: 1 << 22,
-        max_frames: 1,
-        max_total_bytes: 64 << 20,
-    }
-}
 
 fn is_svg(arena: &Arena, id: NodeId) -> bool {
     arena
@@ -48,45 +42,123 @@ fn is_svg(arena: &Arena, id: NodeId) -> bool {
         .is_some_and(|q| &*q.ns == SVG_NS && &*q.local == "svg")
 }
 
-/// Copy the subtree at `root` into a document builder. Iterative: the DOM may
-/// be deeper than the builder allows, which is then an error, not a stack.
-fn build(arena: &Arena, root: NodeId) -> Option<Document> {
+/// The style of an element inside, and whether it is the outermost.
+type StyleOf<'a> = dyn Fn(NodeId, bool) -> Option<px_css::svg_style::Declarations> + 'a;
+
+/// The ids that an attribute's value names in this document.
+fn names_in<'a>(name: &str, value: &'a str) -> Option<&'a str> {
+    let id = if name == "href" {
+        value.trim().strip_prefix('#')?
+    } else {
+        let (_, rest) = value.split_once("url(")?;
+        let rest = rest.trim_start().trim_start_matches(['"', '\'']);
+        let rest = rest.strip_prefix('#')?;
+        rest.split(['"', '\'', ')']).next()?
+    };
+    (!id.is_empty()).then_some(id)
+}
+
+/// The elements in an `<svg>` that have an id: the first with each.
+fn named(arena: &Arena) -> BTreeMap<&str, NodeId> {
+    let mut out = BTreeMap::new();
+    for id in arena.descendants(arena.document()) {
+        let Some(node) = arena.get(id) else { continue };
+        if node.element_name().is_some_and(|q| &*q.ns == SVG_NS)
+            && let Some(name) = arena.attribute(id, "id")
+        {
+            out.entry(name).or_insert(id);
+        }
+    }
+    out
+}
+
+/// Copy the subtree at `root` into a document, with what is named in it from elsewhere, and
+/// say all that is in it in `key`. Iterative: the DOM may be deeper than the builder
+/// allows, which is then an error, not a stack.
+fn build(
+    arena: &Arena,
+    root: NodeId,
+    all: &BTreeMap<&str, NodeId>,
+    style_of: &StyleOf<'_>,
+    key: &mut String,
+) -> Option<Builder> {
     enum Step {
         Enter(NodeId),
+        /// The rest of the root: what it names and does not have.
+        Named,
         Exit,
     }
     let mut b = Builder::new();
-    let mut stack = vec![Step::Enter(root)];
+    let mut stack = vec![Step::Exit, Step::Named, Step::Enter(root)];
+    let mut wanted: Vec<&str> = Vec::new();
+    let mut had: BTreeSet<NodeId> = BTreeSet::new();
+    let mut copied = 0;
     while let Some(step) = stack.pop() {
         match step {
-            Step::Exit => b.close(),
+            Step::Exit => {
+                key.push('>');
+                b.close();
+            }
+            Step::Named => {
+                while let Some(id) = wanted.pop() {
+                    let Some(node) = all.get(id).filter(|n| !had.contains(n)) else {
+                        continue;
+                    };
+                    copied += 1;
+                    if copied > MAX_NAMED || is_svg(arena, *node) && *node == root {
+                        return None;
+                    }
+                    // Again after it, for what is named in it.
+                    stack.extend([Step::Named, Step::Exit, Step::Enter(*node)]);
+                    b.open("defs", false, Vec::new()).ok()?;
+                    key.push_str("<defs");
+                    break;
+                }
+            }
             Step::Enter(id) => {
                 let node = arena.get(id)?;
                 if let Some(q) = node.element_name() {
-                    let attrs = node
-                        .attrs()
-                        .unwrap_or_default()
-                        .iter()
-                        .map(|a| (a.name.local.to_string(), a.value.to_string()))
-                        .collect();
-                    b.open(&q.local, &*q.ns != SVG_NS, attrs).ok()?;
-                    stack.push(Step::Exit);
+                    had.insert(id);
+                    let attrs = node.attrs().unwrap_or_default().iter();
+                    let attrs = attrs.map(|a| (&*a.name.local, &*a.value));
+                    wanted.extend(attrs.clone().filter_map(|(n, v)| names_in(n, v)));
+                    let foreign = &*q.ns != SVG_NS;
+                    let _ = write!(key, "<{foreign} {:?}", q.local);
+                    for (n, v) in attrs.clone() {
+                        // It says nothing of how it looks but by way of the cascade.
+                        if !matches!(n, "class" | "style") {
+                            let _ = write!(key, " {n}={v:?}");
+                        }
+                    }
+                    let owned = attrs.map(|(n, v)| (n.to_owned(), v.to_owned())).collect();
+                    b.open(&q.local, foreign, owned).ok()?;
+                    if let Some(style) = style_of(id, id == root) {
+                        let _ = write!(key, "{style:?}");
+                        b.cascaded(style);
+                    }
                     let kids: Vec<NodeId> = arena.child_ids(id).collect();
+                    if id != root {
+                        stack.push(Step::Exit);
+                    }
                     stack.extend(kids.into_iter().rev().map(Step::Enter));
-                } else if let Some(t) = node.text() {
+                } else if let Some(t) = node.text()
+                    && let Some(up) = node.parent().and_then(|p| arena.get(p))
+                    && up.element_name().is_some_and(|q| &*q.local == "style")
+                {
+                    let _ = write!(key, "{t:?}");
                     b.text(t);
                 }
             }
         }
     }
-    Document::from_builder(b).ok()
+    Some(b)
 }
 
 /// One inline `<svg>` that has a picture.
 #[derive(Clone, Debug)]
 pub struct Inline {
     pub node: NodeId,
-    /// The picture at the intrinsic size.
+    /// Nothing to see, at the intrinsic size.
     pub image: Arc<ImageData>,
     /// The document, for rendering at the used size.
     pub vector: Vector,
@@ -94,79 +166,51 @@ pub struct Inline {
     pub ratio_only: bool,
 }
 
-/// The `(tag, id, class)` of the ancestors of `id`, innermost first.
-fn chain_of(arena: &Arena, id: NodeId) -> Vec<(String, String, String)> {
-    arena
-        .ancestors(id)
-        .filter_map(|a| {
-            let n = arena.get(a)?;
-            let q = n.element_name()?;
-            let attr = |name: &str| {
-                n.attrs()
-                    .and_then(|v| v.iter().find(|x| &*x.name.local == name))
-                    .map(|x| x.value.to_string())
-                    .unwrap_or_default()
-            };
-            Some((q.local.to_string(), attr("id"), attr("class")))
-        })
-        .take(32)
-        .collect()
-}
-
 /// The picture of each outermost inline `<svg>` in `arena`. `color_of` gives
-/// the computed `color` of an element (what `currentColor` means in it);
-/// `page_css` is the page's author CSS text, applied inside the element.
-/// An element that fails to render (limits, nothing drawable) has no picture
-/// and so is not a replaced element: it lays out as an empty inline.
+/// the computed `color` of an element (what `currentColor` means in it), and `style_of` its
+/// style ([`px_css::svg_style::declarations`]). An element that is no document (limits)
+/// has no picture and so is not a replaced element: it lays out as an empty inline.
 #[must_use]
 pub fn inline_images(
     arena: &Arena,
     color_of: &dyn Fn(NodeId) -> Option<[u8; 4]>,
-    page_css: &str,
+    style_of: &StyleOf<'_>,
 ) -> Vec<Inline> {
     let mut out = Vec::new();
-    let mut bytes = 0usize;
+    let mut all = None;
+    let mut known: BTreeMap<String, Option<(Arc<ImageData>, Arc<Document>)>> = BTreeMap::new();
+    let mut inside: BTreeSet<NodeId> = BTreeSet::new();
     for id in arena.descendants(arena.document()) {
-        if out.len() >= MAX_INLINE || !is_svg(arena, id) {
+        if out.len() >= MAX_INLINE || !is_svg(arena, id) || inside.contains(&id) {
             continue;
         }
-        if arena.ancestors(id).any(|a| is_svg(arena, a)) {
-            continue;
-        }
-        let Some(mut doc) = build(arena, id) else {
-            continue;
-        };
-        if !page_css.is_empty() {
-            doc.add_page_style(page_css, &chain_of(arena, id));
-        }
-        let (w, h) = doc.intrinsic_size();
-        let need = (w as usize).saturating_mul(h as usize).saturating_mul(4);
-        if bytes.saturating_add(need) > MAX_INLINE_BYTES {
-            continue;
-        }
-        let color = color_of(id).unwrap_or([0, 0, 0, 255]);
-        let Ok(img) = doc.render(w, h, color, &limits()) else {
+        inside.extend(arena.descendants(id).filter(|n| is_svg(arena, *n)));
+        let all = all.get_or_insert_with(|| named(arena));
+        let mut key = String::new();
+        let Some(built) = build(arena, id, all, style_of, &mut key) else {
             continue;
         };
-        bytes += img.rgba.len();
-        let data = ImageData {
-            width: img.width,
-            height: img.height,
-            natural: (img.width, img.height),
-            rgba: img.rgba,
-        };
-        if data.is_well_formed() {
-            let ratio_only = doc.is_ratio_only();
-            out.push(Inline {
-                node: id,
-                image: Arc::new(data),
-                vector: Vector {
-                    doc: Arc::new(doc),
-                    color,
-                },
-                ratio_only,
-            });
-        }
+        let made = known.entry(key).or_insert_with(|| {
+            let doc = Document::from_builder(built).ok()?;
+            // It is drawn at the size it is shown, and only its own size counts here.
+            let data = ImageData {
+                width: 1,
+                height: 1,
+                natural: doc.intrinsic_size(),
+                rgba: vec![0; 4],
+            };
+            Some((Arc::new(data), Arc::new(doc)))
+        });
+        let Some((image, doc)) = made else { continue };
+        out.push(Inline {
+            node: id,
+            image: Arc::clone(image),
+            vector: Vector {
+                doc: Arc::clone(doc),
+                color: color_of(id).unwrap_or([0, 0, 0, 255]),
+            },
+            ratio_only: doc.is_ratio_only(),
+        });
     }
     out
 }

@@ -721,13 +721,7 @@ fn layout_inner(
         ratio_only,
         wants,
         lazy,
-    } = image_tables(
-        &arena,
-        &style_root,
-        (page, &doc.sheets),
-        width * 100 / zoom,
-        doc.scripting,
-    );
+    } = image_tables(&arena, &style_root, page, width * 100 / zoom, doc.scripting);
     images.zoom = zoom;
     if zoom != 100 {
         for s in sizes.values_mut() {
@@ -869,7 +863,7 @@ struct Pictures {
 fn image_tables(
     arena: &px_dom::Arena,
     root: &StyleRoot,
-    (res, sheets): (&Resources, &Sheets),
+    res: &Resources,
     width: u32,
     may_wait: bool,
 ) -> Pictures {
@@ -877,34 +871,17 @@ fn image_tables(
     let mut set = px_paint::ImageSet::default();
     let mut sizes = BTreeMap::new();
     let mut ratio_only = BTreeSet::new();
-    // Inline `<svg>` elements are pictures drawn from their own markup and the
-    // page's CSS.
-    let has_svg = arena.descendants(arena.document()).any(|n| {
-        arena
-            .get(n)
-            .and_then(|x| x.element_name())
-            .is_some_and(|q| &*q.local == "svg")
-    });
-    let page_css = if has_svg {
-        sheets
-            .all(res, arena, arena.document())
-            .into_iter()
-            .map(|sheet| sheet.css)
-            .collect::<Vec<_>>()
-            .join("\n")
-    } else {
-        String::new()
-    };
+    // Inline `<svg>` elements are pictures drawn from the document itself.
     let inline = px_css::view::with_dom(arena, root, |dom| {
         px_paint::svg::inline_images(
             arena,
             &|n| px_css::image_style::text_color(dom, n),
-            &page_css,
+            &|n, outermost| px_css::svg_style::declarations(dom, n, outermost),
         )
     })
     .unwrap_or_default();
     for item in inline {
-        sizes.insert(item.node, (item.image.width, item.image.height));
+        sizes.insert(item.node, item.image.natural);
         if item.ratio_only {
             ratio_only.insert(item.node);
         }
