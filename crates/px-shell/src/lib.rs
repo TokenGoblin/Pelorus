@@ -11,6 +11,7 @@ pub mod fonts;
 pub mod loads;
 pub mod nav;
 mod places;
+pub mod reader;
 pub mod remote;
 pub mod saving;
 pub mod shell;

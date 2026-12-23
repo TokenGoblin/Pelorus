@@ -1396,15 +1396,7 @@ impl<'a> SecureFetcher<'a> {
 
         // Response-side checks on the final response, which are about the body
         // the server meant and not the form it travelled in.
-        let codings = response.head.codings();
-        let body = match coding::decode(codings, response.body, crate::http1::MAX_BODY_BYTES) {
-            Ok(b) => b,
-            Err(e) => {
-                out.error = Some(FetchError::Encoding(e));
-                return HopResult::Denied;
-            }
-        };
-        self.finish(ctx, &creq, taint, cresp, body, out)
+        self.finish(ctx, &creq, taint, cresp, response.body, out)
     }
 
     /// Where a request comes from, as the cookies of the site it goes to see it.

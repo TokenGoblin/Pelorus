@@ -1,7 +1,8 @@
 # px-shell
 
-The browser: the `px-ui` chrome in a `px-display` window, the tabs, the network and the
-profile. Pages are read and drawn in processes of their own (ADR 057).
+The browser: the `px-ui` chrome in a `px-display` window, the tabs, the connections and the
+profile. Pages are read and drawn in processes of their own (ADR 057), and so are TLS and
+HTTP (ADR 064).
 
 Full specification: `docs/build-spec.md`. Root working agreement:
 `/CLAUDE.md` — it applies here too; this file only adds what is local.
@@ -21,6 +22,8 @@ Full specification: `docs/build-spec.md`. Root working agreement:
   once. A new act of a page's needs one too.
 - `Shell::turn` tells the pages what is new and hears what they say. `Shell::frame` waits
   for a page only as long as `set_patience` says, and draws what there is.
+- What servers write is read by `reader::Reader`, in a process without a network. Only
+  `main.rs` says so (`Net::over`): `Net::default()` reads in this process and is for tests.
 - Network only through `px-net`. `https://` and `http://` addresses load via
   `px_net::browse`, which runs every request through `SecureFetcher` (partitioned state,
   HSTS, CSP, mixed content, CORS, referrer policy, SRI, redirect rules). This crate never
@@ -35,8 +38,8 @@ Full specification: `docs/build-spec.md`. Root working agreement:
   another window that has it and `--private` mean off, and the panel says so. Tests never
   name the user's own profile: `Net::default()` has none. There is no cache. A local page
   cannot link out to the web. Any failure shows `px-pages`' error page.
-- A web page loads on a thread of its own (`src/loads.rs`), in this process; the
-  network's own process is the second half of roadmap 9. The history changes when the page arrives and not
+- A web page loads on a thread of its own (`src/loads.rs`), in this process;
+  what comes over its connections is read in another. The history changes when the page arrives and not
   before, so Stop leaves the tab as it was, and the address bar names a page that is
   not here yet only when the reader typed it. `Shell::poll` is where results come in;
   nothing else in the shell may wait for the network.

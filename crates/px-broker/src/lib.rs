@@ -35,6 +35,7 @@
 //! [`ContentProcess`], and every broker-side wait has a deadline. See
 //! [`ContentProcess::next_request`].
 
+pub mod net;
 pub mod page;
 mod script;
 pub mod site;

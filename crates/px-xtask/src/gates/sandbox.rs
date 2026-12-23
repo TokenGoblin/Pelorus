@@ -49,6 +49,12 @@ pub const SUITES: &[Suite] = &[
         "sandbox_pages",
         "crates/px-content/tests/pages.rs",
     ),
+    // ADR 064: what servers write is read in a process that has no network and no files.
+    (
+        "network-apart",
+        "sandbox_reader",
+        "crates/px-net/tests/reader_process.rs",
+    ),
     // Phase 8: the GPU process boundary, proven by spawning the real binary
     // under the profile (docs/phase-08-plan.md, gate items 3 and 4).
     (
@@ -120,6 +126,10 @@ pub const REQUIRE_ENV: (&str, &str) = ("PX_REQUIRE_SANDBOX", "1");
 /// The override that exists only under `--features testing`. See the
 /// release-artifact scan.
 pub const OVERRIDE_ENV: &str = "PX_TEST_FORCE_SANDBOX_UNAVAILABLE";
+
+/// Names a file of certificates that a build with `--features testing` trusts too
+/// (`px_net::testing_proxy`).
+pub const TEST_ANCHORS_ENV: &str = "PX_TEST_CA_BUNDLE";
 
 /// The marker `px_sandbox::probe` carries, which exists in a binary only if the
 /// probe of forbidden operations was compiled in. Phase 8's second test-only
@@ -281,7 +291,7 @@ fn check_release_artifacts(g: &mut Gate, root: &Path) {
         return;
     }
     let mut leaked = false;
-    for stem in ["px-browser", "px-content", "px-gpu"] {
+    for stem in ["px-browser", "px-content", "px-gpu", "px-net", "px-shell"] {
         let bin = proc::built_binary(root, "release", stem);
         let Ok(bytes) = std::fs::read(&bin) else {
             g.fail(format!("{stem} was not built for release"));
@@ -289,6 +299,10 @@ fn check_release_artifacts(g: &mut Gate, root: &Path) {
         };
         if contains_bytes(&bytes, OVERRIDE_ENV.as_bytes()) {
             g.fail(format!("{stem} contains the sandbox override symbol"));
+            leaked = true;
+        }
+        if contains_bytes(&bytes, TEST_ANCHORS_ENV.as_bytes()) {
+            g.fail(format!("{stem} would trust the certificates of a test"));
             leaked = true;
         }
         if contains_bytes(&bytes, PROBE_MARKER.as_bytes()) {

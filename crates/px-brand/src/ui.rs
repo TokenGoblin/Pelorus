@@ -21,6 +21,9 @@ pub const NO_READER: &str = "Pages cannot be shown, because a part of the browse
      Installing it again brings that back.";
 pub const NO_SANDBOX: &str = "Pages are not opened, because this computer does not let them be \
      kept away from your files.";
+/// Why a page did not come, when what reads for the window is gone.
+pub const READER_LOST: &str = "The part of the browser that reads what sites send stopped \
+     working. Reload to try again.";
 pub const TOO_MANY_PAGES: &str = "Too many pages are open to show another. Closing a tab makes \
      room.";
 

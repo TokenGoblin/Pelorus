@@ -19,6 +19,7 @@
 //! resolves an ambiguity differently from an upstream cache is one half of a
 //! response-splitting bug.
 
+pub mod apart;
 pub mod coding;
 pub mod cookie;
 pub mod disposition;
@@ -34,6 +35,7 @@ pub mod redirect;
 pub mod resolver;
 pub mod save;
 pub mod secure;
+pub mod talk;
 pub mod tls;
 pub mod transport;
 

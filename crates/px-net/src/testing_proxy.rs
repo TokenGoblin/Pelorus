@@ -94,16 +94,22 @@ fn tunnel(proxy: &str, host: &str, port: u16) -> std::io::Result<TcpStream> {
     Ok(stream)
 }
 
+/// Every certificate in `PX_TEST_CA_BUNDLE`, if there is one.
+pub fn anchors() -> Result<Vec<Vec<u8>>, FetchError> {
+    let Ok(path) = std::env::var("PX_TEST_CA_BUNDLE") else {
+        return Ok(Vec::new());
+    };
+    let pem = std::fs::read_to_string(&path)
+        .map_err(|e| FetchError::Tls(format!("test CA bundle unreadable: {e}")))?;
+    Ok(pem_certificates(&pem))
+}
+
 /// The normal trust store plus every certificate in `PX_TEST_CA_BUNDLE`.
 pub fn config() -> Result<Arc<ClientConfig>, FetchError> {
     let (mut roots, _source): (RootCertStore, _) = tls::root_store();
-    if let Ok(path) = std::env::var("PX_TEST_CA_BUNDLE") {
-        let pem = std::fs::read_to_string(&path)
-            .map_err(|e| FetchError::Tls(format!("test CA bundle unreadable: {e}")))?;
-        for der in pem_certificates(&pem) {
-            // A certificate rustls will not take as an anchor is skipped.
-            let _ = roots.add(CertificateDer::from(der));
-        }
+    for der in anchors()? {
+        // A certificate rustls will not take as an anchor is skipped.
+        let _ = roots.add(CertificateDer::from(der));
     }
     let mut config = ClientConfig::builder()
         .with_root_certificates(roots)

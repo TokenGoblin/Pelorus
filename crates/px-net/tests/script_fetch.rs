@@ -15,6 +15,9 @@ use px_net::fetch::FetchError;
 use px_net::transport::Cancel;
 use px_websec::cors::{CredentialsMode, Header, RequestMode};
 
+#[path = "reader/mod.rs"]
+mod reader;
+
 type Log = Arc<Mutex<Vec<String>>>;
 
 /// Answers by path, for as many connections as come. `/slow` never says anything.
@@ -120,7 +123,7 @@ fn get(loader: &Loader<'_>, ask: &ScriptFetch<'_>) -> Result<Fetched, LoadError>
 /// Run `f` on a loader that has the page at `page`.
 fn with(page: &str, f: impl FnOnce(&Loader<'_>, &dyn Fn() -> Vec<String>)) {
     let (addr, seen) = serve(ROUTES);
-    let session = WebSession::new().unwrap();
+    let session = WebSession::over(reader::wire(module_path!())).unwrap();
     let mut loader = session.loader();
     loader.connect_to(addr);
     loader.navigate(&format!("http://site.test{page}")).unwrap();
@@ -359,7 +362,7 @@ fn one_can_be_given_up_and_the_others_go_on() {
 #[test]
 fn a_page_reaches_nothing_nearer_than_where_it_came_from() {
     let (addr, seen) = serve(ROUTES);
-    let session = WebSession::new().unwrap();
+    let session = WebSession::over(reader::wire(module_path!())).unwrap();
     let port = addr.port();
     let near = format!("http://127.0.0.1:{port}/open");
     // Read from the internet, as far as anybody can tell.

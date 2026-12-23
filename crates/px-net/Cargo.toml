@@ -6,6 +6,8 @@ rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
+# What the process that reads for the window is told, and says (ADR 064).
+px-ipc = { path = "../px-ipc", version = "0.0.0" }
 # What is not fetched for a page: trackers (ADR 058). First-party and without I/O.
 px-block = { path = "../px-block", version = "0.0.0" }
 # ADR 016. rustls is named in build-spec §3; the crypto backend is not, and is
@@ -43,6 +45,15 @@ px-compress = { path = "../px-compress", version = "0.0.0" }
 # silent fallback that both sides would otherwise agree about.
 px-sandbox = { path = "../px-sandbox", version = "0.0.0" }
 webpki-roots = "1"
+# The process this crate is, as the window runs it (ADR 064). CARGO_BIN_EXE_px-net is set
+# for this package's own tests only, so they are here.
+px-brand = { path = "../px-brand", version = "0.0.0" }
+px-broker = { path = "../px-broker", version = "0.0.0" }
+px-shell = { path = "../px-shell", version = "0.0.0" }
+
+[[bin]]
+name = "px-net"
+path = "src/main.rs"
 
 [features]
 # §14.4: a test-only trust anchor for the local server the Phase 3 gate

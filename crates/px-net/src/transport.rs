@@ -1,5 +1,6 @@
 //! Connections: opening them, keeping them for the next request, and moving one
-//! request and response over one.
+//! request and response over one. What comes is only moved here, and read by whoever is
+//! at the other end of its [`Line`] ([`crate::talk`]).
 //!
 //! [`Connections`] is what a browsing session holds. It keeps finished connections
 //! in the partitioned [`ConnectionPool`], so a page's second picture from a host
@@ -29,12 +30,9 @@
 use std::io::{ErrorKind, Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use rustls::{ClientConfig, ClientConnection, StreamOwned};
-
-use crate::coding;
 use crate::fetch::{FetchError, RequestSpec, Response, build_request};
 use crate::hsts::PreloadList;
 use crate::http1::{self, Framing, Http1Error, ResponseHead};
@@ -42,7 +40,7 @@ use crate::partition::PartitionKey;
 use crate::place::Place;
 use crate::pool::{ConnectionPool, Protocol};
 use crate::save;
-use crate::tls;
+use crate::talk::{Here, Line, Out, Tell, Turn, Wire};
 
 /// How long a server may stay silent before the request is given up, and how long
 /// a write or a TLS handshake may take.
@@ -54,8 +52,8 @@ const CONNECT_PATIENCE: Duration = Duration::from_secs(10);
 /// How often a waiting read looks at whether it is still wanted.
 const LOOK_UP: Duration = Duration::from_millis(100);
 
-/// The most interim (1xx) responses before a real one.
-const MAX_INTERIM: usize = 8;
+/// The most that is read at once.
+const PIECE: usize = 64 * 1024;
 
 /// Whether a load is still wanted: shared by everything one page load does, so
 /// that Stop ends the request it is waiting for and not only the ones after it.
@@ -95,7 +93,8 @@ impl Cancel {
             of: Some(self.clone()),
         }))
     }
-    fn check(&self) -> Result<(), FetchError> {
+    /// An error once it was.
+    pub fn check(&self) -> Result<(), FetchError> {
         if self.is_cancelled() {
             Err(FetchError::Cancelled)
         } else {
@@ -104,40 +103,56 @@ impl Cancel {
     }
 }
 
-enum Conn {
-    Plain(TcpStream),
-    Tls(Box<StreamOwned<ClientConnection, TcpStream>>),
+/// A socket, and whoever reads what comes out of it.
+struct Conn {
+    socket: TcpStream,
+    line: Box<dyn Line>,
 }
 
 impl Conn {
-    fn socket(&self) -> &TcpStream {
-        match self {
-            Conn::Plain(s) => s,
-            Conn::Tls(s) => &s.sock,
+    /// Tell the line something and move bytes until its turn is over for good: it has a
+    /// request to be given, an answer to be looked at, or is done.
+    fn tell(
+        &mut self,
+        what: Tell<'_>,
+        cancel: &Cancel,
+        body: &mut dyn FnMut(Vec<u8>) -> Result<(), FetchError>,
+    ) -> Result<Turn, FetchError> {
+        let socket = &self.socket;
+        let mut out = |out| match out {
+            Out::Send(bytes) => (&mut &*socket).write_all(&bytes).map_err(FetchError::Io),
+            Out::Body(bytes) => body(bytes),
+        };
+        let mut turn = self.line.tell(what, cancel, &mut out)?;
+        let mut buffer = vec![0u8; PIECE];
+        while turn == Turn::More {
+            let read = read_some(socket, cancel, &mut buffer)?;
+            let what = match buffer.get(..read) {
+                Some(bytes) if read > 0 => Tell::Came(bytes),
+                _ => Tell::Ended,
+            };
+            turn = self.line.tell(what, cancel, &mut out)?;
         }
+        Ok(turn)
     }
 }
 
-impl Read for Conn {
-    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-        match self {
-            Conn::Plain(s) => s.read(buf),
-            Conn::Tls(s) => s.read(buf),
-        }
-    }
-}
-
-impl Write for Conn {
-    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        match self {
-            Conn::Plain(s) => s.write(buf),
-            Conn::Tls(s) => s.write(buf),
-        }
-    }
-    fn flush(&mut self) -> std::io::Result<()> {
-        match self {
-            Conn::Plain(s) => s.flush(),
-            Conn::Tls(s) => s.flush(),
+/// Wait for something to come, as long as it is still wanted.
+fn read_some(
+    mut socket: &TcpStream,
+    cancel: &Cancel,
+    buffer: &mut [u8],
+) -> Result<usize, FetchError> {
+    let since = Instant::now();
+    loop {
+        cancel.check()?;
+        match socket.read(buffer) {
+            Ok(n) => return Ok(n),
+            Err(e) if e.kind() == ErrorKind::Interrupted => {}
+            Err(e)
+                if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut)
+                    && since.elapsed() < PATIENCE => {}
+            Err(e) => return Err(FetchError::Io(e)),
         }
     }
 }
@@ -145,9 +160,8 @@ impl Write for Conn {
 /// The connections of one browsing session.
 pub struct Connections {
     pool: Mutex<ConnectionPool<Conn>>,
-    /// Built on the first secure request: reading the trust store takes longer
-    /// than the request does.
-    tls: OnceLock<Arc<ClientConfig>>,
+    /// Who reads what comes.
+    wire: Arc<dyn Wire>,
     keep: bool,
 }
 
@@ -166,22 +180,28 @@ impl Default for Connections {
 }
 
 impl Connections {
-    /// Connections that are kept for reuse, within their partition.
+    /// Connections that are kept for reuse, within their partition, and read here.
     #[must_use]
     pub fn new() -> Self {
+        Self::over(Arc::new(Here::default()))
+    }
+
+    /// Those that `wire` reads.
+    #[must_use]
+    pub fn over(wire: Arc<dyn Wire>) -> Self {
         Self {
             pool: Mutex::new(ConnectionPool::new()),
-            tls: OnceLock::new(),
+            wire,
             keep: true,
         }
     }
 
-    /// One connection per request, closed after it.
+    /// These, but with one connection per request, closed after it.
     #[must_use]
-    pub fn one_shot() -> Self {
+    pub fn one_shot(self) -> Self {
         Self {
             keep: false,
-            ..Self::new()
+            ..self
         }
     }
 
@@ -241,21 +261,23 @@ impl Connections {
                 if self.place(&conn, key, spec) > spec.nearest {
                     return Err(FetchError::TooNear);
                 }
-                let mut answered = false;
-                match exchange(&mut conn, &request, spec, &mut answered) {
+                match exchange(&mut conn, &request, spec) {
                     Ok((mut response, reusable)) => {
                         response.place = self.place(&conn, key, spec);
                         self.put_back(key, conn, reusable);
                         return Ok(response);
                     }
-                    Err(FetchError::Io(_) | FetchError::Protocol(Http1Error::Truncated))
-                        if !answered => {}
+                    Err(
+                        FetchError::Io(_)
+                        | FetchError::Reader(_)
+                        | FetchError::Protocol(Http1Error::Truncated),
+                    ) if !conn.line.answered() => {}
                     Err(e) => return Err(e),
                 }
             }
         }
         let mut conn = self.open(key, spec)?;
-        let (mut response, reusable) = exchange(&mut conn, &request, spec, &mut false)?;
+        let (mut response, reusable) = exchange(&mut conn, &request, spec)?;
         response.place = self.place(&conn, key, spec);
         self.put_back(key, conn, reusable);
         Ok(response)
@@ -275,7 +297,7 @@ impl Connections {
         if spec.connect_to.is_some() || crate::testing_proxy::applies_to(key.origin().host()) {
             return Place::Internet;
         }
-        conn.socket()
+        conn.socket
             .peer_addr()
             .map_or(Place::Computer, |a| Place::of(a.ip()))
     }
@@ -299,57 +321,23 @@ impl Connections {
         #[cfg(not(feature = "testing"))]
         let stream = dial(origin.host(), origin.port(), spec)?;
         stream
-            .set_read_timeout(Some(PATIENCE))
+            .set_read_timeout(Some(LOOK_UP))
             .and_then(|()| stream.set_write_timeout(Some(PATIENCE)))
             // A request is one write; waiting to fill a packet only delays it.
             .and_then(|()| stream.set_nodelay(true))
             .map_err(FetchError::Io)?;
-
-        let conn = if origin.is_secure() {
-            #[cfg(feature = "testing")]
-            let config =
-                if spec.connect_to.is_none() && crate::testing_proxy::applies_to(origin.host()) {
-                    crate::testing_proxy::config()?
-                } else {
-                    self.tls_config()?
-                };
-            #[cfg(not(feature = "testing"))]
-            let config = self.tls_config()?;
-            let mut session = tls::connect_with(origin.host(), stream, config)?;
-            // The handshake, here rather than inside the first write, so that a
-            // certificate this browser does not accept is a TLS failure and says so.
-            while session.conn.is_handshaking() {
-                spec.cancel.check()?;
-                session.conn.complete_io(&mut session.sock).map_err(|e| {
-                    let refused = e.get_ref().is_some_and(|inner| inner.is::<rustls::Error>());
-                    if refused {
-                        FetchError::Tls(e.to_string())
-                    } else {
-                        FetchError::Io(e)
-                    }
-                })?;
-            }
-            Conn::Tls(Box::new(session))
-        } else {
-            // Plaintext is reachable only for an `http` origin, which
-            // `Origin::new` allows and higher layers restrict. There is no path
-            // from `https` to here: a TLS failure is an error, never a fallback
-            // (invariant 8).
-            Conn::Plain(stream)
+        // Plaintext is reachable only for an `http` origin, which `Origin::new` allows and
+        // higher layers restrict.
+        let name = origin.is_secure().then(|| origin.host());
+        let mut conn = Conn {
+            socket: stream,
+            line: self.wire.open(name)?,
         };
-        conn.socket()
-            .set_read_timeout(Some(LOOK_UP))
-            .map_err(FetchError::Io)?;
-        Ok(conn)
-    }
-
-    fn tls_config(&self) -> Result<Arc<ClientConfig>, FetchError> {
-        if let Some(c) = self.tls.get() {
-            return Ok(Arc::clone(c));
+        // The handshake, here rather than with the first request.
+        match conn.tell(Tell::Begin, &spec.cancel, &mut |_| Err(strange()))? {
+            Turn::Ready => Ok(conn),
+            _ => Err(strange()),
         }
-        // Two threads may both build one; either is as good.
-        let built = tls::client_config()?;
-        Ok(Arc::clone(self.tls.get_or_init(|| built)))
     }
 }
 
@@ -380,217 +368,71 @@ fn dial(host: &str, port: u16, spec: &RequestSpec) -> Result<TcpStream, FetchErr
     })))
 }
 
-/// What has arrived and not been used yet.
-struct Incoming<'a> {
-    conn: &'a mut Conn,
-    cancel: &'a Cancel,
-    raw: Vec<u8>,
+/// The other end of a line said something that makes no sense where it was said.
+fn strange() -> FetchError {
+    FetchError::Io(std::io::Error::other("the reader is out of step"))
 }
 
-impl Incoming<'_> {
-    /// Read some more; `false` when the server has closed the connection.
-    fn fill(&mut self, what: &'static str) -> Result<bool, FetchError> {
-        let mut buffer = [0u8; 16 * 1024];
-        let since = Instant::now();
-        let read = loop {
-            self.cancel.check()?;
-            match self.conn.read(&mut buffer) {
-                Ok(n) => break n,
-                Err(e) if e.kind() == ErrorKind::Interrupted => {}
-                Err(e)
-                    if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut)
-                        && since.elapsed() < PATIENCE => {}
-                Err(e) => return Err(FetchError::Io(e)),
-            }
-        };
-        if self.raw.len().saturating_add(read) > http1::MAX_BODY_BYTES {
-            return Err(FetchError::Protocol(Http1Error::TooLarge { what }));
-        }
-        self.raw
-            .extend_from_slice(buffer.get(..read).unwrap_or_default());
-        Ok(read > 0)
-    }
-
-    /// The next response head, taken out of what has arrived. The head has to
-    /// arrive before its own limits can be applied, so until it parses the read is
-    /// bounded by the body's.
-    fn head(&mut self) -> Result<ResponseHead, FetchError> {
-        loop {
-            match http1::parse_response_head(&self.raw) {
-                Ok((head, len)) => {
-                    self.raw.drain(..len);
-                    return Ok(head);
-                }
-                Err(Http1Error::Truncated) => {}
-                Err(error) => return Err(FetchError::Protocol(error)),
-            }
-            if !self.fill("response head")? {
-                return Err(FetchError::Protocol(Http1Error::Truncated));
-            }
-        }
-    }
-
-    /// The body, by the framing its head declared, and whether its end was certain
-    /// and nothing followed it.
-    fn body(mut self, framing: Framing) -> Result<(Vec<u8>, bool), FetchError> {
-        match framing {
-            Framing::Empty => Ok((Vec::new(), self.raw.is_empty())),
-            Framing::Length(length) => {
-                let length = usize::try_from(length)
-                    .ok()
-                    .filter(|l| *l <= http1::MAX_BODY_BYTES)
-                    .ok_or(FetchError::Protocol(Http1Error::TooLarge {
-                        what: "content-length",
-                    }))?;
-                while self.raw.len() < length {
-                    if !self.fill("body")? {
-                        return Err(CUT);
-                    }
-                }
-                let clean = self.raw.len() == length;
-                self.raw.truncate(length);
-                Ok((self.raw, clean))
-            }
-            Framing::Chunked => {
-                // Incremental, and that is a correctness property rather than a
-                // performance one: decoding the whole buffer again on every read is
-                // quadratic in the body's length, which the server chooses. See
-                // `http1::ChunkedDecoder`.
-                let mut decoder = http1::ChunkedDecoder::new();
-                loop {
-                    match decoder.push(&self.raw) {
-                        Ok(true) => {
-                            let clean = decoder.consumed() == self.raw.len();
-                            return Ok((decoder.into_body(), clean));
-                        }
-                        Ok(false) => {
-                            if !self.fill("body")? {
-                                return Err(CUT);
-                            }
-                        }
-                        Err(error) => return Err(FetchError::Protocol(error)),
-                    }
-                }
-            }
-            Framing::UntilClose => {
-                while self.fill("body")? {}
-                Ok((self.raw, false))
-            }
-        }
-    }
+fn too_large(what: &'static str) -> FetchError {
+    FetchError::Protocol(Http1Error::TooLarge { what })
 }
 
-/// The connection closed with more to come.
-const CUT: FetchError = FetchError::Protocol(Http1Error::Truncated);
-
-impl Incoming<'_> {
-    /// As [`Incoming::body`], given to `sink` as it comes and never held whole.
-    fn stream(mut self, framing: Framing, sink: &mut dyn Write) -> Result<bool, FetchError> {
-        let clean = match framing {
-            Framing::Empty => self.raw.is_empty(),
-            Framing::Length(length) => {
-                let mut left = length;
-                loop {
-                    let now =
-                        usize::try_from(left).map_or(self.raw.len(), |l| l.min(self.raw.len()));
-                    sink.write_all(self.raw.get(..now).unwrap_or_default())
-                        .map_err(FetchError::Save)?;
-                    self.raw.drain(..now);
-                    left -= now as u64;
-                    if left == 0 {
-                        break self.raw.is_empty();
-                    }
-                    if !self.fill("body")? {
-                        return Err(CUT);
-                    }
-                }
-            }
-            Framing::Chunked => {
-                let mut decoder = http1::ChunkedDecoder::new();
-                loop {
-                    let over = decoder.push(&self.raw).map_err(FetchError::Protocol)?;
-                    let (body, used) = decoder.take();
-                    sink.write_all(&body).map_err(FetchError::Save)?;
-                    self.raw.drain(..used);
-                    if over {
-                        break self.raw.is_empty();
-                    }
-                    if !self.fill("body")? {
-                        return Err(CUT);
-                    }
-                }
-            }
-            Framing::UntilClose => loop {
-                sink.write_all(&self.raw).map_err(FetchError::Save)?;
-                self.raw.clear();
-                if !self.fill("body")? {
-                    break false;
-                }
-            },
-        };
-        sink.flush().map_err(FetchError::Save)?;
-        Ok(clean)
-    }
-}
-
-/// Write the request, read until the message is complete, parse it. The second
-/// part of the answer is whether the connection can carry another. `answered`
-/// becomes true with the first byte that arrives.
+/// Send the request and read the answer. The second part is whether the connection can
+/// carry another.
 fn exchange(
     conn: &mut Conn,
     request: &[u8],
     spec: &RequestSpec,
-    answered: &mut bool,
 ) -> Result<(Response, bool), FetchError> {
-    spec.cancel.check()?;
-    conn.write_all(request).map_err(FetchError::Io)?;
-    conn.flush().map_err(FetchError::Io)?;
-
-    let mut incoming = Incoming {
-        conn,
-        cancel: &spec.cancel,
-        raw: Vec::new(),
+    let cancel = &spec.cancel;
+    cancel.check()?;
+    let ask = Tell::Ask {
+        request,
+        bodiless: spec.method == "HEAD",
     };
-    *answered = incoming.fill("response head")?;
-    let mut head = incoming.head()?;
-    // 100 Continue, 103 Early Hints: a head with no body, and the answer after it.
-    let mut interim = 0usize;
-    while (100..200).contains(&head.status) && head.status != 101 {
-        interim += 1;
-        if interim > MAX_INTERIM {
-            return Err(FetchError::Protocol(Http1Error::TooLarge {
-                what: "interim responses",
-            }));
-        }
-        head = incoming.head()?;
-    }
-    // The answer to HEAD has the headers of the body it does not send.
-    let framing = if spec.method == "HEAD" {
-        Framing::Empty
-    } else {
-        head.framing
+    let Turn::Head(head) = conn.tell(ask, cancel, &mut |_| Err(strange()))? else {
+        return Err(strange());
     };
-    let sink = spec
+    let empty = spec.method == "HEAD" || head.framing == Framing::Empty;
+    let mut sink = spec
         .take
         .as_ref()
-        .filter(|_| framing != Framing::Empty)
+        .filter(|_| !empty)
         .and_then(|take| take.offer(&head));
-    let taken = sink.is_some();
-    let (body, clean) = match sink {
-        None => incoming.body(framing)?,
-        Some(mut sink) if save::is_coded(&head) => {
-            // Its end is needed to undo the coding, so this one is held, and bounded.
-            let (body, clean) = incoming.body(framing)?;
-            let body = coding::decode(head.codings(), body, http1::MAX_BODY_BYTES)
-                .map_err(FetchError::Encoding)?;
-            sink.write_all(&body)
-                .and_then(|()| sink.flush())
-                .map_err(FetchError::Save)?;
-            (Vec::new(), clean)
-        }
-        Some(mut sink) => (Vec::new(), incoming.stream(framing, &mut *sink)?),
+    let decode = match &sink {
+        Some(_) => save::is_coded(&head),
+        // Nobody reads what comes with these, so it need not make sense.
+        None => spec.method != "OPTIONS" && !is_redirect(&head),
     };
-    let reusable = clean && head.persistent && head.status != 101;
+    if let Framing::Length(n) = head.framing
+        && sink.is_none()
+        && !empty
+        && n > http1::MAX_BODY_BYTES as u64
+    {
+        return Err(too_large("content-length"));
+    }
+    let mut body = Vec::new();
+    let mut take = |piece: Vec<u8>| {
+        if let Some(sink) = &mut sink {
+            return sink.write_all(&piece).map_err(FetchError::Save);
+        }
+        if body.len().saturating_add(piece.len()) > http1::MAX_BODY_BYTES {
+            return Err(too_large("body"));
+        }
+        if body.is_empty() {
+            body = piece;
+        } else {
+            body.extend_from_slice(&piece);
+        }
+        Ok(())
+    };
+    let Turn::Done { reusable } = conn.tell(Tell::Body { decode }, cancel, &mut take)? else {
+        return Err(strange());
+    };
+    let taken = sink.is_some();
+    if let Some(sink) = &mut sink {
+        sink.flush().map_err(FetchError::Save)?;
+    }
     let place = Place::default();
     Ok((
         Response {
@@ -601,4 +443,8 @@ fn exchange(
         },
         reusable,
     ))
+}
+
+fn is_redirect(head: &ResponseHead) -> bool {
+    matches!(head.status, 301 | 302 | 303 | 307 | 308) && head.header("location").is_some()
 }
