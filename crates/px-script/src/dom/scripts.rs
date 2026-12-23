@@ -1,6 +1,7 @@
 //! Running the scripts of a page, and what the page's own process asks of them.
 
 use std::cell::RefCell;
+use std::path::Path;
 use std::rc::Rc;
 
 use boa_engine::{Context, JsResult, JsValue, Script, Source};
@@ -10,7 +11,7 @@ use px_websec::storage::{Change, Store};
 use super::events::{self, Fired, Member};
 use super::host::{self, EventTarget, rt};
 use super::things::Thing;
-use super::{Ask, Key, Kind, Page, PageOptions, boa, html, key};
+use super::{Ask, Key, Kind, Page, PageOptions, boa, html, key, modules};
 use crate::{Host, HostError, Outcome};
 
 /// What a `<script>` holds (HTML, "prepare the script element").
@@ -18,6 +19,8 @@ use crate::{Host, HostError, Outcome};
 pub enum ScriptKind {
     Classic,
     Module,
+    /// Names for modules.
+    ImportMap,
     /// Data, or a language that is not run.
     Other,
 }
@@ -57,20 +60,28 @@ pub fn kind_of_script(arena: &Arena, node: NodeId) -> ScriptKind {
         ScriptKind::Classic
     } else if said == "module" {
         ScriptKind::Module
+    } else if said == "importmap" {
+        ScriptKind::ImportMap
     } else {
         ScriptKind::Other
     }
 }
 
-/// Run a text as a classic script of an element.
+/// Run a text as a classic script of an element, which it was fetched for from `at`.
 fn run(
     ctx: &mut Context,
     page: &Rc<RefCell<Page>>,
     node: Option<NodeId>,
     text: &str,
+    at: Option<&str>,
 ) -> JsResult<JsValue> {
     let before = std::mem::replace(&mut page.borrow_mut().script, node);
-    let done = Script::parse(Source::from_bytes(text), None, ctx).and_then(|s| s.evaluate(ctx));
+    let source = Source::from_bytes(text);
+    let script = match at {
+        Some(at) => Script::parse(source.with_path(Path::new(at)), None, ctx),
+        None => Script::parse(source, None, ctx),
+    };
+    let done = script.and_then(|s| s.evaluate(ctx));
     page.borrow_mut().script = before;
     done
 }
@@ -99,12 +110,36 @@ pub(super) fn inserted(ctx: &mut Context, page: &Rc<RefCell<Page>>, node: NodeId
         if src.is_none() && text.is_empty() {
             return Ok(());
         }
-        if kind_of_script(&p.arena.borrow(), node) != ScriptKind::Classic {
-            return Ok(());
+        let kind = kind_of_script(&p.arena.borrow(), node);
+        let ordered = !p.eager.contains(&node) && p.attribute_of(node, "async").is_none();
+        match kind {
+            ScriptKind::Other => return Ok(()),
+            ScriptKind::Module => {
+                p.arena.borrow_mut().start_script(node);
+                drop(p);
+                let id = modules::begin(ctx, page, node, false)?;
+                if let Some(id) = id {
+                    let ask = Ask::ModuleScript { node, id, ordered };
+                    page.borrow_mut().ask(ask);
+                }
+                return Ok(());
+            }
+            ScriptKind::ImportMap => {
+                p.arena.borrow_mut().start_script(node);
+                if src.is_some() {
+                    let event = "error";
+                    p.ask(Ask::Fire { node, event });
+                } else if p.outside.allows_script(node, &text) {
+                    drop(p);
+                    modules::add_map(ctx, page, &text)?;
+                }
+                return Ok(());
+            }
+            ScriptKind::Classic if p.attribute_of(node, "nomodule").is_some() => return Ok(()),
+            ScriptKind::Classic => {}
         }
         p.arena.borrow_mut().start_script(node);
         if let Some(src) = src {
-            let ordered = !p.eager.contains(&node) && p.attribute_of(node, "async").is_none();
             let ask = match p.resolve(&src).filter(|_| !src.is_empty()) {
                 Some(address) => Ask::Script {
                     node,
@@ -124,7 +159,7 @@ pub(super) fn inserted(ctx: &mut Context, page: &Rc<RefCell<Page>>, node: NodeId
         }
         text
     };
-    if let Err(error) = run(ctx, page, Some(node), &text) {
+    if let Err(error) = run(ctx, page, Some(node), &text, None) {
         crate::runtime::caught(ctx, page, error);
     }
     Ok(())
@@ -211,10 +246,40 @@ impl Host {
         }
     }
 
-    /// Run a script of the page's, which is this element's.
-    pub fn run_script(&mut self, node: NodeId, text: &str) -> Outcome {
+    /// Begin with the module script of an element that was in the markup. Returns its
+    /// number, unless there is nothing to run.
+    pub fn begin_module(&mut self, node: NodeId) -> Option<u32> {
+        self.task(None, |ctx, page| modules::begin(ctx, page, node, true))
+    }
+
+    /// Whether everything is here that a module script needs, or cannot be had.
+    pub fn is_module_here(&self, id: u32) -> bool {
+        modules::is_here(&self.shared, id)
+    }
+
+    /// Run a module script. Returns whether it could be had.
+    pub fn run_module(&mut self, id: u32) -> bool {
+        self.task(false, |ctx, page| modules::run(ctx, page, id))
+    }
+
+    /// The text of a module ([`Ask::Module`]) and where it was in the end, or that it
+    /// cannot be had.
+    pub fn module_came(&mut self, address: &str, json: bool, said: Option<(&str, &str)>) {
+        self.task((), |ctx, page| {
+            modules::came(ctx, page, address, json, said)
+        });
+    }
+
+    /// Take in an import map of the page.
+    pub fn add_import_map(&mut self, text: &str) {
+        self.task((), |ctx, page| modules::add_map(ctx, page, text));
+    }
+
+    /// Run a script of the page's, which is this element's, and came from `at` if it is
+    /// not in the page itself.
+    pub fn run_script(&mut self, node: NodeId, text: &str, at: Option<&str>) -> Outcome {
         let done = self.task(Outcome::Value(String::new()), |ctx, page| {
-            match run(ctx, page, Some(node), text) {
+            match run(ctx, page, Some(node), text, at) {
                 Ok(_) => Ok(Outcome::Value(String::new())),
                 Err(error) => {
                     let said = Outcome::Error(error.to_string());

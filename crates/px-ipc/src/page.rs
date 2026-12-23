@@ -62,7 +62,7 @@ pub const MAX_BOXES: usize = 1024;
 ///
 /// `Bounded<u8, MAX>` means the same and encodes the same; this one is copied whole and
 /// not element by element, which matters for the pixels of a window.
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Default, Clone, PartialEq, Eq)]
 pub struct Raw<const MAX: usize>(Vec<u8>);
 
 impl<const MAX: usize> Raw<MAX> {
@@ -644,6 +644,18 @@ pub struct Fetch {
     pub watched: bool,
 }
 
+/// What a script that is fetched is to be.
+#[derive(Serialize, Deserialize, Copy, Clone, Debug, PartialEq, Eq)]
+pub enum ReadAs {
+    /// A classic script.
+    Script,
+    /// A module. Its server has to call it a script, and the answer comes with a
+    /// [`ToPage::Head`] that says where it was in the end.
+    Module,
+    /// A module that is data. The same holds, but that it is JSON.
+    Json,
+}
+
 /// What a page may need.
 ///
 /// The first five are fetched. The others are questions about the document, which whoever
@@ -656,7 +668,7 @@ pub enum Need {
     Picture(UrlText),
     /// The font.
     Font(UrlText),
-    /// The script.
+    /// The script, or a module of one.
     Script {
         /// Where it is.
         url: UrlText,
@@ -669,6 +681,8 @@ pub enum Need {
         cors: Option<bool>,
         /// It was in the markup, not put there by another script.
         parsed: bool,
+        /// What it is to be.
+        read_as: ReadAs,
     },
     /// What a script of the page asked for. Answered with a [`ToPage::Head`] first.
     Fetch(Box<Fetch>),

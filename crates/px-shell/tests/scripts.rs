@@ -89,8 +89,13 @@ fn site(routes: &'static [Route]) -> Window {
             } else {
                 format!("Content-Type: {kind}\r\n")
             };
+            let status = if more.contains("Location:") {
+                "302 Found"
+            } else {
+                "200 OK"
+            };
             let answer = format!(
-                "HTTP/1.1 200 OK\r\n{kind}{more}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                "HTTP/1.1 {status}\r\n{kind}{more}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
                 body.len()
             );
             let _ = s.write_all(answer.as_bytes());
@@ -217,10 +222,10 @@ fn scripts_run_in_their_order() {
         ],
         "/",
     );
-    assert_eq!(w.title(), "first now 1 late:2 ready load:complete");
+    assert_eq!(w.title(), "first now 1 late:2 module ready load:complete");
     // And again.
     w.turn(AppRequest::Reload);
-    assert_eq!(w.title(), "first now 1 late:2 ready load:complete");
+    assert_eq!(w.title(), "first now 1 late:2 module ready load:complete");
 }
 
 #[test]
@@ -714,4 +719,74 @@ fn a_site_keeps_things_until_the_window_closes() {
     assert_eq!(w.title(), "new,1,1");
     w.click(10, 60);
     assert_eq!(w.title(), "1,2,1");
+}
+
+#[test]
+fn modules_run_when_all_is_there_and_in_their_order() {
+    const JS: &str = "Content-Type: text/javascript\r\n";
+    const SHARED: &str = "Content-Type: text/javascript\r\nAccess-Control-Allow-Origin: *\r\n";
+    let w = open(
+        &[
+            (
+                "/",
+                "",
+                "<!doctype html><title></title><script>const log = x => document.title += ' ' + x;\
+                 const told = e => log(e.type + ':' + (e.target.id || 'window'));\
+                 onload = told; document.addEventListener('DOMContentLoaded', () => log('read'))</script>\
+                 <script type=importmap>{ \"imports\": { \"lib\": \"/lib.js\" } }</script>\
+                 <script type=module id=a src=/a.js onload=told(event)></script>\
+                 <script nomodule>log('old')</script>\
+                 <script type=module id=b onload=told(event)>import v from 'lib'; log('b' + v);\
+                 const later = await import('/later.js'); log(later.default)</script>\
+                 <script type=module id=c src=/plain.js onerror=told(event)></script>\
+                 <script type=module id=d src=http://cdn.test/shut.js onerror=told(event)></script>\
+                 <script type=module id=e src=http://cdn.test/moved.js></script>\
+                 <script>log('classic')</script><p>",
+            ),
+            (
+                "/a.js",
+                JS,
+                "import v from '/lib.js'; import data from './d.json' with { type: 'json' }; log('a' + v + data.n)",
+            ),
+            ("/lib.js", JS, "log('lib'); export default 1"),
+            ("/later.js", JS, "import './lib.js'; export default 'later'"),
+            ("/d.json", "Content-Type: application/json\r\n", "{\"n\":7}"),
+            ("/plain.js", "Content-Type: text/plain\r\n", "log('no')"),
+            ("/shut.js", JS, "log('no')"),
+            (
+                "/moved.js",
+                "Location: /v2/m.js\r\nAccess-Control-Allow-Origin: *\r\n",
+                "",
+            ),
+            ("/v2/m.js", SHARED, "import './n.js'; log(import.meta.url)"),
+            ("/v2/n.js", SHARED, "log('n')"),
+        ],
+        "/",
+    );
+    assert_eq!(
+        w.title(),
+        "classic lib a17 load:a b1 error:c error:d n http://cdn.test/v2/m.js read load:window later"
+    );
+}
+
+#[test]
+fn a_sites_policy_holds_for_its_modules() {
+    const JS: &str = "Content-Type: text/javascript\r\nAccess-Control-Allow-Origin: *\r\n";
+    let w = open(
+        &[
+            (
+                "/",
+                "Content-Security-Policy: script-src 'nonce-n' 'strict-dynamic'\r\n",
+                "<!doctype html><title></title><script nonce=n>const log = x => document.title += ' ' + x</script>\
+                 <script type=module>log('no')</script><script type=module src=/b.js></script>\
+                 <script type=module nonce=n>import '/a.js'; log('yes');\
+                 await import('http://cdn.test/a.js?2')</script>",
+            ),
+            ("/a.js", JS, "log('a')"),
+            ("/a.js?2", JS, "log('there')"),
+            ("/b.js", JS, "log('no')"),
+        ],
+        "/",
+    );
+    assert_eq!(w.title(), "a yes there");
 }

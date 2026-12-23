@@ -19,11 +19,11 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use px_ipc::page::{
     Fetch, FetchCredentials, FetchMode, FetchRedirect, FetchReferrer, Head, HeaderLines, Need,
-    NeedId, Seen, Shown, UrlText,
+    NeedId, ReadAs, Seen, Shown, UrlText,
 };
 use px_net::browse::{
-    self, Ask, Fetched, LoadError, Loader, RedirectMode, Referrer, ScriptAsk, ScriptFetch,
-    WebSession,
+    self, Ask, Fetched, LoadError, Loader, RedirectMode, Referrer, ScriptAs, ScriptAsk,
+    ScriptFetch, WebSession,
 };
 use px_net::disposition::{Disposition, file_name};
 use px_net::save::Taker;
@@ -435,23 +435,42 @@ fn answer(
         let got = loader.fetch(&asked(f), cancel)?;
         return Ok((Some(Box::new(head_of(&got))), got.body));
     }
-    let bytes = match need {
-        Need::Sheet(url) => loader.stylesheet(url.as_str()),
-        Need::Picture(url) => Ok(loader.image(url.as_str())?.body),
-        Need::Font(url) => Ok(loader.font(url.as_str())?.body),
-        Need::Script {
-            url,
-            nonce,
-            integrity,
-            cors,
-            parsed,
-        } => loader.script(&ScriptAsk {
+    if let Need::Script {
+        url,
+        nonce,
+        integrity,
+        cors,
+        parsed,
+        read_as,
+    } = need
+    {
+        let got = loader.script(&ScriptAsk {
             src: url.as_str(),
             nonce: nonce.as_ref().map(px_ipc::script::BoundedStr::as_str),
             integrity: integrity.as_str(),
             cors: *cors,
             parsed: *parsed,
-        }),
+            read_as: match read_as {
+                ReadAs::Script => ScriptAs::Classic,
+                ReadAs::Module => ScriptAs::Module,
+                ReadAs::Json => ScriptAs::Json,
+            },
+        })?;
+        let head = (*read_as != ReadAs::Script).then(|| {
+            Box::new(Head {
+                seen: Seen::Own,
+                status: 200,
+                url: UrlText::truncated(got.url),
+                redirected: false,
+                headers: HeaderLines::default(),
+            })
+        });
+        return Ok((head, got.body));
+    }
+    let bytes = match need {
+        Need::Sheet(url) => loader.stylesheet(url.as_str()),
+        Need::Picture(url) => Ok(loader.image(url.as_str())?.body),
+        Need::Font(url) => Ok(loader.font(url.as_str())?.body),
         Need::Policy => loader
             .policy()
             .map(String::into_bytes)
@@ -463,7 +482,7 @@ fn answer(
             .ok_or(LoadError::NoResponse),
         // The window has it.
         Need::Kept => Err(LoadError::NoResponse),
-        Need::Fetch(_) => Err(LoadError::NoResponse),
+        Need::Fetch(_) | Need::Script { .. } => Err(LoadError::NoResponse),
     };
     Ok((None, bytes?))
 }

@@ -19,7 +19,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use boa_engine::error::EngineError;
-use boa_engine::job::{GenericJob, Job, JobExecutor, PromiseJob};
+use boa_engine::job::{GenericJob, Job, JobExecutor, NativeAsyncJob, PromiseJob};
 use boa_engine::native_function::NativeFunction;
 use boa_engine::{Context, JsArgs, JsError, JsNativeError, JsObject, JsResult, JsValue, js_string};
 
@@ -28,7 +28,7 @@ use boa_engine::object::{FunctionObjectBuilder, ObjectInitializer};
 use boa_engine::property::Attribute;
 
 use crate::clock::{CoarseClock, RawClock, mix};
-use crate::dom::Page;
+use crate::dom::{Modules, Page};
 use crate::queue::{Caps, LoopCore, Task, TerminateReason, TimerId};
 use crate::watch::Heartbeat;
 
@@ -52,6 +52,8 @@ pub const MAX_RECORDED_ERRORS: usize = 32;
 pub(crate) enum Microtask {
     Promise(PromiseJob),
     Generic(GenericJob),
+    /// An `import()`.
+    Import(NativeAsyncJob),
     Callback(JsObject),
     /// Tell the `MutationObserver`s of the page.
     Observers,
@@ -67,6 +69,8 @@ pub(crate) struct TimerCall {
 /// State shared by the host, the job executor and the host functions.
 pub(crate) struct Shared {
     pub core: RefCell<LoopCore<Microtask, TimerCall>>,
+    /// The modules of the page.
+    pub modules: Modules,
     /// The page, once there is one.
     pub page: RefCell<Option<Rc<RefCell<Page>>>>,
     /// Every time a script can read, and every timer due time, comes from here.
@@ -92,6 +96,7 @@ impl Shared {
     pub fn new(caps: Caps, raw: Rc<dyn RawClock>, seed: u64, heartbeat: Arc<Heartbeat>) -> Self {
         Self {
             core: RefCell::new(LoopCore::new(caps)),
+            modules: Modules::default(),
             page: RefCell::new(None),
             coarse: Rc::new(CoarseClock::new(raw, seed)),
             rng: Cell::new(mix(seed ^ RANDOM_DOMAIN)),
@@ -240,6 +245,7 @@ impl Shared {
             let outcome = match job {
                 Microtask::Promise(job) => job.call(context),
                 Microtask::Generic(job) => job.call(context),
+                Microtask::Import(job) => run_at_once(job, context),
                 Microtask::Callback(callback) => callback.call(&JsValue::undefined(), &[], context),
                 Microtask::Observers => self.tell_observers(context).map(|()| JsValue::undefined()),
             };
@@ -287,10 +293,14 @@ impl JobExecutor for Shared {
         let task = match job {
             Job::PromiseJob(job) => Microtask::Promise(job),
             Job::GenericJob(job) => Microtask::Generic(job),
-            // Async futures, host timeouts and finalization cleanup need an
+            // The engine has these only for modules, and they never wait.
+            Job::AsyncJob(job) => match self.modules.take_job(job) {
+                Some(job) => Microtask::Import(job),
+                None => return,
+            },
+            // Host timeouts and finalization cleanup need an
             // executor this host does not have: `Atomics.waitAsync` needs a
-            // `SharedArrayBuffer` (absent) and module loading is idle. Counted,
-            // never run.
+            // `SharedArrayBuffer` (absent). Counted, never run.
             _ => {
                 self.dropped_jobs
                     .set(self.dropped_jobs.get().saturating_add(1));
@@ -303,6 +313,18 @@ impl JobExecutor for Shared {
     fn run_jobs(self: Rc<Self>, context: &mut Context) -> JsResult<()> {
         self.checkpoint(context);
         Ok(())
+    }
+}
+
+/// Run a job of the engine's that never has to wait for anything.
+pub(crate) fn run_at_once(job: NativeAsyncJob, context: &mut Context) -> JsResult<JsValue> {
+    let context = RefCell::new(context);
+    let job = std::pin::pin!(job.call(&context));
+    match job.poll(&mut std::task::Context::from_waker(std::task::Waker::noop())) {
+        std::task::Poll::Ready(done) => done,
+        std::task::Poll::Pending => Err(JsNativeError::error()
+            .with_message("the engine waits for something that does not come")
+            .into()),
     }
 }
 
@@ -398,7 +420,7 @@ pub(crate) fn unregister(id: u64) {
     HOSTS.with(|h| h.borrow_mut().remove(&id));
 }
 
-fn lookup(id: u64) -> Option<Rc<Shared>> {
+pub(crate) fn lookup(id: u64) -> Option<Rc<Shared>> {
     HOSTS.with(|h| h.borrow().get(&id).cloned())
 }
 

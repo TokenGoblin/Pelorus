@@ -34,6 +34,7 @@ mod headers;
 #[rustfmt::skip]
 pub(crate) mod host;
 mod html;
+mod modules;
 mod node;
 mod observe;
 mod range;
@@ -63,6 +64,8 @@ use things::{Thing, Things};
 
 pub use events::{Fired, Member};
 pub use fetch::{Answer, AnswerKind, Asked, Redirect, Referrer};
+pub use modules::{How, Import};
+pub(crate) use modules::{Loader, Modules};
 pub(crate) use observe::notify;
 pub(crate) use scripts::close;
 pub use scripts::{ScriptKind, Target, kind_of_script};
@@ -352,6 +355,15 @@ pub enum Ask {
         address: String,
         ordered: bool,
     },
+    /// Run a module script that was put into the page, once all is here that it needs
+    /// ([`crate::Host::is_module_here`]).
+    ModuleScript {
+        node: NodeId,
+        id: u32,
+        ordered: bool,
+    },
+    /// Get a module, for [`crate::Host::module_came`].
+    Module(Box<Import>),
     /// A picture has another address, wherever it is.
     Picture {
         node: NodeId,

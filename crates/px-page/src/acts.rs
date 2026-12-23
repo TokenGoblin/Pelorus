@@ -197,6 +197,10 @@ impl View {
                 address,
                 ordered,
             } => self.loading(|l, cx| l.add_script(node, &address, ordered, cx)),
+            Ask::ModuleScript { node, id, ordered } => {
+                self.loading(|l, cx| l.add_module_script(node, id, ordered, cx));
+            }
+            Ask::Module(import) => self.loading(|l, cx| l.fetch_module(*import, cx)),
             Ask::Picture { node } => self.loading(|l, cx| l.picture_changed(node, cx)),
             Ask::Go { address, replace } => {
                 if let Some(address) = to(address) {
