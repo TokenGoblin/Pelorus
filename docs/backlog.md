@@ -1878,3 +1878,15 @@ Ctrl+Shift+O, Ctrl+H; ADR 056). Not done:
 - The other sites in a page are not apart from it: there are no frames yet (step 14).
 - `px-page` is not in the fuzz targets as a whole; the parsers it calls are. A target that
   speaks `ToPage` to a `Host` would find what falls between them.
+
+## Trackers (ADR 058)
+
+- A tracker under the site's own name is not seen: the resolver gives `px_block::cname` no
+  names. Nor is one on an address of the site's own that passes things on.
+- The list is short and only as new as the browser. See the ADR for the larger ones.
+- `px_block::stats` and `isolation` are used by nothing. Blocked requests are counted for
+  one page and forgotten with it.
+- Bounce tracking (a link that goes by way of a tracker) is followed like any redirect.
+  The tracker has its cookies only for itself, but it does see the visit.
+- The Settings panel does not scroll. Three switches fit in a window 560 high; a fourth
+  will not.

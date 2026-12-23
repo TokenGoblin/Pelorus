@@ -70,6 +70,14 @@ pub const KEEP_HISTORY_ABOUT: &str = "Pages you have been to can be found again 
      address bar next time. They are saved in a file on this computer, which is not \
      encrypted yet, so whoever can use your account here can read it. Turning this off \
      deletes the file and empties the list.";
+pub const BLOCK_TRACKERS: &str = "Block trackers and ads";
+pub const BLOCK_TRACKERS_ABOUT: &str = "What a page wants from companies known for following \
+     people from site to site is not loaded, and links lose the marks that say who sent you. \
+     Now and then a page misses something it needs. The menu can then allow one site \
+     everything until you close this window.";
+/// The same for one site, in the menu.
+pub const ALLOW_TRACKERS: &str = "Allow trackers on this site";
+pub const STOP_TRACKERS: &str = "Block trackers on this site";
 pub const SETTINGS_ELSEWHERE: &str = "Another window is open. Settings can be changed in the \
      one that was opened first.";
 pub const SETTINGS_PRIVATE: &str = "This window keeps nothing, so there is nothing to change.";

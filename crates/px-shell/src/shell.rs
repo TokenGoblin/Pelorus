@@ -322,6 +322,11 @@ impl Shell {
         self.active_doc().is_some_and(|d| d.failed)
     }
 
+    /// How many trackers the page in the active tab has had to do without.
+    pub fn tracker_count(&self) -> u32 {
+        self.active_doc().map_or(0, |d| d.trackers)
+    }
+
     /// The page in the active tab, by its number.
     pub fn page(&self) -> Option<px_ipc::page::PageId> {
         self.active_doc_id().map(DocId::page)
@@ -654,6 +659,11 @@ impl Shell {
                         d.base = Some(url);
                     }
                 }
+                Step::Tracker => {
+                    if let Some(d) = self.doc_of_load(tab) {
+                        d.trackers = d.trackers.saturating_add(1);
+                    }
+                }
                 Step::Got { need, bytes } => {
                     let doc = self.tabs.get(tab).and_then(|t| t.loading.as_ref()?.doc);
                     if let Some(doc) = doc {
@@ -793,6 +803,13 @@ impl Shell {
                     self.show_places(PlacesTab::Bookmarks);
                 }
             }
+            AppRequest::ToggleTrackers => {
+                if let Some(Location::Web(url)) = self.active_location().cloned() {
+                    let everything = !self.net.is_spared(&url);
+                    self.net.spare(&url, everything);
+                    self.request(AppRequest::Reload);
+                }
+            }
             AppRequest::Offer(typed) => {
                 let list = self.library.offers(&self.net, &typed);
                 self.chrome.set_offers(list);
@@ -801,6 +818,7 @@ impl Shell {
             AppRequest::Set { setting, on } => {
                 let done = match setting {
                     Setting::RememberSites => self.net.set_remember_sites(on),
+                    Setting::BlockTrackers => self.net.set_block_trackers(on),
                     Setting::KeepHistory => {
                         let done = self.net.set_keep_history(on);
                         let keeps = self.net.settings().is_ok_and(|s| s.keep_history);
@@ -840,6 +858,12 @@ impl Shell {
                 px_brand::ui::KEEP_HISTORY,
                 px_brand::ui::KEEP_HISTORY_ABOUT,
                 now.is_ok_and(|s| s.keep_history),
+            ),
+            row(
+                Setting::BlockTrackers,
+                px_brand::ui::BLOCK_TRACKERS,
+                px_brand::ui::BLOCK_TRACKERS_ABOUT,
+                self.net.blocks_trackers(),
             ),
         ];
         // Why nothing can be changed here is said once, under them all.

@@ -32,6 +32,8 @@ use px_websec::referrer::ReferrerPolicy;
 
 use crate::data_url::{self, DataUrl};
 use crate::fetch::FetchError;
+use px_block::known::Known;
+
 use crate::hsts::PreloadList;
 use crate::psl::PublicSuffixList;
 use crate::save::Taker;
@@ -133,6 +135,8 @@ pub enum LoadError {
     BadAddress,
     /// The bundled data (public suffix list, HSTS list) did not load.
     Setup,
+    /// It is there to follow the reader, so the page does without (ADR 058).
+    Tracker,
     /// A security rule stopped the request or the response.
     Blocked {
         /// Which enforcement point stopped it.
@@ -158,6 +162,7 @@ impl LoadError {
                     .to_string()
             }
             Self::Setup => "The browser's built-in security lists could not be read.".to_string(),
+            Self::Tracker => "This part of a page is there to follow you, so it was not loaded.".to_string(),
             Self::Blocked { kind, detail, .. } => format!(
                 "A {kind} rule stopped this page from loading ({detail}). Nothing from the page was run."
             ),
@@ -284,11 +289,38 @@ impl WebSession {
     pub fn new() -> Result<Self, LoadError> {
         let psl = PublicSuffixList::parse(PSL_TEXT).map_err(|_| LoadError::Setup)?;
         let preload = PreloadList::parse(HSTS_TEXT).map_err(|_| LoadError::Setup)?;
+        let state = Arc::<State>::default();
+        state.set_blocking(Some(Known::built_in()));
         Ok(Self {
             psl,
             preload,
-            state: Arc::default(),
+            state,
         })
+    }
+
+    /// Have pages do without what follows the reader, which is so from the start, or have
+    /// everything.
+    pub fn set_blocking(&self, on: bool) {
+        self.state.set_blocking(on.then(Known::built_in));
+    }
+
+    /// The site of an address, by which [`WebSession::spare`] goes.
+    fn site_of(&self, url: &str) -> Option<String> {
+        let host = px_websec::origin::Url::parse(url)?.host()?.serialize();
+        Some(crate::secure::site_of(&self.psl, &host))
+    }
+
+    /// Let the site at `url` have everything until this session ends, or no longer.
+    pub fn spare(&self, url: &str, everything: bool) {
+        if let Some(site) = self.site_of(url) {
+            self.state.spare(&site, everything);
+        }
+    }
+
+    /// Whether the site at `url` may have everything.
+    #[must_use]
+    pub fn is_spared(&self, url: &str) -> bool {
+        self.site_of(url).is_some_and(|s| self.state.is_spared(&s))
     }
 
     /// Have cookies kept by `keep` from one session to the next, or by nobody (see
@@ -331,6 +363,9 @@ pub struct Loader<'a> {
 
 fn blocked(out: &FetchOutcome) -> Option<LoadError> {
     let v = out.enforced().next()?;
+    if v.kind == ViolationKind::Tracker {
+        return Some(LoadError::Tracker);
+    }
     let kind = match &v.kind {
         ViolationKind::Csp => "content security",
         ViolationKind::MixedContent => "mixed-content",

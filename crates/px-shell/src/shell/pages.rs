@@ -72,6 +72,8 @@ pub(super) struct Doc {
     /// Where it ended up, for its address, and whether that is still a form's answer.
     ended: Option<(String, bool)>,
     pub(super) failed: bool,
+    /// Trackers that were not fetched for it.
+    pub(super) trackers: u32,
     pub pictures: u32,
     /// How it was last told to be drawn.
     look: Option<Look>,
@@ -263,6 +265,7 @@ impl Shell {
             may_keep: !page.failed && !page.no_store,
             ended: page.final_url.map(|u| (u, page.posted)),
             failed: page.failed,
+            trackers: 0,
             pictures: 0,
             look: None,
             rows: Default::default(),

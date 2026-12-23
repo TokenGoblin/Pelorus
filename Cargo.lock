@@ -1496,6 +1496,7 @@ version = "0.0.0"
 name = "px-net"
 version = "0.0.0"
 dependencies = [
+ "px-block",
  "px-compress",
  "px-sandbox",
  "px-websec",

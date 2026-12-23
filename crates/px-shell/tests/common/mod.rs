@@ -57,8 +57,8 @@ pub fn window(net: Net, start: &[Target]) -> (Shell, Local) {
     (s, pages)
 }
 
-fn load(net: Net, at: Target) -> Page {
-    let (mut s, pages) = window(net, &[at]);
+/// Go on until everything of the page is here.
+pub fn settle(s: &mut Shell) {
     let since = Instant::now();
     s.frame();
     while s.is_loading() {
@@ -66,6 +66,11 @@ fn load(net: Net, at: Target) -> Page {
         std::thread::sleep(Duration::from_millis(1));
         s.poll(&mut Nothing);
     }
+}
+
+fn load(net: Net, at: Target) -> Page {
+    let (mut s, pages) = window(net, &[at]);
+    settle(&mut s);
     let (source, res) = pages.look(s.page().unwrap(), |v| {
         let (source, res) = v.loaded();
         (source.to_string(), res.clone())

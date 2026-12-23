@@ -36,6 +36,8 @@ pub enum Command {
     Bookmark,
     Bookmarks,
     History,
+    /// Let the site have its trackers, or no longer.
+    Trackers,
 }
 
 /// The command for `ev`, if it is a chrome shortcut. `primary` is the

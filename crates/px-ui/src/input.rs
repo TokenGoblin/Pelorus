@@ -274,6 +274,8 @@ pub enum AppRequest {
     ForgetHistory,
     /// Bookmark the page, or take its bookmark away.
     ToggleBookmark,
+    /// Let the site of the page have its trackers, or no longer.
+    ToggleTrackers,
     /// This is typed in the address field so far: answer with what the reader's own
     /// lists have for it ([`crate::Chrome::set_offers`]).
     Offer(String),

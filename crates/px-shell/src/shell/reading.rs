@@ -187,6 +187,7 @@ impl Shell {
         let page = self.page_address();
         let marked = page.as_ref().is_some_and(|u| self.library.is_marked(u));
         let primary: PrimaryModifier = self.chrome.config().primary;
+        let trackers = self.trackers_item();
         let row = |label: &str, command: Command| MenuItem::Row {
             label: label.to_string(),
             keys: keys_of(command, primary),
@@ -219,7 +220,29 @@ impl Shell {
                 more: Command::ZoomIn,
             },
             MenuItem::Gap,
+            trackers,
             row(px_brand::ui::SETTINGS, Command::Settings),
         ]
+    }
+
+    /// What the menu offers about trackers on the site that is shown, with how many there
+    /// were: the only place that says so, and only when it is looked at.
+    fn trackers_item(&self) -> MenuItem {
+        let url = match self.active_location() {
+            Some(Location::Web(url)) => Some(url.as_str()),
+            _ => None,
+        };
+        let spared = url.is_some_and(|u| self.net.is_spared(u));
+        let label = match self.tracker_count() {
+            _ if spared => px_brand::ui::STOP_TRACKERS.to_string(),
+            0 => px_brand::ui::ALLOW_TRACKERS.to_string(),
+            n => format!("{} ({n})", px_brand::ui::ALLOW_TRACKERS),
+        };
+        MenuItem::Row {
+            label,
+            keys: String::new(),
+            command: Command::Trackers,
+            enabled: url.is_some() && self.net.blocks_trackers(),
+        }
     }
 }

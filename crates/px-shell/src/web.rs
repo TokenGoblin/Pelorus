@@ -148,6 +148,35 @@ impl Net {
         profile.set_keep_history(on).map_err(|e| not_set(&e))
     }
 
+    /// Have pages do without what is there to follow the reader, or have everything.
+    pub fn set_block_trackers(&self, on: bool) -> Result<(), &'static str> {
+        let profile = self.profile().as_ref().map_err(|e| *e)?;
+        let done = profile.set_block_trackers(on);
+        if let Some(Ok(s)) = self.session.get() {
+            s.set_blocking(profile.settings().block_trackers);
+        }
+        done.map_err(|e| not_set(&e))
+    }
+
+    /// Whether pages do without it, as far as the reader has said. A window with no
+    /// profile has the private side of everything.
+    pub fn blocks_trackers(&self) -> bool {
+        self.settings().map_or(true, |s| s.block_trackers)
+    }
+
+    /// Whether the site at `url` may have everything until the window closes.
+    pub fn is_spared(&self, url: &str) -> bool {
+        let session = self.session.get().and_then(|s| s.as_ref().ok());
+        session.is_some_and(|s| s.is_spared(url))
+    }
+
+    /// Let it, or no longer.
+    pub fn spare(&self, url: &str, everything: bool) {
+        if let Some(Ok(s)) = self.session.get() {
+            s.spare(url, everything);
+        }
+    }
+
     /// The reader's bookmarks, or why there are none to be had here.
     pub(crate) fn bookmarks(&self) -> Result<Bookmarks, &'static str> {
         let profile = self.profile().as_ref().map_err(|e| no_bookmarks(e))?;
@@ -197,6 +226,7 @@ impl Net {
 
     fn begin(&self) -> Result<WebSession, ()> {
         let session = WebSession::new().map_err(|_| ())?;
+        session.set_blocking(self.blocks_trackers());
         // A profile that cannot be used, or that another window has, is no reason not
         // to open the page.
         if let Ok(p) = self.profile()
@@ -278,7 +308,14 @@ fn answer_wants(loader: &Loader<'_>, tell: &Tell, wants: &Wants) {
     };
     let work = || {
         while let Some((need, what)) = next() {
-            let bytes = answer(loader, &what);
+            let bytes = match answer(loader, &what) {
+                Ok(bytes) => Some(bytes),
+                Err(LoadError::Tracker) => {
+                    tell(Step::Tracker);
+                    None
+                }
+                Err(_) => None,
+            };
             if let (Need::Base(_), Some(url)) = (&what, &bytes) {
                 tell(Step::Base(String::from_utf8_lossy(url).into_owned()));
             }
@@ -302,19 +339,22 @@ fn answer_wants(loader: &Loader<'_>, tell: &Tell, wants: &Wants) {
 }
 
 /// What the document of `loader` may have of what it asks for: the bytes, none for a yes,
-/// `None` for a no. An address is fetched under the document's policy whatever the page's
+/// an error for a no. An address is fetched under the document's policy whatever the page's
 /// process thinks of it, and what comes back is what it was asked as, or nothing.
-fn answer(loader: &Loader<'_>, need: &Need) -> Option<Vec<u8>> {
-    let yes = |allowed: bool| allowed.then(Vec::new);
+fn answer(loader: &Loader<'_>, need: &Need) -> Result<Vec<u8>, LoadError> {
+    let yes = |allowed: bool| allowed.then(Vec::new).ok_or(LoadError::NoResponse);
     match need {
-        Need::Sheet(url) => loader.stylesheet(url.as_str()).ok(),
-        Need::Picture(url) => Some(loader.image(url.as_str()).ok()?.body),
-        Need::Font(url) => Some(loader.font(url.as_str()).ok()?.body),
+        Need::Sheet(url) => loader.stylesheet(url.as_str()),
+        Need::Picture(url) => Ok(loader.image(url.as_str())?.body),
+        Need::Font(url) => Ok(loader.font(url.as_str())?.body),
         Need::InlineStyle(text) => yes(loader.allows_inline_style(text.as_str())),
         Need::InlineSheets => yes(loader.allows_data_url(Destination::Style)),
         Need::InlinePictures => yes(loader.allows_data_url(Destination::Image)),
         Need::InlineFonts => yes(loader.allows_data_url(Destination::Font)),
-        Need::Base(href) => loader.document_base(href.as_str()).map(String::into_bytes),
+        Need::Base(href) => loader
+            .document_base(href.as_str())
+            .map(String::into_bytes)
+            .ok_or(LoadError::NoResponse),
     }
 }
 

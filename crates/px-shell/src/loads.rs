@@ -34,6 +34,8 @@ pub enum Step {
         need: NeedId,
         bytes: Option<Vec<u8>>,
     },
+    /// Something the page asked for was there to follow the reader, so it was not fetched.
+    Tracker,
     /// It is a file, and is being saved: the tab need not wait for it.
     Saving(Arc<Saving>),
     /// The file is here, or why it is not. The load is over.

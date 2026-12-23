@@ -22,7 +22,7 @@ It is a viewer of static pages. In the shell today:
 - **The network has the user's full rights.** Pages are read and drawn in sandboxed
   processes, one for each site in a tab (ADR 057). What fetches them, with TLS, HTTP and
   the cookies, is still in the window's process.
-- `px-block`, `px-update` and `px-a11y` are libraries nobody calls. `px-mcp` is empty.
+- `px-update` and `px-a11y` are libraries nobody calls. `px-mcp` is empty.
 
 ## The order
 
@@ -47,7 +47,7 @@ owns the window and the user's files is the one thing not to do on the way.
 | # | Work | Size |
 |---|---|---|
 | 9 | Parse, style, lay out and paint in the sandboxed content process (done, ADR 057); network in its own | L |
-| 10 | Content blocking and tracking protection switched on (`px-block`) | S |
+| 10 | Content blocking and tracking protection switched on (`px-block`) (done, ADR 058) | S |
 
 ### C. Pages that are programs
 
@@ -68,6 +68,10 @@ owns the window and the user's files is the one thing not to do on the way.
 | 18 | Screen readers, input methods on Linux, high-DPI on Windows | L |
 | 19 | Dark mode, animation, transforms, the long tail of CSS | L |
 | 20 | The forty sites, fixed one at a time; then the thirty days | XL |
+
+Of step 9 the network's own process is left. It comes after 11 and 12: script needs the
+page's process, which is there, and nothing in 11 or 12 is easier without it. What the
+network reads is parsed by safe code in the meantime.
 
 12, 13 and 20 are most of the project. Servo and Ladybird have had paid teams on
 the same work for years, and neither is a daily driver yet.
@@ -90,5 +94,7 @@ ordinary logins, with another browser kept for the list above.
 - The forty sites (`tests/compat/sites.toml`). `compat-list` stays red until they are
   named, and items 3 to 15 are ordered by guess until then. ADR 002 has the scheme
   for keeping them out of a public repository.
+- Whether to ship EasyList and EasyPrivacy, and to fetch newer ones with the updates
+  (ADR 058). The built-in list is short.
 - Open decisions 3 (video), 6 (login partitioning), 9 (licence) and 10 (distribution)
   in the build spec, when their items come up.
