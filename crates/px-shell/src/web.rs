@@ -467,8 +467,18 @@ fn answer(
         });
         return Ok((head, got.body));
     }
+    if let Need::Sheet(url) = need {
+        let got = loader.stylesheet(url.as_str())?;
+        let head = Head {
+            seen: if got.own { Seen::Own } else { Seen::Nothing },
+            status: 200,
+            url: UrlText::truncated(got.url),
+            redirected: false,
+            headers: HeaderLines::default(),
+        };
+        return Ok((Some(Box::new(head)), got.body));
+    }
     let bytes = match need {
-        Need::Sheet(url) => loader.stylesheet(url.as_str()),
         Need::Picture(url) => Ok(loader.image(url.as_str())?.body),
         Need::Font(url) => Ok(loader.font(url.as_str())?.body),
         Need::Policy => loader
@@ -482,7 +492,7 @@ fn answer(
             .ok_or(LoadError::NoResponse),
         // The window has it.
         Need::Kept => Err(LoadError::NoResponse),
-        Need::Fetch(_) | Need::Script { .. } => Err(LoadError::NoResponse),
+        Need::Fetch(_) | Need::Script { .. } | Need::Sheet(_) => Err(LoadError::NoResponse),
     };
     Ok((None, bytes?))
 }

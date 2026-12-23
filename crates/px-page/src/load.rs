@@ -116,7 +116,8 @@ enum What {
     Policy,
     Cookies,
     Kept,
-    Sheet(String),
+    /// A stylesheet, and where it was in the end and whether script may read it.
+    Sheet(String, Option<(String, bool)>),
     Script(Wanted),
     Picture(String),
     Font(String),
@@ -131,7 +132,7 @@ impl What {
         match self {
             What::Base | What::Policy | What::Cookies => px_ipc::page::MAX_URL_BYTES,
             What::Kept => 2 * MAX_ENCODED,
-            What::Sheet(_) => MAX_SHEET_BYTES,
+            What::Sheet(..) => MAX_SHEET_BYTES,
             What::Script(_) | What::Module(..) => MAX_SCRIPT_BYTES,
             What::Picture(_) => MAX_PICTURE_BYTES,
             What::Font(_) => MAX_FONT_BYTES,
@@ -552,7 +553,7 @@ impl Load {
     fn need(&mut self, what: What, need: Need, cx: &mut Around<'_>) -> bool {
         let (kind, nonce, parsed) = match &what {
             What::Base | What::Policy | What::Cookies | What::Kept => (None, None, true),
-            What::Sheet(_) => (Some(RequestKind::Style), None, true),
+            What::Sheet(..) => (Some(RequestKind::Style), None, true),
             What::Script(w) => (Some(RequestKind::Script), w.nonce.as_deref(), w.parsed),
             What::Picture(_) => (Some(RequestKind::Image), None, true),
             What::Font(_) => (Some(RequestKind::Font), None, true),
@@ -683,12 +684,17 @@ impl Load {
             }
             (What::Cookies, said) => live.cookies = said.and_then(text).unwrap_or_default(),
             (What::Kept, said) => live.kept = said.and_then(|b| stores_of(&b)),
-            (What::Sheet(key), said) => {
+            (What::Sheet(key, from), said) => {
                 // A server that answers a stylesheet request with a page is not sending
                 // a stylesheet.
                 let css = said.map(|b| decode_html(&b, None));
                 match css.filter(|c| !c.trim_start().starts_with('<')) {
-                    Some(css) => self.sheet(key, css, live),
+                    Some(css) => {
+                        if let Some(from) = from {
+                            live.res.came_from.insert(key.clone(), from);
+                        }
+                        self.sheet(key, css, live);
+                    }
                     None => {
                         self.lost.insert(key);
                     }
@@ -773,7 +779,7 @@ impl Load {
                     self.stage = Stage::Sheets;
                 }
                 Stage::Sheets => {
-                    if self.is_waiting(|w| matches!(w, What::Sheet(_))) {
+                    if self.is_waiting(|w| matches!(w, What::Sheet(..))) {
                         return;
                     }
                     if self.ask_for_sheets(cx) {
@@ -838,7 +844,7 @@ impl Load {
             self.ahead = Document::read(&self.source, false);
         }
         let Some(doc) = &self.ahead else { return };
-        let (links, styles) = sheets_of(&live.res, &doc.arena.borrow());
+        let (links, styles) = sheets_of(&live.res, doc);
         self.below = links;
         self.look_at_styles(styles, live);
         if self.scripting && self.plan.runs {
@@ -884,7 +890,7 @@ impl Load {
                     continue;
                 }
                 let url = UrlText::new(key.clone()).ok();
-                let what = What::Sheet(key.clone());
+                let what = What::Sheet(key.clone(), None);
                 if !url.is_some_and(|u| self.need(what, Need::Sheet(u), cx)) {
                     self.lost.insert(key);
                 }
@@ -1032,6 +1038,10 @@ impl Load {
             && let What::Module(_, at) = &mut w.what
         {
             *at = Some(head.url.into_string());
+        } else if let Some(w) = self.waiting.get_mut(&need)
+            && let What::Sheet(_, from) = &mut w.what
+        {
+            *from = Some((head.url.into_string(), head.seen == Seen::Own));
         }
     }
 
@@ -1130,6 +1140,7 @@ impl Load {
             quirks: px_css::engine::QuirksMode::NoQuirks,
             owners: Vec::new(),
             scripting: true,
+            sheets: crate::sheets::Sheets::default(),
         }));
     }
 
@@ -1411,7 +1422,7 @@ impl Load {
         }
         let live = &mut *cx.live;
         let Some(doc) = &live.doc else { return };
-        let (links, styles) = sheets_of(&live.res, &doc.arena.borrow());
+        let (links, styles) = sheets_of(&live.res, doc);
         self.below.extend(links);
         self.look_at_styles(styles, live);
         let (wants, faces) = live.laid.as_mut().map_or_else(Default::default, |l| {

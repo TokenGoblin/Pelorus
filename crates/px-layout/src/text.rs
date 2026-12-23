@@ -74,6 +74,7 @@
 //! prefix sums of per-glyph `Au` advances, so the measure of any byte range is
 //! one subtraction.
 
+use std::rc::Rc;
 use std::sync::OnceLock;
 
 use app_units::Au;
@@ -305,7 +306,7 @@ fn resolve_family(style: &ComputedValues) -> (FontId, ChainId) {
 
 /// The value of `text-align`, with `start` and `end` already resolved against
 /// `direction` by [`TextStyle::of`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Align {
     /// Lines start at the left edge.
     Left,
@@ -322,7 +323,7 @@ pub enum Align {
 /// Everything layout reads from computed style to measure and break text.
 ///
 /// Plain `Copy` data, so it travels in the same places `font_size: Au` used to.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct TextStyle {
     /// The resolved font: the first face of [`TextStyle::chain`], or the registry's
     /// default when the chain is empty.
@@ -357,7 +358,7 @@ pub struct TextStyle {
 
 /// The case mapping of `text-transform` (`full-width` and `full-size-kana` are
 /// not implemented).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Transform {
     /// `none`.
     #[default]
@@ -510,6 +511,10 @@ impl TextStyle {
     /// Read the text properties out of `style`.
     #[must_use]
     pub fn of(style: &ComputedValues) -> Self {
+        crate::pass::text_style(style, || Self::read(style))
+    }
+
+    fn read(style: &ComputedValues) -> Self {
         use style::computed_values::direction::T as Direction;
         use style::computed_values::unicode_bidi::T as UnicodeBidi;
         use style::values::generics::font::LineHeight;
@@ -787,8 +792,15 @@ pub struct Prepared<'a> {
     style: TextStyle,
     ranges: Vec<StyleRange>,
     edges: Vec<Edge>,
-    runs: Vec<ShapedRun>,
     bidi: Option<bidi::Runs<'a>>,
+    measured: Rc<Measured>,
+}
+
+/// What measuring a paragraph comes to, which is the same whenever the same words are
+/// measured in the same styles.
+#[derive(Debug)]
+struct Measured {
+    runs: Vec<ShapedRun>,
     /// `prefix[i]` is the sum of the advances of glyphs whose cluster starts
     /// before byte `i`, plus the open edges before it. Length is `text.len() + 1`.
     prefix: Vec<Au>,
@@ -798,6 +810,10 @@ pub struct Prepared<'a> {
     opps: Vec<Opportunity>,
     hyphen: Option<(u32, Au)>,
 }
+
+mod memo;
+
+pub(crate) use memo::{begin_pass, end_pass};
 
 /// A script tag for a run, from its first character that says anything.
 fn script_of(text: &str) -> px_text::shaper::Script {
@@ -1052,67 +1068,26 @@ fn shape_piece(
     Some((piece, glyphs))
 }
 
-impl<'a> Prepared<'a> {
-    /// Shape `text` (already white-space processed) in one style and find its
-    /// break opportunities.
-    #[must_use]
-    pub fn new(text: &'a str, style: TextStyle) -> Self {
-        Self::paragraph(text, style, &[], &[], &[])
-    }
+/// A paragraph to measure: see [`Prepared::paragraph`].
+struct Asked<'a> {
+    text: &'a str,
+    style: &'a TextStyle,
+    ranges: &'a [StyleRange],
+    edges: &'a [Edge],
+    atomics: &'a [Atomic],
+}
 
-    /// Shape a paragraph of several styles.
-    ///
-    /// `ranges` tile `text` (empty means all of it in `style`); `style` is the
-    /// block container's, and decides the paragraph direction, `white-space` and
-    /// the breaking options for the whole paragraph. Bidi is resolved over the
-    /// whole text and each directional run is then cut at style boundaries, so a
-    /// span in the middle of a Hebrew phrase does not split the paragraph's
-    /// reordering. Line breaking sees the concatenated text, so a break may fall
-    /// at a span boundary. `edges` and `atomics` (sorted by offset) add
-    /// inline-box edge widths and object advances to the measure.
-    #[must_use]
-    pub fn paragraph(
-        text: &'a str,
-        style: TextStyle,
-        ranges: &[StyleRange],
-        edges: &[Edge],
-        atomics: &[Atomic],
-    ) -> Self {
+impl Asked<'_> {
+    /// Shape it in its runs of one direction.
+    fn measure(&self, logical: Vec<bidi::Run>) -> Measured {
+        let Asked {
+            text,
+            style,
+            ranges,
+            edges,
+            atomics,
+        } = *self;
         let font = font_of(style.font);
-
-        let needs_bidi = style.rtl || style.plaintext || !text.is_ascii();
-        let analysis = needs_bidi.then(|| {
-            bidi::analyze(
-                text,
-                if style.plaintext {
-                    BaseDirection::Auto
-                } else if style.rtl {
-                    BaseDirection::Rtl
-                } else {
-                    BaseDirection::Ltr
-                },
-            )
-        });
-        let logical: Vec<bidi::Run> = match &analysis {
-            Some(a) => a.runs(),
-            None => vec![bidi::Run {
-                range: 0..text.len(),
-                level: 0,
-            }],
-        };
-        let ranges: Vec<StyleRange> = if ranges.is_empty() {
-            vec![StyleRange {
-                start: 0,
-                end: text.len(),
-                style,
-                node: None,
-                raise: Au(0),
-                deco: Deco::default(),
-            }]
-        } else {
-            ranges.to_vec()
-        };
-
         let mut runs = Vec::with_capacity(logical.len());
         for run in logical {
             let rtl = run.is_rtl();
@@ -1212,6 +1187,85 @@ impl<'a> Prepared<'a> {
             opps.dedup_by_key(|o| o.offset);
         }
 
+        Measured {
+            runs,
+            prefix,
+            close_prefix,
+            opps,
+            hyphen,
+        }
+    }
+}
+
+impl<'a> Prepared<'a> {
+    /// Shape `text` (already white-space processed) in one style and find its
+    /// break opportunities.
+    #[must_use]
+    pub fn new(text: &'a str, style: TextStyle) -> Self {
+        Self::paragraph(text, style, &[], &[], &[])
+    }
+
+    /// Shape a paragraph of several styles.
+    ///
+    /// `ranges` tile `text` (empty means all of it in `style`); `style` is the
+    /// block container's, and decides the paragraph direction, `white-space` and
+    /// the breaking options for the whole paragraph. Bidi is resolved over the
+    /// whole text and each directional run is then cut at style boundaries, so a
+    /// span in the middle of a Hebrew phrase does not split the paragraph's
+    /// reordering. Line breaking sees the concatenated text, so a break may fall
+    /// at a span boundary. `edges` and `atomics` (sorted by offset) add
+    /// inline-box edge widths and object advances to the measure.
+    #[must_use]
+    pub fn paragraph(
+        text: &'a str,
+        style: TextStyle,
+        ranges: &[StyleRange],
+        edges: &[Edge],
+        atomics: &[Atomic],
+    ) -> Self {
+        let needs_bidi = style.rtl || style.plaintext || !text.is_ascii();
+        let analysis = needs_bidi.then(|| {
+            bidi::analyze(
+                text,
+                if style.plaintext {
+                    BaseDirection::Auto
+                } else if style.rtl {
+                    BaseDirection::Rtl
+                } else {
+                    BaseDirection::Ltr
+                },
+            )
+        });
+        let ranges: Vec<StyleRange> = if ranges.is_empty() {
+            vec![StyleRange {
+                start: 0,
+                end: text.len(),
+                style,
+                node: None,
+                raise: Au(0),
+                deco: Deco::default(),
+            }]
+        } else {
+            ranges.to_vec()
+        };
+
+        let asked = Asked {
+            text,
+            style: &style,
+            ranges: &ranges,
+            edges,
+            atomics,
+        };
+        let measured = memo::of(&asked, || {
+            let logical = match &analysis {
+                Some(a) => a.runs(),
+                None => vec![bidi::Run {
+                    range: 0..text.len(),
+                    level: 0,
+                }],
+            };
+            asked.measure(logical)
+        });
         let mut edges = edges.to_vec();
         edges.sort_by_key(|e| e.offset);
         Prepared {
@@ -1219,12 +1273,8 @@ impl<'a> Prepared<'a> {
             style,
             ranges,
             edges,
-            runs,
             bidi: analysis,
-            prefix,
-            close_prefix,
-            opps,
-            hyphen,
+            measured,
         }
     }
 
@@ -1232,17 +1282,21 @@ impl<'a> Prepared<'a> {
     /// advances, the start edges of boxes opening in `a..b` and the end edges of
     /// boxes closing in `a+1..=b`.
     fn width(&self, a: usize, b: usize) -> Au {
-        let (Some(lo), Some(hi)) = (self.prefix.get(a), self.prefix.get(b)) else {
+        let (Some(lo), Some(hi)) = (self.measured.prefix.get(a), self.measured.prefix.get(b))
+        else {
             return Au(0);
         };
-        let (Some(clo), Some(chi)) = (self.close_prefix.get(a), self.close_prefix.get(b)) else {
+        let (Some(clo), Some(chi)) = (
+            self.measured.close_prefix.get(a),
+            self.measured.close_prefix.get(b),
+        ) else {
             return Au(0);
         };
         (*hi - *lo) + (*chi - *clo)
     }
 
     fn hyphen_advance(&self) -> Au {
-        self.hyphen.map_or(Au(0), |(_, w)| w)
+        self.measured.hyphen.map_or(Au(0), |(_, w)| w)
     }
 
     /// Whether spaces at the end of a line are removed, or hang, rather than
@@ -1296,7 +1350,7 @@ impl<'a> Prepared<'a> {
         let mut seg_start = 0usize; // since the last break of either kind
         let mut line_start = 0usize; // since the last forced break
         let emergency = self.style.breaking.emergency_breaks_in_min_content();
-        for o in &self.opps {
+        for o in &self.measured.opps {
             let counts = match o.kind {
                 Kind::Hard | Kind::Soft => true,
                 Kind::Emergency => emergency,
@@ -1344,11 +1398,11 @@ impl<'a> Prepared<'a> {
         if from >= self.text.len() {
             return None;
         }
-        let start = self.opps.partition_point(|o| o.offset <= from);
+        let start = self.measured.opps.partition_point(|o| o.offset <= from);
         let mut soft: Option<&Opportunity> = None;
         let mut emergency: Option<&Opportunity> = None;
         let mut chosen: Option<&Opportunity> = None;
-        for o in self.opps.get(start..).unwrap_or(&[]) {
+        for o in self.measured.opps.get(start..).unwrap_or(&[]) {
             let fits = self.line_width(from, o.offset, o.hyphen) <= available;
             match o.kind {
                 Kind::Hard => {
@@ -1423,8 +1477,12 @@ impl<'a> Prepared<'a> {
             // The shaped runs that this visual run overlaps, in the order they
             // are drawn: logical order for left to right, reversed for right to
             // left.
-            let first = self.runs.partition_point(|r| r.range.end <= vr.range.start);
+            let first = self
+                .measured
+                .runs
+                .partition_point(|r| r.range.end <= vr.range.start);
             let mut sources: Vec<&ShapedRun> = self
+                .measured
                 .runs
                 .iter()
                 .skip(first)
@@ -1437,6 +1495,7 @@ impl<'a> Prepared<'a> {
             for src in sources {
                 // (face, pen before the glyph, glyph); split by face below.
                 let mut placed: Vec<(FontId, Au, GlyphPos)> = Vec::new();
+                let mut items: Vec<Item> = Vec::new();
                 let mut picked: Vec<&Glyph> = src
                     .glyphs
                     .iter()
@@ -1445,6 +1504,8 @@ impl<'a> Prepared<'a> {
                 if src.rtl != rtl {
                     picked.reverse();
                 }
+                placed.reserve(picked.len());
+                content.slots.reserve(picked.len());
                 for g in picked {
                     // What this glyph carries with it, in logical order: the
                     // start edges of boxes opening in its cluster, the glyph,
@@ -1452,7 +1513,7 @@ impl<'a> Prepared<'a> {
                     // right-to-left run, where logical order runs leftward.
                     let lo = self.edges.partition_point(|x| x.offset < g.cluster);
                     let hi = self.edges.partition_point(|x| x.offset <= g.end);
-                    let mut items: Vec<Item> = Vec::new();
+                    items.clear();
                     for (i, x) in self.edges.iter().enumerate().take(hi).skip(lo) {
                         if x.open && x.offset < g.end {
                             items.push(Item::Edge(i));
@@ -1467,7 +1528,7 @@ impl<'a> Prepared<'a> {
                     if rtl {
                         items.reverse();
                     }
-                    for item in items {
+                    for item in items.drain(..) {
                         match item {
                             Item::Edge(i) => {
                                 let Some(x) = self.edges.get(i) else { continue };
@@ -1495,7 +1556,7 @@ impl<'a> Prepared<'a> {
                                     // drawn.
                                     if line.hyphen
                                         && g.cluster + SOFT_HYPHEN.len_utf8() == line.content_end
-                                        && let Some((hid, hadv)) = self.hyphen
+                                        && let Some((hid, hadv)) = self.measured.hyphen
                                     {
                                         // The hyphen glyph is the primary face's.
                                         placed.push((

@@ -1106,6 +1106,28 @@ impl ::std::default::Default for CheckVisibilityOptions {
     }
 }
 
+/// IDL dictionary `CSSStyleSheetInit`.
+/// Script-object conversion order: CSSStyleSheetInit.baseURL, CSSStyleSheetInit.disabled, CSSStyleSheetInit.media.
+#[allow(non_camel_case_types)]
+#[derive(Debug, Clone, PartialEq)]
+pub struct CSSStyleSheetInit {
+    /// `baseURL`
+    pub base_url: ::std::option::Option<DOMString>,
+    /// `media`
+    pub media: MediaListOrDomString,
+    /// `disabled`
+    pub disabled: bool,
+}
+impl ::std::default::Default for CSSStyleSheetInit {
+    fn default() -> Self {
+        CSSStyleSheetInit {
+            base_url: ::std::option::Option::None,
+            media: MediaListOrDomString::DomString(::std::string::String::from("")),
+            disabled: false,
+        }
+    }
+}
+
 /// IDL dictionary `EventInit`.
 /// Script-object conversion order: EventInit.bubbles, EventInit.cancelable, EventInit.composed.
 #[allow(non_camel_case_types)]
@@ -2120,6 +2142,232 @@ pub trait ScreenHost {
     fn pixel_depth(&mut self, this: rt::Handle<Screen>) -> rt::HostResult<u32>;
 }
 
+/// Interface `MediaList`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum MediaList {}
+impl MediaList {
+    pub const NAME: &'static str = "MediaList";
+}
+
+/// What the host implements for `MediaList`.
+#[allow(non_camel_case_types)]
+pub trait MediaListHost {
+    /// Getter for `mediaText`.
+    fn media_text(&mut self, this: rt::Handle<MediaList>) -> rt::HostResult<DOMString>;
+    /// Setter for `mediaText`.
+    fn set_media_text(&mut self, this: rt::Handle<MediaList>, value: DOMString) -> rt::HostResult<()>;
+    /// Getter for `length`.
+    fn length(&mut self, this: rt::Handle<MediaList>) -> rt::HostResult<u32>;
+    /// Special operation: getter.
+    fn item(&mut self, this: rt::Handle<MediaList>, index: u32) -> rt::HostResult<::std::option::Option<DOMString>>;
+    /// Operation.
+    fn append_medium(&mut self, this: rt::Handle<MediaList>, medium: DOMString) -> rt::HostResult<()>;
+    /// Operation.
+    fn delete_medium(&mut self, this: rt::Handle<MediaList>, medium: DOMString) -> rt::HostResult<()>;
+}
+
+/// Interface `StyleSheet`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum StyleSheet {}
+impl StyleSheet {
+    pub const NAME: &'static str = "StyleSheet";
+}
+
+/// What the host implements for `StyleSheet`.
+#[allow(non_camel_case_types)]
+pub trait StyleSheetHost {
+    /// Getter for `type`.
+    fn r#type(&mut self, this: rt::Handle<StyleSheet>) -> rt::HostResult<DOMString>;
+    /// Getter for `href`.
+    fn href(&mut self, this: rt::Handle<StyleSheet>) -> rt::HostResult<::std::option::Option<USVString>>;
+    /// Getter for `ownerNode`.
+    fn owner_node(&mut self, this: rt::Handle<StyleSheet>) -> rt::HostResult<::std::option::Option<rt::Handle<Element>>>;
+    /// Getter for `parentStyleSheet`.
+    fn parent_style_sheet(&mut self, this: rt::Handle<StyleSheet>) -> rt::HostResult<::std::option::Option<rt::Handle<CSSStyleSheet>>>;
+    /// Getter for `title`.
+    fn title(&mut self, this: rt::Handle<StyleSheet>) -> rt::HostResult<::std::option::Option<DOMString>>;
+    /// Getter for `media`. [SameObject]: return the same object each time
+    fn media(&mut self, this: rt::Handle<StyleSheet>) -> rt::HostResult<rt::Handle<MediaList>>;
+    /// Getter for `disabled`.
+    fn disabled(&mut self, this: rt::Handle<StyleSheet>) -> rt::HostResult<bool>;
+    /// Setter for `disabled`.
+    fn set_disabled(&mut self, this: rt::Handle<StyleSheet>, value: bool) -> rt::HostResult<()>;
+}
+
+/// Interface `CSSStyleSheet`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum CSSStyleSheet {}
+impl CSSStyleSheet {
+    pub const NAME: &'static str = "CSSStyleSheet";
+}
+impl rt::Upcast<StyleSheet> for CSSStyleSheet {}
+
+/// What the host implements for `CSSStyleSheet`.
+#[allow(non_camel_case_types)]
+pub trait CSSStyleSheetHost: StyleSheetHost {
+    /// Constructor.
+    fn construct(&mut self, options: CSSStyleSheetInit) -> rt::HostResult<rt::Handle<CSSStyleSheet>>;
+    /// Getter for `ownerRule`.
+    fn owner_rule(&mut self, this: rt::Handle<CSSStyleSheet>) -> rt::HostResult<::std::option::Option<rt::Handle<CSSRule>>>;
+    /// Getter for `cssRules`. [SameObject]: return the same object each time
+    fn css_rules(&mut self, this: rt::Handle<CSSStyleSheet>) -> rt::HostResult<rt::Handle<CSSRuleList>>;
+    /// Getter for `rules`. [SameObject]: return the same object each time
+    fn rules(&mut self, this: rt::Handle<CSSStyleSheet>) -> rt::HostResult<rt::Handle<CSSRuleList>>;
+    /// Operation.
+    fn insert_rule(&mut self, this: rt::Handle<CSSStyleSheet>, rule: DOMString, index: u32) -> rt::HostResult<u32>;
+    /// Operation.
+    fn delete_rule(&mut self, this: rt::Handle<CSSStyleSheet>, index: u32) -> rt::HostResult<()>;
+    /// Operation.
+    fn replace_sync(&mut self, this: rt::Handle<CSSStyleSheet>, text: USVString) -> rt::HostResult<()>;
+    /// Operation.
+    fn add_rule(&mut self, this: rt::Handle<CSSStyleSheet>, selector: DOMString, style: DOMString, index: ::std::option::Option<u32>) -> rt::HostResult<i32>;
+    /// Operation.
+    fn remove_rule(&mut self, this: rt::Handle<CSSStyleSheet>, index: u32) -> rt::HostResult<()>;
+}
+
+/// Interface `StyleSheetList`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum StyleSheetList {}
+impl StyleSheetList {
+    pub const NAME: &'static str = "StyleSheetList";
+}
+
+/// What the host implements for `StyleSheetList`.
+#[allow(non_camel_case_types)]
+pub trait StyleSheetListHost {
+    /// Getter for `length`.
+    fn length(&mut self, this: rt::Handle<StyleSheetList>) -> rt::HostResult<u32>;
+    /// Special operation: getter.
+    fn item(&mut self, this: rt::Handle<StyleSheetList>, index: u32) -> rt::HostResult<::std::option::Option<rt::Handle<CSSStyleSheet>>>;
+}
+
+/// Interface `CSSRuleList`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum CSSRuleList {}
+impl CSSRuleList {
+    pub const NAME: &'static str = "CSSRuleList";
+}
+
+/// What the host implements for `CSSRuleList`.
+#[allow(non_camel_case_types)]
+pub trait CSSRuleListHost {
+    /// Getter for `length`.
+    fn length(&mut self, this: rt::Handle<CSSRuleList>) -> rt::HostResult<u32>;
+    /// Special operation: getter.
+    fn item(&mut self, this: rt::Handle<CSSRuleList>, index: u32) -> rt::HostResult<::std::option::Option<rt::Handle<CSSRule>>>;
+}
+
+/// Interface `CSSRule`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum CSSRule {}
+impl CSSRule {
+    pub const NAME: &'static str = "CSSRule";
+    pub const STYLE_RULE: u16 = 1;
+    pub const CHARSET_RULE: u16 = 2;
+    pub const IMPORT_RULE: u16 = 3;
+    pub const MEDIA_RULE: u16 = 4;
+    pub const FONT_FACE_RULE: u16 = 5;
+    pub const PAGE_RULE: u16 = 6;
+    pub const MARGIN_RULE: u16 = 9;
+    pub const NAMESPACE_RULE: u16 = 10;
+    pub const KEYFRAMES_RULE: u16 = 7;
+    pub const KEYFRAME_RULE: u16 = 8;
+    pub const COUNTER_STYLE_RULE: u16 = 11;
+    pub const SUPPORTS_RULE: u16 = 12;
+}
+
+/// What the host implements for `CSSRule`.
+#[allow(non_camel_case_types)]
+pub trait CSSRuleHost {
+    /// Getter for `cssText`.
+    fn css_text(&mut self, this: rt::Handle<CSSRule>) -> rt::HostResult<DOMString>;
+    /// Setter for `cssText`.
+    fn set_css_text(&mut self, this: rt::Handle<CSSRule>, value: DOMString) -> rt::HostResult<()>;
+    /// Getter for `parentRule`.
+    fn parent_rule(&mut self, this: rt::Handle<CSSRule>) -> rt::HostResult<::std::option::Option<rt::Handle<CSSRule>>>;
+    /// Getter for `parentStyleSheet`.
+    fn parent_style_sheet(&mut self, this: rt::Handle<CSSRule>) -> rt::HostResult<::std::option::Option<rt::Handle<CSSStyleSheet>>>;
+    /// Getter for `type`.
+    fn r#type(&mut self, this: rt::Handle<CSSRule>) -> rt::HostResult<u16>;
+}
+
+/// Interface `CSSStyleRule`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum CSSStyleRule {}
+impl CSSStyleRule {
+    pub const NAME: &'static str = "CSSStyleRule";
+}
+impl rt::Upcast<CSSGroupingRule> for CSSStyleRule {}
+impl rt::Upcast<CSSRule> for CSSStyleRule {}
+
+/// What the host implements for `CSSStyleRule`.
+#[allow(non_camel_case_types)]
+pub trait CSSStyleRuleHost: CSSGroupingRuleHost {
+    /// Getter for `selectorText`.
+    fn selector_text(&mut self, this: rt::Handle<CSSStyleRule>) -> rt::HostResult<DOMString>;
+    /// Setter for `selectorText`.
+    fn set_selector_text(&mut self, this: rt::Handle<CSSStyleRule>, value: DOMString) -> rt::HostResult<()>;
+    /// Getter for `style`. [SameObject]: return the same object each time
+    fn style(&mut self, this: rt::Handle<CSSStyleRule>) -> rt::HostResult<rt::Handle<CSSStyleDeclaration>>;
+}
+
+/// Interface `CSSImportRule`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum CSSImportRule {}
+impl CSSImportRule {
+    pub const NAME: &'static str = "CSSImportRule";
+}
+impl rt::Upcast<CSSRule> for CSSImportRule {}
+
+/// What the host implements for `CSSImportRule`.
+#[allow(non_camel_case_types)]
+pub trait CSSImportRuleHost: CSSRuleHost {
+    /// Getter for `href`.
+    fn href(&mut self, this: rt::Handle<CSSImportRule>) -> rt::HostResult<USVString>;
+    /// Getter for `media`. [SameObject]: return the same object each time
+    fn media(&mut self, this: rt::Handle<CSSImportRule>) -> rt::HostResult<rt::Handle<MediaList>>;
+    /// Getter for `layerName`.
+    fn layer_name(&mut self, this: rt::Handle<CSSImportRule>) -> rt::HostResult<::std::option::Option<DOMString>>;
+    /// Getter for `supportsText`.
+    fn supports_text(&mut self, this: rt::Handle<CSSImportRule>) -> rt::HostResult<::std::option::Option<DOMString>>;
+}
+
+/// Interface `CSSGroupingRule`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum CSSGroupingRule {}
+impl CSSGroupingRule {
+    pub const NAME: &'static str = "CSSGroupingRule";
+}
+impl rt::Upcast<CSSRule> for CSSGroupingRule {}
+
+/// What the host implements for `CSSGroupingRule`.
+#[allow(non_camel_case_types)]
+pub trait CSSGroupingRuleHost: CSSRuleHost {
+    /// Getter for `cssRules`. [SameObject]: return the same object each time
+    fn css_rules(&mut self, this: rt::Handle<CSSGroupingRule>) -> rt::HostResult<rt::Handle<CSSRuleList>>;
+    /// Operation.
+    fn insert_rule(&mut self, this: rt::Handle<CSSGroupingRule>, rule: DOMString, index: u32) -> rt::HostResult<u32>;
+    /// Operation.
+    fn delete_rule(&mut self, this: rt::Handle<CSSGroupingRule>, index: u32) -> rt::HostResult<()>;
+}
+
+/// Interface `CSSNamespaceRule`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum CSSNamespaceRule {}
+impl CSSNamespaceRule {
+    pub const NAME: &'static str = "CSSNamespaceRule";
+}
+impl rt::Upcast<CSSRule> for CSSNamespaceRule {}
+
+/// What the host implements for `CSSNamespaceRule`.
+#[allow(non_camel_case_types)]
+pub trait CSSNamespaceRuleHost: CSSRuleHost {
+    /// Getter for `namespaceURI`.
+    fn namespace_uri(&mut self, this: rt::Handle<CSSNamespaceRule>) -> rt::HostResult<DOMString>;
+    /// Getter for `prefix`.
+    fn prefix(&mut self, this: rt::Handle<CSSNamespaceRule>) -> rt::HostResult<DOMString>;
+}
+
 /// Interface `CSSStyleDeclaration`, exposed in Window.
 #[allow(non_camel_case_types)]
 pub enum CSSStyleDeclaration {}
@@ -2552,6 +2800,8 @@ pub trait DocumentHost: NodeHost {
     fn hidden(&mut self, this: rt::Handle<Document>) -> rt::HostResult<bool>;
     /// Getter for `visibilityState`.
     fn visibility_state(&mut self, this: rt::Handle<Document>) -> rt::HostResult<DocumentVisibilityState>;
+    /// Getter for `styleSheets`. [SameObject]: return the same object each time
+    fn style_sheets(&mut self, this: rt::Handle<Document>) -> rt::HostResult<rt::Handle<StyleSheetList>>;
     /// Getter for `activeElement`.
     fn active_element(&mut self, this: rt::Handle<Document>) -> rt::HostResult<::std::option::Option<rt::Handle<Element>>>;
     /// Getter for `children`. [SameObject]: return the same object each time
@@ -2624,6 +2874,8 @@ pub trait DocumentHost: NodeHost {
     fn query_selector(&mut self, this: rt::Handle<Document>, selectors: DOMString) -> rt::HostResult<::std::option::Option<rt::Handle<Element>>>;
     /// Operation. [NewObject]: returns a fresh object.
     fn query_selector_all(&mut self, this: rt::Handle<Document>, selectors: DOMString) -> rt::HostResult<rt::Handle<NodeList>>;
+    /// Operation.
+    fn create_ns_resolver(&mut self, this: rt::Handle<Document>, node_resolver: rt::Handle<Node>) -> rt::HostResult<rt::Handle<Node>>;
 }
 
 /// Interface `XMLDocument`, exposed in Window.
@@ -2749,6 +3001,8 @@ pub trait ShadowRootHost: DocumentFragmentHost {
     fn inner_html(&mut self, this: rt::Handle<ShadowRoot>) -> rt::HostResult<DOMString>;
     /// Setter for `innerHTML`.
     fn set_inner_html(&mut self, this: rt::Handle<ShadowRoot>, value: DOMString) -> rt::HostResult<()>;
+    /// Getter for `styleSheets`. [SameObject]: return the same object each time
+    fn style_sheets(&mut self, this: rt::Handle<ShadowRoot>) -> rt::HostResult<rt::Handle<StyleSheetList>>;
     /// Getter for `activeElement`.
     fn active_element(&mut self, this: rt::Handle<ShadowRoot>) -> rt::HostResult<::std::option::Option<rt::Handle<Element>>>;
     /// Operation.
@@ -3088,6 +3342,8 @@ impl rt::Upcast<EventTarget> for ProcessingInstruction {}
 pub trait ProcessingInstructionHost: CharacterDataHost {
     /// Getter for `target`.
     fn target(&mut self, this: rt::Handle<ProcessingInstruction>) -> rt::HostResult<DOMString>;
+    /// Getter for `sheet`.
+    fn sheet(&mut self, this: rt::Handle<ProcessingInstruction>) -> rt::HostResult<::std::option::Option<rt::Handle<CSSStyleSheet>>>;
 }
 
 /// Interface `Comment`, exposed in Window.
@@ -3313,6 +3569,76 @@ pub trait DOMTokenListHost {
     fn supports(&mut self, this: rt::Handle<DOMTokenList>, token: DOMString) -> rt::HostResult<bool>;
     /// `iterable`: entry at `index`, `None` past the end.
     fn iterable_entry(&mut self, this: rt::Handle<DOMTokenList>, index: u32) -> rt::HostResult<::std::option::Option<DOMString>>;
+}
+
+/// Interface `XPathResult`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum XPathResult {}
+impl XPathResult {
+    pub const NAME: &'static str = "XPathResult";
+    pub const ANY_TYPE: u16 = 0;
+    pub const NUMBER_TYPE: u16 = 1;
+    pub const STRING_TYPE: u16 = 2;
+    pub const BOOLEAN_TYPE: u16 = 3;
+    pub const UNORDERED_NODE_ITERATOR_TYPE: u16 = 4;
+    pub const ORDERED_NODE_ITERATOR_TYPE: u16 = 5;
+    pub const UNORDERED_NODE_SNAPSHOT_TYPE: u16 = 6;
+    pub const ORDERED_NODE_SNAPSHOT_TYPE: u16 = 7;
+    pub const ANY_UNORDERED_NODE_TYPE: u16 = 8;
+    pub const FIRST_ORDERED_NODE_TYPE: u16 = 9;
+}
+
+/// What the host implements for `XPathResult`.
+#[allow(non_camel_case_types)]
+pub trait XPathResultHost {
+    /// Getter for `resultType`.
+    fn result_type(&mut self, this: rt::Handle<XPathResult>) -> rt::HostResult<u16>;
+    /// Getter for `numberValue`.
+    fn number_value(&mut self, this: rt::Handle<XPathResult>) -> rt::HostResult<f64>;
+    /// Getter for `stringValue`.
+    fn string_value(&mut self, this: rt::Handle<XPathResult>) -> rt::HostResult<DOMString>;
+    /// Getter for `booleanValue`.
+    fn boolean_value(&mut self, this: rt::Handle<XPathResult>) -> rt::HostResult<bool>;
+    /// Getter for `singleNodeValue`.
+    fn single_node_value(&mut self, this: rt::Handle<XPathResult>) -> rt::HostResult<::std::option::Option<rt::Handle<Node>>>;
+    /// Getter for `invalidIteratorState`.
+    fn invalid_iterator_state(&mut self, this: rt::Handle<XPathResult>) -> rt::HostResult<bool>;
+    /// Getter for `snapshotLength`.
+    fn snapshot_length(&mut self, this: rt::Handle<XPathResult>) -> rt::HostResult<u32>;
+    /// Operation.
+    fn iterate_next(&mut self, this: rt::Handle<XPathResult>) -> rt::HostResult<::std::option::Option<rt::Handle<Node>>>;
+    /// Operation.
+    fn snapshot_item(&mut self, this: rt::Handle<XPathResult>, index: u32) -> rt::HostResult<::std::option::Option<rt::Handle<Node>>>;
+}
+
+/// Interface `XPathExpression`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum XPathExpression {}
+impl XPathExpression {
+    pub const NAME: &'static str = "XPathExpression";
+}
+
+/// What the host implements for `XPathExpression`.
+#[allow(non_camel_case_types)]
+pub trait XPathExpressionHost {
+    /// Operation.
+    fn evaluate(&mut self, this: rt::Handle<XPathExpression>, context_node: rt::Handle<Node>, r#type: u16, result: ::std::option::Option<rt::Handle<XPathResult>>) -> rt::HostResult<rt::Handle<XPathResult>>;
+}
+
+/// Interface `XPathEvaluator`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum XPathEvaluator {}
+impl XPathEvaluator {
+    pub const NAME: &'static str = "XPathEvaluator";
+}
+
+/// What the host implements for `XPathEvaluator`.
+#[allow(non_camel_case_types)]
+pub trait XPathEvaluatorHost {
+    /// Constructor.
+    fn construct(&mut self) -> rt::HostResult<rt::Handle<XPathEvaluator>>;
+    /// Operation.
+    fn create_ns_resolver(&mut self, this: rt::Handle<XPathEvaluator>, node_resolver: rt::Handle<Node>) -> rt::HostResult<rt::Handle<Node>>;
 }
 
 /// Interface `TextDecoder`, exposed everywhere.
@@ -3765,8 +4091,9 @@ impl rt::Upcast<EventTarget> for HTMLLinkElement {}
 /// What the host implements for `HTMLLinkElement`.
 #[allow(non_camel_case_types)]
 pub trait HTMLLinkElementHost: HTMLElementHost {
+    /// Getter for `sheet`.
+    fn sheet(&mut self, this: rt::Handle<HTMLLinkElement>) -> rt::HostResult<::std::option::Option<rt::Handle<CSSStyleSheet>>>;
 }
-impl<T: HTMLElementHost> HTMLLinkElementHost for T {}
 
 /// Interface `HTMLMetaElement`, exposed in Window.
 #[allow(non_camel_case_types)]
@@ -3799,8 +4126,13 @@ impl rt::Upcast<EventTarget> for HTMLStyleElement {}
 /// What the host implements for `HTMLStyleElement`.
 #[allow(non_camel_case_types)]
 pub trait HTMLStyleElementHost: HTMLElementHost {
+    /// Getter for `disabled`.
+    fn disabled(&mut self, this: rt::Handle<HTMLStyleElement>) -> rt::HostResult<bool>;
+    /// Setter for `disabled`.
+    fn set_disabled(&mut self, this: rt::Handle<HTMLStyleElement>, value: bool) -> rt::HostResult<()>;
+    /// Getter for `sheet`.
+    fn sheet(&mut self, this: rt::Handle<HTMLStyleElement>) -> rt::HostResult<::std::option::Option<rt::Handle<CSSStyleSheet>>>;
 }
-impl<T: HTMLElementHost> HTMLStyleElementHost for T {}
 
 /// Interface `HTMLBodyElement`, exposed in Window.
 #[allow(non_camel_case_types)]
@@ -6031,6 +6363,180 @@ pub trait IdleDeadlineHost {
     fn time_remaining(&mut self, this: rt::Handle<IdleDeadline>) -> rt::HostResult<f64>;
 }
 
+/// Interface `CSSConditionRule`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum CSSConditionRule {}
+impl CSSConditionRule {
+    pub const NAME: &'static str = "CSSConditionRule";
+}
+impl rt::Upcast<CSSGroupingRule> for CSSConditionRule {}
+impl rt::Upcast<CSSRule> for CSSConditionRule {}
+
+/// What the host implements for `CSSConditionRule`.
+#[allow(non_camel_case_types)]
+pub trait CSSConditionRuleHost: CSSGroupingRuleHost {
+    /// Getter for `conditionText`.
+    fn condition_text(&mut self, this: rt::Handle<CSSConditionRule>) -> rt::HostResult<DOMString>;
+}
+
+/// Interface `CSSMediaRule`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum CSSMediaRule {}
+impl CSSMediaRule {
+    pub const NAME: &'static str = "CSSMediaRule";
+}
+impl rt::Upcast<CSSConditionRule> for CSSMediaRule {}
+impl rt::Upcast<CSSGroupingRule> for CSSMediaRule {}
+impl rt::Upcast<CSSRule> for CSSMediaRule {}
+
+/// What the host implements for `CSSMediaRule`.
+#[allow(non_camel_case_types)]
+pub trait CSSMediaRuleHost: CSSConditionRuleHost {
+    /// Getter for `media`. [SameObject]: return the same object each time
+    fn media(&mut self, this: rt::Handle<CSSMediaRule>) -> rt::HostResult<rt::Handle<MediaList>>;
+}
+
+/// Interface `CSSSupportsRule`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum CSSSupportsRule {}
+impl CSSSupportsRule {
+    pub const NAME: &'static str = "CSSSupportsRule";
+}
+impl rt::Upcast<CSSConditionRule> for CSSSupportsRule {}
+impl rt::Upcast<CSSGroupingRule> for CSSSupportsRule {}
+impl rt::Upcast<CSSRule> for CSSSupportsRule {}
+
+/// What the host implements for `CSSSupportsRule`.
+#[allow(non_camel_case_types)]
+pub trait CSSSupportsRuleHost: CSSConditionRuleHost {
+}
+impl<T: CSSConditionRuleHost> CSSSupportsRuleHost for T {}
+
+/// Interface `CSSContainerRule`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum CSSContainerRule {}
+impl CSSContainerRule {
+    pub const NAME: &'static str = "CSSContainerRule";
+}
+impl rt::Upcast<CSSConditionRule> for CSSContainerRule {}
+impl rt::Upcast<CSSGroupingRule> for CSSContainerRule {}
+impl rt::Upcast<CSSRule> for CSSContainerRule {}
+
+/// What the host implements for `CSSContainerRule`.
+#[allow(non_camel_case_types)]
+pub trait CSSContainerRuleHost: CSSConditionRuleHost {
+}
+impl<T: CSSConditionRuleHost> CSSContainerRuleHost for T {}
+
+/// Interface `CSSLayerBlockRule`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum CSSLayerBlockRule {}
+impl CSSLayerBlockRule {
+    pub const NAME: &'static str = "CSSLayerBlockRule";
+}
+impl rt::Upcast<CSSGroupingRule> for CSSLayerBlockRule {}
+impl rt::Upcast<CSSRule> for CSSLayerBlockRule {}
+
+/// What the host implements for `CSSLayerBlockRule`.
+#[allow(non_camel_case_types)]
+pub trait CSSLayerBlockRuleHost: CSSGroupingRuleHost {
+    /// Getter for `name`.
+    fn name(&mut self, this: rt::Handle<CSSLayerBlockRule>) -> rt::HostResult<DOMString>;
+}
+
+/// Interface `CSSStartingStyleRule`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum CSSStartingStyleRule {}
+impl CSSStartingStyleRule {
+    pub const NAME: &'static str = "CSSStartingStyleRule";
+}
+impl rt::Upcast<CSSGroupingRule> for CSSStartingStyleRule {}
+impl rt::Upcast<CSSRule> for CSSStartingStyleRule {}
+
+/// What the host implements for `CSSStartingStyleRule`.
+#[allow(non_camel_case_types)]
+pub trait CSSStartingStyleRuleHost: CSSGroupingRuleHost {
+}
+impl<T: CSSGroupingRuleHost> CSSStartingStyleRuleHost for T {}
+
+/// Interface `CSSFontFaceRule`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum CSSFontFaceRule {}
+impl CSSFontFaceRule {
+    pub const NAME: &'static str = "CSSFontFaceRule";
+}
+impl rt::Upcast<CSSRule> for CSSFontFaceRule {}
+
+/// What the host implements for `CSSFontFaceRule`.
+#[allow(non_camel_case_types)]
+pub trait CSSFontFaceRuleHost: CSSRuleHost {
+    /// Getter for `style`. [SameObject]: return the same object each time
+    fn style(&mut self, this: rt::Handle<CSSFontFaceRule>) -> rt::HostResult<rt::Handle<CSSStyleDeclaration>>;
+}
+
+/// Interface `CSSNestedDeclarations`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum CSSNestedDeclarations {}
+impl CSSNestedDeclarations {
+    pub const NAME: &'static str = "CSSNestedDeclarations";
+}
+impl rt::Upcast<CSSRule> for CSSNestedDeclarations {}
+
+/// What the host implements for `CSSNestedDeclarations`.
+#[allow(non_camel_case_types)]
+pub trait CSSNestedDeclarationsHost: CSSRuleHost {
+    /// Getter for `style`. [SameObject]: return the same object each time
+    fn style(&mut self, this: rt::Handle<CSSNestedDeclarations>) -> rt::HostResult<rt::Handle<CSSStyleDeclaration>>;
+}
+
+/// Interface `CSSKeyframesRule`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum CSSKeyframesRule {}
+impl CSSKeyframesRule {
+    pub const NAME: &'static str = "CSSKeyframesRule";
+}
+impl rt::Upcast<CSSRule> for CSSKeyframesRule {}
+
+/// What the host implements for `CSSKeyframesRule`.
+#[allow(non_camel_case_types)]
+pub trait CSSKeyframesRuleHost: CSSRuleHost {
+    /// Getter for `name`.
+    fn name(&mut self, this: rt::Handle<CSSKeyframesRule>) -> rt::HostResult<DOMString>;
+    /// Setter for `name`.
+    fn set_name(&mut self, this: rt::Handle<CSSKeyframesRule>, value: DOMString) -> rt::HostResult<()>;
+    /// Getter for `cssRules`. [SameObject]: return the same object each time
+    fn css_rules(&mut self, this: rt::Handle<CSSKeyframesRule>) -> rt::HostResult<rt::Handle<CSSRuleList>>;
+    /// Getter for `length`.
+    fn length(&mut self, this: rt::Handle<CSSKeyframesRule>) -> rt::HostResult<u32>;
+    /// Special operation: getter.
+    fn anonymous_getter(&mut self, this: rt::Handle<CSSKeyframesRule>, index: u32) -> rt::HostResult<::std::option::Option<rt::Handle<CSSRule>>>;
+    /// Operation.
+    fn append_rule(&mut self, this: rt::Handle<CSSKeyframesRule>, rule: DOMString) -> rt::HostResult<()>;
+    /// Operation.
+    fn delete_rule(&mut self, this: rt::Handle<CSSKeyframesRule>, select: DOMString) -> rt::HostResult<()>;
+    /// Operation.
+    fn find_rule(&mut self, this: rt::Handle<CSSKeyframesRule>, select: DOMString) -> rt::HostResult<::std::option::Option<rt::Handle<CSSRule>>>;
+}
+
+/// Interface `CSSKeyframeRule`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum CSSKeyframeRule {}
+impl CSSKeyframeRule {
+    pub const NAME: &'static str = "CSSKeyframeRule";
+}
+impl rt::Upcast<CSSRule> for CSSKeyframeRule {}
+
+/// What the host implements for `CSSKeyframeRule`.
+#[allow(non_camel_case_types)]
+pub trait CSSKeyframeRuleHost: CSSRuleHost {
+    /// Getter for `keyText`.
+    fn key_text(&mut self, this: rt::Handle<CSSKeyframeRule>) -> rt::HostResult<DOMString>;
+    /// Setter for `keyText`.
+    fn set_key_text(&mut self, this: rt::Handle<CSSKeyframeRule>, value: DOMString) -> rt::HostResult<()>;
+    /// Getter for `style`. [SameObject]: return the same object each time
+    fn style(&mut self, this: rt::Handle<CSSKeyframeRule>) -> rt::HostResult<rt::Handle<CSSStyleDeclaration>>;
+}
+
 /// Interface `PointerEvent`, exposed in Window.
 #[allow(non_camel_case_types)]
 pub enum PointerEvent {}
@@ -6510,6 +7016,14 @@ pub enum HTMLElementOrLong {
 pub enum HTMLOptionElementOrHTMLOptGroupElement {
     HTMLOptionElement(rt::Handle<HTMLOptionElement>),
     HTMLOptGroupElement(rt::Handle<HTMLOptGroupElement>),
+}
+
+/// Flattened IDL union.
+#[allow(non_camel_case_types)]
+#[derive(Debug, Clone, PartialEq)]
+pub enum MediaListOrDomString {
+    MediaList(rt::Handle<MediaList>),
+    DomString(DOMString),
 }
 
 /// Flattened IDL union.

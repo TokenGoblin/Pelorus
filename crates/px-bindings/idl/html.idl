@@ -122,6 +122,8 @@ interface mixin HTMLOrSVGOrMathMLElement {
   [CEReactions, Reflect] attribute boolean disabled;
 };
 
+HTMLLinkElement includes LinkStyle;
+
 [Exposed=Window] interface HTMLMetaElement : HTMLElement {
   [HTMLConstructor] constructor();
   [CEReactions, Reflect] attribute DOMString name;
@@ -132,8 +134,11 @@ interface mixin HTMLOrSVGOrMathMLElement {
 
 [Exposed=Window] interface HTMLStyleElement : HTMLElement {
   [HTMLConstructor] constructor();
+  attribute boolean disabled;
   [CEReactions, Reflect] attribute DOMString media;
 };
+
+HTMLStyleElement includes LinkStyle;
 
 [Exposed=Window] interface HTMLBodyElement : HTMLElement {
   [HTMLConstructor] constructor();

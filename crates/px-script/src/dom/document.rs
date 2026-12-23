@@ -366,6 +366,15 @@ impl host::DocumentHost for Page {
         self.only(this, Kind::Scripts)
     }
 
+    fn create_ns_resolver(&mut self, _: H<Document>, node: H<host::Node>) -> R<H<host::Node>> {
+        Ok(node)
+    }
+
+    fn style_sheets(&mut self, this: H<Document>) -> R<H<host::StyleSheetList>> {
+        let id = self.node(this)?;
+        Ok(self.sheets_in(id))
+    }
+
     fn current_script(&mut self, _: H<Document>) -> R<Option<H<host::HTMLScriptElement>>> {
         Ok(self.script.map(on))
     }

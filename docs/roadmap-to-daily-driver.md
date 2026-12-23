@@ -10,13 +10,14 @@ work between here and there. Sizes are relative (S, M, L, XL); there are no date
 `px-shell` is the program a person would run. It opens `http(s)` pages over
 HTTP/1.1 with real TLS checks, HSTS, CSP, CORS and mixed-content rules, and draws
 HTML and CSS: block, inline, flex, grid and table layout, web fonts, PNG,
-GIF, JPEG and SVG, in tabs with back, forward and reload. Forms can be filled in and
+GIF, JPEG, WebP and SVG, in tabs with back, forward and reload. Forms can be filled in and
 sent. Scripts run, change the page (ADR 059) and fetch data for it (ADR 060).
 
 In the shell today:
 
-- **Pages cannot build elements of their own:** there are no custom elements and no shadow
-  trees, so sites made of those stay empty.
+- **Every change styles, lays out and draws the whole page again** (step 13). What text
+  measures is remembered, so a page of ten thousand elements takes about a tenth of a second;
+  one that changes many times a second is still slow.
 - **Cookies and history are remembered only if that is turned on.** Bookmarks are kept
   when they are made.
 - **The network has the user's full rights.** Pages are read and drawn in sandboxed
@@ -54,10 +55,10 @@ owns the window and the user's files is the one thing not to do on the way.
 | # | Work | Size |
 |---|---|---|
 | 11 | The DOM for scripts: the binding host, events, change the page and lay it out again (done, ADR 059; what is left is in `docs/backlog.md`) | XL |
-| 12 | `window`, timers, `fetch`, storage, history, observers, the HTML element interfaces | XL |
+| 12 | `window`, timers, `fetch`, storage, history, observers, modules, custom elements, shadow trees, stylesheet objects, XPath, the HTML element interfaces (done, ADR 059 to 062; what is left is in `docs/backlog.md`) | XL |
 | 13 | Relayout of what changed instead of the whole page; script speed work in Boa | XL |
 | 14 | Frames, each other site in its own process | L |
-| 15 | WebP, then canvas; AVIF and video by decision | L |
+| 15 | WebP (done, ADR 063), then canvas; AVIF and video by decision | L |
 
 ### D. A product
 
@@ -69,8 +70,7 @@ owns the window and the user's files is the one thing not to do on the way.
 | 19 | Dark mode, animation, transforms, the long tail of CSS | L |
 | 20 | The forty sites, fixed one at a time; then the thirty days | XL |
 
-Of step 9 the network's own process is left. It comes after 11 and 12: script needs the
-page's process, which is there, and nothing in 11 or 12 is easier without it. What the
+Of step 9 the network's own process is left. What the
 network reads is parsed by safe code in the meantime.
 
 12, 13 and 20 are most of the project. Servo and Ladybird have had paid teams on

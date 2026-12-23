@@ -296,6 +296,16 @@ pub struct FetchedScript {
     pub body: Vec<u8>,
 }
 
+/// A stylesheet that passed the loader's checks.
+#[derive(Debug)]
+pub struct FetchedSheet {
+    /// Where it was in the end, which is what the addresses in it are relative to.
+    pub url: String,
+    /// It is of the document's own origin, so the scripts there may read it.
+    pub own: bool,
+    pub body: Vec<u8>,
+}
+
 /// A script that a page asks for, with what its element says about it.
 #[derive(Debug, Clone, Default)]
 pub struct ScriptAsk<'a> {
@@ -809,17 +819,21 @@ impl Loader<'_> {
 
     /// Fetch a stylesheet for the current document. `href` is resolved against
     /// the document's URL. The request carries the document's CSP and
-    /// referrer policy; the result is the body bytes (at most
-    /// [`MAX_STYLESHEET_BYTES`]). A `data:` sheet must say `text/css`, and so must one
+    /// referrer policy; the body has at most
+    /// [`MAX_STYLESHEET_BYTES`]. A `data:` sheet must say `text/css`, and so must one
     /// from another origin if it says anything: whoever reads the result may not be
     /// trusted with another site's page.
-    pub fn stylesheet(&self, href: &str) -> Result<Vec<u8>, LoadError> {
+    pub fn stylesheet(&self, href: &str) -> Result<FetchedSheet, LoadError> {
         if data_url::is_data_url(href) {
             let d = self.inline_resource(Destination::Style, href, MAX_STYLESHEET_BYTES)?;
             if d.essence != "text/css" {
                 return Err(LoadError::NoResponse);
             }
-            return Ok(d.body);
+            return Ok(FetchedSheet {
+                url: href.to_owned(),
+                own: true,
+                body: d.body,
+            });
         }
         let doc = self.document.as_ref().ok_or(LoadError::BadAddress)?;
         let target = resolve(&doc.url, href).ok_or(LoadError::BadAddress)?;
@@ -846,7 +860,11 @@ impl Loader<'_> {
         if body.len() > MAX_STYLESHEET_BYTES {
             return Err(LoadError::NoResponse);
         }
-        Ok(body.to_vec())
+        Ok(FetchedSheet {
+            url: resp.url.serialize(true),
+            own: same,
+            body: body.to_vec(),
+        })
     }
 
     /// Fetch a web font for the current document (`@font-face` `src: url()`).

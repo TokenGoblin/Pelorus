@@ -162,7 +162,7 @@ impl Destination {
             Destination::Navigation | Destination::Iframe | Destination::Prefetch => {
                 "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"
             }
-            Destination::Image => "image/png,image/svg+xml,image/*;q=0.8,*/*;q=0.5",
+            Destination::Image => "image/webp,image/png,image/svg+xml,image/*;q=0.8,*/*;q=0.5",
             Destination::Style => "text/css,*/*;q=0.1",
             _ => "*/*",
         }

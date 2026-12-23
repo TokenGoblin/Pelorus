@@ -497,6 +497,18 @@ pub fn layout_document_in(
     viewport_inline_size: Au,
     viewport_block_size: Option<Au>,
 ) -> Option<FragmentTree> {
+    let pass = crate::pass::Pass::begin();
+    let tree = lay_out(arena, root, viewport_inline_size, viewport_block_size);
+    drop(pass);
+    tree
+}
+
+fn lay_out(
+    arena: &Arena,
+    root: &px_css::view::StyleRoot,
+    viewport_inline_size: Au,
+    viewport_block_size: Option<Au>,
+) -> Option<FragmentTree> {
     let mut tree = FragmentTree::new();
 
     // The initial containing block. One fragment, viewport-wide, whose block size
@@ -1008,7 +1020,9 @@ pub fn layout_document_in(
                     };
                     let is_flex = flex_items.is_some();
                     let items = flex_items.unwrap_or_else(|| {
-                        anon_content.unwrap_or_else(|| partition_content(dom, arena, node))
+                        anon_content
+                            .or_else(|| crate::pass::content(node))
+                            .unwrap_or_else(|| partition_content(dom, arena, node))
                     });
                     // Only *in-flow* block-level content forces anonymous boxes
                     // (§9.2.1.1); a float is block-level and does not. Text in a
@@ -3124,7 +3138,8 @@ enum IntrinsicStep {
     /// Measure this box's own text and schedule its block-level children.
     Descend(NodeId),
     /// Every child has contributed; fold the frame of this node into its parent.
-    Combine(NodeId),
+    /// And whether that is all there is to its width, so that it can be kept.
+    Combine(NodeId, bool),
 }
 
 /// CSS 2.1 §10.3.5: shrink-to-fit.
@@ -3246,6 +3261,14 @@ fn intrinsic_walk(
                 } else {
                     None
                 };
+                // Asked for by every box around it that is as wide as its content.
+                let whole = own_contents.is_none()
+                    && !(node == root && ignore_root_width)
+                    && !crate::table::is_internal(&style);
+                if whole && let Some(known) = crate::pass::intrinsic(node) {
+                    contribute(&mut frames, &mut result, known);
+                    continue;
+                }
                 // A table (or the start of an anonymous one) measures itself.
                 if own_contents.is_none()
                     && (crate::table::is_table(&style)
@@ -3358,7 +3381,7 @@ fn intrinsic_walk(
                         atoms: std::collections::BTreeMap::new(),
                         runs: Vec::new(),
                     });
-                    stack.push(IntrinsicStep::Combine(node));
+                    stack.push(IntrinsicStep::Combine(node, whole));
                     for child in order.into_iter().rev() {
                         stack.push(IntrinsicStep::Descend(child));
                     }
@@ -3377,8 +3400,9 @@ fn intrinsic_walk(
                     atoms: std::collections::BTreeMap::new(),
                     runs: Vec::new(),
                 };
-                let items = own_contents.unwrap_or_else(|| partition_content(dom, arena, node));
-                for item in items {
+                let own = own_contents.is_some();
+                let mut items = own_contents.unwrap_or_else(|| partition_content(dom, arena, node));
+                for item in &mut items {
                     match item {
                         // A float contributes to its container's preferred
                         // *minimum* width -- content cannot be narrower than a
@@ -3388,9 +3412,9 @@ fn intrinsic_walk(
                         // overstates the preferred width of a container whose only
                         // wide thing is a float.
                         Content::Block(child) | Content::Float(child) => {
-                            frame.waiting.push_back((child, false));
+                            frame.waiting.push_back((*child, false));
                         }
-                        Content::InlineBlock(child) => frame.waiting.push_back((child, true)),
+                        Content::InlineBlock(child) => frame.waiting.push_back((*child, true)),
                         // An absolutely positioned box is out of flow and
                         // contributes nothing to its container's intrinsic sizes
                         // (§10.3.7 is solved against the containing block, not
@@ -3398,21 +3422,27 @@ fn intrinsic_walk(
                         Content::Absolute(_) => {}
                         Content::InlineRun(run) if run.atomics.is_empty() => {
                             let (min, max) =
-                                crate::inline::run_intrinsic(&run, text_style, &|_| Au(0));
+                                crate::inline::run_intrinsic(run, text_style, &|_| Au(0));
                             frame.add(min, max);
                         }
-                        Content::InlineRun(run) => frame.runs.push((run, text_style)),
+                        Content::InlineRun(run) => {
+                            frame.runs.push((std::mem::take(run), text_style));
+                        }
                     }
                 }
+                // It is about to be laid out, from the same content.
+                if !own && frame.runs.is_empty() {
+                    crate::pass::keep_content(node, items);
+                }
 
-                stack.push(IntrinsicStep::Combine(node));
+                stack.push(IntrinsicStep::Combine(node, whole));
                 for (child, _) in frame.waiting.iter().rev() {
                     stack.push(IntrinsicStep::Descend(*child));
                 }
                 frames.push(frame);
             }
 
-            IntrinsicStep::Combine(node) => {
+            IntrinsicStep::Combine(node, whole) => {
                 let Some(mut frame) = frames.pop() else {
                     continue;
                 };
@@ -3451,6 +3481,9 @@ fn intrinsic_walk(
                     min: frame.min + frame.surround,
                     max: frame.max + frame.surround,
                 };
+                if whole {
+                    crate::pass::keep_intrinsic(node, value);
+                }
                 contribute(&mut frames, &mut result, value);
             }
         }

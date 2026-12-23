@@ -905,3 +905,105 @@ fn a_component_works_from_the_inside() {
         "it passes the keyboard on"
     );
 }
+
+/// A page that says what `js` comes to, with a stylesheet of its own and one from elsewhere.
+#[cfg(test)]
+fn styled(js: &str) -> String {
+    let page = format!(
+        "<!doctype html><title></title><link rel=stylesheet href=/away.css title=main>\
+         <link rel=stylesheet href=/gone.css><style id=s media=screen>\
+         p, .a {{ color: rgb(1, 2, 3); top: 0 }} @media (min-width: 1px) {{ p {{ left: 1px }} }}</style>\
+         <p id=p class=a>text</p><div id=h></div><script>\
+         let color = e => getComputedStyle(e).color;\
+         addEventListener('load', () => {{ let out; try {{ out = (() => {{ {js} }})() }} catch (e) {{ out = e.name + ' ' + e.message }}\
+         document.title = [].concat(out).join('|') }})</script>"
+    );
+    let routes: &'static [Route] = Box::leak(Box::new([
+        ("/", "", &*Box::leak(page.into_boxed_str())),
+        (
+            "/away.css",
+            "Content-Type: text/css\r\n",
+            "b { width: 5px }",
+        ),
+    ]));
+    open(routes, "/").title()
+}
+
+#[test]
+fn a_page_reads_its_stylesheets() {
+    assert_eq!(
+        styled(
+            "let [a, b] = document.styleSheets, r = s.sheet.cssRules; \
+             return [document.styleSheets.length, a.href, a.title, a.cssRules[0].cssText, a.ownerNode.localName, b === s.sheet, b.href, b.media.mediaText, b.type]"
+        ),
+        "2|http://site.test/away.css|main|b { width: 5px; }|link|true||screen|text/css"
+    );
+    assert_eq!(
+        styled(
+            "let r = s.sheet.cssRules, [a, m] = r; \
+             return [r.length, a.selectorText, a.style.color, a.style.length, a.style[1], a.type, a instanceof CSSStyleRule, a.parentStyleSheet === s.sheet, \
+               m.conditionText, m.media[0], m.cssRules[0].parentRule === m, m.cssText.replace(/\\s+/g, ' '), r[0] === a, r[2], a.style === a.style]"
+        ),
+        "2|p, .a|rgb(1, 2, 3)|2|top|1|true|true|(min-width: 1px)|(min-width: 1px)|true|@media (min-width: 1px) { p { left: 1px; } }|true||true"
+    );
+}
+
+#[test]
+fn a_page_changes_its_stylesheets() {
+    assert_eq!(
+        styled(
+            "let e = s, out = [color(p)], t = s.sheet; t.insertRule('.a { color: rgb(9, 9, 9) }', t.cssRules.length); out.push(color(p), t.cssRules.length); \
+             t.cssRules[2].style.color = 'rgb(8, 8, 8)'; out.push(color(p)); t.cssRules[2].selectorText = 'i'; out.push(color(p)); \
+             t.cssRules[1].insertRule('.a { color: rgb(7, 7, 7) }'); out.push(color(p)); \
+             t.deleteRule(1); out.push(color(p), t.cssRules.length); t.disabled = true; out.push(color(p)); t.disabled = false; \
+             t.media.mediaText = 'print'; out.push(color(p), s.media); t.media.mediaText = ''; out.push(color(p)); \
+             s.textContent = 'p { color: rgb(6, 6, 6) }'; out.push(color(p), s.sheet === t, s.sheet.cssRules.length, t.ownerNode); \
+             e.remove(); out.push(color(p), e.sheet); return out"
+        ),
+        "rgb(1, 2, 3)|rgb(9, 9, 9)|3|rgb(8, 8, 8)|rgb(1, 2, 3)|rgb(7, 7, 7)|rgb(1, 2, 3)|2|rgb(27, 27, 31)|\
+         rgb(27, 27, 31)|screen|rgb(1, 2, 3)|rgb(6, 6, 6)|false|1||rgb(27, 27, 31)|"
+    );
+    let fails = |js: &str| styled(js).split(' ').next().unwrap().to_owned();
+    assert_eq!(fails("s.sheet.insertRule('nonsense')"), "SyntaxError");
+    assert_eq!(fails("s.sheet.insertRule('a {} b {}')"), "SyntaxError");
+    assert_eq!(fails("s.sheet.insertRule('a {}', 3)"), "IndexSizeError");
+    assert_eq!(
+        fails("s.sheet.insertRule('@import \"x\"', 2)"),
+        "HierarchyRequestError"
+    );
+    assert_eq!(fails("s.sheet.deleteRule(2)"), "IndexSizeError");
+}
+
+#[test]
+fn a_page_makes_stylesheets_and_shares_them() {
+    assert_eq!(
+        styled(
+            "let a = new CSSStyleSheet, b = new CSSStyleSheet({media: 'screen'}), out = []; \
+             a.replaceSync('.a { color: rgb(5, 5, 5) } .in { color: rgb(4, 4, 4) }'); document.adoptedStyleSheets = [a]; out.push(color(p)); \
+             b.insertRule('.a { color: rgb(3, 3, 3) }'); document.adoptedStyleSheets.push(b); out.push(color(p), document.adoptedStyleSheets.length); \
+             b.cssRules[0].style.color = 'rgb(2, 2, 2)'; out.push(color(p)); \
+             let r = h.attachShadow({mode: 'open'}); r.innerHTML = '<i class=in></i>'; r.adoptedStyleSheets = document.adoptedStyleSheets; \
+             out.push(color(r.firstChild), r.adoptedStyleSheets[0] === a, r.styleSheets.length); \
+             document.adoptedStyleSheets = document.adoptedStyleSheets.filter(x => x !== b); out.push(color(p)); \
+             document.adoptedStyleSheets.length = 0; out.push(color(p), color(r.firstChild)); \
+             a.replaceSync('.in { color: red }'); out.push(color(r.firstChild)); \
+             for (let bad of [s.sheet, {}]) try { document.adoptedStyleSheets.push(bad) } catch (e) { out.push(e.name) } \
+             out.push(document.adoptedStyleSheets.length); try { s.sheet.replaceSync('') } catch (e) { out.push(e.name) } return out"
+        ),
+        "rgb(5, 5, 5)|rgb(3, 3, 3)|2|rgb(2, 2, 2)|rgb(4, 4, 4)|true|0|rgb(5, 5, 5)|rgb(1, 2, 3)|rgb(4, 4, 4)|\
+         rgb(255, 0, 0)|NotAllowedError|TypeError|0|NotAllowedError"
+    );
+}
+
+#[test]
+fn keyframes_and_fonts_are_rules_too() {
+    assert_eq!(
+        styled(
+            "let t = new CSSStyleSheet; t.replaceSync('@keyframes k { from { top: 0 } to { top: 1px } } @font-face { font-family: F; src: url(f.woff) } @layer a { b { top: 0 } } c { &:hover { top: 0 } }'); \
+             let [k, f, l, c] = t.cssRules; k.appendRule('50% { top: 5px }'); k.deleteRule('from'); k.name = 'n'; k.findRule('to').style.top = '2px'; \
+             c.insertRule('d { left: 0 }'); \
+             return [k.length, k[0].keyText, k.cssText.replace(/\\s+/g, ' '), f.style.fontFamily, f.style.getPropertyValue('src'), l.name, c.cssRules[1].selectorText, c.cssText.replace(/\\s+/g, ' ')]"
+        ),
+        "2|100%|@keyframes n { 100% { top: 2px; } 50% { top: 5px; } }|F|url(\"f.woff\")|a|&:hover|c { & d { left: 0px; } &:hover { top: 0px; } }"
+    );
+}

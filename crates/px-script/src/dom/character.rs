@@ -178,8 +178,8 @@ impl host::CommentHost for Page {
     }
 }
 
-impl host::ProcessingInstructionHost for Page {
-    fn target(&mut self, this: H<host::ProcessingInstruction>) -> R<String> {
+impl Page {
+    pub(super) fn target_of_instruction(&self, this: H<host::ProcessingInstruction>) -> R<String> {
         let id = self.node(this)?;
         self.look(id, |n| match n.data() {
             NodeData::ProcessingInstruction { target, .. } => target.to_string(),

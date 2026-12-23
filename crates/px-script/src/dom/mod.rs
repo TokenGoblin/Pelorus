@@ -43,6 +43,7 @@ mod ports;
 mod range;
 mod scripts;
 mod shadow;
+mod sheets;
 mod sight;
 mod storage;
 mod style;
@@ -51,6 +52,7 @@ mod url;
 mod walk;
 mod window;
 mod xhr;
+mod xpath;
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -74,6 +76,7 @@ pub(crate) use modules::{Loader, Modules};
 pub(crate) use observe::notify;
 pub(crate) use scripts::close;
 pub use scripts::{ScriptKind, Target, kind_of_script};
+pub use sheets::{Edit, SheetOf, SheetText};
 pub use storage::Stores;
 
 /// What a member answers.
@@ -311,6 +314,19 @@ pub trait Outside {
         important: bool,
     ) -> Option<String>;
     fn style_without(&mut self, text: &str, property: &str) -> String;
+    /// The declarations of a rule that has no properties, like `@font-face`.
+    fn descriptors(&mut self, text: &str) -> Vec<(String, String, bool)>;
+    /// The rules in a text whose addresses are relative to `base`.
+    fn rules(&mut self, css: &str, base: &str) -> Vec<px_dom::rule::Rule>;
+    /// The queries of a list, as they are written out.
+    fn media_queries(&mut self, text: &str) -> Vec<String>;
+    /// The sheet of an element that has one, once it is there.
+    fn sheet(&mut self, node: NodeId) -> Option<SheetText>;
+    /// The elements in the tree with this root that have one.
+    fn sheets_in(&mut self, root: NodeId) -> Vec<NodeId>;
+    fn edit_sheet(&mut self, of: SheetOf, edit: Edit);
+    /// The sheets that script made and put after those of the tree with this root.
+    fn adopt(&mut self, root: NodeId, sheets: Vec<u32>);
     /// The names of all properties.
     fn properties(&mut self) -> Vec<String>;
     /// The computed value of a property.
@@ -509,6 +525,7 @@ pub(crate) struct Page {
     pub messages: std::collections::VecDeque<ports::Message>,
     pub sights: sight::Sights,
     pub custom: custom::Registry,
+    pub sheets: sheets::Sheets,
     /// What waits for the page to have nothing better to do.
     pub idle: Vec<(u32, u64)>,
     /// What controls hold that nothing outside knows of, because they are not in the page.
@@ -584,6 +601,7 @@ impl Page {
             messages: std::collections::VecDeque::new(),
             sights: sight::Sights::default(),
             custom: custom::Registry::default(),
+            sheets: sheets::Sheets::default(),
             idle: Vec::new(),
             loose: HashMap::new(),
             ids: None,
@@ -714,6 +732,11 @@ macro_rules! read_body {
     };
 }
 
+fn root_of<T>(ctx: &mut Context, page: &Rc<RefCell<Page>>, this: H<T>) -> JsResult<NodeId> {
+    let root = page.borrow().node(this);
+    root.map_err(|e| boa::host_error(ctx, e))
+}
+
 impl ScriptHost for Page {
     fn dynamic_interface(
         &mut self,
@@ -724,7 +747,10 @@ impl ScriptHost for Page {
         let generation = NonZeroU32::new(generation)?;
         match Kind::of(index)? {
             Kind::Node => self.interface_of(node_id(index, generation)?),
-            Kind::Thing => self.things.get((index, generation))?.interface(),
+            Kind::Thing => match self.things.get((index, generation))? {
+                Thing::Css(part) => self.interface_of_part(*part),
+                thing => thing.interface(),
+            },
             Kind::Window => Some("Window"),
             Kind::Elements if interface == "HTMLCollection" => Some("HTMLFormControlsCollection"),
             Kind::Options if interface == "HTMLCollection" => Some("HTMLOptionsCollection"),
@@ -773,6 +799,7 @@ impl ScriptHost for Page {
                 self.things.remove(x.upload);
             }
             Some(Thing::Reader(_)) => self.events.forget((index, g)),
+            Some(Thing::Css(part)) => self.let_go_of_part(part),
             _ => {}
         }
     }
@@ -784,6 +811,7 @@ impl ScriptHost for Page {
         self.messages.iter().for_each(|m| m.held(held));
         self.idle.iter().for_each(|(_, id)| held(*id));
         self.custom.held(held);
+        self.sheets.held(held);
         things::value_held(&self.history_state, held);
         self.states.iter().for_each(|s| things::value_held(s, held));
         self.fetches.values().for_each(|f| f.held(held));
@@ -1205,6 +1233,99 @@ impl ScriptHost for Page {
         options: JsValue,
     ) -> JsResult<()> {
         custom::define(ctx, page, name, &constructor, &options)
+    }
+
+    fn cssstylesheet_replace(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::CSSStyleSheet>,
+        text: String,
+    ) -> JsResult<JsValue> {
+        sheets::replace(ctx, page, this, text)
+    }
+
+    fn document_get_adoptedstylesheets(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::Document>,
+    ) -> JsResult<JsValue> {
+        let root = root_of(ctx, page, this)?;
+        sheets::adopted(ctx, page, root)
+    }
+
+    fn document_set_adoptedstylesheets(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::Document>,
+        value: JsValue,
+    ) -> JsResult<()> {
+        let root = root_of(ctx, page, this)?;
+        sheets::set_adopted(ctx, page, root, &value)
+    }
+
+    fn shadowroot_get_adoptedstylesheets(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::ShadowRoot>,
+    ) -> JsResult<JsValue> {
+        let root = root_of(ctx, page, this)?;
+        sheets::adopted(ctx, page, root)
+    }
+
+    fn shadowroot_set_adoptedstylesheets(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::ShadowRoot>,
+        value: JsValue,
+    ) -> JsResult<()> {
+        let root = root_of(ctx, page, this)?;
+        sheets::set_adopted(ctx, page, root, &value)
+    }
+
+    fn xpathevaluator_createexpression(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        _: H<host::XPathEvaluator>,
+        expression: String,
+        resolver: JsValue,
+    ) -> JsResult<H<host::XPathExpression>> {
+        xpath::create(ctx, page, &expression, &resolver)
+    }
+
+    fn xpathevaluator_evaluate(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        _: H<host::XPathEvaluator>,
+        expression: String,
+        node: H<host::Node>,
+        resolver: JsValue,
+        kind: u16,
+        _: JsValue,
+    ) -> JsResult<H<host::XPathResult>> {
+        xpath::evaluate(ctx, page, &expression, (node, kind), &resolver)
+    }
+
+    fn document_createexpression(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        _: H<host::Document>,
+        expression: String,
+        resolver: JsValue,
+    ) -> JsResult<H<host::XPathExpression>> {
+        xpath::create(ctx, page, &expression, &resolver)
+    }
+
+    fn document_evaluate(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        _: H<host::Document>,
+        expression: String,
+        node: H<host::Node>,
+        resolver: JsValue,
+        kind: u16,
+        _: JsValue,
+    ) -> JsResult<H<host::XPathResult>> {
+        xpath::evaluate(ctx, page, &expression, (node, kind), &resolver)
     }
 
     fn customelementregistry_get(

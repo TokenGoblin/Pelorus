@@ -33,6 +33,7 @@ use crate::boxes::Kept;
 use crate::forms::Filling;
 use crate::marks::Marks;
 use crate::policy::Rules;
+use crate::sheets::Sheets;
 use px_paint::fonts::LayoutFonts;
 use px_websec::reference::{drive_path, file_url, percent_decode};
 
@@ -46,6 +47,7 @@ pub struct Document {
     pub owners: Vec<(px_dom::NodeId, px_dom::NodeId)>,
     /// Its scripts run, so what a `<noscript>` holds is text, and is not shown.
     pub scripting: bool,
+    pub(crate) sheets: Sheets,
 }
 
 impl Document {
@@ -58,6 +60,7 @@ impl Document {
             arena: Rc::new(RefCell::new(dom.arena)),
             owners: dom.form_owners,
             scripting,
+            sheets: Sheets::default(),
         })
     }
 
@@ -179,7 +182,7 @@ pub struct Use {
     pub asked: bool,
 }
 
-fn attr<'a>(node: &'a px_dom::Node, local: &str) -> Option<&'a str> {
+pub(crate) fn attr<'a>(node: &'a px_dom::Node, local: &str) -> Option<&'a str> {
     node.attrs()?
         .iter()
         .find(|a| &*a.name.local == local)
@@ -198,6 +201,9 @@ pub struct Resources {
     pub file: Option<PathBuf>,
     pub base: Option<String>,
     pub fetched: HashMap<String, String>,
+    /// Where each of those was in the end, and whether it is of the page's own origin, so
+    /// that its scripts may read it. None is known of a file.
+    pub came_from: HashMap<String, (String, bool)>,
     pub rules: Rules,
     /// Decoded pictures by key (see [`Resources::key`]): what the image loader
     /// fetched and `px-image` decoded. A picture that failed is simply absent.
@@ -264,9 +270,14 @@ impl Resources {
 
     /// The text of the stylesheet that goes by `key`, and what its own references are
     /// relative to.
-    fn sheet(&self, key: &str) -> Option<(String, String)> {
+    pub(crate) fn sheet(&self, key: &str) -> Option<(String, String)> {
         let css = self.fetched.get(key)?.clone();
         Some((css, self.base_of_sheet(key)))
+    }
+
+    /// Whether the scripts of the page may read the stylesheet that goes by `key`.
+    pub(crate) fn is_own(&self, key: &str) -> bool {
+        self.came_from.get(key).is_some_and(|c| c.1)
     }
 
     /// The text of a stylesheet that another one imports from this address.
@@ -276,6 +287,9 @@ impl Resources {
 
     /// What references in the stylesheet that goes by `key` are relative to.
     pub(crate) fn base_of_sheet(&self, key: &str) -> String {
+        if let Some((at, _)) = self.came_from.get(key) {
+            return at.clone();
+        }
         if self.base.is_some() || px_websec::data_url::is_data_url(key) {
             key.to_string()
         } else {
@@ -301,7 +315,11 @@ impl Resources {
 }
 
 /// Whether an element is an inline stylesheet that applies, and its text.
-fn inline_style(res: &Resources, arena: &px_dom::Arena, id: px_dom::NodeId) -> Option<String> {
+pub(crate) fn inline_style(
+    res: &Resources,
+    arena: &px_dom::Arena,
+    id: px_dom::NodeId,
+) -> Option<String> {
     let node = arena.get(id)?;
     let text = px_layout::inline::collect_text(arena, id);
     res.rules
@@ -328,12 +346,16 @@ pub(crate) fn stylesheet_href(node: &px_dom::Node) -> Option<&str> {
 
 /// The stylesheets of a document: the `href`s of those it links to and the texts of those
 /// it holds that apply, in order.
-pub(crate) fn sheets_of(res: &Resources, arena: &px_dom::Arena) -> (Vec<String>, Vec<String>) {
+pub(crate) fn sheets_of(res: &Resources, doc: &Document) -> (Vec<String>, Vec<String>) {
+    let arena = &*doc.arena.borrow();
     let (mut links, mut styles) = (Vec::new(), Vec::new());
     for id in arena.with_shadows(arena.document()) {
         let Some(node) = arena.get(id) else { continue };
         match node.element_name().map(|n| n.local.as_ref()) {
-            Some("style") => styles.extend(inline_style(res, arena, id)),
+            Some("style") => {
+                let sheet = doc.sheets.of_element(res, arena, id);
+                styles.extend(sheet.map(|s| s.css));
+            }
             Some("link") => links.extend(stylesheet_href(node).map(str::to_string)),
             _ => {}
         }
@@ -362,38 +384,6 @@ fn add_sheets(engine: &mut StyleEngine, res: &Resources, all: &[Sheet]) {
             res.imported(u)
         });
     }
-}
-
-/// The stylesheets of the document, or of the shadow tree with this root.
-fn stylesheets(res: &Resources, arena: &px_dom::Arena, root: px_dom::NodeId) -> Vec<Sheet> {
-    let mut out = Vec::new();
-    for id in arena.descendants(root) {
-        let Some(node) = arena.get(id) else { continue };
-        let Some(name) = node.element_name() else {
-            continue;
-        };
-        match name.local.as_ref() {
-            "style" => out.extend(inline_style(res, arena, id).map(|css| Sheet {
-                css,
-                url: res.sheet_base(),
-                media: attr(node, "media").unwrap_or("").to_string(),
-            })),
-            "link" => {
-                let Some(href) = stylesheet_href(node) else {
-                    continue;
-                };
-                let css = res.sheet_key(href).and_then(|k| res.sheet(&k));
-                let media = attr(node, "media").unwrap_or("");
-                out.extend(css.map(|(css, url)| Sheet {
-                    css,
-                    url,
-                    media: media.to_string(),
-                }));
-            }
-            _ => {}
-        }
-    }
-    out
 }
 
 /// A number for the stylesheets of a document, the same as long as they are.
@@ -432,6 +422,7 @@ impl Engine {
         (width, height, zoom, doc.scripting).hash(&mut h);
         core::mem::discriminant(&doc.quirks).hash(&mut h);
         number_of_sheets(res, arena, &mut h);
+        doc.sheets.version.hash(&mut h);
         let of = h.finish();
         if let Some(had) = had.filter(|e| e.of == of) {
             had.style.tidy();
@@ -445,7 +436,7 @@ impl Engine {
             let sheet = format!(":root {{ zoom: {zoom}% }}");
             style.add_user_agent_stylesheet(&sheet, "about:zoom");
         }
-        let all = stylesheets(res, arena, arena.document());
+        let all = doc.sheets.all(res, arena, arena.document());
         add_sheets(&mut style, res, &all);
         let reacts = reacts(res, &all);
         Engine {
@@ -460,7 +451,9 @@ impl Engine {
     fn shadows(&mut self, doc: &Document, res: &Resources, flat: px_dom::Flat) -> Shadows {
         let arena = &*doc.arena.borrow();
         let roots = flat.hosts.keys();
-        let all: Vec<_> = roots.map(|r| (*r, stylesheets(res, arena, *r))).collect();
+        let all: Vec<_> = roots
+            .map(|r| (*r, doc.sheets.all(res, arena, *r)))
+            .collect();
         self.reacts_inside = all.iter().any(|(_, s)| reacts(res, s));
         self.style.style_shadows(flat, all, &|u| res.imported(u))
     }
@@ -674,7 +667,7 @@ fn layout_inner(
         mut sizes,
         ratio_only,
         wants,
-    } = image_tables(&arena, &style_root, page, width * 100 / zoom);
+    } = image_tables(&arena, &style_root, (page, &doc.sheets), width * 100 / zoom);
     images.zoom = zoom;
     if zoom != 100 {
         for s in sizes.values_mut() {
@@ -807,7 +800,12 @@ struct Pictures {
     wants: Vec<String>,
 }
 
-fn image_tables(arena: &px_dom::Arena, root: &StyleRoot, res: &Resources, width: u32) -> Pictures {
+fn image_tables(
+    arena: &px_dom::Arena,
+    root: &StyleRoot,
+    (res, sheets): (&Resources, &Sheets),
+    width: u32,
+) -> Pictures {
     let mut wants = Vec::new();
     let mut set = px_paint::ImageSet::default();
     let mut sizes = BTreeMap::new();
@@ -821,7 +819,8 @@ fn image_tables(arena: &px_dom::Arena, root: &StyleRoot, res: &Resources, width:
             .is_some_and(|q| &*q.local == "svg")
     });
     let page_css = if has_svg {
-        stylesheets(res, arena, arena.document())
+        sheets
+            .all(res, arena, arena.document())
             .into_iter()
             .map(|sheet| sheet.css)
             .collect::<Vec<_>>()

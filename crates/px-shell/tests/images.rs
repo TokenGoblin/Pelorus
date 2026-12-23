@@ -303,7 +303,7 @@ mod web {
         let page_html = "<!doctype html><body style='margin:0'>\
             <img src=fallback.png srcset='small.png 400w, big.png 2000w' sizes='100vw' \
                  style='display:block;width:8px;image-rendering:pixelated'>\
-            <picture><source srcset='nope.webp' type='image/webp'>\
+            <picture><source srcset='nope.avif' type='image/avif'>\
                      <source srcset='pic.png' media='(min-width: 100px)'>\
                      <img src=pfallback.png alt=x style='display:block'></picture>\
             <img src=bad.png alt='broken' style='display:block'>\

@@ -1,0 +1,27 @@
+WebP fixtures: how they were made
+=================================
+
+Generated once, locally, on 2026-12-23. The generators are throwaway scripts and are
+NOT committed (the repository is 100% Rust, ADR 032); this note records what they did.
+
+lossy_*, alpha_* and lossless_* but the palettes: libwebp's encoder, as built to wasm in
+the npm package @jsquash/webp 1.5.0, which takes every setting of WebPConfig. The picture
+is waves of red and blue with steps of green and a noisy quarter; those named alpha also
+have a pattern of how much is seen. Each is named for the setting it is there for:
+  lossy_normal_filter, _simple_filter, _no_filter, _sharp_filter, _sharp3_filter
+                       filter_type 1 and 0, strength 0, sharpness 7 and 3
+  lossy_two_parts, _eight_parts     partitions 1 and 3
+  lossy_one_segment, _four_segments segments 1 and 4
+  lossy_best, _worst, _fast         quality 100 and 0, method 0
+  lossy_16x16, _17x1, _1x17, _2x3, _1x1   sizes at the edges of a block and below
+  alpha_raw, _none, _best, _quantized     alpha stored, and coded without a filter, with
+                       the best one, and at quality 10
+  lossless_photo, _alpha, _fast, _near, _large, _1x1, _1x9, _9x1
+
+lossless_palette*, lossless_one_color, anim_*: Pillow 13.0.0 with libwebp 1.6.0.
+  palette2, 4, 16, 60  as many colors, which packs 8, 4, 2 and 1 pixels into one
+  anim_lossless, _lossy, _mixed, _keys    four frames of parts that change, which libwebp
+                       cuts out, blends and disposes of as it sees fit
+
+The hashes in MANIFEST are of the RGBA that Pillow decodes. Ours is the same to the last
+byte, for these and for 500 more pictures with random settings that were not kept.

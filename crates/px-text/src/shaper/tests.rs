@@ -12,7 +12,7 @@ fn shaper() -> HarfrustShaper {
     HarfrustShaper::new(Arc::from(synthetic::font()), 0).expect("synthetic font loads")
 }
 
-fn run(text: &str, direction: Direction, features: &[Feature]) -> ShapedRun {
+fn run(text: &str, direction: Direction, features: &[Feature]) -> Arc<ShapedRun> {
     shaper()
         .shape(&ShapeInput {
             text,
@@ -361,7 +361,7 @@ fn parity_font(name: &str) -> Option<HarfrustShaper> {
     }
 }
 
-fn shape_with(s: &HarfrustShaper, text: &str, script: Script, dir: Direction) -> ShapedRun {
+fn shape_with(s: &HarfrustShaper, text: &str, script: Script, dir: Direction) -> Arc<ShapedRun> {
     s.shape(&ShapeInput {
         text,
         script,
@@ -375,7 +375,7 @@ fn shape_with(s: &HarfrustShaper, text: &str, script: Script, dir: Direction) ->
 /// Properties that must hold for any correct shaping of covered text, checked
 /// for every parity string: nothing falls back to .notdef, clusters are
 /// monotone in the run's direction, output is deterministic.
-fn check_common(s: &HarfrustShaper, text: &str, script: Script, dir: Direction) -> ShapedRun {
+fn check_common(s: &HarfrustShaper, text: &str, script: Script, dir: Direction) -> Arc<ShapedRun> {
     let a = shape_with(s, text, script, dir);
     assert!(!a.glyphs.is_empty(), "{text:?}: no glyphs");
     assert!(
@@ -524,4 +524,52 @@ fn write_fuzz_seed() {
         seed.extend_from_slice(text.as_bytes());
         std::fs::write(std::path::Path::new(&dir).join(name), seed).unwrap();
     }
+}
+
+#[test]
+fn what_is_remembered_is_what_is_shaped() {
+    let s = shaper();
+    let ask = |text: &str, script, direction| {
+        let input = ShapeInput {
+            text,
+            script,
+            language: None,
+            direction,
+            features: &[],
+        };
+        let (first, again) = (s.shape(&input).unwrap(), s.shape(&input).unwrap());
+        assert_eq!(*first, s.shape_with(&input, None).unwrap(), "{text}");
+        assert_eq!(first, again);
+        Arc::ptr_eq(&first, &again)
+    };
+    for direction in [Direction::LeftToRight, Direction::RightToLeft] {
+        for script in [Script::LATIN, Script::ARABIC, Script::COMMON] {
+            for text in ["", "AV", "A VAV", "fi A"] {
+                assert!(ask(text, script, direction));
+            }
+        }
+    }
+    assert!(!ask(
+        &"A".repeat(MAX_REMEMBERED_TEXT + 1),
+        Script::LATIN,
+        Direction::LeftToRight
+    ));
+    // It forgets, and what is asked for all the time last.
+    for i in 0..20_000 {
+        ask(
+            &format!("A{}V", "V".repeat(i % 100)),
+            Script::LATIN,
+            Direction::LeftToRight,
+        );
+        ask(
+            &format!("{i}AAAAAAAAAAAAAAAAAAAA"),
+            Script::LATIN,
+            Direction::LeftToRight,
+        );
+    }
+    let all = s.remembered.lock().unwrap();
+    assert!(all.iter().all(|k| k.size <= MAX_REMEMBERED));
+    let latin = all.iter().find(|k| k.script == Script::LATIN).unwrap();
+    assert!(!latin.old.is_empty() && !latin.old.contains_key("0AAAAAAAAAAAAAAAAAAAA"));
+    assert!(latin.new.contains_key("AV") || latin.old.contains_key("AV"));
 }

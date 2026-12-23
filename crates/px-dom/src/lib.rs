@@ -38,11 +38,13 @@ mod iter;
 mod make;
 mod node;
 mod range;
+pub mod rule;
 pub mod shadow;
 mod sink;
 mod snapshot;
 mod text;
 mod write;
+pub mod xpath;
 
 pub use arena::{Arena, MAX_DEPTH, TreeError};
 pub use handle::{NodeId, OpaqueNodeId};

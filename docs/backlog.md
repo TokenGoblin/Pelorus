@@ -1592,9 +1592,9 @@ sites showed, none of it fixed here:
   part of the frame message. Only the in-process software rasterizer (what
   `px-shell` and the render corpus use) draws pictures. Needs an image table in
   the wire format and a size cap there before the GPU path can show them.
-- **Formats.** WebP and AVIF are not decoded (ADR 042 leaves WebP to a later ADR):
-  `<picture><source type=image/webp>` is skipped as a browser without it would, a
-  bare `<img>` of one shows its `alt`. SVG is refused by `Loader::image` and by the
+- **Formats.** AVIF is not decoded: `<picture><source type=image/avif>` is skipped as a
+  browser without it would, a bare `<img>` of one shows its `alt`. WebP is, since 2026-12-23
+  (ADR 063). SVG is refused by `Loader::image` and by the
   `<source type>` rule. An animated GIF or APNG shows its first frame (no frame
   clock yet). EXIF orientation and ICC profiles are ignored (ADR 042).
 - ~~**`data:` URLs** in `src`, `srcset` and `url()` are not fetched or decoded.~~ Done
@@ -1897,7 +1897,12 @@ Ctrl+Shift+O, Ctrl+H; ADR 056). Not done:
 `px_script::dom`, `px_page::{live,run,load,acts}`, `px_shell::shell::going`. Not done, the
 ones that sites miss most first:
 
-- **The stylesheet objects, `<canvas>`**: step 12.
+- **`<canvas>`**: step 12.
+- Stylesheet objects (`px_script::dom::sheets`): the sheet behind an `@import` cannot be had
+  (`CSSImportRule.styleSheet`), `@page`, `@counter-style`, `@property` and the rest are plain
+  `CSSRule`s with a text, and fonts are only read. A property put into an array of adopted
+  sheets with `defineProperty` is not seen. A sheet that a script made stays for as long as
+  the page. A sheet of a file is never readable, as nobody says whose it is.
 - Custom elements (`px_script::dom::custom`): none that extend a built-in one (`is`), no
   `attachInternals`, and `adoptedCallback` is never called.
 - Shadow trees (`px_dom::shadow`): slots are filled by name only (no `slotAssignment`), a
@@ -1932,7 +1937,7 @@ ones that sites miss most first:
 - Modules (`px_script::dom::modules`): `import()` in a script with a nonce does not carry
   that nonce, so a policy with a nonce and without `strict-dynamic` refuses it. There are
   no modules of CSS, and `<link rel=modulepreload>` asks for nothing.
-- `XPathEvaluator` and `document.evaluate` are not there. htmx needs them to start.
+- XPath (`px_dom::xpath`): the namespace axis has nothing on it.
 - **The whole page is laid out and styled again** whenever anything asks after a change.
   Step 13.
 - **There is no switch for scripts,** for one site or for all.

@@ -44,6 +44,7 @@ pub mod hints;
 pub mod image_style;
 pub mod import;
 pub mod paint;
+pub mod rules;
 pub mod script;
 pub mod select;
 pub mod shadow;

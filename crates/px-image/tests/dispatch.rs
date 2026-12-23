@@ -65,10 +65,10 @@ fn every_fixture_decodes_through_the_front_door_or_is_a_known_unsupported() {
 }
 
 #[test]
-fn webp_and_unknown_are_refused() {
+fn unknown_is_refused() {
     assert_eq!(
         decode(b"RIFF\x10\0\0\0WEBPVP8 ", &Limits::default()),
-        Err(DecodeError::Unsupported("WebP"))
+        Err(DecodeError::Truncated)
     );
     assert_eq!(
         decode(b"hello world", &Limits::default()),

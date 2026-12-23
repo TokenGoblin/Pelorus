@@ -73,7 +73,8 @@ fn redirect_then_stylesheet_with_policy_applied() {
     // The policy the page came with, for whoever has the page.
     assert_eq!(loader.policy().as_deref(), Some("style-src 'self'"));
     let css = loader.stylesheet("s.css").unwrap();
-    assert_eq!(css, b"p{color:red}");
+    assert_eq!(css.body, b"p{color:red}");
+    assert!(css.own && css.url == "http://site.test/s.css");
 
     let seen = seen.lock().unwrap();
     assert_eq!(seen.len(), 3);
