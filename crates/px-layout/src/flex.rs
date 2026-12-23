@@ -23,8 +23,8 @@
 //! Each is a named gap, not a silent one.
 //!
 //! - **Writing modes and `direction`.** Horizontal-tb, left to right only.
-//! - **Baseline alignment.** `baseline` is treated as `flex-start`; there is no
-//!   font system to take a baseline from before Phase 9.
+//! - **Baselines.** Items of a row share their first baseline; `last baseline` is
+//!   treated as `flex-end`.
 //! - **Re-layout in a wrapping column.** A stretched item's content keeps its
 //!   fit-content width. (Heights are another matter: see [`crate::relay`].)
 //! - **Percentage heights** resolve only against a container with a definite
@@ -98,6 +98,7 @@ enum Al {
     End,
     Center,
     Stretch,
+    Baseline,
     Between,
     Around,
     Evenly,
@@ -126,8 +127,10 @@ fn resolve_al(flags: AlignFlags, reversed: bool, normal: Al) -> Al {
         physical_start
     } else if v == AlignFlags::END || v == AlignFlags::SELF_END || v == AlignFlags::RIGHT {
         physical_start.flipped()
-    } else if v == AlignFlags::FLEX_START || v == AlignFlags::BASELINE {
+    } else if v == AlignFlags::FLEX_START {
         Al::Start
+    } else if v == AlignFlags::BASELINE {
+        Al::Baseline
     } else if v == AlignFlags::FLEX_END || v == AlignFlags::LAST_BASELINE {
         Al::End
     } else if v == AlignFlags::CENTER {
@@ -150,7 +153,7 @@ fn resolve_al(flags: AlignFlags, reversed: bool, normal: Al) -> Al {
 fn distribute(al: Al, free: i64, n: usize) -> (i64, i64) {
     let count = i64::try_from(n).unwrap_or(i64::MAX).max(1);
     match al {
-        Al::Start | Al::Stretch => (0, 0),
+        Al::Start | Al::Stretch | Al::Baseline => (0, 0),
         Al::End => (free, 0),
         Al::Center => (free / 2, 0),
         Al::Between if free > 0 && count > 1 => (0, free / (count - 1)),
@@ -237,6 +240,11 @@ struct Item {
 }
 
 impl Item {
+    /// Whether it is where its baseline is that of others of its line.
+    fn shares_baseline(&self) -> bool {
+        self.align == Al::Baseline && self.ax[1].auto_margins() == 0
+    }
+
     fn blank() -> Self {
         Self {
             node: None,
@@ -700,10 +708,10 @@ impl FlexState {
             }
         }
         // Laid out before, by themselves: what they will be given is known.
-        let heights: Vec<Option<Au>> = (0..cont.items.len())
+        let heights: Vec<Option<Tall>> = (0..cont.items.len())
             .map(|i| {
                 let (who, width) = cont.name(i)?;
-                relay.natural(who, width).map(|n| n.height)
+                relay.natural(who, width).map(Tall::of)
             })
             .collect();
         let known = |i: &usize| heights.get(*i).is_some_and(Option::is_some);
@@ -734,27 +742,31 @@ impl FlexState {
         relay: &mut Relay,
         had: &dyn Fn(FragmentId, Au) -> Option<Had>,
         style: &dyn Fn(NodeId) -> Option<style::servo_arc::Arc<ComputedValues>>,
+        first: &dyn Fn(&FragmentTree, FragmentId) -> Option<Au>,
     ) -> Option<Finished> {
         let mut cont = self.containers.remove(&fragment)?;
-        let mut heights: Vec<Option<Au>> = Vec::new();
+        let mut heights: Vec<Option<Tall>> = Vec::new();
         for (i, it) in cont.items.iter().enumerate() {
             let laid = slots.get(i).copied().flatten();
             let height = laid.and_then(|f| tree.get(f)).map(|f| f.size.block);
+            let first = laid.and_then(|f| first(tree, f));
             heights.push(height.map(|height| {
                 let Some((who, width)) = cont.name(i) else {
-                    return height;
+                    return Tall { height, first };
                 };
                 if laid.and_then(|f| had(f, height)).is_some_and(|h| h.again) {
                     // It is as tall as it was told to be.
-                    return relay.natural(who, width).map_or(height, |n| n.height);
+                    let natural = relay.natural(who, width);
+                    return natural.map_or(Tall { height, first }, Tall::of);
                 }
                 let natural = Natural {
                     height,
                     margin: (Au(0), Au(0)),
                     border_padding: it.ax[1].bp,
+                    first,
                 };
                 relay.note(who, width, natural);
-                height
+                Tall::of(natural)
             }));
         }
         let before = cont.clone();
@@ -767,7 +779,8 @@ impl FlexState {
             else {
                 continue;
             };
-            let height = heights.get(slot).copied().flatten().unwrap_or(Au(0));
+            let height = heights.get(slot).copied().flatten();
+            let height = height.map_or(Au(0), |h| h.height);
             let Some(had) = had(laid, height).filter(|h| !h.again) else {
                 continue;
             };
@@ -805,15 +818,44 @@ impl FlexState {
             .iter()
             .filter_map(|&i| slots.get(i).copied().flatten())
             .collect();
-        Some(Finished::Done(content, kids))
+        // Its own first baseline: of an item of the first line that shares its, or of the
+        // first item (section 8.5).
+        let line = cont.lines.first().map_or(&[][..], Vec::as_slice);
+        let shares = |i: &&usize| cont.items.get(**i).is_some_and(Item::shares_baseline);
+        let speaks = line.iter().find(|i| cont.row && shares(i)).or(line.first());
+        let own = speaks.and_then(|&i| {
+            let frag = tree.get(slots.get(i).copied().flatten()?)?;
+            let known = heights.get(i).copied().flatten().and_then(|h| h.first);
+            Some(frag.block_offset + known.unwrap_or(frag.size.block))
+        });
+        Some(Finished::Done(content, kids, own.unwrap_or(Au(0))))
     }
 }
 
 /// What [`FlexState::finish`] came to.
 pub(crate) enum Finished {
-    Done(Au, Vec<FragmentId>),
+    /// Its inner height, what is in it, and its first baseline from the top of its border
+    /// box.
+    Done(Au, Vec<FragmentId>, Au),
     /// Slots, with the elements in them.
     Again(Vec<(usize, NodeId)>),
+}
+
+/// How tall the border box of an item is by itself.
+#[derive(Clone, Copy, Debug)]
+struct Tall {
+    height: Au,
+    /// Its first baseline, from its top.
+    first: Option<Au>,
+}
+
+impl Tall {
+    fn of(natural: Natural) -> Self {
+        Self {
+            height: natural.height,
+            first: natural.first,
+        }
+    }
 }
 
 /// Where an item goes: its border box from the content box of its container.
@@ -1065,9 +1107,35 @@ fn column_cross_sizes(cont: &mut Cont) {
 // 9.4 to 9.6: cross sizing and alignment, then positions.
 // ---------------------------------------------------------------------------
 
+/// How far the baselines that the items of a line share are from the top and the bottom
+/// of what shares them, with its margins; none does if there is none (section 8.3). Then
+/// how far each item's is from the top of its border box.
+fn shared_baseline(
+    cont: &Cont,
+    line: &[usize],
+    heights: &[Option<Tall>],
+) -> (Option<(i64, i64)>, Vec<Option<i64>>) {
+    let mut most: Option<(i64, i64)> = None;
+    let of = line.iter().map(|&i| {
+        let it = cont.items.get(i)?;
+        if !cont.row || !it.shares_baseline() {
+            return None;
+        }
+        let border_box = raw(it.cross + it.ax[1].bp);
+        let known = heights.get(i).copied().flatten().and_then(|h| h.first);
+        let first = known.map_or(border_box, raw);
+        let above = raw(it.ax[1].margin[0].unwrap_or(Au(0))) + first;
+        let below = border_box - first + raw(it.ax[1].margin[1].unwrap_or(Au(0)));
+        most = Some(most.map_or((above, below), |(a, b)| (a.max(above), b.max(below))));
+        Some(first)
+    });
+    let of = of.collect();
+    (most, of)
+}
+
 /// Size and place the items, whose border boxes are `heights` tall by themselves; one
 /// that has none has no box. Returns the inner block size and where each item goes.
-fn place(cont: &mut Cont, heights: &[Option<Au>]) -> (Au, Vec<Option<Spot>>) {
+fn place(cont: &mut Cont, heights: &[Option<Tall>]) -> (Au, Vec<Option<Spot>>) {
     let m = cont.m();
     let x = cont.x();
     let has_box = |i: usize| heights.get(i).copied().flatten().is_some();
@@ -1082,7 +1150,10 @@ fn place(cont: &mut Cont, heights: &[Option<Au>]) -> (Au, Vec<Option<Spot>>) {
     // Content sizes, from the laid-out items.
     let flow = cont.flow.clone();
     for &i in &flow {
-        let Some(content_h) = heights.get(i).copied().flatten() else {
+        let Some(Tall {
+            height: content_h, ..
+        }) = heights.get(i).copied().flatten()
+        else {
             continue;
         };
         let Some(it) = cont.items.get_mut(i) else {
@@ -1131,9 +1202,11 @@ fn place(cont: &mut Cont, heights: &[Option<Au>]) -> (Au, Vec<Option<Spot>>) {
         .lines
         .iter()
         .map(|l| {
+            let shared = shared_baseline(cont, l, heights).0;
             l.iter()
                 .filter_map(|&i| cont.items.get(i))
                 .map(|it| raw(it.cross + it.ax[x].extra()))
+                .chain(shared.map(|(above, below)| above + below))
                 .max()
                 .unwrap_or(0)
         })
@@ -1195,8 +1268,9 @@ fn place(cont: &mut Cont, heights: &[Option<Au>]) -> (Au, Vec<Option<Spot>>) {
         } else {
             line_pos
         };
+        let (shared, firsts) = shared_baseline(cont, line, heights);
         let mut cross_off: Vec<i64> = Vec::new();
-        for &i in line {
+        for (&i, first) in line.iter().zip(firsts) {
             let Some(it) = cont.items.get_mut(i) else {
                 cross_off.push(0);
                 continue;
@@ -1234,6 +1308,9 @@ fn place(cont: &mut Cont, heights: &[Option<Au>]) -> (Au, Vec<Option<Spot>>) {
             };
             let off = if autos > 0 {
                 lo
+            } else if let (Some((above, below)), Some(first)) = (shared, first) {
+                let at = if cont.cross_rev { lc - below } else { above };
+                at - first
             } else {
                 match align {
                     Al::End => lc - (border_box + hi),

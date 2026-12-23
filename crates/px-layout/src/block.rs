@@ -1485,12 +1485,13 @@ fn lay_out(
                             &mut relay,
                             &|f, height| had(&tables, f, height),
                             &|n| computed_style(dom, n),
+                            &|tree, f| first_baseline(tree, &tables, f),
                         );
                         if let Some(crate::flex::Finished::Again(again)) = &finished {
                             lay_again(&mut stack, &tables, fragment, again);
                             continue;
                         }
-                        if let Some(crate::flex::Finished::Done(content, kids)) = finished {
+                        if let Some(crate::flex::Finished::Done(content, kids, first)) = finished {
                             if let Some(slot) = tables.self_collapsing.get_mut(fragment.index()) {
                                 *slot = false;
                             }
@@ -1501,6 +1502,7 @@ fn lay_out(
                             tree.set_children(fragment, &kids);
                             if let Some(f) = tree.get_mut(fragment) {
                                 f.size.block = content + edges.block_surround();
+                                f.baseline = first;
                             }
                         }
                         continue;
@@ -2574,7 +2576,7 @@ fn atomic_baseline(tree: &FragmentTree, root: FragmentId, clips: bool) -> Option
         };
         match f.kind {
             FragmentKind::Line => last = Some(here + f.baseline),
-            // A form control's own.
+            // A form control's own, or a flex container's.
             FragmentKind::Block if id == root && f.baseline != Au(0) => return Some(f.baseline),
             FragmentKind::Block | FragmentKind::AnonymousBlock => {
                 for kid in tree.children(id).iter().rev() {
@@ -2585,6 +2587,39 @@ fn atomic_baseline(tree: &FragmentTree, root: FragmentId, clips: bool) -> Option
         }
     }
     last
+}
+
+/// The first baseline in `root`, from the top of its border box (css-align-3 section 9.1):
+/// of its first line, or of the first flex container or form control in it. What is out of
+/// the flow has none to give, nor has a picture.
+fn first_baseline(tree: &FragmentTree, tables: &Tables, root: FragmentId) -> Option<Au> {
+    let away = |id: FragmentId| {
+        let i = id.index();
+        matches!(tables.absolute.get(i), Some(Some(_)))
+            || matches!(tables.float_sides.get(i), Some(Some(_)))
+    };
+    let mut stack = vec![(root, Au(0))];
+    while let Some((id, top)) = stack.pop() {
+        let Some(f) = tree.get(id) else { continue };
+        let here = if id == root {
+            top
+        } else if away(id) {
+            continue;
+        } else {
+            top + f.block_offset
+        };
+        match f.kind {
+            FragmentKind::Line => return Some(here + f.baseline),
+            FragmentKind::Block if f.baseline != Au(0) => return Some(here + f.baseline),
+            FragmentKind::Block | FragmentKind::AnonymousBlock => {
+                for kid in tree.children(id).iter().rev() {
+                    stack.push((*kid, here));
+                }
+            }
+            FragmentKind::Inline { .. } => {}
+        }
+    }
+    None
 }
 
 /// What the box of a fragment `height` tall was laid out with.
@@ -2706,6 +2741,7 @@ fn exit_grid(
             height,
             margin: (kid_edges.margin.block_start, kid_edges.margin.block_end),
             border_padding: kid_edges.block_surround(),
+            first: None,
         };
         let who = node.map(Who::Element);
         let who = who.or_else(|| owner.map(|o| Who::Text(o, slot)));
