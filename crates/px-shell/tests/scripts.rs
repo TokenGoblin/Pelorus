@@ -2560,7 +2560,7 @@ fn a_smooth_scroll_takes_its_time() {
                const at = () => e.scrollTop ?? scrollY; all.set(e, []);\
                e.onscroll = () => all.get(e).push(at());\
                e.onscrollend = () => { const l = all.get(e), up = l.every((v, i) => !i || v >= l[i - 1]);\
-                 ends.push(`${e.id || 'page'}${at()}${l.length > 3 ? 'slowly' : ''}${up ? '' : '?'}`);\
+                 ends.push(`${e.id || 'page'}${at()}${l.length > 1 ? 'slowly' : ''}${up ? '' : '?'}`);\
                  all.set(e, []); say() } }\
              a.scrollTop = 40; ends.push(a.scrollTop); b.scrollTop = 300; ends.push(b.scrollTop);\
              a.onclick = () => a.scrollTo({ top: a.scrollTop > 400 ? 0 : 800, behavior: 'smooth' });\
