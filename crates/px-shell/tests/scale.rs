@@ -4,6 +4,7 @@
 //! Screens that draw everything larger: the page is drawn in the pixels there are, and is
 //! told nothing else.
 
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
 use px_page::Local;
@@ -58,7 +59,10 @@ const PAGE: &str = "<!doctype html><title></title><style>body { margin: 0; heigh
      onchange='say(value)'><option>0<option>1<option>2<option>3<option>4</select>";
 
 fn open(dpi: u32) -> Window {
-    let dir = std::env::temp_dir().join(format!("px-scale-{}-{dpi}", std::process::id()));
+    // One of its own each time: tests run side by side.
+    static NEXT: AtomicU32 = AtomicU32::new(0);
+    let n = NEXT.fetch_add(1, Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!("px-scale-{}-{n}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("page.html");
     std::fs::write(&path, PAGE).unwrap();
