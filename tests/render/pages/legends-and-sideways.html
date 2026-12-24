@@ -1,0 +1,44 @@
+<!doctype html>
+<title>Legends on a border, and text that runs down the page</title>
+<style>
+body { margin: 10px; font: 16px/20px sans-serif; width: 580px }
+.row { display: flex; gap: 12px; margin-bottom: 12px }
+fieldset { border: 1px solid #777; padding: 8px; margin: 0; min-width: 100px }
+.thick { border: 8px solid #2a7; border-radius: 16px; background: #dfe }
+.plain { border: 0; padding: 0; background: #eee }
+.notch { position: relative; width: 150px; height: 44px }
+.notch fieldset { position: absolute; inset: -5px 0 0; padding: 0 8px; border-radius: 4px }
+.notch legend { padding: 0; height: 11px; font-size: 12px; visibility: hidden }
+.notch legend span { padding: 0 5px }
+.notch label { position: absolute; left: 14px; top: -10px; font-size: 12px }
+.tall { height: 130px; border: 1px solid #ccc; position: relative; width: 120px }
+.v { writing-mode: vertical-rl; background: #fd8; padding: 4px 10px; border-left: 4px solid #a30 }
+.lr { writing-mode: vertical-lr }
+.up { rotate: 180deg }
+.tab { position: absolute; right: 0; top: 20px }
+</style>
+<div class=row>
+<fieldset><legend>Card</legend>name<br>number</fieldset>
+<fieldset class=thick><legend>Thick</legend>border</fieldset>
+<fieldset class=thick><legend align=center style="margin: 0 auto; background: #fff">Mid</legend>dle</fieldset>
+<fieldset class=plain><legend>No border</legend>under it</fieldset>
+</div>
+<div class=row>
+<div class=notch><label>Email</label><fieldset><legend><span>Email</span></legend></fieldset></div>
+<fieldset><legend style="float: left; width: 50px">Float</legend>beside</fieldset>
+<fieldset><p style="margin: 0">No legend</p></fieldset>
+</div>
+<div class=row>
+<div class=tall><span class=v>One line</span></div>
+<div class=tall><div class=v style="height: 100px">Lines that go on to the next</div></div>
+<div class=tall><div class="v lr" style="height: 100px">Lines that go on to the next</div></div>
+<div class=tall><div class="v up tab">Read up</div></div>
+</div>
+<div class=row style="height: 90px">
+<div class=v style="text-align: center">Middle</div>
+<div class=v style="display: flex; align-items: center; justify-content: center; width: 60px"><b>Bold</b>&nbsp;flex</div>
+<table border=1><tr><th class=v>Head</th><td>cell</td></tr></table>
+<div>after</div>
+</div>
+<style>.drop::first-letter{font-size:54px;float:left;line-height:46px;color:#a30;padding-right:6px}.cap::first-letter{text-transform:uppercase;font-weight:bold;color:green}</style>
+<div class=row><p class=drop style="width:260px;margin:0">&ldquo;Once upon a time there was a letter that was larger than all the others, and stood by itself.</p><p class=cap style="margin:0">this field is <b>required</b>.</p><p style="margin:0;font-variant:small-caps">Small Caps, 24 of Them</p></div>

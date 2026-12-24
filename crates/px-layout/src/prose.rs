@@ -550,10 +550,14 @@ impl PageText {
         let data = arena.get(node)?;
         if let Some(raw) = data.text() {
             let mut last = None;
-            let mut places = None;
+            let mut last_how = None;
+            let mut places = Vec::new();
             for s in self.stretches.iter().filter(|s| s.whence.node == node) {
                 let how = s.whence.how?;
-                let places = places.get_or_insert_with(|| how.places(raw));
+                if last_how != Some(how) {
+                    places = how.places(raw);
+                    last_how = Some(how);
+                }
                 let len = s.range.len();
                 let on = places.iter().map(|p| p.1).find(|p| p.to > offset);
                 match on {
@@ -718,6 +722,8 @@ fn gap_around(arena: &Arena, node: NodeId) -> Gap {
     match name.map_or("", |n| n.local.as_ref()) {
         "p" => Gap::Blank,
         "td" | "th" => Gap::Tab,
+        // It floats beside the word that it is of.
+        px_css::generated::LETTER => Gap::None,
         _ => Gap::Line,
     }
 }

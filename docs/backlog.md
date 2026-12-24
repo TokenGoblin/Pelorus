@@ -2196,3 +2196,34 @@ ones that sites miss most first:
   - On Windows a page hears of files when they are let go of, and not while they are over it.
     That takes an `IDropTarget`.
 - **Why deferred:** boards, lists and boxes for files work without it.
+
+## What text that runs down the page does not do yet (px-layout `sideways`)
+
+- **Found in:** phase 19, `crates/px-layout/src/sideways.rs`
+- **Belongs to:** phase 19
+- **What:** an element with `writing-mode: vertical-rl` or `vertical-lr` is laid out as if it
+  were read across and turned by a quarter, with all that is in it. One with Chinese,
+  Japanese or Korean in it, or with an element that has a `width` or a `height`, stays as it is
+  read across, since a turn would make more wrong than right: those letters stand upright
+  (`text-orientation` is not read), and such a length is along the page. In one that is turned
+  pictures lie on their side, and the margins, padding and borders of an element inside are
+  along the wrong axis. `writing-mode` on `<html>` or `<body>` is not read.
+- **Why deferred:** labels on the side of a page, which is what shops use it for, are text.
+  The rest needs every reader of a physical property in layout to ask which way is along.
+
+## Of `::first-line` nothing is drawn
+
+- **Found in:** phase 19, `crates/px-css/src/generated.rs`
+- **Belongs to:** phase 19
+- **What:** `::first-letter` is an element that layout takes the letter for, but which text is
+  on the first line is not known before it is laid out, so `::first-line` changes nothing. A
+  first letter whose text begins with a `::before` is not styled either, and small capitals
+  are always capitals of a smaller size, never those that a font has.
+- **Why deferred:** hardly any page says something of it that would be missed.
+
+## A legend in a `<fieldset>` that is a flex or a grid container
+
+- **Found in:** phase 19, `crates/px-layout/src/block.rs`
+- **Belongs to:** phase 19
+- **What:** it is laid out as one of the items, not on the border.
+- **Why deferred:** the container's algorithm would have to leave one child out.

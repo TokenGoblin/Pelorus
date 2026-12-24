@@ -302,6 +302,8 @@ pub struct FragmentTree {
     line_texts: std::collections::BTreeMap<FragmentId, crate::prose::LineText>,
     /// What scrolls with what (see [`crate::scroll`]).
     scroll: crate::scroll::ScrollTree,
+    /// The boxes that hold what is in an element whose text runs down the page.
+    sideways: std::collections::BTreeMap<FragmentId, crate::sideways::Sideways>,
 }
 
 impl FragmentTree {
@@ -332,6 +334,75 @@ impl FragmentTree {
 
     pub(crate) fn line_text(&self, line: FragmentId) -> Option<&crate::prose::LineText> {
         self.line_texts.get(&line)
+    }
+
+    /// How a box is turned that holds what is in an element whose text runs down the page.
+    #[must_use]
+    pub fn sideways(&self, id: FragmentId) -> Option<&crate::sideways::Sideways> {
+        self.sideways.get(&id)
+    }
+
+    /// Whether there is any such box.
+    #[must_use]
+    pub fn has_sideways(&self) -> bool {
+        !self.sideways.is_empty()
+    }
+
+    pub(crate) fn set_sideways(&mut self, id: FragmentId, how: crate::sideways::Sideways) {
+        self.sideways.insert(id, how);
+    }
+
+    /// Put the first line where the last is and the last where the first is, in a tree this
+    /// deep, and so with all blocks.
+    pub(crate) fn first_last(&mut self, deep: Au) {
+        let mut stack: Vec<(FragmentId, Option<Au>)> =
+            self.root.map(|r| (r, None)).into_iter().collect();
+        while let Some((id, by)) = stack.pop() {
+            let Some(f) = self.fragments.get_mut(id.index()) else {
+                continue;
+            };
+            let to = by.unwrap_or(deep - f.size.block - f.block_offset - f.block_offset);
+            f.block_offset += to;
+            // What is on a line stays on it.
+            let kept = (f.kind == FragmentKind::Line).then_some(to).or(by);
+            stack.extend(self.children(id).iter().map(|k| (*k, kept)));
+        }
+    }
+
+    /// Take over all of a tree that is laid out, moved by `by`. Returns what is in its root.
+    pub(crate) fn adopt(&mut self, other: Self, by: (Au, Au)) -> Vec<FragmentId> {
+        let count = |n: usize| u32::try_from(n).unwrap_or(u32::MAX);
+        let base = self.fragments.len();
+        let (kids, runs) = (count(self.children.len()), count(self.text_runs.len()));
+        let (glyphs, texts) = (count(self.glyphs.len()), self.paragraphs.len());
+        let now = |id: FragmentId| FragmentId::at(base + id.index());
+        let inside = other
+            .root
+            .map(|r| other.children(r).iter().map(|k| now(*k)).collect());
+        self.fragments
+            .extend(other.fragments.into_iter().map(|f| Fragment {
+                inline_offset: f.inline_offset + by.0,
+                block_offset: f.block_offset + by.1,
+                first_child: f.first_child + kids,
+                first_text_run: f.first_text_run + runs,
+                ..f
+            }));
+        self.children.extend(other.children.into_iter().map(now));
+        self.text_runs
+            .extend(other.text_runs.into_iter().map(|r| TextRun {
+                glyph_start: r.glyph_start + glyphs,
+                ..r
+            }));
+        self.glyphs.extend(other.glyphs);
+        self.paragraphs.extend(other.paragraphs);
+        for (line, mut text) in other.line_texts {
+            text.paragraph += texts;
+            for (_, f) in &mut text.atomics {
+                *f = now(*f);
+            }
+            self.line_texts.insert(now(line), text);
+        }
+        inside.unwrap_or_default()
     }
 
     /// How many fragments the tree holds.

@@ -1663,6 +1663,37 @@ fn a_turned_box_is_clicked_where_it_is_seen() {
     assert_eq!(w.title(), format!("{at} a b"));
 }
 
+/// So is what is in a text that runs down the page.
+#[test]
+fn a_text_that_runs_down_is_clicked_where_it_is_seen() {
+    let mut w = open(
+        &[(
+            "/",
+            "",
+            over!(
+                "<div id=v style='position: absolute; left: 100px; top: 50px; font-size: 20px; \
+                 line-height: 30px; writing-mode: vertical-rl'><a id=x>MMMM</a><a id=y>MMMM</a></div>\
+                 <script>const log = x => document.title += ' ' + x;\
+                 v.onclick = e => log(e.target.id);\
+                 const [a, b, c] = [v, x, y].map(e => e.getBoundingClientRect());\
+                 log([a.x, a.y, a.width, v.offsetWidth].join());\
+                 const near = (p, q) => Math.abs(p - q) < .1;\
+                 log([near(b.y, a.y), near(c.y, b.bottom), near(c.bottom, a.bottom), b.height > 50].join());\
+                 log(b.width < b.height && b.x >= a.x && b.right <= a.right);\
+                 </script>"
+            ),
+        )],
+        "/",
+    );
+    let at = "100,50,30,30 true,true,true,true true";
+    assert_eq!(w.title(), at);
+    // Where its letters would be if it were read across, and where they are.
+    w.click(150, 60);
+    w.click(115, 70);
+    w.click(115, 140);
+    assert_eq!(w.title(), format!("{at} x y"));
+}
+
 #[test]
 fn what_a_script_plays_is_seen() {
     let mut w = open(

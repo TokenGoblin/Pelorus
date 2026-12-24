@@ -37,6 +37,8 @@ use style::invalidation::element::restyle_hints::RestyleHint;
 
 use px_dom::form::Forms;
 use px_dom::{Arena, NodeData, NodeId};
+use style::computed_values::float::T as Float;
+use style::computed_values::position::T as Position;
 use style::properties::ComputedValues;
 use style::servo_arc::Arc;
 
@@ -53,11 +55,14 @@ pub const BEFORE: &str = "px-before";
 pub const AFTER: &str = "px-after";
 /// Local name of the element standing for a list marker.
 pub const MARKER: &str = "px-marker";
+/// Local name of the element standing for `::first-letter`. It has nothing in it: it is
+/// before the text that the letter is in, and says how much of it that is.
+pub const LETTER: &str = "px-first-letter";
 
 /// Whether this local name belongs to generated content.
 #[must_use]
 pub fn is_generated_name(local: &str) -> bool {
-    matches!(local, BEFORE | AFTER | MARKER)
+    matches!(local, BEFORE | AFTER | MARKER | LETTER)
 }
 
 /// Whether `id` is an element standing for generated content.
@@ -82,6 +87,17 @@ pub fn is_outside_marker(arena: &Arena, id: NodeId) -> bool {
         && node
             .attrs()
             .is_some_and(|a| a.iter().any(|a| &*a.name.local == "outside"))
+}
+
+/// How many bytes of the text after it `id` stands for, if it is a first letter.
+#[must_use]
+pub fn letter_of(arena: &Arena, id: NodeId) -> Option<usize> {
+    let node = arena.get(id)?;
+    let attrs = node
+        .attrs()
+        .filter(|_| node.element_name().is_some_and(|q| &*q.local == LETTER))?;
+    let upto = attrs.iter().find(|a| &*a.name.local == "upto")?;
+    upto.value.parse().ok()
 }
 
 /// Remove every generated element (and its text) from `arena`.
@@ -215,6 +231,8 @@ enum Kind {
     Before,
     After,
     Marker,
+    /// What it is put before is the text.
+    Letter(usize),
 }
 
 /// One element to insert.
@@ -245,8 +263,14 @@ fn materialise(arena: &mut Arena, item: &Gen) -> Option<NodeId> {
         Kind::Before => BEFORE,
         Kind::After => AFTER,
         Kind::Marker => MARKER,
+        Kind::Letter(_) => LETTER,
     };
     let mut attrs = Vec::new();
+    if let Kind::Letter(upto) = item.kind {
+        attrs.push(attr("upto", &upto.to_string()));
+        // So that another letter is another element.
+        attrs.push(attr("letter", &item.text));
+    }
     if item.outside {
         attrs.push(attr("outside", ""));
     }
@@ -262,7 +286,8 @@ fn materialise(arena: &mut Arena, item: &Gen) -> Option<NodeId> {
             script_already_started: false,
         })
         .ok()?;
-    if !item.text.is_empty() {
+    let letter = matches!(item.kind, Kind::Letter(_));
+    if !item.text.is_empty() && !letter {
         let text = arena
             .create(NodeData::Text {
                 contents: item.text.as_str().into(),
@@ -272,11 +297,40 @@ fn materialise(arena: &mut Arena, item: &Gen) -> Option<NodeId> {
     }
     let first = arena.get(item.host).and_then(px_dom::Node::first_child);
     let placed = match (item.kind, first) {
+        (Kind::Letter(_), _) => arena.insert_before(item.host, element),
         (Kind::After, _) | (_, None) => arena.append_child(item.host, element),
         (_, Some(first)) => arena.insert_before(first, element),
     };
     placed.ok()?;
     Some(element)
+}
+
+/// Whether a character is of the punctuation that belongs to the letter next to it.
+fn belongs_to_a_letter(c: char) -> bool {
+    matches!(
+        c,
+        '!'..='#' | '%'..='*' | ',' | '.' | '/' | ':' | ';' | '?' | '@' | '['..=']' | '{' | '}'
+            | '\u{a1}' | '\u{a7}' | '\u{ab}' | '\u{b6}' | '\u{b7}' | '\u{bb}' | '\u{bf}'
+            | '\u{2016}'..='\u{2027}' | '\u{2030}'..='\u{203e}' | '\u{3001}'..='\u{3003}'
+            | '\u{3008}'..='\u{3011}' | '\u{3014}'..='\u{301b}'
+    )
+}
+
+/// Where the first letter of a text ends: after what is around it that belongs to it.
+fn first_letter_end(text: &str) -> Option<usize> {
+    let joins = |c: char| matches!(c, '\u{300}'..='\u{36f}' | '\u{200d}' | '\u{fe0f}');
+    let mut all = text.char_indices().peekable();
+    while all.next_if(|(_, c)| c.is_whitespace()).is_some() {}
+    while all.next_if(|(_, c)| belongs_to_a_letter(*c)).is_some() {}
+    let (at, letter) = all.next().filter(|(_, c)| !c.is_whitespace())?;
+    let mut end = at + letter.len_utf8();
+    while let Some((at, c)) = all.next_if(|(_, c)| joins(*c)) {
+        end = at + c.len_utf8();
+    }
+    while let Some((at, c)) = all.next_if(|(_, c)| belongs_to_a_letter(*c)) {
+        end = at + c.len_utf8();
+    }
+    Some(end)
 }
 
 /// Elements that cannot hold generated content: void, replaced, or without a
@@ -422,6 +476,12 @@ impl<'e, 'd> Planner<'e, 'd> {
         }
         if list_item && html {
             self.marker(id, &style, has_before);
+        }
+        if html
+            && !has_before
+            && let Some(own) = self.letter_style(id)
+        {
+            self.first_letter(id, &style, own);
         }
 
         stack.push(Visit::Exit(id));
@@ -600,6 +660,79 @@ impl<'e, 'd> Planner<'e, 'd> {
             .get(name)
             .and_then(|s| s.last())
             .map_or(0, |c| c.value)
+    }
+
+    // ---- the first letter ----
+
+    fn letter_style(&self, id: NodeId) -> Option<Arc<ComputedValues>> {
+        let element = StyleElement::new(self.dom.node(id)?)?;
+        let data = style::dom::TElement::borrow_data(&element)?;
+        let letter = style::selector_parser::PseudoElement::FirstLetter;
+        data.styles.pseudos.get(&letter).cloned()
+    }
+
+    /// Plan the `::first-letter` of a block (CSS Pseudo-Elements 4, section 2.2).
+    fn first_letter(&mut self, host: NodeId, style: &ComputedValues, own: Arc<ComputedValues>) {
+        use style::values::specified::box_::{DisplayInside as In, DisplayOutside as Out};
+        let block = |s: &ComputedValues| {
+            let d = s.clone_display();
+            d.inside() == In::FlowRoot || d.inside() == In::Flow && d.outside() != Out::Inline
+        };
+        let cell = style.clone_display().inside() == In::TableCell;
+        if !block(style) && !cell {
+            return;
+        }
+        let arena = self.arena();
+        let mut stack: Vec<NodeId> = arena.child_ids(host).collect();
+        stack.reverse();
+        while let Some(at) = stack.pop() {
+            let Some(node) = arena.get(at) else { return };
+            if let Some(text) = node.text() {
+                if text.trim().is_empty() {
+                    continue;
+                }
+                let Some(upto) = first_letter_end(text) else {
+                    return;
+                };
+                let letter = text.get(..upto).unwrap_or_default().trim_start().to_owned();
+                // The innermost block says how it is.
+                let is = |g: &Gen| g.host == at && matches!(g.kind, Kind::Letter(_));
+                self.plan.retain(|g| !is(g));
+                self.plan.push(Gen {
+                    host: at,
+                    kind: Kind::Letter(upto),
+                    text: letter,
+                    outside: false,
+                    style: own,
+                });
+                return;
+            }
+            let Some(name) = node.element_name() else {
+                continue;
+            };
+            let Some((style, before, _)) = self.styles_of(at) else {
+                continue;
+            };
+            let display = style.clone_display();
+            let gone = matches!(style.clone_position(), Position::Absolute | Position::Fixed)
+                || style.clone_float() != Float::None;
+            if display.is_none() || gone {
+                continue;
+            }
+            let through = display.inside() == In::Contents
+                || display.inside() == In::Flow && display.outside() == Out::Inline
+                || display.inside() == In::Flow;
+            if !through
+                || before.is_some()
+                || !takes_pseudos(&name.local)
+                || &*name.local == "button"
+            {
+                return;
+            }
+            let mut kids: Vec<NodeId> = arena.child_ids(at).collect();
+            kids.reverse();
+            stack.extend(kids);
+        }
     }
 
     // ---- content ----------------------------------------------------------

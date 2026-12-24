@@ -473,3 +473,7 @@ source = "tests/render/pages/colour-glyphs.html"
 [[page]]
 id = "svg-cut-and-filled"
 source = "tests/render/pages/svg-cut-and-filled.html"
+
+[[page]]
+id = "legends-and-sideways"
+source = "tests/render/pages/legends-and-sideways.html"

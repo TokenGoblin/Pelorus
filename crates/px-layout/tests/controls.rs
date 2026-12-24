@@ -263,3 +263,85 @@ fn a_field_as_wide_as_its_box_makes_a_box_that_fits_it() {
     assert_eq!(b[0].2, b[1].2);
     assert_eq!(b[1].2, b[2].2);
 }
+
+/// HTML section 15.3.13: what a group of fields is called stands on the border of the group,
+/// as wide as it is, and the rest begins under it.
+#[test]
+fn a_legend_stands_on_the_border_of_its_group() {
+    let css = "<style>fieldset { margin: 0; padding: 10px; border: 2px solid; min-width: 0 } \
+         legend { padding: 0 } .l { width: 40px; height: 20px }</style>";
+    let b = boxes(
+        &format!(
+            "{css}<fieldset id=a><legend id=al><div class=l></div></legend><div id=ad class=l></div></fieldset>\
+             <fieldset id=b style='border-width: 30px'><legend id=bl><div class=l></div></legend><div id=bd class=l></div></fieldset>\
+             <fieldset id=c style='height: 50px'><legend id=cl style='margin: 0 auto'><div class=l></div></legend></fieldset>\
+             <fieldset id=d><legend id=dl style='float: left'><div class=l></div></legend><div id=dd class=l></div></fieldset>"
+        ),
+        &["a", "al", "ad", "b", "bl", "bd", "c", "cl", "d", "dl", "dd"],
+    );
+    // It takes the place of the border.
+    assert_eq!(b[..3], [(0, 0, 400, 62), (12, 0, 40, 20), (12, 30, 40, 20)]);
+    // In the middle of a thicker one.
+    assert_eq!(
+        b[3..6],
+        [(0, 62, 400, 100), (40, 67, 40, 20), (40, 102, 40, 20)]
+    );
+    // A height that is stated is that of what is under it.
+    assert_eq!(b[7], (180, 162, 40, 20));
+    // One that floats is like any other box.
+    let (d, dl) = (b[8], b[9]);
+    assert_eq!((dl.0, dl.1), (12, d.1 + 12));
+}
+
+/// Text that runs down the page is laid out as if it were read across, in a box that is as
+/// wide as that is high.
+#[test]
+fn a_box_whose_text_runs_down_is_as_wide_as_its_lines_are_high() {
+    let css = "<style>.v { writing-mode: vertical-rl; padding: 1px 2px 3px 4px }</style>";
+    let b = boxes(
+        &format!(
+            "{css}<div style='display: flex'><div class=v id=a><b>MMMM</b></div><div id=next>x</div></div>\
+             <div class=v id=b style='height: 60px'>MMMM MMMM</div>\
+             <p style='position: relative; height: 100px'><span class=v id=c style='position: absolute; right: 0; top: 5px'>MMMM</span></p>\
+             <div class=v id=d style='width: 90px; height: 80px'>MMMM</div><b id=as style='float: left'>MMMM</b>\
+             <div class=v id=e><p id=ei style='width: 70px'>x</p></div><div class=v id=f>\u{6587}</div>"
+        ),
+        &["a", "next", "b", "c", "d", "as", "ei", "f"],
+    );
+    let long = b[5].2;
+    assert!(long > 40 && long < 60, "{b:?}");
+    // One line of 20px.
+    assert_eq!((b[0].2, b[0].3), (26, long + 4));
+    assert_eq!(b[1].0, 26);
+    // Two, since only one word fits on each.
+    assert_eq!((b[2].2, b[2].3), (46, 64));
+    assert_eq!((b[3].0, b[3].2, b[3].3), (374, 26, long + 4));
+    assert_eq!((b[4].2, b[4].3), (96, 84));
+    // What a turn would make worse is left as it is read across.
+    assert_eq!((b[6].2, b[6].3), (70, 20));
+    assert_eq!(b[7].2, 400);
+}
+
+/// CSS Pseudo-Elements 4, section 2.2, and CSS Fonts 4, section 6.6.
+#[test]
+fn first_letters_and_small_capitals_have_a_size_of_their_own() {
+    let css = "<style>p { margin: 0 } span { display: inline-block } \
+         .f::first-letter { float: left; font-size: 60px; line-height: 50px } \
+         .c::first-letter { text-transform: uppercase } \
+         .s { font-variant: small-caps } .t { text-transform: uppercase }</style>";
+    let b = boxes(
+        &format!(
+            "{css}<p class=f id=a style='width: 100px'>Many words go around it, line by line</p>\
+             <span id=b class=c>  ma<i>y</i></span><br><span id=c>Ma<i>y</i></span><br>\
+             <span id=d class=s>MM</span><br><span id=e>MM</span><br>\
+             <span id=f class=s>mm</span><br><span id=g class='s t'>mm</span>"
+        ),
+        &["a", "b", "c", "d", "e", "f", "g"],
+    );
+    // Two lines and a half of 20px beside it.
+    assert!(b[0].3 >= 80, "{b:?}");
+    assert_eq!(b[1].2, b[2].2);
+    assert_eq!(b[3].2, b[4].2);
+    assert!((b[5].2 * 5 - b[4].2 * 4).abs() <= 5, "{b:?}");
+    assert_eq!(b[6].2, b[4].2);
+}
