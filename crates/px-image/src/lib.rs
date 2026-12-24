@@ -32,6 +32,7 @@
 //! PNG at the pixel cap (256 MiB of inflated rows plus 128 MiB of output).
 
 pub mod bmp;
+mod exif;
 pub mod gif;
 pub mod ico;
 pub mod jpeg;

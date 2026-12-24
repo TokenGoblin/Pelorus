@@ -5,8 +5,8 @@
 //! Rejected as `Unsupported`, never decoded wrongly: arithmetic coding,
 //! 12-bit precision, lossless, hierarchical/differential frames, four
 //! components (CMYK/YCCK), two components, fractional sampling ratios.
-//! EXIF, ICC, JFIF thumbnails and all other metadata are skipped (orientation
-//! is *not* applied). Multi-frame (DNL) files are rejected.
+//! What EXIF says about which way up it is (`Orientation`) is done; ICC, JFIF
+//! thumbnails and all other metadata are skipped. Multi-frame (DNL) files are rejected.
 //!
 //! # Determinism (no floating point anywhere)
 //!
@@ -31,7 +31,7 @@
 //! is an error, not zero-filled.
 
 use crate::limits::{Budget, mul};
-use crate::{DecodeError, Image, Limits, at, be16};
+use crate::{DecodeError, Image, Limits, at, be16, exif};
 
 /// Most scans accepted in one file (bounds CPU spent per input byte).
 pub const MAX_SCANS: usize = 128;
@@ -54,7 +54,13 @@ struct Huff {
     maxcode: [i32; 17],
     valptr: [i32; 17],
     vals: Vec<u8>,
+    /// What begins with each [`LOOK`] bits: how long its code is, above the value itself.
+    /// Zero for a longer one, or for none.
+    short: Vec<u16>,
 }
+
+/// Codes of up to so many bits are looked up in one go. Longer ones are rare.
+const LOOK: u32 = 9;
 
 impl Huff {
     fn new(counts: &[u8], vals: &[u8]) -> Result<Huff, DecodeError> {
@@ -63,6 +69,7 @@ impl Huff {
             maxcode: [-1; 17],
             valptr: [0; 17],
             vals: vals.to_vec(),
+            short: vec![0; 1 << LOOK],
         };
         let (mut code, mut k) = (0i32, 0i32);
         for l in 1..=16usize {
@@ -85,7 +92,29 @@ impl Huff {
             }
             code <<= 1;
         }
+        for l in 1..=LOOK {
+            let (first, last) = (h.of(&h.mincode, l), h.of(&h.maxcode, l));
+            for code in first..=last {
+                let Some(v) = h.value(l, code) else { continue };
+                let from = (code as usize) << (LOOK - l);
+                let all = h.short.get_mut(from..from + (1 << (LOOK - l)));
+                all.into_iter()
+                    .flatten()
+                    .for_each(|x| *x = (l as u16) << 8 | u16::from(v));
+            }
+        }
         Ok(h)
+    }
+
+    fn of(&self, all: &[i32; 17], l: u32) -> i32 {
+        all.get(l as usize).copied().unwrap_or(-1)
+    }
+
+    /// What the code of `l` bits stands for.
+    fn value(&self, l: u32, code: i32) -> Option<u8> {
+        let i = self.of(&self.valptr, l) + code - self.of(&self.mincode, l);
+        let i = usize::try_from(i).ok()?;
+        self.vals.get(i).copied()
     }
 }
 
@@ -94,7 +123,8 @@ impl Huff {
 struct Bits<'a> {
     d: &'a [u8],
     pos: usize,
-    acc: u32,
+    /// The bits that were taken out and not used, the next one uppermost.
+    acc: u64,
     n: u32,
 }
 
@@ -107,35 +137,66 @@ impl<'a> Bits<'a> {
             n: 0,
         }
     }
-    fn bit(&mut self) -> Result<u32, DecodeError> {
-        if self.n == 0 {
-            let b = self
-                .d
-                .get(self.pos)
-                .copied()
-                .ok_or(DecodeError::Truncated)?;
+
+    /// Have at least 32 bits, if there are as many before the next marker.
+    #[inline]
+    fn fill(&mut self) {
+        if self.n >= 32 {
+            return;
+        }
+        if let Some(Ok(four)) = self.d.get(self.pos..self.pos + 4).map(<[u8; 4]>::try_from)
+            && !four.contains(&0xFF)
+        {
+            self.acc |= u64::from(u32::from_be_bytes(four)) << (32 - self.n);
+            self.n += 32;
+            self.pos += 4;
+            return;
+        }
+        while self.n <= 56 {
+            let Some(&b) = self.d.get(self.pos) else {
+                return;
+            };
             if b == 0xFF {
-                match self.d.get(self.pos + 1).copied() {
-                    Some(0) => self.pos += 2,
-                    // A marker (or fill): no more entropy data in this segment.
-                    _ => return Err(DecodeError::Truncated),
+                // A marker (or fill): no more entropy data in this segment.
+                if self.d.get(self.pos + 1) != Some(&0) {
+                    return;
                 }
-            } else {
                 self.pos += 1;
             }
-            self.acc = u32::from(b);
-            self.n = 8;
+            self.pos += 1;
+            self.acc |= u64::from(b) << (56 - self.n);
+            self.n += 8;
         }
-        self.n -= 1;
-        Ok((self.acc >> self.n) & 1)
     }
+
+    /// Use up `n` bits, which [`Bits::fill`] has looked for: at most 32 of them in all.
+    #[inline]
+    fn take(&mut self, n: u32) -> Result<u32, DecodeError> {
+        if n == 0 {
+            return Ok(0);
+        }
+        self.n = self.n.checked_sub(n).ok_or(DecodeError::Truncated)?;
+        let out = (self.acc >> (64 - n)) as u32;
+        self.acc <<= n;
+        Ok(out)
+    }
+
+    #[inline]
+    fn bit(&mut self) -> Result<u32, DecodeError> {
+        if self.n == 0 {
+            self.fill();
+        }
+        self.take(1)
+    }
+
+    /// At most 16 bits.
+    #[inline]
     fn receive(&mut self, n: u32) -> Result<i32, DecodeError> {
-        let mut v = 0i32;
-        for _ in 0..n {
-            v = (v << 1) | self.bit()? as i32;
-        }
-        Ok(v)
+        self.fill();
+        self.take(n).map(|v| v as i32)
     }
+
+    #[inline]
     fn receive_extend(&mut self, s: u32) -> Result<i32, DecodeError> {
         if s == 0 {
             return Ok(0);
@@ -147,28 +208,42 @@ impl<'a> Bits<'a> {
             v
         })
     }
+
+    #[inline]
     fn decode(&mut self, h: &Huff) -> Result<u8, DecodeError> {
-        let mut code = 0i32;
-        for l in 1..=16usize {
-            code = (code << 1) | self.bit()? as i32;
-            let max = h.maxcode.get(l).copied().unwrap_or(-1);
-            if max >= 0 && code <= max {
-                let idx = h.valptr.get(l).copied().unwrap_or(0) + code
-                    - h.mincode.get(l).copied().unwrap_or(0);
-                return usize::try_from(idx)
-                    .ok()
-                    .and_then(|i| h.vals.get(i))
-                    .copied()
-                    .ok_or(DecodeError::Malformed("bad JPEG Huffman symbol"));
+        self.fill();
+        let short = h.short.get((self.acc >> (64 - LOOK)) as usize);
+        let short = short.copied().unwrap_or(0);
+        if short != 0 {
+            self.take(u32::from(short >> 8))?;
+            return Ok(short as u8);
+        }
+        self.decode_long(h)
+    }
+
+    fn decode_long(&mut self, h: &Huff) -> Result<u8, DecodeError> {
+        for l in LOOK + 1..=16 {
+            let code = (self.acc >> (64 - l)) as i32;
+            if code <= h.of(&h.maxcode, l) {
+                self.take(l)?;
+                let v = h.value(l, code);
+                return v.ok_or(DecodeError::Malformed("bad JPEG Huffman symbol"));
             }
         }
-        Err(DecodeError::Malformed("invalid JPEG Huffman code"))
+        Err(if self.n < 16 {
+            DecodeError::Truncated
+        } else {
+            DecodeError::Malformed("invalid JPEG Huffman code")
+        })
     }
+
     /// Discard partial byte; expect `FF D0+n` next.
     fn restart(&mut self, n: u8) -> Result<(), DecodeError> {
+        let whole = self.n / 8;
         self.n = 0;
         self.acc = 0;
-        if self.d.get(self.pos) == Some(&0xFF)
+        if whole == 0
+            && self.d.get(self.pos) == Some(&0xFF)
             && self.d.get(self.pos + 1) == Some(&(0xD0 + (n & 7)))
         {
             self.pos += 2;
@@ -247,6 +322,7 @@ pub fn decode(data: &[u8], limits: &Limits) -> Result<Image, DecodeError> {
     let mut restart_interval = 0usize;
     let mut saw_jfif = false;
     let mut adobe: Option<u8> = None;
+    let mut turn = None;
     let mut scans = 0usize;
     let mut pos = 2usize;
     let mut done = false;
@@ -305,6 +381,7 @@ pub fn decode(data: &[u8], limits: &Limits) -> Result<Image, DecodeError> {
                     saw_jfif = true;
                 }
             }
+            0xE1 => turn = turn.or_else(|| exif::turn_of(seg)),
             0xEE => {
                 if seg.len() >= 12 && seg.starts_with(b"Adobe") {
                     adobe = Some(at(seg, 11));
@@ -328,7 +405,11 @@ pub fn decode(data: &[u8], limits: &Limits) -> Result<Image, DecodeError> {
     if scans == 0 {
         return Err(DecodeError::Malformed("no scan"));
     }
-    finish(&mut f, saw_jfif, adobe, &mut budget)
+    let image = finish(&mut f, saw_jfif, adobe, &mut budget)?;
+    match turn {
+        Some(turn) => turn.apply(image, &mut budget),
+        None => Ok(image),
+    }
 }
 
 fn parse_sof(seg: &[u8], progressive: bool, budget: &mut Budget) -> Result<Frame, DecodeError> {
@@ -795,52 +876,83 @@ fn decode_block(
 
 const CONST_BITS: u32 = 13;
 const PASS1_BITS: u32 = 2;
-const F_0_298: i64 = 2446;
-const F_0_390: i64 = 3196;
-const F_0_541: i64 = 4433;
-const F_0_765: i64 = 6270;
-const F_0_899: i64 = 7373;
-const F_1_175: i64 = 9633;
-const F_1_501: i64 = 12299;
-const F_1_847: i64 = 15137;
-const F_1_961: i64 = 16069;
-const F_2_053: i64 = 16819;
-const F_2_562: i64 = 20995;
-const F_3_072: i64 = 25172;
+const F_0_298: i32 = 2446;
+const F_0_390: i32 = 3196;
+const F_0_541: i32 = 4433;
+const F_0_765: i32 = 6270;
+const F_0_899: i32 = 7373;
+const F_1_175: i32 = 9633;
+const F_1_501: i32 = 12299;
+const F_1_847: i32 = 15137;
+const F_1_961: i32 = 16069;
+const F_2_053: i32 = 16819;
+const F_2_562: i32 = 20995;
+const F_3_072: i32 = 25172;
 
-fn descale(x: i64, n: u32) -> i64 {
-    (x + (1i64 << (n - 1))) >> n
+/// Eight numbers that the same is done to. What no sound file has may wrap around.
+#[derive(Clone, Copy)]
+struct Eight([i32; 8]);
+
+impl Eight {
+    #[inline(always)]
+    fn with(self, o: Eight, f: impl Fn(i32, i32) -> i32) -> Eight {
+        let mut out = self;
+        for (a, b) in out.0.iter_mut().zip(o.0) {
+            *a = f(*a, b);
+        }
+        out
+    }
+
+    #[inline(always)]
+    fn times(self, by: i32) -> Eight {
+        Eight(self.0.map(|a| a.wrapping_mul(by)))
+    }
+
+    /// Divide by two to the `n`, rounded.
+    #[inline(always)]
+    fn descale(self, n: u32) -> Eight {
+        Eight(self.0.map(|a| a.wrapping_add(1 << (n - 1)) >> n))
+    }
 }
 
-/// One 1-D islow butterfly over eight inputs; returns the eight outputs
-/// (before descaling) in order 0..7.
-fn idct_1d(i: [i64; 8]) -> [i64; 8] {
-    let z1 = (i[2] + i[6]) * F_0_541;
-    let tmp2 = z1 + i[6] * -F_1_847;
-    let tmp3 = z1 + i[2] * F_0_765;
-    let tmp0 = (i[0] + i[4]) << CONST_BITS;
-    let tmp1 = (i[0] - i[4]) << CONST_BITS;
+impl std::ops::Add for Eight {
+    type Output = Eight;
+    #[inline(always)]
+    fn add(self, o: Eight) -> Eight {
+        self.with(o, i32::wrapping_add)
+    }
+}
+
+impl std::ops::Sub for Eight {
+    type Output = Eight;
+    #[inline(always)]
+    fn sub(self, o: Eight) -> Eight {
+        self.with(o, i32::wrapping_sub)
+    }
+}
+
+/// Eight islow butterflies next to each other, before descaling.
+#[inline(always)]
+fn idct_1d(i: [Eight; 8]) -> [Eight; 8] {
+    let [i0, i1, i2, i3, i4, i5, i6, i7] = i;
+    let z1 = (i2 + i6).times(F_0_541);
+    let tmp2 = z1 + i6.times(-F_1_847);
+    let tmp3 = z1 + i2.times(F_0_765);
+    let tmp0 = (i0 + i4).times(1 << CONST_BITS);
+    let tmp1 = (i0 - i4).times(1 << CONST_BITS);
     let (t10, t13) = (tmp0 + tmp3, tmp0 - tmp3);
     let (t11, t12) = (tmp1 + tmp2, tmp1 - tmp2);
 
-    let (mut o0, mut o1, mut o2, mut o3) = (i[7], i[5], i[3], i[1]);
-    let z1 = o0 + o3;
-    let z2 = o1 + o2;
-    let z3 = o0 + o2;
-    let z4 = o1 + o3;
-    let z5 = (z3 + z4) * F_1_175;
-    o0 *= F_0_298;
-    o1 *= F_2_053;
-    o2 *= F_3_072;
-    o3 *= F_1_501;
-    let z1 = z1 * -F_0_899;
-    let z2 = z2 * -F_2_562;
-    let z3 = z3 * -F_1_961 + z5;
-    let z4 = z4 * -F_0_390 + z5;
-    o0 += z1 + z3;
-    o1 += z2 + z4;
-    o2 += z2 + z3;
-    o3 += z1 + z4;
+    let (z1, z2, z3, z4) = (i7 + i1, i5 + i3, i7 + i3, i5 + i1);
+    let z5 = (z3 + z4).times(F_1_175);
+    let z1 = z1.times(-F_0_899);
+    let z2 = z2.times(-F_2_562);
+    let z3 = z3.times(-F_1_961) + z5;
+    let z4 = z4.times(-F_0_390) + z5;
+    let o0 = i7.times(F_0_298) + z1 + z3;
+    let o1 = i5.times(F_2_053) + z2 + z4;
+    let o2 = i3.times(F_3_072) + z2 + z3;
+    let o3 = i1.times(F_1_501) + z1 + z4;
     [
         t10 + o3,
         t11 + o2,
@@ -853,32 +965,41 @@ fn idct_1d(i: [i64; 8]) -> [i64; 8] {
     ]
 }
 
-/// Dequantise and inverse-transform one block (natural order coefficients) to
-/// level-shifted, clamped samples.
-fn idct_block(coefs: &[i16], q: &[u16; 64], out: &mut [u8; 64]) {
-    let mut ws = [0i64; 64];
-    for col in 0..8 {
-        let g = |row: usize| -> i64 {
-            let k = row * 8 + col;
-            i64::from(coefs.get(k).copied().unwrap_or(0))
-                * i64::from(q.get(k).copied().unwrap_or(0))
-        };
-        let o = idct_1d([g(0), g(1), g(2), g(3), g(4), g(5), g(6), g(7)]);
-        for (row, v) in o.iter().enumerate() {
-            if let Some(w) = ws.get_mut(row * 8 + col) {
-                *w = descale(*v, CONST_BITS - PASS1_BITS);
+/// Rows as columns.
+#[inline(always)]
+fn turned(m: [Eight; 8]) -> [Eight; 8] {
+    let mut out = [Eight([0; 8]); 8];
+    for (r, row) in m.iter().enumerate() {
+        for (to, v) in out.iter_mut().zip(row.0) {
+            if let Some(to) = to.0.get_mut(r) {
+                *to = v;
             }
         }
     }
-    for row in 0..8 {
-        let g = |c: usize| ws.get(row * 8 + c).copied().unwrap_or(0);
-        let o = idct_1d([g(0), g(1), g(2), g(3), g(4), g(5), g(6), g(7)]);
-        for (c, v) in o.iter().enumerate() {
-            let s = descale(*v, CONST_BITS + PASS1_BITS + 3) + 128;
-            if let Some(px) = out.get_mut(row * 8 + c) {
-                *px = s.clamp(0, 255) as u8;
-            }
+    out
+}
+
+/// Dequantise and inverse-transform one block (natural order coefficients) to
+/// level-shifted, clamped samples.
+fn idct_block(coefs: &[i16; 64], q: &[u16; 64], out: &mut [u8; 64]) {
+    let [dc, rest @ ..] = coefs;
+    if rest.iter().fold(0, |all, c| all | c) == 0 {
+        // Flat, as much of a photo is. The two rounds of rounding come to this one.
+        let v = i32::from(*dc).wrapping_mul(i32::from(q[0]));
+        *out = [((v.wrapping_add(4) >> 3).wrapping_add(128)).clamp(0, 255) as u8; 64];
+        return;
+    }
+    let mut ws = [Eight([0; 8]); 8];
+    let rows = coefs.as_chunks::<8>().0.iter().zip(q.as_chunks::<8>().0);
+    for (w, (c, q)) in ws.iter_mut().zip(rows) {
+        for (w, (c, q)) in w.0.iter_mut().zip(c.iter().zip(q)) {
+            *w = i32::from(*c).wrapping_mul(i32::from(*q));
         }
+    }
+    let ws = idct_1d(ws).map(|r| r.descale(CONST_BITS - PASS1_BITS));
+    let ws = idct_1d(turned(ws)).map(|r| r.descale(CONST_BITS + PASS1_BITS + 3));
+    for (px, r) in out.as_chunks_mut::<8>().0.iter_mut().zip(turned(ws)) {
+        *px = r.0.map(|v| v.wrapping_add(128).clamp(0, 255) as u8);
     }
 }
 
@@ -908,23 +1029,14 @@ impl Plane {
         match (self.hs, self.vs) {
             (1, 1) => out.extend(self.row(y).iter().take(w)),
             (2, 1) if self.cw > 2 => {
-                let a = self.row(y);
-                for x in 0..w {
-                    let i = x / 2;
-                    let c = u32::from(at(a, i));
-                    let v = if x % 2 == 0 {
-                        if i == 0 {
-                            c
-                        } else {
-                            (3 * c + u32::from(at(a, i - 1)) + 1) >> 2
-                        }
-                    } else if i + 1 >= self.cw {
-                        c
-                    } else {
-                        (3 * c + u32::from(at(a, i + 1)) + 2) >> 2
-                    };
-                    out.push(v as u8);
-                }
+                let a = self.row(y).get(..self.cw).unwrap_or(&[]);
+                doubled(a, w, out, |c, prev, next| {
+                    let (c, prev, next) = (u32::from(c), u32::from(prev), u32::from(next));
+                    [
+                        ((3 * c + prev + 1) >> 2) as u8,
+                        ((3 * c + next + 2) >> 2) as u8,
+                    ]
+                });
             }
             (1, 2) => {
                 let (inrow, v) = (y / 2, y % 2);
@@ -935,10 +1047,10 @@ impl Plane {
                     self.row(inrow + 1)
                 };
                 let bias = if v == 0 { 1 } else { 2 };
-                for x in 0..w {
-                    let s = 3 * u32::from(at(near, x)) + u32::from(at(far, x)) + bias;
-                    out.push((s >> 2) as u8);
-                }
+                let both = near.iter().zip(far).take(w);
+                out.extend(
+                    both.map(|(n, f)| ((3 * u16::from(*n) + u16::from(*f) + bias) >> 2) as u8),
+                );
             }
             (2, 2) if self.cw > 2 => {
                 let (inrow, v) = (y / 2, y % 2);
@@ -948,23 +1060,16 @@ impl Plane {
                 } else {
                     self.row(inrow + 1)
                 };
-                let col = |i: usize| 3 * u32::from(at(near, i)) + u32::from(at(far, i));
-                for x in 0..w {
-                    let i = x / 2;
-                    let this = col(i);
-                    let s = if x % 2 == 0 {
-                        if i == 0 {
-                            (this * 4 + 8) >> 4
-                        } else {
-                            (this * 3 + col(i - 1) + 8) >> 4
-                        }
-                    } else if i + 1 >= self.cw {
-                        (this * 4 + 7) >> 4
-                    } else {
-                        (this * 3 + col(i + 1) + 7) >> 4
-                    };
-                    out.push(s as u8);
-                }
+                let both = near.iter().zip(far).take(self.cw);
+                let sums: Vec<u16> = both
+                    .map(|(n, f)| 3 * u16::from(*n) + u16::from(*f))
+                    .collect();
+                doubled(&sums, w, out, |c, prev, next| {
+                    [
+                        ((3 * c + prev + 8) >> 4) as u8,
+                        ((3 * c + next + 7) >> 4) as u8,
+                    ]
+                });
             }
             (hs, vs) => {
                 let src = self.row(y / vs);
@@ -974,6 +1079,24 @@ impl Plane {
             }
         }
     }
+}
+
+/// Two samples for each: nearer to it than to the one before, and than to the one after.
+/// At either end it is its own neighbor.
+fn doubled<T: Copy>(from: &[T], w: usize, out: &mut Vec<u8>, two: impl Fn(T, T, T) -> [u8; 2]) {
+    let ends = (from.first(), from.get(1), from.last());
+    let (Some(&first), Some(&second), Some(&last)) = ends else {
+        return;
+    };
+    out.extend(two(first, first, second));
+    for three in from.windows(3) {
+        if let &[prev, c, next] = three {
+            out.extend(two(c, prev, next));
+        }
+    }
+    let before = from.iter().rev().nth(1).copied().unwrap_or(last);
+    out.extend(two(last, before, last));
+    out.truncate(w);
 }
 
 fn finish(
@@ -994,7 +1117,7 @@ fn finish(
         for by in 0..c.bh {
             for bx in 0..c.bw {
                 let off = (by * c.bw + bx) * 64;
-                if let Some(co) = c.coefs.get(off..off + 64) {
+                if let Some(Ok(co)) = c.coefs.get(off..off + 64).map(<&[i16; 64]>::try_from) {
                     idct_block(co, &q, &mut blk);
                 }
                 for (r, row) in blk.as_chunks::<8>().0.iter().enumerate() {
@@ -1035,15 +1158,16 @@ fn finish(
         }
         let [r0, r1, r2] = &rows;
         if planes.len() == 1 {
-            for x in 0..w {
-                let g = at(r0, x);
-                rgba.extend_from_slice(&[g, g, g, 255]);
-            }
+            rgba.extend(r0.iter().flat_map(|&g| [g, g, g, 255]));
         } else {
-            for x in 0..w {
-                let (a, b, c) = (at(r0, x), at(r1, x), at(r2, x));
-                let px = if ycc { ycc_to_rgb(a, b, c) } else { [a, b, c] };
-                rgba.extend_from_slice(&[px[0], px[1], px[2], 255]);
+            let all = r0.iter().zip(r1).zip(r2);
+            if ycc {
+                rgba.extend(all.flat_map(|((&a, &b), &c)| {
+                    let [r, g, b] = ycc_to_rgb(a, b, c);
+                    [r, g, b, 255]
+                }));
+            } else {
+                rgba.extend(all.flat_map(|((&r, &g), &b)| [r, g, b, 255]));
             }
         }
     }

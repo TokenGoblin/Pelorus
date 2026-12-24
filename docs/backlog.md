@@ -1604,7 +1604,7 @@ sites showed, none of it fixed here:
   browser without it would, a bare `<img>` of one shows its `alt`. WebP is, since 2026-12-23
   (ADR 063). SVG is refused by `Loader::image` and by the
   `<source type>` rule. An animated GIF or APNG shows its first frame (no frame
-  clock yet). EXIF orientation and ICC profiles are ignored (ADR 042).
+  clock yet). ICC profiles are ignored (ADR 042), and so is which way up a WebP or a PNG says it is.
 - ~~**`data:` URLs** in `src`, `srcset` and `url()` are not fetched or decoded.~~ Done
   2026-12-22 (`px_net::data_url`): pictures, fonts and `text/css` sheets, under the
   document's CSP, at most 256 inline pictures a page.

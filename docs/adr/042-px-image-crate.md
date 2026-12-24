@@ -65,8 +65,8 @@ Arithmetic-coded, 12-bit, lossless and CMYK JPEG are rejected as
 - Performance is that of safe, straightforward code: a bit-at-a-time Huffman
   walk in inflate and JPEG, no SIMD. Acceptable for page images; it is not
   libjpeg-turbo.
-- Not here yet: CMYK/YCCK JPEG, ICC profiles and EXIF orientation (parsed
-  past, ignored), WebP. 16-bit PNG samples are reduced to 8 bits by taking the
+- Not here yet: CMYK/YCCK JPEG, ICC profiles (parsed past,
+  ignored), WebP. 16-bit PNG samples are reduced to 8 bits by taking the
   high byte.
 - The `Limits` defaults are a policy choice (see `lib.rs`); an embedder with
   more memory may raise them.

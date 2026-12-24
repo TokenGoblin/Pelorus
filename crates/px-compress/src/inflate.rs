@@ -77,7 +77,21 @@ impl<'a> BitReader<'a> {
             n: 0,
         }
     }
+    /// Have at least 57 bits, if there are as many. What is above `n` in `acc` may be the
+    /// next bits already, never others.
+    #[inline]
     fn refill(&mut self) {
+        if let Some(Ok(eight)) = self
+            .data
+            .get(self.pos..self.pos + 8)
+            .map(<[u8; 8]>::try_from)
+        {
+            self.acc |= u64::from_le_bytes(eight) << self.n;
+            let whole = (63 - self.n) / 8;
+            self.pos += whole as usize;
+            self.n += whole * 8;
+            return;
+        }
         while self.n <= 56 {
             let Some(&b) = self.data.get(self.pos) else {
                 break;
@@ -88,6 +102,7 @@ impl<'a> BitReader<'a> {
         }
     }
     /// Read `n` (<= 16) bits, least significant first.
+    #[inline]
     fn bits(&mut self, n: u32) -> Result<u32, Error> {
         if self.n < n {
             self.refill();
@@ -115,7 +130,13 @@ impl<'a> BitReader<'a> {
 struct Huffman {
     count: [u16; 16],
     symbol: Vec<u16>,
+    /// What begins with each [`LOOK`] bits: the symbol, and below it how long its code is.
+    /// Zero for a longer one, or for none.
+    short: Vec<u16>,
 }
+
+/// Codes of up to so many bits are looked up in one go. Longer ones are rare.
+const LOOK: u32 = 10;
 
 impl Huffman {
     fn new(lengths: &[u8]) -> Result<Huffman, Error> {
@@ -151,10 +172,44 @@ impl Huffman {
                 *o += 1;
             }
         }
-        Ok(Huffman { count, symbol })
+        let mut short = vec![0u16; 1 << LOOK];
+        let (mut code, mut all) = (0u32, symbol.iter());
+        for len in 1..=LOOK {
+            let n = count.get(len as usize).copied().unwrap_or(0);
+            for s in all.by_ref().take(usize::from(n)) {
+                // Codes come with their first bit lowest.
+                let first = code.reverse_bits() >> (32 - len);
+                let every = short.iter_mut().skip(first as usize).step_by(1 << len);
+                every.for_each(|x| *x = (s << 4) | len as u16);
+                code += 1;
+            }
+            code <<= 1;
+        }
+        Ok(Huffman {
+            count,
+            symbol,
+            short,
+        })
     }
 
+    #[inline]
     fn decode(&self, r: &mut BitReader) -> Result<u16, Error> {
+        if r.n < 16 {
+            r.refill();
+        }
+        let short = self.short.get(r.acc as usize & ((1 << LOOK) - 1));
+        let short = short.copied().unwrap_or(0);
+        let len = u32::from(short & 15);
+        if len != 0 && len <= r.n {
+            r.acc >>= len;
+            r.n -= len;
+            return Ok(short >> 4);
+        }
+        self.decode_long(r)
+    }
+
+    /// Bit by bit.
+    fn decode_long(&self, r: &mut BitReader) -> Result<u16, Error> {
         let (mut code, mut first, mut index) = (0i32, 0i32, 0i32);
         for len in 1..16 {
             code |= r.bit()? as i32;
@@ -242,9 +297,12 @@ fn inflate_codes(
             }
             out.room(len)?;
             let start = out.v.len() - d;
-            for i in 0..len {
-                let b = out.v.get(start + i).copied().unwrap_or(0);
-                out.v.push(b);
+            // What is copied may reach into what is only being written.
+            let mut left = len;
+            while left > 0 {
+                let now = left.min(out.v.len() - start);
+                out.v.extend_from_within(start..start + now);
+                left -= now;
             }
         }
     }
