@@ -1690,9 +1690,10 @@ translate-only `transform`, `z-index` on flex/grid items. Still open:
   SVG with a `viewBox` and no size fills its container width, and page CSS
   (`.icon path { fill: red }`, type/class/id with descendant and child combinators)
   reaches inline `<svg>`.
-- SVG in `background-image` is still the intrinsic raster scaled (blurry when
-  enlarged). The tile size is known at paint (`imgpaint::layer_items`); render the
-  document there as `content_items` does.
+- An SVG in a `background-image` or a mask is drawn at the size of its first tile; where tiles
+  are not whole pixels apart, others are up to a pixel larger or smaller than it.
+- What is drawn of a page's SVGs is kept from one display list to the next
+  (`px_paint::Kept`), but for those with words in them: their letters may have come since.
 - A ratio-only `<svg>`/`<img>` fills the containing block width minus its own border
   and padding; a horizontal margin is not subtracted, so it overflows by the margin.
   Its min-content contribution is the intrinsic size.

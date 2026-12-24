@@ -57,7 +57,7 @@ pub fn stroke(
         .collect();
     let mut buf: Vec<P> = Vec::with_capacity(circle.len());
     for poly in polys {
-        stroke_one(poly, st, hw, &circle, &mut buf, emit)?;
+        stroke_one(poly, st, (hw, hw * scale), &circle, &mut buf, emit)?;
     }
     Ok(())
 }
@@ -76,7 +76,8 @@ fn disc(
 fn stroke_one(
     poly: &Poly,
     st: &StrokeStyle,
-    hw: Q,
+    // Half its width, and that in pixels of the screen.
+    (hw, seen): (Q, Q),
     circle: &[P],
     buf: &mut Vec<P>,
     emit: &mut dyn FnMut(&[P]) -> Result<(), DecodeError>,
@@ -133,8 +134,9 @@ fn stroke_one(
             continue;
         }
         match st.join {
-            Join::Round => disc(v, circle, buf, emit)?,
-            Join::Bevel | Join::Miter => {
+            // Where a curve goes on, a disc would be no more than 1/64 px away from this.
+            Join::Round if seen * (Q::ONE - dot) >= Q(1 << 12) => disc(v, circle, buf, emit)?,
+            _ => {
                 // The outer side is opposite the turn.
                 let s = if cross.0 > 0 { -Q::ONE } else { Q::ONE };
                 let o1 = normal(d1).scale(hw * s);

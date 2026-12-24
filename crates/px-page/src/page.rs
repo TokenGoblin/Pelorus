@@ -258,6 +258,8 @@ pub struct Resources {
     /// For a key in `images` that is an SVG: its document, which paint renders
     /// again at the size the picture is drawn (ADR 051).
     pub vectors: HashMap<String, Arc<px_image::svg::Document>>,
+    /// Those that were drawn for the page as it was painted last.
+    pub drawings: Rc<px_paint::Kept>,
     /// The page's `@font-face` fonts that loaded (see [`crate::fonts`]); empty
     /// when it declares none or none arrived. Layout reads them through
     /// `px_layout::fontset::with_page_fonts`.
@@ -1149,7 +1151,10 @@ fn image_tables(
     may_wait: bool,
 ) -> Pictures {
     let (mut wants, mut lazy) = (Vec::new(), Vec::new());
-    let mut set = px_paint::ImageSet::default();
+    let mut set = px_paint::ImageSet {
+        kept: Rc::clone(&res.drawings),
+        ..px_paint::ImageSet::default()
+    };
     let mut sizes = BTreeMap::new();
     let mut ratio_only = BTreeSet::new();
     // Inline `<svg>` elements are pictures drawn from the document itself.
@@ -1162,6 +1167,7 @@ fn image_tables(
                 Icons::Here => Some(px_paint::svg::File::Here),
                 Icons::There(key) => res.icons_in(&key).map(px_paint::svg::File::There),
             },
+            &res.drawings,
         )
     })
     .unwrap_or_default();
@@ -1227,6 +1233,14 @@ fn image_tables(
         let Some(key) = res.key(&url) else { continue };
         match res.images.get(&key) {
             Some(img) => {
+                if let Some(doc) = res.vectors.get(&key) {
+                    let vector = px_paint::Vector {
+                        doc: doc.clone(),
+                        color: [0, 0, 0, 255],
+                        inline: false,
+                    };
+                    set.url_vectors.insert(url.clone(), vector);
+                }
                 set.urls.insert(url, img.clone());
             }
             None => wants.push(key),

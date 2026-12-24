@@ -110,12 +110,6 @@ fn stylesheets(root: &Path, path: &Path, arena: &px_dom::Arena) -> Vec<(String, 
     out
 }
 
-/// Decode the file at `rel` next to the page; a scheme, a host or an absolute
-/// path is not read.
-fn picture(page: &Path, rel: &str) -> Option<std::sync::Arc<px_paint::ImageData>> {
-    picture_with_vector(page, rel).map(|(img, _)| img)
-}
-
 /// As [`picture`], and for an SVG its document (rendered again at the used size).
 fn picture_with_vector(
     page: &Path,
@@ -202,6 +196,7 @@ fn pictures(
                     picture_with_vector(page, file)?.1?,
                 ))
             },
+            &px_paint::Kept::default(),
         ) {
             sizes.insert(item.node, item.image.natural);
             if item.ratio_only {
@@ -219,8 +214,16 @@ fn pictures(
                 .chain(around)
             {
                 if let Some(rel) = url.strip_prefix("https://corpus.invalid/")
-                    && let Some(img) = picture(page, rel)
+                    && let Some((img, doc)) = picture_with_vector(page, rel)
                 {
+                    if let Some(doc) = doc {
+                        let vector = px_paint::Vector {
+                            doc,
+                            color: [0, 0, 0, 255],
+                            inline: false,
+                        };
+                        set.url_vectors.insert(url.clone(), vector);
+                    }
                     set.urls.insert(url, img);
                 }
             }

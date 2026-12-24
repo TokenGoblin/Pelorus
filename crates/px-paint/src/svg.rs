@@ -28,7 +28,7 @@ use px_dom::{Arena, NodeId};
 use px_image::svg::{Builder, Document};
 
 use crate::display_list::ImageData;
-use crate::imgpaint::Vector;
+use crate::imgpaint::{Kept, Vector};
 
 /// Most inline SVG elements drawn per page.
 pub const MAX_INLINE: usize = 4096;
@@ -266,6 +266,9 @@ fn before(file: usize) -> String {
 /// What stands for a document in the layout, and the document.
 type Drawn = (Arc<ImageData>, Arc<Document>);
 
+/// Documents by all that is in them, or that it is none.
+pub(crate) type Known = BTreeMap<String, Option<Drawn>>;
+
 /// One inline `<svg>` that has a picture.
 #[derive(Clone, Debug)]
 pub struct Inline {
@@ -282,17 +285,20 @@ pub struct Inline {
 /// the computed `color` of an element (what `currentColor` means in it), and `style_of` its
 /// style ([`px_css::svg_style::declarations`]). `file_of` has the files that it shows parts
 /// of ([`shows_of`]). An element that is no document (limits)
-/// has no picture and so is not a replaced element: it lays out as an empty inline.
+/// has no picture and so is not a replaced element: it lays out as an empty inline. One that
+/// is as it was the last time with `kept` is the same document.
 #[must_use]
 pub fn inline_images(
     arena: &Arena,
     color_of: &dyn Fn(NodeId) -> Option<[u8; 4]>,
     style_of: &StyleOf<'_>,
     file_of: &FileOf<'_>,
+    kept: &Kept,
 ) -> Vec<Inline> {
     let mut out = Vec::new();
     let mut all = None;
-    let mut known: BTreeMap<String, Option<Drawn>> = BTreeMap::new();
+    let mut before = kept.docs.take();
+    let mut known = Known::new();
     let mut inside: BTreeSet<NodeId> = BTreeSet::new();
     for id in arena.descendants(arena.document()) {
         if out.len() >= MAX_INLINE || !is_svg(arena, id) || inside.contains(&id) {
@@ -304,7 +310,11 @@ pub fn inline_images(
         let Some(built) = build(arena, id, all, style_of, file_of, &mut key) else {
             continue;
         };
+        let had = before.remove(&key);
         let made = known.entry(key).or_insert_with(|| {
+            if let Some(had) = had {
+                return had;
+            }
             let doc = Document::from_builder(built).ok()?;
             // It is drawn at the size it is shown, and only its own size counts here.
             let data = ImageData {
@@ -327,6 +337,7 @@ pub fn inline_images(
             ratio_only: doc.is_ratio_only(),
         });
     }
+    kept.docs.replace(known);
     out
 }
 

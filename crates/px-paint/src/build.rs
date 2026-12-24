@@ -1262,6 +1262,8 @@ pub fn build_scene(
             rect: canvas,
             color: Color::WHITE,
         });
+        let style_of = |n| paint_style(dom, n);
+        let styles = Styles::new(&style_of, dom, images);
         // The propagated background, colour and image layers, covers the canvas.
         let propagated = canvas_background(arena, |n| paint_style(dom, n));
         if let Some(node) = propagated {
@@ -1274,7 +1276,7 @@ pub fn build_scene(
             }
             let layers = px_css::image_style::background_layers(dom, node);
             let (stay, move_): (Vec<_>, Vec<_>) = layers.into_iter().partition(|l| l.fixed);
-            let items = imgpaint::canvas_items(list, canvas, &move_, images);
+            let items = imgpaint::canvas_items(list, canvas, &move_, (images, &styles.vectors));
             list.items.extend(items);
             if !stay.is_empty() {
                 // They are as large as the window, and stay in it.
@@ -1286,7 +1288,12 @@ pub fn build_scene(
                     width,
                     height,
                 };
-                let items = imgpaint::canvas_items(&mut scene.list, window, &stay, images);
+                let items = imgpaint::canvas_items(
+                    &mut scene.list,
+                    window,
+                    &stay,
+                    (images, &styles.vectors),
+                );
                 scene.list.items.extend(items);
                 scene.mark(SpaceId::VIEWPORT);
             }
@@ -1297,8 +1304,6 @@ pub fn build_scene(
         let facts = gather(tree, root, |n| paint_style(dom, n));
         let top: Vec<NodeId> = dom.arena().top_layer().map(|t| t.0).collect();
         let units = build_units(tree, &facts, dom.arena(), root, &top);
-        let style_of = |n| paint_style(dom, n);
-        let styles = Styles::new(&style_of, dom, images);
         emit(&mut scene, tree, &facts, units, propagated, &styles);
         scene.mark(SpaceId::DOCUMENT);
     });
@@ -1469,7 +1474,7 @@ fn image_items(
         Vec::new()
     } else {
         let l = px_css::image_style::background_layers(styles.dom, node);
-        imgpaint::background_items(list, rect, shape, borders, &l, images)
+        imgpaint::background_items(list, rect, shape, borders, &l, (images, &styles.vectors))
     };
     let content = match images.elements.get(&node) {
         Some(img) if fragment.kind == FragmentKind::Block => {
@@ -1520,7 +1525,7 @@ impl<'a, 'd> Styles<'a, 'd> {
             images,
             of,
             memo: std::cell::RefCell::new(std::collections::BTreeMap::new()),
-            vectors: imgpaint::VectorCache::at(images.zoom),
+            vectors: imgpaint::VectorCache::of(images),
         }
     }
 

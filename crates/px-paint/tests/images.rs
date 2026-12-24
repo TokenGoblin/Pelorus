@@ -587,28 +587,36 @@ fn svg_page(svg: &str, css: &str, w: u32, h: u32) -> (DisplayList, Canvas) {
     engine.resolve(&arena, &root).expect("a root element");
     let n = node_by_id(&arena, "i");
     let mut set = ImageSet::default();
-    set.elements.insert(
-        n,
-        Arc::new(ImageData {
-            width: raster.width,
-            height: raster.height,
-            natural: (raster.width, raster.height),
-            rgba: raster.rgba,
-        }),
-    );
-    set.vectors.insert(
-        n,
-        px_paint::Vector {
-            doc: Arc::new(doc),
-            color: [0, 0, 0, 255],
-            inline: false,
-        },
-    );
+    let own = Arc::new(ImageData {
+        width: raster.width,
+        height: raster.height,
+        natural: (raster.width, raster.height),
+        rgba: raster.rgba,
+    });
+    let vector = px_paint::Vector {
+        doc: Arc::new(doc),
+        color: [0, 0, 0, 255],
+        inline: false,
+    };
+    // The same picture is there for whoever asks for it behind something.
+    let url = "https://example.invalid/b.svg".to_owned();
+    set.urls.insert(url.clone(), own.clone());
+    set.url_vectors.insert(url, vector.clone());
+    set.elements.insert(n, own);
+    set.vectors.insert(n, vector);
     let sizes = BTreeMap::from([(n, (iw, ih))]);
     let tree =
         px_layout::replaced::layout_document_with_images(&arena, &root, px(w as i32), None, &sizes)
             .expect("laid out");
-    let list = px_paint::build_with_images(&arena, &root, &tree, px(w as i32), px(h as i32), &set);
+    let build =
+        || px_paint::build_with_images(&arena, &root, &tree, px(w as i32), px(h as i32), &set);
+    let list = build();
+    // Painted again it has the pictures that were drawn for this one.
+    let again = build();
+    assert_eq!(list, again);
+    for (a, b) in list.images.iter().zip(&again.images) {
+        assert!(Arc::ptr_eq(a, b));
+    }
     let cv = rasterize(&list, w, h).expect("rasterized");
     (list, cv)
 }
@@ -628,6 +636,31 @@ fn an_svg_img_is_rendered_again_at_the_size_it_is_drawn() {
     assert!(list.images.iter().any(|i| (i.width, i.height) == (40, 40)));
     assert_eq!(cv.pixel(19, 20), Some(RED));
     assert_eq!(cv.pixel(20, 20), Some(WHITE));
+}
+
+#[test]
+fn an_svg_behind_a_box_is_rendered_at_the_size_of_its_tile() {
+    let (list, cv) = svg_page(
+        RED_SVG,
+        "img { visibility: hidden } html { background: url(b.svg) 0 0 / 20px 20px }",
+        40,
+        40,
+    );
+    assert!(list.images.iter().any(|i| (i.width, i.height) == (20, 20)));
+    for x in [9, 29] {
+        assert_eq!(cv.pixel(x, 30), Some(RED));
+        assert_eq!(cv.pixel(x + 1, 30), Some(WHITE));
+    }
+    // One with a shape and no size is as large as fits.
+    let (_, cv) = svg_page(
+        "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 4 1'>\
+         <rect width='4' height='1' fill='#f00'/></svg>",
+        "img { visibility: hidden } html { background: url(b.svg) no-repeat }",
+        40,
+        40,
+    );
+    assert_eq!(cv.pixel(39, 9), Some(RED));
+    assert_eq!(cv.pixel(0, 10), Some(WHITE));
 }
 
 #[test]

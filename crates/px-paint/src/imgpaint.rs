@@ -42,8 +42,9 @@
 //! intrinsic size, but what is drawn is the document rendered again at the
 //! snapped destination size in device pixels, so it is sharp however large it
 //! is shown and its `preserveAspectRatio` is applied in the box it is really
-//! in. The result is drawn 1:1. A render that fails or exceeds a bound
-//! ([`VECTOR_MAX_PIXELS`] a picture, [`VECTOR_MAX_BYTES`] and
+//! in. The result is drawn 1:1.
+//! The same goes for a `background-image` and a mask, at the size of their first tile.
+//! A render that fails or exceeds a bound ([`VECTOR_MAX_PIXELS`] a picture, [`VECTOR_MAX_BYTES`] and
 //! [`VECTOR_MAX_RENDERS`] a page) falls back to the intrinsic raster scaled.
 //!
 //! The canvas background (the root's, or the `<body>`'s when it propagates) paints
@@ -51,6 +52,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use px_css::image_style::{
@@ -58,6 +60,7 @@ use px_css::image_style::{
 };
 use px_dom::NodeId;
 use px_dom::form::Kind;
+use px_image::svg::Document;
 use px_layout::geom::Au;
 
 use crate::display_list::{DisplayList, ImageData, ImageFilter, Item, Rect, RoundedRect};
@@ -78,6 +81,10 @@ pub struct ImageSet {
     /// For an element in `elements` whose picture is an SVG document: the
     /// document, to be rendered again at the used size (see the module docs).
     pub vectors: BTreeMap<NodeId, Vector>,
+    /// The same for one in `urls`. It is made for the size of its tiles.
+    pub url_vectors: BTreeMap<String, Vector>,
+    /// What was drawn for the page as it was before, which is used again.
+    pub kept: Rc<Kept>,
     /// The form controls whose insides are drawn by [`crate::control`]. They are not
     /// pictures; they are here because they are the other thing whose content is not the
     /// page's.
@@ -103,7 +110,7 @@ impl ImageSet {
 /// An SVG picture that paint renders at the size it is drawn.
 #[derive(Clone, Debug)]
 pub struct Vector {
-    pub doc: Arc<px_image::svg::Document>,
+    pub doc: Arc<Document>,
     /// What `currentColor` means in it.
     pub color: [u8; 4],
     /// It is an `<svg>` of the page and not a picture that the page shows.
@@ -118,14 +125,38 @@ pub const VECTOR_MAX_BYTES: usize = 96 << 20;
 /// Most distinct re-renders in one display list.
 pub const VECTOR_MAX_RENDERS: usize = 512;
 
-/// A document (by address), a size and a colour.
-type VectorKey = (usize, u32, u32, [u8; 4]);
+/// A document (by address), a size, how large the page is shown and a colour.
+type VectorKey = (usize, u32, u32, u32, [u8; 4]);
+
+/// What came of documents, with them: an address is only one while they are there.
+type Pictures = BTreeMap<VectorKey, (Arc<Document>, Arc<ImageData>)>;
+
+/// Vector pictures from one state of a page to the next: a page that moves something is
+/// painted again many times a second, and its icons are as they were. What the last display
+/// list had is kept, and nothing else.
+#[derive(Default)]
+pub struct Kept {
+    /// Documents made of the page's own `<svg>` elements, by all that is in them.
+    pub(crate) docs: RefCell<crate::svg::Known>,
+    made: RefCell<Pictures>,
+}
+
+impl std::fmt::Debug for Kept {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Kept")
+            .field("docs", &self.docs.borrow().len())
+            .field("made", &self.made.borrow().len())
+            .finish()
+    }
+}
 
 /// The re-rendered pictures of one display-list build, by document, size and
 /// colour, so an icon used fifty times at one size is drawn once.
-#[derive(Default)]
 pub(crate) struct VectorCache {
     done: RefCell<BTreeMap<VectorKey, Option<Arc<ImageData>>>>,
+    kept: Rc<Kept>,
+    /// Those of `done` that are to be kept.
+    stay: RefCell<Pictures>,
     bytes: Cell<usize>,
     /// How large the page is shown ([`ImageSet::zoom`]).
     zoom: u32,
@@ -135,11 +166,15 @@ pub(crate) struct VectorCache {
 }
 
 impl VectorCache {
-    pub(crate) fn at(zoom: u32) -> Self {
+    pub(crate) fn of(images: &ImageSet) -> Self {
         VectorCache {
-            zoom,
+            zoom: images.zoom,
+            kept: Rc::clone(&images.kept),
+            done: RefCell::default(),
+            stay: RefCell::default(),
+            bytes: Cell::default(),
+            page: Writer::default(),
             own: Writer::with(Fonts::Own),
-            ..VectorCache::default()
         }
     }
 
@@ -149,7 +184,7 @@ impl VectorCache {
         if w == 0 || h == 0 || u64::from(w) * u64::from(h) > VECTOR_MAX_PIXELS {
             return None;
         }
-        let key = (Arc::as_ptr(&v.doc) as usize, w, h, v.color);
+        let key = (Arc::as_ptr(&v.doc) as usize, w, h, self.zoom, v.color);
         if let Some(hit) = self.done.borrow().get(&key) {
             return hit.clone();
         }
@@ -158,6 +193,8 @@ impl VectorCache {
             || self.bytes.get().saturating_add(need) > VECTOR_MAX_BYTES
         {
             None
+        } else if let Some((_, had)) = self.kept.made.borrow().get(&key) {
+            Some(Arc::clone(had))
         } else {
             let limits = px_image::Limits {
                 max_pixels: VECTOR_MAX_PIXELS,
@@ -181,11 +218,22 @@ impl VectorCache {
                 data.is_well_formed().then(|| Arc::new(data))
             })
         };
-        if made.is_some() {
+        if let Some(made) = &made {
             self.bytes.set(self.bytes.get().saturating_add(need));
+            // Letters may be others by then.
+            if !v.doc.has_words() {
+                let both = (Arc::clone(&v.doc), Arc::clone(made));
+                self.stay.borrow_mut().insert(key, both);
+            }
         }
         self.done.borrow_mut().insert(key, made.clone());
         made
+    }
+}
+
+impl Drop for VectorCache {
+    fn drop(&mut self) {
+        self.kept.made.replace(self.stay.take());
     }
 }
 
@@ -394,7 +442,13 @@ pub(crate) fn tiles_1d(
 
 /// The size of the tile: CSS Backgrounds 3 section 3.9, with the intrinsic size
 /// `(iw, ih)` in px, `None` for a gradient, which has neither size nor ratio.
-fn layer_size(layer: &BgLayer, intrinsic: Option<(i64, i64)>, (pw, ph): (i64, i64)) -> (i64, i64) {
+/// One that is `ratio_only` has no size of its own.
+fn layer_size(
+    layer: &BgLayer,
+    intrinsic: Option<(i64, i64)>,
+    ratio_only: bool,
+    (pw, ph): (i64, i64),
+) -> (i64, i64) {
     let explicit = |wc: SizeComp, hc: SizeComp| {
         let comp = |c: SizeComp, basis: i64| match c {
             SizeComp::Auto => None,
@@ -418,6 +472,7 @@ fn layer_size(layer: &BgLayer, intrinsic: Option<(i64, i64)>, (pw, ph): (i64, i6
             (Some(w), Some(h)) => (w, h),
             (Some(w), None) => (w, mul_div(w, ih, iw)),
             (None, Some(h)) => (mul_div(h, iw, ih), h),
+            (None, None) if ratio_only => fitted(ObjectFit::Contain, (iw, ih), (pw, ph)),
             (None, None) => (iw * 60, ih * 60),
         },
     }
@@ -431,14 +486,19 @@ pub(crate) fn background_items(
     shape: Option<RoundedRect>,
     borders: [Au; 4],
     layers: &[BgLayer],
-    images: &ImageSet,
+    (images, cache): (&ImageSet, &VectorCache),
 ) -> Vec<Item> {
     let mut out = Vec::new();
     // Bottom layer first.
     for layer in layers.iter().rev() {
         let img = match &layer.image {
             BgImage::Url(u) => match images.urls.get(u) {
-                Some(img) if img.width > 0 && img.height > 0 => Some((img, images.natural(img))),
+                Some(img) if img.width > 0 && img.height > 0 => Some(Picture {
+                    img,
+                    natural: images.natural(img),
+                    vector: images.url_vectors.get(u),
+                    cache,
+                }),
                 _ => continue,
             },
             BgImage::Gradient(_) => None,
@@ -487,6 +547,30 @@ fn ref_box(
     }
 }
 
+/// The picture of a layer.
+#[derive(Clone, Copy)]
+struct Picture<'a> {
+    img: &'a Arc<ImageData>,
+    natural: (i64, i64),
+    vector: Option<&'a Vector>,
+    cache: &'a VectorCache,
+}
+
+impl Picture<'_> {
+    /// It as it is drawn on a tile there: a drawing is made for that size, so it is sharp.
+    fn for_tile(&self, x: i64, y: i64, w: i64, h: i64) -> Arc<ImageData> {
+        let side = |from: i64, long: i64| u32::try_from(snap(from + long) - snap(from)).ok();
+        let made = self.vector.and_then(|v| {
+            let (w, h) = (side(x, w)?, side(y, h)?);
+            if (w, h) == (self.img.width, self.img.height) {
+                return None;
+            }
+            self.cache.render(v, w, h)
+        });
+        made.unwrap_or_else(|| self.img.clone())
+    }
+}
+
 fn layer_items(
     out: &mut Vec<Item>,
     list: &mut DisplayList,
@@ -494,7 +578,7 @@ fn layer_items(
     shape: Option<RoundedRect>,
     borders: [Au; 4],
     layer: &BgLayer,
-    picture: Option<(&Arc<ImageData>, (i64, i64))>,
+    picture: Option<Picture<'_>>,
 ) {
     let (pos_rect, _) = ref_box(layer.origin, border_box, shape, borders, layer.padding);
     let (paint_rect, paint_shape) = ref_box(layer.clip, border_box, shape, borders, layer.padding);
@@ -503,8 +587,9 @@ fn layer_items(
     if pw <= 0 || ph <= 0 || cw <= 0 || ch <= 0 {
         return;
     }
-    let (img, intrinsic) = (picture.map(|p| p.0), picture.map(|p| p.1));
-    let (w, h) = layer_size(layer, intrinsic, (pw, ph));
+    let intrinsic = picture.map(|p| p.natural);
+    let ratio_only = picture.is_some_and(|p| p.vector.is_some_and(|v| v.doc.is_ratio_only()));
+    let (w, h) = layer_size(layer, intrinsic, ratio_only, (pw, ph));
     if w <= 0 || h <= 0 {
         return;
     }
@@ -522,12 +607,15 @@ fn layer_items(
         h
     };
     let (ys, h) = tiles_1d(layer.repeat_y, (py0, ph), (cy0, cy0 + ch), y, h);
-    if xs.is_empty() || ys.is_empty() || xs.len().saturating_mul(ys.len()) > MAX_TILES {
+    let (Some(first_x), Some(first_y)) = (xs.first(), ys.first()) else {
+        return;
+    };
+    if xs.len().saturating_mul(ys.len()) > MAX_TILES {
         return;
     }
     // Every tile of a gradient has one size, so they share one resolved fill.
-    let index = match (&layer.image, img) {
-        (_, Some(img)) => list.add_image(img),
+    let index = match (&layer.image, picture) {
+        (_, Some(p)) => list.add_image(&p.for_tile(*first_x, *first_y, w, h)),
         (BgImage::Gradient(g), None) => {
             crate::gradient::resolve(g, w, h).and_then(|f| list.add_gradient(f))
         }
@@ -540,7 +628,7 @@ fn layer_items(
     for ty in &ys {
         for tx in &xs {
             let rect = rect_of(*tx, *ty, w, h);
-            out.push(if img.is_some() {
+            out.push(if picture.is_some() {
                 Item::Image {
                     rect,
                     image: index,
@@ -562,7 +650,7 @@ pub(crate) fn canvas_items(
     list: &mut DisplayList,
     canvas: Rect,
     layers: &[BgLayer],
-    images: &ImageSet,
+    images: (&ImageSet, &VectorCache),
 ) -> Vec<Item> {
     background_items(list, canvas, None, [Au(0); 4], layers, images)
 }

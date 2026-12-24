@@ -33,6 +33,7 @@ fn pictures(html: &str) -> Vec<Inline> {
                 "/this/page" => Some(File::Here),
                 _ => None,
             },
+            &px_paint::Kept::default(),
         )
     })
     .expect("a tree")

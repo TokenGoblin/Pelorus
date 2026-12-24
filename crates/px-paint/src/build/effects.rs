@@ -74,7 +74,13 @@ pub(super) fn of(
             }
         }
     }
-    effect.mask = masks(&own, border_box, shape, &style, styles.images);
+    effect.mask = masks(
+        &own,
+        border_box,
+        shape,
+        &style,
+        (styles.images, &styles.vectors),
+    );
     effect.blend = own.blend;
     effect.filters = own.filters;
     done.behind = own.behind;
@@ -210,7 +216,7 @@ fn masks(
     border_box: Rect,
     shape: Option<RoundedRect>,
     style: &PaintStyle,
-    images: &ImageSet,
+    pictures: (&ImageSet, &imgpaint::VectorCache),
 ) -> Vec<MaskPart> {
     let home = |r: Rect| Rect {
         x: r.x - border_box.x,
@@ -229,7 +235,7 @@ fn masks(
                 shape,
                 border_widths(style),
                 std::slice::from_ref(&m.picture),
-                images,
+                pictures,
             );
             MaskPart {
                 picture,
