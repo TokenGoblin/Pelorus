@@ -2067,7 +2067,12 @@ fn a_page_reads_an_answer_while_it_comes() {
                  })()</script>",
             ),
             ("/bits", LINES, "a|b|c"),
-            ("/bits2", LINES, "a|b|c|d|e|f|g|h|i|j|k|l|m|n|o|p"),
+            // Nothing says for how long it is good, so nobody waits for it either.
+            (
+                "/bits2",
+                "Content-Type: text/plain\r\n",
+                "a|b|c|d|e|f|g|h|i|j|k|l|m|n|o|p",
+            ),
         ],
         "/",
     );
@@ -2609,7 +2614,7 @@ fn a_card_is_dragged_to_another_list() {
              for (const n of names.split(' ').filter(Boolean)) addEventListener(n, (e) => {\
                if (n == 'pointerdown') told.length = 0;\
                const t = e.dataTransfer, last = told.at(-1);\
-               const now = n + (e.target.id ? '.' + e.target.id : '')\
+               const now = (e.inputType ?? n) + (e.target.id ? '.' + e.target.id : '')\
                  + (t && n != 'drag' ? `:${t.types}:${t.getData('text')}:${t.dropEffect}` : '');\
                if (n != 'pointermove' && n != 'mousemove' && last != now && n != 'drag') told.push(now);\
                say() }, true);\
@@ -2674,7 +2679,7 @@ fn a_card_is_dragged_to_another_list() {
     assert_eq!(w.title(), format!("{start} {next} {put}"));
     // It is there now, and a field takes the words of it without being told to.
     drag(&mut w, &[(20, 120), (20, 180), (20, 320)], true);
-    let put = "drop.i:t:it:move input.i:t:it:none dragend.card:t::move";
+    let put = "drop.i:t:it:move insertFromDrop.i:t:it:none dragend.card:t::move";
     assert!(w.title().ends_with(put), "{}", w.title());
 }
 

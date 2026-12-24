@@ -2073,8 +2073,9 @@ ones that sites miss most first:
   it, and more often while it changes. Waking the window from outside would cost nothing
   while nothing is said; `px-display` has no way to.
 - Windows tells of a key that is let go; neither side tells of modifier keys alone.
-- Streams (`px_script::dom::streams`): the body of an answer is one piece, once all of it is
-  here, and nothing is sent piece by piece. There is no reading into the caller's own buffer
+- Streams (`px_script::dom::streams`): an answer whose length is not said is handed over as it
+  comes, but not one that is packed (`px-compress` has no streaming form) or that is kept for
+  the next time. Nothing is sent piece by piece. There is no reading into the caller's own buffer
   (`getReader({mode: 'byob'})`), and a stream cannot be given to another window.
 - `console` has no place to be read in the window. The last 100 lines are kept for tests.
 - Of a slider's thumb and track (`::-webkit-slider-thumb`, `::slider-track`) the size, the
@@ -2192,7 +2193,6 @@ ones that sites miss most first:
 - **What:**
   - Selected text, links and pictures cannot be dragged, and nothing leaves its page.
   - A page or a box does not scroll when something is held at its edge.
-  - Words that are let go of in a field arrive as pasted (`insertFromPaste`), not as dropped.
   - On Windows a page hears of files when they are let go of, and not while they are over it.
     That takes an `IDropTarget`.
 - **Why deferred:** boards, lists and boxes for files work without it.

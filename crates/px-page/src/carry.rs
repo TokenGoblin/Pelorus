@@ -328,7 +328,7 @@ impl View {
     fn put_words(&mut self, point: P, text: String) {
         self.press(point, Modifiers::NONE);
         self.let_go_of_text();
-        self.type_in(Writing::Paste(text));
+        self.type_in(Writing::Drop(text));
     }
 
     /// Escape: it goes back to where it was.
