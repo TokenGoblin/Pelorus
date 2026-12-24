@@ -20,6 +20,10 @@ use super::{
 };
 use crate::{Host, HostError, Outcome};
 
+/// How many bytes of pictures scripts may make until it is looked which of them they still
+/// hold.
+const MOST_FRESH: u64 = 64 << 20;
+
 /// What a `<script>` holds (HTML, "prepare the script element").
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ScriptKind {
@@ -275,7 +279,19 @@ impl Host {
 
     /// Between tasks, forget the objects script has let go.
     pub(crate) fn tidy(&mut self) {
-        if boa::wants_sweep(&self.context)
+        let heavy = self.page().is_some_and(|page| {
+            let fresh = &mut page.borrow_mut().canvases.fresh;
+            let heavy = *fresh > MOST_FRESH;
+            if heavy {
+                *fresh = 0;
+            }
+            heavy
+        });
+        if heavy {
+            self.context.clear_kept_objects();
+            boa_engine::gc::force_collect();
+        }
+        if (heavy || boa::wants_sweep(&self.context))
             && let Err(error) = boa::sweep::<Page>(&mut self.context)
         {
             self.shared.uncaught_error(error, &mut self.context);

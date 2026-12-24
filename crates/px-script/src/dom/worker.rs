@@ -143,7 +143,8 @@ fn message(
 ) -> JsResult<Vec<u8>> {
     let transfer = ports::given_away(ctx, options)?;
     let mut data = vec![MESSAGE];
-    data.extend(parcel::wrap_up(ctx, page, value, &transfer)?);
+    let most = px_websec::parcel::MOST_POSTED - 1;
+    data.extend(parcel::wrap_up(ctx, page, value, &transfer, most)?);
     Ok(data)
 }
 
@@ -242,7 +243,7 @@ pub(super) fn tell_of_error(page: &Rc<RefCell<Page>>, said: &str) {
 }
 
 /// What a page has for its scripts that a worker has too.
-const INTERFACES: [&str; 84] = [
+const INTERFACES: [&str; 88] = [
     "AbortController",
     "AbortSignal",
     "Blob",
@@ -273,10 +274,13 @@ const INTERFACES: [&str; 84] = [
     "FontFaceSet",
     "FormData",
     "Headers",
+    "ImageBitmap",
     "ImageData",
     "MessageChannel",
     "MessageEvent",
     "MessagePort",
+    "OffscreenCanvas",
+    "OffscreenCanvasRenderingContext2D",
     "Path2D",
     "Performance",
     "PerformanceEntry",
@@ -316,6 +320,7 @@ const INTERFACES: [&str; 84] = [
     "clearInterval",
     "clearTimeout",
     "console",
+    "createImageBitmap",
     "crossOriginIsolated",
     "crypto",
     "fetch",

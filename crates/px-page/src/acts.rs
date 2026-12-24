@@ -238,6 +238,13 @@ impl View {
                 None => return,
             },
         };
+        let mut all = std::mem::take(&mut self.posted);
+        let data = if all.is_empty() {
+            data
+        } else {
+            all.extend_from_slice(data);
+            &all
+        };
         if self.load.hears_later(data) {
             return;
         }
@@ -344,11 +351,11 @@ impl View {
                 meant_for,
                 data,
             } => {
-                let data = Raw::new(data).ok();
                 let meant_for = ShortText::new(meant_for).ok();
-                if let (Some(whom), Some(data), Some(meant_for)) =
-                    (self.said_of(whom), data, meant_for)
+                if let (Some(whom), Some(meant_for)) = (self.said_of(whom), meant_for)
+                    && let Some((mut before, data)) = crate::files::in_pieces(page, data)
                 {
+                    self.out.append(&mut before);
                     self.out.push(FromPage::Post {
                         page,
                         whom,

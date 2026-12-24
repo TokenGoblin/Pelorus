@@ -54,8 +54,8 @@ a `SecurityError`. The window says who sent a message and of what origin. Values
 the sender and read again by the receiver as something a stranger wrote
 (`px_websec::parcel`).
 
-**Limits:** 8 pages deep, 128 frames in a tab, 256 MiB of their pictures, 2 MiB for a
-message, and 64 MiB of messages waiting for a page that does not read them. A page is never in
+**Limits:** 8 pages deep, 128 frames in a tab, 256 MiB of their pictures, 60 MiB for a
+message (it was 2: photos go to workers this way), and 64 MiB of messages waiting for a page that does not read them. A page is never in
 itself.
 
 ## Alternatives rejected

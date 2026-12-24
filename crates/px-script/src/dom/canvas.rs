@@ -7,7 +7,7 @@
 
 use std::any::Any;
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use boa_engine::object::ObjectInitializer;
@@ -57,7 +57,7 @@ fn through(m: &[f64; 6], (x, y): Point) -> Point {
     (a * x + c * y + e, b * x + d * y + f)
 }
 
-const PLAIN: [f64; 6] = [1., 0., 0., 1., 0., 0.];
+pub(super) const PLAIN: [f64; 6] = [1., 0., 0., 1., 0., 0.];
 
 /// The other way around, if there is one.
 fn back(m: &[f64; 6]) -> Option<[f64; 6]> {
@@ -442,6 +442,14 @@ pub trait Easel {
     /// The canvas as a file, all clear when nothing was ever drawn on it: a PNG, or a JPEG
     /// as good as this from 1 to 100.
     fn board_file(&mut self, node: NodeId, size: (u32, u32), jpeg: Option<u8>) -> Option<Vec<u8>>;
+    /// The picture in a file.
+    fn decode(&mut self, file: &[u8]) -> Option<Bits>;
+    /// One of these pixels, four bytes for each and not multiplied.
+    fn bits_with(&mut self, size: (u32, u32), pixels: Vec<u8>) -> Option<Bits>;
+    /// The pixels of one. `None` where a page is not to have them.
+    fn pixels(&mut self, of: &Bits) -> Option<Vec<u8>>;
+    /// What a drawing makes of so many clear pixels.
+    fn drawn(&mut self, size: (u32, u32), drawing: &Drawing) -> Option<Bits>;
     /// What a picture, a video or a canvas shows now, if there is anything.
     fn bits(&mut self, node: NodeId) -> Option<Bits>;
     /// Whether a point is in what would be drawn.
@@ -581,6 +589,11 @@ pub(crate) struct Canvases {
     all: HashMap<NodeId, Drawn>,
     /// Fonts as they were given, and as they are written out if they are any.
     fonts: HashMap<String, Option<Rc<str>>>,
+    /// Those that are an `OffscreenCanvas`.
+    pub loose: HashSet<NodeId>,
+    /// How many bytes the pictures have that scripts made since it was last looked which of
+    /// them they still hold. The collector does not know that they are large.
+    pub fresh: u64,
 }
 
 type Ctx = CanvasRenderingContext2D;
@@ -616,7 +629,7 @@ impl Page {
         self.drawn(this).map(|d| &mut d.state)
     }
 
-    fn size_of_canvas(&self, id: NodeId) -> (u32, u32) {
+    pub(super) fn size_of_canvas(&self, id: NodeId) -> (u32, u32) {
         let of = |name: &str, missing: u32| {
             let text = self.attribute_of(id, name).unwrap_or_default();
             leading_number(&text).unwrap_or(missing)
@@ -655,6 +668,16 @@ impl Page {
             self.context_of(id, had.opaque);
             self.outside.redrawn();
         }
+    }
+
+    /// What is on it, which is clear from then on.
+    pub(super) fn take_canvas(&mut self, id: NodeId) -> Option<Bits> {
+        let d = self.canvases.all.get_mut(&id)?;
+        let (size, opaque) = (d.size, d.opaque);
+        let clean = std::mem::replace(&mut d.clean, true);
+        let of = self.outside.bits(id)?;
+        self.outside.new_board(id, size, opaque);
+        Some(Bits { clean, ..of })
     }
 
     /// The path of the context or of a `Path2D`, changed with the matrix of the time.
@@ -830,11 +853,11 @@ fn above(size: &Measured, by: CanvasTextBaseline) -> f64 {
     }
 }
 
-fn type_error<T>(why: &'static str) -> JsResult<T> {
+pub(super) fn type_error<T>(why: &'static str) -> JsResult<T> {
     Err(JsNativeError::typ().with_message(why).into())
 }
 
-fn fail<T>(ctx: &mut Context, name: &str, why: &str) -> JsResult<T> {
+pub(super) fn fail<T>(ctx: &mut Context, name: &str, why: &str) -> JsResult<T> {
     Err(boa::dom_exception(ctx, name, why))
 }
 
@@ -861,6 +884,21 @@ pub(super) fn get_context(
     let id = id.map_err(|e| boa::host_error(ctx, e))?;
     page.borrow_mut().context_of(id, opaque);
     boa::wrap::<Page, Ctx>(ctx, "CanvasRenderingContext2D", Kind::Drawing.on(id))
+}
+
+/// The canvas that a context is of.
+pub(super) fn canvas(
+    ctx: &mut Context,
+    page: &Rc<RefCell<Page>>,
+    this: H<Ctx>,
+) -> JsResult<JsValue> {
+    let Some(id) = node_of(this) else {
+        return Ok(JsValue::null());
+    };
+    if page.borrow().is_loose(id) {
+        return boa::wrap::<Page, host::OffscreenCanvas>(ctx, "OffscreenCanvas", on(id));
+    }
+    boa::wrap::<Page, HTMLCanvasElement>(ctx, "HTMLCanvasElement", on(id))
 }
 
 pub(super) fn attributes(
@@ -1110,8 +1148,22 @@ pub(super) fn set_transform(
 
 /// Something to draw with: a picture, a canvas or a video. `None` when there is nothing to
 /// be seen of it yet, which is no mistake.
-fn bits_of(ctx: &mut Context, page: &Rc<RefCell<Page>>, v: &JsValue) -> JsResult<Option<Bits>> {
-    let Some((index, generation)) = boa::handle_of::<Page>(ctx, v, "Element")? else {
+pub(super) fn bits_of(
+    ctx: &mut Context,
+    page: &Rc<RefCell<Page>>,
+    v: &JsValue,
+) -> JsResult<Option<Bits>> {
+    if let Some(bitmap) = super::loose::bits_of(ctx, page, v)? {
+        return match bitmap {
+            Some(b) => Ok(Some(b)),
+            None => fail(ctx, "InvalidStateError", "it is closed"),
+        };
+    }
+    let at = match boa::handle_of::<Page>(ctx, v, "Element")? {
+        None => boa::handle_of::<Page>(ctx, v, "OffscreenCanvas")?,
+        at => at,
+    };
+    let Some((index, generation)) = at else {
         return type_error("that is nothing to draw with");
     };
     let id = node_id(index, generation);
@@ -1221,6 +1273,9 @@ pub(super) fn turn_pattern(
 
 // -- pixels -----------------------------------------------------------------------------
 
+/// How large a picture is, and its pixels.
+pub(super) type Dots = ((u32, u32), Vec<u8>);
+
 /// An `ImageData`.
 pub(crate) struct Pixels {
     size: (u32, u32),
@@ -1248,7 +1303,7 @@ fn array_of(ctx: &mut Context, bytes: Vec<u8>) -> JsResult<JsValue> {
 }
 
 /// As many clear pixels, or as many as `bytes` are.
-fn picture(
+pub(super) fn picture(
     ctx: &mut Context,
     page: &Rc<RefCell<Page>>,
     size: (u32, u32),
@@ -1269,7 +1324,7 @@ fn picture(
     boa::wrap::<Page, ImageData>(ctx, "ImageData", at)
 }
 
-fn count(ctx: &mut Context, v: &JsValue) -> JsResult<u32> {
+pub(super) fn count(ctx: &mut Context, v: &JsValue) -> JsResult<u32> {
     let n = v.to_number(ctx)?;
     if !(n.is_finite() && n.abs() <= f64::from(u32::MAX)) {
         return type_error("that is no size");
@@ -1314,6 +1369,28 @@ pub(super) fn new_image_data(
         return fail(ctx, "IndexSizeError", "there are not that many rows");
     }
     new_pixels(ctx, page, (width, height), &array.into())
+}
+
+/// How large an `ImageData` is, and what is in it. `None` for anything else.
+pub(super) fn pixels_of(
+    ctx: &mut Context,
+    page: &Rc<RefCell<Page>>,
+    v: &JsValue,
+) -> JsResult<Option<Dots>> {
+    let Some(at) = boa::handle_of::<Page>(ctx, v, "ImageData")? else {
+        return Ok(None);
+    };
+    let size = match page.borrow().things.get(at) {
+        Some(Thing::Pixels(p)) => p.size,
+        _ => return Ok(None),
+    };
+    let data = image_bytes(ctx, page, from_key(at))?;
+    let bytes = boa::conv_bytes(ctx, &data, "BufferSource")?.0;
+    let whole = bytes.len() as u64 == u64::from(size.0) * u64::from(size.1) * 4;
+    if !whole {
+        return fail(ctx, "InvalidStateError", "its pixels were given away");
+    }
+    Ok(Some((size, bytes)))
 }
 
 pub(super) fn image_bytes(
@@ -1424,14 +1501,14 @@ pub(super) fn put_image_data(
 }
 
 /// How good a JPEG file is wanted, from 1 to 100. Any other type comes out as PNG.
-fn quality_of(kind: &str, quality: &JsValue) -> Option<u8> {
+pub(super) fn quality_of(kind: &str, quality: &JsValue) -> Option<u8> {
     let given = quality.as_number().filter(|q| (0.0..=1.0).contains(q));
     kind.eq_ignore_ascii_case("image/jpeg")
         .then(|| (given.unwrap_or(0.92) * 100.0).round().max(1.0) as u8)
 }
 
 /// The type of the file that was made.
-fn type_of(jpeg: Option<u8>) -> &'static str {
+pub(super) fn type_of(jpeg: Option<u8>) -> &'static str {
     match jpeg {
         Some(_) => "image/jpeg",
         None => "image/png",
@@ -1439,7 +1516,7 @@ fn type_of(jpeg: Option<u8>) -> &'static str {
 }
 
 /// The canvas as a file. `None` when it has no pixels.
-fn file(
+pub(super) fn file(
     ctx: &mut Context,
     page: &Rc<RefCell<Page>>,
     this: H<HTMLCanvasElement>,
@@ -1791,10 +1868,6 @@ impl host::CanvasRenderingContext2DHost for Page {
         text_align set_text_align CanvasTextAlign, align;
         text_baseline set_text_baseline CanvasTextBaseline, baseline;
         direction set_direction CanvasDirection, direction;
-    }
-
-    fn canvas(&mut self, this: H<Ctx>) -> R<H<HTMLCanvasElement>> {
-        node_of(this).map(on).ok_or(rt::HostError::Stale)
     }
 
     fn save(&mut self, this: H<Ctx>) -> R<()> {

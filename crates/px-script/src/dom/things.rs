@@ -131,6 +131,8 @@ pub(crate) enum Thing {
     Gradient(Rc<RefCell<super::canvas::Gradient>>),
     Pattern(Rc<RefCell<super::canvas::Pattern>>),
     Pixels(super::canvas::Pixels),
+    /// An `ImageBitmap`, until it is closed.
+    Bitmap(Option<super::canvas::Bits>),
     /// A `DataTransfer`, the list of what is in it, and one of that.
     Transfer(Box<super::transfer::Transfer>),
     Carried(Key),

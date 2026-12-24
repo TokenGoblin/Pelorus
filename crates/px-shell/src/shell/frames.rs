@@ -16,7 +16,7 @@ use std::sync::Arc;
 
 use px_ipc::gpu::Bounded;
 use px_ipc::page::{
-    Focus, FrameNo, FrameSaid, Input, Inside, MAX_BODY_BYTES, PageId, Pixels, Placed, Raw, Shown,
+    Focus, FrameNo, FrameSaid, Input, Inside, MAX_CHUNK_BYTES, PageId, Pixels, Placed, Raw, Shown,
     ToPage, UrlText, Whom, Within, Work,
 };
 use px_net::browse::{Ask, Frame, Source};
@@ -827,13 +827,7 @@ impl Shell {
 
     /// A script of a page sends another a message, if that is of the origin it is meant
     /// for (HTML, "window post message steps").
-    pub(super) fn post(
-        &mut self,
-        by: DocId,
-        whom: Whom,
-        meant_for: &str,
-        data: Raw<MAX_BODY_BYTES>,
-    ) {
+    pub(super) fn post(&mut self, by: DocId, whom: Whom, meant_for: &str, data: Vec<u8>) {
         let Some(to) = self.whom(by, whom).filter(|to| *to != by) else {
             return;
         };
@@ -857,13 +851,24 @@ impl Shell {
         if settled {
             d.unread = 0;
         }
-        d.unread = d.unread.saturating_add(data.as_slice().len());
+        d.unread = d.unread.saturating_add(data.len());
         if d.unread > UNREAD {
             // It does not listen, and what it does not take is kept here.
             return;
         }
+        let page = to.page();
+        let mut pieces = data.chunks(MAX_CHUNK_BYTES);
+        let end = pieces.next_back().unwrap_or_default();
+        for piece in pieces {
+            if let Ok(bytes) = Raw::new(piece.to_vec()) {
+                self.pages.tell(ToPage::Sent { page, bytes });
+            }
+        }
+        let Ok(data) = Raw::new(end.to_vec()) else {
+            return;
+        };
         self.pages.tell(ToPage::Posted {
-            page: to.page(),
+            page,
             reply_to,
             of: UrlText::truncated(own.unwrap_or_else(|| "null".to_owned())),
             data,

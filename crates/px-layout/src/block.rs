@@ -4124,341 +4124,365 @@ pub(crate) fn intrinsic_inline_size_with(
     found
 }
 
+/// [`intrinsic_walk`] on its way.
+struct IntrinsicWalk<'d, 'a> {
+    dom: px_css::view::Dom<'d>,
+    arena: &'a Arena,
+    root: NodeId,
+    ignore_root_width: bool,
+    root_contents: Option<Vec<Content>>,
+    frames: Vec<IntrinsicFrame>,
+    stack: Vec<IntrinsicStep>,
+    result: Intrinsic,
+}
+
 fn intrinsic_walk(
     dom: px_css::view::Dom<'_>,
     arena: &Arena,
     root: NodeId,
     ignore_root_width: bool,
-    mut root_contents: Option<Vec<Content>>,
+    root_contents: Option<Vec<Content>>,
 ) -> Intrinsic {
-    let mut frames: Vec<IntrinsicFrame> = Vec::new();
-    let mut stack = vec![IntrinsicStep::Descend(root)];
-    let mut result = Intrinsic::ZERO;
-
-    /// Fold a finished box's sizes into its parent, or into the result.
-    fn contribute(frames: &mut [IntrinsicFrame], result: &mut Intrinsic, value: Intrinsic) {
-        let target = match frames.last_mut() {
-            Some(frame) => {
-                if let Some(grid) = frame.grid.as_mut() {
-                    grid.results.push(value);
-                    return;
-                }
-                if let Some((node, true)) = frame.waiting.pop_front() {
-                    frame.atoms.insert(node, value);
-                    return;
-                }
-                frame.add(value.min, value.max);
-                return;
-            }
-            None => result,
-        };
-        *target = value;
-    }
-
-    while let Some(step) = stack.pop() {
+    let mut walk = IntrinsicWalk {
+        dom,
+        arena,
+        root,
+        ignore_root_width,
+        root_contents,
+        frames: Vec::new(),
+        stack: vec![IntrinsicStep::Descend(root)],
+        result: Intrinsic::ZERO,
+    };
+    while let Some(step) = walk.stack.pop() {
         match step {
             IntrinsicStep::Descend(node) => {
-                let Some(style) = computed_style(dom, node) else {
-                    contribute(&mut frames, &mut result, Intrinsic::ZERO);
-                    continue;
-                };
-                if is_display_none(&style) {
-                    contribute(&mut frames, &mut result, Intrinsic::ZERO);
-                    continue;
-                }
-
-                let own_contents = if node == root {
-                    root_contents.take()
-                } else {
-                    None
-                };
-                // Asked for by every box around it that is as wide as its content.
-                let whole = own_contents.is_none()
-                    && !(node == root && ignore_root_width)
-                    && !crate::table::is_internal(&style);
-                if whole && let Some(known) = crate::pass::intrinsic(node, false) {
-                    contribute(&mut frames, &mut result, known);
-                    continue;
-                }
-                // A table (or the start of an anonymous one) measures itself.
-                if own_contents.is_none()
-                    && (crate::table::is_table(&style)
-                        || (node != root && crate::table::is_internal(&style)))
-                {
+                // A table in a table comes back to here, as often as they are in one another
+                // (`table::MAX_NESTING`), so no more than this may be on the stack for it.
+                if let Some(style) = walk.descend(node) {
                     let value = crate::table::intrinsic(dom, arena, node, &style);
-                    contribute(&mut frames, &mut result, value);
-                    continue;
+                    walk.contribute(value);
                 }
-                let edges = resolve_edges(&style, Au(0));
-                let surround = if own_contents.is_some() {
-                    Au(0)
-                } else {
-                    edges.inline_surround()
-                };
-
-                // A replaced element is as wide as its picture says, whatever
-                // is (not) inside it. A width that is a percentage of the box being
-                // measured says nothing about how wide it would like to be, and that it
-                // can shrink to nothing (CSS Sizing 3, sections 5.2.1 and 5.2.2).
-                if arena.get(node).is_some() {
-                    let around = (
-                        edges.border.inline_sum() + edges.padding.inline_sum(),
-                        edges.border.block_sum() + edges.padding.block_sum(),
-                    );
-                    let wide = |unsized_container: bool| {
-                        let mut bounds = inline_bounds(&style, Au(0), around.0);
-                        if unsized_container && max_width_is_relative(&style) {
-                            bounds.max = None;
-                        }
-                        let tall = block_bounds(&style, None, around.1);
-                        crate::replaced::used_size(&crate::replaced::Inputs {
-                            node_id: node,
-                            style: &style,
-                            containing: Au(0),
-                            unsized_container,
-                            containing_block: None,
-                            surround: around,
-                            width_bounds: (bounds.min, bounds.max),
-                            height_bounds: (tall.min, tall.max),
-                        })
-                    };
-                    if let (Some((least, _)), Some((most, _))) = (wide(false), wide(true)) {
-                        let value = Intrinsic {
-                            min: least + surround,
-                            max: most.max(least) + surround,
-                        };
-                        contribute(&mut frames, &mut result, value);
-                        continue;
-                    }
-                }
-
-                // Nothing inside says how wide a box is that what is inside asks about
-                // (CSS Containment 3, "inline-size containment").
-                if px_css::paint::is_container(&style) && own_contents.is_none() {
-                    let total = definite_inline_size(
-                        &style,
-                        None,
-                        edges.border.inline_sum() + edges.padding.inline_sum(),
-                    )
-                    .filter(|_| !(ignore_root_width && node == root))
-                    .unwrap_or(Au(0))
-                        + surround;
-                    let same = Intrinsic {
-                        min: total,
-                        max: total,
-                    };
-                    contribute(&mut frames, &mut result, same);
-                    continue;
-                }
-
-                // A definite width makes both figures the same and stops the
-                // walk: nothing inside can widen a box whose width is stated.
-                if let Some(width) = definite_inline_size(
-                    &style,
-                    None,
-                    edges.border.inline_sum() + edges.padding.inline_sum(),
-                )
-                .filter(|_| !(ignore_root_width && node == root) && own_contents.is_none())
-                {
-                    let total = width + surround;
-                    contribute(
-                        &mut frames,
-                        &mut result,
-                        Intrinsic {
-                            min: total,
-                            max: total,
-                        },
-                    );
-                    continue;
-                }
-
-                let text_style = crate::text::TextStyle::of(&style);
-                let (sum_min, sum_max, gap) = crate::flex::intrinsic_mode(&style);
-                if grid::is_grid_container(&style) {
-                    // A grid's intrinsic size is its tracks sized under a min- or
-                    // max-content constraint (css-grid-1 section 5.1), which needs
-                    // each item's own intrinsic sizes first.
-                    let contents = partition_content(dom, arena, node);
-                    let boxes = |of: &[Content]| -> Vec<NodeId> {
-                        let each = of.iter().filter_map(|c| match c {
-                            Content::Block(n) | Content::Float(n) => Some(*n),
-                            _ => None,
-                        });
-                        each.collect()
-                    };
-                    let mut order = boxes(&contents);
-                    // Those in a grid that has these columns count by themselves.
-                    for n in order.clone() {
-                        let style = computed_style(dom, n);
-                        let asks = style
-                            .is_some_and(|s| grid::is_grid_container(&s) && grid::asks_lines(&s).0);
-                        if asks {
-                            order.extend(boxes(&partition_content(dom, arena, n)));
-                        }
-                    }
-                    frames.push(IntrinsicFrame {
-                        surround,
-                        min: Au(0),
-                        max: Au(0),
-                        sum_min: false,
-                        sum_max: false,
-                        gap: Au(0),
-                        count: 0,
-                        grid: Some(GridFrame {
-                            contents,
-                            order: order.clone(),
-                            results: Vec::new(),
-                            text: text_style,
-                        }),
-                        waiting: std::collections::VecDeque::new(),
-                        atoms: std::collections::BTreeMap::new(),
-                        runs: Vec::new(),
-                        beside: Vec::new(),
-                    });
-                    stack.push(IntrinsicStep::Combine(node, whole));
-                    for child in order.into_iter().rev() {
-                        stack.push(IntrinsicStep::Descend(child));
-                    }
-                    continue;
-                }
-                let mut frame = IntrinsicFrame {
-                    surround,
-                    min: Au(0),
-                    max: Au(0),
-                    sum_min,
-                    sum_max,
-                    gap,
-                    count: 0,
-                    grid: None,
-                    waiting: std::collections::VecDeque::new(),
-                    atoms: std::collections::BTreeMap::new(),
-                    runs: Vec::new(),
-                    beside: Vec::new(),
-                };
-                let own = own_contents.is_some();
-                let mut items = own_contents.unwrap_or_else(|| partition_content(dom, arena, node));
-                // In a flex container nothing floats.
-                let floats =
-                    is_flow(&style) && items.iter().any(|c| matches!(c, Content::Float(_)));
-                for item in &mut items {
-                    match item {
-                        Content::Block(child) | Content::Float(child) if floats => {
-                            let style = computed_style(dom, *child);
-                            let clear = style.as_ref().and_then(|s| clear_side(s));
-                            let side = style.as_ref().and_then(|s| float_side(s));
-                            frame.beside.push(match side {
-                                Some(side) => Beside::Float(*child, side, clear),
-                                None => {
-                                    let apart = style
-                                        .as_ref()
-                                        .is_some_and(|s| establishes_formatting_context(s));
-                                    Beside::Block(*child, apart, clear)
-                                }
-                            });
-                            frame.waiting.push_back((*child, true));
-                        }
-                        Content::Block(child) | Content::Float(child) => {
-                            frame.waiting.push_back((*child, false));
-                        }
-                        Content::InlineBlock(child) => frame.waiting.push_back((*child, true)),
-                        // An absolutely positioned box is out of flow and
-                        // contributes nothing to its container's intrinsic sizes
-                        // (§10.3.7 is solved against the containing block, not
-                        // against the content around it).
-                        Content::Absolute(_) => {}
-                        Content::InlineRun(run) if run.atomics.is_empty() && !floats => {
-                            let (min, max) =
-                                crate::inline::run_intrinsic(run, text_style, &|_| Au(0));
-                            frame.add(min, max);
-                        }
-                        Content::InlineRun(run) => {
-                            if floats {
-                                frame.beside.push(Beside::Text(frame.runs.len()));
-                            }
-                            frame.runs.push((std::mem::take(run), text_style));
-                        }
-                    }
-                }
-                // It is about to be laid out, from the same content.
-                if !own && frame.runs.is_empty() {
-                    crate::pass::keep_content(node, items);
-                }
-
-                stack.push(IntrinsicStep::Combine(node, whole));
-                for (child, _) in frame.waiting.iter().rev() {
-                    stack.push(IntrinsicStep::Descend(*child));
-                }
-                frames.push(frame);
             }
-
-            IntrinsicStep::Combine(node, whole) => {
-                let Some(mut frame) = frames.pop() else {
-                    continue;
-                };
-                if let Some(g) = frame.grid.take()
-                    && let Some(style) = computed_style(dom, node)
-                {
-                    let measured: std::collections::BTreeMap<NodeId, Intrinsic> = g
-                        .order
-                        .iter()
-                        .copied()
-                        .zip(g.results.iter().copied())
-                        .collect();
-                    let inside = |n| partition_content(dom, arena, n);
-                    let inputs = grid::Inputs {
-                        dom,
-                        style: &style,
-                        lines: None,
-                        inside: &inside,
-                        content_inline: None,
-                        inline_definite: false,
-                        definite_block: None,
-                        min_block: Au(0),
-                        max_block: None,
-                        text: g.text,
-                    };
-                    let (min, max) = grid::Container::intrinsic(&inputs, &g.contents, &mut |n| {
-                        measured.get(&n).copied().unwrap_or(Intrinsic::ZERO)
-                    });
-                    frame.min = min;
-                    frame.max = max;
-                }
-                let mut lines = Vec::new();
-                for (run, style) in std::mem::take(&mut frame.runs) {
-                    let size = |n| frame.atoms.get(&n).copied().unwrap_or(Intrinsic::ZERO);
-                    let (min, _) = crate::inline::run_intrinsic(&run, style, &|n| size(n).min);
-                    let (_, max) = crate::inline::run_intrinsic(&run, style, &|n| size(n).max);
-                    lines.push(max);
-                    frame.add(min, max);
-                }
-                if !frame.beside.is_empty() {
-                    let size = |n: &NodeId| frame.atoms.get(n).copied().unwrap_or(Intrinsic::ZERO);
-                    let widest = widest_beside(&frame.beside, &|part| match part {
-                        Beside::Float(n, ..) | Beside::Block(n, ..) => size(&n).max,
-                        Beside::Text(i) => lines.get(i).copied().unwrap_or(Au(0)),
-                    });
-                    let narrow = |b: &Beside| match b {
-                        Beside::Float(n, ..) | Beside::Block(n, ..) => size(n).min,
-                        Beside::Text(_) => Au(0),
-                    };
-                    let least = frame.beside.iter().map(narrow).max().unwrap_or(Au(0));
-                    frame.add(least, widest);
-                }
-                if let Some(style) = computed_style(dom, node).filter(|s| is_flow(s)) {
-                    frame.max = Columns::around(&style, frame.max);
-                }
-                let value = Intrinsic {
-                    min: frame.min + frame.surround,
-                    max: frame.max + frame.surround,
-                };
-                if whole {
-                    crate::pass::keep_intrinsic(node, false, value);
-                }
-                contribute(&mut frames, &mut result, value);
-            }
+            IntrinsicStep::Combine(node, whole) => walk.combine(node, whole),
         }
     }
-    result
+    walk.result
+}
+
+impl IntrinsicWalk<'_, '_> {
+    /// Fold a finished box's sizes into its parent, or into the result.
+    fn contribute(&mut self, value: Intrinsic) {
+        let Some(frame) = self.frames.last_mut() else {
+            self.result = value;
+            return;
+        };
+        if let Some(grid) = frame.grid.as_mut() {
+            grid.results.push(value);
+        } else if let Some((node, true)) = frame.waiting.pop_front() {
+            frame.atoms.insert(node, value);
+        } else {
+            frame.add(value.min, value.max);
+        }
+    }
+
+    /// Begin with a box. Returns the style of a table, which measures itself.
+    #[inline(never)]
+    fn descend(&mut self, node: NodeId) -> Option<style::servo_arc::Arc<ComputedValues>> {
+        let (dom, arena) = (self.dom, self.arena);
+        let Some(style) = computed_style(dom, node) else {
+            self.contribute(Intrinsic::ZERO);
+            return None;
+        };
+        if is_display_none(&style) {
+            self.contribute(Intrinsic::ZERO);
+            return None;
+        }
+
+        let own_contents = if node == self.root {
+            self.root_contents.take()
+        } else {
+            None
+        };
+        // Asked for by every box around it that is as wide as its content.
+        let whole = own_contents.is_none()
+            && !(node == self.root && self.ignore_root_width)
+            && !crate::table::is_internal(&style);
+        if whole && let Some(known) = crate::pass::intrinsic(node, false) {
+            self.contribute(known);
+            return None;
+        }
+        // A table (or the start of an anonymous one) measures itself.
+        if own_contents.is_none()
+            && (crate::table::is_table(&style)
+                || (node != self.root && crate::table::is_internal(&style)))
+        {
+            return Some(style);
+        }
+        let edges = resolve_edges(&style, Au(0));
+        let surround = if own_contents.is_some() {
+            Au(0)
+        } else {
+            edges.inline_surround()
+        };
+
+        // A replaced element is as wide as its picture says, whatever
+        // is (not) inside it. A width that is a percentage of the box being
+        // measured says nothing about how wide it would like to be, and that it
+        // can shrink to nothing (CSS Sizing 3, sections 5.2.1 and 5.2.2).
+        if arena.get(node).is_some() {
+            let around = (
+                edges.border.inline_sum() + edges.padding.inline_sum(),
+                edges.border.block_sum() + edges.padding.block_sum(),
+            );
+            let wide = |unsized_container: bool| {
+                let mut bounds = inline_bounds(&style, Au(0), around.0);
+                if unsized_container && max_width_is_relative(&style) {
+                    bounds.max = None;
+                }
+                let tall = block_bounds(&style, None, around.1);
+                crate::replaced::used_size(&crate::replaced::Inputs {
+                    node_id: node,
+                    style: &style,
+                    containing: Au(0),
+                    unsized_container,
+                    containing_block: None,
+                    surround: around,
+                    width_bounds: (bounds.min, bounds.max),
+                    height_bounds: (tall.min, tall.max),
+                })
+            };
+            if let (Some((least, _)), Some((most, _))) = (wide(false), wide(true)) {
+                let value = Intrinsic {
+                    min: least + surround,
+                    max: most.max(least) + surround,
+                };
+                self.contribute(value);
+                return None;
+            }
+        }
+
+        // Nothing inside says how wide a box is that what is inside asks about
+        // (CSS Containment 3, "inline-size containment").
+        if px_css::paint::is_container(&style) && own_contents.is_none() {
+            let total = definite_inline_size(
+                &style,
+                None,
+                edges.border.inline_sum() + edges.padding.inline_sum(),
+            )
+            .filter(|_| !(self.ignore_root_width && node == self.root))
+            .unwrap_or(Au(0))
+                + surround;
+            let same = Intrinsic {
+                min: total,
+                max: total,
+            };
+            self.contribute(same);
+            return None;
+        }
+
+        // A definite width makes both figures the same and stops the
+        // walk: nothing inside can widen a box whose width is stated.
+        if let Some(width) = definite_inline_size(
+            &style,
+            None,
+            edges.border.inline_sum() + edges.padding.inline_sum(),
+        )
+        .filter(|_| !(self.ignore_root_width && node == self.root) && own_contents.is_none())
+        {
+            let total = width + surround;
+            self.contribute(Intrinsic {
+                min: total,
+                max: total,
+            });
+            return None;
+        }
+
+        let text_style = crate::text::TextStyle::of(&style);
+        let (sum_min, sum_max, gap) = crate::flex::intrinsic_mode(&style);
+        if grid::is_grid_container(&style) {
+            // A grid's intrinsic size is its tracks sized under a min- or
+            // max-content constraint (css-grid-1 section 5.1), which needs
+            // each item's own intrinsic sizes first.
+            let contents = partition_content(dom, arena, node);
+            let boxes = |of: &[Content]| -> Vec<NodeId> {
+                let each = of.iter().filter_map(|c| match c {
+                    Content::Block(n) | Content::Float(n) => Some(*n),
+                    _ => None,
+                });
+                each.collect()
+            };
+            let mut order = boxes(&contents);
+            // Those in a grid that has these columns count by themselves.
+            for n in order.clone() {
+                let style = computed_style(dom, n);
+                let asks =
+                    style.is_some_and(|s| grid::is_grid_container(&s) && grid::asks_lines(&s).0);
+                if asks {
+                    order.extend(boxes(&partition_content(dom, arena, n)));
+                }
+            }
+            self.frames.push(IntrinsicFrame {
+                surround,
+                min: Au(0),
+                max: Au(0),
+                sum_min: false,
+                sum_max: false,
+                gap: Au(0),
+                count: 0,
+                grid: Some(GridFrame {
+                    contents,
+                    order: order.clone(),
+                    results: Vec::new(),
+                    text: text_style,
+                }),
+                waiting: std::collections::VecDeque::new(),
+                atoms: std::collections::BTreeMap::new(),
+                runs: Vec::new(),
+                beside: Vec::new(),
+            });
+            self.stack.push(IntrinsicStep::Combine(node, whole));
+            for child in order.into_iter().rev() {
+                self.stack.push(IntrinsicStep::Descend(child));
+            }
+            return None;
+        }
+        let mut frame = IntrinsicFrame {
+            surround,
+            min: Au(0),
+            max: Au(0),
+            sum_min,
+            sum_max,
+            gap,
+            count: 0,
+            grid: None,
+            waiting: std::collections::VecDeque::new(),
+            atoms: std::collections::BTreeMap::new(),
+            runs: Vec::new(),
+            beside: Vec::new(),
+        };
+        let own = own_contents.is_some();
+        let mut items = own_contents.unwrap_or_else(|| partition_content(dom, arena, node));
+        // In a flex container nothing floats.
+        let floats = is_flow(&style) && items.iter().any(|c| matches!(c, Content::Float(_)));
+        for item in &mut items {
+            match item {
+                Content::Block(child) | Content::Float(child) if floats => {
+                    let style = computed_style(dom, *child);
+                    let clear = style.as_ref().and_then(|s| clear_side(s));
+                    let side = style.as_ref().and_then(|s| float_side(s));
+                    frame.beside.push(match side {
+                        Some(side) => Beside::Float(*child, side, clear),
+                        None => {
+                            let apart = style
+                                .as_ref()
+                                .is_some_and(|s| establishes_formatting_context(s));
+                            Beside::Block(*child, apart, clear)
+                        }
+                    });
+                    frame.waiting.push_back((*child, true));
+                }
+                Content::Block(child) | Content::Float(child) => {
+                    frame.waiting.push_back((*child, false));
+                }
+                Content::InlineBlock(child) => frame.waiting.push_back((*child, true)),
+                // An absolutely positioned box is out of flow and
+                // contributes nothing to its container's intrinsic sizes
+                // (§10.3.7 is solved against the containing block, not
+                // against the content around it).
+                Content::Absolute(_) => {}
+                Content::InlineRun(run) if run.atomics.is_empty() && !floats => {
+                    let (min, max) = crate::inline::run_intrinsic(run, text_style, &|_| Au(0));
+                    frame.add(min, max);
+                }
+                Content::InlineRun(run) => {
+                    if floats {
+                        frame.beside.push(Beside::Text(frame.runs.len()));
+                    }
+                    frame.runs.push((std::mem::take(run), text_style));
+                }
+            }
+        }
+        // It is about to be laid out, from the same content.
+        if !own && frame.runs.is_empty() {
+            crate::pass::keep_content(node, items);
+        }
+
+        self.stack.push(IntrinsicStep::Combine(node, whole));
+        for (child, _) in frame.waiting.iter().rev() {
+            self.stack.push(IntrinsicStep::Descend(*child));
+        }
+        self.frames.push(frame);
+        None
+    }
+
+    /// All that is in a box has its sizes.
+    #[inline(never)]
+    fn combine(&mut self, node: NodeId, whole: bool) {
+        let (dom, arena) = (self.dom, self.arena);
+        let Some(mut frame) = self.frames.pop() else {
+            return;
+        };
+        if let Some(g) = frame.grid.take()
+            && let Some(style) = computed_style(dom, node)
+        {
+            let measured: std::collections::BTreeMap<NodeId, Intrinsic> = g
+                .order
+                .iter()
+                .copied()
+                .zip(g.results.iter().copied())
+                .collect();
+            let inside = |n| partition_content(dom, arena, n);
+            let inputs = grid::Inputs {
+                dom,
+                style: &style,
+                lines: None,
+                inside: &inside,
+                content_inline: None,
+                inline_definite: false,
+                definite_block: None,
+                min_block: Au(0),
+                max_block: None,
+                text: g.text,
+            };
+            let (min, max) = grid::Container::intrinsic(&inputs, &g.contents, &mut |n| {
+                measured.get(&n).copied().unwrap_or(Intrinsic::ZERO)
+            });
+            frame.min = min;
+            frame.max = max;
+        }
+        let mut lines = Vec::new();
+        for (run, style) in std::mem::take(&mut frame.runs) {
+            let size = |n| frame.atoms.get(&n).copied().unwrap_or(Intrinsic::ZERO);
+            let (min, _) = crate::inline::run_intrinsic(&run, style, &|n| size(n).min);
+            let (_, max) = crate::inline::run_intrinsic(&run, style, &|n| size(n).max);
+            lines.push(max);
+            frame.add(min, max);
+        }
+        if !frame.beside.is_empty() {
+            let size = |n: &NodeId| frame.atoms.get(n).copied().unwrap_or(Intrinsic::ZERO);
+            let widest = widest_beside(&frame.beside, &|part| match part {
+                Beside::Float(n, ..) | Beside::Block(n, ..) => size(&n).max,
+                Beside::Text(i) => lines.get(i).copied().unwrap_or(Au(0)),
+            });
+            let narrow = |b: &Beside| match b {
+                Beside::Float(n, ..) | Beside::Block(n, ..) => size(n).min,
+                Beside::Text(_) => Au(0),
+            };
+            let least = frame.beside.iter().map(narrow).max().unwrap_or(Au(0));
+            frame.add(least, widest);
+        }
+        if let Some(style) = computed_style(dom, node).filter(|s| is_flow(s)) {
+            frame.max = Columns::around(&style, frame.max);
+        }
+        let value = Intrinsic {
+            min: frame.min + frame.surround,
+            max: frame.max + frame.surround,
+        };
+        if whole {
+            crate::pass::keep_intrinsic(node, false, value);
+        }
+        self.contribute(value);
+    }
 }
 
 /// What `min-width` and `max-width` allow the inline size to be (§10.4).

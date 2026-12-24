@@ -58,6 +58,38 @@ struct Drawn {
     picture: Option<Arc<ImageData>>,
 }
 
+impl Drawn {
+    /// `ours` when what is drawn would look otherwise on another computer.
+    fn draw(&mut self, d: &Drawing, shape: &Ready, ink: &Ink, ours: bool) {
+        let Some(board) = &mut self.board else {
+            return;
+        };
+        self.picture = None;
+        let from = match (&d.what, &d.ink) {
+            (What::Picture { of, .. }, _) | (_, canvas::Ink::Tile { of, .. }) => {
+                of.of.downcast_ref::<Source>()
+            }
+            _ => None,
+        };
+        self.ours |= ours || from.is_some_and(|s| s.ours);
+        let clip = d.clip.as_ref().map(|c| clip_of(board, c));
+        let how = How {
+            alpha: byte(d.alpha),
+            op: Op::named(&d.op).unwrap_or_default(),
+            clip,
+            shadow: d.shadow.map(|s| Shadow {
+                color: s.color,
+                blur: q(s.blur),
+                offset: (q(s.offset.0), q(s.offset.1)),
+            }),
+        };
+        match d.what {
+            What::Clear(_) => board.clear(&shape.shape(), how.clip),
+            _ => board.draw(&shape.shape(), ink, &how),
+        }
+    }
+}
+
 /// Words as they are drawn, in px from where the baseline starts.
 #[derive(Default)]
 struct Written {
@@ -70,6 +102,14 @@ struct Written {
 struct Source {
     picture: Arc<ImageData>,
     ours: bool,
+}
+
+fn bits(picture: Arc<ImageData>, ours: bool) -> Bits {
+    Bits {
+        size: picture.natural,
+        clean: true,
+        of: Rc::new(Source { picture, ours }),
+    }
 }
 
 #[derive(Default)]
@@ -134,35 +174,23 @@ impl Boards {
         };
         let shape = shape_of(d, written.as_deref());
         let Some(ink) = self.ink(d) else { return };
-        let Some(drawn) = self.all.get_mut(&node) else {
-            return;
-        };
-        let Some(board) = &mut drawn.board else {
-            return;
-        };
-        drawn.picture = None;
-        let from = match (&d.what, &d.ink) {
-            (What::Picture { of, .. }, _) | (_, canvas::Ink::Tile { of, .. }) => {
-                of.of.downcast_ref::<Source>()
-            }
-            _ => None,
-        };
-        drawn.ours |= written.is_some_and(|w| w.ours) || from.is_some_and(|s| s.ours);
-        let clip = d.clip.as_ref().map(|c| clip_of(board, c));
-        let how = How {
-            alpha: byte(d.alpha),
-            op: Op::named(&d.op).unwrap_or_default(),
-            clip,
-            shadow: d.shadow.map(|s| Shadow {
-                color: s.color,
-                blur: q(s.blur),
-                offset: (q(s.offset.0), q(s.offset.1)),
-            }),
-        };
-        match d.what {
-            What::Clear(_) => board.clear(&shape.shape(), how.clip),
-            _ => board.draw(&shape.shape(), &ink, &how),
+        if let Some(drawn) = self.all.get_mut(&node) {
+            drawn.draw(d, &shape, &ink, written.is_some_and(|w| w.ours));
         }
+    }
+
+    /// What comes of a drawing where there was nothing.
+    fn drawn(&mut self, (w, h): (u32, u32), d: &Drawing) -> Option<Bits> {
+        let ink = self.ink(d)?;
+        let mut drawn = Drawn {
+            board: Some(Board::new(w, h)?),
+            opaque: false,
+            ours: false,
+            picture: None,
+        };
+        drawn.draw(d, &shape_of(d, None), &ink, false);
+        let picture = Arc::new(drawn.board?.picture());
+        Some(bits(picture, drawn.ours))
     }
 
     /// `None` when nothing comes of it.
@@ -684,15 +712,36 @@ impl Easel for Around {
         })
     }
 
+    fn decode(&mut self, file: &[u8]) -> Option<Bits> {
+        Some(bits(crate::images::decode(file)?, false))
+    }
+
+    fn bits_with(&mut self, (width, height): (u32, u32), rgba: Vec<u8>) -> Option<Bits> {
+        let picture = ImageData {
+            width,
+            height,
+            natural: (width, height),
+            rgba,
+        };
+        picture
+            .is_well_formed()
+            .then(|| bits(Arc::new(picture), false))
+    }
+
+    fn pixels(&mut self, of: &Bits) -> Option<Vec<u8>> {
+        let from = of.of.downcast_ref::<Source>().filter(|s| !s.ours)?;
+        let p = &from.picture;
+        ((p.width, p.height) == of.size).then(|| p.rgba.clone())
+    }
+
+    fn drawn(&mut self, size: (u32, u32), drawing: &Drawing) -> Option<Bits> {
+        self.boards(None, |b| b.drawn(size, drawing))
+    }
+
     fn bits(&mut self, node: NodeId) -> Option<Bits> {
         self.page(None, |p| {
             if let Some(ours) = p.boards.all.get(&node).map(|d| d.ours) {
-                let picture = p.boards.picture(node)?;
-                return Some(Bits {
-                    size: picture.natural,
-                    clean: true,
-                    of: Rc::new(Source { picture, ours }),
-                });
+                return Some(bits(p.boards.picture(node)?, ours));
             }
             let arena = p.doc.as_ref()?.arena.borrow();
             let mut keys = candidates(&arena, node, p.window())

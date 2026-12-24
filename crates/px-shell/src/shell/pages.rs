@@ -847,7 +847,11 @@ impl Shell {
                 meant_for,
                 data,
                 ..
-            } => self.post(id, whom, meant_for.as_str(), data),
+            } => {
+                if let Some(data) = d.sends.whole(data.as_slice()) {
+                    self.post(id, whom, meant_for.as_str(), data);
+                }
+            }
             FromPage::Reload { .. } => self.reload(id),
             FromPage::Travel { by, .. } => self.go_by(id, by),
             FromPage::Moved {

@@ -50,6 +50,7 @@ mod idb;
 mod internals;
 mod intl;
 mod kin;
+mod loose;
 mod modules;
 mod node;
 mod observe;
@@ -1137,6 +1138,9 @@ impl Page {
             Some(false) => return Some("XMLDocument"),
             None => {}
         }
+        if self.is_loose(id) {
+            return Some("OffscreenCanvas");
+        }
         let arena = self.arena.borrow();
         let node = arena.get(id)?;
         Some(match node.data() {
@@ -1184,6 +1188,9 @@ impl ScriptHost for Page {
     ) -> Option<&'static str> {
         let generation = NonZeroU32::new(generation)?;
         match Kind::of(index)? {
+            Kind::Drawing if self.is_loose(node_id(index, generation)?) => {
+                Some("OffscreenCanvasRenderingContext2D")
+            }
             Kind::Node => self.interface_of(node_id(index, generation)?),
             Kind::Thing => match self.things.get((index, generation))? {
                 Thing::Css(part) => self.interface_of_part(*part),
@@ -1776,6 +1783,50 @@ impl ScriptHost for Page {
         value: JsValue,
     ) -> JsResult<()> {
         canvas::set_style(ctx, page, this, &value, false)
+    }
+
+    fn canvasrenderingcontext2d_get_canvas(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::CanvasRenderingContext2D>,
+    ) -> JsResult<JsValue> {
+        canvas::canvas(ctx, page, this)
+    }
+
+    fn offscreencanvas_getcontext(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::OffscreenCanvas>,
+        context_id: String,
+        options: JsValue,
+    ) -> JsResult<JsValue> {
+        loose::context(ctx, page, this, &context_id, &options)
+    }
+
+    fn offscreencanvas_converttoblob(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::OffscreenCanvas>,
+        options: JsValue,
+    ) -> JsResult<JsValue> {
+        loose::to_blob(ctx, page, this, &options)
+    }
+
+    fn offscreencanvas_transfertoimagebitmap(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::OffscreenCanvas>,
+    ) -> JsResult<JsValue> {
+        loose::take(ctx, page, this)
+    }
+
+    fn window_createimagebitmap(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        _: H<host::Window>,
+        image: Vec<JsValue>,
+    ) -> JsResult<JsValue> {
+        loose::create(ctx, page, &image)
     }
 
     fn canvasrenderingcontext2d_getcontextattributes(

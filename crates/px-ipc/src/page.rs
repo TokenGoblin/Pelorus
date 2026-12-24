@@ -688,7 +688,8 @@ pub enum ToPage {
         /// The origin of the other page, which the window knows; empty for one that has
         /// none.
         of: UrlText,
-        /// The message (`px_script`'s copy of a value).
+        /// The message (`px_script`'s copy of a value), or the end of it: what does not fit
+        /// was said before ([`ToPage::Sent`]).
         data: Raw<MAX_BODY_BYTES>,
     },
     /// Make do with what is here: the reader stopped it.
@@ -887,6 +888,13 @@ pub enum ToPage {
         page: PageId,
         /// As it was when it asked ([`FromPage::Print`]); otherwise as it is.
         asked: bool,
+    },
+    /// A part of what is posted to it next ([`ToPage::Posted`]), which has the rest.
+    Sent {
+        /// The page.
+        page: PageId,
+        /// What.
+        bytes: Chunk,
     },
 }
 
@@ -1403,7 +1411,8 @@ pub enum FromPage {
         whom: Whom,
         /// The origin it is meant for, `*` for any, `/` for the page's own.
         meant_for: ShortText,
-        /// The message.
+        /// The message, or the end of it: what does not fit was said before
+        /// ([`FromPage::Sends`]).
         data: Raw<MAX_BODY_BYTES>,
     },
     /// A script would have the page loaded again.
@@ -1700,6 +1709,7 @@ impl ToPage {
             | Self::Sleep { page, .. }
             | Self::Leaves { page }
             | Self::Paper { page, .. }
+            | Self::Sent { page, .. }
             | Self::Offered { page, .. }
             | Self::Input { page, .. }
             | Self::Guest { page, .. }

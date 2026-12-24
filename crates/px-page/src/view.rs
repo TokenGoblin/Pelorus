@@ -120,6 +120,8 @@ pub struct View {
     pub(crate) coming: Option<crate::files::Coming>,
     /// It is the reader who has it printed.
     pub(crate) printing: bool,
+    /// What came of a message whose end is still to come.
+    pub(crate) posted: Vec<u8>,
     pub(crate) selection: Selection,
     finding: Option<Finding>,
     /// How often it had been laid out when that was last seen to.
@@ -254,6 +256,7 @@ impl View {
             out: Vec::new(),
             coming: None,
             printing: false,
+            posted: Vec::new(),
             numbers: Vec::new(),
         }
     }

@@ -37,6 +37,7 @@ pub mod view;
 mod write;
 
 const _: () = assert!(px_websec::parcel::MOST_BYTES <= px_ipc::page::MAX_BODY_BYTES);
+const _: () = assert!(px_websec::parcel::MOST_POSTED <= px_ipc::page::MAX_SENT_BYTES);
 const _: () = assert!(px_websec::shelf::MAX_RECORD_BYTES + 32 <= px_ipc::page::MAX_BODY_BYTES);
 const _: () = assert!(px_websec::shelf::MAX_NAME_BYTES <= px_ipc::page::MAX_FIND_BYTES);
 

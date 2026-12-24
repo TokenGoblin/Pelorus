@@ -15,6 +15,9 @@ use px_script::{
     SheetOf, SheetText, Sight, Stride, Wants,
 };
 
+/// The pictures that were made, as far as anybody holds them.
+type Made = Rc<RefCell<Vec<std::rc::Weak<Vec<u8>>>>>;
+
 pub struct Around {
     arena: Rc<RefCell<Arena>>,
     focused: Option<NodeId>,
@@ -22,6 +25,7 @@ pub struct Around {
     /// The canvases: how large each is, and what is drawn on it.
     boards: HashMap<NodeId, (u32, u32)>,
     drawn: Rc<RefCell<Vec<String>>>,
+    pictures: Made,
     /// The pages that were put into frames of it.
     inner: Rc<RefCell<Vec<Page>>>,
 }
@@ -61,27 +65,7 @@ impl Easel for Around {
         self.boards.remove(&node);
     }
     fn draw(&mut self, _: NodeId, d: &Drawing) {
-        let what = match &d.what {
-            What::Shape(o) => {
-                let pen = o.pen.as_ref().map(|p| format!(" pen {}", p.width));
-                format!("{}{}", steps(o), pen.unwrap_or_default())
-            }
-            What::Clear(o) => format!("clear {}", steps(o)),
-            What::Words { words, at, .. } => {
-                format!(
-                    "words {:?} in {} at {},{}",
-                    words.text, words.font, at.0, at.1
-                )
-            }
-            What::Picture { from, to, .. } => format!("picture {from:?} {to:?}"),
-        };
-        let ink = match &d.ink {
-            Ink::Color(c) => format!("{c:?}"),
-            Ink::Tile { .. } => "tile".to_owned(),
-            other => format!("{other:?}"),
-        };
-        let how = format!("{what} with {ink} {} {}", d.alpha, d.op);
-        self.drawn.borrow_mut().push(how);
+        self.drawn.borrow_mut().push(said(d));
     }
     fn redrawn(&mut self) {}
     fn read_board(&mut self, _: NodeId, _: (i32, i32), size: (u32, u32)) -> Option<Vec<u8>> {
@@ -102,6 +86,28 @@ impl Easel for Around {
     fn board_file(&mut self, _: NodeId, size: (u32, u32), jpeg: Option<u8>) -> Option<Vec<u8>> {
         let file = jpeg.map_or("PNG".to_owned(), |q| format!("JPG{q}"));
         (size.0 * size.1 > 0).then(|| file.into_bytes())
+    }
+    /// A file whose first two bytes say how large it is.
+    fn decode(&mut self, file: &[u8]) -> Option<Bits> {
+        let [w, h, ..] = file else { return None };
+        self.bits_with((u32::from(*w), u32::from(*h)), Vec::new())
+    }
+    fn bits_with(&mut self, size: (u32, u32), pixels: Vec<u8>) -> Option<Bits> {
+        let of = Rc::new(pixels);
+        self.pictures.borrow_mut().push(Rc::downgrade(&of));
+        Some(Bits {
+            size,
+            clean: true,
+            of,
+        })
+    }
+    fn pixels(&mut self, of: &Bits) -> Option<Vec<u8>> {
+        of.of.downcast_ref::<Vec<u8>>().cloned()
+    }
+    fn drawn(&mut self, size: (u32, u32), drawing: &Drawing) -> Option<Bits> {
+        let line = format!("{size:?}: {}", said(drawing));
+        self.drawn.borrow_mut().push(line);
+        self.bits_with(size, vec![7; (size.0 * size.1 * 4) as usize])
     }
     /// A picture is of another site when its address says so.
     fn bits(&mut self, node: NodeId) -> Option<Bits> {
@@ -142,6 +148,29 @@ impl Easel for Around {
         }
         Vec::new()
     }
+}
+
+fn said(d: &Drawing) -> String {
+    let what = match &d.what {
+        What::Shape(o) => {
+            let pen = o.pen.as_ref().map(|p| format!(" pen {}", p.width));
+            format!("{}{}", steps(o), pen.unwrap_or_default())
+        }
+        What::Clear(o) => format!("clear {}", steps(o)),
+        What::Words { words, at, .. } => {
+            format!(
+                "words {:?} in {} at {},{}",
+                words.text, words.font, at.0, at.1
+            )
+        }
+        What::Picture { from, to, .. } => format!("picture {from:?} {to:?}"),
+    };
+    let ink = match &d.ink {
+        Ink::Color(c) => format!("{c:?}"),
+        Ink::Tile { .. } => "tile".to_owned(),
+        other => format!("{other:?}"),
+    };
+    format!("{what} with {ink} {} {}", d.alpha, d.op)
 }
 
 fn steps(o: &Outline) -> String {
@@ -385,6 +414,7 @@ pub struct Page {
     pub host: Host,
     pub arena: Rc<RefCell<Arena>>,
     pub drawn: Rc<RefCell<Vec<String>>>,
+    pub pictures: Made,
     pub inner: Rc<RefCell<Vec<Page>>>,
 }
 
@@ -397,6 +427,7 @@ impl Page {
     pub fn within(html: &str, within: Option<px_script::Within>) -> Page {
         let inner = Rc::default();
         let arena = Rc::new(RefCell::new(px_dom::parse(html).arena));
+        let pictures = Made::default();
         let drawn = Rc::default();
         let mut host = Host::with_options(HostOptions::new(1)).expect("a host");
         let outside = Around {
@@ -405,6 +436,7 @@ impl Page {
             held: HashMap::new(),
             boards: HashMap::new(),
             drawn: Rc::clone(&drawn),
+            pictures: Rc::clone(&pictures),
             inner: Rc::clone(&inner),
         };
         host.open(PageOptions {
@@ -426,6 +458,7 @@ impl Page {
             host,
             arena,
             drawn,
+            pictures,
             inner,
         }
     }

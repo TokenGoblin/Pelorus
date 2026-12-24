@@ -329,7 +329,7 @@ pub(super) fn post(
     let (meant_for, transfer) = ports::meant_for(ctx, options.clone(), transfer.to_vec())?;
     let transfer = clone::kept_all(ctx, &transfer)?;
     let data = boa::over_there(ctx, caller, |ctx| {
-        parcel::wrap_up(ctx, &by, value, &transfer)
+        parcel::wrap_up(ctx, &by, value, &transfer, px_websec::parcel::MOST_POSTED)
     })?;
     by.borrow_mut().ask(Ask::Post {
         to,

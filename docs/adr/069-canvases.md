@@ -63,8 +63,10 @@ in to. The page may show it. It may not see what is in it.
   reader allow it for a site.
 * How wide a word is in the page itself (`offsetWidth`) still depends on the installed
   fonts. That is the font policy of phase 19, and this does not claim otherwise.
-* There is no `filter`, no `OffscreenCanvas`, no `createImageBitmap` and no WebGL. A page
-  finds that they are missing.
+* There is no `filter`, no `bitmaprenderer` and no WebGL. A page finds that they are missing.
+* An `OffscreenCanvas` is a canvas that nothing can put into a page, and an `ImageBitmap` is
+  the picture alone. Both keep to all of the above, in a worker too: a picture of another site
+  stays one, and cannot leave the page that has it.
 * A tool that works on another site's pictures with their leave (point 4) is refused until
   pictures are asked for with `crossorigin`.
 

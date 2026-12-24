@@ -216,6 +216,9 @@ impl Host {
             } => on(page, &mut |v| {
                 v.posted(reply_to, of.as_str(), data.as_slice());
             }),
+            ToPage::Sent { page, bytes } => on(page, &mut |v| {
+                v.posted.extend_from_slice(bytes.as_slice());
+            }),
             ToPage::Stop { page } => on(page, &mut View::stop),
             ToPage::Guest { page, ask } => on(page, &mut |v| v.guest(&ask)),
             ToPage::Show { page, look } => on(page, &mut |v| v.show(look)),
