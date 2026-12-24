@@ -11,7 +11,8 @@ use px_css::controls::Focus;
 use px_dom::form::Kind;
 use px_dom::{Node, NodeId};
 use px_ipc::page::{
-    FromPage, Input, ItemText, Keep, Key, Mods, Pointer, Raw, ShortText, Store, UrlText, Whom,
+    FromPage, Input, ItemText, Keep, Key, Mods, Pointer, Raw, Shelved, ShortText, Store, UrlText,
+    Whom,
 };
 use px_layout::scroll::Positions;
 use px_script::{Ask, Fired, Member, Target};
@@ -141,6 +142,16 @@ fn said_of(change: storage::Change) -> Option<Keep> {
 }
 
 impl View {
+    /// Something of a database of the site ([`px_script::Host::shelf`]).
+    pub(crate) fn shelf(&mut self, name: &str, why: Shelved, steps: &[u8], last: bool) {
+        let what = match why {
+            Shelved::Whole => px_script::Shelf::Whole,
+            Shelved::Others => px_script::Shelf::Others,
+            Shelved::Yours => px_script::Shelf::Yours,
+        };
+        self.with_scripts(|h| h.shelf(name, what, steps, last));
+    }
+
     /// Another page of the site says something on a channel. One that is put aside does not
     /// hear it, now or later.
     pub(crate) fn broadcast(&mut self, name: &str, data: &[u8]) {
@@ -345,6 +356,26 @@ impl View {
             }
             Ask::Work(worked) => self.begin_work(*worked),
             Ask::Unwork { node } => self.end_work(node),
+            Ask::Shelf { name } => {
+                let name = ShortText::truncated(name);
+                self.out.push(FromPage::Shelf { page, name });
+            }
+            Ask::Shelve { name, steps } => {
+                let name = ShortText::truncated(name);
+                let mut left = steps.len();
+                for steps in steps {
+                    left -= 1;
+                    if let Ok(steps) = Raw::new(steps) {
+                        let (name, last) = (name.clone(), left == 0);
+                        self.out.push(FromPage::Shelve {
+                            page,
+                            name,
+                            steps,
+                            last,
+                        });
+                    }
+                }
+            }
             Ask::Broadcast { name, data } => {
                 if let (Ok(name), Ok(data)) = (ShortText::new(name), Raw::new(data)) {
                     self.out.push(FromPage::Broadcast { page, name, data });

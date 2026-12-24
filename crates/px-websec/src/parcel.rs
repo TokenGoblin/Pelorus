@@ -62,9 +62,16 @@ fn put_len(out: &mut Vec<u8>, n: usize) {
     put(out, u32::try_from(n).unwrap_or(u32::MAX));
 }
 
+/// Text of which every unit fits in a byte, as most does, is a byte for each. The length has
+/// a bit below it that says which it is.
 fn put_units(out: &mut Vec<u8>, all: &[u16]) {
-    put_len(out, all.len());
-    out.extend(all.iter().flat_map(|u| u.to_le_bytes()));
+    let wide = all.iter().any(|u| *u > 0xff);
+    put_len(out, all.len() * 2 + usize::from(wide));
+    if wide {
+        out.extend(all.iter().flat_map(|u| u.to_le_bytes()));
+    } else {
+        out.extend(all.iter().map(|u| u.to_le_bytes()[0]));
+    }
 }
 
 fn put_bytes(out: &mut Vec<u8>, all: &[u8]) {
@@ -215,9 +222,14 @@ impl Input<'_> {
     }
 
     fn units(&mut self) -> Option<Units> {
-        let n = (self.number()? as usize).checked_mul(2)?;
-        let (both, _) = self.take(n)?.as_chunks::<2>();
-        Some(both.iter().map(|b| u16::from_le_bytes(*b)).collect())
+        let n = self.number()? as usize;
+        if n.is_multiple_of(2) {
+            return Some(self.take(n / 2)?.iter().map(|b| u16::from(*b)).collect());
+        }
+        let (both, _) = self.take(n - 1)?.as_chunks::<2>();
+        let all: Units = both.iter().map(|b| u16::from_le_bytes(*b)).collect();
+        // One way to write each.
+        all.iter().any(|u| *u > 0xff).then_some(all)
     }
 
     /// So many of something of which each is a byte at least.
@@ -354,6 +366,7 @@ mod tests {
             Item::Blob(units("a/b"), Some((units("f"), 3.0)), vec![1]),
             Item::Blob(units(""), None, vec![]),
             Item::Rect(true, [1.0, 2.0, 3.0, 4.0]),
+            Item::Text(vec![0xff, 0]),
         ];
         let bytes = to_bytes(&all);
         assert_eq!(from_bytes(&bytes), Some(all));
@@ -383,6 +396,16 @@ mod tests {
         ] {
             assert_eq!(from_bytes(&to_bytes(&bad)), None, "{what}");
         }
+        // What is written wide and need not be.
+        assert_eq!(
+            from_bytes(&[6, 3, 0x61, 1]),
+            Some(vec![Item::Text(vec![0x161])])
+        );
+        assert_eq!(from_bytes(&[6, 3, 0x61, 0]), None);
+        assert_eq!(
+            from_bytes(&[6, 2, 0x61]),
+            Some(vec![Item::Text(vec![0x61])])
+        );
         // A list that says it is long.
         assert_eq!(from_bytes(&[15, 0xff, 0xff, 0xff, 0xff, 0x0f]), None);
     }

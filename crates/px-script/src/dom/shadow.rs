@@ -39,11 +39,12 @@ impl Page {
     ) -> Vec<Step> {
         let Ok(id) = self.node::<EventTarget>(from_key(at)) else {
             let target = at;
-            return vec![Step {
+            let step = |at| Step {
                 at,
                 target,
                 related,
-            }];
+            };
+            return self.idb_way_up(at).into_iter().map(step).collect();
         };
         let arena = self.arena.borrow();
         let has_shadows = arena.has_shadows();

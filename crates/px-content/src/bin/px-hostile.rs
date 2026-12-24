@@ -172,6 +172,18 @@ fn act<R: std::io::Read, W: std::io::Write>(
                 name: ShortText::truncated("a".to_string()),
                 data: Raw::new(vec![0; 3]).map_err(|_| IpcError::Malformed)?,
             })?;
+            // What is no database, in one that it did not ask for.
+            let name = ShortText::truncated("a".to_string());
+            c.send(&FromPage::Shelve {
+                page,
+                name: name.clone(),
+                steps: Raw::new(vec![7; 99]).map_err(|_| IpcError::Malformed)?,
+                last: false,
+            })?;
+            for _ in 0..99 {
+                let name = name.clone();
+                c.send(&FromPage::Shelf { page, name })?;
+            }
             // It talks with nobody, and says so.
             c.send(&FromPage::Needs {
                 page,

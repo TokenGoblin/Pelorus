@@ -542,6 +542,30 @@ fn a_window_that_a_script_opens_is_a_tab_when_the_reader_asked_for_it() {
 }
 
 #[test]
+fn the_databases_of_another_site_in_a_frame_are_kept_apart() {
+    let keep = "<script>const r = indexedDB.open('n');\
+         r.onupgradeneeded = () => r.result.createObjectStore('s');\
+         r.onsuccess = () => { const s = r.result.transaction('s', 'readwrite').objectStore('s');\
+           s.count().onsuccess = e => { const n = e.target.result + 1; s.put(1, n);\
+             parent.postMessage(n, '*') } }</script>";
+    let outer = format!("<script>{LISTEN}</script><iframe src=//b.test/></iframe>");
+    let (addr, _) = serve(&[
+        ("a.test/", "", &outer),
+        ("c.test/", "", &outer),
+        ("b.test/", "", keep),
+    ]);
+    let mut r = Reader::at(addr, "http://a.test/");
+    let mut said = r.shell.tab_titles();
+    for to in ["http://c.test/", "http://a.test/"] {
+        r.shell.apply(px_ui::input::AppRequest::Navigate(to.into()));
+        r.settle();
+        said.extend(r.shell.tab_titles());
+    }
+    let n = |n: u32| format!("http://b.test:{n}");
+    assert_eq!(said, [n(1), n(1), n(2)]);
+}
+
+#[test]
 fn what_another_site_keeps_in_a_frame_is_kept_apart() {
     let keep = "<script>localStorage.n = (localStorage.n || 0) * 1 + 1; \
          parent.postMessage(localStorage.n, '*')</script>";

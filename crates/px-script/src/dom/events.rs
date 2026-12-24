@@ -708,6 +708,7 @@ fn invoke(
         };
         page.borrow_mut().telling = before;
         if let Err(error) = result {
+            page.borrow_mut().threw = true;
             crate::runtime::caught(ctx, page, error);
         }
         let done = {

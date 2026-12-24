@@ -27,6 +27,13 @@ pub(super) struct Keeper {
     origin: String,
 }
 
+impl Keeper {
+    /// Where all pages of the site here keep things.
+    pub(super) fn place(&self) -> (String, String) {
+        (self.top.clone(), self.origin.clone())
+    }
+}
+
 /// Where an area is: by the page at the top and the origin (invariant 2), and by the tab
 /// where it is the tab's.
 type At = (Option<TabId>, String, String);

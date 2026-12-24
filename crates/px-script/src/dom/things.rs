@@ -138,6 +138,8 @@ pub(crate) enum Thing {
     /// A `FileList`.
     Files(super::transfer::Files),
     Lettering(Box<super::canvas::Lettering>),
+    /// Something of `indexedDB`.
+    Idb(Box<super::idb::Piece>),
 }
 
 impl Thing {
@@ -158,6 +160,7 @@ impl Thing {
             Thing::Flow(name) | Thing::Single(name) => name,
             Thing::Permission(_) => "PermissionStatus",
             Thing::Blob(b) if b.file.is_some() => "File",
+            Thing::Idb(p) => p.interface(),
             _ => return None,
         })
     }
@@ -273,6 +276,7 @@ impl Things {
                 Thing::Told(all) => all.iter().for_each(|t| t.held(held)),
                 Thing::Xhr(x) => x.shown.iter().for_each(|id| held(*id)),
                 Thing::Pixels(p) => held(p.data),
+                Thing::Idb(p) => p.held(held),
                 _ => {}
             }
         }

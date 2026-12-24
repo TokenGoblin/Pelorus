@@ -969,6 +969,84 @@ fn a_site_keeps_things_until_the_window_closes() {
     assert_eq!(w.title(), "1,2,1");
 }
 
+/// Puts what the address says in a database, and shows all that is in it. A press looks again.
+const SHELVES: &str = "<!doctype html><title></title><body style='height:300px'><script>\
+     const log = [], say = x => { log.push(x); document.title = log.join(' ') };\
+     const a = new URLSearchParams(location.search).get('a');\
+     const look = db => { const r = db.transaction('s').objectStore('s').getAll();\
+       r.onsuccess = () => say('[' + r.result.map(v => v.n) + ']') };\
+     try { const r = indexedDB.open('cart', 1);\
+       r.onupgradeneeded = () => { say('made'); r.result.createObjectStore('s', { autoIncrement: true }) };\
+       r.onerror = () => say(r.error.name);\
+       r.onsuccess = () => { const db = r.result; onclick = () => look(db);\
+         db.onversionchange = () => { say('changed'); onclick = null };\
+         if (!a) return look(db);\
+         const t = db.transaction('s', 'readwrite'); t.oncomplete = () => look(db);\
+         t.objectStore('s').add({ n: a, long: 'x'.repeat(+a > 9 ? 900000 : 1) }) } }\
+     catch (e) { say(e.name) }</script>";
+
+#[test]
+fn a_sites_databases_are_there_until_the_window_closes() {
+    const SANDBOX: &str = "Content-Security-Policy: sandbox allow-scripts\r\n";
+    const OTHER: &str = "<title></title><script>const r = indexedDB.open('cart', 2);\
+        r.onupgradeneeded = e => document.title = e.oldVersion + '>' + e.newVersion</script>";
+    let mut w = open(
+        &[
+            ("/", "", SHELVES),
+            ("/?a=1", "", SHELVES),
+            ("/?a=2", "", SHELVES),
+            ("/?a=10", "", SHELVES),
+            ("/?a=11", "", SHELVES),
+            ("/boxed", SANDBOX, SHELVES),
+            ("/anew", "", OTHER),
+        ],
+        "/?a=1",
+    );
+    assert_eq!(w.title(), "made [1]");
+    // Another tab has it too, and what is done there is told.
+    w.turn(AppRequest::NewTab);
+    w.go("/?a=2");
+    assert_eq!(w.title(), "[1,2]");
+    w.turn(AppRequest::ActivateTab(w.s.tab_ids()[0]));
+    w.click(10, 10);
+    assert_eq!(w.title(), "made [1] [1,2]");
+    // More than one message holds.
+    w.go("/?a=10");
+    w.go("/?a=11");
+    assert_eq!(w.title(), "[1,2,10,11]");
+    w.turn(AppRequest::ActivateTab(w.s.tab_ids()[1]));
+    w.click(10, 10);
+    assert_eq!(w.title(), "[1,2] [1,2,10,11]");
+    // Another site has its own, and one in a sandbox has none.
+    w.turn(AppRequest::NewTab);
+    w.turn(AppRequest::Navigate("http://other.test/".into()));
+    w.settle();
+    assert_eq!(w.title(), "made []");
+    assert_eq!(w.s.shelves(), 2);
+    w.go("/boxed");
+    assert_eq!(w.title(), "SecurityError");
+    // Whatever its process says.
+    let name = px_ipc::page::ShortText::new("cart".into()).unwrap();
+    let page = w.s.page().unwrap();
+    let steps = px_websec::shelf::in_pieces([px_websec::shelf::Step::Gone], 99).remove(0);
+    let steps = px_ipc::page::Raw::new(steps).unwrap();
+    let shelf = name.clone();
+    w.pages
+        .pretend(px_ipc::page::FromPage::Shelf { page, name: shelf });
+    w.pages.pretend(px_ipc::page::FromPage::Shelve {
+        page,
+        name,
+        steps,
+        last: true,
+    });
+    w.settle();
+    assert_eq!(w.s.shelves(), 2);
+    // One that makes it anew takes it from the others.
+    w.go("/anew");
+    assert_eq!(w.title(), "1>2");
+    assert_eq!(w.s.tab_titles()[1], "[1,2] [1,2,10,11] changed");
+}
+
 #[test]
 fn modules_run_when_all_is_there_and_in_their_order() {
     const JS: &str = "Content-Type: text/javascript\r\n";

@@ -45,6 +45,7 @@ mod streams;
 #[rustfmt::skip]
 pub(crate) mod host;
 mod html;
+mod idb;
 mod internals;
 mod intl;
 mod modules;
@@ -102,6 +103,7 @@ pub use events::{Fired, Member};
 pub use fetch::{Answer, AnswerKind, Asked, Cached, Redirect, Referrer};
 pub use framed::Whom;
 pub use host::{CanvasLineCap, CanvasLineJoin};
+pub use idb::Shelf;
 pub use modules::{How, Import};
 pub(crate) use modules::{Loader, Modules};
 pub(crate) use observe::notify;
@@ -197,6 +199,8 @@ pub(crate) enum Kind {
     /// The times that a video has, which are none, and why it cannot be played.
     Times,
     NotPlayed,
+    /// `indexedDB`.
+    Databases,
 }
 
 const KINDS: &[Kind] = &[
@@ -261,6 +265,7 @@ const KINDS: &[Kind] = &[
     Kind::States,
     Kind::Times,
     Kind::NotPlayed,
+    Kind::Databases,
 ];
 
 /// The attributes that are lists of words, and the kinds of their lists.
@@ -522,6 +527,16 @@ pub trait Outside: Easel {
 /// What a page wants done, once it has been running.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Ask {
+    /// Get all that is in one of the site's databases, for [`crate::Host::shelf`].
+    Shelf {
+        name: String,
+    },
+    /// Put what a transaction did where they are kept: lists of steps
+    /// ([`px_websec::shelf`]), in order.
+    Shelve {
+        name: String,
+        steps: Vec<Vec<u8>>,
+    },
     /// Load a script that was put into the page. `ordered` ones run in the order they were
     /// asked for.
     Script {
@@ -800,6 +815,9 @@ pub(crate) struct Page {
     work: Option<worker::Work>,
     /// What has been said on them and was not told yet, and to which.
     broadcast: std::collections::VecDeque<(Key, Arc<[u8]>)>,
+    idb: idb::Idb,
+    /// A listener failed since somebody asked.
+    threw: bool,
     /// Those that had, oldest first.
     rested: std::collections::VecDeque<Key>,
     pub now_ms: Rc<dyn Fn() -> f64>,
@@ -919,6 +937,8 @@ impl Page {
             workers: HashMap::new(),
             work: o.is_worker.then(worker::Work::default),
             broadcast: std::collections::VecDeque::new(),
+            idb: idb::Idb::default(),
+            threw: false,
             rested: std::collections::VecDeque::new(),
             now_ms,
             shared: Rc::downgrade(shared),
@@ -1108,7 +1128,8 @@ impl ScriptHost for Page {
                 | Thing::Feed(_)
                 | Thing::Socket(_)
                 | Thing::Broadcast(_)
-                | Thing::Worker(_),
+                | Thing::Worker(_)
+                | Thing::Idb(_),
             ) => self.events.forget((index, g)),
             Some(Thing::Css(part)) => self.let_go_of_part(part),
             _ => {}
@@ -3656,5 +3677,515 @@ impl ScriptHost for Page {
         this: H<host::XMLHttpRequest>,
     ) -> JsResult<()> {
         xhr::give_up(ctx, page, this)
+    }
+
+    // `indexedDB` ([`idb`]).
+
+    fn idbfactory_open(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        _: H<host::IDBFactory>,
+        name: String,
+        version: JsValue,
+    ) -> JsResult<H<host::IDBOpenDBRequest>> {
+        idb::open(ctx, page, name, Some(&version))
+    }
+
+    fn idbfactory_deletedatabase(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        _: H<host::IDBFactory>,
+        name: String,
+    ) -> JsResult<H<host::IDBOpenDBRequest>> {
+        idb::open(ctx, page, name, None)
+    }
+
+    fn idbfactory_cmp(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        _: H<host::IDBFactory>,
+        first: JsValue,
+        second: JsValue,
+    ) -> JsResult<i16> {
+        let _ = page;
+        idb::compare(ctx, &first, &second)
+    }
+
+    fn idbrequest_get_result(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::IDBRequest>,
+    ) -> JsResult<JsValue> {
+        idb::outcome(ctx, page, this, false)
+    }
+
+    fn idbrequest_get_error(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::IDBRequest>,
+    ) -> JsResult<JsValue> {
+        idb::outcome(ctx, page, this, true)
+    }
+
+    fn idbrequest_get_source(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::IDBRequest>,
+    ) -> JsResult<JsValue> {
+        idb::request_source(ctx, page, this)
+    }
+
+    fn idbdatabase_transaction(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::IDBDatabase>,
+        names: JsValue,
+        mode: host::IDBTransactionMode,
+        _: JsValue,
+    ) -> JsResult<H<host::IDBTransaction>> {
+        idb::transaction(ctx, page, this, &names, mode)
+    }
+
+    fn idbdatabase_close(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::IDBDatabase>,
+    ) -> JsResult<()> {
+        idb::close(ctx, page, this);
+        Ok(())
+    }
+
+    fn idbdatabase_createobjectstore(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::IDBDatabase>,
+        name: String,
+        options: JsValue,
+    ) -> JsResult<H<host::IDBObjectStore>> {
+        idb::create_store(ctx, page, this, name, &options)
+    }
+
+    fn idbdatabase_deleteobjectstore(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::IDBDatabase>,
+        name: String,
+    ) -> JsResult<()> {
+        idb::delete_store(ctx, page, this, &name)
+    }
+
+    fn idbtransaction_get_error(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::IDBTransaction>,
+    ) -> JsResult<JsValue> {
+        idb::deal_error(ctx, page, this)
+    }
+
+    fn idbtransaction_commit(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::IDBTransaction>,
+    ) -> JsResult<()> {
+        idb::commit(ctx, page, this)
+    }
+
+    fn idbtransaction_abort(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::IDBTransaction>,
+    ) -> JsResult<()> {
+        idb::abort(ctx, page, this)
+    }
+
+    fn idbobjectstore_put(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::IDBObjectStore>,
+        value: JsValue,
+        key: JsValue,
+    ) -> JsResult<H<host::IDBRequest>> {
+        idb::put(ctx, page, this, &value, &key, false)
+    }
+
+    fn idbobjectstore_add(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::IDBObjectStore>,
+        value: JsValue,
+        key: JsValue,
+    ) -> JsResult<H<host::IDBRequest>> {
+        idb::put(ctx, page, this, &value, &key, true)
+    }
+
+    fn idbobjectstore_delete(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::IDBObjectStore>,
+        query: JsValue,
+    ) -> JsResult<H<host::IDBRequest>> {
+        idb::delete(ctx, page, this, &query)
+    }
+
+    fn idbobjectstore_clear(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::IDBObjectStore>,
+    ) -> JsResult<H<host::IDBRequest>> {
+        idb::clear(ctx, page, this)
+    }
+
+    fn idbobjectstore_createindex(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::IDBObjectStore>,
+        name: String,
+        path: JsValue,
+        options: host::IDBIndexParameters,
+    ) -> JsResult<H<host::IDBIndex>> {
+        idb::create_index(ctx, page, this, name, &path, &options)
+    }
+
+    fn idbobjectstore_get_keypath(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::IDBObjectStore>,
+    ) -> JsResult<JsValue> {
+        idb::path(ctx, page, idb::of_store(this))
+    }
+
+    fn idbobjectstore_get(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::IDBObjectStore>,
+        query: JsValue,
+    ) -> JsResult<H<host::IDBRequest>> {
+        idb::read(ctx, page, idb::of_store(this), &query, idb::Read::Value)
+    }
+
+    fn idbobjectstore_getkey(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::IDBObjectStore>,
+        query: JsValue,
+    ) -> JsResult<H<host::IDBRequest>> {
+        idb::read(ctx, page, idb::of_store(this), &query, idb::Read::Key)
+    }
+
+    fn idbobjectstore_getall(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::IDBObjectStore>,
+        query: JsValue,
+        count: Option<u32>,
+    ) -> JsResult<H<host::IDBRequest>> {
+        idb::read(
+            ctx,
+            page,
+            idb::of_store(this),
+            &query,
+            idb::Read::Values(count),
+        )
+    }
+
+    fn idbobjectstore_getallkeys(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::IDBObjectStore>,
+        query: JsValue,
+        count: Option<u32>,
+    ) -> JsResult<H<host::IDBRequest>> {
+        idb::read(
+            ctx,
+            page,
+            idb::of_store(this),
+            &query,
+            idb::Read::Keys(count),
+        )
+    }
+
+    fn idbobjectstore_count(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::IDBObjectStore>,
+        query: JsValue,
+    ) -> JsResult<H<host::IDBRequest>> {
+        idb::read(ctx, page, idb::of_store(this), &query, idb::Read::Count)
+    }
+
+    fn idbobjectstore_opencursor(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::IDBObjectStore>,
+        query: JsValue,
+        way: host::IDBCursorDirection,
+    ) -> JsResult<H<host::IDBRequest>> {
+        idb::read(
+            ctx,
+            page,
+            idb::of_store(this),
+            &query,
+            idb::Read::Cursor(way, true),
+        )
+    }
+
+    fn idbobjectstore_openkeycursor(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::IDBObjectStore>,
+        query: JsValue,
+        way: host::IDBCursorDirection,
+    ) -> JsResult<H<host::IDBRequest>> {
+        idb::read(
+            ctx,
+            page,
+            idb::of_store(this),
+            &query,
+            idb::Read::Cursor(way, false),
+        )
+    }
+
+    fn idbindex_get_keypath(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::IDBIndex>,
+    ) -> JsResult<JsValue> {
+        idb::path(ctx, page, idb::of_index(this))
+    }
+
+    fn idbindex_get(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::IDBIndex>,
+        query: JsValue,
+    ) -> JsResult<H<host::IDBRequest>> {
+        idb::read(ctx, page, idb::of_index(this), &query, idb::Read::Value)
+    }
+
+    fn idbindex_getkey(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::IDBIndex>,
+        query: JsValue,
+    ) -> JsResult<H<host::IDBRequest>> {
+        idb::read(ctx, page, idb::of_index(this), &query, idb::Read::Key)
+    }
+
+    fn idbindex_getall(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::IDBIndex>,
+        query: JsValue,
+        count: Option<u32>,
+    ) -> JsResult<H<host::IDBRequest>> {
+        idb::read(
+            ctx,
+            page,
+            idb::of_index(this),
+            &query,
+            idb::Read::Values(count),
+        )
+    }
+
+    fn idbindex_getallkeys(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::IDBIndex>,
+        query: JsValue,
+        count: Option<u32>,
+    ) -> JsResult<H<host::IDBRequest>> {
+        idb::read(
+            ctx,
+            page,
+            idb::of_index(this),
+            &query,
+            idb::Read::Keys(count),
+        )
+    }
+
+    fn idbindex_count(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::IDBIndex>,
+        query: JsValue,
+    ) -> JsResult<H<host::IDBRequest>> {
+        idb::read(ctx, page, idb::of_index(this), &query, idb::Read::Count)
+    }
+
+    fn idbindex_opencursor(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::IDBIndex>,
+        query: JsValue,
+        way: host::IDBCursorDirection,
+    ) -> JsResult<H<host::IDBRequest>> {
+        idb::read(
+            ctx,
+            page,
+            idb::of_index(this),
+            &query,
+            idb::Read::Cursor(way, true),
+        )
+    }
+
+    fn idbindex_openkeycursor(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::IDBIndex>,
+        query: JsValue,
+        way: host::IDBCursorDirection,
+    ) -> JsResult<H<host::IDBRequest>> {
+        idb::read(
+            ctx,
+            page,
+            idb::of_index(this),
+            &query,
+            idb::Read::Cursor(way, false),
+        )
+    }
+
+    fn idbkeyrange_get_lower(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::IDBKeyRange>,
+    ) -> JsResult<JsValue> {
+        idb::range_end(ctx, page, this, false)
+    }
+
+    fn idbkeyrange_get_upper(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::IDBKeyRange>,
+    ) -> JsResult<JsValue> {
+        idb::range_end(ctx, page, this, true)
+    }
+
+    fn idbkeyrange_only(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        value: JsValue,
+    ) -> JsResult<H<host::IDBKeyRange>> {
+        let end = Some((&value, false));
+        idb::range(ctx, page, end, end)
+    }
+
+    fn idbkeyrange_lowerbound(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        lower: JsValue,
+        open: bool,
+    ) -> JsResult<H<host::IDBKeyRange>> {
+        idb::range(ctx, page, Some((&lower, open)), None)
+    }
+
+    fn idbkeyrange_upperbound(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        upper: JsValue,
+        open: bool,
+    ) -> JsResult<H<host::IDBKeyRange>> {
+        idb::range(ctx, page, None, Some((&upper, open)))
+    }
+
+    fn idbkeyrange_bound(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        lower: JsValue,
+        upper: JsValue,
+        lower_open: bool,
+        upper_open: bool,
+    ) -> JsResult<H<host::IDBKeyRange>> {
+        idb::range(
+            ctx,
+            page,
+            Some((&lower, lower_open)),
+            Some((&upper, upper_open)),
+        )
+    }
+
+    fn idbkeyrange_includes(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::IDBKeyRange>,
+        key: JsValue,
+    ) -> JsResult<bool> {
+        idb::range_has(ctx, page, this, &key)
+    }
+
+    fn idbcursor_get_source(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::IDBCursor>,
+    ) -> JsResult<JsValue> {
+        idb::cursor_source(ctx, page, this)
+    }
+
+    fn idbcursor_get_key(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::IDBCursor>,
+    ) -> JsResult<JsValue> {
+        idb::cursor_key(ctx, page, this, false)
+    }
+
+    fn idbcursor_get_primarykey(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::IDBCursor>,
+    ) -> JsResult<JsValue> {
+        idb::cursor_key(ctx, page, this, true)
+    }
+
+    fn idbcursor_advance(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::IDBCursor>,
+        count: u32,
+    ) -> JsResult<()> {
+        idb::advance(ctx, page, this, count)
+    }
+
+    fn idbcursor_continue(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::IDBCursor>,
+        key: JsValue,
+    ) -> JsResult<()> {
+        idb::go_on(ctx, page, this, &key, None)
+    }
+
+    fn idbcursor_continueprimarykey(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::IDBCursor>,
+        key: JsValue,
+        primary: JsValue,
+    ) -> JsResult<()> {
+        idb::go_on(ctx, page, this, &key, Some(&primary))
+    }
+
+    fn idbcursor_update(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::IDBCursor>,
+        value: JsValue,
+    ) -> JsResult<H<host::IDBRequest>> {
+        idb::update(ctx, page, this, &value)
+    }
+
+    fn idbcursor_delete(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::IDBCursor>,
+    ) -> JsResult<H<host::IDBRequest>> {
+        idb::delete_here(ctx, page, this)
+    }
+
+    fn idbcursorwithvalue_get_value(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::IDBCursorWithValue>,
+    ) -> JsResult<JsValue> {
+        idb::cursor_value(ctx, page, idb::with_value(this))
     }
 }

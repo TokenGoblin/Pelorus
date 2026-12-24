@@ -198,6 +198,15 @@ impl Host {
                 change,
                 by,
             } => on(page, &mut |v| v.kept(store, change.clone(), by.as_str())),
+            ToPage::Shelf {
+                page,
+                name,
+                why,
+                steps,
+                last,
+            } => on(page, &mut |v| {
+                v.shelf(name.as_str(), why, steps.as_slice(), last);
+            }),
             ToPage::Broadcast { page, name, data } => on(page, &mut |v| {
                 v.broadcast(name.as_str(), data.as_slice());
             }),

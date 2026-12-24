@@ -32,6 +32,7 @@ pub mod programs;
 mod programs;
 mod reading;
 mod saying;
+mod shelves;
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
@@ -284,6 +285,7 @@ pub struct Shell {
     library: Library,
     /// What the scripts of sites keep.
     kept: keeping::Kept,
+    shelves: shelves::Shelves,
     /// Programs that use the browser.
     programs: programs::Programs,
     /// When a page last said something.
@@ -330,6 +332,7 @@ impl Shell {
             saves: Saves::default(),
             library: Library::default(),
             kept: keeping::Kept::default(),
+            shelves: shelves::Shelves::default(),
             programs: programs::Programs::default(),
             heard: Instant::now(),
             net,

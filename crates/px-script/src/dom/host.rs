@@ -1297,6 +1297,105 @@ impl BinaryType {
     }
 }
 
+/// IDL enum `IDBRequestReadyState`.
+#[allow(non_camel_case_types)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum IDBRequestReadyState {
+    Pending,
+    Done,
+}
+impl IDBRequestReadyState {
+    pub const ALL: &'static [IDBRequestReadyState] = &[
+        IDBRequestReadyState::Pending,
+        IDBRequestReadyState::Done,
+    ];
+    /// The IDL string for this value.
+    pub fn as_idl_str(self) -> &'static str {
+        match self {
+            IDBRequestReadyState::Pending => "pending",
+            IDBRequestReadyState::Done => "done",
+        }
+    }
+    /// Exact, case-sensitive match; `None` means the script layer throws a `TypeError`.
+    pub fn from_idl_str(s: &str) -> ::std::option::Option<IDBRequestReadyState> {
+        match s {
+            "pending" => ::std::option::Option::Some(IDBRequestReadyState::Pending),
+            "done" => ::std::option::Option::Some(IDBRequestReadyState::Done),
+            _ => ::std::option::Option::None,
+        }
+    }
+}
+
+/// IDL enum `IDBTransactionMode`.
+#[allow(non_camel_case_types)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum IDBTransactionMode {
+    Readonly,
+    Readwrite,
+    Versionchange,
+}
+impl IDBTransactionMode {
+    pub const ALL: &'static [IDBTransactionMode] = &[
+        IDBTransactionMode::Readonly,
+        IDBTransactionMode::Readwrite,
+        IDBTransactionMode::Versionchange,
+    ];
+    /// The IDL string for this value.
+    pub fn as_idl_str(self) -> &'static str {
+        match self {
+            IDBTransactionMode::Readonly => "readonly",
+            IDBTransactionMode::Readwrite => "readwrite",
+            IDBTransactionMode::Versionchange => "versionchange",
+        }
+    }
+    /// Exact, case-sensitive match; `None` means the script layer throws a `TypeError`.
+    pub fn from_idl_str(s: &str) -> ::std::option::Option<IDBTransactionMode> {
+        match s {
+            "readonly" => ::std::option::Option::Some(IDBTransactionMode::Readonly),
+            "readwrite" => ::std::option::Option::Some(IDBTransactionMode::Readwrite),
+            "versionchange" => ::std::option::Option::Some(IDBTransactionMode::Versionchange),
+            _ => ::std::option::Option::None,
+        }
+    }
+}
+
+/// IDL enum `IDBCursorDirection`.
+#[allow(non_camel_case_types)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum IDBCursorDirection {
+    Next,
+    Nextunique,
+    Prev,
+    Prevunique,
+}
+impl IDBCursorDirection {
+    pub const ALL: &'static [IDBCursorDirection] = &[
+        IDBCursorDirection::Next,
+        IDBCursorDirection::Nextunique,
+        IDBCursorDirection::Prev,
+        IDBCursorDirection::Prevunique,
+    ];
+    /// The IDL string for this value.
+    pub fn as_idl_str(self) -> &'static str {
+        match self {
+            IDBCursorDirection::Next => "next",
+            IDBCursorDirection::Nextunique => "nextunique",
+            IDBCursorDirection::Prev => "prev",
+            IDBCursorDirection::Prevunique => "prevunique",
+        }
+    }
+    /// Exact, case-sensitive match; `None` means the script layer throws a `TypeError`.
+    pub fn from_idl_str(s: &str) -> ::std::option::Option<IDBCursorDirection> {
+        match s {
+            "next" => ::std::option::Option::Some(IDBCursorDirection::Next),
+            "nextunique" => ::std::option::Option::Some(IDBCursorDirection::Nextunique),
+            "prev" => ::std::option::Option::Some(IDBCursorDirection::Prev),
+            "prevunique" => ::std::option::Option::Some(IDBCursorDirection::Prevunique),
+            _ => ::std::option::Option::None,
+        }
+    }
+}
+
 /// IDL enum `WorkerType`.
 #[allow(non_camel_case_types)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -2646,6 +2745,47 @@ impl ::std::default::Default for CloseEventInit {
             was_clean: false,
             code: 0,
             reason: ::std::string::String::from(""),
+        }
+    }
+}
+
+/// IDL dictionary `IDBVersionChangeEventInit`.
+/// Script-object conversion order: EventInit.bubbles, EventInit.cancelable, EventInit.composed, IDBVersionChangeEventInit.newVersion, IDBVersionChangeEventInit.oldVersion.
+#[allow(non_camel_case_types)]
+#[derive(Debug, Clone, PartialEq)]
+pub struct IDBVersionChangeEventInit {
+    /// Members inherited from `EventInit`.
+    pub parent: EventInit,
+    /// `oldVersion`
+    pub old_version: u64,
+    /// `newVersion`
+    pub new_version: ::std::option::Option<u64>,
+}
+impl ::std::default::Default for IDBVersionChangeEventInit {
+    fn default() -> Self {
+        IDBVersionChangeEventInit {
+            parent: ::std::default::Default::default(),
+            old_version: 0,
+            new_version: ::std::option::Option::None,
+        }
+    }
+}
+
+/// IDL dictionary `IDBIndexParameters`.
+/// Script-object conversion order: IDBIndexParameters.multiEntry, IDBIndexParameters.unique.
+#[allow(non_camel_case_types)]
+#[derive(Debug, Clone, PartialEq)]
+pub struct IDBIndexParameters {
+    /// `unique`
+    pub unique: bool,
+    /// `multiEntry`
+    pub multi_entry: bool,
+}
+impl ::std::default::Default for IDBIndexParameters {
+    fn default() -> Self {
+        IDBIndexParameters {
+            unique: false,
+            multi_entry: false,
         }
     }
 }
@@ -6863,6 +7003,8 @@ pub trait WindowHost: EventTargetHost {
     fn statusbar(&mut self, this: rt::Handle<Window>) -> rt::HostResult<rt::Handle<BarProp>>;
     /// Getter for `toolbar`.
     fn toolbar(&mut self, this: rt::Handle<Window>) -> rt::HostResult<rt::Handle<BarProp>>;
+    /// Getter for `indexedDB`.
+    fn indexed_db(&mut self, this: rt::Handle<Window>) -> rt::HostResult<rt::Handle<IDBFactory>>;
     /// Getter for `scheduler`.
     fn scheduler(&mut self, this: rt::Handle<Window>) -> rt::HostResult<rt::Handle<Scheduler>>;
     /// Getter for `origin`.
@@ -9907,6 +10049,215 @@ pub trait BroadcastChannelHost: EventTargetHost {
     /// Operation.
     fn close(&mut self, this: rt::Handle<BroadcastChannel>) -> rt::HostResult<()>;
 }
+
+/// Interface `DOMStringList`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum DOMStringList {}
+impl DOMStringList {
+    pub const NAME: &'static str = "DOMStringList";
+}
+
+/// What the host implements for `DOMStringList`.
+#[allow(non_camel_case_types)]
+pub trait DOMStringListHost {
+    /// Getter for `length`.
+    fn length(&mut self, this: rt::Handle<DOMStringList>) -> rt::HostResult<u32>;
+    /// Special operation: getter.
+    fn item(&mut self, this: rt::Handle<DOMStringList>, index: u32) -> rt::HostResult<::std::option::Option<DOMString>>;
+    /// Operation.
+    fn contains(&mut self, this: rt::Handle<DOMStringList>, string: DOMString) -> rt::HostResult<bool>;
+}
+
+/// Interface `IDBRequest`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum IDBRequest {}
+impl IDBRequest {
+    pub const NAME: &'static str = "IDBRequest";
+}
+impl rt::Upcast<EventTarget> for IDBRequest {}
+
+/// What the host implements for `IDBRequest`.
+#[allow(non_camel_case_types)]
+pub trait IDBRequestHost: EventTargetHost {
+    /// Getter for `transaction`.
+    fn transaction(&mut self, this: rt::Handle<IDBRequest>) -> rt::HostResult<::std::option::Option<rt::Handle<IDBTransaction>>>;
+    /// Getter for `readyState`.
+    fn ready_state(&mut self, this: rt::Handle<IDBRequest>) -> rt::HostResult<IDBRequestReadyState>;
+}
+
+/// Interface `IDBOpenDBRequest`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum IDBOpenDBRequest {}
+impl IDBOpenDBRequest {
+    pub const NAME: &'static str = "IDBOpenDBRequest";
+}
+impl rt::Upcast<IDBRequest> for IDBOpenDBRequest {}
+impl rt::Upcast<EventTarget> for IDBOpenDBRequest {}
+
+/// What the host implements for `IDBOpenDBRequest`.
+#[allow(non_camel_case_types)]
+pub trait IDBOpenDBRequestHost: IDBRequestHost {
+}
+impl<T: IDBRequestHost> IDBOpenDBRequestHost for T {}
+
+/// Interface `IDBVersionChangeEvent`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum IDBVersionChangeEvent {}
+impl IDBVersionChangeEvent {
+    pub const NAME: &'static str = "IDBVersionChangeEvent";
+}
+impl rt::Upcast<Event> for IDBVersionChangeEvent {}
+
+/// What the host implements for `IDBVersionChangeEvent`.
+#[allow(non_camel_case_types)]
+pub trait IDBVersionChangeEventHost: EventHost {
+}
+impl<T: EventHost> IDBVersionChangeEventHost for T {}
+
+/// Interface `IDBFactory`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum IDBFactory {}
+impl IDBFactory {
+    pub const NAME: &'static str = "IDBFactory";
+}
+
+/// What the host implements for `IDBFactory`.
+#[allow(non_camel_case_types)]
+pub trait IDBFactoryHost {
+}
+impl<T> IDBFactoryHost for T {}
+
+/// Interface `IDBDatabase`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum IDBDatabase {}
+impl IDBDatabase {
+    pub const NAME: &'static str = "IDBDatabase";
+}
+impl rt::Upcast<EventTarget> for IDBDatabase {}
+
+/// What the host implements for `IDBDatabase`.
+#[allow(non_camel_case_types)]
+pub trait IDBDatabaseHost: EventTargetHost {
+    /// Getter for `name`.
+    fn name(&mut self, this: rt::Handle<IDBDatabase>) -> rt::HostResult<DOMString>;
+    /// Getter for `version`.
+    fn version(&mut self, this: rt::Handle<IDBDatabase>) -> rt::HostResult<u64>;
+    /// Getter for `objectStoreNames`.
+    fn object_store_names(&mut self, this: rt::Handle<IDBDatabase>) -> rt::HostResult<rt::Handle<DOMStringList>>;
+}
+
+/// Interface `IDBTransaction`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum IDBTransaction {}
+impl IDBTransaction {
+    pub const NAME: &'static str = "IDBTransaction";
+}
+impl rt::Upcast<EventTarget> for IDBTransaction {}
+
+/// What the host implements for `IDBTransaction`.
+#[allow(non_camel_case_types)]
+pub trait IDBTransactionHost: EventTargetHost {
+    /// Getter for `objectStoreNames`.
+    fn object_store_names(&mut self, this: rt::Handle<IDBTransaction>) -> rt::HostResult<rt::Handle<DOMStringList>>;
+    /// Getter for `mode`.
+    fn mode(&mut self, this: rt::Handle<IDBTransaction>) -> rt::HostResult<IDBTransactionMode>;
+    /// Getter for `durability`.
+    fn durability(&mut self, this: rt::Handle<IDBTransaction>) -> rt::HostResult<DOMString>;
+    /// Getter for `db`.
+    fn db(&mut self, this: rt::Handle<IDBTransaction>) -> rt::HostResult<rt::Handle<IDBDatabase>>;
+    /// Operation.
+    fn object_store(&mut self, this: rt::Handle<IDBTransaction>, name: DOMString) -> rt::HostResult<rt::Handle<IDBObjectStore>>;
+}
+
+/// Interface `IDBObjectStore`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum IDBObjectStore {}
+impl IDBObjectStore {
+    pub const NAME: &'static str = "IDBObjectStore";
+}
+
+/// What the host implements for `IDBObjectStore`.
+#[allow(non_camel_case_types)]
+pub trait IDBObjectStoreHost {
+    /// Getter for `name`.
+    fn name(&mut self, this: rt::Handle<IDBObjectStore>) -> rt::HostResult<DOMString>;
+    /// Getter for `indexNames`.
+    fn index_names(&mut self, this: rt::Handle<IDBObjectStore>) -> rt::HostResult<rt::Handle<DOMStringList>>;
+    /// Getter for `transaction`.
+    fn transaction(&mut self, this: rt::Handle<IDBObjectStore>) -> rt::HostResult<rt::Handle<IDBTransaction>>;
+    /// Getter for `autoIncrement`.
+    fn auto_increment(&mut self, this: rt::Handle<IDBObjectStore>) -> rt::HostResult<bool>;
+    /// Operation.
+    fn index(&mut self, this: rt::Handle<IDBObjectStore>, name: DOMString) -> rt::HostResult<rt::Handle<IDBIndex>>;
+    /// Operation.
+    fn delete_index(&mut self, this: rt::Handle<IDBObjectStore>, name: DOMString) -> rt::HostResult<()>;
+}
+
+/// Interface `IDBIndex`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum IDBIndex {}
+impl IDBIndex {
+    pub const NAME: &'static str = "IDBIndex";
+}
+
+/// What the host implements for `IDBIndex`.
+#[allow(non_camel_case_types)]
+pub trait IDBIndexHost {
+    /// Getter for `name`.
+    fn name(&mut self, this: rt::Handle<IDBIndex>) -> rt::HostResult<DOMString>;
+    /// Getter for `objectStore`.
+    fn object_store(&mut self, this: rt::Handle<IDBIndex>) -> rt::HostResult<rt::Handle<IDBObjectStore>>;
+    /// Getter for `multiEntry`.
+    fn multi_entry(&mut self, this: rt::Handle<IDBIndex>) -> rt::HostResult<bool>;
+    /// Getter for `unique`.
+    fn unique(&mut self, this: rt::Handle<IDBIndex>) -> rt::HostResult<bool>;
+}
+
+/// Interface `IDBKeyRange`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum IDBKeyRange {}
+impl IDBKeyRange {
+    pub const NAME: &'static str = "IDBKeyRange";
+}
+
+/// What the host implements for `IDBKeyRange`.
+#[allow(non_camel_case_types)]
+pub trait IDBKeyRangeHost {
+    /// Getter for `lowerOpen`.
+    fn lower_open(&mut self, this: rt::Handle<IDBKeyRange>) -> rt::HostResult<bool>;
+    /// Getter for `upperOpen`.
+    fn upper_open(&mut self, this: rt::Handle<IDBKeyRange>) -> rt::HostResult<bool>;
+}
+
+/// Interface `IDBCursor`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum IDBCursor {}
+impl IDBCursor {
+    pub const NAME: &'static str = "IDBCursor";
+}
+
+/// What the host implements for `IDBCursor`.
+#[allow(non_camel_case_types)]
+pub trait IDBCursorHost {
+    /// Getter for `direction`.
+    fn direction(&mut self, this: rt::Handle<IDBCursor>) -> rt::HostResult<IDBCursorDirection>;
+    /// Getter for `request`.
+    fn request(&mut self, this: rt::Handle<IDBCursor>) -> rt::HostResult<rt::Handle<IDBRequest>>;
+}
+
+/// Interface `IDBCursorWithValue`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum IDBCursorWithValue {}
+impl IDBCursorWithValue {
+    pub const NAME: &'static str = "IDBCursorWithValue";
+}
+impl rt::Upcast<IDBCursor> for IDBCursorWithValue {}
+
+/// What the host implements for `IDBCursorWithValue`.
+#[allow(non_camel_case_types)]
+pub trait IDBCursorWithValueHost: IDBCursorHost {
+}
+impl<T: IDBCursorHost> IDBCursorWithValueHost for T {}
 
 /// Interface `SVGTextContentElement`, exposed in Window.
 #[allow(non_camel_case_types)]

@@ -133,6 +133,10 @@ fn whole(n: f64) -> i32 {
 }
 
 impl host::WindowHost for Page {
+    fn indexed_db(&mut self, _: H<Window>) -> R<H<host::IDBFactory>> {
+        Ok(Page::idb_factory())
+    }
+
     fn window(&mut self, this: H<Window>) -> R<H<Window>> {
         Ok(this)
     }

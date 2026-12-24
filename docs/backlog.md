@@ -2007,8 +2007,13 @@ ones that sites miss most first:
   speaks of cookies only.
 - A `BroadcastChannel` reaches the open pages that share what the site keeps; one that is
   put aside does not hear it later.
-- `indexedDB`, `navigator.storage` and the Cache API are not there. A lone surrogate in a
-  name or a value becomes U+FFFD.
+- `navigator.storage` and the Cache API are not there. A lone surrogate in a name or a value
+  of `localStorage` becomes U+FFFD.
+- **`indexedDB` in two tabs at once** (ADR 084): transactions of one page do not wait for
+  those of another, so of two changes to one record at the same moment one is lost. It would
+  take the window to say who is next. Workers have none, `databases()` is not there, stores
+  and indexes cannot be given another name, and `Error`s that are kept lose what is beside
+  their message.
 - **`Intl` is in English only** (ADR 066), has no `Segmenter` and no `DurationFormat`, and
   a page's clock is UTC. For the owner: a switch for the time zone, and more languages.
 - Form validity (`px_script::dom::validity`): a control that is not in the page is only asked
@@ -2045,7 +2050,7 @@ ones that sites miss most first:
   are done to all of it. A page with `:has()` in its rules, with shadow trees or with container
   queries is styled from nothing. The scene is always made from nothing.
 - **There is no switch for scripts,** for one site or for all.
-- `getSelection`, `setTimeout` with text, and `beforeinput` do nothing or are not there.
+- `setTimeout` with text and `beforeinput` do nothing or are not there.
 - While a page waits for the reader (`alert`, ADR 083) its other tabs of the same process wait
   too, as the standard has it. A page that is left is not asked whether it minds
   (`beforeunload`).

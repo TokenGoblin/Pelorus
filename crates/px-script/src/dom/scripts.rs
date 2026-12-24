@@ -534,6 +534,14 @@ impl Host {
         }
     }
 
+    /// Something of a database that the page asked for ([`Ask::Shelf`]): a list of steps
+    /// ([`px_websec::shelf`]), and whether it is the last of them.
+    pub fn shelf(&mut self, name: &str, what: super::Shelf, steps: &[u8], last: bool) {
+        self.task((), |ctx, page| {
+            super::idb::came(ctx, page, name, what, steps, last)
+        });
+    }
+
     /// What the page has of its site's storage, for one that takes its place.
     pub fn take_stores(&mut self) -> Option<super::Stores> {
         self.page()?.borrow_mut().stores.take()

@@ -101,6 +101,8 @@ jobs:
           - { target: net_vocab, shard: 1 }
           - { target: page_vocab, shard: 1 }
           - { target: parcel, shard: 1 }
+          # ADR 084: what a page did to a database of its site.
+          - { target: shelf, shard: 1 }
           - { target: net_talk, shard: 1 }
           # ADR 078: what programs that use the browser say, and the process that reads it.
           - { target: mcp_talk, shard: 1 }
