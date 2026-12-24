@@ -239,6 +239,24 @@ impl StyleEngine {
         }
     }
 
+    /// Whether an element is displayed: it and all that is around it, up to the document.
+    #[must_use]
+    pub fn is_displayed(&self, arena: &Arena, root: &StyleRoot, id: NodeId) -> bool {
+        let shown = |n: NodeId| {
+            let data = root.data().borrow(n);
+            let style = data.as_ref().and_then(|d| d.styles.get_primary());
+            style.is_some_and(|s| !s.clone_display().is_none())
+        };
+        let mut last = id;
+        for up in std::iter::once(id).chain(arena.ancestors(id)) {
+            last = up;
+            if up != arena.document() && !shown(up) {
+                return false;
+            }
+        }
+        last == arena.document()
+    }
+
     /// The computed value of a property of a `::before` or `::after` that an element does not
     /// have: what it would inherit, and otherwise what the property begins with.
     #[must_use]

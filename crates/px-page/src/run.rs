@@ -261,26 +261,33 @@ impl Live {
             Some(Pseudo::Before) => BEFORE,
             Some(Pseudo::After) => AFTER,
         };
-        self.lay_out();
-        let Some(laid) = &self.laid else {
+        let Some((arena, root, style)) = self.styles() else {
             return String::new();
         };
-        let arena = &laid.kept.arena;
         let is = |n: &NodeId| {
             let name = arena.get(*n).and_then(px_dom::Node::element_name);
             name.is_some_and(|q| &*q.local == wanted)
         };
         match arena.child_ids(node).find(is) {
             Some(own) => self.property(own, name),
-            None => {
-                let style = &laid.engine.style;
-                style.computed_of_none(arena, &laid.kept.root, node, name)
-            }
+            None => style.computed_of_none(arena, root, node, name),
         }
     }
 
     /// The value a script gets for a property: computed, or used where CSSOM says so.
     pub(crate) fn property(&mut self, node: NodeId, name: &str) -> String {
+        if !matches!(name, "width" | "height") {
+            let Some((arena, root, style)) = self.styles() else {
+                return String::new();
+            };
+            let own = style.computed(arena, root, node, name);
+            let side = matches!(name, "left" | "top" | "right" | "bottom")
+                || name.starts_with("padding-")
+                || name.starts_with("margin-");
+            if !side || own != "auto" && !own.contains('%') {
+                return own;
+            }
+        }
         self.lay_out();
         let Some(laid) = &self.laid else {
             return String::new();
@@ -567,7 +574,9 @@ impl Outside for Around {
     fn select(&mut self, root: NodeId, selector: &str, first: bool) -> Option<Vec<NodeId>> {
         self.page(None, |p| {
             let most = if first { 1 } else { usize::MAX };
-            p.select(|s, arena, states, quirks| s.all(arena, root, selector, most, states, quirks))?
+            p.select(selector, |s, arena, states, quirks| {
+                s.all(arena, root, selector, most, states, quirks)
+            })?
         })
     }
 
@@ -592,7 +601,9 @@ impl Outside for Around {
 
     fn matches(&mut self, node: NodeId, selector: &str) -> Option<bool> {
         self.page(None, |p| {
-            p.select(|s, arena, states, quirks| s.matches(arena, node, selector, states, quirks))?
+            p.select(selector, |s, arena, states, quirks| {
+                s.matches(arena, node, selector, states, quirks)
+            })?
         })
     }
 
@@ -683,6 +694,13 @@ impl Outside for Around {
 
     fn computed(&mut self, node: NodeId, part: Option<Pseudo>, property: &str) -> String {
         self.page(String::new(), |p| p.property_of(node, part, property))
+    }
+
+    fn is_displayed(&mut self, node: NodeId) -> bool {
+        self.page(false, |p| {
+            let now = p.styles();
+            now.is_some_and(|(arena, root, style)| style.is_displayed(arena, root, node))
+        })
     }
 
     fn boxed(&mut self, node: NodeId) -> Option<Boxed> {

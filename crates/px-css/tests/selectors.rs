@@ -763,3 +763,30 @@ fn css_media_em_lengths_resolve_against_the_initial_font_size() {
     assert!(media(css, 640.0, 600.0));
     assert!(!media(css, 639.0, 600.0));
 }
+
+#[test]
+fn only_a_selector_that_asks_for_a_state_waits_for_the_states() {
+    use px_css::select::asks_for_states;
+    for tree in [
+        "",
+        ".a > b",
+        "a:not(.b):NTH-child(2n + 1)",
+        ".md\\:x .hover\\:y",
+        "[href='http://x']",
+        "li:is(:first-child, :empty) ~ :root",
+    ] {
+        assert!(!asks_for_states(tree), "{tree}");
+    }
+    for state in [
+        ":checked",
+        "a:hover",
+        ":not(:Disabled)",
+        "input:focus-within",
+        ".a\\:b:active",
+        ":\\68 over",
+        ":hov\\65r",
+        "[x=':checked']",
+    ] {
+        assert!(asks_for_states(state), "{state}");
+    }
+}

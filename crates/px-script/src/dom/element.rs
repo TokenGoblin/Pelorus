@@ -326,6 +326,26 @@ impl Page {
         }
     }
 
+    /// Whether an element is shown as itself. What is in one that shows something else, as
+    /// the words for browsers that know no `<video>`, is not.
+    pub fn is_displayed(&mut self, id: NodeId) -> bool {
+        const OTHERS: [&str; 8] = [
+            "select", "video", "audio", "canvas", "iframe", "object", "textarea", "datalist",
+        ];
+        let within = {
+            let arena = self.arena.borrow();
+            let other = |n: NodeId| {
+                let node = arena.get(n);
+                node.is_some_and(|n| OTHERS.iter().any(|name| n.is_html(name)))
+            };
+            { arena.ancestors(id) }.any(other)
+        };
+        if within {
+            return self.boxed(id).is_some();
+        }
+        self.is_shown(id) && self.outside.is_displayed(id)
+    }
+
     pub fn boxed(&mut self, id: NodeId) -> Option<Boxed> {
         self.is_shown(id).then(|| self.outside.boxed(id)).flatten()
     }
@@ -832,7 +852,7 @@ impl host::ElementHost for Page {
 
     fn check_visibility(&mut self, this: H<Element>, o: host::CheckVisibilityOptions) -> R<bool> {
         let id = self.node(this)?;
-        if self.boxed(id).is_none() {
+        if !self.is_displayed(id) || self.outside.computed(id, None, "display") == "contents" {
             return Ok(false);
         }
         if (o.check_visibility_css || o.visibility_property)

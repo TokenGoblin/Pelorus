@@ -952,7 +952,7 @@ impl host::HTMLElementHost for Page {
 
     fn inner_text(&mut self, this: H<HTMLElement>) -> R<String> {
         let id = self.node(this)?;
-        if self.boxed(id).is_none() {
+        if !self.is_displayed(id) {
             return Ok(self.text_of(id));
         }
         Ok(self.seen_text(id))

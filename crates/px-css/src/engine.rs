@@ -89,6 +89,8 @@ pub struct StyleEngine {
     url_data: style::stylesheets::UrlExtraData,
     /// Rules of the page ask what is in an element (`:has()`).
     asks_within: bool,
+    /// Or how large a box came out (`@container`).
+    asks_sizes: bool,
     painters: NoPainters,
     authored: crate::shadow::Authored,
     containers: crate::container::Sizes,
@@ -138,6 +140,7 @@ impl StyleEngine {
                 url::Url::parse("about:blank").expect("a valid literal"),
             )),
             asks_within: false,
+            asks_sizes: false,
             painters: NoPainters,
             authored: Default::default(),
             containers: Default::default(),
@@ -216,14 +219,17 @@ impl StyleEngine {
         lookup: &crate::import::Lookup<'_>,
     ) {
         let within = std::cell::Cell::new(crate::restyle::asks_within(css));
+        let sizes = std::cell::Cell::new(crate::restyle::asks_sizes(css));
         let imported = |url: &str| {
             let css = lookup(url)?;
             within.set(within.get() || crate::restyle::asks_within(&css));
+            sizes.set(sizes.get() || crate::restyle::asks_sizes(&css));
             Some(css)
         };
         let lock = &self.shared_lock;
         let sheet = crate::import::parse(css, url, media, origin, lock, &imported);
         self.asks_within |= within.get();
+        self.asks_sizes |= sizes.get();
         let guard = self.shared_lock.read();
         self.stylist.append_stylesheet(
             style::stylesheets::DocumentStyleSheet(style::servo_arc::Arc::new(sheet)),
@@ -304,6 +310,15 @@ impl StyleEngine {
     /// failures documented on `StyleRoot::new` and `StyleAttributeParser` happen.
     #[must_use]
     pub fn style_root_for(&self, arena: &Arena) -> crate::view::StyleRoot {
+        self.style_root_again(arena, None)
+    }
+
+    /// The same for a document that this engine has styled before.
+    pub(crate) fn style_root_again(
+        &self,
+        arena: &Arena,
+        was: Option<crate::restyle::Was<'_>>,
+    ) -> crate::view::StyleRoot {
         crate::view::StyleRoot::with_data(
             self.shared_lock.clone(),
             self.stylist.quirks_mode(),
@@ -312,6 +327,7 @@ impl StyleEngine {
                 &self
                     .style_attribute_parser()
                     .with_containers(&self.containers),
+                was.map(|w| (w.arena, w.root.data())),
             ),
         )
         .with_containers(self.containers.clone(), self.queries.clone())
@@ -324,6 +340,13 @@ impl StyleEngine {
         let changed = self.containers != now;
         self.containers = now;
         changed
+    }
+
+    /// Whether the style of a document hangs on how it is laid out, so that it is known only
+    /// after that: by `@container`, and by the units of such a box.
+    #[must_use]
+    pub fn goes_by_sizes(&self) -> bool {
+        self.asks_sizes || !self.containers.is_empty()
     }
 
     /// Whether what a page got the last time tells what it gets now (see

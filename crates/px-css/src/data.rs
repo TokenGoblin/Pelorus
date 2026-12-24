@@ -206,11 +206,14 @@ impl StyleData {
         let mut slots = Vec::new();
         slots.resize_with(arena.slot_count(), Slot::default);
         let mut table = Self { slots };
-        table.intern_names(arena, None);
+        table.intern_names(arena, None, None);
         table
     }
 
     /// Size a table for `arena`, parsing inline `style` attributes as well.
+    ///
+    /// `was` is the document as it was before and its table, by the same rules: what an
+    /// element says as it did then is not read again.
     ///
     /// Separate from [`Self::for_arena`] because parsing needs a base URL, a
     /// quirks mode and the shared lock — the caller's, not ours — and most of this
@@ -219,11 +222,12 @@ impl StyleData {
     pub fn for_arena_with_style_attributes(
         arena: &Arena,
         parser: &StyleAttributeParser<'_>,
+        was: Option<(&Arena, &Self)>,
     ) -> Self {
         let mut slots = Vec::new();
         slots.resize_with(arena.slot_count(), Slot::default);
         let mut table = Self { slots };
-        table.intern_names(arena, Some(parser));
+        table.intern_names(arena, Some(parser), was);
         table
     }
 
@@ -265,12 +269,13 @@ impl StyleData {
     ///
     /// Walks the arena from the document rather than scanning slots, so a retired
     /// slot's leftover contents cannot be read as a live element's names.
-    fn intern_names(&mut self, arena: &Arena, style_attrs: Option<&StyleAttributeParser<'_>>) {
-        let document = arena.document();
-        let ids: Vec<NodeId> = core::iter::once(document)
-            .chain(arena.descendants(document))
-            .collect();
-        for id in ids {
+    fn intern_names(
+        &mut self,
+        arena: &Arena,
+        style_attrs: Option<&StyleAttributeParser<'_>>,
+        was: Option<(&Arena, &Self)>,
+    ) {
+        for id in arena.descendants(arena.document()) {
             let Some(node) = arena.get(id) else { continue };
             if node.element_name().is_none() {
                 continue;
@@ -288,6 +293,20 @@ impl StyleData {
                 continue;
             };
             slot.names.pres_hint = hint;
+            if attrs.is_empty() {
+                continue;
+            }
+            let old = was.and_then(|(arena, table)| {
+                let same = arena.get(id)?.attrs()? == attrs;
+                table.slot(id).filter(|_| same)
+            });
+            if let Some(old) = old {
+                slot.names.id.clone_from(&old.names.id);
+                slot.names.classes.clone_from(&old.names.classes);
+                let style = &old.names.style_attribute;
+                slot.names.style_attribute.clone_from(style);
+                continue;
+            }
             for attr in attrs {
                 if attr.name.ns != html5ever::ns!() {
                     continue;

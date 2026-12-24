@@ -1,9 +1,8 @@
 //! Traversal.
 //!
-//! Every walk here is iterative and carries its own work stack. None of them
-//! recurses over tree depth, which is the structural half of the Phase 4 gate:
-//! a hundred thousand levels of nesting overflows the stack of any recursive
-//! tree walk, and a DOM has walks everywhere.
+//! Every walk here is iterative. None of them recurses over tree depth, which is the
+//! structural half of the Phase 4 gate: a hundred thousand levels of nesting overflows the
+//! stack of any recursive tree walk, and a DOM has walks everywhere.
 //!
 //! # Mutation safety
 //!
@@ -62,26 +61,42 @@ impl Iterator for Children<'_> {
 /// Document order is what ranges, selection, and `compareDocumentPosition` are
 /// defined against, so it is the one traversal the rest of the engine will
 /// keep asking for.
+///
+/// It goes by the links between the nodes and holds nothing but where it is. The way back up
+/// from the last child is walked once for each parent, so all of it is as long as the tree
+/// is large.
 pub struct Descendants<'a> {
     arena: &'a Arena,
-    /// Explicit work stack. Children are pushed in reverse so that popping
-    /// yields them left to right.
-    stack: Vec<NodeId>,
+    root: NodeId,
+    next: Option<NodeId>,
     budget: usize,
 }
 
 impl<'a> Descendants<'a> {
     pub(crate) fn new(arena: &'a Arena, root: NodeId) -> Self {
-        let stack = if arena.contains(root) {
-            vec![root]
-        } else {
-            Vec::new()
-        };
         Self {
             arena,
-            stack,
+            root,
+            next: arena.contains(root).then_some(root),
             budget: arena.slot_count(),
         }
+    }
+
+    /// The node after `current` and all that is in it.
+    fn after(&self, current: NodeId) -> Option<NodeId> {
+        let mut at = current;
+        // No longer than the tree is deep.
+        for _ in 0..=crate::arena::MAX_DEPTH {
+            if at == self.root {
+                return None;
+            }
+            let node = self.arena.get(at)?;
+            if let Some(next) = node.next_sibling() {
+                return Some(next);
+            }
+            at = node.parent()?;
+        }
+        None
     }
 }
 
@@ -89,38 +104,11 @@ impl Iterator for Descendants<'_> {
     type Item = NodeId;
 
     fn next(&mut self) -> Option<NodeId> {
-        loop {
-            if self.budget == 0 {
-                return None;
-            }
-            let current = self.stack.pop()?;
-            self.budget -= 1;
-
-            let Some(node) = self.arena.get(current) else {
-                // Stale handle mid-walk. Skip it: the alternative is ending
-                // the traversal early and silently reporting a partial tree
-                // as a whole one.
-                continue;
-            };
-
-            let mut child = node.first_child();
-            let mut children = Vec::new();
-            while let Some(current_child) = child {
-                children.push(current_child);
-                child = self
-                    .arena
-                    .get(current_child)
-                    .and_then(|node| node.next_sibling());
-                if children.len() > self.budget {
-                    break;
-                }
-            }
-            for child in children.into_iter().rev() {
-                self.stack.push(child);
-            }
-
-            return Some(current);
-        }
+        self.budget = self.budget.checked_sub(1)?;
+        let current = self.next?;
+        let node = self.arena.get(current)?;
+        self.next = node.first_child().or_else(|| self.after(current));
+        Some(current)
     }
 }
 

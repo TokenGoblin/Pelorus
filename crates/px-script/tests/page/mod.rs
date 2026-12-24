@@ -304,6 +304,9 @@ impl Outside for Around {
     fn computed(&mut self, _: NodeId, _: Option<Pseudo>, property: &str) -> String {
         if property == "display" { "block" } else { "" }.to_owned()
     }
+    fn is_displayed(&mut self, _: NodeId) -> bool {
+        true
+    }
     fn boxed(&mut self, _: NodeId) -> Option<Boxed> {
         Some(Boxed {
             border: [10.0, 20.0, 300.0, 40.0],

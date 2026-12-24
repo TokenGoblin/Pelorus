@@ -926,7 +926,7 @@ pub fn kind_of(node: &Node) -> Option<Kind> {
 }
 
 /// The walk of [`Forms::read`]: what is known of the ancestors of the current node.
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
 struct Above {
     form: Option<NodeId>,
     label: Option<NodeId>,
@@ -976,6 +976,7 @@ impl Forms {
         let has_shadows = whole.has_shadows();
         let tree_of = |id: NodeId| has_shadows.then(|| whole.shadow_around(id)).flatten();
         let mut ids: BTreeMap<(Option<NodeId>, String), NodeId> = BTreeMap::new();
+        // Those that nothing is known of, which are nearly all, are not in it.
         let mut above: BTreeMap<NodeId, Above> = BTreeMap::new();
         // Labels, with the `for` each has.
         let mut labels: Vec<(NodeId, Option<String>)> = Vec::new();
@@ -1011,7 +1012,7 @@ impl Forms {
                 if let Some(near) = up.near {
                     out.near.insert(id, near);
                 }
-                if node.element_name().is_some() {
+                if node.element_name().is_some() && here != Above::default() {
                     above.insert(id, here);
                 }
                 continue;
@@ -1099,7 +1100,9 @@ impl Forms {
                 let control = new_control(arena, id, node, name, kind, &up, tab_index);
                 if matches!(kind, Kind::Bar(_)) {
                     out.bars.push(control);
-                    above.insert(id, here);
+                    if here != Above::default() {
+                        above.insert(id, here);
+                    }
                     continue;
                 }
                 if let Some(f) = attr(node, "form") {
@@ -1146,7 +1149,9 @@ impl Forms {
                     out.reached.push(id);
                 }
             }
-            above.insert(id, here);
+            if here != Above::default() {
+                above.insert(id, here);
+            }
         }
 
         // A page that is edited as a whole is so below its last line too.

@@ -544,6 +544,8 @@ pub trait Outside: Easel {
     fn properties(&mut self) -> Vec<String>;
     /// The computed value of a property, of an element or of its `::before` or `::after`.
     fn computed(&mut self, node: NodeId, part: Option<Pseudo>, property: &str) -> String;
+    /// Whether an element is displayed: neither it nor what is around it says otherwise.
+    fn is_displayed(&mut self, node: NodeId) -> bool;
     /// Where an element's box is, if it has one.
     fn boxed(&mut self, node: NodeId) -> Option<Boxed>;
     /// The elements that cut off what of it is past their padding box, from the inside out.

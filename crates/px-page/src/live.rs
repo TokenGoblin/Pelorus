@@ -9,7 +9,9 @@ use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 use px_css::controls::{Attention, States};
+use px_css::engine::StyleEngine;
 use px_css::select::Selectors;
+use px_css::view::StyleRoot;
 use px_dom::NodeId;
 use px_dom::form::Forms;
 use px_ipc::page::{CookieText, FromPage, Look, PageId, Scrolled};
@@ -22,7 +24,7 @@ use crate::boards::Boards;
 use crate::forms::{At, Filling};
 use crate::frames::Frames;
 use crate::load::cannot;
-use crate::page::{self, Document, Laid, Resources, Use};
+use crate::page::{self, Begin, Document, Laid, Resources, Use};
 use crate::steady::{self, Anchor, Tired};
 
 pub(crate) type P = (i32, i32);
@@ -73,6 +75,9 @@ pub(crate) struct Live {
     pub asked: bool,
     /// What is laid out is not how it is any more.
     old: bool,
+    /// How it was styled since for a script that asked, and whether it still is like that.
+    styled: Option<Box<page::Styled>>,
+    fresh: bool,
     /// The document has changed since its controls were read, and since it was laid out.
     unread: bool,
     changed: bool,
@@ -279,6 +284,7 @@ impl Live {
     /// How it looks has changed: lay it out again before the next time it is seen.
     pub fn restyle(&mut self) {
         self.old = true;
+        self.fresh = false;
         self.dirty = true;
         self.states = None;
     }
@@ -365,6 +371,7 @@ impl Live {
     pub fn read(&mut self, doc: Option<Document>) {
         self.doc = doc;
         self.filling = None;
+        self.styled = None;
         self.changed();
     }
 
@@ -398,11 +405,19 @@ impl Live {
         top.find(|n| arena.get(*n).is_some_and(px_dom::Node::is_element))
     }
 
-    /// Run `f` on the selectors of the page, with the state its controls are in.
+    /// Run `f` on the selectors of the page, with the state its controls are in if `selector`
+    /// asks for that.
     pub fn select<R>(
         &mut self,
+        selector: &str,
         f: impl FnOnce(&mut Selectors, &px_dom::Arena, &States, px_css::engine::QuirksMode) -> R,
     ) -> Option<R> {
+        if !px_css::select::asks_for_states(selector) {
+            let doc = self.doc.as_ref()?;
+            let arena = doc.arena.borrow();
+            let none = States::default();
+            return Some(f(&mut self.selectors, &arena, &none, doc.quirks));
+        }
         self.controls();
         let doc = self.doc.as_ref()?;
         let arena = doc.arena.borrow();
@@ -573,13 +588,17 @@ impl Live {
     /// Lay the document out. When that cannot be done there is another in its place, which
     /// says so.
     fn lay(&mut self, size: (u32, u32), zoom: u32) -> Option<Laid> {
-        let doc = self.doc.as_ref()?;
-        let mut copy = doc.copy();
-        let forms = std::mem::take(&mut copy.forms);
-        if self.changed || self.filling.is_none() {
-            self.unread = false;
-            self.renew(forms);
-        }
+        let styled = self.styled.take();
+        let fresh = std::mem::take(&mut self.fresh) && {
+            let as_it_is = |l: &Laid| l.view == size && l.zoom == zoom;
+            let doc = self.doc.as_ref()?;
+            let laid = self.laid.as_ref().filter(|l| as_it_is(l));
+            laid.is_some_and(|l| page::is_by_the_same(l, doc, &self.res))
+        };
+        let begin = match styled {
+            Some(s) if fresh => Begin::Styled(s),
+            styled => Begin::Copied(self.copied()?.into(), styled),
+        };
         let target = {
             let arena = &self.doc.as_ref()?.arena;
             self.target(&arena.borrow())
@@ -603,7 +622,7 @@ impl Live {
         // What was worked out the last time goes first: it holds on to the rules.
         let had = self.laid.take().map(|l| (Some(l.kept), l.engine));
         let doc = self.doc.as_ref()?;
-        match page::lay_out(doc, copy, filling.forms(), &self.res, size, used, had) {
+        match page::lay_out(doc, begin, filling.forms(), &self.res, size, used, had) {
             Ok(laid) => Some(laid),
             Err(why) => {
                 if !std::mem::replace(&mut self.broken, true) {
@@ -613,6 +632,74 @@ impl Live {
                 None
             }
         }
+    }
+
+    /// A copy of the document, once its controls are known.
+    fn copied(&mut self) -> Option<page::Copied> {
+        let mut copy = self.doc.as_ref()?.copy();
+        let forms = std::mem::take(&mut copy.forms);
+        if self.changed || self.filling.is_none() {
+            self.unread = false;
+            self.changed = false;
+            self.renew(forms);
+        }
+        Some(copy)
+    }
+
+    /// The document as it is, styled. It is laid out for that only when it has to be, or is
+    /// already: a script that asks for a colour after each change of a long page waits for
+    /// a part of the work, and for no more of it once the page is laid out.
+    pub(crate) fn styles(&mut self) -> Option<(&px_dom::Arena, &StyleRoot, &StyleEngine)> {
+        if !(self.fresh && self.styled.is_some()) && !self.style() {
+            self.lay_out();
+        }
+        let laid = self.laid.as_ref()?;
+        let style = &laid.engine.style;
+        Some(match &self.styled {
+            Some(s) => (&s.arena, &s.root, style),
+            None => (&laid.kept.arena, &laid.kept.root, style),
+        })
+    }
+
+    /// Style the document without laying it out. Whether that could be done.
+    fn style(&mut self) -> bool {
+        let look = self.sight();
+        let size = (u32::from(look.size.0.max(1)), u32::from(look.size.1.max(1)));
+        let zoom = u32::from(look.zoom);
+        let may = |l: &Laid| {
+            let doc = self.doc.as_ref();
+            let same = doc.is_some_and(|d| page::is_by_the_same(l, d, &self.res));
+            l.view == size && l.zoom == zoom && same
+        };
+        let begun = (self.started || !self.ready) && self.seek.is_none() && self.old;
+        if !begun || !self.laid.as_ref().is_some_and(may) {
+            return false;
+        }
+        let Some(copy) = self.copied() else {
+            return false;
+        };
+        let Some(doc) = &self.doc else { return false };
+        let target = self.target(&doc.arena.borrow());
+        let (Some(filling), Some(laid)) = (&self.filling, &mut self.laid) else {
+            return false;
+        };
+        let used = Use {
+            on: Attention {
+                focus: filling.focus(),
+                target,
+                ..self.pointed
+            },
+            zoom,
+            now: self.look.map(|_| seconds(&mut self.begun)),
+            played: &self.played,
+            ..Use::default()
+        };
+        let was = self.styled.take();
+        let was = was.as_deref();
+        let styled = page::style(doc, copy, filling.forms(), &self.res, used, laid, was);
+        self.styled = styled.map(Box::new);
+        self.fresh = self.styled.is_some();
+        self.fresh
     }
 
     /// Whether anything that can be seen looks another way from one moment to the next.

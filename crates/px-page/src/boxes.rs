@@ -5,7 +5,6 @@
 //! everything here is divided by how large it is shown.
 
 use std::cell::OnceCell;
-use std::collections::HashMap;
 use std::sync::Arc;
 
 use px_css::engine::StyleEngine;
@@ -31,6 +30,50 @@ struct Piece {
     at: FragmentId,
 }
 
+/// The pieces of every node, those of one node in a chain: a script that asks for one place
+/// after each change has this made each time.
+#[derive(Default)]
+struct Places {
+    /// By the number of the node: its first piece and its last, both counted from one.
+    ends: Vec<(u32, u32)>,
+    all: Vec<(NodeId, Piece, u32)>,
+}
+
+impl Places {
+    fn of(nodes: usize) -> Places {
+        Places {
+            ends: vec![(0, 0); nodes],
+            all: Vec::with_capacity(nodes),
+        }
+    }
+
+    fn add(&mut self, node: NodeId, piece: Piece) {
+        let now = u32::try_from(self.all.len() + 1).unwrap_or(0);
+        let Some(ends) = self.ends.get_mut(node.index() as usize).filter(|_| now > 0) else {
+            return;
+        };
+        let last = std::mem::replace(&mut ends.1, now);
+        if ends.0 == 0 {
+            ends.0 = now;
+        }
+        if let Some(last) = (last as usize)
+            .checked_sub(1)
+            .and_then(|i| self.all.get_mut(i))
+        {
+            last.2 = now;
+        }
+        self.all.push((node, piece, 0));
+    }
+
+    fn get(&self, node: NodeId) -> impl Iterator<Item = &Piece> {
+        let at = |i: u32| self.all.get((i as usize).checked_sub(1)?);
+        let first = self.ends.get(node.index() as usize).and_then(|e| at(e.0));
+        std::iter::successors(first, move |p| at(p.2))
+            .filter(move |p| p.0 == node)
+            .map(|p| &p.1)
+    }
+}
+
 /// The document as it was laid out.
 pub(crate) struct Kept {
     // It goes before the engine whose rules it holds.
@@ -42,7 +85,7 @@ pub(crate) struct Kept {
     pub memo: Option<Memo>,
     /// The fonts of the page that it was measured with.
     pub fonts: Arc<PageFonts>,
-    places: OnceCell<HashMap<NodeId, Vec<Piece>>>,
+    places: OnceCell<Places>,
 }
 
 fn around(a: Area, b: Area) -> Area {
@@ -55,6 +98,14 @@ fn around(a: Area, b: Area) -> Area {
 }
 
 impl Kept {
+    /// The document as it was styled for this.
+    pub(crate) fn was(&self) -> px_css::restyle::Was<'_> {
+        px_css::restyle::Was {
+            arena: &self.arena,
+            root: &self.root,
+        }
+    }
+
     pub fn new(
         root: StyleRoot,
         arena: Arena,
@@ -71,9 +122,9 @@ impl Kept {
         }
     }
 
-    fn places(&self) -> &HashMap<NodeId, Vec<Piece>> {
+    fn places(&self) -> &Places {
         self.places.get_or_init(|| {
-            let mut out: HashMap<NodeId, Vec<Piece>> = HashMap::new();
+            let mut out = Places::of(self.arena.slot_count());
             for (_, id) in self.tree.in_layout_order() {
                 let Some(f) = self.tree.get(id) else { continue };
                 let area = Area {
@@ -93,7 +144,7 @@ impl Kept {
                         of,
                         at,
                     };
-                    out.entry(node).or_default().push(piece);
+                    out.add(node, piece);
                 }
                 for run in self.tree.text_runs(id) {
                     let Some(node) = run.node else { continue };
@@ -111,7 +162,7 @@ impl Kept {
                         of,
                         at,
                     };
-                    out.entry(node).or_default().push(piece);
+                    out.add(node, piece);
                 }
             }
             out
@@ -123,22 +174,16 @@ impl Kept {
     fn place(&self, node: NodeId) -> Option<Piece> {
         let places = self.places();
         let mut found: Option<Piece> = None;
-        let mut add = |all: &[Piece]| {
-            for p in all {
-                match &mut found {
-                    None => found = Some(*p),
-                    Some(f) if f.space == p.space => f.area = around(f.area, p.area),
-                    Some(_) => {}
-                }
-            }
+        let mut add = |p: &Piece| match &mut found {
+            None => found = Some(*p),
+            Some(f) if f.space == p.space => f.area = around(f.area, p.area),
+            Some(_) => {}
         };
-        let own = places.get(&node).map(Vec::as_slice).unwrap_or_default();
-        if own.iter().any(|p| p.of.is_some()) {
-            let boxes: Vec<Piece> = own.iter().filter(|p| p.of.is_some()).copied().collect();
-            add(&boxes);
+        if places.get(node).any(|p| p.of.is_some()) {
+            places.get(node).filter(|p| p.of.is_some()).for_each(add);
         } else {
-            for n in std::iter::once(node).chain(self.arena.descendants(node)) {
-                add(places.get(&n).map(Vec::as_slice).unwrap_or_default());
+            for n in self.arena.descendants(node) {
+                places.get(n).for_each(&mut add);
             }
         }
         found

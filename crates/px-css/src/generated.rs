@@ -167,7 +167,7 @@ impl StyleEngine {
         let copy =
             (was.is_some() && self.motion.is_still()).then(|| (arena.clone(), shadows.clone()));
         let states = States::of(arena, forms, on);
-        let root = self.style_root_for(arena).with_states(states);
+        let root = self.style_root_again(arena, was).with_states(states);
         let mut root = root.with_shadows(shadows);
         let known = self.knows_what_is_played_on();
         if known {

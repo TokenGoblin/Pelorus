@@ -1867,7 +1867,7 @@ impl Load {
         self.below.extend(links);
         self.look_at_styles(styles, live);
         let (wants, faces) = live.laid.as_mut().map_or_else(Default::default, |l| {
-            (std::mem::take(&mut l.wants), std::mem::take(&mut l.faces))
+            (std::mem::take(&mut l.wants), l.faces())
         });
         // Without a script no picture is new, and those there are were asked for.
         let scripted = cx.scripts.is_some();

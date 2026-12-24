@@ -521,6 +521,39 @@ pub fn background_layers(dom: Dom<'_>, node: NodeId) -> Vec<BgLayer> {
     background_layers_of(data.styles.primary())
 }
 
+/// The addresses of the pictures behind and around an element that has been styled, and of
+/// those that cut it out.
+#[must_use]
+pub fn addresses(root: &crate::view::StyleRoot, node: NodeId) -> Vec<String> {
+    let data = root.data().borrow(node);
+    let Some(style) = data.as_ref().and_then(|d| d.styles.get_primary()) else {
+        return Vec::new();
+    };
+    use style::values::generics::image::GenericImage;
+    let none = |i: &style::values::computed::Image| matches!(i, GenericImage::None);
+    // Nearly all have none.
+    if style.get_background().background_image.0.iter().all(none)
+        && style.get_svg().mask_image.0.iter().all(none)
+        && none(&style.get_border().border_image_source)
+    {
+        return Vec::new();
+    }
+    let behind = background_layers_of(style);
+    let over = mask_layers_of(style);
+    let around = border_image_of(style).map(|b| b.image);
+    let of = |i: &BgImage| match i {
+        BgImage::Url(u) => Some(u.clone()),
+        BgImage::Gradient(_) => None,
+    };
+    behind
+        .iter()
+        .chain(over.iter().map(|(_, l)| l))
+        .map(|l| &l.image)
+        .chain(around.as_ref())
+        .filter_map(of)
+        .collect()
+}
+
 /// The replaced-element style of `node`, if it is a styled element.
 #[must_use]
 pub fn replaced_style(dom: Dom<'_>, node: NodeId) -> Option<ReplacedStyle> {
