@@ -38,6 +38,9 @@ pub trait PlatformWindow {
     /// Asks for the clipboard; the answer comes back as [`Event::Clipboard`].
     fn clipboard_request_read(&mut self);
     fn window_action(&mut self, action: WindowAction);
+    /// Whether files that are held over the window ([`Event::Files`]) would be taken where
+    /// they are, for the program that they come from to show.
+    fn takes_files(&mut self, _: bool) {}
     fn request_redraw(&mut self);
     /// How large a logical pixel is on the screen. Backends that cannot tell say one to one.
     fn scale(&self) -> Scale {

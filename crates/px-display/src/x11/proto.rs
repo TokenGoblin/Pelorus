@@ -16,6 +16,7 @@ pub const OP_GET_PROPERTY: u8 = 20;
 pub const OP_SET_SELECTION_OWNER: u8 = 22;
 pub const OP_CONVERT_SELECTION: u8 = 24;
 pub const OP_SEND_EVENT: u8 = 25;
+pub const OP_TRANSLATE_COORDINATES: u8 = 40;
 pub const OP_OPEN_FONT: u8 = 45;
 pub const OP_CREATE_GC: u8 = 55;
 pub const OP_PUT_IMAGE: u8 = 72;
@@ -654,6 +655,15 @@ pub fn send_event(dest: u32, mask: u32, event: &[u8; 32]) -> Req {
     let mut r = Req::new(OP_SEND_EVENT, 0).u32(dest).u32(mask);
     r.body.extend_from_slice(event);
     r
+}
+
+/// Where a point of one window is in another. The answer has it at bytes 12 and 14.
+pub fn translate_coordinates(from: u32, to: u32, x: i16, y: i16) -> Req {
+    Req::new(OP_TRANSLATE_COORDINATES, 0)
+        .u32(from)
+        .u32(to)
+        .i16(x)
+        .i16(y)
 }
 
 /// A SelectionNotify event (code 31) to send to a requestor.

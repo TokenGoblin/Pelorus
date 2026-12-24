@@ -581,6 +581,20 @@ pub struct GenericFace {
     pub face: FaceId,
 }
 
+/// The most files that a page is told of at once.
+pub const MAX_OFFERED: usize = 256;
+
+/// What the reader does with files that they hold over a page.
+#[derive(Serialize, Deserialize, Copy, Clone, Debug, PartialEq, Eq)]
+pub enum Offer {
+    /// They are there.
+    Over,
+    /// They are elsewhere now.
+    Gone,
+    /// They are let go of.
+    LetGo,
+}
+
 /// Broker to content process.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 pub enum ToPage {
@@ -847,6 +861,19 @@ pub enum ToPage {
     Leaves {
         /// The page.
         page: PageId,
+    },
+    /// The reader holds files of another program over it. The page hears how many and of what
+    /// kind, and says whether it would take them ([`FromPage::Takes`]). They come with
+    /// [`ToPage::Picked`], if it does and the reader has let go of them.
+    Offered {
+        /// The page.
+        page: PageId,
+        /// Where.
+        point: (i32, i32),
+        /// What kind each is of, as its name says it.
+        kinds: Bounded<ShortText, MAX_OFFERED>,
+        /// What the reader does with them.
+        offer: Offer,
     },
 }
 
@@ -1483,6 +1510,16 @@ pub enum FromPage {
         /// The reader is to be asked first.
         stays: bool,
     },
+    /// Whether it would take the files that are held over it, when that is another answer than
+    /// before; and always once the reader has let go of them.
+    Takes {
+        /// The page.
+        page: PageId,
+        /// It would, or does.
+        takes: bool,
+        /// They have been let go of.
+        last: bool,
+    },
 }
 
 impl FromPage {
@@ -1531,6 +1568,7 @@ impl FromPage {
             | Self::Asks { page, .. }
             | Self::Holds { page, .. }
             | Self::Stays { page, .. }
+            | Self::Takes { page, .. }
             | Self::Keep { page, .. }
             | Self::SetCookie { page, .. } => Some(*page),
             Self::Tock(_) | Self::FindFace { .. } | Self::ReadFace(_) => None,
@@ -1609,6 +1647,7 @@ impl ToPage {
             | Self::Answers { page, .. }
             | Self::Sleep { page, .. }
             | Self::Leaves { page }
+            | Self::Offered { page, .. }
             | Self::Input { page, .. }
             | Self::Guest { page, .. }
             | Self::Picked { page, .. }

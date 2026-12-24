@@ -10,7 +10,8 @@ use px_ipc::gpu::Bounded;
 use px_ipc::page::{
     CookieText, Fetch, FetchCache, FetchCredentials, FetchMode, FetchRedirect, FetchReferrer,
     FrameNo, FrameSaid, FromPage, Inside, ItemText, Keep, LongText, MAX_CHUNK_BYTES, Need, NeedId,
-    PageId, Placed, Raw, ShortText, Store, ToPage, UrlText, Wants, Whom, Word, WordText, Work,
+    PageId, Placed, Raw, ShortText, Store, TitleText, ToPage, UrlText, Wants, Whom, Word, WordText,
+    Work,
 };
 use px_ipc::{Channel, FrameId, IpcError, Request, Response};
 
@@ -255,6 +256,30 @@ fn act<R: std::io::Read, W: std::io::Write>(
                 })?;
             }
             Ok(())
+        }
+        // It would have files that the reader only holds over it.
+        "grab" => {
+            c.send(&FromPage::Ready { page })?;
+            c.send(&FromPage::Whole { page, pictures: 0 })?;
+            loop {
+                match c.recv::<ToPage>()? {
+                    ToPage::Offered { offer, .. } => {
+                        let mine = FromPage::Takes {
+                            page,
+                            takes: true,
+                            last: true,
+                        };
+                        c.send(&mine)?;
+                        c.send(&mine)?;
+                        c.send(&FromPage::Title {
+                            page,
+                            title: TitleText::truncated(format!("{offer:?}")),
+                        })?;
+                    }
+                    ToPage::Tick(n) => c.send(&FromPage::Tock(n))?,
+                    _ => {}
+                }
+            }
         }
         // A picture that never ends, and rows from outside it.
         "flood" => {

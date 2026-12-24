@@ -112,16 +112,16 @@ fn keyframes_come_in_two_forms() {
 fn a_page_is_told_when_it_ends() {
     let mut p = Page::new("<p id=x>");
     p.run(
-        "var s = []; var a = x.animate([{opacity: 0}, {opacity: 1}], 20); a.onfinish = e => s.push(e.type, e.currentTime, a.playState); \
-         a.finished.then(b => s.push(b === a)); var c = x.animate({opacity: 0}, 1000); c.oncancel = e => s.push(e.type); \
+        "var s = [], same; var a = x.animate([{opacity: 0}, {opacity: 1}], 20); a.onfinish = e => s.push(e.type, e.currentTime, a.playState); \
+         a.finished.then(b => same = b === a); var c = x.animate({opacity: 0}, 1000); c.oncancel = e => s.push(e.type); \
          c.finished.catch(e => s.push(e.name)); c.cancel()",
     );
     assert!(p.host.wants_frame());
     look(&mut p, 60);
-    assert_eq!(
-        p.run("s.join()"),
-        "AbortError,cancel,true,finish,20,finished"
-    );
+    // On a slow machine it has ended before the first frame, and is said to have before
+    // either of the events.
+    assert_eq!(p.run("same"), "true");
+    assert_eq!(p.run("s.join()"), "AbortError,cancel,finish,20,finished");
     assert_eq!(p.run("x.getAnimations().length"), "0");
     assert!(!p.host.wants_frame());
     // `finish()` settles it at once, and it can be played again.

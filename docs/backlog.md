@@ -1792,7 +1792,7 @@ translate-only `transform`, `z-index` on flex/grid items. Still open:
 - Only plain text is copied. The primary selection of X11 (select, then press the middle
   button) is not set or pasted.
 - Shift with the arrow keys does not extend a selection, and there is no caret browsing.
-- Selected text cannot be dragged elsewhere, nor a link or a picture.
+- Selected text cannot be dragged elsewhere, nor a link or a picture (ADR 091).
 - No key opens the menu of the second button (ADR 086). A picture that is a background is not offered,
   nor is a file that a page holds itself (`data:`, `blob:`).
 - The size chosen for a site is forgotten with the window, and the gap for a menu's arrow
@@ -2118,7 +2118,7 @@ ones that sites miss most first:
 
 ## What picking files does not do yet (ADR 077)
 
-- Dragging files onto a page, and pasting a picture.
+- Pasting a picture.
 - `webkitdirectory`: a whole folder. The field takes files as any other.
 - Small pictures of the photos in the list, and sorting it by date.
 - `capture`: no camera is asked, the reader picks a file.
@@ -2184,3 +2184,15 @@ ones that sites miss most first:
   - `Range.getClientRects` goes by whole elements and not by the letters in it.
 - **Why deferred:** the first needs input methods on Linux, which have a decision of their own
   to come (ADR 044). The editors that were tried do the rest themselves.
+
+## What dragging does not do yet
+
+- **Found in:** `px_page::carry`, `px_display` (ADR 091)
+- **Belongs to:** daily driver, step 15
+- **What:**
+  - Selected text, links and pictures cannot be dragged, and nothing leaves its page.
+  - A page or a box does not scroll when something is held at its edge.
+  - Words that are let go of in a field arrive as pasted (`insertFromPaste`), not as dropped.
+  - On Windows a page hears of files when they are let go of, and not while they are over it.
+    That takes an `IDropTarget`.
+- **Why deferred:** boards, lists and boxes for files work without it.

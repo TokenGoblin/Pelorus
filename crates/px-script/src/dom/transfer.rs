@@ -87,16 +87,17 @@ impl Default for Carried {
 }
 
 impl Carried {
-    /// What is dragged is this text, or these files, from outside of the page.
-    pub fn from_outside(text: Option<String>, files: &[Picked]) -> Carried {
+    /// Files that the reader brings from another program.
+    pub fn from_outside(files: &[Picked]) -> Carried {
         let mut c = Carried::default();
-        c.0.said = text
-            .map(|t| ("text/plain".to_owned(), t))
-            .into_iter()
-            .collect();
         c.0.files = Files(files.iter().map(|f| (Blob::of(f), None)).collect());
         c.0.allowed = "all";
         c
+    }
+
+    /// The same, when the files themselves have come.
+    pub fn give(&mut self, files: &[Picked]) {
+        self.0.files = Carried::from_outside(files).0.files;
     }
 
     /// Its words, for a field that it is dropped on.

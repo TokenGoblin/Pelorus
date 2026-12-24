@@ -17,7 +17,7 @@ use px_shell::Shell;
 use px_shell::web::Net;
 use px_ui::PlatformConfig;
 use px_ui::geom::{Point, Rect, Size};
-use px_ui::input::{Button, CursorShape, Event, Key, KeyEvent, PointerEvent, PointerKind};
+use px_ui::input::{Brought, Button, CursorShape, Event, Key, KeyEvent, PointerEvent, PointerKind};
 use px_ui::platform::{PlatformError, PlatformWindow};
 use px_ui::theme::Theme;
 
@@ -40,6 +40,14 @@ impl PlatformWindow for Mock {
     fn clipboard_request_read(&mut self) {}
     fn window_action(&mut self, _: px_ui::input::WindowAction) {}
     fn request_redraw(&mut self) {}
+    fn takes_files(&mut self, takes: bool) {
+        TAKES.with(|t| t.set(takes));
+    }
+}
+
+thread_local! {
+    /// What the window last said to the program that files are brought from.
+    static TAKES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// A folder with these files in it, which goes when it is dropped.
@@ -155,6 +163,34 @@ impl Window {
             x: v.x + x,
             y: v.y + y,
         });
+    }
+
+    /// Bring these from another program to a place in the page.
+    fn bring(&mut self, x: i32, y: i32, files: &[PathBuf], let_go: bool) {
+        let v = self.s.view();
+        let at = Point {
+            x: v.x + x,
+            y: v.y + y,
+        };
+        let what = if let_go {
+            Brought::LetGo(at, files.to_vec())
+        } else {
+            Brought::Over(at, files.to_vec())
+        };
+        self.s.handle(&mut Mock, Event::Files(what));
+        if let_go {
+            self.settle();
+        }
+    }
+
+    /// Go on until this is so.
+    fn until(&mut self, what: impl Fn(&Window) -> bool) {
+        let until = Instant::now() + Duration::from_secs(20);
+        while !what(self) {
+            assert!(Instant::now() < until, "it never is: {}", self.title());
+            self.s.poll(&mut Mock);
+            std::thread::sleep(Duration::from_millis(5));
+        }
     }
 
     fn key(&mut self, key: Key) {
@@ -307,4 +343,64 @@ fn a_page_cannot_ask_by_itself() {
     w.s.apply(px_ui::input::AppRequest::NewTab);
     w.settle();
     assert_eq!(w.listed(), None);
+}
+
+/// Files that the reader drags here from another program (ADR 091): a page hears how many there
+/// are and of what kind while they are over it, and has them once they are let go of where it
+/// takes them.
+#[test]
+fn files_are_brought_from_another_program() {
+    let folder = Folder::new("bring", 3 << 20);
+    let mut w = open(
+        page(
+            "<title></title><div id=box></div><p id=no></p><input type=file id=one>\
+             <input type=file multiple id=many><script>\
+             const told = [], say = () => document.title =\
+               told.join(' ').replaceAll('Files:fileimage/png,fileimage/jpeg', 'F');\
+             const names = (t) => [...t.files].map((f) => f.name + f.size);\
+             for (const n of ['dragenter', 'dragover', 'dragleave', 'drop']) \
+               addEventListener(n, (e) => { const t = e.dataTransfer;\
+                 const now = `${n}.${e.target.id}:${t.types}:${[...t.items].map((i) => i.kind + i.type)}`\
+                   + `:${names(t)}:${t.dropEffect}`;\
+                 if (told.at(-1) != now) told.push(now); say() });\
+             box.ondragover = (e) => e.preventDefault();\
+             box.ondrop = async (e) => { e.preventDefault(); const [f] = e.dataTransfer.files;\
+               const text = await e.dataTransfer.files[1].text(); told.push(text); say() };\
+             for (const i of [one, many]) i.onchange = () => { told.length = 0;\
+               told.push(i.id, names(i)); say() };\
+             no.onclick = () => { told.length = 0; say() }</script>",
+        ),
+        &folder,
+    );
+    let all = ["large.png", "small.jpg"].map(|n| folder.0.join(n));
+    w.bring(20, 10, &all, false);
+    w.until(|_| TAKES.with(std::cell::Cell::get));
+    let over = "F::copy";
+    w.until(|w| w.title() == format!("dragenter.box:{over} dragover.box:{over}"));
+    // Where it does not take them it has nothing of them, and the reader is told.
+    w.bring(20, 40, &all, false);
+    w.until(|_| !TAKES.with(std::cell::Cell::get));
+    w.bring(20, 40, &all, true);
+    assert!(w.title().contains("dragleave.no:F::"), "{}", w.title());
+    assert!(!w.title().contains("large"), "{}", w.title());
+    assert_eq!(w.s.words(), Some(px_brand::ui::NOT_FOR_FILES));
+    w.click(20, 40);
+    w.bring(20, 10, &all, true);
+    let names = "large.png3145728,small.jpg3";
+    let title = w.title();
+    let put = format!("xyz drop.box:F:{names}:copy");
+    assert!(title.ends_with(&put), "{title}");
+    let words = w.s.words().unwrap();
+    assert!(words.ends_with(px_brand::ui::HAS_FILES), "{words}");
+    // Fields for files take them by themselves, one for one file only one.
+    w.bring(20, 70, &all[1..], true);
+    assert_eq!(w.title(), "one small.jpg3");
+    w.bring(20, 100, &all, true);
+    assert_eq!(w.title(), format!("many {names}"));
+    w.click(20, 40);
+    w.bring(20, 70, &all, true);
+    assert!(!w.title().contains("one large"), "{}", w.title());
+    // A folder is not a file.
+    w.bring(20, 10, &[folder.0.join("inner")], true);
+    assert_eq!(w.s.words(), Some(px_brand::ui::FILE_UNREADABLE));
 }

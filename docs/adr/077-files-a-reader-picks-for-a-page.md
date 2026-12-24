@@ -56,7 +56,7 @@ given anything else: not where it was, not what lies beside it, not that somebod
 - A page holds what it was given in memory until it goes.
 - The type comes from the name alone, as elsewhere. A wrong ending gives a wrong type.
 - What is not there: folders as a whole (`webkitdirectory`), pictures of the pictures in the
-  list, dragging files onto a page, and pasting one. They are in the backlog.
+  list, and pasting one. They are in the backlog. Dragging files onto a page came with ADR 091.
 
 ## Verification
 

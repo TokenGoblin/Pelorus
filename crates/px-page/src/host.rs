@@ -214,6 +214,12 @@ impl Host {
             ToPage::HadItsTurn { page, store } => on(page, &mut |v| v.had_its_turn(store)),
             ToPage::Sleep { page, asleep } => on(page, &mut |v| v.sleep(asleep)),
             ToPage::Leaves { page } => on(page, &mut View::leaves),
+            ToPage::Offered {
+                page,
+                point,
+                kinds,
+                offer,
+            } => on(page, &mut |v| v.offered(point, kinds.as_slice(), offer)),
             ToPage::Input { page, input } => on(page, &mut |v| v.input(input.clone())),
             ToPage::Picked {
                 page,

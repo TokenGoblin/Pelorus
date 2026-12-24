@@ -53,6 +53,8 @@ pub(super) enum Errand {
     /// Whether text is typed, in a panel.
     Ime(bool),
     Window(px_ui::input::WindowAction),
+    /// Whether files that are held over the window would be taken.
+    Takes(bool),
 }
 
 /// What the reader's last act in a page lets that page ask for, once.
@@ -831,6 +833,7 @@ impl Shell {
             FromPage::Astir { astir, .. } => d.astir = astir,
             FromPage::Holds { holds, .. } => d.holds = holds,
             FromPage::Stays { stays, .. } => self.has_answered(id, stays),
+            FromPage::Takes { takes, last, .. } => self.takes(id, takes, last),
             FromPage::Told {
                 bytes, last, fine, ..
             } => self.told(id, bytes.as_slice(), last, fine),
@@ -1016,6 +1019,7 @@ impl Shell {
                 Errand::Cursor(shape) => window.set_cursor(shape),
                 Errand::Copy(text) => window.clipboard_write(&text),
                 Errand::Ime(on) => window.set_ime_allowed(on),
+                Errand::Takes(takes) => window.takes_files(takes),
                 Errand::Window(action) => window.window_action(action),
                 Errand::Paste => window.clipboard_request_read(),
             }

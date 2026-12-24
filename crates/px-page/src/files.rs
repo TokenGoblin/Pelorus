@@ -20,7 +20,8 @@ const MOST: usize = 256 << 20;
 
 /// Files that are on their way to a field.
 pub(crate) struct Coming {
-    field: NodeId,
+    /// Otherwise they were dropped somewhere, and the page sees to them.
+    field: Option<NodeId>,
     files: Vec<(FileFacts, Vec<u8>)>,
     size: usize,
 }
@@ -49,14 +50,24 @@ impl View {
         let Some((many, accept)) = asks else {
             return false;
         };
+        self.await_files(Some(field));
+        let page = self.id;
+        self.out.push(FromPage::Choose { page, many, accept });
+        true
+    }
+
+    pub(crate) fn await_files(&mut self, field: Option<NodeId>) {
         self.coming = Some(Coming {
             field,
             files: Vec::new(),
             size: 0,
         });
-        let page = self.id;
-        self.out.push(FromPage::Choose { page, many, accept });
-        true
+    }
+
+    /// The field for files that something is, or is the label of.
+    pub(crate) fn wants_files(&self, node: NodeId) -> Option<NodeId> {
+        let arena = self.live.doc.as_ref()?.arena.borrow();
+        wants(arena.get(node)?).map(|_| node)
     }
 
     /// The next piece of what the reader picked.
@@ -77,7 +88,8 @@ impl View {
         let Some(Coming { field, files, size }) = self.coming.take() else {
             return;
         };
-        if size > MOST {
+        let files = if size > MOST { Vec::new() } else { files };
+        if size > MOST && field.is_some() {
             return;
         }
         let files: Vec<Picked> = files
@@ -89,6 +101,21 @@ impl View {
                 bytes: Arc::from(bytes),
             })
             .collect();
+        let brought = self.carrying.is_some();
+        let Some(field) = field else {
+            self.dropped(&files);
+            return;
+        };
+        if brought {
+            let left = self.dropped(&files);
+            let many = self.live.doc.as_ref().is_some_and(|d| {
+                let arena = d.arena.borrow();
+                arena.get(field).and_then(wants).is_some_and(|w| w.0)
+            });
+            if !left || files.is_empty() || files.len() > 1 && !many {
+                return;
+            }
+        }
         if self.scripts.is_some() {
             self.with_scripts(|h| h.picked(field, files));
         } else if !files.is_empty()
