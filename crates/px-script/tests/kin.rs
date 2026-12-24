@@ -151,6 +151,20 @@ fn an_observer_watches_what_is_in_the_other_page() {
 }
 
 #[test]
+fn a_frame_is_on_the_window_by_its_name_and_its_number() {
+    let mut p = Page::new("<iframe id=g name=g></iframe><iframe id=h></iframe><p id=k><b name=k>");
+    let says = p.run(
+        "let e = document.getElementById('g'); [g === e.contentWindow, window[0] === g, h.tagName, k.tagName, \
+         window[1] === h.contentWindow, typeof window[2], typeof window['01']].join()",
+    );
+    assert_eq!(says, "true,true,IFRAME,P,true,undefined,undefined");
+    assert_eq!(
+        p.run("e.name = 'l'; k.id = 'm'; [l === e.contentWindow, typeof k, g === e, m.id].join()"),
+        "true,undefined,true,m"
+    );
+}
+
+#[test]
 fn a_page_that_is_gone_is_nobodys() {
     let mut p = Page::new("<iframe id=f></iframe><p id=x>");
     p.run(

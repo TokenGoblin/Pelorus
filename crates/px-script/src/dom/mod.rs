@@ -862,8 +862,7 @@ pub(crate) struct Page {
     pub file_lists: HashMap<NodeId, Key>,
     /// The signals that are aborted when another is (`AbortSignal.any`).
     pub followers: HashMap<Key, Vec<Key>>,
-    ids: Option<(u64, HashMap<String, NodeId>)>,
-    names: Option<(u64, HashMap<String, Vec<NodeId>>)>,
+    ids: Option<(u64, HashMap<String, Option<NodeId>>)>,
     next_frame: u32,
     pub style_names: Vec<String>,
     lists: HashMap<Key, (u64, Rc<Vec<NodeId>>)>,
@@ -1011,7 +1010,6 @@ impl Page {
             loose: HashMap::new(),
             file_lists: HashMap::new(),
             ids: None,
-            names: None,
             next_frame: 0,
             style_names: Vec::new(),
             lists: HashMap::new(),

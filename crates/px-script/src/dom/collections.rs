@@ -1,9 +1,9 @@
 //! Lists of nodes: those that are always as the page is, and those that stay.
 
-use std::collections::HashMap;
+use std::collections::HashSet;
 use std::rc::Rc;
 
-use px_dom::{Arena, HTML, Node, NodeId};
+use px_dom::{Arena, By, HTML, Node, NodeId};
 
 use super::document::html_name;
 use super::element::words;
@@ -53,6 +53,9 @@ impl Which {
         }
     }
 }
+
+/// What is on the window by its `name`.
+const NAMED: &[&str] = &["embed", "form", "iframe", "img", "object"];
 
 fn is(n: &Node, names: &[&str]) -> bool {
     html_name(n).is_some_and(|l| names.contains(&l))
@@ -245,46 +248,32 @@ impl Page {
     /// What a name is for that nothing else on the window has: an element with that `id`,
     /// or one of some kinds with that `name` (HTML, "named access on the Window object").
     pub fn named_on_window(&mut self, name: &str) -> R<Option<Named>> {
-        if self.names.as_ref().is_none_or(|n| n.0 != self.version) {
-            let mut names: HashMap<String, Vec<NodeId>> = HashMap::new();
-            let arena = self.arena.borrow();
-            let mut frames = 0usize;
-            for id in arena.descendants(arena.document()) {
-                let Some(n) = arena.get(id) else {
-                    continue;
-                };
-                let by_name = is(n, &["embed", "form", "iframe", "img", "object"]);
-                if n.is_html("iframe") {
-                    names.entry(frames.to_string()).or_default().push(id);
-                    frames += 1;
-                }
-                let own = n.attribute("id");
-                let given = n.attribute("name").filter(|g| by_name && Some(*g) != own);
-                for w in [own, given].into_iter().flatten().filter(|w| !w.is_empty()) {
-                    names.entry(w.to_owned()).or_default().push(id);
-                }
-            }
-            drop(arena);
-            self.names = Some((self.version, names));
-        }
-        let found = self.names.as_ref().and_then(|n| n.1.get(name));
-        let framed = |n: &&NodeId| {
-            self.arena
-                .borrow()
-                .get(**n)
-                .is_some_and(|n| n.is_html("iframe"))
+        let (frame, all) = {
+            let mut arena = self.arena.borrow_mut();
+            let mut ids = arena.named(By::Id, name);
+            let mut named = arena.named(By::Name, name);
+            named.retain(|n| arena.get(*n).is_some_and(|n| is(n, NAMED)));
+            let is_frame = |n: &NodeId| arena.get(*n).is_some_and(|n| n.is_html("iframe"));
+            // By its number, or by its name, which comes before what anything else has.
+            let number = name.parse().ok().filter(|n: &usize| n.to_string() == name);
+            let numbered = number.and_then(|at| {
+                let mut all = arena.descendants(arena.document()).filter(is_frame);
+                all.nth(at)
+            });
+            let frame = numbered.or_else(|| named.iter().copied().find(is_frame));
+            named.retain(|n| !ids.contains(n));
+            ids.extend(named);
+            (frame, ids)
         };
-        let by_id = |n: &NodeId| self.arena.borrow().attribute(*n, "id") == Some(name);
-        // A frame that has the name comes before anything else, by its window.
-        let frame = found.and_then(|f| f.iter().filter(framed).find(|n| !by_id(n)).copied());
         if let Some(f) = frame {
             self.reach(f);
             return Ok(self.window_in(f).map(Named::FramedWindow));
         }
-        Ok(match found.map(Vec::as_slice) {
-            None | Some([]) => None,
-            Some([one]) => Some(Named::Element(on(*one))),
-            Some(_) => {
+        Ok(match all.as_slice() {
+            _ if name.is_empty() => None,
+            [] => None,
+            [one] => Some(Named::Element(on(*one))),
+            _ => {
                 let which = Which::OnWindow(name.to_owned());
                 let list = self.live(self.document_node(), which, false);
                 Some(Named::HTMLCollection(list))
@@ -293,11 +282,25 @@ impl Page {
     }
 
     pub fn names_on_window(&mut self) -> R<Vec<String>> {
-        self.named_on_window("")?;
-        let names = self.names.as_ref();
-        Ok(names
-            .map(|n| n.1.keys().cloned().collect())
-            .unwrap_or_default())
+        let arena = self.arena.borrow();
+        let mut names = Vec::new();
+        let mut frames = 0usize;
+        for id in arena.descendants(arena.document()) {
+            let Some(n) = arena.get(id) else {
+                continue;
+            };
+            if n.is_html("iframe") {
+                names.push(frames.to_string());
+                frames += 1;
+            }
+            let given = n.attribute("name").filter(|_| is(n, NAMED));
+            let own = n.attribute("id");
+            let all = [own, given].into_iter().flatten();
+            names.extend(all.filter(|w| !w.is_empty()).map(str::to_owned));
+        }
+        let mut seen = HashSet::new();
+        names.retain(|n| seen.insert(n.clone()));
+        Ok(names)
     }
 
     /// The control of a form with a name, or the list of them when there are several.

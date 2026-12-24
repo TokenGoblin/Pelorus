@@ -194,11 +194,12 @@ pub struct Arena {
     free_ranges: Vec<u32>,
     /// Prior-state records for elements mutated since the last flush.
     ///
-    /// A `Vec` of pairs rather than a map: the population is "elements touched
-    /// since the last restyle", which is small and is walked in full by the
-    /// consumer. A hash map would cost more to maintain than the linear scan
-    /// it saves, and stylo takes the whole set at once anyway.
+    /// A `Vec` of pairs, which is walked in full by the consumer: stylo takes
+    /// the whole set at once. It is mostly small, but a script that marks each
+    /// row of a long table touches them all, so where each is, is kept beside
+    /// it.
     snapshots: Vec<(NodeId, ElementSnapshot)>,
+    snapshot_at: std::collections::HashMap<NodeId, usize>,
     /// Whether to record at all. Off until something has computed style.
     ///
     /// During the initial parse every element is new, so there is no prior
@@ -213,6 +214,8 @@ pub struct Arena {
     pub(crate) top: Vec<(NodeId, crate::top::Top)>,
     /// See [`crate::own`].
     pub(crate) own: std::collections::BTreeMap<NodeId, crate::own::Own>,
+    /// See [`crate::named`].
+    pub(crate) named: crate::named::Named,
 }
 
 #[derive(Clone)]
@@ -236,10 +239,12 @@ impl Arena {
             ranges: Vec::new(),
             free_ranges: Vec::new(),
             snapshots: Vec::new(),
+            snapshot_at: std::collections::HashMap::new(),
             recording_snapshots: false,
             shadows: crate::shadow::Shadows::default(),
             top: Vec::new(),
             own: std::collections::BTreeMap::new(),
+            named: crate::named::Named::default(),
         };
         if let Ok(id) = arena.create(NodeData::Document) {
             arena.document = id;
@@ -250,6 +255,14 @@ impl Arena {
     /// The document node.
     pub fn document(&self) -> NodeId {
         self.document
+    }
+
+    /// All that there are, in no order and in whatever tree.
+    pub(crate) fn nodes(&self) -> impl Iterator<Item = (NodeId, &Node)> {
+        (0u32..).zip(self.slots.iter()).filter_map(|(index, slot)| {
+            let node = slot.node.as_ref()?;
+            Some((NodeId::new(index, slot.generation), node))
+        })
     }
 
     /// Live nodes.
@@ -344,7 +357,9 @@ impl Arena {
             let generation = slot.generation;
             slot.node = Some(node);
             self.live += 1;
-            return Ok(NodeId::new(index, generation));
+            let id = NodeId::new(index, generation);
+            self.note_named(id, None);
+            return Ok(id);
         }
 
         let index = u32::try_from(self.slots.len()).map_err(|_| TreeError::Exhausted)?;
@@ -359,7 +374,9 @@ impl Arena {
             node: Some(node),
         });
         self.live += 1;
-        Ok(NodeId::new(index, NonZeroU32::MIN))
+        let id = NodeId::new(index, NonZeroU32::MIN);
+        self.note_named(id, None);
+        Ok(id)
     }
 
     // -----------------------------------------------------------------------
@@ -1014,10 +1031,8 @@ impl Arena {
     /// The snapshot for an element, if it has been mutated since the last
     /// flush.
     pub fn snapshot(&self, id: NodeId) -> Option<&ElementSnapshot> {
-        self.snapshots
-            .iter()
-            .find(|(node, _)| *node == id)
-            .map(|(_, snapshot)| snapshot)
+        let at = *self.snapshot_at.get(&id)?;
+        self.snapshots.get(at).map(|(_, snapshot)| snapshot)
     }
 
     /// Stylo's `has_snapshot` bit, without the bit.
@@ -1060,6 +1075,7 @@ impl Arena {
     /// taking them by value makes that structural rather than a bit somebody
     /// has to remember to set.
     pub fn take_snapshots(&mut self) -> Vec<(NodeId, ElementSnapshot)> {
+        self.snapshot_at.clear();
         core::mem::take(&mut self.snapshots)
     }
 
@@ -1081,10 +1097,12 @@ impl Arena {
         let NodeData::Element { attrs, .. } = node.data_mut() else {
             return Err(TreeError::NoSuchNode);
         };
+        let about = name.clone();
         match attrs.iter_mut().find(|attr| attr.name == name) {
             Some(existing) => existing.value = value,
             None => attrs.push(Attribute { name, value }),
         }
+        self.note_named(id, Some(&about));
         Ok(())
     }
 
@@ -1143,7 +1161,7 @@ impl Arena {
         // checker happy: capturing is the expensive half -- it clones the
         // attribute list -- and it must happen at most once per flush anyway.
         // Every write after the first is a flag update and nothing more.
-        match self.snapshots.iter().position(|(node, _)| *node == id) {
+        match self.snapshot_at.get(&id).copied() {
             Some(index) => {
                 if let Some((_, snapshot)) = self.snapshots.get_mut(index) {
                     snapshot.note_change(name);
@@ -1158,6 +1176,7 @@ impl Arena {
                 };
                 let mut snapshot = ElementSnapshot::capture(attrs);
                 snapshot.note_change(name);
+                self.snapshot_at.insert(id, self.snapshots.len());
                 self.snapshots.push((id, snapshot));
             }
         }
