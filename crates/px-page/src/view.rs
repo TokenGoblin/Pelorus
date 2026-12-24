@@ -491,10 +491,18 @@ impl View {
                 d.max(glide)
             }
         });
-        [on, self.load.wakes(), self.scripts_wake(), drawn, moved]
-            .into_iter()
-            .flatten()
-            .min()
+        let rests = self.scrolling_ends().filter(|_| self.live.look.is_some());
+        [
+            on,
+            self.load.wakes(),
+            self.scripts_wake(),
+            drawn,
+            moved,
+            rests,
+        ]
+        .into_iter()
+        .flatten()
+        .min()
     }
 
     pub(crate) fn on_time(&mut self) {
@@ -583,6 +591,7 @@ impl View {
         f: impl FnOnce(&Laid, &mut px_layout::scroll::Positions, P),
     ) {
         self.ensure_layout();
+        self.live.halt();
         self.live.scroll_with(f);
     }
 

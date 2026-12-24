@@ -51,7 +51,7 @@ const WRAP: &str = "text-wrap-style";
 /// The widths of a line.
 const WIDTH: &str = "<length>|thin|medium|thick";
 
-const ALL: [Lacking; 34] = [
+const ALL: [Lacking; 35] = [
     any(WRAP, true, "auto"),
     any(INSIDE, false, "auto"),
     any("break-before", false, "auto"),
@@ -78,6 +78,7 @@ const ALL: [Lacking; 34] = [
     any(BAR_COLOR, true, "auto"),
     any(ACCENT, true, "auto"),
     any(RESIZE, false, "none"),
+    any("scroll-behavior", false, "auto"),
     any("scroll-snap-type", false, "none"),
     any("scroll-snap-align", false, "none"),
     room("scroll-margin-top"),

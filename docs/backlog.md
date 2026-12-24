@@ -1729,8 +1729,9 @@ translate-only `transform`, `z-index` on flex/grid items. Still open:
 - `overflow-y: hidden` on the root or `<body>` does not stop the page from scrolling. That
   was so that a page that starts so could be read without scripts. They run now, and a page
   still uses it to keep the reader from what is behind a demand; decide with ADR 055.
-- `scrollbar-gutter`, `scrollbar-color` and `scroll-behavior` do nothing. Bars take no room, which is what `scrollbar-gutter: auto` means for overlay bars,
-  and a smooth scroll arrives at once.
+- `scrollbar-gutter` does nothing. Bars take no room, which is what `auto` means for overlay
+  bars.
+- What the reader scrolls (the wheel, keys, find in page) moves at once and not smoothly.
 - `scroll-snap-*` counts for what scripts scroll and not for the wheel, whose steps are
   shorter than a card: it would never get to the next one. `scroll-snap-stop` is not read.
 - `background-attachment: fixed` scrolls with its box.

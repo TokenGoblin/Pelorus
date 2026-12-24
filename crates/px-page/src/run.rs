@@ -15,8 +15,8 @@ use px_dom::{Node, NodeId};
 use px_ipc::page::PageId;
 use px_layout::geom::{LogicalSize, px};
 use px_script::{
-    Boxed, Heartbeat, Held, Holds, Host, HostOptions, Limits, Outside, PageOptions, Sight, Stand,
-    Stride, Wants, Within,
+    Boxed, Heartbeat, Held, Holds, Host, HostOptions, Limits, Outside, Pace, PageOptions, Sight,
+    Stand, Stride, Wants, Within,
 };
 use px_websec::csp::RequestKind;
 use px_websec::names::{LANGUAGE, USER_AGENT};
@@ -531,12 +531,12 @@ impl Outside for Around {
         })
     }
 
-    fn scroll(&mut self, node: Option<NodeId>, x: f64, y: f64) {
+    fn scroll(&mut self, node: Option<NodeId>, x: f64, y: f64, pace: Pace) {
         self.page((), |p| {
             p.lay_out();
             let zoom = p.zoom();
             let to = |v: f64| (v * zoom).round() as i32;
-            p.scroll_with(|laid, at, view| {
+            p.scroll_at(pace, Some(node), |laid, at, view| {
                 if let Some(space) = laid.space_of(node) {
                     let to = laid.snapped(space, (to(x), to(y)), view);
                     laid.put(space, to, at);
@@ -545,10 +545,12 @@ impl Outside for Around {
         });
     }
 
-    fn scroll_to_show(&mut self, node: NodeId, how: [Stand; 2]) {
+    fn scroll_to_show(&mut self, node: NodeId, how: [Stand; 2], pace: Pace) {
         self.page((), |p| {
             p.lay_out();
-            p.scroll_with(|laid, at, view| laid.reveal_box(node, how, at, view));
+            p.scroll_at(pace, None, |laid, at, view| {
+                laid.reveal_box(node, how, at, view);
+            });
         });
     }
 

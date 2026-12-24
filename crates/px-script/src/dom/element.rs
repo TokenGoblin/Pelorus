@@ -8,7 +8,7 @@ use super::host::{self, Attr, Element, NodeOrDomString, rt};
 use super::node::length;
 use super::observe::Change;
 use super::things::{Thing, Which};
-use super::{Boxed, H, Key, Kind, Page, R, Stand, dom, key, on, refused};
+use super::{Boxed, H, Key, Kind, Pace, Page, R, Stand, dom, key, on, refused};
 use px_dom::{HTML, NodeId, StrTendril};
 
 const XML_NS: &str = "http://www.w3.org/XML/1998/namespace";
@@ -337,7 +337,7 @@ impl Page {
         self.boxed(id).unwrap_or_default().scrolled
     }
 
-    fn scroll_box(&mut self, id: NodeId, x: Option<f64>, y: Option<f64>, by: bool) {
+    fn scroll_box(&mut self, id: NodeId, x: Option<f64>, y: Option<f64>, by: bool, pace: Pace) {
         let at = self.scrolled(id);
         let to = |given: Option<f64>, now: f64| match given.filter(|g| g.is_finite()) {
             Some(g) if by => now + g,
@@ -346,7 +346,7 @@ impl Page {
         };
         let which = (!self.is_root(id)).then_some(id);
         if self.is_shown(id) {
-            self.outside.scroll(which, to(x, at.0), to(y, at.1));
+            self.outside.scroll(which, to(x, at.0), to(y, at.1), pace);
         }
     }
 
@@ -475,7 +475,7 @@ impl host::ElementHost for Page {
 
     fn set_scroll_top(&mut self, this: H<Element>, value: f64) -> R<()> {
         let id = self.node(this)?;
-        self.scroll_box(id, None, Some(value), false);
+        self.scroll_box(id, None, Some(value), false, Pace::Auto);
         Ok(())
     }
 
@@ -486,7 +486,7 @@ impl host::ElementHost for Page {
 
     fn set_scroll_left(&mut self, this: H<Element>, value: f64) -> R<()> {
         let id = self.node(this)?;
-        self.scroll_box(id, Some(value), None, false);
+        self.scroll_box(id, Some(value), None, false, Pace::Auto);
         Ok(())
     }
 
@@ -859,27 +859,29 @@ impl host::ElementHost for Page {
             At::End => Stand::End,
             At::Nearest => Stand::Nearest,
         };
-        let how = match o {
-            Given::Boolean(true) => [Stand::Start, Stand::Nearest],
-            Given::Boolean(false) => [Stand::End, Stand::Nearest],
-            Given::ScrollIntoViewOptions(o) => [stand(o.block), stand(o.inline)],
+        let (how, pace) = match o {
+            Given::Boolean(true) => ([Stand::Start, Stand::Nearest], Pace::Auto),
+            Given::Boolean(false) => ([Stand::End, Stand::Nearest], Pace::Auto),
+            Given::ScrollIntoViewOptions(o) => {
+                ([stand(o.block), stand(o.inline)], o.parent.behavior.into())
+            }
         };
         let id = self.node(this)?;
         if self.is_shown(id) {
-            self.outside.scroll_to_show(id, how);
+            self.outside.scroll_to_show(id, how, pace);
         }
         Ok(())
     }
 
     fn scroll(&mut self, this: H<Element>, o: host::ScrollToOptions) -> R<()> {
         let id = self.node(this)?;
-        self.scroll_box(id, o.left, o.top, false);
+        self.scroll_box(id, o.left, o.top, false, o.parent.behavior.into());
         Ok(())
     }
 
     fn scroll_1(&mut self, this: H<Element>, x: f64, y: f64) -> R<()> {
         let id = self.node(this)?;
-        self.scroll_box(id, Some(x), Some(y), false);
+        self.scroll_box(id, Some(x), Some(y), false, Pace::Auto);
         Ok(())
     }
 
@@ -893,13 +895,13 @@ impl host::ElementHost for Page {
 
     fn scroll_by(&mut self, this: H<Element>, o: host::ScrollToOptions) -> R<()> {
         let id = self.node(this)?;
-        self.scroll_box(id, o.left, o.top, true);
+        self.scroll_box(id, o.left, o.top, true, o.parent.behavior.into());
         Ok(())
     }
 
     fn scroll_by_1(&mut self, this: H<Element>, x: f64, y: f64) -> R<()> {
         let id = self.node(this)?;
-        self.scroll_box(id, Some(x), Some(y), true);
+        self.scroll_box(id, Some(x), Some(y), true, Pace::Auto);
         Ok(())
     }
 

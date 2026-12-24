@@ -52,7 +52,7 @@ pub mod canvas {
 
 pub use dom::{
     Animated, Answer, AnswerKind, Ask, Asked, Began, Boxed, Cached, Deleted, Edit, Fired, Held,
-    Holds, How, Import, Keyframe, Look, Member, Outside, PageOptions, Redirect, Referrer,
+    Holds, How, Import, Keyframe, Look, Member, Outside, Pace, PageOptions, Redirect, Referrer,
     ScriptKind, SheetOf, SheetText, Shelf, Sight, Stand, Stores, Stride, Target, Wants, Whom,
     Within, Word, Worked, Writing, kind_of_script,
 };

@@ -2015,6 +2015,18 @@ impl Laid {
         [("top", h), ("right", w), ("bottom", h), ("left", w)].map(of)
     }
 
+    /// Whether the page, or a box in it, takes its time to where it is scrolled to when
+    /// nothing else is said (`scroll-behavior`).
+    pub(crate) fn scrolls_smoothly(&self, node: Option<px_dom::NodeId>) -> bool {
+        let kept = &self.kept;
+        let Some(node) = node.or_else(|| kept.root_element()) else {
+            return false;
+        };
+        let style = &self.engine.style;
+        let text = style.computed(&kept.arena, &kept.root, node, "scroll-behavior");
+        text.eq_ignore_ascii_case("smooth")
+    }
+
     /// Where something that is scrolled to `to` comes to rest: at the nearest of the places
     /// that a page says its parts are to stand at (CSS Scroll Snap 1).
     pub(crate) fn snapped(&self, space: SpaceId, to: (i32, i32), view: (i32, i32)) -> (i32, i32) {

@@ -387,6 +387,25 @@ pub struct Boxed {
     pub offset: (f64, f64),
 }
 
+/// How something gets to where it is scrolled to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pace {
+    /// As its style says (`scroll-behavior`).
+    Auto,
+    Instant,
+    Smooth,
+}
+
+impl From<host::ScrollBehavior> for Pace {
+    fn from(b: host::ScrollBehavior) -> Pace {
+        match b {
+            host::ScrollBehavior::Auto => Pace::Auto,
+            host::ScrollBehavior::Instant => Pace::Instant,
+            host::ScrollBehavior::Smooth => Pace::Smooth,
+        }
+    }
+}
+
 /// Where something is to come to stand that is scrolled into sight.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Stand {
@@ -499,9 +518,9 @@ pub trait Outside: Easel {
     fn at_point(&mut self, x: f64, y: f64) -> Option<NodeId>;
     fn sight(&mut self) -> Sight;
     /// Scroll a box, or the page.
-    fn scroll(&mut self, node: Option<NodeId>, x: f64, y: f64);
+    fn scroll(&mut self, node: Option<NodeId>, x: f64, y: f64, pace: Pace);
     /// Scroll what an element is in until it is where `how` says, down and across.
-    fn scroll_to_show(&mut self, node: NodeId, how: [Stand; 2]);
+    fn scroll_to_show(&mut self, node: NodeId, how: [Stand; 2], pace: Pace);
     /// These animations of scripts show now, in the place of those before. The later ones
     /// count for more.
     fn play(&mut self, all: Vec<Animated>);

@@ -25,6 +25,9 @@ use crate::live::P;
 use crate::page::{Link, common_target};
 use crate::view::View;
 
+/// How long something is not scrolled any further before it is at rest.
+const RESTS: Duration = Duration::from_millis(100);
+
 /// Two presses this close in time and place are one that counts double.
 const DOUBLE: Duration = Duration::from_millis(500);
 const NEAR: i32 = 3;
@@ -53,6 +56,9 @@ pub(crate) struct Acts {
     /// Where the page was last told that the pointer is.
     told_at: Option<(f64, f64)>,
     scroll: Positions,
+    /// What was scrolled, or the page, and when that was last: nobody has been told yet that
+    /// it is at its end.
+    scrolled: Vec<(Option<NodeId>, Instant)>,
 }
 
 impl Acts {
@@ -630,6 +636,18 @@ impl View {
     }
 
     pub(crate) fn tell_of_scrolling(&mut self) {
+        let over =
+            |(n, at): &(Option<NodeId>, Instant)| at.elapsed() >= RESTS && !self.live.glides(*n);
+        let (ended, on) = self.acts.scrolled.iter().copied().partition(over);
+        self.acts.scrolled = on;
+        let ended: Vec<(Option<NodeId>, Instant)> = ended;
+        for (node, _) in ended {
+            let (at, event) = match node {
+                Some(n) => (Target::Node(n), Fired::plain("scrollend")),
+                None => (Target::Document, told("Event", "scrollend")),
+            };
+            self.with_scripts(|h| h.fire(at, &event));
+        }
         if self.scripts.is_none() || self.acts.scroll == self.live.scroll {
             return;
         }
@@ -641,6 +659,11 @@ impl View {
             .filter(|(n, at)| old.boxes.get(n).copied().unwrap_or_default() != **at)
             .map(|(n, _)| *n)
             .collect();
+        let top = (old.document != new.document).then_some(None);
+        for at in top.into_iter().chain(moved.iter().map(|n| Some(*n))) {
+            self.acts.scrolled.retain(|s| s.0 != at);
+            self.acts.scrolled.push((at, Instant::now()));
+        }
         if old.document != new.document {
             let event = told("Event", "scroll");
             self.with_scripts(|h| h.fire(Target::Document, &event));
@@ -648,6 +671,12 @@ impl View {
         for node in moved {
             self.with_scripts(|h| h.fire(Target::Node(node), &Fired::plain("scroll")));
         }
+    }
+
+    /// How long until what was scrolled is taken to be at rest.
+    pub(crate) fn scrolling_ends(&self) -> Option<Duration> {
+        let all = self.acts.scrolled.iter();
+        all.map(|(_, at)| RESTS.saturating_sub(at.elapsed())).min()
     }
 
     /// The element of the document that the pointer is on.

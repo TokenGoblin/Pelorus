@@ -17,6 +17,7 @@ use px_ui::PlatformConfig;
 use px_ui::geom::{Rect, Size};
 use px_ui::input::{
     AppRequest, Button, CursorShape, Event, Key, KeyEvent, Modifiers, PointerEvent, PointerKind,
+    WheelEvent,
 };
 use px_ui::platform::{PlatformError, PlatformWindow};
 use px_ui::saying::Wanted;
@@ -1893,7 +1894,7 @@ fn a_row_of_cards_stops_at_a_card() {
              <div class=r id=b><b></b><b></b><b></b><b></b><b></b></div>\
              <div class=r id=c><b></b><b></b><b></b><b></b><b></b></div>\
              <div class=r id=d><b></b><b></b><b></b><b></b><b></b></div><script>\
-             let out = [], go = (e, x) => { e.scrollTo({ left: x, behavior: 'smooth' });\
+             let out = [], go = (e, x) => { e.scrollTo({ left: x, behavior: 'instant' });\
              out.push(e.scrollLeft) };\
              go(a, 100); a.scrollBy(170, 0); out.push(a.scrollLeft); go(a, 9999);\
              go(b, 130); go(b, 70); go(c, 200); go(d, 100);\
@@ -2533,6 +2534,59 @@ fn the_reader_is_asked_before_they_leave_what_they_wrote() {
     answer(&mut w, true);
     assert!(CLOSED.with(std::cell::Cell::get));
     assert!(w.s.closing(&mut Mock));
+}
+
+/// What is scrolled smoothly is on its way for a while, and the reader can stop it.
+#[test]
+fn a_smooth_scroll_takes_its_time() {
+    let mut w = open(
+        &[(
+            "/",
+            "",
+            "<!doctype html><title></title><style>body { margin: 0; height: 3000px }\
+             html, #b { scroll-behavior: smooth } div { width: 100px; height: 50px; overflow: auto }\
+             i { display: block; height: 900px } a { display: block; height: 50px }\
+             #c { position: absolute; top: 1000px; margin: 0 }</style>\
+             <div id=a><i></i></div><div id=b><i></i></div><a href='#c'>c</a>\
+             <p id=c>c</p><script>\
+             const all = new Map, ends = [];\
+             const say = () => document.title = ends.join(' ');\
+             for (const e of [a, b, document]) { \
+               const at = () => e.scrollTop ?? scrollY; all.set(e, []);\
+               e.onscroll = () => all.get(e).push(at());\
+               e.onscrollend = () => { const l = all.get(e), up = l.every((v, i) => !i || v >= l[i - 1]);\
+                 ends.push(`${e.id || 'page'}${at()}${l.length > 3 ? 'slowly' : ''}${up ? '' : '?'}`);\
+                 all.set(e, []); say() } }\
+             a.scrollTop = 40; ends.push(a.scrollTop); b.scrollTop = 300; ends.push(b.scrollTop);\
+             a.onclick = () => a.scrollTo({ top: a.scrollTop > 400 ? 0 : 800, behavior: 'smooth' });\
+             </script>",
+        )],
+        "/",
+    );
+    assert_eq!(w.title(), "40 0 a40 b300slowly");
+    w.click(20, 110);
+    assert!(w.title().ends_with(" page1000slowly"), "{}", w.title());
+    w.key(Key::Home);
+    w.click(20, 20);
+    assert!(w.title().ends_with(" a800slowly"), "{}", w.title());
+    // On its way back the reader turns the wheel.
+    let v = w.s.view();
+    for kind in [
+        PointerKind::Down(Button::Primary),
+        PointerKind::Up(Button::Primary),
+    ] {
+        let at = PointerEvent::new(v.x + 20, v.y + 20, kind);
+        w.s.handle(&mut Mock, Event::Pointer(at));
+    }
+    w.s.handle(
+        &mut Mock,
+        Event::Wheel(WheelEvent::new(v.x + 20, v.y + 20, 0, 20)),
+    );
+    w.settle();
+    let title = w.title();
+    let last = title.rsplit(" a").next().unwrap();
+    let last = last.split(|c: char| !c.is_ascii_digit()).next().unwrap();
+    assert!(last.parse::<i32>().is_ok_and(|n| n > 700), "{title}");
 }
 
 /// A menu that a script has show nothing shows nothing, until its options are others.

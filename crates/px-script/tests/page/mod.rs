@@ -11,8 +11,8 @@ use px_dom::form::{Flaw, Sent};
 use px_dom::{Arena, NodeId};
 use px_script::canvas::{Bits, Drawing, Easel, Ink, Measured, Outline, Step, What, Words};
 use px_script::{
-    Boxed, Edit, Held, Holds, Host, HostOptions, Outcome, Outside, PageOptions, SheetOf, SheetText,
-    Sight, Stride, Wants,
+    Boxed, Edit, Held, Holds, Host, HostOptions, Outcome, Outside, Pace, PageOptions, SheetOf,
+    SheetText, Sight, Stride, Wants,
 };
 
 pub struct Around {
@@ -262,8 +262,8 @@ impl Outside for Around {
             scrolled: (0.0, 0.0),
         }
     }
-    fn scroll(&mut self, _: Option<NodeId>, _: f64, _: f64) {}
-    fn scroll_to_show(&mut self, _: NodeId, _: [px_script::Stand; 2]) {}
+    fn scroll(&mut self, _: Option<NodeId>, _: f64, _: f64, _: Pace) {}
+    fn scroll_to_show(&mut self, _: NodeId, _: [px_script::Stand; 2], _: Pace) {}
     fn media(&mut self, query: &str) -> bool {
         query == "screen"
     }
