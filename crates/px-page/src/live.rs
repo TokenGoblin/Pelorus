@@ -208,19 +208,28 @@ impl Live {
     /// that a script holds without having put them in the page are among them.
     pub(crate) fn pictures_in_use(&self) -> HashMap<String, Vec<NodeId>> {
         let mut out: HashMap<String, Vec<NodeId>> = HashMap::new();
-        if let Some(doc) = &self.doc {
-            let arena = doc.arena.borrow();
+        let mut add = |arena: &px_dom::Arena| {
             let window = self.window();
             for id in arena.all() {
                 if !arena.get(id).is_some_and(crate::page::shows_picture) {
                     continue;
                 }
-                for raw in crate::images::candidates(&arena, id, window) {
+                for raw in crate::images::candidates(arena, id, window) {
                     if let Some(key) = self.res.key(&raw) {
-                        out.entry(key).or_default().push(id);
+                        let nodes = out.entry(key).or_default();
+                        if !nodes.contains(&id) {
+                            nodes.push(id);
+                        }
                     }
                 }
             }
+        };
+        if let Some(doc) = &self.doc {
+            add(&doc.arena.borrow());
+        }
+        // Those that a stylesheet puts in are only in what was laid out.
+        if let Some(laid) = &self.laid {
+            add(&laid.kept.arena);
         }
         for url in self.laid.iter().flat_map(crate::page::Laid::urls) {
             if let Some(key) = self.res.key(url) {

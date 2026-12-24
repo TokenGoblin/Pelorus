@@ -1111,12 +1111,14 @@ pub(crate) fn plan_of(doc: &Document, res: &Resources) -> (Vec<String>, Vec<Font
     let mut engine = Engine::of(doc, res, size, On::Screen, &mut None, None);
     let mut arena = doc.arena.borrow().clone();
     let shadows = engine.shadows(doc, res, arena.flatten());
-    let (arena, engine) = (&arena, engine.style);
+    let engine = engine.style;
     let faces = engine.font_faces();
-    let style_root = engine.style_root_for(arena).with_shadows(shadows);
-    if engine.resolve(arena, &style_root).is_none() {
+    // With what stylesheets put in, which has pictures as well.
+    let (forms, on) = (px_dom::form::Forms::read(&arena, &[]), Attention::default());
+    let Some(style_root) = engine.style_flat_document(&mut arena, &forms, on, shadows, None) else {
         return (Vec::new(), faces);
-    }
+    };
+    let arena = &arena;
     let mut wanted = crate::images::Wanted::default();
     for id in arena.descendants(arena.document()) {
         let is_img = arena.get(id).is_some_and(shows_picture);

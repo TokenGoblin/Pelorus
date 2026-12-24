@@ -1655,10 +1655,10 @@ translate-only `transform`, `z-index` on flex/grid items. Still open:
   `color`. Callers that do not use `style_document` (px-fetch, the px-pages and px-a11y
   tests) simply see no generated content. Still open:
   - `counter-set` (gecko-only in stylo's property list), `counter-reset: reversed()`,
-    `content: url()` images (the image work owns that), `alt` text after `/`, and
+    `alt` text after `/`, gradients as `content`, and
     `quotes: auto` is always English curly quotes (no `lang` lookup).
   - `::marker` styling beyond `content` and `color` (font, size and `::marker` as a box),
-    `list-style-image`, the CJK/Armenian/Georgian/Hebrew counter styles (they fall back to
+    another marker in the place of a `list-style-image` that does not come, the CJK/Armenian/Georgian/Hebrew counter styles (they fall back to
     decimal), `symbols()`/`@counter-style`.
   - `::first-line`, `::first-letter`, `::selection` and `::placeholder` are not generated.
   - The generated elements are in the arena (`px-` local names) until the next
@@ -2252,3 +2252,14 @@ ones that sites miss most first:
 - Effects on what is behind something (`backdrop-filter`, blends with the page) are not drawn.
 - The paper is Letter unless the page says otherwise; there is no choice for it.
 - A script that listens to `matchMedia('print')` hears nothing; `beforeprint` is said.
+
+## A long text that is put together a letter at a time takes too long
+
+- **Found in:** daily driver, step 13, by a table of small loops in the script engine
+- **Belongs to:** daily driver, step 13
+- **What:** `text += letter` copies all of the text each time. 100,000 letters take a quarter of
+  a second, and a million 23 seconds. Other engines keep the parts and put them together when
+  the text is read, or leave room at its end.
+- **Why deferred:** texts are made in `boa_string`, which is not among the four crates that we
+  have a copy of (ADR 070), and what would mend it is `unsafe` there. Few pages make a text
+  that long in this way.

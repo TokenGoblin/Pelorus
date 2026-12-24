@@ -169,7 +169,8 @@ pub fn layout_page(
     frames: BTreeSet<NodeId>,
     (keep, before): (bool, Option<crate::block::Before<'_>>),
 ) -> Option<(FragmentTree, Option<crate::block::Memo>)> {
-    let table: BTreeMap<NodeId, (u32, u32)> = images
+    let mut ratio_only = ratio_only.clone();
+    let mut table: BTreeMap<NodeId, (u32, u32)> = images
         .iter()
         // A canvas may have no pixels, and a picture that is still on its way none yet: what
         // is in them is not shown for that.
@@ -179,6 +180,21 @@ pub fn layout_page(
         })
         .map(|(k, v)| (*k, *v))
         .collect();
+    // One that has no size of its own is as large as a letter beside a list item (CSS Lists 3,
+    // section 3.1).
+    for (node, size) in &mut table {
+        let up = arena.get(*node).and_then(px_dom::Node::parent);
+        let marks = up.is_some_and(|p| px_css::generated::is_marker(arena, p));
+        if marks && ratio_only.remove(node) {
+            let em = root.data().borrow(*node).and_then(|d| {
+                let style = d.styles.get_primary()?;
+                Some(style.get_font().clone_font_size().computed_size().px())
+            });
+            let em = em.unwrap_or(16.0).round() as u32;
+            *size = (em, em);
+        }
+    }
+    let ratio_only = &ratio_only;
     let natures = crate::block::Natures {
         pictures: table.clone(),
         shapes: ratio_only.clone(),

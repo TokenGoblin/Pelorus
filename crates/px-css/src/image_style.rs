@@ -154,6 +154,57 @@ fn nearest_of(style: &ComputedValues) -> bool {
     )
 }
 
+/// The one of an `image-set()` that is for a screen like ours, and any other as it is. No
+/// page is told how large the screen draws (ADR 071), so it is the one for `1x`.
+fn picked(image: &style::values::computed::Image) -> &style::values::computed::Image {
+    use style::values::generics::image::GenericImage;
+    let GenericImage::ImageSet(set) = image else {
+        return image;
+    };
+    let known = |t: &str| {
+        t.is_empty() || !t.starts_with("image/") || px_image_kinds(t.trim_start_matches("image/"))
+    };
+    let all = set.items.iter().filter(|i| known(&i.mime_type));
+    let sharp = |i: &style::values::generics::image::GenericImageSetItem<_, _>| {
+        let r: &style::values::computed::Resolution = &i.resolution;
+        r.dppx()
+    };
+    let best = all.reduce(|a, b| {
+        let (x, y) = (sharp(a), sharp(b));
+        if x >= 1.0 && (y < 1.0 || y >= x) || x < 1.0 && y <= x {
+            a
+        } else {
+            b
+        }
+    });
+    best.map_or(image, |i| &i.image)
+}
+
+/// Whether pictures of this kind are drawn here.
+fn px_image_kinds(kind: &str) -> bool {
+    matches!(
+        kind,
+        "png"
+            | "apng"
+            | "gif"
+            | "jpeg"
+            | "jpg"
+            | "webp"
+            | "bmp"
+            | "svg+xml"
+            | "x-icon"
+            | "vnd.microsoft.icon"
+    )
+}
+
+/// The address of a picture that is not drawn by the stylesheet itself.
+pub(crate) fn address_of(image: &style::values::computed::Image) -> Option<String> {
+    match picked(image) {
+        style::values::generics::image::GenericImage::Url(u) => Some(url_of(u)),
+        _ => None,
+    }
+}
+
 fn url_of(u: &style::values::computed::url::ComputedUrl) -> String {
     match u {
         style::values::computed::url::ComputedUrl::Valid(v) => v.as_str().to_string(),
@@ -198,7 +249,7 @@ fn layers(style: &ComputedValues, images: &Images, lists: &Lists<'_>) -> Vec<(us
     let mut out = Vec::new();
     let padding = padding_of(style);
     for (i, image) in images.iter().enumerate() {
-        let image = match image {
+        let image = match picked(image) {
             GenericImage::Url(u) => BgImage::Url(url_of(u)),
             GenericImage::Gradient(g) => match crate::gradient::gradient_of(style, g) {
                 Some(g) => BgImage::Gradient(g),
@@ -407,7 +458,7 @@ fn border_image_of(style: &ComputedValues) -> Option<BorderImage> {
     use style::values::generics::length::GenericLengthOrNumber as LengthOrNumber;
     use style::values::specified::border::BorderImageRepeatKeyword as K;
     let b = style.get_border();
-    let image = match &b.border_image_source {
+    let image = match picked(&b.border_image_source) {
         GenericImage::Url(u) => BgImage::Url(url_of(u)),
         GenericImage::Gradient(g) => BgImage::Gradient(crate::gradient::gradient_of(style, g)?),
         _ => return None,
