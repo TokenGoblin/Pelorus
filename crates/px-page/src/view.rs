@@ -1076,7 +1076,9 @@ impl View {
         // A press on a control goes no further. One beside them all may still take the
         // keyboard from one, and is then a press on whatever is there.
         let own = self.fill(|f, at| {
-            f.has_menu() || f.control_at(point, at).is_some() || f.summary_at(point, at).is_some()
+            f.keeps_press(point, at)
+                || f.control_at(point, at).is_some()
+                || f.summary_at(point, at).is_some()
         }) == Some(true);
         self.fill_in(|f, at| f.press(point, mods, at));
         if own {

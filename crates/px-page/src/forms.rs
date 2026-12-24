@@ -154,6 +154,9 @@ pub struct Filling {
     last: Option<((i32, i32), Instant, u32)>,
     /// Letters typed at a list, and when the last was.
     typed: (String, Option<Instant>),
+    /// The field that the reader is at work in, which suggestions may open under: a page
+    /// may bring them only when it has seen what is typed.
+    hinted: Option<NodeId>,
     /// The page has scripts, which hear of what the reader does before it is done.
     pub asks: bool,
     news: Vec<News>,
@@ -177,6 +180,7 @@ impl Filling {
             held: None,
             last: None,
             typed: (String::new(), None),
+            hinted: None,
             asks: false,
             news: Vec::new(),
             unsaid: None,
@@ -200,6 +204,9 @@ impl Filling {
         }
         if self.note.as_ref().is_some_and(|n| !there(n.node)) {
             self.note = None;
+        }
+        if self.hinted.is_some() && (self.menu.is_none() || self.suggests()) {
+            self.suggest();
         }
         self.show_marked();
     }
@@ -302,6 +309,7 @@ impl Filling {
     /// Give `node` the keyboard, or take it from whatever has it.
     fn focus_on(&mut self, node: Option<NodeId>, by_key: bool) -> bool {
         self.menu = None;
+        self.hinted = None;
         self.calendar = None;
         self.typed.0.clear();
         if self.unsaid.is_some() && self.unsaid != node {
@@ -432,6 +440,8 @@ impl Filling {
             }
         });
         self.keep_caret(at);
+        self.hinted = Some(node);
+        self.suggest();
         did
     }
 
@@ -482,7 +492,9 @@ impl Filling {
     pub fn insert(&mut self, text: &str, at: At<'_>) -> Did {
         // A calendar is there to help: who types goes on typing.
         self.calendar = None;
-        if self.menu.is_some() || self.focused().is_some_and(|c| !c.kind.is_text()) {
+        if (self.menu.is_some() && !self.suggests())
+            || self.focused().is_some_and(|c| !c.kind.is_text())
+        {
             return self.type_ahead(text, at);
         }
         let Some(c) = self.field().filter(|c| c.is_writable()) else {
@@ -601,6 +613,40 @@ impl Filling {
         Did::Draw
     }
 
+    /// Whether the open menu is one of suggestions for the field that has the keyboard,
+    /// which goes on being typed in.
+    fn suggests(&self) -> bool {
+        let field = self.menu.and_then(|m| self.forms.get(m.node));
+        field.is_some_and(|c| c.kind.is_text())
+    }
+
+    /// Show what the page suggests for what is typed in the field that has the keyboard, if
+    /// it suggests anything (`<datalist>`). None is marked: Enter means what is typed.
+    fn suggest(&mut self) -> bool {
+        self.menu = self
+            .field()
+            .filter(|c| c.is_writable() && self.hinted == Some(c.node) && !c.rows().is_empty())
+            .map(|c| Menu {
+                node: c.node,
+                at: None,
+                first: 0,
+            });
+        self.menu.is_some()
+    }
+
+    /// Put `text` into a field in place of what is in it.
+    fn put(&mut self, node: NodeId, text: &str, at: At<'_>) -> Did {
+        let did = self.change(node, at, |f| {
+            if let Some(c) = f.get_mut(node) {
+                c.set_text(text);
+            }
+        });
+        if self.focused().is_some_and(|c| c.node == node) {
+            self.edit = TextEdit::new(text);
+        }
+        did
+    }
+
     // -- the calendar ---------------------------------------------------------------
 
     /// Open the calendar of a field for a date.
@@ -641,13 +687,8 @@ impl Filling {
             Came::Shows => Some(Did::Draw),
             Came::Value(text) => {
                 self.calendar = None;
-                let did = self.change(node, at, |f| {
-                    if let Some(c) = f.get_mut(node) {
-                        c.set_text(&text);
-                    }
-                });
+                let did = self.put(node, &text, at);
                 if self.focused().is_some_and(|c| c.node == node) {
-                    self.edit = TextEdit::new(&text);
                     // The time beside the day is ready to be typed over.
                     if let Some(t) = text.find('T') {
                         self.edit.place(t + 1, false);
@@ -745,6 +786,17 @@ impl Filling {
         let Some(m) = self.menu.take() else {
             return Did::Nothing;
         };
+        self.hinted = None;
+        if let Some(c) = self.forms.get(m.node).filter(|c| c.kind.is_text()) {
+            let Some(hint) = m.at.and_then(|i| c.hints.get(i)) else {
+                return Did::Draw;
+            };
+            let text = hint.value.clone();
+            let did = self.put(m.node, &text, at);
+            self.keep_caret(at);
+            self.settle_text();
+            return did;
+        }
         match m.at {
             Some(i) => self.change(m.node, at, |f| {
                 f.choose(m.node, i, false);
@@ -790,8 +842,8 @@ impl Filling {
     /// Whether the pointer at `point` is over text that can be selected in a field.
     #[must_use]
     pub fn is_over_text(&self, point: (i32, i32), at: At<'_>) -> bool {
-        self.menu.is_none()
-            && self.calendar_at(point, at).is_none()
+        (self.menu.is_none() || self.suggests())
+            && !self.covers(point, at)
             && at
                 .node(point)
                 .and_then(|n| self.forms.control_of(n))
@@ -804,6 +856,13 @@ impl Filling {
     pub fn covers(&self, point: (i32, i32), at: At<'_>) -> bool {
         self.menu_rect(at).is_some_and(|(r, _)| inside(r, point))
             || self.calendar_rect(at).is_some_and(|r| inside(r, point))
+    }
+
+    /// Whether a press at `point` is for the open menu alone. One beside a menu of options
+    /// closes it and does no more; a calendar and suggestions are only there to help.
+    #[must_use]
+    pub fn keeps_press(&self, point: (i32, i32), at: At<'_>) -> bool {
+        self.covers(point, at) || (self.menu.is_some() && !self.suggests())
     }
 
     /// The byte of the text of the focused field at a point.
@@ -833,6 +892,19 @@ impl Filling {
                 }
                 // Between options.
                 Some(None) => Did::Taken,
+                // Suggestions are there to help: a press beside them does what it would.
+                None if self.suggests() => {
+                    let had = self.menu.take().map(|m| m.node);
+                    let again = self.last.take().is_some_and(|(p, ..)| p == point);
+                    let did = self.press_on(point, mods, at);
+                    if again || self.menu.is_some_and(|m| had == Some(m.node)) {
+                        self.menu = None;
+                    }
+                    match did {
+                        Did::Nothing | Did::Taken => Did::Draw,
+                        did => did,
+                    }
+                }
                 None => {
                     self.menu = None;
                     Did::Draw
@@ -924,6 +996,8 @@ impl Filling {
                 }
                 if times == 1 && !mods.shift {
                     self.open_calendar(node);
+                    self.hinted = Some(node);
+                    self.suggest();
                 }
                 Did::Draw
             }
@@ -1074,6 +1148,10 @@ impl Filling {
             }
             return Some(Did::Draw);
         }
+        if self.suggests() && !self.covers(point, at) {
+            self.menu = None;
+            return None;
+        }
         if let Some(m) = &mut self.menu {
             let c = self.forms.get(m.node)?;
             let most = c.rows().len().saturating_sub(Self::shown_rows(c));
@@ -1208,7 +1286,22 @@ impl Filling {
     pub fn key(&mut self, k: KeyEvent, primary: PrimaryModifier, at: At<'_>) -> Did {
         let m = k.mods;
         let plain = !m.ctrl && !m.alt && !m.meta;
-        if self.menu.is_some() {
+        if self.suggests() {
+            let along = matches!(k.key, Key::Up | Key::Down | Key::PageUp | Key::PageDown);
+            let marked = self.menu.is_some_and(|m| m.at.is_some());
+            if plain && (along || k.key == Key::Escape || (k.key == Key::Enter && marked)) {
+                if k.key == Key::Escape {
+                    self.hinted = None;
+                }
+                return self.key_in_menu(k, at);
+            }
+            // Whatever else is typed is for the field. A letter comes again as text, and
+            // what is suggested then goes by it.
+            if !matches!(k.key, Key::Char(_) | Key::Backspace | Key::Delete) {
+                (self.menu, self.hinted) = (None, None);
+            }
+        }
+        if self.menu.is_some() && !self.suggests() {
             return self.key_in_menu(k, at);
         }
         if self.calendar.is_some() && !m.ctrl && !m.meta {
@@ -1390,6 +1483,12 @@ impl Filling {
             }
         }
         let steps = matches!(kind, Kind::Text(k) if k == TextKind::Number || k.is_when());
+        if k.key == Key::Down && !m.ctrl && !m.meta && (m.alt || !(steps || many)) {
+            self.hinted = Some(node);
+            if self.suggest() {
+                return Did::Draw;
+            }
+        }
         match k.key {
             Key::Enter if many && bare => return self.insert("\n", at),
             Key::Enter => return self.enter(node),
@@ -1590,7 +1689,7 @@ fn steps(key: Key) -> Option<i32> {
 fn choice_after(c: &Control, from: Option<usize>, by: i32) -> Option<usize> {
     match by {
         i32::MAX => c.choice_from(None, 1),
-        i32::MIN => c.choice_from(Some(c.choices.len()), -1),
+        i32::MIN => c.choice_from(Some(c.options()), -1),
         by => c.choice_from(from, by),
     }
 }

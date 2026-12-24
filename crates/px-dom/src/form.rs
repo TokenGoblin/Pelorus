@@ -208,6 +208,8 @@ pub struct Control {
     pub value: String,
     pub checked: bool,
     pub choices: Vec<Choice>,
+    /// What the `<datalist>` it names suggests for it. Fields share one list.
+    pub hints: Arc<[Choice]>,
     /// The files picked for it, and whether there may be several.
     pub files: Vec<Picked>,
     pub many: bool,
@@ -291,6 +293,11 @@ impl Control {
     /// Its options as rows, with the label of each group before its first.
     #[must_use]
     pub fn rows(&self) -> Vec<Row<'_>> {
+        if self.kind.is_text() {
+            let hints = self.hints.iter().enumerate();
+            let fit = hints.filter(|(_, h)| self.fits(h));
+            return fit.map(|(i, h)| Row::Choice(i, h)).collect();
+        }
         let mut out = Vec::with_capacity(self.choices.len());
         let mut group: Option<&str> = None;
         for (i, c) in self.choices.iter().enumerate() {
@@ -304,23 +311,43 @@ impl Control {
         out
     }
 
+    /// Whether a suggestion goes with what is typed: that is somewhere in it, and not all
+    /// of it already.
+    fn fits(&self, hint: &Choice) -> bool {
+        let typed = self.value.trim().to_lowercase();
+        hint.value != self.value && hint.label.to_lowercase().contains(&typed)
+    }
+
+    /// How many options it has, or suggestions.
+    #[must_use]
+    pub fn options(&self) -> usize {
+        if self.kind.is_text() {
+            self.hints.len()
+        } else {
+            self.choices.len()
+        }
+    }
+
     /// The option `by` places from the one chosen that can be chosen: what the arrow
     /// keys go to.
     #[must_use]
     pub fn choice_from(&self, from: Option<usize>, by: i32) -> Option<usize> {
-        let ok = |i: &usize| self.choices.get(*i).is_some_and(|c| !c.disabled);
+        let all = self.options();
+        let ok = |i: &usize| {
+            if self.kind.is_text() {
+                self.hints.get(*i).is_some_and(|h| self.fits(h))
+            } else {
+                self.choices.get(*i).is_some_and(|c| !c.disabled)
+            }
+        };
         let steps = usize::try_from(by.unsigned_abs()).unwrap_or(1).max(1);
         let start = from.unwrap_or(usize::MAX);
         if by >= 0 {
             let first = from.map_or(0, |f| f + 1);
-            let after: Vec<usize> = (first..self.choices.len()).filter(ok).take(steps).collect();
+            let after: Vec<usize> = (first..all).filter(ok).take(steps).collect();
             after.last().copied().or(from)
         } else {
-            let after: Vec<usize> = (0..start.min(self.choices.len()))
-                .rev()
-                .filter(ok)
-                .take(steps)
-                .collect();
+            let after: Vec<usize> = (0..start.min(all)).rev().filter(ok).take(steps).collect();
             after.last().copied().or(from)
         }
     }
@@ -903,6 +930,8 @@ struct Above {
     label: Option<NodeId>,
     control: Option<NodeId>,
     select: Option<NodeId>,
+    /// In a `<datalist>`.
+    list: Option<NodeId>,
     disabled: bool,
     aside: bool,
     /// In a link or a button, which a click belongs to and not to a label outside it.
@@ -952,6 +981,9 @@ impl Forms {
         let mut first_in_label: BTreeMap<NodeId, NodeId> = BTreeMap::new();
         let mut named_forms: Vec<(usize, String)> = Vec::new();
         let mut stops: Vec<(i32, NodeId)> = Vec::new();
+        // What each `<datalist>` suggests, and the fields that name one.
+        let mut lists: BTreeMap<NodeId, Vec<Choice>> = BTreeMap::new();
+        let mut hinted: Vec<(usize, String)> = Vec::new();
 
         // What is in no slot is not shown, but it is there, and may be sent with a form.
         let unseen = |id: &NodeId| arena.is_in_page(*id);
@@ -1010,7 +1042,10 @@ impl Forms {
                     out.touch.remove(&id);
                     in_label.push((id, id));
                 }
-                "datalist" => here.aside = true,
+                "datalist" => {
+                    here.aside = true;
+                    here.list = Some(id);
+                }
                 "a" if attr(node, "href").is_some() => here.taken = true,
                 "fieldset" => {
                     out.sets.insert(id);
@@ -1042,6 +1077,9 @@ impl Forms {
                     if let Some(select) = up.select {
                         out.read_option(arena, id, node, select);
                     }
+                    if let Some(list) = up.list {
+                        read_hint(arena, id, node, lists.entry(list).or_default());
+                    }
                 }
                 _ => {}
             }
@@ -1061,6 +1099,9 @@ impl Forms {
                 }
                 if let Some(f) = attr(node, "form") {
                     named_forms.push((out.controls.len(), f.to_string()));
+                }
+                if let Some(list) = attr(node, "list").filter(|_| takes_hints(kind)) {
+                    hinted.push((out.controls.len(), list.to_string()));
                 }
                 out.touch.insert(id, Touch::Control(id));
                 if let Some(label) = up.label.filter(|_| kind != Kind::Hidden) {
@@ -1107,6 +1148,15 @@ impl Forms {
             if let Some(c) = out.controls.get_mut(i) {
                 let form = ids.get(&(c.tree, form)).copied();
                 c.form = form.filter(|f| out.forms.contains_key(f));
+            }
+        }
+        let lists: BTreeMap<NodeId, Arc<[Choice]>> =
+            lists.into_iter().map(|(n, l)| (n, l.into())).collect();
+        for (i, list) in hinted {
+            if let Some(c) = out.controls.get_mut(i)
+                && let Some(l) = ids.get(&(c.tree, list)).and_then(|n| lists.get(n))
+            {
+                c.hints = Arc::clone(l);
             }
         }
         for c in &mut out.controls {
@@ -1765,6 +1815,36 @@ impl Forms {
     }
 }
 
+/// Whether a field of this kind may name a `<datalist>`. One for a date has its calendar.
+fn takes_hints(kind: Kind) -> bool {
+    matches!(kind, Kind::Text(k) if k != TextKind::Password && !k.is_when())
+}
+
+/// Take an `<option>` of a `<datalist>` in: what it puts into the field, with what the page
+/// says of it beside that.
+fn read_hint(arena: &Arena, id: NodeId, node: &Node, into: &mut Vec<Choice>) {
+    let text = collapse(&text_of(arena, id));
+    let value = attr(node, "value").map_or_else(|| text.clone(), str::to_string);
+    let value = cap(one_line(&value));
+    if value.is_empty() || attr(node, "disabled").is_some() || into.len() >= MAX_CHOICES {
+        return;
+    }
+    let says = attr(node, "label").map_or(text, collapse);
+    let label = if says.is_empty() || says == value {
+        value.clone()
+    } else {
+        format!("{value} \u{b7} {says}")
+    };
+    into.push(Choice {
+        label,
+        value,
+        disabled: false,
+        group: None,
+        selected: false,
+        default: false,
+    });
+}
+
 fn new_control(
     arena: &Arena,
     id: NodeId,
@@ -1859,6 +1939,7 @@ fn new_control(
         value,
         checked,
         choices: Vec::new(),
+        hints: Arc::default(),
         files: Vec::new(),
         many: has("multiple"),
         accept: own("accept").unwrap_or_default(),

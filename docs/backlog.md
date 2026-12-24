@@ -1756,8 +1756,7 @@ translate-only `transform`, `z-index` on flex/grid items. Still open:
   under them, `time` and `color` fields of text alone. The calendar speaks English, begins
   its weeks on a Sunday, and does not mark today: a page's process isn't told where the
   reader's clock stands (ADR 066).
-- `<datalist>` suggests nothing. A `<progress>` that does not say how far it is stands
-  still.
+- A `<progress>` that does not say how far it is stands still.
 - `<legend>` is a line inside its box and not in the border.
 - A form is sent in UTF-8 whatever the page's encoding and `accept-charset` say.
 - `:hover` and `:active` lay the whole page out again when a rule may ask about what the
