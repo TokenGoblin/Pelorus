@@ -6,7 +6,8 @@ use px_paint::raster::Canvas;
 use px_ui::chrome::PlatformConfig;
 use px_ui::geom::{Point, Rect, Scale, Size};
 use px_ui::input::{
-    Button, CursorShape, Event, KeyEvent, PointerEvent, PointerKind, WheelEvent, WindowAction,
+    Button, CursorShape, Event, KeyEvent, PointerEvent, PointerKind, ResizeEdge, WheelEvent,
+    WindowAction,
 };
 use px_ui::platform::{PlatformError, PlatformWindow};
 
@@ -26,7 +27,7 @@ const MAX_CLIPBOARD: u32 = 1 << 20;
 /// The most of the desktop's resources that is read, in words of four bytes.
 const MAX_RESOURCES: u32 = 1 << 16;
 
-const ATOM_NAMES: [&str; 22] = [
+const ATOM_NAMES: [&str; 23] = [
     "WM_PROTOCOLS",
     "WM_DELETE_WINDOW",
     "_NET_WM_NAME",
@@ -50,6 +51,7 @@ const ATOM_NAMES: [&str; 22] = [
     "_NET_WM_WINDOW_TYPE_TOOLTIP",
     "_NET_WM_WINDOW_TYPE_NORMAL",
     "_NET_WM_STATE_FULLSCREEN",
+    "_NET_WM_MOVERESIZE",
 ];
 
 /// How the window outline is realised on this display. Chosen once, at creation.
@@ -101,6 +103,7 @@ struct Atoms {
     wt_tooltip: u32,
     wt_normal: u32,
     full_screen: u32,
+    move_resize: u32,
     dnd: drop::Names,
 }
 
@@ -114,6 +117,11 @@ pub struct X11Window {
     shape: Option<WindowShape>,
     /// It covers the screen, and has no corners there.
     full_screen: bool,
+    /// So does one that is as large as the desktop lets it be.
+    maximised: bool,
+    /// The last press: where on the screen, and with which button.
+    pressed: ((i16, i16), u8),
+    twice: crate::Twice,
     /// Outline coverage at the current size.
     mask: Mask,
     /// Major opcode of the SHAPE extension, when the server has it.
@@ -334,6 +342,9 @@ impl X11Window {
             mode,
             shape: opts.shape,
             full_screen: false,
+            maximised: false,
+            pressed: ((0, 0), 1),
+            twice: crate::Twice::default(),
             mask,
             shape_major,
             pointer_inside: true,
@@ -478,6 +489,7 @@ impl X11Window {
                     _ => return Ok(()), // extra buttons: no event
                 };
                 let kind = if ev.code == proto::EV_BUTTON_PRESS {
+                    self.pressed = (e.root, e.detail);
                     PointerKind::Down(button)
                 } else {
                     PointerKind::Up(button)
@@ -539,6 +551,11 @@ impl X11Window {
                     self.keymap = fetch_keymap(&mut self.conn)?;
                 }
             }
+            proto::EV_PROPERTY_NOTIFY => {
+                if r.u32_at(8) == Some(self.atoms.net_wm_state) {
+                    self.look_at_state()?;
+                }
+            }
             proto::EV_SELECTION_CLEAR => {
                 if r.u32_at(12) == Some(self.atoms.clipboard) {
                     self.clip = None;
@@ -551,9 +568,39 @@ impl X11Window {
         Ok(())
     }
 
+    /// What the window manager says of the window: whether it is maximised.
+    fn look_at_state(&mut self) -> Result<(), DisplayError> {
+        let ask = proto::get_property(self.wid, self.atoms.net_wm_state, false, 64);
+        let all = self.conn.round_trip(ask)?;
+        let count = all.u32_at(16).unwrap_or(0).min(64) as usize;
+        let has = |atom: u32| (0..count).any(|i| all.u32_at(32 + 4 * i) == Some(atom));
+        let now = has(self.atoms.max_vert) && has(self.atoms.max_horz);
+        if now != self.maximised {
+            self.maximised = now;
+            self.reshape()?;
+            let logical = PlatformWindow::size(self);
+            self.out.push_back(DisplayEvent::Ui(Event::Resize(logical)));
+            self.request_redraw();
+        }
+        Ok(())
+    }
+
+    /// Hand the press that has just been to the window manager, which goes on with it (EWMH,
+    /// `_NET_WM_MOVERESIZE`).
+    fn hand_over(&mut self, how: u32) {
+        let ((x, y), button) = self.pressed;
+        let at = |v: i16| i32::from(v).cast_unsigned();
+        let data = [at(x), at(y), how, u32::from(button), 1];
+        let r = self
+            .conn
+            .send(proto::ungrab_pointer())
+            .and_then(|_| self.root_client_message(self.atoms.move_resize, data));
+        self.note(r);
+    }
+
     /// Recompute the outline for the current size and re-apply it.
     fn reshape(&mut self) -> Result<(), DisplayError> {
-        let shape = self.shape.filter(|_| !self.full_screen);
+        let shape = self.shape.filter(|_| !self.full_screen && !self.maximised);
         let (w, h) = (
             u32::try_from(self.size.w).unwrap_or(0),
             u32::try_from(self.size.h).unwrap_or(0),
@@ -916,6 +963,7 @@ fn intern_all(conn: &mut Conn) -> Result<Atoms, DisplayError> {
         wt_tooltip: g(19),
         wt_normal: g(20),
         full_screen: g(21),
+        move_resize: g(22),
         dnd: drop::Names::of(ids.get(ATOM_NAMES.len()..).unwrap_or_default()),
     };
     if ids.len() != ATOM_NAMES.len() + drop::ATOM_NAMES.len()
@@ -1177,6 +1225,31 @@ impl PlatformWindow for X11Window {
             }
         };
         self.note(r);
+    }
+
+    fn is_maximised(&self) -> bool {
+        self.maximised
+    }
+
+    fn begin_move(&mut self) {
+        if self.twice.pressed() {
+            self.window_action(WindowAction::Maximize);
+        } else {
+            self.hand_over(8);
+        }
+    }
+
+    fn begin_resize(&mut self, edge: ResizeEdge) {
+        self.hand_over(match edge {
+            ResizeEdge::NorthWest => 0,
+            ResizeEdge::North => 1,
+            ResizeEdge::NorthEast => 2,
+            ResizeEdge::East => 3,
+            ResizeEdge::SouthEast => 4,
+            ResizeEdge::South => 5,
+            ResizeEdge::SouthWest => 6,
+            ResizeEdge::West => 7,
+        });
     }
 
     fn request_redraw(&mut self) {

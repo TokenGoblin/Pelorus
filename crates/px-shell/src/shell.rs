@@ -1199,6 +1199,7 @@ impl Shell {
     /// How large the window is on the screen now.
     pub fn fit(&mut self, window: &dyn PlatformWindow) {
         self.chrome.fit(window.scale(), window.frame_size());
+        self.chrome.set_maximised(window.is_maximised());
     }
 
     /// The whole window: chrome, then the page blitted into its area.

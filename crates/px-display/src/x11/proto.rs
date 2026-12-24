@@ -16,6 +16,7 @@ pub const OP_GET_PROPERTY: u8 = 20;
 pub const OP_SET_SELECTION_OWNER: u8 = 22;
 pub const OP_CONVERT_SELECTION: u8 = 24;
 pub const OP_SEND_EVENT: u8 = 25;
+pub const OP_UNGRAB_POINTER: u8 = 27;
 pub const OP_TRANSLATE_COORDINATES: u8 = 40;
 pub const OP_OPEN_FONT: u8 = 45;
 pub const OP_CREATE_GC: u8 = 55;
@@ -35,6 +36,7 @@ pub const EV_FOCUS_IN: u8 = 9;
 pub const EV_FOCUS_OUT: u8 = 10;
 pub const EV_EXPOSE: u8 = 12;
 pub const EV_CONFIGURE: u8 = 22;
+pub const EV_PROPERTY_NOTIFY: u8 = 28;
 pub const EV_SELECTION_CLEAR: u8 = 29;
 pub const EV_SELECTION_REQUEST: u8 = 30;
 pub const EV_SELECTION_NOTIFY: u8 = 31;
@@ -454,6 +456,8 @@ pub struct InputEv {
     pub time: u32,
     pub x: i16,
     pub y: i16,
+    /// Where that is on the screen.
+    pub root: (i16, i16),
     pub state: u16,
     /// Enter/Leave mode (byte 30); 0 is Normal.
     pub mode: u8,
@@ -464,6 +468,7 @@ pub fn input_event(raw: &[u8; 32]) -> InputEv {
     InputEv {
         detail: r.u8_at(1).unwrap_or(0),
         time: r.u32_at(4).unwrap_or(0),
+        root: (r.i16_at(20).unwrap_or(0), r.i16_at(22).unwrap_or(0)),
         x: r.i16_at(24).unwrap_or(0),
         y: r.i16_at(26).unwrap_or(0),
         state: r.u16_at(28).unwrap_or(0),
@@ -655,6 +660,11 @@ pub fn send_event(dest: u32, mask: u32, event: &[u8; 32]) -> Req {
     let mut r = Req::new(OP_SEND_EVENT, 0).u32(dest).u32(mask);
     r.body.extend_from_slice(event);
     r
+}
+
+/// Let go of the pointer, which a press gives to the window that it is on.
+pub fn ungrab_pointer() -> Req {
+    Req::new(OP_UNGRAB_POINTER, 0).u32(0)
 }
 
 /// Where a point of one window is in another. The answer has it at bytes 12 and 14.

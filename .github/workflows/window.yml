@@ -1,0 +1,35 @@
+# The browser itself on Windows, as the reader has it: started, looked at on the screen, and
+# used with the mouse and the keyboard (crates/px-shell/tests/window.rs). It is by itself
+# because it wants the desktop of the machine for itself.
+name: window
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  window:
+    name: window (windows-latest)
+    runs-on: windows-latest
+    env:
+      # What the reader builds, but in less time.
+      CARGO_PROFILE_RELEASE_LTO: "off"
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+    steps:
+      - uses: actions/checkout@v4
+      - name: The programs of the browser
+        shell: bash
+        run: cargo build --locked --release -p px-shell -p px-content -p px-net -p px-mcp
+      - name: Use the window
+        shell: bash
+        run: cargo test --locked --release -p px-shell --features testing --test window -- --nocapture
+      - name: Keep what was on the screen
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: window-shots
+          path: target/release/window-shots
+          if-no-files-found: ignore

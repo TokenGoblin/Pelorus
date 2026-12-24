@@ -35,6 +35,8 @@ windows-sys = { version = "0.61", features = [
 [features]
 # Builds `px-chrome-demo`, which opens a window showing the px-ui chrome.
 demo = ["dep:px-text", "dep:px-brand"]
+# Test-only: a window of ours in another process, seen and used from outside.
+testing = []
 
 [[bin]]
 name = "px-chrome-demo"

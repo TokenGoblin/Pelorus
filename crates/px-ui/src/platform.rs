@@ -51,8 +51,14 @@ pub trait PlatformWindow {
         let (s, k) = (self.size(), self.scale());
         Size::new(s.w * k, s.h * k)
     }
-    /// Start an interactive window move from the current pointer press. A
-    /// backend without frameless windows may ignore it.
+    /// Whether the window is as large as the desktop lets it be, and has no corners and no
+    /// edges to take hold of.
+    fn is_maximised(&self) -> bool {
+        false
+    }
+    /// Start an interactive window move from the current pointer press. A second press soon
+    /// after makes the window as large as it can be, or its own size again. A backend without
+    /// frameless windows may ignore it.
     fn begin_move(&mut self) {}
     /// Start an interactive resize from `edge`.
     fn begin_resize(&mut self, _edge: crate::input::ResizeEdge) {}

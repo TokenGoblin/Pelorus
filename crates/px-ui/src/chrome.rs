@@ -108,6 +108,8 @@ pub struct Chrome {
     revealed: Option<usize>,
     /// The window covers the screen, and the tabs and the toolbar are away.
     full: bool,
+    /// It is as large as the desktop lets it be.
+    maximised: bool,
     /// The pointer is where they were, so they are here for now.
     peeks: bool,
     focus: Option<Stop>,
@@ -147,6 +149,7 @@ impl Chrome {
             tab_scroll: 0,
             revealed: None,
             full: false,
+            maximised: false,
             peeks: false,
             focus: None,
             find: FindBar::default(),
@@ -424,7 +427,7 @@ impl Chrome {
     // -- state out -------------------------------------------------------------
 
     pub fn config(&self) -> PlatformConfig {
-        let radius = if self.full {
+        let radius = if self.full || self.maximised {
             0
         } else {
             self.config.window_radius
@@ -433,6 +436,11 @@ impl Chrome {
             window_radius: radius,
             ..self.config
         }
+    }
+
+    /// The window is as large as the desktop lets it be, or no longer.
+    pub fn set_maximised(&mut self, maximised: bool) {
+        self.maximised = maximised;
     }
 
     /// The window covers the screen because the reader said so.
@@ -1381,7 +1389,11 @@ impl Chrome {
                     Region::Edge(edge) if button == Button::Primary => {
                         e.push(Effect::Platform(PlatformEffect::BeginResize(edge)));
                     }
-                    Region::Bar if button == Button::Primary && self.frameless() => {
+                    Region::Bar
+                        if button == Button::Primary
+                            && self.config.controls != ControlsPlacement::None
+                            && !self.full =>
+                    {
                         e.push(Effect::Platform(PlatformEffect::BeginMove));
                     }
                     Region::Field if button == Button::Primary => {
@@ -1969,11 +1981,12 @@ mod tests {
         let e = down(&mut c, 700, 20);
         assert!(!e.contains(&PlatformEffect::BeginMove));
         assert!(down(&mut c, 2, 300).is_empty());
-        // So does a maximised window (no corners, no grips).
-        let mut cfg = PlatformConfig::desktop();
-        cfg.window_radius = 0;
-        c.set_config(cfg);
-        assert!(!down(&mut c, 700, 20).contains(&PlatformEffect::BeginMove));
+        // A maximised window has no corners and no grips, but its bar takes it from there.
+        c.set_config(PlatformConfig::desktop());
+        c.set_maximised(true);
+        assert!(!c.frameless() && c.config().window_radius == 0);
+        assert!(down(&mut c, 700, 20).contains(&PlatformEffect::BeginMove));
+        assert!(down(&mut c, 2, 300).is_empty());
     }
 
     fn many_tabs(n: u64, active: u64) -> Chrome {
