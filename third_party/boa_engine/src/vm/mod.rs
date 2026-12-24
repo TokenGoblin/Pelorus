@@ -535,6 +535,15 @@ impl Vm {
         unsafe { std::mem::take(self.stack.stack.get_unchecked_mut(rp + index)) }
     }
 
+    /// Takes the values of `count` registers from `first`, which are left `undefined`.
+    pub(crate) fn take_registers(&mut self, first: usize, count: usize) -> Vec<JsValue> {
+        let first = self.frame().rp as usize + first;
+        self.stack.stack[first..first + count]
+            .iter_mut()
+            .map(std::mem::take)
+            .collect()
+    }
+
     /// Set the promise capability for the current frame.
     #[track_caller]
     pub(crate) fn set_promise_capability(

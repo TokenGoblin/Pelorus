@@ -901,6 +901,16 @@ impl CodeBlock {
             | Instruction::StoreEmptyObject { dst } => {
                 format!("dst:{dst}")
             }
+            Instruction::StoreObject {
+                dst,
+                first,
+                ic_index,
+                count,
+            } => {
+                let names = usize::from(*ic_index)..usize::from(*ic_index) + usize::from(*count);
+                let names = self.ic[names].iter().map(|ic| ic.name.to_std_string_escaped());
+                format!("dst:{dst}, first:{first}, names:{}", names.format(" "))
+            }
             Instruction::IteratorFinishAsyncNext { resume_kind, value } => {
                 format!("resume_kind:{resume_kind}, value:{value}")
             }
@@ -1012,8 +1022,7 @@ impl CodeBlock {
             | Instruction::Reserved55
             | Instruction::Reserved56
             | Instruction::Reserved57
-            | Instruction::Reserved58
-            | Instruction::Reserved59 => unreachable!("Reserved opcodes are unreachable"),
+            | Instruction::Reserved58 => unreachable!("Reserved opcodes are unreachable"),
         }
     }
 }

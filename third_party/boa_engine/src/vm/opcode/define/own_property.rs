@@ -21,9 +21,14 @@ impl DefineOwnPropertyByName {
         (object, value, index): (RegisterOperand, RegisterOperand, IndexOperand),
         context: &mut Context,
     ) -> JsResult<()> {
-        let object = context.vm.get_register(object.into()).clone();
         let value = context.vm.get_register(value.into()).clone();
-        let object = object.to_object(context)?;
+        let object = match context.vm.get_register(object.into()).as_object() {
+            Some(object) => object,
+            None => {
+                let object = context.vm.get_register(object.into()).clone();
+                object.to_object(context)?
+            }
+        };
         let ic = &context.vm.frame().code_block().ic[usize::from(index)];
 
         // OPTIMIZATION: an object that lacks the property just gets it.

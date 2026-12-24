@@ -898,3 +898,27 @@ fn a_pattern_is_put_to_a_text_once_only_where_nobody_can_tell() {
     // A text with no place to part is gone through once and not from every letter.
     check("'x'.repeat(200000).split(/\\n/).length", "1");
 }
+
+/// An object gets its first properties all at once, and is what it would have been otherwise.
+#[test]
+fn an_object_that_is_made_in_one_go_is_the_same_object() {
+    check(
+        "(function(){let r=[],s=v=>r.push(JSON.stringify(v));s({a:1,b:2,a:3,c:4});s({b:1,1:1,a:2,0:3});s({'':2,'-1':3,'01':4});let __proto__=5,p={a:1,__proto__,b:2};s([Object.keys(p),p.__proto__]);let q={a:1,b:2,__proto__:{z:9}};s([q.z,Object.keys(q)]);let m={f:function(){},g:()=>1,h(){return super.toString===Object.prototype.toString}};s([m.f.name,m.g.name,m.h()]);return r.join(' ')})()",
+        r#"{"a":3,"b":2,"c":4} {"0":3,"1":1,"b":1,"a":2} {"":2,"-1":3,"01":4} [["a","__proto__","b"],5] [9,["a","b"]] ["f","g",true]"#,
+    );
+    // Values that throw, wait or read the thing that is being replaced.
+    check(
+        "(function(){let l=[],L=x=>(l.push(x),x);try{({a:L(1),b:(()=>{throw 1})(),c:L(3)})}catch(e){l.push('t')}let o={a:1,b:2};o={a:o.b,b:o.a,c:{d:o.a,e:{f:o.b,g:3}}};function*g(){return {a:yield 1,b:yield 2,c:{d:yield 3,e:5}}}let i=g();i.next();i.next('A');i.next('B');return JSON.stringify([l,o,i.next('C').value])})()",
+        r#"[[1,"t"],{"a":2,"b":1,"c":{"d":1,"e":{"f":2,"g":3}}},{"a":"A","b":"B","c":{"d":"C","e":5}}]"#,
+    );
+    // What one object goes through is nothing to the next from the same place.
+    check(
+        "(function(){let f=()=>({a:1,b:2}),x=f(),y=f();x.c=1;delete y.a;Object.freeze(f()).a=9;Object.setPrototypeOf(f(),{q:1});Object.defineProperty(Object.prototype,'a',{set(){throw 1},configurable:true});let z=f();delete Object.prototype.a;return JSON.stringify([x,y,z,Object.getOwnPropertyDescriptor(z,'a')])})()",
+        r#"[{"a":1,"b":2,"c":1},{"b":2},{"a":1,"b":2},{"value":1,"writable":true,"enumerable":true,"configurable":true}]"#,
+    );
+    // A property that is written at a place that has given others one before.
+    check(
+        "(function(){let P={},S=function(){this.a=1;this.c=3},l=[new S];S.prototype=P;l.push(new S,new S);Object.defineProperty(P,'c',{value:1,writable:false,configurable:true});l.push(new S);Object.defineProperty(P,'c',{set(v){this.d=v}});l.push(new S);let set=(o,v)=>{o.x=v;return o};for(let o of [{},{},Object.preventExtensions({}),Object.freeze({x:7}),[]])l.push(set(o,1).x??null);return JSON.stringify(l)})()",
+        r#"[{"a":1,"c":3},{"a":1,"c":3},{"a":1,"c":3},{"a":1},{"a":1,"d":3},1,1,null,7,1]"#,
+    );
+}

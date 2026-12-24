@@ -8,7 +8,7 @@ use boa_macros::{Finalize, Trace};
 use crate::{
     JsObject, JsString, JsValue,
     object::shape::{
-        Shape,
+        Shape, SharedShape,
         slot::{Slot, SlotAttributes},
     },
     property::PropertyKey,
@@ -264,6 +264,15 @@ impl InlineCache {
         });
     }
 
+    /// The shape that an object fresh from a template with this shape has got here before.
+    #[inline]
+    pub(crate) fn grown_from(&self, shape: &SharedShape) -> Option<Shape> {
+        let addr = shape.to_addr_usize();
+        let entries = self.entries.borrow();
+        let entry = entries.iter().find(|e| e.shape.to_addr_usize() == addr)?;
+        entry.grown.clone().filter(|_| entry.chain.is_empty())
+    }
+
     /// What reading the property of `object` gives, where the site knows and no program has
     /// to run for it.
     #[inline]
@@ -299,9 +308,22 @@ impl InlineCache {
         let addr = own.shape().to_addr_usize();
         let entries = self.entries.borrow();
         let known = entries.iter().find(|e| e.shape.to_addr_usize() == addr);
+        if let Some(entry) = known
+            && let Some(grown) = &entry.grown
+        {
+            if !own.extensible
+                || entry.generation != own.shape().generation()
+                || !entry.chain.iter().all(Link::is_as_it_was)
+            {
+                return Err(value);
+            }
+            let properties = own.properties_mut();
+            properties.storage.push(value);
+            properties.shape = grown.clone();
+            return Ok(());
+        }
         let Some(entry) = known.filter(|e| {
             e.chain.is_empty()
-                && e.grown.is_none()
                 && e.slot.attributes.contains(SlotAttributes::FOUND)
                 && !e.slot.attributes.is_accessor_descriptor()
         }) else {

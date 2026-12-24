@@ -2268,8 +2268,20 @@ generate_opcodes! {
     Reserved57 => Reserved,
     /// Reserved [`Opcode`].
     Reserved58 => Reserved,
-    /// Reserved [`Opcode`].
-    Reserved59 => Reserved,
+    /// Store an object with the properties whose values are in the registers from `first`.
+    ///
+    /// - Operands:
+    ///   - ic_index: `IndexOperand`, the first of as many as there are properties
+    ///   - count: `IndexOperand`
+    /// - Registers:
+    ///   - Input: first and those after it, which are left empty
+    ///   - Output: dst
+    StoreObject {
+        dst: RegisterOperand,
+        first: RegisterOperand,
+        ic_index: IndexOperand,
+        count: IndexOperand
+    },
     /// Declare `var` type variable during eval declaration instantiation.
     ///
     /// - Operands:

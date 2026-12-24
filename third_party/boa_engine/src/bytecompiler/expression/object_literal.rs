@@ -1,4 +1,8 @@
-use crate::bytecompiler::{Access, ByteCompiler, FunctionSpec, MethodKind, Register};
+use crate::{
+    JsString,
+    bytecompiler::{Access, ByteCompiler, FunctionSpec, MethodKind, Register},
+    property::PropertyKey,
+};
 use boa_ast::{
     Expression,
     expression::literal::{ObjectLiteral, PropertyDefinition},
@@ -7,11 +11,77 @@ use boa_ast::{
 use boa_interner::Sym;
 use thin_vec::ThinVec;
 
-impl ByteCompiler<'_> {
-    pub(crate) fn compile_object_literal(&mut self, literal: &ObjectLiteral, dst: &Register) {
-        self.bytecode.emit_store_empty_object(dst.variable());
+/// How many properties an object is given at once at most, since each takes a register.
+const AT_ONCE: usize = 24;
 
-        for property in literal.properties() {
+/// The name of a property that has nothing but a value.
+fn plain_name(property: &PropertyDefinition) -> Option<Sym> {
+    match property {
+        PropertyDefinition::IdentifierReference(ident) => Some(ident.sym()),
+        PropertyDefinition::Property(PropertyName::Literal(name), _) => Some(name.sym()),
+        _ => None,
+    }
+}
+
+impl ByteCompiler<'_> {
+    /// How many properties at the start of an object can be put into it all at once: those
+    /// that have nothing but a value, each under a name of its own that is not a number.
+    fn plain_properties(&self, literal: &ObjectLiteral) -> usize {
+        let mut names = Vec::new();
+        for property in literal.properties().iter().take(AT_ONCE) {
+            let Some(name) = plain_name(property) else {
+                break;
+            };
+            let text = self.interner.resolve_expect(name).into_common::<JsString>(false);
+            if name == Sym::__PROTO__
+                || names.contains(&name)
+                || matches!(PropertyKey::from(text), PropertyKey::Index(_))
+            {
+                break;
+            }
+            names.push(name);
+        }
+        names.len()
+    }
+
+    /// Makes an object of its first properties. Nobody can tell that it came after their
+    /// values, since none of those can get at it.
+    fn compile_plain_properties(&mut self, properties: &[PropertyDefinition], dst: &Register) {
+        let values = self.register_allocator.alloc_run(properties.len());
+        for (property, value) in properties.iter().zip(&values) {
+            match property {
+                PropertyDefinition::IdentifierReference(ident) => {
+                    self.access_get(Access::Variable { name: *ident }, value);
+                }
+                PropertyDefinition::Property(_, expr) => self.compile_expr(expr, value),
+                _ => {}
+            }
+        }
+        let first = self.ic.len() as u32;
+        for name in properties.iter().filter_map(plain_name) {
+            self.cache_of_name(name);
+        }
+        self.bytecode.emit_store_object(
+            dst.variable(),
+            values[0].variable(),
+            first.into(),
+            (properties.len() as u32).into(),
+        );
+        for value in values {
+            self.register_allocator.dealloc(value);
+        }
+    }
+
+    pub(crate) fn compile_object_literal(&mut self, literal: &ObjectLiteral, dst: &Register) {
+        let plain = self.plain_properties(literal);
+        if plain > 1 {
+            self.compile_plain_properties(&literal.properties()[..plain], dst);
+        } else {
+            self.bytecode.emit_store_empty_object(dst.variable());
+        }
+        let done = if plain > 1 { plain } else { 0 };
+
+        for property in &literal.properties()[done..] {
             match property {
                 PropertyDefinition::IdentifierReference(ident) => {
                     let value = self.register_allocator.alloc();
