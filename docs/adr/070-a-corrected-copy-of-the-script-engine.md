@@ -24,6 +24,10 @@ and through another engine and comparing what came out. The worst of them:
 - What a place in a program remembers of a property it read or wrote stayed the same after a
   prototype changed. A setter that was gone brought the process down.
 - `a - (a = b)` read `a` after it was written.
+- Programs that are written correctly were not read at all: `export { x }` at the very end of
+  a file, `import { of }`, a comma at the start of a line of `let`, a call of a function
+  named `async`, a parameter like `{[name]: x = 1}`. Of about 90,000 published files 99 were
+  refused, among them two that many shops load.
 
 Such a page stands still, breaks or takes its process with it. 0.22.0 is the newest version.
 Nothing on our side of the engine can put these right.

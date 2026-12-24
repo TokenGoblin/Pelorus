@@ -124,22 +124,27 @@ where
                     1
                 };
 
-                let peek_1 = cursor.peek(1, interner).or_abrupt()?.kind().clone();
-                if !cursor
-                    .peek_is_line_terminator(skip_n, interner)
-                    .or_abrupt()?
-                    && (matches!(peek_1, TokenKind::Punctuator(Punctuator::OpenParen))
-                        || (matches!(
-                            peek_1,
-                            TokenKind::IdentifierName(_)
-                                | TokenKind::Keyword((
-                                    Keyword::Yield | Keyword::Await | Keyword::Of,
-                                    _
-                                ))
-                        ) && matches!(
-                            cursor.peek(2, interner).or_abrupt()?.kind(),
-                            TokenKind::Punctuator(Punctuator::Arrow)
-                        )))
+                // It may be the last there is.
+                let peek_1 = cursor.peek(1, interner)?.map(|token| token.kind().clone());
+                if peek_1.is_some()
+                    && !cursor
+                        .peek_is_line_terminator(skip_n, interner)
+                        .or_abrupt()?
+                    && matches!(
+                        peek_1,
+                        Some(TokenKind::IdentifierName(_)
+                            | TokenKind::Keyword((
+                                Keyword::Yield
+                                    | Keyword::Await
+                                    | Keyword::Of
+                                    | Keyword::Async
+                                    | Keyword::Using,
+                                _
+                            )))
+                    )
+                    && cursor.peek(2, interner)?.is_some_and(|token| {
+                        token.kind() == &TokenKind::Punctuator(Punctuator::Arrow)
+                    })
                 {
                     return Ok(AsyncArrowFunction::new(self.allow_in, self.allow_yield)
                         .parse(cursor, interner)?
@@ -159,6 +164,22 @@ where
 
         // If the left hand side is a parameter list, we must parse an arrow function.
         let mut lhs = match lhs {
+            FormalParameterListOrExpression::FormalParameterList {
+                fpl: parameters,
+                is_async: true,
+                ..
+            } => {
+                return AsyncArrowFunction::new(self.allow_in, self.allow_yield)
+                    .finish(
+                        parameters,
+                        position,
+                        start_linear_span,
+                        position,
+                        cursor,
+                        interner,
+                    )
+                    .map(Into::into);
+            }
             FormalParameterListOrExpression::FormalParameterList {
                 fpl: parameters, ..
             } => {

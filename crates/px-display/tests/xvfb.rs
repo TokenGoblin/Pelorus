@@ -46,7 +46,7 @@ mod h {
         let number = 300 + (std::process::id() % 500) + NEXT.fetch_add(1, Ordering::SeqCst) * 500;
         let child = Command::new("Xvfb")
             .arg(format!(":{number}"))
-            .args(["-screen", "0", "800x600x24", "-nolisten", "tcp"])
+            .args(["-screen", "0", "800x600x24", "-nolisten", "tcp", "-noreset"])
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .spawn()
@@ -55,6 +55,7 @@ mod h {
         let sock = format!("/tmp/.X11-unix/X{number}");
         let t = Instant::now();
         // Its socket is there a moment before it listens.
+        // Without `-noreset` it starts anew when this first client leaves, and drops the next.
         while UnixStream::connect(&sock).is_err() {
             if t.elapsed() > Duration::from_secs(10) {
                 return None;

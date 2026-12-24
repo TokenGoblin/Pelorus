@@ -1929,13 +1929,15 @@ mod scenarios {
                 _ => "*/*",
             };
             let host = format!("site.test:{}", srv.port);
-            let want = [
-                ("host", host.as_str()),
-                ("accept", accept),
+            let mut want = vec![("host", host.as_str()), ("accept", accept)];
+            if dest == Destination::Navigation {
+                want.push(("upgrade-insecure-requests", "1"));
+            }
+            want.extend([
                 ("user-agent", "Mozilla/5.0"),
                 ("accept-language", "en-US,en;q=0.5"),
                 ("accept-encoding", "gzip, deflate, br"),
-            ];
+            ]);
             let sent = srv.requests();
             let got: Vec<(&str, &str)> = sent[0]
                 .headers

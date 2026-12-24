@@ -24,12 +24,20 @@ use ast::{
     operations::{ContainsSymbol, bound_names, contains, lexically_declared_names},
 };
 use boa_ast::{
-    self as ast, Punctuator, Span, Spanned, StatementList,
+    self as ast, LinearSpan, Position, Punctuator, Span, Spanned, StatementList,
     declaration::Variable,
-    function::{FormalParameter, FormalParameterList},
+    expression::access::PropertyAccessField,
+    function::{
+        AsyncFunctionExpression, AsyncGeneratorExpression, ClassElement, FormalParameter,
+        FormalParameterList, FunctionExpression, GeneratorExpression,
+    },
+    property::PropertyName,
     statement::Return,
+    visitor::Visitor,
+    expression::literal::ObjectMethodDefinition,
 };
-use boa_interner::Interner;
+use boa_interner::{Interner, Sym};
+use std::ops::ControlFlow;
 
 /// Async arrow function parsing.
 ///
@@ -97,10 +105,101 @@ where
                 )
             };
 
+        self.finish(
+            params,
+            params_start_position,
+            start_linear_span,
+            async_token_span.start(),
+            cursor,
+            interner,
+        )
+    }
+}
+
+/// Looks for `await` as a name, but not in the functions inside that are not arrow functions.
+struct NamesAwait;
+
+impl<'ast> Visitor<'ast> for NamesAwait {
+    type BreakTy = ();
+
+    fn visit_identifier(&mut self, node: &'ast ast::expression::Identifier) -> ControlFlow<()> {
+        if node.sym() == Sym::AWAIT {
+            return ControlFlow::Break(());
+        }
+        ControlFlow::Continue(())
+    }
+
+    fn visit_property_access_field(&mut self, node: &'ast PropertyAccessField) -> ControlFlow<()> {
+        match node {
+            PropertyAccessField::Const(_) => ControlFlow::Continue(()),
+            PropertyAccessField::Expr(node) => self.visit_expression(node),
+        }
+    }
+
+    fn visit_property_name(&mut self, node: &'ast PropertyName) -> ControlFlow<()> {
+        match node {
+            PropertyName::Literal(_) => ControlFlow::Continue(()),
+            PropertyName::Computed(node) => self.visit_expression(node),
+        }
+    }
+
+    fn visit_function_expression(&mut self, _: &'ast FunctionExpression) -> ControlFlow<()> {
+        ControlFlow::Continue(())
+    }
+
+    fn visit_generator_expression(&mut self, _: &'ast GeneratorExpression) -> ControlFlow<()> {
+        ControlFlow::Continue(())
+    }
+
+    fn visit_async_function_expression(
+        &mut self,
+        _: &'ast AsyncFunctionExpression,
+    ) -> ControlFlow<()> {
+        ControlFlow::Continue(())
+    }
+
+    fn visit_async_generator_expression(
+        &mut self,
+        _: &'ast AsyncGeneratorExpression,
+    ) -> ControlFlow<()> {
+        ControlFlow::Continue(())
+    }
+
+    fn visit_object_method_definition(
+        &mut self,
+        node: &'ast ObjectMethodDefinition,
+    ) -> ControlFlow<()> {
+        self.visit_property_name(node.name())
+    }
+
+    fn visit_class_element(&mut self, _: &'ast ClassElement) -> ControlFlow<()> {
+        ControlFlow::Continue(())
+    }
+}
+
+impl AsyncArrowFunction {
+    /// Parses what comes after the parameters.
+    pub(super) fn finish<R: ReadChar>(
+        self,
+        params: FormalParameterList,
+        params_start_position: Position,
+        start_linear_span: LinearSpan,
+        start: Position,
+        cursor: &mut Cursor<R>,
+        interner: &mut Interner,
+    ) -> ParseResult<ast::function::AsyncArrowFunction> {
         cursor.peek_expect_no_lineterminator(0, "async arrow function", interner)?;
         cursor.expect(Punctuator::Arrow, "async arrow function", interner)?;
 
         let body = AsyncConciseBody::new(self.allow_in).parse(cursor, interner)?;
+
+        // They were read before it was known that `await` is no name in them.
+        if NamesAwait.visit_formal_parameter_list(&params).is_break() {
+            return Err(Error::lex(LexError::Syntax(
+                "keyword `await` not allowed in this context".into(),
+                params_start_position,
+            )));
+        }
 
         // Early Error: ArrowFormalParameters are UniqueFormalParameters.
         if params.has_duplicates() {
@@ -153,7 +252,7 @@ where
             params,
             body,
             linear_span,
-            Span::new(async_token_span.start(), body_span_end),
+            Span::new(start, body_span_end),
         ))
     }
 }

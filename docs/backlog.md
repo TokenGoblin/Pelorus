@@ -2133,3 +2133,14 @@ ones that sites miss most first:
   there because nobody has missed them: a program can go to an address.
 - The other direction: the browser as a client of servers that others run (build-spec §7.2).
 - `programs.log` has no page of its own. It is a text file in the profile.
+
+## Patterns with the `v` flag refuse two different signs next to each other in a set
+
+- **Found in:** the pattern crate the script engine uses (`regress` 0.12.0), while reading
+  about 90,000 published script files and comparing with another engine
+- **Belongs to:** unassigned
+- **What:** in a set of a pattern with the `v` flag, only a doubled sign (`::`, `;;`) is
+  kept back. `regress` refuses any two such signs in a row, so `/[:;]/v` is a syntax error
+  and the whole file does not run. Three of the 90,000 files have one.
+- **Why deferred:** `regress` is not one of the crates that ADR 070 keeps a copy of, and
+  0.12.0 is the newest that Boa 0.22.0 takes.

@@ -109,12 +109,15 @@ where
             TokenKind::Punctuator(Punctuator::OpenBlock) => {
                 let names = NamedExports.parse(cursor, interner)?;
 
-                let next = cursor.peek(0, interner).or_abrupt()?;
+                // It may be the last there is.
+                let next = cursor.peek(0, interner)?;
 
-                if matches!(
-                    next.kind(),
-                    TokenKind::IdentifierName((Sym::FROM, ContainsEscapeSequence(false)))
-                ) {
+                if next.is_some_and(|next| {
+                    matches!(
+                        next.kind(),
+                        TokenKind::IdentifierName((Sym::FROM, ContainsEscapeSequence(false)))
+                    )
+                }) {
                     let specifier =
                         FromClause::new("export declaration").parse(cursor, interner)?;
                     let attributes =
@@ -166,6 +169,11 @@ where
             TokenKind::Keyword((Keyword::Default, false)) => {
                 cursor.advance(interner);
 
+                // An arrow function may be `async` too, and `async` may be anything.
+                let of_function = cursor.peek(1, interner)?.is_some_and(|next| {
+                    matches!(next.kind(), TokenKind::Keyword((Keyword::Function, false)))
+                });
+
                 let tok = cursor.peek(0, interner).or_abrupt()?;
 
                 match tok.kind() {
@@ -183,7 +191,7 @@ where
                             )
                         }
                     }
-                    TokenKind::Keyword((Keyword::Async, false)) => {
+                    TokenKind::Keyword((Keyword::Async, false)) if of_function => {
                         let next_token = cursor.peek(2, interner).or_abrupt()?;
                         if next_token.kind() == &TokenKind::Punctuator(Punctuator::Mul) {
                             AstExportDeclaration::DefaultAsyncGeneratorDeclaration(

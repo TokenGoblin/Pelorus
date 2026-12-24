@@ -4,6 +4,8 @@
 //!
 //! What is expected here is what the language says, and what another engine answers.
 
+#![allow(clippy::expect_used)]
+
 mod page;
 
 use page::Page;
@@ -436,4 +438,120 @@ fn using_in_a_function_does_not_end_the_engine() {
         "(function(){function f(){using a=undefined,b=null;return [a,b]}let g=()=>{using c=null;return ()=>c};let r=[];r.push(...f(),g()());{using d=undefined;r.push(typeof d)}return JSON.stringify(r)})()",
         r#"[null,null,null,"undefined"]"#,
     );
+}
+
+/// Ways to write a program that others read and this one did not. Each stood in a file that
+/// many sites load, and the whole file was gone.
+#[test]
+fn programs_are_read_as_others_read_them() {
+    // What the lines of a declaration begin with.
+    check(
+        "(function(){let a = 1\n , b\n , c = 3; const d = 4\n , e = 5; return [a,typeof b,c,d,e].join()})()",
+        "1,undefined,3,4,5",
+    );
+    // A name that is worked out, with what it is when there is none.
+    check(
+        "(function(){let k='q',f=({[k]:i=7},{['r'+k]:s=8,t:[u]=[9]})=>[i,s,u].join();return f({},{rq:2})+f({q:1},{t:[3]})})()",
+        "7,2,91,8,3",
+    );
+    check(
+        "(function(){let k='q',f=({[k]:{a},[k+k]:[b]})=>a+b;return f({q:{a:1},qq:[2]})})()",
+        "3",
+    );
+    // `async` is a name too, and so are `of` and `using`.
+    check(
+        "(function(){function async(...a){return a.length?x=>a.join('+')+x:'none'}var y=[5,6];return [async(1,(2,3))(4),async(...y)(7),async(),async\n(8)(9),typeof (async(1)),typeof async(a=>a)].join()})()",
+        "1+34,5+67,none,89,function,function",
+    );
+    check(
+        "(function(){let f=[async()=>1,async(a,b=2)=>a+b,async a=>a,async({a,b:[c]},[d]=[],...e)=>c,async of=>of,async using=>using,async(a={await:1,b(){var await}}.await,b=function(){var await})=>a];return f.map(g=>g.constructor.name+g.length+(g() instanceof Promise)).join()})()",
+        "AsyncFunction0true,AsyncFunction1true,AsyncFunction1true,AsyncFunction1true,AsyncFunction1true,AsyncFunction1true,AsyncFunction0true",
+    );
+    check(
+        "(function(){var using, of, async;\n// one\nusing = 1;\nof = 2; async = 3; return using+of+async})()",
+        "6",
+    );
+    // What stands behind the call of the class above.
+    check(
+        "(function(){class A{constructor(a){this.a=a}m(n){return this.a+n}}let r=[];class B extends A{constructor(){r.push(super(1).m(2))}}new B;class C extends A{constructor(){super([3]).a.push(4)}}r.push(new C().a);return r.join()})()",
+        "3,3,4",
+    );
+}
+
+/// What may not be written with `async` in front still may not.
+#[test]
+fn programs_that_are_wrong_are_still_wrong() {
+    for wrong in [
+        "async(...a, b) => 1",
+        "async(a, a) => 1",
+        "async(await) => 1",
+        "async(a = (b = await) => 1) => 1",
+        "async(a = await 1) => 1",
+        "async(a) => { let a }",
+        "async({a: 1}) => 1",
+        "async(a.b) => 1",
+        "async (a)\n=> 1",
+        "async\n(a) => 1",
+        "async(,)",
+        "async(a = 1) => { 'use strict' }",
+        "let a = 1\n , , b",
+        "let a = 1 ,",
+        "async({a = 1})",
+        "({a = 1})",
+        "({eval = 1}) => { 'use strict' }",
+    ] {
+        let js = format!("try{{(0,eval)({wrong:?});'read'}}catch(e){{e.name}}");
+        check(&js, "SyntaxError");
+    }
+}
+
+/// What `out` is after a module that may ask for this one other.
+#[track_caller]
+fn run_module(js: &str, other: &str) -> String {
+    let mut page = Page::new(&format!("<script type=module>{js}</script>"));
+    page.run("var out = 'nothing'; onerror = m => { out = m }");
+    let arena = page.arena.clone();
+    let node = {
+        let arena = arena.borrow();
+        let mut all = arena.descendants(arena.document());
+        all.find(|n| arena.get(*n).is_some_and(|n| n.is_html("script")))
+            .expect("the page has a script")
+    };
+    let id = page.host.begin_module(node).expect("it is a module");
+    while !page.host.is_module_here(id) {
+        for ask in page.host.take_asks() {
+            if let px_script::Ask::Module(import) = ask {
+                let at = import.address.clone();
+                page.host.module_came(&at, import.json, Some((other, &at)));
+            }
+        }
+    }
+    page.host.run_module(id);
+    page.run("String(out)")
+}
+
+/// The same, for the programs that are made of parts.
+#[test]
+fn parts_of_programs_are_read_as_others_read_them() {
+    let part = "export let of = 1, async = 2, from = 3, using = 4; export default 5; let last = 6; export { last }";
+    for (js, expected) in [
+        ("import { of } from './p.js'; out = of", "1"),
+        (
+            "import async, { of, using as u, async as as } from './p.js'; out = [async, of, u, as].join()",
+            "5,1,4,2",
+        ),
+        (
+            "import of, { last } from './p.js'; out = [of, last].join()",
+            "5,6",
+        ),
+        (
+            "import using, { from, async } from './p.js'; out = [using, from, async].join()",
+            "5,3,2",
+        ),
+        ("export default async () => 1; out = 'arrow'", "arrow"),
+        ("export default async x => x; out = 'arrow'", "arrow"),
+        ("out = 'end'; let x; export { x }", "end"),
+    ] {
+        assert_eq!(run_module(js, part), expected, "{js}");
+    }
 }
