@@ -26,9 +26,12 @@
 //! makes "the children of this fragment, in layout order" a slice, which is
 //! exactly what ADR 029's geometry comparison walks.
 
+use std::sync::Arc;
+
 use app_units::Au;
 
 use crate::geom::LogicalSize;
+use crate::whence::Whence;
 
 /// A handle to a fragment in a [`FragmentTree`].
 ///
@@ -295,7 +298,7 @@ pub struct FragmentTree {
     root: Option<FragmentId>,
     /// The text of each paragraph, and each line's part of it, by line (see
     /// [`crate::prose`]).
-    paragraphs: Vec<String>,
+    paragraphs: Vec<(String, Arc<[Whence]>)>,
     line_texts: std::collections::BTreeMap<FragmentId, crate::prose::LineText>,
     /// What scrolls with what (see [`crate::scroll`]).
     scroll: crate::scroll::ScrollTree,
@@ -309,13 +312,18 @@ impl FragmentTree {
     }
 
     /// Keep the text of a paragraph for the lines that are made of it.
-    pub(crate) fn add_paragraph(&mut self, text: &str) -> usize {
-        self.paragraphs.push(text.to_owned());
+    pub(crate) fn add_paragraph(&mut self, text: &str, whence: Arc<[Whence]>) -> usize {
+        self.paragraphs.push((text.to_owned(), whence));
         self.paragraphs.len() - 1
     }
 
     pub(crate) fn paragraph(&self, at: usize) -> Option<&str> {
-        self.paragraphs.get(at).map(String::as_str)
+        self.paragraphs.get(at).map(|p| p.0.as_str())
+    }
+
+    /// The nodes that a paragraph is of.
+    pub(crate) fn whence(&self, at: usize) -> Option<&Arc<[Whence]>> {
+        self.paragraphs.get(at).map(|p| &p.1)
     }
 
     pub(crate) fn set_line_text(&mut self, line: FragmentId, text: crate::prose::LineText) {

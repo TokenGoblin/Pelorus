@@ -25,4 +25,5 @@ pub mod scroll;
 pub mod table;
 pub mod text;
 pub mod turn;
+mod whence;
 pub mod words;

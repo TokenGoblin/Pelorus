@@ -82,6 +82,7 @@ use crate::prose::{LineText, cells_of};
 use crate::text::{
     self, Align, Atomic, Deco, Edge, OBJECT, Prepared, StyleRange, TextStyle, WhiteSpace,
 };
+use crate::whence::{How, Whence};
 
 /// The forced break `<br>` stands for in a run's text.
 pub const LINE_BREAK: char = '\u{2028}';
@@ -153,6 +154,8 @@ pub(crate) struct InlineRunData {
     pub events: Vec<BoxEvent>,
     /// Inline-blocks, in text order.
     pub atomics: Vec<AtomicSpec>,
+    /// Which node each part of the text is of, in text order.
+    pub whence: Vec<Whence>,
 }
 
 impl std::fmt::Debug for InlineRunData {
@@ -212,6 +215,30 @@ impl InlineRunData {
                 deco,
             }),
         }
+    }
+
+    /// What comes next is of this text node, whose text will be put in `style`.
+    pub fn begin_node(&mut self, node: NodeId, style: TextStyle) {
+        let how = How {
+            white_space: style.breaking.white_space,
+            transform: style.transform,
+            tab: style.tab,
+            before: self.text.chars().next_back(),
+        };
+        self.whence.push(Whence {
+            at: self.text.len(),
+            node,
+            how: Some(how),
+        });
+    }
+
+    /// What comes next is one character for this element.
+    pub fn begin_thing(&mut self, node: NodeId) {
+        self.whence.push(Whence {
+            at: self.text.len(),
+            node,
+            how: None,
+        });
     }
 
     /// Append the text of one text node, processed for `white_space` and
@@ -310,6 +337,7 @@ impl InlineRunData {
         deco: Deco,
     ) {
         let offset = self.text.len();
+        self.begin_thing(node);
         self.push_char(OBJECT, style, range_node, raise, deco);
         self.atomics.push(AtomicSpec {
             node,
@@ -524,6 +552,8 @@ pub(crate) struct InlineContext<'a> {
     pub block_origin: Au,
     /// The inline boxes and inline-blocks of the run, if it has any.
     pub content: Option<RunContent<'a>>,
+    /// The nodes that the text is of.
+    pub whence: &'a [Whence],
     /// `text-indent`: the first line starts this far in from the block's start edge
     /// (the right edge in a right-to-left block) and has that much less room.
     pub indent: Au,
@@ -1049,7 +1079,8 @@ pub(crate) fn layout_lines(
         if !kids.is_empty() {
             tree.set_children(fragment, &kids);
         }
-        let paragraph = *paragraph.get_or_insert_with(|| tree.add_paragraph(context.text));
+        let paragraph = *paragraph
+            .get_or_insert_with(|| tree.add_paragraph(context.text, context.whence.into()));
         let glyphs: Vec<text::Slot> = content
             .slots
             .iter()
@@ -1307,6 +1338,7 @@ mod tests {
             floats: None,
             block_origin: Au(0),
             content: None,
+            whence: &[],
             indent: Au(0),
             mark: None,
             clamp: None,

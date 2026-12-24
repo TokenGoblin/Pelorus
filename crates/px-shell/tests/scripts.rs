@@ -16,7 +16,7 @@ use px_shell::web::Net;
 use px_ui::PlatformConfig;
 use px_ui::geom::{Rect, Size};
 use px_ui::input::{
-    AppRequest, Button, CursorShape, Event, Key, KeyEvent, PointerEvent, PointerKind,
+    AppRequest, Button, CursorShape, Event, Key, KeyEvent, Modifiers, PointerEvent, PointerKind,
 };
 use px_ui::platform::{PlatformError, PlatformWindow};
 use px_ui::theme::Theme;
@@ -2304,4 +2304,229 @@ fn what_is_put_away_is_not_reached_and_what_the_address_names_is_shown() {
     p.click(5, 50);
     p.settle();
     assert_eq!(p.title(), "none,out,out,0/40");
+}
+
+#[test]
+fn a_text_in_the_page_is_edited_by_keys_and_the_pointer() {
+    let mut w = open(
+        &[(
+            "/",
+            "",
+            "<!doctype html><style>body{margin:0;font:20px/20px 'Noto Sans'}\
+             div{width:150px}p{margin:0}</style><title></title>\
+             <div id=x contenteditable><p>one two</p><p>three four five six seven</p></div>\
+             <button>no</button><script>\
+             let told = '';\
+             const s = getSelection(), say = () => document.title =\
+               `${x.innerHTML.replaceAll('<p>', '/').replaceAll('</p>', '').replaceAll('\\u00a0', '_')\
+                 .replaceAll('&nbsp;', '_')} ${s}|${s.anchorOffset},${s.focusOffset} ${told}`;\
+             document.addEventListener('selectionchange', say); x.addEventListener('input', say);\
+             x.onfocus = () => { told += 'f'; say() }; x.onblur = () => { told += 'b'; say() };\
+             </script>",
+        )],
+        "/",
+    );
+    let mods = |ctrl: bool, shift: bool| Modifiers {
+        ctrl,
+        shift,
+        ..Modifiers::NONE
+    };
+    let press = |w: &mut Window, k: Key, m: Modifiers| {
+        w.s.handle(&mut Mock, Event::Key(KeyEvent::with(k, m)));
+        w.settle();
+        w.title()
+    };
+    let mut all = Vec::new();
+    let keys = |w: &mut Window, all: &mut Vec<String>, keys: &[(Key, bool, bool)]| {
+        for (key, ctrl, shift) in keys {
+            all.push(press(w, *key, mods(*ctrl, *shift)));
+        }
+    };
+    let plain = |k: Key| (k, false, false);
+    w.click(41, 10);
+    all.push(w.title());
+    w.write("X ");
+    all.push(w.title());
+    keys(
+        &mut w,
+        &mut all,
+        &[
+            plain(Key::Backspace),
+            plain(Key::Backspace),
+            // Down, and down the line that is broken in two.
+            plain(Key::Down),
+            plain(Key::Down),
+            plain(Key::Home),
+            plain(Key::Up),
+            // The space at the end of a line stays behind.
+            (Key::End, false, true),
+            plain(Key::Right),
+            (Key::Left, true, false),
+            (Key::Left, true, true),
+            // Two paragraphs are one, and two again.
+            plain(Key::Home),
+            plain(Key::Backspace),
+            (Key::Char('z'), true, false),
+            (Key::End, true, false),
+            plain(Key::Enter),
+        ],
+    );
+    w.write("8");
+    all.push(w.title());
+    // Twice is a word, and what is typed is there in its place.
+    w.click(60, 10);
+    w.click(60, 10);
+    all.push(w.title());
+    w.write("2");
+    all.push(w.title());
+    // Beside it nobody writes.
+    w.click(10, 115);
+    w.write("no");
+    all.push(w.title());
+    let want = [
+        "/one two/three four five six seven |4,4 f",
+        "/one X two/three four five six seven |6,6 f",
+        "/one Xtwo/three four five six seven |5,5 f",
+        "/one two/three four five six seven |4,4 f",
+        "/one two/three four five six seven |4,4 f",
+        "/one two/three four five six seven |21,21 f",
+        "/one two/three four five six seven |16,16 f",
+        "/one two/three four five six seven |0,0 f",
+        "/one two/three four five six seven three four five|0,15 f",
+        "/one two/three four five six seven |15,15 f",
+        "/one two/three four five six seven |11,11 f",
+        "/one two/three four five six seven four |11,6 f",
+        "/one two/three four five six seven |0,0 f",
+        "/one twothree four five six seven |7,7 f",
+        "/one two/three four five six seven |0,0 f",
+        "/one two/three four five six seven |25,25 f",
+        "/one two/three four five six seven/<br> |0,0 f",
+        "/one two/three four five six seven/8 |1,1 f",
+        "/one two/three four five six seven/8 two|4,7 f",
+        "/one 2/three four five six seven/8 |5,5 f",
+        "/one 2/three four five six seven/8 |5,5 fb",
+    ];
+    assert_eq!(all, want);
+}
+
+/// What a page puts off to its next frame is done before the next key, however fast they come.
+#[test]
+fn a_frame_comes_between_two_keys() {
+    let mut w = open(
+        &[(
+            "/",
+            "",
+            "<!doctype html><title></title><input id=i autofocus><script>\
+             let told = '';\
+             i.onkeydown = (e) => { told += e.key; document.title = told;\
+               requestAnimationFrame(() => document.title = told += '.') }</script>",
+        )],
+        "/",
+    );
+    w.settle();
+    for c in ['a', 'b', 'c'] {
+        let key = KeyEvent::with(Key::Char(c), Modifiers::NONE);
+        w.s.handle(&mut Mock, Event::Key(key));
+    }
+    w.settle();
+    assert_eq!(w.title(), "a.b.c.");
+}
+
+/// A menu that a script has show nothing shows nothing, until its options are others.
+#[test]
+fn a_menu_can_show_none_of_its_options() {
+    let mut w = open(
+        &[(
+            "/",
+            "",
+            "<!doctype html><title></title><form id=f><select id=s name=s><option>a<option>b\
+             </select></form><p id=p></p><script>\
+             const told = [], say = () => told.push(s.selectedIndex + '/' + s.value + '/' +\
+               s.selectedOptions.length + '/' + new URLSearchParams(new FormData(f)));\
+             onload = () => {\
+             say(); s.selectedIndex = -1; say(); p.textContent = 'x'; p.offsetTop; say();\
+             s.value = 'b'; say(); s.value = 'zz'; say(); s.add(new Option('c')); say();\
+             s.value = null; say(); f.reset(); say();\
+             document.title = told.join(' ') }</script>",
+        )],
+        "/",
+    );
+    w.settle();
+    assert_eq!(
+        w.title(),
+        "0/a/1/s=a -1//0/ -1//0/ 1/b/1/s=b -1//0/ 0/a/1/s=a -1//0/ 0/a/1/s=a"
+    );
+}
+
+/// A page moves the ends of what is chosen itself, by letters, words and lines as they are
+/// laid out: some editors delete that way.
+#[test]
+fn a_page_moves_what_is_chosen_by_letters_words_and_lines() {
+    let mut w = open(
+        &[(
+            "/",
+            "",
+            "<!doctype html><style>body{margin:0;font:20px/20px 'Noto Sans'}\
+             div{width:150px}p{margin:0}</style><title></title>\
+             <div id=x contenteditable><p>one two</p><p>three four five six seven</p></div>\
+             <p>out</p><script>\
+             const s = getSelection(), told = [], [a, b] = x.children;\
+             const go = (n, i, ...by) => { s.collapse(n.firstChild, i);\
+               for (const m of by) s.modify(...m.split(' '));\
+               told.push(`${s}|${s.focusOffset}`) };\
+             onload = () => {\
+             go(a, 3, 'extend backward character', 'extend left character');\
+             go(a, 0, 'extend forward word');\
+             go(b, 0, 'extend backward character');\
+             go(a, 2, 'move forward line', 'extend forward lineboundary');\
+             go(b, 8, 'extend backward lineboundary');\
+             go(b, 0, 'move forward line', 'move backward character', 'extend forward word');\
+             go(b, 2, 'extend forward documentboundary');\
+             go(a, 1, 'extend sideways character', 'grow forward character', 'extend forward mile');\
+             document.title = told.join(' ') }</script>",
+        )],
+        "/",
+    );
+    w.settle();
+    assert_eq!(
+        w.title(),
+        "ne|1 one|3 |7 ee four five|15 three fo|0 six|19 ree four five six seven|25 |1"
+    );
+}
+
+#[test]
+fn an_empty_text_has_a_line_and_the_page_hears_before_a_field_changes() {
+    let mut w = open(
+        &[(
+            "/",
+            "",
+            "<!doctype html><style>body{margin:0;font:20px/20px 'Noto Sans'}\
+             div{width:240px}input{display:block;height:30px;width:200px}\
+             #x:empty::before{content:'Say something'}</style><title></title>\
+             <div id=y contenteditable></div><div id=x contenteditable></div><input id=f><script>\
+             document.title = `${y.offsetHeight} ${x.offsetHeight}`;\
+             let said = [];\
+             for (const kind of ['beforeinput', 'input']) document.addEventListener(kind, e => {\
+               said.push(`${kind[0]}:${e.target.id}:${e.inputType}:${e.data}`);\
+               if (e.data == '7') e.preventDefault();\
+               document.title = `${said.join(' ')} ${y.innerHTML},${x.innerHTML},${f.value}` })\
+             </script>",
+        )],
+        "/",
+    );
+    assert_eq!(w.title(), "20 20");
+    w.click(5, 10);
+    w.write("a");
+    assert_eq!(w.title(), "b:y:insertText:a i:y:insertText:a a,,");
+    w.click(5, 30);
+    w.write("b");
+    w.click(5, 55);
+    w.write("67");
+    w.key(Key::Backspace);
+    assert_eq!(
+        w.title(),
+        "b:y:insertText:a i:y:insertText:a b:x:insertText:b i:x:insertText:b \
+         b:f:insertText:6 i:f:insertText:6 b:f:insertText:7 \
+         b:f:deleteContentBackward:null i:f:deleteContentBackward:null a,b,"
+    );
 }

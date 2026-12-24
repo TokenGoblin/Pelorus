@@ -31,6 +31,7 @@ mod sheets;
 mod tell;
 mod ua;
 pub mod view;
+mod write;
 
 const _: () = assert!(px_websec::parcel::MOST_BYTES <= px_ipc::page::MAX_BODY_BYTES);
 const _: () = assert!(px_websec::shelf::MAX_RECORD_BYTES + 32 <= px_ipc::page::MAX_BODY_BYTES);

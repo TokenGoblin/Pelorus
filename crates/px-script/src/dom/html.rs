@@ -727,6 +727,14 @@ pub(crate) fn tell_focus(
     old: Option<NodeId>,
     new: Option<NodeId>,
 ) -> JsResult<()> {
+    // A text that is edited in place has a caret as soon as it has the keyboard.
+    if let Some(new) = new {
+        let mut p = page.borrow_mut();
+        let edited = px_dom::is_editing_host(&p.arena.borrow(), new);
+        if edited {
+            let _ = p.caret_into(new);
+        }
+    }
     let related = |n: Option<NodeId>| n.map_or(events::Member::Nothing, events::Member::Node);
     for (at, other, names) in [
         (old, new, ["blur", "focusout"]),
@@ -1012,18 +1020,7 @@ impl host::HTMLElementHost for Page {
 
     fn is_content_editable(&mut self, this: H<HTMLElement>) -> R<bool> {
         let id = self.node(this)?;
-        let around: Vec<NodeId> = {
-            let arena = self.arena.borrow();
-            std::iter::once(id).chain(arena.ancestors(id)).collect()
-        };
-        for id in around {
-            match self.attribute_of(id, "contenteditable").as_deref() {
-                Some("false") => return Ok(false),
-                Some("" | "true" | "plaintext-only") => return Ok(true),
-                _ => {}
-            }
-        }
-        Ok(false)
+        Ok(px_dom::editing_host_of(&self.arena.borrow(), id).is_some())
     }
 
     fn outer_text(&mut self, this: H<HTMLElement>) -> R<String> {

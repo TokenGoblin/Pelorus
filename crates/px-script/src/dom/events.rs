@@ -527,7 +527,7 @@ pub(crate) fn fire(
     }
     let event = make(page, fired);
     let done = dispatch(ctx, page, at, event, from_script);
-    if fired.interface == "ClipboardEvent" {
+    if matches!(fired.interface, "ClipboardEvent" | "InputEvent") {
         page.borrow_mut().put_away(event);
     }
     done

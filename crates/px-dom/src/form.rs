@@ -22,7 +22,7 @@ use std::sync::Arc;
 
 use crate::fold::Folds;
 use crate::when;
-use crate::{Arena, Node, NodeId};
+use crate::{Arena, Node, NodeId, is_editing_host};
 
 /// The most characters kept of one field's text.
 pub const MAX_TEXT: usize = 1 << 20;
@@ -1018,6 +1018,9 @@ impl Forms {
                 ids.entry((tree_of(id), i.to_string())).or_insert(id);
             }
             let tab_index = attr(node, "tabindex").and_then(|t| t.trim().parse::<i32>().ok());
+            // What is edited in place has the keyboard as a whole.
+            let edited = || attr(node, "contenteditable").is_some() && is_editing_host(arena, id);
+            let tab_index = tab_index.or_else(|| edited().then_some(0));
             let kind = kind_of(node);
             here.inert |= attr(node, "inert").is_some();
             let had = stops.len();
@@ -1209,7 +1212,16 @@ impl Forms {
             }
         }
         for c in &mut self.controls {
-            settle(c.kind, &mut c.choices);
+            // A script can have a menu show none of its options (`selectedIndex = -1`), and
+            // that stays so until there are others.
+            let none = old.get(c.node).is_some_and(|was| {
+                was.given
+                    && was.choices.len() == c.choices.len()
+                    && !was.choices.iter().any(|o| o.selected)
+            });
+            if !none {
+                settle(c.kind, &mut c.choices);
+            }
         }
         // A radio button that is on because its markup says so gave way to one that the
         // reader turned on, unless it is new.

@@ -273,6 +273,13 @@ impl Live {
         self.filling.as_mut()
     }
 
+    /// The element that the whole page is in.
+    pub fn root(&self) -> Option<NodeId> {
+        let arena = self.doc.as_ref()?.arena.borrow();
+        let mut top = arena.children(arena.document())?.into_iter();
+        top.find(|n| arena.get(*n).is_some_and(px_dom::Node::is_element))
+    }
+
     /// Run `f` on the selectors of the page, with the state its controls are in.
     pub fn select<R>(
         &mut self,

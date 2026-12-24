@@ -91,6 +91,21 @@ impl Selection {
         *self = Selection::default();
     }
 
+    /// From where to where it goes: the second is where the pointer is.
+    #[must_use]
+    pub fn ends(&self, text: &PageText) -> (usize, usize) {
+        let whole = match self.by {
+            Some(By::Word) => text.word_at(self.to),
+            Some(By::Paragraph) => text.paragraph_at(self.to),
+            _ => self.to..self.to,
+        };
+        if self.to < self.from.start {
+            (self.from.end, whole.start)
+        } else {
+            (self.from.start, whole.end.max(self.from.end.min(self.to)))
+        }
+    }
+
     /// What is selected, if anything is.
     #[must_use]
     pub fn range(&self, text: &PageText) -> Option<Range<usize>> {
@@ -180,15 +195,32 @@ impl Finding {
 pub struct Marks<'a> {
     pub chosen: Option<(usize, usize)>,
     pub finding: Option<&'a Finding>,
+    /// The byte that the caret is before, in a text that is edited in place, and its color.
+    pub caret: Option<(usize, Color)>,
 }
 
 impl Marks<'_> {
     /// Draw what is marked of one line, which has been moved by `d`.
     pub fn draw(&self, list: &mut DisplayList, text: &PageText, line: FragmentId, d: (Au, Au)) {
-        if self.chosen.is_none() && self.finding.is_none_or(|f| f.found.is_empty()) {
+        if self.chosen.is_none()
+            && self.caret.is_none()
+            && self.finding.is_none_or(|f| f.found.is_empty())
+        {
             return;
         }
         for piece in text.on_line(line) {
+            if let Some((at, color)) = self.caret
+                && let Some(x) = piece.caret(at)
+                && !text.is_wrapped(piece, at)
+            {
+                let rect = Rect {
+                    x: x + d.0,
+                    y: piece.y + d.1,
+                    width: px(1),
+                    height: piece.height,
+                };
+                list.push(Item::FillRect { rect, color });
+            }
             let mut mark = |range: &Range<usize>, color: Color, radius: i32| {
                 for (x0, x1) in piece.boxes(range) {
                     let r = px(radius).min((x1 - x0) / 2);

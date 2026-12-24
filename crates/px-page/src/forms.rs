@@ -94,7 +94,9 @@ impl At<'_> {
     }
 
     fn node(&self, point: (i32, i32)) -> Option<NodeId> {
-        self.laid.node_at(point, self.scroll, self.view)
+        // What a style puts there (`::before`) is of the element that it puts it in.
+        let node = self.laid.node_at(point, self.scroll, self.view)?;
+        self.laid.live(node)
     }
 
     fn area(&self) -> Rect {

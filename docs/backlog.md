@@ -2051,7 +2051,7 @@ ones that sites miss most first:
   are done to all of it. A page with `:has()` in its rules, with shadow trees or with container
   queries is styled from nothing. The scene is always made from nothing.
 - **There is no switch for scripts,** for one site or for all.
-- `setTimeout` with text and `beforeinput` do nothing or are not there.
+- `setTimeout` with text does nothing.
 - While a page waits for the reader (`alert`, ADR 083) its other tabs of the same process wait
   too, as the standard has it. A page that is left is not asked whether it minds
   (`beforeunload`).
@@ -2168,3 +2168,19 @@ ones that sites miss most first:
   bindings of small environments without a list of their own, frames that borrow what they
   copy now, and in the end code that is made for the machine, which is another engine.
 - **Why deferred:** each of the first three is a few percent.
+
+## What texts edited in place do not do yet
+
+- **Found in:** `px_script::dom::write` and `px_page::write` (ADR 089)
+- **Belongs to:** phase 9b (what is typed) and daily driver, step 15
+- **What:**
+  - What an input method is composing is not shown in the text. It arrives when it is done, and
+    the page hears no composition events.
+  - Copying takes plain text and pasting puts in plain text. Formatting is lost both ways.
+  - `execCommand` says no to lists, links, colors, sizes and alignment, and `designMode` does
+    nothing.
+  - What the reader chooses outside a text that is edited is not told to the page
+    (`selectionchange`, `getSelection`).
+  - `Range.getClientRects` goes by whole elements and not by the letters in it.
+- **Why deferred:** the first needs input methods on Linux, which have a decision of their own
+  to come (ADR 044). The editors that were tried do the rest themselves.

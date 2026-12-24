@@ -16,7 +16,7 @@ use px_ipc::page::PageId;
 use px_layout::geom::{LogicalSize, px};
 use px_script::{
     Boxed, Heartbeat, Held, Holds, Host, HostOptions, Limits, Outside, PageOptions, Sight, Stand,
-    Wants, Within,
+    Stride, Wants, Within,
 };
 use px_websec::csp::RequestKind;
 use px_websec::names::{LANGUAGE, USER_AGENT};
@@ -355,7 +355,8 @@ impl Live {
     fn can_focus(&mut self, node: NodeId) -> bool {
         let marked = self.doc.as_ref().is_some_and(|d| {
             let arena = d.arena.borrow();
-            arena.attribute(node, "tabindex").is_some() && {
+            let asks = arena.attribute(node, "tabindex").is_some();
+            (asks || px_dom::is_editing_host(&arena, node)) && {
                 let disabled = arena.attribute(node, "disabled").is_some();
                 let mut around = std::iter::once(node).chain(arena.on_the_way(node));
                 let is_inert = |n: NodeId| arena.attribute(n, "inert").is_some();
@@ -371,6 +372,25 @@ impl Outside for Around {
         self.page(None, |p| {
             let most = if first { 1 } else { usize::MAX };
             p.select(|s, arena, states, quirks| s.all(arena, root, selector, most, states, quirks))?
+        })
+    }
+
+    fn beyond(
+        &mut self,
+        within: Option<NodeId>,
+        (node, offset): (NodeId, usize),
+        by: Stride,
+        back: bool,
+    ) -> Option<(NodeId, usize)> {
+        self.page(None, |p| {
+            p.lay_out();
+            let top = p.root();
+            let laid = p.laid.as_ref()?;
+            let within = within.or(top)?;
+            let all = laid.text_of(within)?;
+            let from = laid.text_place(node, offset)?;
+            let to = crate::write::stride(laid.text(), &all, from, by, back)?;
+            laid.document_place(to, within)
         })
     }
 

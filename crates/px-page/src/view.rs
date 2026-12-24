@@ -19,7 +19,7 @@ use px_ipc::page::{
 };
 use px_layout::scroll::Positions;
 use px_paint::scene::Bar;
-use px_script::{Fired, Member, Target};
+use px_script::{Fired, Member, Target, Writing};
 use px_ui::input::{Key, KeyEvent, Modifiers, PrimaryModifier};
 
 use crate::acts::Acts;
@@ -31,6 +31,7 @@ use crate::load::{Around, Load};
 use crate::marks::{Finding, Marks, Selection};
 use crate::page::{How, Laid, Link, Resources, common_target, px_of};
 use crate::run::{Means, Scripts};
+use crate::write::{Caret, writing_of};
 
 /// Pixels per arrow-key press.
 pub const KEY_STEP: i32 = 40;
@@ -112,10 +113,10 @@ pub struct View {
     pub(crate) live: Live,
     pub(crate) scripts: Option<Scripts>,
     means: Means,
-    primary: PrimaryModifier,
+    pub(crate) primary: PrimaryModifier,
     /// Files that the reader is picking for it.
     pub(crate) coming: Option<crate::files::Coming>,
-    selection: Selection,
+    pub(crate) selection: Selection,
     finding: Option<Finding>,
     /// How often it had been laid out when that was last seen to.
     times: u64,
@@ -128,6 +129,8 @@ pub struct View {
     cursor: Cursor,
     drag: Option<Drag>,
     growing: Option<Growing>,
+    /// In a text that is edited in place.
+    pub(crate) caret: Caret,
     selecting: Option<Selecting>,
     last_press: Option<Press>,
     /// When it may be drawn again without having been asked to.
@@ -219,6 +222,7 @@ impl View {
             cursor: Cursor::Default,
             drag: None,
             growing: None,
+            caret: Caret::default(),
             selecting: None,
             last_press: None,
             next: Instant::now(),
@@ -301,7 +305,7 @@ impl View {
     #[must_use]
     pub fn selected_text(&self) -> Option<String> {
         let text = self.live.laid.as_ref()?.text();
-        Some(text.copied(self.selection.range(text)?))
+        Some(text.copied(self.chosen_range()?))
     }
 
     // -- arriving -----------------------------------------------------------------
@@ -500,6 +504,20 @@ impl View {
         let out = scripts.with(&mut self.live, f);
         self.obey();
         Some(out)
+    }
+
+    /// What the page put off to its next frame (`requestAnimationFrame`) is done before the
+    /// reader's next key, also when that comes while the last is still being drawn. Pages take
+    /// it for granted: editors draw what was typed in a frame, and read the text again at the
+    /// next key.
+    fn frame_first(&mut self) {
+        let waits = self
+            .scripts
+            .as_ref()
+            .is_some_and(|s| s.host().wants_frame());
+        if waits && self.live.look.is_some() && !self.asleep {
+            self.with_scripts(px_script::Host::frame);
+        }
     }
 
     /// Run what is due of the page's scripts, for a while.
@@ -821,7 +839,12 @@ impl View {
         }
     }
 
-    fn copy(&mut self, text: String) {
+    /// Ask for what is on the clipboard.
+    pub(crate) fn ask_paste(&mut self) {
+        self.out.push(FromPage::Paste { page: self.id });
+    }
+
+    pub(crate) fn copy(&mut self, text: String) {
         self.out.push(FromPage::Copy {
             page: self.id,
             text: LongText::truncated(text),
@@ -831,6 +854,9 @@ impl View {
     // -- input --------------------------------------------------------------------
 
     pub(crate) fn input(&mut self, input: Input) {
+        if matches!(input, Input::Key(..) | Input::Pointer(Pointer::Down, ..)) {
+            self.frame_first();
+        }
         self.ensure_layout();
         if self.acts.keeps(&input) {
             // A script answered for the key that this text comes from.
@@ -846,9 +872,8 @@ impl View {
                 self.tell_key("keyup", key, mods);
             }
             Input::Paste(t) if !self.tell_paste(t.as_str()) => {}
-            Input::Text(t) | Input::Paste(t) => {
-                self.fill_in(|f, at| f.insert(t.as_str(), at));
-            }
+            Input::Text(t) => self.type_in(Writing::Text(t.into_string())),
+            Input::Paste(t) => self.type_in(Writing::Paste(t.into_string())),
             Input::Compose(t) => {
                 self.fill_in(|f, at| f.compose(t.map(|t| t.into_string()), at));
             }
@@ -903,7 +928,18 @@ impl View {
                 return;
             }
         }
-        if self.fill_in(|f, at| f.key(k, primary, at)) || self.reading_key(k) {
+        if self.write_key(k) {
+            return;
+        }
+        let writes = self.is_typing().then(|| writing_of(k, primary)).flatten();
+        if let Some(w) = writes
+            && !self.may_type(&w)
+        {
+            return;
+        }
+        let done = self.fill_in(|f, at| f.key(k, primary, at));
+        self.acts.typed = None;
+        if done || self.reading_key(k) {
             return;
         }
         if k.mods.ctrl || k.mods.alt || k.mods.meta {
@@ -937,6 +973,7 @@ impl View {
                 self.copy(text);
             }
             Key::Char('a') if cmd => {
+                self.selection.clear();
                 if let Some(laid) = &self.live.laid {
                     self.selection.all(laid.text());
                     self.live.dirty = true;
@@ -1129,6 +1166,9 @@ impl View {
             last: point,
             on: now,
         });
+        if self.press_in_edited(point, times, extend) {
+            return;
+        }
         if let Some(at) = self.text_at(point)
             && let Some(laid) = &self.live.laid
         {
@@ -1166,6 +1206,9 @@ impl View {
     }
 
     fn select_to(&mut self, point: P) {
+        if self.drag_in_edited(point) {
+            return;
+        }
         if let Some(at) = self.text_at(point) {
             self.selection.drag(at);
             self.live.dirty = true;
@@ -1354,8 +1397,9 @@ impl View {
             return;
         };
         let marks = Marks {
-            chosen: self.selection.range(laid.text()).map(|r| (r.start, r.end)),
+            chosen: self.chosen_range().map(|r| (r.start, r.end)),
             finding: self.finding.as_ref(),
+            caret: self.caret_shown().filter(|_| look.active),
         };
         let (w, h) = (u32::from(look.size.0.max(1)), u32::from(look.size.1.max(1)));
         let how = How {
@@ -1370,7 +1414,8 @@ impl View {
         self.means.ahead.go_on(self.id, on, &mut at);
         let drawn = laid.render_with(&at, (w, h), filling, how, marks);
         let Ok((canvas, frames)) = drawn else { return };
-        let (marks_chosen, filling_hangs) = (marks.chosen, filling.has_something_over());
+        let (marks_chosen, marks_caret) = (marks.chosen, marks.caret);
+        let filling_hangs = filling.has_something_over();
         let framed = frames.iter().any(|f| !f.shown.seen.is_empty());
         self.place_frames(frames, self.live.view());
         self.fetch_what_is_near();
@@ -1387,6 +1432,7 @@ impl View {
                     at: self.live.scroll.clone(),
                     look,
                     chosen: marks_chosen,
+                    caret: marks_caret,
                 })
             })
             .flatten();
@@ -1431,13 +1477,13 @@ impl View {
             let caret = f.is_typing().then(|| f.caret_rect(at)).flatten()?;
             Some((px_of(caret.x), px_of(caret.y), px_of(caret.height)))
         });
-        let caret = caret.flatten();
+        let caret = caret.flatten().or_else(|| self.caret_on_screen());
         if caret != self.told.typing {
             self.told.typing = caret;
             self.out.push(FromPage::Typing { page, caret });
         }
         let text = self.live.laid.as_ref().map(|l| l.text());
-        let range = text.and_then(|t| self.selection.range(t));
+        let range = self.chosen_range();
         let short = range.clone().filter(|r| r.len() <= MAX_FIND_BYTES);
         let short = short.and_then(|r| Some(text?.copied(r)));
         let short = short.and_then(|t| ShortText::new(t).ok());

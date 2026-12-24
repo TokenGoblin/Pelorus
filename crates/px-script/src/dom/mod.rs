@@ -77,6 +77,7 @@ mod validity;
 mod walk;
 mod window;
 pub(crate) mod worker;
+mod write;
 mod xhr;
 mod xpath;
 
@@ -115,6 +116,7 @@ pub use sheets::{Edit, SheetOf, SheetText};
 pub use socket::Word;
 pub use storage::Stores;
 pub use worker::{Began, Worked};
+pub use write::{Deleted, Look, Stride, Writing};
 
 /// What a member answers.
 pub(crate) type R<T> = rt::HostResult<T>;
@@ -444,6 +446,16 @@ pub trait Outside: Easel {
     /// The elements in `root` a selector matches, in order; the first only where one is
     /// enough. `None` when it is no selector.
     fn select(&mut self, root: NodeId, selector: &str, first: bool) -> Option<Vec<NodeId>>;
+    /// Where a caret at a place goes by a step, in an element or in all of the page.
+    fn beyond(
+        &mut self,
+        _within: Option<NodeId>,
+        _from: (NodeId, usize),
+        _by: Stride,
+        _back: bool,
+    ) -> Option<(NodeId, usize)> {
+        None
+    }
     /// Whether it matches this element.
     fn matches(&mut self, node: NodeId, selector: &str) -> Option<bool>;
     /// The document has changed since it was last asked.
@@ -819,6 +831,8 @@ pub(crate) struct Page {
     pub targets: HashMap<(NodeId, &'static str), NodeId>,
     /// What script has selected of the text, and what it reads of it.
     pub selected: Option<selection::Selected>,
+    /// What the reader did to the texts that are edited in place.
+    pub edits: write::Edits,
     /// What has the pointer to itself.
     pub capture: capture::Capture,
     /// The event that is being told of now, for `window.event`.
@@ -900,6 +914,7 @@ impl Page {
             arena: o.arena,
             outside: o.outside,
             things: Things::default(),
+            edits: write::Edits::default(),
             capture: capture::Capture::default(),
             events: events::Listening::default(),
             version: 0,

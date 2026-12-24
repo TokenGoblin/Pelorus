@@ -28,6 +28,7 @@
 //! `Vec<Node>` or a `Box<Node>`.
 
 mod arena;
+mod editable;
 pub mod encoding;
 pub mod fold;
 pub mod form;
@@ -50,6 +51,7 @@ mod write;
 pub mod xpath;
 
 pub use arena::{Arena, MAX_DEPTH, TreeError};
+pub use editable::{EditingHost, editing_host_of, is_editing_host, is_kept_whole};
 pub use handle::{NodeId, OpaqueNodeId};
 pub use html5ever::{Attribute, QualName, tendril::StrTendril};
 pub use iter::{Ancestors, Children, Descendants};

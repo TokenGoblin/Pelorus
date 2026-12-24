@@ -1356,6 +1356,7 @@ impl Glance {
         let marks = Marks {
             chosen: self.chosen,
             finding: None,
+            caret: self.caret,
         };
         let mut framed = false;
         let list = self.drawn.scene.draw(
@@ -1397,6 +1398,121 @@ impl Laid {
     #[must_use]
     pub fn text(&self) -> &PageText {
         &self.drawn().text
+    }
+
+    /// The children of an element that are in the document too, and where each is among
+    /// those that are laid out.
+    fn own_children(&self, node: px_dom::NodeId) -> Vec<usize> {
+        let kids = self.kept.arena.children(node).unwrap_or_default();
+        let own = kids.iter().enumerate();
+        own.filter(|(_, k)| !self.made.contains(k))
+            .map(|(i, _)| i)
+            .collect()
+    }
+
+    /// The byte of the page's text that a place in the document is at.
+    pub(crate) fn text_place(&self, node: px_dom::NodeId, offset: usize) -> Option<usize> {
+        let arena = &self.kept.arena;
+        let offset = if arena.get(node)?.text().is_some() {
+            offset
+        } else {
+            let own = self.own_children(node);
+            let after = || own.last().map_or(0, |i| i + 1);
+            own.get(offset).copied().unwrap_or_else(after)
+        };
+        self.text().at_node(arena, node, offset)
+    }
+
+    /// The place in the document that a byte of the page's text is at, if that is in this
+    /// element.
+    pub(crate) fn document_place(
+        &self,
+        at: usize,
+        within: px_dom::NodeId,
+    ) -> Option<(px_dom::NodeId, usize)> {
+        let arena = &self.kept.arena;
+        let (node, offset) = self.text().node_at(arena, at)?;
+        if !std::iter::once(node)
+            .chain(arena.ancestors(node))
+            .any(|n| n == within)
+        {
+            return None;
+        }
+        if let Some(live) = self.live(node).filter(|l| *l != node) {
+            return Some((live, 0));
+        }
+        if arena.get(node)?.text().is_some() {
+            return Some((node, offset));
+        }
+        let own = self.own_children(node);
+        Some((node, own.iter().filter(|i| **i < offset).count()))
+    }
+
+    /// Whether an element shows white space as it is.
+    pub(crate) fn keeps_white_space(&self, node: px_dom::NodeId) -> bool {
+        let Kept { arena, root, .. } = &self.kept;
+        let how = self
+            .engine
+            .style
+            .computed(arena, root, node, "white-space-collapse");
+        matches!(how.as_str(), "preserve" | "break-spaces")
+    }
+
+    pub(crate) fn caret_color(&self, node: px_dom::NodeId) -> Option<[u8; 4]> {
+        let Kept { arena, root, .. } = &self.kept;
+        let style = px_css::view::with_dom(arena, root, |dom| {
+            px_css::controls::control_style(dom, node, Au(0))
+        });
+        Some(style??.caret)
+    }
+
+    /// The part of the page's text that is in an element.
+    pub(crate) fn text_of(&self, node: px_dom::NodeId) -> Option<Range<usize>> {
+        self.text().span_of(&self.kept.arena, node)
+    }
+
+    /// The byte nearest to a point of the page's text in an element.
+    pub(crate) fn text_near(
+        &self,
+        point: (i32, i32),
+        within: &Range<usize>,
+        at: &Positions,
+        view: (i32, i32),
+    ) -> Option<usize> {
+        let offsets = self.moves().offsets(at, view_size(view.0, view.1));
+        let moved = |s: SpaceId| offsets.get(s.index()).copied().unwrap_or_default();
+        let among = |p: &Piece| p.range.start >= within.start && p.range.end <= within.end;
+        self.text()
+            .nearest((px(point.0), px(point.1)), &moved, &among)
+    }
+
+    /// Where the caret is on the screen when it is at a byte.
+    pub(crate) fn caret_at(&self, byte: usize, at: &Positions, view: (i32, i32)) -> Option<Rect> {
+        let offsets = self.moves().offsets(at, view_size(view.0, view.1));
+        let mut on = self.text().pieces().iter().rev();
+        let (p, x) = on.find_map(|p| Some((p, p.caret(byte)?)))?;
+        let d = offsets.get(p.space.index()).copied().unwrap_or_default();
+        Some(Rect {
+            x: x + d.0,
+            y: p.y + d.1,
+            width: px(1),
+            height: p.height,
+        })
+    }
+
+    /// Scroll so that the caret at a byte is seen.
+    pub(crate) fn reveal_caret(&self, byte: usize, at: &mut Positions, view: (i32, i32)) {
+        let mut on = self.text().pieces().iter().rev();
+        let Some((p, x)) = on.find_map(|p| Some((p, p.caret(byte)?))) else {
+            return;
+        };
+        let rect = Rect {
+            x,
+            y: p.y,
+            width: px(1),
+            height: p.height,
+        };
+        self.reveal_rect(rect, p.space, ([4; 4], [Stand::Nearest; 2]), at, view);
     }
 
     /// What scrolls with what.

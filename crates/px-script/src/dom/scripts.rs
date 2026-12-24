@@ -6,13 +6,16 @@ use std::rc::Rc;
 
 use boa_engine::{Context, JsResult, JsValue, Script, Source};
 use px_dom::form::Sent;
-use px_dom::{Arena, NodeId};
+use px_dom::{Arena, BoundaryPoint, NodeId};
 use px_websec::storage::{Change, Store};
 
 use super::events::{self, Fired, Member};
 use super::host::{self, EventTarget, rt};
 use super::things::Thing;
-use super::{Ask, Key, Kind, Page, PageOptions, Whom, boa, form_data, html, key, modules, over};
+use super::{
+    Ask, Key, Kind, Page, PageOptions, Whom, boa, form_data, html, key, modules, over, write,
+    write::Writing,
+};
 use crate::{Host, HostError, Outcome};
 
 /// What a `<script>` holds (HTML, "prepare the script element").
@@ -401,6 +404,35 @@ impl Host {
             self.fire(at, &event);
         }
         page.borrow().capture.has()
+    }
+
+    /// The reader edits what is in this element. `keeps` says whether white space is shown
+    /// there as it is. Returns whether the document was changed.
+    pub fn write(&mut self, to: NodeId, what: &Writing, keeps: bool) -> bool {
+        self.task(false, |ctx, page| write::write(ctx, page, to, what, keeps))
+    }
+
+    /// Tell a field of what is about to be typed in it or taken away. Returns whether the
+    /// page leaves it to the browser.
+    pub fn before_input(&mut self, field: NodeId, what: &Writing) -> bool {
+        self.fire(Target::Node(field), &what.event("beforeinput"))
+    }
+
+    /// The reader selects from one place to another: nodes, and bytes or children in them.
+    pub fn choose(&mut self, from: (NodeId, usize), to: (NodeId, usize)) {
+        let at = |(node, offset)| BoundaryPoint::new(node, offset);
+        self.task((), |_, page| {
+            let _ = page.borrow_mut().select_from(at(from), at(to));
+            Ok(())
+        });
+    }
+
+    /// What is selected, from where to where.
+    #[must_use]
+    pub fn chosen(&self) -> Option<[(NodeId, usize); 2]> {
+        let page = self.page()?;
+        let (from, to) = page.borrow().anchor_and_focus()?;
+        Some([from, to].map(|p| (p.node(), p.offset())))
     }
 
     /// The reader pressed Escape. Returns whether that was for a dialog or a popover.

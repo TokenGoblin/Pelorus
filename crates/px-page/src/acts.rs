@@ -15,7 +15,7 @@ use px_ipc::page::{
     Store, UrlText, Whom,
 };
 use px_layout::scroll::Positions;
-use px_script::{Ask, Fired, Member, Target};
+use px_script::{Ask, Fired, Member, Target, Writing};
 use px_ui::input::Modifiers;
 use px_websec::reference::percent_decode;
 use px_websec::storage;
@@ -44,6 +44,8 @@ pub(crate) struct Acts {
     quiet: bool,
     /// The page took the press as the pointer's, and is told of no mouse until it is over.
     muted: bool,
+    /// What the reader is typing into a field, for the page to be told how it came to be.
+    pub typed: Option<Writing>,
     /// The element that has the pointer to itself, and the one that had it when the button
     /// was let go, for the click.
     caught: Option<NodeId>,
@@ -607,7 +609,13 @@ impl View {
         }
         for n in news.unwrap_or_default() {
             let (node, event) = match n {
-                News::Input(n) => (n, told("InputEvent", "input")),
+                News::Input(n) => {
+                    let e = told("InputEvent", "input");
+                    (
+                        n,
+                        self.acts.typed.as_ref().map_or(e.clone(), |w| w.told(&e)),
+                    )
+                }
                 News::Change(n) => (n, told("Event", "change")),
             };
             self.with_scripts(|h| h.fire(Target::Node(node), &event));
@@ -737,7 +745,7 @@ impl View {
         let held = self.acts.down.is_some();
         if now.is_none() && held && kind != Pointer::Leave {
             // What is pressed in the page is moved and let go in it, wherever that is.
-            now = self.root();
+            now = self.live.root();
         }
         match kind {
             Pointer::Leave => {}
@@ -822,13 +830,6 @@ impl View {
     fn is_in_page(&self, node: NodeId) -> bool {
         let doc = self.live.doc.as_ref();
         doc.is_some_and(|d| d.arena.borrow().contains(node))
-    }
-
-    /// The element that the whole page is in.
-    fn root(&self) -> Option<NodeId> {
-        let arena = self.live.doc.as_ref()?.arena.borrow();
-        let mut top = arena.children(arena.document())?.into_iter();
-        top.find(|n| arena.get(*n).is_some_and(Node::is_element))
     }
 
     /// The pointer is over another element, or none.
@@ -981,7 +982,8 @@ impl View {
             self.fill_in(|f, at| f.press(point, Modifiers::NONE, at));
             self.fill_in(|f, at| f.release(point, at));
         }
-        let field = field.flatten().is_some();
+        let edited = self.is_in_edited(point);
+        let field = field.flatten().is_some() || edited;
         if !field && self.fill(|f, _| f.field().is_some()) == Some(true) {
             // What the menu does with text is then for the page.
             self.fill_in(|f, _| {
@@ -1001,14 +1003,14 @@ impl View {
         Beneath {
             link: link.and_then(address),
             picture: picture.and_then(address),
-            chosen: if field {
+            chosen: if field && !edited {
                 chosen_in_field == Some(true)
             } else {
                 self.selected_text().is_some()
             },
             field: field
                 .then(|| self.fill(|f, _| f.is_typing()))
-                .map(|w| w == Some(true)),
+                .map(|w| w == Some(true) || edited),
         }
     }
 
