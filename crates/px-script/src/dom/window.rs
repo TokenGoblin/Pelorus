@@ -10,7 +10,7 @@ use px_websec::storage::Store;
 
 use super::host::{self, Location, Navigator, Window, WindowOrFramedWindow, rt};
 use super::things::Thing;
-use super::{Ask, H, Kind, Page, R, boa, dom, from_key, key, on};
+use super::{Ask, H, Kind, Page, R, Wants, boa, dom, from_key, key, on};
 
 impl Page {
     /// Go to an address (HTML, "location-object navigate").
@@ -400,22 +400,23 @@ impl host::WindowHost for Page {
         Ok(())
     }
 
-    // Nothing is shown for these yet, and the standard lets a browser answer for a person
-    // who was not asked: with no, and with nothing.
+    // The page waits for these, and with it all pages of its process.
     fn alert(&mut self, _: H<Window>) -> R<()> {
+        self.outside.ask_reader(Wants::Nothing, "", "");
         Ok(())
     }
 
-    fn alert_1(&mut self, _: H<Window>, _: String) -> R<()> {
+    fn alert_1(&mut self, _: H<Window>, text: String) -> R<()> {
+        self.outside.ask_reader(Wants::Nothing, &text, "");
         Ok(())
     }
 
-    fn confirm(&mut self, _: H<Window>, _: String) -> R<bool> {
-        Ok(false)
+    fn confirm(&mut self, _: H<Window>, text: String) -> R<bool> {
+        Ok(self.outside.ask_reader(Wants::Word, &text, "").is_some())
     }
 
-    fn prompt(&mut self, _: H<Window>, _: String, _: String) -> R<Option<String>> {
-        Ok(None)
+    fn prompt(&mut self, _: H<Window>, text: String, given: String) -> R<Option<String>> {
+        Ok(self.outside.ask_reader(Wants::Text, &text, &given))
     }
 
     fn match_media(&mut self, _: H<Window>, query: String) -> R<H<host::MediaQueryList>> {

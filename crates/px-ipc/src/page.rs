@@ -179,6 +179,22 @@ pub enum Keep {
     /// Nothing at all.
     Clear,
 }
+/// How long what a page says to the reader may be, and the answer.
+pub const MAX_WORD_BYTES: usize = 8 << 10;
+/// What a page says to the reader in a panel of the window, or the answer.
+pub type WordText = BoundedStr<MAX_WORD_BYTES>;
+
+/// What a page wants of the reader before it goes on.
+#[derive(Serialize, Deserialize, Copy, Clone, Debug, PartialEq, Eq)]
+pub enum Wants {
+    /// That they have seen it (`alert`).
+    Nothing,
+    /// A yes or a no (`confirm`).
+    Word,
+    /// Some text (`prompt`).
+    Text,
+}
+
 /// What is looked for, or selected.
 pub type ShortText = BoundedStr<MAX_FIND_BYTES>;
 
@@ -718,6 +734,16 @@ pub enum ToPage {
         page: PageId,
         /// Leave the place that was shown selected.
         select: bool,
+    },
+    /// The answer to [`FromPage::Asks`], ahead of its turn: the process waits for it and
+    /// does nothing else.
+    Answers {
+        /// The page.
+        page: PageId,
+        /// The number of the question.
+        number: u32,
+        /// What the reader wrote, or nothing much with a yes. `None` is a no.
+        answer: Option<WordText>,
     },
     /// The page is not coming back.
     Close {
@@ -1286,6 +1312,19 @@ pub enum FromPage {
         /// What.
         data: Raw<MAX_BODY_BYTES>,
     },
+    /// Say this to the reader. The process waits for [`ToPage::Answers`].
+    Asks {
+        /// The page.
+        page: PageId,
+        /// Which question of the process this is.
+        number: u32,
+        /// What of the reader it wants.
+        wants: Wants,
+        /// What it says.
+        text: WordText,
+        /// The answer that is there already.
+        given: WordText,
+    },
     /// The answer to [`ToPage::Tick`].
     Tock(u32),
     /// Which face has this character? The process waits for [`ToPage::Face`].
@@ -1339,6 +1378,7 @@ impl FromPage {
             | Self::Moved { page, .. }
             | Self::Astir { page, .. }
             | Self::Broadcast { page, .. }
+            | Self::Asks { page, .. }
             | Self::Keep { page, .. }
             | Self::SetCookie { page, .. } => Some(*page),
             Self::Tock(_) | Self::FindFace { .. } | Self::ReadFace(_) => None,
@@ -1412,6 +1452,7 @@ impl ToPage {
             | Self::Broadcast { page, .. }
             | Self::Kept { page, .. }
             | Self::HadItsTurn { page, .. }
+            | Self::Answers { page, .. }
             | Self::Sleep { page, .. }
             | Self::Input { page, .. }
             | Self::Guest { page, .. }

@@ -411,6 +411,17 @@ pub enum Holds {
     Files,
 }
 
+/// What a script wants of the reader before it goes on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Wants {
+    /// That they have seen it.
+    Nothing,
+    /// A yes or a no.
+    Word,
+    /// Some text.
+    Text,
+}
+
 /// What a page asks of what is around it, and gets an answer to at once.
 pub trait Outside: Easel {
     /// The elements in `root` a selector matches, in order; the first only where one is
@@ -495,6 +506,9 @@ pub trait Outside: Easel {
     /// The text of a worker at an address that reaches nothing (`blob:`, `data:`), if the
     /// page may have one there.
     fn worker_at(&mut self, address: &str) -> Option<String>;
+    /// Say this to the reader and wait: for a yes, or for what they write, which begins as
+    /// what is `given`. `None` is a no, and what there is when nobody could be asked.
+    fn ask_reader(&mut self, wants: Wants, text: &str, given: &str) -> Option<String>;
     fn cookies(&mut self) -> String;
     fn set_cookie(&mut self, cookie: &str);
     /// The names the browser goes by: user agent and language.

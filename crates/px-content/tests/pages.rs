@@ -15,10 +15,11 @@ use px_shell::{Location, Shell, Target};
 use px_ui::PlatformConfig;
 use px_ui::geom::{Rect, Size};
 use px_ui::input::{
-    AppRequest, CursorShape, Event, Key, KeyEvent, Modifiers, PointerEvent, WheelEvent,
-    WindowAction,
+    AppRequest, Button, CursorShape, Event, Key, KeyEvent, Modifiers, PointerEvent, PointerKind,
+    WheelEvent, WindowAction,
 };
 use px_ui::platform::{PlatformError, PlatformWindow};
+use px_ui::saying::{SayingLayout, Wanted};
 use px_ui::theme::Theme;
 
 /// A machine that runs many things at once.
@@ -350,6 +351,115 @@ fn sandbox_pages_a_script_that_never_ends_takes_only_its_own_page_with_it() {
     });
 }
 
+/// Press the middle of a part of the panel, once the panel takes it for an answer.
+fn press(s: &mut Shell, w: &mut Mock, part: impl Fn(&SayingLayout) -> Rect) {
+    std::thread::sleep(Duration::from_millis(550));
+    let c = s.chrome();
+    let at = part(&c.saying().layout(c.page_rect())).center();
+    for kind in [PointerKind::Down, PointerKind::Up] {
+        let ev = PointerEvent::new(at.x, at.y, kind(Button::Primary));
+        s.handle(w, Event::Pointer(ev));
+    }
+}
+
+fn says(s: &Shell) -> Option<String> {
+    s.chrome().saying().said().map(|q| q.text.clone())
+}
+
+/// A page waits for what the reader says, and the window does not: another tab goes on,
+/// and a page can be left without an answer.
+#[test]
+fn sandbox_pages_one_waits_for_the_reader_and_the_window_does_not() {
+    if !can_sandbox() {
+        return;
+    }
+    let ticks = "<title>0</title><script>let n = 0;\
+        setInterval(() => document.title = ++n, 20)</script>";
+    let asks = "<title>asks</title><script>setTimeout(() => {\
+        let was = confirm('Remove\\r\\nthis?');\
+        was = prompt(was + '. Your name?', 'nobody');\
+        was += '' + alert('Bye, ' + was) + confirm('One more') + confirm('And another');\
+        document.title = was;\
+        }, 50)</script>";
+    let (mut s, _) = over(content(), &[page("other", ticks)]);
+    let mut w = Mock::default();
+    settle(&mut s, &mut w);
+    s.open_tab(page("asks", asks).into());
+    until(&mut s, &mut w, "it does not ask", |s| says(s).is_some());
+    let said = s.chrome().saying().said().unwrap().clone();
+    assert_eq!(said.text, "Remove\nthis?");
+    assert_eq!(said.site, px_brand::ui::A_FILE_HERE);
+    assert_eq!((said.wanted, said.again), (Wanted::Word, false));
+    let count = |s: &Shell| s.tab_titles()[0].parse::<u32>().unwrap_or(0);
+    let before = count(&s);
+    until(&mut s, &mut w, "the other waits too", |s| {
+        count(s) > before + 3
+    });
+    assert_eq!(s.tab_titles()[1], "asks");
+    // In another tab it is not there, and it is when the reader is back.
+    key(&mut s, &mut w, Key::Tab, true);
+    until(&mut s, &mut w, "it is still there", |s| says(s).is_none());
+    key(&mut s, &mut w, Key::Tab, true);
+    until(&mut s, &mut w, "it is gone", |s| says(s).is_some());
+    press(&mut s, &mut w, |l| l.yes);
+    until(&mut s, &mut w, "it waits still", |s| {
+        says(s).as_deref() == Some("true. Your name?")
+    });
+    std::thread::sleep(Duration::from_millis(550));
+    s.handle(&mut w, Event::Text("Ada".into()));
+    key(&mut s, &mut w, Key::Enter, false);
+    until(&mut s, &mut w, "it has no answer", |s| {
+        says(s).as_deref() == Some("Bye, Ada")
+    });
+    assert!(
+        s.chrome()
+            .saying()
+            .layout(s.chrome().page_rect())
+            .no
+            .is_empty()
+    );
+    press(&mut s, &mut w, |l| l.stop);
+    until(&mut s, &mut w, "it is asked again", |s| {
+        s.tab_titles()[1] == "Adaundefinedfalsefalse"
+    });
+    assert_eq!(says(&s), None);
+
+    // Going away is a no, also where the next page is for the same process.
+    s.apply(AppRequest::Reload);
+    until(&mut s, &mut w, "it does not ask", |s| says(s).is_some());
+    s.apply(AppRequest::Reload);
+    until(&mut s, &mut w, "it does not load again", |s| {
+        s.chrome().saying().said().is_some_and(|q| !q.again)
+    });
+    key(&mut s, &mut w, Key::Char('w'), true);
+    until(&mut s, &mut w, "it is still there", |s| says(s).is_none());
+    assert_eq!(s.tab_ids().len(), 1);
+}
+
+/// What it says on its way in stands under its own name, over itself.
+#[test]
+fn sandbox_pages_one_that_asks_on_its_way_in_is_the_one_that_shows() {
+    if !can_sandbox() {
+        return;
+    }
+    let early = "<title>early</title><p>One<script>document.title = confirm('Now?')</script>";
+    let (mut s, _) = over(content(), &[page("first", PLAIN)]);
+    let mut w = Mock::default();
+    settle(&mut s, &mut w);
+    let next = page("early", early);
+    let Location::File(path) = &next else {
+        return;
+    };
+    s.apply(AppRequest::Navigate(path.display().to_string()));
+    until(&mut s, &mut w, "it does not ask", |s| says(s).is_some());
+    assert_eq!(s.active_location(), Some(&next));
+    press(&mut s, &mut w, |l| l.no);
+    until(&mut s, &mut w, "it does not go on", |s| {
+        s.tab_titles()[0] == "false"
+    });
+    settle(&mut s, &mut w);
+}
+
 /// Without the program that reads pages the window opens none, and says so.
 #[test]
 fn sandbox_pages_no_page_is_read_when_there_is_nothing_to_read_it() {
@@ -462,6 +572,30 @@ mod hostile {
         assert!(s.frame().is_some());
         // A file has nothing in its frames.
         assert_eq!(s.frame_count(), 0);
+    }
+
+    /// It says what it likes in the panel and not who says it, and leaves with its tab.
+    #[test]
+    fn sandbox_pages_one_that_never_stops_asking_is_asked_to_go() {
+        if !can_sandbox() {
+            return;
+        }
+        let (mut s, pages, mut w) = try_on("asks");
+        until(&mut s, &mut w, "it does not ask", |s| {
+            s.chrome().saying().said().is_some_and(|q| q.again)
+        });
+        let said = s.chrome().saying().said().unwrap().clone();
+        assert_eq!(said.site, px_brand::ui::A_FILE_HERE);
+        assert!(!said.text.contains('\u{202e}'));
+        let l = s.chrome().saying().layout(s.chrome().page_rect());
+        assert!(l.panel.bottom() < s.chrome().page_rect().bottom());
+        press(&mut s, &mut w, |l| l.stop);
+        until(&mut s, &mut w, "it goes on", |s| says(s).is_none());
+        s.open_tab(Location::welcome().into());
+        key(&mut s, &mut w, Key::Tab, true);
+        key(&mut s, &mut w, Key::Char('w'), true);
+        assert_eq!(s.tab_ids().len(), 1);
+        drop(pages);
     }
 
     /// More pixels than a picture has are not kept, and rows from outside it are not

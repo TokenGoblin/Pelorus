@@ -18,7 +18,7 @@ use px_shell::web::Net;
 use px_shell::{Shell, Target};
 use px_ui::PlatformConfig;
 use px_ui::geom::{Rect, Size};
-use px_ui::input::{CursorShape, WindowAction};
+use px_ui::input::{Button, CursorShape, Event, PointerEvent, PointerKind, WindowAction};
 use px_ui::platform::{PlatformError, PlatformWindow};
 use px_ui::theme::Theme;
 
@@ -225,4 +225,40 @@ fn sandbox_framed_a_page_outlives_what_is_in_its_frame() {
     s.set_patience(PATIENT);
     assert_eq!(colour(&mut s, 200, 200), [0, 255, 0]);
     assert_eq!(s.frame_count(), 1, "it says what became of the other");
+}
+
+/// A page in a frame has the reader asked something only where it is of the site that the
+/// reader sees at the top; one of another site has a no, and does not wait.
+#[test]
+fn sandbox_framed_only_the_site_that_shows_asks_the_reader() {
+    if !can_sandbox() {
+        return;
+    }
+    let asks = |who: &str| {
+        format!("<script>parent.postMessage('{who} ' + confirm('{who}?'), '*')</script>")
+    };
+    let other = site(move |_| asks("theirs"));
+    let top = site(move |path| match path {
+        "/own" => asks("own"),
+        "/boxed" => asks("boxed"),
+        _ => format!(
+            "<script>let all = []; addEventListener('message', e => {{\
+             all.push(e.data); document.title = all.sort().join() }})</script>\
+             <iframe src='{other}'></iframe><iframe src='/own'></iframe>\
+             <iframe src='/boxed' sandbox='allow-scripts allow-same-origin'></iframe>"
+        ),
+    });
+    let (mut s, _) = open(&top);
+    until(&mut s, "nobody asks", |s| s.chrome().saying().is_open());
+    let said = s.chrome().saying().said().unwrap().clone();
+    assert_eq!((said.text.as_str(), said.again), ("own?", false));
+    assert_eq!(said.site, top);
+    std::thread::sleep(Duration::from_millis(550));
+    let l = s.chrome().saying().layout(s.chrome().page_rect());
+    let at = l.yes.center();
+    let press = PointerEvent::new(at.x, at.y, PointerKind::Down(Button::Primary));
+    s.handle(&mut Nobody, Event::Pointer(press));
+    until(&mut s, "they do not go on", |s| {
+        s.tab_titles()[0] == "boxed false,own true,theirs false"
+    });
 }

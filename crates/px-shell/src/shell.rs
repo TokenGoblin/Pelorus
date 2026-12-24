@@ -31,6 +31,7 @@ pub mod programs;
 #[path = "shell/no_programs.rs"]
 mod programs;
 mod reading;
+mod saying;
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
@@ -249,6 +250,9 @@ pub struct Shell {
     active: usize,
     next_id: u64,
     next_doc: u64,
+    /// The page whose words are in the panel, and how many there have been.
+    saying: Option<DocId>,
+    next_saying: u64,
     /// The processes that hold the pages, and what is known of each page.
     pages: Box<dyn Pages>,
     docs: BTreeMap<DocId, Doc>,
@@ -306,6 +310,8 @@ impl Shell {
             active: 0,
             next_id: 1,
             next_doc: 1,
+            saying: None,
+            next_saying: 0,
             pages,
             docs: BTreeMap::new(),
             patience: PATIENCE,
@@ -543,6 +549,7 @@ impl Shell {
 
     /// Stop waiting for whatever a tab is waiting for.
     fn give_up(&mut self, tab: usize) {
+        self.let_go_on(tab);
         let Some(l) = self.tabs.get_mut(tab).and_then(|t| t.loading.take()) else {
             return;
         };
@@ -745,6 +752,7 @@ impl Shell {
         news |= self.look_at_files();
         news |= self.turn();
         news |= self.look_at_programs();
+        self.show_saying();
         if news {
             self.heard = Instant::now();
             self.errands.push(Errand::Redraw);
@@ -753,7 +761,8 @@ impl Shell {
         self.tell_input_method(window);
         let active = self.active_doc_id();
         let shown = active.map(|d| self.tree_of(d)).unwrap_or_default();
-        let waits = shown.iter().any(|d| !self.is_settled(*d));
+        // One that waits for the reader is not what the window waits for.
+        let waits = self.saying.is_none() && shown.iter().any(|d| !self.is_settled(*d));
         let loads = self.tabs.iter().any(|t| t.loading.is_some())
             || self.waits_for_files()
             || self.loads.is_fetching()
@@ -947,6 +956,7 @@ impl Shell {
             AppRequest::OpenPlaces(tab) => self.show_places(tab),
             AppRequest::Files(act) => self.files(act),
             AppRequest::Answer(yes) => self.answer_program(yes),
+            AppRequest::Reply(reply) => self.answer_page(reply),
             AppRequest::ForgetPlace { tab, url } => {
                 self.library.forget(&self.net, tab, &url);
                 self.show_places(tab);

@@ -2045,8 +2045,10 @@ ones that sites miss most first:
   are done to all of it. A page with `:has()` in its rules, with shadow trees or with container
   queries is styled from nothing. The scene is always made from nothing.
 - **There is no switch for scripts,** for one site or for all.
-- `getSelection`, `setTimeout` with text, and `beforeinput` do nothing or are not there. `alert`,
-  `confirm` and `prompt` show nothing.
+- `getSelection`, `setTimeout` with text, and `beforeinput` do nothing or are not there.
+- While a page waits for the reader (`alert`, ADR 083) its other tabs of the same process wait
+  too, as the standard has it. A page that is left is not asked whether it minds
+  (`beforeunload`).
 - `MutationObserver` is not told of what the parser adds, and has no transient observers.
 - A cookie that another tab, or the answer to another request, sets is seen by a page's
   scripts only once something of the page's own is answered.

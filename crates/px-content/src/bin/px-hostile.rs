@@ -10,7 +10,7 @@ use px_ipc::gpu::Bounded;
 use px_ipc::page::{
     CookieText, Fetch, FetchCache, FetchCredentials, FetchMode, FetchRedirect, FetchReferrer,
     FrameNo, FrameSaid, FromPage, Inside, ItemText, Keep, LongText, MAX_CHUNK_BYTES, Need, NeedId,
-    PageId, Placed, Raw, ShortText, Store, ToPage, UrlText, Whom, Word, Work,
+    PageId, Placed, Raw, ShortText, Store, ToPage, UrlText, Wants, Whom, Word, WordText, Work,
 };
 use px_ipc::{Channel, FrameId, IpcError, Request, Response};
 
@@ -196,6 +196,21 @@ fn act<R: std::io::Read, W: std::io::Write>(
                 need: NeedId(99),
             })?;
             c.send(&FromPage::Whole { page, pictures: 0 })
+        }
+        // Words for the reader without end, and without waiting for what comes of them.
+        "asks" => {
+            c.send(&FromPage::Ready { page })?;
+            c.send(&FromPage::Whole { page, pictures: 0 })?;
+            for number in 0..500 {
+                c.send(&FromPage::Asks {
+                    page,
+                    number: number % 7,
+                    wants: Wants::Text,
+                    text: WordText::truncated("\u{202e}your bank asks\n".repeat(400)),
+                    given: WordText::truncated("x".repeat(8000)),
+                })?;
+            }
+            Ok(())
         }
         // A picture that never ends, and rows from outside it.
         "flood" => {

@@ -64,6 +64,14 @@ impl Heartbeat {
         Active(self)
     }
 
+    /// Script waits for somebody, for as long as that takes. Dropping the guard has it run
+    /// again.
+    pub fn rest(&self) -> Resting<'_> {
+        self.active.store(false, Ordering::SeqCst);
+        self.beat();
+        Resting(self)
+    }
+
     /// What the watchdog sees now.
     pub fn snapshot(&self) -> Beat {
         // `active` first: a run that ends between the two reads then shows as
@@ -76,6 +84,17 @@ impl Heartbeat {
             active,
             busy,
         }
+    }
+}
+
+/// Script waits while this exists.
+#[must_use]
+pub struct Resting<'a>(&'a Heartbeat);
+
+impl Drop for Resting<'_> {
+    fn drop(&mut self) {
+        self.0.beat();
+        self.0.active.store(true, Ordering::SeqCst);
     }
 }
 
@@ -113,6 +132,10 @@ mod tests {
         let before = h.snapshot().count;
         {
             let _run = h.enter();
+            {
+                let _waits = h.rest();
+                assert!(!h.snapshot().active);
+            }
             let inside = h.snapshot();
             assert!(inside.active);
             assert_ne!(inside.count, before);

@@ -69,6 +69,14 @@ pub const ASKS_TO_OPEN_ABOUT: &str = "They are beside yours, with a plug in fron
      title. You are not signed in anywhere in them, and the program can do there what it \
      likes without asking again. Sites see them come from this computer.";
 pub const IN_ANOTHER_TAB: &str = " (in another tab)";
+/// Over the words of a page that waits for the reader. Who says it stands under it.
+pub const PAGE_SAYS: &str = "A page from this site says:";
+pub const PAGE_ASKS: &str = "A page from this site asks:";
+pub const PAGE_WANTS_TEXT: &str = "A page from this site wants an answer:";
+pub const A_FILE_HERE: &str = "a file on this computer";
+pub const OK: &str = "OK";
+pub const CANCEL: &str = "Cancel";
+pub const STOP_SAYING: &str = "Don't let this page ask or say anything more";
 /// What a program is told in place of the title of a tab that has no web page in it.
 pub const NOT_ON_THE_WEB: &str = "(not a web page)";
 pub const ASKS_TO_READ: &str = "wants to read this page.";

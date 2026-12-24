@@ -20,6 +20,7 @@ use crate::layout::{self, ControlsPlacement, Layout, LayoutInput, Region};
 use crate::menu::{Menu, MenuHit, MenuItem};
 use crate::picker::{Picker, PickerPart, PickerView};
 use crate::places::{Offers, Place, Places, PlacesPart, PlacesTab, PlacesView};
+use crate::saying::{Said, Saying, SayingPart};
 use crate::settings::{SettingPart, SettingRow, Settings};
 use crate::shortcuts::{self, Command};
 use crate::tabs::{Tab, TabId, TabStrip};
@@ -113,6 +114,7 @@ pub struct Chrome {
     places: Places,
     picker: Picker,
     asking: Asking,
+    saying: Saying,
     /// Programs may use the browser, and one does.
     programs: Option<bool>,
     offers: Offers,
@@ -146,6 +148,7 @@ impl Chrome {
             places: Places::default(),
             picker: Picker::default(),
             asking: Asking::default(),
+            saying: Saying::default(),
             programs: None,
             offers: Offers::default(),
             typed: None,
@@ -256,6 +259,22 @@ impl Chrome {
     #[must_use]
     pub fn asking(&self) -> &Asking {
         &self.asking
+    }
+
+    /// What the page says to the reader before it goes on, or nothing any more. It gets the
+    /// keyboard, unless the reader is at something of the window's.
+    pub fn set_saying(&mut self, said: Option<Said>, shaper: &dyn TextShaper) -> Vec<Effect> {
+        let page = self.page_rect();
+        let mut e = self.saying.set(said, page, shaper);
+        if !self.has_keyboard_focus() && self.focus.is_none() {
+            e.extend(self.saying.take_focus());
+        }
+        e
+    }
+
+    #[must_use]
+    pub fn saying(&self) -> &Saying {
+        &self.saying
     }
 
     /// As if the question had been there for long enough to be answered.
@@ -374,6 +393,7 @@ impl Chrome {
             || self.places.hit(p, self.page_rect()).is_some()
             || self.picker.hit(p, self.page_rect()).is_some()
             || self.asking.hit(p, self.page_rect()).is_some()
+            || self.saying.hit(p, self.page_rect()).is_some()
             || self.offers.hit(p, self.layout().field).is_some()
     }
 
@@ -609,6 +629,7 @@ impl Chrome {
             || self.places.is_focused()
             || self.picker.is_open()
             || self.asking.is_focused()
+            || self.saying.is_focused()
             || self.downloads.is_focused()
             || self.menu.is_some()
     }
@@ -634,7 +655,9 @@ impl Chrome {
             }
             Event::Key(k) => self.key(k),
             // Not what was typed here.
-            Event::KeyUp(_) if self.address.is_editing() || self.find.is_focused() => {
+            Event::KeyUp(_)
+                if self.address.is_editing() || self.find.is_focused() || self.saying.is_open() =>
+            {
                 consumed(Vec::new())
             }
             Event::KeyUp(_) => Outcome::default(),
@@ -644,6 +667,9 @@ impl Chrome {
                     consumed(Vec::new())
                 } else if self.find.is_focused() {
                     consumed(self.find.insert(&s))
+                } else if self.saying.is_open() {
+                    self.saying.insert(&s);
+                    consumed(Vec::new())
                 } else {
                     Outcome::default()
                 }
@@ -655,14 +681,28 @@ impl Chrome {
                 } else if self.find.is_focused() {
                     self.find.set_preedit(p);
                     consumed(Vec::new())
+                } else if self.saying.is_open() {
+                    self.saying.set_preedit(p);
+                    consumed(Vec::new())
                 } else {
                     Outcome::default()
                 }
             }
-            Event::Pointer(p) => match self.panel_pointer(p, shaper) {
-                Some(out) => out,
-                None => self.pointer(p, shaper),
-            },
+            Event::Pointer(p) => {
+                let beside =
+                    matches!(p.kind, PointerKind::Down(_)) && !self.page_rect().contains(p.pos);
+                let left = if beside {
+                    self.saying.blur()
+                } else {
+                    Vec::new()
+                };
+                let mut out = match self.panel_pointer(p, shaper) {
+                    Some(out) => out,
+                    None => self.pointer(p, shaper),
+                };
+                out.effects.splice(0..0, left);
+                out
+            }
             Event::Scale(dpi) => {
                 self.set_scale(Scale::from_dpi(dpi));
                 consumed(Vec::new())
@@ -672,7 +712,8 @@ impl Chrome {
         self.reveal_active();
         out.effects.extend(self.look_for_offers());
         if out.consumed {
-            if self.address.is_editing() || self.find.is_focused() {
+            let writes = self.saying.focus() == Some(SayingPart::Field);
+            if self.address.is_editing() || self.find.is_focused() || writes {
                 out.effects
                     .push(Effect::Platform(PlatformEffect::SetImeCursorArea(
                         self.caret_rect(shaper),
@@ -692,13 +733,16 @@ impl Chrome {
             self.downloads.blur();
             self.menu = None;
             self.focus = None;
+            e.extend(self.saying.blur());
             self.asking.take_focus();
             return consumed(e);
         }
         if let Some(cmd) = shortcuts::resolve(k, self.config.primary) {
             self.asking.blur();
             self.menu = None;
-            return consumed(self.run(cmd));
+            let mut e = self.saying.blur();
+            e.extend(self.run(cmd));
+            return consumed(e);
         }
         if let Some(menu) = &mut self.menu {
             let hit = match k.key {
@@ -718,6 +762,9 @@ impl Chrome {
         }
         if self.asking.is_focused() {
             return consumed(self.asking.key(k));
+        }
+        if self.saying.is_focused() {
+            return consumed(self.saying.key(k, self.config.primary));
         }
         if self.settings.is_focused() {
             return consumed(self.settings.key(k));
@@ -780,6 +827,12 @@ impl Chrome {
                 }
                 _ => {}
             }
+        }
+        // Nobody else has it, and the page can take no keys now.
+        if self.saying.is_open() {
+            let mut e = self.saying.take_focus();
+            e.extend(self.saying.key(k, self.config.primary));
+            return consumed(e);
         }
         Outcome::default()
     }
@@ -887,6 +940,8 @@ impl Chrome {
             .is_some_and(|m| m.panel().contains(ev.pos));
         let on_question = self.asking.hit(ev.pos, page).filter(|_| !on_menu);
         let covered = on_menu || on_question.is_some();
+        let on_saying = self.saying.hit(ev.pos, page).filter(|_| !covered);
+        let covered = covered || on_saying.is_some();
         let on_settings = self.settings.hit(ev.pos).filter(|_| !covered);
         let covered = covered || on_settings.is_some();
         let field = self.layout().field;
@@ -906,6 +961,7 @@ impl Chrome {
                 }
                 self.find.set_hover(on_find);
                 self.asking.set_hover(on_question);
+                self.saying.set_hover(on_saying);
                 self.settings.set_hover(on_settings);
                 self.downloads.set_hover(on_downloads);
                 self.places.set_hover(on_places);
@@ -919,13 +975,15 @@ impl Chrome {
                 }
                 let shape = match on_find {
                     Some(FindPart::Field) => CursorShape::Text,
+                    _ if on_saying == Some(SayingPart::Field) => CursorShape::Text,
                     Some(FindPart::Previous | FindPart::Next | FindPart::Close) => {
                         CursorShape::Pointer
                     }
                     _ if matches!(on_offer, Some(Some(_)))
                         || on_places.is_some_and(|p| p != PlacesPart::Panel)
                         || on_picker.is_some_and(|p| p != PickerPart::Panel)
-                        || on_question.is_some_and(|p| p != AskingPart::Panel) =>
+                        || on_question.is_some_and(|p| p != AskingPart::Panel)
+                        || on_saying.is_some_and(|p| p != SayingPart::Panel) =>
                     {
                         CursorShape::Pointer
                     }
@@ -947,6 +1005,7 @@ impl Chrome {
             PointerKind::Leave => {
                 self.find.set_hover(None);
                 self.asking.set_hover(None);
+                self.saying.set_hover(None);
                 self.settings.set_hover(None);
                 self.downloads.set_hover(None);
                 self.places.set_hover(None);
@@ -974,6 +1033,21 @@ impl Chrome {
                     return Some(consumed(e));
                 }
                 self.asking.blur();
+                // The page behind it does nothing until it has its answer.
+                let behind = self.saying.is_open() && page.contains(ev.pos) && !covered;
+                if on_saying.is_some() || behind && on_find.is_none() {
+                    self.capture = Capture::Panel;
+                    let mut e = self.address.blur();
+                    e.extend(self.find.blur());
+                    self.settings.close();
+                    self.focus = None;
+                    let part = on_saying.unwrap_or(SayingPart::Panel);
+                    if button == Button::Primary {
+                        let at = self.saying_index_at(ev.pos.x, shaper);
+                        e.extend(self.saying.press(part, at, ev.mods.shift));
+                    }
+                    return Some(consumed(e));
+                }
                 if let Some(part) = on_settings {
                     self.capture = Capture::Panel;
                     let mut e = self.address.blur();
@@ -1052,6 +1126,16 @@ impl Chrome {
             }
             PointerKind::Up(_) => None,
         }
+    }
+
+    /// Byte index in the answer to a page nearest to window x.
+    fn saying_index_at(&self, x: i32, shaper: &dyn TextShaper) -> usize {
+        let Some(edit) = self.saying.edit() else {
+            return 0;
+        };
+        let shaped = shaper.shape(edit.text(), layout::TEXT_CHROME * self.scale);
+        let rel = x - self.saying.layout(self.page_rect()).field.x - 10;
+        shaped.boundary_at(edit.text(), rel.saturating_mul(AU_PER_PX * self.scale))
     }
 
     /// Byte index in the find bar's text nearest to window x.
@@ -1218,6 +1302,15 @@ impl Chrome {
             let f = self.find.layout(layout.page).field;
             let x = f.x + shaped.x_at(caret) / (AU_PER_PX * self.scale);
             return Rect::new(x.min(f.right()), f.y + 10, 1, f.h - 20);
+        }
+        if self.saying.focus() == Some(SayingPart::Field)
+            && let Some(edit) = self.saying.edit()
+        {
+            let (visible, caret) = edit.visible_text();
+            let shaped = shaper.shape(&visible, layout::TEXT_CHROME * self.scale);
+            let f = self.saying.layout(layout.page).field;
+            let x = f.x + 10 + shaped.x_at(caret) / (AU_PER_PX * self.scale);
+            return Rect::new(x.min(f.right()), f.y + 7, 1, f.h - 14);
         }
         let (visible, caret) = self.address.visible_text();
         let shaped = shaper.shape(&visible, layout::TEXT_ADDRESS * self.scale);
