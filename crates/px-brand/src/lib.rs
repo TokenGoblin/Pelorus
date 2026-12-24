@@ -41,6 +41,10 @@ pub const CONFIG_DIR: &str = "pelorus";
 /// which runs at a rename is not code first executed at a rename.
 pub const LEGACY_CONFIG_DIRS: &[&str] = &[];
 
+/// What programs on this computer connect to while the reader lets them (ADR 078): the name
+/// of a socket or a pipe of this user's.
+pub const DOOR: &str = "pelorus-programs";
+
 /// Scheme for internal pages.
 ///
 /// At a rename, both the new and the legacy scheme are registered for one

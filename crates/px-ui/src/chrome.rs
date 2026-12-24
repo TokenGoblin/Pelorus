@@ -8,6 +8,7 @@
 //! effects and the same display list.
 
 use crate::address::{AddressBar, UrlDisplay};
+use crate::asking::{Asking, AskingPart, Question};
 use crate::downloads::{DownloadPart, DownloadRow, Downloads};
 use crate::find::{FindBar, FindPart, Found};
 use crate::geom::{Point, Rect, Scale, Size};
@@ -45,6 +46,7 @@ pub enum Stop {
     Reload,
     /// The address field: focused means editing.
     Field,
+    Programs,
     Overflow,
 }
 
@@ -110,6 +112,9 @@ pub struct Chrome {
     downloads: Downloads,
     places: Places,
     picker: Picker,
+    asking: Asking,
+    /// Programs may use the browser, and one does.
+    programs: Option<bool>,
     offers: Offers,
     /// What is in the address field, when something was last offered for it.
     typed: Option<String>,
@@ -140,6 +145,8 @@ impl Chrome {
             downloads: Downloads::default(),
             places: Places::default(),
             picker: Picker::default(),
+            asking: Asking::default(),
+            programs: None,
             offers: Offers::default(),
             typed: None,
             find_seed: None,
@@ -240,6 +247,36 @@ impl Chrome {
         &self.picker
     }
 
+    /// Ask the reader this for a program that uses the browser, or nothing any more.
+    pub fn set_question(&mut self, question: Option<Question>, shaper: &dyn TextShaper) {
+        let page = self.page_rect();
+        self.asking.set(question, page, shaper);
+    }
+
+    #[must_use]
+    pub fn asking(&self) -> &Asking {
+        &self.asking
+    }
+
+    /// As if the question had been there for long enough to be answered.
+    #[cfg(test)]
+    pub fn settle_question(&mut self) {
+        self.asking.settle();
+    }
+
+    /// Whether programs may use the browser, and whether one does.
+    pub fn set_programs(&mut self, programs: Option<bool>) {
+        self.programs = programs;
+        if programs.is_none() && self.focus == Some(Stop::Programs) {
+            self.focus = None;
+        }
+    }
+
+    #[must_use]
+    pub fn programs(&self) -> Option<bool> {
+        self.programs
+    }
+
     /// What the reader's own lists have for what is typed in the address field.
     pub fn set_offers(&mut self, list: Vec<Place>) {
         if self.address.is_editing() {
@@ -336,6 +373,7 @@ impl Chrome {
             || self.settings.hit(p).is_some()
             || self.places.hit(p, self.page_rect()).is_some()
             || self.picker.hit(p, self.page_rect()).is_some()
+            || self.asking.hit(p, self.page_rect()).is_some()
             || self.offers.hit(p, self.layout().field).is_some()
     }
 
@@ -426,6 +464,7 @@ impl Chrome {
             tab_count: self.tabs.tabs().len(),
             active: self.tabs.active_index(),
             isolated: self.address.is_isolated(),
+            programs: self.programs.is_some(),
             scroll: self.tab_scroll,
             grips: self.frameless(),
         })
@@ -445,6 +484,15 @@ impl Chrome {
 
     fn wheel(&mut self, w: WheelEvent) -> Outcome {
         let page = self.page_rect();
+        if self.menu.is_none()
+            && self.asking.hit(w.pos, page).is_none()
+            && self.settings.hit(w.pos).is_some()
+        {
+            if w.dy != 0 {
+                self.settings.wheel(w.dy > 0);
+            }
+            return consumed(Vec::new());
+        }
         if self.menu.is_none() && self.picker.hit(w.pos, page).is_some() {
             if w.dy != 0 {
                 self.picker.wheel(w.dy > 0, page);
@@ -492,7 +540,11 @@ impl Chrome {
         if self.toolbar.enabled(crate::toolbar::ToolButton::Forward) {
             v.push(Stop::Forward);
         }
-        v.extend([Stop::Reload, Stop::Field, Stop::Overflow]);
+        v.extend([Stop::Reload, Stop::Field]);
+        if self.programs.is_some() {
+            v.push(Stop::Programs);
+        }
+        v.push(Stop::Overflow);
         v
     }
 
@@ -539,6 +591,7 @@ impl Chrome {
             Stop::Forward => self.toolbar.activate(B::Forward, &layout),
             Stop::Reload => self.toolbar.activate(B::Reload, &layout),
             Stop::Overflow => self.toolbar.activate(B::Overflow, &layout),
+            Stop::Programs => self.toolbar.activate(B::Programs, &layout),
             Stop::ActiveTab | Stop::Field => Vec::new(),
         }
     }
@@ -555,6 +608,7 @@ impl Chrome {
             || self.settings.is_focused()
             || self.places.is_focused()
             || self.picker.is_open()
+            || self.asking.is_focused()
             || self.downloads.is_focused()
             || self.menu.is_some()
     }
@@ -630,7 +684,19 @@ impl Chrome {
     }
 
     fn key(&mut self, k: KeyEvent) -> Outcome {
+        // F6 goes to a question first, and from there to the address field.
+        if k.key == Key::F(6) && self.asking.is_open() && !self.asking.is_focused() {
+            let mut e = self.address.blur();
+            e.extend(self.find.blur());
+            self.settings.blur();
+            self.downloads.blur();
+            self.menu = None;
+            self.focus = None;
+            self.asking.take_focus();
+            return consumed(e);
+        }
         if let Some(cmd) = shortcuts::resolve(k, self.config.primary) {
+            self.asking.blur();
             self.menu = None;
             return consumed(self.run(cmd));
         }
@@ -649,6 +715,9 @@ impl Chrome {
                 _ => MenuHit::Nothing,
             };
             return consumed(self.take(hit));
+        }
+        if self.asking.is_focused() {
+            return consumed(self.asking.key(k));
         }
         if self.settings.is_focused() {
             return consumed(self.settings.key(k));
@@ -816,8 +885,10 @@ impl Chrome {
             .menu
             .as_ref()
             .is_some_and(|m| m.panel().contains(ev.pos));
-        let on_settings = self.settings.hit(ev.pos).filter(|_| !on_menu);
-        let covered = on_menu || on_settings.is_some();
+        let on_question = self.asking.hit(ev.pos, page).filter(|_| !on_menu);
+        let covered = on_menu || on_question.is_some();
+        let on_settings = self.settings.hit(ev.pos).filter(|_| !covered);
+        let covered = covered || on_settings.is_some();
         let field = self.layout().field;
         let on_offer = self.offers.hit(ev.pos, field).filter(|_| !covered);
         let covered = covered || on_offer.is_some();
@@ -834,6 +905,7 @@ impl Chrome {
                     m.hover(ev.pos);
                 }
                 self.find.set_hover(on_find);
+                self.asking.set_hover(on_question);
                 self.settings.set_hover(on_settings);
                 self.downloads.set_hover(on_downloads);
                 self.places.set_hover(on_places);
@@ -852,12 +924,18 @@ impl Chrome {
                     }
                     _ if matches!(on_offer, Some(Some(_)))
                         || on_places.is_some_and(|p| p != PlacesPart::Panel)
-                        || on_picker.is_some_and(|p| p != PickerPart::Panel) =>
+                        || on_picker.is_some_and(|p| p != PickerPart::Panel)
+                        || on_question.is_some_and(|p| p != AskingPart::Panel) =>
                     {
                         CursorShape::Pointer
                     }
                     _ => match (on_settings, on_downloads) {
-                        (Some(SettingPart::Close | SettingPart::Switch(_)), _)
+                        (
+                            Some(
+                                SettingPart::Close | SettingPart::Switch(_) | SettingPart::Copy(_),
+                            ),
+                            _,
+                        )
                         | (_, Some(DownloadPart::Close | DownloadPart::Act(..))) => {
                             CursorShape::Pointer
                         }
@@ -868,6 +946,7 @@ impl Chrome {
             }
             PointerKind::Leave => {
                 self.find.set_hover(None);
+                self.asking.set_hover(None);
                 self.settings.set_hover(None);
                 self.downloads.set_hover(None);
                 self.places.set_hover(None);
@@ -886,6 +965,15 @@ impl Chrome {
                     }
                     return Some(consumed(self.take(hit)));
                 }
+                if let Some(part) = on_question {
+                    self.capture = Capture::Panel;
+                    let mut e = Vec::new();
+                    if button == Button::Primary {
+                        e.extend(self.asking.press(part));
+                    }
+                    return Some(consumed(e));
+                }
+                self.asking.blur();
                 if let Some(part) = on_settings {
                     self.capture = Capture::Panel;
                     let mut e = self.address.blur();
@@ -1014,6 +1102,7 @@ impl Chrome {
                     | Region::Forward
                     | Region::Reload
                     | Region::Overflow
+                    | Region::Programs
                     | Region::Control(_) => CursorShape::Pointer,
                     Region::Edge(e) => CursorShape::Resize(e),
                     _ => CursorShape::Default,
@@ -1063,7 +1152,11 @@ impl Chrome {
                         self.capture = Capture::Strip;
                         e.extend(self.tabs.pointer(&ev, &layout));
                     }
-                    Region::Back | Region::Forward | Region::Reload | Region::Overflow => {
+                    Region::Back
+                    | Region::Forward
+                    | Region::Reload
+                    | Region::Overflow
+                    | Region::Programs => {
                         self.capture = Capture::Toolbar;
                         e.extend(self.toolbar.pointer(&ev, &layout));
                     }
@@ -1398,6 +1491,60 @@ mod tests {
         let r = c.caret_rect(&m);
         assert_eq!(r.x, c.layout().text_x + 33); // 4 x 8.4 px
         assert!(r.h > 0);
+    }
+
+    #[test]
+    fn the_button_for_programs_is_there_while_they_may_and_goes_to_the_settings() {
+        let mut c = chrome();
+        let m = Mono;
+        let before = c.layout();
+        assert!(before.programs.is_empty());
+        for one in [false, true] {
+            c.set_programs(Some(one));
+            let l = c.layout();
+            assert!(l.field.right() < l.programs.x && l.programs.right() < l.overflow.x);
+            let p = l.programs.center();
+            c.event(ptr(p.x, p.y, PointerKind::Down(Button::Primary)), &m);
+            let o = c.event(ptr(p.x, p.y, PointerKind::Up(Button::Primary)), &m);
+            let asks = Effect::App(AppRequest::OpenSettings);
+            assert!(o.effects.contains(&asks), "{:?}", o.effects);
+        }
+        c.set_programs(None);
+        assert_eq!(c.layout(), before);
+    }
+
+    #[test]
+    fn a_question_takes_neither_keys_nor_presses_that_are_not_for_it() {
+        let mut c = chrome();
+        let m = Mono;
+        let q = Question {
+            ask: "May it?".into(),
+            no: "No".into(),
+            yes: "Yes".into(),
+            ..Question::default()
+        };
+        c.set_question(Some(q), &m);
+        c.settle_question();
+        // What is typed is the page's, and so is a press beside it.
+        assert!(!c.event(key(Key::Enter), &m).consumed);
+        assert!(!c.has_keyboard_focus());
+        let page = c.page_rect();
+        let beside = ptr(
+            page.x + 20,
+            page.bottom() - 20,
+            PointerKind::Down(Button::Primary),
+        );
+        assert!(!c.event(beside, &m).consumed);
+        assert!(c.asking().is_open());
+        // F6 goes to it, and from there to the address field.
+        c.event(key(Key::F(6)), &m);
+        assert!(c.asking().is_focused() && c.has_keyboard_focus());
+        c.event(key(Key::F(6)), &m);
+        assert!(c.address().is_editing() && !c.asking().is_focused());
+        let yes = c.asking().layout(page).yes.center();
+        let o = c.event(ptr(yes.x, yes.y, PointerKind::Down(Button::Primary)), &m);
+        assert!(o.effects.contains(&Effect::App(AppRequest::Answer(true))));
+        assert!(!c.asking().is_open());
     }
 
     #[test]

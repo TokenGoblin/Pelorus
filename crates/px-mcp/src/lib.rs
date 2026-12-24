@@ -1,6 +1,11 @@
 #![forbid(unsafe_code)]
 
-//! MCP subsystem, feature-gated and runtime-gated.
+//! The Model Context Protocol, for programs on this computer that the reader lets use the
+//! browser (Phase 21, ADR 078).
 //!
-//! Phase 0 skeleton: no implementation. Phase 21 fills this in;
-//! see docs/build-spec.md §9 and this crate's CLAUDE.md.
+//! [`talk::Talk`] is the protocol without a connection. The `px-mcp` program holds one for
+//! each program that is connected and has nothing else: no file, no socket and no word in
+//! what is allowed. The window has the connections, the grants and the pages.
+
+pub mod json;
+pub mod talk;

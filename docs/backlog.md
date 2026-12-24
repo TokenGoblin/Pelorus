@@ -2127,3 +2127,14 @@ ones that sites miss most first:
   engine with a panic, which is repaired.
 - **Why deferred:** no page seen so far ships it without taking it apart first, and it would
   be a feature in the copies of Boa, which ADR 070 leaves to Boa's makers.
+
+## What programs that use the browser cannot do yet (ADR 078)
+
+- What is in the frames of a page is not read. It is in pictures, and can be pressed by its
+  place.
+- No list of who is connected and of what they may do, with a way to take back one of them.
+  Turning the switch off takes back everything.
+- Picking files, dialogs and the clipboard are not to be had, by design. Back and forward are not
+  there because nobody has missed them: a program can go to an address.
+- The other direction: the browser as a client of servers that others run (build-spec §7.2).
+- `programs.log` has no page of its own. It is a text file in the profile.

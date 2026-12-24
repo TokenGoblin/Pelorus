@@ -23,6 +23,8 @@ path = "src/bin/px-fetch.rs"
 required-features = ["testing"]
 
 [features]
+# What programs that use the browser may do, and the process that speaks with them.
+mcp = []
 # /CLAUDE.md: test-only capabilities live behind this and are scanned for in
 # release artifacts. Nothing in the product path may depend on it.
 testing = ["dep:px-net", "dep:px-dom", "dep:px-css", "dep:px-layout", "dep:html5ever", "dep:url", "dep:app_units", "dep:stylo"]

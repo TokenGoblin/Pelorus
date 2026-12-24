@@ -18,6 +18,7 @@ libfuzzer-sys = "0.4"
 px-ipc = { path = "../crates/px-ipc", features = ["testing"] }
 px-broker = { path = "../crates/px-broker" }
 px-net = { path = "../crates/px-net" }
+px-mcp = { path = "../crates/px-mcp" }
 # `testing` for Arena::force_generation_to_last: §14.3 asks for a target
 # that forces generation exhaustion, and ADR 018 chose a layout where four
 # billion generations makes it unreachable by churn.
@@ -218,6 +219,20 @@ bench = false
 [[bin]]
 name = "url_parse"
 path = "fuzz_targets/url_parse.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "mcp_talk"
+path = "fuzz_targets/mcp_talk.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "mcp_vocab"
+path = "fuzz_targets/mcp_vocab.rs"
 test = false
 doc = false
 bench = false

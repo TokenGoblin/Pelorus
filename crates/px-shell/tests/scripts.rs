@@ -1869,7 +1869,10 @@ fn a_page_hears_what_a_server_has_to_say() {
     let once = "open1 x4site.test price5 over0";
     let all = format!("0/bits?atrue {once} {} 2", once);
     assert_eq!(w.title(), all);
-    assert_eq!(w.asked(), ["/", "/bits?a", "/page", "/bits?a"]);
+    // The two are asked for at once, so either may be there first.
+    let mut asked = w.asked();
+    asked.sort_unstable();
+    assert_eq!(asked, ["/", "/bits?a", "/bits?a", "/page"]);
 }
 
 #[test]

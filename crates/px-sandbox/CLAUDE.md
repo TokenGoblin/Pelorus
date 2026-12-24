@@ -49,3 +49,6 @@ Full specification: `docs/build-spec.md`. Root working agreement:
   testing-only, carries a marker the release scan looks for, and is the only
   place a socket is made.
 - Adversarial review required (§10).
+- `local` is the end that programs of this user connect to (ADR 078), and what connects. The
+  socket's directory and the pipe's access list are for this user alone, and are looked at after
+  they are made. No other kind of socket is made here, `probe` aside, and none for a network.

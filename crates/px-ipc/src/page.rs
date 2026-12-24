@@ -466,6 +466,18 @@ pub enum Input {
     Elsewhere,
 }
 
+/// What the window would have a page do for a program that the reader lets use it
+/// (ADR 078). The page is not told whom it is for.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub enum GuestAsk {
+    /// Say what is in it, in words, and give what can be used in it a number.
+    Read,
+    /// Have what had this number the last time pressed.
+    Press(u32),
+    /// Run this program, and say what it comes to.
+    Run(LongText),
+}
+
 /// How a page is to be drawn.
 #[derive(Serialize, Deserialize, Copy, Clone, Debug, PartialEq, Eq)]
 pub struct Look {
@@ -656,6 +668,13 @@ pub enum ToPage {
         page: PageId,
         /// What.
         input: Input,
+    },
+    /// Something for a program, answered with [`FromPage::Told`].
+    Guest {
+        /// The page.
+        page: PageId,
+        /// What.
+        ask: GuestAsk,
     },
     /// The files the reader picked after [`FromPage::Choose`], one after the other.
     Picked {
@@ -1066,6 +1085,17 @@ pub enum FromPage {
         /// The page.
         page: PageId,
     },
+    /// What came of a [`ToPage::Guest`], in the order that they were asked.
+    Told {
+        /// The page.
+        page: PageId,
+        /// The next piece of what there is to say (UTF-8, cut anywhere).
+        bytes: Chunk,
+        /// It is the last.
+        last: bool,
+        /// It could be done.
+        fine: bool,
+    },
     /// The reader pressed on a field for files: the page would have some of them.
     Choose {
         /// The page.
@@ -1263,6 +1293,7 @@ impl FromPage {
             | Self::Copy { page, .. }
             | Self::Paste { page }
             | Self::Choose { page, .. }
+            | Self::Told { page, .. }
             | Self::Sends { page, .. }
             | Self::Follow { page, .. }
             | Self::Submit { page, .. }
@@ -1353,6 +1384,7 @@ impl ToPage {
             | Self::HadItsTurn { page, .. }
             | Self::Sleep { page, .. }
             | Self::Input { page, .. }
+            | Self::Guest { page, .. }
             | Self::Picked { page, .. }
             | Self::Ahead { page, .. }
             | Self::Find { page, .. }

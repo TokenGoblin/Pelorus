@@ -92,6 +92,7 @@ impl Shell {
 
     fn grant(&mut self, doc: DocId, f: impl FnOnce(&mut Grants)) {
         if let Some(d) = self.docs.get_mut(&doc) {
+            self.programs.reader_acts(d.tab);
             d.grants = Grants::default();
             f(&mut d.grants);
         }

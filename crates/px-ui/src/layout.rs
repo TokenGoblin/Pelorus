@@ -69,6 +69,8 @@ pub struct LayoutInput {
     pub active: Option<usize>,
     /// Show the "Isolated" chip at the start of the address field.
     pub isolated: bool,
+    /// Programs may use the browser: a button for it before the menu's.
+    pub programs: bool,
     /// How far the tab strip is scrolled, px. Clamped to what the tabs need.
     pub scroll: i32,
     /// Frameless window: the chrome supplies resize grips round its edge.
@@ -109,6 +111,8 @@ pub struct Layout {
     pub forward: Rect,
     pub reload: Rect,
     pub overflow: Rect,
+    /// Empty unless programs may use the browser.
+    pub programs: Rect,
     pub field: Rect,
     pub chip: Rect,
     /// Left edge of the address text.
@@ -245,11 +249,21 @@ pub fn compute(input: &LayoutInput) -> Layout {
     let button = |i: i32| Rect::new(BAR_PAD + i * (BUTTON + 10), by, BUTTON, BUTTON);
     let (back, forward, reload) = (button(0), button(1), button(2));
     let overflow = Rect::new(w - 24 - BUTTON, by, BUTTON, BUTTON);
+    let programs = if input.programs {
+        Rect::new(overflow.x - 8 - BUTTON, by, BUTTON, BUTTON)
+    } else {
+        Rect::default()
+    };
+    let field_end = if input.programs {
+        programs.x
+    } else {
+        overflow.x
+    } - 16;
     let field_x = reload.right() + BAR_PAD;
     let field = Rect::new(
         field_x,
         STRIP_H + (TOOLBAR_H - FIELD_H) / 2,
-        overflow.x - 16 - field_x,
+        field_end - field_x,
         FIELD_H,
     );
     let chip = if input.isolated {
@@ -282,6 +296,7 @@ pub fn compute(input: &LayoutInput) -> Layout {
         forward,
         reload,
         overflow,
+        programs,
         field,
         chip,
         text_x,
@@ -301,6 +316,7 @@ pub enum Region {
     Forward,
     Reload,
     Overflow,
+    Programs,
     Field,
     /// A resize grip of a frameless window.
     Edge(ResizeEdge),
@@ -377,6 +393,7 @@ impl Layout {
             (self.forward, Region::Forward),
             (self.reload, Region::Reload),
             (self.overflow, Region::Overflow),
+            (self.programs, Region::Programs),
             (self.field, Region::Field),
         ] {
             if r.contains(p) {
@@ -398,6 +415,7 @@ mod tests {
             tab_count: tabs,
             active,
             isolated: true,
+            programs: false,
             scroll: 0,
             grips: false,
         }

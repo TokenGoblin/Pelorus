@@ -7,7 +7,7 @@
 //! told of a press with [`AppRequest::Set`].
 
 use crate::geom::{Point, Rect};
-use crate::input::{AppRequest, Effect, Key, KeyEvent};
+use crate::input::{AppRequest, Effect, Key, KeyEvent, PlatformEffect};
 use crate::layout::TEXT_CHROME;
 use crate::text::{self, TextShaper};
 
@@ -31,6 +31,8 @@ pub enum Setting {
     KeepHistory,
     /// Pages do without what is there to follow the reader.
     BlockTrackers,
+    /// Programs on this computer may use the browser.
+    LetPrograms,
 }
 
 /// One switch.
@@ -45,12 +47,17 @@ pub struct SettingRow {
     pub trouble: Option<String>,
     /// It can be changed.
     pub enabled: bool,
+    /// Something to take from here to elsewhere: what the button for it says, and what is
+    /// copied.
+    pub copy: Option<(String, String)>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SettingPart {
     Close,
     Switch(Setting),
+    /// Copy what it has to be copied.
+    Copy(Setting),
     /// The panel around them.
     Panel,
 }
@@ -66,6 +73,8 @@ pub struct SettingLayout {
     pub switch: Rect,
     pub about: Vec<(Rect, String)>,
     pub trouble: Vec<(Rect, String)>,
+    /// The button that copies, when there is one.
+    pub copy: Option<Rect>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -73,6 +82,10 @@ pub struct SettingsLayout {
     pub panel: Rect,
     pub title: Rect,
     pub close: Rect,
+    /// Where the switches are seen, which is turned when they are more than fit.
+    pub view: Rect,
+    /// How far down it is, then.
+    pub thumb: Option<Rect>,
     pub rows: Vec<SettingLayout>,
 }
 
@@ -80,6 +93,9 @@ pub struct SettingsLayout {
 pub struct Settings {
     rows: Vec<SettingRow>,
     layout: Option<SettingsLayout>,
+    /// How far the switches are turned up, and how far they can be.
+    turned: i32,
+    most: i32,
     focus: Option<SettingPart>,
     hover: Option<SettingPart>,
 }
@@ -124,8 +140,69 @@ impl Settings {
                     .map_or(SettingPart::Close, |r| SettingPart::Switch(r.setting)),
             );
         }
-        self.layout = Some(arrange(&rows, page, shaper));
+        let mut l = arrange(&rows, page, shaper);
+        let end = page.bottom() - MARGIN;
+        self.most = (l.panel.bottom() - end).max(0);
+        l.panel.h -= self.most;
+        l.view.h -= self.most;
+        self.layout = Some(l);
         self.rows = rows;
+        let was = std::mem::take(&mut self.turned);
+        self.turn(was);
+    }
+
+    /// Turn the switches by so many pixels.
+    fn turn(&mut self, by: i32) {
+        let to = (self.turned + by).clamp(0, self.most);
+        let up = self.turned - to;
+        self.turned = to;
+        let Some(l) = &mut self.layout else { return };
+        let mv = |r: &mut Rect| r.y += up;
+        for row in &mut l.rows {
+            [&mut row.label, &mut row.state, &mut row.switch]
+                .into_iter()
+                .chain(&mut row.copy)
+                .for_each(mv);
+            let lines = row.about.iter_mut().chain(&mut row.trouble);
+            lines.for_each(|(r, _)| mv(r));
+        }
+        l.thumb = (self.most > 0).then(|| {
+            let all = l.view.h + self.most;
+            let long = (l.view.h * l.view.h / all).max(20);
+            let y = l.view.y + (l.view.h - long) * to / self.most;
+            Rect::new(l.view.right() + PAD - 6, y, 3, long)
+        });
+    }
+
+    pub fn wheel(&mut self, down: bool) {
+        self.turn(if down { 3 * LINE } else { -3 * LINE });
+    }
+
+    /// Bring what the keyboard is on into view, with what is said about it as far as it
+    /// fits.
+    fn reveal(&mut self) {
+        let (Some(l), Some(part)) = (&self.layout, self.focus) else {
+            return;
+        };
+        let on = |r: &&SettingLayout| {
+            let of = self.rows.get(r.index).map(|r| r.setting);
+            of.is_some_and(|s| part == SettingPart::Switch(s) || part == SettingPart::Copy(s))
+        };
+        let Some(r) = l.rows.iter().find(on) else {
+            return;
+        };
+        let last = r.about.iter().chain(&r.trouble).map(|(r, _)| r.bottom());
+        let bottom = last.chain(r.copy.map(|r| r.bottom())).max().unwrap_or(0);
+        let top = match (part, r.copy) {
+            (SettingPart::Copy(_), Some(copy)) => copy.y,
+            _ => r.label.y,
+        };
+        let down = (bottom - l.view.bottom()).max(0).min(top - l.view.y);
+        self.turn(if top < l.view.y {
+            top - l.view.y
+        } else {
+            down.max(0)
+        });
     }
 
     pub fn close(&mut self) {
@@ -147,11 +224,22 @@ impl Settings {
         if l.close.contains(p) {
             return Some(SettingPart::Close);
         }
+        if !l.view.contains(p) {
+            return Some(SettingPart::Panel);
+        }
+        let setting_of = |r: &SettingLayout| Some(self.rows.get(r.index)?.setting);
+        let copy = l
+            .rows
+            .iter()
+            .find(|r| r.copy.is_some_and(|c| c.contains(p)));
+        if let Some(s) = copy.and_then(setting_of) {
+            return Some(SettingPart::Copy(s));
+        }
         let on = l
             .rows
             .iter()
             .find(|r| r.label.contains(p) || r.state.contains(p) || r.switch.contains(p));
-        let setting = on.and_then(|r| Some(self.rows.get(r.index)?.setting));
+        let setting = on.and_then(setting_of);
         Some(setting.map_or(SettingPart::Panel, SettingPart::Switch))
     }
 
@@ -171,6 +259,13 @@ impl Settings {
                 .find(|r| r.setting == setting && r.enabled)
                 .map(|r| vec![Effect::App(AppRequest::Set { setting, on: !r.on })])
                 .unwrap_or_default(),
+            SettingPart::Copy(setting) => {
+                let row = self.rows.iter().find(|r| r.setting == setting);
+                let text = row.and_then(|r| Some(r.copy.as_ref()?.1.clone()));
+                text.map(|t| Effect::Platform(PlatformEffect::ClipboardWrite(t)))
+                    .into_iter()
+                    .collect()
+            }
             SettingPart::Panel => Vec::new(),
         }
     }
@@ -193,12 +288,17 @@ impl Settings {
         let mut all: Vec<SettingPart> = self
             .rows
             .iter()
-            .map(|r| SettingPart::Switch(r.setting))
+            .flat_map(|r| {
+                let copy = r.copy.is_some().then_some(SettingPart::Copy(r.setting));
+                [Some(SettingPart::Switch(r.setting)), copy]
+            })
+            .flatten()
             .collect();
         all.push(SettingPart::Close);
         let at = all.iter().position(|p| Some(*p) == self.focus).unwrap_or(0);
         let to = if back { at + all.len() - 1 } else { at + 1 } % all.len();
         self.focus = all.get(to).copied();
+        self.reveal();
         Vec::new()
     }
 }
@@ -234,6 +334,12 @@ fn arrange(rows: &[SettingRow], page: Rect, shaper: &dyn TextShaper) -> Settings
             .as_deref()
             .map(|t| lines(t, &mut y))
             .unwrap_or_default();
+        let copy = row.copy.as_ref().map(|(words, _)| {
+            let w = shaper.shape(words, TEXT_ABOUT).width / text::AU_PER_PX;
+            let r = Rect::new(x, y + 2, (w + 24).min(inner), 26);
+            y += 32;
+            r
+        });
         y += 10;
         out.push(SettingLayout {
             index,
@@ -242,12 +348,15 @@ fn arrange(rows: &[SettingRow], page: Rect, shaper: &dyn TextShaper) -> Settings
             switch,
             about,
             trouble,
+            copy,
         });
     }
     SettingsLayout {
         panel: Rect::new(left, top, w, y - top + 4),
         title: Rect::new(x, top, inner - BUTTON, HEAD),
         close: Rect::new(left + w - 9 - BUTTON, top + 8, BUTTON, BUTTON),
+        view: Rect::new(x, top + HEAD, inner, y - top + 4 - HEAD),
+        thumb: None,
         rows: out,
     }
 }
@@ -272,6 +381,7 @@ mod tests {
             on,
             trouble: None,
             enabled: true,
+            copy: None,
         }
     }
 
@@ -302,6 +412,45 @@ mod tests {
         assert!(!s.rows()[0].on);
         s.set_rows(vec![row(true)], PAGE, &Mono);
         assert_eq!(s.key(KeyEvent::new(Key::Enter)), set(false));
+    }
+
+    #[test]
+    fn more_switches_than_fit_are_turned() {
+        let mut s = Settings::default();
+        let mut rows = vec![row(false); 8];
+        rows[7].setting = Setting::LetPrograms;
+        rows[7].copy = Some(("Copy it".into(), "this".into()));
+        s.set_rows(rows, PAGE, &Mono);
+        let l = s.layout().expect("open");
+        assert!(l.panel.bottom() <= PAGE.bottom() && l.thumb.is_some());
+        let first = l.rows[0].switch;
+        s.key(KeyEvent::new(Key::Up));
+        s.key(KeyEvent::new(Key::Up));
+        assert_eq!(s.focus(), Some(SettingPart::Copy(Setting::LetPrograms)));
+        let copy = s.layout().expect("open").rows[7].copy.expect("a button");
+        let l = s.layout().expect("open");
+        assert!(l.view.contains(copy.center()));
+        assert_eq!(s.hit(copy.center()), s.focus());
+        assert_eq!(
+            s.key(KeyEvent::new(Key::Enter)),
+            [Effect::Platform(PlatformEffect::ClipboardWrite(
+                "this".into()
+            ))]
+        );
+        // What is turned out of sight cannot be pressed.
+        assert!(!l_view(&s).contains(s.layout().expect("open").rows[0].switch.center()));
+        for _ in 0..200 {
+            s.wheel(false);
+        }
+        assert_eq!(s.layout().expect("open").rows[0].switch, first);
+        s.wheel(true);
+        let l = s.layout().expect("open").clone();
+        let under_the_title = l.rows[0].switch.center();
+        assert_eq!(s.hit(under_the_title), Some(SettingPart::Panel));
+    }
+
+    fn l_view(s: &Settings) -> Rect {
+        s.layout().expect("open").view
     }
 
     #[test]

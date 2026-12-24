@@ -25,12 +25,18 @@ mod input;
 mod keeping;
 mod pages;
 mod picking;
+#[cfg(feature = "mcp")]
+pub mod programs;
+#[cfg(not(feature = "mcp"))]
+#[path = "shell/no_programs.rs"]
+mod programs;
 mod reading;
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use px_ipc::mcp::GuestId;
 use px_ipc::page::{Pages, Scrolled};
 use px_layout::geom::px;
 use px_net::browse::{Ask, Post};
@@ -52,7 +58,7 @@ pub use self::reading::Seeking;
 use self::pages::{Doc, DocId, Errand};
 use crate::arrive::Arrived;
 use crate::fonts::ChromeFont;
-use crate::loads::{Loads, Step};
+use crate::loads::{How, Loads, Step};
 use crate::nav::{self, Location, Target};
 use crate::places::Library;
 use crate::saving::Saves;
@@ -108,6 +114,11 @@ struct TabState {
     loading: Option<Loading>,
     /// The page that the reader pressed something in last, if it is in what is shown.
     focus: Option<DocId>,
+    /// A program opened it: it shares no cookies, storage or connections with the reader's
+    /// own tabs, for as long as it is there.
+    apart: bool,
+    /// The program, while it is connected.
+    owner: Option<GuestId>,
 }
 
 /// The longest history of a tab: a page can add to it as often as it likes.
@@ -266,6 +277,8 @@ pub struct Shell {
     library: Library,
     /// What the scripts of sites keep.
     kept: keeping::Kept,
+    /// Programs that use the browser.
+    programs: programs::Programs,
     /// When a page last said something.
     heard: Instant,
 }
@@ -308,6 +321,7 @@ impl Shell {
             saves: Saves::default(),
             library: Library::default(),
             kept: keeping::Kept::default(),
+            programs: programs::Programs::default(),
             heard: Instant::now(),
             net,
         };
@@ -330,6 +344,7 @@ impl Shell {
 
     /// The window is about to go: keep what is to be kept.
     pub fn close(&mut self) {
+        self.close_door();
         for i in 0..self.tabs.len() {
             self.give_up(i);
         }
@@ -451,7 +466,10 @@ impl Shell {
         let tabs: Vec<Tab> = self
             .tabs
             .iter()
-            .map(|t| Tab::new(t.id, &self.title_of(t), t.loading.is_some()))
+            .map(|t| Tab {
+                apart: t.apart,
+                ..Tab::new(t.id, &self.title_of(t), t.loading.is_some())
+            })
             .collect();
         let active = self.tabs.get(self.active).map(|t| t.id);
         self.chrome.set_tabs(tabs, active);
@@ -503,6 +521,8 @@ impl Shell {
             kept: Vec::new(),
             loading: None,
             focus: None,
+            apart: false,
+            owner: None,
         };
         self.tabs.insert(at, tab);
         at
@@ -615,7 +635,8 @@ impl Shell {
     fn load(&mut self, tab: usize, goal: Goal, ask: Option<Ask>, own: Option<Arrived>) {
         self.give_up(tab);
         let cancel = Cancel::default();
-        let id = ask.map(|ask| self.loads.start(ask, &cancel));
+        let how = self.how(tab);
+        let id = ask.map(|ask| self.loads.start(ask, how, &cancel));
         if let Some(t) = self.tabs.get_mut(tab) {
             t.loading = Some(Loading {
                 id,
@@ -628,6 +649,14 @@ impl Shell {
         if let Some(page) = own {
             self.arrive(tab, page);
         }
+    }
+
+    /// How something is fetched for a tab.
+    fn how(&self, tab: usize) -> How {
+        self.tabs.get(tab).map_or(How::default(), |t| How {
+            apart: t.apart,
+            saves: !t.apart && !self.programs.is_driven(t.id),
+        })
     }
 
     fn go_history(&mut self, back: bool) {
@@ -710,6 +739,7 @@ impl Shell {
         news |= self.look_at_loads();
         news |= self.look_at_files();
         news |= self.turn();
+        news |= self.look_at_programs();
         if news {
             self.heard = Instant::now();
             self.errands.push(Errand::Redraw);
@@ -723,7 +753,7 @@ impl Shell {
             || self.waits_for_files()
             || self.loads.is_fetching()
             || self.frames_coming();
-        if waits {
+        let wait = if waits {
             Some(SOON)
         } else if loads || self.held.is_some() {
             Some(POLL)
@@ -737,6 +767,10 @@ impl Shell {
             Some(if lively { POLL } else { STILL })
         } else {
             self.saves.is_running().then_some(PROGRESS)
+        };
+        match (wait, self.programs_wait()) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
         }
     }
 
@@ -826,6 +860,13 @@ impl Shell {
     }
 
     fn request(&mut self, r: AppRequest) {
+        if matches!(
+            r,
+            AppRequest::Navigate(_) | AppRequest::Back | AppRequest::Forward | AppRequest::Reload
+        ) && let Some(t) = self.tabs.get(self.active)
+        {
+            self.programs.reader_acts(t.id);
+        }
         match r {
             AppRequest::NewTab => {
                 self.open_tab(Location::welcome().into());
@@ -838,6 +879,7 @@ impl Shell {
                         self.drop_doc(doc);
                     }
                     self.kept.forget_tab(id);
+                    self.programs.forget_tab(id);
                 }
                 if self.tabs.is_empty() {
                     self.open_tab(Location::welcome().into());
@@ -899,6 +941,7 @@ impl Shell {
             }
             AppRequest::OpenPlaces(tab) => self.show_places(tab),
             AppRequest::Files(act) => self.files(act),
+            AppRequest::Answer(yes) => self.answer_program(yes),
             AppRequest::ForgetPlace { tab, url } => {
                 self.library.forget(&self.net, tab, &url);
                 self.show_places(tab);
@@ -931,6 +974,7 @@ impl Shell {
                 let done = match setting {
                     Setting::RememberSites => self.net.set_remember_sites(on),
                     Setting::BlockTrackers => self.net.set_block_trackers(on),
+                    Setting::LetPrograms => self.let_programs(on),
                     Setting::KeepHistory => {
                         let done = self.net.set_keep_history(on);
                         let keeps = self.net.settings().is_ok_and(|s| s.keep_history);
@@ -954,6 +998,7 @@ impl Shell {
             about: about.to_string(),
             on,
             enabled: now.is_ok(),
+            copy: None,
             trouble: trouble
                 .filter(|(s, _)| *s == setting)
                 .map(|(_, why)| why.to_string()),
@@ -978,6 +1023,14 @@ impl Shell {
                 self.net.blocks_trackers(),
             ),
         ];
+        if cfg!(feature = "mcp") {
+            rows.push(self.programs_row(row(
+                Setting::LetPrograms,
+                px_brand::ui::LET_PROGRAMS,
+                px_brand::ui::LET_PROGRAMS_ABOUT,
+                now.is_ok_and(|s| s.let_programs),
+            )));
+        }
         // Why nothing can be changed here is said once, under them all.
         if let (Err(why), Some(last)) = (now, rows.last_mut()) {
             last.trouble = Some(why.to_string());

@@ -142,6 +142,8 @@ pub struct View {
     /// What the scripts asked for is being done.
     pub(crate) obeying: bool,
     pub(crate) out: Vec<FromPage>,
+    /// What had a number when it was last read to a program.
+    pub(crate) numbers: Vec<NodeId>,
 }
 
 /// How far a wheel goes: Shift turns it sideways, unless it already is.
@@ -221,6 +223,7 @@ impl View {
             obeying: false,
             out: Vec::new(),
             coming: None,
+            numbers: Vec::new(),
         }
     }
 

@@ -1486,6 +1486,12 @@ dependencies = [
 [[package]]
 name = "px-mcp"
 version = "0.0.0"
+dependencies = [
+ "px-brand",
+ "px-broker",
+ "px-ipc",
+ "px-sandbox",
+]
 
 [[package]]
 name = "px-net"
@@ -1508,6 +1514,7 @@ dependencies = [
 name = "px-page"
 version = "0.0.0"
 dependencies = [
+ "px-a11y",
  "px-brand",
  "px-css",
  "px-dom",

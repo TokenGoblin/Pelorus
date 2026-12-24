@@ -291,7 +291,15 @@ fn check_release_artifacts(g: &mut Gate, root: &Path) {
         return;
     }
     let mut leaked = false;
-    for stem in ["px-browser", "px-content", "px-gpu", "px-net", "px-shell"] {
+    for stem in [
+        "px-browser",
+        "px-connect",
+        "px-content",
+        "px-gpu",
+        "px-mcp",
+        "px-net",
+        "px-shell",
+    ] {
         let bin = proc::built_binary(root, "release", stem);
         let Ok(bytes) = std::fs::read(&bin) else {
             g.fail(format!("{stem} was not built for release"));

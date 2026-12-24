@@ -311,9 +311,15 @@ impl Shell {
                 coming.into_iter().chain(shown).map(look).collect()
             })
             .unwrap_or_default();
+        // Those that programs look at, as large as if the reader did.
+        let used: Vec<TabId> = self.programs.looks_at().collect();
+        let theirs = self.tabs.iter().filter(|t| used.contains(&t.id));
+        let theirs = theirs.filter_map(|t| Some((t.doc?, self.look_at(t.loc(), false))));
+        let mut looks: BTreeMap<DocId, Look> = theirs.collect();
+        looks.extend(zooms);
         let focused = self.focused_id();
-        let mut looks: BTreeMap<DocId, Look> = zooms.iter().copied().collect();
-        for (top, look) in zooms {
+        let tops: Vec<(DocId, Look)> = looks.iter().map(|(d, l)| (*d, *l)).collect();
+        for (top, look) in tops {
             for (doc, size) in self.sizes_in(top) {
                 looks.insert(doc, Look { size, ..look });
             }
@@ -459,6 +465,7 @@ impl Shell {
             && let Some(e) = t.history.get_mut(t.pos).filter(|e| e.doc == doc)
             && !std::mem::replace(&mut e.seen, true)
             && let Location::Web(url) = &e.at.loc
+            && !t.apart
         {
             self.library.visit(&self.net, url, &d.title);
         }
@@ -623,6 +630,7 @@ impl Shell {
             return;
         };
         let is_active = self.is_in_active(id);
+        let is_attended = self.is_attended(id);
         let is_pointed = self.pointed == Some(id);
         let Some(d) = self.docs.get_mut(&id) else {
             // It has been closed.
@@ -710,7 +718,7 @@ impl Shell {
                 d.sends.more(bytes.as_slice());
             }
             FromPage::Follow { href, into, .. } => {
-                if std::mem::take(&mut d.grants.go) && is_active {
+                if std::mem::take(&mut d.grants.go) && is_attended {
                     self.follow(id, into, href.as_str());
                 }
             }
@@ -718,7 +726,7 @@ impl Shell {
                 action, send, into, ..
             } => {
                 let before = std::mem::take(&mut d.sends);
-                let alone = !(std::mem::take(&mut d.grants.go) && is_active);
+                let alone = !(std::mem::take(&mut d.grants.go) && is_attended);
                 self.submit(id, into, action.as_str(), (send, before), alone);
             }
             FromPage::Go {
@@ -727,7 +735,7 @@ impl Shell {
                 whom,
                 ..
             } => {
-                let alone = !(std::mem::take(&mut d.grants.go) && is_active);
+                let alone = !(std::mem::take(&mut d.grants.go) && is_attended);
                 self.go(id, whom, address.as_str(), replace, alone);
             }
             FromPage::Frame { frame, said, .. } => self.frame_said(id, frame, *said),
@@ -754,10 +762,13 @@ impl Shell {
                 mark,
                 ..
             } => {
-                let alone = !(replace || std::mem::take(&mut d.grants.go) && is_active);
+                let alone = !(replace || std::mem::take(&mut d.grants.go) && is_attended);
                 self.moved(id, address.as_str(), replace, mark, alone);
             }
             FromPage::Astir { astir, .. } => d.astir = astir,
+            FromPage::Told {
+                bytes, last, fine, ..
+            } => self.told(id, bytes.as_slice(), last, fine),
             FromPage::Keep { store, change, .. } => self.keep(id, store, change),
             FromPage::Broadcast { name, data, .. } => self.broadcast(id, &name, &data),
             FromPage::SetCookie { cookie, .. } => {

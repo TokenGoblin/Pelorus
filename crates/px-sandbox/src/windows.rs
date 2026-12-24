@@ -168,7 +168,7 @@ const NO_CONSOLE: u32 = DETACHED_PROCESS;
 pub(crate) struct OwnedHandle(HANDLE);
 
 impl OwnedHandle {
-    fn from_nullable(handle: HANDLE) -> Option<Self> {
+    pub(crate) fn from_nullable(handle: HANDLE) -> Option<Self> {
         if handle.is_null() {
             None
         } else {
@@ -176,7 +176,7 @@ impl OwnedHandle {
         }
     }
 
-    fn raw(&self) -> HANDLE {
+    pub(crate) fn raw(&self) -> HANDLE {
         self.0
     }
 
@@ -512,6 +512,11 @@ fn privilege_count(process: &OwnedHandle) -> Result<u32, PolicyError> {
     // of `buffer` (aligned: u64-backed) holds an initialised TOKEN_PRIVILEGES;
     // only its leading count is read.
     Ok(unsafe { (*buffer.as_ptr().cast::<TOKEN_PRIVILEGES>()).PrivilegeCount })
+}
+
+/// What this process's own token says of `class`.
+pub(crate) fn own_token_information(class: i32) -> Option<[u64; 128]> {
+    token_information(&open_own_token()?, class, Rung::RestrictedToken).ok()
 }
 
 /// Open this process's token with the accesses the spawn path needs.

@@ -126,7 +126,8 @@ fn real_main(args: Args) -> Result<(), String> {
     let net = net.with_downloads(px_store::downloads::default_folder());
     let (size, config) = (window.size(), window.config());
     let pages = Box::new(Remote::new(Arc::new(SystemFaces)));
-    let shell = Shell::new(size, config, theme, &args.pages, net, pages);
+    let mut shell = Shell::new(size, config, theme, &args.pages, net, pages);
+    shell.begin_programs();
     let shell = RefCell::new(shell);
     let ended = run(
         &mut window,

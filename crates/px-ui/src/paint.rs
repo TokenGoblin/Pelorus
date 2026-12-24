@@ -22,6 +22,7 @@ use px_layout::geom::px;
 use px_paint::{Color, DisplayList, Item, Rect as PaintRect};
 
 use crate::address::Emphasis;
+use crate::asking::AskingPart;
 use crate::chrome::{Chrome, ControlDots, Stop};
 use crate::downloads::{DownloadAct, DownloadPart, DownloadState};
 use crate::find::FindPart;
@@ -256,6 +257,9 @@ pub fn paint_panels(
     if let Some(l) = chrome.settings().layout() {
         paint_settings(&mut p, chrome.settings(), l);
     }
+    if chrome.asking().is_open() {
+        paint_question(&mut p, chrome);
+    }
     if let Some(menu) = chrome.menu() {
         paint_menu(&mut p, menu);
     }
@@ -378,6 +382,10 @@ fn paint_settings(p: &mut Painter, s: &Settings, l: &SettingsLayout) {
         p.stroke(l.close, 9, 2, rgb(c.blue, 255));
     }
     icons::close(p, l.close, rgb(c.text, 255));
+    if let Some(r) = l.thumb {
+        p.squircle(r, 1, rgb(c.muted, 150));
+        p.clip(l.view.inset(-6).intersect(l.panel));
+    }
     for r in &l.rows {
         let Some(row) = s.rows().get(r.index) else {
             continue;
@@ -421,6 +429,18 @@ fn paint_settings(p: &mut Painter, s: &Settings, l: &SettingsLayout) {
         for (at, line) in &r.trouble {
             p.text(line, about, at.x, *at, rgb(c.amber, 255));
         }
+        if let (Some(at), Some((words, _))) = (r.copy, &row.copy) {
+            let part = Some(SettingPart::Copy(row.setting));
+            let deep = if s.hover() == part { 255 } else { 130 };
+            p.squircle(at, 8, rgb(c.surfaces.hairline, deep));
+            if s.focus() == part {
+                p.stroke(at, 8, 2, rgb(c.blue, 255));
+            }
+            p.text(words, about, at.x + 12, at, rgb(c.text, 255));
+        }
+    }
+    if l.thumb.is_some() {
+        p.pop();
     }
 }
 
@@ -651,6 +671,49 @@ fn paint_picker(p: &mut Painter, chrome: &Chrome) {
     p.text(words, size, x, l.pick, rgb(c.surfaces.raised, 255));
 }
 
+/// The two answers look alike: neither is what the reader ought to press.
+fn paint_question(p: &mut Painter, chrome: &Chrome) {
+    let (c, k) = (p.c, p.s);
+    let asking = chrome.asking();
+    let Some(q) = asking.question() else {
+        return;
+    };
+    let l = asking.layout(chrome.page_rect());
+    paint_panel(p, l.panel);
+    let (size, small) = (lay::TEXT_CHROME, crate::asking::TEXT_ABOUT);
+    let (text, muted) = (rgb(c.text, 255), rgb(c.muted, 255));
+    for (at, line) in &l.ask {
+        p.text(line, size, at.x, *at, text);
+    }
+    let site = text::fit(p.shaper, &q.site, lay::TEXT_ADDRESS * k, l.site.w * k);
+    p.text(&site, lay::TEXT_ADDRESS, l.site.x, l.site, rgb(c.blue, 255));
+    if !l.quote.is_empty() {
+        p.squircle(l.quote, 9, rgb(c.surfaces.hairline, 130));
+        for (at, line) in &l.quoted {
+            p.text(line, small, at.x, *at, text);
+        }
+    }
+    for (at, line) in &l.about {
+        p.text(line, small, at.x, *at, muted);
+    }
+    for (r, part, words) in [
+        (l.no, AskingPart::No, &q.no),
+        (l.yes, AskingPart::Yes, &q.yes),
+    ] {
+        let deep = if asking.hover() == Some(part) {
+            255
+        } else {
+            150
+        };
+        p.squircle(r, 9, rgb(c.surfaces.hairline, deep));
+        if asking.focus() == Some(part) {
+            p.stroke(r, 9, 2, rgb(c.blue, 255));
+        }
+        let w = p.shaper.shape(words, size * k).width / (AU_PER_PX * k);
+        p.text(words, size, r.x + (r.w - w) / 2, r, text);
+    }
+}
+
 /// An address as a list shows it: without `https://`, which is the usual. Anything else
 /// is said.
 fn shown(url: &str) -> &str {
@@ -822,7 +885,10 @@ fn paint_tabs(p: &mut Painter, chrome: &Chrome, layout: &Layout) {
         } else {
             rgb(c.muted, 128)
         };
-        if tab.loading {
+        if tab.apart && !tab.loading {
+            let r = Rect::new(full.x + 6, full.y + lay::TAB_H / 2 - 10, 20, 20);
+            icons::programs(p, r, dot, false);
+        } else if tab.loading {
             p.ring(cx, cy, 36, 13, dot);
         } else {
             p.circle(cx, cy, 36, dot);
@@ -894,7 +960,11 @@ fn paint_toolbar(p: &mut Painter, chrome: &Chrome, layout: &Layout) {
         (ToolButton::Forward, layout.forward),
         (ToolButton::Reload, layout.reload),
         (ToolButton::Overflow, layout.overflow),
+        (ToolButton::Programs, layout.programs),
     ] {
+        if r.is_empty() {
+            continue;
+        }
         let enabled = tb.enabled(b);
         if enabled && tb.pressed() == Some(b) {
             p.squircle(r, lay::BUTTON_RADIUS, rgb(c.surfaces.hairline, 255));
@@ -914,6 +984,9 @@ fn paint_toolbar(p: &mut Painter, chrome: &Chrome, layout: &Layout) {
             ToolButton::Reload if tb.is_loading() => icons::stop(p, r, col),
             ToolButton::Reload => icons::reload(p, r, col),
             ToolButton::Overflow => icons::menu(p, r, col),
+            ToolButton::Programs => {
+                icons::programs(p, r, col, chrome.programs() == Some(true));
+            }
         }
     }
 }
@@ -944,6 +1017,7 @@ fn paint_focus(p: &mut Painter, chrome: &Chrome, layout: &Layout) {
         Stop::Forward => (layout.forward, lay::BUTTON_RADIUS),
         Stop::Reload => (layout.reload, lay::BUTTON_RADIUS),
         Stop::Overflow => (layout.overflow, lay::BUTTON_RADIUS),
+        Stop::Programs => (layout.programs, lay::BUTTON_RADIUS),
         Stop::Field => return,
     };
     let blue = rgb(p.c.blue, 255);

@@ -52,6 +52,45 @@ pub const EVERY_KIND: &str = "Show every kind of file";
 pub const ONLY_THESE_KINDS: &str = "Show only what it asks for";
 pub const PICK: &str = "Choose";
 
+/// Programs that use the browser (ADR 078). A name that a program gave itself stands
+/// before what it asks for, between quotation marks and after [`A_PROGRAM`].
+pub const DOOR_CLOSED: &str = "The browser is not open, or does not let programs use it. That \
+     can be turned on in its settings.";
+pub const A_PROGRAM: &str = "A program that calls itself";
+pub const NAMELESS: &str = "A program with no name";
+/// The button that is there while they may.
+pub const PROGRAMS: &str = "Programs may use this browser";
+/// What each asks for, after who it is. A yes says what goes with it (ADR 055).
+pub const ASKS_FOR_TABS: &str = "wants to see which pages you have open.";
+pub const ASKS_FOR_TABS_ABOUT: &str = "It gets the title and address of every tab. You are \
+     asked once for as long as the program is connected.";
+pub const ASKS_TO_OPEN: &str = "wants to open tabs of its own.";
+pub const ASKS_TO_OPEN_ABOUT: &str = "They are beside yours, with a plug in front of the \
+     title. You are not signed in anywhere in them, and the program can do there what it \
+     likes without asking again. Sites see them come from this computer.";
+pub const IN_ANOTHER_TAB: &str = " (in another tab)";
+/// What a program is told in place of the title of a tab that has no web page in it.
+pub const NOT_ON_THE_WEB: &str = "(not a web page)";
+pub const ASKS_TO_READ: &str = "wants to read this page.";
+pub const ASKS_TO_READ_ABOUT: &str = "It gets the words on it as you see them, which can \
+     include private things such as your messages or orders. What it does with them, and \
+     whether it sends them on, is up to the program. This holds for this site in this tab.";
+pub const ASKS_FOR_PICTURE: &str = "wants pictures of this page.";
+pub const ASKS_TO_GO: &str = "wants to open other addresses in this tab.";
+pub const ASKS_TO_GO_ABOUT: &str = "It can take this tab to other pages. Sites you are \
+     signed in to see you there, as if you had gone yourself.";
+pub const ASKS_TO_USE: &str = "wants to press and type on this page.";
+pub const ASKS_TO_USE_ABOUT: &str = "It can do there what you can do yourself, which can \
+     include sending, buying or deleting. This holds for this site in this tab for 15 \
+     minutes.";
+pub const ASKS_TO_RUN: &str = "wants to run this on the page:";
+pub const ASKS_TO_RUN_ABOUT: &str = "It can read and change everything on the page and act \
+     as you there. You are asked each time.";
+pub const DO_NOT_ALLOW: &str = "Don't allow";
+pub const ALLOW: &str = "Allow";
+pub const ALLOW_ONCE: &str = "Allow this once";
+pub const ALLOW_A_WHILE: &str = "Allow for 15 minutes";
+
 /// Bookmarks and history.
 pub const BOOKMARKS: &str = "Bookmarks";
 pub const HISTORY: &str = "History";
@@ -94,6 +133,14 @@ pub const BLOCK_TRACKERS_ABOUT: &str = "What a page wants from companies known f
      people from site to site is not loaded, and links lose the marks that say who sent you. \
      Now and then a page misses something it needs. The menu can then allow one site \
      everything until you close this window.";
+pub const LET_PROGRAMS: &str = "Let programs use this browser";
+pub const LET_PROGRAMS_ABOUT: &str = "Programs you run on this computer, such as an AI \
+     assistant, can then connect and ask to use it. You are asked before one opens tabs, and \
+     before it sees, reads or uses yours. What it sees, it may send to whoever makes it. What \
+     each asks for is written in the file programs.log beside your settings, which stays \
+     until you delete it. While this is off, no program can connect.";
+pub const COPY_CONNECTOR: &str = "Copy the path to give your assistant";
+pub const PROGRAMS_FAILED: &str = "This could not be started, so no program can connect.";
 /// The same for one site, in the menu.
 pub const ALLOW_TRACKERS: &str = "Allow trackers on this site";
 pub const STOP_TRACKERS: &str = "Block trackers on this site";

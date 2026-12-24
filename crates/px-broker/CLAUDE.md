@@ -32,3 +32,6 @@ Full specification: `docs/build-spec.md`. Root working agreement:
   message about a page the process was not given ends it.
 - Ships as the `px-browser` binary. The name is neutral so that no compiled
   artifact carries the brand; packaging/ renames it (§2.1).
+- `guests` holds the end that programs connect to, and the process that reads them, while the
+  reader has that turned on; `grants` is what they may do (ADR 078, feature `mcp`). A yes is
+  never kept longer than the program is connected.

@@ -96,6 +96,15 @@ fn act<R: std::io::Read, W: std::io::Write>(
                 page,
                 cookie: CookieText::truncated("a=b; domain=bank.example".to_string()),
             })?;
+            // No program asked it anything.
+            for last in [false, true] {
+                c.send(&FromPage::Told {
+                    page,
+                    bytes: Raw::new(vec![b'x'; 9]).map_err(|_| IpcError::Malformed)?,
+                    last,
+                    fine: true,
+                })?;
+            }
             // A file asks no site, whoever says that it is one.
             c.send(&FromPage::Needs {
                 page,

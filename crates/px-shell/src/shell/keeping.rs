@@ -123,6 +123,9 @@ impl Shell {
         let Some(d) = self.docs.get_mut(&doc) else {
             return;
         };
+        // What tabs that programs opened keep is for them alone.
+        let apart = self.tabs.iter().any(|t| t.id == d.tab && t.apart);
+        let top = top.map(|t| if apart { format!("apart {t}") } else { t });
         // One in a sandbox keeps nothing, and neither does what is in it.
         d.keeper = top.zip(origin).map(|(top, origin)| Keeper {
             tab: d.tab,

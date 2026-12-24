@@ -40,6 +40,13 @@ const SETTINGS_NAME: &str = "settings";
 const BOOKMARKS_NAME: &str = "bookmarks";
 /// Where the reader has been, with [`Settings::keep_history`].
 const HISTORY_NAME: &str = "history";
+/// What programs that used the browser did, and what they did before that.
+const PROGRAMS_NAME: &str = "programs.log";
+const PROGRAMS_BEFORE: &str = "programs.old.log";
+/// How large the first gets before it becomes the second.
+const MAX_LOG: u64 = 1 << 20;
+/// The longest line in it.
+const MAX_LINE: usize = 2 << 10;
 /// The largest of the text files that is read.
 const MAX_TEXT: u64 = 64 << 20;
 /// The directory of the [`Store`] in it.
@@ -236,6 +243,46 @@ impl Profile {
         Ok(())
     }
 
+    /// Let programs on this computer use the browser, or no longer.
+    pub fn set_let_programs(&self, let_them: bool) -> Result<(), ProfileError> {
+        let mut open = self.inner();
+        if let_them == open.settings.let_programs {
+            return Ok(());
+        }
+        self.make(&mut open)?;
+        let settings = Settings {
+            let_programs: let_them,
+            ..open.settings
+        };
+        settings
+            .write(&self.dir.join(SETTINGS_NAME))
+            .map_err(ProfileError::Io)?;
+        open.settings = settings;
+        Ok(())
+    }
+
+    /// Note down what a program did or was not let do: one line, after those there are, with
+    /// the time before it. It is for the reader, and nothing here reads it.
+    pub fn note_program(&self, what: &str) -> Result<(), ProfileError> {
+        let mut open = self.inner();
+        self.make(&mut open)?;
+        let path = self.dir.join(PROGRAMS_NAME);
+        let write = || -> io::Result<()> {
+            if fs::metadata(&path).is_ok_and(|m| m.len() >= MAX_LOG) {
+                fs::rename(&path, self.dir.join(PROGRAMS_BEFORE))?;
+            }
+            // One line, whatever a program calls itself.
+            let mut line: String = what
+                .chars()
+                .map(|c| if c.is_control() { ' ' } else { c })
+                .collect();
+            line.truncate(line.floor_char_boundary(MAX_LINE));
+            let mut log = File::options().create(true).append(true).open(&path)?;
+            writeln!(log, "{}  {line}", stamp(unix_now()))
+        };
+        write().map_err(ProfileError::Io)
+    }
+
     /// The bookmarks. An error is a file that is there and cannot be read, which is then
     /// not to be written over.
     pub fn bookmarks(&self) -> Result<Bookmarks, ProfileError> {
@@ -350,6 +397,8 @@ pub struct Settings {
     pub keep_history: bool,
     /// Pages do without what is there to follow the reader (ADR 058).
     pub block_trackers: bool,
+    /// Programs on this computer may use the browser (ADR 078).
+    pub let_programs: bool,
 }
 
 impl Default for Settings {
@@ -358,6 +407,7 @@ impl Default for Settings {
             remember_sites: false,
             keep_history: false,
             block_trackers: true,
+            let_programs: false,
         }
     }
 }
@@ -382,6 +432,7 @@ impl Settings {
             remember_sites: says("remember-sites", "on"),
             keep_history: says("keep-history", "on"),
             block_trackers: !says("block-trackers", "off"),
+            let_programs: says("let-programs", "on"),
         }
     }
 
@@ -394,6 +445,7 @@ impl Settings {
         for (name, on) in [
             ("remember-sites", self.remember_sites),
             ("keep-history", self.keep_history),
+            ("let-programs", self.let_programs),
         ] {
             if on {
                 text.push_str(name);
@@ -423,6 +475,22 @@ fn first_party(cookie: &Cookie, site: &str) -> bool {
             .is_some_and(|under| under.ends_with('.'))
 }
 
+/// A time as it is written in a log.
+fn stamp(unix: u64) -> String {
+    let (day, of_day) = (unix / 86_400, unix % 86_400);
+    // The civil date from a number of days (Hinnant), with years that begin in March.
+    let z = day + 719_468;
+    let (era, doe) = (z / 146_097, z % 146_097);
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + u64::from(m <= 2);
+    let (h, min, s) = (of_day / 3_600, of_day / 60 % 60, of_day % 60);
+    format!("{y:04}-{m:02}-{d:02} {h:02}:{min:02}:{s:02} UTC")
+}
+
 fn unix_now() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -448,5 +516,19 @@ impl Keep for Profile {
         if let Some(store) = &mut self.inner().store {
             let _ = cookies::save(store, &home, &kept, Instant::now(), unix_now());
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_time_is_written_as_a_date() {
+        assert_eq!(stamp(0), "1970-01-01 00:00:00 UTC");
+        assert_eq!(stamp(951_827_696), "2000-02-29 12:34:56 UTC");
+        assert_eq!(stamp(1_798_071_357), "2026-12-24 00:15:57 UTC");
+        assert_eq!(stamp(4_107_542_399), "2100-02-28 23:59:59 UTC");
+        assert_eq!(stamp(4_107_542_400), "2100-03-01 00:00:00 UTC");
     }
 }

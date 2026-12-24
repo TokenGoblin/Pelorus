@@ -45,3 +45,5 @@ Full specification: `docs/build-spec.md`. Root working agreement:
 - Pages of ours and those whose policy forbids it run no script, and then `<noscript>`
   renders. The default stylesheet goes in
   through `add_user_agent_stylesheet`, never as an author sheet.
+- `tell.rs` says a page in words for a program that the reader lets read it (ADR 078). What is
+  not shown is not in it, and what is in a password field never is.

@@ -1,7 +1,8 @@
 //! `cargo xtask start [address ...]` -- build the browser and open its window.
 //!
-//! A tool and no gate. It is made of three programs that have to lie next to each other
-//! (the window, what reads the network and what holds pages), and building it takes the
+//! A tool and no gate. It is made of programs that have to lie next to each other
+//! (the window, what reads the network, what holds pages, and what speaks with programs
+//! that use the browser), and building it takes the
 //! pinned Python environment (ADR 023). Whoever wants to see it should not have to know
 //! either. What follows the name of the tool goes to the window: `--private`, `--light`, an
 //! address.
@@ -11,7 +12,7 @@ use crate::pybuild;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-const PROGRAMS: &[&str] = &["px-shell", "px-content", "px-net"];
+const PROGRAMS: &[&str] = &["px-shell", "px-content", "px-net", "px-mcp"];
 
 /// Where cargo puts them, for a value of `CARGO_TARGET_DIR`.
 fn window(root: &Path, target: Option<PathBuf>) -> PathBuf {

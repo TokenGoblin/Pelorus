@@ -20,3 +20,5 @@ Full specification: `docs/build-spec.md`. Root working agreement:
   first run (§2.3). The migration must be exercised against a populated
   profile, not an empty one.
 - Miri runs this crate's unit tests in CI.
+- `Profile::note_program` only adds lines to a file that nothing here reads (ADR 078). It holds
+  sites and not whole addresses.
