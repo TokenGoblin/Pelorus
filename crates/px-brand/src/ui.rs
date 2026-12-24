@@ -167,6 +167,8 @@ pub const SAVE_CUT_OFF: &str = "The connection ended before all of it came";
 pub const SAVE_REFUSED: &str = "The site did not send it";
 pub const SAVE_DISK_FULL: &str = "There is no room for it on the disk";
 pub const SAVE_NOT_ALLOWED: &str = "The downloads folder cannot be written to";
+/// A page made a file that is larger than this browser takes from one.
+pub const TOO_LARGE_TO_SAVE: &str = "This file is too large to save from a page.";
 pub const SAVE_FAILED: &str = "It could not be written to the disk";
 
 /// Where a file that was saved is.

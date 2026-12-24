@@ -177,6 +177,31 @@ impl Loads {
         id
     }
 
+    /// Put a file that a page made in the downloads folder, on a thread of its own:
+    /// [`Step::Saved`] says when it is there. `None` when there is no such folder.
+    pub fn save(
+        &mut self,
+        name: &str,
+        kind: &str,
+        bytes: Vec<u8>,
+        cancel: &Cancel,
+    ) -> Option<(u64, Arc<Saving>)> {
+        let folder = self.net.downloads()?.to_path_buf();
+        let id = self.next;
+        self.next += 1;
+        let what = Arc::new(Saving::made(name, kind, bytes.len() as u64));
+        let (out, stop) = (self.out.clone(), cancel.clone());
+        let file = Arc::clone(&what);
+        let work = move || {
+            let end = file.write(&folder, &bytes, &stop);
+            let _ = out.send((id, Step::Saved(end)));
+        };
+        let started = std::thread::Builder::new()
+            .name("save".to_string())
+            .spawn(work);
+        started.is_ok().then_some((id, what))
+    }
+
     /// Wait until the cookies that the page of load `id` has set are in the jar.
     fn finish_setting(&mut self, id: u64) {
         let Some(i) = self.setting.iter().position(|s| *s == id) else {

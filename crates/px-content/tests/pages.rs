@@ -445,6 +445,7 @@ mod hostile {
         s.poll(&mut w);
         assert_eq!((w.clipboard, w.pasted), (None, false));
         assert!(!s.chrome().picker().is_open());
+        assert!(s.downloads().is_empty());
         assert_eq!(s.history_len(), 1);
         assert_eq!(s.tab_titles().len(), 1);
         assert!(matches!(s.active_location(), Some(Location::File(_))));

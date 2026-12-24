@@ -385,6 +385,8 @@ pub struct Ask {
     pub form: bool,
     /// The reader did something in that page that can mean it.
     pub acted: bool,
+    /// The link is for saving what is there, under this name if it is not empty.
+    pub named: Option<String>,
     /// The frame it is for, if it is for one.
     pub frame: Option<Frame>,
     /// Who may take the answer to save it. One that is taken comes back with no body and
@@ -706,7 +708,10 @@ impl Loader<'_> {
             ctx.request_referrer_policy = frame.referrer_policy;
         }
         match &ask.from {
-            Some(_) => (ctx.form, ctx.acted) = (ask.form, ask.acted),
+            Some(_) => {
+                (ctx.form, ctx.acted) = (ask.form, ask.acted);
+                ctx.named.clone_from(&ask.named);
+            }
             None => {
                 ctx.by_user = true;
                 ctx.document_referrer_policy = Some(ReferrerPolicy::NoReferrer);

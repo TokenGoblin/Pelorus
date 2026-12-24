@@ -236,6 +236,7 @@ impl View {
                 self.do_what(ask);
             }
         }
+        self.live.res.gone.clear();
         self.obeying = false;
     }
 
@@ -267,6 +268,9 @@ impl View {
                 replace,
                 to: whom,
             } => {
+                if self.save_made(&address, None) {
+                    return;
+                }
                 let whom = self.said_of(whom);
                 if let (Some(address), Some(whom)) = (to(address), whom) {
                     self.out.push(FromPage::Go {
@@ -405,6 +409,7 @@ impl View {
                     Some(t) => t.to_owned(),
                     None => common_target(&arena),
                 },
+                save: n.attribute("download").map(str::to_owned),
             });
             (link, n.is_html("label"))
         };

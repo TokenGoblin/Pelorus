@@ -120,6 +120,35 @@ fn a_file_is_offered_with_its_name_and_a_page_is_shown() {
     assert!(!doc.taken && doc.body == b"x" && told(&b).len() == 1);
 }
 
+/// `<a download>`: what a page of the same site is asked for so is a file, whatever it is.
+#[test]
+fn a_link_for_saving_saves_what_would_be_shown_and_only_from_its_own_site() {
+    let head = "200 OK\r\nContent-Type: text/html\r\nContent-Length: 1";
+    for (at, named, says) in [
+        ("site.test", Some("../bill 7.html"), Some("bill 7.html")),
+        ("site.test", Some(""), Some("file.html")),
+        ("site.test", None, None),
+        ("else.test", Some("bill.html"), None),
+    ] {
+        let b = Arc::new(Basket::default());
+        let session = WebSession::over(reader::wire(module_path!())).unwrap();
+        let mut loader = session.loader();
+        loader.connect_to(serve(head, b"x".to_vec(), 2));
+        let page = Ask::for_url("http://site.test/file");
+        let page = loader.navigate_to(&page).unwrap();
+        let doc = loader.navigate_to(&Ask {
+            from: Some(Arc::clone(&page.source)),
+            taker: Some(Arc::new(Take(Arc::clone(&b)))),
+            named: named.map(str::to_owned),
+            ..Ask::for_url(&format!("http://{at}/file"))
+        });
+        assert_eq!(doc.unwrap().taken, says.is_some(), "{at} {named:?}");
+        let told = told(&b).remove(0);
+        let name = told.split(" Some").next().unwrap();
+        assert_eq!(says.unwrap_or(name), name, "{at} {named:?}");
+    }
+}
+
 #[test]
 fn an_error_is_a_page_to_read() {
     let b = Arc::new(Basket::default());

@@ -47,7 +47,7 @@ fn address_of(at: &Target) -> Option<String> {
 impl Shell {
     /// The tab that a page is in: it is shown there, or on its way. One that was put
     /// aside is in none.
-    fn tab_of(&self, page: DocId) -> Option<usize> {
+    pub(super) fn tab_of(&self, page: DocId) -> Option<usize> {
         self.tabs.iter().position(|t| {
             t.doc == Some(page) || t.loading.as_ref().is_some_and(|l| l.doc == Some(page))
         })

@@ -13,7 +13,7 @@
 
 use std::collections::HashMap;
 use std::io::Write;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, Sender};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
@@ -179,6 +179,11 @@ impl Net {
             wire: Some(wire),
             ..Net::default()
         }
+    }
+
+    /// The folder that files are saved in.
+    pub(crate) fn downloads(&self) -> Option<&Path> {
+        self.downloads.as_deref()
     }
 
     /// Save files in `folder` from here on.

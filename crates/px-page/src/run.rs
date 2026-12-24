@@ -633,10 +633,11 @@ impl Outside for Around {
 
     fn made(&mut self, address: String, what: Option<(String, Arc<[u8]>)>) {
         self.page((), |p| {
-            match what {
-                Some(what) => p.res.made.insert(address, what),
-                None => p.res.made.remove(&address),
-            };
+            if let Some(what) = what {
+                p.res.made.insert(address, what);
+            } else if let Some(was) = p.res.made.remove(&address) {
+                p.res.gone.insert(address, was);
+            }
         });
     }
 

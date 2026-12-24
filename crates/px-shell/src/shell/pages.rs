@@ -12,9 +12,10 @@ use std::time::{Duration, Instant};
 
 use px_ipc::page::{
     Base, Chunk, Cursor, FrameNo, FromPage, LongText, Look, MAX_CHUNK_BYTES, MAX_SENT_BYTES, Need,
-    NeedId, News, PageId, Raw, Scrolled, SendAs, ToPage, UrlText, Whom,
+    NeedId, News, PageId, Raw, Scrolled, SendAs, ShortText, ToPage, UrlText, Whom,
 };
 use px_net::browse::{Post, Source};
+use px_net::transport::Cancel;
 use px_paint::raster::Canvas;
 use px_ui::geom::Rect;
 use px_ui::input::CursorShape;
@@ -61,6 +62,8 @@ pub(super) struct Grants {
     pub paste: bool,
     /// Have the reader pick files for it.
     pub choose: bool,
+    /// Have a file that it made saved.
+    pub save: bool,
 }
 
 impl Grants {
@@ -68,6 +71,7 @@ impl Grants {
     pub(super) fn acted(&mut self) {
         self.go = true;
         self.choose = true;
+        self.save = true;
     }
 }
 
@@ -717,9 +721,21 @@ impl Shell {
             FromPage::Sends { bytes, .. } => {
                 d.sends.more(bytes.as_slice());
             }
-            FromPage::Follow { href, into, .. } => {
+            FromPage::Follow {
+                href, into, save, ..
+            } => {
                 if std::mem::take(&mut d.grants.go) && is_attended {
-                    self.follow(id, into, href.as_str());
+                    self.follow(id, into, href.as_str(), save);
+                }
+            }
+            FromPage::Save {
+                name, kind, bytes, ..
+            } => {
+                let bytes = d.sends.whole(bytes.as_slice());
+                // What is in a frame puts nothing in the reader's folder.
+                let may = std::mem::take(&mut d.grants.save) && d.inside.is_none();
+                if may && is_active {
+                    self.save_made(id, name.as_str(), kind.as_str(), bytes);
                 }
             }
             FromPage::Submit {
@@ -801,10 +817,34 @@ impl Shell {
         }
     }
 
-    fn follow(&mut self, page: DocId, into: Whom, href: &str) {
+    fn follow(&mut self, page: DocId, into: Whom, href: &str, save: Option<ShortText>) {
         if let Some(at) = self.link_target(page, href) {
-            self.send(into, Trip::from_page(at, page));
+            // For saving no other window is needed.
+            let into = if save.is_some() { Whom::Own } else { into };
+            let trip = Trip {
+                save: save.map(ShortText::into_string),
+                ..Trip::from_page(at, page)
+            };
+            self.send(into, trip);
             self.point(Cursor::Default);
+        }
+    }
+
+    /// Put a file that a page made in the downloads folder.
+    fn save_made(&mut self, page: DocId, name: &str, kind: &str, bytes: Option<Vec<u8>>) {
+        let tab = self.tab_of(page);
+        if !tab.is_some_and(|t| self.how(t).saves) {
+            return;
+        }
+        let Some(bytes) = bytes else {
+            self.words = Some(px_brand::ui::TOO_LARGE_TO_SAVE.to_string());
+            return;
+        };
+        let cancel = Cancel::default();
+        if let Some((id, what)) = self.loads.save(name, kind, bytes, &cancel) {
+            self.saves.begin(id, what, cancel);
+            self.tell_downloads();
+            self.chrome.show_downloads();
         }
     }
 

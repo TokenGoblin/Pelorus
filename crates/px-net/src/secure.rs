@@ -342,6 +342,9 @@ pub struct FetchContext {
     pub by_user: bool,
     /// A navigation that a page makes because of something the reader did in it.
     pub acted: bool,
+    /// A navigation of a link that is for saving what is there (`download`), under this
+    /// name if it is not empty. It goes for what is of the page's own origin only.
+    pub named: Option<String>,
     /// A navigation that sends a form: the document's `form-action` decides where to,
     /// and its sandbox whether at all.
     pub form: bool,
@@ -451,6 +454,7 @@ impl FetchContext {
             frame_csp: None,
             by_user: false,
             acted: false,
+            named: None,
             form: false,
             redirect: RedirectMode::Follow,
             referrer: None,
@@ -1353,7 +1357,9 @@ impl<'a> SecureFetcher<'a> {
         if let Some(by) = &ctx.taker
             && ctx.destination == Destination::Navigation
         {
+            let from = |u: &WUrl| WOrigin::from_url(u).same_origin(&ctx.initiator);
             spec.take = Some(Take {
+                named: ctx.named.clone().filter(|_| out.urls.iter().all(from)),
                 url: url.serialize(true),
                 plaintext: out.urls.iter().any(is_exposed),
                 by: Arc::clone(by),

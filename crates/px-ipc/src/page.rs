@@ -1120,6 +1120,20 @@ pub enum FromPage {
         href: UrlText,
         /// The window it is for.
         into: Whom,
+        /// What is there is to be saved, under this name if it is not empty.
+        save: Option<ShortText>,
+    },
+    /// The reader would have a file that the page made itself. What does not fit was said
+    /// before, with [`FromPage::Sends`].
+    Save {
+        /// The page.
+        page: PageId,
+        /// What it is to be called, as the page says it; empty for no name.
+        name: ShortText,
+        /// What kind of file it is.
+        kind: ShortText,
+        /// The end of it.
+        bytes: Raw<MAX_BODY_BYTES>,
     },
     /// The reader sent a form.
     Submit {
@@ -1280,6 +1294,7 @@ impl FromPage {
             Self::Needs { page, .. }
             | Self::Forget { page, .. }
             | Self::Say { page, .. }
+            | Self::Save { page, .. }
             | Self::Ready { page }
             | Self::Whole { page, .. }
             | Self::Title { page, .. }

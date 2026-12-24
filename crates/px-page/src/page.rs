@@ -259,6 +259,9 @@ pub struct Resources {
     /// What scripts have given addresses of its own (`URL.createObjectURL`): the kind and
     /// the bytes. Nothing outside the page can be had by one, and nobody else has them.
     pub made: HashMap<String, (String, Arc<[u8]>)>,
+    /// Those that were just taken back, for what was asked for before that and is not done
+    /// yet: a script has a link pressed and then takes the address back.
+    pub gone: HashMap<String, (String, Arc<[u8]>)>,
 }
 
 /// Whether what an address stands for is in it or in the page already.
@@ -283,6 +286,17 @@ impl Resources {
             essence: essence.clone(),
             body: bytes.to_vec(),
         })
+    }
+
+    /// The file that an address inside the page stands for, to be saved.
+    pub(crate) fn file(&self, address: &str) -> Option<(String, Vec<u8>)> {
+        if px_websec::data_url::is_data_url(address) {
+            let found = px_websec::data_url::decode(address, px_ipc::page::MAX_SENT_BYTES)?;
+            return Some((found.essence, found.body));
+        }
+        let key = address.trim().split('#').next()?;
+        let (kind, bytes) = self.made.get(key).or_else(|| self.gone.get(key))?;
+        Some((kind.clone(), bytes.to_vec()))
     }
 
     /// The key a reference to an image goes by: the absolute URL (fragment
@@ -563,6 +577,8 @@ pub struct Link {
     pub href: String,
     /// The window it is for; empty for the page's own.
     pub target: String,
+    /// It is for saving what is there (`download`), under this name if it is not empty.
+    pub save: Option<String>,
 }
 
 /// The window that everything on a page is for which does not say itself.
@@ -589,6 +605,7 @@ fn links_of(arena: &px_dom::Arena) -> HashMap<px_dom::NodeId, Arc<Link>> {
                 Arc::new(Link {
                     href: href.to_owned(),
                     target: attr(node, "target").unwrap_or(&common).to_owned(),
+                    save: attr(node, "download").map(str::to_owned),
                 })
             });
         let link = own.or_else(|| out.get(&node.parent()?).cloned());
@@ -2068,7 +2085,7 @@ mod tests {
             l.link_at((5, 5), &Positions::default(), (400, 300)),
             Some(&Link {
                 href: "next.html".into(),
-                target: String::new()
+                ..Link::default()
             })
         );
         assert_eq!(l.link_at((300, 5), &Positions::default(), (400, 300)), None);

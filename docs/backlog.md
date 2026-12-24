@@ -1847,8 +1847,8 @@ What an address answers with is saved when the engine cannot show it or its site
 - The list is of this window and is forgotten with it. One that is cut off cannot be
   taken up again (`Range`). Closing the window gives up on what is still arriving, without
   asking.
-- `<a download>` is followed like any link, so what can be shown is shown. There is no
-  "save as" for a link, a picture or the page.
+- There is no "save as" for a link, a picture or the page. A file that a page makes is held
+  whole until it is written, 60 MiB at most (ADR 081).
 - A body with a `Content-Encoding` is held whole to be decoded, so one over 32 MiB is
   refused; `px-compress` has no streaming form.
 - What has no `Content-Type` is taken for a page (MIME Sniffing would look at it).
@@ -2017,8 +2017,8 @@ ones that sites miss most first:
 - **Answers that go on** (ADR 073) are those that say so by their type or by `no-store`,
   and only for `fetch` and `EventSource`: an `XMLHttpRequest` is told of its progress once,
   and a packed answer is read whole. A `WebSocket` (ADR 074) has no compression. An
-  address from `URL.createObjectURL` cannot be saved to a file or opened in a tab or a
-  frame; `keepalive`, and what `sendBeacon` says, ends with its page.
+  address from `URL.createObjectURL` cannot be opened in a tab or a frame when it is of a
+  page; `keepalive`, and what `sendBeacon` says, ends with its page.
 - A paste is told to the page with its text (`DataTransfer`); a copy and a cut are not, so
   what the reader copies is what is selected. `<input type=file>` has no files yet.
 - **A page cannot put text on the clipboard** (`navigator.clipboard`, `execCommand('copy')`),

@@ -140,6 +140,8 @@ struct Trip {
     by: Option<DocId>,
     /// The page did so by itself: the reader did nothing in it that can mean this.
     alone: bool,
+    /// What is there is to be saved, under this name if it is not empty.
+    save: Option<String>,
     /// To take the place of what is there in the history.
     replace: bool,
 }
@@ -161,6 +163,7 @@ impl Trip {
             post: None,
             by: Some(page),
             alone: false,
+            save: None,
             replace: false,
         }
     }
@@ -614,6 +617,7 @@ impl Shell {
                     from,
                     form: trip.form,
                     acted: !trip.alone,
+                    named: trip.save.clone(),
                     ..Ask::default()
                 }),
                 _ => None,

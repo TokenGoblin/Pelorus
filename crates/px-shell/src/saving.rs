@@ -18,7 +18,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use px_brand::ui as say;
 use px_ipc::page::Shown;
 use px_net::browse::LoadError;
-use px_net::disposition::can_run;
+use px_net::disposition::{Disposition, can_run, file_name};
 use px_net::fetch::FetchError;
 use px_net::save::{Answer, Taker};
 use px_net::transport::Cancel;
@@ -40,6 +40,40 @@ pub struct Saving {
 }
 
 impl Saving {
+    /// One that a page made, which calls it this.
+    pub(crate) fn made(name: &str, kind: &str, length: u64) -> Saving {
+        let called = Disposition {
+            name: Some(name.to_string()),
+            ..Disposition::default()
+        };
+        let name = file_name(&called, "", Some(kind));
+        Saving {
+            doubt: can_run(&name).then_some(say::CAN_RUN),
+            name,
+            length: Some(length),
+            done: AtomicU64::new(0),
+        }
+    }
+
+    /// Write it, for the reader to keep.
+    pub(crate) fn write(
+        &self,
+        folder: &Path,
+        bytes: &[u8],
+        stop: &Cancel,
+    ) -> Result<Part, &'static str> {
+        let failed = |e: io::Error| disk(&e);
+        let mut part = Part::begin(folder, &self.name).map_err(failed)?;
+        for piece in bytes.chunks(1 << 20) {
+            if stop.is_cancelled() {
+                return Err(say::SAVE_STOPPED);
+            }
+            part.write_all(piece).map_err(failed)?;
+            self.done.fetch_add(piece.len() as u64, Ordering::Relaxed);
+        }
+        Ok(part)
+    }
+
     /// How much of it is here.
     pub fn done(&self) -> u64 {
         self.done.load(Ordering::Relaxed)

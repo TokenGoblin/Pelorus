@@ -682,13 +682,43 @@ impl View {
             }
             return;
         }
+        if self.save_made(&link.href, link.save.as_deref()) {
+            return;
+        }
         if let Ok(href) = UrlText::new(link.href) {
             self.out.push(FromPage::Follow {
                 page: self.id,
                 href,
                 into,
+                save: link.save.map(ShortText::truncated),
             });
         }
+    }
+
+    /// Have a file saved that is in the page itself, if this address is of one: `name` is
+    /// what a link for saving calls it. One that is a page is shown when it is not for
+    /// saving, and so is what only an address holds. Returns whether it was such a one.
+    pub(crate) fn save_made(&mut self, address: &str, name: Option<&str>) -> bool {
+        if !crate::page::is_inside(address) {
+            return false;
+        }
+        let Some((kind, bytes)) = self.live.res.file(address) else {
+            return false;
+        };
+        let is_data = px_websec::data_url::is_data_url(address);
+        if name.is_none() && (is_data || kind == "text/html") {
+            return false;
+        }
+        if let Some((mut before, bytes)) = crate::files::in_pieces(self.id, bytes) {
+            self.out.append(&mut before);
+            self.out.push(FromPage::Save {
+                page: self.id,
+                name: ShortText::truncated(name.unwrap_or_default().to_owned()),
+                kind: ShortText::truncated(kind),
+                bytes,
+            });
+        }
+        true
     }
 
     /// The window that goes by a name (HTML, "choosing a navigable"), as far as the page
