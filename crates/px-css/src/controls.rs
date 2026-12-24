@@ -95,6 +95,8 @@ pub struct Attention {
     pub over: Option<NodeId>,
     /// The one it is pressed on.
     pub pressed: Option<NodeId>,
+    /// The one that the address names.
+    pub target: Option<NodeId>,
 }
 
 /// The state of each element that has any.
@@ -150,6 +152,9 @@ impl States {
             for id in std::iter::once(f.node).chain(arena.ancestors(f.node)) {
                 *out.entry(id).or_insert(E::empty()) |= E::FOCUS_WITHIN;
             }
+        }
+        if let Some(node) = on.target.filter(|n| arena.contains(*n)) {
+            *out.entry(node).or_insert(E::empty()) |= E::URLTARGET;
         }
         for (node, flag) in [(on.over, E::HOVER), (on.pressed, E::ACTIVE)] {
             let Some(node) = node.filter(|n| arena.contains(*n)) else {

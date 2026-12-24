@@ -447,6 +447,8 @@ pub struct TextStyle {
     pub transform: Transform,
     /// Bold and italic, for the characters another font has to be found for.
     pub heavy: bool,
+    /// `text-wrap: balance`: its lines are about as long as each other.
+    pub balance: bool,
     pub slanted: bool,
 }
 
@@ -596,6 +598,7 @@ impl TextStyle {
             word_spacing: Au(0),
             transform: Transform::None,
             heavy: false,
+            balance: false,
             slanted: false,
         };
         s.line_height = s.metrics().normal_line_height();
@@ -631,6 +634,7 @@ impl TextStyle {
             letter_spacing: style.clone_letter_spacing().0.to_used_value(size),
             word_spacing: style.clone_word_spacing().to_used_value(size),
             transform: transform_of(style),
+            balance: px_css::lacking::balances(style),
             heavy: style.clone_font_weight().value() >= 600.0,
             slanted: style.clone_font_style() != style::values::computed::FontStyle::NORMAL,
         };

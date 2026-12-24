@@ -316,8 +316,7 @@ impl View {
                 });
                 if let Some(old) = old {
                     let fragment = address.split_once('#').map(|(_, f)| f.to_owned());
-                    self.live.seek = Some(fragment.unwrap_or_default());
-                    self.live.dirty = true;
+                    self.live.go_to(Some(fragment.unwrap_or_default()));
                     self.with_scripts(|h| h.hash_changed(&old, &address));
                 }
             }

@@ -613,6 +613,7 @@ impl Shell {
                     post: entry.post.clone(),
                     from,
                     form: trip.form,
+                    acted: !trip.alone,
                     ..Ask::default()
                 }),
                 _ => None,
@@ -1497,6 +1498,21 @@ mod tests {
         wheel(&mut s, &mut w, (500, 300), 30);
         wheel(&mut s, &mut w, (50, 10), 30);
         assert_eq!((boxed(&s), s.scroll()), (540, 90));
+    }
+
+    #[test]
+    fn a_box_can_keep_the_wheel_to_itself() {
+        let src = APP.replace(
+            "overflow: auto",
+            "overflow: auto; overscroll-behavior: contain",
+        );
+        let mut s = shell(&[Location::File(tmp("keeps.html", &src))]);
+        let mut w = Mock::default();
+        wheel(&mut s, &mut w, (50, 100), 5000);
+        wheel(&mut s, &mut w, (50, 100), 30);
+        assert_eq!((boxed(&s), s.scroll()), (540, 0));
+        wheel(&mut s, &mut w, (500, 300), 30);
+        assert_eq!(s.scroll(), 30, "beside it, it is the page's");
     }
 
     #[test]

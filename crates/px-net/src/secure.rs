@@ -267,7 +267,7 @@ impl Destination {
         }
     }
 
-    fn is_navigation(self) -> bool {
+    pub(crate) fn is_navigation(self) -> bool {
         matches!(self, Self::Navigation | Self::Iframe)
     }
 }
@@ -340,6 +340,8 @@ pub struct FetchContext {
     /// A navigation the person at the browser asked for, by address or by going back.
     /// It comes from no site.
     pub by_user: bool,
+    /// A navigation that a page makes because of something the reader did in it.
+    pub acted: bool,
     /// A navigation that sends a form: the document's `form-action` decides where to,
     /// and its sandbox whether at all.
     pub form: bool,
@@ -448,6 +450,7 @@ impl FetchContext {
             outer_sandbox: None,
             frame_csp: None,
             by_user: false,
+            acted: false,
             form: false,
             redirect: RedirectMode::Follow,
             referrer: None,
@@ -1342,6 +1345,7 @@ impl<'a> SecureFetcher<'a> {
         if !wire.iter().any(|(n, _)| n.eq_ignore_ascii_case("accept")) {
             wire.push(("Accept".to_string(), ctx.destination.accept().to_string()));
         }
+        wire.extend(crate::metadata::headers(ctx, ctx.mode, &out.urls, self.psl));
         if let Some((mouth, protocols)) = &ctx.talk {
             return self.talk(ctx, state, (&url, &key), wire, (mouth, protocols), out);
         }
@@ -1824,6 +1828,12 @@ impl<'a> SecureFetcher<'a> {
         if let Some(r) = referrer::compute(Some(ctx.referrer_url()), policy, &creq.url) {
             wire.push(("Referer".to_string(), r));
         }
+        wire.extend(crate::metadata::headers(
+            ctx,
+            RequestMode::Cors,
+            &out.urls,
+            self.psl,
+        ));
         let probe = HopState {
             url: creq.url.clone(),
             method: pre.method.clone(),

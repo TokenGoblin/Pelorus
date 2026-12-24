@@ -383,6 +383,8 @@ pub struct Ask {
     pub from: Option<Arc<Source>>,
     /// It is a form being sent, and not a link.
     pub form: bool,
+    /// The reader did something in that page that can mean it.
+    pub acted: bool,
     /// The frame it is for, if it is for one.
     pub frame: Option<Frame>,
     /// Who may take the answer to save it. One that is taken comes back with no body and
@@ -704,7 +706,7 @@ impl Loader<'_> {
             ctx.request_referrer_policy = frame.referrer_policy;
         }
         match &ask.from {
-            Some(_) => ctx.form = ask.form,
+            Some(_) => (ctx.form, ctx.acted) = (ask.form, ask.acted),
             None => {
                 ctx.by_user = true;
                 ctx.document_referrer_policy = Some(ReferrerPolicy::NoReferrer);

@@ -59,8 +59,7 @@
 //!
 //! # What is not done
 //!
-//! `text-decoration-style`, `-thickness` and `text-underline-offset` (every line is
-//! solid, a sixteenth of the font size thick); `text-indent: hanging | each-line`
+//! `text-underline-position` and what `text-decoration-skip-ink` leaves out; `text-indent: hanging | each-line`
 //! and its share of intrinsic widths; `text-transform: full-width | full-size-kana`;
 //! `unicode-bidi` embeds and overrides on spans (the paragraph direction is the
 //! block's); a span's own `white-space` collapses its text but the breaking options
@@ -605,6 +604,41 @@ fn mark_width(mark: &str, style: TextStyle) -> Au {
 /// text and belongs to none of the paragraph's ranges.
 const MARK_STYLE: usize = usize::MAX;
 
+/// The most lines of a text that are made about as long as each other: it is for headings.
+const MOST_EVEN: usize = 6;
+
+/// How narrow the lines of a text can be broken without there being more of them
+/// (css-text-4, `text-wrap: balance`), if that is any narrower than they may be.
+fn evenly(prepared: &Prepared<'_>, context: &InlineContext<'_>) -> Option<Au> {
+    // How many lines there are in this room, if all fit in it.
+    let lines = |room: Au| {
+        let (mut from, mut n, mut indent) = (0, 0, context.indent);
+        while !prepared.is_done(from) {
+            let line = prepared.next_line(from, room - indent)?;
+            if line.next <= from || line.forced || line.width > room - indent {
+                return None;
+            }
+            (from, indent) = (line.next, Au(0));
+            n += 1;
+            if n > MOST_EVEN {
+                return None;
+            }
+        }
+        Some(n)
+    };
+    let all = lines(context.available).filter(|n| *n > 1)?;
+    let (mut less, mut enough) = (Au(0), context.available);
+    while enough - less > px(1) {
+        let half = less + (enough - less) / 2;
+        if lines(half) == Some(all) {
+            enough = half;
+        } else {
+            less = half;
+        }
+    }
+    Some(enough)
+}
+
 /// Lay `context` out into line fragments, appended to `tree`.
 ///
 /// Returns the line fragments in order, and the total block size they occupy.
@@ -690,6 +724,11 @@ pub(crate) fn layout_lines(
     // The text, kept once there is a line of it.
     let mut paragraph: Option<usize> = None;
 
+    // The room that lines are broken for, when that is less than they have.
+    let even = (style.balance && context.floats.is_none() && context.clamp.is_none())
+        .then(|| evenly(&prepared, context))
+        .flatten();
+
     while !prepared.is_done(from) {
         // The band is asked for with the strut's height: the line's own height is
         // not known until its content is (see the module documentation).
@@ -713,7 +752,7 @@ pub(crate) fn layout_lines(
         }
 
         let room = end - start;
-        let Some(line) = prepared.next_line(from, room - indent) else {
+        let Some(line) = prepared.next_line(from, even.unwrap_or(room) - indent) else {
             break;
         };
         // §9.5: "If a shortened line box is too small to contain any content,

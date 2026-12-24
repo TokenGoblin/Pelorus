@@ -183,6 +183,10 @@ pub fn color(text: &str) -> Option<crate::paint::Rgba> {
 #[must_use]
 pub fn supports(condition: &str) -> bool {
     crate::engine::enable_the_css_this_engine_claims_to_support();
+    holds(condition) || holds(&format!("({condition})"))
+}
+
+fn holds(condition: &str) -> bool {
     let condition = lacking::selectors(condition);
     let condition = lacking::readable(&condition);
     let url = nowhere();

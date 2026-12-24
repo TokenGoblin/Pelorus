@@ -96,7 +96,6 @@ pub(crate) mod facts {
     /// Links are read from the element. What a control is or holds, and what has the
     /// keyboard, is `ElementState` (see [`crate::controls`]): the same flags stylo's
     /// own style sharing compares, so two elements never share a style across them.
-    /// `:target` has no flag set by anything yet and never matches.
     pub fn pseudo_class(node: &Node, state: ElementState, pc: &NonTSPseudoClass) -> bool {
         use NonTSPseudoClass as P;
         match pc {

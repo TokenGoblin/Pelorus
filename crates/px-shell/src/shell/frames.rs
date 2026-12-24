@@ -765,7 +765,13 @@ impl Shell {
 
     /// Have a frame show something else, because the page in it or one around it says so.
     pub(super) fn send_frame(&mut self, (page, frame): (DocId, FrameNo), by: DocId, trip: Trip) {
-        let Trip { at, post, form, .. } = trip;
+        let Trip {
+            at,
+            post,
+            form,
+            alone,
+            ..
+        } = trip;
         let now = self.nest(page, frame).and_then(|n| n.shown);
         let shown = now.and_then(|d| Some((d, self.docs.get(&d)?.at.clone()?)));
         if let Some((doc, here)) = shown
@@ -787,6 +793,7 @@ impl Shell {
             post,
             from,
             form,
+            acted: !alone,
             ..Ask::default()
         };
         self.fill(page, frame, ask);

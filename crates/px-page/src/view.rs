@@ -380,7 +380,7 @@ impl View {
             // The reader followed a link within the page.
             self.with_scripts(|h| h.travel(&address, None, false));
         }
-        self.live.seek = fragment;
+        self.live.go_to(fragment);
         self.live.dirty = true;
     }
 
@@ -391,6 +391,8 @@ impl View {
             self.with_scripts(|h| h.travel(&address, mark, true));
         }
         self.mark = mark;
+        let fragment = address.split_once('#').map(|(_, f)| f.to_owned());
+        self.live.aim_at(fragment);
         self.load.address = address;
     }
 

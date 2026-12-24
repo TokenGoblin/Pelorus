@@ -277,6 +277,71 @@ mod scenarios {
         assert_eq!(srv.requests()[0].header("origin"), None);
     }
 
+    /// Every value here is one that the page has no say in.
+    fn says_what_a_request_is_for() {
+        let srv = start(|r| match r.target.as_str() {
+            "/away" => Resp::redirect(&format!(
+                "http://localhost:{}/back",
+                r.header("host").unwrap().rsplit(':').next().unwrap()
+            )),
+            _ => Resp::ok(b"").h("Access-Control-Allow-Origin", "*"),
+        });
+        let psl = psl();
+        let f = fetcher(&psl, &srv);
+        let port = srv.port;
+        let said = |c: &FetchContext, url: &str| -> Vec<String> {
+            srv.clear();
+            let o = f.fetch(c, url);
+            assert!(o.allowed(), "{url}: {:?}", o.violations);
+            let last = srv.requests().last().unwrap().clone();
+            ["site", "mode", "dest", "user"]
+                .map(|n| {
+                    last.header(&format!("sec-fetch-{n}"))
+                        .unwrap_or("")
+                        .to_owned()
+                })
+                .to_vec()
+        };
+        let here = format!("http://localhost:{port}/x");
+        let own = format!("http://localhost:{port}/page");
+        // A `localhost` is where nobody can listen in, so it is told, as `https` is.
+        let c = ctx(&own, Destination::Image);
+        assert_eq!(said(&c, &here), ["same-origin", "no-cors", "image", ""]);
+        let c = ctx(&own, Destination::Fetch);
+        assert_eq!(said(&c, &here), ["same-origin", "cors", "empty", ""]);
+        let c = ctx("http://localhost:1/", Destination::Script);
+        assert_eq!(said(&c, &here), ["same-site", "no-cors", "script", ""]);
+        let c = ctx("http://other.test/", Destination::Style);
+        assert_eq!(said(&c, &here), ["cross-site", "no-cors", "style", ""]);
+        // The reader's own: by address, and by a link in a page.
+        let mut c = ctx(&own, Destination::Navigation);
+        assert_eq!(said(&c, &here), ["same-origin", "navigate", "document", ""]);
+        c.acted = true;
+        assert_eq!(
+            said(&c, &here),
+            ["same-origin", "navigate", "document", "?1"]
+        );
+        c.by_user = true;
+        assert_eq!(said(&c, &here), ["none", "navigate", "document", "?1"]);
+        // What the reader does is nothing to a picture.
+        let mut c = ctx(&own, Destination::Image);
+        c.acted = true;
+        assert_eq!(said(&c, &here), ["same-origin", "no-cors", "image", ""]);
+        // One that went by another site is not the site's own when it comes back.
+        let c = ctx(&own, Destination::Navigation);
+        let away = json_get(port, "other.test", "/away");
+        assert_eq!(said(&c, &away), ["cross-site", "navigate", "document", ""]);
+        // Nothing is said where others can read it, and a page cannot say it for itself.
+        let c = ctx("http://app.test/", Destination::Image);
+        assert_eq!(
+            said(&c, &json_get(port, "app.test", "/x")),
+            ["", "", "", ""]
+        );
+        let mut c = ctx(&own, Destination::Fetch);
+        c.headers = vec![Header::new("Sec-Fetch-Site", "same-origin")];
+        assert!(!f.fetch(&c, &here).allowed());
+    }
+
     fn no_cors_cross_origin_is_opaque() {
         let srv = start(|_| Resp::ok(b"PNGDATA").h("X-Secret", "s"));
         let psl = psl();
@@ -1565,6 +1630,11 @@ mod scenarios {
             name: "same-origin allowed",
             point: "origin::same_origin",
             run: same_origin_allowed,
+        },
+        Scenario {
+            name: "what a request is for is said by the browser",
+            point: "cors::forbidden_request_header",
+            run: says_what_a_request_is_for,
         },
         Scenario {
             name: "no-cors cross-origin is opaque",

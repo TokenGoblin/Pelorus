@@ -38,6 +38,7 @@ use px_dom::{Arena, NodeId};
 use style::computed_values::position::T as Position;
 use style::properties::ComputedValues;
 use style::values::computed::Overflow;
+use style::values::computed::OverscrollBehavior;
 
 use crate::block::{Edges, computed_style};
 use crate::fragment::{FragmentId, FragmentKind, FragmentTree};
@@ -127,6 +128,9 @@ pub struct Scroller {
     /// Whether the reader can scroll it along the inline and the block axis:
     /// `overflow: hidden` can be scrolled, but not by hand.
     pub by_hand: (bool, bool),
+    /// Whether what is around it stays where it is when this is at its end, along each axis
+    /// (`overscroll-behavior`).
+    pub keeps: (bool, bool),
     /// Whether no scrollbars are shown for it.
     pub bare: bool,
 }
@@ -556,6 +560,7 @@ pub(crate) fn build(tree: &FragmentTree, inputs: &Inputs<'_, '_>) -> ScrollTree 
         if let Some(by_hand) = fact.clips {
             place.content_clip = Some(f);
             if let (Some(by_hand), Some(node)) = (by_hand, tree.get(f).and_then(|x| x.node)) {
+                let style = fact.style(tree, inputs, f);
                 let port = Area::of(tree, f).inset((inputs.edges)(f).border);
                 let (right, bottom) = fact.inside.unwrap_or_default();
                 let scroller = Scroller {
@@ -567,9 +572,15 @@ pub(crate) fn build(tree: &FragmentTree, inputs: &Inputs<'_, '_>) -> ScrollTree 
                         bottom.max(port.bottom) - port.top,
                     ),
                     by_hand,
-                    bare: fact
-                        .style(tree, inputs, f)
-                        .is_some_and(|s| px_css::lacking::hides_bars(&s)),
+                    keeps: style.as_ref().map_or((false, false), |s| {
+                        let b = s.get_box();
+                        let keeps = |o| o != OverscrollBehavior::Auto;
+                        (
+                            keeps(b.overscroll_behavior_x),
+                            keeps(b.overscroll_behavior_y),
+                        )
+                    }),
+                    bare: style.is_some_and(|s| px_css::lacking::hides_bars(&s)),
                 };
                 place.content = out.add(&mut ports, own, Moves::Scroller(scroller));
             }

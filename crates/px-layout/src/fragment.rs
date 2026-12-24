@@ -244,8 +244,8 @@ impl TextRun {
 /// Each line spans the run's `width` from its start. A line's `*_top` is the
 /// top edge of its rectangle measured **down from the run's baseline** (negative
 /// is above it); every line is `thickness` tall. The node of a line is the
-/// element whose `text-decoration-color` colours it. Only solid lines are
-/// drawn, whatever `text-decoration-style` says.
+/// element whose `text-decoration-color` colours it, and whose style may say
+/// where and how thick it is in place of the font.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct RunDeco {
     /// `underline`.

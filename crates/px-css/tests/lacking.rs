@@ -39,10 +39,19 @@ fn a_page_can_ask_for_them() {
         "pointer-events: visiblePainted",
         "content: \"\\2192\" / \"Next\"",
         "-webkit-backdrop-filter: blur(2px)",
+        "grid-template-rows: subgrid",
+        "(grid-template-columns: subgrid [a] repeat(auto-fill, [b c]))",
+        "grid-template: auto / SubGrid",
+        "(text-wrap: balance) and (not (text-wrap: nothing))",
+        "scroll-margin: 3px",
+        "(container: x / inline-size)",
     ] {
         assert!(supports(yes), "{yes}");
     }
     assert!(!supports("-webkit-line-clump:2"));
+    assert!(!supports("not (text-wrap: balance)"));
+    assert!(!supports("grid-template-rows: subgrids"));
+    assert!(!supports("grid-template-rows: subgrid 1fr"));
 }
 
 #[test]
@@ -146,6 +155,8 @@ fn icons_with_words_for_those_who_hear_them_show() {
 fn text_can_be_told_to_stay_on_one_line() {
     let d = Declarations::parse("text-wrap: nowrap");
     assert_eq!(d.get("text-wrap-mode").0, "nowrap");
+    let d = Declarations::parse("text-wrap: balance");
+    assert_eq!(d.get("text-wrap-style").0, "balance");
 }
 
 #[test]
@@ -183,4 +194,27 @@ fn the_height_of_a_line_is_a_unit() {
     height("height:calc(100% - 1.5LH)");
     height("height:max(-2rlh,3px)");
     assert!(supports("height:1lh"));
+}
+
+#[test]
+fn the_lines_of_the_grid_around_are_written_as_they_were() {
+    for text in [
+        "grid-template-rows: subgrid;",
+        "grid-template-columns: subgrid [a] [b c];",
+        "grid-template-columns: subgrid repeat(auto-fill, [x]);",
+    ] {
+        assert_eq!(Declarations::parse(text).text(), text);
+    }
+}
+
+#[test]
+fn names_from_before_a_size_had_one_are_read() {
+    let d = Declarations::parse(
+        "min-width: -webkit-fit-content; height: -moz-max-content !important; \
+         -webkit-margin-start: 3px; -webkit-padding-end: 4px",
+    );
+    assert_eq!(d.get("min-width").0, "fit-content");
+    assert_eq!(d.get("height"), ("max-content".to_owned(), true));
+    assert_eq!(d.get("margin-inline-start").0, "3px");
+    assert_eq!(d.get("padding-inline-end").0, "4px");
 }

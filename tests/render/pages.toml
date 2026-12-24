@@ -453,3 +453,7 @@ source = "tests/render/pages/sliders.html"
 [[page]]
 id = "columns"
 source = "tests/render/pages/columns.html"
+
+[[page]]
+id = "product-cards"
+source = "tests/render/pages/product-cards.html"

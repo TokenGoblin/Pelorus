@@ -50,6 +50,8 @@ pub(crate) struct Live {
     pub place: Option<Scrolled>,
     /// The fragment to scroll to then.
     pub seek: Option<String>,
+    /// The one that the address names, which stays that.
+    aim: Option<String>,
     /// It is to be painted again.
     pub dirty: bool,
     /// It can be read, so it may be laid out to be shown.
@@ -145,13 +147,40 @@ impl Live {
         self.states = None;
     }
 
+    /// The address names this now: scroll to it, and show it as what was asked for.
+    pub fn go_to(&mut self, fragment: Option<String>) {
+        self.aim_at(fragment.clone());
+        self.seek = fragment;
+        self.dirty = true;
+    }
+
+    /// The address names this now, or nothing.
+    pub fn aim_at(&mut self, fragment: Option<String>) {
+        let fragment = fragment.filter(|f| !f.is_empty());
+        if fragment != self.aim {
+            self.aim = fragment;
+            self.restyle();
+        }
+    }
+
+    /// The element with the id that the address names, as it is written there or as it is
+    /// meant.
+    fn target(&self, arena: &px_dom::Arena) -> Option<NodeId> {
+        let name = self.aim.as_deref()?;
+        let find = |name: &str| {
+            let mut all = arena.descendants(arena.document());
+            all.find(|n| arena.attribute(*n, "id") == Some(name))
+        };
+        find(name).or_else(|| find(&percent_decode(name).filter(|n| n != name)?))
+    }
+
     /// The pointer is on this element now, or on none, and pressed on this one.
     pub fn point(&mut self, over: Option<NodeId>, pressed: Option<NodeId>) {
         let had = self.pointed;
         self.pointed = Attention {
             over,
             pressed,
-            focus: None,
+            ..Attention::default()
         };
         if self.pointed == had {
             return;
@@ -233,11 +262,16 @@ impl Live {
         self.controls();
         let doc = self.doc.as_ref()?;
         let arena = doc.arena.borrow();
+        let target = match self.states {
+            None => self.target(&arena),
+            Some(_) => None,
+        };
         let states = self.states.get_or_insert_with(|| {
             let filling = self.filling.as_ref();
             filling.map_or_else(States::default, |f| {
                 let on = Attention {
                     focus: f.focus(),
+                    target,
                     ..self.pointed
                 };
                 States::of(&arena, f.forms(), on)
@@ -345,12 +379,17 @@ impl Live {
             self.unread = false;
             self.renew(forms);
         }
+        let target = {
+            let arena = &self.doc.as_ref()?.arena;
+            self.target(&arena.borrow())
+        };
         let filling = self.filling.as_ref()?;
         self.boards.touched = false;
         let boards = self.boards.shown();
         let used = Use {
             on: Attention {
                 focus: filling.focus(),
+                target,
                 ..self.pointed
             },
             zoom,

@@ -18,6 +18,7 @@ area, base, basefont, datalist, head, link, meta, noembed, noframes, param, rp, 
 style, template, title, source, track, frameset { display: none }
 slot { display: contents }
 [hidden]:not([hidden=until-found i]) { display: none }
+[inert], [inert] * { pointer-events: none !important; user-select: none !important }
 
 html { font-family: sans-serif; font-size: 16px; color: #1b1b1f }
 body { margin: 8px }

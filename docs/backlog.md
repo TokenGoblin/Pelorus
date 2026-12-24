@@ -1570,9 +1570,7 @@ sites showed, none of it fixed here:
 - Cookies come back in the store's order, not the order they were set in, which decides
   the order of equal paths in a `Cookie` header.
 - **No HTTP/2.** Deliberate (ADR 015). Compression, `User-Agent`, `Accept` and
-  `Accept-Language` came with ADR 053. Still not sent: `Sec-Fetch-*`, which servers use
-  to refuse forged cross-site requests; it needs to know whether the user caused the
-  navigation. A gzip body is decoded whole after it arrives, not as it does.
+  `Accept-Language` came with ADR 053. `Sec-Fetch-*` came with ADR 079. A gzip body is decoded whole after it arrives, not as it does.
 - An imported stylesheet is requested with the document's referrer, not the importing
   sheet's address, which is what Fetch asks for (`Loader::stylesheet` has no client but
   the document). Page CSS reaches inline `<svg>` without the sheets it imports.
@@ -1731,8 +1729,7 @@ translate-only `transform`, `z-index` on flex/grid items. Still open:
 - `overflow-y: hidden` on the root or `<body>` does not stop the page from scrolling. That
   was so that a page that starts so could be read without scripts. They run now, and a page
   still uses it to keep the reader from what is behind a demand; decide with ADR 055.
-- `scrollbar-gutter`, `scrollbar-color`, `overscroll-behavior` and `scroll-behavior` do
-  nothing. Bars take no room, which is what `scrollbar-gutter: auto` means for overlay bars,
+- `scrollbar-gutter`, `scrollbar-color` and `scroll-behavior` do nothing. Bars take no room, which is what `scrollbar-gutter: auto` means for overlay bars,
   and a smooth scroll arrives at once.
 - `scroll-snap-*` counts for what scripts scroll and not for the wheel, whose steps are
   shorter than a card: it would never get to the next one. `scroll-snap-stop` is not read.
@@ -1748,16 +1745,14 @@ translate-only `transform`, `z-index` on flex/grid items. Still open:
 
 - Collapsed table borders are still filled rectangles, one per edge, whatever their style:
   `border-collapse: collapse` with `dashed` draws a solid line. `border-image` is not drawn.
-- `text-decoration-style` (`wavy`, `dotted`, `double`) is drawn solid.
+- `text-underline-position` is not read, and a line goes through the letters it meets
+  (`text-decoration-skip-ink`).
 - `text-overflow` marks only the end edge of left-to-right lines. An overflowing
   right-to-left line is clipped without a mark, and a first value (`ellipsis clip`) is
   ignored. The background of an inline box that is cut still reaches as far as it did.
 
 ## Forms (px-dom `form`, px-layout and px-paint `control`, px-shell `forms`)
 
-- **A file cannot be chosen.** The button is drawn and does nothing; it is sent as no
-  file. It needs the system's dialog, which phase 18's window layer does not have, and
-  `px-broker` to hand over what was chosen.
 - `type=date`, `time`, `month`, `week`, `datetime-local` and `color` are fields of text,
   checked for their form when sent. There are no pickers.
 - `<datalist>` suggests nothing. A `<progress>` that does not say how far it is stands
@@ -1783,8 +1778,6 @@ translate-only `transform`, `z-index` on flex/grid items. Still open:
   back further than that asks the site again and the form is empty.
 - Nothing says so when a form on an `https` page is sent to an `http` address, and nothing
   marks a password field on an `http` page.
-- `Sec-Fetch-Site`, `-Mode`, `-Dest` and `-User` are not sent. Some sites check a form's
-  origin with them; `Origin` is sent, which is what the rest use.
 - Percentages in the padding of a control are resolved against zero when its text is
   placed.
 - A password cannot be shown, generated or remembered.
@@ -1930,8 +1923,6 @@ that sites miss most first:
   one page and forgotten with it.
 - Bounce tracking (a link that goes by way of a tracker) is followed like any redirect.
   The tracker has its cookies only for itself, but it does see the visit.
-- The Settings panel does not scroll. Three switches fit in a window 560 high; a fourth
-  will not.
 
 ## What stylo's Servo half lacks (px-css `lacking`, `container`)
 
@@ -1944,7 +1935,10 @@ that sites miss most first:
   shows what they were rewritten to.
 - `scrollbar-width` says `thin` is `auto`, and that the page itself has no scrollbar is not
   heeded: the reader would not know that there is more.
-- `subgrid` and anchors are not read, and `text-wrap: balance` is `wrap`.
+- Anchors are not read, and `text-wrap: pretty` is `wrap`.
+- `subgrid` (px-layout `grid/sub`): one in another one gets its lines, but counts as a whole
+  for the size of the tracks two further out. A gutter that is a share of the height is
+  nothing. Nothing in a grid goes by its baseline, here or elsewhere.
 - Columns (px-layout `multicol`): a box with a border, a background or room around what is in
   it is never cut, `column-rule` is not drawn, `column-fill` and `orphans`/`widows` are not
   read, and `column-span: all` only counts for a child of the box with the columns.
@@ -1969,7 +1963,8 @@ that sites miss most first:
 ## Over the page (px-dom `top`, px-script `dom::over`)
 
 - What is under a modal dialog is not `inert`: the pointer and Tab do not get to it, but a
-  script that puts the focus there does. `inert` itself does nothing.
+  script that puts the focus there does. What has the keyboard when it becomes `inert` keeps
+  it, and those who hear the page are read what is.
 - `::backdrop` is a color over the whole window: no picture, filter or transition.
 - A page whose policy forbids scripts has dialogs and popovers that never open.
 - `getSelection()` is what the page selected. What the reader selects is not told to it, and

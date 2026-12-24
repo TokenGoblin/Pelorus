@@ -108,6 +108,31 @@ fn px_paint_inline_gaps_decoration_colour_is_the_declaring_elements() {
     );
 }
 
+/// A tenth of 20px and 3px below the baseline, which is where a box of text ends.
+#[test]
+fn px_paint_inline_gaps_a_line_is_as_thick_and_as_far_as_it_says() {
+    let y = |css: &str| {
+        let list = list_for(&format!(
+            "<div style='text-decoration: underline; {css}'>a</div>"
+        ));
+        let f = fills(&list);
+        (f[0].0.y, f[0].0.height)
+    };
+    let (own, thin) = y("");
+    assert_eq!(thin, px(1));
+    let (at, high) = y("text-decoration-thickness: 20%; text-underline-offset: 3px");
+    assert_eq!(high, px(2));
+    assert_eq!(
+        at,
+        own + px(2),
+        "from the baseline, not from where the font has it"
+    );
+    // One that is there can be seen, and one that is not is not.
+    assert_eq!(y("text-decoration-thickness: 0.2px").1, px(1));
+    let none = list_for("<div style='text-decoration: underline 0'>a</div>");
+    assert!(fills(&none).is_empty());
+}
+
 #[test]
 fn px_paint_inline_gaps_decoration_propagates_to_block_children_not_inline_blocks() {
     let list = list_for(

@@ -1418,9 +1418,12 @@ fn lay_out(
                             || float_side(s).is_some()
                             || is_absolutely_positioned(s))
                             && definite_inline_size(s, Some(available), Au(0)).is_none();
+                        let inside = |n| partition_content(dom, arena, n);
                         let inputs = grid::Inputs {
                             dom,
                             style: s,
+                            lines: relay.lines(node),
+                            inside: &inside,
                             content_inline: Some(available),
                             inline_definite: !shrink,
                             definite_block: specified.map(|h| bounds.clamp(h)),
@@ -1431,12 +1434,20 @@ fn lay_out(
                         let container = grid::Container::begin(&inputs, &items, &mut |n| {
                             intrinsic_inline_size(dom, arena, n)
                         });
+                        for (slot, lines) in container.lines() {
+                            if let Some(Content::Block(n)) = items.get(slot) {
+                                relay.lend(*n, lines);
+                            }
+                        }
                         let known = container.known(&items, node, &relay);
                         if !known.is_empty() {
                             let mut sized = container.clone();
                             for placed in sized.finish(&known, (Au(0), Au(0))).1 {
                                 if let Some(Content::Block(n)) = items.get(placed.slot) {
                                     relay.state(*n, placed.stated);
+                                    if let Some(rows) = placed.rows {
+                                        relay.lend_rows(*n, rows);
+                                    }
                                 }
                             }
                         }
@@ -2982,7 +2993,16 @@ fn exit_grid(
                 relay.note(who, width, natural);
             }
         }
-        facts.push(grid::Kid { slot, natural });
+        let shares = who.zip(width).and_then(|(w, width)| relay.shares(w, width));
+        facts.push(grid::Kid {
+            slot,
+            shares,
+            natural,
+        });
+    }
+    let own_width = tables.inline_sizes.get(fragment.index()).copied();
+    if let (Some(node), Some(width), Some(shares)) = (owner, own_width, container.shares(&facts)) {
+        relay.note_shares(node, width, shares);
     }
 
     let (content, placed) = container.finish(&facts, origin);
@@ -2995,7 +3015,9 @@ fn exit_grid(
         let (Some(node), Some(had)) = (f.1.node, had(tables, f.0, f.1.size.block)) else {
             continue;
         };
-        if !had.again && style(node).is_some_and(|s| relay.needed(node, &s, had, p.stated)) {
+        let news = p.rows.clone().is_some_and(|r| relay.lend_rows(node, r));
+        let needed = || style(node).is_some_and(|s| relay.needed(node, &s, had, p.stated));
+        if !had.again && (news || needed()) {
             relay.state(node, p.stated);
             again.push((p.slot, node));
         }
@@ -3997,13 +4019,23 @@ fn intrinsic_walk(
                     // max-content constraint (css-grid-1 section 5.1), which needs
                     // each item's own intrinsic sizes first.
                     let contents = partition_content(dom, arena, node);
-                    let order: Vec<NodeId> = contents
-                        .iter()
-                        .filter_map(|c| match c {
+                    let boxes = |of: &[Content]| -> Vec<NodeId> {
+                        let each = of.iter().filter_map(|c| match c {
                             Content::Block(n) | Content::Float(n) => Some(*n),
                             _ => None,
-                        })
-                        .collect();
+                        });
+                        each.collect()
+                    };
+                    let mut order = boxes(&contents);
+                    // Those in a grid that has these columns count by themselves.
+                    for n in order.clone() {
+                        let style = computed_style(dom, n);
+                        let asks = style
+                            .is_some_and(|s| grid::is_grid_container(&s) && grid::asks_lines(&s).0);
+                        if asks {
+                            order.extend(boxes(&partition_content(dom, arena, n)));
+                        }
+                    }
                     frames.push(IntrinsicFrame {
                         surround,
                         min: Au(0),
@@ -4096,9 +4128,12 @@ fn intrinsic_walk(
                         .copied()
                         .zip(g.results.iter().copied())
                         .collect();
+                    let inside = |n| partition_content(dom, arena, n);
                     let inputs = grid::Inputs {
                         dom,
                         style: &style,
+                        lines: None,
+                        inside: &inside,
                         content_inline: None,
                         inline_definite: false,
                         definite_block: None,

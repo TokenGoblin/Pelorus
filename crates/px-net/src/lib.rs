@@ -29,6 +29,7 @@ pub mod fetch;
 pub mod hsts;
 pub mod http1;
 pub mod live;
+mod metadata;
 pub mod partition;
 pub mod place;
 pub mod pool;

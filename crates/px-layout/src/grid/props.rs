@@ -352,13 +352,50 @@ pub(crate) struct ContainerStyle {
 fn raw_list(component: GridTemplateComponent<LengthPercentage, i32>) -> RawList {
     match component {
         GridTemplateComponent::TrackList(list) => Some(list),
-        // `subgrid` is css-grid-2 and `masonry` is out of scope (ADR 031): both
-        // lay out as `none`.
+        // `masonry` is out of scope (ADR 031) and is laid out as `none`.
         _ => None,
     }
 }
 
-fn gap(
+/// Whether `style` wants the columns and the rows of the grid around it.
+pub(crate) fn asks_lines(style: &ComputedValues) -> (bool, bool) {
+    let asks = |c: &GridTemplateComponent<LengthPercentage, i32>| {
+        let GridTemplateComponent::TrackList(list) = c else {
+            return false;
+        };
+        let first = list.line_names.first().and_then(|n| n.first());
+        first.is_some_and(|n| &*n.0 == px_css::lacking::SUBGRID)
+    };
+    let of = style.get_position();
+    (
+        asks(&of.grid_template_columns),
+        asks(&of.grid_template_rows),
+    )
+}
+
+/// The list without what says that lines are lent, which is its first track, for one that
+/// has `count` of those: only its names count. What is repeated to fill it may have no room.
+fn names_only(list: &RawList, count: i32) -> Explicit {
+    let one = expand(list, 1);
+    let (from, to) = one.auto_range.map_or((0, 0), |(from, to, _)| (from, to));
+    let count = usize::try_from(count).unwrap_or(0);
+    let others = one.tracks.len().saturating_sub(to - from + 1);
+    let room = (count + 1).saturating_sub(others);
+    let times = room.checked_div(to - from).unwrap_or(1);
+    let mut names = expand(list, times).names;
+    if times == 0 {
+        names.drain(from..to.min(names.len()));
+    }
+    let mut names = names.split_off(1.min(names.len()));
+    names.truncate(count + 1);
+    Explicit {
+        tracks: vec![TrackSpec::auto(); count],
+        names,
+        auto_range: None,
+    }
+}
+
+pub(super) fn gap(
     value: style::values::computed::length::NonNegativeLengthPercentageOrNormal,
 ) -> Option<LengthPercentage> {
     use style::values::generics::length::GenericLengthPercentageOrNormal as G;
@@ -369,6 +406,11 @@ fn gap(
 }
 
 impl ContainerStyle {
+    /// The explicit grid of an axis whose lines are lent.
+    pub(crate) fn lent(&self, count: i32, rows: bool) -> Explicit {
+        names_only(if rows { &self.rows } else { &self.columns }, count)
+    }
+
     pub(crate) fn new(style: &ComputedValues) -> Self {
         use style::values::computed::GridTemplateAreas;
         let mut areas = Vec::new();

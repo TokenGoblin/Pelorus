@@ -1285,6 +1285,12 @@ impl Drawn {
                 put(tree, space, go, at);
                 return true;
             }
+            if let Some(b) = tree.scroller(space)
+                && (b.keeps.0 && dx != 0 && limit.0 > 0 || b.keeps.1 && dy != 0 && limit.1 > 0)
+            {
+                // At its end, where it is the last to move.
+                return true;
+            }
             next = tree.outside(space);
         }
     }

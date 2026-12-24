@@ -339,7 +339,9 @@ impl Live {
             let arena = d.arena.borrow();
             arena.attribute(node, "tabindex").is_some() && {
                 let disabled = arena.attribute(node, "disabled").is_some();
-                !disabled
+                let mut around = std::iter::once(node).chain(arena.on_the_way(node));
+                let is_inert = |n: NodeId| arena.attribute(n, "inert").is_some();
+                !disabled && !around.any(is_inert)
             }
         });
         marked || self.controls().is_some_and(|f| f.takes_focus(node))

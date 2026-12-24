@@ -1493,18 +1493,21 @@ fn emit_line(
                 return;
             };
             let c = fade(style.decoration_color, alpha);
-            if c[3] == 0 || run.deco.thickness <= Au(0) {
+            let thickness = style.decoration_thickness.unwrap_or(run.deco.thickness);
+            if c[3] == 0 || thickness <= Au(0) {
                 return;
             }
             let rect = Rect {
                 x: add(origin_x, from),
                 y: add(origin_y, top),
                 width: (to - from).max(Au(0)),
-                height: run.deco.thickness,
+                // One that is there can be seen.
+                height: thickness.max(px(1)),
             };
             decorate(list, rect, style.decoration_style, color(c));
         };
-        line(list, run.deco.under, run.deco.under_top);
+        let offset = run.deco.under.and_then(|n| styles.get(n)?.underline_offset);
+        line(list, run.deco.under, offset.unwrap_or(run.deco.under_top));
         line(list, run.deco.over, run.deco.over_top);
         // A run beyond the list's bounds is dropped, not truncated.
         let _ = list.push_glyph_run(FontId(run.font.0), run.font_size, color(rgba), &glyphs);

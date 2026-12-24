@@ -19,6 +19,8 @@ use style::computed_values::position::T as Position;
 use style::properties::ComputedValues;
 use style::properties::longhands::visibility::computed_value::T as Visibility;
 use style::values::computed::{BorderStyle, ZIndex};
+use style::values::generics::length::GenericLengthPercentageOrAuto as OrAuto;
+use style::values::generics::text::GenericTextDecorationLength as Thickness;
 
 use crate::image_style::{LenPct, len_pct};
 use crate::view::Dom;
@@ -146,6 +148,11 @@ pub struct PaintStyle {
     pub decoration_color: Rgba,
     /// `text-decoration-style`: how that line is drawn.
     pub decoration_style: Decoration,
+    /// `text-decoration-thickness`, unless the font says it.
+    pub decoration_thickness: Option<Au>,
+    /// `text-underline-offset`: how far below the baseline an underline is, unless the font
+    /// says that.
+    pub underline_offset: Option<Au>,
     /// `background-color`, `currentcolor` resolved.
     pub background: Rgba,
     /// The clip of the last background layer, which is the one the colour layer
@@ -609,6 +616,7 @@ pub fn paint_style_of(style: &ComputedValues) -> PaintStyle {
         }
     }
     // css-position-3 section 2.1 and css-transforms-1 section 3.
+    let em = style.get_font().clone_font_size().computed_size().into();
     let context = matches!(style.clone_position(), Position::Fixed | Position::Sticky)
         || contains_fixed(style)
         || crate::effects::context(style);
@@ -664,6 +672,14 @@ pub fn paint_style_of(style: &ComputedValues) -> PaintStyle {
                 T::Wavy => Decoration::Wavy,
                 T::Solid | T::MozNone => Decoration::Solid,
             }
+        },
+        decoration_thickness: match &style.get_text().text_decoration_thickness {
+            Thickness::LengthPercentage(l) => Some(l.to_used_value(em).max(Au(0))),
+            Thickness::Auto | Thickness::FromFont => None,
+        },
+        underline_offset: match &style.get_inherited_text().text_underline_offset {
+            OrAuto::LengthPercentage(l) => Some(l.to_used_value(em)),
+            OrAuto::Auto => None,
         },
         background: rgba(style.resolve_color(&style.get_background().clone_background_color())),
         background_clip: clip,
