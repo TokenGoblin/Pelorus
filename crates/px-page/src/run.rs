@@ -15,8 +15,8 @@ use px_dom::{Node, NodeId};
 use px_ipc::page::PageId;
 use px_layout::geom::{LogicalSize, px};
 use px_script::{
-    Boxed, Heartbeat, Held, Holds, Host, HostOptions, Limits, Outside, Pace, PageOptions, Sight,
-    Stand, Stride, Wants, Within,
+    Boxed, Heartbeat, Held, Holds, Host, HostOptions, Limits, Outside, Pace, PageOptions, Pseudo,
+    Sight, Stand, Stride, Wants, Within,
 };
 use px_websec::csp::RequestKind;
 use px_websec::names::{LANGUAGE, USER_AGENT};
@@ -177,9 +177,68 @@ fn number(text: &str) -> f64 {
         .unwrap_or(0.0)
 }
 
+/// The order in which [`Live::used_paddings`] has them.
+const SIDES: [&str; 4] = ["left", "right", "top", "bottom"];
+
+/// A length as a script reads it, with no more digits than layout has.
+fn short(px: f64) -> String {
+    let text = format!("{px:.4}");
+    let text = text.trim_end_matches('0').trim_end_matches('.');
+    if text == "-0" { "0" } else { text }.to_owned()
+}
+
+/// How many pixels a computed length is that may be so much of `whole`.
+fn part_of(value: &str, whole: f64) -> Option<f64> {
+    let inner = value
+        .strip_prefix("calc(")
+        .and_then(|v| v.strip_suffix(')'));
+    let mut sum = 0.0;
+    let mut sign = 1.0;
+    for word in inner.unwrap_or(value).split_whitespace() {
+        sum += sign
+            * match word {
+                "+" | "-" => {
+                    sign = if word == "-" { -1.0 } else { 1.0 };
+                    continue;
+                }
+                _ => match word.strip_suffix('%') {
+                    Some(n) => n.parse::<f64>().ok()? * whole / 100.0,
+                    None => word.strip_suffix("px")?.parse().ok()?,
+                },
+            };
+    }
+    Some(sum)
+}
+
 impl Live {
     pub(crate) fn zoom(&self) -> f64 {
         f64::from(self.sight().zoom.max(1)) / 100.0
+    }
+
+    /// [`Self::property`], or that of what the element has before or after its contents.
+    fn property_of(&mut self, node: NodeId, part: Option<Pseudo>, name: &str) -> String {
+        use px_css::generated::{AFTER, BEFORE};
+        let wanted = match part {
+            None => return self.property(node, name),
+            Some(Pseudo::Before) => BEFORE,
+            Some(Pseudo::After) => AFTER,
+        };
+        self.lay_out();
+        let Some(laid) = &self.laid else {
+            return String::new();
+        };
+        let arena = &laid.kept.arena;
+        let is = |n: &NodeId| {
+            let name = arena.get(*n).and_then(px_dom::Node::element_name);
+            name.is_some_and(|q| &*q.local == wanted)
+        };
+        match arena.child_ids(node).find(is) {
+            Some(own) => self.property(own, name),
+            None => {
+                let style = &laid.engine.style;
+                style.computed_of_none(arena, &laid.kept.root, node, name)
+            }
+        }
     }
 
     /// The value a script gets for a property: computed, or used where CSSOM says so.
@@ -188,6 +247,9 @@ impl Live {
         let Some(laid) = &self.laid else {
             return String::new();
         };
+        if let Some(used) = self.used_side(node, name) {
+            return format!("{}px", short(used));
+        }
         let kept = &laid.kept;
         let value = |n: &str| laid.engine.style.computed(&kept.arena, &kept.root, node, n);
         let own = value(name);
@@ -199,41 +261,137 @@ impl Live {
         };
         let value = |n: &str| number(&value(n));
         let [_, _, wide, high] = b.border;
-        let (whole, sides) = match name {
+        let [left, right, top, bottom] = self.used_paddings(node);
+        let (whole, padded, borders) = match name {
             "width" => (
                 wide,
-                [
-                    "padding-left",
-                    "padding-right",
-                    "border-left-width",
-                    "border-right-width",
-                ],
+                left + right,
+                ["border-left-width", "border-right-width"],
             ),
             _ => (
                 high,
-                [
-                    "padding-top",
-                    "padding-bottom",
-                    "border-top-width",
-                    "border-bottom-width",
-                ],
+                top + bottom,
+                ["border-top-width", "border-bottom-width"],
             ),
         };
-        let content = laid
-            .engine
-            .style
-            .computed(&kept.arena, &kept.root, node, "box-sizing")
-            != "border-box";
-        let around: f64 = sides.iter().map(|s| value(s)).sum();
+        let content = self.value(node, "box-sizing") != "border-box";
+        let around = padded + borders.iter().map(|s| value(s)).sum::<f64>();
         let used = if content {
             (whole - around).max(0.0)
         } else {
             whole
         };
-        // No more digits than layout has.
-        let used = format!("{used:.4}");
-        let used = used.trim_end_matches('0').trim_end_matches('.');
-        format!("{used}px")
+        format!("{}px", short(used))
+    }
+
+    /// How large a margin or a padding is that is a part of what is around it, and where a
+    /// box is that says so in the same way, or not at all.
+    fn used_side(&self, node: NodeId, name: &str) -> Option<f64> {
+        let pads = name.starts_with("padding-");
+        let inner = pads || name.starts_with("margin-");
+        if !inner && !matches!(name, "left" | "top" | "right" | "bottom") {
+            return None;
+        }
+        let own = self.value(node, name);
+        let auto = own == "auto";
+        if !auto && !own.contains('%') {
+            return None;
+        }
+        if pads {
+            let at = SIDES.iter().position(|side| name.ends_with(side))?;
+            return self.used_paddings(node).get(at).copied();
+        }
+        let out = self.is_out(node);
+        if !inner && !out {
+            return None;
+        }
+        let b = self.boxed(node)?;
+        let up = self.holder(node, &b, out)?;
+        let around = self.boxed(up)?;
+        // The box that it is in: the padding box of one that holds it, or the content box.
+        let [left, right, top, bottom] = if out {
+            [0.0; 4]
+        } else {
+            self.used_paddings(up)
+        };
+        let x = around.border[0] + around.client[0] + left;
+        let y = around.border[1] + around.client[1] + top;
+        let wide = around.client[2] - left - right;
+        let high = around.client[3] - top - bottom;
+        if inner && !auto {
+            return part_of(&own, wide);
+        }
+        let margin = |side: &str| part_of(&self.value(node, side), wide).unwrap_or(0.0);
+        let [left, top, w, h] = b.border;
+        Some(match name {
+            // One that is as large as the room that is left.
+            "margin-left" => left - x,
+            "margin-right" => x + wide - left - w,
+            "left" => left - x - margin("margin-left"),
+            "right" => x + wide - left - w - margin("margin-right"),
+            "top" => top - y - margin("margin-top"),
+            "bottom" => y + high - top - h - margin("margin-bottom"),
+            _ => 0.0,
+        })
+    }
+
+    fn value(&self, node: NodeId, name: &str) -> String {
+        self.laid.as_ref().map_or(String::new(), |l| {
+            let kept = &l.kept;
+            l.engine.style.computed(&kept.arena, &kept.root, node, name)
+        })
+    }
+
+    fn is_out(&self, node: NodeId) -> bool {
+        matches!(self.value(node, "position").as_str(), "absolute" | "fixed")
+    }
+
+    /// The element whose box a box is in, as far as its sizes go. An area of a grid is not
+    /// known here, and its container stands in.
+    fn holder(&self, node: NodeId, own: &Boxed, out: bool) -> Option<NodeId> {
+        if out {
+            return own.offset_parent;
+        }
+        let arena = &self.laid.as_ref()?.kept.arena;
+        let mut next = arena.get(node)?.parent();
+        while let Some(up) = next {
+            if !matches!(self.value(up, "display").as_str(), "inline" | "contents") {
+                break;
+            }
+            next = arena.get(up)?.parent();
+        }
+        next
+    }
+
+    /// The paddings of an element as they came out, in the order of [`SIDES`]. A part is one
+    /// of the width of what is around it, which may have such paddings itself.
+    fn used_paddings(&self, node: NodeId) -> [f64; 4] {
+        let mut chain = Vec::new();
+        let mut next = Some(node);
+        let mut wide = 0.0;
+        while let Some(n) = next {
+            let given = SIDES.map(|side| self.value(n, &format!("padding-{side}")));
+            let parts = given.iter().any(|g| g.contains('%'));
+            if !parts && chain.is_empty() {
+                return given.each_ref().map(|g| part_of(g, 0.0).unwrap_or(0.0));
+            }
+            let Some(b) = self.boxed(n) else { break };
+            let out = self.is_out(n);
+            next = self.holder(n, &b, out).filter(|_| parts);
+            chain.push((given, b.client[2]));
+            if out {
+                wide = next
+                    .and_then(|n| self.boxed(n))
+                    .map_or(0.0, |b| b.client[2]);
+                break;
+            }
+        }
+        let mut used = [0.0; 4];
+        for (given, inside) in chain.iter().rev() {
+            used = given.each_ref().map(|g| part_of(g, wide).unwrap_or(0.0));
+            wide = inside - used[0] - used[1];
+        }
+        used
     }
 
     /// Where a box is, laid out as it is now.
@@ -485,8 +643,8 @@ impl Outside for Around {
         px_css::script::properties()
     }
 
-    fn computed(&mut self, node: NodeId, property: &str) -> String {
-        self.page(String::new(), |p| p.property(node, property))
+    fn computed(&mut self, node: NodeId, part: Option<Pseudo>, property: &str) -> String {
+        self.page(String::new(), |p| p.property_of(node, part, property))
     }
 
     fn boxed(&mut self, node: NodeId) -> Option<Boxed> {

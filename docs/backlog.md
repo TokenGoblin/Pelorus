@@ -2038,7 +2038,9 @@ ones that sites miss most first:
 - What is kept from one request to the next is little (ADR 067), so `cache` only
   matters where it asks for what is in one.
 - What a page sends is at most 2 MiB, like a form.
-- XML is not read: `responseXML` is nothing unless the answer is HTML.
+- A document read from XML says `application/xml` whatever it was asked to be, its
+  `innerHTML` is written as HTML, and its CDATA is plain text.
+- A computed margin in `%` of an item of a grid is taken of the grid, not of the item's area.
 - Pages in other encodings than UTF-8, UTF-16 and windows-1252 are read as UTF-8
   (`px_dom::encoding`), and `TextDecoder` knows no others.
 - An `XMLHttpRequest` that has its answer, and 256 others after it, is told nothing any

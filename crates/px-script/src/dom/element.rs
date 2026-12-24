@@ -831,14 +831,14 @@ impl host::ElementHost for Page {
             return Ok(false);
         }
         if (o.check_visibility_css || o.visibility_property)
-            && self.outside.computed(id, "visibility") != "visible"
+            && self.outside.computed(id, None, "visibility") != "visible"
         {
             return Ok(false);
         }
         if o.check_opacity || o.opacity_property {
             let mut at = Some(id);
             while let Some(e) = at {
-                if self.outside.computed(e, "opacity") == "0" {
+                if self.outside.computed(e, None, "opacity") == "0" {
                     return Ok(false);
                 }
                 at = self.element_from(self.parent_of(e), |_| None);

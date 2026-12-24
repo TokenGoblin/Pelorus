@@ -87,7 +87,7 @@ pub(crate) enum Thing {
     Expression(Rc<px_dom::xpath::Expression>),
     Answer(Box<super::xpath::Answer>),
     /// `getComputedStyle`.
-    Computed(NodeId),
+    Computed(NodeId, Option<super::Pseudo>),
     Headers(super::headers::Shared),
     Request(Box<super::fetch::Request>),
     Response(Box<super::fetch::Response>),

@@ -48,6 +48,7 @@ mod text;
 pub mod top;
 pub mod when;
 mod write;
+pub mod xml;
 pub mod xpath;
 
 pub use arena::{Arena, MAX_DEPTH, TreeError};

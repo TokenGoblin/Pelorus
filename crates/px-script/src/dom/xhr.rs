@@ -461,11 +461,18 @@ impl Page {
     fn document_in(&mut self, at: Key) -> R<Option<H<host::Document>>> {
         let x = self.xhr_at(at)?;
         let (kind, encoding) = x.said();
-        if x.state != DONE || x.answer.is_none() || kind != "text/html" || x.kind != Kind::Document
-        {
+        let html = kind == "text/html" && x.kind == Kind::Document;
+        let xml = matches!(kind.as_str(), "text/xml" | "application/xml") || kind.ends_with("+xml");
+        if x.state != DONE || x.answer.is_none() || !html && !xml {
             return Ok(None);
         }
         let text = encoding.unwrap_or(Encoding::Utf8).decode(x.body());
+        if xml {
+            // One that cannot be read is none.
+            let read = px_dom::xml::read_xml(&text).ok();
+            let made = read.map(|r| self.take_document(&r, false)).transpose()?;
+            return Ok(made.map(on));
+        }
         Ok(Some(on(self.read_document(&text)?)))
     }
 }

@@ -15,7 +15,7 @@ enum From {
     Attribute(NodeId),
     /// A rule of a stylesheet.
     Rule(u32),
-    Computed(NodeId),
+    Computed(NodeId, Option<super::Pseudo>),
 }
 
 /// `background-color` for `backgroundColor`, `-webkit-x` for `webkitX`.
@@ -76,7 +76,7 @@ impl Page {
         match Kind::of(this.index()) {
             Some(Kind::Style) => Ok(From::Attribute(self.node(this)?)),
             _ => match self.things.get(key(this)) {
-                Some(Thing::Computed(id)) => Ok(From::Computed(*id)),
+                Some(Thing::Computed(id, part)) => Ok(From::Computed(*id, *part)),
                 Some(Thing::Css(Part::Style(id))) => Ok(From::Rule(*id)),
                 _ => Err(rt::HostError::Stale),
             },
@@ -88,7 +88,7 @@ impl Page {
         match from {
             From::Attribute(id) => self.attribute_of(id, "style").unwrap_or_default(),
             From::Rule(id) => self.rule_style(id).0,
-            From::Computed(_) => String::new(),
+            From::Computed(..) => String::new(),
         }
     }
 
@@ -98,7 +98,7 @@ impl Page {
                 self.put_attribute(id, px_dom::name_of("", None, "style"), text)?;
             }
             From::Rule(id) => self.put_rule_style(id, text),
-            From::Computed(_) => {
+            From::Computed(..) => {
                 let says = "a computed style cannot be changed";
                 return dom("NoModificationAllowedError", says);
             }
@@ -123,7 +123,7 @@ impl Page {
         important: bool,
     ) -> R<()> {
         let id = self.style_from(this)?;
-        if matches!(id, From::Computed(_)) {
+        if matches!(id, From::Computed(..)) {
             return self.put_style(id, "");
         }
         let text = self.style_text(id);
@@ -156,13 +156,19 @@ impl Page {
                 let text = self.style_text(from);
                 self.outside.style_value(&text, property)
             }
-            From::Computed(id) if self.is_shown(id) => (self.outside.computed(id, property), false),
-            From::Computed(_) => (String::new(), false),
+            From::Computed(id, part) if self.is_shown(id) => {
+                (self.outside.computed(id, part, property), false)
+            }
+            From::Computed(..) => (String::new(), false),
         })
     }
 
-    pub fn computed_style(&mut self, id: NodeId) -> H<CSSStyleDeclaration> {
-        from_key(self.things.add(Thing::Computed(id)))
+    pub fn computed_style(
+        &mut self,
+        id: NodeId,
+        part: Option<super::Pseudo>,
+    ) -> H<CSSStyleDeclaration> {
+        from_key(self.things.add(Thing::Computed(id, part)))
     }
 }
 
@@ -195,7 +201,7 @@ impl host::CSSStyleDeclarationHost for Page {
 
     fn length(&mut self, this: H<CSSStyleDeclaration>) -> R<u32> {
         Ok(length(match self.style_from(this)? {
-            From::Computed(_) => self.outside.properties().len(),
+            From::Computed(..) => self.outside.properties().len(),
             from => self.declarations(from).len(),
         }))
     }
@@ -203,7 +209,7 @@ impl host::CSSStyleDeclarationHost for Page {
     fn item(&mut self, this: H<CSSStyleDeclaration>, index: u32) -> R<String> {
         let at = index as usize;
         let name = match self.style_from(this)? {
-            From::Computed(_) => self.outside.properties().into_iter().nth(at),
+            From::Computed(..) => self.outside.properties().into_iter().nth(at),
             from => self.declarations(from).into_iter().nth(at).map(|d| d.0),
         };
         Ok(name.unwrap_or_default())

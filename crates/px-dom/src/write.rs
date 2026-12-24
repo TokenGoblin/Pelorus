@@ -5,7 +5,7 @@ use crate::handle::NodeId;
 use crate::node::{Node, NodeData};
 
 /// Elements with no contents and no end tag.
-const VOID: &[&str] = &[
+pub(crate) const VOID: &[&str] = &[
     "area", "base", "basefont", "bgsound", "br", "col", "embed", "frame", "hr", "img", "input",
     "keygen", "link", "meta", "param", "source", "track", "wbr",
 ];
@@ -53,7 +53,7 @@ pub fn text_of(arena: &Arena, id: NodeId) -> String {
     out
 }
 
-fn contents(arena: &Arena, id: NodeId) -> Vec<NodeId> {
+pub(crate) fn contents(arena: &Arena, id: NodeId) -> Vec<NodeId> {
     let from = match arena.get(id).map(Node::data) {
         Some(NodeData::Element {
             template_contents: Some(c),

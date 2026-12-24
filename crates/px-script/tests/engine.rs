@@ -950,6 +950,15 @@ fn whose_an_object_is_and_what_a_class_keeps_to_itself() {
     );
 }
 
+/// The language leaves it to the engine whether a date says the name of its zone. All others do.
+#[test]
+fn a_date_names_its_time_zone() {
+    check(
+        "let d = new Date(0); String(d) + '|' + /\\((.*)\\)/.exec(d.toTimeString())[1] + '|' + (new Date(String(d)) - d)",
+        "Thu Jan 01 1970 00:00:00 GMT+0000 (Coordinated Universal Time)|Coordinated Universal Time|0",
+    );
+}
+
 /// The language names three ways to write a date and leaves the others to the engine. These
 /// are what other engines make of them, and what countdowns and order dates are written in.
 #[test]

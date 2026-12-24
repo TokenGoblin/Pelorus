@@ -1663,6 +1663,41 @@ fn a_turned_box_is_clicked_where_it_is_seen() {
     assert_eq!(w.title(), format!("{at} a b"));
 }
 
+/// CSSOM, "resolved value": what is a part of something is told as what that comes to, and what
+/// is before and after an element has a style of its own.
+#[test]
+fn a_computed_style_says_what_is_used() {
+    let w = open(
+        &[(
+            "/",
+            "",
+            over!(
+                "<style>#o { width: 400px; padding: 0 5%; position: relative; height: 100px }\
+                 #a { width: 100px; margin: 0 auto; padding-left: 10% }\
+                 #b { position: absolute; top: 25%; width: 50px; right: 10px; margin-right: 5px }\
+                 #a::before { content: 'tablet'; color: rgb(1, 2, 3); display: block; width: 50% }\
+                 #c { margin-left: 7px; color: rgb(4, 5, 6) }</style>\
+                 <div id=o><div id=a>x</div><div id=b></div><div id=c></div></div><script>\
+                 const s = getComputedStyle, all = [], say = (e, ...n) => n.map(n => all.push(e[n]));\
+                 say(s(a), 'marginLeft', 'marginRight', 'paddingLeft', 'width');\
+                 say(s(b), 'top', 'left', 'right', 'bottom', 'marginLeft');\
+                 say(s(c), 'marginLeft', 'marginRight', 'top');\
+                 say(s(a, '::before'), 'content', 'color', 'width'); say(s(c, ':before'), 'content', 'color', 'display');\
+                 say(s(c), 'content');\
+                 const feed = new DOMParser().parseFromString('<rss><item><Title>A</Title></item></rss>', 'text/xml');\
+                 all.push(feed.querySelector('item > Title').textContent, feed.querySelectorAll('title').length);\
+                 document.title += ' ' + all.join('|');</script>"
+            ),
+        )],
+        "/",
+    );
+    assert_eq!(
+        w.title(),
+        "130px|130px|40px|100px|25px|425px|10px|75px|0px|7px|0px|auto|\
+         \"tablet\"|rgb(1, 2, 3)|50px|none|rgb(4, 5, 6)|inline|normal|A|0"
+    );
+}
+
 /// So is what is in a text that runs down the page.
 #[test]
 fn a_text_that_runs_down_is_clicked_where_it_is_seen() {

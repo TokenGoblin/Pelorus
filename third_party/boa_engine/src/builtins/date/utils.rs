@@ -648,7 +648,23 @@ pub(super) fn time_zone_string(t: f64, hooks: &dyn HostHooks) -> JsString {
     // string-concatenation of the code unit 0x0020 (SPACE), the code unit 0x0028 (LEFT PARENTHESIS),
     // an implementation-defined timezone name, and the code unit 0x0029 (RIGHT PARENTHESIS).
     // 10. Return the string-concatenation of offsetSign, offsetHour, offsetMin, and tzName.
-    js_string!(offset_sign, offset_hour, offset_min)
+    //
+    // Other engines all have a name, and pages look for the parentheses.
+    if offset == 0.0 {
+        js_string!(offset_sign, offset_hour, offset_min, js_str!(" (Coordinated Universal Time)"))
+    } else {
+        js_string!(
+            offset_sign,
+            offset_hour,
+            offset_min,
+            js_str!(" (GMT"),
+            offset_sign,
+            offset_hour,
+            js_str!(":"),
+            offset_min,
+            js_str!(")")
+        )
+    }
 }
 
 /// Abstract operation `ToDateString ( tv )`

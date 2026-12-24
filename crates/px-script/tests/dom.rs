@@ -706,6 +706,27 @@ fn other_documents_are_apart() {
         "let t = document.createElement('template'); t.innerHTML = '<li>1</li>'; t.childNodes.length + ' ' + t.content.firstChild.outerHTML",
         "0 <li>1</li>",
     );
+    // Icons are often read so, and put in the page.
+    check(
+        "<p id=x>",
+        "let icon = new DOMParser().parseFromString('<?xml version=\\\"1.0\\\"?><svg xmlns=\\\"http://www.w3.org/2000/svg\\\" viewBox=\\\"0 0 8 8\\\"><linearGradient id=\\\"g\\\"/><path d=\\\"M0 0\\\"/></svg>', 'image/svg+xml'); \
+         let e = x.appendChild(icon.documentElement); [e.tagName, e instanceof SVGSVGElement, e.viewBox.baseVal.width, \
+         x.querySelector('linearGradient').id, icon.contentType, icon.querySelector('parsererror'), x.innerHTML].join()",
+        "svg,true,8,g,application/xml,,<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 8 8\">\
+         <linearGradient id=\"g\"></linearGradient><path d=\"M0 0\"></path></svg>",
+    );
+    check(
+        "",
+        "let feed = new DOMParser().parseFromString('<rss><item><Title>A &amp; B</Title></item></rss>', 'text/xml'); \
+         feed.querySelector('Title').textContent + feed.getElementsByTagName('Title').length + \
+         feed.getElementsByTagName('title').length + feed.documentElement.firstChild.nodeName + new XMLSerializer().serializeToString(feed)",
+        "A & B10item<rss><item><Title>A &amp; B</Title></item></rss>",
+    );
+    check(
+        "",
+        "new DOMParser().parseFromString('<a><b></a>', 'text/xml').querySelector('parsererror').textContent",
+        "This is no XML: line 1, column 7: the end of an element that is not open",
+    );
     check(
         "<p id=x>",
         "new XMLSerializer().serializeToString(x)",
