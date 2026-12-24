@@ -504,7 +504,7 @@ impl ByteCompiler<'_> {
                 ClassElement::StaticFieldDefinition(field) => {
                     let name_index = match field.name() {
                         PropertyName::Literal(name) => {
-                            StaticFieldName::Index(self.get_or_insert_name(name.sym()))
+                            StaticFieldName::Index(self.cache_of_name(name.sym()))
                         }
                         PropertyName::Computed(name) => {
                             let name_register = self.register_allocator.alloc();

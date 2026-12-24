@@ -1028,44 +1028,40 @@ pub(crate) fn function_call(
     }
 
     context.vm.push_frame(frame);
-    context.vm.set_return_value(JsValue::undefined());
 
     let context = context.context();
 
-    let lexical_this_mode = context.vm.frame().code_block.this_mode == ThisMode::Lexical;
-    let this = if lexical_this_mode {
+    let code = context.vm.frame().code_block();
+    let has_binding_identifier = code.has_binding_identifier();
+    let has_function_scope = code.has_function_scope();
+
+    let this = if code.this_mode == ThisMode::Lexical {
         ThisBindingStatus::Lexical
     } else {
+        let strict = code.strict();
+        context.vm.frame_mut().flags |= CallFrameFlags::THIS_VALUE_CACHED;
         let this = context.vm.stack.get_this(context.vm.frame());
-        if context.vm.frame().code_block.strict() {
-            context.vm.frame_mut().flags |= CallFrameFlags::THIS_VALUE_CACHED;
-            ThisBindingStatus::Initialized(this)
-        } else if this.is_null_or_undefined() {
-            context.vm.frame_mut().flags |= CallFrameFlags::THIS_VALUE_CACHED;
-            let this: JsValue = context.realm().global_this().clone().into();
-            context.vm.stack.set_this(
-                context.vm.frames.last().js_expect("frame must exist")?,
-                this.clone(),
-            );
-            ThisBindingStatus::Initialized(this)
+        // In strict code it is what it is, and elsewhere an object is.
+        let this = if strict || this.is_object() {
+            this
         } else {
-            let this: JsValue = this
-                .to_object(context)
-                .js_expect("conversion cannot fail")?
-                .into();
-            context.vm.frame_mut().flags |= CallFrameFlags::THIS_VALUE_CACHED;
+            let this: JsValue = if this.is_null_or_undefined() {
+                context.realm().global_this().clone().into()
+            } else {
+                this.to_object(context)
+                    .js_expect("conversion cannot fail")?
+                    .into()
+            };
             context.vm.stack.set_this(
                 context.vm.frames.last().js_expect("frame must exist")?,
                 this.clone(),
             );
-            ThisBindingStatus::Initialized(this)
-        }
+            this
+        };
+        ThisBindingStatus::Initialized(this)
     };
 
     let mut last_env = 0;
-
-    let has_binding_identifier = context.vm.frame().code_block().has_binding_identifier();
-    let has_function_scope = context.vm.frame().code_block().has_function_scope();
 
     if has_binding_identifier {
         let frame = context.vm.frame_mut();

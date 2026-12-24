@@ -1038,6 +1038,9 @@ impl JsValue {
     }
 
     pub(crate) fn base_class(&self, context: &Context) -> JsResult<JsObject> {
+        if let Some(object) = self.as_object() {
+            return Ok(object);
+        }
         let constructors = context.intrinsics().constructors();
         match self.variant() {
             JsVariant::Undefined | JsVariant::Null => Err(JsNativeError::typ()
@@ -1532,6 +1535,9 @@ impl JsValue {
     /// ```
     #[must_use]
     pub fn js_type_of(&self) -> JsString {
+        if self.is_string() {
+            return js_string!("string");
+        }
         self.variant().js_type_of()
     }
 

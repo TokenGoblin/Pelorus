@@ -2,9 +2,7 @@
 
 use crate::{
     Context, JsResult, JsValue,
-    builtins::{
-        BuiltInBuilder, IntrinsicObject, object::for_in_iterator::ForInIterator,
-    },
+    builtins::{BuiltInBuilder, IntrinsicObject, object::for_in_iterator::ForInIterator},
     context::intrinsics::Intrinsics,
     error::JsNativeError,
     js_string,
@@ -12,9 +10,13 @@ use crate::{
         CoroutineBranch, CoroutineState, NativeFunctionObject, NativeFunctionPointer,
     },
     object::JsObject,
+    property::PropertyKey,
     realm::Realm,
     symbol::JsSymbol,
-    vm::CompletionRecord,
+    vm::{
+        CompletionRecord,
+        inline_cache::{self, Walk},
+    },
 };
 use boa_gc::{Finalize, Trace};
 
@@ -398,6 +400,19 @@ pub struct IteratorRecord {
 
     /// What `next_method` does, where that is known.
     known: Known,
+
+    /// The iterator itself, as long as no program can see that there is no object of it.
+    /// `iterator` and `next_method` say nothing until then.
+    unseen: Option<Unseen>,
+}
+
+/// An iterator that nobody has an object of.
+#[derive(Clone, Debug, Finalize, Trace)]
+enum Unseen {
+    /// Over the values of an array.
+    Array(ArrayIterator),
+    /// Over the names that `for`-`in` goes through.
+    Names(Box<ForInIterator>),
 }
 
 /// What an [`IteratorRecord`] got last.
@@ -420,7 +435,6 @@ enum Known {
     Array,
     Map,
     Set,
-    ForIn,
 }
 
 impl Known {
@@ -431,8 +445,6 @@ impl Known {
             Self::Map
         } else if iterator.is::<SetIterator>() {
             Self::Set
-        } else if iterator.is::<ForInIterator>() {
-            return Self::ForIn;
         } else {
             return Self::Nothing;
         };
@@ -441,19 +453,44 @@ impl Known {
             Self::Set => SetIterator::next,
             _ => ArrayIterator::next,
         };
-        // Two addresses may be one function, which costs a call. One address is never two
-        // functions that do different things.
-        // What a method of another realm makes belongs there, so it is left to it.
-        let is_that = next_method.as_object().is_some_and(|f| {
-            f.downcast_ref::<NativeFunctionObject>().is_some_and(|f| {
-                f.realm.as_ref() == Some(context.realm())
-                    && f.f
-                        .pointer()
-                        .is_some_and(|p| std::ptr::fn_addr_eq(p, expected))
-            })
-        });
-        if is_that { kind } else { Self::Nothing }
+        if is_native(next_method, expected, context) {
+            kind
+        } else {
+            Self::Nothing
+        }
     }
+}
+
+/// Whether this is the function of the specification that `expected` is, of this realm.
+pub(crate) fn is_native(method: &JsValue, expected: NativeFunctionPointer, context: &Context) -> bool {
+    // Two addresses may be one function, which costs a call. One address is never two
+    // functions that do different things.
+    // What a method of another realm makes belongs there, so it is left to it.
+    method.as_object().is_some_and(|f| {
+        f.downcast_ref::<NativeFunctionObject>().is_some_and(|f| {
+            f.realm.as_ref() == Some(context.realm())
+                && f.f
+                    .pointer()
+                    .is_some_and(|p| std::ptr::fn_addr_eq(p, expected))
+        })
+    })
+}
+
+/// The function that reads a property of its own.
+pub(crate) fn getter_of(object: &JsObject, key: &PropertyKey) -> Option<JsValue> {
+    let object = object.borrow();
+    let slot = object.shape().lookup(key)?;
+    slot.attributes
+        .has_get()
+        .then(|| object.properties().storage[slot.index as usize].clone())
+}
+
+/// The value of a property of its own that has no getter.
+fn own_value(object: &JsObject, key: &PropertyKey) -> Option<JsValue> {
+    let object = object.borrow();
+    let slot = object.shape().lookup(key)?;
+    (!slot.attributes.is_accessor_descriptor())
+        .then(|| object.properties().storage[slot.index as usize].clone())
 }
 
 impl IteratorRecord {
@@ -467,6 +504,91 @@ impl IteratorRecord {
             done: false,
             last_result: Last::Nothing,
             known: Known::New,
+            unseen: None,
+        }
+    }
+
+    /// The names of `object` that `for`-`in` goes through.
+    pub(crate) fn of_names(object: JsObject) -> Self {
+        let mut record = Self::new(object, JsValue::undefined());
+        record.unseen = Some(Unseen::Names(Box::new(ForInIterator::new(
+            record.iterator.clone(),
+        ))));
+        record
+    }
+
+    /// What `GetIterator` gives for an array when it, its prototype and the prototype of its
+    /// iterators are as they were made. Nothing for any other value.
+    pub(crate) fn of_plain_array(value: &JsValue, context: &Context) -> Option<Self> {
+        let array = value.as_object().filter(JsObject::is_array)?;
+        let intrinsics = context.intrinsics();
+        let template = intrinsics.templates().array().shape().to_addr_usize();
+        if array.borrow().properties().shape.to_addr_usize() != template {
+            return None;
+        }
+        let objects = intrinsics.objects();
+        let prototype = intrinsics.constructors().array().prototype();
+        let method = own_value(&prototype, &JsSymbol::iterator().into())?.as_object()?;
+        if !JsObject::equals(&method, &objects.array_prototype_values()) {
+            return None;
+        }
+        let next = own_value(
+            &objects.iterator_prototypes().array(),
+            &js_string!("next").into(),
+        )?;
+        is_native(&next, ArrayIterator::next, context).then(|| {
+            let mut record = Self::new(array.clone(), next);
+            record.unseen = Some(Unseen::Array(ArrayIterator::of_values(array)));
+            record
+        })
+    }
+
+    /// The iterator as an object that a program may have.
+    pub(crate) fn object(&mut self, context: &Context) -> JsObject {
+        if let Some(Unseen::Array(iterator)) = &self.unseen {
+            self.iterator = iterator.clone().into_object(context);
+            self.unseen = None;
+        }
+        self.iterator.clone()
+    }
+
+    /// Whether nobody gave this iterator a method that is to be called when it is left early.
+    pub(crate) fn has_no_return(&self, context: &Context) -> bool {
+        match &self.unseen {
+            None => false,
+            Some(Unseen::Names(_)) => true,
+            Some(Unseen::Array(_)) => {
+                let prototype = context.intrinsics().objects().iterator_prototypes().array();
+                matches!(
+                    inline_cache::walk(&prototype, &js_string!("return").into(), None),
+                    Walk::Missing
+                )
+            }
+        }
+    }
+
+    /// Does what [`Self::step`] does where no program can run meanwhile. Returns whether it did.
+    #[inline]
+    pub(crate) fn step_plainly(&mut self) -> bool {
+        let next = match &mut self.unseen {
+            Some(Unseen::Array(array)) => array.next_plainly(),
+            Some(Unseen::Names(names)) => names.next_plainly().map(Some),
+            None => None,
+        };
+        let Some(next) = next else {
+            return false;
+        };
+        self.done = next.is_none();
+        self.last_result = Last::Value(next.unwrap_or_default());
+        true
+    }
+
+    /// What it got last, when that is no object of a program's.
+    #[inline]
+    pub(crate) fn plain_value(&self) -> Option<JsValue> {
+        match &self.last_result {
+            Last::Value(value) => Some(value.clone()),
+            _ => None,
         }
     }
 
@@ -598,15 +720,16 @@ impl IteratorRecord {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-iteratorstep
     pub(crate) fn step(&mut self, context: &mut Context) -> JsResult<bool> {
-        if self.known == Known::New {
+        if self.unseen.is_none() && self.known == Known::New {
             self.known = Known::of(&self.iterator, &self.next_method, context);
         }
-        let next = match self.known {
-            Known::Array => Some(ArrayIterator::advance(&self.iterator, context)),
-            Known::Map => Some(Ok(MapIterator::advance(&self.iterator, context))),
-            Known::Set => Some(Ok(SetIterator::advance(&self.iterator, context))),
-            Known::ForIn => Some(ForInIterator::advance(&self.iterator, context)),
-            Known::New | Known::Nothing => None,
+        let next = match (&mut self.unseen, self.known) {
+            (Some(Unseen::Array(array)), _) => Some(array.go_on(context)),
+            (Some(Unseen::Names(names)), _) => Some(names.advance(context)),
+            (None, Known::Array) => Some(ArrayIterator::advance(&self.iterator, context)),
+            (None, Known::Map) => Some(Ok(MapIterator::advance(&self.iterator, context))),
+            (None, Known::Set) => Some(Ok(SetIterator::advance(&self.iterator, context))),
+            (None, Known::New | Known::Nothing) => None,
         };
         if let Some(next) = next {
             return self.set_done_on_err(|iter| {

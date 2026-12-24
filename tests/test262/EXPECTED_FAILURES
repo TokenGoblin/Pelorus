@@ -129,7 +129,6 @@ language/expressions/tco-pos.js	limit-terminated
 language/global-code/decl-lex-restricted-global.js	negative-wrong-error
 language/global-code/script-decl-lex-lex.js	assertion
 language/statements/await-using/Symbol.asyncDispose-getter.js	syntax-rejected
-language/statements/await-using/await-using-allows-undefined-initializer.js	engine-panic
 language/statements/await-using/fn-name-fn.js	syntax-rejected
 language/statements/await-using/gets-initializer-Symbol.dispose-property-once.js	syntax-rejected
 language/statements/await-using/initializer-Symbol.asyncDispose-called-at-end-of-forstatement.js	syntax-rejected
@@ -152,7 +151,7 @@ language/statements/if/tco-if-body.js	limit-terminated
 language/statements/switch/tco-case-body-dflt.js	limit-terminated
 language/statements/try/tco-catch.js	limit-terminated
 language/statements/using/Symbol.dispose-getter.js	assertion
-language/statements/using/initializer-disposed-if-subsequent-initializer-throws.js	engine-panic
+language/statements/using/initializer-disposed-if-subsequent-initializer-throws.js	assertion
 language/statements/using/syntax/using-invalid-switchstatement-defaultclause.js	negative-wrong-error
 language/statements/using/throws-error-as-is-if-only-one-error-during-disposal.js	assertion
 language/statements/with/get-binding-value-idref-with-proxy-env.js	assertion

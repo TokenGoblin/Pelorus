@@ -6,7 +6,7 @@
 //! [spec]: https://tc39.es/ecma262/#sec-for-in-iterator-objects
 
 use crate::{
-    Context, JsData, JsExpect, JsResult, JsString, JsValue,
+    Context, JsResult, JsString, JsValue,
     object::{
         JsObject, internal_methods::InternalMethodPropertyContext, shape::slot::SlotAttributes,
     },
@@ -24,7 +24,7 @@ use rustc_hash::FxHashSet;
 ///  - [ECMAScript reference][spec]
 ///
 /// [spec]: https://tc39.es/ecma262/#sec-for-in-iterator-objects
-#[derive(Debug, Clone, Finalize, Trace, JsData)]
+#[derive(Debug, Clone, Finalize, Trace)]
 pub(crate) struct ForInIterator {
     /// The object whose keys these are: the one that was asked for, or one above it.
     object: JsObject,
@@ -54,21 +54,32 @@ impl ForInIterator {
     ///  - [ECMA reference][spec]
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-createforiniterator
-    pub(crate) fn create_for_in_iterator(object: JsObject, context: &Context) -> JsObject {
-        JsObject::from_proto_and_data_with_shared_shape(
-            context.root_shape(),
-            context.intrinsics().constructors().iterator().prototype(),
-            Self {
-                object,
-                keys: Vec::new(),
-                at: 0,
-                shape: None,
-                object_was_visited: false,
-                visited: FxHashSet::default(),
-                below: Vec::new(),
-            },
-        )
-        .upcast()
+    pub(crate) fn new(object: JsObject) -> Self {
+        Self {
+            object,
+            keys: Vec::new(),
+            at: 0,
+            shape: None,
+            object_was_visited: false,
+            visited: FxHashSet::default(),
+            below: Vec::new(),
+        }
+    }
+
+    /// The next key where it is known beforehand and nothing below hides it.
+    #[inline]
+    pub(crate) fn next_plainly(&mut self) -> Option<JsValue> {
+        if !self.object_was_visited || !self.visited.is_empty() || self.shape.is_none() {
+            return None;
+        }
+        let (name, enumerable) = self.keys.get(self.at)?;
+        let same = self.shape == Some(self.object.borrow().properties().shape.to_addr_usize());
+        if !same || *enumerable != Some(true) {
+            return None;
+        }
+        let name = name.clone();
+        self.at += 1;
+        Some(name.into())
     }
 
     /// Reads the keys of the object.
@@ -120,14 +131,8 @@ impl ForInIterator {
     ///  - [ECMA reference][spec]
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-%foriniteratorprototype%.next
-    pub(crate) fn advance(
-        iterator: &JsObject,
-        context: &mut Context,
-    ) -> JsResult<Option<JsValue>> {
-        let mut iterator = iterator
-            .downcast_mut::<Self>()
-            .js_expect("this is known to be one")?;
-        let this = &mut *iterator;
+    pub(crate) fn advance(&mut self, context: &mut Context) -> JsResult<Option<JsValue>> {
+        let this = self;
         loop {
             if !this.object_was_visited {
                 this.read_keys(context)?;

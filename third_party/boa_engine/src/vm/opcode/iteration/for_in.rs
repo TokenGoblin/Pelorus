@@ -1,6 +1,6 @@
 use crate::{
-    Context, JsResult, JsValue,
-    builtins::{iterable::IteratorRecord, object::for_in_iterator::ForInIterator},
+    Context, JsResult,
+    builtins::iterable::IteratorRecord,
     vm::opcode::{Operation, RegisterOperand},
 };
 
@@ -16,13 +16,13 @@ impl CreateForInIterator {
     pub(crate) fn operation(value: RegisterOperand, context: &mut Context) -> JsResult<()> {
         let object = context.vm.get_register(value.into()).clone();
         let object = object.to_object(context)?;
-        let iterator = ForInIterator::create_for_in_iterator(object, context);
+        let iterator = IteratorRecord::of_names(object);
 
         context
             .vm
             .frame_mut()
             .iterators
-            .push(IteratorRecord::new(iterator, JsValue::undefined()));
+            .push(iterator);
 
         Ok(())
     }

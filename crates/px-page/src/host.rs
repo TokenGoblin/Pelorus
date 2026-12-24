@@ -301,7 +301,9 @@ impl Local {
 
     fn say(&self, message: ToPage) {
         let Inner { host, out } = &mut *self.0.borrow_mut();
-        host.primary.get_or_insert(PrimaryModifier::Ctrl);
+        if !matches!(message, ToPage::Begin { .. }) {
+            host.primary.get_or_insert(PrimaryModifier::Ctrl);
+        }
         let _ = host.ahead.hear(&message);
         let done = host.take(message, out);
         assert_eq!(done, Ok(()), "the window spoke out of order");

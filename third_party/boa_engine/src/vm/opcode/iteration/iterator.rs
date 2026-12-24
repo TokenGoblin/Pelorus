@@ -28,16 +28,19 @@ impl IteratorPop {
         (iterator, next): (RegisterOperand, RegisterOperand),
         context: &mut Context,
     ) -> JsResult<()> {
-        let iterator_record = context
+        let mut iterator_record = context
             .vm
             .frame_mut()
             .iterators
             .pop()
             .js_expect("iterator stack should have at least an iterator")?;
 
-        context
-            .vm
-            .set_register(iterator.into(), iterator_record.iterator().clone().into());
+        // Two names for one place: it is not wanted, only gone.
+        if u32::from(iterator) == u32::from(next) {
+            return Ok(());
+        }
+        let object = iterator_record.object(context);
+        context.vm.set_register(iterator.into(), object.into());
         context
             .vm
             .set_register(next.into(), iterator_record.next_method().clone());
@@ -138,6 +141,13 @@ pub(crate) struct IteratorNext;
 impl IteratorNext {
     #[inline(always)]
     pub(crate) fn operation((): (), context: &mut Context) -> JsResult<()> {
+        let iterators = &mut context.vm.frame_mut().iterators;
+        if iterators
+            .last_mut()
+            .is_some_and(IteratorRecord::step_plainly)
+        {
+            return Ok(());
+        }
         let mut iterator = context
             .vm
             .frame_mut()
@@ -242,7 +252,12 @@ pub(crate) struct IteratorValue;
 
 impl IteratorValue {
     #[inline(always)]
-    pub(crate) fn operation(value: RegisterOperand, context: &mut Context) -> JsResult<()> {
+    pub(crate) fn operation(value_register: RegisterOperand, context: &mut Context) -> JsResult<()> {
+        let last = context.vm.frame().iterators.last();
+        if let Some(value) = last.and_then(IteratorRecord::plain_value) {
+            context.vm.set_register(value_register.into(), value);
+            return Ok(());
+        }
         let mut iterator = context
             .vm
             .frame_mut()
@@ -251,7 +266,7 @@ impl IteratorValue {
             .expect("iterator on the call frame must exist");
 
         let iter_value = iterator.value(context)?;
-        context.vm.set_register(value.into(), iter_value);
+        context.vm.set_register(value_register.into(), iter_value);
 
         context.vm.frame_mut().iterators.push(iterator);
 
@@ -305,18 +320,18 @@ impl IteratorReturn {
         (value, called): (RegisterOperand, RegisterOperand),
         context: &mut Context,
     ) -> JsResult<()> {
-        let Some(record) = context.vm.frame_mut().iterators.pop() else {
+        let Some(mut record) = context.vm.frame_mut().iterators.pop() else {
             context.vm.set_register(called.into(), false.into());
             return Ok(());
         };
 
-        if record.done() {
+        if record.done() || record.has_no_return(context) {
             context.vm.set_register(called.into(), false.into());
             return Ok(());
         }
 
-        let Some(ret) = record
-            .iterator()
+        let object = record.object(context);
+        let Some(ret) = object
             .get_method(js_string!("return"), context)?
         else {
             context.vm.set_register(called.into(), false.into());
@@ -325,7 +340,7 @@ impl IteratorReturn {
 
         let old_return_value = context.vm.get_return_value();
 
-        let return_value = ret.call(&record.iterator().clone().into(), &[], context)?;
+        let return_value = ret.call(&object.into(), &[], context)?;
 
         context.vm.set_return_value(old_return_value);
 

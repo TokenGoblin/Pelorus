@@ -1,5 +1,5 @@
 # test262 results (cargo xtask test262 --update). Do not edit by hand.
-# path<TAB>pass|fail|ungraded ; pass 10077 fail 156 ungraded 123
+# path<TAB>pass|fail|ungraded ; pass 10078 fail 155 ungraded 123
 annexB/built-ins/Date/prototype/getYear/B.2.4.js	pass
 annexB/built-ins/Date/prototype/setYear/B.2.5.js	pass
 annexB/built-ins/Date/prototype/setYear/this-time-valid.js	pass
@@ -6996,7 +6996,7 @@ language/statements/async-generator/yield-star-sync-return.js	pass
 language/statements/async-generator/yield-star-sync-throw.js	pass
 language/statements/async-generator/yield-star-throw-notdone-iter-value-throws.js	pass
 language/statements/await-using/Symbol.asyncDispose-getter.js	fail
-language/statements/await-using/await-using-allows-undefined-initializer.js	fail
+language/statements/await-using/await-using-allows-undefined-initializer.js	pass
 language/statements/await-using/fn-name-fn.js	fail
 language/statements/await-using/gets-initializer-Symbol.dispose-property-once.js	fail
 language/statements/await-using/initializer-Symbol.asyncDispose-called-at-end-of-forstatement.js	fail

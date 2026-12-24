@@ -111,15 +111,62 @@ impl ArrayIterator {
     ///
     /// This is what [`Self::next`] does without the object that it says it in.
     pub(crate) fn advance(object: &JsObject, context: &mut Context) -> JsResult<Option<JsValue>> {
-        let (array, index, kind) = {
-            let Some(iterator) = object.downcast_ref::<Self>() else {
-                return Ok(None);
-            };
-            if iterator.done {
-                return Ok(None);
-            }
-            (iterator.array.clone(), iterator.next_index, iterator.kind)
+        // What is asked of the array may run a program, so the iterator is let go meanwhile.
+        let Some(mut iterator) = object.downcast_ref::<Self>().map(|i| i.clone()) else {
+            return Ok(None);
         };
+        let next = iterator.go_on(context);
+        if let Some(mut own) = object.downcast_mut::<Self>() {
+            own.next_index = iterator.next_index;
+            own.done = iterator.done;
+        }
+        next
+    }
+
+    /// The iterator over the values of `array` that nobody has an object of yet.
+    pub(crate) fn of_values(array: JsObject) -> Self {
+        Self::new(array, PropertyNameKind::Value)
+    }
+
+    /// The object that a program sees of it.
+    pub(crate) fn into_object(self, context: &Context) -> JsObject {
+        JsObject::from_proto_and_data_with_shared_shape(
+            context.root_shape(),
+            context.intrinsics().objects().iterator_prototypes().array(),
+            self,
+        )
+        .upcast()
+    }
+
+    /// The next value where the array has it there and then, `Some(None)` after the last one.
+    /// `None` when it is not as simple as that.
+    #[inline]
+    pub(crate) fn next_plainly(&mut self) -> Option<Option<JsValue>> {
+        if self.done {
+            return Some(None);
+        }
+        if !self.array.is_array() {
+            return None;
+        }
+        let own = self.array.borrow();
+        let properties = own.properties();
+        let length = u64::try_from(properties.storage[0].as_i32()?).ok()?;
+        if self.next_index >= length {
+            self.done = true;
+            return Some(None);
+        }
+        let index = u32::try_from(self.next_index).ok()?;
+        let element = properties.get_dense_property(index)?;
+        self.next_index += 1;
+        Some(Some(element))
+    }
+
+    /// The next value, or `None` when there are no more.
+    pub(crate) fn go_on(&mut self, context: &mut Context) -> JsResult<Option<JsValue>> {
+        if self.done {
+            return Ok(None);
+        }
+        let (array, index, kind) = (self.array.clone(), self.next_index, self.kind);
 
         let len = if let Some(f) = array.downcast_ref::<TypedArray>() {
             let buf = f.viewed_array_buffer().as_buffer();
@@ -138,16 +185,11 @@ impl ArrayIterator {
         };
 
         let more = index < len;
-        if let Some(mut iterator) = object.downcast_mut::<Self>() {
-            if more {
-                iterator.next_index = index + 1;
-            } else {
-                iterator.done = true;
-            }
-        }
         if !more {
+            self.done = true;
             return Ok(None);
         }
+        self.next_index = index + 1;
         if matches!(kind, PropertyNameKind::Key) {
             return Ok(Some(index.into()));
         }

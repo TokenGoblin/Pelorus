@@ -174,6 +174,19 @@ impl EnumBasedValue {
         matches!(self, Self::Symbol(_))
     }
 
+    /// Whether both are the very same, as far as that shows without a look at what they
+    /// stand for.
+    #[must_use]
+    #[inline]
+    pub(crate) fn is_same(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Integer32(x), Self::Integer32(y)) => x == y,
+            (Self::Boolean(x), Self::Boolean(y)) => x == y,
+            (Self::Object(x), Self::Object(y)) => JsObject::equals(x, y),
+            _ => false,
+        }
+    }
+
     /// Returns true if a value is a boxed String.
     #[must_use]
     #[inline]
