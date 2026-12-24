@@ -13,7 +13,9 @@ use super::events::{self, Fired, Member};
 use super::host::{self, EventTarget, rt};
 use super::things::Thing;
 use super::{
-    Ask, Key, Kind, Page, PageOptions, Whom, boa, form_data, html, key, modules, over, write,
+    Ask, Key, Kind, Page, PageOptions, Whom, boa, form_data, html, key, modules, over,
+    transfer::{Carried, Carry},
+    write,
     write::Writing,
 };
 use crate::{Host, HostError, Outcome};
@@ -345,6 +347,20 @@ impl Host {
             });
         }
         out
+    }
+
+    /// Tell the page of something that is dragged. Returns whether the page has *not*
+    /// stopped what comes of it otherwise.
+    pub fn carry(&mut self, at: NodeId, event: &Fired, what: &mut Carried, how: Carry) -> bool {
+        self.task(true, |ctx, page| {
+            let key = page.borrow_mut().carried(what, how);
+            let event = event
+                .clone()
+                .with("dataTransfer", Member::Of(key, "DataTransfer"));
+            let left = events::fire(ctx, page, Page::target_of(at), &event, false);
+            page.borrow_mut().carry_on(key, what);
+            left
+        })
     }
 
     /// Whether the page wants to be heard before the reader leaves it.

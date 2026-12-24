@@ -680,7 +680,7 @@ impl View {
     }
 
     /// The element of the document that the pointer is on.
-    fn under(&mut self, point: P) -> Option<NodeId> {
+    pub(crate) fn under(&mut self, point: P) -> Option<NodeId> {
         let (w, h) = self.view();
         if !(0..w).contains(&point.0) || !(0..h).contains(&point.1) {
             return None;
@@ -700,7 +700,7 @@ impl View {
         (own(x), own(y))
     }
 
-    fn mouse(&self, e: Fired, (x, y): P, mods: Mods, pressed: bool) -> Fired {
+    pub(crate) fn mouse(&self, e: Fired, (x, y): P, mods: Mods, pressed: bool) -> Fired {
         let (x, y) = self.in_page((x, y));
         let mut e = with_mods(e, mods)
             .with("composed", Member::Flag(true))
@@ -848,6 +848,23 @@ impl View {
         left || kind != Pointer::Down
     }
 
+    /// What the pointer did is something else from here on: the page hears no more of it as a
+    /// pointer's (Pointer Events, "pointercancel").
+    pub(crate) fn stop_pointer(&mut self, point: P, mods: Mods) {
+        if let Some(node) = self.acts.over {
+            let e = told("PointerEvent", "pointercancel");
+            let e = self.mouse(e, point, mods, false);
+            self.with_scripts(|h| h.fire(Target::Node(node), &e));
+        }
+        self.with_scripts(|h| h.held(false));
+        self.settle_capture(point, mods, false);
+        self.acts.down = None;
+        self.acts.muted = false;
+        self.acts.last = None;
+        self.held = None;
+        self.live.point(None, None);
+    }
+
     /// What has the pointer to itself, after telling who got it or lost it.
     fn settle_capture(&mut self, point: P, mods: Mods, held: bool) -> Option<NodeId> {
         let like = Fired::of("PointerEvent", "");
@@ -856,7 +873,7 @@ impl View {
         self.acts.caught
     }
 
-    fn is_in_page(&self, node: NodeId) -> bool {
+    pub(crate) fn is_in_page(&self, node: NodeId) -> bool {
         let doc = self.live.doc.as_ref();
         doc.is_some_and(|d| d.arena.borrow().contains(node))
     }
