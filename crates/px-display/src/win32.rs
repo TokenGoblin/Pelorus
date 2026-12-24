@@ -4,9 +4,7 @@
 //! each has a `// SAFETY:` comment, to be reviewed against the Win32
 //! documentation (ADR 044, the same rule as `px-sandbox`).
 //!
-//! **Written on Linux and compile-checked for `x86_64-pc-windows-gnu`; never
-//! run.** CI on Windows is the first execution (as ADR 048 says of the sandbox
-//! profile).
+//! Written on Linux. `crates/px-shell/tests/window.rs` uses it on Windows, in CI.
 //!
 //! Design notes:
 //! - The window procedure receives a pointer to [`State`], stored in

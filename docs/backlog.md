@@ -1493,12 +1493,10 @@ follows.
   `WM_NCHITTEST` answers `HTTRANSPARENT`, which the system honours for windows
   of the same thread only.
 - **Resize grips and drag regions are invisible.** No hard-edged affordance is
-  drawn. A frameless squircle main window still cannot be moved: the seam has no
-  begin-move request (needs `_NET_WM_MOVERESIZE` on X11 and
-  `WM_NCLBUTTONDOWN(HTCAPTION)` on Win32, plus a `WindowAction` in px-ui).
-- **Maximised and fullscreen windows stay squircles.** The chrome sets
-  `window_radius` to 0 then; the OS window outline does not follow yet (add a
-  `set_shape` seam).
+  drawn. Without a window manager that knows `_NET_WM_MOVERESIZE` (X11) the window is
+  moved only by what that one has of its own.
+- **While an edge is dragged on Windows** the last frame is stretched to the window: the
+  system runs its own loop until the button is let go of, and the page is laid out then.
 - **Window shadows** are not drawn on either OS (a compositor may add its own;
   an ARGB shadow margin is a layout change).
 

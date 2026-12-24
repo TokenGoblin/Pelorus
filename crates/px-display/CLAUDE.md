@@ -24,8 +24,10 @@ Full specification: `docs/build-spec.md`. Root working agreement:
 - The socket and the Xauthority cookie come from the broker (`x11::discover` is
   that code, kept separate so the move is a file move). Nothing else here opens
   files or connects.
-- `src/win32.rs` was written on Linux and has never run. Treat it as unverified
-  until Windows CI has exercised it.
+- `src/win32.rs` is written on Linux. What tries it is `crates/px-shell/tests/window.rs`,
+  which CI runs on Windows by itself (`window.yml`): it starts the browser, looks at the
+  screen and uses the mouse and the keyboard. Input methods, a second screen of another
+  scale and dragged files are not tried by anything.
 - Tests: `tests/xvfb.rs` starts a real Xvfb per test and skips (loudly) without
   one. `px-chrome-demo` (`--features demo`) shows the chrome in a window.
 - Every window is a squircle (ui-direction.md): `WindowOptions` carries a `WindowShape` by default; `ShapeMode` says how it was realised and nothing falls back to a rectangle silently. See docs/research/phase-18-squircle-windows.md.
