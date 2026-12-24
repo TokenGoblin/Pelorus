@@ -47,6 +47,7 @@ pub mod hints;
 pub mod image_style;
 pub mod import;
 pub mod lacking;
+pub mod media;
 pub mod motion;
 pub mod paint;
 pub mod restyle;

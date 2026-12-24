@@ -64,9 +64,9 @@ pub const MAX_TOTAL_BYTES: usize = 512 << 20;
 /// quarter: more than this is hardly ever shown.
 pub const MAX_KEPT_PIXELS: u64 = 4 << 20;
 
-/// The viewport width assumed when planning fetches (the window may change
-/// width later; layout then falls back on what was fetched).
-pub const PLAN_WIDTH: u32 = 1024;
+/// The window assumed when planning fetches (it may change its size later; layout
+/// then falls back on what was fetched).
+pub const PLAN: (u32, u32) = (1024, 768);
 
 /// The decoder's caps for one image: 32 Mpx (128 MiB of RGBA), 64 frames.
 #[must_use]
@@ -287,95 +287,11 @@ pub fn parse_srcset(s: &str) -> Vec<Candidate> {
     out
 }
 
-/// A length in `sizes` or a media condition: `N px`, `N vw`, `N em`/`rem`
-/// (16 px). `None` for anything else (calc and friends).
-fn length_px(s: &str, viewport: u32) -> Option<i64> {
-    let s = s.trim();
-    let split = s.find(|c: char| !(c.is_ascii_digit() || c == '.'))?;
-    let (num, unit) = s.split_at(split);
-    let milli = i64::from(parse_milli(num)?);
-    let per_unit_milli = match unit.trim().to_ascii_lowercase().as_str() {
-        "px" => 1000,
-        "vw" => i64::from(viewport) * 10,
-        "em" | "rem" => 16_000,
-        _ => return None,
-    };
-    Some(milli * per_unit_milli / 1_000_000)
-}
-
-/// Evaluate a media query list (`,` separated; `and` conjunctions of
-/// `(min-width: L)` / `(max-width: L)`, `all`, `screen`) at `width` px.
-/// `Some(false)` for what does not hold *or is not understood*: an unknown
-/// feature does not match, as in a browser that lacks it.
+/// The slot width in px from a `sizes` attribute, which is all of the window without one.
 #[must_use]
-pub fn media_matches(query: &str, width: u32) -> bool {
-    let q = query.trim();
-    if q.is_empty() {
-        return true;
-    }
-    q.split(',').any(|one| {
-        let one = one.trim().to_ascii_lowercase();
-        if one.is_empty() {
-            return false;
-        }
-        let mut ok = true;
-        for part in one.split(" and ") {
-            let part = part.trim();
-            match part {
-                "all" | "screen" => {}
-                p if p.starts_with('(') && p.ends_with(')') => {
-                    let inner = p[1..p.len() - 1].trim();
-                    let Some((feature, value)) = inner.split_once(':') else {
-                        ok = false;
-                        continue;
-                    };
-                    let v = length_px(value, width);
-                    ok &= match (feature.trim(), v) {
-                        ("min-width", Some(l)) => i64::from(width) >= l,
-                        ("max-width", Some(l)) => i64::from(width) <= l,
-                        _ => false,
-                    };
-                }
-                _ => ok = false,
-            }
-        }
-        ok
-    })
-}
-
-/// The slot width in px from a `sizes` attribute (default `100vw`).
-#[must_use]
-pub fn slot_width(sizes: Option<&str>, viewport: u32) -> i64 {
-    let default = i64::from(viewport);
-    let Some(sizes) = sizes else { return default };
-    // Entries are comma separated, but a media condition may not contain a comma
-    // outside parentheses here, so a plain split is enough.
-    let entries: Vec<&str> = sizes.split(',').map(str::trim).collect();
-    let n = entries.len();
-    for (i, entry) in entries.iter().enumerate() {
-        if entry.is_empty() {
-            continue;
-        }
-        let (cond, len) = match entry.rfind(')') {
-            Some(close) => (
-                entry.get(..=close).unwrap_or(""),
-                entry.get(close + 1..).unwrap_or("").trim(),
-            ),
-            None => ("", *entry),
-        };
-        let applies = cond.is_empty() || media_matches(cond, viewport);
-        if applies || i + 1 == n {
-            if !applies {
-                // The last entry without a matching condition: its value anyway
-                // only when it has no condition at all.
-                continue;
-            }
-            return length_px(len, viewport)
-                .filter(|l| *l > 0)
-                .unwrap_or(default);
-        }
-    }
-    default
+pub fn slot_width(sizes: Option<&str>, window: (u32, u32)) -> i64 {
+    let slot = sizes.map(|s| px_css::media::slot(s, window));
+    i64::from(slot.filter(|w| *w > 0).unwrap_or(window.0))
 }
 
 /// Pick from `candidates` (DPR 1). Index of the choice, or `None` when empty.
@@ -437,8 +353,8 @@ fn supported_type(t: &str) -> bool {
         )
 }
 
-fn ordered(cands: Vec<Candidate>, viewport: u32, sizes: Option<&str>) -> Vec<String> {
-    let slot = slot_width(sizes, viewport);
+fn ordered(cands: Vec<Candidate>, window: (u32, u32), sizes: Option<&str>) -> Vec<String> {
+    let slot = slot_width(sizes, window);
     let Some(chosen) = pick(&cands, slot) else {
         return Vec::new();
     };
@@ -453,7 +369,7 @@ fn ordered(cands: Vec<Candidate>, viewport: u32, sizes: Option<&str>) -> Vec<Str
 
 /// The raw URLs `<img>` `node` may show, preferred first (see the module docs).
 #[must_use]
-pub fn candidates(arena: &Arena, node: NodeId, viewport: u32) -> Vec<String> {
+pub fn candidates(arena: &Arena, node: NodeId, window: (u32, u32)) -> Vec<String> {
     let Some(img) = arena.get(node) else {
         return Vec::new();
     };
@@ -482,12 +398,12 @@ pub fn candidates(arena: &Arena, node: NodeId, viewport: u32) -> Vec<String> {
             let Some(s) = arena.get(id) else { break };
             if local_name(s) == Some("source")
                 && let Some(srcset) = attr(s, "srcset")
-                && media_matches(attr(s, "media").unwrap_or(""), viewport)
+                && px_css::media::goes_for(attr(s, "media").unwrap_or(""), window)
                 && supported_type(attr(s, "type").unwrap_or(""))
             {
                 let cands = parse_srcset(srcset);
                 if !cands.is_empty() {
-                    return ordered(cands, viewport, sizes_of(s).as_deref());
+                    return ordered(cands, window, sizes_of(s).as_deref());
                 }
             }
             sib = s.next_sibling();
@@ -506,7 +422,7 @@ pub fn candidates(arena: &Arena, node: NodeId, viewport: u32) -> Vec<String> {
             x_milli: Some(1000),
         });
     }
-    let mut out = ordered(cands, viewport, sizes_of(img).as_deref());
+    let mut out = ordered(cands, window, sizes_of(img).as_deref());
     // 3. src alone as the last resort.
     if let Some(src) = src
         && !out.iter().any(|u| u == src)
@@ -583,37 +499,27 @@ mod tests {
     }
 
     #[test]
-    fn media_conditions() {
-        assert!(media_matches("", 500));
-        assert!(media_matches("(min-width: 400px)", 500));
-        assert!(!media_matches("(min-width: 600px)", 500));
-        assert!(media_matches("(max-width: 500px)", 500));
-        assert!(media_matches(
-            "screen and (min-width: 400px) and (max-width: 600px)",
-            500
-        ));
-        assert!(!media_matches("(prefers-color-scheme: dark)", 500));
-        assert!(!media_matches("print", 500));
-        assert!(media_matches("print, (min-width: 100px)", 500));
-        assert!(media_matches("(min-width: 20em)", 400));
-    }
-
-    #[test]
     fn sizes_slot_widths() {
-        assert_eq!(slot_width(None, 800), 800);
-        assert_eq!(slot_width(Some("50vw"), 800), 400);
+        assert_eq!(slot_width(None, (800, 700)), 800);
+        assert_eq!(slot_width(Some("50vw"), (800, 700)), 400);
         assert_eq!(
-            slot_width(Some("(max-width: 600px) 480px, 800px"), 500),
+            slot_width(Some("(max-width: 600px) 480px, 800px"), (500, 700)),
             480
         );
         assert_eq!(
-            slot_width(Some("(max-width: 600px) 480px, 800px"), 700),
+            slot_width(Some("(max-width: 600px) 480px, 800px"), (700, 700)),
             800
         );
         // Nothing applies: 100vw.
-        assert_eq!(slot_width(Some("(max-width: 100px) 50px"), 700), 700);
-        // calc() is not understood: 100vw.
-        assert_eq!(slot_width(Some("calc(100vw - 20px)"), 700), 700);
+        assert_eq!(slot_width(Some("(max-width: 100px) 50px"), (700, 700)), 700);
+        let shop = "(min-width: 990px) calc((min(1200px, 100vw) - 130px) / 4), \
+                    (min-width: 750px) calc((100vw - 120px) / 3), calc((100vw - 35px) / 2)";
+        assert_eq!(slot_width(Some(shop), (1440, 700)), 268);
+        assert_eq!(slot_width(Some(shop), (900, 700)), 260);
+        assert_eq!(slot_width(Some(shop), (435, 700)), 200);
+        // One that cannot be read is as if it were not there.
+        assert_eq!(slot_width(Some("auto, 50vw"), (700, 700)), 350);
+        assert_eq!(slot_width(Some("wide"), (700, 700)), 700);
     }
 
     #[test]
@@ -640,7 +546,7 @@ mod tests {
         assert_eq!(pick(&g, 100), Some(0));
     }
 
-    fn cands(html: &str, viewport: u32) -> Vec<String> {
+    fn cands(html: &str, wide: u32) -> Vec<String> {
         let dom = px_dom::parse(html);
         let arena = dom.arena;
         let img = arena
@@ -652,7 +558,7 @@ mod tests {
                     .is_some_and(|q| &*q.local == "img")
             })
             .expect("an img");
-        candidates(&arena, img, viewport)
+        candidates(&arena, img, (wide, 700))
     }
 
     #[test]

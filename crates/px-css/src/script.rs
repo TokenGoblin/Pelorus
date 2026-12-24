@@ -6,7 +6,6 @@
 
 use px_dom::{Arena, NodeId};
 use style::context::QuirksMode;
-use style::media_queries::MediaList;
 use style::parser::ParserContext;
 use style::properties::{
     ComputedValues, Importance, NonCustomPropertyId, PropertyDeclarationBlock, PropertyId,
@@ -14,7 +13,7 @@ use style::properties::{
 };
 use style::servo_arc::Arc;
 use style::stylesheets::supports_rule::parse_condition_or_declaration;
-use style::stylesheets::{CssRuleType, CustomMediaEvaluator, Origin, UrlExtraData};
+use style::stylesheets::{CssRuleType, Origin, UrlExtraData};
 use style_traits::ParsingMode;
 
 use crate::engine::StyleEngine;
@@ -98,9 +97,16 @@ impl Declarations {
     pub fn set(&mut self, name: &str, value: &str, important: bool) -> bool {
         let text = format!("{name}:{value}");
         let text = lacking::readable(&text);
-        let Some((name, value)) = text.split_once(':') else {
-            return false;
-        };
+        // One may stand for several here (`text-wrap`).
+        if text.contains(';') && !value.contains(';') {
+            let mut all = text.split(';').filter_map(|one| one.split_once(':'));
+            return all.all(|(name, value)| self.set_one(name, value, important));
+        }
+        text.split_once(':')
+            .is_some_and(|(name, value)| self.set_one(name, value, important))
+    }
+
+    fn set_one(&mut self, name: &str, value: &str, important: bool) -> bool {
         let Some(id) = property(name) else {
             return false;
         };
@@ -235,24 +241,6 @@ impl StyleEngine {
     /// Whether a media query matches here. One that cannot be read does not.
     #[must_use]
     pub fn matches_media(&self, query: &str) -> bool {
-        let url = nowhere();
-        let mut context = ParserContext::new(
-            Origin::Author,
-            &url,
-            Some(CssRuleType::Media),
-            ParsingMode::DEFAULT,
-            self.stylist().quirks_mode(),
-            Default::default(),
-            None,
-            None,
-            Default::default(),
-        );
-        let mut input = cssparser::ParserInput::new(query);
-        let list = MediaList::parse(&mut context, &mut cssparser::Parser::new(&mut input));
-        list.evaluate(
-            self.stylist().device(),
-            self.stylist().quirks_mode(),
-            &mut CustomMediaEvaluator::none(),
-        )
+        crate::media::holds(query, self.stylist().device(), self.stylist().quirks_mode())
     }
 }

@@ -134,6 +134,13 @@ impl Live {
         (i32::from(l.size.0), i32::from(l.size.1))
     }
 
+    /// The same in the lengths of the page, which are longer when it is zoomed in.
+    pub(crate) fn window(&self) -> (u32, u32) {
+        let (wide, high) = self.sight_size();
+        let of = |n: i32| (f64::from(n) / self.zoom()) as u32;
+        (of(wide), of(high))
+    }
+
     pub fn show(&mut self, look: Option<Look>) {
         self.seen = self.look.or(self.seen);
         self.look = look;

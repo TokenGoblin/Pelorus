@@ -690,9 +690,8 @@ impl Easel for Around {
                     of: Rc::new(Source { picture, ours }),
                 });
             }
-            let wide = (f64::from(p.sight_size().0) / p.zoom()) as u32;
             let arena = p.doc.as_ref()?.arena.borrow();
-            let mut keys = candidates(&arena, node, wide)
+            let mut keys = candidates(&arena, node, p.window())
                 .into_iter()
                 .filter_map(|raw| p.res.key(&raw));
             keys.find_map(|key| {

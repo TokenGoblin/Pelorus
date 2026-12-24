@@ -252,6 +252,7 @@ pub(crate) fn written(mut text: String) -> String {
         let names = names.replace(" 0px", "");
         text.replace_range(at..end, &format!("subgrid{names}"));
     }
+    let text = crate::media::written(text);
     if text.contains(MARK) {
         text.replace(MARK, "")
     } else {
@@ -668,6 +669,14 @@ pub(crate) fn readable(css: &str) -> Cow<'_, str> {
                     states.clear();
                 }
             }
+            if *b == b';'
+                && to.copied <= head
+                && let Some(rule) = css.get(head..at)
+                && rule.trim_start().starts_with("@import")
+                && let Cow::Owned(known) = crate::media::readable(rule)
+            {
+                to.put(head, at, &known);
+            }
             at += 1;
             if matches!(b, b'{' | b'}' | b';') {
                 head = at;
@@ -762,6 +771,11 @@ fn opened(
             &*name,
             "media" | "supports" | "layer" | "scope" | "starting-style"
         );
+        if name == "media"
+            && let Cow::Owned(known) = crate::media::readable(prelude)
+        {
+            put(&known);
+        }
         if name == "supports"
             && let Cow::Owned(known) = selectors(prelude)
         {

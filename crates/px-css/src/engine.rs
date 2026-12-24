@@ -7,7 +7,6 @@
 
 use px_dom::Arena;
 pub use style::context::QuirksMode;
-use style::media_queries::MediaType;
 use style::stylist::Stylist;
 
 /// Font metrics, before there is a font system.
@@ -28,7 +27,7 @@ use style::stylist::Stylist;
 /// The day `px-text` exists this is the seam to replace, and it is one trait
 /// with two methods.
 #[derive(Debug)]
-struct InitialFontMetrics;
+pub(crate) struct InitialFontMetrics;
 
 impl style::device::servo::FontMetricsProvider for InitialFontMetrics {
     fn query_font_metrics(
@@ -115,33 +114,7 @@ impl StyleEngine {
     ) -> Self {
         enable_the_css_this_engine_claims_to_support();
 
-        let viewport = euclid::Size2D::new(width, height);
-        let device = || {
-            style::device::Device::new(
-                MediaType::screen(),
-                quirks_mode,
-                viewport,
-                // Device pixels equal CSS pixels: no HiDPI scaling to model before
-                // there is a window (Phase 8 owns the surface).
-                euclid::Size2D::new(width, height),
-                euclid::Scale::new(1.0),
-                Box::new(InitialFontMetrics),
-                style::properties::ComputedValues::initial_values_with_font_override(
-                    style::properties::style_structs::Font::initial_values(),
-                ),
-                // Light, and not read from the OS. A user-agent that follows the
-                // system theme is a fingerprinting surface (§1's threat model names
-                // the cross-site tracker), so this is a deliberate constant until
-                // there is a setting for it.
-                if dark {
-                    style::queries::values::PrefersColorScheme::Dark
-                } else {
-                    style::queries::values::PrefersColorScheme::Light
-                },
-                style::servo::media_features::PointerCapabilities::FINE,
-                style::servo::media_features::PointerCapabilities::FINE,
-            )
-        };
+        let device = || crate::media::device((width, height), quirks_mode, dark);
         // One to answer `@container` with, which cannot borrow what is being used.
         let queries = crate::container::Queries::new(device(), quirks_mode);
 

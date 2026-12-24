@@ -1770,7 +1770,8 @@ translate-only `transform`, `z-index` on flex/grid items. Still open:
 - What moves (`px_css::motion`) is styled and laid out as a whole page for every picture of
   it, even an `opacity` alone; a page that takes long to lay out has fewer pictures and
   never waits for them. Scroll-driven animations and `@starting-style` are not there. A hidden page's clock goes on. The reader's wish for
-  less movement (`prefers-reduced-motion`) is not asked of the system yet.
+  less movement (`prefers-reduced-motion`) is not asked of the system yet: every site is
+  told that there is none (`px_css::media`), as the wish would tell readers apart.
 - The caret moves by character and not by what the reader sees as one (an accent on its
   own, most emoji sequences). `px-text` has no grapheme segmentation yet.
 - A tab in a field is always eight spaces wide.

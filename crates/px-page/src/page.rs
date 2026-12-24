@@ -811,7 +811,10 @@ fn layout_inner(
             ratio_only,
             wants,
             lazy,
-        } = image_tables(&arena, &style_root, page, width * 100 / zoom, doc.scripting);
+        } = {
+            let window = (width * 100 / zoom, height * 100 / zoom);
+            image_tables(&arena, &style_root, page, window, doc.scripting)
+        };
         images.zoom = zoom;
         images.elements.extend(used.boards.iter().cloned());
         if zoom != 100 {
@@ -966,7 +969,7 @@ fn image_tables(
     arena: &px_dom::Arena,
     root: &StyleRoot,
     res: &Resources,
-    width: u32,
+    window: (u32, u32),
     may_wait: bool,
 ) -> Pictures {
     let (mut wants, mut lazy) = (Vec::new(), Vec::new());
@@ -998,7 +1001,7 @@ fn image_tables(
         if !shows_picture(node) {
             continue;
         }
-        let keys: Vec<String> = crate::images::candidates(arena, id, width)
+        let keys: Vec<String> = crate::images::candidates(arena, id, window)
             .into_iter()
             .filter_map(|raw| res.key(&raw))
             .collect();
@@ -1072,7 +1075,7 @@ pub fn image_plan(source: &str, res: &Resources) -> Vec<String> {
 /// pictures, and the `@font-face` rules that have a usable `url()` and are for a text of
 /// it, in document order.
 pub(crate) fn plan_of(doc: &Document, res: &Resources) -> (Vec<String>, Vec<FontFaceDecl>) {
-    let size = (crate::images::PLAN_WIDTH, 768, 100);
+    let size = (crate::images::PLAN.0, crate::images::PLAN.1, 100);
     let mut engine = Engine::of(doc, res, size, &mut None, None);
     let mut arena = doc.arena.borrow().clone();
     let shadows = engine.shadows(doc, res, arena.flatten());
@@ -1087,7 +1090,7 @@ pub(crate) fn plan_of(doc: &Document, res: &Resources) -> (Vec<String>, Vec<Font
         let is_img = arena.get(id).is_some_and(shows_picture);
         if is_img
             && !(doc.scripting && crate::images::is_lazy(arena, id))
-            && let Some(key) = crate::images::candidates(arena, id, crate::images::PLAN_WIDTH)
+            && let Some(key) = crate::images::candidates(arena, id, crate::images::PLAN)
                 .into_iter()
                 .find_map(|raw| res.key(&raw))
         {
