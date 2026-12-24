@@ -231,6 +231,8 @@ pub struct Load {
     origin: Option<String>,
     /// What it is told of the page around it, when it is in a frame.
     pub(crate) within: Option<Within>,
+    /// The name of its window, when a script of another page opened that.
+    opened: Option<String>,
     body: Vec<u8>,
     stage: Stage,
     /// The reader wants no more of it.
@@ -491,6 +493,7 @@ impl Load {
             address,
             origin: opening.scripts_of.map(|o| o.into_string()),
             within: opening.within,
+            opened: opening.opened.map(ShortText::into_string),
             body: Vec::new(),
             stage: Stage::Body,
             stopped: false,
@@ -1342,6 +1345,7 @@ impl Load {
                 base: written.then_some(&self.address),
                 origin: self.origin.as_ref(),
                 within: self.within.as_ref(),
+                opened: self.opened.as_deref(),
                 is_worker: self.is_work(),
             };
             *cx.scripts = Scripts::new(cx.live, &place, "UTF-8", cx.means);

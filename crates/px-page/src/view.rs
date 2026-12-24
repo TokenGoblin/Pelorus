@@ -798,7 +798,7 @@ impl View {
 
     /// The window that goes by a name (HTML, "choosing a navigable"), as far as the page
     /// can know: one that it does not know is a new one.
-    pub(crate) fn window_of(&self, name: &str) -> Whom {
+    pub(crate) fn window_of(&mut self, name: &str) -> Whom {
         let is = |n: &str| name.eq_ignore_ascii_case(n);
         let within = self.load.within.as_ref();
         if name.is_empty() || is("_self") {
@@ -812,8 +812,12 @@ impl View {
         } else if within.is_some_and(|w| w.name.as_str() == name) {
             Whom::Own
         } else {
-            let frame = self.live.frames.named(name);
-            frame.map_or(Whom::Beside, Whom::Frame)
+            if let Some(frame) = self.live.frames.named(name) {
+                return Whom::Frame(frame);
+            }
+            // Shops open an empty one and send a form there.
+            let opened = self.with_scripts(|h| h.window_called(name)).flatten();
+            opened.map_or(Whom::Beside, Whom::Opened)
         }
     }
 

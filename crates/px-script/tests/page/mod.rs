@@ -358,6 +358,7 @@ impl Page {
             origin: Some("https://example.com".to_owned()),
             base: None,
             within: None,
+            opened: None,
             referrer: String::new(),
             charset: "UTF-8",
             quirks: false,

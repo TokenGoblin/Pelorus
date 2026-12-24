@@ -6,6 +6,7 @@
 //! same origin (ADR 065).
 
 use std::cell::RefCell;
+use std::collections::HashSet;
 use std::num::NonZeroU32;
 use std::rc::Rc;
 
@@ -28,6 +29,59 @@ pub enum Whom {
     Known(u32),
     /// A new one.
     Beside,
+    /// One that a script of the page opened, by its number.
+    Opened(u32),
+    /// The one with the script that opened this one.
+    Opener,
+}
+
+/// The windows that the scripts of a page opened, and the one that opened it.
+#[derive(Default)]
+pub(crate) struct Windows {
+    /// The name of each, by its number.
+    names: Vec<String>,
+    /// Those that are not there any more.
+    closed: HashSet<u32>,
+    has_opener: bool,
+}
+
+/// The most windows that a page has to do with at a time, whatever it opens.
+const MOST_OPENED: usize = 4096;
+
+impl Windows {
+    pub fn new(has_opener: bool) -> Windows {
+        Windows {
+            has_opener,
+            ..Windows::default()
+        }
+    }
+
+    pub fn has_opener(&self) -> bool {
+        self.has_opener
+    }
+
+    fn open(&mut self, name: &str) -> Option<u32> {
+        let number = u32::try_from(self.names.len()).ok()?;
+        self.names.push(name.to_owned());
+        Some(number)
+    }
+
+    pub fn called(&self, name: &str) -> Option<u32> {
+        let at = self.names.iter().rposition(|n| n == name)?;
+        let n = u32::try_from(at).ok()?;
+        (!self.closed.contains(&n)).then_some(n)
+    }
+
+    /// It is gone, or never came.
+    pub fn close(&mut self, whom: Whom) {
+        match whom {
+            Whom::Opened(n) => {
+                self.closed.insert(n);
+            }
+            Whom::Opener => self.has_opener = false,
+            _ => {}
+        }
+    }
 }
 
 fn numbered<T>(kind: Kind, n: u32) -> H<T> {
@@ -39,6 +93,8 @@ fn framed(whom: Whom) -> Option<H<FramedWindow>> {
         Whom::Around(n) => Some(numbered(Kind::AroundWindow, u32::from(n))),
         Whom::Known(n) => Some(numbered(Kind::KnownWindow, n & super::NUMBER)),
         Whom::Frame(node) => Some(Kind::InnerWindow.on(node)),
+        Whom::Opened(n) => Some(numbered(Kind::OpenedWindow, n & super::NUMBER)),
+        Whom::Opener => Some(numbered(Kind::OpenerWindow, 0)),
         Whom::Own | Whom::Beside => None,
     }
 }
@@ -48,6 +104,8 @@ fn whom<T>(h: H<T>) -> R<Whom> {
     match Kind::of(h.index()) {
         Some(Kind::AroundWindow) => Ok(Whom::Around(u8::try_from(n).unwrap_or(u8::MAX))),
         Some(Kind::KnownWindow) => Ok(Whom::Known(n)),
+        Some(Kind::OpenedWindow) => Ok(Whom::Opened(n)),
+        Some(Kind::OpenerWindow) => Ok(Whom::Opener),
         Some(Kind::InnerWindow) => super::node_id(h.index(), h.generation())
             .map(Whom::Frame)
             .ok_or(rt::HostError::Stale),
@@ -127,29 +185,65 @@ impl Page {
             let arena = self.arena.borrow();
             arena.attribute(*f, "name") == Some(name)
         });
-        named.map_or(Whom::Beside, Whom::Frame)
+        match named {
+            Some(frame) => Whom::Frame(frame),
+            None => self.windows.called(name).map_or(Whom::Beside, Whom::Opened),
+        }
     }
 
-    /// `window.open`. A page is not told of the window it opened, nor whether it did: that
-    /// one knows nothing of this one either.
+    /// `window.open`. A new one is there only when the reader has just pressed something,
+    /// and is a tab whatever it is asked to look like.
     pub(super) fn open_window(
         &mut self,
         address: &str,
         name: &str,
+        features: &str,
     ) -> R<Option<WindowOrFramedWindow>> {
+        let is_blank = name.is_empty() || name.eq_ignore_ascii_case("_blank");
         let to = self.window_called(name);
-        if !address.is_empty() || to == Whom::Beside {
-            let address = if address.is_empty() {
-                Some("about:blank".to_owned())
-            } else {
-                self.resolve(address)
+        // Neither is to know anything of the other.
+        let apart = features.split([',', ' ']).any(|f| {
+            let (name, value) = f.split_once('=').unwrap_or((f, "yes"));
+            let is = |n: &str| name.trim().eq_ignore_ascii_case(n);
+            (is("noopener") || is("noreferrer")) && !matches!(value.trim(), "0" | "no" | "false")
+        });
+        if to == Whom::Beside && !apart {
+            if !self.is_pressed() || self.windows.names.len() >= MOST_OPENED {
+                return Ok(None);
+            }
+            let Some(address) = self.address_to_open(address) else {
+                return dom("SyntaxError", "that is not an address");
             };
-            let Some(address) = address else {
+            let name = if is_blank { "" } else { name };
+            let Some(number) = self.windows.open(name) else {
+                return Ok(None);
+            };
+            if address.starts_with("javascript:") {
+                self.windows.close(Whom::Opened(number));
+                return Ok(None);
+            }
+            self.ask(Ask::Open {
+                number,
+                address,
+                name: name.to_owned(),
+            });
+            return Ok(Some(self.window_for(Whom::Opened(number))));
+        }
+        if !address.is_empty() || to == Whom::Beside {
+            let Some(address) = self.address_to_open(address) else {
                 return dom("SyntaxError", "that is not an address");
             };
             self.send_window(to, address);
         }
         Ok((to != Whom::Beside).then(|| self.window_for(to)))
+    }
+
+    fn address_to_open(&self, address: &str) -> Option<String> {
+        if address.is_empty() {
+            Some("about:blank".to_owned())
+        } else {
+            self.resolve(address)
+        }
     }
 
     fn send_window(&mut self, to: Whom, address: String) {
@@ -202,9 +296,12 @@ impl host::FramedWindowHost for Page {
         Ok(this)
     }
 
-    fn top(&mut self, _: H<FramedWindow>) -> R<Option<WindowOrFramedWindow>> {
-        // All that a page can reach are in one tab.
-        Ok(Some(self.window_at_top()))
+    fn top(&mut self, this: H<FramedWindow>) -> R<Option<WindowOrFramedWindow>> {
+        Ok(Some(match whom(this)? {
+            // In a tab of its own, where it is the only one that this page knows.
+            Whom::Opened(_) | Whom::Opener => WindowOrFramedWindow::FramedWindow(this),
+            _ => self.window_at_top(),
+        }))
     }
 
     fn parent(&mut self, this: H<FramedWindow>) -> R<Option<WindowOrFramedWindow>> {
@@ -223,6 +320,8 @@ impl host::FramedWindowHost for Page {
     fn closed(&mut self, this: H<FramedWindow>) -> R<bool> {
         Ok(match whom(this)? {
             Whom::Frame(node) => !self.is_connected_node(node),
+            Whom::Opened(n) => self.windows.closed.contains(&n),
+            Whom::Opener => !self.windows.has_opener,
             _ => false,
         })
     }
@@ -236,6 +335,8 @@ impl host::FramedWindowHost for Page {
         let kind = match Kind::of(this.index()) {
             Some(Kind::AroundWindow) => Kind::AroundPlace,
             Some(Kind::KnownWindow) => Kind::KnownPlace,
+            Some(Kind::OpenedWindow) => Kind::OpenedPlace,
+            Some(Kind::OpenerWindow) => Kind::OpenerPlace,
             _ => Kind::InnerPlace,
         };
         let n = this.index() & super::NUMBER;
@@ -249,7 +350,12 @@ impl host::FramedWindowHost for Page {
         not_ours()
     }
 
-    fn close(&mut self, _: H<FramedWindow>) -> R<()> {
+    fn close(&mut self, this: H<FramedWindow>) -> R<()> {
+        let to = whom(this)?;
+        if matches!(to, Whom::Opened(_)) {
+            self.windows.close(to);
+            self.ask(Ask::Close { to });
+        }
         Ok(())
     }
 
@@ -272,6 +378,8 @@ impl host::FramedLocationHost for Page {
         let kind = match Kind::of(this.index()) {
             Some(Kind::AroundPlace) => Kind::AroundWindow,
             Some(Kind::KnownPlace) => Kind::KnownWindow,
+            Some(Kind::OpenedPlace) => Kind::OpenedWindow,
+            Some(Kind::OpenerPlace) => Kind::OpenerWindow,
             _ => Kind::InnerWindow,
         };
         let index = kind.only::<FramedWindow>().index() | n;

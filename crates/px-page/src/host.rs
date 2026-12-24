@@ -165,6 +165,7 @@ impl Host {
             ToPage::Head { page, need, head } => on(page, &mut |v| v.head(need, *head.clone())),
             ToPage::Missing { page, need } => on(page, &mut |v| v.missing(need)),
             ToPage::Framed { page, frame } => on(page, &mut |v| v.frame_came(frame)),
+            ToPage::Closed { page, whom } => on(page, &mut |v| v.window_closed(whom)),
             ToPage::Posted {
                 page,
                 reply_to,

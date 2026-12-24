@@ -204,7 +204,11 @@ impl host::WindowHost for Page {
 
     // The page that opened this one is not told of, and there is no reaching it.
     fn opener(&mut self, _: H<Window>) -> R<rt::ScriptValue> {
-        Ok(self.opener.clone().unwrap_or(rt::ScriptValue::Null))
+        Ok(match &self.opener {
+            Some(set) => set.clone(),
+            None if self.windows.has_opener() => self.sender(super::Whom::Opener),
+            None => rt::ScriptValue::Null,
+        })
     }
 
     fn set_opener(&mut self, _: H<Window>, value: rt::ScriptValue) -> R<()> {
@@ -279,9 +283,9 @@ impl host::WindowHost for Page {
         _: H<Window>,
         address: String,
         name: String,
-        _: String,
+        features: String,
     ) -> R<Option<WindowOrFramedWindow>> {
-        self.open_window(&address, &name)
+        self.open_window(&address, &name, &features)
     }
 
     fn top(&mut self, _: H<Window>) -> R<Option<WindowOrFramedWindow>> {
@@ -393,6 +397,10 @@ impl host::WindowHost for Page {
 
     // A window the person opened is theirs to close, and to look at.
     fn close(&mut self, _: H<Window>) -> R<()> {
+        // Only one that a script opened, which the window knows.
+        self.ask(Ask::Close {
+            to: super::Whom::Own,
+        });
         Ok(())
     }
 

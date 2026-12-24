@@ -125,6 +125,8 @@ pub(super) struct Doc {
     pub(super) next: Next,
     /// The pages that have sent it a message and that it could reach in no other way.
     pub(super) known: Vec<DocId>,
+    /// The tabs that its scripts opened, by the numbers they gave them.
+    pub opened: BTreeMap<u32, TabId>,
     /// How many bytes of messages it has been given and may not have read.
     pub(super) unread: usize,
     /// How far the reader has turned the wheel over it, as far as it has not said what
@@ -280,6 +282,7 @@ impl Shell {
                 self.loads.end(load);
             }
             self.drop_frames(d.frames);
+            self.opener_is_gone(doc);
         }
         self.held.take_if(|d| *d == doc);
         self.pointed.take_if(|d| *d == doc);
@@ -416,7 +419,8 @@ impl Shell {
             }
             Goal::Aside | Goal::Finish => (None, None),
         };
-        let (opening, body) = (page.opening.clone(), page.body.clone());
+        let (mut opening, body) = (page.opening.clone(), page.body.clone());
+        opening.opened = self.still_opened(tab, page.from.as_deref());
         self.docs.insert(id, Doc::new(of, page, load));
         self.pages.open(id.page(), &home, opening);
         // Its scripts ask how large the window is as soon as they run.
@@ -746,6 +750,16 @@ impl Shell {
                     self.follow(id, into, href.as_str(), save, beside);
                 }
             }
+            FromPage::Open {
+                number,
+                address,
+                name,
+                ..
+            } => {
+                let may = std::mem::take(&mut d.grants.go) && is_attended;
+                self.open_for(id, number, address.as_str(), name, may);
+            }
+            FromPage::Close { whom, .. } => self.close_for(id, whom),
             FromPage::Menu { what, .. } => {
                 if let Some(at) = d.grants.menu.take()
                     && is_attended
@@ -1038,6 +1052,7 @@ impl Doc {
             order: Vec::new(),
             next: Next::default(),
             known: Vec::new(),
+            opened: BTreeMap::new(),
             unread: 0,
             turned: (0, 0),
             title: String::new(),

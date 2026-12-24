@@ -1896,8 +1896,10 @@ Ctrl+Shift+O, Ctrl+H; ADR 056). Not done:
 `px_page::frames`, `px_shell::shell::frames`, `px_script::dom::framed`. Not done, the ones
 that sites miss most first:
 
-- **A window that a script opened.** `window.open` returns null and the new page has no
-  `opener`. Signing in through a small window of another site waits for a message from it.
+- **A window that a script opened** (ADR 087, px-shell `shell/windows`) is a tab, and all it
+  has for the page that opened it is messages, `location`, `closed` and `close()`. One of the
+  same site has no `document` for it, so what a script writes into an empty one is lost.
+  `focus()` does nothing. What is posted before the page is there is lost, as elsewhere.
 - **`contentDocument` and `parent.document`.** Pages of one origin cannot reach into each
   other. Scripts that write into an empty frame (rich text editors, some widgets) write
   nowhere. It takes a second realm in one engine, and a page that can lend two documents.

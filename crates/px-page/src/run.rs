@@ -78,6 +78,7 @@ pub struct Place<'a> {
     pub base: Option<&'a String>,
     pub origin: Option<&'a String>,
     pub within: Option<&'a px_ipc::page::Within>,
+    pub opened: Option<&'a str>,
     pub is_worker: bool,
 }
 
@@ -110,6 +111,7 @@ impl Scripts {
                 depth: w.depth,
                 safe: w.safe,
             }),
+            opened: place.opened.map(str::to_owned),
             // No page is told where the reader came from but by the network's rules, and
             // those are for servers.
             referrer: String::new(),

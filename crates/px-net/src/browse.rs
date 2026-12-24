@@ -26,6 +26,7 @@
 
 use std::sync::Arc;
 
+use px_websec::coop;
 use px_websec::cors::{CredentialsMode, RequestMode, Tainting};
 use px_websec::csp::SandboxAllow;
 use px_websec::mixed::ContextNode;
@@ -289,6 +290,24 @@ impl Source {
     #[must_use]
     pub fn may_open(&self) -> bool {
         self.allows(SandboxAllow::Popups)
+    }
+
+    /// Whether the scripts of a page that this one opened may still reach it, and it that
+    /// (HTML, "cross-origin opener policies"): neither has asked to be apart from others.
+    #[must_use]
+    pub fn may_reach(&self, opened: &Source) -> bool {
+        let state = |s: &Source, new: bool| {
+            let policy = s.facts.as_ref().map(|f| f.opener_policy.value);
+            Some(coop::CoopState {
+                value: policy.unwrap_or(coop::Coop::UnsafeNone),
+                origin: s.facts.as_ref()?.origin.clone(),
+                initial_about_blank: new,
+            })
+        };
+        let (Some(by), Some(of)) = (state(self, true), state(opened, false)) else {
+            return false;
+        };
+        !coop::needs_group_switch(&by, &of, true)
     }
 
     /// The address of the page at the top.

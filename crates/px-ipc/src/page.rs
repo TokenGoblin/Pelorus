@@ -300,6 +300,9 @@ pub struct Opening {
     pub scripts_of: Option<UrlText>,
     /// When it is in a frame of another page: what its scripts may know of that.
     pub within: Option<Within>,
+    /// A script of another page opened its window, and the two may still reach each other:
+    /// the name that was given to the window.
+    pub opened: Option<ShortText>,
 }
 
 /// The most frames of one page that have a page in them.
@@ -337,6 +340,10 @@ pub enum Whom {
     Known(u32),
     /// A new one, for the reader.
     Beside,
+    /// One that a script of the page opened ([`FromPage::Open`]), by the number it gave it.
+    Opened(u32),
+    /// The one with the script that opened this one ([`Opening::opened`]).
+    Opener,
 }
 
 /// What a frame is to have in it.
@@ -643,6 +650,14 @@ pub enum ToPage {
         page: PageId,
         /// The frame.
         frame: FrameNo,
+    },
+    /// This window is not there any more, or never was, or is none that the page may reach
+    /// now: one that it opened, or that opened it.
+    Closed {
+        /// The page.
+        page: PageId,
+        /// Which.
+        whom: Whom,
     },
     /// A script of another page has sent it a message.
     Posted {
@@ -1187,6 +1202,24 @@ pub enum FromPage {
         /// The text.
         text: LongText,
     },
+    /// A script opens a window and goes on having to do with it.
+    Open {
+        /// The page.
+        page: PageId,
+        /// What it calls that window from now on ([`Whom::Opened`]).
+        number: u32,
+        /// Where it goes.
+        address: UrlText,
+        /// The name it gets (`window.name`).
+        name: ShortText,
+    },
+    /// A script has a window closed: its own, or one that it opened.
+    Close {
+        /// The page.
+        page: PageId,
+        /// Which.
+        whom: Whom,
+    },
     /// The reader pressed the second button in it ([`Input::Press`]), and the page leaves the
     /// menu to the window: this is what there is to offer.
     Menu {
@@ -1454,6 +1487,8 @@ impl FromPage {
             | Self::Copy { page, .. }
             | Self::Paste { page }
             | Self::Menu { page, .. }
+            | Self::Open { page, .. }
+            | Self::Close { page, .. }
             | Self::Choose { page, .. }
             | Self::Told { page, .. }
             | Self::Sends { page, .. }
@@ -1539,6 +1574,7 @@ impl ToPage {
             | Self::Missing { page, .. }
             | Self::Framed { page, .. }
             | Self::Posted { page, .. }
+            | Self::Closed { page, .. }
             | Self::Stop { page }
             | Self::Show { page, .. }
             | Self::Place { page, .. }

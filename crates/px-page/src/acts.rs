@@ -201,6 +201,8 @@ impl View {
             W::Around(n) => Whom::Around(n),
             W::Known(n) => Whom::Known(n),
             W::Beside => Whom::Beside,
+            W::Opened(n) => Whom::Opened(n),
+            W::Opener => Whom::Opener,
             W::Frame(node) => {
                 if self.live.frames_old {
                     self.see_to_frames();
@@ -217,6 +219,8 @@ impl View {
             Whom::Own | Whom::Beside => W::Own,
             Whom::Around(n) => W::Around(n),
             Whom::Known(n) => W::Known(n),
+            Whom::Opened(n) => W::Opened(n),
+            Whom::Opener => W::Opener,
             Whom::Frame(no) => match self.live.frames.node_of(no) {
                 Some(node) => W::Frame(node),
                 None => return,
@@ -226,6 +230,17 @@ impl View {
             return;
         }
         self.with_scripts(|h| h.posted(by, of, data));
+    }
+
+    /// A window that the page has to do with is not there any more.
+    pub(crate) fn window_closed(&mut self, whom: Whom) {
+        use px_script::Whom as W;
+        let whom = match whom {
+            Whom::Opened(n) => W::Opened(n),
+            Whom::Opener => W::Opener,
+            _ => return,
+        };
+        self.with_scripts(|h| h.window_closed(whom));
     }
 
     // -- what the scripts want done -------------------------------------------------
@@ -275,6 +290,25 @@ impl View {
             }
             Ask::Module(import) => self.loading(|l, cx| l.fetch_module(*import, cx)),
             Ask::Picture { node } => self.loading(|l, cx| l.picture_changed(node, cx)),
+            Ask::Open {
+                number,
+                address,
+                name,
+            } => {
+                if let Some(address) = to(address) {
+                    self.out.push(FromPage::Open {
+                        page,
+                        number,
+                        address,
+                        name: ShortText::truncated(name),
+                    });
+                }
+            }
+            Ask::Close { to: whom } => {
+                if let Some(whom) = self.said_of(whom) {
+                    self.out.push(FromPage::Close { page, whom });
+                }
+            }
             Ask::Go {
                 address,
                 replace,

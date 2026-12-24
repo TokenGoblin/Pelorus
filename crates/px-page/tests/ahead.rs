@@ -58,6 +58,7 @@ impl Bench {
                 name: TitleText::truncated(String::new()),
                 scripts_of: Some(UrlText::new("http://a.example".into()).unwrap()),
                 within: None,
+                opened: None,
             },
         });
         b.hear(ToPage::Show {
