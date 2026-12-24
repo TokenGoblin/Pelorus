@@ -254,7 +254,8 @@ impl Live {
         if (self.unread || self.filling.is_none())
             && let Some(doc) = &self.doc
         {
-            let forms = Forms::read(&doc.arena.borrow(), &doc.owners);
+            let mut forms = Forms::read(&doc.arena.borrow(), &doc.owners);
+            forms.check_patterns(px_script::pattern::fits);
             self.unread = false;
             self.renew(forms);
         }

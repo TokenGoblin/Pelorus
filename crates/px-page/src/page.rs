@@ -83,7 +83,8 @@ impl Document {
             let all = arena.descendants(arena.document());
             all.filter(|n| !live.contains(*n)).collect()
         };
-        let forms = Forms::read_flat(&arena, &live, &self.owners);
+        let mut forms = Forms::read_flat(&arena, &live, &self.owners);
+        forms.check_patterns(px_script::pattern::fits);
         Copied {
             arena,
             flat,

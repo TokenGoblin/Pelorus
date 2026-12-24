@@ -2011,8 +2011,8 @@ ones that sites miss most first:
   name or a value becomes U+FFFD.
 - **`Intl` is in English only** (ADR 066), has no `Segmenter` and no `DurationFormat`, and
   a page's clock is UTC. For the owner: a switch for the time zone, and more languages.
-- Form validity (`px_script::dom::validity`): `pattern` is not looked at, and a control
-  that is not in the page is only asked whether it is empty.
+- Form validity (`px_script::dom::validity`): a control that is not in the page is only asked
+  whether it is empty, and `pattern` is not looked at for each address of a `multiple` field.
 - `performance` says nothing of what was fetched, nor when anything was drawn. A
   `FontFace` that script makes says it has loaded before it is here.
 - **Answers that go on** (ADR 073) are those that say so by their type or by `no-store`,
@@ -2021,7 +2021,7 @@ ones that sites miss most first:
   address from `URL.createObjectURL` cannot be opened in a tab or a frame when it is of a
   page; `keepalive`, and what `sendBeacon` says, ends with its page.
 - A paste is told to the page with its text (`DataTransfer`); a copy and a cut are not, so
-  what the reader copies is what is selected. `<input type=file>` has no files yet.
+  what the reader copies is what is selected.
 - **A page cannot put text on the clipboard** (`navigator.clipboard`, `execCommand('copy')`),
   so a "copy the code" button says that it failed. A press could allow it once, as Ctrl+C
   does (`Grants::copy`), but a page may then swap what the reader meant to copy: it needs a
