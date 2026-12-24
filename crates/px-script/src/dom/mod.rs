@@ -1953,6 +1953,23 @@ impl ScriptHost for Page {
         validity::check(ctx, page, this, true)
     }
 
+    fn htmlinputelement_get_valueasdate(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::HTMLInputElement>,
+    ) -> JsResult<JsValue> {
+        html::value_as_date(ctx, page, this)
+    }
+
+    fn htmlinputelement_set_valueasdate(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::HTMLInputElement>,
+        value: JsValue,
+    ) -> JsResult<()> {
+        html::set_value_as_date(ctx, page, this, &value)
+    }
+
     fn htmlinputelement_checkvalidity(
         ctx: &mut Context,
         page: &Rc<RefCell<Self>>,

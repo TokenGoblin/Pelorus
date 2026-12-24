@@ -14,6 +14,7 @@ mod acts;
 mod ahead;
 mod boards;
 mod boxes;
+mod calendar;
 pub mod decode;
 mod files;
 pub mod forms;

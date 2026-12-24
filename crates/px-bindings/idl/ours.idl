@@ -1417,6 +1417,7 @@ interface FileList {
 
 partial interface HTMLInputElement {
   attribute FileList? files;
+  [PxEngine] attribute any valueAsDate;
   undefined showPicker();
 };
 

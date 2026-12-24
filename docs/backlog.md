@@ -1752,12 +1752,12 @@ translate-only `transform`, `z-index` on flex/grid items. Still open:
 
 ## Forms (px-dom `form`, px-layout and px-paint `control`, px-shell `forms`)
 
-- `type=date`, `time`, `month`, `week`, `datetime-local` and `color` are fields of text,
-  checked for their form when sent. There are no pickers.
+- `type=date`, `month`, `week` and `datetime-local` are fields of text with a calendar
+  under them, `time` and `color` fields of text alone. The calendar speaks English, begins
+  its weeks on a Sunday, and does not mark today: a page's process isn't told where the
+  reader's clock stands (ADR 066).
 - `<datalist>` suggests nothing. A `<progress>` that does not say how far it is stands
   still.
-- The `pattern` attribute is not checked: it is a script regular expression, and there is
-  no engine for one outside `px-content`. The site checks it again in any case.
 - `<legend>` is a line inside its box and not in the border.
 - A form is sent in UTF-8 whatever the page's encoding and `accept-charset` say.
 - A link is opened in a new tab only when it says so itself (`target`): there is no key or

@@ -21,6 +21,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use crate::fold::Folds;
+use crate::when;
 use crate::{Arena, Node, NodeId};
 
 /// The most characters kept of one field's text.
@@ -39,7 +40,7 @@ pub enum TextKind {
     Email,
     Password,
     Number,
-    /// The kinds below have no picker yet: they are typed, in the form the value has.
+    /// Dates and times are typed in the form the value has ([`crate::when`]), or picked.
     Date,
     Month,
     Week,
@@ -49,6 +50,18 @@ pub enum TextKind {
 }
 
 impl TextKind {
+    /// Whether it is a date or a time.
+    #[must_use]
+    pub fn is_when(self) -> bool {
+        when::steps(self).is_some()
+    }
+
+    /// Whether it is picked from a calendar, apart from being typed.
+    #[must_use]
+    pub fn has_calendar(self) -> bool {
+        self.is_when() && self != Self::Time
+    }
+
     /// Whether a `pattern` is looked at.
     fn takes_pattern(self) -> bool {
         matches!(
@@ -362,7 +375,11 @@ impl Control {
             return;
         }
         let (min, max) = self.span();
-        let at = number(&self.value).unwrap_or(if self.min.is_some() { min } else { 0.0 });
+        let at = reads(self.kind, &self.value).unwrap_or(if self.min.is_some() {
+            min
+        } else {
+            0.0
+        });
         let step = self.step.unwrap_or(1.0);
         let v = at + step * f64::from(steps);
         // Up from below the least, or down from above the most, lands on it.
@@ -384,8 +401,8 @@ impl Control {
     /// What steps are counted from: the least, or what the page put in it.
     fn step_base(&self) -> f64 {
         self.min
-            .or_else(|| number(&self.first_value))
-            .unwrap_or(0.0)
+            .or_else(|| reads(self.kind, &self.first_value))
+            .unwrap_or_else(|| step_facts(self.kind).2)
     }
 
     fn set_number(&mut self, v: f64) {
@@ -400,8 +417,40 @@ impl Control {
         if at < min {
             at = min;
         }
-        self.value = show_number(at, step);
+        self.value = match self.kind {
+            Kind::Text(k) if k.is_when() => match writes(self.kind, at) {
+                Some(text) => text,
+                None => return,
+            },
+            _ => show_number(at, step),
+        };
         self.touched = true;
+    }
+
+    /// Whether a date or time, as [`when::read`] counts it, is one the page takes: within
+    /// its bounds and on one of its steps.
+    #[must_use]
+    pub fn takes(&self, n: i64) -> bool {
+        self.off_bounds(n as f64).is_none()
+    }
+
+    /// What is wrong with a number or a date as such.
+    fn off_bounds(&self, v: f64) -> Option<Flaw> {
+        let (under, over) = (
+            self.min.is_some_and(|m| v < m),
+            self.max.is_some_and(|m| v > m),
+        );
+        // A time from late to early goes over midnight.
+        let around = self.kind == Kind::Text(TextKind::Time)
+            && matches!((self.min, self.max), (Some(a), Some(b)) if a > b);
+        if under && (over || !around) {
+            return Some(Flaw::Under);
+        }
+        if over && !around {
+            return Some(Flaw::Over);
+        }
+        let off = (v - self.step_base()) / self.step?;
+        ((off - off.round()).abs() > 1e-6).then_some(Flaw::Step)
     }
 
     /// Put `text` in it, as typing or pasting would leave it.
@@ -641,7 +690,8 @@ fn cap(mut s: String) -> String {
 
 /// The value sanitization algorithm of each kind, as far as it applies to a value the
 /// page wrote.
-fn sanitize(kind: Kind, value: &str) -> String {
+#[must_use]
+pub fn sanitize(kind: Kind, value: &str) -> String {
     match kind {
         Kind::Text(TextKind::Url | TextKind::Email) => one_line(value).trim().to_string(),
         Kind::Text(TextKind::Number) => {
@@ -660,55 +710,44 @@ fn sanitize(kind: Kind, value: &str) -> String {
                 "#000000".to_string()
             }
         }
-        Kind::Text(
-            k @ (TextKind::Date
-            | TextKind::Month
-            | TextKind::Week
-            | TextKind::Time
-            | TextKind::DateTime),
-        ) => {
-            if well_formed(k, value) {
-                value.to_string()
-            } else {
-                String::new()
-            }
-        }
+        Kind::Text(k) if k.is_when() => when::tidy(k, value).unwrap_or_default(),
         Kind::Text(_) => one_line(value),
         Kind::Area { .. } => lines(value),
         _ => value.to_string(),
     }
 }
 
-/// Whether `v` has the shape of a date or time of this kind.
-fn well_formed(kind: TextKind, v: &str) -> bool {
-    // `d` a digit, `w` a literal `W`, anything else itself.
-    let fits = |shape: &str| {
-        shape.len() == v.len()
-            && shape.bytes().zip(v.bytes()).all(|(s, c)| match s {
-                b'd' => c.is_ascii_digit(),
-                b'w' => c == b'W',
-                s => s == c,
-            })
-    };
-    let part = |from: usize, max: u32| {
-        v.get(from..from + 2)
-            .and_then(|p| p.parse::<u32>().ok())
-            .is_some_and(|n| n <= max)
-    };
+/// The number that a control of this kind holds as text.
+#[must_use]
+pub fn reads(kind: Kind, value: &str) -> Option<f64> {
     match kind {
-        TextKind::Date => fits("dddd-dd-dd") && part(5, 12) && part(8, 31),
-        TextKind::Month => fits("dddd-dd") && part(5, 12),
-        TextKind::Week => fits("dddd-wdd") && part(6, 53),
-        TextKind::Time => (fits("dd:dd") || fits("dd:dd:dd")) && part(0, 23) && part(3, 59),
-        TextKind::DateTime => {
-            (fits("dddd-dd-ddTdd:dd") || fits("dddd-dd-ddTdd:dd:dd"))
-                && part(5, 12)
-                && part(8, 31)
-                && part(11, 23)
-                && part(14, 59)
-        }
-        _ => true,
+        Kind::Range | Kind::Text(TextKind::Number) => number(value.trim()),
+        Kind::Text(k) => when::read(k, value.trim()).map(|n| n as f64),
+        _ => None,
     }
+}
+
+/// The text of a number in a control of this kind. `None` when it holds no such number.
+#[must_use]
+pub fn writes(kind: Kind, n: f64) -> Option<String> {
+    match kind {
+        Kind::Range | Kind::Text(TextKind::Number) => Some(n.to_string()),
+        Kind::Text(k) if n.is_finite() => when::write(k, n.floor() as i64),
+        _ => None,
+    }
+}
+
+/// What a step of 1 is for this kind, what it is when the page doesn't say, and what steps
+/// are counted from (HTML "step scale factor", "default step", "default step base").
+#[must_use]
+pub fn step_facts(kind: Kind) -> (f64, f64, f64) {
+    let of = match kind {
+        Kind::Text(k) => when::steps(k),
+        _ => None,
+    };
+    of.map_or((1.0, 1.0, 0.0), |(unit, step, base)| {
+        (unit as f64, (unit * step) as f64, base as f64)
+    })
 }
 
 /// How a date or time is typed, for a field that says nothing itself.
@@ -718,7 +757,7 @@ fn hint(kind: TextKind) -> &'static str {
         TextKind::Month => "yyyy-mm",
         TextKind::Week => "yyyy-Www",
         TextKind::Time => "hh:mm",
-        TextKind::DateTime => "yyyy-mm-ddThh:mm",
+        TextKind::DateTime => "yyyy-mm-dd hh:mm",
         _ => "",
     }
 }
@@ -1457,24 +1496,35 @@ impl Forms {
                 let says = "This is not a web address, such as https://example.com.";
                 is(Flaw::Kind, says.to_string())
             }
-            Kind::Text(TextKind::Number) => {
-                let Some(v) = number(c.value.trim()) else {
-                    return is(Flaw::Unread, "This is not a number.".to_string());
-                };
-                if let Some(min) = c.min.filter(|m| v < *m) {
-                    return is(Flaw::Under, format!("This has to be {min} or more."));
-                }
-                if let Some(max) = c.max.filter(|m| v > *m) {
-                    return is(Flaw::Over, format!("This has to be {max} or less."));
-                }
-                let step = c.step?;
-                let off = (v - c.step_base()) / step;
-                ((off - off.round()).abs() > 1e-6)
-                    .then(|| (Flaw::Step, format!("This goes up in steps of {step}.")))
-            }
-            Kind::Text(k) if !well_formed(k, &c.value) => {
-                is(Flaw::Unread, format!("Write this as {}.", hint(k)))
-            }
+            Kind::Text(TextKind::Number) => match number(c.value.trim()) {
+                None => is(Flaw::Unread, "This is not a number.".to_string()),
+                Some(v) => c.off_bounds(v).map(|flaw| {
+                    let says = match flaw {
+                        Flaw::Under => {
+                            format!("This has to be {} or more.", c.min.unwrap_or_default())
+                        }
+                        Flaw::Over => {
+                            format!("This has to be {} or less.", c.max.unwrap_or_default())
+                        }
+                        _ => format!("This goes up in steps of {}.", c.step.unwrap_or(1.0)),
+                    };
+                    (flaw, says)
+                }),
+            },
+            Kind::Text(k) if k.is_when() => match when::read(k, c.value.trim()) {
+                None => is(Flaw::Unread, format!("Write this as {}.", hint(k))),
+                Some(v) => c.off_bounds(v as f64).map(|flaw| {
+                    let bound = |b: Option<f64>| b.and_then(|b| writes(c.kind, b));
+                    let says = match (flaw, bound(c.min), bound(c.max)) {
+                        (Flaw::Under, Some(from), _) => {
+                            format!("This has to be {from} or later.")
+                        }
+                        (Flaw::Over, _, Some(to)) => format!("This has to be {to} or earlier."),
+                        _ => "This page doesn't take that one. Pick another.".to_string(),
+                    };
+                    (flaw, says)
+                }),
+            },
             _ => None,
         };
         own.or_else(|| {
@@ -1734,15 +1784,18 @@ fn new_control(
         ("input", Kind::File) => "Choose a file".to_string(),
         _ => String::new(),
     };
-    let counts = matches!(kind, Kind::Range | Kind::Text(TextKind::Number));
-    let num = |n: &str| {
-        attr(node, n)
-            .and_then(|v| number(v.trim()))
-            .filter(|_| counts)
-    };
+    let is_when = matches!(kind, Kind::Text(k) if k.is_when());
+    let counts = is_when || matches!(kind, Kind::Range | Kind::Text(TextKind::Number));
+    let num = |n: &str| attr(node, n).and_then(|v| reads(kind, v));
     // `step=any` is no step at all; a missing or senseless one is 1.
     let any = attr(node, "step").is_some_and(|s| s.trim().eq_ignore_ascii_case("any"));
-    let step = (counts && !any).then(|| num("step").filter(|s| *s > 0.0).unwrap_or(1.0));
+    let (unit, usual, _) = step_facts(kind);
+    let step = (counts && !any).then(|| {
+        attr(node, "step")
+            .and_then(|s| number(s.trim()))
+            .filter(|s| *s > 0.0)
+            .map_or(usual, |s| s * unit)
+    });
     let mut value = cap(sanitize(kind, &raw));
     if matches!(kind, Kind::Checkbox | Kind::Radio) && !has("value") {
         value = "on".to_string();
@@ -1762,7 +1815,9 @@ fn new_control(
         read_only: has("readonly") && kind.is_text(),
         required: has("required"),
         placeholder: match kind {
-            Kind::Text(k) => own("placeholder").unwrap_or_else(|| hint(k).to_string()),
+            // How a date is typed is ours to say, not the page's.
+            Kind::Text(k) if is_when => hint(k).to_string(),
+            Kind::Text(_) => own("placeholder").unwrap_or_default(),
             Kind::Area { .. } => own("placeholder").unwrap_or_default(),
             _ => String::new(),
         },
@@ -1773,7 +1828,7 @@ fn new_control(
             .min(1000),
         autofocus: has("autofocus"),
         max_length: count(node, "maxlength")
-            .filter(|_| kind.is_text() && kind != Kind::Text(TextKind::Number))
+            .filter(|_| kind.is_text() && !counts)
             .map(|n| n as usize),
         min_length: count(node, "minlength")
             .filter(|_| kind.is_text())

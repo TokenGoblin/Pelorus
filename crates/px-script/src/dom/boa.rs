@@ -2319,6 +2319,8 @@ pub trait ScriptHost: AbortControllerHost + AbstractRangeHost + AnimationEffectH
     fn htmlformelement_checkvalidity(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<HTMLFormElement>) -> JsResult<bool>;
     fn htmlformelement_reportvalidity(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<HTMLFormElement>) -> JsResult<bool>;
     fn htmlimageelement_decode(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<HTMLImageElement>) -> JsResult<JsValue>;
+    fn htmlinputelement_get_valueasdate(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<HTMLInputElement>) -> JsResult<JsValue>;
+    fn htmlinputelement_set_valueasdate(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<HTMLInputElement>, value: JsValue) -> JsResult<()>;
     fn htmlinputelement_checkvalidity(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<HTMLInputElement>) -> JsResult<bool>;
     fn htmlinputelement_reportvalidity(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<HTMLInputElement>) -> JsResult<bool>;
     fn htmlmediaelement_play(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<HTMLMediaElement>) -> JsResult<JsValue>;
@@ -20169,6 +20171,24 @@ fn htmlinputelement_set_files<H: ScriptHost>(this: &JsValue, args: &[JsValue], c
     settle::<H>(ctx)?;
     Ok(r)
 }
+fn htmlinputelement_get_valueasdate<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, HTMLInputElement>(ctx, this, HTMLInputElement::NAME)?;
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::htmlinputelement_get_valueasdate(ctx, &host, this)?;
+    let r = r;
+    Ok(r)
+}
+fn htmlinputelement_set_valueasdate<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, HTMLInputElement>(ctx, this, HTMLInputElement::NAME)?;
+    let a0 = args.get(0).cloned().unwrap_or_default();
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::htmlinputelement_set_valueasdate(ctx, &host, this, a0)?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
 fn htmlinputelement_get_popovertargetelement<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     let _ = args;
     let this = this_handle::<H, HTMLInputElement>(ctx, this, HTMLInputElement::NAME)?;
@@ -26814,6 +26834,7 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     def_mirror::<H>(ctx, &o_htmlinputelement, HTMLInputElement::NAME, "hspace", "hspace", Mirror::Ulong { or: 0, positive: false, fall_back: false, range: (0, 0) }, true)?;
     def_mirror::<H>(ctx, &o_htmlinputelement, HTMLInputElement::NAME, "vspace", "vspace", Mirror::Ulong { or: 0, positive: false, fall_back: false, range: (0, 0) }, true)?;
     def_accessor(ctx, &o_htmlinputelement, "files", Some(native(htmlinputelement_get_files::<H>)), Some(native(htmlinputelement_set_files::<H>)))?;
+    def_accessor(ctx, &o_htmlinputelement, "valueAsDate", Some(native(htmlinputelement_get_valueasdate::<H>)), Some(native(htmlinputelement_set_valueasdate::<H>)))?;
     def_accessor(ctx, &o_htmlinputelement, "popoverTargetElement", Some(native(htmlinputelement_get_popovertargetelement::<H>)), Some(native(htmlinputelement_set_popovertargetelement::<H>)))?;
     def_accessor(ctx, &o_htmlinputelement, "popoverTargetAction", Some(native(htmlinputelement_get_popovertargetaction::<H>)), Some(native(htmlinputelement_set_popovertargetaction::<H>)))?;
     def_method(ctx, &o_htmlinputelement, "stepUp", htmlinputelement_stepup::<H>, 0)?;

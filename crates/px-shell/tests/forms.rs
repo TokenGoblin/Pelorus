@@ -98,6 +98,24 @@ fn page(path: &str) -> (&'static str, &'static str) {
             "order",
             "<form action=/ordered method=post><input name=what style='top:10px'></form>",
         ),
+        "/dates" => (
+            "dates",
+            "<style>input{box-sizing:border-box;width:200px;height:30px}</style>\
+             <form action=/got>\
+             <input type=date name=d value=2026-12-24 max=2027-01-10 required style='top:10px'>\
+             <input type=datetime-local name=t min=2026-12-24T14:00 value=2026-12-25T18:30 \
+               style='top:50px'>\
+             <input type=month name=m value=2026-05 style='top:90px'>\
+             <input type=week name=w value=2026-W50 style='top:130px'>\
+             <input type=time name=c value=09:59 max=10:00 style='top:170px'>\
+             <input type=date name=e readonly value=2026-12-24 style='top:210px'>\
+             </form>\
+             <script>\
+             let said = '';\
+             for (const k of ['input', 'change'])\
+               addEventListener(k, e => document.title = said += k[0] + e.target.name + ' ');\
+             </script>",
+        ),
         "/focus" => (
             "focus",
             "<a href=/x>x</a><input name=q autofocus style='top:40px'>",
@@ -411,6 +429,110 @@ fn a_menu_opens_and_closes_and_is_chosen_from() {
     // One on the chrome too.
     p.pointer(300, -20, PointerKind::Down(Button::Primary));
     assert!(!menu(&p));
+}
+
+/// The middle of a day in the calendar of a field whose top is at `top`: a row and a
+/// column of its grid.
+fn day(top: i32, row: i32, column: i32) -> (i32, i32) {
+    let grid = top + 30 + 3 + 8 + 32 + 22;
+    (10 + 8 + column * 34 + 17, grid + row * 30 + 15)
+}
+
+#[test]
+fn a_date_is_picked_from_a_calendar_or_typed() {
+    let mut p = open("/dates");
+    let open = |p: &Window| p.filling(Filling::has_menu);
+    p.click(50, 25);
+    assert!(open(&p));
+    // December 2026 begins on a Tuesday, and its weeks here on a Sunday.
+    let (x, y) = day(10, 2, 1);
+    p.click(x, y);
+    assert_eq!((open(&p), p.value("d").as_str()), (false, "2026-12-14"));
+
+    // The month after, by its arrow. It is there up to the tenth only.
+    p.click(50, 25);
+    p.click(10 + 8 + 34 * 7 - 17, 40 + 3 + 8 + 16);
+    let (x, y) = day(10, 2, 1);
+    p.click(x, y);
+    assert!(open(&p), "the eleventh is not to be had");
+    let (x, y) = day(10, 1, 6);
+    p.click(x, y);
+    assert_eq!((open(&p), p.value("d").as_str()), (false, "2027-01-09"));
+
+    // With the keyboard.
+    p.key(Key::Down, "a");
+    p.key(Key::Up, "");
+    p.key(Key::Left, "");
+    p.key(Key::PageUp, "");
+    p.key(Key::Enter, "");
+    assert_eq!((open(&p), p.value("d").as_str()), (false, "2026-12-01"));
+    p.key(Key::Up, "");
+    assert_eq!(p.value("d"), "2026-12-02", "a day on, with it closed");
+    p.key(Key::F(4), "");
+    p.key(Key::Escape, "");
+    assert_eq!((open(&p), p.value("d").as_str()), (false, "2026-12-02"));
+
+    // Typing closes it and goes into the field.
+    p.key(Key::Char('a'), "c");
+    p.key(Key::Down, "a");
+    assert!(open(&p));
+    p.write("2026-12-31");
+    assert_eq!((open(&p), p.value("d").as_str()), (false, "2026-12-31"));
+
+    // One press beside it is enough for whatever is there.
+    p.click(50, 25);
+    p.click(50, 25);
+    assert!(!open(&p), "a press on its own field closes it");
+    p.click(50, 25);
+    p.click(400, 500);
+    assert!(!open(&p));
+}
+
+#[test]
+fn a_time_a_month_and_a_week_are_picked_too() {
+    let mut p = open("/dates");
+    let open = |p: &Window| p.filling(Filling::has_menu);
+    p.click(50, 65);
+    let (x, y) = day(50, 3, 4);
+    p.click(x, y);
+    assert_eq!(p.value("t"), "2026-12-24T18:30", "at the time it had");
+    p.write("09:15");
+    assert_eq!(p.value("t"), "2026-12-24T09:15", "which is ready to be typed over");
+
+    // From the title to the year, from March to its days.
+    p.click(50, 65);
+    p.click(100, 80 + 3 + 8 + 16);
+    p.click(250, 80 + 3 + 8 + 16);
+    let (w, h) = (34 * 7 / 3, (22 + 30 * 6) / 4);
+    p.click(10 + 8 + w * 2 + 20, 80 + 3 + 8 + 32 + h / 2);
+    let (x, y) = day(50, 1, 0);
+    p.click(x, y);
+    assert_eq!(p.value("t"), "2027-03-07T09:15");
+
+    p.click(50, 105);
+    p.click(10 + 8 + 20, 120 + 3 + 8 + 32 + h * 3 + h / 2);
+    assert_eq!(p.value("m"), "2026-10");
+
+    // Any day of a week, which begins on a Monday.
+    p.click(50, 145);
+    let (x, y) = day(130, 3, 6);
+    p.click(x, y);
+    assert_eq!(p.value("w"), "2026-W52");
+    // What need not be there can be taken out again.
+    p.click(50, 145);
+    p.click(100, 160 + 3 + 8 + 32 + 22 + 180 + 16);
+    assert_eq!((open(&p), p.value("w").as_str()), (false, ""));
+
+    p.click(50, 185);
+    assert!(!open(&p), "a time is typed");
+    p.key(Key::Up, "");
+    p.key(Key::Up, "");
+    assert_eq!(p.value("c"), "10:00", "or stepped up to the most there may be");
+    p.click(50, 225);
+    assert!(!open(&p), "it is there to be read");
+
+    p.settle();
+    assert!(p.title().contains("it ct"), "{}", p.title());
 }
 
 #[test]

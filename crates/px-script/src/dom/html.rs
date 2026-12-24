@@ -3,9 +3,10 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use boa_engine::{Context, JsResult};
-use px_dom::form::Picked;
-use px_dom::{Node, NodeId};
+use boa_engine::object::builtins::JsDate;
+use boa_engine::{Context, JsNativeError, JsResult, JsValue};
+use px_dom::form::{self, Picked, TextKind};
+use px_dom::{Node, NodeId, when};
 
 use super::document::html_name;
 use super::events::{self, Fired};
@@ -2214,19 +2215,47 @@ impl Page {
         }
     }
 
+    /// HTML "value sanitization algorithm".
+    fn cleaned(&self, id: NodeId, value: String) -> String {
+        let kind = self.arena.borrow().get(id).and_then(form::kind_of);
+        kind.map_or(value.clone(), |k| form::sanitize(k, &value))
+    }
+
+    /// The kind of an `<input>`, where what it holds is a number or a date.
+    fn counting(&self, id: NodeId) -> Option<form::Kind> {
+        let arena = self.arena.borrow();
+        arena
+            .get(id)
+            .and_then(form::kind_of)
+            .filter(|k| match k {
+                form::Kind::Range => true,
+                form::Kind::Text(k) => *k == TextKind::Number || k.is_when(),
+                _ => false,
+            })
+    }
+
+    /// HTML "stepUp()" and "stepDown()".
     fn step(&mut self, this: H<Input>, by: i32) -> R<()> {
         let id = self.node(this)?;
-        if !matches!(self.input_type(id).as_str(), "number" | "range") {
+        let Some(kind) = self.counting(id) else {
             return dom("InvalidStateError", "its value is no number");
-        }
-        let number =
-            |p: &Page, name: &str| -> Option<f64> { p.attribute_of(id, name)?.trim().parse().ok() };
-        if self.attribute_of(id, "step").as_deref() == Some("any") {
+        };
+        let (unit, usual, start) = form::step_facts(kind);
+        let given = self.attribute_of(id, "step").unwrap_or_default();
+        if given.trim().eq_ignore_ascii_case("any") {
             return dom("InvalidStateError", "it has no steps");
         }
-        let step = number(self, "step").filter(|s| *s > 0.0).unwrap_or(1.0);
-        let base = number(self, "min").unwrap_or(0.0);
-        let now = self.text_held(id).trim().parse::<f64>().unwrap_or(0.0);
+        let step = given.trim().parse::<f64>().ok();
+        let step = step
+            .filter(|s| *s > 0.0 && s.is_finite())
+            .map_or(usual, |s| s * unit);
+        let read = |p: &Page, name: &str| form::reads(kind, &p.attribute_of(id, name)?);
+        let (min, max) = (read(self, "min"), read(self, "max"));
+        if matches!((min, max), (Some(a), Some(b)) if a > b) {
+            return Ok(());
+        }
+        let base = min.or_else(|| read(self, "value")).unwrap_or(start);
+        let now = form::reads(kind, &self.text_held(id)).unwrap_or(0.0);
         let steps = (now - base) / step;
         let whole = (steps - steps.round()).abs() < 1e-9;
         let by = f64::from(by);
@@ -2238,16 +2267,87 @@ impl Page {
             steps.floor() + by + 1.0
         };
         let mut new = base + to * step;
-        if let Some(max) = number(self, "max") {
-            new = new.min(max);
+        if let Some(max) = max.filter(|m| new > *m) {
+            new = base + ((max - base) / step + 1e-9).floor() * step;
         }
-        if let Some(min) = number(self, "min") {
+        if let Some(min) = min {
             new = new.max(min);
         }
-        let text = format!("{}", (new * 1e9).round() / 1e9);
-        self.hold(id, Holds::Text, Held::Text(text));
+        // Up never goes down, nor down up.
+        if (by > 0.0 && new < now) || (by < 0.0 && new > now) {
+            return Ok(());
+        }
+        if let Some(text) = form::writes(kind, (new * 1e9).round() / 1e9) {
+            self.hold(id, Holds::Text, Held::Text(text));
+        }
         Ok(())
     }
+}
+
+/// The kind of a field whose value is a moment that `Date` has too.
+fn dated(page: &Rc<RefCell<Page>>, this: H<Input>) -> Option<(NodeId, TextKind)> {
+    let page = page.borrow();
+    let id = page.node(this).ok()?;
+    match page.counting(id)? {
+        form::Kind::Text(k) if k.is_when() && k != TextKind::DateTime => Some((id, k)),
+        _ => None,
+    }
+}
+
+/// `valueAsDate`: the moment a date, a month, a week or a time stands for, or null.
+pub(super) fn value_as_date(
+    ctx: &mut Context,
+    page: &Rc<RefCell<Page>>,
+    this: H<Input>,
+) -> JsResult<JsValue> {
+    let Some((id, kind)) = dated(page, this) else {
+        return Ok(JsValue::null());
+    };
+    let held = page.borrow_mut().text_held(id);
+    let ms = when::read(kind, &held).map(|n| match kind {
+        TextKind::Month => {
+            when::days_from_civil(1970 + n.div_euclid(12), n.rem_euclid(12) + 1, 1) * when::DAY
+        }
+        _ => n,
+    });
+    let Some(ms) = ms else {
+        return Ok(JsValue::null());
+    };
+    let date = JsDate::new(ctx);
+    date.set_time(ms as f64, ctx)?;
+    Ok(date.into())
+}
+
+pub(super) fn set_value_as_date(
+    ctx: &mut Context,
+    page: &Rc<RefCell<Page>>,
+    this: H<Input>,
+    value: &JsValue,
+) -> JsResult<()> {
+    let Some((id, kind)) = dated(page, this) else {
+        let why = "its value is no date";
+        return Err(boa::dom_exception(ctx, "InvalidStateError", why));
+    };
+    let ms = if value.is_null() {
+        None
+    } else {
+        let date = value.as_object().map(JsDate::from_object);
+        let Some(Ok(date)) = date else {
+            return Err(JsNativeError::typ().with_message("that is no Date").into());
+        };
+        let ms = date.get_time(ctx)?.to_number(ctx)?;
+        ms.is_finite().then_some(ms as i64)
+    };
+    let text = ms.and_then(|ms| match kind {
+        TextKind::Month => {
+            let (y, m, _) = when::civil(ms.div_euclid(when::DAY));
+            when::write(kind, (y - 1970) * 12 + m - 1)
+        }
+        _ => when::write(kind, ms),
+    });
+    let held = Held::Text(text.unwrap_or_default());
+    page.borrow_mut().hold(id, Holds::Text, held);
+    Ok(())
 }
 
 impl host::HTMLInputElementHost for Page {
@@ -2399,7 +2499,11 @@ impl host::HTMLInputElementHost for Page {
         let id = self.node(this)?;
         let given = self.attribute_of(id, "value");
         Ok(match value_mode(&self.input_type(id)) {
-            ValueMode::Value => self.text_held(id),
+            // What the reader is still typing may be no date yet.
+            ValueMode::Value => {
+                let held = self.text_held(id);
+                self.cleaned(id, held)
+            }
             ValueMode::Default => given.unwrap_or_default(),
             ValueMode::On => given.unwrap_or_else(|| "on".to_owned()),
             ValueMode::Files => {
@@ -2415,7 +2519,7 @@ impl host::HTMLInputElementHost for Page {
         let id = self.node(this)?;
         match value_mode(&self.input_type(id)) {
             ValueMode::Value => {
-                let value = value.replace(['\n', '\r'], "");
+                let value = self.cleaned(id, value.replace(['\n', '\r'], ""));
                 if self.text_held(id) != value {
                     self.hold(id, Holds::Text, Held::Text(value));
                     let end = self.text_held(id).encode_utf16().count();
@@ -2434,22 +2538,22 @@ impl host::HTMLInputElementHost for Page {
 
     fn value_as_number(&mut self, this: H<Input>) -> R<f64> {
         let id = self.node(this)?;
-        if !matches!(self.input_type(id).as_str(), "number" | "range") {
-            return Ok(f64::NAN);
-        }
-        Ok(self.text_held(id).trim().parse().unwrap_or(f64::NAN))
+        let kind = self.counting(id);
+        let held = self.text_held(id);
+        Ok(kind
+            .and_then(|k| form::reads(k, &held))
+            .unwrap_or(f64::NAN))
     }
 
     fn set_value_as_number(&mut self, this: H<Input>, value: f64) -> R<()> {
         let id = self.node(this)?;
-        if !matches!(self.input_type(id).as_str(), "number" | "range") {
+        let Some(kind) = self.counting(id) else {
             return dom("InvalidStateError", "its value is no number");
-        }
-        let text = if value.is_nan() {
-            String::new()
-        } else {
-            value.to_string()
         };
+        if value.is_infinite() {
+            return Err(rt::HostError::Type("it has to be a finite number".to_owned()));
+        }
+        let text = form::writes(kind, value).unwrap_or_default();
         self.hold(id, Holds::Text, Held::Text(text));
         Ok(())
     }
