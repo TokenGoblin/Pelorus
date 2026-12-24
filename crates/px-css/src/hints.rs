@@ -175,13 +175,22 @@ fn svg_css_for(arena: &Arena, id: NodeId) -> Option<String> {
         if !one || !known {
             continue;
         }
-        let number = value.bytes().all(|b| b.is_ascii_digit() || b == b'.');
-        let lengths = ["stroke-width", "stroke-dashoffset", "width", "height"];
+        let digits = value.strip_prefix('-').unwrap_or(value);
+        let number = digits.bytes().all(|b| b.is_ascii_digit() || b == b'.');
+        let lengths = [
+            "stroke-width",
+            "stroke-dashoffset",
+            "width",
+            "height",
+            "font-size",
+            "letter-spacing",
+        ];
         let unit = if number && lengths.contains(&name) {
             "px"
         } else {
             ""
         };
+        let name = crate::lacking::name_of(name);
         css.push_str(&format!("{name}:{value}{unit};"));
     }
     (!css.is_empty()).then_some(css)

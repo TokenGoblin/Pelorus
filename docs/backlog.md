@@ -1699,10 +1699,11 @@ translate-only `transform`, `z-index` on flex/grid items. Still open:
 - A ratio-only `<svg>`/`<img>` fills the containing block width minus its own border
   and padding; a horizontal margin is not subtracted, so it overflows by the margin.
   Its min-content contribution is the intrinsic size.
-- Page CSS inside inline `<svg>` is the small subset only: no `@media`, pseudo-classes,
-  attribute or sibling selectors, `!important`, `inherit`; `<use>` shadow trees are
-  styled as the document itself.
-- Not drawn: `text`, `image`, `mask`, `pattern`, `marker`, `filter`, bounding-box
+- A `<style>` in an SVG that is a picture is the small subset only: no `@media`,
+  pseudo-classes, attribute or sibling selectors, `!important`, `inherit`.
+- Words are drawn (ADR 082) but not selected, found with Ctrl+F or underlined, and
+  `textPath`, `rotate`, `textLength` and `baseline-shift` do nothing.
+- Not drawn: `image`, `mask`, `pattern`, `marker`, `filter`, bounding-box
   `clipPath` units, nested-`svg` overflow clipping, radial focal points, animation.
 - On a screen that draws larger, photos and canvases are those meant for one to one (ADR 071).
   On Linux the scale is read as the window opens, and Wayland's own is not asked for.

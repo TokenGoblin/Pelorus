@@ -134,8 +134,11 @@ fn picture_with_vector(
     let limits = px_image::Limits::DEFAULT;
     let (img, vector) = if px_image::sniff(&bytes) == Some(px_image::Format::Svg) {
         let doc = px_image::svg::Document::parse(&bytes).ok()?;
+        let letters = px_paint::svg_words::Writer::with(px_paint::svg_words::Fonts::Bundled);
         let (w, h) = doc.intrinsic_size();
-        let img = doc.render(w, h, [0, 0, 0, 255], &limits).ok()?;
+        let img = doc
+            .render_written(w, h, [0, 0, 0, 255], &limits, Some(&letters))
+            .ok()?;
         (img, Some(std::sync::Arc::new(doc)))
     } else {
         let decoded = px_image::decode(&bytes, &limits).ok()?;

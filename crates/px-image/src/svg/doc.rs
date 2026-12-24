@@ -16,6 +16,8 @@ pub const MAX_DEPTH: usize = 64;
 pub const MAX_ATTRS: usize = 128;
 /// Most bytes of `<style>` text kept in total.
 pub const MAX_STYLE_BYTES: usize = 256 * 1024;
+/// Most bytes of text that is shown.
+pub const MAX_WORD_BYTES: usize = 256 * 1024;
 
 /// One element. `name` is the local name; an element in another namespace, or
 /// with a prefix, is named `ns:...` and is never rendered.
@@ -26,6 +28,9 @@ pub struct El {
     /// Concatenated character data (kept for `<style>` only).
     pub text: String,
     pub kids: Vec<u32>,
+    /// What stands between them in a `<text>`: before the kid with this number, or after
+    /// the last.
+    pub words: Vec<(usize, String)>,
     pub parent: Option<u32>,
     /// What the page's own cascade gives it, where it is in a page: declarations that
     /// take the place of its attributes, its `style` and all rules.
@@ -68,6 +73,7 @@ pub struct Builder {
     stack: Vec<u32>,
     ids: HashMap<String, u32>,
     style_bytes: usize,
+    word_bytes: usize,
     closed_root: bool,
 }
 
@@ -123,6 +129,7 @@ impl Builder {
             attrs: kept,
             text: String::new(),
             kids: Vec::new(),
+            words: Vec::new(),
             parent,
             cascaded: None,
         });
@@ -160,6 +167,14 @@ impl Builder {
             if let Some(part) = s.get(..take) {
                 el.text.push_str(part);
                 self.style_bytes += part.len();
+            }
+        }
+        if matches!(el.name.as_str(), "text" | "tspan" | "a") && !s.is_empty() {
+            let room = MAX_WORD_BYTES.saturating_sub(self.word_bytes);
+            let part = s.get(..s.floor_char_boundary(room)).unwrap_or_default();
+            self.word_bytes += part.len();
+            if !part.is_empty() {
+                el.words.push((el.kids.len(), part.to_owned()));
             }
         }
     }

@@ -14,7 +14,8 @@
 //! Seeds: the fixtures under `crates/px-image/tests/fixtures`.
 
 use libfuzzer_sys::fuzz_target;
-use px_image::{Decoded, Image, Limits, decode, sniff};
+use px_image::svg::{Document, Lettering, Letters, Step, Written};
+use px_image::{Decoded, Format, Image, Limits, decode, sniff};
 
 const LIMITS: Limits = Limits {
     max_pixels: 1 << 22,
@@ -40,7 +41,41 @@ fn consistent(i: &Image) {
     assert_eq!(i.rgba.len(), i.width as usize * i.height as usize * 4);
 }
 
+/// Letters that are strokes, for the words in an SVG.
+struct Strokes;
+
+impl Letters for Strokes {
+    fn write(&self, words: &str, how: &Lettering, spacing: i64) -> Option<Written> {
+        let mut out = Written::default();
+        for c in words.chars() {
+            let (x, up) = (out.advance, i64::from(u32::from(c) % 7) << 14);
+            out.steps.push(Step::Move(x, 0));
+            let by = i64::from(how.weight) << 5;
+            out.steps
+                .push(Step::Curve([x, -up], [x + by, -up], [x + by, 0]));
+            out.steps.push(Step::Close);
+            out.advance = x.saturating_add(1 << 15).saturating_add(spacing);
+        }
+        (!how.family.contains('?')).then_some(out)
+    }
+}
+
+fn words(bytes: &[u8]) {
+    let Ok(doc) = Document::parse(bytes) else {
+        return;
+    };
+    let drawn = || doc.render_written(64, 48, [1, 2, 3, 255], &LIMITS, Some(&Strokes));
+    let first = drawn();
+    if let Ok(i) = &first {
+        consistent(i);
+    }
+    assert_eq!(first, drawn());
+}
+
 fn run(bytes: &[u8]) {
+    if sniff(bytes) == Some(Format::Svg) {
+        words(bytes);
+    }
     let first = decode(bytes, &LIMITS);
     if let Ok(d) = &first {
         match d {

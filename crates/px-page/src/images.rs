@@ -176,8 +176,11 @@ pub fn decode_with_vector(
         return decode(bytes).map(|d| (d, None));
     }
     let doc = px_image::svg::Document::parse(bytes).ok()?;
+    let letters = px_paint::svg_words::Writer::with(px_paint::svg_words::Fonts::Bundled);
     let (w, h) = doc.intrinsic_size();
-    let img = doc.render(w, h, [0, 0, 0, 255], &limits()).ok()?;
+    let img = doc
+        .render_written(w, h, [0, 0, 0, 255], &limits(), Some(&letters))
+        .ok()?;
     let data = ImageData {
         width: img.width,
         height: img.height,

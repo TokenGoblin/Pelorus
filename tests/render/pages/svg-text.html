@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<title>svg: words in pictures</title>
+<style>
+body { margin: 8px; font: 14px/1.3 "Noto Sans"; color: #222; background: #fff }
+svg, img { vertical-align: top; margin: 0 10px 10px 0; background: #f4f4f4 }
+.sale { font-weight: bold; font-size: 20px; fill: #fff; text-anchor: middle; dominant-baseline: central }
+.axis text { font-size: 11px; fill: #666 }
+.brand { font: italic 700 26px "Noto Sans", sans-serif; letter-spacing: 3px }
+</style>
+<svg width="90" height="90"><circle cx="45" cy="45" r="40" fill="#c62828"/>
+  <text class="sale" x="45" y="45">-20%</text></svg>
+<svg width="180" height="90" viewBox="0 0 180 90" role="img"><text class="brand" x="10" y="40">Harbor</text>
+  <text x="10" y="70" font-size="12" letter-spacing=".5" fill="#1565c0">since <tspan font-weight="bold" fill="#c62828">1987</tspan>, by hand</text></svg>
+<svg width="260" height="90" class="axis" viewBox="0 0 260 90">
+  <path d="M30 10V70H250" fill="none" stroke="#999"/>
+  <text x="26" y="14" text-anchor="end">200</text><text x="26" y="44" text-anchor="end">100</text><text x="26" y="73" text-anchor="end">0</text>
+  <text x="70" y="84" text-anchor="middle">Small</text><text x="140" y="84" text-anchor="middle">Medium</text><text x="246" y="84" text-anchor="end">Large</text>
+  <rect x="55" y="40" width="30" height="30" fill="#90caf9"/><rect x="125" y="20" width="30" height="50" fill="#90caf9"/>
+  <text transform="translate(8 60) rotate(-90)">in stock</text></svg>
+<br>
+<svg width="260" height="110"><path d="M0 20.5H260M0 50.5H260M0 80.5H260" stroke="#f99"/>
+  <text x="4" y="20">Agx</text><text x="44" y="20" dominant-baseline="middle">Agx</text><text x="84" y="20" dominant-baseline="hanging">Agx</text>
+  <text x="124" y="20" dominant-baseline="central">Agx</text><text x="164" y="20" dominant-baseline="text-before-edge">Agx</text>
+  <text x="4 24 44 64" y="50">spread</text><text x="140" y="50" dx="0 4 4 4" dy="0 4 4 -8">stairs</text>
+  <text x="4" y="80">one<tspan x="4" dy="18">under it</tspan></text>
+  <text x="120" y="98">  spaces   are
+     one </text></svg>
+<svg width="220" height="110" viewBox="0 0 55 27.5"><rect width="55" height="27.5" fill="#ffd54f"/>
+  <text x="3" y="12" font-size="10" font-weight="700" fill="#fff" stroke="#263238" stroke-width="2" paint-order="stroke" stroke-linejoin="round">Halo</text>
+  <text x="30" y="12" font-size="10" fill="none" stroke="#263238" vector-effect="non-scaling-stroke">Line</text>
+  <linearGradient id="g"><stop stop-color="#c62828"/><stop offset="1" style="stop-color: #1565c0"/></linearGradient>
+  <text x="3" y="24" font-size="9" fill="url(#g)">Gradient</text></svg>
+<br>
+<img alt="" src="img/words.svg">
+<svg width="120" height="28"><a href="#x"><text x="4" y="18" fill="#1565c0">a link</text></a><g display="none"><text x="60" y="18">hidden</text></g><text x="60" y="18" visibility="hidden">hidden</text></svg>

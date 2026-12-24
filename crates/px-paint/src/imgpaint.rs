@@ -62,6 +62,7 @@ use px_dom::form::Kind;
 use px_layout::geom::Au;
 
 use crate::display_list::{DisplayList, ImageData, ImageFilter, Item, Rect, RoundedRect};
+use crate::svg_words::{Fonts, Writer};
 
 /// Most tiles one background layer may expand to.
 pub const MAX_TILES: usize = 20_000;
@@ -127,12 +128,16 @@ pub(crate) struct VectorCache {
     bytes: Cell<usize>,
     /// How large the page is shown ([`ImageSet::zoom`]).
     zoom: u32,
+    /// Letters for those of the page, and for pictures that it shows.
+    page: Writer,
+    own: Writer,
 }
 
 impl VectorCache {
     pub(crate) fn at(zoom: u32) -> Self {
         VectorCache {
             zoom,
+            own: Writer::with(Fonts::Own),
             ..VectorCache::default()
         }
     }
@@ -159,9 +164,11 @@ impl VectorCache {
                 max_total_bytes: VECTOR_MAX_BYTES,
             };
             let made = if v.inline {
-                v.doc.render_on_page(w, h, self.zoom, v.color, &limits)
+                v.doc
+                    .render_on_page(w, h, self.zoom, v.color, &limits, Some(&self.page))
             } else {
-                v.doc.render(w, h, v.color, &limits)
+                v.doc
+                    .render_written(w, h, v.color, &limits, Some(&self.own))
             };
             made.ok().and_then(|img| {
                 let data = ImageData {

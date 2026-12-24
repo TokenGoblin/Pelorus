@@ -42,7 +42,7 @@ const INSIDE: &str = "break-inside";
 
 const WRAP: &str = "text-wrap-style";
 
-const ALL: [Lacking; 20] = [
+const ALL: [Lacking; 28] = [
     any(WRAP, true, "auto"),
     any(INSIDE, false, "auto"),
     any("break-before", false, "auto"),
@@ -63,6 +63,15 @@ const ALL: [Lacking; 20] = [
     room("scroll-padding-right"),
     room("scroll-padding-bottom"),
     room("scroll-padding-left"),
+    // Of what is in an `<svg>`; `px-image` reads their values.
+    any("text-anchor", true, "start"),
+    any("dominant-baseline", true, "auto"),
+    any("alignment-baseline", false, "baseline"),
+    any("paint-order", true, "normal"),
+    any("clip-rule", true, "nonzero"),
+    any("stop-color", false, "black"),
+    any("stop-opacity", false, "1"),
+    any("vector-effect", false, "none"),
 ];
 
 /// One whose value is only read here.
@@ -1015,6 +1024,24 @@ pub(crate) fn computed(style: &ComputedValues, name: &str) -> Option<String> {
         return Some(c.to_css_string());
     }
     Some(value(style, p.name).unwrap_or_else(|| p.initial.to_owned()))
+}
+
+/// What an element in an `<svg>` has of the properties that are for those, where `around`
+/// is what it is in: the inherited ones when they are another than there, the others when
+/// they are said.
+pub(crate) fn in_svg(
+    style: &ComputedValues,
+    around: Option<&ComputedValues>,
+) -> Vec<(&'static str, String)> {
+    let mut out = Vec::new();
+    for p in ALL.iter().skip_while(|p| p.name != "text-anchor") {
+        let now = value(style, p.name);
+        if p.inherits && now == around.and_then(|a| value(a, p.name)) {
+            continue;
+        }
+        out.extend(now.map(|v| (p.name, v)));
+    }
+    out
 }
 
 /// `text-wrap: balance` (CSS Text 4): the lines are about as long as each other.

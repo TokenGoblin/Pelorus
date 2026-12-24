@@ -6,11 +6,9 @@
 //! than their initial value. So an element that is drawn in another place, by a `<use>`,
 //! inherits from that place. What it says with a `var()` in an attribute or its `style` is
 //! that of the place too ([`Place::For`]), because sites give their icons colours that way.
-//!
-//! The engine does not know `clip-rule`, `stop-color` and `stop-opacity`. The picture reads
-//! those from the markup itself.
 
 use px_dom::NodeId;
+use style::computed_values::white_space_collapse::T as WhiteSpaceCollapse;
 use style::dom::TElement;
 use style::properties::ComputedValues;
 use style::values::computed::Color;
@@ -23,7 +21,7 @@ use crate::dom::StyleElement;
 use crate::view::Dom;
 
 /// The presentation attributes that are hints to the cascade ([`crate::hints`]).
-pub(crate) const HINTS: [&str; 15] = [
+pub(crate) const HINTS: [&str; 28] = [
     "fill",
     "fill-opacity",
     "fill-rule",
@@ -39,6 +37,19 @@ pub(crate) const HINTS: [&str; 15] = [
     "visibility",
     "opacity",
     "clip-path",
+    "font-family",
+    "font-size",
+    "font-weight",
+    "font-style",
+    "letter-spacing",
+    "text-anchor",
+    "dominant-baseline",
+    "alignment-baseline",
+    "paint-order",
+    "clip-rule",
+    "stop-color",
+    "stop-opacity",
+    "vector-effect",
 ];
 
 /// Declarations: a property and its value.
@@ -165,6 +176,43 @@ fn put_for(dom: Dom<'_>, node: NodeId, user: NodeId, out: &mut Declarations) -> 
     Some(())
 }
 
+/// What its letters look like, where that is another thing than around it.
+fn letters(own: &ComputedValues, around: Option<&ComputedValues>, out: &mut Declarations) {
+    let mut say = |name: &'static str, of: &dyn Fn(&ComputedValues) -> String| {
+        let now = of(own);
+        if around.map(of).as_ref() != Some(&now) {
+            out.push((name, now));
+        }
+    };
+    let (is, was) = (own.get_font(), around.map(|a| a.get_font()));
+    if was.is_none_or(|w| !std::ptr::eq(w, is)) {
+        say("font-family", &|s| {
+            s.get_font().clone_font_family().to_css_string()
+        });
+        say("font-size", &|s| {
+            s.get_font().clone_font_size().to_css_string()
+        });
+        say("font-weight", &|s| {
+            s.get_font().clone_font_weight().to_css_string()
+        });
+        say("font-style", &|s| {
+            s.get_font().clone_font_style().to_css_string()
+        });
+    }
+    say("letter-spacing", &|s| {
+        s.get_inherited_text()
+            .clone_letter_spacing()
+            .to_css_string()
+    });
+    say(
+        "white-space",
+        &|s| match s.get_inherited_text().clone_white_space_collapse() {
+            WhiteSpaceCollapse::Collapse => "normal".to_owned(),
+            _ => "pre".to_owned(),
+        },
+    );
+}
+
 /// See the module documentation. `None` for an element that has no style, because nothing
 /// around it is shown.
 #[must_use]
@@ -229,6 +277,8 @@ pub fn declarations(dom: Dom<'_>, node: NodeId, place: Place) -> Option<Declarat
         let [r, g, b, a] = crate::paint::rgba(text);
         out.push(("color", format!("#{r:02x}{g:02x}{b:02x}{a:02x}")));
     }
+    letters(own, around, &mut out);
+    out.extend(crate::lacking::in_svg(own, around));
     let seen = own.get_inherited_box().clone_visibility();
     if around.is_some_and(|a| a.get_inherited_box().clone_visibility() != seen) {
         out.push(("visibility", seen.to_css_string()));
