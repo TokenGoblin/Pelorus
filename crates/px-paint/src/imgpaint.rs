@@ -19,9 +19,8 @@
 //!
 //! Layers paint bottom (last) to top (first), above the background colour and
 //! below the border. A layer's *positioning area* is the `background-origin` box
-//! and its *painting area* the `background-clip` box; `content-box` is treated
-//! as the padding box (padding is not carried in `PaintStyle`), the same
-//! approximation the colour layer already makes. The image is sized by
+//! and its *painting area* the `background-clip` box; of `content-box` a
+//! padding that is a percentage is not known. The image is sized by
 //! `background-size` (`auto` keeps the intrinsic size or the ratio; `contain` and
 //! `cover` scale to the positioning area; lengths and percentages are against
 //! the positioning area), positioned by `background-position` (a percentage is of
@@ -62,7 +61,9 @@ use px_dom::form::Kind;
 use px_layout::geom::Au;
 
 use crate::display_list::{DisplayList, ImageData, ImageFilter, Item, Rect, RoundedRect};
+use crate::effects::Effect;
 use crate::svg_words::{Fonts, Writer};
+use px_css::effects::Blend;
 
 /// Most tiles one background layer may expand to.
 pub const MAX_TILES: usize = 20_000;
@@ -343,7 +344,7 @@ pub(crate) fn content_items(
 
 /// Tile origins along one axis: positions of the tiles' near edges that
 /// intersect `[c0, c1)`, and the (possibly adjusted) tile size.
-fn tiles_1d(
+pub(crate) fn tiles_1d(
     mode: Repeat,
     (p0, plen): (i64, i64),
     (c0, c1): (i64, i64),
@@ -442,7 +443,19 @@ pub(crate) fn background_items(
             },
             BgImage::Gradient(_) => None,
         };
+        let blend = (layer.blend != Blend::Normal)
+            .then(|| {
+                list.add_effect(Effect {
+                    blend: layer.blend,
+                    alpha: 255,
+                    ..Effect::default()
+                })
+            })
+            .flatten();
+        let at = (Au(0), Au(0));
+        out.extend(blend.map(|effect| Item::PushEffect { effect, at }));
         layer_items(&mut out, list, border_box, shape, borders, layer, img);
+        out.extend(blend.map(|_| Item::PopEffect));
     }
     out
 }
@@ -452,11 +465,18 @@ fn ref_box(
     border_box: Rect,
     shape: Option<RoundedRect>,
     borders: [Au; 4],
+    padding: [Au; 4],
 ) -> (Rect, Option<RoundedRect>) {
     match which {
         RefBox::Border => (border_box, shape),
-        // Content-box is the padding box here (see the module docs).
-        RefBox::Padding | RefBox::Content => {
+        RefBox::Content => {
+            let mut all = borders;
+            for (a, p) in all.iter_mut().zip(padding) {
+                *a = Au(a.0.max(0).saturating_add(p.0));
+            }
+            ref_box(RefBox::Padding, border_box, shape, all, [Au(0); 4])
+        }
+        RefBox::Padding => {
             let (x, y, w, h) = r64(border_box);
             let [t, r, b, l] = borders.map(|a| i64::from(a.0.max(0)));
             (
@@ -476,8 +496,8 @@ fn layer_items(
     layer: &BgLayer,
     picture: Option<(&Arc<ImageData>, (i64, i64))>,
 ) {
-    let (pos_rect, _) = ref_box(layer.origin, border_box, shape, borders);
-    let (paint_rect, paint_shape) = ref_box(layer.clip, border_box, shape, borders);
+    let (pos_rect, _) = ref_box(layer.origin, border_box, shape, borders, layer.padding);
+    let (paint_rect, paint_shape) = ref_box(layer.clip, border_box, shape, borders, layer.padding);
     let (px0, py0, pw, ph) = r64(pos_rect);
     let (cx0, cy0, cw, ch) = r64(paint_rect);
     if pw <= 0 || ph <= 0 || cw <= 0 || ch <= 0 {

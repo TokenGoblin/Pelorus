@@ -25,6 +25,37 @@ fn script_sees_the_names_that_the_page_wrote() {
 }
 
 #[test]
+fn a_line_is_said_in_any_order() {
+    let said = |text: &str| {
+        let d = Declarations::parse(text);
+        let of = |n: &str| d.get(n).0;
+        (
+            [
+                of("-webkit-text-stroke-width"),
+                of("-webkit-text-stroke-color"),
+            ],
+            [
+                of("column-rule-width"),
+                of("column-rule-style"),
+                of("column-rule-color"),
+            ],
+        )
+    };
+    let (stroke, _) = said("-webkit-text-stroke: rgb(1 2 3 / 50%)  2px");
+    assert_eq!(stroke, ["2px", "rgb(1 2 3 / 50%)"]);
+    assert_eq!(said("-webkit-text-stroke:0").0, ["0px", "currentcolor"]);
+    assert_eq!(
+        said("-webkit-text-stroke: var(--w) var(--c)").0,
+        ["var(--w)", "var(--c)"]
+    );
+    let (_, rule) = said("column-rule: solid #ccc");
+    assert_eq!(rule, ["medium", "solid", "#ccc"]);
+    let (_, rule) = said("-webkit-column-rule: 1px dotted");
+    assert_eq!(rule, ["1px", "dotted", "currentcolor"]);
+    assert_eq!(said("column-rule-width: thin").1[0], "thin");
+}
+
+#[test]
 fn a_page_can_ask_for_them() {
     for yes in [
         "-webkit-line-clamp:2",
@@ -45,10 +76,15 @@ fn a_page_can_ask_for_them() {
         "(text-wrap: balance) and (not (text-wrap: nothing))",
         "scroll-margin: 3px",
         "(container: x / inline-size)",
+        "-webkit-text-stroke: 1px red",
+        "column-rule: solid #ccc",
+        "-webkit-mask-composite: xor, source-over",
+        "text-anchor: middle",
     ] {
         assert!(supports(yes), "{yes}");
     }
     assert!(!supports("-webkit-line-clump:2"));
+    assert!(!supports("-webkit-mask-composite: xorr"));
     assert!(!supports("not (text-wrap: balance)"));
     assert!(!supports("grid-template-rows: subgrids"));
     assert!(!supports("grid-template-rows: subgrid 1fr"));

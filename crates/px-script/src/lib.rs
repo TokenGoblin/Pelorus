@@ -22,6 +22,7 @@ pub mod clock;
 mod dom;
 mod hash;
 mod intl;
+pub mod pattern;
 pub mod queue;
 mod runtime;
 pub mod watch;
@@ -52,7 +53,7 @@ pub mod canvas {
 pub use dom::{
     Animated, Answer, AnswerKind, Ask, Asked, Began, Boxed, Cached, Edit, Fired, Held, Holds, How,
     Import, Keyframe, Member, Outside, PageOptions, Redirect, Referrer, ScriptKind, SheetOf,
-    SheetText, Sight, Stand, Stores, Target, Whom, Within, Word, Worked, kind_of_script,
+    SheetText, Sight, Stand, Stores, Target, Wants, Whom, Within, Word, Worked, kind_of_script,
 };
 pub use queue::TerminateReason;
 #[cfg(feature = "testing")]

@@ -2172,7 +2172,26 @@ fn lay_out(
                         let end = start + cursor.max(floats.lowest_edge(None));
                         let most = specified.map(|h| bounds.clamp(h)).or(bounds.max);
                         let part = |tree: &FragmentTree, f| part_of(dom, &tables, tree, f);
-                        cursor = c.fill(&mut tree, &kids, (start, end), most, &part) - start;
+                        let mut gaps = Vec::new();
+                        let end = c.fill(&mut tree, &kids, (start, end), most, &part, &mut gaps);
+                        cursor = end - start;
+                        let line = tree
+                            .get(fragment)
+                            .and_then(|f| f.node)
+                            .and_then(|n| computed_style(dom, n))
+                            .and_then(|s| px_css::lacking::column_rule(&s));
+                        if let Some((wide, color)) = line {
+                            let from = own_edges
+                                .map_or(Au(0), |e| e.border.inline_start + e.padding.inline_start);
+                            for g in gaps {
+                                let size = LogicalSize::new(wide, g.height);
+                                let mut f = Fragment::new(FragmentKind::Block, size);
+                                f.inline_offset = from + g.x - wide / 2;
+                                f.block_offset = g.top;
+                                f.fill = Some(color);
+                                kids.push(tree.push(f));
+                            }
+                        }
                         floats = crate::float::FloatContext::new();
                     }
                     // §10.6.7: a box that establishes a block formatting context

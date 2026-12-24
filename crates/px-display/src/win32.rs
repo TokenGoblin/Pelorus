@@ -69,18 +69,19 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     CREATESTRUCTW, CS_HREDRAW, CS_VREDRAW, CW_USEDEFAULT, CreateWindowExW, DefWindowProcW,
     DestroyWindow, DispatchMessageW, GWLP_USERDATA, GetClientRect, GetWindowLongPtrW,
     GetWindowRect, HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT, HTCLIENT, HTLEFT, HTRIGHT, HTTOP,
-    HTTOPLEFT, HTTOPRIGHT, HTTRANSPARENT, IDC_ARROW, IDC_HAND, IDC_IBEAM, IsZoomed, LoadCursorW,
-    MSG, MsgWaitForMultipleObjects, PM_REMOVE, PeekMessageW, QS_ALLINPUT, RegisterClassExW,
-    SIZE_MINIMIZED, SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE, SW_SHOW, SW_SHOWNOACTIVATE,
-    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER, SetCursor, SetWindowLongPtrW, SetWindowPos,
-    ShowWindow, TranslateMessage, ULW_ALPHA, UpdateLayeredWindow, WM_CHAR, WM_CLOSE, WM_DPICHANGED,
-    WM_ERASEBKGND, WM_IME_COMPOSITION, WM_IME_ENDCOMPOSITION, WM_IME_STARTCOMPOSITION, WM_KEYDOWN,
-    WM_KEYUP, WM_KILLFOCUS, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP,
-    WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCCALCSIZE, WM_NCCREATE, WM_NCDESTROY,
-    WM_NCHITTEST, WM_PAINT, WM_QUIT, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETCURSOR, WM_SETFOCUS,
-    WM_SIZE, WM_SYSKEYDOWN, WM_SYSKEYUP, WNDCLASSEXW, WS_EX_LAYERED, WS_EX_NOACTIVATE,
-    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_MAXIMIZEBOX, WS_MINIMIZEBOX,
-    WS_OVERLAPPEDWINDOW, WS_POPUP, WS_THICKFRAME,
+    HTTOPLEFT, HTTOPRIGHT, HTTRANSPARENT, IDC_ARROW, IDC_CROSS, IDC_HAND, IDC_IBEAM, IDC_NO,
+    IDC_SIZEALL, IDC_SIZENESW, IDC_SIZENS, IDC_SIZENWSE, IDC_SIZEWE, IDC_WAIT, IsZoomed,
+    LoadCursorW, MSG, MsgWaitForMultipleObjects, PM_REMOVE, PeekMessageW, QS_ALLINPUT,
+    RegisterClassExW, SIZE_MINIMIZED, SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE, SW_SHOW,
+    SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER, SetCursor, SetWindowLongPtrW,
+    SetWindowPos, ShowWindow, TranslateMessage, ULW_ALPHA, UpdateLayeredWindow, WM_CHAR, WM_CLOSE,
+    WM_DPICHANGED, WM_ERASEBKGND, WM_IME_COMPOSITION, WM_IME_ENDCOMPOSITION,
+    WM_IME_STARTCOMPOSITION, WM_KEYDOWN, WM_KEYUP, WM_KILLFOCUS, WM_LBUTTONDOWN, WM_LBUTTONUP,
+    WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCCALCSIZE,
+    WM_NCCREATE, WM_NCDESTROY, WM_NCHITTEST, WM_PAINT, WM_QUIT, WM_RBUTTONDOWN, WM_RBUTTONUP,
+    WM_SETCURSOR, WM_SETFOCUS, WM_SIZE, WM_SYSKEYDOWN, WM_SYSKEYUP, WNDCLASSEXW, WS_EX_LAYERED,
+    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_MAXIMIZEBOX,
+    WS_MINIMIZEBOX, WS_OVERLAPPEDWINDOW, WS_POPUP, WS_THICKFRAME,
 };
 
 use crate::{Display, DisplayError, DisplayEvent, Mask, WindowKind, WindowOptions, WindowShape};
@@ -825,11 +826,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         }
         WM_SETCURSOR => {
             if (lp & 0xffff) as u32 == HTCLIENT {
-                let id = match st.cursor.get() {
-                    CursorShape::Default | CursorShape::Resize(_) => IDC_ARROW,
-                    CursorShape::Text => IDC_IBEAM,
-                    CursorShape::Pointer => IDC_HAND,
-                };
+                let id = stock_cursor(st.cursor.get());
                 // SAFETY: loading a stock system cursor (no module) and
                 // selecting it; both accept the values given.
                 unsafe { SetCursor(LoadCursorW(null_mut(), id)) };
@@ -1009,6 +1006,24 @@ impl Drop for Win32Window {
     }
 }
 
+/// The system's own cursor of this shape.
+fn stock_cursor(shape: CursorShape) -> *const u16 {
+    use px_ui::input::ResizeEdge as E;
+    match shape {
+        CursorShape::Default => IDC_ARROW,
+        CursorShape::Text => IDC_IBEAM,
+        CursorShape::Pointer => IDC_HAND,
+        CursorShape::Busy => IDC_WAIT,
+        CursorShape::Cross => IDC_CROSS,
+        CursorShape::Move => IDC_SIZEALL,
+        CursorShape::Forbidden => IDC_NO,
+        CursorShape::Resize(E::East | E::West) => IDC_SIZEWE,
+        CursorShape::Resize(E::North | E::South) => IDC_SIZENS,
+        CursorShape::Resize(E::NorthWest | E::SouthEast) => IDC_SIZENWSE,
+        CursorShape::Resize(E::NorthEast | E::SouthWest) => IDC_SIZENESW,
+    }
+}
+
 impl PlatformWindow for Win32Window {
     fn config(&self) -> PlatformConfig {
         PlatformConfig::desktop()
@@ -1090,12 +1105,7 @@ impl PlatformWindow for Win32Window {
         self.state.cursor.set(shape);
         // SAFETY: stock cursor, as in WM_SETCURSOR.
         unsafe {
-            let id = match shape {
-                CursorShape::Default | CursorShape::Resize(_) => IDC_ARROW,
-                CursorShape::Text => IDC_IBEAM,
-                CursorShape::Pointer => IDC_HAND,
-            };
-            SetCursor(LoadCursorW(null_mut(), id));
+            SetCursor(LoadCursorW(null_mut(), stock_cursor(shape)));
         }
     }
 

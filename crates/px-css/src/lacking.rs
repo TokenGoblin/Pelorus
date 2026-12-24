@@ -34,6 +34,12 @@ struct Lacking {
 const BOX_ORIENT: &str = "-webkit-box-orient";
 const LINE_CLAMP: &str = "-webkit-line-clamp";
 const TEXT_FILL: &str = "-webkit-text-fill-color";
+const STROKE_COLOR: &str = "-webkit-text-stroke-color";
+const STROKE_WIDTH: &str = "-webkit-text-stroke-width";
+const RULE_WIDTH: &str = "column-rule-width";
+const RULE_STYLE: &str = "column-rule-style";
+const RULE_COLOR: &str = "column-rule-color";
+const RESIZE: &str = "resize";
 const BARS: &str = "scrollbar-width";
 const BAR_COLOR: &str = "scrollbar-color";
 const ACCENT: &str = "accent-color";
@@ -42,7 +48,10 @@ const INSIDE: &str = "break-inside";
 
 const WRAP: &str = "text-wrap-style";
 
-const ALL: [Lacking; 28] = [
+/// The widths of a line.
+const WIDTH: &str = "<length>|thin|medium|thick";
+
+const ALL: [Lacking; 34] = [
     any(WRAP, true, "auto"),
     any(INSIDE, false, "auto"),
     any("break-before", false, "auto"),
@@ -50,9 +59,25 @@ const ALL: [Lacking; 28] = [
     any(BOX_ORIENT, false, "horizontal"),
     any(LINE_CLAMP, false, "none"),
     any(TEXT_FILL, true, "currentcolor"),
+    any(RULE_STYLE, false, "none"),
+    any(RULE_COLOR, false, "currentcolor"),
+    Lacking {
+        name: RULE_WIDTH,
+        inherits: false,
+        initial: "medium",
+        syntax: WIDTH,
+    },
+    any(STROKE_COLOR, true, "currentcolor"),
+    Lacking {
+        name: STROKE_WIDTH,
+        inherits: true,
+        initial: "0px",
+        syntax: WIDTH,
+    },
     any(BARS, false, "auto"),
     any(BAR_COLOR, true, "auto"),
     any(ACCENT, true, "auto"),
+    any(RESIZE, false, "none"),
     any("scroll-snap-type", false, "none"),
     any("scroll-snap-align", false, "none"),
     room("scroll-margin-top"),
@@ -195,7 +220,7 @@ const VALUES: [(&str, &str, &str); 25] = [
 pub const SUBGRID: &str = "--\u{F8FF}subgrid";
 
 /// Names from before a property had one of its own.
-const OLD_NAMES: [(&str, &str); 12] = [
+const OLD_NAMES: [(&str, &str); 15] = [
     ("-webkit-margin-start", "margin-inline-start"),
     ("-webkit-margin-end", "margin-inline-end"),
     ("-webkit-padding-start", "padding-inline-start"),
@@ -204,6 +229,9 @@ const OLD_NAMES: [(&str, &str); 12] = [
     ("-webkit-column-count", "column-count"),
     ("-webkit-column-width", "column-width"),
     ("-webkit-column-gap", "column-gap"),
+    ("-webkit-column-rule-width", RULE_WIDTH),
+    ("-webkit-column-rule-style", RULE_STYLE),
+    ("-webkit-column-rule-color", RULE_COLOR),
     ("-webkit-column-break-inside", "break-inside"),
     ("page-break-inside", "break-inside"),
     ("-webkit-backdrop-filter", "backdrop-filter"),
@@ -821,6 +849,16 @@ fn value_at(css: &str, name: &str, at: usize) -> Option<(Cow<'static, str>, usiz
     if name.eq_ignore_ascii_case("content") {
         return without_words(css, at);
     }
+    if name.eq_ignore_ascii_case("-webkit-text-stroke") {
+        return stroke(css, at);
+    }
+    if name.eq_ignore_ascii_case("column-rule") || name.eq_ignore_ascii_case("-webkit-column-rule")
+    {
+        return rule(css, at);
+    }
+    if name.eq_ignore_ascii_case("-webkit-mask-composite") {
+        return composites(css, at);
+    }
     if name
         .get(..4)
         .is_some_and(|n| n.eq_ignore_ascii_case("grid"))
@@ -867,6 +905,108 @@ fn without_words(css: &str, at: usize) -> Option<(Cow<'static, str>, usize)> {
     });
     let shown = css.get(at..slash?)?.trim();
     Some((format!("content:{shown}").into(), end))
+}
+
+/// Styles of a line.
+const LINES_OF: [&str; 10] = [
+    "none", "hidden", "solid", "dotted", "dashed", "double", "groove", "ridge", "inset", "outset",
+];
+
+/// `-webkit-text-stroke: 2px red`, in any order.
+fn stroke(css: &str, at: usize) -> Option<(Cow<'static, str>, usize)> {
+    let (width, _, color, end) = line_of(css, at)?;
+    let long = format!(
+        "{MARK}{STROKE_WIDTH}:{};{MARK}{STROKE_COLOR}:{}",
+        width.unwrap_or("0px"),
+        color.unwrap_or("currentcolor")
+    );
+    Some((long.into(), end))
+}
+
+/// `column-rule: 1px solid red`, in any order.
+fn rule(css: &str, at: usize) -> Option<(Cow<'static, str>, usize)> {
+    let (width, line, color, end) = line_of(css, at)?;
+    let long = format!(
+        "{MARK}{RULE_WIDTH}:{};{MARK}{RULE_STYLE}:{};{MARK}{RULE_COLOR}:{}",
+        width.unwrap_or("medium"),
+        line.unwrap_or("none"),
+        color.unwrap_or("currentcolor")
+    );
+    Some((long.into(), end))
+}
+
+type LineOf<'a> = (Option<&'a str>, Option<&'a str>, Option<&'a str>, usize);
+
+/// The width, the style and the colour that are said in one value, and where it ends.
+fn line_of(css: &str, at: usize) -> Option<LineOf<'_>> {
+    let end = end_of_value(css, at);
+    let value = css.get(at..end)?.trim();
+    let (mut width, mut line, mut color) = (None, None, None);
+    for part in parts_of(value) {
+        let wide = match part.to_ascii_lowercase().as_str() {
+            "thin" | "medium" | "thick" => Some(part),
+            "inherit" | "initial" | "unset" => {
+                (width, line, color) = (Some(part), Some(part), Some(part));
+                continue;
+            }
+            p if LINES_OF.contains(&p) => {
+                line = Some(part);
+                continue;
+            }
+            "0" => Some("0px"),
+            p if p.starts_with(|c: char| c.is_ascii_digit() || c == '.')
+                || p.starts_with("calc(")
+                || p.starts_with("max(")
+                || p.starts_with("min(")
+                || p.starts_with("clamp(") =>
+            {
+                Some(part)
+            }
+            // The width is said first when it cannot be told.
+            p if p.starts_with("var(") && width.is_none() && color.is_none() => Some(part),
+            _ => None,
+        };
+        match wide {
+            Some(w) => width = Some(w),
+            None => color = Some(part),
+        }
+    }
+    Some((width, line, color, end))
+}
+
+/// The parts of a value that have spaces between them.
+fn parts_of(value: &str) -> Vec<&str> {
+    let (mut out, mut from, mut deep) = (Vec::new(), 0, 0);
+    for (i, b) in value.bytes().enumerate() {
+        match b {
+            b'(' => deep += 1,
+            b')' => deep -= 1,
+            b' ' | b'\n' | b'\t' if deep == 0 => {
+                out.extend(value.get(from..i).filter(|p| !p.is_empty()));
+                from = i + 1;
+            }
+            _ => {}
+        }
+    }
+    out.extend(value.get(from..).filter(|p| !p.is_empty()));
+    out
+}
+
+/// What the ways to put masks together were called before.
+fn composites(css: &str, at: usize) -> Option<(Cow<'static, str>, usize)> {
+    let end = end_of_value(css, at);
+    let now = css.get(at..end)?.split(',').map(|v| {
+        match v.trim().to_ascii_lowercase().as_str() {
+            "source-over" | "add" => "add",
+            "source-in" | "source-atop" | "destination-in" | "intersect" => "intersect",
+            "source-out" | "destination-out" | "subtract" => "subtract",
+            "xor" | "exclude" => "exclude",
+            // It is not known, and the declaration is to be none.
+            _ => "?",
+        }
+    });
+    let now = now.collect::<Vec<_>>().join(",");
+    Some((format!("mask-composite:{now}").into(), end))
 }
 
 /// A size that is one of [`OLD_SIZES`].
@@ -1042,6 +1182,56 @@ pub(crate) fn in_svg(
         out.extend(now.map(|v| (p.name, v)));
     }
     out
+}
+
+/// How wide a line is, in a property that says so.
+fn wide(style: &ComputedValues, name: &str) -> Option<Au> {
+    Some(match value(style, name)?.to_ascii_lowercase().as_str() {
+        "thin" => Au::from_px(1),
+        "medium" => Au::from_px(3),
+        "thick" => Au::from_px(5),
+        v => Au::from_f32_px(
+            v.strip_suffix("px")?
+                .parse::<f32>()
+                .ok()?
+                .clamp(0.0, 1000.0),
+        ),
+    })
+}
+
+/// `-webkit-text-stroke`: how wide the line around the letters is, and its colour.
+pub(crate) fn text_stroke(style: &ComputedValues) -> Option<(Au, style::color::AbsoluteColor)> {
+    let wide = wide(style, STROKE_WIDTH)?;
+    let own = || style.get_inherited_text().clone_color();
+    (wide > Au(0)).then(|| (wide, color(style, STROKE_COLOR).unwrap_or_else(own)))
+}
+
+/// `column-rule`: how wide it is, and its colour. Every style is drawn as a solid line.
+#[must_use]
+pub fn column_rule(style: &ComputedValues) -> Option<(Au, [u8; 4])> {
+    let line = value(style, RULE_STYLE)?;
+    if line.eq_ignore_ascii_case("none") || line.eq_ignore_ascii_case("hidden") {
+        return None;
+    }
+    let wide = wide(style, RULE_WIDTH).unwrap_or(Au::from_px(3));
+    let own = || style.get_inherited_text().clone_color();
+    let color = crate::paint::rgba(color(style, RULE_COLOR).unwrap_or_else(own));
+    (wide > Au(0) && color[3] > 0).then_some((wide, color))
+}
+
+/// `resize`: whether the reader may make the box wider and higher.
+pub(crate) fn resizes(style: &ComputedValues) -> (bool, bool) {
+    let own = value(style, RESIZE)
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    if own.is_empty() || own == "none" {
+        return (false, false);
+    }
+    let both = own == "both";
+    (
+        both || own == "horizontal" || own == "inline",
+        both || own == "vertical" || own == "block",
+    )
 }
 
 /// `text-wrap: balance` (CSS Text 4): the lines are about as long as each other.

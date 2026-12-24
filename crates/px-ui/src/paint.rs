@@ -25,12 +25,14 @@ use crate::address::Emphasis;
 use crate::asking::AskingPart;
 use crate::chrome::{Chrome, ControlDots, Stop};
 use crate::downloads::{DownloadAct, DownloadPart, DownloadState};
+use crate::edit::TextEdit;
 use crate::find::FindPart;
 use crate::geom::{Point, Rect, Scale, Size};
 use crate::layout::{self as lay, Layout};
 use crate::menu::{Menu, MenuItem};
 use crate::picker::PickerPart;
 use crate::places::{PlacesPart, PlacesTab};
+use crate::saying::{SayingPart, Wanted};
 use crate::settings::{SettingPart, Settings, SettingsLayout};
 use crate::shape::{self, Circle, Path, SUB, Squircle, color, fill};
 use crate::tabs::Hover;
@@ -257,6 +259,9 @@ pub fn paint_panels(
     if let Some(l) = chrome.settings().layout() {
         paint_settings(&mut p, chrome.settings(), l);
     }
+    if chrome.saying().is_open() {
+        paint_saying(&mut p, chrome);
+    }
     if chrome.asking().is_open() {
         paint_question(&mut p, chrome);
     }
@@ -275,48 +280,42 @@ fn paint_panel(p: &mut Painter, r: Rect) {
     p.stroke(r, lay::PANEL_RADIUS, 1, rgb(c.surfaces.hairline, 255));
 }
 
-fn paint_find(p: &mut Painter, chrome: &Chrome) {
+/// What is typed in a panel's field, with `inset` above and under the caret.
+fn paint_edit(
+    p: &mut Painter,
+    edit: &TextEdit,
+    field: Rect,
+    inset: i32,
+    focused: bool,
+    hint: &str,
+) {
     let (c, k) = (p.c, p.s);
-    let find = chrome.find();
-    let l = find.layout(chrome.page_rect());
-    paint_panel(p, l.panel);
-    if find.is_focused() {
-        p.stroke(l.panel, lay::PANEL_RADIUS, 2, rgb(c.blue, 255));
-    }
     let size = lay::TEXT_CHROME;
-    let (visible, caret) = find.edit().visible_text();
+    let (visible, caret) = edit.visible_text();
     let shaped = p.shaper.shape(&visible, size * k);
     let x_of = |i: usize| shaped.x_at(i) / AU_PER_PX;
     // The end that is typed at stays in view.
-    let over = (x_of(caret) + 2 * k - l.field.w * k).max(0);
-    let left = l.field.x * k + p.origin.x - over;
-    let (iy, ih) = ((l.field.y + 12) * k + p.origin.y, (l.field.h - 24) * k);
-    p.clip(Rect::new(
-        l.field.x - 1,
-        l.field.y,
-        l.field.w + 2,
-        l.field.h,
-    ));
-    if find.is_focused()
-        && find.edit().preedit_range().is_none()
-        && let Some((a, b)) = find.edit().selection()
+    let over = (x_of(caret) + 2 * k - field.w * k).max(0);
+    let left = field.x * k + p.origin.x - over;
+    let (iy, ih) = (
+        (field.y + inset) * k + p.origin.y,
+        (field.h - 2 * inset) * k,
+    );
+    p.clip(Rect::new(field.x - 1, field.y, field.w + 2, field.h));
+    if focused
+        && edit.preedit_range().is_none()
+        && let Some((a, b)) = edit.selection()
     {
         let r = Rect::new(left + x_of(a), iy, x_of(b) - x_of(a), ih);
         fill(p.list, &Squircle::new(r, 4 * k), rgb(c.blue, 90));
     }
     if visible.is_empty() {
-        p.text(
-            px_brand::ui::FIND,
-            size,
-            l.field.x,
-            l.field,
-            rgb(c.muted, 255),
-        );
+        p.text(hint, size, field.x, field, rgb(c.muted, 255));
     } else {
-        let base = text::baseline_in(p.shaper, size * k, l.field.y * k, l.field.h * k);
+        let base = text::baseline_in(p.shaper, size * k, field.y * k, field.h * k);
         text::push(p.list, &shaped, left, base + p.origin.y, rgb(c.text, 255));
     }
-    if let Some((a, b)) = find.edit().preedit_range() {
+    if let Some((a, b)) = edit.preedit_range() {
         let r = Rect::new(
             left + x_of(a),
             iy + ih - k.line(1),
@@ -325,13 +324,25 @@ fn paint_find(p: &mut Painter, chrome: &Chrome) {
         );
         p.rect_px(r, rgb(c.text, 255));
     }
-    if find.is_focused() && find.edit().selection().is_none() {
+    if focused && edit.selection().is_none() {
         p.rect_px(
             Rect::new(left + x_of(caret), iy, k.line(1), ih),
             rgb(c.text, 255),
         );
     }
     p.pop();
+}
+
+fn paint_find(p: &mut Painter, chrome: &Chrome) {
+    let (c, k) = (p.c, p.s);
+    let find = chrome.find();
+    let l = find.layout(chrome.page_rect());
+    paint_panel(p, l.panel);
+    if find.is_focused() {
+        p.stroke(l.panel, lay::PANEL_RADIUS, 2, rgb(c.blue, 255));
+    }
+    let hint = px_brand::ui::FIND;
+    paint_edit(p, find.edit(), l.field, 12, find.is_focused(), hint);
     if let Some(f) = find.found() {
         let words = match f {
             crate::find::Found { of: 0, .. } => px_brand::ui::NOT_FOUND.to_string(),
@@ -711,6 +722,73 @@ fn paint_question(p: &mut Painter, chrome: &Chrome) {
         }
         let w = p.shaper.shape(words, size * k).width / (AU_PER_PX * k);
         p.text(words, size, r.x + (r.w - w) / 2, r, text);
+    }
+}
+
+/// What a page says. Its words stand in a box, so that they are not taken for the
+/// window's, and the site in the color that addresses have.
+fn paint_saying(p: &mut Painter, chrome: &Chrome) {
+    use px_brand::ui;
+    let (c, k) = (p.c, p.s);
+    let saying = chrome.saying();
+    let Some(said) = saying.said() else {
+        return;
+    };
+    let l = saying.layout(chrome.page_rect());
+    paint_panel(p, l.panel);
+    let (size, text) = (lay::TEXT_CHROME, rgb(c.text, 255));
+    let (head, yes, no) = match said.wanted {
+        Wanted::Nothing => (ui::PAGE_SAYS, ui::OK, ""),
+        Wanted::Word => (ui::PAGE_ASKS, ui::OK, ui::CANCEL),
+        Wanted::Text(_) => (ui::PAGE_WANTS_TEXT, ui::OK, ui::CANCEL),
+    };
+    p.text(head, size, l.head.x, l.head, rgb(c.muted, 255));
+    let site = text::fit(p.shaper, &said.site, lay::TEXT_ADDRESS * k, l.site.w * k);
+    p.text(&site, lay::TEXT_ADDRESS, l.site.x, l.site, rgb(c.blue, 255));
+    if !l.quote.is_empty() {
+        p.squircle(l.quote, 9, rgb(c.surfaces.hairline, 130));
+        for (at, line) in &l.lines {
+            let line = text::fit(p.shaper, line, size * k, at.w * k);
+            p.text(&line, size, at.x, *at, text);
+        }
+    }
+    if let Some(edit) = saying.edit() {
+        let focused = saying.focus() == Some(SayingPart::Field);
+        p.squircle(l.field, 9, rgb(c.surfaces.hairline, 80));
+        let (wide, ring) = if focused {
+            (2, rgb(c.blue, 255))
+        } else {
+            (1, rgb(c.surfaces.hairline, 255))
+        };
+        p.stroke(l.field, 9, wide, ring);
+        let inner = Rect::new(l.field.x + 10, l.field.y, l.field.w - 20, l.field.h);
+        paint_edit(p, edit, inner, 8, focused, "");
+    }
+    for (r, part, words) in [
+        (l.no, SayingPart::No, no),
+        (l.yes, SayingPart::Yes, yes),
+        (l.stop, SayingPart::Stop, ui::STOP_SAYING),
+    ] {
+        if r.is_empty() {
+            continue;
+        }
+        let hovered = saying.hover() == Some(part);
+        let quiet = part == SayingPart::Stop;
+        if hovered || !quiet {
+            p.squircle(
+                r,
+                9,
+                rgb(c.surfaces.hairline, if hovered { 255 } else { 150 }),
+            );
+        }
+        if saying.focus() == Some(part) {
+            p.stroke(r, 9, 2, rgb(c.blue, 255));
+        }
+        let size = if quiet { 12 } else { size };
+        let words = text::fit(p.shaper, words, size * k, r.w * k);
+        let w = p.shaper.shape(&words, size * k).width / (AU_PER_PX * k);
+        let color = if quiet { rgb(c.muted, 255) } else { text };
+        p.text(&words, size, r.x + (r.w - w) / 2, r, color);
     }
 }
 

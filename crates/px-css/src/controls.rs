@@ -54,7 +54,8 @@ pub const SHEET: &str = "input, button, select, textarea, meter, progress { \
        text-align: start; color: #1b1b1f } \
      input, select, textarea { background: #fff; border: 1px solid #8a8a94; \
        border-radius: 6px; corner-shape: superellipse(2.125); padding: 2px 3px } \
-     textarea { font-family: monospace; white-space: pre-wrap; vertical-align: text-bottom } \
+     textarea { font-family: monospace; white-space: pre-wrap; vertical-align: text-bottom; \
+       resize: both } \
      button, select, input:is([type=submit], [type=reset], [type=button], [type=image], \
        [type=file], [type=checkbox], [type=radio], [type=search]) { box-sizing: border-box } \
      button, input:is([type=submit], [type=reset], [type=button], [type=file]) { \

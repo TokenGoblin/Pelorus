@@ -18,13 +18,14 @@ use px_net::browse::{Post, Source};
 use px_net::transport::Cancel;
 use px_paint::raster::Canvas;
 use px_ui::geom::Rect;
-use px_ui::input::CursorShape;
+use px_ui::input::{CursorShape, ResizeEdge};
 use px_ui::platform::PlatformWindow;
 use px_ui::tabs::TabId;
 use px_ui::text::sanitize;
 
 use super::frames::{Nest, Next, put_rows};
 use super::keeping::Keeper;
+use super::saying::{Sayings, Waiting};
 use super::{Goal, KEPT, KEPT_IN_ALL, Shell, Trip};
 use crate::arrive::{Arrived, beside};
 use crate::loads::Step;
@@ -49,6 +50,8 @@ pub(super) enum Errand {
     Cursor(CursorShape),
     Copy(String),
     Paste,
+    /// Whether text is typed, in a panel.
+    Ime(bool),
 }
 
 /// What the reader's last act in a page lets that page ask for, once.
@@ -160,6 +163,9 @@ pub(super) struct Doc {
     pub typing: Option<(i32, i32, i32)>,
     pub selected: (bool, Option<String>),
     pub grants: Grants,
+    /// What it says to the reader, while it waits for them.
+    pub(super) waiting: Option<Waiting>,
+    pub(super) sayings: Sayings,
     /// The reader pasted, and the clipboard has been asked.
     pub awaits_paste: bool,
     /// The first pieces of what it sends next.
@@ -713,6 +719,13 @@ impl Shell {
                     self.errands.push(Errand::Paste);
                 }
             }
+            FromPage::Asks {
+                number,
+                wants,
+                text,
+                given,
+                ..
+            } => self.says(id, wants, number, [text, given]),
             FromPage::Choose { many, accept, .. } => {
                 if std::mem::take(&mut d.grants.choose) && is_active {
                     self.choose(id, many, accept.as_str());
@@ -907,6 +920,14 @@ impl Shell {
             Cursor::Default => CursorShape::Default,
             Cursor::Text => CursorShape::Text,
             Cursor::Hand => CursorShape::Pointer,
+            Cursor::Busy => CursorShape::Busy,
+            Cursor::Cross => CursorShape::Cross,
+            Cursor::Move => CursorShape::Move,
+            Cursor::Forbidden => CursorShape::Forbidden,
+            Cursor::Across => CursorShape::Resize(ResizeEdge::East),
+            Cursor::UpDown => CursorShape::Resize(ResizeEdge::South),
+            Cursor::Falling => CursorShape::Resize(ResizeEdge::SouthEast),
+            Cursor::Rising => CursorShape::Resize(ResizeEdge::NorthEast),
         };
         if shape != self.shape {
             self.shape = shape;
@@ -929,6 +950,7 @@ impl Shell {
                 Errand::Redraw => redraw = true,
                 Errand::Cursor(shape) => window.set_cursor(shape),
                 Errand::Copy(text) => window.clipboard_write(&text),
+                Errand::Ime(on) => window.set_ime_allowed(on),
                 Errand::Paste => window.clipboard_request_read(),
             }
         }
@@ -1007,6 +1029,8 @@ impl Doc {
             typing: None,
             selected: (false, None),
             grants: Grants::default(),
+            waiting: None,
+            sayings: Sayings::default(),
             awaits_paste: false,
             sends: Sends::default(),
         }

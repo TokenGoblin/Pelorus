@@ -310,6 +310,40 @@ fn scripts_run_in_their_order() {
 }
 
 #[test]
+fn a_field_with_a_pattern_is_sent_once_it_is_written_that_way() {
+    let mut w = open(
+        &[
+            (
+                "/",
+                "",
+                "<!doctype html><style>body{margin:0;font:16px/20px 'Noto Sans'}\
+                 button,input{position:absolute;left:10px;width:200px;height:30px;\
+                 box-sizing:border-box}</style><title></title>\
+                 <form action=/sent><input name=zip pattern='[0-9]{5}(-[0-9]{4})?' \
+                 title='a ZIP code' style='top:10px'>\
+                 <button style='top:90px'>Send</button></form><script>\
+                 let [a] = document.forms[0].elements; let was = [a.validity.patternMismatch];\
+                 a.value = '8404'; was.push(a.validity.patternMismatch, a.matches(':invalid'),\
+                   a.validationMessage); document.title = was;\
+                 a.oninvalid = () => document.title = 'no'; a.value = '';</script>",
+            ),
+            ("/sent?zip=84043", "", "<title>sent</title>"),
+        ],
+        "/",
+    );
+    assert_eq!(w.title(), "false,true,true,This page asks for: a ZIP code");
+    w.click(20, 20);
+    w.write("8404");
+    w.key(Key::Enter);
+    assert_eq!(w.title(), "no");
+    w.click(180, 20);
+    w.key(Key::End);
+    w.write("3");
+    w.key(Key::Enter);
+    assert_eq!(w.title(), "sent");
+}
+
+#[test]
 fn a_page_says_in_its_own_way_what_is_wrong_in_a_form() {
     let mut w = open(
         &[

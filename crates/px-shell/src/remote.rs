@@ -20,6 +20,7 @@ use px_broker::page::{Bell, Faces, Lost, PageProcess, program};
 use px_broker::{Broker, MAX_CONTENT_PROCESSES};
 use px_ipc::page::{
     FaceId, FromPage, GenericFace, Home, Input, News, Opening, PageId, Pages, Pointer, ToPage,
+    WordText,
 };
 use px_layout::fontset;
 use px_text::sysfonts::GenericFamily;
@@ -32,6 +33,22 @@ struct Process {
     outbox: VecDeque<ToPage>,
     /// The last tick, and the last tock.
     ticks: (u32, u32),
+    /// The page that waits for the reader, and with it all of them, and the number of its
+    /// question.
+    asks: Option<(PageId, u32)>,
+}
+
+impl Process {
+    /// Let it go on. It hears nothing else until then.
+    fn answer(&mut self, answer: Option<WordText>) {
+        if let Some((page, number)) = self.asks.take() {
+            self.process.tell(&ToPage::Answers {
+                page,
+                number,
+                answer,
+            });
+        }
+    }
 }
 
 /// See the module documentation.
@@ -141,6 +158,7 @@ impl Pages for Remote {
                     pages: Vec::new(),
                     outbox: VecDeque::new(),
                     ticks: (0, 0),
+                    asks: None,
                 });
                 self.processes.len() - 1
             }
@@ -156,9 +174,21 @@ impl Pages for Remote {
         let Some(i) = self.processes.iter().position(|p| p.pages.contains(&page)) else {
             return;
         };
+        if let ToPage::Answers { number, answer, .. } = message {
+            if let Some(p) = self.processes.get_mut(i)
+                && p.asks == Some((page, number))
+            {
+                p.answer(answer);
+            }
+            return;
+        }
         if matches!(message, ToPage::Close { .. })
             && let Some(p) = self.processes.get_mut(i)
         {
+            // The others are not to wait for what nobody is asked any more.
+            if p.asks.is_some_and(|(q, _)| q == page) {
+                p.answer(None);
+            }
             p.pages.retain(|q| *q != page);
             if p.pages.is_empty() {
                 // With its last page a process goes, whatever it is doing.
@@ -219,6 +249,12 @@ impl Pages for Remote {
                         p.ticks.1 = n;
                     }
                     Ok(Some(message)) => {
+                        if let FromPage::Asks { page, number, .. } = &message {
+                            p.asks = Some((*page, *number));
+                            if !p.pages.contains(page) {
+                                p.answer(None);
+                            }
+                        }
                         // Not what it still had to say of one that has been closed.
                         if message.page().is_some_and(|q| p.pages.contains(&q)) {
                             out.push(News::Said(message));

@@ -28,6 +28,7 @@ pub mod paint;
 pub mod picker;
 pub mod places;
 pub mod platform;
+pub mod saying;
 pub mod settings;
 pub mod shape;
 pub mod shortcuts;

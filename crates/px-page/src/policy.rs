@@ -7,7 +7,7 @@
 
 use px_websec::csp::{
     CspUrl, Disposition, EvalKind, InlineType, Origin, Policy, PolicySet, PolicySource,
-    RequestKind, RequestOptions,
+    RequestKind, RequestOptions, SandboxAllow,
 };
 
 /// See the module documentation. One of these that is new forbids nothing.
@@ -82,6 +82,13 @@ impl Rules {
     #[must_use]
     pub fn runs_scripts(&self) -> bool {
         self.set.sandbox_flags().is_none_or(|f| f.allows_scripts())
+    }
+
+    /// Whether it may have the reader answer something before it goes on.
+    #[must_use]
+    pub fn asks_the_reader(&self) -> bool {
+        let flags = self.set.sandbox_flags();
+        flags.is_none_or(|f| f.allows(SandboxAllow::Modals))
     }
 
     /// Whether an address that reaches nothing (`data:`, `blob:`) may be used as this.
@@ -180,5 +187,7 @@ mod tests {
         let boxed = Rules::read("sandbox allow-forms");
         assert!(!boxed.runs_scripts());
         assert!(Rules::read("sandbox allow-scripts").runs_scripts());
+        assert!(!Rules::read("sandbox allow-scripts").asks_the_reader());
+        assert!(Rules::read("sandbox allow-modals").asks_the_reader());
     }
 }

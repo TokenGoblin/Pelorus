@@ -200,7 +200,11 @@ pub enum CursorShape {
     Default,
     Text,
     Pointer,
-    /// Over a resize grip of a frameless window.
+    Busy,
+    Cross,
+    Move,
+    Forbidden,
+    /// Over a resize grip of a frameless window, or of something in a page.
     Resize(ResizeEdge),
 }
 
@@ -286,6 +290,9 @@ pub enum AppRequest {
     /// The reader's answer to the question that is there
     /// ([`crate::Chrome::set_question`]).
     Answer(bool),
+    /// The reader's answer to what a page says
+    /// ([`crate::Chrome::set_saying`]).
+    Reply(crate::saying::Reply),
     /// The reader did this in the panel where files are picked
     /// ([`crate::Chrome::set_picker`]).
     Files(PickerAct),

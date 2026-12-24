@@ -194,6 +194,15 @@ pub struct PaintStyle {
     pub has_text_shadows: bool,
     /// `background-clip: text`: the background is seen only where the text is.
     pub background_on_text: bool,
+    /// `background-clip: content-box` for the colour: the padding, which it leaves free.
+    pub background_inset: [Au; 4],
+    /// The reader may make it larger, and sees where ([`crate::lacking::resizes`]).
+    pub resizes: bool,
+    /// `border-image` is not `none` ([`crate::image_style::border_image`]).
+    pub has_border_image: bool,
+    /// `-webkit-text-stroke`: how wide a line goes around each letter, half of it on either
+    /// side of its edge, and in what.
+    pub text_stroke: Option<(Au, Rgba)>,
 }
 
 /// What `transform`, `rotate` and `scale` do to a box besides moving it, which layout does
@@ -657,6 +666,16 @@ pub fn paint_style_of(style: &ComputedValues) -> PaintStyle {
         || crate::effects::context(style);
     PaintStyle {
         has_effects: crate::effects::any(style),
+        background_inset: match clip {
+            BackgroundClip::ContentBox => crate::image_style::padding_of(style),
+            _ => [Au(0); 4],
+        },
+        has_border_image: !matches!(
+            b.border_image_source,
+            style::values::generics::image::GenericImage::None
+        ),
+        resizes: crate::lacking::resizes(style) != (false, false),
+        text_stroke: crate::lacking::text_stroke(style).map(|(w, c)| (w, rgba(c))),
         background_on_text: crate::lacking::on_text(style),
         has_text_shadows: !style.get_inherited_text().text_shadow.0.is_empty(),
         // Rounded like a colour's alpha, and never up to opaque: a stacking
@@ -732,6 +751,70 @@ pub fn paint_style_of(style: &ComputedValues) -> PaintStyle {
     }
 }
 
+/// What the pointer is to look like over something.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pointing {
+    Default,
+    Text,
+    Hand,
+    Busy,
+    Cross,
+    Move,
+    Forbidden,
+    Across,
+    UpDown,
+    Falling,
+    Rising,
+}
+
+/// `cursor`, unless it is `auto`. A page cannot take the pointer away or draw one of its own:
+/// the reader is to see where they press.
+#[must_use]
+pub fn pointing(dom: Dom<'_>, node: NodeId) -> Option<Pointing> {
+    use style::values::specified::ui::CursorKind as K;
+    let element = crate::dom::StyleElement::new(dom.node(node)?)?;
+    let data = style::dom::TElement::borrow_data(&element)?;
+    let kind = data
+        .styles
+        .primary()
+        .get_inherited_ui()
+        .clone_cursor()
+        .keyword;
+    Some(match kind {
+        K::Auto => return None,
+        K::Pointer | K::Grab | K::Grabbing | K::ZoomIn | K::ZoomOut => Pointing::Hand,
+        K::Text | K::VerticalText => Pointing::Text,
+        K::Wait | K::Progress => Pointing::Busy,
+        K::Crosshair | K::Cell => Pointing::Cross,
+        K::Move | K::AllScroll => Pointing::Move,
+        K::NoDrop | K::NotAllowed => Pointing::Forbidden,
+        K::EResize | K::WResize | K::EwResize | K::ColResize => Pointing::Across,
+        K::NResize | K::SResize | K::NsResize | K::RowResize => Pointing::UpDown,
+        K::NwResize | K::SeResize | K::NwseResize => Pointing::Falling,
+        K::NeResize | K::SwResize | K::NeswResize => Pointing::Rising,
+        K::None | K::Default | K::ContextMenu | K::Help | K::Alias | K::Copy => Pointing::Default,
+    })
+}
+
+/// Which ways the reader may make the box of `node` larger. Only a field for text and a box
+/// that does not let what is in it stand out can be (css-ui-4).
+#[must_use]
+pub fn resizes(dom: Dom<'_>, node: NodeId) -> (bool, bool) {
+    use style::values::specified::box_::Overflow;
+    let element = dom.node(node).and_then(crate::dom::StyleElement::new);
+    let data = element.as_ref().and_then(style::dom::TElement::borrow_data);
+    let Some(data) = data else {
+        return (false, false);
+    };
+    let style = data.styles.primary();
+    let field = dom.arena().get(node).is_some_and(|n| n.is_html("textarea"));
+    if field || style.get_box().clone_overflow_x() != Overflow::Visible {
+        crate::lacking::resizes(style)
+    } else {
+        (false, false)
+    }
+}
+
 /// Whether `node` is an element that is being rendered: it has a computed style
 /// (nothing inside a `display: none` element does) and is not `display: none`.
 #[must_use]
@@ -754,6 +837,7 @@ pub fn paint_style(dom: Dom<'_>, node: NodeId) -> Option<PaintStyle> {
     let data = style::dom::TElement::borrow_data(&element)?;
     let style = data.styles.primary();
     let mut paint = paint_style_of(style);
+    paint.resizes = paint.resizes && resizes(dom, node) != (false, false);
     paint.turned_away = style.clone_backface_visibility()
         == style::computed_values::backface_visibility::T::Hidden
         && turned_away(dom, node, style);

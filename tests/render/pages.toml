@@ -461,3 +461,7 @@ source = "tests/render/pages/product-cards.html"
 [[page]]
 id = "svg-text"
 source = "tests/render/pages/svg-text.html"
+
+[[page]]
+id = "frames-and-lines"
+source = "tests/render/pages/frames-and-lines.html"

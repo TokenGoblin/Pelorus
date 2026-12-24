@@ -18,7 +18,7 @@ use px_ui::PlatformConfig;
 use px_ui::geom::{Rect, Size};
 use px_ui::input::{
     AppRequest, Button, CursorShape, Event, Key, KeyEvent, Modifiers, PointerEvent, PointerKind,
-    Preedit,
+    Preedit, ResizeEdge,
 };
 use px_ui::platform::{PlatformError, PlatformWindow};
 use px_ui::theme::Theme;
@@ -101,6 +101,17 @@ fn page(path: &str) -> (&'static str, &'static str) {
         "/focus" => (
             "focus",
             "<a href=/x>x</a><input name=q autofocus style='top:40px'>",
+        ),
+        "/grow" => (
+            "grow",
+            "<style>b{position:absolute;left:400px;width:40px;height:20px}</style>\
+             <textarea style='top:10px;height:60px'>some words</textarea>\
+             <div style='position:absolute;top:200px;left:10px;width:100px;height:50px;\
+               overflow:hidden;resize:horizontal'></div>\
+             <textarea style='top:300px;height:60px;resize:none'></textarea>\
+             <b style='top:0;cursor:pointer'></b><b style='top:30px;cursor:not-allowed'></b>\
+             <b style='top:60px;cursor:none'></b><b style='top:90px;cursor:zoom-in'></b>\
+             <a href=/x style='position:absolute;top:120px;left:400px;cursor:default'>there</a>",
         ),
         "/home" => ("home", "welcome"),
         p if p.starts_with("/got") => ("got", "thanks <a href=/home>home</a>"),
@@ -518,4 +529,45 @@ fn a_page_can_start_with_the_keyboard_in_a_field() {
     p.key(Key::Char('l'), "c");
     p.write("site");
     assert_eq!(p.title(), "other");
+}
+
+/// The pointer looks as the page says, but it is always there (ADR 055), and a field is made
+/// larger by its corner.
+#[test]
+fn the_pointer_says_what_is_under_it_and_a_field_grows_by_its_corner() {
+    let mut p = open("/grow");
+    let at = |p: &mut Window, x, y| {
+        p.pointer(x, y, PointerKind::Move);
+        p.s.frame().unwrap();
+        p.w.cursor.unwrap()
+    };
+    for (y, want) in [
+        (5, CursorShape::Pointer),
+        (35, CursorShape::Forbidden),
+        (65, CursorShape::Default),
+        (95, CursorShape::Pointer),
+        (128, CursorShape::Default),
+    ] {
+        assert_eq!(at(&mut p, 410, y), want, "{y}");
+    }
+    let both = CursorShape::Resize(ResizeEdge::SouthEast);
+    assert_eq!(at(&mut p, 100, 30), CursorShape::Text);
+    assert_eq!(at(&mut p, 205, 65), both);
+    p.pointer(205, 65, PointerKind::Down(Button::Primary));
+    assert_eq!(at(&mut p, 255, 95), both);
+    p.pointer(255, 95, PointerKind::Up(Button::Primary));
+    // It is 250 by 90 now, and its corner is there.
+    assert_eq!(at(&mut p, 205, 65), CursorShape::Text);
+    assert_eq!(at(&mut p, 257, 97), both);
+    assert_ne!(at(&mut p, 265, 97), both);
+    // Wider and no higher.
+    let across = CursorShape::Resize(ResizeEdge::East);
+    assert_eq!(at(&mut p, 105, 245), across);
+    p.pointer(105, 245, PointerKind::Down(Button::Primary));
+    at(&mut p, 155, 295);
+    p.pointer(155, 295, PointerKind::Up(Button::Primary));
+    assert_eq!(at(&mut p, 155, 245), across);
+    assert_eq!(at(&mut p, 155, 290), CursorShape::Default);
+    // Not one that the page says is as large as it is.
+    assert_ne!(at(&mut p, 205, 355), both);
 }

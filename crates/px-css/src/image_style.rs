@@ -106,6 +106,10 @@ pub struct BgLayer {
     pub nearest: bool,
     /// `background-attachment: fixed`: it stays where it is in the window.
     pub fixed: bool,
+    /// `background-blend-mode`: how it goes with what is under it in the box.
+    pub blend: crate::effects::Blend,
+    /// The padding of the box, for what goes by its content.
+    pub padding: [Au; 4],
 }
 
 impl BgLayer {
@@ -192,6 +196,7 @@ fn layers(style: &ComputedValues, images: &Images, lists: &Lists<'_>) -> Vec<(us
         list.get(i % list.len().max(1))
     }
     let mut out = Vec::new();
+    let padding = padding_of(style);
     for (i, image) in images.iter().enumerate() {
         let image = match image {
             GenericImage::Url(u) => BgImage::Url(url_of(u)),
@@ -227,6 +232,8 @@ fn layers(style: &ComputedValues, images: &Images, lists: &Lists<'_>) -> Vec<(us
             clip: at(&lists.clips, i).copied().unwrap_or(RefBox::Border),
             nearest: nearest_of(style),
             fixed: false,
+            blend: crate::effects::Blend::Normal,
+            padding,
         };
         out.push((i, layer));
     }
@@ -270,9 +277,15 @@ pub fn background_layers_of(style: &ComputedValues) -> Vec<BgLayer> {
         let all = &bg.background_attachment.0;
         all.get(i % all.len().max(1)) == Some(&A::Fixed)
     };
+    let blends = &bg.background_blend_mode.0;
+    let blend = |i: usize| {
+        let own = blends.get(i % blends.len().max(1));
+        own.map_or(crate::effects::Blend::Normal, crate::effects::blend_behind)
+    };
     all.into_iter()
         .map(|(i, l)| BgLayer {
             fixed: fixed(i),
+            blend: blend(i),
             ..l
         })
         .collect()
@@ -315,22 +328,131 @@ pub fn replaced_style_of(style: &ComputedValues) -> ReplacedStyle {
         Fit::ScaleDown => ObjectFit::ScaleDown,
     };
     let op = pos.clone_object_position();
-    let p = style.get_padding();
-    let abs = |lp: &style::values::computed::NonNegativeLengthPercentage| {
-        Au(lp.0.resolve(Length::new(0.0)).to_i32_au().max(0))
-    };
     ReplacedStyle {
         fit,
         pos_x: len_pct(&op.horizontal),
         pos_y: len_pct(&op.vertical),
-        padding: [
-            abs(&p.padding_top),
-            abs(&p.padding_right),
-            abs(&p.padding_bottom),
-            abs(&p.padding_left),
-        ],
+        padding: padding_of(style),
         nearest: nearest_of(style),
     }
+}
+
+/// The padding, of which a percentage is nothing.
+pub(crate) fn padding_of(style: &ComputedValues) -> [Au; 4] {
+    let p = style.get_padding();
+    let abs = |lp: &style::values::computed::NonNegativeLengthPercentage| {
+        Au(lp.0.resolve(Length::new(0.0)).to_i32_au().max(0))
+    };
+    [
+        abs(&p.padding_top),
+        abs(&p.padding_right),
+        abs(&p.padding_bottom),
+        abs(&p.padding_left),
+    ]
+}
+
+/// How far something goes along a side of `border-image`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Side {
+    /// So many pixels of the picture, or times the width of the border, in 1/65536.
+    Times(i32),
+    Length(LenPct),
+    /// As far as the part of the picture goes that is there.
+    Auto,
+}
+
+/// How a part of `border-image` fills its side.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Fill {
+    Stretch,
+    Repeat(Repeat),
+}
+
+/// `border-image`: a picture in nine parts, for the corners, the sides and the middle.
+/// Sides are top, right, bottom and left.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BorderImage {
+    pub image: BgImage,
+    pub slice: [Side; 4],
+    /// The middle is drawn too.
+    pub middle: bool,
+    pub width: [Side; 4],
+    pub outset: [Side; 4],
+    /// Along the top and the bottom, and along the other two.
+    pub fill: [Fill; 2],
+    pub nearest: bool,
+}
+
+/// `border-image` of `node`, if it has one.
+#[must_use]
+pub fn border_image(dom: Dom<'_>, node: NodeId) -> Option<BorderImage> {
+    let element = crate::dom::StyleElement::new(dom.node(node)?)?;
+    let data = style::dom::TElement::borrow_data(&element)?;
+    border_image_of(data.styles.primary())
+}
+
+/// The address of the picture that `border-image` names.
+#[must_use]
+pub fn border_image_url(dom: Dom<'_>, node: NodeId) -> Option<String> {
+    match border_image(dom, node)?.image {
+        BgImage::Url(u) => Some(u),
+        BgImage::Gradient(_) => None,
+    }
+}
+
+fn border_image_of(style: &ComputedValues) -> Option<BorderImage> {
+    use style::values::computed::NumberOrPercentage;
+    use style::values::computed::border::BorderImageSideWidth as Wide;
+    use style::values::generics::image::GenericImage;
+    use style::values::generics::length::GenericLengthOrNumber as LengthOrNumber;
+    use style::values::specified::border::BorderImageRepeatKeyword as K;
+    let b = style.get_border();
+    let image = match &b.border_image_source {
+        GenericImage::Url(u) => BgImage::Url(url_of(u)),
+        GenericImage::Gradient(g) => BgImage::Gradient(crate::gradient::gradient_of(style, g)?),
+        _ => return None,
+    };
+    let times = |n: f32| Side::Times((n.clamp(0.0, 30_000.0) * 65536.0) as i32);
+    let slice = |s: &style::values::computed::NonNegativeNumberOrPercentage| match s.0 {
+        NumberOrPercentage::Number(n) => times(n),
+        NumberOrPercentage::Percentage(p) => Side::Length(LenPct {
+            abs: Au(0),
+            pct: (p.0.clamp(0.0, 1.0) * 1_048_576.0) as i32,
+        }),
+    };
+    let width = |s: &Wide| match s {
+        Wide::Number(n) => times(n.0),
+        Wide::LengthPercentage(l) => Side::Length(len_pct(&l.0)),
+        Wide::Auto => Side::Auto,
+    };
+    let outset = |s: &style::values::computed::NonNegativeLengthOrNumber| match s {
+        LengthOrNumber::Number(n) => times(n.0),
+        LengthOrNumber::Length(l) => Side::Length(LenPct {
+            abs: Au(l.0.to_i32_au()),
+            pct: 0,
+        }),
+    };
+    let fill = |k: K| match k {
+        K::Stretch => Fill::Stretch,
+        K::Repeat => Fill::Repeat(Repeat::Repeat),
+        K::Round => Fill::Repeat(Repeat::Round),
+        K::Space => Fill::Repeat(Repeat::Space),
+    };
+    let s = &b.border_image_slice.offsets;
+    let (w, o, r) = (
+        &b.border_image_width,
+        &b.border_image_outset,
+        &b.border_image_repeat,
+    );
+    Some(BorderImage {
+        image,
+        slice: [slice(&s.0), slice(&s.1), slice(&s.2), slice(&s.3)],
+        middle: b.border_image_slice.fill,
+        width: [width(&w.0), width(&w.1), width(&w.2), width(&w.3)],
+        outset: [outset(&o.0), outset(&o.1), outset(&o.2), outset(&o.3)],
+        fill: [fill(r.0), fill(r.1)],
+        nearest: nearest_of(style),
+    })
 }
 
 /// The background image layers of `node`, if it is a styled element.

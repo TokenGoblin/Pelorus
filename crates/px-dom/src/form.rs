@@ -13,9 +13,8 @@
 //!
 //! # What it does not do
 //!
-//! `pattern` is not checked: it is a script regular expression, and scripts do not run
-//! here. A field that has one is sent as typed and the site checks it, as sites must
-//! anyway. `dirname`, form-associated custom elements and `<object>` send nothing.
+//! A `pattern` is a script regular expression, which nothing here can read: whoever can
+//! says so with [`Forms::check_patterns`]. `dirname`, form-associated custom elements and `<object>` send nothing.
 //! Everything is sent as UTF-8, also on a page in another encoding.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -47,6 +46,16 @@ pub enum TextKind {
     Time,
     DateTime,
     Color,
+}
+
+impl TextKind {
+    /// Whether a `pattern` is looked at.
+    fn takes_pattern(self) -> bool {
+        matches!(
+            self,
+            Self::Text | Self::Search | Self::Tel | Self::Url | Self::Email | Self::Password
+        )
+    }
 }
 
 /// What a control is.
@@ -173,6 +182,8 @@ pub struct Control {
     pub size: u32,
     pub autofocus: bool,
     pub max_length: Option<usize>,
+    /// What the text has to look like, and what the page says of that.
+    pub pattern: Option<(String, String)>,
     min_length: Option<usize>,
     /// `min`, `max` and `step` as numbers, for the kinds that count.
     pub min: Option<f64>,
@@ -538,6 +549,20 @@ pub struct Forms {
     own: Vec<crate::own::Part>,
     /// The sections of the document a reader can fold.
     pub folds: Folds,
+    fits: Asked,
+}
+
+/// Whether all of a text (the second) is as a `pattern` says.
+pub type Fits = fn(&str, &str) -> bool;
+
+/// Who is asked about a `pattern`. Two documents are the same whoever that is.
+#[derive(Clone, Copy, Debug, Default)]
+struct Asked(Option<Fits>);
+
+impl PartialEq for Asked {
+    fn eq(&self, _: &Asked) -> bool {
+        true
+    }
 }
 
 fn attr<'a>(node: &'a Node, local: &str) -> Option<&'a str> {
@@ -863,6 +888,11 @@ impl Forms {
         let mut flat = arena.clone();
         flat.flatten();
         Forms::read_flat(&flat, arena, owners)
+    }
+
+    /// Check the `pattern` of fields with this.
+    pub fn check_patterns(&mut self, fits: Fits) {
+        self.fits = Asked(Some(fits));
     }
 
     /// [`Self::read`], where the flat tree of the document is there already. What a control
@@ -1416,7 +1446,9 @@ impl Forms {
             return Some((Flaw::Short, says));
         }
         let is = |flaw: Flaw, says: String| Some((flaw, says));
-        match c.kind {
+        let fits = |(p, _): &&(String, String)| self.fits.0.is_none_or(|f| f(p, &c.value));
+        let odd = c.pattern.as_ref().filter(|p| !fits(p));
+        let own = match c.kind {
             Kind::Text(TextKind::Email) if !is_email(c.value.trim()) => {
                 let says = "This is not an email address, such as name@example.com.";
                 is(Flaw::Kind, says.to_string())
@@ -1444,7 +1476,14 @@ impl Forms {
                 is(Flaw::Unread, format!("Write this as {}.", hint(k)))
             }
             _ => None,
-        }
+        };
+        own.or_else(|| {
+            let says = match odd?.1.trim() {
+                "" => "This is not written the way this page asks for.".to_string(),
+                title => format!("This page asks for: {title}"),
+            };
+            Some((Flaw::Pattern, says))
+        })
     }
 
     /// What is wrong with a control as script sees it: everything, and what to say of it
@@ -1739,6 +1778,9 @@ fn new_control(
         min_length: count(node, "minlength")
             .filter(|_| kind.is_text())
             .map(|n| n as usize),
+        pattern: attr(node, "pattern")
+            .filter(|_| matches!(kind, Kind::Text(k) if k.takes_pattern()))
+            .map(|p| (p.to_string(), own("title").unwrap_or_default())),
         min: num("min"),
         max: num("max"),
         step,

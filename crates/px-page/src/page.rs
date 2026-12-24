@@ -83,7 +83,8 @@ impl Document {
             let all = arena.descendants(arena.document());
             all.filter(|n| !live.contains(*n)).collect()
         };
-        let forms = Forms::read_flat(&arena, &live, &self.owners);
+        let mut forms = Forms::read_flat(&arena, &live, &self.owners);
+        forms.check_patterns(px_script::pattern::fits);
         Copied {
             arena,
             flat,
@@ -958,7 +959,8 @@ fn background_urls(arena: &px_dom::Arena, root: &StyleRoot) -> Vec<String> {
         for id in arena.descendants(arena.document()) {
             let layers = px_css::image_style::background_layers(dom, id);
             let of = layers.iter().filter_map(|l| l.url().map(str::to_string));
-            for url in of.chain(px_css::effects::mask_urls(dom, id)) {
+            let around = px_css::image_style::border_image_url(dom, id);
+            for url in of.chain(px_css::effects::mask_urls(dom, id)).chain(around) {
                 if seen.insert(url.clone()) {
                     out.push(url);
                 }
@@ -1428,6 +1430,48 @@ impl Laid {
     #[must_use]
     pub fn link_at(&self, point: (i32, i32), at: &Positions, view: (i32, i32)) -> Option<&Link> {
         self.link(self.node_at(point, at, view)?)
+    }
+
+    /// What the page says the pointer is to look like at a point, if it says it.
+    pub(crate) fn pointing_at(
+        &self,
+        point: (i32, i32),
+        at: &Positions,
+        view: (i32, i32),
+    ) -> Option<px_css::paint::Pointing> {
+        let hit = self
+            .drawn()
+            .scene
+            .hit(point, at, view_size(view.0, view.1))?
+            .node;
+        let up = |n: &px_dom::NodeId| self.kept.arena.get(*n)?.parent();
+        let element = std::iter::successors(Some(hit), up).find(|n| {
+            self.kept
+                .arena
+                .get(*n)
+                .is_some_and(px_dom::Node::is_element)
+        })?;
+        px_css::view::with_dom(&self.kept.arena, &self.kept.root, |dom| {
+            px_css::paint::pointing(dom, element)
+        })?
+    }
+
+    /// The boxes around a point that the reader may make larger, and which ways, the inner
+    /// ones first.
+    pub(crate) fn growing_at(
+        &self,
+        point: (i32, i32),
+        at: &Positions,
+        view: (i32, i32),
+    ) -> Vec<(px_dom::NodeId, (bool, bool))> {
+        let hit = self.drawn().scene.hit(point, at, view_size(view.0, view.1));
+        let up = |n: &px_dom::NodeId| self.kept.arena.get(*n)?.parent();
+        let around = std::iter::successors(hit.map(|h| h.node), up);
+        px_css::view::with_dom(&self.kept.arena, &self.kept.root, |dom| {
+            let ways = around.map(|n| (n, px_css::paint::resizes(dom, n)));
+            ways.filter(|(_, w)| *w != (false, false)).collect()
+        })
+        .unwrap_or_default()
     }
 
     /// The element or text the reader sees at a point.

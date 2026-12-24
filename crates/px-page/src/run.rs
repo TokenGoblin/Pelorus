@@ -12,10 +12,11 @@ use px_css::script::Declarations;
 use px_css::scripted::{Keyframe, Scripted};
 use px_dom::form::{Flaw, Kind, Sent};
 use px_dom::{Node, NodeId};
+use px_ipc::page::PageId;
 use px_layout::geom::{LogicalSize, px};
 use px_script::{
     Boxed, Heartbeat, Held, Holds, Host, HostOptions, Limits, Outside, PageOptions, Sight, Stand,
-    Within,
+    Wants, Within,
 };
 use px_websec::csp::RequestKind;
 use px_websec::names::{LANGUAGE, USER_AGENT};
@@ -33,6 +34,19 @@ type Lent = Rc<RefCell<Option<Live>>>;
 /// See [`crate::Host::draw_from`].
 pub type Entropy = fn(&mut [u8]) -> bool;
 
+/// Says something to the reader for a page and waits for what comes of it. Whoever holds the
+/// pages has one, if there is a window that can be asked meanwhile.
+pub type Asker = Arc<dyn Fn(PageId, Question) -> Option<String> + Send + Sync>;
+
+/// What a page says to the reader.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Question {
+    pub wants: Wants,
+    pub text: String,
+    /// The answer that is there already.
+    pub given: String,
+}
+
 /// What the process gives every page of it.
 #[derive(Clone, Default)]
 pub(crate) struct Means {
@@ -43,6 +57,8 @@ pub(crate) struct Means {
     /// Fills bytes with what nobody can guess. Without it a page that asks for that is told
     /// that there is none.
     pub entropy: Option<Entropy>,
+    /// Asks the reader, for this page.
+    pub asker: Option<(PageId, Asker)>,
     /// Watched by whoever ends a script that does not.
     pub heartbeat: Arc<Heartbeat>,
     /// Shows a page further down than it says it is while it is busy.
@@ -85,7 +101,7 @@ impl Scripts {
         let lent = Lent::default();
         let opened = host.open(PageOptions {
             arena: Rc::clone(&doc.arena),
-            outside: Box::new(Around(Rc::clone(&lent), means.entropy)),
+            outside: Box::new(Around(Rc::clone(&lent), means.clone())),
             address: place.address.to_owned(),
             origin: place.origin.cloned(),
             base: place.base.cloned(),
@@ -125,7 +141,7 @@ impl Scripts {
 }
 
 /// The page, as its scripts reach it.
-pub(crate) struct Around(Lent, Option<Entropy>);
+pub(crate) struct Around(Lent, Means);
 
 impl Around {
     /// `otherwise` when the page is not lent, which it always is while a script runs.
@@ -165,7 +181,7 @@ impl Live {
     }
 
     /// The value a script gets for a property: computed, or used where CSSOM says so.
-    fn property(&mut self, node: NodeId, name: &str) -> String {
+    pub(crate) fn property(&mut self, node: NodeId, name: &str) -> String {
         self.lay_out();
         let Some(laid) = &self.laid else {
             return String::new();
@@ -642,7 +658,22 @@ impl Outside for Around {
     }
 
     fn random(&mut self, bytes: &mut [u8]) -> bool {
-        self.1.is_some_and(|fill| fill(bytes))
+        self.1.entropy.is_some_and(|fill| fill(bytes))
+    }
+
+    fn ask_reader(&mut self, wants: Wants, text: &str, given: &str) -> Option<String> {
+        let (page, ask) = self.1.asker.as_ref()?;
+        if !self.page(false, |p| p.res.rules.asks_the_reader()) {
+            return None;
+        }
+        let line = |t: &str| t.replace("\r\n", "\n").replace('\r', "\n");
+        let question = Question {
+            wants,
+            text: line(text),
+            given: line(given),
+        };
+        let _waits = self.1.heartbeat.rest();
+        ask(*page, question)
     }
 
     fn worker_at(&mut self, address: &str) -> Option<String> {

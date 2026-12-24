@@ -11,7 +11,7 @@ use px_script::Heartbeat;
 use px_ui::input::PrimaryModifier;
 
 use crate::ahead::Ahead;
-use crate::run::{Entropy, Means};
+use crate::run::{Asker, Entropy, Means};
 use crate::view::View;
 
 /// The window said something that makes no sense, so there is no telling what it thinks
@@ -28,6 +28,7 @@ pub struct Host {
     begun: Option<(u64, i64, Instant)>,
     heartbeat: Arc<Heartbeat>,
     entropy: Option<Entropy>,
+    asker: Option<Asker>,
     ahead: Ahead,
     /// Whether the window is in another process, and what the reader does comes from there.
     apart: bool,
@@ -65,6 +66,11 @@ impl Host {
         self.entropy = Some(entropy);
     }
 
+    /// Have pages that say something to the reader and wait do so with this.
+    pub fn ask_with(&mut self, asker: Asker) {
+        self.asker = Some(asker);
+    }
+
     /// Pages that `ahead` shows further down while they are busy.
     #[must_use]
     pub fn with(ahead: Ahead) -> Host {
@@ -76,10 +82,11 @@ impl Host {
     }
 
     /// What a new page gets.
-    fn means(&mut self) -> Means {
+    fn means(&mut self, page: PageId) -> Means {
         let mut means = Means {
             heartbeat: Arc::clone(&self.heartbeat),
             entropy: self.entropy,
+            asker: self.asker.clone().map(|a| (page, a)),
             ahead: self.ahead.clone(),
             ..Means::default()
         };
@@ -119,7 +126,7 @@ impl Host {
         let primary = self.primary.ok_or(Broken)?;
         if let ToPage::Open { page, opening } = message {
             self.ahead.open(page);
-            let means = self.means();
+            let means = self.means(page);
             let view = View::new(page, opening, primary, means);
             return match self.pages.insert(page, view) {
                 None => Ok(()),
@@ -144,6 +151,8 @@ impl Host {
             | ToPage::Open { .. }
             | ToPage::Face(_)
             | ToPage::FaceBytes { .. } => return Err(Broken),
+            // For whoever asked, who does not wait any more.
+            ToPage::Answers { .. } => {}
             ToPage::Body { page, bytes, last } => {
                 on(page, &mut |v| v.body(bytes.as_slice(), last));
             }

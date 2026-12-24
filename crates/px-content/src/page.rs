@@ -10,10 +10,10 @@ use std::io::{BufReader, Empty, Read, Write};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use px_ipc::page::{FaceId, FromPage, ToPage};
+use px_ipc::page::{FaceId, FromPage, PageId, ToPage, Wants, WordText};
 use px_ipc::{Channel, IpcError};
 use px_layout::fontset::{self, FaceStyle, GenericFace};
-use px_page::{Ahead, Host};
+use px_page::{Ahead, Asker, Host, Question};
 use px_text::FontId;
 use px_text::sysfonts::GenericFamily;
 
@@ -36,6 +36,7 @@ where
 {
     let (to_host, inbox) = channel();
     let (to_fonts, answers) = channel();
+    let (to_script, answered) = channel();
     let ahead = Ahead::default();
     let (wheel, turned) = channel();
     let heard = ahead.clone();
@@ -49,9 +50,12 @@ where
             }
             let to = match &message {
                 Ok(ToPage::Face(_) | ToPage::FaceBytes { .. }) => &to_fonts,
+                Ok(ToPage::Answers { .. }) => &to_script,
                 _ => &to_host,
             };
-            if to.send(message).is_err() || finished {
+            // Nobody has to be waiting for an answer.
+            let gone = to.send(message).is_err() && !std::ptr::eq(to, &to_script);
+            if gone || finished {
                 return;
             }
         }
@@ -65,7 +69,11 @@ where
         .name("ahead".into())
         .spawn(move || look_ahead(&turned, &seen, &shown))
         .map_err(IpcError::Io)?;
-    let pages = move || hold(&inbox, &out, ahead, Fonts::new(Arc::clone(&out), answers));
+    let asker = asker(Arc::clone(&out), answered);
+    let pages = move || {
+        let fonts = Fonts::new(Arc::clone(&out), answers);
+        hold(&inbox, &out, ahead, fonts, asker)
+    };
     // Scripts may go deeper than the stack a program begins with.
     std::thread::Builder::new()
         .name("pages".into())
@@ -75,6 +83,40 @@ where
         .join()
         // A panic ends the process, as it would have in `main`.
         .unwrap_or_else(|_| std::process::abort())
+}
+
+/// Says what a page has for the reader and waits. The window answers for each question of a
+/// page it knows, and for one of a page that it does not know any more.
+fn asker<W: Write + Send + 'static>(
+    out: Out<W>,
+    answered: Receiver<Result<ToPage, IpcError>>,
+) -> Asker {
+    let waits = Mutex::new((0u32, answered));
+    Arc::new(move |page: PageId, q: Question| {
+        let mut waits = waits.lock().ok()?;
+        let (last, answered) = &mut *waits;
+        *last = last.wrapping_add(1);
+        let asks = FromPage::Asks {
+            page,
+            number: *last,
+            wants: match q.wants {
+                px_script::Wants::Nothing => Wants::Nothing,
+                px_script::Wants::Word => Wants::Word,
+                px_script::Wants::Text => Wants::Text,
+            },
+            text: WordText::truncated(q.text),
+            given: WordText::truncated(q.given),
+        };
+        say(&out, &asks).ok()?;
+        loop {
+            // With the window gone there is no answer, and nothing left to wait for.
+            if let Ok(ToPage::Answers { number, answer, .. }) = answered.recv().ok()?
+                && number == *last
+            {
+                return answer.map(WordText::into_string);
+            }
+        }
+    })
 }
 
 /// Show pages that are busy where the reader scrolls them to.
@@ -96,9 +138,11 @@ fn hold<W: Write + Send + 'static>(
     out: &Out<W>,
     ahead: Ahead,
     fonts: Fonts<W>,
+    asker: Asker,
 ) -> Result<(), IpcError> {
     let mut host = Host::with(ahead.clone());
     host.draw_from(|bytes| getrandom::fill(bytes).is_ok());
+    host.ask_with(asker);
     // A script that does not end takes this process with it, and the window says so.
     crate::watchdog::spawn(host.heartbeat(), crate::watchdog::default_limit())
         .map_err(IpcError::Io)?;

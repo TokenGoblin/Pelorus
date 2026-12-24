@@ -1520,8 +1520,6 @@ follows.
     track.
   - ~~Text selection highlight rects do not exist.~~ Done 2026-12-22: a squircle
     for each stretch of a line, see-through.
-  - `border-style` other than solid and `border-image` do not paint.
-    ~~`box-shadow`, `background-image`~~ do, from the same `RoundedRect`.
   - `layout.unimplemented` is switched on to get `corner-shape` out of stylo;
     it also enables `zoom` (applies correctly, pinned by a test), `contain`,
     counters, `user-select`, `mask-*` parse. None other changes a used value
@@ -1615,11 +1613,10 @@ sites showed, none of it fixed here:
   `loading=lazy`, `decoding`, `crossorigin`, `referrerpolicy` and `image-set()` are
   not honoured; `<img>` with `usemap` and `<input type=image>` are not images.
 - There is no image cache across loads.
-- **Background images.** `background-origin: content-box` and
-  `background-clip: content-box` are treated as the padding box (padding is not in
-  `PaintStyle`); a layer that
-  expands to more than 20,000 tiles paints nothing; `background-attachment:
-  fixed` scrolls like `scroll`; the canvas background image is placed against the
+- **Background images.** `content-box` does not know a padding that is a percentage; a
+  layer that expands to more than 20,000 tiles paints nothing; `background-attachment:
+  fixed` scrolls like `scroll` but for the canvas; a layer with a `background-blend-mode`
+  blends with whatever is under the box where the box has nothing there; the canvas background image is placed against the
   whole canvas, not the root element's box.
 - **Replaced sizing** is the simplified min/max form of CSS 2.1 10.4 (see
   `px_layout::replaced`); `aspect-ratio`, percentage heights against a definite
@@ -1745,7 +1742,8 @@ translate-only `transform`, `z-index` on flex/grid items. Still open:
 ## Borders and `text-overflow` (px-paint, px-layout)
 
 - Collapsed table borders are still filled rectangles, one per edge, whatever their style:
-  `border-collapse: collapse` with `dashed` draws a solid line. `border-image` is not drawn.
+  `border-collapse: collapse` with `dashed` draws a solid line, and so does `column-rule`.
+- `border-image`: an SVG is drawn in its own size and then enlarged.
 - `text-underline-position` is not read, and a line goes through the letters it meets
   (`text-decoration-skip-ink`).
 - `text-overflow` marks only the end edge of left-to-right lines. An overflowing
@@ -1767,7 +1765,9 @@ translate-only `transform`, `z-index` on flex/grid items. Still open:
 - `:hover` and `:active` lay the whole page out again when a rule may ask about what the
   pointer came to or left (`StyleEngine::minds`), however little changes. The pointer on a
   label is not on its control, and what is pressed with a key is not `:active`. `:target`
-  never matches. The pointer looks the way `cursor` says only over links and text.
+  never matches. A page's own pointers (`cursor: url(...)`) are not drawn and `cursor: none`
+  is an arrow, so that the reader always sees where they press (ADR 055); `grab` and
+  `zoom-in` are the hand.
 - What moves (`px_css::motion`) is styled and laid out as a whole page for every picture of
   it, even an `opacity` alone; a page that takes long to lay out has fewer pictures and
   never waits for them. Scroll-driven animations and `@starting-style` are not there. A hidden page's clock goes on. The reader's wish for
@@ -1942,7 +1942,7 @@ that sites miss most first:
   for the size of the tracks two further out. A gutter that is a share of the height is
   nothing. Nothing in a grid goes by its baseline, here or elsewhere.
 - Columns (px-layout `multicol`): a box with a border, a background or room around what is in
-  it is never cut, `column-rule` is not drawn, `column-fill` and `orphans`/`widows` are not
+  it is never cut, `column-fill` and `orphans`/`widows` are not
   read, and `column-span: all` only counts for a child of the box with the columns.
 
 ## Turned boxes (px-layout `turn`, px-paint `turned`)
@@ -2011,8 +2011,8 @@ ones that sites miss most first:
   name or a value becomes U+FFFD.
 - **`Intl` is in English only** (ADR 066), has no `Segmenter` and no `DurationFormat`, and
   a page's clock is UTC. For the owner: a switch for the time zone, and more languages.
-- Form validity (`px_script::dom::validity`): `pattern` is not looked at, and a control
-  that is not in the page is only asked whether it is empty.
+- Form validity (`px_script::dom::validity`): a control that is not in the page is only asked
+  whether it is empty, and `pattern` is not looked at for each address of a `multiple` field.
 - `performance` says nothing of what was fetched, nor when anything was drawn. A
   `FontFace` that script makes says it has loaded before it is here.
 - **Answers that go on** (ADR 073) are those that say so by their type or by `no-store`,
@@ -2021,7 +2021,7 @@ ones that sites miss most first:
   address from `URL.createObjectURL` cannot be opened in a tab or a frame when it is of a
   page; `keepalive`, and what `sendBeacon` says, ends with its page.
 - A paste is told to the page with its text (`DataTransfer`); a copy and a cut are not, so
-  what the reader copies is what is selected. `<input type=file>` has no files yet.
+  what the reader copies is what is selected.
 - **A page cannot put text on the clipboard** (`navigator.clipboard`, `execCommand('copy')`),
   so a "copy the code" button says that it failed. A press could allow it once, as Ctrl+C
   does (`Grants::copy`), but a page may then swap what the reader meant to copy: it needs a
@@ -2045,8 +2045,10 @@ ones that sites miss most first:
   are done to all of it. A page with `:has()` in its rules, with shadow trees or with container
   queries is styled from nothing. The scene is always made from nothing.
 - **There is no switch for scripts,** for one site or for all.
-- `getSelection`, `setTimeout` with text, and `beforeinput` do nothing or are not there. `alert`,
-  `confirm` and `prompt` show nothing.
+- `getSelection`, `setTimeout` with text, and `beforeinput` do nothing or are not there.
+- While a page waits for the reader (`alert`, ADR 083) its other tabs of the same process wait
+  too, as the standard has it. A page that is left is not asked whether it minds
+  (`beforeunload`).
 - `MutationObserver` is not told of what the parser adds, and has no transient observers.
 - A cookie that another tab, or the answer to another request, sets is seen by a page's
   scripts only once something of the page's own is answered.

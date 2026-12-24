@@ -55,9 +55,8 @@
 //!   `html` (CSS Backgrounds 3 section 2.11.2). The element whose background
 //!   propagated paints none of its own.
 //! - `background-color`: one `FillRect` for the box named by `background-clip`
-//!   (border box by default; padding box). `content-box` is painted as
-//!   padding-box, because padding is not carried in [`px_css::paint::PaintStyle`]
-//!   yet. Nothing for a fully transparent colour. Alpha is passed through.
+//!   (border box by default). Of a padding that is a percentage `content-box` knows
+//!   nothing. Nothing for a fully transparent colour. Alpha is passed through.
 //! - `background-image`: `url()` and gradient layers, see [`crate::imgpaint`].
 //! - `box-shadow`: an outer shadow under the box's background, an inset one over
 //!   its background and under its border, the first listed on top.
@@ -105,6 +104,8 @@ use px_layout::scroll::SpaceId;
 use px_layout::turn::Turn;
 
 mod effects;
+mod frame;
+mod stroke;
 
 use crate::control::Slot;
 use crate::display_list::{
@@ -683,8 +684,24 @@ fn emit_ops(
                         layers.clear();
                     }
                     layers.extend(inset.items);
+                    let around = fragment
+                        .node
+                        .filter(|_| style.has_border_image)
+                        .and_then(|n| px_css::image_style::border_image(styles.dom, n))
+                        .and_then(|b| {
+                            frame::items(list, rect, border_widths(&style), &b, styles.images)
+                        });
+                    if around.is_some() {
+                        for b in &mut style.borders {
+                            b.style = LineStyle::None;
+                        }
+                    }
                     paint_box(list, rect, &style, skip_bg, (left, right), &layers);
+                    list.items.extend(around.unwrap_or_default());
                     list.items.extend(content);
+                    if style.resizes && fragment.kind == FragmentKind::Block {
+                        crate::control::grip(list, padding_box(rect, &style));
+                    }
                     if fragment.kind == FragmentKind::Block
                         && let Some(slot) = control_slot(tree, id, rect, &style, styles)
                     {
@@ -1203,13 +1220,14 @@ fn paint_box(
     let shape = border_shape(rect, style, (left, right));
     if !skip_background && style.background[3] > 0 {
         let border_box = matches!(style.background_clip, BackgroundClip::BorderBox);
-        // Content-box is painted as padding-box; see the module docs.
         match shape {
             Some(shape) => list.push(Item::FillRoundedRect {
                 shape: if border_box {
                     shape
                 } else {
-                    shape.inset(border_widths(style))
+                    shape
+                        .inset(border_widths(style))
+                        .inset(style.background_inset)
                 },
                 color: color(style.background),
             }),
@@ -1217,7 +1235,14 @@ fn paint_box(
                 rect: if border_box {
                     rect
                 } else {
-                    padding_box(rect, style)
+                    let [top, right, bottom, left] = style.background_inset;
+                    let r = padding_box(rect, style);
+                    Rect {
+                        x: r.x + left,
+                        y: r.y + top,
+                        width: (r.width - left - right).max(Au(0)),
+                        height: (r.height - top - bottom).max(Au(0)),
+                    }
                 },
                 color: color(style.background),
             }),
@@ -1473,13 +1498,17 @@ fn emit_line(
                 if inside { [0, 0, 0, 255] } else { [0; 4] }
             }
         };
+        let stroke = match (ink, run.node) {
+            (Ink::Own, Some(n)) => styles.get(n).and_then(|s| s.text_stroke),
+            _ => None,
+        };
         let shadows = match (ink, run.node) {
             (Ink::Own, Some(n)) if styles.get(n).is_some_and(|s| s.has_text_shadows) => {
                 px_css::effects::text_shadows(styles.dom, n)
             }
             _ => Vec::new(),
         };
-        if !visible || (rgba[3] == 0 && shadows.is_empty()) {
+        if !visible || (rgba[3] == 0 && shadows.is_empty() && stroke.is_none()) {
             continue;
         }
         let origin_x = add(fragment.inline_offset, run.inline_offset);
@@ -1531,6 +1560,9 @@ fn emit_line(
         line(list, run.deco.over, run.deco.over_top);
         // A run beyond the list's bounds is dropped, not truncated.
         let _ = list.push_glyph_run(FontId(run.font.0), run.font_size, color(rgba), &glyphs);
+        if let Some((wide, c)) = stroke {
+            stroke::around(list, run.font, run.font_size, &glyphs, wide, fade(c, alpha));
+        }
         line(list, run.deco.through, run.deco.through_top);
     }
 }

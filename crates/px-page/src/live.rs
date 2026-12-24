@@ -254,7 +254,8 @@ impl Live {
         if (self.unread || self.filling.is_none())
             && let Some(doc) = &self.doc
         {
-            let forms = Forms::read(&doc.arena.borrow(), &doc.owners);
+            let mut forms = Forms::read(&doc.arena.borrow(), &doc.owners);
+            forms.check_patterns(px_script::pattern::fits);
             self.unread = false;
             self.renew(forms);
         }
@@ -300,6 +301,26 @@ impl Live {
             self.fold();
         }
         any
+    }
+
+    /// Say these in the `style` of an element, as other browsers do when the reader has made
+    /// its box larger.
+    pub fn say_of(&mut self, node: NodeId, all: &[(&str, String)]) {
+        let Some(doc) = &self.doc else { return };
+        let mut arena = doc.arena.borrow_mut();
+        let was = arena
+            .attribute(node, "style")
+            .unwrap_or_default()
+            .to_owned();
+        let mut style = px_css::script::Declarations::parse(&was);
+        for (name, value) in all {
+            style.set(name, value, false);
+        }
+        let said = arena.say(node, "style", &style.text());
+        drop(arena);
+        if said.is_ok() {
+            self.changed();
+        }
     }
 
     /// Have the document say which of its sections are open now.

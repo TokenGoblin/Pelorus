@@ -224,3 +224,22 @@ fn a_page_puts_off_work() {
     finish(&mut p);
     assert_eq!(p.run("log.join()"), "b,TypeError,a,1,3,no,c,AbortError,2");
 }
+
+#[test]
+fn a_page_says_something_to_the_reader_and_gets_an_answer() {
+    let mut p = Page::new("<p id=x>");
+    let js = "JSON.stringify([alert(), alert(5), confirm(), confirm('Yes?'), confirm('No?'), \
+              prompt('Yes?', 'a'), prompt('Yes?'), prompt('No?', 'a')])";
+    assert_eq!(p.run(js), r#"[null,null,false,true,false,"a!","!",null]"#);
+    let said = [
+        "Nothing: ",
+        "Nothing: 5",
+        "Word: ",
+        "Word: Yes?",
+        "Word: No?",
+        "Text: Yes?",
+        "Text: Yes?",
+        "Text: No?",
+    ];
+    assert_eq!(*p.drawn.borrow(), said);
+}

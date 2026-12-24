@@ -12,7 +12,7 @@ use px_dom::{Arena, NodeId};
 use px_script::canvas::{Bits, Drawing, Easel, Ink, Measured, Outline, Step, What, Words};
 use px_script::{
     Boxed, Edit, Held, Holds, Host, HostOptions, Outcome, Outside, PageOptions, SheetOf, SheetText,
-    Sight,
+    Sight, Wants,
 };
 
 pub struct Around {
@@ -307,6 +307,10 @@ impl Outside for Around {
         // Not at all: a test has to know what comes.
         bytes.fill(0xAB);
         true
+    }
+    fn ask_reader(&mut self, wants: Wants, text: &str, given: &str) -> Option<String> {
+        self.drawn.borrow_mut().push(format!("{wants:?}: {text}"));
+        text.starts_with("Yes").then(|| format!("{given}!"))
     }
     fn cookies(&mut self) -> String {
         "a=1".to_owned()
