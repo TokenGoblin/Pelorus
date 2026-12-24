@@ -169,10 +169,6 @@ impl DeclarativeEnvironment {
 }
 
 /// The kind of the declarative environment.
-#[expect(
-    variant_size_differences,
-    reason = "a call makes one of the largest, and asking for memory twice is slower"
-)]
 #[derive(Debug, Trace, Finalize)]
 pub(crate) enum DeclarativeEnvironmentKind {
     /// Only stores lexical bindings.
