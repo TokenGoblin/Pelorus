@@ -14,6 +14,7 @@ pub const BUILTIN: &[(&str, &str)] = &[
     ("welcome", include_str!("builtin/welcome.html")),
     ("flex", include_str!("builtin/flex.html")),
     ("long", include_str!("builtin/long.html")),
+    ("blank", "<!doctype html>"),
 ];
 
 /// The largest file this shell will read.
@@ -258,6 +259,11 @@ fn is_loopback(host: &str) -> bool {
 impl Location {
     pub fn welcome() -> Location {
         Location::About("welcome".into())
+    }
+
+    /// A page with nothing in it, for a window that a script fills later.
+    pub(crate) fn blank() -> Location {
+        Location::About("blank".into())
     }
 
     fn display(&self, fragment: Option<&str>) -> UrlDisplay {

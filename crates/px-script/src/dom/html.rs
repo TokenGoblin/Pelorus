@@ -1545,6 +1545,10 @@ impl host::HTMLImageElementHost for Page {
     }
 
     fn current_src(&mut self, this: H<host::HTMLImageElement>) -> R<String> {
+        let node = self.node(this)?;
+        if let Some(address) = self.outside.picture_address(node) {
+            return Ok(address);
+        }
         let src = self.plain(this, "src")?;
         if src.is_empty() {
             return Ok(src);

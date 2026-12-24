@@ -84,6 +84,19 @@ fn a_page_can_ask_for_them() {
         assert!(supports(yes), "{yes}");
     }
     assert!(!supports("-webkit-line-clump:2"));
+    // What stylo could read and nothing here does.
+    for no in [
+        "animation-timeline: scroll()",
+        "(display: grid) and (Animation-Timeline: view())",
+        "view-transition-name: a",
+        "position-area: top",
+        "offset-path: none",
+        "text-orientation: upright",
+    ] {
+        assert!(!supports(no), "{no}");
+        let name = no.split(':').next().unwrap().to_owned();
+        assert!(!properties().contains(&name), "{name}");
+    }
     assert!(!supports("-webkit-mask-composite: xorr"));
     assert!(!supports("not (text-wrap: balance)"));
     assert!(!supports("grid-template-rows: subgrids"));

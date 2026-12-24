@@ -530,14 +530,14 @@ fn a_window_that_a_script_opens_is_a_tab_when_the_reader_asked_for_it() {
             "",
             &page(
                 "<script>open('/pop'); onclick = () => { \
-                 document.title = String(open('/more', 'w', 'width=9')) }</script>x",
+                 document.title = open('/more', 'w', 'width=9') === open('', 'w') }</script>x",
             ),
         ),
         ("a.test/more", "", "<title>more</title>"),
     ]);
     let mut r = Reader::at(addr, "http://a.test/");
     r.click(100, 50);
-    assert_eq!(r.shell.tab_titles(), ["null", "more"]);
+    assert_eq!(r.shell.tab_titles(), ["true", "more"]);
     assert_eq!(r.address(), "http://a.test/more");
 }
 
@@ -584,4 +584,139 @@ fn what_another_site_keeps_in_a_frame_is_kept_apart() {
     }
     let n = |n: u32| format!("http://b.test:\"{n}\"");
     assert_eq!(said, [n(1), n(1), n(2)]);
+}
+
+impl Reader {
+    /// What every tab is called, and which one is seen.
+    fn tabs(&self) -> (Vec<String>, String) {
+        (self.shell.tab_titles(), self.address())
+    }
+}
+
+/// A shop has the reader sign in, or pay, in a window of another site, which says when that
+/// is done (ADR 087).
+#[test]
+fn a_window_that_a_page_opened_tells_it_when_it_is_done() {
+    let shop = "<title>shop</title><a id=go>pay</a><a id=late>later</a><script>\
+        let w, said = []; const note = x => { said.push(x); document.title = said.join(' ') };\
+        const early = window.open('//b.test/pay'); note(String(early));\
+        go.onclick = () => { w = window.open('', 'till', 'width=400,height=500');\
+          note([w.closed, w === window.open('', 'till'), w.opener, w.top === w]);\
+          w.location = '//b.test/pay' };\
+        addEventListener('message', e => { note(e.data + (e.source === w) + e.origin.slice(7));\
+          if (e.data == 'bye') { const i = setInterval(() => \
+            { if (w.closed) { clearInterval(i); note('closed') } }, 5) }\
+          if (e.data == 'hello') e.source.postMessage('amount', 'http://b.test') });</script>";
+    let pay = "<title>till</title><a href=/done>pay now</a><script>\
+        const own = opener; opener.postMessage('nobody', 'http://c.test');\
+        opener.postMessage('hello', 'http://a.test');\
+        addEventListener('message', e => document.title = [name, e.data, e.source === opener, \
+          opener.closed, parent === window]);\
+        try { opener.document } catch (e) { document.body.append(e.name) }\
+        opener.location = 'http://b.test/trick'</script>";
+    let done = "<title>done</title><a id=end>back to the shop</a><script>\
+        opener.postMessage('done', '*'); end.onclick = () => { opener.postMessage('bye', '*'); close() }</script>";
+    let (addr, log) = serve(&[
+        ("a.test/", "", &page(shop)),
+        ("b.test/pay", "", &page(pay)),
+        ("b.test/done", "", &page(done)),
+    ]);
+    let mut r = Reader::at(addr, "http://a.test/");
+    // Nobody has pressed anything yet.
+    assert_eq!(r.tabs(), (vec!["null".into()], "http://a.test/".into()));
+    r.click(5, 5);
+    let first = "null false,true,,true";
+    let till = "till,amount,true,false,true";
+    let shop = format!("{first} hellotrueb.test");
+    assert_eq!(r.tabs().0, [shop.clone(), till.into()]);
+    assert_eq!(r.address(), "http://b.test/pay");
+    // Another page in the same window is still the one that the shop opened.
+    r.click(5, 5);
+    let shop = format!("{shop} donetrueb.test");
+    assert_eq!(r.tabs().0, [shop.clone(), "done".into()]);
+    // It closes itself, and the reader is back.
+    r.click(5, 5);
+    let end = (
+        vec![format!("{shop} byetrueb.test closed")],
+        "http://a.test/".to_string(),
+    );
+    assert_eq!(r.tabs(), end);
+    assert!(!log.lock().unwrap().iter().any(|a| a.contains("trick")));
+}
+
+#[test]
+fn pages_that_want_to_be_apart_are_and_a_tab_of_the_readers_is_not_a_pages_to_close() {
+    let opens = "<title>one</title><a id=a>a</a><a id=b>b</a><a id=c>c</a><script>\
+        let w; const at = (n, f) => n.onclick = f;\
+        at(a, () => w = open('//b.test/apart'));\
+        at(b, () => document.title = String(open('//b.test/plain', '', 'noopener')) + w.closed);\
+        at(c, () => { close(); w = open('//b.test/plain'); w.close(); \
+          setTimeout(() => document.title = 'still ' + w.closed, 20) });</script>";
+    let says = "<script>document.title = String(opener)</script>";
+    let (addr, _) = serve(&[
+        ("a.test/", "", &page(opens)),
+        (
+            "b.test/apart",
+            "\r\nCross-Origin-Opener-Policy: same-origin",
+            says,
+        ),
+        ("b.test/plain", "", says),
+    ]);
+    let mut r = Reader::at(addr, "http://a.test/");
+    let back = |r: &mut Reader| {
+        let first = r.shell.tab_ids()[0];
+        r.shell.apply(px_ui::input::AppRequest::ActivateTab(first));
+        r.settle();
+    };
+    r.click(5, 5);
+    assert_eq!(r.tabs().0, ["one", "null"]);
+    back(&mut r);
+    r.click(5, 25);
+    assert_eq!(r.tabs().0, ["nulltrue", "null", "null"]);
+    back(&mut r);
+    r.click(5, 45);
+    std::thread::sleep(Duration::from_millis(40));
+    r.settle();
+    assert_eq!(r.tabs().0, ["still true", "null", "null"]);
+    // The page that opened one goes, and the other hears of it.
+    let ids = r.shell.tab_ids();
+    r.shell.apply(px_ui::input::AppRequest::CloseTab(ids[1]));
+    assert_eq!(r.address(), "http://a.test/");
+}
+
+#[test]
+fn a_form_goes_to_the_window_that_was_opened_for_it() {
+    let shop = "<title>shop</title><a id=go>pay</a><form method=post action=//b.test/pay \
+        target=till><input type=hidden name=sum value=5></form>\
+        <a href=//b.test/other target=till>other</a><script>go.onclick = () => {\
+        window.open('', 'till'); document.forms[0].submit() }</script>";
+    let says = "<script>document.title = name + location.pathname + !!opener</script>";
+    let (addr, _) = serve(&[
+        ("a.test/", "", &page(shop)),
+        ("b.test/pay", "", says),
+        ("b.test/other", "", says),
+    ]);
+    let mut r = Reader::at(addr, "http://a.test/");
+    r.click(5, 5);
+    assert_eq!(r.tabs().0, ["shop", "till/paytrue"]);
+    let first = r.shell.tab_ids()[0];
+    r.shell.apply(px_ui::input::AppRequest::ActivateTab(first));
+    r.settle();
+    r.click(5, 25);
+    assert_eq!(r.tabs().0, ["shop", "till/othertrue"]);
+    assert_eq!(r.address(), "http://b.test/other");
+}
+
+#[test]
+fn a_page_behind_another_is_still_heard() {
+    let shop = "<title>shop</title><a id=go>in</a><script>go.onclick = () => {\
+        let w = window.open('');\
+        setTimeout(() => { w.location = '//b.test/in' }, 50) }</script>";
+    let (addr, _) = serve(&[
+        ("a.test/", "", &page(shop)),
+        ("b.test/in", "", "<title>in</title>"),
+    ]);
+    let mut r = Reader::at(addr, "http://a.test/");
+    r.click(5, 5);
+    assert_eq!(r.tabs().0, ["shop", "in"]);
 }

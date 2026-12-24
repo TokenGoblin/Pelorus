@@ -1,4 +1,5 @@
-//! The overflow menu: a panel under its button with one command to a row.
+//! The menus: a panel with one command to a row, under the overflow button or where the
+//! reader presses the page with the second button (ADR 086).
 //!
 //! The browser says what is in it ([`crate::Chrome::open_menu`]); a row runs the same
 //! [`Command`] that its shortcut does.
@@ -64,19 +65,52 @@ pub struct Menu {
     items: Vec<MenuItem>,
     panel: Rect,
     at: Option<usize>,
+    /// It is about what is in the page there.
+    here: bool,
+}
+
+/// How tall a menu with these items is.
+fn height_of(items: &[MenuItem]) -> i32 {
+    2 * PAD + items.iter().map(MenuItem::height).sum::<i32>()
 }
 
 impl Menu {
     /// Under `button`, inside `window`.
     pub(crate) fn new(items: Vec<MenuItem>, button: Rect, window: Rect) -> Menu {
-        let h = 2 * PAD + items.iter().map(MenuItem::height).sum::<i32>();
+        let h = height_of(&items);
         let w = W.min(window.w - 16);
         let x = (button.right() - w).max(window.x + 8);
         Menu {
             items,
             panel: Rect::new(x, button.bottom() + 6, w, h),
             at: None,
+            here: false,
         }
+    }
+
+    /// With a corner at a point of `room`: to the right of it and below, or on the other
+    /// side where that has no room.
+    pub(crate) fn at_point(items: Vec<MenuItem>, p: Point, room: Rect) -> Menu {
+        let h = height_of(&items).min(room.h);
+        let w = W.min(room.w);
+        let beside = |at: i32, long: i32, from: i32, to: i32| {
+            let to = if at + long <= to { at } else { at - long };
+            to.max(from)
+        };
+        let x = beside(p.x, w, room.x, room.right());
+        let y = beside(p.y, h, room.y, room.bottom());
+        Menu {
+            items,
+            panel: Rect::new(x, y, w, h),
+            at: None,
+            here: true,
+        }
+    }
+
+    /// Whether it is about what is in the page where it was opened.
+    #[must_use]
+    pub fn is_here(&self) -> bool {
+        self.here
     }
 
     #[must_use]
@@ -167,5 +201,41 @@ impl Menu {
             }
             _ => MenuHit::Nothing,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_menu_at_a_point_stays_in_its_room() {
+        let row = |label: &str| MenuItem::Row {
+            label: label.to_string(),
+            keys: String::new(),
+            command: Command::Reload,
+            enabled: true,
+        };
+        let room = Rect::new(0, 80, 900, 520);
+        let at = |x, y| {
+            Menu::at_point(
+                vec![row("one"), MenuItem::Gap, row("two")],
+                Point { x, y },
+                room,
+            )
+        };
+        let h = 2 * PAD + 2 * ROW + GAP;
+        assert_eq!(at(10, 100).panel(), Rect::new(10, 100, W, h));
+        assert_eq!(at(890, 590).panel(), Rect::new(890 - W, 590 - h, W, h));
+        assert_eq!(at(100, 80).panel().y, 80);
+        // One with no room anywhere begins where the room does.
+        let small = Rect::new(0, 80, 200, 60);
+        let menu = Menu::at_point(
+            vec![row("one"), row("two")],
+            Point { x: 150, y: 120 },
+            small,
+        );
+        assert_eq!(menu.panel(), small);
+        assert!(menu.is_here());
     }
 }

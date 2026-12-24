@@ -26,6 +26,7 @@
 
 use std::sync::Arc;
 
+use px_websec::coop;
 use px_websec::cors::{CredentialsMode, RequestMode, Tainting};
 use px_websec::csp::SandboxAllow;
 use px_websec::mixed::ContextNode;
@@ -291,6 +292,24 @@ impl Source {
         self.allows(SandboxAllow::Popups)
     }
 
+    /// Whether the scripts of a page that this one opened may still reach it, and it that
+    /// (HTML, "cross-origin opener policies"): neither has asked to be apart from others.
+    #[must_use]
+    pub fn may_reach(&self, opened: &Source) -> bool {
+        let state = |s: &Source, new: bool| {
+            let policy = s.facts.as_ref().map(|f| f.opener_policy.value);
+            Some(coop::CoopState {
+                value: policy.unwrap_or(coop::Coop::UnsafeNone),
+                origin: s.facts.as_ref()?.origin.clone(),
+                initial_about_blank: new,
+            })
+        };
+        let (Some(by), Some(of)) = (state(self, true), state(opened, false)) else {
+            return false;
+        };
+        !coop::needs_group_switch(&by, &of, true)
+    }
+
     /// The address of the page at the top.
     fn top(&self) -> &str {
         self.within.last().map_or(&self.url, |t| &t.url)
@@ -387,6 +406,8 @@ pub struct Ask {
     pub acted: bool,
     /// The link is for saving what is there, under this name if it is not empty.
     pub named: Option<String>,
+    /// The reader has said that it is to be saved, from wherever it is.
+    pub saves: bool,
     /// The frame it is for, if it is for one.
     pub frame: Option<Frame>,
     /// Who may take the answer to save it. One that is taken comes back with no body and
@@ -711,6 +732,7 @@ impl Loader<'_> {
             Some(_) => {
                 (ctx.form, ctx.acted) = (ask.form, ask.acted);
                 ctx.named.clone_from(&ask.named);
+                ctx.saves = ask.saves;
             }
             None => {
                 ctx.by_user = true;

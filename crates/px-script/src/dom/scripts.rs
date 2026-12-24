@@ -569,6 +569,18 @@ impl Host {
         });
     }
 
+    /// The window with this name that a script of the page opened, if it is still there.
+    pub fn window_called(&self, name: &str) -> Option<u32> {
+        self.page()?.borrow().windows.called(name)
+    }
+
+    /// A window that the page opened, or that opened it, is not there for it any more.
+    pub fn window_closed(&mut self, whom: Whom) {
+        if let Some(page) = self.page() {
+            page.borrow_mut().windows.close(whom);
+        }
+    }
+
     /// Give the page a message from another, whose origin is `origin`.
     pub fn posted(&mut self, by: Whom, origin: &str, data: &[u8]) {
         let origin = origin.to_owned();

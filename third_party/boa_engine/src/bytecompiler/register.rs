@@ -106,6 +106,25 @@ impl RegisterAllocator {
         Register { index, flags }
     }
 
+    /// This many registers that follow one another.
+    pub(crate) fn alloc_run(&mut self, count: usize) -> Vec<Register> {
+        let used = |entry: &RegisterEntry| entry.flags.is_used();
+        let first = self.registers.iter().rposition(used).map_or(0, |i| i + 1);
+        let flags = RegisterFlags::USED;
+        (first..first + count)
+            .map(|index| {
+                match self.registers.get_mut(index) {
+                    Some(entry) => entry.flags = flags,
+                    None => self.registers.push(RegisterEntry { flags }),
+                }
+                Register {
+                    index: index as u32,
+                    flags,
+                }
+            })
+            .collect()
+    }
+
     pub(crate) fn alloc_persistent(&mut self) -> Register {
         let mut reg = self.alloc();
 

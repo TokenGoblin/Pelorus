@@ -21,6 +21,7 @@
 
 mod frames;
 mod going;
+mod here;
 mod input;
 mod keeping;
 mod pages;
@@ -33,6 +34,7 @@ mod programs;
 mod reading;
 mod saying;
 mod shelves;
+mod windows;
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
@@ -73,6 +75,9 @@ const POLL: Duration = Duration::from_millis(15);
 /// have said nothing for so long.
 const STILL: Duration = Duration::from_millis(100);
 const LIVELY: Duration = Duration::from_secs(1);
+
+/// How often it looks for that in tabs which nobody sees.
+const BEHIND: Duration = Duration::from_secs(1);
 
 /// How often it looks for what a page has to say to what it was told.
 const SOON: Duration = Duration::from_millis(2);
@@ -121,6 +126,12 @@ struct TabState {
     apart: bool,
     /// The program, while it is connected.
     owner: Option<GuestId>,
+    /// The tab with the link that this one was opened behind for.
+    opener: Option<TabId>,
+    /// The page with the script that opened it, as long as the two may reach each other.
+    opened: Option<windows::Opened>,
+    /// A page opened it, so a page may close it.
+    by_page: bool,
 }
 
 /// The longest history of a tab: a page can add to it as often as it likes.
@@ -144,8 +155,12 @@ struct Trip {
     alone: bool,
     /// What is there is to be saved, under this name if it is not empty.
     save: Option<String>,
+    /// The reader has asked for that, and not only a page.
+    saves: bool,
     /// To take the place of what is there in the history.
     replace: bool,
+    /// In a tab of its own that stays behind the one that is seen.
+    behind: bool,
 }
 
 impl Trip {
@@ -166,7 +181,9 @@ impl Trip {
             by: Some(page),
             alone: false,
             save: None,
+            saves: false,
             replace: false,
+            behind: false,
         }
     }
 }
@@ -263,6 +280,10 @@ pub struct Shell {
     errands: Vec<Errand>,
     /// The page the pointer went down in, until it is let go.
     held: Option<DocId>,
+    /// The page that the middle button is down in, and where.
+    pressed_middle: Option<(DocId, px_ui::geom::Point)>,
+    /// What the menu in a page is about.
+    here: Option<here::Pressed>,
     /// The page that the pointer is over.
     pointed: Option<DocId>,
     /// Where in the page area the wheel was turned last, and what was held down then.
@@ -319,6 +340,8 @@ impl Shell {
             patience: PATIENCE,
             errands: vec![Errand::Redraw],
             held: None,
+            pressed_middle: None,
+            here: None,
             pointed: None,
             wheel_at: None,
             shape: CursorShape::Default,
@@ -377,6 +400,11 @@ impl Shell {
     /// The window around the page.
     pub fn chrome(&self) -> &Chrome {
         &self.chrome
+    }
+
+    pub fn active_title(&self) -> String {
+        let t = self.tabs.get(self.active);
+        t.map(|t| self.title_of(t)).unwrap_or_default()
     }
 
     pub fn tab_titles(&self) -> Vec<String> {
@@ -474,6 +502,15 @@ impl Shell {
         }
     }
 
+    /// Whether the tab that is seen can go back, and forward.
+    fn ways(&self) -> (bool, bool) {
+        let to = |back| {
+            let t = self.tabs.get(self.active);
+            t.is_some_and(|t| t.step(t.pos, back).is_some())
+        };
+        (to(true), to(false))
+    }
+
     fn sync(&mut self) {
         let tabs: Vec<Tab> = self
             .tabs
@@ -535,6 +572,9 @@ impl Shell {
             focus: None,
             apart: false,
             owner: None,
+            opener: None,
+            opened: None,
+            by_page: false,
         };
         self.tabs.insert(at, tab);
         at
@@ -628,6 +668,7 @@ impl Shell {
                     form: trip.form,
                     acted: !trip.alone,
                     named: trip.save.clone(),
+                    saves: trip.saves,
                     ..Ask::default()
                 }),
                 _ => None,
@@ -775,20 +816,32 @@ impl Shell {
         } else if loads || self.held.is_some() {
             Some(POLL)
         } else if self.loads.is_listening()
-            || shown
-                .iter()
-                .any(|d| self.docs.get(d).is_some_and(|d| d.astir))
+            || shown.iter().any(|d| self.is_astir(*d))
+            || self.linked().iter().any(|d| self.may_say_more(*d))
         {
             // One that moves is heard in time for its next picture.
             let lively = self.heard.elapsed() < LIVELY;
             Some(if lively { POLL } else { STILL })
+        } else if self.saves.is_running() {
+            Some(PROGRESS)
         } else {
-            self.saves.is_running().then_some(PROGRESS)
+            let mut docs = self.tabs.iter().filter_map(|t| t.doc);
+            docs.any(|d| self.may_say_more(d)).then_some(BEHIND)
         };
         match (wait, self.programs_wait()) {
             (Some(a), Some(b)) => Some(a.min(b)),
             (a, b) => a.or(b),
         }
+    }
+
+    fn is_astir(&self, doc: DocId) -> bool {
+        self.docs.get(&doc).is_some_and(|d| d.astir)
+    }
+
+    /// Whether a page that nobody looks at has more to say, or has not answered yet.
+    fn may_say_more(&self, doc: DocId) -> bool {
+        let is = |d: &DocId| self.is_astir(*d) || !self.is_settled(*d);
+        self.tree_of(doc).iter().any(is)
     }
 
     /// Take in what the loads have. Returns whether there was anything.
@@ -891,7 +944,15 @@ impl Shell {
             AppRequest::CloseTab(id) => {
                 if let Some(i) = self.tabs.iter().position(|t| t.id == id) {
                     self.give_up(i);
+                    let back = self.back_from(i);
                     let t = self.tabs.remove(i);
+                    if i < self.active {
+                        self.active -= 1;
+                    }
+                    self.tell_closed(id);
+                    if let Some(to) = back.and_then(|b| self.tabs.iter().position(|t| t.id == b)) {
+                        self.active = to;
+                    }
                     for doc in t.kept.into_iter().chain(t.doc) {
                         self.drop_doc(doc);
                     }
@@ -948,6 +1009,7 @@ impl Shell {
                 let items = self.menu_items();
                 self.chrome.open_menu(items);
             }
+            AppRequest::Here(what) => self.do_here(what),
             AppRequest::Find(what) => self.find(what),
             AppRequest::FindStep { back } => self.find_step(back),
             AppRequest::FindClosed => self.find_closed(),

@@ -10,6 +10,7 @@
 //! - it is only ever at an address of its own origin.
 
 use px_ipc::page::{ToPage, UrlText, Whom};
+use px_ui::tabs::TabId;
 use px_websec::origin::{Origin, Url};
 use px_websec::reference::file_url;
 
@@ -28,7 +29,7 @@ fn may_be_at(old: &str, new: &str) -> bool {
 }
 
 /// A place in the history as the page has it.
-fn address_of(at: &Target) -> Option<String> {
+pub(super) fn address_of(at: &Target) -> Option<String> {
     let mut address = match &at.loc {
         Location::Web(url) => url.clone(),
         Location::File(p) => {
@@ -113,7 +114,12 @@ impl Shell {
         };
         let inside = |s: &Self, d: DocId| s.docs.get(&d).and_then(|d| d.inside);
         let to = match into {
-            Whom::Beside => return self.send_beside(by, trip),
+            Whom::Beside => {
+                self.send_beside(by, trip);
+                return;
+            }
+            Whom::Opened(n) => return self.send_opened(by, n, trip),
+            Whom::Opener => return self.send_opener(by, trip),
             Whom::Frame(no) => {
                 let d = self.docs.get(&by);
                 if d.is_some_and(|d| d.frames.contains_key(&no)) {
@@ -149,6 +155,8 @@ impl Shell {
                 (self.root_of(known) == self.root_of(by)).then_some(known)
             }
             Whom::Beside => None,
+            Whom::Opened(n) => self.page_opened_by(by, n),
+            Whom::Opener => self.page_that_opened(by),
         }
     }
 
@@ -160,10 +168,11 @@ impl Shell {
 
     /// Open a tab for a page, when the reader has done something that can mean it. The two
     /// know nothing of each other.
-    fn send_beside(&mut self, by: DocId, trip: Trip) {
+    pub(super) fn send_beside(&mut self, by: DocId, trip: Trip) -> Option<TabId> {
         let from = self.docs.get(&by).and_then(|d| d.from.as_ref());
-        if trip.alone || !from.is_none_or(|f| f.may_open()) {
-            return;
+        let behind = trip.behind;
+        if trip.alone || !(behind || from.is_none_or(|f| f.may_open())) {
+            return None;
         }
         // It is whose the first one is, and comes to the front only from there.
         let of = self.docs.get(&by).map(|d| d.tab);
@@ -173,11 +182,16 @@ impl Shell {
             .tabs
             .get(from)
             .map_or((false, None), |t| (t.apart, t.owner));
-        let is_seen = from == self.active;
-        let tab = self.new_tab(from + 1);
+        let is_seen = from == self.active && !behind;
+        // After those that were opened from it before, so that they stand in that order.
+        let more = self.tabs.iter().skip(from + 1);
+        let more = more.take_while(|t| behind && of.is_some() && t.opener == of);
+        let tab = self.new_tab(from + 1 + more.count());
         if let Some(t) = self.tabs.get_mut(tab) {
             (t.apart, t.owner) = (apart, owner);
+            t.opener = of.filter(|_| behind);
         }
+        let id = self.tabs.get(tab).map(|t| t.id);
         self.navigate(tab, trip);
         if is_seen {
             self.active = tab;
@@ -185,10 +199,11 @@ impl Shell {
             self.active += 1;
         }
         self.sync();
+        id
     }
 
     /// Go somewhere from the page at the top because a page says so: itself, or one in it.
-    fn leave(&mut self, page: DocId, trip: Trip) {
+    pub(super) fn leave(&mut self, page: DocId, trip: Trip) {
         let tab = if trip.alone {
             self.may_go(page)
         } else {

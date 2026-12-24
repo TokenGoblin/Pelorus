@@ -136,6 +136,15 @@ impl Live {
         (i32::from(l.size.0), i32::from(l.size.1))
     }
 
+    /// Where the picture is from that an element shows, or is to show.
+    pub(crate) fn picture_address(&self, node: NodeId) -> Option<String> {
+        let arena = self.doc.as_ref()?.arena.borrow();
+        let all = crate::images::candidates(&arena, node, self.window()).into_iter();
+        let mut keys = all.filter_map(|raw| self.res.key(&raw)).peekable();
+        let first = keys.peek().cloned();
+        keys.find(|k| self.res.images.contains_key(k)).or(first)
+    }
+
     /// The same in the lengths of the page, which are longer when it is zoomed in.
     pub(crate) fn window(&self) -> (u32, u32) {
         let (wide, high) = self.sight_size();

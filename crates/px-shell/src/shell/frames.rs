@@ -872,6 +872,9 @@ impl Shell {
         {
             return Some(Whom::Frame(frame));
         }
+        if let Some(opened) = self.known_as_opened(by, to) {
+            return Some(opened);
+        }
         let known = &mut self.docs.get_mut(&to)?.known;
         let n = known.iter().position(|k| *k == by).unwrap_or_else(|| {
             known.push(by);

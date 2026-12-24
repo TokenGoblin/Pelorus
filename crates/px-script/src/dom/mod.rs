@@ -122,8 +122,9 @@ pub(crate) type H<T> = rt::Handle<T>;
 /// A handle without its type.
 pub(crate) type Key = (u32, NonZeroU32);
 
-/// Bits of a handle's index that say which one of its kind it is.
-const NUMBER_BITS: u32 = 26;
+/// Bits of a handle's index that say which one of its kind it is. A page with more nodes
+/// than that has no memory left long before. The others say the kind.
+const NUMBER_BITS: u32 = 25;
 const NUMBER: u32 = (1 << NUMBER_BITS) - 1;
 
 /// What kind of thing a handle is for.
@@ -172,9 +173,13 @@ pub(crate) enum Kind {
     AroundWindow,
     KnownWindow,
     InnerWindow,
+    OpenedWindow,
+    OpenerWindow,
     AroundPlace,
     KnownPlace,
     InnerPlace,
+    OpenedPlace,
+    OpenerPlace,
     Performance,
     Timing,
     Coming,
@@ -244,9 +249,13 @@ const KINDS: &[Kind] = &[
     Kind::AroundWindow,
     Kind::KnownWindow,
     Kind::InnerWindow,
+    Kind::OpenedWindow,
+    Kind::OpenerWindow,
     Kind::AroundPlace,
     Kind::KnownPlace,
     Kind::InnerPlace,
+    Kind::OpenedPlace,
+    Kind::OpenerPlace,
     Kind::Performance,
     Kind::Timing,
     Kind::Coming,
@@ -267,6 +276,8 @@ const KINDS: &[Kind] = &[
     Kind::NotPlayed,
     Kind::Databases,
 ];
+
+const _: () = assert!(KINDS.len() <= 1 << (u32::BITS - NUMBER_BITS));
 
 /// The attributes that are lists of words, and the kinds of their lists.
 const TOKENS: &[(Kind, &str)] = &[
@@ -487,6 +498,8 @@ pub trait Outside: Easel {
     fn media(&mut self, query: &str) -> bool;
     /// A picture's own size, once it is there; no size at all when it will not come.
     fn picture(&mut self, node: NodeId) -> Option<(u32, u32)>;
+    /// Where that picture is from: which of those that the element offers was taken.
+    fn picture_address(&mut self, node: NodeId) -> Option<String>;
     /// What a control holds. `None` when it is no control.
     fn held(&mut self, node: NodeId, what: Holds) -> Option<Held>;
     fn hold(&mut self, node: NodeId, held: Held);
@@ -562,6 +575,16 @@ pub enum Ask {
         address: String,
         replace: bool,
         /// Which window goes there.
+        to: Whom,
+    },
+    /// Open a window, which has this number from now on ([`Whom::Opened`]).
+    Open {
+        number: u32,
+        address: String,
+        name: String,
+    },
+    /// Close a window: the page's own, or one that it opened.
+    Close {
         to: Whom,
     },
     /// Send another window a message.
@@ -725,6 +748,8 @@ pub(crate) struct Page {
     /// What addresses are relative to when the page's own leads nowhere.
     fallback: Option<String>,
     within: Option<Within>,
+    /// Those that its scripts opened, and the one that opened it.
+    pub windows: framed::Windows,
     pub referrer: String,
     pub charset: &'static str,
     pub quirks: bool,
@@ -846,6 +871,9 @@ pub struct PageOptions {
     pub base: Option<String>,
     /// What it may know of the pages it is in; `None` when it is in none.
     pub within: Option<Within>,
+    /// A script of another page opened its window, which has this name, and the two may
+    /// reach each other.
+    pub opened: Option<String>,
     pub referrer: String,
     pub charset: &'static str,
     pub quirks: bool,
@@ -860,7 +888,8 @@ impl Page {
         let clock = Rc::clone(&shared.coarse);
         let now_ms = Rc::new(move || clock.now_ns() as f64 / 1_000_000.0);
         let within = o.within.as_ref();
-        let window_name = within.map(|w| w.name.clone()).unwrap_or_default();
+        let window_name = within.map(|w| w.name.clone());
+        let window_name = window_name.or_else(|| o.opened.clone()).unwrap_or_default();
         Page {
             streams: None,
             stream_sizes: [None; 2],
@@ -876,6 +905,7 @@ impl Page {
             origin: o.origin,
             fallback: o.base,
             within: o.within,
+            windows: framed::Windows::new(o.opened.is_some()),
             referrer: o.referrer,
             charset: o.charset,
             quirks: o.quirks,

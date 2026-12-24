@@ -14,8 +14,8 @@ use std::time::{Duration, Instant};
 use px_dom::NodeId;
 use px_ipc::gpu::Bounded;
 use px_ipc::page::{
-    Cursor, FromPage, Head, Input, LongText, Look, MAX_FIND_BYTES, Mods, NeedId, Opening, PageId,
-    Pointer, Scrolled, SendAs, ShortText, TitleText, UrlText, Whom,
+    Cursor, Edit, FromPage, Head, Input, LongText, Look, MAX_FIND_BYTES, Mods, NeedId, Opening,
+    PageId, Pointer, Scrolled, SendAs, ShortText, TitleText, UrlText, Whom,
 };
 use px_layout::scroll::Positions;
 use px_paint::scene::Bar;
@@ -798,7 +798,7 @@ impl View {
 
     /// The window that goes by a name (HTML, "choosing a navigable"), as far as the page
     /// can know: one that it does not know is a new one.
-    pub(crate) fn window_of(&self, name: &str) -> Whom {
+    pub(crate) fn window_of(&mut self, name: &str) -> Whom {
         let is = |n: &str| name.eq_ignore_ascii_case(n);
         let within = self.load.within.as_ref();
         if name.is_empty() || is("_self") {
@@ -812,8 +812,12 @@ impl View {
         } else if within.is_some_and(|w| w.name.as_str() == name) {
             Whom::Own
         } else {
-            let frame = self.live.frames.named(name);
-            frame.map_or(Whom::Beside, Whom::Frame)
+            if let Some(frame) = self.live.frames.named(name) {
+                return Whom::Frame(frame);
+            }
+            // Shops open an empty one and send a form there.
+            let opened = self.with_scripts(|h| h.window_called(name)).flatten();
+            opened.map_or(Whom::Beside, Whom::Opened)
         }
     }
 
@@ -867,6 +871,18 @@ impl View {
                 if kind == Pointer::Up && !ours {
                     self.tell_click(point, mods, dragged);
                 }
+            }
+            Input::Press(which, point, mods) => self.press_other(which, point, mods),
+            Input::Edit(edit) => {
+                let key = match edit {
+                    Edit::Cut => 'x',
+                    Edit::Copy => 'c',
+                    Edit::Paste => 'v',
+                    Edit::All => 'a',
+                };
+                // What the key for it does, which nobody has pressed.
+                let mods = Modifiers::only(self.primary);
+                self.key(KeyEvent::with(Key::Char(key), mods));
             }
             Input::Elsewhere => {
                 if self.fill(|f, _| f.close_menu()) == Some(true) {

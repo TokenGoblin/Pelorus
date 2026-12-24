@@ -249,6 +249,10 @@ impl Outside for Around {
     fn media(&mut self, query: &str) -> bool {
         query == "screen"
     }
+    fn picture_address(&mut self, _: NodeId) -> Option<String> {
+        None
+    }
+
     fn picture(&mut self, _: NodeId) -> Option<(u32, u32)> {
         None
     }
@@ -354,6 +358,7 @@ impl Page {
             origin: Some("https://example.com".to_owned()),
             base: None,
             within: None,
+            opened: None,
             referrer: String::new(),
             charset: "UTF-8",
             quirks: false,

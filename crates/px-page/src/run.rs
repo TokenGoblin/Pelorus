@@ -78,6 +78,7 @@ pub struct Place<'a> {
     pub base: Option<&'a String>,
     pub origin: Option<&'a String>,
     pub within: Option<&'a px_ipc::page::Within>,
+    pub opened: Option<&'a str>,
     pub is_worker: bool,
 }
 
@@ -110,6 +111,7 @@ impl Scripts {
                 depth: w.depth,
                 safe: w.safe,
             }),
+            opened: place.opened.map(str::to_owned),
             // No page is told where the reader came from but by the network's rules, and
             // those are for servers.
             referrer: String::new(),
@@ -550,6 +552,10 @@ impl Outside for Around {
             here.map(|i| i.natural)
                 .or_else(|| keys.first().is_some_and(lost).then_some((0, 0)))
         })
+    }
+
+    fn picture_address(&mut self, node: NodeId) -> Option<String> {
+        self.page(None, |p| p.picture_address(node))
     }
 
     fn held(&mut self, node: NodeId, what: Holds) -> Option<Held> {

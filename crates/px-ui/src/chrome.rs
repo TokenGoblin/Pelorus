@@ -193,6 +193,17 @@ impl Chrome {
         self.menu = Some(Menu::new(items, self.layout().overflow, window));
     }
 
+    /// Open a menu about what is in the page at a point of the window.
+    pub fn open_menu_at(&mut self, items: Vec<MenuItem>, p: Point) {
+        self.menu = Some(Menu::at_point(items, p, self.page_rect()));
+    }
+
+    /// Whether the menu that is open is the overflow menu.
+    #[must_use]
+    pub fn has_main_menu(&self) -> bool {
+        self.menu.as_ref().is_some_and(|m| !m.is_here())
+    }
+
     #[must_use]
     pub fn menu(&self) -> Option<&Menu> {
         self.menu.as_ref()
@@ -953,6 +964,7 @@ impl Chrome {
             Command::ZoomReset => vec![Effect::App(AppRequest::Zoom(ZoomStep::Reset))],
             Command::Downloads => self.toggle_downloads(),
             Command::Bookmark => vec![Effect::App(AppRequest::ToggleBookmark)],
+            Command::Here(what) => vec![Effect::App(AppRequest::Here(what))],
             Command::Trackers => vec![Effect::App(AppRequest::ToggleTrackers)],
             Command::Bookmarks => self.toggle_places(PlacesTab::Bookmarks),
             Command::History => self.toggle_places(PlacesTab::History),

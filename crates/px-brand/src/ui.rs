@@ -219,6 +219,18 @@ pub fn size(bytes: u64) -> String {
     }
 }
 
+/// The menu about what is in a page where it is pressed.
+pub const OPEN_LINK: &str = "Open link in new tab";
+pub const COPY_LINK: &str = "Copy link address";
+pub const SAVE_LINK: &str = "Save link";
+pub const OPEN_PICTURE: &str = "Open picture in new tab";
+pub const COPY_PICTURE: &str = "Copy picture address";
+pub const SAVE_PICTURE: &str = "Save picture";
+pub const CUT: &str = "Cut";
+pub const COPY: &str = "Copy";
+pub const PASTE: &str = "Paste";
+pub const SELECT_ALL: &str = "Select all";
+
 /// Accessible names and tooltips of the controls.
 pub const BACK: &str = "Back";
 pub const FORWARD: &str = "Forward";

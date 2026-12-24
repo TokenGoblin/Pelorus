@@ -60,6 +60,17 @@ impl Modifiers {
         meta: false,
     };
 
+    /// Only this one.
+    #[must_use]
+    pub fn only(which: PrimaryModifier) -> Modifiers {
+        let ctrl = which == PrimaryModifier::Ctrl;
+        Modifiers {
+            ctrl,
+            meta: !ctrl,
+            ..Modifiers::NONE
+        }
+    }
+
     pub fn primary(&self, which: PrimaryModifier) -> bool {
         match which {
             PrimaryModifier::Ctrl => self.ctrl,
@@ -258,6 +269,9 @@ pub enum AppRequest {
     },
     /// The overflow button: answer with what is in the menu ([`crate::Chrome::open_menu`]).
     OpenMenu(Rect),
+    /// Do this with what the page has where the reader opened the menu
+    /// ([`crate::Chrome::open_menu_at`]).
+    Here(crate::shortcuts::Here),
     /// Look for this in the page, as it is typed. Empty looks for nothing.
     Find(String),
     /// Go to the next place, or the one before.

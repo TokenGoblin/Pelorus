@@ -119,6 +119,14 @@ fn answer(path: &str) -> (&'static str, &'static [u8], &'static [u8]) {
               </script>",
             b"",
         ),
+        "/menu" => (
+            "200 OK\r\nContent-Type: text/html",
+            b"<title>menu</title><body style='margin:0'>\
+              <a style='display:block;height:40px' download href='//other.test/data'>data</a>\
+              <a style='display:block' href='/a'><img src=/none \
+                srcset='//other.test/dot.svg 40w' sizes=40px></a>",
+            b"",
+        ),
         "/file.zip" => (
             "200 OK\r\nContent-Type: application/zip",
             b"first",
@@ -387,4 +395,37 @@ fn pictures_and_text_are_shown_and_nothing_changes_nothing() {
     t.until(|s| title(s) == "dot.svg (40 \u{d7} 30)");
     assert_eq!(t.s.picture_count(), 1);
     assert!(t.s.downloads().is_empty() && t.names().is_empty());
+}
+
+/// The menu saves what a link goes to and what a picture is, though they are of another
+/// site, which a link of the page itself could not have (`download`).
+#[test]
+fn what_is_pressed_is_saved_from_the_menu() {
+    let mut t = site("menu");
+    t.go("/menu");
+    t.until(|s| title(s) == "menu" && !s.is_loading());
+    let v = t.s.view();
+    let press = |t: &mut Site, y: i32, n: usize| {
+        for kind in [PointerKind::Move, PointerKind::Down(Button::Secondary)] {
+            let at = PointerEvent::new(v.x + 5, v.y + y, kind);
+            t.s.handle(&mut t.w, Event::Pointer(at));
+        }
+        for _ in 0..n {
+            t.key(Key::Down, false);
+        }
+        t.key(Key::Enter, false);
+    };
+    click(&mut t.s, &mut t.w, v.x + 5, v.y + 8);
+    t.until(|s| title(s) == "data" && !s.is_loading());
+    assert!(t.names().is_empty());
+    t.go("/menu");
+    t.until(|s| title(s) == "menu" && !s.is_loading());
+    press(&mut t, 8, 3);
+    t.until(|s| state(s) == Some(DownloadState::Saved));
+    assert_eq!(t.names(), ["data.json"]);
+    // The picture is what is shown of it, and is in a link.
+    press(&mut t, 50, 6);
+    t.until(|s| s.downloads().len() == 2 && state(s) == Some(DownloadState::Saved));
+    assert_eq!(t.names(), ["data.json", "dot.svg"]);
+    assert_eq!((title(&t.s).as_str(), t.s.tab_titles().len()), ("menu", 1));
 }

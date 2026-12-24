@@ -5,7 +5,7 @@ use crate::{
     JsValue,
     object::{
         IndexedProperties, JsObject, NativeObject, Object, ObjectData, PropertyMap,
-        shape::slot::SlotAttributes,
+        shape::{Shape, slot::SlotAttributes},
     },
     property::{Attribute, PropertyKey},
 };
@@ -119,6 +119,27 @@ impl ObjectTemplate {
 
         object.properties.storage = storage;
 
+        JsObject::from_object_and_vtable(object, internal_methods)
+    }
+
+    /// Create an object as [`Self::create`] does, with what an object of this template has
+    /// become when it has the properties that the storage is for.
+    pub(crate) fn create_grown<T: NativeObject>(
+        &self,
+        shape: Shape,
+        data: T,
+        storage: Vec<JsValue>,
+    ) -> JsObject {
+        debug_assert_eq!(shape.prototype(), self.shape.prototype());
+        let internal_methods = data.internal_methods();
+        let mut properties = PropertyMap::new(shape, IndexedProperties::default());
+        properties.storage = storage;
+        let object = Object {
+            data: ObjectData::new(data),
+            extensible: true,
+            properties,
+            private_elements: ThinVec::new(),
+        };
         JsObject::from_object_and_vtable(object, internal_methods)
     }
 

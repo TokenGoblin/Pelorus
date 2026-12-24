@@ -75,6 +75,35 @@ fn act<R: std::io::Read, W: std::io::Write>(
                 text: LongText::truncated("planted".to_string()),
             })?;
             c.send(&FromPage::Paste { page })?;
+            // A window, and what it could do with one: close it, close its own, send either
+            // and one that it never had somewhere.
+            c.send(&FromPage::Open {
+                page,
+                number: 7,
+                address: url("about:long"),
+                name: ShortText::truncated(String::new()),
+            })?;
+            for whom in [Whom::Own, Whom::Opened(7), Whom::Opened(8), Whom::Opener] {
+                c.send(&FromPage::Close { page, whom })?;
+                if whom != Whom::Own {
+                    c.send(&FromPage::Go {
+                        page,
+                        address: url("about:long"),
+                        replace: false,
+                        whom,
+                    })?;
+                    c.send(&FromPage::Post {
+                        page,
+                        whom,
+                        meant_for: ShortText::truncated("*".to_string()),
+                        data: Raw::new(b"planted".to_vec()).map_err(|_| IpcError::Malformed)?,
+                    })?;
+                }
+            }
+            c.send(&FromPage::Menu {
+                page,
+                what: Box::default(),
+            })?;
             c.send(&FromPage::Choose {
                 page,
                 many: true,

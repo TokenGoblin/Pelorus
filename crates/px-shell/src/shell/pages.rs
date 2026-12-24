@@ -17,7 +17,7 @@ use px_ipc::page::{
 use px_net::browse::{Post, Source};
 use px_net::transport::Cancel;
 use px_paint::raster::Canvas;
-use px_ui::geom::Rect;
+use px_ui::geom::{Point, Rect};
 use px_ui::input::{CursorShape, ResizeEdge};
 use px_ui::platform::PlatformWindow;
 use px_ui::tabs::TabId;
@@ -67,6 +67,10 @@ pub(super) struct Grants {
     pub choose: bool,
     /// Have a file that it made saved.
     pub save: bool,
+    /// What it follows goes in a tab of its own, and whether that comes to the front.
+    pub beside: Option<bool>,
+    /// Have a menu at this point of the window.
+    pub menu: Option<Point>,
 }
 
 impl Grants {
@@ -121,6 +125,8 @@ pub(super) struct Doc {
     pub(super) next: Next,
     /// The pages that have sent it a message and that it could reach in no other way.
     pub(super) known: Vec<DocId>,
+    /// The tabs that its scripts opened, by the numbers they gave them.
+    pub opened: BTreeMap<u32, TabId>,
     /// How many bytes of messages it has been given and may not have read.
     pub(super) unread: usize,
     /// How far the reader has turned the wheel over it, as far as it has not said what
@@ -276,6 +282,7 @@ impl Shell {
                 self.loads.end(load);
             }
             self.drop_frames(d.frames);
+            self.opener_is_gone(doc);
         }
         self.held.take_if(|d| *d == doc);
         self.pointed.take_if(|d| *d == doc);
@@ -412,7 +419,8 @@ impl Shell {
             }
             Goal::Aside | Goal::Finish => (None, None),
         };
-        let (opening, body) = (page.opening.clone(), page.body.clone());
+        let (mut opening, body) = (page.opening.clone(), page.body.clone());
+        opening.opened = self.still_opened(tab, page.from.as_deref());
         self.docs.insert(id, Doc::new(of, page, load));
         self.pages.open(id.page(), &home, opening);
         // Its scripts ask how large the window is as soon as they run.
@@ -738,7 +746,25 @@ impl Shell {
                 href, into, save, ..
             } => {
                 if std::mem::take(&mut d.grants.go) && is_attended {
-                    self.follow(id, into, href.as_str(), save);
+                    let beside = d.grants.beside.take();
+                    self.follow(id, into, href.as_str(), save, beside);
+                }
+            }
+            FromPage::Open {
+                number,
+                address,
+                name,
+                ..
+            } => {
+                let may = std::mem::take(&mut d.grants.go) && is_attended;
+                self.open_for(id, number, address.as_str(), name, may);
+            }
+            FromPage::Close { whom, .. } => self.close_for(id, whom),
+            FromPage::Menu { what, .. } => {
+                if let Some(at) = d.grants.menu.take()
+                    && is_attended
+                {
+                    self.open_here(id, *what, at);
                 }
             }
             FromPage::Save {
@@ -834,16 +860,41 @@ impl Shell {
         }
     }
 
-    fn follow(&mut self, page: DocId, into: Whom, href: &str, save: Option<ShortText>) {
+    pub(super) fn follow(
+        &mut self,
+        page: DocId,
+        into: Whom,
+        href: &str,
+        save: Option<ShortText>,
+        beside: Option<bool>,
+    ) {
         if let Some(at) = self.link_target(page, href) {
             // For saving no other window is needed.
-            let into = if save.is_some() { Whom::Own } else { into };
+            let into = match (&save, beside) {
+                (Some(_), _) => Whom::Own,
+                (None, Some(_)) => Whom::Beside,
+                (None, None) => into,
+            };
             let trip = Trip {
                 save: save.map(ShortText::into_string),
+                behind: beside == Some(false),
                 ..Trip::from_page(at, page)
             };
             self.send(into, trip);
             self.point(Cursor::Default);
+        }
+    }
+
+    /// Save what is at an address, wherever that is, because the reader said so.
+    pub(super) fn save_by_reader(&mut self, page: DocId, address: &str) {
+        if let Some(at) = self.link_target(page, address) {
+            let trip = Trip {
+                save: Some(String::new()),
+                saves: true,
+                ..Trip::from_page(at, page)
+            };
+            // By the page at the top: a frame has nothing to do with it.
+            self.leave(self.root_of(page), trip);
         }
     }
 
@@ -1001,6 +1052,7 @@ impl Doc {
             order: Vec::new(),
             next: Next::default(),
             known: Vec::new(),
+            opened: BTreeMap::new(),
             unread: 0,
             turned: (0, 0),
             title: String::new(),

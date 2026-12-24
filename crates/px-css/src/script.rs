@@ -42,6 +42,7 @@ pub fn properties() -> Vec<String> {
     let mut all: Vec<String> = NonCustomPropertyId::iter()
         .filter(|p| p.to_property_id().enabled_for_all_content())
         .map(|p| p.name().to_string())
+        .filter(|name| !lacking::is_not_done(name))
         .chain(lacking::names().map(str::to_owned))
         .collect();
     all.sort_unstable();
