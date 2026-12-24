@@ -23,6 +23,7 @@ use px_css::gradient::{
     Extent, Gradient, GradientItem, GradientShape, LinearDirection, ONE, RadialSize,
 };
 
+use crate::ImageData;
 use crate::display_list::{Color, GradientFill, GradientGeometry, GradientStop};
 
 /// One gradient-line length, or one turn.
@@ -265,6 +266,29 @@ pub(crate) fn turn(x: i64, y: i64) -> i64 {
 }
 
 impl GradientFill {
+    /// As a picture, this many pixels wide and high.
+    pub(crate) fn drawn(&self, w: i64, h: i64) -> ImageData {
+        let (across, down) = (
+            usize::try_from(w).unwrap_or(0),
+            usize::try_from(h).unwrap_or(0),
+        );
+        let mut rgba = vec![0; across * down * 4];
+        for (y, row) in rgba.chunks_exact_mut((across * 4).max(1)).enumerate() {
+            self.row(30, y as i64 * 60 + 30, across, |x, c| {
+                if let Some(px) = row.get_mut(x * 4..x * 4 + 4) {
+                    px.copy_from_slice(&[c.r, c.g, c.b, c.a]);
+                }
+            });
+        }
+        let size = (across as u32, down as u32);
+        ImageData {
+            width: size.0,
+            height: size.1,
+            natural: size,
+            rgba,
+        }
+    }
+
     /// The colours of `n` pixels of one row: the first pixel's centre is at `(x, y)`
     /// Au from the tile's corner and the next ones follow 60 Au apart.
     pub(crate) fn row(&self, x: i64, y: i64, n: usize, mut put: impl FnMut(usize, Color)) {

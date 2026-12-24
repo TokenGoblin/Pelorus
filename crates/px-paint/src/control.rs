@@ -229,6 +229,23 @@ fn sides(width: Au, color: Color) -> [BorderSide; 4] {
 const TICK: &str = "M2 5.3L4.2 7.5L8 2.9";
 const ARROW: &str = "M1.5 3.5L5 7L8.5 3.5";
 
+const GRIP: &str = "M9 2.5L2.5 9M9 6L6 9";
+
+/// How large the corner is that a box is dragged by, in px.
+pub const GRIP_SIZE: i32 = 14;
+
+/// The corner that a box is dragged larger by, at the end of what is inside its borders.
+pub(crate) fn grip(list: &mut DisplayList, inside: Rect) {
+    let size = Au(GRIP_SIZE * 60).min(inside.width).min(inside.height);
+    let rect = Rect {
+        x: inside.x + inside.width - size,
+        y: inside.y + inside.height - size,
+        width: size,
+        height: size,
+    };
+    mark(list, GRIP, rect, color([0x8a, 0x8a, 0x94, 255]));
+}
+
 fn mark(list: &mut DisplayList, path: &'static str, rect: Rect, c: Color) {
     type Key = (&'static str, u32, u32, [u8; 4]);
     thread_local! {

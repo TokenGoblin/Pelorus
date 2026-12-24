@@ -1520,8 +1520,6 @@ follows.
     track.
   - ~~Text selection highlight rects do not exist.~~ Done 2026-12-22: a squircle
     for each stretch of a line, see-through.
-  - `border-style` other than solid and `border-image` do not paint.
-    ~~`box-shadow`, `background-image`~~ do, from the same `RoundedRect`.
   - `layout.unimplemented` is switched on to get `corner-shape` out of stylo;
     it also enables `zoom` (applies correctly, pinned by a test), `contain`,
     counters, `user-select`, `mask-*` parse. None other changes a used value
@@ -1615,11 +1613,10 @@ sites showed, none of it fixed here:
   `loading=lazy`, `decoding`, `crossorigin`, `referrerpolicy` and `image-set()` are
   not honoured; `<img>` with `usemap` and `<input type=image>` are not images.
 - There is no image cache across loads.
-- **Background images.** `background-origin: content-box` and
-  `background-clip: content-box` are treated as the padding box (padding is not in
-  `PaintStyle`); a layer that
-  expands to more than 20,000 tiles paints nothing; `background-attachment:
-  fixed` scrolls like `scroll`; the canvas background image is placed against the
+- **Background images.** `content-box` does not know a padding that is a percentage; a
+  layer that expands to more than 20,000 tiles paints nothing; `background-attachment:
+  fixed` scrolls like `scroll` but for the canvas; a layer with a `background-blend-mode`
+  blends with whatever is under the box where the box has nothing there; the canvas background image is placed against the
   whole canvas, not the root element's box.
 - **Replaced sizing** is the simplified min/max form of CSS 2.1 10.4 (see
   `px_layout::replaced`); `aspect-ratio`, percentage heights against a definite
@@ -1745,7 +1742,8 @@ translate-only `transform`, `z-index` on flex/grid items. Still open:
 ## Borders and `text-overflow` (px-paint, px-layout)
 
 - Collapsed table borders are still filled rectangles, one per edge, whatever their style:
-  `border-collapse: collapse` with `dashed` draws a solid line. `border-image` is not drawn.
+  `border-collapse: collapse` with `dashed` draws a solid line, and so does `column-rule`.
+- `border-image`: an SVG is drawn in its own size and then enlarged.
 - `text-underline-position` is not read, and a line goes through the letters it meets
   (`text-decoration-skip-ink`).
 - `text-overflow` marks only the end edge of left-to-right lines. An overflowing
@@ -1767,7 +1765,9 @@ translate-only `transform`, `z-index` on flex/grid items. Still open:
 - `:hover` and `:active` lay the whole page out again when a rule may ask about what the
   pointer came to or left (`StyleEngine::minds`), however little changes. The pointer on a
   label is not on its control, and what is pressed with a key is not `:active`. `:target`
-  never matches. The pointer looks the way `cursor` says only over links and text.
+  never matches. A page's own pointers (`cursor: url(...)`) are not drawn and `cursor: none`
+  is an arrow, so that the reader always sees where they press (ADR 055); `grab` and
+  `zoom-in` are the hand.
 - What moves (`px_css::motion`) is styled and laid out as a whole page for every picture of
   it, even an `opacity` alone; a page that takes long to lay out has fewer pictures and
   never waits for them. Scroll-driven animations and `@starting-style` are not there. A hidden page's clock goes on. The reader's wish for
@@ -1942,7 +1942,7 @@ that sites miss most first:
   for the size of the tracks two further out. A gutter that is a share of the height is
   nothing. Nothing in a grid goes by its baseline, here or elsewhere.
 - Columns (px-layout `multicol`): a box with a border, a background or room around what is in
-  it is never cut, `column-rule` is not drawn, `column-fill` and `orphans`/`widows` are not
+  it is never cut, `column-fill` and `orphans`/`widows` are not
   read, and `column-span: all` only counts for a child of the box with the columns.
 
 ## Turned boxes (px-layout `turn`, px-paint `turned`)

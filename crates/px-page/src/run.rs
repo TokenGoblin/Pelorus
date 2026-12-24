@@ -165,7 +165,7 @@ impl Live {
     }
 
     /// The value a script gets for a property: computed, or used where CSSOM says so.
-    fn property(&mut self, node: NodeId, name: &str) -> String {
+    pub(crate) fn property(&mut self, node: NodeId, name: &str) -> String {
         self.lay_out();
         let Some(laid) = &self.laid else {
             return String::new();

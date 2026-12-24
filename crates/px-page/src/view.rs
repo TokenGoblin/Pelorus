@@ -55,6 +55,16 @@ struct Drag {
     from: (P, P),
 }
 
+/// A box that the reader makes larger by its corner.
+struct Growing {
+    of: NodeId,
+    ways: (bool, bool),
+    /// Where the pointer was pressed.
+    from: P,
+    /// How large what its `width` and `height` are of was then, as the page counts.
+    size: (f64, f64),
+}
+
 /// Text being selected with the pointer.
 struct Selecting {
     from: P,
@@ -117,6 +127,7 @@ pub struct View {
     pressed: Option<Link>,
     cursor: Cursor,
     drag: Option<Drag>,
+    growing: Option<Growing>,
     selecting: Option<Selecting>,
     last_press: Option<Press>,
     /// When it may be drawn again without having been asked to.
@@ -207,6 +218,7 @@ impl View {
             pressed: None,
             cursor: Cursor::Default,
             drag: None,
+            growing: None,
             selecting: None,
             last_press: None,
             next: Instant::now(),
@@ -594,6 +606,69 @@ impl View {
         true
     }
 
+    /// The box whose corner is here, if the reader may make it larger.
+    fn corner_at(&mut self, point: P) -> Option<Growing> {
+        let view = self.view();
+        let laid = self.live.laid.as_ref()?;
+        let around = laid.growing_at(point, &self.live.scroll, view);
+        let zoom = self.live.zoom();
+        let size = f64::from(px_paint::control::GRIP_SIZE);
+        let at = (f64::from(point.0) / zoom, f64::from(point.1) / zoom);
+        for (node, ways) in around {
+            let Some(of) = self.live.laid.as_ref().and_then(|l| l.live(node)) else {
+                continue;
+            };
+            let Some(b) = self.live.boxed(of) else {
+                continue;
+            };
+            let [x, y, w, h] = b.placed;
+            let near = |p: f64, end: f64| (end - size - 2.0..=end).contains(&p);
+            if !near(at.0, x + w) || !near(at.1, y + h) {
+                continue;
+            }
+            let mut own = |name: &str, or: f64| {
+                let v = self.live.property(of, name);
+                v.strip_suffix("px")
+                    .and_then(|n| n.parse::<f64>().ok())
+                    .unwrap_or(or)
+            };
+            return Some(Growing {
+                of,
+                ways,
+                from: point,
+                size: (own("width", w), own("height", h)),
+            });
+        }
+        None
+    }
+
+    /// Follow the corner of a box being dragged. Returns whether there is one.
+    fn grow(&mut self, kind: Pointer, to: P) -> bool {
+        let Some(g) = &self.growing else {
+            return false;
+        };
+        let zoom = self.live.zoom();
+        let by = |a: i32, b: i32| f64::from(a - b) / zoom;
+        let wide = (g.size.0 + by(to.0, g.from.0)).max(0.0);
+        let high = (g.size.1 + by(to.1, g.from.1)).max(0.0);
+        let (of, ways) = (g.of, g.ways);
+        match kind {
+            Pointer::Move => {
+                let mut say = Vec::new();
+                if ways.0 {
+                    say.push(("width", format!("{wide:.0}px")));
+                }
+                if ways.1 {
+                    say.push(("height", format!("{high:.0}px")));
+                }
+                self.live.say_of(of, &say);
+            }
+            Pointer::Up => self.growing = None,
+            Pointer::Down | Pointer::Leave => {}
+        }
+        true
+    }
+
     // -- the controls -------------------------------------------------------------
 
     /// Run `f` on what the reader has filled in, once the page is laid out.
@@ -875,7 +950,7 @@ impl View {
     }
 
     fn pointer(&mut self, kind: Pointer, point: P, mods: Modifiers) {
-        if self.drag_on(kind, point) || self.select(kind, point) {
+        if self.drag_on(kind, point) || self.grow(kind, point) || self.select(kind, point) {
             return;
         }
         let view = self.view();
@@ -883,6 +958,21 @@ impl View {
             && (0..view.0).contains(&point.0)
             && (0..view.1).contains(&point.1);
         let covered = inside && self.fill(|f, at| f.covers(point, at)) == Some(true);
+        if inside && !covered {
+            let corner = self.corner_at(point);
+            if let Some(g) = corner {
+                self.cursor = match g.ways {
+                    (true, true) => Cursor::Falling,
+                    (true, false) => Cursor::Across,
+                    _ => Cursor::UpDown,
+                };
+                if kind == Pointer::Down {
+                    self.pressed = None;
+                    self.growing = Some(g);
+                }
+                return;
+            }
+        }
         let bar = self
             .live
             .laid
@@ -917,7 +1007,24 @@ impl View {
                     || (at.is_on_text(point) && f.summary_at(point, at).is_none())
             }) == Some(true);
         }
-        self.cursor = if over.is_some() {
+        let said = self.live.laid.as_ref().filter(|_| inside && !covered);
+        let said = said.and_then(|l| l.pointing_at(point, &self.live.scroll, view));
+        self.cursor = if let Some(said) = said {
+            use px_css::paint::Pointing as Says;
+            match said {
+                Says::Default => Cursor::Default,
+                Says::Text => Cursor::Text,
+                Says::Hand => Cursor::Hand,
+                Says::Busy => Cursor::Busy,
+                Says::Cross => Cursor::Cross,
+                Says::Move => Cursor::Move,
+                Says::Forbidden => Cursor::Forbidden,
+                Says::Across => Cursor::Across,
+                Says::UpDown => Cursor::UpDown,
+                Says::Falling => Cursor::Falling,
+                Says::Rising => Cursor::Rising,
+            }
+        } else if over.is_some() {
             Cursor::Hand
         } else if text {
             Cursor::Text

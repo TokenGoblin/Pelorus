@@ -209,7 +209,11 @@ fn pictures(
         for id in arena.descendants(arena.document()) {
             let layers = px_css::image_style::background_layers(dom, id);
             let behind = layers.iter().filter_map(|l| l.url().map(str::to_string));
-            for url in behind.chain(px_css::effects::mask_urls(dom, id)) {
+            let around = px_css::image_style::border_image_url(dom, id);
+            for url in behind
+                .chain(px_css::effects::mask_urls(dom, id))
+                .chain(around)
+            {
                 if let Some(rel) = url.strip_prefix("https://corpus.invalid/")
                     && let Some(img) = picture(page, rel)
                 {

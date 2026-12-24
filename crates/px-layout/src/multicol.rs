@@ -30,6 +30,15 @@ pub(crate) struct Columns {
     gap: Au,
 }
 
+/// The middle between two columns that both have something in them, from the start of the
+/// first one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Between {
+    pub(crate) x: Au,
+    pub(crate) top: Au,
+    pub(crate) height: Au,
+}
+
 /// How a box in columns may be cut.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Sort {
@@ -127,7 +136,8 @@ impl Columns {
     }
 
     /// Cut what is in a box, `kids`, which stand below each other from `top` to `end`, and
-    /// put it in columns that are no longer than `most`. Returns where it ends now.
+    /// put it in columns that are no longer than `most`. Returns where it ends now, and says
+    /// in `rules` where one column is next to another.
     pub(crate) fn fill(
         &self,
         tree: &mut FragmentTree,
@@ -135,6 +145,7 @@ impl Columns {
         (top, end): (Au, Au),
         most: Option<Au>,
         part: &PartOf<'_>,
+        rules: &mut Vec<Between>,
     ) -> Au {
         // Where the content is up to now, before it was cut and after.
         let (mut was, mut now) = (top, top);
@@ -157,7 +168,15 @@ impl Columns {
             let across = across.and_then(|k| Some((*k, *tree.get(*k)?)));
             // What is after the last thing belongs to it, a margin mostly.
             let until = across.map_or(end, |_| was);
-            if let Some((bottom, height)) = self.fill_run(tree, run, was, until, now, most, part) {
+            if let Some((bottom, height, last)) =
+                self.fill_run(tree, run, was, until, now, most, part)
+            {
+                let gaps = (0..last.min(self.count - 1)).map(|i| Between {
+                    x: (self.width + self.gap) * i + self.width + self.gap / 2,
+                    top: now,
+                    height,
+                });
+                rules.extend(gaps);
                 was = bottom;
                 now += height;
             }
@@ -176,7 +195,7 @@ impl Columns {
     }
 
     /// The same for things none of which goes across, which began at `was` and begin at
-    /// `now`. Returns where they ended, and how high they are now.
+    /// `now`. Returns where they ended, how high they are now, and the last column.
     #[allow(clippy::too_many_arguments)]
     fn fill_run(
         &self,
@@ -187,7 +206,7 @@ impl Columns {
         now: Au,
         most: Option<Au>,
         part: &PartOf<'_>,
-    ) -> Option<(Au, Au)> {
+    ) -> Option<(Au, Au, i32)> {
         let (mut atoms, placed) = parts(tree, run, part);
         let last = atoms.iter().map(|a| a.bottom).max()?;
         let spare = (until - last).max(Au(0));
@@ -229,7 +248,7 @@ impl Columns {
                 }
             }
         }
-        Some((last, height))
+        Some((last, height, atoms.last().map_or(0, |a| a.at.0)))
     }
 
     /// Put each in the first column where it fits, when they are this high. Whether there

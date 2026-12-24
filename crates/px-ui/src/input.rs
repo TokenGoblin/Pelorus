@@ -200,7 +200,11 @@ pub enum CursorShape {
     Default,
     Text,
     Pointer,
-    /// Over a resize grip of a frameless window.
+    Busy,
+    Cross,
+    Move,
+    Forbidden,
+    /// Over a resize grip of a frameless window, or of something in a page.
     Resize(ResizeEdge),
 }
 

@@ -266,6 +266,31 @@ fn filter_of(
     })
 }
 
+/// One value of `background-blend-mode`.
+pub(crate) fn blend_behind(
+    mode: &style::computed_values::background_blend_mode::single_value::T,
+) -> Blend {
+    use style::computed_values::background_blend_mode::single_value::T;
+    match mode {
+        T::Normal => Blend::Normal,
+        T::Multiply => Blend::Multiply,
+        T::Screen => Blend::Screen,
+        T::Overlay => Blend::Overlay,
+        T::Darken => Blend::Darken,
+        T::Lighten => Blend::Lighten,
+        T::ColorDodge => Blend::ColorDodge,
+        T::ColorBurn => Blend::ColorBurn,
+        T::HardLight => Blend::HardLight,
+        T::SoftLight => Blend::SoftLight,
+        T::Difference => Blend::Difference,
+        T::Exclusion => Blend::Exclusion,
+        T::Hue => Blend::Hue,
+        T::Saturation => Blend::Saturation,
+        T::Color => Blend::Color,
+        T::Luminosity => Blend::Luminosity,
+    }
+}
+
 fn blend_of(style: &ComputedValues) -> Blend {
     use style::computed_values::mix_blend_mode::T;
     match style.get_effects().clone_mix_blend_mode() {

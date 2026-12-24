@@ -941,6 +941,21 @@ pub enum Cursor {
     Default,
     Text,
     Hand,
+    /// It has to be waited for.
+    Busy,
+    Cross,
+    /// Something can be moved about.
+    Move,
+    /// This cannot be pressed.
+    Forbidden,
+    /// Something can be made wider.
+    Across,
+    /// Something can be made higher.
+    UpDown,
+    /// Both, towards the bottom right.
+    Falling,
+    /// Both, towards the top right.
+    Rising,
 }
 
 /// Where a form's content goes.

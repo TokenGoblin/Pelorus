@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<title>Lines around letters, pictures around boxes, lines between columns, layers that blend</title>
+<style>
+body { margin: 8px; font: 14px/1.3 "Noto Sans"; color: #222; background: #fff }
+.row { display: flex; gap: 12px; margin-bottom: 12px }
+.row > div { width: 110px; height: 70px; box-sizing: border-box }
+.big { font-size: 44px; line-height: 60px; width: 180px !important }
+.a { color: transparent; -webkit-text-stroke: 1px #1565c0 }
+.b { color: #ffd54f; -webkit-text-stroke: 3px #263238 }
+.c { -webkit-text-fill-color: #fff; -webkit-text-stroke-width: thin; -webkit-text-stroke-color: #c62828; text-shadow: 3px 3px 0 #ccc }
+.f1 { border: 6px solid; border-image: linear-gradient(to right, #c62828, #1565c0) 1 }
+.f2 { border: 6px solid; border-image: linear-gradient(45deg, #c62828, #ffd54f, #1565c0) 1 }
+.f3 { border: 12px solid; border-image: url(img/tile.png) 2 round }
+.f4 { border: 12px solid; border-image: url(img/quad8.png) 25% fill / 12px / 0 stretch; }
+.f5 { border: 4px dashed #2e7d32; border-image: url(img/no-such.png) 2 }
+.f6 { border-bottom: 4px solid transparent; border-image: linear-gradient(90deg, #2e7d32, #ffd54f) 0 0 100% 0 / 0 0 4px }
+.m1 { background: #c62828 url(img/chart.svg) center / cover; background-blend-mode: multiply }
+.m2 { background: linear-gradient(#1565c0, #1565c0), linear-gradient(90deg, #000, #fff); background-blend-mode: screen, normal }
+.m3 { background: linear-gradient(90deg, #c62828, #ffd54f); padding: 3px; -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0); -webkit-mask-composite: xor; mask-composite: exclude; border-radius: 12px }
+.m4 { background: #90caf9 content-box; padding: 10px; border: 2px solid #1565c0 }
+.m5 { padding: 8px; background: linear-gradient(#ffd54f, #ffd54f) content-box, linear-gradient(#c62828, #c62828) }
+.col { columns: 3; column-gap: 24px; column-rule: 1px solid #999; width: 520px }
+.col2 { columns: 2; column-gap: 30px; -webkit-column-rule: 4px solid #ffd54f; width: 300px; padding: 6px; border: 1px solid #ccc; margin-top: 10px }
+</style>
+<div class="row"><div class="big a">Ride on</div><div class="big b">Gravel</div><div class="big c">Sale 9</div></div>
+<div class="row"><div class="f1">one</div><div class="f2">two</div><div class="f3">three</div><div class="f4"></div><div class="f5">not there</div><div class="f6">under</div></div>
+<div class="row"><div class="m1"></div><div class="m2"></div><div class="m3"></div><div class="m4">inside</div><div class="m5"></div></div>
+<div class="col">Alpha<br>Bravo<br>Charlie<br>Delta<br>Echo<br>Foxtrot<br>Golf<br>Hotel</div>
+<div class="col2">Only this one is long enough to go on in the next column of the two.</div>

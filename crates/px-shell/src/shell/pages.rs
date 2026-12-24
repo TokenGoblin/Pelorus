@@ -18,7 +18,7 @@ use px_net::browse::{Post, Source};
 use px_net::transport::Cancel;
 use px_paint::raster::Canvas;
 use px_ui::geom::Rect;
-use px_ui::input::CursorShape;
+use px_ui::input::{CursorShape, ResizeEdge};
 use px_ui::platform::PlatformWindow;
 use px_ui::tabs::TabId;
 use px_ui::text::sanitize;
@@ -907,6 +907,14 @@ impl Shell {
             Cursor::Default => CursorShape::Default,
             Cursor::Text => CursorShape::Text,
             Cursor::Hand => CursorShape::Pointer,
+            Cursor::Busy => CursorShape::Busy,
+            Cursor::Cross => CursorShape::Cross,
+            Cursor::Move => CursorShape::Move,
+            Cursor::Forbidden => CursorShape::Forbidden,
+            Cursor::Across => CursorShape::Resize(ResizeEdge::East),
+            Cursor::UpDown => CursorShape::Resize(ResizeEdge::South),
+            Cursor::Falling => CursorShape::Resize(ResizeEdge::SouthEast),
+            Cursor::Rising => CursorShape::Resize(ResizeEdge::NorthEast),
         };
         if shape != self.shape {
             self.shape = shape;

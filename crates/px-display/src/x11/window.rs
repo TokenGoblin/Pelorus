@@ -121,7 +121,8 @@ pub struct X11Window {
     atoms: Atoms,
     keymap: KeyMap,
     /// Default, text, pointer.
-    cursors: [u32; 3],
+    /// Those of [`GLYPHS`].
+    cursors: [u32; GLYPHS.len()],
     out: VecDeque<DisplayEvent>,
     clip: Option<String>,
     tried_string: bool,
@@ -288,11 +289,10 @@ impl X11Window {
             ))?;
         }
 
-        // Font cursors: left_ptr, xterm, hand2.
         let font = conn.alloc_id()?;
         conn.send(proto::open_font(font, "cursor"))?;
-        let mut cursors = [0u32; 3];
-        for (slot, glyph) in cursors.iter_mut().zip([68u16, 152, 60]) {
+        let mut cursors = [0u32; GLYPHS.len()];
+        for (slot, glyph) in cursors.iter_mut().zip(GLYPHS) {
             let id = conn.alloc_id()?;
             conn.send(proto::create_glyph_cursor(id, font, glyph))?;
             *slot = id;
@@ -953,6 +953,28 @@ fn scaled(shape: WindowShape, scale: Scale) -> WindowShape {
     shape.scaled(u32::try_from(scale.dpi()).unwrap_or(96))
 }
 
+/// The cursors that are used, by their number in the X cursor font.
+const GLYPHS: [u16; 13] = [68, 152, 60, 150, 34, 52, 24, 108, 116, 134, 14, 136, 12];
+
+fn glyph_of(shape: CursorShape) -> u16 {
+    use px_ui::input::ResizeEdge as E;
+    match shape {
+        CursorShape::Default => 68,
+        CursorShape::Text => 152,
+        CursorShape::Pointer => 60,
+        CursorShape::Busy => 150,
+        CursorShape::Cross => 34,
+        CursorShape::Move => 52,
+        CursorShape::Forbidden => 24,
+        CursorShape::Resize(E::East | E::West) => 108,
+        CursorShape::Resize(E::North | E::South) => 116,
+        CursorShape::Resize(E::NorthWest) => 134,
+        CursorShape::Resize(E::SouthEast) => 14,
+        CursorShape::Resize(E::NorthEast) => 136,
+        CursorShape::Resize(E::SouthWest) => 12,
+    }
+}
+
 impl PlatformWindow for X11Window {
     fn config(&self) -> PlatformConfig {
         PlatformConfig::desktop()
@@ -976,14 +998,9 @@ impl PlatformWindow for X11Window {
     }
 
     fn set_cursor(&mut self, shape: CursorShape) {
-        let [default, text, pointer] = self.cursors;
-        let c = match shape {
-            // Resize cursors need the X cursor font; the arrow stands in until
-            // the frameless-window work in this crate lands.
-            CursorShape::Default | CursorShape::Resize(_) => default,
-            CursorShape::Text => text,
-            CursorShape::Pointer => pointer,
-        };
+        let glyph = glyph_of(shape);
+        let at = GLYPHS.iter().position(|g| *g == glyph);
+        let c = at.and_then(|i| self.cursors.get(i)).copied().unwrap_or(0);
         let r = self
             .conn
             .send(proto::set_window_cursor(self.wid, c))

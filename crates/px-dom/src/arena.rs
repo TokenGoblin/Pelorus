@@ -8,7 +8,7 @@
 use core::num::NonZeroU32;
 
 use html5ever::tendril::StrTendril;
-use html5ever::{Attribute, QualName};
+use html5ever::{Attribute, LocalName, QualName, ns};
 
 use crate::handle::NodeId;
 use crate::node::{Node, NodeData};
@@ -1061,6 +1061,12 @@ impl Arena {
     /// has to remember to set.
     pub fn take_snapshots(&mut self) -> Vec<(NodeId, ElementSnapshot)> {
         core::mem::take(&mut self.snapshots)
+    }
+
+    /// Set an attribute that is in no namespace.
+    pub fn say(&mut self, id: NodeId, name: &str, value: &str) -> Result<(), TreeError> {
+        let name = QualName::new(None, ns!(), LocalName::from(name));
+        self.set_attribute(id, name, value.into())
     }
 
     /// Set an attribute, replacing any existing value for that name.

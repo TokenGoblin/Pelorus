@@ -302,6 +302,26 @@ impl Live {
         any
     }
 
+    /// Say these in the `style` of an element, as other browsers do when the reader has made
+    /// its box larger.
+    pub fn say_of(&mut self, node: NodeId, all: &[(&str, String)]) {
+        let Some(doc) = &self.doc else { return };
+        let mut arena = doc.arena.borrow_mut();
+        let was = arena
+            .attribute(node, "style")
+            .unwrap_or_default()
+            .to_owned();
+        let mut style = px_css::script::Declarations::parse(&was);
+        for (name, value) in all {
+            style.set(name, value, false);
+        }
+        let said = arena.say(node, "style", &style.text());
+        drop(arena);
+        if said.is_ok() {
+            self.changed();
+        }
+    }
+
     /// Have the document say which of its sections are open now.
     pub fn fold(&mut self) {
         if let (Some(doc), Some(filling)) = (&self.doc, &self.filling) {
