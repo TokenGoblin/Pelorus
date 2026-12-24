@@ -78,6 +78,20 @@ impl Run {
             let mut out = format!("P6 {w} {h} 255\n").into_bytes();
             out.extend(pixels.iter().flatten());
             let _ = std::fs::write(self.shots.join(format!("{name}.ppm")), out);
+            if name.starts_with(['2', '5', '6']) {
+                let t = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+                let mut line = String::new();
+                for y in (0..h - 1).step_by(2) {
+                    for x in (0..w - 1).step_by(2) {
+                        let at = |dx: usize, dy: usize, c: usize| u32::from(pixels[(y + dy) * w + x + dx][c]);
+                        let v = |c: usize| (at(0, 0, c) + at(1, 0, c) + at(0, 1, c) + at(1, 1, c)) / 4;
+                        let n = v(0) << 16 | v(1) << 8 | v(2);
+                        for k in [18, 12, 6, 0] { line.push(t[(n >> k & 63) as usize] as char); }
+                    }
+                    println!("SHOT {name} {} {} {line}", w / 2, y / 2);
+                    line.clear();
+                }
+            }
         }
     }
 }
