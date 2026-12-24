@@ -9,14 +9,16 @@
 //! becomes the built-in error page, in calm words.
 //!
 //! These calls block the thread they are made on; [`crate::loads`] gives each page one of
-//! its own. What a page needs is fetched [`AT_ONCE`] at a time.
+//! its own. What a page needs is fetched at the same time, but for
+//! more than [`AT_ONCE`] from a server that takes one after another.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, Sender};
-use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::thread::Scope;
 
 use px_ipc::page::{
     Fetch, FetchCache, FetchCredentials, FetchMode, FetchRedirect, FetchReferrer, Head,
@@ -28,6 +30,7 @@ use px_net::browse::{
 };
 use px_net::disposition::{Disposition, file_name};
 use px_net::live::{Begun, Live};
+use px_net::partition::PartitionKey;
 use px_net::save::Taker;
 use px_net::secure::Keep;
 use px_net::sock::{Kind, Mouth};
@@ -42,9 +45,12 @@ use crate::arrive::Arrived;
 use crate::loads::{How, Step, Tell};
 use crate::saving::{Basket, shown_as, why_not};
 
-/// How many of the things one page needs are fetched at the same time: what browsers
-/// have settled on per site over HTTP/1.1.
+/// How many of the things one page needs are fetched from one server at the same time, if
+/// it takes one after another: what browsers have settled on over HTTP/1.1.
 pub const AT_ONCE: usize = 6;
+
+/// How many of them altogether.
+pub const ALL_AT_ONCE: usize = 24;
 
 /// The shell's handle on the network: the browsing session, begun on first use and
 /// shared by every load.
@@ -407,8 +413,209 @@ impl Net {
     }
 }
 
-/// Fetch what a page needs as it asks, at most [`AT_ONCE`] at a time, for as long as it is
-/// there.
+/// What waits to be fetched for a page, and what is on its way.
+#[derive(Default)]
+struct Queue {
+    waiting: VecDeque<(Wanted, Option<PartitionKey>)>,
+    /// How many threads there are.
+    threads: usize,
+    /// How many requests go to each server that is asked anything.
+    asked: HashMap<PartitionKey, usize>,
+}
+
+/// Fetches what a page needs as it asks, for as long as it is there: [`AT_ONCE`] at a time
+/// from a server, more from one that takes many at once, and [`ALL_AT_ONCE`] of them all.
+struct Fetching<'a> {
+    loader: &'a Loader<'a>,
+    session: &'a WebSession,
+    cancel: &'a Cancel,
+    tell: &'a Tell,
+    queue: Mutex<Queue>,
+    /// Those that can be given up by themselves.
+    given: Mutex<HashMap<NeedId, (Cancel, Arc<Mouth>)>>,
+    /// Those that go on hold up nobody else.
+    streams: Arc<AtomicUsize>,
+    /// What the page's scripts have been told of its cookies, if they asked.
+    told: Mutex<Option<String>>,
+}
+
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// The address of something that is fetched.
+fn address(need: &Need) -> Option<&str> {
+    match need {
+        Need::Sheet(url) | Need::Picture(url) | Need::Font(url) | Need::Script { url, .. } => {
+            Some(url.as_str())
+        }
+        Need::Fetch(f) => Some(f.url.as_str()),
+        // A talk has a connection of its own; the others are questions.
+        Need::Talk { .. } | Need::Policy | Need::Cookies | Need::Kept | Need::Base(_) => None,
+    }
+}
+
+type Job = (Wanted, Option<PartitionKey>);
+
+impl Fetching<'_> {
+    /// The first that waits and whose server is not busy enough.
+    fn take(&self, q: &mut Queue) -> Option<Job> {
+        let more = self.streams.load(Ordering::Relaxed);
+        let goes = |((_, need, _), lane): &Job| {
+            let Some(key) = lane else { return true };
+            let busy = q.asked.get(key).copied().unwrap_or(0);
+            let many = || self.loader.lane(address(need)?).map(|l| l.1);
+            busy < AT_ONCE + more || many() == Some(true)
+        };
+        let at = q.waiting.iter().position(goes)?;
+        let job = q.waiting.remove(at)?;
+        if let Some(key) = &job.1 {
+            *q.asked.entry(key.clone()).or_default() += 1;
+        }
+        Some(job)
+    }
+
+    /// Something else that is needed.
+    fn add<'s>(&'s self, s: &'s Scope<'s, '_>, want: Wanted) {
+        let lane = address(&want.1).and_then(|a| self.loader.lane(a));
+        let job = (want, lane.map(|l| l.0));
+        lock(&self.queue).waiting.push_back(job);
+        self.grow(s);
+    }
+
+    /// As many threads as there is something to do for.
+    fn grow<'s>(&'s self, s: &'s Scope<'s, '_>) {
+        loop {
+            let mut q = lock(&self.queue);
+            if q.threads >= ALL_AT_ONCE + self.streams.load(Ordering::Relaxed) {
+                return;
+            }
+            let Some(job) = self.take(&mut q) else {
+                return;
+            };
+            q.threads += 1;
+            drop(q);
+            s.spawn(move || self.work(s, job));
+        }
+    }
+
+    fn work<'s>(&'s self, s: &'s Scope<'s, '_>, mut job: Job) {
+        loop {
+            let (want, lane) = job;
+            self.fetch(&want);
+            let mut q = lock(&self.queue);
+            if let Some(key) = lane {
+                let left = q.asked.get(&key).copied().unwrap_or(0).saturating_sub(1);
+                if left == 0 {
+                    q.asked.remove(&key);
+                } else {
+                    q.asked.insert(key, left);
+                }
+            }
+            let Some(next) = self.take(&mut q) else {
+                q.threads -= 1;
+                if q.threads == 0 {
+                    // Nothing is on its way: a good time to keep what came of it.
+                    drop(q);
+                    self.session.save_cookies();
+                }
+                return;
+            };
+            drop(q);
+            // By now it may be known that a server takes more.
+            self.grow(s);
+            job = next;
+        }
+    }
+
+    fn fetch(&self, (need, what, body): &Wanted) {
+        let need = *need;
+        let own = lock(&self.given).get(&need).cloned();
+        let room = self.streams.load(Ordering::Relaxed) < MOST_LIVE;
+        let live = room.then(|| -> Arc<dyn Live> {
+            Arc::new(Telling {
+                need,
+                tell: Arc::clone(self.tell),
+                all: Arc::clone(&self.streams),
+            })
+        });
+        let (cancel, mouth) = own
+            .as_ref()
+            .map_or((self.cancel, None), |o| (&o.0, Some(&o.1)));
+        let (head, bytes) = match answer(self.loader, (what, body), cancel, live, mouth) {
+            Ok((head, bytes)) => (head, Some(bytes)),
+            Err(LoadError::Tracker) => {
+                (self.tell)(Step::Tracker);
+                (None, None)
+            }
+            Err(_) => (None, None),
+        };
+        if own.is_some() {
+            lock(&self.given).remove(&need);
+        }
+        if let (Need::Base(_), Some(url)) = (what, &bytes) {
+            (self.tell)(Step::Base(String::from_utf8_lossy(url).into_owned()));
+        }
+        if let (Need::Cookies, Some(all)) = (what, &bytes) {
+            *lock(&self.told) = Some(String::from_utf8_lossy(all).into_owned());
+        }
+        // Any answer may have changed them.
+        self.tell_cookies();
+        (self.tell)(Step::Got { need, head, bytes });
+    }
+
+    fn tell_cookies(&self) {
+        let mut told = lock(&self.told);
+        if let Some(old) = &mut *told {
+            let new = self.loader.script_cookies();
+            if *old != new {
+                old.clone_from(&new);
+                (self.tell)(Step::Cookies(new));
+            }
+        }
+    }
+
+    /// What the page wants, but for something that is to be fetched, which is handed back.
+    fn heed(&self, want: Want) -> Option<Wanted> {
+        match want {
+            Want::Need(need, what, body) => {
+                if matches!(what, Need::Fetch(_) | Need::Talk { .. }) {
+                    let given = (self.cancel.within(), Arc::default());
+                    lock(&self.given).insert(need, given);
+                }
+                return Some((need, what, body));
+            }
+            Want::Forget(need) => {
+                if let Some((c, _)) = lock(&self.given).get(&need) {
+                    c.cancel();
+                }
+            }
+            Want::Say(need, (word, last, bytes)) => {
+                if let Some((c, mouth)) = lock(&self.given).get(&need) {
+                    let kind = match word {
+                        Word::Text => Kind::Text,
+                        Word::Binary => Kind::Binary,
+                        Word::More => Kind::More,
+                        Word::Close => Kind::Close,
+                        Word::Pong => Kind::Pong,
+                    };
+                    mouth.say(kind, last, &bytes, c);
+                }
+            }
+            Want::Cookie(cookie) => {
+                // In order with the others, and before anything asked for later.
+                self.loader.set_script_cookie(&cookie);
+                self.tell_cookies();
+            }
+            Want::Turn(done) => {
+                let _ = done.send(());
+            }
+        }
+        None
+    }
+}
+
+/// See [`Fetching`].
 fn answer_wants(
     loader: &Loader<'_>,
     session: &WebSession,
@@ -416,127 +623,20 @@ fn answer_wants(
     tell: &Tell,
     wants: &Wants,
 ) {
-    // Those that can be given up by themselves.
-    let given: Mutex<HashMap<NeedId, (Cancel, Arc<Mouth>)>> = Mutex::default();
-    // Those that wait, and how many threads there are for them.
-    let todo: Mutex<(std::collections::VecDeque<Wanted>, usize)> = Mutex::default();
-    let next = || {
-        let mut t = todo.lock().unwrap_or_else(PoisonError::into_inner);
-        let one = t.0.pop_front();
-        if one.is_none() {
-            t.1 -= 1;
-            if t.1 == 0 {
-                // Nothing is on its way: a good time to keep what came of it.
-                drop(t);
-                session.save_cookies();
-            }
-        }
-        one
-    };
-    // Those that go on hold up nobody else.
-    let streams = Arc::new(AtomicUsize::new(0));
-    // What the page's scripts have been told of its cookies, if they asked.
-    let told: Mutex<Option<String>> = Mutex::default();
-    let tell_cookies = || {
-        let mut told = told.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(old) = &mut *told {
-            let new = loader.script_cookies();
-            if *old != new {
-                old.clone_from(&new);
-                tell(Step::Cookies(new));
-            }
-        }
-    };
-    let work = || {
-        while let Some((need, what, body)) = next() {
-            let own = {
-                let given = given.lock().unwrap_or_else(PoisonError::into_inner);
-                given.get(&need).cloned()
-            };
-            let room = streams.load(Ordering::Relaxed) < MOST_LIVE;
-            let live = room.then(|| -> Arc<dyn Live> {
-                Arc::new(Telling {
-                    need,
-                    tell: Arc::clone(tell),
-                    all: Arc::clone(&streams),
-                })
-            });
-            let (own_cancel, mouth) = own.as_ref().map_or((cancel, None), |o| (&o.0, Some(&o.1)));
-            let (head, bytes) = match answer(loader, (&what, &body), own_cancel, live, mouth) {
-                Ok((head, bytes)) => (head, Some(bytes)),
-                Err(LoadError::Tracker) => {
-                    tell(Step::Tracker);
-                    (None, None)
-                }
-                Err(_) => (None, None),
-            };
-            if own.is_some() {
-                let mut given = given.lock().unwrap_or_else(PoisonError::into_inner);
-                given.remove(&need);
-            }
-            if let (Need::Base(_), Some(url)) = (&what, &bytes) {
-                tell(Step::Base(String::from_utf8_lossy(url).into_owned()));
-            }
-            if let (Need::Cookies, Some(all)) = (&what, &bytes) {
-                let mut told = told.lock().unwrap_or_else(PoisonError::into_inner);
-                *told = Some(String::from_utf8_lossy(all).into_owned());
-            }
-            // Any answer may have changed them.
-            tell_cookies();
-            tell(Step::Got { need, head, bytes });
-        }
+    let all = Fetching {
+        loader,
+        session,
+        cancel,
+        tell,
+        queue: Mutex::default(),
+        given: Mutex::default(),
+        streams: Arc::default(),
+        told: Mutex::default(),
     };
     std::thread::scope(|s| {
         for want in wants {
-            let want = match want {
-                Want::Need(need, what, body) => {
-                    if matches!(what, Need::Fetch(_) | Need::Talk { .. }) {
-                        let mut given = given.lock().unwrap_or_else(PoisonError::into_inner);
-                        given.insert(need, (cancel.within(), Arc::default()));
-                    }
-                    (need, what, body)
-                }
-                Want::Forget(need) => {
-                    let given = given.lock().unwrap_or_else(PoisonError::into_inner);
-                    if let Some((c, _)) = given.get(&need) {
-                        c.cancel();
-                    }
-                    continue;
-                }
-                Want::Say(need, (word, last, bytes)) => {
-                    let given = given.lock().unwrap_or_else(PoisonError::into_inner);
-                    if let Some((c, mouth)) = given.get(&need) {
-                        let kind = match word {
-                            Word::Text => Kind::Text,
-                            Word::Binary => Kind::Binary,
-                            Word::More => Kind::More,
-                            Word::Close => Kind::Close,
-                            Word::Pong => Kind::Pong,
-                        };
-                        mouth.say(kind, last, &bytes, c);
-                    }
-                    continue;
-                }
-                Want::Cookie(cookie) => {
-                    // In order with the others, and before anything asked for later.
-                    loader.set_script_cookie(&cookie);
-                    tell_cookies();
-                    continue;
-                }
-                Want::Turn(done) => {
-                    let _ = done.send(());
-                    continue;
-                }
-            };
-            let more = {
-                let mut t = todo.lock().unwrap_or_else(PoisonError::into_inner);
-                t.0.push_back(want);
-                let more = t.1 < AT_ONCE + streams.load(Ordering::Relaxed);
-                t.1 += usize::from(more);
-                more
-            };
-            if more {
-                s.spawn(work);
+            if let Some(want) = all.heed(want) {
+                all.add(s, want);
             }
         }
     });

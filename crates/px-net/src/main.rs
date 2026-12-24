@@ -11,14 +11,16 @@
 //! server keeps the others waiting for longer than that takes to read.
 
 use std::collections::HashMap;
-use std::io::{BufReader, BufWriter, stdin, stdout};
+use std::io::{BufReader, BufWriter, Stdin, Stdout, stdin, stdout};
 use std::process::ExitCode;
 
 use px_ipc::net::{FromNet, LineId, Piece, ToNet};
 use px_ipc::{Channel, IpcError};
-use px_net::apart;
-use px_net::talk::{Line, Out, Talk, Tell};
+use px_net::fetch::FetchError;
+use px_net::http2::Event;
+use px_net::talk::{Line, Out, Say, Talk, Tell};
 use px_net::transport::Cancel;
+use px_net::{apart, tls};
 use rustls::ClientConfig;
 use std::sync::Arc;
 
@@ -51,12 +53,42 @@ struct Conversation {
     request: Vec<u8>,
 }
 
+/// One of many answers on a connection.
+struct Stream {
+    of: LineId,
+    request: Vec<u8>,
+}
+
+/// Those of one connection, and what was read of them.
+fn tell_all(
+    channel: &mut Channel<BufReader<Stdin>, BufWriter<Stdout>>,
+    events: Vec<(u32, Event)>,
+    streams: &mut HashMap<LineId, Stream>,
+) -> Result<(), IpcError> {
+    for (who, event) in events {
+        let line = LineId(who);
+        if let Event::Body(body) = event {
+            say(channel, line, Out::Body(body))?;
+            continue;
+        }
+        if matches!(event, Event::Done | Event::Failed(..)) {
+            streams.remove(&line);
+        }
+        if let Some(message) = apart::event(line, event) {
+            channel.send(&message)?;
+        }
+    }
+    Ok(())
+}
+
 fn serve() -> Result<(), IpcError> {
     let mut channel = Channel::new(BufReader::new(stdin()), BufWriter::new(stdout()));
     channel.send(&FromNet::Up)?;
     let mut roots = apart::Roots::default();
-    let mut config: Option<Arc<ClientConfig>> = None;
+    // The one for many requests at once, and the one for one after another.
+    let mut config: Option<[Arc<ClientConfig>; 2]> = None;
     let mut lines: HashMap<LineId, Conversation> = HashMap::new();
+    let mut streams: HashMap<LineId, Stream> = HashMap::new();
     loop {
         let message = channel.recv::<ToNet>()?;
         let line = message.line();
@@ -71,7 +103,8 @@ fn serve() -> Result<(), IpcError> {
             ) => {
                 roots.add(ders.as_slice().iter().map(|d| d.as_slice()), *built_in);
                 if *last {
-                    config = Some(std::mem::take(&mut roots).config());
+                    let one = std::mem::take(&mut roots).config();
+                    config = Some([tls::offering_many(&one), one]);
                 }
                 continue;
             }
@@ -81,11 +114,32 @@ fn serve() -> Result<(), IpcError> {
         let Some(line) = line else {
             return Err(IpcError::Malformed);
         };
-        if let ToNet::Close { .. } = message {
-            lines.remove(&line);
+        if let ToNet::Stream { of, .. } = message {
+            let request = Vec::new();
+            streams.insert(line, Stream { of, request });
             continue;
         }
-        if let ToNet::Open { name, .. } = &message {
+        if let Some(stream) = streams.get_mut(&line) {
+            one_of_many(&mut channel, &mut lines, stream, line, &message)?;
+            let of = stream.of;
+            if let ToNet::Close { .. } = message {
+                streams.remove(&line);
+            }
+            if let Some(c) = lines.get_mut(&of) {
+                let events = c.talk.events();
+                tell_all(&mut channel, events, &mut streams)?;
+            }
+            continue;
+        }
+        if let ToNet::Close { .. } = message {
+            if let Some(mut c) = lines.remove(&line) {
+                tell_all(&mut channel, c.talk.hang_up(), &mut streams)?;
+            }
+            continue;
+        }
+        if let ToNet::Open { name, many, .. } = &message {
+            let [for_many, one] = config;
+            let config = if *many { for_many } else { one };
             let name = name.as_ref().map(|n| (n.as_str(), Arc::clone(config)));
             let talk = match Talk::new(name) {
                 Ok(talk) => talk,
@@ -126,7 +180,11 @@ fn serve() -> Result<(), IpcError> {
             ToNet::Came { bytes, .. } => Tell::Came(bytes.as_slice()),
             ToNet::Ended { .. } => Tell::Ended,
             ToNet::Body { decode, .. } => Tell::Body { decode: *decode },
-            ToNet::Roots { .. } | ToNet::Close { .. } => return Err(IpcError::Malformed),
+            // It was one of many and is over, and the window has not heard yet.
+            ToNet::Took { .. } => continue,
+            ToNet::Roots { .. } | ToNet::Close { .. } | ToNet::Stream { .. } => {
+                return Err(IpcError::Malformed);
+            }
         };
         let mut lost = Ok(());
         let mut out = |out| {
@@ -138,6 +196,12 @@ fn serve() -> Result<(), IpcError> {
         let turn = c.talk.tell(tell, &Cancel::default(), &mut out);
         lost?;
         let answered = c.talk.answered();
+        // Those on a connection that failed wait for nothing any more.
+        let events = match &turn {
+            Ok(_) => c.talk.events(),
+            Err(_) => c.talk.hang_up(),
+        };
+        tell_all(&mut channel, events, &mut streams)?;
         match turn {
             Ok(turn) => channel.send(&apart::turn(line, turn, answered))?,
             Err(e) => {
@@ -145,6 +209,64 @@ fn serve() -> Result<(), IpcError> {
                 channel.send(&apart::failed(line, &e, answered))?;
             }
         }
+    }
+}
+
+/// What the window says of one of many answers.
+fn one_of_many(
+    channel: &mut Channel<BufReader<Stdin>, BufWriter<Stdout>>,
+    lines: &mut HashMap<LineId, Conversation>,
+    stream: &mut Stream,
+    line: LineId,
+    message: &ToNet,
+) -> Result<(), IpcError> {
+    let mut whole = Vec::new();
+    let what = match message {
+        ToNet::Ask {
+            request,
+            last,
+            bodiless,
+            ..
+        } => {
+            if stream.request.len() + request.as_slice().len() > MAX_REQUEST {
+                return Err(IpcError::Malformed);
+            }
+            stream.request.extend_from_slice(request.as_slice());
+            if !last {
+                return Ok(());
+            }
+            std::mem::swap(&mut whole, &mut stream.request);
+            Say::Ask {
+                request: &whole,
+                bodiless: *bodiless,
+            }
+        }
+        ToNet::Body { decode, .. } => Say::Body { decode: *decode },
+        ToNet::Took { bytes, .. } => Say::Took(*bytes as usize),
+        ToNet::Close { .. } => Say::Close,
+        _ => return Err(IpcError::Malformed),
+    };
+    let gone = |channel: &mut Channel<_, _>, why| channel.send(&apart::failed(line, &why, false));
+    let Some(c) = lines.get_mut(&stream.of) else {
+        // The connection is over, and nobody was there to say so to this one.
+        return match what {
+            Say::Ask { .. } => gone(channel, FetchError::Untouched),
+            _ => Ok(()),
+        };
+    };
+    let of = stream.of;
+    let mut lost = Ok(());
+    let mut out = |out| {
+        if lost.is_ok() {
+            lost = say(channel, of, out);
+        }
+        Ok(())
+    };
+    let said = c.talk.say(line.0, what, &mut out);
+    lost?;
+    match said {
+        Err(why) if !matches!(what, Say::Close) => gone(channel, why),
+        _ => Ok(()),
     }
 }
 

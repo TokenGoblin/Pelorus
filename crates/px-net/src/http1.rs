@@ -46,13 +46,13 @@ use std::fmt;
 const MAX_STATUS_LINE: usize = 8 * 1024;
 
 /// Longest single header line accepted, in bytes.
-const MAX_HEADER_LINE: usize = 16 * 1024;
+pub(crate) const MAX_HEADER_LINE: usize = 16 * 1024;
 
 /// Most header fields accepted in one response.
 ///
 /// A bound on count as well as on size: ten thousand one-byte headers cost
 /// little on the wire and a great deal in a map.
-const MAX_HEADERS: usize = 128;
+pub(crate) const MAX_HEADERS: usize = 128;
 
 /// Largest body this parser will accumulate, in bytes.
 ///
@@ -328,7 +328,7 @@ fn parse_header(line: &[u8]) -> Result<Header, Http1Error> {
 }
 
 /// RFC 9110 token characters. Anything else in a field name is not a name.
-fn is_token_byte(byte: u8) -> bool {
+pub(crate) fn is_token_byte(byte: u8) -> bool {
     byte.is_ascii_alphanumeric()
         || matches!(
             byte,
@@ -362,7 +362,7 @@ fn trim(bytes: &[u8]) -> &[u8] {
 }
 
 /// Decide how the body ends, refusing anything ambiguous.
-fn determine_framing(status: u16, headers: &[Header]) -> Result<Framing, Http1Error> {
+pub(crate) fn determine_framing(status: u16, headers: &[Header]) -> Result<Framing, Http1Error> {
     // These statuses never carry a body, whatever the headers claim. A
     // Content-Length on a 204 is a framing disagreement waiting to happen: an
     // upstream that honours it and a client that does not have desynchronised.

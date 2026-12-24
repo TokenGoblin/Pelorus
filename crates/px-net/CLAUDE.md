@@ -27,7 +27,11 @@ Full specification: `docs/build-spec.md`. Root working agreement:
   host, so one would link partitions.
 - What servers write is read by `talk::Talk`, which has no socket, and in the browser only by
   the process that this crate also is (`src/main.rs`, ADR 064). Nothing outside `talk`,
-  `http1`, `coding` and `tls` reads a byte that came over a connection. A test of the
+  `http1`, `http2`, `hpack`, `coding` and `tls` reads a byte that came over a connection. A test of the
   transport runs both ways: `tests/*_apart.rs`.
+- `shared` holds the connections that many requests go over at once (HTTP/2, ADR 088), one
+  for each partition key. A request for another host never goes over one, whatever its
+  certificate says. What we say on one (settings, the order of headers) is the same for
+  everyone.
 - Loads run on several threads over one `secure::State`. Its locks are held for one
   lookup or store, never across the network.

@@ -266,6 +266,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "net_http2"
+path = "fuzz_targets/net_http2.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "net_talk"
 path = "fuzz_targets/net_talk.rs"
 test = false

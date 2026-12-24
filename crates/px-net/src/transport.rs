@@ -13,6 +13,11 @@
 //! server speaks HTTP/1.1 and did not say `close`, the body's end was known from
 //! its framing, and not one byte came after it. Anything else is dropped.
 //!
+//! # One for many requests
+//!
+//! A server that speaks HTTP/2 takes them all at once over one connection (ADR 088), which
+//! is not in the pool but in [`crate::shared`], by partition as there.
+//!
 //! # A kept connection may already be dead
 //!
 //! A server may close an idle connection at any moment. When a reused one fails
@@ -40,6 +45,7 @@ use crate::partition::PartitionKey;
 use crate::place::Place;
 use crate::pool::{ConnectionPool, Protocol};
 use crate::save;
+use crate::shared::{Found, Shared, Ways};
 use crate::sock::Mouth;
 use crate::talk::{Here, Line, Out, Tell, Turn, Wire};
 
@@ -116,9 +122,10 @@ impl Cancel {
     }
 }
 
-/// A socket, and whoever reads what comes out of it.
+/// A socket, and whoever reads what comes out of it. One of many requests on a connection
+/// has no socket: its bytes are moved for all of them ([`crate::shared`]).
 struct Conn {
-    socket: TcpStream,
+    socket: Option<TcpStream>,
     line: Box<dyn Line>,
 }
 
@@ -142,7 +149,13 @@ impl Conn {
         cancel: &Cancel,
         body: &mut dyn FnMut(Vec<u8>) -> Result<(), FetchError>,
     ) -> Result<Turn, FetchError> {
-        let socket = &self.socket;
+        let Some(socket) = &self.socket else {
+            self.line.patience(patience);
+            return self.line.tell(what, cancel, &mut |out| match out {
+                Out::Body(bytes) => body(bytes),
+                Out::Send(_) => Err(strange()),
+            });
+        };
         let mut out = |out| match out {
             Out::Send(bytes) => (&mut &*socket).write_all(&bytes).map_err(FetchError::Io),
             Out::Body(bytes) => body(bytes),
@@ -188,6 +201,8 @@ fn read_some(
 /// The connections of one browsing session.
 pub struct Connections {
     pool: Mutex<ConnectionPool<Conn>>,
+    /// Those that take many requests at once.
+    ways: Ways,
     /// Who reads what comes.
     wire: Arc<dyn Wire>,
     keep: bool,
@@ -219,6 +234,7 @@ impl Connections {
     pub fn over(wire: Arc<dyn Wire>) -> Self {
         Self {
             pool: Mutex::new(ConnectionPool::new()),
+            ways: Ways::default(),
             wire,
             keep: true,
         }
@@ -239,9 +255,22 @@ impl Connections {
         self.pool().len()
     }
 
+    /// How many there are that take many requests at once.
+    #[must_use]
+    pub fn shared(&self) -> usize {
+        self.ways.len()
+    }
+
+    /// Whether requests of this partition go over one connection all at once.
+    #[must_use]
+    pub fn takes_many(&self, key: &PartitionKey) -> bool {
+        self.ways.takes_many(key)
+    }
+
     /// Close every kept connection of one partition.
     pub fn forget(&self, key: &PartitionKey) {
         self.pool().forget(key);
+        self.ways.forget(key);
     }
 
     fn pool(&self) -> std::sync::MutexGuard<'_, ConnectionPool<Conn>> {
@@ -291,7 +320,14 @@ impl Connections {
         let request = build_request(&host, spec, self.keep)?;
 
         let repeatable = matches!(spec.method.as_str(), "GET" | "HEAD" | "OPTIONS");
-        if self.keep && repeatable && spec.talk.is_none() {
+        let mut opened = None;
+        if self.keep && origin.is_secure() && spec.talk.is_none() && self.wire.takes_many() {
+            match self.over_shared(key, spec, &request, repeatable, early)? {
+                Over::Answered(response) => return Ok(*response),
+                Over::Alone(conn) => opened = conn,
+            }
+        }
+        if self.keep && repeatable && spec.talk.is_none() && opened.is_none() {
             // Every kept connection may be dead, but a second dead one in a row
             // means the server is closing them, and the new one below is next.
             let kept = self.pool().take(key, Protocol::Http11);
@@ -315,7 +351,10 @@ impl Connections {
                 }
             }
         }
-        let mut conn = self.open(key, spec)?;
+        let mut conn = match opened {
+            Some(conn) => conn,
+            None => self.open(key, spec)?,
+        };
         let (mut response, reusable) = match exchange(&mut conn, &request, spec, early) {
             // What reads for us ended before the server said a thing, so it was not this
             // server that ended it: what was read for another page can have. There is
@@ -331,7 +370,81 @@ impl Connections {
         Ok(response)
     }
 
+    /// Send a request over the connection that the site has to this server for all of them, if
+    /// the server takes many at once. Whoever asks it first finds that out.
+    fn over_shared(
+        &self,
+        key: &PartitionKey,
+        spec: &RequestSpec,
+        request: &[u8],
+        repeatable: bool,
+        early: Option<&Early<'_>>,
+    ) -> Result<Over, FetchError> {
+        let mut tries = 0;
+        loop {
+            tries += 1;
+            let (shared, new) = match self.ways.find(key, repeatable, &spec.cancel)? {
+                Found::One => return Ok(Over::Alone(None)),
+                Found::Many(shared) => (shared, false),
+                Found::First(opening) => match self.open_as(key, spec, true)? {
+                    Opened::One(conn) => {
+                        opening.one();
+                        return Ok(Over::Alone(Some(conn)));
+                    }
+                    Opened::Many(shared) => {
+                        opening.many(&shared);
+                        (shared, true)
+                    }
+                },
+            };
+            // Another page of the site may have been nearer than this one.
+            if shared.place > spec.nearest {
+                return Err(FetchError::TooNear);
+            }
+            let line = match shared.line() {
+                Ok(line) => line,
+                // What reads for us has ended, and there is another by now.
+                Err(_) if tries < MAX_TRIES => {
+                    shared.leave();
+                    continue;
+                }
+                Err(e) => return Err(e),
+            };
+            let mut conn = Conn { socket: None, line };
+            let error = match exchange(&mut conn, request, spec, early) {
+                Ok((mut response, _)) => {
+                    response.place = shared.place;
+                    return Ok(Over::Answered(Box::new(response)));
+                }
+                Err(e) => e,
+            };
+            let unseen = !conn.line.answered();
+            let again = match error {
+                // The server says that it did nothing with it.
+                FetchError::Untouched => true,
+                // It may have been dead for a while, or what reads for us has ended.
+                FetchError::Io(_) | FetchError::Protocol(Http1Error::Truncated) => {
+                    repeatable && unseen && !new
+                }
+                FetchError::Reader(_) => repeatable && unseen,
+                _ => false,
+            };
+            if !again || tries >= MAX_TRIES {
+                return Err(error);
+            }
+            // One that only had too many at once takes the next.
+            if tries > 1 || !matches!(error, FetchError::Untouched) {
+                shared.leave();
+            }
+        }
+    }
+
     /// Where the other end of a connection is; as near as can be if it does not say.
+    fn place(&self, conn: &Conn, key: &PartitionKey, spec: &RequestSpec) -> Place {
+        let socket = conn.socket.as_ref();
+        socket.map_or(Place::Computer, |s| self.place_of(s, key, spec))
+    }
+
     #[cfg_attr(
         not(feature = "testing"),
         expect(
@@ -340,12 +453,12 @@ impl Connections {
             reason = "tests stand in for the internet"
         )
     )]
-    fn place(&self, conn: &Conn, key: &PartitionKey, spec: &RequestSpec) -> Place {
+    fn place_of(&self, socket: &TcpStream, key: &PartitionKey, spec: &RequestSpec) -> Place {
         #[cfg(feature = "testing")]
         if spec.connect_to.is_some() || crate::testing_proxy::applies_to(key.origin().host()) {
             return Place::Internet;
         }
-        conn.socket
+        socket
             .peer_addr()
             .map_or(Place::Computer, |a| Place::of(a.ip()))
     }
@@ -357,6 +470,19 @@ impl Connections {
     }
 
     fn open(&self, key: &PartitionKey, spec: &RequestSpec) -> Result<Conn, FetchError> {
+        match self.open_as(key, spec, false)? {
+            Opened::One(conn) => Ok(conn),
+            Opened::Many(_) => Err(strange()),
+        }
+    }
+
+    /// Open a connection; with `many` the server may choose to take many requests at once.
+    fn open_as(
+        &self,
+        key: &PartitionKey,
+        spec: &RequestSpec,
+        many: bool,
+    ) -> Result<Opened, FetchError> {
         let origin = key.origin();
         #[cfg(feature = "testing")]
         let stream = match spec.connect_to {
@@ -378,16 +504,40 @@ impl Connections {
         // higher layers restrict.
         let name = origin.is_secure().then(|| origin.host());
         let mut conn = Conn {
-            socket: stream,
-            line: self.wire.open(name)?,
+            socket: Some(stream),
+            line: self.wire.open(name, many)?,
         };
         // The handshake, here rather than with the first request.
         match conn.tell(Tell::Begin, &spec.cancel, &mut |_| Err(strange()))? {
-            Turn::Ready => Ok(conn),
+            Turn::Ready => Ok(Opened::One(conn)),
+            Turn::Many if many => {
+                let Conn { socket, line } = conn;
+                let socket = socket.ok_or_else(strange)?;
+                let place = self.place_of(&socket, key, spec);
+                let line = line.share().ok_or_else(strange)?;
+                Ok(Opened::Many(Shared::begin(socket, line, place)?))
+            }
             _ => Err(strange()),
         }
     }
 }
+
+/// A connection that has just been opened.
+enum Opened {
+    One(Conn),
+    Many(Arc<Shared>),
+}
+
+/// What came of asking over a connection for many.
+enum Over {
+    Answered(Box<Response>),
+    /// The server takes one request after another: over this connection, if it was opened to
+    /// find that out.
+    Alone(Option<Conn>),
+}
+
+/// How often a request goes out that no server has looked at.
+const MAX_TRIES: usize = 4;
 
 /// Connect to the first address of `host` that answers, of those that are not nearer than
 /// the request may go.
@@ -529,7 +679,8 @@ fn converse(
     cancel: &Cancel,
     ear: &mut dyn Write,
 ) -> Result<(), FetchError> {
-    let socket = conn.socket.try_clone().map_err(FetchError::Io)?;
+    let socket = conn.socket.as_ref().ok_or_else(strange)?;
+    let socket = socket.try_clone().map_err(FetchError::Io)?;
     socket
         .set_read_timeout(Some(LISTEN))
         .map_err(FetchError::Io)?;

@@ -1567,8 +1567,9 @@ sites showed, none of it fixed here:
   site will not sign in.
 - Cookies come back in the store's order, not the order they were set in, which decides
   the order of equal paths in a `Cookie` header.
-- **No HTTP/2.** Deliberate (ADR 015). Compression, `User-Agent`, `Accept` and
-  `Accept-Language` came with ADR 053. `Sec-Fetch-*` came with ADR 079. A gzip body is decoded whole after it arrives, not as it does.
+- HTTP/2 (ADR 088): a page's priorities (`fetchpriority`) are not passed on, a server that
+  asks for HTTP/1.1 after all is not heeded, and there is no `WebSocket` over it. No HTTP/3.
+  A packed body is decoded whole after it arrives, not as it does.
 - An imported stylesheet is requested with the document's referrer, not the importing
   sheet's address, which is what Fetch asks for (`Loader::stylesheet` has no client but
   the document). Page CSS reaches inline `<svg>` without the sheets it imports.

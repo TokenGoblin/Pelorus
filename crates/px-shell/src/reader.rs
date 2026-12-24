@@ -5,9 +5,10 @@
 //! an answer only once TLS, HTTP and the codings have been taken off it there.
 
 use std::path::PathBuf;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use px_broker::net::{NetLine, NetProcess, program};
+use px_broker::net::{NetLine, NetProcess, Teller, program};
 use px_broker::page::Lost;
 use px_ipc::gpu::Bounded;
 use px_ipc::net::{FromNet, MAX_PIECE_BYTES, MAX_ROOTS, Piece, ToNet};
@@ -15,7 +16,7 @@ use px_ipc::page::Raw;
 use px_ipc::script::BoundedStr;
 use px_net::apart;
 use px_net::fetch::FetchError;
-use px_net::talk::{Line, Out, Take, Tell, Turn, Wire};
+use px_net::talk::{Line, Many, Next, Out, Take, Tell, Turn, Wire};
 use px_net::transport::Cancel;
 
 /// How often one that waits looks at whether it is still to.
@@ -86,7 +87,7 @@ fn roots() -> Vec<ToNet> {
 }
 
 impl Wire for Reader {
-    fn open(&self, name: Option<&str>) -> Result<Box<dyn Line>, FetchError> {
+    fn open(&self, name: Option<&str>, many: bool) -> Result<Box<dyn Line>, FetchError> {
         let name = match name.map(|n| BoundedStr::new(n.to_string())).transpose() {
             Ok(name) => name,
             Err(_) => return Err(FetchError::Tls("the name is too long".to_string())),
@@ -95,8 +96,13 @@ impl Wire for Reader {
         Ok(Box::new(Apart {
             line,
             name,
+            many,
             answered: false,
         }))
+    }
+
+    fn takes_many(&self) -> bool {
+        true
     }
 }
 
@@ -111,6 +117,7 @@ fn lost(why: &Lost) -> FetchError {
 struct Apart {
     line: NetLine,
     name: Option<BoundedStr<{ px_ipc::net::MAX_NAME_BYTES }>>,
+    many: bool,
     answered: bool,
 }
 
@@ -121,17 +128,11 @@ impl Apart {
             Tell::Begin => self.line.tell(&ToNet::Open {
                 line,
                 name: self.name.take(),
+                many: self.many,
             }),
             Tell::Ask { request, bodiless } => {
                 self.answered = false;
-                pieces(request, |request, last| {
-                    self.line.tell(&ToNet::Ask {
-                        line,
-                        request,
-                        last,
-                        bodiless,
-                    })
-                })
+                ask(&self.line, request, bodiless)
             }
             // Each is no more than a socket was read for, and has a turn of its own.
             Tell::Came(bytes) => pieces(bytes, |bytes, last| {
@@ -158,6 +159,19 @@ impl Apart {
             }
         }
     }
+}
+
+/// A request, in pieces.
+fn ask(line: &NetLine, request: &[u8], bodiless: bool) -> Result<(), Lost> {
+    let id = line.id();
+    pieces(request, |request, last| {
+        line.tell(&ToNet::Ask {
+            line: id,
+            request,
+            last,
+            bodiless,
+        })
+    })
 }
 
 /// `bytes` in pieces, one at least.
@@ -208,6 +222,139 @@ impl Line for Apart {
 
     fn answered(&self) -> bool {
         self.answered
+    }
+
+    fn share(self: Box<Self>) -> Option<Arc<dyn Many>> {
+        Some(Arc::new(Together {
+            teller: self.line.teller(),
+            line: Mutex::new(self.line),
+        }))
+    }
+}
+
+/// A connection that many requests go over at once (ADR 088). One thread says what came,
+/// and another hears what is to be sent; neither waits for the other.
+struct Together {
+    teller: Teller,
+    line: Mutex<NetLine>,
+}
+
+impl Many for Together {
+    fn came(&self, bytes: Option<&[u8]>) -> Result<(), FetchError> {
+        let line = self.teller.id();
+        let told = match bytes {
+            Some(bytes) => pieces(bytes, |bytes, _| {
+                self.teller.tell(&ToNet::Came { line, bytes })
+            }),
+            None => self.teller.tell(&ToNet::Ended { line }),
+        };
+        told.map_err(|e| lost(&e))
+    }
+
+    fn next(&self, at_most: Duration) -> Result<Next, FetchError> {
+        let line = self.line.lock().unwrap_or_else(PoisonError::into_inner);
+        let said = line.hear(at_most).map_err(|e| lost(&e))?;
+        Ok(match said {
+            None => Next::Wait,
+            Some(FromNet::Send { bytes, .. }) => Next::Send(bytes.into_vec()),
+            Some(FromNet::Turn { turn, .. }) => match apart::turn_of(turn) {
+                Some(Turn::More) => Next::Wait,
+                Some(Turn::Done { .. }) => Next::Leave,
+                _ => return Err(self.nonsense()),
+            },
+            Some(FromNet::Failed { why, .. }) => return Err(apart::error_of(why)),
+            Some(FromNet::Body { .. } | FromNet::Up) => return Err(self.nonsense()),
+        })
+    }
+
+    fn stream(&self) -> Result<Box<dyn Line>, FetchError> {
+        let line = self.teller.line().map_err(|e| lost(&e))?;
+        let (id, of) = (line.id(), self.teller.id());
+        let told = line.tell(&ToNet::Stream { line: id, of });
+        told.map_err(|e| lost(&e))?;
+        Ok(Box::new(One {
+            line,
+            patience: PATIENCE,
+            answered: false,
+        }))
+    }
+}
+
+impl Together {
+    fn nonsense(&self) -> FetchError {
+        self.teller.give_up();
+        lost(&Lost::Protocol)
+    }
+}
+
+/// One of the many. Closing it says that nobody wants its answer any more.
+struct One {
+    line: NetLine,
+    patience: Duration,
+    answered: bool,
+}
+
+impl Line for One {
+    fn tell(
+        &mut self,
+        what: Tell<'_>,
+        cancel: &Cancel,
+        out: &mut Take<'_>,
+    ) -> Result<Turn, FetchError> {
+        let line = self.line.id();
+        let told = match what {
+            Tell::Ask { request, bodiless } => ask(&self.line, request, bodiless),
+            Tell::Body { decode } => self.line.tell(&ToNet::Body { line, decode }),
+            // It has no connection of its own to say anything of.
+            Tell::Begin | Tell::Came(_) | Tell::Ended => Err(Lost::Protocol),
+        };
+        told.map_err(|e| lost(&e))?;
+        let mut since = Instant::now();
+        loop {
+            let Some(said) = self.line.hear(LOOK_UP).map_err(|e| lost(&e))? else {
+                cancel.check()?;
+                if since.elapsed() > self.patience {
+                    return Err(FetchError::Io(std::io::ErrorKind::TimedOut.into()));
+                }
+                continue;
+            };
+            since = Instant::now();
+            match said {
+                FromNet::Body { bytes, .. } => {
+                    let bytes = bytes.into_vec();
+                    let taken = u32::try_from(bytes.len()).unwrap_or(u32::MAX);
+                    out(Out::Body(bytes))?;
+                    let took = ToNet::Took { line, bytes: taken };
+                    self.line.tell(&took).map_err(|e| lost(&e))?;
+                }
+                FromNet::Turn { turn, answered, .. } => {
+                    self.answered = answered;
+                    let turn = apart::turn_of(turn);
+                    let turn = turn.filter(|t| matches!(t, Turn::Head(_) | Turn::Done { .. }));
+                    return turn.ok_or_else(|| self.nonsense());
+                }
+                FromNet::Failed { why, answered, .. } => {
+                    self.answered = answered;
+                    return Err(apart::error_of(why));
+                }
+                FromNet::Send { .. } | FromNet::Up => return Err(self.nonsense()),
+            }
+        }
+    }
+
+    fn answered(&self) -> bool {
+        self.answered
+    }
+
+    fn patience(&mut self, patience: Duration) {
+        self.patience = patience;
+    }
+}
+
+impl One {
+    fn nonsense(&self) -> FetchError {
+        self.line.give_up();
+        lost(&Lost::Protocol)
     }
 }
 
