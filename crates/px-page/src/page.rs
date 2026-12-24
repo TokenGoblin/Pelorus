@@ -154,8 +154,6 @@ pub struct Laid {
     pub(crate) wants: Vec<String>,
     /// Those that can wait until they are nearly in sight, with their elements.
     pub(crate) lazy: Vec<(px_dom::NodeId, String)>,
-    /// The fonts its stylesheets declare.
-    pub(crate) faces: Vec<FontFaceDecl>,
     /// Elements that are in the layout and not in the document.
     made: HashSet<px_dom::NodeId>,
     /// All of it.
@@ -500,6 +498,39 @@ fn number_of_sheets(res: &Resources, arena: &px_dom::Arena, h: &mut DefaultHashe
 }
 
 impl Engine {
+    /// Take in what moves on the page.
+    fn begin(&mut self, used: Use<'_>) {
+        if let Some(now) = used.now {
+            self.style.motion.set_now(now);
+        }
+        self.style.motion.play(used.played.to_vec());
+    }
+
+    /// Style a copy of the document. What is in it then that is not in the document comes with
+    /// that, where that puts in anything.
+    fn dress(
+        &self,
+        doc: &Document,
+        arena: &mut px_dom::Arena,
+        forms: &Forms,
+        used: Use<'_>,
+        shadows: &Shadows,
+        was: Option<px_css::restyle::Was<'_>>,
+    ) -> Option<(StyleRoot, Vec<px_dom::NodeId>)> {
+        let before = arena.len();
+        let shadows = shadows.clone();
+        let root = self
+            .style
+            .style_flat_document(arena, forms, used.on, shadows, was)?;
+        let mut new = Vec::new();
+        if arena.len() != before {
+            let live = doc.arena.borrow();
+            let all = arena.descendants(arena.document());
+            new.extend(all.filter(|n| !live.contains(*n)));
+        }
+        Some((root, new))
+    }
+
     /// The stylesheets of a document in a window of this size, showing it this large:
     /// `had`, if it is that. What is `kept` of the last layout is of no use without.
     fn of(
@@ -511,12 +542,7 @@ impl Engine {
         had: Option<Engine>,
     ) -> Engine {
         let arena = &*doc.arena.borrow();
-        let mut h = DefaultHasher::new();
-        (width, height, zoom, doc.scripting, on == On::Paper).hash(&mut h);
-        core::mem::discriminant(&doc.quirks).hash(&mut h);
-        number_of_sheets(res, arena, &mut h);
-        doc.sheets.version.hash(&mut h);
-        let of = h.finish();
+        let of = Self::number(doc, res, (width, height, zoom), on);
         let motion = match had {
             Some(had) if had.of == of => {
                 // What was measured with other fonts is of no use, a length in `ch` included.
@@ -553,6 +579,21 @@ impl Engine {
             reacts,
             reacts_inside: false,
         }
+    }
+
+    /// A number for the rules, the same as long as they are.
+    fn number(
+        doc: &Document,
+        res: &Resources,
+        (width, height, zoom): (u32, u32, u32),
+        on: On,
+    ) -> u64 {
+        let mut h = DefaultHasher::new();
+        (width, height, zoom, doc.scripting, on == On::Paper).hash(&mut h);
+        core::mem::discriminant(&doc.quirks).hash(&mut h);
+        number_of_sheets(res, &doc.arena.borrow(), &mut h);
+        doc.sheets.version.hash(&mut h);
+        h.finish()
     }
 
     /// The rules of the shadow trees that a document was made flat of.
@@ -694,16 +735,91 @@ pub fn layout(source: &str, page: &Resources, width: u32, height: u32) -> Result
     let mut copy = doc.copy();
     let forms = std::mem::take(&mut copy.forms);
     let used = Use::default();
-    let mut laid = lay_out(&doc, copy, &forms, page, (width, height), used, None)?;
+    let begin = Begin::Copied(copy.into(), None);
+    let mut laid = lay_out(&doc, begin, &forms, page, (width, height), used, None)?;
     laid.forms = forms;
     Ok(laid)
+}
+
+/// A document that has been styled, and what is in that and not in the document.
+pub(crate) struct Styled {
+    pub arena: px_dom::Arena,
+    pub root: StyleRoot,
+    made: HashSet<px_dom::NodeId>,
+    shadows: Shadows,
+}
+
+/// What a layout begins with.
+pub(crate) enum Begin {
+    /// A copy of the document, and how one of it was styled since the last layout.
+    Copied(Box<Copied>, Option<Box<Styled>>),
+    /// The document has been styled as it is.
+    Styled(Box<Styled>),
+}
+
+/// Whether the rules and the fonts of `laid` are still those of the document, so that it can
+/// be styled without being laid out.
+pub(crate) fn is_by_the_same(laid: &Laid, doc: &Document, page: &Resources) -> bool {
+    let by = (laid.view.0, laid.view.1, laid.zoom);
+    laid.engine.of == Engine::number(doc, page, by, On::Screen)
+        && Arc::ptr_eq(&laid.kept.fonts, &page.fonts)
+        && !laid.engine.style.goes_by_sizes()
+}
+
+/// Style a document that [`is_by_the_same`] rules as `laid`, and leave it at that. `was` is how
+/// it was styled since then.
+pub(crate) fn style(
+    doc: &Document,
+    copy: Copied,
+    forms: &Forms,
+    page: &Resources,
+    used: Use<'_>,
+    laid: &mut Laid,
+    was: Option<&Styled>,
+) -> Option<Styled> {
+    let fonts = page.fonts.clone();
+    let Copied {
+        mut arena,
+        flat,
+        mut made,
+        ..
+    } = copy;
+    catch_unwind(AssertUnwindSafe(|| {
+        px_layout::fontset::with_page_fonts(fonts, || {
+            let engine = &mut laid.engine;
+            engine.style.tidy();
+            engine.begin(used);
+            let shadows = engine.shadows(doc, page, flat);
+            forms.folds.apply(&mut arena);
+            let was = was.map_or_else(|| laid.kept.was(), Styled::was);
+            let (root, new) = engine.dress(doc, &mut arena, forms, used, &shadows, Some(was))?;
+            made.extend(new);
+            Some(Styled {
+                arena,
+                root,
+                made,
+                shadows,
+            })
+        })
+    }))
+    .ok()
+    .flatten()
+}
+
+impl Styled {
+    fn was(&self) -> px_css::restyle::Was<'_> {
+        px_css::restyle::Was {
+            arena: &self.arena,
+            root: &self.root,
+        }
+    }
 }
 
 /// As [`layout`], for a document somebody is using, whose controls are `forms`. `had` is
 /// what its style was worked out with the last time.
 pub(crate) fn lay_out(
     doc: &Document,
-    copy: Copied,
+    begin: Begin,
     forms: &Forms,
     page: &Resources,
     size: (u32, u32),
@@ -713,7 +829,7 @@ pub(crate) fn lay_out(
     let fonts = page.fonts.clone();
     catch_unwind(AssertUnwindSafe(|| {
         px_layout::fontset::with_page_fonts(fonts, || {
-            layout_inner(doc, copy, forms, page, size, used, had)
+            layout_inner(doc, begin, forms, page, size, used, had)
         })
     }))
     .map_err(|_| "the engine panicked on this page".to_string())?
@@ -783,7 +899,7 @@ const MAX_ROUNDS: u32 = 6;
 
 fn layout_inner(
     doc: &Document,
-    copy: Copied,
+    begin: Begin,
     forms: &Forms,
     page: &Resources,
     (width, height): (u32, u32),
@@ -793,43 +909,39 @@ fn layout_inner(
     let width = width.max(1);
     let height = height.max(1);
     let zoom = if used.zoom == 0 { 100 } else { used.zoom };
-    let Copied {
-        mut arena,
-        flat,
-        mut made,
-        ..
-    } = copy;
     let (mut kept, had) = had.map_or((None, None), |(k, e)| (k, Some(e)));
     let on = if used.paper { On::Paper } else { On::Screen };
     let mut engine = Engine::of(doc, page, (width, height, zoom), on, &mut kept, had);
-    if let Some(now) = used.now {
-        engine.style.motion.set_now(now);
-    }
-    engine.style.motion.play(used.played.to_vec());
-    let shadows = engine.shadows(doc, page, flat);
-    // After the stylesheets: a closed section hides what is in it, not what it says.
-    forms.folds.apply(&mut arena);
+    engine.begin(used);
+    let (mut arena, mut made, shadows, mut done, mut between) = match begin {
+        Begin::Copied(copy, styled) => {
+            let mut arena = copy.arena;
+            let shadows = engine.shadows(doc, page, copy.flat);
+            // After the stylesheets: a closed section hides what is in it, not what it says.
+            forms.folds.apply(&mut arena);
+            // What went by other rules is of no use, as for what is kept.
+            let styled = styled.filter(|_| kept.is_some());
+            (arena, copy.made, shadows, None, styled)
+        }
+        Begin::Styled(s) => (s.arena, s.made, s.shadows, Some(s.root), None),
+    };
     // What `@container` asks is how large a box is, which is known once it is laid out. One
     // more round for each container in another whose style depends on it, and a page that is
     // drawn again starts with what the last time came to.
     let mut round = 0;
     let (style_root, images, wants, lazy, tree, memo) = loop {
         round += 1;
-        let before = arena.len();
-        let mut new = Vec::new();
-        let was = kept.as_ref().map(|k| px_css::restyle::Was {
-            arena: &k.arena,
-            root: &k.root,
-        });
-        let style_root = engine
-            .style
-            .style_flat_document(&mut arena, forms, used.on, shadows.clone(), was)
-            .ok_or("style resolve failed")?;
-        if arena.len() != before {
-            let live = doc.arena.borrow();
-            let all = arena.descendants(arena.document());
-            new.extend(all.filter(|n| !live.contains(*n)));
-        }
+        let (style_root, new) = match done.take() {
+            Some(root) => (root, Vec::new()),
+            None => {
+                let between = between.take();
+                let last = between.as_deref().map(Styled::was);
+                let was = last.or_else(|| kept.as_ref().map(Kept::was));
+                engine
+                    .dress(doc, &mut arena, forms, used, &shadows, was)
+                    .ok_or("style resolve failed")?
+            }
+        };
         // In a page without scripts all come at once (HTML, "lazy loading attributes"), or a
         // server would know from them how far a reader has read.
         let Pictures {
@@ -915,7 +1027,6 @@ fn layout_inner(
             .map(|t| t.0),
         zoom,
         wants,
-        faces: faces_of(&arena, &style_root, engine.style.font_faces()),
         made,
         kept: Kept::new(style_root, arena, (tree, memo), page.fonts.clone()),
         drawn: OnceCell::new(),
@@ -962,22 +1073,16 @@ fn stated_size(arena: &px_dom::Arena, id: px_dom::NodeId) -> (u32, u32) {
 /// The distinct `background-image` and `mask-image` URLs the styled document uses, in document
 /// order, as the style engine resolved them.
 fn background_urls(arena: &px_dom::Arena, root: &StyleRoot) -> Vec<String> {
-    px_css::view::with_dom(arena, root, |dom| {
-        let mut seen = HashSet::new();
-        let mut out = Vec::new();
-        for id in arena.descendants(arena.document()) {
-            let layers = px_css::image_style::background_layers(dom, id);
-            let of = layers.iter().filter_map(|l| l.url().map(str::to_string));
-            let around = px_css::image_style::border_image_url(dom, id);
-            for url in of.chain(px_css::effects::mask_urls(dom, id)).chain(around) {
-                if seen.insert(url.clone()) {
-                    out.push(url);
-                }
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    for id in arena.descendants(arena.document()) {
+        for url in px_css::image_style::addresses(root, id) {
+            if seen.insert(url.clone()) {
+                out.push(url);
             }
         }
-        out
-    })
-    .unwrap_or_default()
+    }
+    out
 }
 
 /// What paint and layout get to know about the pictures of a page.
@@ -1111,12 +1216,14 @@ pub(crate) fn plan_of(doc: &Document, res: &Resources) -> (Vec<String>, Vec<Font
     let mut engine = Engine::of(doc, res, size, On::Screen, &mut None, None);
     let mut arena = doc.arena.borrow().clone();
     let shadows = engine.shadows(doc, res, arena.flatten());
-    let (arena, engine) = (&arena, engine.style);
+    let engine = engine.style;
     let faces = engine.font_faces();
-    let style_root = engine.style_root_for(arena).with_shadows(shadows);
-    if engine.resolve(arena, &style_root).is_none() {
+    // With what stylesheets put in, which has pictures as well.
+    let (forms, on) = (px_dom::form::Forms::read(&arena, &[]), Attention::default());
+    let Some(style_root) = engine.style_flat_document(&mut arena, &forms, on, shadows, None) else {
         return (Vec::new(), faces);
-    }
+    };
+    let arena = &arena;
     let mut wanted = crate::images::Wanted::default();
     for id in arena.descendants(arena.document()) {
         let is_img = arena.get(id).is_some_and(shows_picture);
@@ -1162,6 +1269,31 @@ fn put(tree: &px_layout::scroll::ScrollTree, space: SpaceId, to: (i32, i32), at:
 
 fn view_size(w: i32, h: i32) -> LogicalSize {
     LogicalSize::new(px(w), px(h))
+}
+
+/// A place where something that scrolls may come to rest.
+struct Halt {
+    at: i32,
+    /// From where to where what stands there fills all that is seen. Nowhere if it is
+    /// smaller.
+    fills: std::ops::RangeInclusive<i32>,
+    /// Whether it is not to be passed by (`scroll-snap-stop`).
+    stops: bool,
+}
+
+/// The nearest to `to` for who comes from `from`: past that, and up to the first that is not
+/// to be passed by. Without any it is the nearest of all.
+fn nearest(all: &[Halt], to: i32, from: i32) -> Option<i32> {
+    let way = (to - from).signum();
+    let past = |at: i32| (at - from) * way;
+    let stop = all.iter().filter(|s| s.stops && past(s.at) > 0);
+    let stop = stop.map(|s| past(s.at)).min().unwrap_or(i32::MAX);
+    let on = all.iter().map(|s| s.at);
+    let near = |at: &i32| (at - to).abs();
+    on.clone()
+        .filter(|at| (1..=stop).contains(&past(*at)))
+        .min_by_key(near)
+        .or_else(|| on.min_by_key(near))
 }
 
 /// Whether the text of an element can be selected: the nearest one around it that says so.
@@ -1535,6 +1667,13 @@ impl Laid {
     /// The element around a node.
     fn parent(&self, node: px_dom::NodeId) -> Option<px_dom::NodeId> {
         self.kept.arena.get(node)?.parent()
+    }
+
+    /// The fonts that its stylesheets declare and it has text for. A script that has the page
+    /// laid out many times in a turn does not wait for this each time.
+    pub(crate) fn faces(&self) -> Vec<FontFaceDecl> {
+        let faces = self.engine.style.font_faces();
+        faces_of(&self.kept.arena, &self.kept.root, faces)
     }
 
     /// Show a picture with fewer pixels, which comes again in full when it is nearly in sight.
@@ -2064,9 +2203,26 @@ impl Laid {
         text.eq_ignore_ascii_case("smooth")
     }
 
+    /// Whether there are places in it where it comes to rest.
+    pub(crate) fn has_places(&self, node: Option<px_dom::NodeId>) -> bool {
+        let kept = &self.kept;
+        node.or_else(|| kept.root_element()).is_some_and(|node| {
+            let style = &self.engine.style;
+            let text = style.computed(&kept.arena, &kept.root, node, "scroll-snap-type");
+            !text.is_empty() && !text.eq_ignore_ascii_case("none")
+        })
+    }
+
     /// Where something that is scrolled to `to` comes to rest: at the nearest of the places
-    /// that a page says its parts are to stand at (CSS Scroll Snap 1).
-    pub(crate) fn snapped(&self, space: SpaceId, to: (i32, i32), view: (i32, i32)) -> (i32, i32) {
+    /// that a page says its parts are to stand at (CSS Scroll Snap 1). Who scrolls it by hand
+    /// from `from` wants to get on, so that is at another place, if there is one that way.
+    pub(crate) fn snapped(
+        &self,
+        space: SpaceId,
+        to: (i32, i32),
+        view: (i32, i32),
+        from: Option<(i32, i32)>,
+    ) -> (i32, i32) {
         let kept = &self.kept;
         let value = |node, name: &str| {
             let style = &self.engine.style;
@@ -2094,7 +2250,7 @@ impl Laid {
         });
         let limit = tree.limit(space, view_size(view.0, view.1));
         let pads = self.room_of(node, "scroll-padding", size);
-        let mut best: [Option<i32>; 2] = [None; 2];
+        let mut all: [Vec<Halt>; 2] = [Vec::new(), Vec::new()];
         for part in kept.arena.descendants(node) {
             let align = value(part, "scroll-snap-align");
             if align.is_empty() || align == "none" {
@@ -2104,6 +2260,7 @@ impl Laid {
                 continue;
             };
             let room = self.room_of(part, "scroll-margin", (0, 0));
+            let stops = value(part, "scroll-snap-stop") == "always";
             let mut both = align.split_ascii_whitespace();
             let down = both.next().unwrap_or("none");
             let across = both.next().unwrap_or(down);
@@ -2115,7 +2272,6 @@ impl Laid {
                     px_of(rect.x + rect.width) - left + room[1],
                     (pads[3], size.0 - pads[1]),
                     limit.0,
-                    to.0,
                 ),
                 (
                     down,
@@ -2123,29 +2279,34 @@ impl Laid {
                     px_of(rect.y + rect.height) - top + room[2],
                     (pads[0], size.1 - pads[2]),
                     limit.1,
-                    to.1,
                 ),
             ];
-            for (best, (how, from, end, port, limit, to)) in best.iter_mut().zip(places) {
+            for (all, (how, from, end, port, limit)) in all.iter_mut().zip(places) {
                 let at = match how {
                     "start" => from - port.0,
                     "end" => end - port.1,
                     "center" => (from + end - port.0 - port.1) / 2,
                     _ => continue,
                 };
-                let at = at.clamp(0, limit.max(0));
-                if best.is_none_or(|b| (at - to).abs() < (b - to).abs()) {
-                    *best = Some(at);
-                }
+                all.push(Halt {
+                    at: at.clamp(0, limit.max(0)),
+                    fills: from - port.0..=end - port.1,
+                    stops,
+                });
             }
         }
-        let pick = |on: bool, best: Option<i32>, to: i32, size: i32| match best {
-            Some(at) if on && (must || (at - to).abs() * 3 < size) => at,
-            _ => to,
+        let [across, down] = &all;
+        let from = from.unwrap_or(to);
+        let pick = |on: bool, all: &[Halt], to: i32, from: i32, size: i32| {
+            // One that is larger than what is seen of it can be read as far as it goes.
+            let is_in = |s: &Halt| s.fills.contains(&to) && s.fills.contains(&(to + 1));
+            let best = nearest(all, to, from).filter(|_| on && !all.iter().any(is_in));
+            best.filter(|at| must || (at - to).abs() * 3 < size)
+                .unwrap_or(to)
         };
         (
-            pick(axis.0, best[0], to.0, size.0),
-            pick(axis.1, best[1], to.1, size.1),
+            pick(axis.0, across, to.0, from.0, size.0),
+            pick(axis.1, down, to.1, from.1, size.1),
         )
     }
 
@@ -2382,7 +2543,8 @@ mod tests {
             };
             let size = (2 * zoom, zoom);
             let res = Resources::default();
-            let l = lay_out(&doc, copy, &forms, &res, size, used, None).unwrap();
+            let begin = Begin::Copied(copy.into(), None);
+            let l = lay_out(&doc, begin, &forms, &res, size, used, None).unwrap();
             let drawn = l.render(&Positions::default(), size.0, size.1).unwrap();
             let dark = |x: &u32| drawn.pixel(*x, zoom / 4) == Some([0, 0, 0, 255]);
             let red = |x: &u32| drawn.pixel(*x, zoom / 4) == RED;

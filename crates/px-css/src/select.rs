@@ -22,6 +22,57 @@ use crate::dom::{local_name_of, namespace_of};
 /// The most selectors remembered.
 const MOST: usize = 512;
 
+/// Whether an answer to a selector may hang on what a control holds, on what has the keyboard
+/// or on where the pointer is. To know that of a page is a walk over all of it, and most
+/// selectors ask for names and places in the tree.
+#[must_use]
+pub fn asks_for_states(selector: &str) -> bool {
+    const TREE: [&str; 22] = [
+        "not",
+        "is",
+        "where",
+        "has",
+        "root",
+        "empty",
+        "scope",
+        "first-child",
+        "last-child",
+        "only-child",
+        "first-of-type",
+        "last-of-type",
+        "only-of-type",
+        "nth-child",
+        "nth-last-child",
+        "nth-of-type",
+        "nth-last-of-type",
+        "link",
+        "any-link",
+        "visited",
+        "defined",
+        "host",
+    ];
+    let mut rest = selector;
+    while let Some(at) = rest.find([':', '\\']) {
+        let (escape, after) = (rest[at..].starts_with('\\'), &rest[at + 1..]);
+        if escape {
+            // What comes next is part of a name.
+            let mut left = after.chars();
+            left.next();
+            rest = left.as_str();
+            continue;
+        }
+        let end = after.find(|c: char| !c.is_ascii_alphanumeric() && c != '-');
+        let (name, next) = after.split_at(end.unwrap_or(after.len()));
+        // Without a name it is in a text, unless the name begins in a roundabout way.
+        let odd = next.starts_with('\\') || next.starts_with(|c: char| !c.is_ascii());
+        if odd || !name.is_empty() && !TREE.iter().any(|t| t.eq_ignore_ascii_case(name)) {
+            return true;
+        }
+        rest = next;
+    }
+    false
+}
+
 /// An element and nothing else.
 #[derive(Clone, Copy)]
 pub(crate) struct Plain<'a> {

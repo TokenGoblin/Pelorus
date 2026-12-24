@@ -148,12 +148,47 @@ impl Declarations {
     }
 }
 
+/// A border, or one side of it, as other browsers say it: always all three, and what is not
+/// the same all around not at all. Scripts read the first number of it.
+fn line(style: &ComputedValues, id: ShorthandId) -> Option<String> {
+    use ShorthandId as S;
+    let sides: &[S] = match id {
+        S::Border => &[S::BorderTop, S::BorderRight, S::BorderBottom, S::BorderLeft],
+        S::BorderBlock => &[S::BorderBlockStart, S::BorderBlockEnd],
+        S::BorderInline => &[S::BorderInlineStart, S::BorderInlineEnd],
+        S::BorderTop | S::BorderRight | S::BorderBottom | S::BorderLeft => &[id],
+        S::BorderBlockStart | S::BorderBlockEnd => &[id],
+        S::BorderInlineStart | S::BorderInlineEnd => &[id],
+        _ => return None,
+    };
+    let say = |side: &S| {
+        let of = |l| style.computed_value_to_string(PropertyDeclarationId::Longhand(l));
+        side.longhands().map(of).collect::<Vec<_>>().join(" ")
+    };
+    let mut all = sides.iter().map(say);
+    let first = all.next()?;
+    Some(if all.all(|s| s == first) {
+        first
+    } else {
+        String::new()
+    })
+}
+
 /// A shorthand out of the computed values of its longhands, where it can say them.
 fn shorthand(style: &ComputedValues, id: ShorthandId) -> String {
+    if let Some(line) = line(style, id) {
+        return line;
+    }
     let mut all = PropertyDeclarationBlock::new();
     for l in id.longhands() {
+        // What is used where that is what a script gets: a line of no style is 0 wide.
+        let mut used = style::values::resolved::Context {
+            style,
+            for_property: PropertyId::NonCustom(l.into()),
+            current_longhand: Some(l),
+        };
         all.push(
-            style.computed_or_resolved_declaration(l, None),
+            style.computed_or_resolved_declaration(l, Some(&mut used)),
             Importance::Normal,
         );
     }
@@ -237,6 +272,24 @@ impl StyleEngine {
             Ok(s) => shorthand(&style, s),
             Err(longhand) => style.computed_value_to_string(longhand),
         }
+    }
+
+    /// Whether an element is displayed: it and all that is around it, up to the document.
+    #[must_use]
+    pub fn is_displayed(&self, arena: &Arena, root: &StyleRoot, id: NodeId) -> bool {
+        let shown = |n: NodeId| {
+            let data = root.data().borrow(n);
+            let style = data.as_ref().and_then(|d| d.styles.get_primary());
+            style.is_some_and(|s| !s.clone_display().is_none())
+        };
+        let mut last = id;
+        for up in std::iter::once(id).chain(arena.ancestors(id)) {
+            last = up;
+            if up != arena.document() && !shown(up) {
+                return false;
+            }
+        }
+        last == arena.document()
     }
 
     /// The computed value of a property of a `::before` or `::after` that an element does not

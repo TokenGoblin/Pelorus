@@ -74,6 +74,13 @@ pub fn is_generated(arena: &Arena, id: NodeId) -> bool {
         .is_some_and(|q| is_generated_name(&q.local))
 }
 
+/// Whether `id` is a list marker.
+#[must_use]
+pub fn is_marker(arena: &Arena, id: NodeId) -> bool {
+    let name = arena.get(id).and_then(px_dom::Node::element_name);
+    name.is_some_and(|q| &*q.local == MARKER)
+}
+
 /// Whether `id` is a list marker positioned outside its list item's box.
 ///
 /// Layout reads this: an outside marker takes no room on its line, so it is
@@ -160,7 +167,7 @@ impl StyleEngine {
         let copy =
             (was.is_some() && self.motion.is_still()).then(|| (arena.clone(), shadows.clone()));
         let states = States::of(arena, forms, on);
-        let root = self.style_root_for(arena).with_states(states);
+        let root = self.style_root_again(arena, was).with_states(states);
         let mut root = root.with_shadows(shadows);
         let known = self.knows_what_is_played_on();
         if known {
@@ -211,9 +218,7 @@ impl StyleEngine {
         let mut made: Vec<(NodeId, Arc<ComputedValues>)> = Vec::with_capacity(plan.len());
         for pass_markers in [false, true] {
             for item in plan.iter().filter(|g| g.is_marker() == pass_markers) {
-                if let Some(id) = materialise(arena, item) {
-                    made.push((id, item.style.clone()));
-                }
+                materialise(arena, item, &mut made);
             }
         }
         root.grow_for(arena);
@@ -233,13 +238,23 @@ enum Kind {
     Marker,
     /// What it is put before is the text.
     Letter(usize),
+    /// It is all that is in its host (`content: url()` of an element), or its host is a
+    /// picture and shows this one.
+    Instead,
+}
+
+/// What is in one of them, one after the other.
+enum Part {
+    Text(String),
+    /// A picture by its address, and its style.
+    Picture(String, Arc<ComputedValues>),
 }
 
 /// One element to insert.
 struct Gen {
     host: NodeId,
     kind: Kind,
-    text: String,
+    parts: Vec<Part>,
     outside: bool,
     style: Arc<ComputedValues>,
 }
@@ -257,24 +272,8 @@ fn attr(name: &str, value: &str) -> html5ever::Attribute {
     }
 }
 
-/// Create the element and its text, and attach them to the host.
-fn materialise(arena: &mut Arena, item: &Gen) -> Option<NodeId> {
-    let local = match item.kind {
-        Kind::Before => BEFORE,
-        Kind::After => AFTER,
-        Kind::Marker => MARKER,
-        Kind::Letter(_) => LETTER,
-    };
-    let mut attrs = Vec::new();
-    if let Kind::Letter(upto) = item.kind {
-        attrs.push(attr("upto", &upto.to_string()));
-        // So that another letter is another element.
-        attrs.push(attr("letter", &item.text));
-    }
-    if item.outside {
-        attrs.push(attr("outside", ""));
-    }
-    let element = arena
+fn element(arena: &mut Arena, local: &str, attrs: Vec<html5ever::Attribute>) -> Option<NodeId> {
+    arena
         .create(NodeData::Element {
             name: html5ever::QualName::new(
                 None,
@@ -285,24 +284,80 @@ fn materialise(arena: &mut Arena, item: &Gen) -> Option<NodeId> {
             template_contents: None,
             script_already_started: false,
         })
-        .ok()?;
-    let letter = matches!(item.kind, Kind::Letter(_));
-    if !item.text.is_empty() && !letter {
-        let text = arena
-            .create(NodeData::Text {
-                contents: item.text.as_str().into(),
-            })
-            .ok()?;
-        arena.append_child(element, text).ok()?;
+        .ok()
+}
+
+/// Create the element and what is in it, and attach them to the host. `None` when the
+/// document has no room for it.
+fn materialise(
+    arena: &mut Arena,
+    item: &Gen,
+    made: &mut Vec<(NodeId, Arc<ComputedValues>)>,
+) -> Option<()> {
+    let local = match item.kind {
+        Kind::Before | Kind::Instead => BEFORE,
+        Kind::After => AFTER,
+        Kind::Marker => MARKER,
+        Kind::Letter(_) => LETTER,
+    };
+    if item.kind == Kind::Instead {
+        if arena.get(item.host)?.is_html("img") {
+            for name in ["srcset", "sizes"] {
+                arena
+                    .remove_attribute(item.host, &attr(name, "").name)
+                    .ok()?;
+            }
+            if let Some(Part::Picture(address, _)) = item.parts.first() {
+                let src = attr("src", address);
+                arena.set_attribute(item.host, src.name, src.value).ok()?;
+            }
+            return Some(());
+        }
+        let had: Vec<NodeId> = arena.child_ids(item.host).collect();
+        for kid in had {
+            arena.remove_subtree(kid).ok()?;
+        }
+    }
+    let mut attrs = Vec::new();
+    if let Kind::Letter(upto) = item.kind {
+        attrs.push(attr("upto", &upto.to_string()));
+        // So that another letter is another element.
+        if let Some(Part::Text(text)) = item.parts.first() {
+            attrs.push(attr("letter", text));
+        }
+    }
+    if item.outside {
+        attrs.push(attr("outside", ""));
+    }
+    let own = element(arena, local, attrs)?;
+    if !matches!(item.kind, Kind::Letter(_)) {
+        for part in &item.parts {
+            let part = match part {
+                Part::Text(text) => arena
+                    .create(NodeData::Text {
+                        contents: text.as_str().into(),
+                    })
+                    .ok()?,
+                // It says nothing where it does not come.
+                Part::Picture(address, style) => {
+                    let attrs = vec![attr("src", address), attr("alt", "")];
+                    let picture = element(arena, "img", attrs)?;
+                    made.push((picture, style.clone()));
+                    picture
+                }
+            };
+            arena.append_child(own, part).ok()?;
+        }
     }
     let first = arena.get(item.host).and_then(px_dom::Node::first_child);
     let placed = match (item.kind, first) {
-        (Kind::Letter(_), _) => arena.insert_before(item.host, element),
-        (Kind::After, _) | (_, None) => arena.append_child(item.host, element),
-        (_, Some(first)) => arena.insert_before(first, element),
+        (Kind::Letter(_), _) => arena.insert_before(item.host, own),
+        (Kind::After, _) | (_, None) => arena.append_child(item.host, own),
+        (_, Some(first)) => arena.insert_before(first, own),
     };
     placed.ok()?;
-    Some(element)
+    made.push((own, item.style.clone()));
+    Some(())
 }
 
 /// Whether a character is of the punctuation that belongs to the letter next to it.
@@ -470,6 +525,10 @@ impl<'e, 'd> Planner<'e, 'd> {
         self.frames.push(Vec::new());
 
         let host_ok = html && takes_pseudos(local);
+        if html && (host_ok || local == "img") && self.instead(id, &style) {
+            stack.push(Visit::Exit(id));
+            return;
+        }
         let mut has_before = false;
         if host_ok && let Some(ps) = before {
             has_before = self.pseudo(id, Kind::Before, &style, &ps);
@@ -498,6 +557,7 @@ impl<'e, 'd> Planner<'e, 'd> {
             && name.ns == html5ever::ns!(html)
             && takes_pseudos(&name.local)
             && let Some(ps) = after
+            && !matches!(self.plan.last(), Some(g) if g.host == id && g.kind == Kind::Instead)
         {
             self.pseudo(id, Kind::After, &style, &ps);
         }
@@ -701,7 +761,7 @@ impl<'e, 'd> Planner<'e, 'd> {
                 self.plan.push(Gen {
                     host: at,
                     kind: Kind::Letter(upto),
-                    text: letter,
+                    parts: vec![Part::Text(letter)],
                     outside: false,
                     style: own,
                 });
@@ -756,28 +816,32 @@ impl<'e, 'd> Planner<'e, 'd> {
         // Counter operations of the pseudo-element apply before its content is
         // read, and in document order with everything else.
         self.style_counters(ps, None);
-        let text = self.content_text(
+        let parts = self.content(
             host,
             host_style,
+            ps,
             &items.items[..items.alt_start.min(items.items.len())],
         );
         self.plan.push(Gen {
             host,
             kind,
-            text,
+            parts,
             outside: false,
             style: ps.clone(),
         });
         true
     }
 
-    fn content_text(
+    /// What a `content` comes to, for the style `own`.
+    fn content(
         &mut self,
         origin: NodeId,
         origin_style: &ComputedValues,
+        own: &ComputedValues,
         items: &[style::values::computed::counters::ContentItem],
-    ) -> String {
+    ) -> Vec<Part> {
         use style::values::generics::counters::GenericContentItem as I;
+        let mut parts = Vec::new();
         let mut out = String::new();
         for item in items {
             match item {
@@ -822,10 +886,60 @@ impl<'e, 'd> Planner<'e, 'd> {
                 }
                 I::NoOpenQuote => self.quote_depth = self.quote_depth.saturating_add(1),
                 I::NoCloseQuote => self.quote_depth = (self.quote_depth - 1).max(0),
-                I::Image(_) => {}
+                I::Image(image) => {
+                    let address = crate::image_style::address_of(image);
+                    let style = address.and_then(|a| Some((a, self.compute_marker(own, "")?)));
+                    if let Some((address, style)) = style {
+                        if !out.is_empty() {
+                            parts.push(Part::Text(std::mem::take(&mut out)));
+                        }
+                        parts.push(Part::Picture(address, style));
+                    }
+                }
             }
         }
-        out
+        if !out.is_empty() {
+            parts.push(Part::Text(out));
+        }
+        parts
+    }
+
+    /// Plan the picture that an element of the document shows in the place of what is in it
+    /// (CSS Content 3, section 2: a single picture makes it a replaced element).
+    fn instead(&mut self, host: NodeId, style: &Arc<ComputedValues>) -> bool {
+        use style::values::generics::counters::{GenericContent, GenericContentItem};
+        let GenericContent::Items(items) = style.clone_content() else {
+            return false;
+        };
+        let upto = items.alt_start.min(items.items.len());
+        let Some([GenericContentItem::Image(image)]) = items.items.get(..upto) else {
+            return false;
+        };
+        let Some(address) = crate::image_style::address_of(image) else {
+            return false;
+        };
+        // As large as the element is, where that says how large.
+        let position = style.get_position();
+        let mut css = "display:inline-block;vertical-align:top".to_owned();
+        if !position.width.is_auto() {
+            css.push_str(";width:100%");
+        }
+        if !position.height.is_auto() {
+            css.push_str(";height:100%");
+        }
+        let own = self.compute_marker(style, "display:contents");
+        let picture = self.compute_marker(style, &css);
+        let (Some(own), Some(picture)) = (own, picture) else {
+            return false;
+        };
+        self.plan.push(Gen {
+            host,
+            kind: Kind::Instead,
+            parts: vec![Part::Picture(address, picture)],
+            outside: false,
+            style: own,
+        });
+        true
     }
 
     /// The quote mark for the current depth. For a close quote the depth has
@@ -865,18 +979,37 @@ impl<'e, 'd> Planner<'e, 'd> {
         let content = own.as_ref().and_then(|ms| {
             use style::values::generics::counters::GenericContent as C;
             match ms.clone_content() {
-                C::Items(items) => Some(self.content_text(
+                C::Items(items) => Some(self.content(
                     li,
                     style,
+                    ms,
                     &items.items[..items.alt_start.min(items.items.len())],
                 )),
-                C::None => Some(String::new()),
+                C::None => Some(Vec::new()),
                 C::Normal => None,
             }
         });
+        let content = content.or_else(|| {
+            let address = crate::image_style::address_of(&style.get_list().list_style_image)?;
+            Some(vec![Part::Picture(
+                address,
+                self.compute_marker(style, "")?,
+            )])
+        });
+        let mut pictures = None;
         let shape = match content {
-            Some(t) if t.is_empty() => return,
-            Some(t) => MarkerShape::Text(t),
+            Some(parts) if parts.is_empty() => return,
+            Some(parts) => {
+                let words = |p: &Part| match p {
+                    Part::Text(t) => Some(t.clone()),
+                    Part::Picture(..) => None,
+                };
+                let text: String = parts.iter().filter_map(words).collect();
+                if parts.iter().any(|p| matches!(p, Part::Picture(..))) {
+                    pictures = Some(parts);
+                }
+                MarkerShape::Text(text)
+            }
             None => {
                 let rtl = style.clone_direction() == style::computed_values::direction::T::Rtl;
                 let Some(s) = marker_shape(&style.clone_list_style_type().0, value, rtl) else {
@@ -911,7 +1044,10 @@ impl<'e, 'd> Planner<'e, 'd> {
         self.plan.push(Gen {
             host,
             kind: Kind::Marker,
-            text,
+            parts: pictures.unwrap_or_else(|| {
+                let words = Some(text).filter(|t| !t.is_empty());
+                words.map(Part::Text).into_iter().collect()
+            }),
             outside,
             style: computed,
         });

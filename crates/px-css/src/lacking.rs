@@ -41,6 +41,7 @@ const RULE_STYLE: &str = "column-rule-style";
 const RULE_COLOR: &str = "column-rule-color";
 const RESIZE: &str = "resize";
 const BARS: &str = "scrollbar-width";
+const ANCHOR: &str = "overflow-anchor";
 const BAR_COLOR: &str = "scrollbar-color";
 const ACCENT: &str = "accent-color";
 
@@ -63,7 +64,7 @@ const PAPER: [Lacking; 6] = [
 /// The widths of a line.
 const WIDTH: &str = "<length>|thin|medium|thick";
 
-const ALL: [Lacking; 35] = [
+const ALL: [Lacking; 37] = [
     any(WRAP, true, "auto"),
     any(INSIDE, false, "auto"),
     any("break-before", false, "auto"),
@@ -87,12 +88,14 @@ const ALL: [Lacking; 35] = [
         syntax: WIDTH,
     },
     any(BARS, false, "auto"),
+    any(ANCHOR, false, "auto"),
     any(BAR_COLOR, true, "auto"),
     any(ACCENT, true, "auto"),
     any(RESIZE, false, "none"),
     any("scroll-behavior", false, "auto"),
     any("scroll-snap-type", false, "none"),
     any("scroll-snap-align", false, "none"),
+    any("scroll-snap-stop", false, "normal"),
     room("scroll-margin-top"),
     room("scroll-margin-right"),
     room("scroll-margin-bottom"),
@@ -1247,6 +1250,16 @@ pub(crate) fn computed(style: &ComputedValues, name: &str) -> Option<String> {
         let c = text_fill(style).unwrap_or_else(|| style.get_inherited_text().clone_color());
         return Some(c.to_css_string());
     }
+    if p.name == RULE_WIDTH {
+        // One of no style is 0 wide.
+        let line = value(style, RULE_STYLE).unwrap_or_else(|| "none".to_owned());
+        let none = ["none", "hidden"]
+            .iter()
+            .any(|n| line.eq_ignore_ascii_case(n));
+        let wide = wide(style, RULE_WIDTH).unwrap_or(Au::from_px(3));
+        let wide = if none { Au(0) } else { wide };
+        return Some(format!("{}px", wide.to_f32_px()));
+    }
     Some(value(style, p.name).unwrap_or_else(|| p.initial.to_owned()))
 }
 
@@ -1437,6 +1450,13 @@ pub(crate) fn on_text(style: &ComputedValues) -> bool {
 #[must_use]
 pub fn bar_color(style: &ComputedValues) -> Option<style::color::AbsoluteColor> {
     color(style, BAR_COLOR)
+}
+
+/// Whether what is seen may not be kept in its place by an element or what is in it
+/// (`overflow-anchor: none`).
+#[must_use]
+pub fn is_no_anchor(style: &ComputedValues) -> bool {
+    computed(style, ANCHOR).is_some_and(|v| v.eq_ignore_ascii_case("none"))
 }
 
 /// Whether a box that scrolls is to show no scrollbars (`scrollbar-width: none`).

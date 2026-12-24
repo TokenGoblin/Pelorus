@@ -153,7 +153,7 @@ impl Folds {
                 );
                 inside = Some(id);
             }
-            if node.element_name().is_some() {
+            if node.element_name().is_some() && (inside, summary) != (None, None) {
                 above.insert(id, (inside, summary));
             }
         }

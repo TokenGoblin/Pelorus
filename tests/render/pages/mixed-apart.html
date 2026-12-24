@@ -1,0 +1,23 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Mixed no further than the stacking context</title>
+<style>
+  body { margin: 10px; background: #ffffff; }
+  .on { position: relative; width: 100px; height: 60px; background: #dddddd; margin-bottom: 10px; }
+  .apart { position: absolute; z-index: 0; left: 10px; top: 10px; }
+  .one { position: absolute; width: 40px; height: 40px; background: #336699; }
+  .two { left: 20px; background: #cc6633; }
+  .add .one { mix-blend-mode: plus-lighter; }
+  .half .one { opacity: .5; }
+  .times .one { mix-blend-mode: multiply; }
+  .no { z-index: auto; }
+</style>
+<!-- The tiles of a map: added to each other and not to the grey of the map. -->
+<div class="on add"><div class="apart"><div class="one"></div><div class="one two"></div></div></div>
+<!-- Two halves of one picture are all of it. -->
+<div class="on add half"><div class="apart"><div class="one"></div><div class="one"></div></div></div>
+<!-- Multiplied with each other only, and with the grey as well. -->
+<div class="on times"><div class="apart"><div class="one"></div><div class="one two"></div></div></div>
+<div class="on times"><div class="apart no"><div class="one"></div><div class="one two"></div></div></div>
+<!-- A group that is half there itself. -->
+<div class="on times"><div class="apart" style="opacity: .5"><div class="one"></div><div class="one two"></div></div></div>

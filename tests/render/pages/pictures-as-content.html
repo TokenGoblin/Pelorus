@@ -1,0 +1,27 @@
+<!doctype html>
+<title>Pictures that a stylesheet puts in</title>
+<style>
+:root { --leaf: url(img/leaf.svg); --ring: url(img/ring.svg) }
+body { margin: 10px; font: 16px/24px "Noto Sans", sans-serif }
+p { margin: 0 0 8px }
+.before::before { content: var(--leaf); margin-right: 6px }
+.after::after { content: " " var(--leaf) " (new)" }
+.row { display: flex; align-items: center; gap: 6px }
+.row::before { content: var(--ring); width: 24px; height: 24px; background: lavender }
+.instead { content: var(--leaf); width: 60px; height: 30px; border: 1px solid gray }
+.own { content: var(--ring); display: block; border: 1px solid gray; width: 40px }
+img { content: var(--leaf); width: 40px }
+ul { list-style-image: var(--leaf); margin: 8px 0; padding-left: 40px }
+li { display: list-item }
+.within { list-style-position: inside }
+.mark::marker { content: var(--ring) }
+.set { height: 24px; background: image-set("nothing.png" 2x, url(img/quad8.png) 3x, var(--none, linear-gradient(gold, white)) 1x) }
+</style>
+<p class="before">A leaf before it, on the line.
+<p class="after">And one after it
+<p class="row">In a row, as large as the row says
+<div class="instead">not seen</div>
+<div class="own">not seen</div>
+<img src="img/quad8.png" alt="not seen">
+<ul><li>One<li class="within">Two<li class="mark">Three</ul>
+<div class="set"></div>

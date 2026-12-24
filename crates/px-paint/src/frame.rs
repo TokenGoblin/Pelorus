@@ -224,23 +224,18 @@ pub fn layer(
     on_nothing((width, height), |cv| rasterize_over(cv, list, source))
 }
 
-/// What `draw` draws, on nothing. It is called twice, with a white canvas and a black one.
+/// What `draw` draws, on nothing.
 pub(crate) fn on_nothing(
     (width, height): (u32, u32),
-    mut draw: impl FnMut(&mut Canvas) -> Result<(), RasterError>,
+    draw: impl FnOnce(&mut Canvas) -> Result<(), RasterError>,
 ) -> Result<Layer, RasterError> {
-    let mut white = Canvas::new(width, height)?;
-    let mut black = white.clone();
-    for p in black.pixels.as_chunks_mut::<4>().0 {
-        *p = [0, 0, 0, 255];
-    }
-    draw(&mut white)?;
-    draw(&mut black)?;
-    let mut pixels = black.pixels;
-    let on_white = white.pixels.as_chunks::<4>().0;
-    for (p, w) in pixels.as_chunks_mut::<4>().0.iter_mut().zip(on_white) {
-        let through = (0..3).map(|i| w[i].saturating_sub(p[i])).max();
-        p[3] = 255 - through.unwrap_or(0);
+    // A canvas keeps how solid it is, and what is not solid at all has no colour.
+    let mut canvas = Canvas::new(width, height)?;
+    canvas.pixels.fill(0);
+    draw(&mut canvas)?;
+    let mut pixels = canvas.pixels;
+    // Rounding can leave a colour a little over how solid it is.
+    for p in pixels.as_chunks_mut::<4>().0 {
         for i in 0..3 {
             p[i] = p[i].min(p[3]);
         }

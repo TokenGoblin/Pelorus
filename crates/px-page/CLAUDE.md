@@ -22,6 +22,8 @@ Full specification: `docs/build-spec.md`. Root working agreement:
 - `Live` is the page as it is. While a script runs it is lent to it (`run.rs`): take it
   only through `View::with_scripts`, and hold no borrow of the arena across that. What
   scripts want done they ask for, and `View::obey` does it once they have ended.
+- What a script asks that hangs on style alone is answered from `Live::styles`, which does not
+  lay out (ADR 097). What needs a box calls `Live::lay_out` first.
 - An act of the reader is told to the scripts first and done after, unless one of them
   answered for it (`acts.rs`). A click does the same whoever clicked (`View::activate`).
 - `View::settle` says only what has changed since it last said it. A new `FromPage` that

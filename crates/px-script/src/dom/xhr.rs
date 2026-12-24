@@ -373,16 +373,17 @@ pub(crate) fn answered(
         if state == host::XMLHttpRequest::LOADING && len == 0 {
             continue;
         }
-        if let Ok(x) = page.borrow_mut().xhr_at(at) {
-            x.state = state;
-            x.sent = state != DONE;
-            x.answer = answer.take().or(x.answer.take());
-        }
+        // The last of it is told while it still loads, and may be stopped then.
         if state == DONE {
             tell(ctx, page, at, &progress("progress", len, len))?;
             if !is_on() {
                 return Ok(());
             }
+        }
+        if let Ok(x) = page.borrow_mut().xhr_at(at) {
+            x.state = state;
+            x.sent = state != DONE;
+            x.answer = answer.take().or(x.answer.take());
         }
         changed(ctx, page, at)?;
         if !is_on() {

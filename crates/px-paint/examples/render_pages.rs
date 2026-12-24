@@ -171,8 +171,9 @@ fn pictures(
     for id in arena.descendants(arena.document()) {
         let Some(node) = arena.get(id) else { continue };
         if node.element_name().is_some_and(|n| &*n.local == "img")
-            && let Some((img, vector)) =
-                attr(node, "src").and_then(|s| picture_with_vector(page, s))
+            && let Some((img, vector)) = attr(node, "src")
+                .map(|s| s.strip_prefix("https://corpus.invalid/").unwrap_or(s))
+                .and_then(|s| picture_with_vector(page, s))
         {
             sizes.insert(id, (img.width, img.height));
             set.elements.insert(id, img);

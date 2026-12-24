@@ -1828,6 +1828,26 @@ fn a_canvas_shows_what_is_drawn_on_it() {
     assert_eq!(w.look(px_page::view::View::times_laid_out), laid);
 }
 
+/// A script that asks how something looks after each of its changes does not have the page
+/// laid out each time.
+#[test]
+fn asking_for_a_colour_is_not_a_reason_to_lay_a_page_out() {
+    const PAGE: &[Route] = &[(
+        "/",
+        "",
+        "<style>.on { color: red }</style><p id=p>a</p><script>onclick = () => { let red = 0;\
+         for (let i = 0; i < 50; i++) { p.classList.toggle('on');\
+         red += getComputedStyle(p).color == 'rgb(255, 0, 0)' && p.innerText == 'a' }\
+         document.title = red }</script>",
+    )];
+    let mut w = open(PAGE, "/");
+    let laid = w.look(px_page::view::View::times_laid_out);
+    w.click(20, 20);
+    assert_eq!(w.title(), "25");
+    let more = w.look(px_page::view::View::times_laid_out) - laid;
+    assert!(more < 5, "{more}");
+}
+
 /// Another site's picture can be shown, also where this one's address leads to it, and what
 /// is in it is not for the page.
 #[test]

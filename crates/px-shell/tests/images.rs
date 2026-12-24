@@ -40,6 +40,37 @@ fn draw(source: &str, res: &Resources, w: u32, h: u32) -> px_paint::Canvas {
         .unwrap()
 }
 
+/// Without a script nothing is asked for later, so all that rules name is known at first.
+#[test]
+fn what_rules_put_in_has_its_pictures() {
+    let dir = temp_dir("rules");
+    for name in ["a.png", "b.png", "c.png", "d.png"] {
+        std::fs::write(dir.join(name), png_rb()).unwrap();
+    }
+    std::fs::write(
+        dir.join("p.html"),
+        "<!doctype html><style>* { margin: 0 } p { height: 4px; font-size: 0 }\
+         .a::before { content: url(a.png); display: block; height: 4px }\
+         .b::after { content: ''; display: block; width: 4px; height: 4px; \
+         background: url(b.png) }\
+         .c { content: image-set('no.avif' type('image/avif'), 'c.png' type('image/png')) }\
+         .d { width: 4px; background: image-set('no.png' 3x, url(d.png) 1x) }</style>\
+         <p class=a><p class=b><p class=c><p class=d>",
+    )
+    .unwrap();
+    let loaded = common::file(dir.join("p.html"));
+    assert_eq!(loaded.res.images.len(), 4, "{:?}", loaded.res.images.keys());
+    let cv = draw(&loaded.source, &loaded.res, 40, 40);
+    for row in 0..4 {
+        let at = |x| cv.pixel(x, row * 4 + 1);
+        assert_eq!(
+            [at(0), at(3), at(4)],
+            [Some(RED), Some(BLUE), Some(WHITE)],
+            "{row}"
+        );
+    }
+}
+
 #[test]
 fn a_local_page_shows_the_pictures_next_to_it() {
     let dir = temp_dir("local");

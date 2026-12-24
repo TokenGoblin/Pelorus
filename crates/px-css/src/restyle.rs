@@ -45,6 +45,13 @@ pub(crate) fn asks_within(css: &str) -> bool {
         .any(|w| w.eq_ignore_ascii_case(b":has("))
 }
 
+/// Whether the rules may ask how large a box came out.
+pub(crate) fn asks_sizes(css: &str) -> bool {
+    css.as_bytes()
+        .windows(10)
+        .any(|w| w.eq_ignore_ascii_case(b"@container"))
+}
+
 /// Give the elements of `arena` the styles that they had, and mark what has to be asked
 /// again. `false` when nothing of them can be used, and then nothing is changed.
 pub(crate) fn seed(

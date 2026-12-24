@@ -113,7 +113,8 @@ impl Live {
                     played: &self.played,
                     ..Use::default()
                 };
-                page::lay_out(&doc, copy, filling.forms(), &self.res, size, used, had).ok()
+                let begin = page::Begin::Copied(copy.into(), None);
+                page::lay_out(&doc, begin, filling.forms(), &self.res, size, used, had).ok()
             };
             let laid = at(0.0, None)?;
             let motion = &laid.engine.style.motion;

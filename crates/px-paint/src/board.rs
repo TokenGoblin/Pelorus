@@ -25,7 +25,7 @@ use px_image::vector::{
 };
 
 use crate::display_list::ImageData;
-use crate::effects::blended;
+use crate::effects::mixed;
 use crate::shadow;
 
 /// Most pixels of one board.
@@ -118,20 +118,10 @@ impl Op {
     /// Both are premultiplied, and so is what comes out.
     fn of(self, s: [u8; 4], d: [u8; 4]) -> [u8; 4] {
         let (sa, da) = (u32::from(s[3]), u32::from(d[3]));
-        let mut s = s;
-        if let Op::Mix(mode) = self
-            && sa > 0
-            && da > 0
-        {
-            // Only as far as there is something to mix with.
-            let of = |c: u8| ((u32::from(c) * 255 + da / 2) / da).min(255) as u8;
-            let mixed = blended(mode, s, [of(d[0]), of(d[1]), of(d[2])]);
-            for (c, m) in s.iter_mut().zip(mixed) {
-                *c =
-                    (div255(u32::from(*c) * (255 - da)) + div255(u32::from(m) * da)).min(255) as u8;
-            }
-            s[3] = sa as u8;
-        }
+        let s = match self {
+            Op::Mix(mode) => mixed(mode, s, d),
+            _ => s,
+        };
         let (fs, fd) = self.parts(sa, da);
         std::array::from_fn(|i| {
             let (s, d) = (u32::from(s[i]), u32::from(d[i]));

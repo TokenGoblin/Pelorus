@@ -138,6 +138,12 @@ pub struct Effects {
     pub blend: Blend,
 }
 
+/// Whether an element is mixed with what is behind it.
+pub(crate) fn blends(style: &ComputedValues) -> bool {
+    use style::computed_values::mix_blend_mode::T;
+    style.get_effects().mix_blend_mode != T::Normal
+}
+
 /// Whether there is anything in [`effects`] of an element.
 pub(crate) fn any(style: &ComputedValues) -> bool {
     use style::values::generics::basic_shape::ClipPath;
