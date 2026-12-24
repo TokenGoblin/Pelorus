@@ -67,6 +67,8 @@ pub(crate) struct Live {
     started: bool,
     /// What had the keyboard when the page was last told.
     pub told_focus: Option<NodeId>,
+    /// The page is being asked about what a form sends, and sends none meanwhile.
+    pub gathering: bool,
     pub selectors: Selectors,
     states: Option<States>,
     /// The site's cookies, as scripts see them.

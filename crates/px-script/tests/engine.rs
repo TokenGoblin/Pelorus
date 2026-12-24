@@ -761,3 +761,97 @@ fn parts_of_programs_are_read_as_others_read_them() {
         assert_eq!(run_module(js, part), expected, "{js}");
     }
 }
+
+/// JSON is read as it is, however deep it goes, and not by way of a program. What each text
+/// is comes from another engine.
+#[test]
+fn json_is_read_for_what_it_is() {
+    let show = "const show = v => typeof v === 'object' && v
+          ? JSON.stringify(v, (k, x) => Object.is(x, -0) ? '-0' : x) + Object.keys(v)
+          : Object.is(v, -0) ? '-0' : typeof v === 'string' ? escape(v) : String(v);
+        const of = text => { try { return show(JSON.parse(text)); } catch (e) { return e.name; } };";
+    let mut p = Page::new("");
+    p.run(show);
+    for (text, want) in [
+        ("0", "0"),
+        ("-0", "-0"),
+        ("1.0", "1"),
+        ("-12.5e-1", "-1.25"),
+        ("1234567890", "1234567890"),
+        ("12345678901234567890", "12345678901234567000"),
+        ("1e400", "Infinity"),
+        ("5e-324", "5e-324"),
+        ("true", "true"),
+        ("null", "null"),
+        (r#""""#, ""),
+        (r#""\u0041\n\/\\\"""#, "A%0A/%5C%22"),
+        (r#""\ud83d\ude00é漢""#, "%uD83D%uDE00%E9%u6F22"),
+        (r#""\ud800""#, "%uD800"),
+        ("[ ]", "[]"),
+        (" \t\r\n[1, [2]]\n ", "[1,[2]]0,1"),
+        ("{ }", "{}"),
+        (r#"{"a":1,"a":2,"b":{"a":3}}"#, r#"{"a":2,"b":{"a":3}}a,b"#),
+        (
+            r#"{"2":1,"1":2,"b":3,"01":4}"#,
+            r#"{"1":2,"2":1,"b":3,"01":4}1,2,b,01"#,
+        ),
+        (
+            r#"{"__proto__":[1],"constructor":5}"#,
+            r#"{"__proto__":[1],"constructor":5}__proto__,constructor"#,
+        ),
+        (r#"{"":0,"é":1}"#, r#"{"":0,"é":1},é"#),
+    ] {
+        assert_eq!(
+            p.run(&format!("of({text:?})").replace("\\u{", "\\\\u{")),
+            want,
+            "{text}"
+        );
+    }
+    for text in [
+        "",
+        " ",
+        "01",
+        "-",
+        "1.",
+        ".5",
+        "1e",
+        "+1",
+        "1 2",
+        "0x1",
+        "NaN",
+        "'a'",
+        "\"a",
+        "\"\\",
+        "\"\\x41\"",
+        "\"\\u00g0\"",
+        "\"\\u12\"",
+        "\"a\nb\"",
+        "[1,]",
+        "[,1]",
+        "[1 2]",
+        "[",
+        "]",
+        "[1}",
+        "\u{a0}[]",
+        "\u{feff}[]",
+        "{a:1}",
+        "{\"a\"}",
+        "{\"a\":}",
+        "{\"a\":1,}",
+        "{\"a\":1",
+        "tru",
+        "truex",
+        "undefined",
+    ] {
+        let js = text.replace('\\', "\\\\").replace('\n', "\\n");
+        assert_eq!(p.run(&format!("of(`{js}`)")), "SyntaxError", "{text}");
+    }
+    check(
+        "(function(){let n=0;for(let v=JSON.parse('['.repeat(5e3)+']'.repeat(5e3));v;v=v[0])n++;return n})()",
+        "5000",
+    );
+    check(
+        "(function(){let r=[];let v=JSON.parse('{\"a\":[1.0,\"x\",{\"b\":-0}],\"c\":1e2,\"d\":{}}',function(k,v,c){r.push(k+'='+(c.source??'-'));return k==='c'?undefined:k==='1'?7:v});return r.join()+JSON.stringify(v)})()",
+        "0=1.0,1=\"x\",b=-0,2=-,a=-,c=1e2,d=-,=-{\"a\":[1,7,{\"b\":0}],\"d\":{}}",
+    );
+}

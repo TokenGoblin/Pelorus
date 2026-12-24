@@ -1086,14 +1086,33 @@ impl Context {
         // Subtract 1 to exclude the dummy frame at index 0.
         let recursion_depth = (self.vm.frames.len() - 1).saturating_add(self.vm.host_call_depth);
         if self.vm.runtime_limits.recursion_limit() <= recursion_depth {
-            return Err(RuntimeLimitError::Recursion.into());
+            return Err(self.too_deep(RuntimeLimitError::Recursion));
         }
         // Must throw if the stack size exceeds the defined maximum length.
         if self.vm.runtime_limits.stack_size_limit() <= self.vm.stack.stack.len() {
-            return Err(RuntimeLimitError::StackSize.into());
+            return Err(self.too_deep(RuntimeLimitError::StackSize));
         }
 
+        self.check_native_stack()
+    }
+
+    /// Checks that there is room on the machine's stack, before going deeper into it.
+    pub(crate) fn check_native_stack(&self) -> JsResult<()> {
+        if self.vm.runtime_limits.is_out_of_stack() {
+            return Err(self.too_deep(RuntimeLimitError::Recursion));
+        }
         Ok(())
+    }
+
+    #[cold]
+    fn too_deep(&self, error: RuntimeLimitError) -> JsError {
+        if self.vm.runtime_limits.recursion_throws() {
+            JsNativeError::range()
+                .with_message("Maximum call stack size exceeded")
+                .into()
+        } else {
+            error.into()
+        }
     }
 }
 

@@ -2167,13 +2167,3 @@ ones that sites miss most first:
   bindings of small environments without a list of their own, frames that borrow what they
   copy now, and in the end code that is made for the machine, which is another engine.
 - **Why deferred:** each of the first three is a few percent.
-
-## A program that calls too deep cannot catch it
-
-- **Found in:** `px-script`, limits of a page (ADR 059)
-- **Belongs to:** phase 15 (what scripts need)
-- **What:** other browsers throw a `RangeError` that a program can catch when calls are
-  about 10,000 deep. Here a page may go 1,024 deep, and the script that goes deeper ends.
-  The page's other scripts go on.
-- **Why deferred:** no page seen so far does it on purpose, and what cannot be caught cannot
-  be tried again for ever.

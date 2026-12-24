@@ -276,17 +276,6 @@ impl Filling {
         self.note = (!text.is_empty()).then_some(Problem { node, text });
     }
 
-    /// What a form sends.
-    #[must_use]
-    pub fn sending(
-        &self,
-        form: NodeId,
-        button: Option<NodeId>,
-        at: (i32, i32),
-    ) -> Option<Submission> {
-        self.forms.submission(form, button, at)
-    }
-
     #[must_use]
     pub fn focus(&self) -> Option<Focus> {
         self.focus

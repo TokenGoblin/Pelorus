@@ -5,13 +5,14 @@ use std::path::Path;
 use std::rc::Rc;
 
 use boa_engine::{Context, JsResult, JsValue, Script, Source};
+use px_dom::form::Sent;
 use px_dom::{Arena, NodeId};
 use px_websec::storage::{Change, Store};
 
 use super::events::{self, Fired, Member};
 use super::host::{self, EventTarget, rt};
 use super::things::Thing;
-use super::{Ask, Key, Kind, Page, PageOptions, Whom, boa, html, key, modules, over};
+use super::{Ask, Key, Kind, Page, PageOptions, Whom, boa, form_data, html, key, modules, over};
 use crate::{Host, HostError, Outcome};
 
 /// What a `<script>` holds (HTML, "prepare the script element").
@@ -445,6 +446,12 @@ impl Host {
     /// Whether the page lets a form go.
     pub fn may_submit(&mut self, form: NodeId, by: Option<NodeId>) -> bool {
         self.task(true, |ctx, page| html::tell_submit(ctx, page, form, by))
+    }
+
+    /// What a form sends, after the page has had its say of it.
+    pub fn may_add(&mut self, form: NodeId, sent: Vec<(String, Sent)>) -> Vec<(String, Sent)> {
+        let same = sent.clone();
+        self.task(same, |ctx, page| form_data::seen(ctx, page, form, sent))
     }
 
     /// Whether anything waits for the next picture to be drawn.

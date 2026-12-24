@@ -1,15 +1,20 @@
 //! `FormData`, and the two ways its entries are written into the body of a request and
 //! read from that of an answer.
 
+use std::cell::RefCell;
+use std::rc::Rc;
 use std::sync::Arc;
 
-use px_dom::form::Sent;
+use boa_engine::{Context, JsResult};
+use px_dom::NodeId;
+use px_dom::form::{Picked, Sent};
 use url::form_urlencoded;
 
 use super::blob::Blob;
+use super::events::{self, Fired, Member};
 use super::host::{self, FileOrUsvString, rt};
 use super::things::Thing;
-use super::{H, Key, Page, R, cast, dom, from_key, key};
+use super::{H, Key, Page, R, boa, cast, dom, from_key, key};
 
 #[derive(Clone)]
 pub(crate) struct Entry {
@@ -225,44 +230,115 @@ impl Page {
     }
 }
 
-impl host::FormDataHost for Page {
-    fn construct(
+/// Tell a form what it is about to send, for its scripts to add to or take from (HTML,
+/// "constructing the entry list").
+fn tell(
+    ctx: &mut Context,
+    page: &Rc<RefCell<Page>>,
+    form: NodeId,
+    data: H<host::FormData>,
+) -> JsResult<()> {
+    let event = Fired {
+        interface: "FormDataEvent",
+        bubbles: true,
+        ..Fired::plain("formdata")
+    }
+    .with("formData", Member::Of(key(data), "FormData"));
+    events::fire(ctx, page, Page::target_of(form), &event, true).map(drop)
+}
+
+/// `new FormData(form, submitter)`.
+pub(super) fn construct(
+    ctx: &mut Context,
+    page: &Rc<RefCell<Page>>,
+    form: Option<H<host::HTMLFormElement>>,
+    by: Option<H<host::HTMLElement>>,
+) -> JsResult<H<host::FormData>> {
+    let made = {
+        let mut p = page.borrow_mut();
+        p.of_form(form, by)
+    };
+    let (data, form) = made.map_err(|e| boa::host_error(ctx, e))?;
+    if let Some(form) = form {
+        tell(ctx, page, form, data)?;
+    }
+    Ok(data)
+}
+
+/// What a form sends, once its scripts have seen it.
+pub(super) fn seen(
+    ctx: &mut Context,
+    page: &Rc<RefCell<Page>>,
+    form: NodeId,
+    sent: Vec<(String, Sent)>,
+) -> JsResult<Vec<(String, Sent)>> {
+    let data = {
+        let mut p = page.borrow_mut();
+        let all = p.entries_from(sent);
+        p.new_form_data(all)
+    };
+    tell(ctx, page, form, data)?;
+    let mut p = page.borrow_mut();
+    let all = p.entries_of(data).map(std::mem::take).unwrap_or_default();
+    Ok(all.into_iter().map(sent_as).collect())
+}
+
+fn sent_as(entry: Entry) -> (String, Sent) {
+    let value = match entry.value {
+        Value::Text(t) => Sent::Text(t),
+        Value::File(blob, _) => {
+            let (name, modified_ms) = blob.file.unwrap_or_default();
+            Sent::File(Some(Picked {
+                name,
+                kind: blob.kind,
+                modified_ms,
+                bytes: blob.bytes,
+            }))
+        }
+    };
+    (entry.name, value)
+}
+
+impl Page {
+    fn entries_from(&self, sent: Vec<(String, Sent)>) -> Vec<Entry> {
+        let entry = |(name, value)| {
+            let value = match value {
+                Sent::Text(t) => Value::Text(t),
+                Sent::File(Some(f)) => Value::File(Blob::of(&f), None),
+                Sent::File(None) => {
+                    let blob = Blob {
+                        bytes: Arc::from([]),
+                        kind: "application/octet-stream".to_owned(),
+                        file: Some((String::new(), self.time_now())),
+                    };
+                    Value::File(blob, None)
+                }
+            };
+            Entry { name, value }
+        };
+        sent.into_iter().map(entry).collect()
+    }
+
+    fn of_form(
         &mut self,
         form: Option<H<host::HTMLFormElement>>,
         by: Option<H<host::HTMLElement>>,
-    ) -> R<H<host::FormData>> {
-        let mut all = Vec::new();
-        if let Some(form) = form {
-            let form = self.node(form)?;
-            let by = match by {
-                Some(by) => {
-                    let by = self.node(by)?;
-                    if self.form_of(by) != Some(form) {
-                        return dom("NotFoundError", "the button is another form's");
-                    }
-                    Some(by)
-                }
-                None => None,
-            };
-            for (name, value) in self.outside.entries(form, by) {
-                let value = match value {
-                    Sent::Text(t) => Value::Text(t),
-                    Sent::File(Some(f)) => Value::File(Blob::of(&f), None),
-                    Sent::File(None) => {
-                        let blob = Blob {
-                            bytes: Arc::from([]),
-                            kind: "application/octet-stream".to_owned(),
-                            file: Some((String::new(), self.time_now())),
-                        };
-                        Value::File(blob, None)
-                    }
-                };
-                all.push(Entry { name, value });
-            }
+    ) -> R<(H<host::FormData>, Option<NodeId>)> {
+        let Some(form) = form else {
+            return Ok((self.new_form_data(Vec::new()), None));
+        };
+        let form = self.node(form)?;
+        let by = by.map(|by| self.node(by)).transpose()?;
+        if by.is_some_and(|by| self.form_of(by) != Some(form)) {
+            return dom("NotFoundError", "the button is another form's");
         }
-        Ok(self.new_form_data(all))
+        let sent = self.outside.entries(form, by);
+        let all = self.entries_from(sent);
+        Ok((self.new_form_data(all), Some(form)))
     }
+}
 
+impl host::FormDataHost for Page {
     fn append(
         &mut self,
         this: H<host::FormData>,

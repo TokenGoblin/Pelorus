@@ -390,11 +390,7 @@ impl View {
             }
             Ask::Submit { form, by } => {
                 self.live.controls();
-                let filling = self.live.filling.as_ref();
-                let s = filling.and_then(|f| f.sending(form, by, (0, 0)));
-                if let Some(s) = s {
-                    self.send(s);
-                }
+                self.send_form(form, by, (0, 0));
             }
             Ask::Activate { node } => self.activate(node, None),
             Ask::Show { node } => {
@@ -517,7 +513,27 @@ impl View {
         let filling = self.live.filling.as_ref();
         if filling.is_some_and(|f| f.forms().answers_dialog(form, by)) {
             self.with_scripts(|h| h.answer_dialog(form, by));
-        } else if let Some(s) = filling.and_then(|f| f.sending(form, by, at)) {
+        } else {
+            self.send_form(form, by, at);
+        }
+    }
+
+    /// Send a form that may go, once the page has seen what it sends.
+    fn send_form(&mut self, form: NodeId, by: Option<NodeId>, at: P) {
+        if self.live.gathering {
+            return;
+        }
+        let Some(forms) = self.live.filling.as_ref().map(|f| f.forms().clone()) else {
+            return;
+        };
+        self.live.gathering = true;
+        let sending = forms.submission_with(form, by, at, |sent| {
+            let same = self.scripts.is_none().then(|| sent.clone());
+            same.or_else(|| self.with_scripts(|h| h.may_add(form, sent)))
+                .unwrap_or_default()
+        });
+        self.live.gathering = false;
+        if let Some(s) = sending {
             self.send(s);
         }
     }

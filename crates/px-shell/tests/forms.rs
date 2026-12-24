@@ -116,6 +116,17 @@ fn page(path: &str) -> (&'static str, &'static str) {
                addEventListener(k, e => document.title = said += k[0] + e.target.name + ' ');\
              </script>",
         ),
+        "/adds" => (
+            "adds",
+            "<form id=f action=/added><input name=a value=1 style='top:10px'>\
+             <input type=file name=p style='top:200px'></form>\
+             <button onclick='f.submit()' style='top:50px'>Go</button>\
+             <script>f.addEventListener('formdata', e => {\
+               e.formData.append('b', 'two words');\
+               e.formData.delete('p');\
+               e.target.submit();\
+             })</script>",
+        ),
         "/focus" => (
             "focus",
             "<a href=/x>x</a><input name=q autofocus style='top:40px'>",
@@ -431,6 +442,24 @@ fn a_menu_opens_and_closes_and_is_chosen_from() {
     assert!(!menu(&p));
 }
 
+#[test]
+fn a_page_has_its_say_in_what_a_form_sends() {
+    // By script, and by the reader.
+    for by_key in [false, true] {
+        let mut p = open("/adds");
+        let before = p.asked();
+        if by_key {
+            p.click(50, 20);
+            p.key(Key::Enter, "");
+        } else {
+            p.click(20, 60);
+        }
+        p.settle();
+        assert_eq!(p.asked(), before + 1, "once, though it says so again");
+        assert_eq!(p.last().1, "/added?a=1&b=two+words");
+    }
+}
+
 /// The middle of a day in the calendar of a field whose top is at `top`: a row and a
 /// column of its grid.
 fn day(top: i32, row: i32, column: i32) -> (i32, i32) {
@@ -497,7 +526,11 @@ fn a_time_a_month_and_a_week_are_picked_too() {
     p.click(x, y);
     assert_eq!(p.value("t"), "2026-12-24T18:30", "at the time it had");
     p.write("09:15");
-    assert_eq!(p.value("t"), "2026-12-24T09:15", "which is ready to be typed over");
+    assert_eq!(
+        p.value("t"),
+        "2026-12-24T09:15",
+        "which is ready to be typed over"
+    );
 
     // From the title to the year, from March to its days.
     p.click(50, 65);
@@ -527,7 +560,11 @@ fn a_time_a_month_and_a_week_are_picked_too() {
     assert!(!open(&p), "a time is typed");
     p.key(Key::Up, "");
     p.key(Key::Up, "");
-    assert_eq!(p.value("c"), "10:00", "or stepped up to the most there may be");
+    assert_eq!(
+        p.value("c"),
+        "10:00",
+        "or stepped up to the most there may be"
+    );
     p.click(50, 225);
     assert!(!open(&p), "it is there to be read");
 

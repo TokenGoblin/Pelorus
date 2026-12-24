@@ -176,7 +176,83 @@ pub(crate) fn words_of(text: &str) -> String {
         .join(" ")
 }
 
+impl Page {
+    fn body_says(&self, this: H<Document>, name: &str) -> R<String> {
+        let body = self.body_of(self.node(this)?);
+        let said = body.and_then(|b| self.attribute_of(b, name));
+        Ok(said.unwrap_or_default())
+    }
+
+    fn say_on_body(&mut self, this: H<Document>, name: &str, value: &str) -> R<()> {
+        match self.body_of(self.node(this)?) {
+            Some(b) => self.put_attribute(b, px_dom::name_of("", None, name), value),
+            None => Ok(()),
+        }
+    }
+}
+
 impl host::DocumentHost for Page {
+    fn fg_color(&mut self, this: H<Document>) -> R<String> {
+        self.body_says(this, "text")
+    }
+
+    fn set_fg_color(&mut self, this: H<Document>, value: String) -> R<()> {
+        self.say_on_body(this, "text", &value)
+    }
+
+    fn link_color(&mut self, this: H<Document>) -> R<String> {
+        self.body_says(this, "link")
+    }
+
+    fn set_link_color(&mut self, this: H<Document>, value: String) -> R<()> {
+        self.say_on_body(this, "link", &value)
+    }
+
+    fn vlink_color(&mut self, this: H<Document>) -> R<String> {
+        self.body_says(this, "vlink")
+    }
+
+    fn set_vlink_color(&mut self, this: H<Document>, value: String) -> R<()> {
+        self.say_on_body(this, "vlink", &value)
+    }
+
+    fn alink_color(&mut self, this: H<Document>) -> R<String> {
+        self.body_says(this, "alink")
+    }
+
+    fn set_alink_color(&mut self, this: H<Document>, value: String) -> R<()> {
+        self.say_on_body(this, "alink", &value)
+    }
+
+    fn bg_color(&mut self, this: H<Document>) -> R<String> {
+        self.body_says(this, "bgcolor")
+    }
+
+    fn set_bg_color(&mut self, this: H<Document>, value: String) -> R<()> {
+        self.say_on_body(this, "bgcolor", &value)
+    }
+
+    fn clear(&mut self, _: H<Document>) -> R<()> {
+        // Nothing, as the standard has it, and so do the next two.
+        Ok(())
+    }
+
+    fn capture_events(&mut self, _: H<Document>) -> R<()> {
+        Ok(())
+    }
+
+    fn release_events(&mut self, _: H<Document>) -> R<()> {
+        Ok(())
+    }
+
+    fn query_command_indeterm(&mut self, _: H<Document>, _: String) -> R<bool> {
+        Ok(false)
+    }
+
+    fn query_command_value(&mut self, _: H<Document>, _: String) -> R<String> {
+        Ok(String::new())
+    }
+
     fn timeline(&mut self, _: H<Document>) -> R<H<host::DocumentTimeline>> {
         Ok(Kind::Timeline.only())
     }

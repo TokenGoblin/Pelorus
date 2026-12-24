@@ -334,6 +334,18 @@ pub(super) fn tell_slots(ctx: &mut Context, page: &Rc<RefCell<Page>>) -> JsResul
 }
 
 impl host::ShadowRootHost for Page {
+    fn slot_assignment(&mut self, _: H<ShadowRoot>) -> R<String> {
+        Ok("named".to_owned())
+    }
+
+    fn get_html(&mut self, this: H<ShadowRoot>, _: Option<host::rt::ScriptValue>) -> R<String> {
+        self.inner_html(this)
+    }
+
+    fn set_html_unsafe(&mut self, this: H<ShadowRoot>, html: String) -> R<()> {
+        self.set_inner_html(this, html)
+    }
+
     fn mode(&mut self, this: H<ShadowRoot>) -> R<ShadowRootMode> {
         Ok(if self.shadow(this)?.1.open {
             ShadowRootMode::Open

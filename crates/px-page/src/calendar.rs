@@ -137,7 +137,10 @@ impl Calendar {
                 // At the time that is there already, or at noon, or as near as it goes.
                 let held = when::read(self.kind, c.value.trim());
                 let mut n = day * DAY + held.map_or(DAY / 2, |n| n.rem_euclid(DAY));
-                for bound in [c.max.filter(|m| n as f64 > *m), c.min.filter(|m| (n as f64) < *m)] {
+                for bound in [
+                    c.max.filter(|m| n as f64 > *m),
+                    c.min.filter(|m| (n as f64) < *m),
+                ] {
                     if let Some(b) = bound.map(|b| b as i64)
                         && b.div_euclid(DAY) == day
                     {
@@ -205,7 +208,12 @@ impl Calendar {
             ),
         ];
         let title = at(CELL.0, 0, whole - CELL.0 * 2, HEAD);
-        let month = |m: i64| usize::try_from(m - 1).ok().and_then(|m| MONTHS.get(m)).copied();
+        let month = |m: i64| {
+            usize::try_from(m - 1)
+                .ok()
+                .and_then(|m| MONTHS.get(m))
+                .copied()
+        };
         if self.year {
             out.push((tile(title, y.to_string(), Face::Title), None));
             self.year_parts(c, y, &at, &mut out);
@@ -216,7 +224,10 @@ impl Calendar {
         }
         if Self::clears(c) {
             let foot = at(0, HEAD + NAMES + CELL.1 * ROWS, whole, FOOT);
-            out.push((tile(foot, "Clear".to_string(), Face::Link), Some(Act::Clear)));
+            out.push((
+                tile(foot, "Clear".to_string(), Face::Link),
+                Some(Act::Clear),
+            ));
         }
         out
     }
@@ -243,7 +254,11 @@ impl Calendar {
                 () if m == now => Face::Marked,
                 () => Face::Day,
             };
-            let act = if picks { Act::Take(day) } else { Act::Show(day) };
+            let act = if picks {
+                Act::Take(day)
+            } else {
+                Act::Show(day)
+            };
             let tile = Tile {
                 rect: at(i % 3 * w, HEAD + i / 3 * h, w, h),
                 text: name.to_string(),

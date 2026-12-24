@@ -2012,3 +2012,99 @@ interface Scheduler {
 partial interface Window {
   [Replaceable] readonly attribute Scheduler scheduler;
 };
+
+// HTML, "The FormDataEvent interface": what a form sends, before it goes.
+[Exposed=Window]
+interface FormDataEvent : Event {
+  constructor(DOMString type, FormDataEventInit eventInitDict);
+  readonly attribute FormData formData;
+};
+
+dictionary FormDataEventInit : EventInit {
+  required FormData formData;
+};
+
+// Small things that programs look for.
+partial interface HTMLElement {
+  [CEReactions] attribute boolean autocorrect;
+  [CEReactions] attribute DOMString writingSuggestions;
+};
+
+partial interface HTMLInputElement {
+  [CEReactions, Reflect] attribute DOMString capture;
+  [CEReactions, Reflect] attribute boolean webkitdirectory;
+  readonly attribute sequence<any> webkitEntries;
+};
+
+partial interface File {
+  readonly attribute USVString webkitRelativePath;
+};
+
+partial interface Performance {
+  [Default] object toJSON();
+};
+
+partial interface PerformanceTiming {
+  [Default] object toJSON();
+};
+
+partial interface PerformanceNavigation {
+  [Default] object toJSON();
+};
+
+partial interface PointerEvent {
+  readonly attribute double altitudeAngle;
+  readonly attribute double azimuthAngle;
+};
+
+partial interface HTMLTemplateElement {
+  [CEReactions] attribute DOMString shadowRootMode;
+  [CEReactions, Reflect] attribute boolean shadowRootDelegatesFocus;
+  [CEReactions, Reflect] attribute boolean shadowRootClonable;
+  [CEReactions, Reflect] attribute boolean shadowRootSerializable;
+};
+
+partial interface ShadowRoot {
+  readonly attribute DOMString slotAssignment;
+  DOMString getHTML(optional any options);
+  [CEReactions] undefined setHTMLUnsafe(DOMString html);
+};
+
+partial interface Element {
+  readonly attribute double currentCSSZoom;
+};
+
+partial interface Document {
+  attribute [LegacyNullToEmptyString] DOMString fgColor;
+  attribute [LegacyNullToEmptyString] DOMString linkColor;
+  attribute [LegacyNullToEmptyString] DOMString vlinkColor;
+  attribute [LegacyNullToEmptyString] DOMString alinkColor;
+  attribute [LegacyNullToEmptyString] DOMString bgColor;
+  undefined clear();
+  undefined captureEvents();
+  undefined releaseEvents();
+  boolean queryCommandIndeterm(DOMString commandId);
+  DOMString queryCommandValue(DOMString commandId);
+};
+
+partial interface mixin GlobalEventHandlers {
+  attribute EventHandler onselectionchange;
+  attribute EventHandler onselectstart;
+};
+
+partial interface SVGAElement {
+  [Reflect] attribute DOMString download;
+  [Reflect] attribute DOMString hreflang;
+  [Reflect] attribute DOMString rel;
+  [Reflect] attribute DOMString type;
+};
+
+partial interface FontFace {
+  attribute DOMString stretch;
+  attribute DOMString unicodeRange;
+  attribute DOMString featureSettings;
+  attribute DOMString variationSettings;
+  attribute DOMString ascentOverride;
+  attribute DOMString descentOverride;
+  attribute DOMString lineGapOverride;
+};

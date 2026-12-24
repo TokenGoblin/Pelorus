@@ -2831,6 +2831,17 @@ impl ::std::default::Default for DragEventInit {
     }
 }
 
+/// IDL dictionary `FormDataEventInit`.
+/// Script-object conversion order: EventInit.bubbles, EventInit.cancelable, EventInit.composed, FormDataEventInit.formData.
+#[allow(non_camel_case_types)]
+#[derive(Debug, Clone, PartialEq)]
+pub struct FormDataEventInit {
+    /// Members inherited from `EventInit`.
+    pub parent: EventInit,
+    /// `formData`
+    pub form_data: rt::Handle<FormData>,
+}
+
 /// IDL dictionary `PointerEventInit`.
 /// Script-object conversion order: EventInit.bubbles, EventInit.cancelable, EventInit.composed, UIEventInit.detail, UIEventInit.view, EventModifierInit.altKey, EventModifierInit.ctrlKey, EventModifierInit.metaKey, EventModifierInit.shiftKey, MouseEventInit.button, MouseEventInit.buttons, MouseEventInit.clientX, MouseEventInit.clientY, MouseEventInit.movementX, MouseEventInit.movementY, MouseEventInit.relatedTarget, MouseEventInit.screenX, MouseEventInit.screenY, PointerEventInit.height, PointerEventInit.isPrimary, PointerEventInit.pointerId, PointerEventInit.pointerType, PointerEventInit.pressure, PointerEventInit.tangentialPressure, PointerEventInit.tiltX, PointerEventInit.tiltY, PointerEventInit.twist, PointerEventInit.width.
 #[allow(non_camel_case_types)]
@@ -3803,6 +3814,26 @@ pub trait DocumentHost: NodeHost {
     fn timeline(&mut self, this: rt::Handle<Document>) -> rt::HostResult<rt::Handle<DocumentTimeline>>;
     /// Getter for `anchors`. [SameObject]: return the same object each time
     fn anchors(&mut self, this: rt::Handle<Document>) -> rt::HostResult<rt::Handle<HTMLCollection>>;
+    /// Getter for `fgColor`.
+    fn fg_color(&mut self, this: rt::Handle<Document>) -> rt::HostResult<DOMString>;
+    /// Setter for `fgColor`.
+    fn set_fg_color(&mut self, this: rt::Handle<Document>, value: DOMString) -> rt::HostResult<()>;
+    /// Getter for `linkColor`.
+    fn link_color(&mut self, this: rt::Handle<Document>) -> rt::HostResult<DOMString>;
+    /// Setter for `linkColor`.
+    fn set_link_color(&mut self, this: rt::Handle<Document>, value: DOMString) -> rt::HostResult<()>;
+    /// Getter for `vlinkColor`.
+    fn vlink_color(&mut self, this: rt::Handle<Document>) -> rt::HostResult<DOMString>;
+    /// Setter for `vlinkColor`.
+    fn set_vlink_color(&mut self, this: rt::Handle<Document>, value: DOMString) -> rt::HostResult<()>;
+    /// Getter for `alinkColor`.
+    fn alink_color(&mut self, this: rt::Handle<Document>) -> rt::HostResult<DOMString>;
+    /// Setter for `alinkColor`.
+    fn set_alink_color(&mut self, this: rt::Handle<Document>, value: DOMString) -> rt::HostResult<()>;
+    /// Getter for `bgColor`.
+    fn bg_color(&mut self, this: rt::Handle<Document>) -> rt::HostResult<DOMString>;
+    /// Setter for `bgColor`.
+    fn set_bg_color(&mut self, this: rt::Handle<Document>, value: DOMString) -> rt::HostResult<()>;
     /// Getter for `styleSheets`. [SameObject]: return the same object each time
     fn style_sheets(&mut self, this: rt::Handle<Document>) -> rt::HostResult<rt::Handle<StyleSheetList>>;
     /// Getter for `activeElement`.
@@ -3879,6 +3910,16 @@ pub trait DocumentHost: NodeHost {
     fn elements_from_point(&mut self, this: rt::Handle<Document>, x: f64, y: f64) -> rt::HostResult<::std::vec::Vec<rt::Handle<Element>>>;
     /// Operation.
     fn get_animations(&mut self, this: rt::Handle<Document>) -> rt::HostResult<::std::vec::Vec<rt::Handle<Animation>>>;
+    /// Operation.
+    fn clear(&mut self, this: rt::Handle<Document>) -> rt::HostResult<()>;
+    /// Operation.
+    fn capture_events(&mut self, this: rt::Handle<Document>) -> rt::HostResult<()>;
+    /// Operation.
+    fn release_events(&mut self, this: rt::Handle<Document>) -> rt::HostResult<()>;
+    /// Operation.
+    fn query_command_indeterm(&mut self, this: rt::Handle<Document>, command_id: DOMString) -> rt::HostResult<bool>;
+    /// Operation.
+    fn query_command_value(&mut self, this: rt::Handle<Document>, command_id: DOMString) -> rt::HostResult<DOMString>;
     /// Operation.
     fn get_element_by_id(&mut self, this: rt::Handle<Document>, element_id: DOMString) -> rt::HostResult<::std::option::Option<rt::Handle<Element>>>;
     /// Operation.
@@ -4018,12 +4059,18 @@ pub trait ShadowRootHost: DocumentFragmentHost {
     fn inner_html(&mut self, this: rt::Handle<ShadowRoot>) -> rt::HostResult<DOMString>;
     /// Setter for `innerHTML`.
     fn set_inner_html(&mut self, this: rt::Handle<ShadowRoot>, value: DOMString) -> rt::HostResult<()>;
+    /// Getter for `slotAssignment`.
+    fn slot_assignment(&mut self, this: rt::Handle<ShadowRoot>) -> rt::HostResult<DOMString>;
     /// Getter for `styleSheets`. [SameObject]: return the same object each time
     fn style_sheets(&mut self, this: rt::Handle<ShadowRoot>) -> rt::HostResult<rt::Handle<StyleSheetList>>;
     /// Getter for `activeElement`.
     fn active_element(&mut self, this: rt::Handle<ShadowRoot>) -> rt::HostResult<::std::option::Option<rt::Handle<Element>>>;
     /// Operation.
     fn element_from_point(&mut self, this: rt::Handle<ShadowRoot>, x: f64, y: f64) -> rt::HostResult<::std::option::Option<rt::Handle<Element>>>;
+    /// Operation.
+    fn get_html(&mut self, this: rt::Handle<ShadowRoot>, options: ::std::option::Option<rt::ScriptValue>) -> rt::HostResult<DOMString>;
+    /// Operation.
+    fn set_html_unsafe(&mut self, this: rt::Handle<ShadowRoot>, html: DOMString) -> rt::HostResult<()>;
 }
 
 /// Interface `Element`, exposed in Window.
@@ -4092,6 +4139,8 @@ pub trait ElementHost: NodeHost {
     fn outer_html(&mut self, this: rt::Handle<Element>) -> rt::HostResult<DOMString>;
     /// Setter for `outerHTML`.
     fn set_outer_html(&mut self, this: rt::Handle<Element>, value: DOMString) -> rt::HostResult<()>;
+    /// Getter for `currentCSSZoom`.
+    fn current_css_zoom(&mut self, this: rt::Handle<Element>) -> rt::HostResult<f64>;
     /// Getter for `children`. [SameObject]: return the same object each time
     fn children(&mut self, this: rt::Handle<Element>) -> rt::HostResult<rt::Handle<HTMLCollection>>;
     /// Getter for `firstElementChild`.
@@ -4873,6 +4922,8 @@ pub trait FileHost: BlobHost {
     fn name(&mut self, this: rt::Handle<File>) -> rt::HostResult<DOMString>;
     /// Getter for `lastModified`.
     fn last_modified(&mut self, this: rt::Handle<File>) -> rt::HostResult<i64>;
+    /// Getter for `webkitRelativePath`.
+    fn webkit_relative_path(&mut self, this: rt::Handle<File>) -> rt::HostResult<USVString>;
 }
 
 /// Interface `FileReader`, exposed in Window, Worker.
@@ -5009,6 +5060,14 @@ pub trait HTMLElementHost: ElementHost {
     fn outer_text(&mut self, this: rt::Handle<HTMLElement>) -> rt::HostResult<DOMString>;
     /// Setter for `outerText`.
     fn set_outer_text(&mut self, this: rt::Handle<HTMLElement>, value: DOMString) -> rt::HostResult<()>;
+    /// Getter for `autocorrect`.
+    fn autocorrect(&mut self, this: rt::Handle<HTMLElement>) -> rt::HostResult<bool>;
+    /// Setter for `autocorrect`.
+    fn set_autocorrect(&mut self, this: rt::Handle<HTMLElement>, value: bool) -> rt::HostResult<()>;
+    /// Getter for `writingSuggestions`.
+    fn writing_suggestions(&mut self, this: rt::Handle<HTMLElement>) -> rt::HostResult<DOMString>;
+    /// Setter for `writingSuggestions`.
+    fn set_writing_suggestions(&mut self, this: rt::Handle<HTMLElement>, value: DOMString) -> rt::HostResult<()>;
     /// Getter for `style`. [SameObject]: return the same object each time
     fn style(&mut self, this: rt::Handle<HTMLElement>) -> rt::HostResult<rt::Handle<CSSStyleDeclaration>>;
     /// Getter for `contentEditable`.
@@ -6240,6 +6299,8 @@ pub trait HTMLInputElementHost: HTMLElementHost {
     fn files(&mut self, this: rt::Handle<HTMLInputElement>) -> rt::HostResult<::std::option::Option<rt::Handle<FileList>>>;
     /// Setter for `files`.
     fn set_files(&mut self, this: rt::Handle<HTMLInputElement>, value: ::std::option::Option<rt::Handle<FileList>>) -> rt::HostResult<()>;
+    /// Getter for `webkitEntries`.
+    fn webkit_entries(&mut self, this: rt::Handle<HTMLInputElement>) -> rt::HostResult<::std::vec::Vec<rt::ScriptValue>>;
     /// Getter for `popoverTargetElement`.
     fn popover_target_element(&mut self, this: rt::Handle<HTMLInputElement>) -> rt::HostResult<::std::option::Option<rt::Handle<Element>>>;
     /// Setter for `popoverTargetElement`.
@@ -6814,6 +6875,10 @@ impl rt::Upcast<EventTarget> for HTMLTemplateElement {}
 pub trait HTMLTemplateElementHost: HTMLElementHost {
     /// Getter for `content`.
     fn content(&mut self, this: rt::Handle<HTMLTemplateElement>) -> rt::HostResult<rt::Handle<DocumentFragment>>;
+    /// Getter for `shadowRootMode`.
+    fn shadow_root_mode(&mut self, this: rt::Handle<HTMLTemplateElement>) -> rt::HostResult<DOMString>;
+    /// Setter for `shadowRootMode`.
+    fn set_shadow_root_mode(&mut self, this: rt::Handle<HTMLTemplateElement>, value: DOMString) -> rt::HostResult<()>;
 }
 
 /// Interface `HTMLSlotElement`, exposed in Window.
@@ -8902,6 +8967,34 @@ pub trait FontFaceHost {
     fn set_display(&mut self, this: rt::Handle<FontFace>, value: DOMString) -> rt::HostResult<()>;
     /// Getter for `status`.
     fn status(&mut self, this: rt::Handle<FontFace>) -> rt::HostResult<DOMString>;
+    /// Getter for `stretch`.
+    fn stretch(&mut self, this: rt::Handle<FontFace>) -> rt::HostResult<DOMString>;
+    /// Setter for `stretch`.
+    fn set_stretch(&mut self, this: rt::Handle<FontFace>, value: DOMString) -> rt::HostResult<()>;
+    /// Getter for `unicodeRange`.
+    fn unicode_range(&mut self, this: rt::Handle<FontFace>) -> rt::HostResult<DOMString>;
+    /// Setter for `unicodeRange`.
+    fn set_unicode_range(&mut self, this: rt::Handle<FontFace>, value: DOMString) -> rt::HostResult<()>;
+    /// Getter for `featureSettings`.
+    fn feature_settings(&mut self, this: rt::Handle<FontFace>) -> rt::HostResult<DOMString>;
+    /// Setter for `featureSettings`.
+    fn set_feature_settings(&mut self, this: rt::Handle<FontFace>, value: DOMString) -> rt::HostResult<()>;
+    /// Getter for `variationSettings`.
+    fn variation_settings(&mut self, this: rt::Handle<FontFace>) -> rt::HostResult<DOMString>;
+    /// Setter for `variationSettings`.
+    fn set_variation_settings(&mut self, this: rt::Handle<FontFace>, value: DOMString) -> rt::HostResult<()>;
+    /// Getter for `ascentOverride`.
+    fn ascent_override(&mut self, this: rt::Handle<FontFace>) -> rt::HostResult<DOMString>;
+    /// Setter for `ascentOverride`.
+    fn set_ascent_override(&mut self, this: rt::Handle<FontFace>, value: DOMString) -> rt::HostResult<()>;
+    /// Getter for `descentOverride`.
+    fn descent_override(&mut self, this: rt::Handle<FontFace>) -> rt::HostResult<DOMString>;
+    /// Setter for `descentOverride`.
+    fn set_descent_override(&mut self, this: rt::Handle<FontFace>, value: DOMString) -> rt::HostResult<()>;
+    /// Getter for `lineGapOverride`.
+    fn line_gap_override(&mut self, this: rt::Handle<FontFace>) -> rt::HostResult<DOMString>;
+    /// Setter for `lineGapOverride`.
+    fn set_line_gap_override(&mut self, this: rt::Handle<FontFace>, value: DOMString) -> rt::HostResult<()>;
 }
 
 /// Interface `AnimationEvent`, exposed in Window.
@@ -11024,6 +11117,20 @@ pub trait SchedulerHost {
 }
 impl<T> SchedulerHost for T {}
 
+/// Interface `FormDataEvent`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum FormDataEvent {}
+impl FormDataEvent {
+    pub const NAME: &'static str = "FormDataEvent";
+}
+impl rt::Upcast<Event> for FormDataEvent {}
+
+/// What the host implements for `FormDataEvent`.
+#[allow(non_camel_case_types)]
+pub trait FormDataEventHost: EventHost {
+}
+impl<T: EventHost> FormDataEventHost for T {}
+
 /// Interface `PointerEvent`, exposed in Window.
 #[allow(non_camel_case_types)]
 pub enum PointerEvent {}
@@ -11037,6 +11144,10 @@ impl rt::Upcast<Event> for PointerEvent {}
 /// What the host implements for `PointerEvent`.
 #[allow(non_camel_case_types)]
 pub trait PointerEventHost: MouseEventHost {
+    /// Getter for `altitudeAngle`.
+    fn altitude_angle(&mut self, this: rt::Handle<PointerEvent>) -> rt::HostResult<f64>;
+    /// Getter for `azimuthAngle`.
+    fn azimuth_angle(&mut self, this: rt::Handle<PointerEvent>) -> rt::HostResult<f64>;
     /// Operation.
     fn get_coalesced_events(&mut self, this: rt::Handle<PointerEvent>) -> rt::HostResult<::std::vec::Vec<rt::Handle<PointerEvent>>>;
     /// Operation.
@@ -11355,8 +11466,6 @@ impl FormData {
 /// What the host implements for `FormData`.
 #[allow(non_camel_case_types)]
 pub trait FormDataHost {
-    /// Constructor.
-    fn construct(&mut self, form: ::std::option::Option<rt::Handle<HTMLFormElement>>, submitter: ::std::option::Option<rt::Handle<HTMLElement>>) -> rt::HostResult<rt::Handle<FormData>>;
     /// Operation.
     fn delete(&mut self, this: rt::Handle<FormData>, name: USVString) -> rt::HostResult<()>;
     /// Operation.

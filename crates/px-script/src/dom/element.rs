@@ -387,6 +387,11 @@ impl host::ElementHost for Page {
         self.inner_html(this)
     }
 
+    fn current_css_zoom(&mut self, _: H<Element>) -> R<f64> {
+        // The `zoom` property is not followed, so nothing is larger by it.
+        Ok(1.0)
+    }
+
     fn set_html_unsafe(&mut self, this: H<Element>, html: String) -> R<()> {
         self.set_inner_html(this, html)
     }

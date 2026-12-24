@@ -12,6 +12,20 @@ pub struct RuntimeLimits {
 
     /// Max function recursion limit
     recursion: usize,
+
+    /// Where the machine's stack was when its limit was set, and how much of it may be used
+    /// from there.
+    native_stack: Option<(usize, usize)>,
+
+    /// Whether recursion that goes too deep is a `RangeError` like any other.
+    recursion_throws: bool,
+}
+
+/// About where the machine's stack is.
+#[inline(never)]
+fn stack_now() -> usize {
+    let here = 0_u8;
+    std::ptr::from_ref(std::hint::black_box(&here)).addr()
 }
 
 impl Default for RuntimeLimits {
@@ -20,6 +34,8 @@ impl Default for RuntimeLimits {
         Self {
             loop_iteration: u64::MAX,
             recursion: 512,
+            native_stack: None,
+            recursion_throws: false,
             backtrace_limit: 50,
             stack_size: 1024 * 10,
         }
@@ -93,5 +109,32 @@ impl RuntimeLimits {
     #[inline]
     pub fn set_recursion_limit(&mut self, value: usize) {
         self.recursion = value;
+    }
+
+    /// Set how much of this thread's stack scripts may use from here on, in bytes. They may
+    /// run on this thread only then.
+    pub fn set_native_stack_limit(&mut self, bytes: usize) {
+        self.native_stack = Some((stack_now(), bytes));
+    }
+
+    /// Whether more of the machine's stack is used than may be.
+    #[inline]
+    pub(crate) fn is_out_of_stack(&self) -> bool {
+        // Every machine this is for has a stack that grows down.
+        self.native_stack
+            .is_some_and(|(from, bytes)| from.saturating_sub(stack_now()) > bytes)
+    }
+
+    /// Whether recursion that goes too deep throws a `RangeError`, which a script can catch.
+    #[inline]
+    #[must_use]
+    pub const fn recursion_throws(&self) -> bool {
+        self.recursion_throws
+    }
+
+    /// Set whether recursion that goes too deep throws a `RangeError`.
+    #[inline]
+    pub fn set_recursion_throws(&mut self, value: bool) {
+        self.recursion_throws = value;
     }
 }

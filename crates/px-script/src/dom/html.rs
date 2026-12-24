@@ -916,6 +916,25 @@ impl host::HTMLElementHost for Page {
         self.set_plain(this, "spellcheck", if value { "true" } else { "false" })
     }
 
+    fn autocorrect(&mut self, this: H<HTMLElement>) -> R<bool> {
+        Ok(self.plain(this, "autocorrect")?.eq_ignore_ascii_case("off")).map(|off| !off)
+    }
+
+    fn set_autocorrect(&mut self, this: H<HTMLElement>, value: bool) -> R<()> {
+        self.set_plain(this, "autocorrect", if value { "on" } else { "off" })
+    }
+
+    fn writing_suggestions(&mut self, this: H<HTMLElement>) -> R<String> {
+        let off = self
+            .plain(this, "writingsuggestions")?
+            .eq_ignore_ascii_case("false");
+        Ok(if off { "false" } else { "true" }.to_owned())
+    }
+
+    fn set_writing_suggestions(&mut self, this: H<HTMLElement>, value: String) -> R<()> {
+        self.set_plain(this, "writingsuggestions", &value)
+    }
+
     fn autocapitalize(&mut self, this: H<HTMLElement>) -> R<String> {
         let known = &["none", "sentences", "words", "characters"];
         self.choice(this, "autocapitalize", known, "", "sentences")
@@ -2224,14 +2243,11 @@ impl Page {
     /// The kind of an `<input>`, where what it holds is a number or a date.
     fn counting(&self, id: NodeId) -> Option<form::Kind> {
         let arena = self.arena.borrow();
-        arena
-            .get(id)
-            .and_then(form::kind_of)
-            .filter(|k| match k {
-                form::Kind::Range => true,
-                form::Kind::Text(k) => *k == TextKind::Number || k.is_when(),
-                _ => false,
-            })
+        arena.get(id).and_then(form::kind_of).filter(|k| match k {
+            form::Kind::Range => true,
+            form::Kind::Text(k) => *k == TextKind::Number || k.is_when(),
+            _ => false,
+        })
     }
 
     /// HTML "stepUp()" and "stepDown()".
@@ -2351,6 +2367,10 @@ pub(super) fn set_value_as_date(
 }
 
 impl host::HTMLInputElementHost for Page {
+    fn webkit_entries(&mut self, _: H<Input>) -> R<Vec<rt::ScriptValue>> {
+        Ok(Vec::new())
+    }
+
     range_text!(host::HTMLInputElement, must_select);
 
     fn files(&mut self, this: H<Input>) -> R<Option<H<host::FileList>>> {
@@ -2540,9 +2560,7 @@ impl host::HTMLInputElementHost for Page {
         let id = self.node(this)?;
         let kind = self.counting(id);
         let held = self.text_held(id);
-        Ok(kind
-            .and_then(|k| form::reads(k, &held))
-            .unwrap_or(f64::NAN))
+        Ok(kind.and_then(|k| form::reads(k, &held)).unwrap_or(f64::NAN))
     }
 
     fn set_value_as_number(&mut self, this: H<Input>, value: f64) -> R<()> {
@@ -2551,7 +2569,9 @@ impl host::HTMLInputElementHost for Page {
             return dom("InvalidStateError", "its value is no number");
         };
         if value.is_infinite() {
-            return Err(rt::HostError::Type("it has to be a finite number".to_owned()));
+            return Err(rt::HostError::Type(
+                "it has to be a finite number".to_owned(),
+            ));
         }
         let text = form::writes(kind, value).unwrap_or_default();
         self.hold(id, Holds::Text, Held::Text(text));
@@ -3331,6 +3351,14 @@ impl host::HTMLScriptElementHost for Page {
 }
 
 impl host::HTMLTemplateElementHost for Page {
+    fn shadow_root_mode(&mut self, this: H<host::HTMLTemplateElement>) -> R<String> {
+        self.choice(this, "shadowrootmode", &["open", "closed"], "", "")
+    }
+
+    fn set_shadow_root_mode(&mut self, this: H<host::HTMLTemplateElement>, value: String) -> R<()> {
+        self.set_plain(this, "shadowrootmode", &value)
+    }
+
     fn content(&mut self, this: H<host::HTMLTemplateElement>) -> R<H<host::DocumentFragment>> {
         let id = self.node(this)?;
         let contents = self.arena.borrow().template_contents(id);

@@ -375,11 +375,8 @@ impl Control {
             return;
         }
         let (min, max) = self.span();
-        let at = reads(self.kind, &self.value).unwrap_or(if self.min.is_some() {
-            min
-        } else {
-            0.0
-        });
+        let at =
+            reads(self.kind, &self.value).unwrap_or(if self.min.is_some() { min } else { 0.0 });
         let step = self.step.unwrap_or(1.0);
         let v = at + step * f64::from(steps);
         // Up from below the least, or down from above the most, lands on it.
@@ -1715,6 +1712,18 @@ impl Forms {
         button: Option<NodeId>,
         at: (i32, i32),
     ) -> Option<Submission> {
+        self.submission_with(form, button, at, |sent| sent)
+    }
+
+    /// The same, with what `seen` makes of what the form sends.
+    #[must_use]
+    pub fn submission_with(
+        &self,
+        form: NodeId,
+        button: Option<NodeId>,
+        at: (i32, i32),
+        seen: impl FnOnce(Vec<(String, Sent)>) -> Vec<(String, Sent)>,
+    ) -> Option<Submission> {
         let facts = self.forms.get(&form)?;
         let button = button
             .and_then(|b| self.get(b))
@@ -1728,7 +1737,7 @@ impl Forms {
         if method == "dialog" {
             return None;
         }
-        let sent = self.sent(form, button.map(|b| b.node), at);
+        let sent = seen(self.sent(form, button.map(|b| b.node), at));
         let entries = named(&sent);
         let send = if method == "post" {
             let enctype = pick(&facts.enctype, over.map(|o| &o.enctype)).to_ascii_lowercase();

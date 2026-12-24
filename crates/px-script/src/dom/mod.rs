@@ -1746,6 +1746,15 @@ impl ScriptHost for Page {
         canvas::round_rect(ctx, page, this, [x, y, w, h], &radii)
     }
 
+    fn formdata_construct(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        form: Option<H<host::HTMLFormElement>>,
+        by: Option<H<host::HTMLElement>>,
+    ) -> JsResult<H<host::FormData>> {
+        form_data::construct(ctx, page, form, by)
+    }
+
     fn path2d_construct(
         ctx: &mut Context,
         page: &Rc<RefCell<Self>>,
