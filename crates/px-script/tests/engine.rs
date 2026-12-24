@@ -949,3 +949,70 @@ fn whose_an_object_is_and_what_a_class_keeps_to_itself() {
          1.5,2.5,4,3,4",
     );
 }
+
+/// The language names three ways to write a date and leaves the others to the engine. These
+/// are what other engines make of them, and what countdowns and order dates are written in.
+#[test]
+fn dates_are_read_as_people_write_them() {
+    let at = |js: &str, want: &str| {
+        check(
+            &format!(
+                "(d => isNaN(d) ? 'none' : d.toISOString().replace('.000Z', ''))(new Date('{js}'))"
+            ),
+            want,
+        );
+    };
+    for same in [
+        "Dec 25, 2025 23:59:59",
+        "December 25, 2025 23:59:59",
+        "25 Dec 2025 23:59:59",
+        "Thu Dec 25 2025 23:59:59",
+        "Thursday, December 25, 2025 11:59:59 PM",
+        "Dec 25 2025 11:59:59 pm",
+        "12/25/2025 23:59:59",
+        "12/25/25 23:59:59",
+        "2025/12/25 23:59:59",
+        "2025-12-25 23:59:59",
+        "12-25-2025 23:59:59",
+        "2025-12-25 23:59:59Z",
+        "2025-12-25T23:59:59.000000Z",
+        "Dec 25 2025 23:59:59 UTC",
+        "Dec 25 2025 15:59:59 PST",
+        "Dec 25 2025 15:59:59 GMT-8",
+        "Dec 25 2025 15:59:59 GMT-0800 (Pacific Standard Time)",
+        "Dec 25, 2025, 15:59:59 -08:00",
+        "2025-12-26T01:59:59+0200",
+        "Fri, 26 Dec 2025 01:59:59 +0200",
+        "12/25/2025, 11:59:59\\u202fPM",
+    ] {
+        at(same, "2025-12-25T23:59:59");
+    }
+    at("March 5, 2024", "2024-03-05T00:00:00");
+    at("Tue, 5 Mar 2024 10:00:00 GMT", "2024-03-05T10:00:00");
+    at("2024-3-5", "2024-03-05T00:00:00");
+    at("5-Mar-2024", "2024-03-05T00:00:00");
+    at("December 2025", "2025-12-01T00:00:00");
+    at("1/2/99 5:06", "1999-01-02T05:06:00");
+    at("1/2/2024 12:30 AM", "2024-01-02T00:30:00");
+    at("2024-03-05 10:00:00.25", "2024-03-05T10:00:00.250Z");
+    at("2024-03-05T10:00:00.1239Z", "2024-03-05T10:00:00.123Z");
+    at("2024-02-30", "2024-03-01T00:00:00");
+    for none in [
+        "",
+        "hello",
+        "Dec",
+        "25/12/2025",
+        "2025-13-01",
+        "12/25/2025 25:00",
+        "12/25/2025 13:00 PM",
+        "2025-12-25T10:00 people",
+        "10:00",
+        "1 2 3 4",
+        "2025-12-25T25:00:00Z",
+        "12/25/2025 10:00 GMT-12345",
+        "undefined",
+        "NaN",
+    ] {
+        at(none, "none");
+    }
+}
