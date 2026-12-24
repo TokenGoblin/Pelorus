@@ -223,15 +223,16 @@ mod windows {
     };
     use windows_sys::Win32::System::IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED};
     use windows_sys::Win32::System::Pipes::{
-        ConnectNamedPipe, CreateNamedPipeW, PIPE_READMODE_BYTE, PIPE_REJECT_REMOTE_CLIENTS,
-        PIPE_TYPE_BYTE, PIPE_WAIT, WaitNamedPipeW,
+        ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, PIPE_READMODE_BYTE,
+        PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_WAIT, WaitNamedPipeW,
     };
     use windows_sys::Win32::System::Threading::{CreateEventW, WaitForSingleObject};
 
     use crate::windows::{OwnedHandle, own_token_information};
 
-    /// How many programs may be connected at once, and one that is waited for.
-    const MOST: u32 = 9;
+    /// How many programs may be connected at once: those that the browser takes, one that it
+    /// is about to turn away, and one that is waited for.
+    const MOST: u32 = 10;
     const BUFFER: u32 = 64 << 10;
 
     /// A pipe that several threads use at once.
@@ -417,7 +418,14 @@ mod windows {
                 return Ok(None);
             }
             // The next is there before this one is handed out, so the name stays ours.
-            let after = pipe(&self.name, &self.rights, false)?;
+            let after = pipe(&self.name, &self.rights, false).inspect_err(|_| {
+                // It is turned away, or it would wait for an answer, and nobody else could
+                // connect any more.
+                // SAFETY: a live end of ours of a pipe, with no operation going on.
+                unsafe {
+                    DisconnectNamedPipe(self.next.0.raw());
+                }
+            })?;
             let pipe = std::mem::replace(&mut self.next, after);
             Ok(Some(Stream {
                 pipe: Arc::new(pipe),
@@ -663,6 +671,28 @@ mod tests {
         drop(l);
         assert!(connect(&name).is_err());
         assert!(Listener::open(&name).is_ok(), "the name is free again");
+    }
+
+    /// Programs that stay, and more of them than there can be: whoever is too many is told,
+    /// and when they are gone others can come.
+    #[test]
+    fn local_too_many_are_turned_away_and_the_door_stays_open() {
+        let Some((name, mut l)) = open("crowd") else {
+            return;
+        };
+        let mut here = Vec::new();
+        for _ in 0..9 {
+            let c = connect(&name).expect("connect");
+            here.push((c, l.accept(SOON).expect("accept")));
+        }
+        if cfg!(windows) {
+            let mut more = connect(&name).expect("connect");
+            assert!(l.accept(SOON).is_err());
+            assert_eq!(more.read(&mut [0; 8]).unwrap_or(0), 0);
+        }
+        drop(here);
+        let _c = connect(&name).expect("connect");
+        assert!(l.accept(SOON).expect("accept").is_some());
     }
 
     #[test]
