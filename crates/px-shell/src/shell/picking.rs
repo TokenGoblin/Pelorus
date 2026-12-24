@@ -295,6 +295,14 @@ impl Shell {
         own.unwrap_or_else(|| px_brand::ui::THIS_PAGE.to_string())
     }
 
+    /// A page puts something on the clipboard. Whatever its button said, the reader is told
+    /// what is there now.
+    pub(super) fn clip(&mut self, doc: DocId, text: String) {
+        let who = self.who_asks(doc);
+        self.words = Some(sanitize(&px_brand::ui::clipped(&who, &text)));
+        self.errands.push(Errand::Copy(text));
+    }
+
     /// What the reader does in the panel.
     pub(super) fn files(&mut self, act: PickerAct) {
         let Some(p) = &mut self.picking else { return };

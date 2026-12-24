@@ -86,6 +86,8 @@ pub(super) struct Grants {
     pub save: bool,
     /// Have itself put on paper, which is a file as well.
     pub print: bool,
+    /// Put text of its own on the clipboard.
+    pub clip: bool,
     /// What it follows does not go in its own tab, but here.
     pub beside: Option<Side>,
     /// Have a menu at this point of the window.
@@ -103,6 +105,7 @@ impl Grants {
         self.choose = true;
         self.save = true;
         self.print = true;
+        self.clip = true;
     }
 }
 
@@ -840,6 +843,11 @@ impl Shell {
             FromPage::Copy { text, .. } => {
                 if std::mem::take(&mut d.grants.copy) {
                     self.errands.push(Errand::Copy(text.into_string()));
+                }
+            }
+            FromPage::Clip { text, .. } => {
+                if std::mem::take(&mut d.grants.clip) && is_active && d.inside.is_none() {
+                    self.clip(id, text.into_string());
                 }
             }
             FromPage::Paste { .. } => {

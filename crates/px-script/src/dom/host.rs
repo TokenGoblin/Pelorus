@@ -3932,8 +3932,6 @@ pub trait DocumentHost: NodeHost {
     /// Operation.
     fn has_focus(&mut self, this: rt::Handle<Document>) -> rt::HostResult<bool>;
     /// Operation.
-    fn exec_command(&mut self, this: rt::Handle<Document>, command_id: DOMString, show_ui: bool, value: DOMString) -> rt::HostResult<bool>;
-    /// Operation.
     fn query_command_enabled(&mut self, this: rt::Handle<Document>, command_id: DOMString) -> rt::HostResult<bool>;
     /// Operation.
     fn query_command_state(&mut self, this: rt::Handle<Document>, command_id: DOMString) -> rt::HostResult<bool>;
@@ -6353,8 +6351,6 @@ pub trait HTMLInputElementHost: HTMLElementHost {
     /// Operation.
     fn set_custom_validity(&mut self, this: rt::Handle<HTMLInputElement>, error: DOMString) -> rt::HostResult<()>;
     /// Operation.
-    fn select(&mut self, this: rt::Handle<HTMLInputElement>) -> rt::HostResult<()>;
-    /// Operation.
     fn set_range_text(&mut self, this: rt::Handle<HTMLInputElement>, replacement: DOMString) -> rt::HostResult<()>;
     /// Operation.
     fn set_range_text_1(&mut self, this: rt::Handle<HTMLInputElement>, replacement: DOMString, start: u32, end: u32, selection_mode: SelectionMode) -> rt::HostResult<()>;
@@ -6599,8 +6595,6 @@ pub trait HTMLTextAreaElementHost: HTMLElementHost {
     fn set_selection_direction(&mut self, this: rt::Handle<HTMLTextAreaElement>, value: DOMString) -> rt::HostResult<()>;
     /// Operation.
     fn set_custom_validity(&mut self, this: rt::Handle<HTMLTextAreaElement>, error: DOMString) -> rt::HostResult<()>;
-    /// Operation.
-    fn select(&mut self, this: rt::Handle<HTMLTextAreaElement>) -> rt::HostResult<()>;
     /// Operation.
     fn set_range_text(&mut self, this: rt::Handle<HTMLTextAreaElement>, replacement: DOMString) -> rt::HostResult<()>;
     /// Operation.
@@ -7410,6 +7404,8 @@ pub trait NavigatorHost {
     fn storage(&mut self, this: rt::Handle<Navigator>) -> rt::HostResult<rt::Handle<StorageManager>>;
     /// Getter for `userActivation`.
     fn user_activation(&mut self, this: rt::Handle<Navigator>) -> rt::HostResult<rt::Handle<UserActivation>>;
+    /// Getter for `clipboard`.
+    fn clipboard(&mut self, this: rt::Handle<Navigator>) -> rt::HostResult<rt::Handle<Clipboard>>;
     /// Getter for `locks`.
     fn locks(&mut self, this: rt::Handle<Navigator>) -> rt::HostResult<rt::Handle<LockManager>>;
     /// Getter for `maxTouchPoints`.
@@ -11272,6 +11268,20 @@ pub trait UserActivationHost {
     /// Getter for `isActive`.
     fn is_active(&mut self, this: rt::Handle<UserActivation>) -> rt::HostResult<bool>;
 }
+
+/// Interface `Clipboard`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum Clipboard {}
+impl Clipboard {
+    pub const NAME: &'static str = "Clipboard";
+}
+impl rt::Upcast<EventTarget> for Clipboard {}
+
+/// What the host implements for `Clipboard`.
+#[allow(non_camel_case_types)]
+pub trait ClipboardHost: EventTargetHost {
+}
+impl<T: EventTargetHost> ClipboardHost for T {}
 
 /// Interface `DragEvent`, exposed in Window.
 #[allow(non_camel_case_types)]

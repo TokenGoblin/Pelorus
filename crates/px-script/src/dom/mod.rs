@@ -27,6 +27,7 @@ mod broadcast;
 mod canvas;
 mod capture;
 mod character;
+mod clip;
 mod clone;
 mod collections;
 mod console;
@@ -816,6 +817,8 @@ pub enum Ask {
     Forget {
         id: u32,
     },
+    /// Put this on the clipboard, and say so.
+    Clip(String),
     /// Open a `WebSocket`. [`crate::Host::answered`] tells it that the server agrees, and
     /// [`crate::Host::more`] what it says.
     Talk {
@@ -1776,6 +1779,22 @@ impl ScriptHost for Page {
         html::focus(ctx, page, key(this), Some(Keyboard::said(&how)))
     }
 
+    fn htmlinputelement_select(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::HTMLInputElement>,
+    ) -> JsResult<()> {
+        html::select(ctx, page, this)
+    }
+
+    fn htmltextareaelement_select(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::HTMLTextAreaElement>,
+    ) -> JsResult<()> {
+        html::select(ctx, page, this)
+    }
+
     fn htmlelement_blur(
         ctx: &mut Context,
         page: &Rc<RefCell<Self>>,
@@ -2628,6 +2647,38 @@ impl ScriptHost for Page {
         this: H<host::HTMLFormElement>,
     ) -> JsResult<()> {
         html::reset(ctx, page, this)
+    }
+
+    fn clipboard_writetext(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        _: H<host::Clipboard>,
+        data: String,
+    ) -> JsResult<JsValue> {
+        clip::write(ctx, page, data)
+    }
+
+    fn clipboard_readtext(
+        ctx: &mut Context,
+        _: &Rc<RefCell<Self>>,
+        _: H<host::Clipboard>,
+    ) -> JsResult<JsValue> {
+        clip::read(ctx)
+    }
+
+    fn document_execcommand(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        _: H<host::Document>,
+        name: String,
+        _: bool,
+        value: String,
+    ) -> JsResult<bool> {
+        if name.eq_ignore_ascii_case("copy") {
+            return clip::copy(ctx, page);
+        }
+        let done = page.borrow_mut().do_command(&name, &value);
+        done.map_err(|e| boa::host_error(ctx, e))
     }
 
     fn permissions_query(

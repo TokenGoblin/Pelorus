@@ -2102,6 +2102,13 @@ ones that sites miss most first:
     That takes an `IDropTarget`.
 - **Why deferred:** boards, lists and boxes for files work without it.
 
+## What a page's button cannot copy
+
+- **Found in:** `px_script::dom::clip` (ADR 092)
+- **Belongs to:** daily driver, step 15
+- **What:** pictures and formatted text (`clipboard.write()`, `ClipboardItem`), and anything from
+  a page in a frame. `execCommand('cut')` does nothing outside a text that is edited in place.
+
 ## What text that runs down the page does not do yet (px-layout `sideways`)
 
 - **Found in:** phase 19, `crates/px-layout/src/sideways.rs`

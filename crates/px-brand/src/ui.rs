@@ -59,6 +59,32 @@ pub const FILE_UNREADABLE: &str = "A file could not be read, so nothing was give
 pub const HAS_FILES: &str = " has the files now, with their names and dates. A photo can say \
      where it was taken.";
 pub const NOT_FOR_FILES: &str = "This page does not take files there. It was not given any.";
+
+/// What a page's button put on the clipboard: the start of it, on one line, and how much more
+/// there is.
+#[must_use]
+pub fn clipped(who: &str, text: &str) -> String {
+    const SHOWN: usize = 60;
+    let mut words = text.split_whitespace();
+    let mut start = words.next().unwrap_or_default().to_owned();
+    for w in words {
+        start.push(' ');
+        start.push_str(w);
+        if start.len() > 4 * SHOWN {
+            break;
+        }
+    }
+    let cut: String = start.chars().take(SHOWN).collect();
+    let lines = text.trim().lines().count();
+    if lines > 1 {
+        format!("{who} put {lines} lines on your clipboard: {cut}\u{2026}")
+    } else if cut.len() < start.len() {
+        format!("{who} put this on your clipboard: {cut}\u{2026}")
+    } else {
+        format!("{who} put this on your clipboard: {cut}")
+    }
+}
+
 pub const FOLDER_ABOVE: &str = "Up";
 pub const EVERY_KIND: &str = "Show every kind of file";
 pub const ONLY_THESE_KINDS: &str = "Show only what it asks for";
