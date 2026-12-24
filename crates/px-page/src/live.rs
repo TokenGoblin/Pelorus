@@ -216,6 +216,9 @@ impl Live {
         let mut add = |arena: &px_dom::Arena| {
             let window = self.window();
             for id in arena.all() {
+                if let Some(key) = arena.get(id).and_then(|n| self.res.icons_of(n)) {
+                    out.entry(key).or_default().push(id);
+                }
                 if !arena.get(id).is_some_and(crate::page::shows_picture) {
                     continue;
                 }
@@ -273,6 +276,13 @@ impl Live {
         let (wide, high) = self.sight_size();
         let of = |n: i32| (f64::from(n) / self.zoom()) as u32;
         (of(wide), of(high))
+    }
+
+    /// The page has another address now, and is the same.
+    pub(crate) fn goes_by(&mut self, address: &str) {
+        if let Some(at) = &mut self.res.at {
+            address.clone_into(at);
+        }
     }
 
     pub fn show(&mut self, look: Option<Look>) {

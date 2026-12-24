@@ -296,6 +296,13 @@ struct Tables {
 }
 
 impl Tables {
+    /// Whether a box is out of the flow, so that what is around it has nothing from it.
+    fn is_away(&self, id: FragmentId) -> bool {
+        let i = id.index();
+        matches!(self.absolute.get(i), Some(Some(_)))
+            || matches!(self.float_sides.get(i), Some(Some(_)))
+    }
+
     /// One row, for the initial containing block.
     fn new(viewport_inline_size: Au, viewport_block_size: Option<Au>) -> Self {
         Self {
@@ -1711,7 +1718,7 @@ fn lay_out(
                 }
 
                 Step::Exit { fragment } => {
-                    if tstate.finish(&mut tree, fragment) {
+                    if tstate.finish(&mut tree, fragment, &|f| tables.is_away(f)) {
                         if let Some(slot) = tables.collapsed_margins.get_mut(fragment.index()) {
                             let m = tables
                                 .edges
@@ -2896,7 +2903,7 @@ fn place_run(
                 },
                 size: tree.get(fragment).map_or(LogicalSize::ZERO, |f| f.size),
                 // No line box (or a clipped box): the bottom margin edge.
-                baseline: atomic_baseline(tree, fragment, clips).unwrap_or_else(|| {
+                baseline: atomic_baseline(tree, tables, fragment, clips).unwrap_or_else(|| {
                     tree.get(fragment).map_or(Au(0), |f| f.size.block)
                         + tables
                             .edges
@@ -2970,7 +2977,12 @@ fn atomic_lookup(
 /// `visible`. Iterative; does not descend into
 /// the children of a line (the inline-blocks sitting on it have lines of their
 /// own, which are not this box's).
-fn atomic_baseline(tree: &FragmentTree, root: FragmentId, clips: bool) -> Option<Au> {
+fn atomic_baseline(
+    tree: &FragmentTree,
+    tables: &Tables,
+    root: FragmentId,
+    clips: bool,
+) -> Option<Au> {
     if clips {
         return None;
     }
@@ -2980,6 +2992,8 @@ fn atomic_baseline(tree: &FragmentTree, root: FragmentId, clips: bool) -> Option
         let Some(f) = tree.get(id) else { continue };
         let here = if id == root {
             top
+        } else if tables.is_away(id) {
+            continue;
         } else {
             top + f.block_offset
         };
@@ -2987,6 +3001,10 @@ fn atomic_baseline(tree: &FragmentTree, root: FragmentId, clips: bool) -> Option
             FragmentKind::Line => last = Some(here + f.baseline),
             // A form control's own, or a flex container's.
             FragmentKind::Block if id == root && f.baseline != Au(0) => return Some(f.baseline),
+            // A control in it that is a block has its line in it, which it draws itself.
+            FragmentKind::Block if f.baseline != Au(0) && tree.children(id).is_empty() => {
+                last = Some(here + f.baseline);
+            }
             FragmentKind::Block | FragmentKind::AnonymousBlock => {
                 for kid in tree.children(id).iter().rev() {
                     stack.push((*kid, here));
@@ -3002,17 +3020,12 @@ fn atomic_baseline(tree: &FragmentTree, root: FragmentId, clips: bool) -> Option
 /// of its first line, or of the first flex container or form control in it. What is out of
 /// the flow has none to give, nor has a picture.
 fn first_baseline(tree: &FragmentTree, tables: &Tables, root: FragmentId) -> Option<Au> {
-    let away = |id: FragmentId| {
-        let i = id.index();
-        matches!(tables.absolute.get(i), Some(Some(_)))
-            || matches!(tables.float_sides.get(i), Some(Some(_)))
-    };
     let mut stack = vec![(root, Au(0))];
     while let Some((id, top)) = stack.pop() {
         let Some(f) = tree.get(id) else { continue };
         let here = if id == root {
             top
-        } else if away(id) {
+        } else if tables.is_away(id) {
             continue;
         } else {
             top + f.block_offset

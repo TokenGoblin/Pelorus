@@ -374,6 +374,7 @@ impl View {
                 mark,
             } => {
                 self.load.address.clone_from(&address);
+                self.live.goes_by(&address);
                 self.mark = Some(mark);
                 let Some(whole) = to(address.clone()) else {
                     return;

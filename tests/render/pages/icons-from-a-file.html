@@ -1,0 +1,16 @@
+<!DOCTYPE html>
+<title>svg: a use shows an element of another file</title>
+<style>
+body { margin: 8px; font: 16px/1.2 "Noto Sans"; color: #222; background: #fff }
+svg { width: 32px; height: 32px; vertical-align: middle }
+.row { margin: 0 0 10px }
+.rate { color: #f9a825; fill: currentColor }
+.buy { display: inline-block; padding: 6px 12px; border-radius: 6px; background: #1565c0; color: #fff; fill: #fff }
+path { stroke: red }
+#star { display: none }
+</style>
+<div class="row"><svg><use href="img/icons.svg#cart"></use></svg> its own colour, and no rule of the page</div>
+<div class="row"><span class="buy"><svg><use xlink:href="img/icons.svg#cart"/></svg> Add to cart</span></div>
+<div class="row rate"><svg><use href="img/icons.svg#star"/></svg><svg><use href="img/icons.svg#star"/></svg><svg><use href="img/icons.svg#half"/></svg> what it uses there</div>
+<div class="row"><svg><use href="img/icons.svg#shaded"/></svg><svg viewBox="0 0 48 24" style="width:64px"><use href="img/icons.svg#shaded" width="24" height="24"/><use href="img/icons.svg#star" x="24" width="24" height="24" fill="#2e7d32"/></svg> a shade that is there, and two in one</div>
+<div class="row"><svg style="border:1px solid #bbb"><use href="img/icons.svg#nothing"/></svg> what is not there</div>

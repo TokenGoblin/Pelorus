@@ -147,6 +147,7 @@ pub(crate) fn blank(
     // It is as free as the page that it is in, and no more so.
     inner.res.rules.clone_from(&live.res.rules);
     inner.res.base.clone_from(&live.res.base);
+    inner.res.at.clone_from(&live.res.at);
     inner.cookies.clone_from(&live.cookies);
     inner.read(crate::page::Document::read(
         "<html><head></head><body></body></html>",

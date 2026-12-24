@@ -378,6 +378,38 @@ mod web {
         assert_eq!(cv.pixel(7, 7), Some(BLUE));
     }
 
+    /// A `<use>` shows an icon of a file of its own site, and of no other.
+    #[test]
+    fn icons_come_from_a_file_of_the_same_site() {
+        let svg = "Content-Type: image/svg+xml\r\n";
+        let icons: &[u8] = b"<svg xmlns='http://www.w3.org/2000/svg'>\
+            <symbol id='a'><path fill='red' d='M0 0h8v8H0z'/></symbol>\
+            <symbol id='b'><path fill='blue' d='M0 0h8v8H0z'/></symbol></svg>";
+        let shown = |policy: &str| {
+            let page = "<!doctype html><style>*{margin:0}svg{display:block;width:8px;height:8px}\
+                </style><svg><use href='/icons.svg#a'></use></svg>\
+                <svg><use xlink:href='icons.svg#b'></use></svg>\
+                <svg><use href='http://other.test/icons.svg#a'></use></svg>\
+                <svg><use href='/none.svg#a'></use></svg>\
+                <svg><use href='/p.html#c'></use><g id=c><path fill=red d='M0 0h8v8H0z'/>\
+                </g></svg>";
+            let (addr, seen) = serve(vec![
+                route("/p.html", &format!("{HTML}{policy}"), page.as_bytes()),
+                route("/icons.svg", svg, icons),
+            ]);
+            let loaded = common::web(site(addr), "http://site.test/p.html");
+            let cv = draw(&loaded.source, &loaded.res, 20, 50);
+            let all = [4, 12, 20, 28, 36].map(|y| cv.pixel(4, y).unwrap());
+            (all, seen.lock().unwrap().clone())
+        };
+        let (all, seen) = shown("");
+        assert_eq!(all, [RED, BLUE, WHITE, WHITE, RED]);
+        assert_eq!(seen, ["/p.html", "/icons.svg", "/none.svg"]);
+        let (all, seen) = shown("Content-Security-Policy: img-src 'none'\r\n");
+        assert_eq!(all, [WHITE, WHITE, WHITE, WHITE, RED]);
+        assert_eq!(seen, ["/p.html"]);
+    }
+
     #[test]
     fn a_csp_img_src_policy_stops_every_picture_and_the_page_still_shows_alt() {
         let (addr, seen) = serve(vec![

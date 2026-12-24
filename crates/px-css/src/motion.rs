@@ -42,6 +42,9 @@ pub struct Motion {
     /// What each element had when styles were last worked out, while anything in the page
     /// may move.
     before: RefCell<HashMap<NodeId, ElementStyles>>,
+    /// The elements that are not displayed, with a pseudo-element that would move if they
+    /// were.
+    waiting: RefCell<HashSet<NodeId>>,
     /// The animations that have ended. They stay for as long as the element has them, or
     /// they would begin again.
     done: RefCell<HashSet<(AnimationSetKey, String)>>,
@@ -141,6 +144,24 @@ impl Motion {
         any
     }
 
+    /// Let begin what is before and after an element that is displayed now and was not. To
+    /// stylo such a pseudo-element is as it was, since only its element had `display: none`.
+    /// Whether there was any, and styles are to be worked out once more.
+    pub(crate) fn begin_shown(&self, root: &StyleRoot) -> bool {
+        let mut any = false;
+        for id in self.waiting.borrow_mut().drain() {
+            let Some(mut data) = root.data().mutate(id) else {
+                continue;
+            };
+            let own = data.styles.primary.as_ref();
+            if own.is_some_and(|s| !s.get_box().clone_display().is_none()) {
+                data.styles.pseudos = Default::default();
+                any = true;
+            }
+        }
+        any
+    }
+
     /// Styles are worked out: remember them if anything in the page may move, and stop
     /// what is not shown any more.
     pub(crate) fn learn(&self, root: &StyleRoot, all: impl Iterator<Item = NodeId>) {
@@ -148,6 +169,7 @@ impl Motion {
             return;
         }
         let mut before = HashMap::new();
+        let mut waiting = HashSet::new();
         let mut moves = !self.sets.sets.read().is_empty();
         for id in all {
             let Some(data) = root.data().borrow(id) else {
@@ -161,6 +183,9 @@ impl Motion {
                 let mut all = data.styles.pseudos.as_array().iter().flatten();
                 all.any(|p| p.get_ui().specifies_transitions() || p.get_ui().specifies_animations())
             };
+            if primary.get_box().clone_display().is_none() && of_pseudo() {
+                waiting.insert(id);
+            }
             moves = moves || ui.specifies_transitions() || ui.specifies_animations() || of_pseudo();
             before.insert(id, data.styles.clone());
         }
@@ -181,6 +206,7 @@ impl Motion {
             before.clear();
         }
         *self.before.borrow_mut() = before;
+        *self.waiting.borrow_mut() = waiting;
     }
 
     fn tell(&self, key: &AnimationSetKey, event: &'static str, name: String, elapsed: f64) {

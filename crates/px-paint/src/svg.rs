@@ -12,8 +12,9 @@
 //! The page's cascade styles the elements inside as it does all others
 //! ([`px_css::svg_style`]), the attributes among them that are style included. What a
 //! `<use>` or a `url(#id)` names in another `<svg>` of the page is copied too: a page
-//! often has all its icons in one that is not shown. Nothing inside is scripted or
-//! fetched. The same limits as an SVG image apply, plus [`MAX_INLINE`] and [`MAX_NAMED`].
+//! often has all its icons in one that is not shown. So is what a `<use>` names in a file of
+//! icons (`icons.svg#cart`), if whoever asks for the pictures has that file. Nothing inside
+//! is scripted or fetched. The same limits as an SVG image apply, plus [`MAX_INLINE`] and [`MAX_NAMED`].
 //!
 //! Icons that come to the same are one document, so each is drawn once
 //! ([`crate::imgpaint::Vector`]).
@@ -33,6 +34,40 @@ use crate::imgpaint::Vector;
 pub const MAX_INLINE: usize = 4096;
 /// Most elements copied from elsewhere into one, for being named in it.
 pub const MAX_NAMED: usize = 256;
+
+/// Where an address in a `<use>` leads, what is after its `#` left out.
+#[derive(Clone, Debug)]
+pub enum File {
+    /// To the page itself.
+    Here,
+    There(Arc<Document>),
+}
+
+/// What is known of an address in a `<use>`. Nothing if it is not there, or not yet.
+type FileOf<'a> = dyn Fn(&str) -> Option<File> + 'a;
+
+/// The file that an element shows a part of, as it is written there: of a `<use>` whose
+/// `href` is more than the name of something in the page.
+#[must_use]
+pub fn shows_of(node: &px_dom::Node) -> Option<&str> {
+    let q = node.element_name()?;
+    if &*q.ns != SVG_NS || &*q.local != "use" {
+        return None;
+    }
+    let (file, _) = parts(href(node)?);
+    (!file.is_empty()).then_some(file)
+}
+
+fn href(node: &px_dom::Node) -> Option<&str> {
+    let mut attrs = node.attrs()?.iter();
+    let href = attrs.find(|a| &*a.name.local == "href")?;
+    Some(href.value.trim())
+}
+
+/// The address of a file, and the name of something in it.
+fn parts(href: &str) -> (&str, &str) {
+    href.split_once('#').unwrap_or((href, ""))
+}
 
 const SVG_NS: &str = "http://www.w3.org/2000/svg";
 
@@ -86,6 +121,7 @@ fn build(
     root: NodeId,
     all: &BTreeMap<&str, NodeId>,
     style_of: &StyleOf<'_>,
+    file_of: &FileOf<'_>,
     key: &mut String,
 ) -> Option<Builder> {
     enum Step {
@@ -93,18 +129,33 @@ fn build(
         Enter(NodeId, Option<NodeId>),
         /// The rest of the root: what it names and does not have.
         Named,
+        /// And what it shows of other files.
+        Files,
         Exit,
     }
     let mut b = Builder::new();
-    let mut stack = vec![Step::Exit, Step::Named, Step::Enter(root, None)];
+    let mut stack = vec![
+        Step::Exit,
+        Step::Files,
+        Step::Named,
+        Step::Enter(root, None),
+    ];
     let mut wanted: Vec<(&str, Option<NodeId>)> = Vec::new();
     let mut had: BTreeSet<NodeId> = BTreeSet::new();
+    let mut files: Vec<(&str, Arc<Document>, BTreeSet<&str>)> = Vec::new();
     let mut copied = 0;
     while let Some(step) = stack.pop() {
         match step {
             Step::Exit => {
                 key.push('>');
                 b.close();
+            }
+            Step::Files => {
+                for (n, (_, file, parts)) in files.iter().enumerate() {
+                    for part in parts {
+                        file.lend(part, &before(n), &mut b).ok()?;
+                    }
+                }
             }
             Step::Named => {
                 while let Some((id, user)) = wanted.pop() {
@@ -131,6 +182,30 @@ fn build(
                     let by = (&*q.local == "use").then(|| user.unwrap_or(id));
                     let names = attrs.clone().filter_map(|(n, v)| names_in(n, v));
                     wanted.extend(names.map(|name| (name, by)));
+                    // What it shows is under another name if it is in another file.
+                    let mut shown = None;
+                    if let Some(file) = shows_of(node)
+                        && let Some(what) = file_of(file)
+                    {
+                        let part = href(node).map_or("", |h| parts(h).1);
+                        match what {
+                            File::Here => {
+                                wanted.push((part, by));
+                                shown = Some(format!("#{part}"));
+                            }
+                            File::There(doc) => {
+                                let known = files.iter().position(|(f, ..)| *f == file);
+                                let at = known.unwrap_or(files.len());
+                                if known.is_none() {
+                                    files.push((file, doc, BTreeSet::new()));
+                                }
+                                if let Some((.., parts)) = files.get_mut(at) {
+                                    parts.insert(part);
+                                }
+                                shown = Some(format!("#{}{part}", before(at)));
+                            }
+                        }
+                    }
                     let foreign = &*q.ns != SVG_NS;
                     let _ = write!(key, "<{foreign} {:?}", q.local);
                     for (n, v) in attrs.clone() {
@@ -139,7 +214,12 @@ fn build(
                             let _ = write!(key, " {n}={v:?}");
                         }
                     }
-                    let owned = attrs.map(|(n, v)| (n.to_owned(), v.to_owned())).collect();
+                    let owned = attrs.map(|(n, v)| match &shown {
+                        Some(shown) if n == "href" => (n.to_owned(), shown.clone()),
+                        _ => (n.to_owned(), v.to_owned()),
+                    });
+                    let owned = owned.collect();
+                    let _ = write!(key, "{shown:?}");
                     b.open(&q.local, foreign, owned).ok()?;
                     let place = match user {
                         _ if id == root => Place::Outermost,
@@ -168,6 +248,11 @@ fn build(
     Some(b)
 }
 
+/// What is before a name of the file with this number. No page has a name like it.
+fn before(file: usize) -> String {
+    format!("\u{1}{file}-")
+}
+
 /// What stands for a document in the layout, and the document.
 type Drawn = (Arc<ImageData>, Arc<Document>);
 
@@ -185,13 +270,15 @@ pub struct Inline {
 
 /// The picture of each outermost inline `<svg>` in `arena`. `color_of` gives
 /// the computed `color` of an element (what `currentColor` means in it), and `style_of` its
-/// style ([`px_css::svg_style::declarations`]). An element that is no document (limits)
+/// style ([`px_css::svg_style::declarations`]). `file_of` has the files that it shows parts
+/// of ([`shows_of`]). An element that is no document (limits)
 /// has no picture and so is not a replaced element: it lays out as an empty inline.
 #[must_use]
 pub fn inline_images(
     arena: &Arena,
     color_of: &dyn Fn(NodeId) -> Option<[u8; 4]>,
     style_of: &StyleOf<'_>,
+    file_of: &FileOf<'_>,
 ) -> Vec<Inline> {
     let mut out = Vec::new();
     let mut all = None;
@@ -204,7 +291,7 @@ pub fn inline_images(
         inside.extend(arena.descendants(id).filter(|n| is_svg(arena, *n)));
         let all = all.get_or_insert_with(|| named(arena));
         let mut key = String::new();
-        let Some(built) = build(arena, id, all, style_of, &mut key) else {
+        let Some(built) = build(arena, id, all, style_of, file_of, &mut key) else {
             continue;
         };
         let made = known.entry(key).or_insert_with(|| {

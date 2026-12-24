@@ -1704,6 +1704,8 @@ translate-only `transform`, `z-index` on flex/grid items. Still open:
 - Not drawn: an `image` that the document doesn't hold itself (`data:`), one that is an SVG,
   `marker`, `filter`, nested-`svg` overflow clipping, animation. A `mask` counts as an
   attribute and in the document's own rules, not in the page's.
+- An address in a `url()` or after an `<img>`'s `#` that names a part of a file of icons (ADR 098
+  has it for `<use>`).
 - On a screen that draws larger, photos and canvases are those meant for one to one (ADR 071).
   On Linux the scale is read as the window opens, and Wayland's own is not asked for.
 

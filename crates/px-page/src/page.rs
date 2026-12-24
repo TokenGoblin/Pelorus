@@ -239,6 +239,8 @@ pub(crate) fn attr<'a>(node: &'a px_dom::Node, local: &str) -> Option<&'a str> {
 pub struct Resources {
     pub file: Option<PathBuf>,
     pub base: Option<String>,
+    /// The address of a web page itself, whatever its references are relative to.
+    pub at: Option<String>,
     pub fetched: HashMap<String, String>,
     /// Where each of those was in the end, and whether it is of the page's own origin, so
     /// that its scripts may read it. None is known of a file.
@@ -266,6 +268,13 @@ pub struct Resources {
     /// Those that were just taken back, for what was asked for before that and is not done
     /// yet: a script has a link pressed and then takes the address back.
     pub gone: HashMap<String, (String, Arc<[u8]>)>,
+}
+
+/// Where an address in a `<use>` leads.
+enum Icons {
+    Here,
+    /// To the file with this key.
+    There(String),
 }
 
 /// Whether what an address stands for is in it or in the page already.
@@ -367,6 +376,39 @@ impl Resources {
     /// `key`. One that is written into its address is the page's own.
     pub(crate) fn is_own_picture(&self, key: &str) -> bool {
         is_inside(key) || self.own_pictures.contains(key)
+    }
+
+    /// Where the address in a `<use>` leads: only to the page or to what is of its origin
+    /// (SVG 2 section 5.6), and what is written into an address is of none.
+    fn icons(&self, raw: &str) -> Option<Icons> {
+        if px_websec::data_url::is_data_url(raw) {
+            return None;
+        }
+        let key = self.key(raw)?;
+        let same = |at: &String| at.split('#').next() == Some(key.as_str());
+        if self.at.as_ref().is_some_and(same) {
+            return Some(Icons::Here);
+        }
+        let origin = px_websec::csp::Origin::from_url_str;
+        let ours = match &self.at {
+            Some(at) => is_inside(&key) || origin(at).same_origin(&origin(&key)),
+            None => self.file.is_some(),
+        };
+        ours.then_some(Icons::There(key))
+    }
+
+    /// The file that goes by the key, if it is here and came from where it was asked for.
+    fn icons_in(&self, key: &str) -> Option<Arc<px_image::svg::Document>> {
+        let ours = self.at.is_none() || self.is_own_picture(key);
+        self.vectors.get(key).filter(|_| ours).cloned()
+    }
+
+    /// The key of the file that an element shows a part of.
+    pub(crate) fn icons_of(&self, node: &px_dom::Node) -> Option<String> {
+        match self.icons(px_paint::svg::shows_of(node)?)? {
+            Icons::There(key) => Some(key),
+            Icons::Here => None,
+        }
     }
 
     /// The text of a stylesheet that another one imports from this address.
@@ -1116,6 +1158,10 @@ fn image_tables(
             arena,
             &|n| px_css::image_style::text_color(dom, n),
             &|n, place| px_css::svg_style::declarations(dom, n, place),
+            &|file| match res.icons(file)? {
+                Icons::Here => Some(px_paint::svg::File::Here),
+                Icons::There(key) => res.icons_in(&key).map(px_paint::svg::File::There),
+            },
         )
     })
     .unwrap_or_default();
@@ -1132,6 +1178,8 @@ fn image_tables(
         if node.is_html("canvas") || node.is_html("video") {
             sizes.insert(id, stated_size(arena, id));
         }
+        let icons = res.icons_of(node);
+        wants.extend(icons.filter(|key| !res.images.contains_key(key)));
         if !shows_picture(node) {
             continue;
         }
@@ -1226,6 +1274,9 @@ pub(crate) fn plan_of(doc: &Document, res: &Resources) -> (Vec<String>, Vec<Font
     let arena = &arena;
     let mut wanted = crate::images::Wanted::default();
     for id in arena.descendants(arena.document()) {
+        if let Some(key) = arena.get(id).and_then(|n| res.icons_of(n)) {
+            wanted.add(key);
+        }
         let is_img = arena.get(id).is_some_and(shows_picture);
         if is_img
             && !(doc.scripting && crate::images::is_lazy(arena, id))

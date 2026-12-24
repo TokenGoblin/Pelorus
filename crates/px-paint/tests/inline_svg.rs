@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use px_paint::svg::{Inline, inline_images};
+use px_paint::svg::{File, Inline, inline_images};
 
 const UA: &str = "html, body, div { display: block } head, style { display: none }";
 
@@ -26,6 +26,13 @@ fn pictures(html: &str) -> Vec<Inline> {
             &arena,
             &|n| px_css::image_style::text_color(dom, n),
             &|n, place| px_css::svg_style::declarations(dom, n, place),
+            &|file| match file {
+                "icons.svg" => px_image::svg::Document::parse(ICONS.as_bytes())
+                    .ok()
+                    .map(|d| File::There(Arc::new(d))),
+                "/this/page" => Some(File::Here),
+                _ => None,
+            },
         )
     })
     .expect("a tree")
@@ -39,6 +46,48 @@ fn middle(html: &str) -> [u8; 4] {
     let img = v.doc.render(10, 10, v.color, &limits).expect("drawn");
     let at = (5 * 10 + 5) * 4;
     img.rgba[at..at + 4].try_into().expect("four")
+}
+
+/// A file of icons.
+const ICONS: &str = "<svg xmlns='http://www.w3.org/2000/svg' width='10' height='10'>\
+    <style>.g { fill: green }</style>\
+    <linearGradient id='c'><stop stop-color='red'/></linearGradient>\
+    <symbol id='plain' viewBox='0 0 1 1'><path d='M0 0h1v1h-1z'/></symbol>\
+    <symbol id='ruled'><rect class='g' width='10' height='10'/></symbol>\
+    <symbol id='shaded'><rect fill='url(#c)' width='10' height='10'/></symbol>\
+    <g id='again'><use href='#shaded'/></g>\
+    <circle r='1'/></svg>";
+
+#[test]
+fn a_use_shows_what_is_in_a_file_of_icons() {
+    let of = |css: &str, name: &str| middle(&page(css, &format!("<use href='{name}' />")));
+    assert_eq!(of("", "icons.svg#plain"), [0, 0, 0, 255]);
+    assert_eq!(of(".i{fill:red}", "icons.svg#plain"), RED, "it inherits");
+    let page_has = "path{fill:green}#plain{display:none}";
+    assert_eq!(of(page_has, "icons.svg#plain"), [0, 0, 0, 255], "no more");
+    assert_eq!(of("", "icons.svg#ruled"), GREEN, "a rule of the file's");
+    assert_eq!(of("", " icons.svg#shaded "), RED, "what it names there");
+    assert_eq!(of("", "icons.svg#again"), RED);
+    assert_eq!(of("", "icons.svg"), RED, "the whole of it");
+    assert_eq!(of("", "icons.svg#none"), NONE);
+    assert_eq!(of("", "others.svg#plain"), NONE);
+}
+
+#[test]
+fn a_name_in_a_file_is_not_one_of_the_page() {
+    let inside = "<linearGradient id=c><stop stop-color=green /></linearGradient>\
+                  <symbol id=plain></symbol><use href='icons.svg#shaded' />";
+    assert_eq!(middle(&page("", inside)), RED);
+    let inside = "<rect id=c fill=green width=10 height=10 />\
+                  <use x=20 href='icons.svg#shaded' />";
+    assert_eq!(middle(&page("", inside)), GREEN);
+}
+
+#[test]
+fn the_page_may_be_named_by_its_address() {
+    let inside = "<defs><rect id=r fill=red width=10 height=10 /></defs>\
+                  <use xlink:href='/this/page#r' />";
+    assert_eq!(middle(&page("", inside)), RED);
 }
 
 const RED: [u8; 4] = [255, 0, 0, 255];

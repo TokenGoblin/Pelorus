@@ -201,21 +201,33 @@ impl State {
     }
 
     /// Place everything. Returns `true` if `fragment` was a table.
-    pub(crate) fn finish(&mut self, tree: &mut FragmentTree, fragment: FragmentId) -> bool {
+    /// What is `away` is out of the flow, and no cell has its line from it.
+    pub(crate) fn finish(
+        &mut self,
+        tree: &mut FragmentTree,
+        fragment: FragmentId,
+        away: &dyn Fn(FragmentId) -> bool,
+    ) -> bool {
         let Some(mut t) = self.tables.remove(&fragment.index()) else {
             return false;
         };
-        t.place(tree, fragment);
+        t.place(tree, fragment, away);
         true
     }
 }
 
-fn first_baseline(tree: &FragmentTree, root: FragmentId) -> Option<Au> {
+fn first_baseline(
+    tree: &FragmentTree,
+    root: FragmentId,
+    away: &dyn Fn(FragmentId) -> bool,
+) -> Option<Au> {
     let mut stack = vec![(root, Au(0))];
     while let Some((id, top)) = stack.pop() {
         let f = tree.get(id)?;
         let here = if id == root {
             top
+        } else if away(id) {
+            continue;
         } else {
             top + f.block_offset
         };
@@ -250,7 +262,12 @@ fn shift_content(tree: &mut FragmentTree, cell: FragmentId, delta: Au) {
 
 impl Table {
     #[allow(clippy::needless_range_loop)]
-    fn place(&mut self, tree: &mut FragmentTree, fragment: FragmentId) {
+    fn place(
+        &mut self,
+        tree: &mut FragmentTree,
+        fragment: FragmentId,
+        away: &dyn Fn(FragmentId) -> bool,
+    ) {
         let sp = self.spacing;
         let nrows = self.rows.len();
         let has_caption = !self.captions.is_empty();
@@ -262,7 +279,7 @@ impl Table {
             let Some(f) = c.frag else { continue };
             let h = tree.get(f).map_or(Au(0), |f| f.size.block);
             natural[i] = h.max(c.spec_h.map_or(Au(0), |(h, _)| h));
-            baseline[i] = first_baseline(tree, f).unwrap_or_else(|| {
+            baseline[i] = first_baseline(tree, f, away).unwrap_or_else(|| {
                 (h - c.edges.border.block_end - c.edges.padding.block_end).max(Au(0))
             });
         }

@@ -120,6 +120,25 @@ fn what_is_hidden_stops() {
 }
 
 #[test]
+fn what_is_before_an_element_begins_when_the_element_is_shown() {
+    let css = "@keyframes k{from{opacity:0}to{opacity:1}}\
+               #x{display:none}#x.on{display:block}\
+               #x::before{content:'';animation:k 2s linear}";
+    let mut p = Page::new(css, "<div id=x>x</div>");
+    assert!(p.at(0.0).is_empty());
+    assert!(p.at(1.0).is_empty(), "nobody sees it");
+    p.set("class", "on");
+    assert!(p.at(5.0).is_empty());
+    assert_eq!(p.at(6.0), ["animationstart k::before 0.0"]);
+    assert_eq!(p.at(7.5), ["animationend k::before 2.0"]);
+    p.set("class", "");
+    p.at(8.0);
+    p.set("class", "on");
+    p.at(9.0);
+    assert_eq!(p.at(10.0), ["animationstart k::before 0.0"], "and again");
+}
+
+#[test]
 fn an_animation_runs_and_stays_where_it_ends() {
     let mut p = Page::new(
         "@keyframes in{from{opacity:0}to{opacity:.8}}\

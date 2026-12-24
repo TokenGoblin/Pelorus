@@ -459,6 +459,10 @@ id = "product-cards"
 source = "tests/render/pages/product-cards.html"
 
 [[page]]
+id = "icons-from-a-file"
+source = "tests/render/pages/icons-from-a-file.html"
+
+[[page]]
 id = "svg-text"
 source = "tests/render/pages/svg-text.html"
 

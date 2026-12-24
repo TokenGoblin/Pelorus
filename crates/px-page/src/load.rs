@@ -486,6 +486,7 @@ impl Load {
                 policy = true;
                 address = url.into_string();
                 live.res.base = Some(address.clone());
+                live.res.at = Some(address.clone());
             }
             Base::File(path) => {
                 let path = path.into_string();

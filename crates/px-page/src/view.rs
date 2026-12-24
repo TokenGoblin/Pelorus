@@ -463,6 +463,7 @@ impl View {
         self.mark = mark;
         let fragment = address.split_once('#').map(|(_, f)| f.to_owned());
         self.live.aim_at(fragment);
+        self.live.goes_by(&address);
         self.load.address = address;
     }
 

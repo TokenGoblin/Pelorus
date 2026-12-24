@@ -14,7 +14,7 @@
 //! Seeds: the fixtures under `crates/px-image/tests/fixtures`.
 
 use libfuzzer_sys::fuzz_target;
-use px_image::svg::{Document, Lettering, Letters, Step, Written};
+use px_image::svg::{Builder, Document, Lettering, Letters, Step, Written};
 use px_image::{Decoded, Format, Image, Limits, decode, sniff};
 
 const LIMITS: Limits = Limits {
@@ -70,6 +70,28 @@ fn words(bytes: &[u8]) {
         consistent(i);
     }
     assert_eq!(first, drawn());
+    lent(&doc);
+}
+
+/// A part of it in another document, as a page has it (ADR 098).
+fn lent(doc: &Document) {
+    for id in ["a", ""] {
+        let mut to = Builder::new();
+        let show = vec![("href".to_owned(), format!("#\u{1}{id}"))];
+        let made = (to.open("svg", false, Vec::new()))
+            .and_then(|()| to.open("use", false, show))
+            .and_then(|()| {
+                to.close();
+                doc.lend(id, "\u{1}", &mut to)
+            });
+        if made.is_ok() {
+            to.close();
+            let whole = Document::from_builder(to).expect("each that was opened is closed");
+            if let Ok(i) = whole.render(16, 16, [1, 2, 3, 255], &LIMITS) {
+                consistent(&i);
+            }
+        }
+    }
 }
 
 fn run(bytes: &[u8]) {

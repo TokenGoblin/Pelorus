@@ -5,7 +5,8 @@
 //! It never runs script, never reads an event attribute, and never loads
 //! anything: `<image>`, `<foreignObject>`, `<script>`, `<animate>` and
 //! friends are not rendered; `href` and `url()` are followed only when they
-//! name an element of the same document (`#id`); stylesheet at-rules are
+//! name an element of the same document (`#id`; what a page puts into it from another one is
+//! part of it by then, see [`Document::lend`]); stylesheet at-rules are
 //! skipped, so `@import` fetches nothing. See [`xml`] for the parser's entity
 //! rules and [`render`] for the work bounds.
 //!
@@ -40,6 +41,7 @@ mod css;
 mod doc;
 mod fixed;
 mod geom;
+mod lend;
 mod over;
 mod paint;
 mod path;
@@ -64,6 +66,7 @@ pub mod vector {
 }
 
 pub use doc::{Builder, MAX_DEPTH, MAX_ELEMENTS};
+pub use lend::MAX_LENT;
 pub use text::{Lettering, Letters, MAX_LETTERS, Step, Written};
 
 use crate::limits::Budget;

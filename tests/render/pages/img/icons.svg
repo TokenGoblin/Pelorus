@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" style="display:none">
+  <style>.soft { opacity: .4 }</style>
+  <defs><linearGradient id="g"><stop offset="0" stop-color="#ff7043"/><stop offset="1" stop-color="#7e57c2"/></linearGradient></defs>
+  <symbol id="cart" viewBox="0 0 24 24"><path d="M2 3h3l3 11h10l3-8H7" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><circle cx="9" cy="19" r="2"/><circle cx="17" cy="19" r="2"/></symbol>
+  <symbol id="star" viewBox="0 0 24 24"><path d="M12 2l3 7 7 .6-5.400 4.700L18.500 22 12 17.800 5.500 22l1.900-7.700L2 9.600 9 9z"/></symbol>
+  <symbol id="half" viewBox="0 0 24 24"><use xlink:href="#star" class="soft"/><path d="M12 2v15.800L5.500 22l1.900-7.700L2 9.600 9 9z"/></symbol>
+  <symbol id="shaded" viewBox="0 0 24 24"><rect x="2" y="2" width="20" height="20" rx="5" fill="url(#g)"/></symbol>
+</svg>
