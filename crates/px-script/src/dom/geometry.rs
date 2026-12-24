@@ -440,6 +440,47 @@ pub(super) fn new_matrix<T>(
     Ok(page.borrow_mut().new_matrix(m))
 }
 
+/// `fromRect`, for one that can be changed or one that cannot.
+pub(super) fn from_rect(
+    ctx: &mut Context,
+    page: &Rc<RefCell<Page>>,
+    other: &JsValue,
+    interface: &'static str,
+) -> JsResult<JsValue> {
+    let mut all = [0.0; 4];
+    if let Some(o) = other.as_object() {
+        for (slot, name) in all.iter_mut().zip(["x", "y", "width", "height"]) {
+            let v = o.get(JsString::from(name), ctx)?;
+            if !v.is_undefined() {
+                *slot = v.to_number(ctx)?;
+            }
+        }
+    }
+    let at = page.borrow_mut().things.add(Thing::Rect(all));
+    boa::wrap::<Page, super::host::DOMRectReadOnly>(ctx, interface, from_key(at))
+}
+
+/// `fromFloat32Array` and `fromFloat64Array`.
+pub(super) fn from_numbers(
+    ctx: &mut Context,
+    page: &Rc<RefCell<Page>>,
+    numbers: &JsValue,
+    fixed: bool,
+) -> JsResult<JsValue> {
+    if !numbers
+        .as_object()
+        .is_some_and(|o| boa_engine::object::builtins::JsTypedArray::from_object(o).is_ok())
+    {
+        return wrong("those are no numbers");
+    }
+    let m = given(ctx, page, numbers)?;
+    if fixed {
+        let at = page.borrow_mut().new_matrix::<DOMMatrixReadOnly>(m);
+        return boa::wrap::<Page, DOMMatrixReadOnly>(ctx, "DOMMatrixReadOnly", at);
+    }
+    wrap_matrix(ctx, page, m)
+}
+
 /// `fromMatrix`, for one that can be changed or one that cannot.
 pub(super) fn from_matrix(
     ctx: &mut Context,

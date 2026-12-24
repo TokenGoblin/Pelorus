@@ -1695,6 +1695,39 @@ impl Laid {
         })
     }
 
+    /// Where a part of the page's text is on the screen: a box for each line, and for each
+    /// part of one that runs the other way. One of no text is a caret that has no width.
+    pub(crate) fn text_boxes(
+        &self,
+        range: &Range<usize>,
+        at: &Positions,
+        view: (i32, i32),
+    ) -> Vec<Rect> {
+        let offsets = self.moves().offsets(at, view_size(view.0, view.1));
+        let all = self.text().pieces();
+        let first = all.partition_point(|p| p.range.end < range.start);
+        let on = all.iter().skip(first);
+        let on = on.take_while(|p| p.range.start <= range.end);
+        let mut out = Vec::new();
+        for p in on {
+            let d = offsets.get(p.space.index()).copied().unwrap_or_default();
+            let spans = match range.is_empty() {
+                true => p.caret(range.start).map(|x| (x, x)).into_iter().collect(),
+                false => p.boxes(range),
+            };
+            out.extend(spans.into_iter().map(|(from, to)| Rect {
+                x: from + d.0,
+                y: p.y + d.1,
+                width: to - from,
+                height: p.height,
+            }));
+            if range.is_empty() && !out.is_empty() {
+                break;
+            }
+        }
+        out
+    }
+
     /// Scroll so that the caret at a byte is seen.
     pub(crate) fn reveal_caret(&self, byte: usize, at: &mut Positions, view: (i32, i32)) {
         let mut on = self.text().pieces().iter().rev();

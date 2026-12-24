@@ -106,12 +106,14 @@ interface DOMRectReadOnly {
   readonly attribute unrestricted double right;
   readonly attribute unrestricted double bottom;
   readonly attribute unrestricted double left;
+  [PxEngine] static any fromRect(optional any other);
   [Default] object toJSON();
 };
 
 [Exposed=Window]
 interface DOMRect : DOMRectReadOnly {
   constructor(optional unrestricted double x = 0, optional unrestricted double y = 0, optional unrestricted double width = 0, optional unrestricted double height = 0);
+  [PxEngine] static any fromRect(optional any other);
 };
 
 [Exposed=Window]
@@ -1316,6 +1318,8 @@ interface DOMPoint : DOMPointReadOnly {
 interface DOMMatrixReadOnly {
   [PxEngine] constructor(optional any init);
   [PxEngine] static any fromMatrix(optional any other);
+  [PxEngine] static any fromFloat32Array(any numbers);
+  [PxEngine] static any fromFloat64Array(any numbers);
   readonly attribute unrestricted double a;
   readonly attribute unrestricted double b;
   readonly attribute unrestricted double c;
@@ -1364,6 +1368,8 @@ interface DOMMatrixReadOnly {
 interface DOMMatrix : DOMMatrixReadOnly {
   [PxEngine] constructor(optional any init);
   [PxEngine] static any fromMatrix(optional any other);
+  [PxEngine] static any fromFloat32Array(any numbers);
+  [PxEngine] static any fromFloat64Array(any numbers);
   attribute unrestricted double a;
   attribute unrestricted double b;
   attribute unrestricted double c;
@@ -2043,6 +2049,56 @@ interface Scheduler {
 
 partial interface Window {
   [Replaceable] readonly attribute Scheduler scheduler;
+};
+
+// Web Locks (https://w3c.github.io/web-locks/), ADR 099.
+[Exposed=Window]
+interface LockManager {
+  [PxEngine] Promise<any> request(DOMString name, any second, optional any third);
+  [PxEngine] Promise<any> query();
+};
+
+[Exposed=Window]
+interface Lock {
+  readonly attribute DOMString name;
+  readonly attribute DOMString mode;
+};
+
+partial interface Navigator {
+  readonly attribute LockManager locks;
+};
+
+// The Storage Access API (https://privacycg.github.io/storage-access/): a page in a page of
+// another site has what it keeps there, and nobody is asked whether it may have more.
+partial interface Document {
+  [PxEngine] Promise<boolean> hasStorageAccess();
+  [PxEngine] Promise<undefined> requestStorageAccess();
+};
+
+// DOM, "Interface StaticRange".
+[Exposed=Window]
+interface StaticRange : NodeRange {
+  constructor(StaticRangeInit init);
+};
+
+dictionary StaticRangeInit {
+  required Node startContainer;
+  required unsigned long startOffset;
+  required Node endContainer;
+  required unsigned long endOffset;
+};
+
+// CSSOM View, "caret position", and what came before it.
+[Exposed=Window]
+interface CaretPosition {
+  readonly attribute Node offsetNode;
+  readonly attribute unsigned long offset;
+  DOMRect? getClientRect();
+};
+
+partial interface Document {
+  CaretPosition? caretPositionFromPoint(double x, double y);
+  Range? caretRangeFromPoint(optional long x = 0, optional long y = 0);
 };
 
 // HTML, "The FormDataEvent interface": what a form sends, before it goes.

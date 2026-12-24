@@ -820,6 +820,10 @@ impl host::NavigatorHost for Page {
         Ok(self.single("Permissions"))
     }
 
+    fn locks(&mut self, _: H<Navigator>) -> R<H<host::LockManager>> {
+        Ok(self.single("LockManager"))
+    }
+
     fn storage(&mut self, _: H<Navigator>) -> R<H<host::StorageManager>> {
         Ok(self.single("StorageManager"))
     }

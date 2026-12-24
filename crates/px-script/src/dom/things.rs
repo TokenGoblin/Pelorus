@@ -98,6 +98,14 @@ pub(crate) enum Thing {
     Socket(Box<super::socket::Socket>),
     /// A `BroadcastChannel`, by its name.
     Broadcast(String),
+    /// A `StaticRange`, and a `CaretPosition`: nodes, and offsets as script counts them.
+    Still([(NodeId, u32); 2]),
+    Caret(NodeId, u32),
+    /// A `Lock`.
+    Lock {
+        name: String,
+        shared: bool,
+    },
     /// A `Worker`, by the element that stands for it.
     Worker(NodeId),
     /// The other side of one, which is there for as long as it is.
@@ -152,6 +160,7 @@ impl Thing {
             Thing::Signal { .. } => "AbortSignal",
             Thing::Media(_) => "MediaQueryList",
             Thing::Range(_) => "Range",
+            Thing::Still(_) => "StaticRange",
             Thing::Feed(_) => "EventSource",
             Thing::Socket(_) => "WebSocket",
             Thing::Broadcast(_) => "BroadcastChannel",

@@ -1239,3 +1239,48 @@ fn layout_flex_a_child_out_of_the_flow_is_where_it_would_be_alone() {
         assert_eq!(away(around, own), want, "{around} / {own}");
     }
 }
+
+#[test]
+fn layout_sizing_what_is_as_wide_as_its_content_goes_by_the_bounds_of_that() {
+    // Letters are 5 wide here. The outer box is as wide as what is in it.
+    let wide = |outer: &str, inner: &str| {
+        let html = "<div id=o><div class=k>abcdefgh</div></div><div id=z></div>";
+        let css = format!("#o {{ width: max-content; {outer} }} .k {{ {inner} }}");
+        let all = run_page(html, &css);
+        let one = |i: usize| all.get(all.len() - i).map(|b| b.2 / 60);
+        (one(3).expect("the outer"), one(2).expect("the inner"))
+    };
+    for (outer, inner, want) in [
+        ("", "min-width:90px", (90, 90)),
+        ("", "min-width:90px;padding:0 5px", (100, 100)),
+        (
+            "",
+            "min-width:90px;padding:0 5px;box-sizing:border-box",
+            (90, 90),
+        ),
+        ("", "width:30px;min-width:90px", (90, 90)),
+        ("", "max-width:25px", (25, 25)),
+        ("", "width:200px;max-width:120px;margin:0 3px", (126, 120)),
+        // A percentage of what is being measured says nothing about it.
+        ("", "max-width:50%", (40, 20)),
+        ("", "min-width:50%", (40, 40)),
+        ("display:flex", "min-width:90px", (90, 90)),
+        ("display:inline-flex", "min-width:90px", (90, 90)),
+        ("display:grid", "min-width:90px", (90, 90)),
+        ("width:10px", "min-width:max-content", (10, 40)),
+        ("width:200px", "max-width:max-content", (200, 40)),
+        (
+            "width:200px",
+            "max-width:fit-content;margin-left:7px",
+            (200, 40),
+        ),
+        // Here the last box is that of the text.
+        (
+            "",
+            "display:inline-flex;min-width:90px;padding:0 5px;box-sizing:border-box",
+            (90, 40),
+        ),
+    ] {
+        assert_eq!(wide(outer, inner), want, "{outer} / {inner}");
+    }
+}

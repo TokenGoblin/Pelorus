@@ -763,6 +763,16 @@ impl Host {
         });
     }
 
+    /// It has the lock that it asked for as `number`, or has it not or no more.
+    pub fn locked(&mut self, number: u32, got: bool) {
+        self.task((), |ctx, page| super::locks::told(ctx, page, number, got));
+    }
+
+    /// Which locks there are in the site, for the oldest who asked.
+    pub fn locks(&mut self, all: &[super::locks::There]) {
+        self.task((), |ctx, page| super::locks::there(ctx, page, all));
+    }
+
     /// The page is at the next step of being read, and says so.
     pub fn read_so_far(&mut self, whole: bool) {
         if let Some(p) = self.page() {

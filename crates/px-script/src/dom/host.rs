@@ -2834,6 +2834,21 @@ impl ::std::default::Default for DragEventInit {
     }
 }
 
+/// IDL dictionary `StaticRangeInit`.
+/// Script-object conversion order: StaticRangeInit.endContainer, StaticRangeInit.endOffset, StaticRangeInit.startContainer, StaticRangeInit.startOffset.
+#[allow(non_camel_case_types)]
+#[derive(Debug, Clone, PartialEq)]
+pub struct StaticRangeInit {
+    /// `startContainer`
+    pub start_container: rt::Handle<Node>,
+    /// `startOffset`
+    pub start_offset: u32,
+    /// `endContainer`
+    pub end_container: rt::Handle<Node>,
+    /// `endOffset`
+    pub end_offset: u32,
+}
+
 /// IDL dictionary `FormDataEventInit`.
 /// Script-object conversion order: EventInit.bubbles, EventInit.cancelable, EventInit.composed, FormDataEventInit.formData.
 #[allow(non_camel_case_types)]
@@ -3913,6 +3928,10 @@ pub trait DocumentHost: NodeHost {
     fn elements_from_point(&mut self, this: rt::Handle<Document>, x: f64, y: f64) -> rt::HostResult<::std::vec::Vec<rt::Handle<Element>>>;
     /// Operation.
     fn get_animations(&mut self, this: rt::Handle<Document>) -> rt::HostResult<::std::vec::Vec<rt::Handle<Animation>>>;
+    /// Operation.
+    fn caret_position_from_point(&mut self, this: rt::Handle<Document>, x: f64, y: f64) -> rt::HostResult<::std::option::Option<rt::Handle<CaretPosition>>>;
+    /// Operation.
+    fn caret_range_from_point(&mut self, this: rt::Handle<Document>, x: i32, y: i32) -> rt::HostResult<::std::option::Option<rt::Handle<Range>>>;
     /// Operation.
     fn clear(&mut self, this: rt::Handle<Document>) -> rt::HostResult<()>;
     /// Operation.
@@ -7370,6 +7389,8 @@ pub trait NavigatorHost {
     fn storage(&mut self, this: rt::Handle<Navigator>) -> rt::HostResult<rt::Handle<StorageManager>>;
     /// Getter for `userActivation`.
     fn user_activation(&mut self, this: rt::Handle<Navigator>) -> rt::HostResult<rt::Handle<UserActivation>>;
+    /// Getter for `locks`.
+    fn locks(&mut self, this: rt::Handle<Navigator>) -> rt::HostResult<rt::Handle<LockManager>>;
     /// Getter for `maxTouchPoints`.
     fn max_touch_points(&mut self, this: rt::Handle<Navigator>) -> rt::HostResult<i32>;
     /// Getter for `appCodeName`.
@@ -11165,6 +11186,69 @@ impl Scheduler {
 pub trait SchedulerHost {
 }
 impl<T> SchedulerHost for T {}
+
+/// Interface `LockManager`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum LockManager {}
+impl LockManager {
+    pub const NAME: &'static str = "LockManager";
+}
+
+/// What the host implements for `LockManager`.
+#[allow(non_camel_case_types)]
+pub trait LockManagerHost {
+}
+impl<T> LockManagerHost for T {}
+
+/// Interface `Lock`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum Lock {}
+impl Lock {
+    pub const NAME: &'static str = "Lock";
+}
+
+/// What the host implements for `Lock`.
+#[allow(non_camel_case_types)]
+pub trait LockHost {
+    /// Getter for `name`.
+    fn name(&mut self, this: rt::Handle<Lock>) -> rt::HostResult<DOMString>;
+    /// Getter for `mode`.
+    fn mode(&mut self, this: rt::Handle<Lock>) -> rt::HostResult<DOMString>;
+}
+
+/// Interface `StaticRange`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum StaticRange {}
+impl StaticRange {
+    pub const NAME: &'static str = "StaticRange";
+}
+impl rt::Upcast<NodeRange> for StaticRange {}
+impl rt::Upcast<AbstractRange> for StaticRange {}
+
+/// What the host implements for `StaticRange`.
+#[allow(non_camel_case_types)]
+pub trait StaticRangeHost: NodeRangeHost {
+    /// Constructor.
+    fn construct(&mut self, init: StaticRangeInit) -> rt::HostResult<rt::Handle<StaticRange>>;
+}
+
+/// Interface `CaretPosition`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum CaretPosition {}
+impl CaretPosition {
+    pub const NAME: &'static str = "CaretPosition";
+}
+
+/// What the host implements for `CaretPosition`.
+#[allow(non_camel_case_types)]
+pub trait CaretPositionHost {
+    /// Getter for `offsetNode`.
+    fn offset_node(&mut self, this: rt::Handle<CaretPosition>) -> rt::HostResult<rt::Handle<Node>>;
+    /// Getter for `offset`.
+    fn offset(&mut self, this: rt::Handle<CaretPosition>) -> rt::HostResult<u32>;
+    /// Operation.
+    fn get_client_rect(&mut self, this: rt::Handle<CaretPosition>) -> rt::HostResult<::std::option::Option<rt::Handle<DOMRect>>>;
+}
 
 /// Interface `FormDataEvent`, exposed in Window.
 #[allow(non_camel_case_types)]

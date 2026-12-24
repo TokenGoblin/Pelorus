@@ -303,6 +303,35 @@ impl host::DocumentHost for Page {
     }
 
     // What is on top, and what it is in: boxes that it only covers are not told of.
+    fn caret_position_from_point(
+        &mut self,
+        this: H<Document>,
+        x: f64,
+        y: f64,
+    ) -> R<Option<H<host::CaretPosition>>> {
+        if self.node(this)? != self.document_node() {
+            return Ok(None);
+        }
+        let seen = self.caret_seen(x, y)?;
+        Ok(seen.map(|(n, at)| super::from_key(self.things.add(Thing::Caret(n, at)))))
+    }
+
+    fn caret_range_from_point(
+        &mut self,
+        this: H<Document>,
+        x: i32,
+        y: i32,
+    ) -> R<Option<H<host::Range>>> {
+        if self.node(this)? != self.document_node() {
+            return Ok(None);
+        }
+        let Some((n, at)) = self.caret_seen(f64::from(x), f64::from(y))? else {
+            return Ok(None);
+        };
+        let at = self.point(on(n), at)?;
+        self.range_between(at, at).map(Some)
+    }
+
     fn elements_from_point(
         &mut self,
         this: H<Document>,

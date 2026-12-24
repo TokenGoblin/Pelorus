@@ -896,6 +896,23 @@ pub enum ToPage {
         /// What.
         bytes: Chunk,
     },
+    /// It has the lock that it asked for ([`FromPage::Lock`]), or it has it not: none was
+    /// free, or another page took it.
+    Locked {
+        /// The page.
+        page: PageId,
+        /// What the page calls it.
+        number: u32,
+        /// It has it.
+        got: bool,
+    },
+    /// The answer to [`FromPage::Locks`].
+    Locks {
+        /// The page.
+        page: PageId,
+        /// Those that there are, or the first of them.
+        all: Vec<LockThere>,
+    },
 }
 
 /// How much of an answer a script may see. The other side has taken the rest away.
@@ -1566,6 +1583,56 @@ pub enum FromPage {
         /// The end of a PDF file; nothing when there is none to be had.
         bytes: Raw<MAX_BODY_BYTES>,
     },
+    /// A script would have one of the locks of the site, which the window answers with
+    /// [`ToPage::Locked`].
+    Lock {
+        /// The page.
+        page: PageId,
+        /// What the page calls it.
+        number: u32,
+        /// The lock.
+        name: ShortText,
+        /// Others may have it too that say so.
+        shared: bool,
+        /// How.
+        wish: LockWish,
+    },
+    /// It is done with that one, or does not wait for it any more.
+    Unlock {
+        /// The page.
+        page: PageId,
+        /// Which.
+        number: u32,
+    },
+    /// Which locks are there in the site? The answer is [`ToPage::Locks`].
+    Locks {
+        /// The page.
+        page: PageId,
+    },
+}
+
+/// How a page would have a lock ([`FromPage::Lock`]).
+#[derive(Serialize, Deserialize, Copy, Clone, Debug, PartialEq, Eq)]
+pub enum LockWish {
+    /// When it is its turn.
+    Wait,
+    /// Now or not at all.
+    IfFree,
+    /// Now, whoever has it.
+    Take,
+}
+
+/// One of the locks of a site ([`ToPage::Locks`]).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct LockThere {
+    /// The lock.
+    pub name: ShortText,
+    /// Others may have it too that say so.
+    pub shared: bool,
+    /// Somebody has it; else they wait.
+    pub held: bool,
+    /// Which of the pages of the site that are open, from 0.
+    pub whose: u32,
 }
 
 /// Where a page would have the keyboard ([`FromPage::Focus`]).
@@ -1621,6 +1688,9 @@ impl FromPage {
             | Self::Moved { page, .. }
             | Self::Astir { page, .. }
             | Self::Broadcast { page, .. }
+            | Self::Lock { page, .. }
+            | Self::Unlock { page, .. }
+            | Self::Locks { page }
             | Self::Shelf { page, .. }
             | Self::Shelve { page, .. }
             | Self::Asks { page, .. }
@@ -1702,6 +1772,8 @@ impl ToPage {
             | Self::Travel { page, .. }
             | Self::Cookies { page, .. }
             | Self::Broadcast { page, .. }
+            | Self::Locked { page, .. }
+            | Self::Locks { page, .. }
             | Self::Shelf { page, .. }
             | Self::Kept { page, .. }
             | Self::HadItsTurn { page, .. }

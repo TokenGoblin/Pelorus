@@ -194,6 +194,31 @@ pub(super) fn estimate(ctx: &mut Context) -> JsResult<JsValue> {
     soon(ctx, said)
 }
 
+/// `document.hasStorageAccess()`, and `requestStorageAccess()`. What a page keeps in a page
+/// of another site is apart from what it keeps in its own (invariant 2), which is not to be
+/// changed by asking.
+pub(super) fn stored(
+    ctx: &mut Context,
+    page: &Rc<RefCell<Page>>,
+    wants: bool,
+) -> JsResult<JsValue> {
+    let own = {
+        let mut p = page.borrow_mut();
+        let same = match p.window_at_top() {
+            host::WindowOrFramedWindow::Window(_) => true,
+            host::WindowOrFramedWindow::FramedWindow(w) => {
+                p.reach_by(w.index(), w.generation().get()).is_some()
+            }
+        };
+        p.stores.is_some() && same
+    };
+    match (wants, own) {
+        (false, own) => soon(ctx, own),
+        (true, true) => soon(ctx, JsValue::undefined()),
+        (true, false) => refused(ctx, "NotAllowedError", "what it keeps here stays apart"),
+    }
+}
+
 /// `scheduler.postTask()`, and `scheduler.yield()` for no work.
 pub(super) fn post(
     ctx: &mut Context,

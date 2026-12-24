@@ -34,6 +34,7 @@ mod woff2;
 // Phase 9 units 2, 6 and 7 (ADR 036).
 pub mod bidi;
 pub mod linebreak;
+pub mod parts;
 pub mod shaper;
 
 pub use font::{Axis, Cut, Font, FontId};

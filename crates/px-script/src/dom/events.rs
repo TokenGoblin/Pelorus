@@ -1074,6 +1074,7 @@ pub(crate) fn signal_abort(
         p.events.aborted(signal);
     }
     super::fetch::aborted(ctx, page, signal, &reason)?;
+    super::locks::aborted(ctx, page, signal, &reason)?;
     fire(ctx, page, signal, &Fired::plain("abort"), true)?;
     let followers = page.borrow_mut().followers.remove(&signal);
     for f in followers.unwrap_or_default() {

@@ -25,6 +25,7 @@ mod here;
 mod input;
 mod keeping;
 mod leaving;
+mod locks;
 mod pages;
 mod picking;
 #[cfg(feature = "mcp")]
@@ -314,6 +315,7 @@ pub struct Shell {
     library: Library,
     /// What the scripts of sites keep.
     kept: keeping::Kept,
+    locks: locks::Locks,
     shelves: shelves::Shelves,
     /// Programs that use the browser.
     programs: programs::Programs,
@@ -366,6 +368,7 @@ impl Shell {
             saves: Saves::default(),
             library: Library::default(),
             kept: keeping::Kept::default(),
+            locks: locks::Locks::default(),
             shelves: shelves::Shelves::default(),
             programs: programs::Programs::default(),
             heard: Instant::now(),

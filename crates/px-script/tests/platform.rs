@@ -243,3 +243,28 @@ fn a_page_says_something_to_the_reader_and_gets_an_answer() {
     ];
     assert_eq!(*p.drawn.borrow(), said);
 }
+
+#[test]
+fn small_things_that_libraries_look_for() {
+    let mut p = Page::new("<p id=x>one</p><p id=y>two</p>");
+    let js = "const r = DOMRect.fromRect({x: 1, width: 5}), f = DOMRectReadOnly.fromRect(); \
+              const m = DOMMatrix.fromFloat32Array(new Float32Array([1, 2, 3, 4, 5, 6])); \
+              let bad = ''; try { DOMMatrix.fromFloat64Array('x') } catch (e) { bad = e.name } \
+              [r instanceof DOMRect, r.right, r.height, f instanceof DOMRect, f.width, m.f, \
+               m instanceof DOMMatrix, bad].join()";
+    assert_eq!(p.run(js), "true,6,0,false,0,6,true,TypeError");
+    let js = "const s = new StaticRange({startContainer: x, startOffset: 9, \
+                endContainer: y.firstChild, endOffset: 2}); \
+              x.append('more'); \
+              [s instanceof AbstractRange, s instanceof Range, s.startContainer.id, s.startOffset, \
+               s.endContainer.data, s.endOffset, s.collapsed].join()";
+    assert_eq!(p.run(js), "true,false,x,9,two,2,false");
+    let js = "class Bad extends Error { constructor(m) { super(m); this.name = 'Bad'; \
+                Error.captureStackTrace(this, Bad) } } \
+              function here() { return new Bad('no').stack } \
+              const o = {}; Error.captureStackTrace(o); const s2 = here(); \
+              let why = ''; try { Error.captureStackTrace(1) } catch (e) { why = e.name } \
+              [s2.split('\\n')[0], s2.includes('here'), o.stack.startsWith('Error\\n'), \
+               Object.keys(o).length, why].join()";
+    assert_eq!(p.run(js), "Bad: no,true,true,0,TypeError");
+}

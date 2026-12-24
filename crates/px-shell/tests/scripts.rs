@@ -1004,6 +1004,140 @@ fn pages_of_a_site_tell_each_other() {
 }
 
 #[test]
+fn pages_of_a_site_take_turns() {
+    const PAGE: &str = "<body style='height:100px'><script>\
+        var log = [], done, L = navigator.locks;\
+        var show = function (x) { log.push(x); document.title = log.join(' ') };\
+        L.request('key', function (l) { show(l.name + '/' + l.mode);\
+            return new Promise(function (r) { done = r }) })\
+          .then(show, function (e) { show(e.name) });\
+        L.request('key', { ifAvailable: true }, function (l) { return 'now:' + l }).then(show);\
+        onclick = function () { if (done) done('done');\
+          L.query().then(function (q) {\
+            show(q.held.length + '+' + q.pending.length) }) }</script>";
+    const TAKES: &str = "<script>navigator.locks.request('key', { steal: true }, function (l) {\
+        document.title = 'took'; return new Promise(function () {}) })</script>";
+    const ASKS: &str = "<script>var log = [], L = navigator.locks, f = function () {};\
+        var show = function (x) { log.push(x); document.title = log.join(' ') };\
+        var no = function (e) { show(e.name) }, c = new AbortController;\
+        L.request('-a', f).catch(no); L.request('a').catch(no);\
+        L.request('a', { mode: 'any' }, f).catch(no);\
+        L.request('a', { steal: true, ifAvailable: true }, f).catch(no);\
+        L.request('a', function () { throw new RangeError }).catch(no);\
+        L.request('b', { signal: AbortSignal.abort(7) }, f).catch(show);\
+        L.request('b', function () { return new Promise(f) });\
+        L.request('b', { signal: c.signal }, f).catch(show);\
+        setTimeout(function () { c.abort('off') }, 1);\
+        L.request('s', { mode: 'shared' }, function (l) { return \
+          L.request('s', { mode: 'shared' }, function (m) { return l.mode + m.mode }) })\
+          .then(show)</script>";
+    let mut w = open(
+        &[
+            ("/", "", PAGE),
+            ("/2", "", PAGE),
+            ("/takes", "", TAKES),
+            ("/asks", "", ASKS),
+        ],
+        "/",
+    );
+    w.turn(AppRequest::NewTab);
+    w.turn(AppRequest::Navigate("http://other.test/".into()));
+    w.turn(AppRequest::NewTab);
+    w.go("/2");
+    assert_eq!(
+        w.s.tab_titles(),
+        [
+            "key/exclusive now:null",
+            "key/exclusive now:null",
+            "now:null"
+        ],
+        "another site has another key"
+    );
+    // The first tab lets go of it, and the last one has it.
+    w.turn(AppRequest::ActivateTab(w.s.tab_ids()[0]));
+    w.click(10, 10);
+    let titles = w.s.tab_titles();
+    assert_eq!(titles[0], "key/exclusive now:null done 1+1");
+    assert_eq!(titles[2], "now:null key/exclusive");
+    // It is taken from it by another page, which then goes.
+    w.go("/takes");
+    assert_eq!(w.title(), "took");
+    assert_eq!(w.s.tab_titles()[2], "now:null key/exclusive AbortError");
+    w.turn(AppRequest::NewTab);
+    w.go("/");
+    assert_eq!(w.title(), "now:null");
+    w.turn(AppRequest::CloseTab(w.s.tab_ids()[0]));
+    assert_eq!(w.title(), "now:null key/exclusive");
+    // One that has a lock is not put aside, where nobody could have it from it.
+    w.go("/2");
+    assert_eq!(w.title(), "now:null key/exclusive");
+    w.go("/asks");
+    let mut got: Vec<_> = w.title().split(' ').map(str::to_owned).collect();
+    got.sort_unstable();
+    assert_eq!(
+        got,
+        [
+            "7",
+            "NotSupportedError",
+            "NotSupportedError",
+            "RangeError",
+            "TypeError",
+            "TypeError",
+            "off",
+            "sharedshared"
+        ]
+    );
+}
+
+#[test]
+fn a_page_learns_where_text_is_and_whether_what_it_keeps_is_all_it_has() {
+    const PAGE: &str = "<body style='margin:0;font:20px/30px monospace'>\
+        <p style='margin:0' id=p>ab<b>cd</b></p><iframe src=/in></iframe>\
+        <iframe src='http://other.test/in'></iframe><script>var log = [];\
+        var show = function (x) { log.push(x); log.sort(); document.title = log.join(' ') };\
+        onmessage = function (e) { show(e.data) };\
+        document.hasStorageAccess().then(function (x) { show('own:' + x) });\
+        onclick = function (e) {\
+          var c = document.caretPositionFromPoint(e.clientX, e.clientY);\
+          var r = document.caretRangeFromPoint(e.clientX, e.clientY);\
+          var none = document.caretPositionFromPoint(-1, 5);\
+          document.title = [c.offsetNode.data, c.offset, r.startContainer == c.offsetNode,\
+            r.startOffset, r.collapsed, c.getClientRect().left > 20, none].join();\
+          r.setStart(p.firstChild, 1); var all = [r.getClientRects().length];\
+          r.setEnd(p, 1); var w = r.getBoundingClientRect(); all.push(w.width == w.x);\
+          r.selectNodeContents(p); all.push(r.getBoundingClientRect().width == 4 * w.width);\
+          all.push(r.getClientRects().length); document.title += all.join() }</script>";
+    const IN: &str = "<script>var tell = function (x) { parent.postMessage(x, '*') };\
+        document.hasStorageAccess().then(function (x) { tell('in:' + x) });\
+        document.requestStorageAccess().then(function () { tell('ok') },\
+          function (e) { tell(e.name) })</script>";
+    let mut w = open(&[("/", "", PAGE), ("/in", "", IN)], "/");
+    w.settle();
+    assert_eq!(w.title(), "NotAllowedError in:false in:true ok own:true");
+    // Letters are 20 wide in what tests are written with.
+    w.click(65, 10);
+    assert_eq!(w.title(), "cd,1,true,1,true,true,2,true,true,2");
+}
+
+#[test]
+fn a_page_takes_a_text_apart() {
+    const PAGE: &str = "<script>\
+        const words = new Intl.Segmenter('en', { granularity: 'word' });\
+        const parts = words.segment('Hi, you\u{1f468}\u{200d}\u{1f680}!');\
+        const all = [...parts], b = all[3];\
+        const one = new Intl.Segmenter().segment('e\u{301}x');\
+        let bad = ''; try { new Intl.Segmenter('en', { granularity: 'x' }) }\
+        catch (e) { bad = e.name }\
+        document.title = [all.filter(p => p.isWordLike).map(p => p.segment).join('/'),\
+          b.index, b.input.length, parts.containing(5).segment, parts.containing(8).index,\
+          parts.containing(99), parts.containing(-1), [...one].length, one.containing(1).index,\
+          'isWordLike' in one.containing(0), words.resolvedOptions().granularity,\
+          Intl.Segmenter.supportedLocalesOf('en').length, bad].join()</script>";
+    let w = open(&[("/", "", PAGE)], "/");
+    assert_eq!(w.title(), "Hi/you,4,13,you,7,,,2,0,false,word,1,RangeError");
+}
+
+#[test]
 fn a_site_keeps_things_until_the_window_closes() {
     let mut w = open(
         &[

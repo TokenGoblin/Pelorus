@@ -296,6 +296,7 @@ impl Shell {
                 self.loads.end(load);
             }
             self.drop_frames(d.frames);
+            self.locks_are_gone(doc);
             self.opener_is_gone(doc);
         }
         self.held.take_if(|d| *d == doc);
@@ -519,6 +520,8 @@ impl Shell {
     /// Show `doc` in a tab, putting aside what was there if the history can come back to
     /// it.
     pub(super) fn swap_doc(&mut self, tab: usize, doc: DocId) {
+        let before = self.tabs.get(tab).and_then(|t| t.doc);
+        let has_locks = before.is_some_and(|d| self.has_locks(d));
         if let Some(t) = self.tabs.get(tab).filter(|t| t.doc != Some(doc)) {
             self.forget_leaving(t.id);
         }
@@ -534,7 +537,7 @@ impl Shell {
         }
         let mut gone = Vec::new();
         if let Some(old) = old {
-            if self.docs.get(&old).is_some_and(|d| d.keeps) {
+            if !has_locks && self.docs.get(&old).is_some_and(|d| d.keeps) {
                 t.kept.push(old);
                 change.push((old, true));
             } else {
@@ -584,6 +587,7 @@ impl Shell {
             self.loads.end(load);
         }
         self.drop_frames(d.frames);
+        self.locks_are_gone(doc);
         if let Some((page, frame)) = d.inside {
             self.lost_in(page, frame, doc, d.own);
             return;
@@ -876,6 +880,15 @@ impl Shell {
             FromPage::Shelve {
                 name, steps, last, ..
             } => self.shelve(id, name, &steps, last),
+            FromPage::Lock {
+                number,
+                name,
+                shared,
+                wish,
+                ..
+            } => self.lock(id, number, (name, shared), wish),
+            FromPage::Unlock { number, .. } => self.unlock(id, number),
+            FromPage::Locks { .. } => self.tell_of_locks(id),
             FromPage::Broadcast { name, data, .. } => self.broadcast(id, &name, &data),
             FromPage::SetCookie { cookie, .. } => {
                 if let Some(load) = d.load {

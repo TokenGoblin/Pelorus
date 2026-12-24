@@ -549,6 +549,37 @@ impl Bounds {
         max: None,
     };
 
+    /// And with a `min-width` or `max-width` that is told by what is in the box.
+    fn with_words(
+        mut self,
+        style: &ComputedValues,
+        (containing, edges): (Au, &Edges),
+        inside: &mut dyn FnMut() -> Intrinsic,
+    ) -> Self {
+        use style::values::computed::{MaxSize, Size};
+        let least = match style.clone_min_width() {
+            Size::MinContent => Some(WidthKeyword::Min),
+            Size::MaxContent => Some(WidthKeyword::Max),
+            Size::FitContent => Some(WidthKeyword::Fit),
+            _ => None,
+        };
+        let most = match style.clone_max_width() {
+            MaxSize::MinContent => Some(WidthKeyword::Min),
+            MaxSize::MaxContent => Some(WidthKeyword::Max),
+            MaxSize::FitContent => Some(WidthKeyword::Fit),
+            _ => None,
+        };
+        if least.is_none() && most.is_none() {
+            return self;
+        }
+        let surround = edges.inline_surround();
+        let inside = inside().within(surround);
+        let wide = |w| intrinsic_width(w, inside, (containing - surround).max(Au(0)));
+        self.min = least.map_or(self.min, wide);
+        self.max = most.map(wide).or(self.max);
+        self
+    }
+
     /// Apply the bounds to a tentative used size, §10.4's order.
     pub(crate) fn clamp(self, size: Au) -> Au {
         let capped = match self.max {
@@ -1072,12 +1103,12 @@ fn lay_out(
                     let content_inline = if sized_elsewhere {
                         content_inline
                     } else {
-                        let c = inline_bounds(
-                            &style,
-                            containing,
-                            resolved.border.inline_sum() + resolved.padding.inline_sum(),
-                        )
-                        .clamp(content_inline);
+                        let around = resolved.border.inline_sum() + resolved.padding.inline_sum();
+                        let c = inline_bounds(&style, containing, around)
+                            .with_words(&style, (containing, &resolved), &mut || {
+                                intrinsic_inline_size_with(dom, arena, node, true)
+                            })
+                            .clamp(content_inline);
                         flex.inline_size(dom, arena, node, &style, containing, &resolved, c)
                     };
 
@@ -3973,6 +4004,14 @@ impl Intrinsic {
         }
     }
 
+    /// The other way round: with what is around the content.
+    fn around(self, surround: Au) -> Self {
+        Self {
+            min: self.min + surround,
+            max: self.max + surround,
+        }
+    }
+
     pub(crate) const ZERO: Self = Self {
         min: Au(0),
         max: Au(0),
@@ -4315,13 +4354,13 @@ impl IntrinsicWalk<'_, '_> {
                 edges.border.inline_sum() + edges.padding.inline_sum(),
             )
             .filter(|_| !(self.ignore_root_width && node == self.root))
-            .unwrap_or(Au(0))
-                + surround;
+            .unwrap_or(Au(0));
             let same = Intrinsic {
                 min: total,
                 max: total,
             };
-            self.contribute(same);
+            let same = if whole { within(&style, same) } else { same };
+            self.contribute(same.around(surround));
             return None;
         }
 
@@ -4334,11 +4373,11 @@ impl IntrinsicWalk<'_, '_> {
         )
         .filter(|_| !(self.ignore_root_width && node == self.root) && own_contents.is_none())
         {
-            let total = width + surround;
-            self.contribute(Intrinsic {
-                min: total,
-                max: total,
-            });
+            let same = Intrinsic {
+                min: width,
+                max: width,
+            };
+            self.contribute(within(&style, same).around(surround));
             return None;
         }
 
@@ -4516,13 +4555,18 @@ impl IntrinsicWalk<'_, '_> {
             let least = frame.beside.iter().map(narrow).max().unwrap_or(Au(0));
             frame.add(least, widest);
         }
-        if let Some(style) = computed_style(dom, node).filter(|s| is_flow(s)) {
-            frame.max = Columns::around(&style, frame.max);
+        let style = computed_style(dom, node);
+        if let Some(style) = style.as_ref().filter(|s| is_flow(s)) {
+            frame.max = Columns::around(style, frame.max);
         }
-        let value = Intrinsic {
-            min: frame.min + frame.surround,
-            max: frame.max + frame.surround,
+        let mut value = Intrinsic {
+            min: frame.min,
+            max: frame.max,
         };
+        if let Some(style) = style.filter(|_| whole) {
+            value = within(&style, value);
+        }
+        let value = value.around(frame.surround);
         if whole {
             crate::pass::keep_intrinsic(node, false, value);
         }
@@ -4551,6 +4595,25 @@ pub(crate) fn inline_bounds(style: &ComputedValues, containing: Au, inner: Au) -
         _ => None,
     };
     Bounds { min, max }
+}
+
+/// How wide a box would like to be, as far as `min-width` and `max-width` let it (CSS Sizing
+/// 3, section 5.2). A percentage of what is being measured says nothing (section 5.2.1).
+fn within(style: &ComputedValues, of: Intrinsic) -> Intrinsic {
+    use style::values::computed::Size;
+    let edges = resolve_edges(style, Au(0));
+    let around = edges.border.inline_sum() + edges.padding.inline_sum();
+    let mut bounds = inline_bounds(style, Au(0), around);
+    if max_width_is_relative(style) {
+        bounds.max = None;
+    }
+    if matches!(style.clone_min_width(), Size::MaxContent) {
+        bounds.min = of.max;
+    }
+    Intrinsic {
+        min: bounds.clamp(of.min),
+        max: bounds.clamp(of.max),
+    }
 }
 
 /// Whether `max-width` asks how wide the containing block is.
