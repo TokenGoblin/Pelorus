@@ -29,6 +29,11 @@ pub(crate) struct Iterator {
 }
 
 impl Iterator {
+    pub fn named(&self, say: &mut dyn FnMut(NodeId)) {
+        say(self.root);
+        say(self.at);
+    }
+
     pub fn new(root: NodeId, show: u32, filter: Option<u64>) -> Self {
         Iterator {
             root,
@@ -51,6 +56,11 @@ pub(crate) struct Walker {
 }
 
 impl Walker {
+    pub fn named(&self, say: &mut dyn FnMut(NodeId)) {
+        say(self.root);
+        say(self.at);
+    }
+
     pub fn new(root: NodeId, show: u32, filter: Option<u64>) -> Self {
         Walker {
             root,

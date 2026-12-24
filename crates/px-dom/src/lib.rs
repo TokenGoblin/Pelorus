@@ -27,6 +27,7 @@
 //! written by the compiler, and it appears the moment a node holds a
 //! `Vec<Node>` or a `Box<Node>`.
 
+mod adrift;
 mod arena;
 mod editable;
 pub mod encoding;

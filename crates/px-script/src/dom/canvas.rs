@@ -591,9 +591,19 @@ pub(crate) struct Canvases {
     fonts: HashMap<String, Option<Rc<str>>>,
     /// Those that are an `OffscreenCanvas`.
     pub loose: HashSet<NodeId>,
-    /// How many bytes the pictures have that scripts made since it was last looked which of
+    /// How many bytes the pictures and canvases have that scripts made since it was last looked which of
     /// them they still hold. The collector does not know that they are large.
     pub fresh: u64,
+}
+
+impl Canvases {
+    /// These are not there any more. Returns those that had pixels.
+    pub fn forget(&mut self, gone: &dyn Fn(&NodeId) -> bool) -> Vec<NodeId> {
+        let had: Vec<NodeId> = self.all.keys().copied().filter(gone).collect();
+        self.all.retain(|n, _| !gone(n));
+        self.loose.retain(|n| !gone(n));
+        had
+    }
 }
 
 type Ctx = CanvasRenderingContext2D;
@@ -642,14 +652,8 @@ impl Page {
         if self.canvases.all.contains_key(&id) {
             return;
         }
-        // Those of canvases that are gone go now.
-        let arena = Rc::clone(&self.arena);
-        let gone = |n: &NodeId| !arena.borrow().contains(*n);
-        for n in self.canvases.all.keys().filter(|n| gone(n)) {
-            self.outside.drop_board(*n);
-        }
-        self.canvases.all.retain(|n, _| !gone(n));
         let size = self.size_of_canvas(id);
+        self.canvases.fresh += u64::from(size.0) * u64::from(size.1) * 4;
         self.outside.new_board(id, size, opaque);
         let drawn = Drawn {
             state: State::default(),

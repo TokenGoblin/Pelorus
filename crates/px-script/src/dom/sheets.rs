@@ -77,6 +77,14 @@ pub(crate) enum Part {
     All(NodeId),
 }
 
+impl Part {
+    pub fn named(&self, say: &mut dyn FnMut(NodeId)) {
+        if let Part::All(n) = self {
+            say(*n);
+        }
+    }
+}
+
 struct Sheet {
     of: SheetOf,
     text: SheetText,
@@ -116,6 +124,12 @@ pub(crate) struct Sheets {
 }
 
 impl Sheets {
+    /// These elements and trees are not there any more. Their sheets stay for whoever has them.
+    pub fn forget_nodes(&mut self, gone: &dyn Fn(&NodeId) -> bool) {
+        self.of_elements.retain(|n, _| !gone(n));
+        self.adopted.retain(|n, _| !gone(n));
+    }
+
     pub fn number(&mut self) -> u32 {
         self.next = self.next.wrapping_add(1);
         self.next

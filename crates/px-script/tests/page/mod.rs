@@ -62,6 +62,7 @@ impl Easel for Around {
         self.drawn.borrow_mut().push(line);
     }
     fn drop_board(&mut self, node: NodeId) {
+        self.drawn.borrow_mut().push("drop".to_owned());
         self.boards.remove(&node);
     }
     fn draw(&mut self, _: NodeId, d: &Drawing) {

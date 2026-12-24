@@ -152,6 +152,16 @@ pub(crate) struct Edits {
     pub about: Option<(BoundaryPoint, BoundaryPoint)>,
 }
 
+impl Edits {
+    pub fn named(&self, say: &mut dyn FnMut(NodeId)) {
+        self.host.iter().for_each(|n| say(*n));
+        if let Some((from, to)) = &self.about {
+            say(from.node());
+            say(to.node());
+        }
+    }
+}
+
 /// The contents of an editing host, and where the selection began and ended in it.
 struct Was {
     html: String,

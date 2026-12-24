@@ -77,6 +77,11 @@ pub(crate) struct Registry {
 }
 
 impl Registry {
+    /// These elements are not there any more.
+    pub fn forget(&mut self, gone: &dyn Fn(&NodeId) -> bool) {
+        self.elements.retain(|n, _| !gone(n));
+    }
+
     pub fn held(&self, held: &mut dyn FnMut(u64)) {
         for d in self.all.values() {
             held(d.constructor);

@@ -477,6 +477,89 @@ pub fn sweep<H: ScriptHost>(ctx: &mut Context) -> JsResult<()> {
     Ok(())
 }
 
+/// The handles whose objects are kept.
+#[allow(dead_code)]
+pub fn lasting(ctx: &Context) -> ::std::vec::Vec<(u32, u32)> {
+    glue(ctx).map_or_else(|_| ::std::vec::Vec::new(), |g| g.strong.borrow().keys().copied().collect())
+}
+
+/// Handles that go together, and the numbers of values that only they hold.
+#[allow(dead_code)]
+pub type Together = (::std::vec::Vec<(u32, u32)>, ::std::vec::Vec<u64>);
+
+/// Which of these script has no way to any more. What it has a way to from any one of them
+/// keeps all that are together with it, with everything that script has put on them. The
+/// others are forgotten. To be called between tasks, and slow.
+#[allow(dead_code)]
+pub fn unreached(ctx: &mut Context, all: &[Together]) -> JsResult<::std::vec::Vec<usize>> {
+    use boa_engine::object::builtins::{JsArray, JsWeakMap};
+    let g = glue(ctx)?;
+    // From each object of a group there is a way to all of it, and to nothing from here.
+    let ways = JsWeakMap::new(ctx);
+    let mut watched = ::std::vec::Vec::with_capacity(all.len());
+    for (keys, ids) in all {
+        let mut had = ::std::vec::Vec::with_capacity(keys.len());
+        let mut refs = ::std::vec::Vec::with_capacity(keys.len());
+        let mut whole: ::std::vec::Vec<JsValue> = ::std::vec::Vec::new();
+        for key in keys {
+            let found = g.strong.borrow_mut().remove(key);
+            if let Some(o) = found {
+                had.push(*key);
+                whole.push(o.into());
+            }
+        }
+        whole.extend(ids.iter().map(|id| g.kept.borrow().values.get(id).cloned().unwrap_or_default()));
+        let way: JsValue = JsArray::from_iter(whole.iter().cloned(), ctx).into();
+        for v in whole.iter().take(had.len()) {
+            if let Some(o) = v.as_object() {
+                ways.set(&o, way.clone(), ctx)?;
+                refs.push(g.weak_ref.construct(&[v.clone()], None, ctx)?);
+            }
+        }
+        watched.push((had, refs));
+    }
+    {
+        let mut kept = g.kept.borrow_mut();
+        let gone: HashSet<u64> = all.iter().flat_map(|(_, ids)| ids.iter().copied()).collect();
+        kept.values.retain(|id, _| !gone.contains(id));
+        kept.numbers.retain(|_, id| !gone.contains(id));
+    }
+    ctx.clear_kept_objects();
+    boa_engine::gc::force_collect();
+    let mut out = ::std::vec::Vec::new();
+    for (i, ((_, ids), (had, refs))) in all.iter().zip(watched).enumerate() {
+        let mut there = None;
+        for r in refs {
+            there = g.deref.call(&r.into(), &[], ctx)?.as_object();
+            if there.is_some() {
+                break;
+            }
+        }
+        let Some(there) = there else {
+            out.push(i);
+            continue;
+        };
+        let way = ways.get(&there, ctx)?;
+        let Some(way) = way.as_object() else { continue };
+        for (at, key) in (0u32..).zip(&had) {
+            if let Some(o) = way.get(at, ctx)?.as_object() {
+                g.strong.borrow_mut().insert(*key, o);
+            }
+        }
+        let after = u32::try_from(had.len()).unwrap_or(u32::MAX);
+        for (at, id) in (after..).zip(ids) {
+            let v = way.get(at, ctx)?;
+            let mut kept = g.kept.borrow_mut();
+            if let Some(o) = v.as_object() {
+                kept.numbers.insert(o, *id);
+            }
+            kept.values.insert(*id, v);
+        }
+    }
+    ctx.clear_kept_objects();
+    Ok(out)
+}
+
 /// Keep a script value for the host, under a number.
 #[allow(dead_code)]
 pub fn keep(ctx: &Context, v: &JsValue) -> JsResult<u64> {

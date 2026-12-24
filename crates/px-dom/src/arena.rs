@@ -878,6 +878,12 @@ impl Arena {
         true
     }
 
+    /// The nodes that ranges begin and end in.
+    pub fn range_ends(&self) -> impl Iterator<Item = (NodeId, NodeId)> {
+        let all = self.ranges.iter().filter_map(|slot| slot.range);
+        all.map(|r| (r.start.node(), r.end.node()))
+    }
+
     /// Live ranges currently held.
     pub fn range_count(&self) -> usize {
         self.ranges

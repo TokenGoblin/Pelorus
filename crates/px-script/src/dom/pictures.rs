@@ -19,6 +19,10 @@ pub(crate) struct Awaited {
 }
 
 impl Awaited {
+    pub fn of(&self) -> NodeId {
+        self.of
+    }
+
     pub fn held(&self, held: &mut dyn FnMut(u64)) {
         held(self.good);
         held(self.bad);

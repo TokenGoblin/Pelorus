@@ -280,10 +280,11 @@ impl Host {
     /// Between tasks, forget the objects script has let go.
     pub(crate) fn tidy(&mut self) {
         let heavy = self.page().is_some_and(|page| {
-            let fresh = &mut page.borrow_mut().canvases.fresh;
-            let heavy = *fresh > MOST_FRESH;
+            let mut p = page.borrow_mut();
+            let heavy = p.canvases.fresh > MOST_FRESH;
             if heavy {
-                *fresh = 0;
+                p.canvases.fresh = 0;
+                p.looks.now = true;
             }
             heavy
         });
@@ -293,6 +294,11 @@ impl Host {
         }
         if (heavy || boa::wants_sweep(&self.context))
             && let Err(error) = boa::sweep::<Page>(&mut self.context)
+        {
+            self.shared.uncaught_error(error, &mut self.context);
+        }
+        if let Some(page) = self.page().filter(|p| p.borrow().wants_look())
+            && let Err(error) = super::gone::look(&mut self.context, &page)
         {
             self.shared.uncaught_error(error, &mut self.context);
         }
@@ -357,6 +363,10 @@ impl Host {
             && matches!(&*event.kind, "load" | "error")
         {
             self.task((), |ctx, page| super::pictures::settle(ctx, page, id));
+            self.task((), |_, page| {
+                page.borrow_mut().pending.remove(&id);
+                Ok(())
+            });
         }
         if let Some(step) = step {
             self.task((), |ctx, page| {

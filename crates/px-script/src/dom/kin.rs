@@ -60,6 +60,10 @@ pub(crate) struct Kin {
 }
 
 impl Kin {
+    pub fn named(&self, say: &mut dyn FnMut(NodeId)) {
+        self.frames.keys().chain(&self.early).for_each(|n| say(*n));
+    }
+
     pub fn held(&self, held: &mut dyn FnMut(u64)) {
         self.twins.iter().for_each(|(_, _, id)| held(*id));
     }

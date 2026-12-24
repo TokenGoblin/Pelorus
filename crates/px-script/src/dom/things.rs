@@ -269,6 +269,10 @@ impl Things {
         thing
     }
 
+    pub fn all(&self) -> impl Iterator<Item = &Thing> {
+        self.slots.iter().filter_map(|s| s.1.as_ref())
+    }
+
     pub fn held(&self, held: &mut dyn FnMut(u64)) {
         for thing in self.slots.iter().filter_map(|s| s.1.as_ref()) {
             match thing {

@@ -40,6 +40,7 @@ mod fonts;
 mod form_data;
 mod framed;
 mod geometry;
+mod gone;
 mod headers;
 mod streams;
 #[allow(warnings, clippy::all)]
@@ -862,6 +863,9 @@ pub(crate) struct Page {
     pub timeline: timing::Timeline,
     pub fonts: fonts::Fonts,
     pub canvases: canvas::Canvases,
+    pub looks: gone::Looks,
+    /// The pictures and scripts that are on their way, which are told of it wherever they are.
+    pub pending: HashSet<NodeId>,
     /// What its scripts play.
     pub(crate) stage: play::Stage,
     pub intl: intl::Intl,
@@ -1019,6 +1023,8 @@ impl Page {
             timeline: timing::Timeline::default(),
             fonts: fonts::Fonts::default(),
             canvases: canvas::Canvases::default(),
+            looks: gone::Looks::default(),
+            pending: HashSet::new(),
             stage: play::Stage::default(),
             intl: intl::Intl::default(),
             intl_protos: HashMap::new(),

@@ -156,6 +156,12 @@ pub(crate) struct Effect {
     composite: Option<host::CompositeOperation>,
 }
 
+impl Effect {
+    pub fn named(&self, say: &mut dyn FnMut(NodeId)) {
+        self.target.iter().for_each(|n| say(*n));
+    }
+}
+
 /// An `Animation`.
 #[derive(Clone, Debug)]
 pub(crate) struct Playing {

@@ -65,6 +65,11 @@ pub const MAX_PAGE_BYTES: usize = 64 << 20;
 pub const MAX_SHEETS: usize = 512;
 /// The most scripts it may have fetched.
 pub const MAX_SCRIPTS: usize = 512;
+
+/// Pictures and links that were told of are looked through for those that are gone when
+/// there are more.
+const MOST_TOLD: usize = 4096;
+
 /// The most pictures its scripts may have fetched, beyond those it came with.
 pub const MAX_LATER_PICTURES: usize = 1024;
 
@@ -1848,6 +1853,9 @@ impl Load {
             let live = &*cx.live;
             let Some(doc) = &live.doc else { return };
             let arena = doc.arena.borrow();
+            if self.told.len() > MOST_TOLD {
+                self.told.retain(|n, _| arena.contains(*n));
+            }
             let seen = live.sight_size();
             let window = (images::PLAN.0.min(seen.0.unsigned_abs()), images::PLAN.1);
             let all = arena.with_shadows(arena.document());
