@@ -21,7 +21,7 @@ use px_websec::reference::percent_decode;
 use px_websec::storage;
 
 use crate::forms::{Did, News};
-use crate::live::P;
+use crate::live::{P, at_of};
 use crate::page::{Link, common_target};
 use crate::view::View;
 
@@ -636,8 +636,12 @@ impl View {
     }
 
     pub(crate) fn tell_of_scrolling(&mut self) {
-        let over =
-            |(n, at): &(Option<NodeId>, Instant)| at.elapsed() >= RESTS && !self.live.glides(*n);
+        // What has moved since the page was told is not over, however long that took.
+        let over = |(n, at): &(Option<NodeId>, Instant)| {
+            at.elapsed() >= RESTS
+                && !self.live.glides(*n)
+                && at_of(&self.acts.scroll, *n) == at_of(&self.live.scroll, *n)
+        };
         let (ended, on) = self.acts.scrolled.iter().copied().partition(over);
         self.acts.scrolled = on;
         let ended: Vec<(Option<NodeId>, Instant)> = ended;

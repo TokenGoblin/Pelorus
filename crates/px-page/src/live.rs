@@ -136,7 +136,7 @@ impl Glide {
 }
 
 /// Where something is scrolled to.
-fn at_of(all: &Positions, node: Option<NodeId>) -> P {
+pub(crate) fn at_of(all: &Positions, node: Option<NodeId>) -> P {
     match node {
         Some(n) => all.boxes.get(&n).copied().unwrap_or_default(),
         None => all.document,
