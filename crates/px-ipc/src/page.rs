@@ -321,6 +321,9 @@ pub struct Within {
     pub safe: bool,
     /// Its text was in the page around it, so it has no address.
     pub written: bool,
+    /// The page around it, and the frame there, when that is of its own origin and in its
+    /// process: the two may do with each other what they like.
+    pub of: Option<(PageId, FrameNo)>,
 }
 
 /// A frame of a page, by the number its process gave it.
@@ -357,6 +360,9 @@ pub enum Inside {
     Written(LongText),
     /// A worker, which nobody sees.
     Work(Box<Work>),
+    /// An empty page, which the process of the page around it has made already, because a
+    /// script there looked into it.
+    Own,
 }
 
 /// A worker that a page wants.

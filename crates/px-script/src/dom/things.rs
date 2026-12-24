@@ -202,6 +202,16 @@ pub(crate) struct Things {
 }
 
 impl Things {
+    /// The function that an observer tells.
+    pub fn callback_of(&self, observer: Key) -> Option<u64> {
+        Some(match self.get(observer)? {
+            Thing::Observer(callback) => *callback,
+            Thing::Crossing(c) => c.callback,
+            Thing::Sizing(s) => s.callback,
+            _ => return None,
+        })
+    }
+
     pub fn add(&mut self, thing: Thing) -> Key {
         let at = match self.free.pop() {
             Some(at) => at,

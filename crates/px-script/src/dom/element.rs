@@ -186,6 +186,9 @@ impl Page {
         }
         self.tell_of_attribute(id, name, old.as_ref());
         self.slot_attribute_changed(id, name);
+        if !self.is_watched() {
+            return;
+        }
         self.record(
             id,
             Change::Attribute {
@@ -212,8 +215,10 @@ impl Page {
     /// The attribute script means by a name: in small letters on an HTML element.
     pub(super) fn find_attribute(&self, id: NodeId, qualified: &str) -> Option<QualName> {
         let name = self.asked_name(id, qualified);
-        let names = self.attribute_names_of(id);
-        names.into_iter().find(|n| px_dom::qualified(n) == name)
+        let arena = self.arena.borrow();
+        let mut attrs = arena.get(id)?.attrs()?.iter();
+        let found = attrs.find(|a| px_dom::is_named(a, &name));
+        found.map(|a| a.name.clone())
     }
 
     fn asked_name(&self, id: NodeId, name: &str) -> String {
@@ -233,10 +238,10 @@ impl Page {
         namespace: Option<&str>,
         local: &str,
     ) -> Option<QualName> {
-        let names = self.attribute_names_of(id);
-        names
-            .into_iter()
-            .find(|n| *n.ns == *namespace.unwrap_or_default() && *n.local == *local)
+        let arena = self.arena.borrow();
+        let mut attrs = arena.get(id)?.attrs()?.iter().map(|a| &a.name);
+        let found = attrs.find(|n| *n.ns == *namespace.unwrap_or_default() && *n.local == *local);
+        found.cloned()
     }
 
     /// The owner, name and value of an attribute script has.

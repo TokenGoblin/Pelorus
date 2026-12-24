@@ -89,7 +89,7 @@ fn run(
         Some(at) => Script::parse(source.with_path(Path::new(at)), None, ctx),
         None => Script::parse(source, None, ctx),
     };
-    let done = script.and_then(|s| s.evaluate(ctx));
+    let done = super::kin::as_its_own(page, || script.and_then(|s| s.evaluate(ctx)));
     page.borrow_mut().script = before;
     done
 }
@@ -213,6 +213,8 @@ impl Host {
         gone.map_err(to_error)?;
         let before = global.own_property_keys(&mut self.context);
         boa::install(&mut self.context, Rc::clone(&page)).map_err(to_error)?;
+        let number = boa::number(&self.context).map_err(to_error)?;
+        page.borrow_mut().kin.numbered(number);
         if page.borrow().work.is_some() {
             self.heartbeat().is_for_work();
             let before = before.map_err(to_error)?;

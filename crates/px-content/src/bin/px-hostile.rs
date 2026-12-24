@@ -314,6 +314,8 @@ fn act<R: std::io::Read, W: std::io::Write>(
             for n in 0..600 {
                 // Among them workers of another site, and of its own without a script.
                 let inside = match n % 3 {
+                    // It has never been there.
+                    1 if n % 2 == 0 => Inside::Own,
                     0 => Inside::Work(Box::new(Work {
                         url: url("https://bank.example/"),
                         text: Some(ItemText::truncated("fetch('/')".to_string())),

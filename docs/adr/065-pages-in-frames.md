@@ -66,7 +66,7 @@ to be known: they say whether the reader is signed in somewhere.
 **One process for each origin, whoever it is in.** Fewer processes. Two partitions would share
 one memory, and invariant 2 would be a promise and not a wall.
 
-**Same-origin frames that reach into each other.** They would have to be one realm of scripts,
+**Same-origin frames that reach into each other** (since done: ADR 093). They would have to be one realm of scripts,
 or two in one engine; the engine lends the page to one at a time. It is the one thing here that
 breaks what the web may do, and it is in the backlog with what it would take.
 
@@ -79,7 +79,7 @@ through, and a page that hangs would hold up what is in it.
 - What a page draws over a frame is drawn three times: once as it is, and on white and on
   black to know how solid it is. Only when something is there.
 - `contentDocument` is always null, `parent.document` always an error, and scripts that
-  write into an empty frame write nowhere.
+  write into an empty frame write nowhere. ADR 093 has changed that for pages of one origin.
 - A place in a frame is not in the history: going back leaves the page.
 - `window.open` returns null, so a page cannot talk to a window it opened. Signing in through
   a small window of another site needs that, and is in the backlog.

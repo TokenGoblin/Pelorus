@@ -2,6 +2,7 @@ use ::boa_engine::object::builtins::{
     JsArray, JsArrayBuffer, JsDataView, JsPromise, JsProxyBuilder, JsTypedArray, JsUint8Array,
 };
 use ::boa_engine::object::{FunctionObjectBuilder, ObjectInitializer};
+use ::boa_engine::realm::Realm;
 use ::boa_engine::property::{Attribute, PropertyDescriptor, PropertyKey};
 use ::boa_engine::{
     js_string, Context, JsError, JsNativeError, JsObject, JsResult, JsString, JsSymbol, JsValue,
@@ -15,8 +16,9 @@ use ::std::option::Option;
 use ::std::rc::Rc;
 
 /// Native data of every platform object: handle index, handle generation,
-/// index into `INTERFACES`. A tuple because it is already `Trace + JsData`.
-pub type Wrapped = (u32, u32, u32);
+/// index into `INTERFACES`, and the number of the glue that it is of. A tuple
+/// because it is already `Trace + JsData`.
+pub type Wrapped = (u32, u32, u32, u32);
 
 /// Most items taken from, or given to, one iteration.
 const MAX_ITEMS: u32 = 1_000_000;
@@ -33,6 +35,24 @@ pub struct Interface {
 /// The host, shared with the glue through the context's host-defined data.
 pub struct HostSlot<H: 'static>(pub Rc<RefCell<H>>);
 
+::std::thread_local! {
+    /// Every glue of the thread, with its host. Scripts of one can only hold
+    /// something of another once an embedder lets them reach each other.
+    static ALL: RefCell<::std::vec::Vec<Near>> = const { RefCell::new(::std::vec::Vec::new()) };
+    static NEXT: Cell<u32> = const { Cell::new(0) };
+    /// Whether that was ever done.
+    static REACH: Cell<bool> = const { Cell::new(false) };
+    /// See [`Glue::inside`].
+    static INSIDE: Option<JsSymbol> = JsSymbol::new(None);
+}
+
+/// A glue and its host.
+#[derive(Clone)]
+struct Near {
+    glue: Rc<Glue>,
+    host: Rc<dyn ::std::any::Any>,
+}
+
 type Native = fn(&JsValue, &[JsValue], &mut Context) -> JsResult<JsValue>;
 type Names = fn(&mut Context, &JsValue) -> JsResult<::std::vec::Vec<DOMString>>;
 
@@ -44,6 +64,10 @@ type Names = fn(&mut Context, &JsValue) -> JsResult<::std::vec::Vec<DOMString>>;
 /// until script has let it go, which [`sweep`] finds out. (A finalizer would
 /// say so by itself, and cannot be written without `unsafe`.)
 pub struct Glue {
+    /// No other of the thread has it.
+    number: u32,
+    realm: Realm,
+    global: JsObject,
     protos: BTreeMap<&'static str, JsObject>,
     exception: JsObject,
     strong: RefCell<HashMap<(u32, u32), JsObject>>,
@@ -68,6 +92,7 @@ impl Glue {
     #[allow(dead_code)]
     fn new(
         ctx: &mut Context,
+        number: u32,
         protos: BTreeMap<&'static str, JsObject>,
         exception: JsObject,
     ) -> JsResult<Glue> {
@@ -77,13 +102,18 @@ impl Glue {
         let proto = object(weak_ref.get(js_string!("prototype"), ctx)?)?;
         let deref = object(proto.get(js_string!("deref"), ctx)?)?;
         Ok(Glue {
+            number,
+            realm: ctx.realm().clone(),
+            global,
             protos,
             exception,
             strong: RefCell::default(),
             weak: RefCell::default(),
             kept: RefCell::default(),
             sweep_at: Cell::new(FIRST_SWEEP),
-            inside: JsSymbol::new(None).ok_or_else(|| type_error("no more symbols"))?,
+            inside: INSIDE
+                .with(Clone::clone)
+                .ok_or_else(|| type_error("no more symbols"))?,
             weak_ref,
             deref,
         })
@@ -92,9 +122,243 @@ impl Glue {
 
 #[allow(dead_code)]
 fn glue(ctx: &Context) -> JsResult<Rc<Glue>> {
-    ctx.get_data::<Rc<Glue>>()
-        .cloned()
-        .ok_or_else(|| type_error("no bindings installed"))
+    let none = || type_error("no bindings installed");
+    let own = ctx.get_data::<Rc<Glue>>().ok_or_else(none)?;
+    if own.realm == *ctx.realm() {
+        return Ok(own.clone());
+    }
+    let there = near(|n| n.glue.realm == *ctx.realm());
+    there.map(|n| n.glue).ok_or_else(none)
+}
+
+#[allow(dead_code)]
+fn next_number() -> u32 {
+    let number = NEXT.get().wrapping_add(1);
+    NEXT.set(number);
+    number
+}
+
+fn near(is: impl Fn(&Near) -> bool) -> Option<Near> {
+    ALL.with_borrow(|all| all.iter().find(|n| is(n)).cloned())
+}
+
+/// The number of the glue of the scripts that run now.
+#[allow(dead_code)]
+pub fn number(ctx: &Context) -> JsResult<u32> {
+    glue(ctx).map(|g| g.number)
+}
+
+/// The number of the glue whose engine runs, whoever's members it is in.
+#[allow(dead_code)]
+pub fn outermost(ctx: &Context) -> JsResult<u32> {
+    let own = ctx.get_data::<Rc<Glue>>().map(|g| g.number);
+    own.ok_or_else(|| type_error("no bindings installed"))
+}
+
+/// Scripts of hosts may come by objects of others from here on.
+#[allow(dead_code)]
+pub fn let_reach() {
+    REACH.set(true);
+}
+
+/// Whether they may.
+#[allow(dead_code)]
+pub fn is_let_reach() -> bool {
+    REACH.get()
+}
+
+/// The global object of another host's scripts.
+#[allow(dead_code)]
+pub fn global_of(number: u32) -> Option<JsObject> {
+    near(|n| n.glue.number == number).map(|n| n.glue.global.clone())
+}
+
+/// The host of that number.
+#[allow(dead_code)]
+pub fn host_numbered<H: 'static>(number: u32) -> Option<Rc<RefCell<H>>> {
+    let host = near(|n| n.glue.number == number)?.host;
+    host.downcast::<RefCell<H>>().ok()
+}
+
+/// Do something among another host's scripts.
+#[allow(dead_code)]
+pub fn over_there<R>(
+    ctx: &mut Context,
+    number: u32,
+    f: impl FnOnce(&mut Context) -> JsResult<R>,
+) -> JsResult<R> {
+    let there = near(|n| n.glue.number == number).ok_or_else(gone)?;
+    let was = ctx.enter_realm(there.glue.realm.clone());
+    let out = f(ctx);
+    ctx.enter_realm(was);
+    out
+}
+
+fn gone() -> JsError {
+    type_error("the page that this was of is gone")
+}
+
+/// The realm of the object a member is called on, when that is another host's.
+#[allow(dead_code)]
+fn elsewhere(ctx: &mut Context, this: &JsValue) -> JsResult<Option<Realm>> {
+    if !REACH.get() {
+        return Ok(None);
+    }
+    let Some(o) = this.as_object() else {
+        return Ok(None);
+    };
+    let own = number(ctx)?;
+    let there = match wrapped(ctx, &o)? {
+        Some((_, _, _, whose)) if whose == own => return Ok(None),
+        Some((_, _, _, whose)) => near(|n| n.glue.number == whose).ok_or_else(gone)?,
+        None if JsObject::equals(&o, &ctx.global_object()) => return Ok(None),
+        None => match near(|n| JsObject::equals(&n.glue.global, &o)) {
+            Some(n) => n,
+            None => return Ok(None),
+        },
+    };
+    Ok(Some(there.glue.realm.clone()))
+}
+
+/// Run a member where the object is from that it is called on.
+#[allow(dead_code)]
+fn there(
+    ctx: &mut Context,
+    realm: Realm,
+    member: Native,
+    this: &JsValue,
+    args: &[JsValue],
+) -> JsResult<JsValue> {
+    let was = ctx.enter_realm(realm);
+    let out = member(this, args, ctx);
+    ctx.enter_realm(was);
+    out
+}
+
+/// [`there`] or here, for a member that is a closure.
+#[allow(dead_code)]
+fn at_home(
+    this: &JsValue,
+    ctx: &mut Context,
+    f: impl FnOnce(&mut Context) -> JsResult<JsValue>,
+) -> JsResult<JsValue> {
+    let Some(realm) = elsewhere(ctx, this)? else {
+        return f(ctx);
+    };
+    let was = ctx.enter_realm(realm);
+    let out = f(ctx);
+    ctx.enter_realm(was);
+    out
+}
+
+/// The arguments that are nodes or events of other hosts become this one's, as the
+/// members that this is done for would have it. With `copy` they are copied.
+#[allow(dead_code)]
+fn take_in<H: ScriptHost>(
+    ctx: &mut Context,
+    args: &[JsValue],
+    copy: bool,
+) -> JsResult<::std::vec::Vec<JsValue>> {
+    let mut out = args.to_vec();
+    if !REACH.get() {
+        return Ok(out);
+    }
+    let own = glue(ctx)?;
+    for v in &mut out {
+        let Some(o) = v.as_object() else { continue };
+        let Some((index, generation, iface, whose)) = wrapped(ctx, &o)? else {
+            continue;
+        };
+        if whose == own.number || !(derives(iface, "Node") || derives(iface, "Event")) {
+            continue;
+        }
+        let from = near(|n| n.glue.number == whose).ok_or_else(gone)?;
+        let host = from.host.clone().downcast::<RefCell<H>>();
+        let (Ok(host), Some(generation)) = (host, NonZeroU32::new(generation)) else {
+            return Err(gone());
+        };
+        let here = host_of::<H>(ctx)?;
+        let moved = H::take_in(ctx, (&host, &from.glue), &here, (index, generation), copy)?;
+        if copy {
+            *v = wrap::<H, ()>(ctx, "Node", rt::Handle::new(moved.0, moved.1))?;
+        }
+    }
+    Ok(out)
+}
+
+/// See [`ScriptHost::watch_there`]. Returns whether it was done there.
+#[allow(dead_code)]
+fn watches_there<H: ScriptHost>(
+    ctx: &mut Context,
+    observer: (u32, NonZeroU32),
+    interface: &'static str,
+    member: &'static str,
+    args: &[JsValue],
+) -> JsResult<bool> {
+    if !REACH.get() {
+        return Ok(false);
+    }
+    let there = match args.first() {
+        Some(v) if member != "disconnect" => match elsewhere(ctx, v)? {
+            Some(realm) => near(|n| n.glue.realm == realm).map(|n| n.glue.number),
+            None => return Ok(false),
+        },
+        _ => None,
+    };
+    let host = host_of::<H>(ctx)?;
+    H::watch_there(ctx, &host, observer, interface, member, there, args)?;
+    Ok(there.is_some())
+}
+
+/// Objects of another host's handles become those of handles here, as `map` says.
+#[allow(dead_code)]
+pub fn move_objects(
+    ctx: &mut Context,
+    from: &Glue,
+    map: impl Fn(u32, u32) -> Option<(u32, u32)>,
+) -> JsResult<()> {
+    let to = glue(ctx)?;
+    let mut moved = ::std::vec::Vec::new();
+    for (table, strong) in [(&from.strong, true), (&from.weak, false)] {
+        table.borrow_mut().retain(|(i, g), o| match map(*i, *g) {
+            Some(new) => {
+                moved.push((strong, new, o.clone()));
+                false
+            }
+            None => true,
+        });
+    }
+    for (strong, key, kept) in moved {
+        let object = if strong {
+            kept.clone()
+        } else {
+            match to.deref.call(&kept.clone().into(), &[], ctx)?.as_object() {
+                Some(o) => o,
+                None => continue,
+            }
+        };
+        let inner = if object.is::<Wrapped>() {
+            object
+        } else {
+            match object.get(to.inside.clone(), ctx)?.as_object() {
+                Some(o) => o,
+                None => continue,
+            }
+        };
+        if let Some(mut data) = inner.downcast_mut::<Wrapped>() {
+            *data = (key.0, key.1, data.2, to.number);
+        }
+        let table = if strong { &to.strong } else { &to.weak };
+        table.borrow_mut().insert(key, kept);
+    }
+    Ok(())
+}
+
+/// A value that another host holds is held by this one, under a number of its own.
+#[allow(dead_code)]
+pub fn move_kept(ctx: &Context, from: &Glue, id: u64) -> JsResult<u64> {
+    let v = from.kept.borrow().values.get(&id).cloned();
+    keep(ctx, &v.unwrap_or_default())
 }
 
 /// Forget every script object, so that the engine can go.
@@ -111,6 +375,9 @@ pub fn clear(ctx: &Context) {
 #[allow(dead_code)]
 pub fn uninstall<H: 'static>(ctx: &mut Context) {
     clear(ctx);
+    if let Some(own) = ctx.get_data::<Rc<Glue>>().map(|g| g.number) {
+        ALL.with_borrow_mut(|all| all.retain(|n| n.glue.number != own));
+    }
     ctx.remove_data::<HostSlot<H>>();
 }
 
@@ -344,9 +611,14 @@ pub fn host_error(ctx: &mut Context, e: rt::HostError) -> JsError {
 
 #[allow(dead_code)]
 pub fn host_of<H: 'static>(ctx: &Context) -> JsResult<Rc<RefCell<H>>> {
-    ctx.get_data::<HostSlot<H>>()
-        .map(|s| s.0.clone())
-        .ok_or_else(|| type_error("no host installed"))
+    let none = || type_error("no host installed");
+    let own = ctx.get_data::<Rc<Glue>>();
+    if own.is_none_or(|g| g.realm == *ctx.realm()) {
+        let own = ctx.get_data::<HostSlot<H>>();
+        return own.map(|s| s.0.clone()).ok_or_else(none);
+    }
+    let there = near(|n| n.glue.realm == *ctx.realm()).ok_or_else(none)?;
+    there.host.downcast::<RefCell<H>>().map_err(|_| none())
 }
 
 /// Run `f` on the host. A re-entrant call finds the host borrowed and throws.
@@ -432,8 +704,8 @@ pub fn handle_of<H: ScriptHost>(
     let Some(o) = v.as_object() else {
         return Ok(None);
     };
-    if let Some((index, generation, iface)) = wrapped(ctx, &o)? {
-        let ok = derives(iface, want);
+    if let Some((index, generation, iface, whose)) = wrapped(ctx, &o)? {
+        let ok = derives(iface, want) && (!REACH.get() || whose == number(ctx)?);
         return Ok(NonZeroU32::new(generation).filter(|_| ok).map(|g| (index, g)));
     }
     if JsObject::equals(&o, &ctx.global_object()) {
@@ -506,6 +778,13 @@ pub fn wrap<H: ScriptHost, T>(
 ) -> JsResult<JsValue> {
     let (index, generation) = (h.index(), h.generation().get());
     let key = (index, generation);
+    if REACH.get()
+        && static_interface == "FramedWindow"
+        && let Some(whose) = host_of::<H>(ctx)?.borrow().stands_for(index, generation)
+        && let Some(window) = global_of(whose)
+    {
+        return Ok(window.into());
+    }
     let g = glue(ctx)?;
     if let Some(o) = g.strong.borrow().get(&key) {
         return Ok(o.clone().into());
@@ -532,7 +811,7 @@ pub fn wrap<H: ScriptHost, T>(
     if !derives(id, static_interface) {
         return Err(type_error("host named an unrelated interface"));
     }
-    let obj = JsObject::from_proto_and_data(g.protos.get(name).cloned(), (index, generation, id));
+    let obj = JsObject::from_proto_and_data(g.protos.get(name).cloned(), (index, generation, id, g.number));
     let obj = if exotic_of::<H>(id).is_some() {
         JsProxyBuilder::new(obj)
             .get(trap_get::<H>)
@@ -560,13 +839,17 @@ pub fn wrap<H: ScriptHost, T>(
 /// behind everything the global object has of its own: on an object between its
 /// prototype and what that is from (WebIDL, "named properties object").
 #[allow(dead_code)]
-fn def_global_names<H: ScriptHost>(ctx: &mut Context, proto: &JsObject) -> JsResult<()> {
+fn def_global_names<H: ScriptHost>(
+    ctx: &mut Context,
+    proto: &JsObject,
+    whose: u32,
+) -> JsResult<()> {
     let host = host_of::<H>(ctx)?;
     let Some((index, generation, name)) = host.borrow_mut().global() else {
         return Ok(());
     };
     let id = interface_index(name).ok_or_else(|| type_error("unknown interface"))?;
-    let names = JsObject::from_proto_and_data(proto.prototype(), (index, generation.get(), id));
+    let names = JsObject::from_proto_and_data(proto.prototype(), (index, generation.get(), id, whose));
     // Setting one is left to the object that was set on.
     let names = JsProxyBuilder::new(names)
         .get(trap_get::<H>)
@@ -1087,7 +1370,7 @@ fn def_mirror<H: ScriptHost>(
     mirror: Mirror,
     settable: bool,
 ) -> JsResult<()> {
-    let get = NativeFunction::from_copy_closure(move |this, _, ctx| {
+    let get = NativeFunction::from_copy_closure(move |this, _, ctx| at_home(this, ctx, |ctx| {
         let this: rt::Handle<Element> = this_handle::<H, _>(ctx, this, interface)?;
         match mirror {
             Mirror::Address => {
@@ -1100,7 +1383,7 @@ fn def_mirror<H: ScriptHost>(
                 Ok(mirror.read(v.as_deref()))
             }
         }
-    });
+    }));
     let set = settable.then(|| mirror_setter::<H>(interface, attribute, mirror));
     def_accessor(ctx, target, name, Some(get), set)
 }
@@ -1111,13 +1394,13 @@ fn mirror_setter<H: ScriptHost>(
     attribute: &'static str,
     mirror: Mirror,
 ) -> NativeFunction {
-    NativeFunction::from_copy_closure(move |this, args, ctx| {
+    NativeFunction::from_copy_closure(move |this, args, ctx| at_home(this, ctx, |ctx| {
         let this: rt::Handle<Element> = this_handle::<H, _>(ctx, this, interface)?;
         let v = mirror.write(ctx, &args.first().cloned().unwrap_or_default())?;
         with_host::<H, _>(ctx, |h| h.reflect(this, attribute, v))?;
         settle::<H>(ctx)?;
         Ok(JsValue::undefined())
-    })
+    }))
 }
 @@/EL
 @@EV
@@ -1130,12 +1413,12 @@ fn def_handler<H: ScriptHost>(
     name: &'static str,
     event: &'static str,
 ) -> JsResult<()> {
-    let get = NativeFunction::from_copy_closure(move |this, _, ctx| {
+    let get = NativeFunction::from_copy_closure(move |this, _, ctx| at_home(this, ctx, |ctx| {
         let this: rt::Handle<EventTarget> = this_handle::<H, _>(ctx, this, interface)?;
         let host = host_of::<H>(ctx)?;
         H::event_handler(ctx, &host, this, event)
-    });
-    let set = NativeFunction::from_copy_closure(move |this, args, ctx| {
+    }));
+    let set = NativeFunction::from_copy_closure(move |this, args, ctx| at_home(this, ctx, |ctx| {
         let this: rt::Handle<EventTarget> = this_handle::<H, _>(ctx, this, interface)?;
         let handler = match args.first().filter(|v| v.is_object()) {
             Some(v) => Some(keep(ctx, v)?),
@@ -1143,7 +1426,7 @@ fn def_handler<H: ScriptHost>(
         };
         with_host::<H, _>(ctx, |h| h.set_event_handler(this, event, handler))?;
         Ok(JsValue::undefined())
-    });
+    }));
     def_accessor(ctx, target, name, Some(get), Some(set))
 }
 @@/EV

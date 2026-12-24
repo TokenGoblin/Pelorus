@@ -1900,9 +1900,11 @@ that sites miss most first:
   has for the page that opened it is messages, `location`, `closed` and `close()`. One of the
   same site has no `document` for it, so what a script writes into an empty one is lost.
   `focus()` does nothing. What is posted before the page is there is lost, as elsewhere.
-- **`contentDocument` and `parent.document`.** Pages of one origin cannot reach into each
-  other. Scripts that write into an empty frame (rich text editors, some widgets) write
-  nowhere. It takes a second realm in one engine, and a page that can lend two documents.
+- **Pages of one origin in each other** (ADR 093). What one keeps in `localStorage` the other
+  has only when the window has passed it on. A script with an address that is written into a
+  page runs when it comes, and what is written after it does not wait. A range or a selection
+  has its ends in one page only. An element that another page's scripts still hold when its own
+  page is gone answers with a `TypeError`.
 - A `MessagePort` cannot be sent to a page in another process.
 - Going back does not go back in a frame, and `history.back()` there does nothing.
 - A file saved from a link in a frame is not saved. It could be when the reader pressed it.
@@ -1914,7 +1916,8 @@ that sites miss most first:
   nothing in a page that is a file. `data:` and `javascript:` addresses leave a frame empty.
 - `loading=lazy` looks at how far a frame is from the page area only when a picture is made.
 - Everything of a frame is drawn, also what is not in sight, up to 16 384 pixels high.
-- `length` of another page's window is always 0, and its frames cannot be reached.
+- `length` of the window of a page of another origin is always 0, and its frames cannot be
+  reached.
 - `frame-ancestors` and `X-Frame-Options` show our page in the frame, and `load` is told,
   so a script cannot tell which it was; neither can the reader open the page beside.
 

@@ -5734,10 +5734,6 @@ pub trait HTMLIFrameElementHost: HTMLElementHost {
     fn loading(&mut self, this: rt::Handle<HTMLIFrameElement>) -> rt::HostResult<DOMString>;
     /// Setter for `loading`.
     fn set_loading(&mut self, this: rt::Handle<HTMLIFrameElement>, value: DOMString) -> rt::HostResult<()>;
-    /// Getter for `contentDocument`.
-    fn content_document(&mut self, this: rt::Handle<HTMLIFrameElement>) -> rt::HostResult<::std::option::Option<rt::Handle<Document>>>;
-    /// Getter for `contentWindow`.
-    fn content_window(&mut self, this: rt::Handle<HTMLIFrameElement>) -> rt::HostResult<::std::option::Option<rt::Handle<FramedWindow>>>;
 }
 
 /// Interface `HTMLEmbedElement`, exposed in Window.
@@ -7007,8 +7003,6 @@ pub trait WindowHost: EventTargetHost {
     fn top(&mut self, this: rt::Handle<Window>) -> rt::HostResult<::std::option::Option<WindowOrFramedWindow>>;
     /// Getter for `parent`.
     fn parent(&mut self, this: rt::Handle<Window>) -> rt::HostResult<::std::option::Option<WindowOrFramedWindow>>;
-    /// Getter for `frameElement`.
-    fn frame_element(&mut self, this: rt::Handle<Window>) -> rt::HostResult<::std::option::Option<rt::Handle<Element>>>;
     /// Getter for `frames`.
     fn frames(&mut self, this: rt::Handle<Window>) -> rt::HostResult<rt::Handle<Window>>;
     /// Getter for `screen`. [SameObject]: return the same object each time

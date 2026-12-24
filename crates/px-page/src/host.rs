@@ -11,6 +11,7 @@ use px_script::Heartbeat;
 use px_ui::input::PrimaryModifier;
 
 use crate::ahead::Ahead;
+use crate::kin::Kin;
 use crate::run::{Asker, Entropy, Means};
 use crate::view::View;
 
@@ -36,6 +37,8 @@ pub struct Host {
     pressed: Option<Instant>,
     /// Until when there may be more to hear before the pages go on by themselves.
     listens: Option<Instant>,
+    /// Which of the pages are in which.
+    kin: Kin,
 }
 
 /// A press that a page takes longer to see to than this may have ended meanwhile.
@@ -53,7 +56,32 @@ fn draw(seed: &mut u64) -> u64 {
     z ^ (z >> 31)
 }
 
+/// Do something with a page while the others are at hand for its scripts, which may have
+/// something of theirs, and have those do what that led to.
+fn together(pages: &mut BTreeMap<PageId, View>, page: PageId, f: &mut dyn FnMut(&mut View)) {
+    if pages.len() < 2 {
+        if let Some(v) = pages.get_mut(&page) {
+            f(v);
+        }
+        return;
+    }
+    let others = |(id, _): &(&PageId, &mut View)| **id != page;
+    pages.iter_mut().filter(others).for_each(|(_, v)| v.lend());
+    if let Some(v) = pages.get_mut(&page) {
+        f(v);
+    }
+    let all = pages.iter_mut().filter(others);
+    all.for_each(|(_, v)| v.take_back());
+}
+
 impl Host {
+    fn each(&mut self, mut f: impl FnMut(&mut View)) {
+        let all: Vec<PageId> = self.pages.keys().copied().collect();
+        for page in all {
+            together(&mut self.pages, page, &mut f);
+        }
+    }
+
     /// Says whether a script of any page is running, for whoever ends one that does not
     /// stop.
     #[must_use]
@@ -88,6 +116,7 @@ impl Host {
             entropy: self.entropy,
             asker: self.asker.clone().map(|a| (page, a)),
             ahead: self.ahead.clone(),
+            kin: Rc::clone(&self.kin),
             ..Means::default()
         };
         if let Some((seed, then, at)) = &mut self.begun {
@@ -127,7 +156,22 @@ impl Host {
         if let ToPage::Open { page, opening } = message {
             self.ahead.open(page);
             let means = self.means(page);
-            let view = View::new(page, opening, primary, means);
+            let of = opening.within.as_ref().and_then(|w| w.of);
+            let made = of.and_then(|of| crate::kin::taken(&self.kin, of));
+            if let Some(of) = of {
+                // One that has none needs its scripts now that somebody may ask for them.
+                together(&mut self.pages, of.0, &mut View::has_kin);
+                crate::kin::has_come(&self.kin, page, of);
+            }
+            let mut view = View::new(page, opening, primary, means);
+            if let Some(made) = made {
+                let mut made = Some(made.scripts);
+                self.pages.values_mut().for_each(View::lend);
+                if let Some(scripts) = made.take() {
+                    view.adopt(scripts);
+                }
+                self.pages.values_mut().for_each(View::take_back);
+            }
             return match self.pages.insert(page, view) {
                 None => Ok(()),
                 Some(_) => Err(Broken),
@@ -141,9 +185,7 @@ impl Host {
             self.pressed.get_or_insert_with(Instant::now);
         }
         let mut on = |page: PageId, f: &mut dyn FnMut(&mut View)| {
-            if let Some(v) = self.pages.get_mut(&page) {
-                f(v);
-            }
+            together(&mut self.pages, page, f);
         };
         match message {
             // The first two have been seen to. The others are for whoever reads the fonts.
@@ -238,6 +280,7 @@ impl Host {
             ToPage::FindEnd { page, select } => on(page, &mut |v| v.find_end(select)),
             ToPage::Close { page } => {
                 self.pages.remove(&page);
+                crate::kin::is_gone(&self.kin, page);
                 self.ahead.close(page);
             }
             ToPage::Tick(n) => {
@@ -260,11 +303,12 @@ impl Host {
 
     /// Do what the time has come for.
     pub fn on_time(&mut self, out: &mut Vec<FromPage>) {
-        for v in self.pages.values_mut() {
+        self.each(|v| {
             v.on_time();
             v.run_scripts();
-            v.settle(false, out);
-        }
+        });
+        // What one did to another shows with it.
+        self.each(|v| v.settle(false, out));
     }
 
     /// Settle at the window's word. A page that is slow to see to a press does not go on by
@@ -274,12 +318,10 @@ impl Host {
         let pressed = self.pressed.take().filter(|_| self.apart);
         let is_long = || pressed.is_some_and(|t| t.elapsed() > LONG);
         let goes_on = !is_long();
-        for v in self.pages.values_mut() {
-            if goes_on {
-                v.run_scripts();
-            }
-            v.settle(true, out);
+        if goes_on {
+            self.each(View::run_scripts);
         }
+        self.each(|v| v.settle(true, out));
         self.listens = is_long().then(|| Instant::now() + ANSWER);
     }
 }

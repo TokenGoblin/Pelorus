@@ -114,7 +114,7 @@ pub struct View {
     pub(crate) load: Load,
     pub(crate) live: Live,
     pub(crate) scripts: Option<Scripts>,
-    means: Means,
+    pub(crate) means: Means,
     pub(crate) primary: PrimaryModifier,
     /// Files that the reader is picking for it.
     pub(crate) coming: Option<crate::files::Coming>,
@@ -253,6 +253,22 @@ impl View {
             coming: None,
             numbers: Vec::new(),
         }
+    }
+
+    /// The page that a script made in a frame of another before the window knew of it.
+    pub(crate) fn adopt(&mut self, mut scripts: Scripts) {
+        let (kept, base) = (self.live.page, self.live.res.base.take());
+        scripts.take_back(&mut self.live);
+        self.live.page = kept;
+        self.live.res.base = base.or_else(|| self.live.res.base.take());
+        crate::kin::has_scripts(&self.means.kin, self.id, scripts.host().around());
+        self.scripts = Some(scripts);
+        self.loading(Load::is_there);
+    }
+
+    /// There is a page of its origin in one of its frames, whose scripts may look at it.
+    pub(crate) fn has_kin(&mut self) {
+        self.loading(Load::has_kin);
     }
 
     // -- for tests ----------------------------------------------------------------
@@ -536,6 +552,19 @@ impl View {
         let out = scripts.with(&mut self.live, f);
         self.obey();
         Some(out)
+    }
+
+    /// The page is there for the scripts of others, until [`View::take_back`].
+    pub(crate) fn lend(&mut self) {
+        if let Some(s) = &mut self.scripts {
+            s.lend(&mut self.live);
+        }
+    }
+
+    pub(crate) fn take_back(&mut self) {
+        if let Some(s) = &mut self.scripts {
+            s.take_back(&mut self.live);
+        }
     }
 
     /// What the page put off to its next frame (`requestAnimationFrame`) is done before the
@@ -1345,6 +1374,8 @@ impl View {
     /// Paint what changed after [`Self::run_scripts`], and say what is news: at once when the window waits for it, and
     /// otherwise no oftener than a page is drawn.
     pub(crate) fn settle(&mut self, at_once: bool, out: &mut Vec<FromPage>) {
+        // What scripts of other pages had this one's do.
+        self.obey();
         let now = Instant::now();
         let wants = self.live.look.is_some() && !self.asleep && now >= self.beat && {
             let scripts = self.scripts.as_ref();

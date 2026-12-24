@@ -429,6 +429,8 @@ impl Shell {
             }
             Inside::Written(text) => self.write_in(page, frame, text.as_str()),
             Inside::Work(work) => self.work_in(page, frame, &work),
+            // It is there. This gives it a place in the window and its number.
+            Inside::Own => self.write_in(page, frame, ""),
         }
     }
 
@@ -635,10 +637,17 @@ impl Shell {
             let from = self.docs.get(d).and_then(|d| d.from.as_ref());
             from.is_some_and(|f| f.is_secure())
         });
+        // One process, and one origin that is somebody's: they may reach into each other.
+        let near = self.docs.get(&page).is_some_and(|d| {
+            let of = |s: Option<&Arc<Source>>| s.and_then(|s| s.origin());
+            let own = of(arrived.from.as_ref());
+            !arrived.failed && d.site == home && own.is_some() && own == of(d.from.as_ref())
+        });
         let Some(n) = self.nest(page, frame) else {
             return;
         };
         let name = n.said.name.clone();
+        let of = near.then(|| (page.page(), frame));
         let Some(coming) = &mut n.coming else { return };
         coming.doc = Some(id);
         let mut load = coming.load;
@@ -660,6 +669,7 @@ impl Shell {
             depth,
             safe,
             written,
+            of,
         });
         let url = arrived.final_url.clone();
         let at = url.map(|u| Target::from(Target::web(&u).loc));

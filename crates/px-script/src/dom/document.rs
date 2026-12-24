@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use px_dom::{HTML, Node, NodeData, NodeId, SVG};
+use px_dom::{By, HTML, Node, NodeData, NodeId, SVG};
 
 use super::element::{extract, is_element_name, is_name, parent_node, words};
 use super::events::Event;
@@ -72,22 +72,19 @@ impl Page {
                 .descendants(root)
                 .find(|n| arena.attribute(*n, "id") == Some(wanted));
         }
-        if let Some((version, ids)) = &self.ids
-            && *version == self.version
-        {
-            return ids.get(wanted).copied();
-        }
-        let mut ids = HashMap::new();
-        {
-            let arena = self.arena.borrow();
-            for n in arena.descendants(root) {
-                if let Some(id) = arena.attribute(n, "id") {
-                    ids.entry(id.to_owned()).or_insert(n);
-                }
+        // Asked again and again with nothing changed, it is not looked for again.
+        let known = self.ids.take().filter(|k| k.0 == self.version);
+        let (version, mut ids) = known.unwrap_or((self.version, HashMap::new()));
+        let found = match ids.get(wanted) {
+            Some(found) => *found,
+            None => {
+                let all = self.arena.borrow_mut().named(By::Id, wanted);
+                let found = all.first().copied();
+                ids.insert(wanted.to_owned(), found);
+                found
             }
-        }
-        let found = ids.get(wanted).copied();
-        self.ids = Some((self.version, ids));
+        };
+        self.ids = Some((version, ids));
         found
     }
 
@@ -163,6 +160,10 @@ impl Page {
     }
 
     fn write_text(&mut self, text: Vec<String>, end: &str) {
+        if !self.reading && self.is_written_into() {
+            self.write_into(&(text.concat() + end));
+            return;
+        }
         if !self.reading && self.written.is_empty() {
             self.ask(Ask::Rewrite);
         }
@@ -774,11 +775,16 @@ impl host::DocumentHost for Page {
     }
 
     fn open(&mut self, this: H<Document>, _: Option<String>, _: Option<String>) -> R<H<Document>> {
+        if !self.reading && self.is_written_into() {
+            self.begin_writing();
+            return Ok(this);
+        }
         self.write_text(Vec::new(), "");
         Ok(this)
     }
 
     fn close(&mut self, _: H<Document>) -> R<()> {
+        self.end_writing();
         Ok(())
     }
 

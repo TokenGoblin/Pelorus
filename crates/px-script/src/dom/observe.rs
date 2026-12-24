@@ -85,9 +85,14 @@ pub(crate) struct Observers {
 }
 
 impl Page {
+    /// Whether anybody is told of changes.
+    pub fn is_watched(&self) -> bool {
+        !self.observers.watches.is_empty()
+    }
+
     /// Something happened to a node: those who watch it are told, later.
     pub fn record(&mut self, target: NodeId, change: Change) {
-        if self.observers.watches.is_empty() {
+        if !self.is_watched() {
             return;
         }
         let up: Vec<NodeId> = {

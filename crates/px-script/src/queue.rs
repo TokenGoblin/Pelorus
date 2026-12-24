@@ -245,6 +245,11 @@ impl<M, P: Clone> LoopCore<M, P> {
         self.checkpoint_run = 0;
     }
 
+    /// Whether there are any.
+    pub fn has_microtasks(&self) -> bool {
+        !self.microtasks.is_empty()
+    }
+
     /// The next microtask of this checkpoint, FIFO. `None` when the queue is
     /// empty, when the loop is terminated, or when the budget is spent with
     /// work still queued (which terminates the loop).
