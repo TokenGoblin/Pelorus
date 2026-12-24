@@ -106,7 +106,7 @@ impl Selection {
         );
         // A page that changed under it may have other letters there.
         let sound = text.text().is_char_boundary(a) && text.text().is_char_boundary(b);
-        (a < b && sound).then_some(a..b)
+        (a < b && sound && !text.chosen(&(a..b)).is_empty()).then_some(a..b)
     }
 }
 
@@ -219,7 +219,9 @@ impl Marks<'_> {
                 }
             }
             if let Some((a, b)) = self.chosen {
-                mark(&(a..b), CHOSEN, 4);
+                for r in text.chosen(&(a..b)) {
+                    mark(&r, CHOSEN, 4);
+                }
             }
         }
     }

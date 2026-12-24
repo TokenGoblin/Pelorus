@@ -1152,6 +1152,29 @@ fn view_size(w: i32, h: i32) -> LogicalSize {
     LogicalSize::new(px(w), px(h))
 }
 
+/// Whether the text of an element can be selected: the nearest one around it that says so.
+fn can_select(
+    arena: &px_dom::Arena,
+    root: &StyleRoot,
+    of: px_dom::NodeId,
+    known: &mut HashMap<px_dom::NodeId, bool>,
+) -> bool {
+    let mut under = Vec::new();
+    let mut at = Some(of);
+    let mut can = true;
+    while let Some(n) = at {
+        let said = known.get(&n).copied();
+        if let Some(said) = said.or_else(|| StyleEngine::selects(root, n)) {
+            can = said;
+            break;
+        }
+        under.push(n);
+        at = arena.get(n).and_then(px_dom::Node::parent);
+    }
+    known.extend(under.into_iter().chain([of]).map(|n| (n, can)));
+    can
+}
+
 impl Drawn {
     fn of(laid: &Laid) -> Drawn {
         let Kept {
@@ -1213,11 +1236,14 @@ impl Drawn {
         let anchors = anchors_of(arena, root, &tops, bottom, |n| {
             above(n, "scroll-margin-top", 0) + kept_clear
         });
+        let mut text = PageText::read(arena, tree);
+        let mut known = HashMap::new();
+        text.keep_apart(tree, &mut |n| !can_select(arena, root, n, &mut known));
         Drawn {
             stops: stops_of(arena, &laid.can_stop, &scene),
             anchors,
             links: links_of(arena),
-            text: PageText::read(arena, tree),
+            text,
             scene,
         }
     }
@@ -1561,6 +1587,14 @@ impl Laid {
             let room = [(view.1 / 5).clamp(12, 120); 4];
             self.reveal_rect(rect, space, (room, [Stand::Nearest; 2]), at, view);
         }
+    }
+
+    /// Whether a press at a point may begin to select text.
+    pub(crate) fn can_select_at(&self, p: (i32, i32), at: &Positions, view: (i32, i32)) -> bool {
+        let Some(node) = self.node_at(p, at, view) else {
+            return true;
+        };
+        can_select(&self.kept.arena, &self.kept.root, node, &mut HashMap::new())
     }
 
     /// The byte of the page's text that a point is nearest to, in the smallest box around

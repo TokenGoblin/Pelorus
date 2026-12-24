@@ -229,6 +229,7 @@ pub const SAVE_PICTURE: &str = "Save picture";
 pub const CUT: &str = "Cut";
 pub const COPY: &str = "Copy";
 pub const PASTE: &str = "Paste";
+pub const PASTE_AND_GO: &str = "Paste and go";
 pub const SELECT_ALL: &str = "Select all";
 
 /// Accessible names and tooltips of the controls.

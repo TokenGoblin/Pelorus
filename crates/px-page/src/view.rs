@@ -1105,6 +1105,11 @@ impl View {
 
     /// A press on the page, beside its controls.
     fn begin_selecting(&mut self, point: P, extend: bool) {
+        let view = self.view();
+        let laid = self.live.laid.as_ref();
+        if !laid.is_none_or(|l| l.can_select_at(point, &self.live.scroll, view)) {
+            return;
+        }
         let now = Instant::now();
         let near = |a: P| (a.0 - point.0).abs() <= NEAR && (a.1 - point.1).abs() <= NEAR;
         let times = match self.last_press {

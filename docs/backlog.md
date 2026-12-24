@@ -1784,15 +1784,14 @@ translate-only `transform`, `z-index` on flex/grid items. Still open:
 
 ## Reading a page (px-layout `prose`, px-shell `marks` and `shell/reading`)
 
-- `user-select` is not honoured: everything that is text can be selected, the words on
-  buttons too. What `::marker` and `list-style` draw cannot.
+- `user-select: all` selects as `text` does, and `contain` as well. What `::marker` and
+  `list-style` draw cannot be selected.
 - Text in form fields is not found by the find bar, and an image's `alt` is not copied.
 - Only plain text is copied. The primary selection of X11 (select, then press the middle
   button) is not set or pasted.
 - Shift with the arrow keys does not extend a selection, and there is no caret browsing.
 - Selected text cannot be dragged elsewhere, nor a link or a picture.
-- The menu on the second button (ADR 086) is not there for the address field and other
-  fields of the window, and no key opens it. A picture that is a background is not offered,
+- No key opens the menu of the second button (ADR 086). A picture that is a background is not offered,
   nor is a file that a page holds itself (`data:`, `blob:`).
 - The size chosen for a site is forgotten with the window, and the gap for a menu's arrow
   and the scrollbars stay as they are at every size.

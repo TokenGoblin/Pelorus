@@ -480,3 +480,31 @@ fn a_page_may_see_to_the_press_itself_but_not_with_shift() {
     p.take(1);
     assert_eq!(p.s.tab_titles().len(), 2);
 }
+
+#[test]
+fn what_a_page_does_not_let_be_selected_is_left_out_and_begins_nothing() {
+    let mut p = open(
+        "apart",
+        "<style>.no { user-select: none } .yes { user-select: text }</style>\
+         <p>one <b class=no>two</b> four</p>\
+         <p class=no>five <b>six</b> <i class=yes>seven</i></p><p>eight</p>",
+    );
+    p.key(Key::Char('a'), true, false);
+    assert_eq!(p.chosen(), "one  four\n\nseven\n\neight");
+    p.key(Key::Char('c'), true, false);
+    assert_eq!(p.w.clipboard, p.chosen());
+    // A drag that begins there leaves what is selected as it is.
+    p.drag((55, 10), (130, 10));
+    assert_eq!(p.chosen(), "one  four\n\nseven\n\neight");
+    p.drag((5, 50), (45, 50));
+    assert_eq!(p.chosen(), "one  four\n\nseven\n\neight");
+    // One that goes over it takes what is on either side.
+    p.drag((5, 10), (91, 10));
+    assert_eq!(p.chosen(), "one  f");
+    p.drag((101, 50), (300, 90));
+    assert_eq!(p.chosen(), "even\n\neight");
+    // It is found all the same.
+    p.key(Key::Char('f'), true, false);
+    p.write("six");
+    assert_eq!(p.found(), (1, 1));
+}
