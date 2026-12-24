@@ -44,6 +44,7 @@ mod geom;
 mod lend;
 mod marker;
 mod over;
+mod own;
 mod paint;
 mod path;
 mod raster;

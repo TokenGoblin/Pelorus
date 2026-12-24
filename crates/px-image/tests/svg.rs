@@ -738,3 +738,65 @@ fn a_line_has_an_arrow_at_its_end() {
     let around = "<rect width='4' height='4' marker-end='url(#a)' stroke='none'/>";
     assert_eq!(row(&of(user, around), 5), "");
 }
+
+#[test]
+fn a_rule_says_where_a_shape_is_and_how_it_is_moved() {
+    let all = [
+        // Rules go before attributes.
+        (
+            "<rect style='x:2px;width:6px;height:50%' x='9'/>",
+            "..######",
+        ),
+        ("<circle style='r:3px;cx:10%;cy:5px' r='9'/>", ".######"),
+        (
+            "<path style='d: path(\"M3 0h4v20h-4\")' d='M0 0h1'/>",
+            "...####",
+        ),
+        // Parts of a move are of the picture, and around its corner.
+        (
+            "<rect width='4' height='4' style='transform:translate(10%, 25%)'/>",
+            "....####",
+        ),
+        (
+            "<rect width='4' height='4' style='transform:translate3d(100%,0,0);\
+             transform-box:fill-box' y='4'/>",
+            "....####",
+        ),
+        (
+            "<rect x='2' width='8' height='20' style='transform:scale(.5);\
+             transform-box:fill-box;transform-origin:right center'/>",
+            "......####",
+        ),
+        (
+            "<rect x='4' width='2' height='8' style='transform:rotate(-.25turn);\
+             transform-origin:4px 5px'/>",
+            "",
+        ),
+        (
+            "<rect x='4' y='2' width='2' height='6' style='transform:rotate(90deg);\
+             transform-origin:4px 5px'/>",
+            ".######",
+        ),
+        // An attribute counts where no rule says how, around the corner that one says.
+        (
+            "<rect width='4' height='9' transform='translate(9)' style='transform:scale(2)'/>",
+            "########",
+        ),
+        (
+            "<rect width='4' height='9' transform='translate(9)' style='transform:none'/>",
+            ".........####",
+        ),
+        (
+            "<rect width='4' height='9' transform='scale(2)' style='transform-origin:2px 0'/>",
+            "######",
+        ),
+        // What isn't understood changes nothing.
+        (
+            "<rect width='4' height='9' style='transform:fly(3px);x:auto;d:none' x='1'/>",
+            ".####",
+        ),
+    ];
+    for (svg, want) in all {
+        assert_eq!(row(svg, 5), want, "{svg}");
+    }
+}

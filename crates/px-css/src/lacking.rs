@@ -64,7 +64,7 @@ const PAPER: [Lacking; 6] = [
 /// The widths of a line.
 const WIDTH: &str = "<length>|thin|medium|thick";
 
-const ALL: [Lacking; 40] = [
+const ALL: [Lacking; 41] = [
     any(WRAP, true, "auto"),
     any(INSIDE, false, "auto"),
     any("break-before", false, "auto"),
@@ -113,6 +113,7 @@ const ALL: [Lacking; 40] = [
     any("stop-color", false, "black"),
     any("stop-opacity", false, "1"),
     any("vector-effect", false, "none"),
+    any("transform-box", false, "view-box"),
     any("marker-start", true, "none"),
     any("marker-mid", true, "none"),
     any("marker-end", true, "none"),
@@ -518,7 +519,7 @@ fn only_in(selectors: &str, states: &[String]) -> String {
 
 /// Names of pseudo-classes and pseudo-elements that other browsers have or had, and what
 /// they are called here.
-const NAMES: [(&str, &str); 11] = [
+const NAMES: [(&str, &str); 16] = [
     (":-webkit-any-link", ":any-link"),
     (":-webkit-autofill", ":autofill"),
     (":-webkit-any", ":is"),
@@ -532,6 +533,11 @@ const NAMES: [(&str, &str); 11] = [
     ("::-webkit-file-upload-button", "::file-selector-button"),
     ("::-webkit-slider-thumb", "::slider-thumb"),
     ("::-webkit-slider-runnable-track", "::slider-track"),
+    ("::-webkit-progress-bar", "::slider-track"),
+    ("::-webkit-progress-value", "::slider-fill"),
+    ("::-moz-progress-bar", "::slider-fill"),
+    ("::-webkit-meter-bar", "::slider-track"),
+    ("::-webkit-meter-optimum-value", "::slider-fill"),
     (":host-context", ":not(*):is"),
 ];
 

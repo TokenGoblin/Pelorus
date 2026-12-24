@@ -173,6 +173,8 @@ fn selectors_of_other_browsers_take_no_rule_with_them() {
         "input::-webkit-input-placeholder{color:red}",
         "input::-webkit-slider-thumb:hover{color:red}",
         "input::-webkit-slider-runnable-track{color:red}",
+        "progress::-webkit-progress-bar{color:red}",
+        "progress::-moz-progress-bar{color:red}",
         ":-webkit-any(a,b){color:red}",
         "input:in-range,p:dir(rtl) b{color:red}",
         ".x\\:first-line{color:red}",

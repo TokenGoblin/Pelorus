@@ -171,3 +171,18 @@ fn controls_belong_to_the_form_and_the_label_of_their_own_tree() {
         .collect();
     assert_eq!(stops, ["in", "b", "no", "yes", "r2", "r1"]);
 }
+
+#[test]
+fn a_control_that_nothing_shows_is_one_in_a_shadow_tree_too() {
+    let mut a = px_dom::parse("<div id=o></div>").arena;
+    hang(&mut a, "o", "<div id=h><input id=in value=v></div>");
+    let input = find(&a, "in");
+    let value = |a: &Arena| {
+        let forms = px_dom::form::Forms::read(a, &[]);
+        forms.get(input).map(|c| c.value.clone())
+    };
+    assert_eq!(value(&a).as_deref(), Some("v"));
+    // Its host has a tree of its own now, and no place in it for the field yet.
+    hang(&mut a, "h", "<p>soon</p>");
+    assert_eq!(value(&a).as_deref(), Some("v"));
+}

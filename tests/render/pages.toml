@@ -467,6 +467,10 @@ id = "svg-markers"
 source = "tests/render/pages/svg-markers.html"
 
 [[page]]
+id = "svg-by-rules"
+source = "tests/render/pages/svg-by-rules.html"
+
+[[page]]
 id = "svg-text"
 source = "tests/render/pages/svg-text.html"
 

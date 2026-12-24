@@ -6,6 +6,7 @@ use super::css::{Rule, parse_decls};
 use super::doc::{Doc, El};
 use super::fixed::Q;
 use super::marker::Markers;
+use super::own::Own;
 use super::stroke::{Cap, Join};
 use super::text::{Anchor, Baseline};
 use super::values::{Color, Len, number_list, parse_color, parse_fraction, parse_length};
@@ -61,6 +62,8 @@ pub struct Style {
     pub mask: Option<String>,
     pub stop_color: Color,
     pub stop_opacity: Q,
+    /// Its shape and place, as far as a rule says.
+    pub own: Own,
 }
 
 impl Style {
@@ -104,6 +107,7 @@ impl Style {
             mask: None,
             stop_color: Color::Rgba([0, 0, 0, 255]),
             stop_opacity: Q::ONE,
+            own: Own::default(),
         }
     }
 
@@ -116,6 +120,7 @@ impl Style {
             mask: None,
             stop_color: Color::Rgba([0, 0, 0, 255]),
             stop_opacity: Q::ONE,
+            own: Own::default(),
             around: self.font_size,
             same_width: false,
             ..self.clone()
@@ -450,7 +455,7 @@ pub fn apply(s: &mut Style, name: &str, value: &str) {
                 s.stop_color = c;
             }
         }
-        _ => {}
+        _ => s.own.say(name, v),
     }
 }
 

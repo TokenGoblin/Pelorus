@@ -12,10 +12,10 @@ use super::path::flatten;
 use super::raster::Edges;
 use super::render::{
     Aim, Box4, Env, MAX_EDGES, MAX_LAYER_DEPTH, MAX_SHAPE_POINTS, Renderer, Src, bbox, geometry,
-    is_shape, len_attr, opt_len, view_box, viewport_transform,
+    is_shape, view_box, viewport_transform,
 };
 use super::style::{self, Clip, Style};
-use super::values::{parse_fraction, parse_transform};
+use super::values::{parse_fraction, parse_length, parse_transform};
 use crate::{DecodeError, Format, Limits};
 use std::rc::Rc;
 
@@ -133,7 +133,7 @@ fn region(el: &El, in_box: bool, bb: Option<Box4>, env: &Env, usual: [i64; 4]) -
     let get = |name: &str, usual: i64, basis: Q| {
         match el.attr(name) {
             Some(v) if in_box => parse_fraction(v).map(|f| f * basis),
-            Some(_) => opt_len(el, name, basis),
+            Some(v) => parse_length(v).map(|l| l.resolve(basis)),
             None => None,
         }
         .unwrap_or(basis.scale(usual, 100))
@@ -172,7 +172,7 @@ impl<'a> Renderer<'a> {
     /// The box around what an element draws, without its lines, in its own space.
     pub fn extent(&mut self, id: u32, el: &El, env: &Env) -> Result<Option<Box4>, DecodeError> {
         if is_shape(&el.name) {
-            let segs = geometry(&el.name, el, env.vp);
+            let segs = geometry(&el.name, el, env);
             return Ok(bbox(&flatten(
                 &segs,
                 env.ctm.max_scale(),
@@ -432,10 +432,10 @@ impl<'a> Renderer<'a> {
             return Ok(());
         };
         let (iw, ih) = (Q::int(pixels.w as i64), Q::int(ph as i64));
-        let (x, y) = (len_attr(el, "x", env.vp.0), len_attr(el, "y", env.vp.1));
+        let (x, y) = (env.len(el, "x", env.vp.0), env.len(el, "y", env.vp.1));
         let (w, h) = match (
-            opt_len(el, "width", env.vp.0),
-            opt_len(el, "height", env.vp.1),
+            env.length(el, "width", env.vp.0),
+            env.length(el, "height", env.vp.1),
         ) {
             (Some(w), Some(h)) => (w, h),
             (Some(w), None) => (w, w * ih / iw),
@@ -535,7 +535,7 @@ impl<'a> Renderer<'a> {
         env: &Env,
     ) -> Result<Option<Vec<u8>>, DecodeError> {
         let scale = env.ctm.max_scale();
-        let of = flatten(&geometry(&el.name, el, env.vp), scale, MAX_SHAPE_POINTS)?;
+        let of = flatten(&geometry(&el.name, el, env), scale, MAX_SHAPE_POINTS)?;
         let Some((x, y, w, h)) = bbox(&of) else {
             return Ok(None);
         };

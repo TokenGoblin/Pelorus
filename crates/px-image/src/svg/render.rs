@@ -92,31 +92,31 @@ pub fn is_shape(kind: &str) -> bool {
     )
 }
 
-pub fn len_attr(el: &El, name: &str, basis: Q) -> Q {
-    el.attr(name)
-        .and_then(parse_length)
-        .map_or(Q::ZERO, |l| l.resolve(basis))
-}
+impl Env {
+    /// A length of `el`, whose style this is.
+    pub fn length(&self, el: &El, name: &str, basis: Q) -> Option<Q> {
+        self.style.own.length(el, name, basis)
+    }
 
-pub fn opt_len(el: &El, name: &str, basis: Q) -> Option<Q> {
-    el.attr(name)
-        .and_then(parse_length)
-        .map(|l| l.resolve(basis))
+    /// The same, none if nothing says it.
+    pub fn len(&self, el: &El, name: &str, basis: Q) -> Q {
+        self.length(el, name, basis).unwrap_or(Q::ZERO)
+    }
 }
 
 pub fn diag(vp: Vp) -> Q {
     Q::hypot(vp.0, vp.1) * FRAC_1_SQRT_2
 }
 
-pub fn geometry(kind: &str, el: &El, vp: Vp) -> Vec<Seg> {
-    let (bx, by, br) = (vp.0, vp.1, diag(vp));
+pub fn geometry(kind: &str, el: &El, env: &Env) -> Vec<Seg> {
+    let (bx, by, br) = (env.vp.0, env.vp.1, diag(env.vp));
     match kind {
         "rect" => {
-            let (w, h) = (len_attr(el, "width", bx), len_attr(el, "height", by));
+            let (w, h) = (env.len(el, "width", bx), env.len(el, "height", by));
             if w.0 <= 0 || h.0 <= 0 {
                 return Vec::new();
             }
-            let (rx, ry) = match (opt_len(el, "rx", bx), opt_len(el, "ry", by)) {
+            let (rx, ry) = match (env.length(el, "rx", bx), env.length(el, "ry", by)) {
                 (Some(a), Some(b)) => (a, b),
                 (Some(a), None) => (a, a),
                 (None, Some(b)) => (b, b),
@@ -124,17 +124,17 @@ pub fn geometry(kind: &str, el: &El, vp: Vp) -> Vec<Seg> {
             };
             let rx = if rx > w.half() { w.half() } else { rx };
             let ry = if ry > h.half() { h.half() } else { ry };
-            rect_segs(len_attr(el, "x", bx), len_attr(el, "y", by), w, h, rx, ry)
+            rect_segs(env.len(el, "x", bx), env.len(el, "y", by), w, h, rx, ry)
         }
         "circle" => {
-            let r = len_attr(el, "r", br);
+            let r = env.len(el, "r", br);
             if r.0 <= 0 {
                 return Vec::new();
             }
-            ellipse_segs(len_attr(el, "cx", bx), len_attr(el, "cy", by), r, r)
+            ellipse_segs(env.len(el, "cx", bx), env.len(el, "cy", by), r, r)
         }
         "ellipse" => {
-            let (rx, ry) = match (opt_len(el, "rx", bx), opt_len(el, "ry", by)) {
+            let (rx, ry) = match (env.length(el, "rx", bx), env.length(el, "ry", by)) {
                 (Some(a), Some(b)) => (a, b),
                 (Some(a), None) => (a, a),
                 (None, Some(b)) => (b, b),
@@ -143,11 +143,11 @@ pub fn geometry(kind: &str, el: &El, vp: Vp) -> Vec<Seg> {
             if rx.0 <= 0 || ry.0 <= 0 {
                 return Vec::new();
             }
-            ellipse_segs(len_attr(el, "cx", bx), len_attr(el, "cy", by), rx, ry)
+            ellipse_segs(env.len(el, "cx", bx), env.len(el, "cy", by), rx, ry)
         }
         "line" => vec![
-            Seg::M(p(len_attr(el, "x1", bx), len_attr(el, "y1", by))),
-            Seg::L(p(len_attr(el, "x2", bx), len_attr(el, "y2", by))),
+            Seg::M(p(env.len(el, "x1", bx), env.len(el, "y1", by))),
+            Seg::L(p(env.len(el, "x2", bx), env.len(el, "y2", by))),
         ],
         "polyline" | "polygon" => {
             let nums = number_list(el.attr("points").unwrap_or(""));
@@ -168,7 +168,7 @@ pub fn geometry(kind: &str, el: &El, vp: Vp) -> Vec<Seg> {
             }
             segs
         }
-        "path" => parse_path(el.attr("d").unwrap_or("")),
+        "path" => parse_path(env.style.own.path.as_deref().or(el.attr("d")).unwrap_or("")),
         _ => Vec::new(),
     }
 }
@@ -334,16 +334,20 @@ impl<'a> Renderer<'a> {
         if !style.display {
             return Ok(());
         }
-        let mut ctm = env.ctm;
-        if let Some(m) = el.attr("transform").and_then(parse_transform) {
-            ctm = ctm.mul(&m);
-        }
-        let inner = Env {
-            ctm,
+        let mut inner = Env {
+            ctm: env.ctm,
             vp: env.vp,
             style: style.clone(),
             use_depth: env.use_depth,
         };
+        let of = if style.own.needs_shape() {
+            self.extent(id, el, &inner)?
+        } else {
+            Some((Q::ZERO, Q::ZERO, env.vp.0, env.vp.1))
+        };
+        if let Some(m) = of.and_then(|of| style.own.place(el, of)) {
+            inner.ctm = env.ctm.mul(&m);
+        }
         let layered = (style.opacity < Q::ONE || style.clip_path.is_some() || style.mask.is_some())
             && self.layers < MAX_LAYER_DEPTH
             && matches!(self.aim, Aim::Draw);
@@ -373,9 +377,9 @@ impl<'a> Renderer<'a> {
         let kind = el.name.as_str();
         match kind {
             "svg" => {
-                let (x, y) = (len_attr(el, "x", env.vp.0), len_attr(el, "y", env.vp.1));
-                let w = opt_len(el, "width", env.vp.0).unwrap_or(env.vp.0);
-                let h = opt_len(el, "height", env.vp.1).unwrap_or(env.vp.1);
+                let (x, y) = (env.len(el, "x", env.vp.0), env.len(el, "y", env.vp.1));
+                let w = env.length(el, "width", env.vp.0).unwrap_or(env.vp.0);
+                let h = env.length(el, "height", env.vp.1).unwrap_or(env.vp.1);
                 let mut inner = env.clone();
                 let mut m = Mat::translate(x, y);
                 if let Some(vb) = view_box(el) {
@@ -396,7 +400,7 @@ impl<'a> Renderer<'a> {
             "text" => self.text(id, env, layer),
             "image" => self.picture(id, el, env, layer),
             k if is_shape(k) => {
-                let segs = geometry(k, el, env.vp);
+                let segs = geometry(k, el, env);
                 self.shape(&segs, env, layer)?;
                 if super::marker::has_corners(k) && matches!(self.aim, Aim::Draw) {
                     self.markers(&segs, env, layer)?;
@@ -436,13 +440,13 @@ impl<'a> Renderer<'a> {
         let Some(tel) = doc.get(target) else {
             return Ok(());
         };
-        let (x, y) = (len_attr(el, "x", env.vp.0), len_attr(el, "y", env.vp.1));
+        let (x, y) = (env.len(el, "x", env.vp.0), env.len(el, "y", env.vp.1));
         let mut inner = env.clone();
         inner.ctm = env.ctm.mul(&Mat::translate(x, y));
         inner.use_depth += 1;
         if matches!(tel.name.as_str(), "symbol" | "svg") {
-            let w = opt_len(el, "width", env.vp.0).unwrap_or(env.vp.0);
-            let h = opt_len(el, "height", env.vp.1).unwrap_or(env.vp.1);
+            let w = env.length(el, "width", env.vp.0).unwrap_or(env.vp.0);
+            let h = env.length(el, "height", env.vp.1).unwrap_or(env.vp.1);
             inner.vp = (w, h);
             if let Some(vb) = view_box(tel) {
                 inner.ctm = inner.ctm.mul(&viewport_transform(

@@ -634,7 +634,7 @@ impl FlexState {
         relay: &mut Relay,
     ) -> Option<Vec<Content>> {
         let style = computed_style(dom, node)?;
-        if !is_flex_container(&style) {
+        if !is_flex_container(&style) || crate::replaced::is_replaced(node) {
             return None;
         }
         let mut cont = Cont::read(node, &style, content_inline, basis, stated);
