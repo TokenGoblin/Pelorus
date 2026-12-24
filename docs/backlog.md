@@ -1760,8 +1760,6 @@ translate-only `transform`, `z-index` on flex/grid items. Still open:
   still.
 - `<legend>` is a line inside its box and not in the border.
 - A form is sent in UTF-8 whatever the page's encoding and `accept-charset` say.
-- A link is opened in a new tab only when it says so itself (`target`): there is no key or
-  button for it yet.
 - `:hover` and `:active` lay the whole page out again when a rule may ask about what the
   pointer came to or left (`StyleEngine::minds`), however little changes. The pointer on a
   label is not on its control, and what is pressed with a key is not `:active`. `:target`
@@ -1793,7 +1791,9 @@ translate-only `transform`, `z-index` on flex/grid items. Still open:
   button) is not set or pasted.
 - Shift with the arrow keys does not extend a selection, and there is no caret browsing.
 - Selected text cannot be dragged elsewhere, nor a link or a picture.
-- There is no menu on the secondary button.
+- The menu on the second button (ADR 086) is not there for the address field and other
+  fields of the window, and no key opens it. A picture that is a background is not offered,
+  nor is a file that a page holds itself (`data:`, `blob:`).
 - The size chosen for a site is forgotten with the window, and the gap for a menu's arrow
   and the scrollbars stay as they are at every size.
 - Finding does not see through accents (`e` does not find `é`), and what is in a box that
@@ -1848,7 +1848,7 @@ What an address answers with is saved when the engine cannot show it or its site
 - The list is of this window and is forgotten with it. One that is cut off cannot be
   taken up again (`Range`). Closing the window gives up on what is still arriving, without
   asking.
-- There is no "save as" for a link, a picture or the page. A file that a page makes is held
+- What is saved from the menu gets no name of the reader's, and a page cannot be saved. A file that a page makes is held
   whole until it is written, 60 MiB at most (ADR 081).
 - A body with a `Content-Encoding` is held whole to be decoded, so one over 32 MiB is
   refused; `px-compress` has no streaming form.
@@ -1947,8 +1947,8 @@ that sites miss most first:
 
 ## Turned boxes (px-layout `turn`, px-paint `turned`)
 
-- Everything is flat: `perspective` does nothing, `preserve-3d` neither, and a box that shows
-  its back (`backface-visibility: hidden`) is drawn mirrored and not left out.
+- Everything is flat: `perspective` does nothing, and `preserve-3d` only says whose back is
+  seen, not what is before what.
 - A control in a turned box is drawn there and pressed where it was. A frame in one is put
   where its box goes and is not turned itself. So is the bar of a box that scrolls.
 - What a turned box covers past the page's end cannot be scrolled to.

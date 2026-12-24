@@ -40,6 +40,24 @@ pub enum Command {
     Trackers,
     /// Cover the whole screen, or no longer.
     FullScreen,
+    /// Something with what the reader pressed in the page.
+    Here(Here),
+}
+
+/// What the menu in a page does with what is there.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Here {
+    /// Open the link in a tab behind this one.
+    OpenLink,
+    CopyLink,
+    SaveLink,
+    OpenPicture,
+    CopyPicture,
+    SavePicture,
+    Cut,
+    Copy,
+    Paste,
+    SelectAll,
 }
 
 /// The command for `ev`, if it is a chrome shortcut. `primary` is the
@@ -109,6 +127,10 @@ pub fn keys_of(command: Command, primary: PrimaryModifier) -> String {
         Command::Bookmarks => "Shift+O",
         Command::History => "H",
         Command::Settings => ",",
+        Command::Here(Here::Cut) => "X",
+        Command::Here(Here::Copy) => "C",
+        Command::Here(Here::Paste) => "V",
+        Command::Here(Here::SelectAll) => "A",
         Command::FullScreen => return "F11".to_string(),
         _ => return String::new(),
     };

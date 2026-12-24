@@ -552,6 +552,10 @@ impl Outside for Around {
         })
     }
 
+    fn picture_address(&mut self, node: NodeId) -> Option<String> {
+        self.page(None, |p| p.picture_address(node))
+    }
+
     fn held(&mut self, node: NodeId, what: Holds) -> Option<Held> {
         self.page(None, |p| p.held(node, what))
     }

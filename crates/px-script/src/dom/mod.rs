@@ -487,6 +487,8 @@ pub trait Outside: Easel {
     fn media(&mut self, query: &str) -> bool;
     /// A picture's own size, once it is there; no size at all when it will not come.
     fn picture(&mut self, node: NodeId) -> Option<(u32, u32)>;
+    /// Where that picture is from: which of those that the element offers was taken.
+    fn picture_address(&mut self, node: NodeId) -> Option<String>;
     /// What a control holds. `None` when it is no control.
     fn held(&mut self, node: NodeId, what: Holds) -> Option<Held>;
     fn hold(&mut self, node: NodeId, held: Held);

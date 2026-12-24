@@ -17,7 +17,7 @@ use px_ipc::page::{
 use px_net::browse::{Post, Source};
 use px_net::transport::Cancel;
 use px_paint::raster::Canvas;
-use px_ui::geom::Rect;
+use px_ui::geom::{Point, Rect};
 use px_ui::input::{CursorShape, ResizeEdge};
 use px_ui::platform::PlatformWindow;
 use px_ui::tabs::TabId;
@@ -67,6 +67,10 @@ pub(super) struct Grants {
     pub choose: bool,
     /// Have a file that it made saved.
     pub save: bool,
+    /// What it follows goes in a tab of its own, and whether that comes to the front.
+    pub beside: Option<bool>,
+    /// Have a menu at this point of the window.
+    pub menu: Option<Point>,
 }
 
 impl Grants {
@@ -738,7 +742,15 @@ impl Shell {
                 href, into, save, ..
             } => {
                 if std::mem::take(&mut d.grants.go) && is_attended {
-                    self.follow(id, into, href.as_str(), save);
+                    let beside = d.grants.beside.take();
+                    self.follow(id, into, href.as_str(), save, beside);
+                }
+            }
+            FromPage::Menu { what, .. } => {
+                if let Some(at) = d.grants.menu.take()
+                    && is_attended
+                {
+                    self.open_here(id, *what, at);
                 }
             }
             FromPage::Save {
@@ -834,16 +846,41 @@ impl Shell {
         }
     }
 
-    fn follow(&mut self, page: DocId, into: Whom, href: &str, save: Option<ShortText>) {
+    pub(super) fn follow(
+        &mut self,
+        page: DocId,
+        into: Whom,
+        href: &str,
+        save: Option<ShortText>,
+        beside: Option<bool>,
+    ) {
         if let Some(at) = self.link_target(page, href) {
             // For saving no other window is needed.
-            let into = if save.is_some() { Whom::Own } else { into };
+            let into = match (&save, beside) {
+                (Some(_), _) => Whom::Own,
+                (None, Some(_)) => Whom::Beside,
+                (None, None) => into,
+            };
             let trip = Trip {
                 save: save.map(ShortText::into_string),
+                behind: beside == Some(false),
                 ..Trip::from_page(at, page)
             };
             self.send(into, trip);
             self.point(Cursor::Default);
+        }
+    }
+
+    /// Save what is at an address, wherever that is, because the reader said so.
+    pub(super) fn save_by_reader(&mut self, page: DocId, address: &str) {
+        if let Some(at) = self.link_target(page, address) {
+            let trip = Trip {
+                save: Some(String::new()),
+                saves: true,
+                ..Trip::from_page(at, page)
+            };
+            // By the page at the top: a frame has nothing to do with it.
+            self.leave(self.root_of(page), trip);
         }
     }
 

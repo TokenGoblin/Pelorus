@@ -387,6 +387,8 @@ pub struct Ask {
     pub acted: bool,
     /// The link is for saving what is there, under this name if it is not empty.
     pub named: Option<String>,
+    /// The reader has said that it is to be saved, from wherever it is.
+    pub saves: bool,
     /// The frame it is for, if it is for one.
     pub frame: Option<Frame>,
     /// Who may take the answer to save it. One that is taken comes back with no body and
@@ -711,6 +713,7 @@ impl Loader<'_> {
             Some(_) => {
                 (ctx.form, ctx.acted) = (ask.form, ask.acted);
                 ctx.named.clone_from(&ask.named);
+                ctx.saves = ask.saves;
             }
             None => {
                 ctx.by_user = true;

@@ -99,6 +99,28 @@ const ALL: [Lacking; 34] = [
     any("vector-effect", false, "none"),
 ];
 
+/// Properties that stylo parses for its other half and that nothing here does. Under a name
+/// that nobody knows, so that neither a sheet nor a script that asks is told that they are
+/// there (ADR 055): a page then does without, or has a way of its own.
+const NOT_DONE: [&str; 13] = [
+    "animation-timeline",
+    "animation-range-start",
+    "animation-range-end",
+    "font-size-adjust",
+    "math-depth",
+    "math-style",
+    "offset-path",
+    "position-area",
+    "position-try-fallbacks",
+    "text-decoration-inset",
+    "text-orientation",
+    "view-transition-class",
+    "view-transition-name",
+];
+
+/// Before the name of one of them.
+const NOBODYS: &str = "-\u{F8FF}-";
+
 /// One whose value is only read here.
 const fn any(name: &'static str, inherits: bool, initial: &'static str) -> Lacking {
     Lacking {
@@ -259,6 +281,11 @@ pub(crate) fn name_of(name: &str) -> Cow<'_, str> {
     }
 }
 
+/// Whether nothing here does what a property says.
+pub(crate) fn is_not_done(name: &str) -> bool {
+    NOT_DONE.iter().any(|n| n.eq_ignore_ascii_case(name))
+}
+
 /// The names of all.
 pub(crate) fn names() -> impl Iterator<Item = &'static str> {
     ALL.iter().map(|p| p.name)
@@ -290,8 +317,8 @@ pub(crate) fn written(mut text: String) -> String {
         text.replace_range(at..end, &format!("subgrid{names}"));
     }
     let text = crate::media::written(text);
-    if text.contains(MARK) {
-        text.replace(MARK, "")
+    if text.contains(MARK) || text.contains(NOBODYS) {
+        text.replace(MARK, "").replace(NOBODYS, "")
     } else {
         text
     }
@@ -730,6 +757,8 @@ pub(crate) fn readable(css: &str) -> Cow<'_, str> {
             if ALL.iter().any(|p| p.name.eq_ignore_ascii_case(name)) {
                 let name = format!("{MARK}{}", name.to_ascii_lowercase());
                 to.put(at, end, &name);
+            } else if is_not_done(name) {
+                to.put(at, at, NOBODYS);
             } else if let Some(now) = OLD_NAMES.iter().find(|o| o.0.eq_ignore_ascii_case(name)) {
                 to.put(at, end, &name_of(now.1));
             } else if let Some((now, until)) = value_at(css, name, colon + 1) {

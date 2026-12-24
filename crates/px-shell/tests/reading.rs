@@ -367,3 +367,116 @@ fn a_press_in_a_field_is_about_the_field() {
     p.key(Key::Char('c'), true, false);
     assert_eq!(p.w.clipboard, "held");
 }
+
+impl Window {
+    fn press(&mut self, x: i32, y: i32, button: Button, mods: Modifiers) {
+        let v = self.s.view();
+        for kind in [
+            PointerKind::Move,
+            PointerKind::Down(button),
+            PointerKind::Up(button),
+        ] {
+            let mut p = PointerEvent::new(v.x + x, v.y + y, kind);
+            p.mods = mods;
+            self.s.handle(&mut self.w, Event::Pointer(p));
+        }
+        self.s.frame().unwrap();
+    }
+
+    /// Take the `n`th thing from the menu that is open.
+    fn take(&mut self, n: usize) {
+        for _ in 0..n {
+            self.key(Key::Down, false, false);
+        }
+        self.key(Key::Enter, false, false);
+    }
+}
+
+const PLAIN: Modifiers = Modifiers::NONE;
+
+#[test]
+fn links_open_in_tabs_behind_this_one_in_the_order_they_are_pressed() {
+    for name in ["first", "second", "third"] {
+        open(name, "");
+    }
+    let body = "<p><a href=first.html>aaaa</a> <a href=second.html target=_blank>bbbb</a> \
+                <a href=third.html>cccc</a> <a href='javascript:void 0'>dddd</a></p>";
+    let mut p = open("list", body);
+    let ctrl = Modifiers::only(px_ui::input::PrimaryModifier::Ctrl);
+    p.press(15, 10, Button::Middle, PLAIN);
+    p.press(65, 10, Button::Primary, ctrl);
+    p.press(115, 10, Button::Middle, PLAIN);
+    // One that goes nowhere, and what is no link.
+    p.press(165, 10, Button::Middle, PLAIN);
+    p.press(300, 100, Button::Middle, PLAIN);
+    assert_eq!(p.s.tab_titles(), ["list", "first", "second", "third"]);
+    assert_eq!(p.s.active_title(), "list");
+    // With Shift it is the one that is seen.
+    let front = Modifiers {
+        shift: true,
+        ..ctrl
+    };
+    p.press(15, 10, Button::Primary, front);
+    assert_eq!(p.s.active_title(), "first");
+    assert_eq!(p.s.tab_titles().len(), 5);
+}
+
+#[test]
+fn a_menu_says_what_can_be_done_with_what_is_pressed() {
+    open("first", "");
+    let mut p = open(
+        "here",
+        "<p><a href=first.html>aaaa</a> bbbb</p><input value=held>",
+    );
+    p.press(15, 10, Button::Secondary, PLAIN);
+    p.take(2);
+    assert!(p.w.clipboard.ends_with("/first.html"), "{}", p.w.clipboard);
+    p.press(15, 10, Button::Secondary, PLAIN);
+    p.take(1);
+    assert_eq!(p.s.tab_titles(), ["here", "first"]);
+    // What is selected, which the press leaves alone.
+    p.drag((52, 10), (72, 10));
+    p.press(60, 10, Button::Secondary, PLAIN);
+    p.take(1);
+    assert_eq!(p.w.clipboard, "bb");
+    // A field, which has the keyboard then: all of it, and then out of it.
+    p.press(12, 312, Button::Secondary, PLAIN);
+    p.take(2);
+    p.press(12, 312, Button::Secondary, PLAIN);
+    p.take(1);
+    assert_eq!(p.w.clipboard, "held");
+    p.write("new");
+    p.key(Key::Char('a'), true, false);
+    p.key(Key::Char('c'), true, false);
+    assert_eq!(p.w.clipboard, "new");
+    // Nothing in particular is the page: all of its text.
+    p.press(400, 200, Button::Secondary, PLAIN);
+    p.take(2);
+    assert_eq!(p.chosen(), "aaaa bbbb");
+}
+
+#[test]
+fn a_page_may_see_to_the_press_itself_but_not_with_shift() {
+    open("first", "");
+    let mut p = open(
+        "own",
+        "<p><a href=first.html>aaaa</a></p><script>let l=[];\
+         for(const t of ['mousedown','mouseup','auxclick','contextmenu','click'])\
+         addEventListener(t,e=>{l.push(t+e.button+e.buttons);document.title=l.join(' ');\
+         if(e.type=='contextmenu'||e.type=='auxclick'&&e.button==1)e.preventDefault()})</script>",
+    );
+    p.press(15, 10, Button::Secondary, PLAIN);
+    p.take(1);
+    let said = "mousedown22 mouseup20 auxclick20 contextmenu20";
+    assert_eq!(p.s.tab_titles(), [said]);
+    p.press(15, 10, Button::Middle, PLAIN);
+    let said = format!("{said} mousedown14 mouseup10 auxclick10");
+    assert_eq!(p.s.tab_titles(), [said]);
+    let shift = Modifiers {
+        shift: true,
+        ..PLAIN
+    };
+    p.press(15, 10, Button::Secondary, shift);
+    p.take(1);
+    assert_eq!(p.s.tab_titles().len(), 2);
+}

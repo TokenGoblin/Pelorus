@@ -11,15 +11,16 @@ use px_css::controls::Focus;
 use px_dom::form::Kind;
 use px_dom::{Node, NodeId};
 use px_ipc::page::{
-    FromPage, Input, ItemText, Keep, Key, Mods, Pointer, Raw, Shelved, ShortText, Store, UrlText,
-    Whom,
+    Beneath, FromPage, Input, ItemText, Keep, Key, Mods, Other, Pointer, Raw, Shelved, ShortText,
+    Store, UrlText, Whom,
 };
 use px_layout::scroll::Positions;
 use px_script::{Ask, Fired, Member, Target};
+use px_ui::input::Modifiers;
 use px_websec::reference::percent_decode;
 use px_websec::storage;
 
-use crate::forms::News;
+use crate::forms::{Did, News};
 use crate::live::P;
 use crate::page::{Link, common_target};
 use crate::view::View;
@@ -836,6 +837,101 @@ impl View {
                 ..twice
             };
             self.with_scripts(|h| h.fire(Target::Node(node), &twice));
+        }
+    }
+
+    /// Another button was pressed and let go. The page is told, and what the button is for
+    /// is done unless the page sees to it itself. With Shift the reader gets the menu
+    /// whatever the page says.
+    pub(crate) fn press_other(&mut self, which: Other, point: P, mods: Mods) {
+        self.see_pointer(Pointer::Move, point);
+        let now = self.under(point);
+        self.tell_over(now, point, mods);
+        let (number, held) = match which {
+            Other::Middle => (1.0, 4.0),
+            Other::Second => (2.0, 2.0),
+        };
+        let mut goes = true;
+        if let Some(node) = now {
+            let mut tell = |interface: &'static str, kind: &str, held: f64| {
+                let mut e = self.mouse(Fired::of(interface, kind), point, mods, false);
+                e.members.retain(|m| m.0 != "buttons");
+                let e = e
+                    .with("button", Member::Number(number))
+                    .with("buttons", Member::Number(held));
+                self.with_scripts(|h| h.fire(Target::Node(node), &e)) != Some(false)
+            };
+            tell("PointerEvent", "pointerdown", held);
+            tell("MouseEvent", "mousedown", held);
+            tell("PointerEvent", "pointerup", 0.0);
+            tell("MouseEvent", "mouseup", 0.0);
+            goes = tell("PointerEvent", "auxclick", 0.0);
+            if which == Other::Second {
+                goes = tell("PointerEvent", "contextmenu", 0.0);
+            }
+        }
+        match which {
+            Other::Middle if goes => {
+                if let Some(link) = self.link_under(point) {
+                    self.follow(link);
+                }
+            }
+            Other::Second if goes || mods.shift => {
+                let what = self.beneath(now, point);
+                self.out.push(FromPage::Menu {
+                    page: self.id,
+                    what: Box::new(what),
+                });
+            }
+            _ => {}
+        }
+    }
+
+    /// The link that a point is on.
+    fn link_under(&self, point: P) -> Option<Link> {
+        let laid = self.live.laid.as_ref()?;
+        laid.link_at(point, &self.live.scroll, self.view()).cloned()
+    }
+
+    /// What a menu at this point can be about.
+    fn beneath(&mut self, node: Option<NodeId>, point: P) -> Beneath {
+        // The field there gets the keyboard, and keeps what is selected in it.
+        let field = self.fill(|f, at| {
+            let on = f.is_over_text(point, at).then(|| f.control_at(point, at));
+            on.flatten().map(|n| f.focus().map(|f| f.node) == Some(n))
+        });
+        if field == Some(Some(false)) {
+            self.fill_in(|f, at| f.press(point, Modifiers::NONE, at));
+            self.fill_in(|f, at| f.release(point, at));
+        }
+        let field = field.flatten().is_some();
+        if !field && self.fill(|f, _| f.field().is_some()) == Some(true) {
+            // What the menu does with text is then for the page.
+            self.fill_in(|f, _| {
+                f.give_focus(None);
+                Did::Restyle
+            });
+        }
+        let chosen_in_field = self.fill(|f, _| {
+            let chosen = f.field().and_then(|c| f.chosen_text(c.node));
+            chosen.is_some_and(|(a, b)| a != b)
+        });
+        let address = |href: String| UrlText::new(href).ok();
+        let link = self.link_under(point).map(|l| l.href);
+        let link = link.filter(|h| !crate::load::is_script(h));
+        let picture = node.and_then(|n| self.live.picture_address(n));
+        let picture = picture.filter(|p| p.starts_with("https:") || p.starts_with("http:"));
+        Beneath {
+            link: link.and_then(address),
+            picture: picture.and_then(address),
+            chosen: if field {
+                chosen_in_field == Some(true)
+            } else {
+                self.selected_text().is_some()
+            },
+            field: field
+                .then(|| self.fill(|f, _| f.is_typing()))
+                .map(|w| w == Some(true)),
         }
     }
 

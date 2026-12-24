@@ -75,6 +75,10 @@ fn act<R: std::io::Read, W: std::io::Write>(
                 text: LongText::truncated("planted".to_string()),
             })?;
             c.send(&FromPage::Paste { page })?;
+            c.send(&FromPage::Menu {
+                page,
+                what: Box::default(),
+            })?;
             c.send(&FromPage::Choose {
                 page,
                 many: true,

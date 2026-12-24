@@ -174,7 +174,7 @@ impl Shell {
         }
         self.words = Some(format!("{next}%"));
         self.errands.push(super::Errand::Redraw);
-        if self.chrome.menu().is_some() {
+        if self.chrome.has_main_menu() {
             let items = self.menu_items();
             self.chrome.open_menu(items);
             self.words = None;

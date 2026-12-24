@@ -28,7 +28,7 @@ fn may_be_at(old: &str, new: &str) -> bool {
 }
 
 /// A place in the history as the page has it.
-fn address_of(at: &Target) -> Option<String> {
+pub(super) fn address_of(at: &Target) -> Option<String> {
     let mut address = match &at.loc {
         Location::Web(url) => url.clone(),
         Location::File(p) => {
@@ -162,7 +162,8 @@ impl Shell {
     /// know nothing of each other.
     fn send_beside(&mut self, by: DocId, trip: Trip) {
         let from = self.docs.get(&by).and_then(|d| d.from.as_ref());
-        if trip.alone || !from.is_none_or(|f| f.may_open()) {
+        let behind = trip.behind;
+        if trip.alone || !(behind || from.is_none_or(|f| f.may_open())) {
             return;
         }
         // It is whose the first one is, and comes to the front only from there.
@@ -173,10 +174,14 @@ impl Shell {
             .tabs
             .get(from)
             .map_or((false, None), |t| (t.apart, t.owner));
-        let is_seen = from == self.active;
-        let tab = self.new_tab(from + 1);
+        let is_seen = from == self.active && !behind;
+        // After those that were opened from it before, so that they stand in that order.
+        let more = self.tabs.iter().skip(from + 1);
+        let more = more.take_while(|t| behind && of.is_some() && t.opener == of);
+        let tab = self.new_tab(from + 1 + more.count());
         if let Some(t) = self.tabs.get_mut(tab) {
             (t.apart, t.owner) = (apart, owner);
+            t.opener = of.filter(|_| behind);
         }
         self.navigate(tab, trip);
         if is_seen {
@@ -188,7 +193,7 @@ impl Shell {
     }
 
     /// Go somewhere from the page at the top because a page says so: itself, or one in it.
-    fn leave(&mut self, page: DocId, trip: Trip) {
+    pub(super) fn leave(&mut self, page: DocId, trip: Trip) {
         let tab = if trip.alone {
             self.may_go(page)
         } else {

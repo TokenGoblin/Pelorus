@@ -14,8 +14,8 @@ use std::time::{Duration, Instant};
 use px_dom::NodeId;
 use px_ipc::gpu::Bounded;
 use px_ipc::page::{
-    Cursor, FromPage, Head, Input, LongText, Look, MAX_FIND_BYTES, Mods, NeedId, Opening, PageId,
-    Pointer, Scrolled, SendAs, ShortText, TitleText, UrlText, Whom,
+    Cursor, Edit, FromPage, Head, Input, LongText, Look, MAX_FIND_BYTES, Mods, NeedId, Opening,
+    PageId, Pointer, Scrolled, SendAs, ShortText, TitleText, UrlText, Whom,
 };
 use px_layout::scroll::Positions;
 use px_paint::scene::Bar;
@@ -867,6 +867,18 @@ impl View {
                 if kind == Pointer::Up && !ours {
                     self.tell_click(point, mods, dragged);
                 }
+            }
+            Input::Press(which, point, mods) => self.press_other(which, point, mods),
+            Input::Edit(edit) => {
+                let key = match edit {
+                    Edit::Cut => 'x',
+                    Edit::Copy => 'c',
+                    Edit::Paste => 'v',
+                    Edit::All => 'a',
+                };
+                // What the key for it does, which nobody has pressed.
+                let mods = Modifiers::only(self.primary);
+                self.key(KeyEvent::with(Key::Char(key), mods));
             }
             Input::Elsewhere => {
                 if self.fill(|f, _| f.close_menu()) == Some(true) {

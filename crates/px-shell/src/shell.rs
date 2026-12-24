@@ -21,6 +21,7 @@
 
 mod frames;
 mod going;
+mod here;
 mod input;
 mod keeping;
 mod pages;
@@ -121,6 +122,8 @@ struct TabState {
     apart: bool,
     /// The program, while it is connected.
     owner: Option<GuestId>,
+    /// The tab with the link that this one was opened behind for.
+    opener: Option<TabId>,
 }
 
 /// The longest history of a tab: a page can add to it as often as it likes.
@@ -144,8 +147,12 @@ struct Trip {
     alone: bool,
     /// What is there is to be saved, under this name if it is not empty.
     save: Option<String>,
+    /// The reader has asked for that, and not only a page.
+    saves: bool,
     /// To take the place of what is there in the history.
     replace: bool,
+    /// In a tab of its own that stays behind the one that is seen.
+    behind: bool,
 }
 
 impl Trip {
@@ -166,7 +173,9 @@ impl Trip {
             by: Some(page),
             alone: false,
             save: None,
+            saves: false,
             replace: false,
+            behind: false,
         }
     }
 }
@@ -263,6 +272,10 @@ pub struct Shell {
     errands: Vec<Errand>,
     /// The page the pointer went down in, until it is let go.
     held: Option<DocId>,
+    /// The page that the middle button is down in, and where.
+    pressed_middle: Option<(DocId, px_ui::geom::Point)>,
+    /// What the menu in a page is about.
+    here: Option<here::Pressed>,
     /// The page that the pointer is over.
     pointed: Option<DocId>,
     /// Where in the page area the wheel was turned last, and what was held down then.
@@ -319,6 +332,8 @@ impl Shell {
             patience: PATIENCE,
             errands: vec![Errand::Redraw],
             held: None,
+            pressed_middle: None,
+            here: None,
             pointed: None,
             wheel_at: None,
             shape: CursorShape::Default,
@@ -377,6 +392,11 @@ impl Shell {
     /// The window around the page.
     pub fn chrome(&self) -> &Chrome {
         &self.chrome
+    }
+
+    pub fn active_title(&self) -> String {
+        let t = self.tabs.get(self.active);
+        t.map(|t| self.title_of(t)).unwrap_or_default()
     }
 
     pub fn tab_titles(&self) -> Vec<String> {
@@ -474,6 +494,15 @@ impl Shell {
         }
     }
 
+    /// Whether the tab that is seen can go back, and forward.
+    fn ways(&self) -> (bool, bool) {
+        let to = |back| {
+            let t = self.tabs.get(self.active);
+            t.is_some_and(|t| t.step(t.pos, back).is_some())
+        };
+        (to(true), to(false))
+    }
+
     fn sync(&mut self) {
         let tabs: Vec<Tab> = self
             .tabs
@@ -535,6 +564,7 @@ impl Shell {
             focus: None,
             apart: false,
             owner: None,
+            opener: None,
         };
         self.tabs.insert(at, tab);
         at
@@ -628,6 +658,7 @@ impl Shell {
                     form: trip.form,
                     acted: !trip.alone,
                     named: trip.save.clone(),
+                    saves: trip.saves,
                     ..Ask::default()
                 }),
                 _ => None,
@@ -948,6 +979,7 @@ impl Shell {
                 let items = self.menu_items();
                 self.chrome.open_menu(items);
             }
+            AppRequest::Here(what) => self.do_here(what),
             AppRequest::Find(what) => self.find(what),
             AppRequest::FindStep { back } => self.find_step(back),
             AppRequest::FindClosed => self.find_closed(),

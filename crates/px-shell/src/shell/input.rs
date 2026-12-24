@@ -1,7 +1,9 @@
 //! What the reader does: whose it is, the window's or the page's, and what of it a page
 //! is told.
 
-use px_ipc::page::{Input, Key as WireKey, LongText, Mods, Pointer, ShortText, ToPage};
+use px_ipc::page::{
+    Edit, Input, Key as WireKey, LongText, Mods, Other, Pointer, ShortText, ToPage,
+};
 use px_ui::geom::Point;
 use px_ui::input::{Button, Event, Key, KeyEvent, Modifiers, PointerKind, ZoomStep};
 use px_ui::platform::{PlatformWindow, pump};
@@ -58,7 +60,12 @@ impl Shell {
                 PointerKind::Up(Button::Primary) => {
                     self.held = None;
                     self.words = None;
-                    self.grant(doc, Grants::acted);
+                    let beside = p.mods.primary(self.chrome.config().primary);
+                    let front = p.mods.shift;
+                    self.grant(doc, |g| {
+                        g.acted();
+                        g.beside = beside.then_some(front);
+                    });
                     self.tell_pointer(doc, Pointer::Up, p.pos, p.mods);
                     return;
                 }
@@ -113,6 +120,21 @@ impl Shell {
         let (at, corner) = (self.in_view(at), self.corner_of(doc));
         let at = (at.0 - corner.0, at.1 - corner.1);
         self.tell_input(doc, Input::Pointer(kind, at, mods_of(mods)));
+    }
+
+    fn tell_press(&mut self, doc: DocId, which: Other, at: Point, mods: Modifiers) {
+        let (at, corner) = (self.in_view(at), self.corner_of(doc));
+        let at = (at.0 - corner.0, at.1 - corner.1);
+        self.tell_input(doc, Input::Press(which, at, mods_of(mods)));
+    }
+
+    /// Have the page do this with its text, as the reader took it from a menu.
+    pub(super) fn edit(&mut self, doc: DocId, edit: Edit) {
+        self.grant(doc, |g| {
+            g.copy = matches!(edit, Edit::Cut | Edit::Copy);
+            g.paste = edit == Edit::Paste;
+        });
+        self.tell_input(doc, Input::Edit(edit));
     }
 
     /// An event that is a page's: what is typed goes to `doc`, and what the pointer does to
@@ -177,6 +199,28 @@ impl Shell {
                         self.held = Some(doc);
                         self.focus_on(doc);
                         self.tell_pointer(doc, Pointer::Down, p.pos, p.mods);
+                    }
+                    PointerKind::Down(Button::Middle) => {
+                        self.pressed_middle = Some((doc, p.pos));
+                    }
+                    PointerKind::Up(Button::Middle) => {
+                        let near = |a: i32, b: i32| (a - b).abs() <= 6;
+                        let at = self.pressed_middle.take().filter(|(d, at)| {
+                            *d == doc && near(at.x, p.pos.x) && near(at.y, p.pos.y)
+                        });
+                        if at.is_some() {
+                            let front = p.mods.shift;
+                            self.grant(doc, |g| {
+                                g.go = true;
+                                g.beside = Some(front);
+                            });
+                            self.tell_press(doc, Other::Middle, p.pos, p.mods);
+                        }
+                    }
+                    PointerKind::Down(Button::Secondary) => {
+                        self.focus_on(doc);
+                        self.grant(doc, |g| g.menu = Some(p.pos));
+                        self.tell_press(doc, Other::Second, p.pos, p.mods);
                     }
                     _ => {}
                 }

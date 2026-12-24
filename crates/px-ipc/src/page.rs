@@ -462,6 +462,42 @@ pub enum Pointer {
     Leave,
 }
 
+/// A button of the pointer other than the first.
+#[derive(Serialize, Deserialize, Copy, Clone, Debug, PartialEq, Eq)]
+pub enum Other {
+    /// The one in the middle: a link is opened in a tab behind.
+    Middle,
+    /// The one for a menu.
+    Second,
+}
+
+/// What the reader has done with the text of a page from the window's menu.
+#[derive(Serialize, Deserialize, Copy, Clone, Debug, PartialEq, Eq)]
+pub enum Edit {
+    /// Put what is selected on the clipboard, and take it out of the field.
+    Cut,
+    /// Put what is selected on the clipboard.
+    Copy,
+    /// Put what is on the clipboard into the field.
+    Paste,
+    /// Select all.
+    All,
+}
+
+/// What is where the reader pressed the second button. Whatever a page says is there, the
+/// reader sees the menu that it makes, and where they pressed is the window's to know.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)]
+pub struct Beneath {
+    /// Where the link there goes.
+    pub link: Option<UrlText>,
+    /// Where the picture there is from.
+    pub picture: Option<UrlText>,
+    /// Some text is selected, there or elsewhere.
+    pub chosen: bool,
+    /// It is a field for text, and this is whether it can be changed.
+    pub field: Option<bool>,
+}
+
 /// What a page is told of a file that the reader picked for it. Where it is, is not.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 pub struct FileFacts {
@@ -488,6 +524,10 @@ pub enum Input {
     Paste(LongText),
     /// The pointer.
     Pointer(Pointer, (i32, i32), Mods),
+    /// Another button than the first was pressed and let go at a point.
+    Press(Other, (i32, i32), Mods),
+    /// The reader took this from the window's menu.
+    Edit(Edit),
     /// The wheel, at a point, by so many pixels across and down.
     Wheel((i32, i32), (i32, i32), Mods),
     /// The reader pressed somewhere outside of the page.
@@ -1147,6 +1187,14 @@ pub enum FromPage {
         /// The text.
         text: LongText,
     },
+    /// The reader pressed the second button in it ([`Input::Press`]), and the page leaves the
+    /// menu to the window: this is what there is to offer.
+    Menu {
+        /// The page.
+        page: PageId,
+        /// What is there.
+        what: Box<Beneath>,
+    },
     /// The reader pasted: the page would have the clipboard's text.
     Paste {
         /// The page.
@@ -1405,6 +1453,7 @@ impl FromPage {
             | Self::Found { page, .. }
             | Self::Copy { page, .. }
             | Self::Paste { page }
+            | Self::Menu { page, .. }
             | Self::Choose { page, .. }
             | Self::Told { page, .. }
             | Self::Sends { page, .. }
