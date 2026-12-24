@@ -271,6 +271,13 @@ impl View {
         self.loading(Load::has_kin);
     }
 
+    /// Say where the keyboard is to be, if that could be another page.
+    pub(crate) fn say_focus(&mut self, to: px_ipc::page::Focus) {
+        if self.load.within.is_some() || !self.live.frames.is_none() {
+            self.out.push(FromPage::Focus { page: self.id, to });
+        }
+    }
+
     // -- for tests ----------------------------------------------------------------
 
     /// What the reader has filled in, once it has been laid out.
@@ -969,6 +976,8 @@ impl View {
                     if kind == Pointer::Down && self.drag.is_none() {
                         self.grasp(point, mods);
                     }
+                } else if kind == Pointer::Down {
+                    self.say_focus(px_ipc::page::Focus::Before);
                 }
                 if kind == Pointer::Up {
                     self.grasped = None;

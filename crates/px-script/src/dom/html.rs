@@ -683,6 +683,8 @@ pub(crate) fn focus(
         }
         let old = p.outside.focused();
         if to {
+            let frame = p.is_html(id, "iframe").then_some(id);
+            p.ask(super::Ask::Focus { frame });
             let all = p.takes_focus_for(id, old);
             let Some(new) = all.into_iter().find(|n| p.outside.focus(Some(*n))) else {
                 return Ok(());

@@ -28,6 +28,10 @@ struct Nested {
     lazy: bool,
     /// What is in it came, or nothing will.
     there: bool,
+    /// Nothing has ever come.
+    fresh: bool,
+    /// The window knows of it, so that it can be told where it is.
+    known: bool,
     /// It is a worker: the page has it for as long as its scripts do.
     works: bool,
 }
@@ -53,6 +57,16 @@ impl Frames {
 
     pub fn is_own(&self, node: NodeId) -> bool {
         self.own.contains(&node)
+    }
+
+    /// Whether what is in it is still to come for the first time.
+    pub fn is_fresh(&self, node: NodeId) -> bool {
+        let mut all = self.all.values();
+        all.find(|n| n.node == node).is_none_or(|n| n.fresh)
+    }
+
+    pub fn is_none(&self) -> bool {
+        self.all.is_empty()
     }
 
     pub fn nodes(&self) -> HashMap<FrameNo, NodeId> {
@@ -162,6 +176,7 @@ impl Live {
                 }
                 continue;
             }
+            let had_fresh = had.is_none_or(|h| h.fresh);
             // An empty one is not told again once there is a page in it.
             if said.inside == Inside::Nothing && !had.is_some_and(had_nothing) {
                 told.push(node);
@@ -178,6 +193,11 @@ impl Live {
                     said: Box::new(said.clone()),
                 });
             }
+            let known = ask || had.is_some_and(|h| h.known);
+            if ask {
+                // It was not said where it is before.
+                self.dirty = true;
+            }
             frames.all.insert(
                 no,
                 Nested {
@@ -185,6 +205,8 @@ impl Live {
                     said,
                     lazy: lazy && !nothing,
                     there: nothing,
+                    fresh: !nothing && had_fresh,
+                    known,
                     works: false,
                 },
             );
@@ -262,6 +284,8 @@ impl View {
             said,
             lazy: false,
             there: true,
+            fresh: false,
+            known: true,
             works: true,
         };
         frames.all.insert(no, nested);
@@ -283,10 +307,13 @@ impl View {
             return;
         };
         n.there = true;
+        n.fresh = false;
         if n.works || n.said.inside == Inside::Own {
             return;
         }
         let node = n.node;
+        // What was there until it came is gone.
+        crate::kin::has_frames(&self.means.kin, self.id, &self.live.frames);
         self.with_scripts(|h| h.fire(Target::Node(node), &Fired::plain("load")));
         self.loading(crate::load::Load::go_on);
     }
@@ -307,11 +334,15 @@ impl View {
                 && let Some(n) = frames.all.get_mut(&no)
                 && std::mem::take(&mut n.lazy)
             {
+                n.known = true;
                 self.out.push(FromPage::Frame {
                     page,
                     frame: no,
                     said: Box::new(n.said.clone()),
                 });
+            }
+            if frames.all.get(&no).is_none_or(|n| !n.known) {
+                continue;
             }
             let mut covers: Vec<Area> = f.covers;
             covers.retain_mut(|c| {

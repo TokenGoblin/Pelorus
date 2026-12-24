@@ -40,7 +40,20 @@ realm at a time. All of these stayed empty.
    frame has no address, is not written in the markup and is not in a sandbox. The window hears
    that something is there (`Inside::Own`) and gives it a place, a number and a depth like any
    other, by the rules of the page around it.
-6. **`document.write` into a frame** starts its page anew, as it does in a page's own document:
+6. **So has one that waits for its page,** until that comes, as the standard has it, and
+   whatever origin that will be of: it is a page of whoever looks. It is not said to the window,
+   and it goes when the first page comes. Scripts that kept the frame's window from before go
+   on with that of the page that is there now, if it is of their origin; if not, that window is
+   shut like any other.
+7. **A range goes where its ends are put.** One that this page made and that is given an end in
+   the other is one of the other's from there on. What goes through a tree is made where the
+   tree is.
+8. **The keyboard is given and not taken.** A page in a frame gets what is typed when the reader
+   presses something in it. Editors keep their buttons in one page and the text in another, so
+   a script can move it (`FromPage::Focus`), and the window looks at who asks: only the page
+   that has it, or one that may do anything with that page. What the reader presses gives it
+   back when the page says that the press is not to move it.
+9. **`document.write` into a frame** starts its page anew, as it does in a page's own document:
    what is written is read as it comes, scripts in it run, and what it needs is fetched under
    the policy of the page that it is in. It has loaded when all that is there.
 
@@ -72,9 +85,14 @@ in two processes, which these are not.
 - `crates/px-shell/tests/frames.rs`: a page fills an empty frame and hears of what is pressed in
   it; a page and one of its origin in a frame; a page that is written into a frame; and
   `a_frame_of_another_origin_stays_shut`, for another origin, a sandbox, and an empty frame that
-  was looked into before it went elsewhere.
-- `px-hostile` says of frames that have nothing in them that there is a page of its own.
-- Seeds in `page_vocab`: `frame-own` and `open-near`.
+  was looked into before it went elsewhere;
+  `the_window_of_a_frame_is_that_of_whatever_comes`; and
+  `what_is_typed_goes_where_pages_of_one_origin_agree_on`, with a page of another origin that
+  asks for the keyboard all the time.
+- `px-hostile` says of frames that have nothing in them that there is a page of its own, and
+  asks for the keyboard for each.
+- Seeds in `page_vocab`: `frame-own`, `open-near` and `focus`.
 
-This is wrong if a script ever reads anything of a page of another origin, or if two pages can
-be made to reach each other by something that a page process says.
+This is wrong if a script ever reads anything of a page of another origin, if two pages can be
+made to reach each other by something that a page process says, or if one of another origin
+gets what the reader types without having been pressed or given it.

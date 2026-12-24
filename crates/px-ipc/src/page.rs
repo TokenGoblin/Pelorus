@@ -1526,6 +1526,26 @@ pub enum FromPage {
         /// They have been let go of.
         last: bool,
     },
+    /// A script says where what is typed is to go, which counts only among pages that may do
+    /// with each other what they like, and in the frames of the one that has it.
+    Focus {
+        /// The page.
+        page: PageId,
+        /// Where.
+        to: Focus,
+    },
+}
+
+/// Where a page would have the keyboard ([`FromPage::Focus`]).
+#[derive(Serialize, Deserialize, Copy, Clone, Debug, PartialEq, Eq)]
+pub enum Focus {
+    /// To itself.
+    Own,
+    /// To what is in this frame.
+    Frame(FrameNo),
+    /// It stays where it was before the reader pressed something in the page: what they
+    /// pressed does not take it.
+    Before,
 }
 
 impl FromPage {
@@ -1575,6 +1595,7 @@ impl FromPage {
             | Self::Holds { page, .. }
             | Self::Stays { page, .. }
             | Self::Takes { page, .. }
+            | Self::Focus { page, .. }
             | Self::Keep { page, .. }
             | Self::SetCookie { page, .. } => Some(*page),
             Self::Tock(_) | Self::FindFace { .. } | Self::ReadFace(_) => None,

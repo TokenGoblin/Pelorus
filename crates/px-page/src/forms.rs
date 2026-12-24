@@ -968,7 +968,10 @@ impl Filling {
             let had = self.note.take().is_some();
             // What is pressed has the keyboard, or whatever around it can. A press on nothing
             // in particular takes it back to the page.
-            let near = node.and_then(|n| self.forms.focus_near(n));
+            let near = match node {
+                Some(n) => self.forms.focus_near(n),
+                None => self.forms.focus_beside_all(),
+            };
             let moved = self.focus_on(near, false);
             return match (moved, had) {
                 (true, _) => Did::Restyle,

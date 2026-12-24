@@ -164,8 +164,14 @@ impl Outside for Around {
         None
     }
 
-    fn blank(&mut self, frame: NodeId, around: Vec<Option<u32>>) -> Option<(u32, bool)> {
-        if self.arena.borrow().attribute(frame, "src").is_some() {
+    fn blank(
+        &mut self,
+        frame: NodeId,
+        around: Vec<Option<u32>>,
+        may: bool,
+    ) -> Option<px_script::Blank> {
+        let early = self.arena.borrow().attribute(frame, "src").is_some();
+        if early && !may {
             return None;
         }
         let mut page = Page::within(
@@ -180,7 +186,11 @@ impl Outside for Around {
         page.host.is_blank();
         let number = page.host.number();
         self.inner.borrow_mut().push(page);
-        Some((number, true))
+        Some(px_script::Blank {
+            number,
+            told: true,
+            early,
+        })
     }
 
     fn select(&mut self, root: NodeId, selector: &str, first: bool) -> Option<Vec<NodeId>> {

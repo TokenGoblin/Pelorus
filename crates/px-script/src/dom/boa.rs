@@ -241,6 +241,62 @@ fn there(
     out
 }
 
+/// A range that is given an end in another page is one of that page from here on. Returns
+/// whether it is.
+#[allow(dead_code)]
+fn moves_there<H: ScriptHost>(ctx: &mut Context, range: &JsValue, args: &[JsValue]) -> JsResult<bool> {
+    let Some((realm, document)) = document_of_first(ctx, args)? else {
+        return Ok(false);
+    };
+    let own = glue(ctx)?;
+    let Some(range) = range.as_object() else {
+        return Ok(false);
+    };
+    let there = near(|n| n.glue.realm == realm).ok_or_else(gone)?;
+    let was = ctx.enter_realm(realm);
+    let made = document.as_object().ok_or_else(gone).and_then(|d| {
+        let make = d.get(js_string!("createRange"), ctx)?;
+        make.as_callable().ok_or_else(gone)?.call(&document, &[], ctx)
+    });
+    ctx.enter_realm(was);
+    let made = made?.as_object().and_then(|o| o.downcast_ref::<Wrapped>().map(|d| *d));
+    let Some(new) = made else {
+        return Err(gone());
+    };
+    let Some(old) = range.downcast_ref::<Wrapped>().map(|d| *d) else {
+        return Ok(false);
+    };
+    if let Some(mut data) = range.downcast_mut::<Wrapped>() {
+        *data = new;
+    }
+    let (old, new) = ((old.0, old.1), (new.0, new.1));
+    for (from, to) in [(&own.strong, &there.glue.strong), (&own.weak, &there.glue.weak)] {
+        let kept = from.borrow_mut().remove(&old);
+        to.borrow_mut().remove(&new);
+        if let Some(kept) = kept {
+            to.borrow_mut().insert(new, kept);
+        }
+    }
+    host_of::<H>(ctx)?.borrow_mut().let_go(old.0, old.1);
+    Ok(true)
+}
+
+/// The realm and the document that the first of these is from which is of another page.
+#[allow(dead_code)]
+fn document_of_first(ctx: &mut Context, args: &[JsValue]) -> JsResult<Option<(Realm, JsValue)>> {
+    for v in args {
+        let Some(realm) = elsewhere(ctx, v)? else {
+            continue;
+        };
+        let Some(n) = near(|n| n.glue.realm == realm) else {
+            continue;
+        };
+        let document = n.glue.global.get(js_string!("document"), ctx)?;
+        return Ok(Some((realm, document)));
+    }
+    Ok(None)
+}
+
 /// [`there`] or here, for a member that is a closure.
 #[allow(dead_code)]
 fn at_home(
@@ -784,13 +840,6 @@ pub fn wrap<H: ScriptHost, T>(
 ) -> JsResult<JsValue> {
     let (index, generation) = (h.index(), h.generation().get());
     let key = (index, generation);
-    if REACH.get()
-        && static_interface == "FramedWindow"
-        && let Some(whose) = host_of::<H>(ctx)?.borrow().stands_for(index, generation)
-        && let Some(window) = global_of(whose)
-    {
-        return Ok(window.into());
-    }
     let g = glue(ctx)?;
     if let Some(o) = g.strong.borrow().get(&key) {
         return Ok(o.clone().into());
@@ -801,6 +850,14 @@ pub fn wrap<H: ScriptHost, T>(
         if !there.is_undefined() {
             return Ok(there);
         }
+    }
+    // Whoever has got a window from before goes on with that one.
+    if REACH.get()
+        && static_interface == "FramedWindow"
+        && let Some(whose) = host_of::<H>(ctx)?.borrow().stands_for(index, generation)
+        && let Some(window) = global_of(whose)
+    {
+        return Ok(window.into());
     }
     let (global, dynamic, lasts) = with_host::<H, _>(ctx, |host| {
         Ok((
@@ -827,6 +884,13 @@ pub fn wrap<H: ScriptHost, T>(
             .own_keys(trap_keys::<H>)
             .get_own_property_descriptor(trap_describe::<H>)
             .define_property(trap_define::<H>)
+            .build(ctx)?
+            .into()
+    } else if name == "FramedWindow" {
+        JsProxyBuilder::new(obj)
+            .get(over_get::<H>)
+            .has(over_has::<H>)
+            .set(over_set::<H>)
             .build(ctx)?
             .into()
     } else {
@@ -985,6 +1049,66 @@ fn trap_has<H: ScriptHost>(_: &JsValue, args: &[JsValue], ctx: &mut Context) -> 
     let a = asked::<H>(ctx, args)?;
     let there = a.own(ctx)?.is_some() || a.target.has_property(a.key, ctx)?;
     Ok(there.into())
+}
+
+/// What the window of another page has of its own, whoever's page is in it.
+const OF_ANY_WINDOW: &[&str] = &[
+    "postMessage", "window", "self", "frames", "top", "parent", "opener", "closed", "close",
+    "focus", "blur",
+];
+
+/// The window that stands behind one of another page, when what is asked for is over there
+/// and may be had: see `ScriptHost::look_into`.
+#[allow(dead_code)]
+fn over<H: ScriptHost>(ctx: &mut Context, args: &[JsValue]) -> JsResult<(JsObject, PropertyKey, Option<JsObject>)> {
+    let target = args
+        .first()
+        .and_then(JsValue::as_object)
+        .ok_or_else(|| type_error("illegal invocation"))?;
+    let (index, generation, _, whose) = *target
+        .downcast_ref::<Wrapped>()
+        .ok_or_else(|| type_error("illegal invocation"))?;
+    let key = args.get(1).cloned().unwrap_or_default().to_property_key(ctx)?;
+    let name = match &key {
+        PropertyKey::String(s) => s.to_std_string_lossy(),
+        PropertyKey::Index(i) => i.get().to_string(),
+        PropertyKey::Symbol(_) => return Ok((target, key, None)),
+    };
+    let host = host_numbered::<H>(whose);
+    let Some(host) = host.filter(|_| !OF_ANY_WINDOW.contains(&name.as_str())) else {
+        return Ok((target, key, None));
+    };
+    // To send it somewhere, or to see how many are in it, is not to look into it.
+    let there = if name == "location" || name == "length" {
+        host.borrow().stands_for(index, generation)
+    } else {
+        host.borrow_mut().look_into(index, generation)
+    };
+    Ok((target, key, there.and_then(global_of)))
+}
+
+#[allow(dead_code)]
+fn over_get<H: ScriptHost>(_: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let (target, key, there) = over::<H>(ctx, args)?;
+    if let PropertyKey::Symbol(s) = &key
+        && *s == glue(ctx)?.inside
+    {
+        return Ok(target.into());
+    }
+    there.unwrap_or(target).get(key, ctx)
+}
+
+#[allow(dead_code)]
+fn over_has<H: ScriptHost>(_: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let (target, key, there) = over::<H>(ctx, args)?;
+    Ok(there.unwrap_or(target).has_property(key, ctx)?.into())
+}
+
+#[allow(dead_code)]
+fn over_set<H: ScriptHost>(_: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let (target, key, there) = over::<H>(ctx, args)?;
+    let v = args.get(2).cloned().unwrap_or_default();
+    Ok(there.unwrap_or(target).set(key, v, false, ctx)?.into())
 }
 
 /// Put a value where an index or a name says, if something is there to take it.
@@ -2243,6 +2367,10 @@ pub trait ScriptHost: AbortControllerHost + AbstractRangeHost + AnimationEffectH
     fn stands_for(&self, index: u32, generation: u32) -> Option<u32> {
         let _ = (index, generation);
         None
+    }
+    /// [`ScriptHost::stands_for`], for somebody who looks into it now.
+    fn look_into(&mut self, index: u32, generation: u32) -> Option<u32> {
+        self.stands_for(index, generation)
     }
     /// A node or an event of another host becomes one of this one, or is copied.
     fn take_in(ctx: &mut Context, from: (&Rc<RefCell<Self>>, &Glue), to: &Rc<RefCell<Self>>, which: (u32, NonZeroU32), copy: bool) -> JsResult<(u32, NonZeroU32)> {
@@ -11071,6 +11199,7 @@ fn selection_addrange<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut
     if args.len() < 1 { return Err(type_error("not enough arguments")); }
     if let Some(realm) = elsewhere(ctx, this)? { return there(ctx, realm, selection_addrange::<H>, this, args); }
     let this = this_handle::<H, Selection>(ctx, this, Selection::NAME)?;
+    if let Some(v) = args.first() && elsewhere(ctx, v)?.is_some() { return Ok(JsValue::undefined()); }
     let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; arg_handle::<H, Range>(ctx, v, Range::NAME)? };
     let r = with_host::<H, _>(ctx, |h| <H as SelectionHost>::add_range(h, this, a0))?;
     let r = { let () = r; JsValue::undefined() };
@@ -11109,6 +11238,7 @@ fn selection_collapse<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut
     if args.len() < 1 { return Err(type_error("not enough arguments")); }
     if let Some(realm) = elsewhere(ctx, this)? { return there(ctx, realm, selection_collapse::<H>, this, args); }
     let this = this_handle::<H, Selection>(ctx, this, Selection::NAME)?;
+    if let Some(v) = args.first() && elsewhere(ctx, v)?.is_some() { return Ok(JsValue::undefined()); }
     let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; if v.is_null_or_undefined() { None } else { Some(arg_handle::<H, Node>(ctx, v, Node::NAME)?) } };
     let a1 = match args.get(1) { Some(v) if !v.is_undefined() => conv_int(v, ctx, 32, false, ConvMode::Wrap)? as u32, _ => 0 };
     let r = with_host::<H, _>(ctx, |h| <H as SelectionHost>::collapse(h, this, a0, a1))?;
@@ -11120,6 +11250,7 @@ fn selection_setposition<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &
     if args.len() < 1 { return Err(type_error("not enough arguments")); }
     if let Some(realm) = elsewhere(ctx, this)? { return there(ctx, realm, selection_setposition::<H>, this, args); }
     let this = this_handle::<H, Selection>(ctx, this, Selection::NAME)?;
+    if let Some(v) = args.first() && elsewhere(ctx, v)?.is_some() { return Ok(JsValue::undefined()); }
     let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; if v.is_null_or_undefined() { None } else { Some(arg_handle::<H, Node>(ctx, v, Node::NAME)?) } };
     let a1 = match args.get(1) { Some(v) if !v.is_undefined() => conv_int(v, ctx, 32, false, ConvMode::Wrap)? as u32, _ => 0 };
     let r = with_host::<H, _>(ctx, |h| <H as SelectionHost>::set_position(h, this, a0, a1))?;
@@ -11149,6 +11280,7 @@ fn selection_extend<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut C
     if args.len() < 1 { return Err(type_error("not enough arguments")); }
     if let Some(realm) = elsewhere(ctx, this)? { return there(ctx, realm, selection_extend::<H>, this, args); }
     let this = this_handle::<H, Selection>(ctx, this, Selection::NAME)?;
+    if let Some(v) = args.first() && elsewhere(ctx, v)?.is_some() { return Ok(JsValue::undefined()); }
     let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; arg_handle::<H, Node>(ctx, v, Node::NAME)? };
     let a1 = match args.get(1) { Some(v) if !v.is_undefined() => conv_int(v, ctx, 32, false, ConvMode::Wrap)? as u32, _ => 0 };
     let r = with_host::<H, _>(ctx, |h| <H as SelectionHost>::extend(h, this, a0, a1))?;
@@ -11160,6 +11292,7 @@ fn selection_setbaseandextent<H: ScriptHost>(this: &JsValue, args: &[JsValue], c
     if args.len() < 4 { return Err(type_error("not enough arguments")); }
     if let Some(realm) = elsewhere(ctx, this)? { return there(ctx, realm, selection_setbaseandextent::<H>, this, args); }
     let this = this_handle::<H, Selection>(ctx, this, Selection::NAME)?;
+    if let Some(v) = args.first() && elsewhere(ctx, v)?.is_some() { return Ok(JsValue::undefined()); }
     let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; arg_handle::<H, Node>(ctx, v, Node::NAME)? };
     let a1 = { let v = args.get(1).cloned().unwrap_or_default(); let v = &v; conv_int(v, ctx, 32, false, ConvMode::Wrap)? as u32 };
     let a2 = { let v = args.get(2).cloned().unwrap_or_default(); let v = &v; arg_handle::<H, Node>(ctx, v, Node::NAME)? };
@@ -11173,6 +11306,7 @@ fn selection_selectallchildren<H: ScriptHost>(this: &JsValue, args: &[JsValue], 
     if args.len() < 1 { return Err(type_error("not enough arguments")); }
     if let Some(realm) = elsewhere(ctx, this)? { return there(ctx, realm, selection_selectallchildren::<H>, this, args); }
     let this = this_handle::<H, Selection>(ctx, this, Selection::NAME)?;
+    if let Some(v) = args.first() && elsewhere(ctx, v)?.is_some() { return Ok(JsValue::undefined()); }
     let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; arg_handle::<H, Node>(ctx, v, Node::NAME)? };
     let r = with_host::<H, _>(ctx, |h| <H as SelectionHost>::select_all_children(h, this, a0))?;
     let r = { let () = r; JsValue::undefined() };
@@ -11203,6 +11337,7 @@ fn selection_containsnode<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: 
     if args.len() < 1 { return Err(type_error("not enough arguments")); }
     if let Some(realm) = elsewhere(ctx, this)? { return there(ctx, realm, selection_containsnode::<H>, this, args); }
     let this = this_handle::<H, Selection>(ctx, this, Selection::NAME)?;
+    if let Some(v) = args.first() && elsewhere(ctx, v)?.is_some() { return Ok(JsValue::from(false)); }
     let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; arg_handle::<H, Node>(ctx, v, Node::NAME)? };
     let a1 = match args.get(1) { Some(v) if !v.is_undefined() => v.to_boolean(), _ => false };
     let r = with_host::<H, _>(ctx, |h| <H as SelectionHost>::contains_node(h, this, a0, a1))?;
@@ -12717,6 +12852,7 @@ fn xmlserializer_serializetostring<H: ScriptHost>(this: &JsValue, args: &[JsValu
     if args.len() < 1 { return Err(type_error("not enough arguments")); }
     if let Some(realm) = elsewhere(ctx, this)? { return there(ctx, realm, xmlserializer_serializetostring::<H>, this, args); }
     let this = this_handle::<H, XMLSerializer>(ctx, this, XMLSerializer::NAME)?;
+    let args = &take_in::<H>(ctx, args, true)?;
     let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; arg_handle::<H, Node>(ctx, v, Node::NAME)? };
     let r = with_host::<H, _>(ctx, |h| <H as XMLSerializerHost>::serialize_to_string(h, this, a0))?;
     let r = JsValue::from(JsString::from(r.as_str()));
@@ -12757,6 +12893,7 @@ fn xpathevaluator_evaluate<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx:
     if args.len() < 2 { return Err(type_error("not enough arguments")); }
     if let Some(realm) = elsewhere(ctx, this)? { return there(ctx, realm, xpathevaluator_evaluate::<H>, this, args); }
     let this = this_handle::<H, XPathEvaluator>(ctx, this, XPathEvaluator::NAME)?;
+    if let Some((realm, document)) = document_of_first(ctx, args)? { return there(ctx, realm, xpathevaluator_evaluate::<H>, &document, args); }
     let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_string(v, ctx, false)? };
     let a1 = { let v = args.get(1).cloned().unwrap_or_default(); let v = &v; arg_handle::<H, Node>(ctx, v, Node::NAME)? };
     let a2 = args.get(2).cloned().unwrap_or_default();
@@ -12772,6 +12909,7 @@ fn xpathexpression_evaluate<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx
     if args.len() < 1 { return Err(type_error("not enough arguments")); }
     if let Some(realm) = elsewhere(ctx, this)? { return there(ctx, realm, xpathexpression_evaluate::<H>, this, args); }
     let this = this_handle::<H, XPathExpression>(ctx, this, XPathExpression::NAME)?;
+    if let Some((realm, document)) = document_of_first(ctx, args)? { return there(ctx, realm, xpathexpression_evaluate::<H>, &document, args); }
     let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; arg_handle::<H, Node>(ctx, v, Node::NAME)? };
     let a1 = match args.get(1) { Some(v) if !v.is_undefined() => conv_int(v, ctx, 16, false, ConvMode::Wrap)? as u16, _ => 0 };
     let a2 = match args.get(2) { Some(v) if !v.is_undefined() => if v.is_null_or_undefined() { None } else { Some(arg_handle::<H, XPathResult>(ctx, v, XPathResult::NAME)?) }, _ => ::std::option::Option::None };
@@ -18142,6 +18280,7 @@ fn document_createnodeiterator<H: ScriptHost>(this: &JsValue, args: &[JsValue], 
     if args.len() < 1 { return Err(type_error("not enough arguments")); }
     if let Some(realm) = elsewhere(ctx, this)? { return there(ctx, realm, document_createnodeiterator::<H>, this, args); }
     let this = this_handle::<H, Document>(ctx, this, Document::NAME)?;
+    if let Some((realm, document)) = document_of_first(ctx, args)? { return there(ctx, realm, document_createnodeiterator::<H>, &document, args); }
     let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; arg_handle::<H, Node>(ctx, v, Node::NAME)? };
     let a1 = match args.get(1) { Some(v) if !v.is_undefined() => conv_int(v, ctx, 32, false, ConvMode::Wrap)? as u32, _ => 4294967295 };
     let a2 = match args.get(2) { Some(v) if !v.is_undefined() => if v.is_null_or_undefined() { None } else { Some(rt::Callback::new(keep_callback(ctx, v, false)?)) }, _ => ::std::option::Option::None };
@@ -18154,6 +18293,7 @@ fn document_createtreewalker<H: ScriptHost>(this: &JsValue, args: &[JsValue], ct
     if args.len() < 1 { return Err(type_error("not enough arguments")); }
     if let Some(realm) = elsewhere(ctx, this)? { return there(ctx, realm, document_createtreewalker::<H>, this, args); }
     let this = this_handle::<H, Document>(ctx, this, Document::NAME)?;
+    if let Some((realm, document)) = document_of_first(ctx, args)? { return there(ctx, realm, document_createtreewalker::<H>, &document, args); }
     let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; arg_handle::<H, Node>(ctx, v, Node::NAME)? };
     let a1 = match args.get(1) { Some(v) if !v.is_undefined() => conv_int(v, ctx, 32, false, ConvMode::Wrap)? as u32, _ => 4294967295 };
     let a2 = match args.get(2) { Some(v) if !v.is_undefined() => if v.is_null_or_undefined() { None } else { Some(rt::Callback::new(keep_callback(ctx, v, false)?)) }, _ => ::std::option::Option::None };
@@ -18464,6 +18604,7 @@ fn document_evaluate<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut 
     if args.len() < 2 { return Err(type_error("not enough arguments")); }
     if let Some(realm) = elsewhere(ctx, this)? { return there(ctx, realm, document_evaluate::<H>, this, args); }
     let this = this_handle::<H, Document>(ctx, this, Document::NAME)?;
+    if let Some((realm, document)) = document_of_first(ctx, args)? { return there(ctx, realm, document_evaluate::<H>, &document, args); }
     let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_string(v, ctx, false)? };
     let a1 = { let v = args.get(1).cloned().unwrap_or_default(); let v = &v; arg_handle::<H, Node>(ctx, v, Node::NAME)? };
     let a2 = args.get(2).cloned().unwrap_or_default();
@@ -19861,8 +20002,10 @@ fn range_to_string<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Co
 }
 fn range_setstart<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     if args.len() < 2 { return Err(type_error("not enough arguments")); }
+    let asked = this;
     if let Some(realm) = elsewhere(ctx, this)? { return there(ctx, realm, range_setstart::<H>, this, args); }
     let this = this_handle::<H, Range>(ctx, this, Range::NAME)?;
+    if moves_there::<H>(ctx, asked, args)? { return range_setstart::<H>(asked, args, ctx); }
     let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; arg_handle::<H, Node>(ctx, v, Node::NAME)? };
     let a1 = { let v = args.get(1).cloned().unwrap_or_default(); let v = &v; conv_int(v, ctx, 32, false, ConvMode::Wrap)? as u32 };
     let r = with_host::<H, _>(ctx, |h| <H as RangeHost>::set_start(h, this, a0, a1))?;
@@ -19872,8 +20015,10 @@ fn range_setstart<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Con
 }
 fn range_setend<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     if args.len() < 2 { return Err(type_error("not enough arguments")); }
+    let asked = this;
     if let Some(realm) = elsewhere(ctx, this)? { return there(ctx, realm, range_setend::<H>, this, args); }
     let this = this_handle::<H, Range>(ctx, this, Range::NAME)?;
+    if moves_there::<H>(ctx, asked, args)? { return range_setend::<H>(asked, args, ctx); }
     let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; arg_handle::<H, Node>(ctx, v, Node::NAME)? };
     let a1 = { let v = args.get(1).cloned().unwrap_or_default(); let v = &v; conv_int(v, ctx, 32, false, ConvMode::Wrap)? as u32 };
     let r = with_host::<H, _>(ctx, |h| <H as RangeHost>::set_end(h, this, a0, a1))?;
@@ -19883,8 +20028,10 @@ fn range_setend<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Conte
 }
 fn range_setstartbefore<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let asked = this;
     if let Some(realm) = elsewhere(ctx, this)? { return there(ctx, realm, range_setstartbefore::<H>, this, args); }
     let this = this_handle::<H, Range>(ctx, this, Range::NAME)?;
+    if moves_there::<H>(ctx, asked, args)? { return range_setstartbefore::<H>(asked, args, ctx); }
     let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; arg_handle::<H, Node>(ctx, v, Node::NAME)? };
     let r = with_host::<H, _>(ctx, |h| <H as RangeHost>::set_start_before(h, this, a0))?;
     let r = { let () = r; JsValue::undefined() };
@@ -19893,8 +20040,10 @@ fn range_setstartbefore<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &m
 }
 fn range_setstartafter<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let asked = this;
     if let Some(realm) = elsewhere(ctx, this)? { return there(ctx, realm, range_setstartafter::<H>, this, args); }
     let this = this_handle::<H, Range>(ctx, this, Range::NAME)?;
+    if moves_there::<H>(ctx, asked, args)? { return range_setstartafter::<H>(asked, args, ctx); }
     let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; arg_handle::<H, Node>(ctx, v, Node::NAME)? };
     let r = with_host::<H, _>(ctx, |h| <H as RangeHost>::set_start_after(h, this, a0))?;
     let r = { let () = r; JsValue::undefined() };
@@ -19903,8 +20052,10 @@ fn range_setstartafter<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mu
 }
 fn range_setendbefore<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let asked = this;
     if let Some(realm) = elsewhere(ctx, this)? { return there(ctx, realm, range_setendbefore::<H>, this, args); }
     let this = this_handle::<H, Range>(ctx, this, Range::NAME)?;
+    if moves_there::<H>(ctx, asked, args)? { return range_setendbefore::<H>(asked, args, ctx); }
     let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; arg_handle::<H, Node>(ctx, v, Node::NAME)? };
     let r = with_host::<H, _>(ctx, |h| <H as RangeHost>::set_end_before(h, this, a0))?;
     let r = { let () = r; JsValue::undefined() };
@@ -19913,8 +20064,10 @@ fn range_setendbefore<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut
 }
 fn range_setendafter<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let asked = this;
     if let Some(realm) = elsewhere(ctx, this)? { return there(ctx, realm, range_setendafter::<H>, this, args); }
     let this = this_handle::<H, Range>(ctx, this, Range::NAME)?;
+    if moves_there::<H>(ctx, asked, args)? { return range_setendafter::<H>(asked, args, ctx); }
     let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; arg_handle::<H, Node>(ctx, v, Node::NAME)? };
     let r = with_host::<H, _>(ctx, |h| <H as RangeHost>::set_end_after(h, this, a0))?;
     let r = { let () = r; JsValue::undefined() };
@@ -19932,8 +20085,10 @@ fn range_collapse<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Con
 }
 fn range_selectnode<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let asked = this;
     if let Some(realm) = elsewhere(ctx, this)? { return there(ctx, realm, range_selectnode::<H>, this, args); }
     let this = this_handle::<H, Range>(ctx, this, Range::NAME)?;
+    if moves_there::<H>(ctx, asked, args)? { return range_selectnode::<H>(asked, args, ctx); }
     let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; arg_handle::<H, Node>(ctx, v, Node::NAME)? };
     let r = with_host::<H, _>(ctx, |h| <H as RangeHost>::select_node(h, this, a0))?;
     let r = { let () = r; JsValue::undefined() };
@@ -19942,8 +20097,10 @@ fn range_selectnode<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut C
 }
 fn range_selectnodecontents<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let asked = this;
     if let Some(realm) = elsewhere(ctx, this)? { return there(ctx, realm, range_selectnodecontents::<H>, this, args); }
     let this = this_handle::<H, Range>(ctx, this, Range::NAME)?;
+    if moves_there::<H>(ctx, asked, args)? { return range_selectnodecontents::<H>(asked, args, ctx); }
     let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; arg_handle::<H, Node>(ctx, v, Node::NAME)? };
     let r = with_host::<H, _>(ctx, |h| <H as RangeHost>::select_node_contents(h, this, a0))?;
     let r = { let () = r; JsValue::undefined() };
@@ -20032,6 +20189,7 @@ fn range_ispointinrange<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &m
     if args.len() < 2 { return Err(type_error("not enough arguments")); }
     if let Some(realm) = elsewhere(ctx, this)? { return there(ctx, realm, range_ispointinrange::<H>, this, args); }
     let this = this_handle::<H, Range>(ctx, this, Range::NAME)?;
+    if let Some(v) = args.first() && elsewhere(ctx, v)?.is_some() { return Ok(JsValue::from(false)); }
     let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; arg_handle::<H, Node>(ctx, v, Node::NAME)? };
     let a1 = { let v = args.get(1).cloned().unwrap_or_default(); let v = &v; conv_int(v, ctx, 32, false, ConvMode::Wrap)? as u32 };
     let r = with_host::<H, _>(ctx, |h| <H as RangeHost>::is_point_in_range(h, this, a0, a1))?;
@@ -20054,6 +20212,7 @@ fn range_intersectsnode<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &m
     if args.len() < 1 { return Err(type_error("not enough arguments")); }
     if let Some(realm) = elsewhere(ctx, this)? { return there(ctx, realm, range_intersectsnode::<H>, this, args); }
     let this = this_handle::<H, Range>(ctx, this, Range::NAME)?;
+    if let Some(v) = args.first() && elsewhere(ctx, v)?.is_some() { return Ok(JsValue::from(false)); }
     let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; arg_handle::<H, Node>(ctx, v, Node::NAME)? };
     let r = with_host::<H, _>(ctx, |h| <H as RangeHost>::intersects_node(h, this, a0))?;
     let r = JsValue::from(r);

@@ -2873,3 +2873,22 @@ fn a_page_watches_itself_come_in() {
          I SCRIPT #text B"
     );
 }
+
+/// Below the last line of a page that is edited as a whole is still the text.
+#[test]
+fn a_press_below_the_text_of_a_whole_page_goes_to_its_end() {
+    let mut w = open(
+        &[(
+            "/",
+            "",
+            "<!doctype html><title></title><style>body{margin:0}</style><body contenteditable>\
+             <p>one</p><p>two</p><script>\
+             document.addEventListener('mousedown', e => { if (e.target.tagName === 'HTML') document.body.focus() });\
+             document.body.oninput = () => document.title = document.body.innerText.replace(/\\s+/g, ' ')</script>",
+        )],
+        "/",
+    );
+    w.click(200, 300);
+    w.write("!");
+    assert!(w.title().contains("one two!"), "{}", w.title());
+}

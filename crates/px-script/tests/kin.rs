@@ -30,7 +30,7 @@ fn an_empty_frame_has_a_document() {
         "let e = f; e.remove(); e.contentDocument + '' + e.contentWindow",
         "nullnull",
     );
-    check("f.src = 'x'; f.contentDocument + ''", "null");
+    check("f.src = 'x'; f.contentDocument + ''", "[object Document]");
 }
 
 #[test]
@@ -162,6 +162,48 @@ fn a_frame_is_on_the_window_by_its_name_and_its_number() {
         p.run("e.name = 'l'; k.id = 'm'; [l === e.contentWindow, typeof k, g === e, m.id].join()"),
         "true,undefined,true,m"
     );
+}
+
+/// What is in a frame until its page comes is empty, and whoever kept the window has that of
+/// the page when it is there.
+#[test]
+fn a_frame_that_waits_for_its_page_is_empty_until_then() {
+    let mut p = Page::new("<iframe id=f src=/in></iframe><p id=x>");
+    let says = p.run(
+        "var w = f.contentWindow, d = f.contentDocument; d.body.append('early'); \
+         [w === f.contentWindow, w.document === d, w.document.body.textContent, w.nothing, 'Array' in w, w.Array === Array, \
+          (w.mine = 5, w.mine), w.window === w, w.parent === window, w.closed].join()",
+    );
+    assert_eq!(says, "true,true,early,,true,false,5,true,true,false");
+}
+
+#[test]
+fn what_goes_through_a_tree_is_made_where_that_is() {
+    let mut p = Page::new("<iframe id=f></iframe><p id=x>");
+    let says = p.run(
+        "let d = f.contentDocument; d.body.innerHTML = '<i>a<!--c--></i>'; \
+         let w = document.createTreeWalker(d.body, NodeFilter.SHOW_COMMENT, n => n.data === 'c' ? 1 : 2), i = document.createNodeIterator(d.body); \
+         let r = document.createRange(); r.selectNode(x); \
+         [w.nextNode().data, i.nextNode() === d.body, new XMLSerializer().serializeToString(d.body.firstChild), \
+          document.evaluate('string(i)', d.body).stringValue, r.intersectsNode(d.body), getSelection().containsNode(d.body)].join()",
+    );
+    assert_eq!(
+        says,
+        "c,true,<i xmlns=\"http://www.w3.org/1999/xhtml\">a<!--c--></i>,a,false,false"
+    );
+}
+
+#[test]
+fn a_range_is_of_the_page_that_its_ends_are_in() {
+    let mut p = Page::new("<iframe id=f></iframe><p id=x>here");
+    let says = p.run(
+        "let d = f.contentDocument, r = document.createRange(); d.body.innerHTML = '<i>abc</i><b>def</b>'; r.mine = 1; r.setStart(x, 0); \
+         r.setStart(d.querySelector('i').firstChild, 1); r.setEnd(d.querySelector('b').firstChild, 2); \
+         let s = f.contentWindow.getSelection(); s.addRange(r); getSelection().addRange(r); \
+         let says = [r + '', r.mine, r.startContainer.ownerDocument === d, r instanceof Range, s + '', getSelection().rangeCount]; \
+         r.selectNodeContents(x); says.push(r + '', r.collapsed, r.commonAncestorContainer === x); says.join()",
+    );
+    assert_eq!(says, "bcde,1,true,true,bcde,0,here,false,true");
 }
 
 #[test]

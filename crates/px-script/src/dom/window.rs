@@ -400,6 +400,7 @@ impl host::WindowHost for Page {
     }
 
     fn focus(&mut self, _: H<Window>) -> R<()> {
+        self.ask(super::Ask::Focus { frame: None });
         Ok(())
     }
 

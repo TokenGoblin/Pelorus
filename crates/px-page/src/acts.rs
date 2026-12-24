@@ -429,6 +429,19 @@ impl View {
                 }
             }
             Ask::Written => self.loading(crate::load::Load::is_written),
+            Ask::Focus { frame } => {
+                let to = match frame {
+                    None => Some(px_ipc::page::Focus::Own),
+                    Some(n) => self
+                        .live
+                        .frames
+                        .number_of(n)
+                        .map(px_ipc::page::Focus::Frame),
+                };
+                if let Some(to) = to {
+                    self.say_focus(to);
+                }
+            }
             Ask::Rewrite => {
                 let text = self.scripts.as_mut().map(|s| s.host_mut().take_written());
                 let kept = self.scripts.as_mut().map(|s| s.host_mut().take_stores());

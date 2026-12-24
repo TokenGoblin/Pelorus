@@ -195,7 +195,12 @@ impl View {
             return false;
         };
         let arena = doc.arena.borrow();
-        on.is_some_and(|n| n == host.node || arena.ancestors(n).any(|a| a == host.node))
+        let up = |n: NodeId| arena.get(n).and_then(px_dom::Node::parent);
+        // Around a body that is edited is nothing else to press.
+        let root = up(host.node).filter(|n| up(*n) == Some(arena.document()));
+        let is_around = |n: Option<NodeId>| root.is_some() && (n.is_none() || n == root);
+        let is_in = |n: NodeId| n == host.node || arena.ancestors(n).any(|a| a == host.node);
+        on.is_some_and(is_in) || is_around(on)
     }
 
     fn byte_near(&self, host: NodeId, point: P) -> Option<usize> {

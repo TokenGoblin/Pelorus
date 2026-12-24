@@ -469,6 +469,17 @@ pub enum Wants {
     Text,
 }
 
+/// An empty page that was put into a frame ([`Outside::blank`]).
+#[derive(Clone, Copy, Debug)]
+pub struct Blank {
+    /// The number of its scripts.
+    pub number: u32,
+    /// The page around it has been told already that the frame has loaded.
+    pub told: bool,
+    /// Something else is on its way there and will take its place.
+    pub early: bool,
+}
+
 /// What a page asks of what is around it, and gets an answer to at once.
 pub trait Outside: Easel {
     /// The elements in `root` a selector matches, in order; the first only where one is
@@ -517,10 +528,10 @@ pub trait Outside: Easel {
     fn adopt(&mut self, root: NodeId, sheets: Vec<u32>);
     /// Put an empty page of the page's own origin into a frame that has nothing in it, with
     /// these around it, and return the number of its scripts ([`crate::Host::number`]).
-    /// `None` when something else is in it or is to be. With it goes whether the page has
-    /// been told already that the frame has loaded.
-    fn blank(&mut self, frame: NodeId, around: Vec<Option<u32>>) -> Option<(u32, bool)> {
-        let _ = (frame, around);
+    /// `None` when something else is in it or, unless `early` says that this will do, is on
+    /// its way there.
+    fn blank(&mut self, frame: NodeId, around: Vec<Option<u32>>, early: bool) -> Option<Blank> {
+        let _ = (frame, around, early);
         None
     }
     /// What the page is now was read in this mode.
@@ -711,6 +722,10 @@ pub enum Ask {
     Message,
     /// A page of its origin wrote what is in it now, all of which has been read.
     Written,
+    /// What is typed is to go to the page, or to what is in one of its frames.
+    Focus {
+        frame: Option<NodeId>,
+    },
     /// The page wrote after it was read, so it starts again with what it writes.
     Rewrite,
     /// Send a form.
@@ -1262,6 +1277,10 @@ impl ScriptHost for Page {
 
     fn stands_for(&self, index: u32, generation: u32) -> Option<u32> {
         self.stands_in(index, generation)
+    }
+
+    fn look_into(&mut self, index: u32, generation: u32) -> Option<u32> {
+        self.reach_by(index, generation)
     }
 
     fn take_in(

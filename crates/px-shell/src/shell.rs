@@ -286,6 +286,8 @@ pub struct Shell {
     held: Option<DocId>,
     /// The page that the middle button is down in, and where.
     pressed_middle: Option<(DocId, px_ui::geom::Point)>,
+    /// Who had the keyboard before something was pressed in another page.
+    focus_before: Option<DocId>,
     /// What the menu in a page is about.
     here: Option<here::Pressed>,
     /// The page that the pointer is over.
@@ -348,6 +350,7 @@ impl Shell {
             errands: vec![Errand::Redraw],
             held: None,
             pressed_middle: None,
+            focus_before: None,
             here: None,
             pointed: None,
             wheel_at: None,

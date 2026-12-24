@@ -463,20 +463,42 @@ impl<'a> BoaGen<'a> {
         }
         match this_ty {
             Some(t) => {
+                if t == "Range" && ident_of(fname).starts_with("se") {
+                    s.push_str("    let asked = this;\n");
+                }
                 let _ = writeln!(
                     s,
                     "{}\n    let this = this_handle::<H, {t}>(ctx, this, {t}::NAME)?;",
                     away(fname)
                 );
                 match ident_of(fname) {
+                    // A range goes where its ends are put.
+                    name if t == "Range" && name.starts_with("se") => {
+                        let _ = writeln!(
+                            s,
+                            "    if moves_there::<H>(ctx, asked, args)? {{ return {fname}::<H>(asked, args, ctx); }}"
+                        );
+                    }
+                    // What is selected in a window is in its own page.
+                    "addrange" | "collapse" | "extend" | "selectallchildren"
+                    | "setbaseandextent" | "setposition"
+                        if t == "Selection" =>
+                    {
+                        s.push_str("    if let Some(v) = args.first() && elsewhere(ctx, v)?.is_some() { return Ok(JsValue::undefined()); }\n");
+                    }
                     name if TAKES.contains(&name) => {
                         s.push_str("    let args = &take_in::<H>(ctx, args, false)?;\n");
                     }
-                    "importnode" => {
+                    "importnode" | "serializetostring" => {
                         s.push_str("    let args = &take_in::<H>(ctx, args, true)?;\n");
                     }
                     // Nothing that is another page's is in one of this one.
-                    name @ ("contains" | "issamenode" | "comparedocumentposition")
+                    name @ ("contains"
+                    | "containsnode"
+                    | "issamenode"
+                    | "ispointinrange"
+                    | "intersectsnode"
+                    | "comparedocumentposition")
                         if t != "DOMTokenList" =>
                     {
                         let says = if name == "comparedocumentposition" {
@@ -495,6 +517,13 @@ impl<'a> BoaGen<'a> {
                             s,
                             "    if watches_there::<H>(ctx, (this.index(), this.generation()), {t}::NAME, {:?}, args)? {{ return Ok(JsValue::undefined()); }}",
                             ident_of(fname)
+                        );
+                    }
+                    // What goes through a tree is made where that is.
+                    "createtreewalker" | "createnodeiterator" | "evaluate" => {
+                        let _ = writeln!(
+                            s,
+                            "    if let Some((realm, document)) = document_of_first(ctx, args)? {{ return there(ctx, realm, {fname}::<H>, &document, args); }}"
                         );
                     }
                     // A window answers for what is in another too.
@@ -2033,6 +2062,10 @@ const HOST_QUESTIONS: &str = r#"    /// The most derived interface of the object
     fn stands_for(&self, index: u32, generation: u32) -> Option<u32> {
         let _ = (index, generation);
         None
+    }
+    /// [`ScriptHost::stands_for`], for somebody who looks into it now.
+    fn look_into(&mut self, index: u32, generation: u32) -> Option<u32> {
+        self.stands_for(index, generation)
     }
     /// A node or an event of another host becomes one of this one, or is copied.
     fn take_in(ctx: &mut Context, from: (&Rc<RefCell<Self>>, &Glue), to: &Rc<RefCell<Self>>, which: (u32, NonZeroU32), copy: bool) -> JsResult<(u32, NonZeroU32)> {

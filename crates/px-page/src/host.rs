@@ -165,7 +165,7 @@ impl Host {
             }
             let mut view = View::new(page, opening, primary, means);
             if let Some(made) = made {
-                let mut made = Some(made.scripts);
+                let mut made = Some(made);
                 self.pages.values_mut().for_each(View::lend);
                 if let Some(scripts) = made.take() {
                     view.adopt(scripts);

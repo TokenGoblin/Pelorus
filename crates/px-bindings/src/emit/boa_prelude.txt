@@ -235,6 +235,62 @@ fn there(
     out
 }
 
+/// A range that is given an end in another page is one of that page from here on. Returns
+/// whether it is.
+#[allow(dead_code)]
+fn moves_there<H: ScriptHost>(ctx: &mut Context, range: &JsValue, args: &[JsValue]) -> JsResult<bool> {
+    let Some((realm, document)) = document_of_first(ctx, args)? else {
+        return Ok(false);
+    };
+    let own = glue(ctx)?;
+    let Some(range) = range.as_object() else {
+        return Ok(false);
+    };
+    let there = near(|n| n.glue.realm == realm).ok_or_else(gone)?;
+    let was = ctx.enter_realm(realm);
+    let made = document.as_object().ok_or_else(gone).and_then(|d| {
+        let make = d.get(js_string!("createRange"), ctx)?;
+        make.as_callable().ok_or_else(gone)?.call(&document, &[], ctx)
+    });
+    ctx.enter_realm(was);
+    let made = made?.as_object().and_then(|o| o.downcast_ref::<Wrapped>().map(|d| *d));
+    let Some(new) = made else {
+        return Err(gone());
+    };
+    let Some(old) = range.downcast_ref::<Wrapped>().map(|d| *d) else {
+        return Ok(false);
+    };
+    if let Some(mut data) = range.downcast_mut::<Wrapped>() {
+        *data = new;
+    }
+    let (old, new) = ((old.0, old.1), (new.0, new.1));
+    for (from, to) in [(&own.strong, &there.glue.strong), (&own.weak, &there.glue.weak)] {
+        let kept = from.borrow_mut().remove(&old);
+        to.borrow_mut().remove(&new);
+        if let Some(kept) = kept {
+            to.borrow_mut().insert(new, kept);
+        }
+    }
+    host_of::<H>(ctx)?.borrow_mut().let_go(old.0, old.1);
+    Ok(true)
+}
+
+/// The realm and the document that the first of these is from which is of another page.
+#[allow(dead_code)]
+fn document_of_first(ctx: &mut Context, args: &[JsValue]) -> JsResult<Option<(Realm, JsValue)>> {
+    for v in args {
+        let Some(realm) = elsewhere(ctx, v)? else {
+            continue;
+        };
+        let Some(n) = near(|n| n.glue.realm == realm) else {
+            continue;
+        };
+        let document = n.glue.global.get(js_string!("document"), ctx)?;
+        return Ok(Some((realm, document)));
+    }
+    Ok(None)
+}
+
 /// [`there`] or here, for a member that is a closure.
 #[allow(dead_code)]
 fn at_home(
@@ -778,13 +834,6 @@ pub fn wrap<H: ScriptHost, T>(
 ) -> JsResult<JsValue> {
     let (index, generation) = (h.index(), h.generation().get());
     let key = (index, generation);
-    if REACH.get()
-        && static_interface == "FramedWindow"
-        && let Some(whose) = host_of::<H>(ctx)?.borrow().stands_for(index, generation)
-        && let Some(window) = global_of(whose)
-    {
-        return Ok(window.into());
-    }
     let g = glue(ctx)?;
     if let Some(o) = g.strong.borrow().get(&key) {
         return Ok(o.clone().into());
@@ -795,6 +844,14 @@ pub fn wrap<H: ScriptHost, T>(
         if !there.is_undefined() {
             return Ok(there);
         }
+    }
+    // Whoever has got a window from before goes on with that one.
+    if REACH.get()
+        && static_interface == "FramedWindow"
+        && let Some(whose) = host_of::<H>(ctx)?.borrow().stands_for(index, generation)
+        && let Some(window) = global_of(whose)
+    {
+        return Ok(window.into());
     }
     let (global, dynamic, lasts) = with_host::<H, _>(ctx, |host| {
         Ok((
@@ -821,6 +878,13 @@ pub fn wrap<H: ScriptHost, T>(
             .own_keys(trap_keys::<H>)
             .get_own_property_descriptor(trap_describe::<H>)
             .define_property(trap_define::<H>)
+            .build(ctx)?
+            .into()
+    } else if name == "FramedWindow" {
+        JsProxyBuilder::new(obj)
+            .get(over_get::<H>)
+            .has(over_has::<H>)
+            .set(over_set::<H>)
             .build(ctx)?
             .into()
     } else {
@@ -979,6 +1043,66 @@ fn trap_has<H: ScriptHost>(_: &JsValue, args: &[JsValue], ctx: &mut Context) -> 
     let a = asked::<H>(ctx, args)?;
     let there = a.own(ctx)?.is_some() || a.target.has_property(a.key, ctx)?;
     Ok(there.into())
+}
+
+/// What the window of another page has of its own, whoever's page is in it.
+const OF_ANY_WINDOW: &[&str] = &[
+    "postMessage", "window", "self", "frames", "top", "parent", "opener", "closed", "close",
+    "focus", "blur",
+];
+
+/// The window that stands behind one of another page, when what is asked for is over there
+/// and may be had: see `ScriptHost::look_into`.
+#[allow(dead_code)]
+fn over<H: ScriptHost>(ctx: &mut Context, args: &[JsValue]) -> JsResult<(JsObject, PropertyKey, Option<JsObject>)> {
+    let target = args
+        .first()
+        .and_then(JsValue::as_object)
+        .ok_or_else(|| type_error("illegal invocation"))?;
+    let (index, generation, _, whose) = *target
+        .downcast_ref::<Wrapped>()
+        .ok_or_else(|| type_error("illegal invocation"))?;
+    let key = args.get(1).cloned().unwrap_or_default().to_property_key(ctx)?;
+    let name = match &key {
+        PropertyKey::String(s) => s.to_std_string_lossy(),
+        PropertyKey::Index(i) => i.get().to_string(),
+        PropertyKey::Symbol(_) => return Ok((target, key, None)),
+    };
+    let host = host_numbered::<H>(whose);
+    let Some(host) = host.filter(|_| !OF_ANY_WINDOW.contains(&name.as_str())) else {
+        return Ok((target, key, None));
+    };
+    // To send it somewhere, or to see how many are in it, is not to look into it.
+    let there = if name == "location" || name == "length" {
+        host.borrow().stands_for(index, generation)
+    } else {
+        host.borrow_mut().look_into(index, generation)
+    };
+    Ok((target, key, there.and_then(global_of)))
+}
+
+#[allow(dead_code)]
+fn over_get<H: ScriptHost>(_: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let (target, key, there) = over::<H>(ctx, args)?;
+    if let PropertyKey::Symbol(s) = &key
+        && *s == glue(ctx)?.inside
+    {
+        return Ok(target.into());
+    }
+    there.unwrap_or(target).get(key, ctx)
+}
+
+#[allow(dead_code)]
+fn over_has<H: ScriptHost>(_: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let (target, key, there) = over::<H>(ctx, args)?;
+    Ok(there.unwrap_or(target).has_property(key, ctx)?.into())
+}
+
+#[allow(dead_code)]
+fn over_set<H: ScriptHost>(_: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let (target, key, there) = over::<H>(ctx, args)?;
+    let v = args.get(2).cloned().unwrap_or_default();
+    Ok(there.unwrap_or(target).set(key, v, false, ctx)?.into())
 }
 
 /// Put a value where an index or a name says, if something is there to take it.

@@ -1900,10 +1900,15 @@ that sites miss most first:
   has for the page that opened it is messages, `location`, `closed` and `close()`. One of the
   same site has no `document` for it, so what a script writes into an empty one is lost.
   `focus()` does nothing. What is posted before the page is there is lost, as elsewhere.
+- **The `User-Agent` names no browser** (ADR 053), and programs that look for one refuse
+  this one. Seen with a text editor that many sites use: it works when its check is passed.
+  What ADR 053 says would reopen this is a count of sites; that is the first.
 - **Pages of one origin in each other** (ADR 093). What one keeps in `localStorage` the other
   has only when the window has passed it on. A script with an address that is written into a
   page runs when it comes, and what is written after it does not wait. A range or a selection
-  has its ends in one page only. An element that another page's scripts still hold when its own
+  has its ends in one page only. What is written into a frame whose page is still on its way
+  is gone when that comes, where the standard stops it from coming. A page whose policy lets no
+  script run, or that is a picture or plain text, cannot be looked into. An element that another page's scripts still hold when its own
   page is gone answers with a `TypeError`.
 - A `MessagePort` cannot be sent to a page in another process.
 - Going back does not go back in a frame, and `history.back()` there does nothing.

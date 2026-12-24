@@ -359,7 +359,10 @@ impl host::FramedWindowHost for Page {
         Ok(())
     }
 
-    fn focus(&mut self, _: H<FramedWindow>) -> R<()> {
+    fn focus(&mut self, this: H<FramedWindow>) -> R<()> {
+        if let Whom::Frame(node) = whom(this)? {
+            self.ask(Ask::Focus { frame: Some(node) });
+        }
         Ok(())
     }
 

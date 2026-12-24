@@ -833,6 +833,7 @@ impl Shell {
             FromPage::Astir { astir, .. } => d.astir = astir,
             FromPage::Holds { holds, .. } => d.holds = holds,
             FromPage::Stays { stays, .. } => self.has_answered(id, stays),
+            FromPage::Focus { to, .. } => self.move_focus(id, to),
             FromPage::Takes { takes, last, .. } => self.takes(id, takes, last),
             FromPage::Told {
                 bytes, last, fine, ..

@@ -745,7 +745,9 @@ impl Load {
             let arena = doc.arena.borrow();
             self.title = title_of(&arena);
             self.plan = Plan::of(&arena);
-            self.plan.runs |= self.is_work();
+            // One that others may look into is there for their scripts, if it has none.
+            let near = self.within.as_ref().is_some_and(|w| w.of.is_some());
+            self.plan.runs |= self.is_work() || near;
         }
         self.ahead = doc;
         if self.policy {

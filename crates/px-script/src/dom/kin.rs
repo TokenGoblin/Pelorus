@@ -10,7 +10,7 @@
 //! of them runs.
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::num::NonZeroU32;
 use std::rc::Rc;
 
@@ -48,6 +48,8 @@ pub(crate) struct Kin {
     /// From the inside out; `None` for one that is not to be reached.
     around: Vec<Option<u32>>,
     frames: HashMap<NodeId, u32>,
+    /// Those of them with a page that is there only until another comes.
+    early: HashSet<NodeId>,
     /// Reads what scripts write into the page once that is there.
     writer: Option<Reader>,
     /// No more is written.
@@ -87,36 +89,55 @@ impl Page {
             }
             Kind::InnerWindow => {
                 let node = super::node_id(index, NonZeroU32::new(generation)?)?;
-                self.kin.frames.get(&node).copied()
+                // Whoever keeps the window of one that is still to come means that.
+                let known = self.kin.frames.get(&node).copied();
+                known.filter(|_| !self.kin.early.contains(&node))
             }
             _ => None,
         }
     }
 
-    /// The page in a frame, if this one may look into it. An empty frame gets one now.
-    pub(super) fn reach(&mut self, frame: NodeId) -> Option<u32> {
+    /// [`Page::stands_in`], for somebody who looks into it now.
+    pub(super) fn reach_by(&mut self, index: u32, generation: u32) -> Option<u32> {
+        match Kind::of(index)? {
+            Kind::InnerWindow => {
+                let node = super::node_id(index, NonZeroU32::new(generation)?)?;
+                self.reach(node, true)
+            }
+            _ => self.stands_in(index, generation),
+        }
+    }
+
+    /// The page in a frame, if this one may look into it. An empty frame gets one now, and,
+    /// if that will do, one that something is on its way into.
+    pub(super) fn reach(&mut self, frame: NodeId, early: bool) -> Option<u32> {
         let known = self.kin.frames.get(&frame).copied();
         if known.is_some_and(|n| boa::global_of(n).is_some()) {
-            return known;
+            return known.filter(|_| early || !self.kin.early.contains(&frame));
         }
         if !self.is_shown(frame) {
             return None;
         }
         let around = std::iter::once(Some(self.kin.number));
         let around = around.chain(self.kin.around.iter().copied()).collect();
-        let (made, told) = self.outside.blank(frame, around)?;
-        if !told {
+        let made = self.outside.blank(frame, around, early)?;
+        if made.early {
+            self.kin.early.insert(frame);
+        } else {
+            self.kin.early.remove(&frame);
+        }
+        if !made.told {
             // It has loaded the moment that it was put in, so whoever waited for that hears
             // of it before anything else is done with it.
             self.later(Due::Empty(frame));
         }
-        self.kin.frames.insert(frame, made);
-        if let Some(inner) = boa::host_numbered::<Page>(made) {
+        self.kin.frames.insert(frame, made.number);
+        if let Some(inner) = boa::host_numbered::<Page>(made.number) {
             // One site has one of each.
             inner.borrow_mut().stores.clone_from(&self.stores);
         }
         boa::let_reach();
-        Some(made)
+        Some(made.number)
     }
 
     /// Whether what is written into the page is read here and now, and not as a new page: a
@@ -238,7 +259,7 @@ pub(super) fn window_in(
     frame: H<host::HTMLIFrameElement>,
 ) -> JsResult<JsValue> {
     let frame = super::root_of(ctx, page, frame)?;
-    page.borrow_mut().reach(frame);
+    page.borrow_mut().reach(frame, false);
     super::settle(ctx, page)?;
     let window = page.borrow().window_in(frame);
     match window {
@@ -254,7 +275,7 @@ pub(super) fn document_in(
     frame: H<host::HTMLIFrameElement>,
 ) -> JsResult<JsValue> {
     let frame = super::root_of(ctx, page, frame)?;
-    let there = page.borrow_mut().reach(frame);
+    let there = page.borrow_mut().reach(frame, true);
     super::settle(ctx, page)?;
     let Some(there) = there else {
         return Ok(JsValue::null());
@@ -519,7 +540,9 @@ impl crate::Host {
             boa::let_reach();
         }
         if let (Some(frame), Some(around)) = (frame, first.and_then(boa::host_numbered::<Page>)) {
-            around.borrow_mut().kin.frames.insert(frame, number);
+            let kin = &mut around.borrow_mut().kin;
+            kin.frames.insert(frame, number);
+            kin.early.remove(&frame);
         }
         p.borrow_mut().kin.around = around;
     }

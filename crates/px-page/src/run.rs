@@ -15,8 +15,8 @@ use px_dom::{Node, NodeId};
 use px_ipc::page::PageId;
 use px_layout::geom::{LogicalSize, px};
 use px_script::{
-    Boxed, Heartbeat, Held, Holds, Host, HostOptions, Limits, Outside, Pace, PageOptions, Pseudo,
-    Sight, Stand, Stride, Wants, Within,
+    Blank, Boxed, Heartbeat, Held, Holds, Host, HostOptions, Limits, Outside, Pace, PageOptions,
+    Pseudo, Sight, Stand, Stride, Wants, Within,
 };
 use px_websec::csp::RequestKind;
 use px_websec::names::{LANGUAGE, USER_AGENT};
@@ -885,8 +885,9 @@ impl Outside for Around {
         self.1.entropy.is_some_and(|fill| fill(bytes))
     }
 
-    fn blank(&mut self, frame: NodeId, around: Vec<Option<u32>>) -> Option<(u32, bool)> {
-        self.page(None, |p| kin::blank(p, &self.2, &self.1, frame, around))
+    fn blank(&mut self, frame: NodeId, around: Vec<Option<u32>>, early: bool) -> Option<Blank> {
+        let of = (frame, early);
+        self.page(None, |p| kin::blank(p, &self.2, &self.1, of, around))
     }
 
     fn reads_as(&mut self, quirks: bool) {
