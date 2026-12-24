@@ -159,7 +159,11 @@ impl Boards {
 
     /// What each of them shows.
     pub fn shown(&mut self) -> Vec<Shown> {
-        let all: Vec<NodeId> = self.all.keys().copied().collect();
+        self.shown_of(|_| true)
+    }
+
+    fn shown_of(&mut self, which: impl Fn(NodeId) -> bool) -> Vec<Shown> {
+        let all: Vec<NodeId> = self.all.keys().copied().filter(|n| which(*n)).collect();
         let mut out = Vec::with_capacity(all.len());
         for node in all {
             out.extend(self.picture(node).map(|p| (node, p)));
@@ -632,8 +636,17 @@ impl Live {
         if let Some(page) = self.page {
             self.ahead.forget(page);
         }
+        // Scripts draw on canvases that are in no page as well, to take them for others.
+        let seen = |n: NodeId| {
+            let arena = &laid.kept.arena;
+            arena.on_the_way(n).last() == Some(arena.document())
+        };
+        let shown = self.boards.shown_of(seen);
+        if shown.is_empty() {
+            return;
+        }
         let mut all = true;
-        for (node, now) in self.boards.shown() {
+        for (node, now) in shown {
             all &= laid.show_board(node, &now);
         }
         self.dirty = true;

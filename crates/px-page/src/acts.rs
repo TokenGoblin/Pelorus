@@ -273,6 +273,7 @@ impl View {
         for _ in 0..PATIENCE {
             self.live.tell_cookies(self.id, &mut self.out);
             self.tell_focus();
+            self.loading(|l, cx| l.see_asked_pictures(cx));
             let asks = self.scripts.as_mut().map(|s| s.host_mut().take_asks());
             let asks = asks.unwrap_or_default();
             if asks.is_empty() {
@@ -749,6 +750,12 @@ impl View {
     /// Have the pictures come that waited until they are nearly in sight: no more than the
     /// height of the window away from it.
     pub(crate) fn fetch_what_is_near(&mut self) {
+        if self.load.has_many_pictures() {
+            self.loading(|l, cx| {
+                l.drop_unused(cx.live);
+                l.make_small(cx);
+            });
+        }
         let Some(laid) = self.live.laid.as_ref().filter(|l| !l.lazy.is_empty()) else {
             return;
         };

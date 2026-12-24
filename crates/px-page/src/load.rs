@@ -70,7 +70,7 @@ pub const MAX_SCRIPTS: usize = 512;
 /// there are more.
 const MOST_TOLD: usize = 4096;
 
-/// The most pictures its scripts may have fetched, beyond those it came with.
+/// The most pictures that its scripts may have in it, beyond those it came with.
 pub const MAX_LATER_PICTURES: usize = 1024;
 
 /// How long a page waits for its fonts: what CSS Fonts 4 gives a font to block text.
@@ -285,7 +285,10 @@ pub struct Load {
     known_faces: Vec<FontFaceDecl>,
     fonts: HashMap<String, Option<Vec<u8>>>,
     fonts_since: Option<Instant>,
+    /// The bytes of the pixels that are kept, and how many of those and of pictures there
+    /// have to be for the next look at which of them are needed.
     pixels: usize,
+    enough: (usize, usize),
     pub title: String,
     pub source: String,
 }
@@ -530,6 +533,7 @@ impl Load {
             fonts: HashMap::new(),
             fonts_since: None,
             pixels: 0,
+            enough: (images::ENOUGH_BYTES, images::MAX_IMAGES),
             title: String::new(),
             source: String::new(),
         }
@@ -887,19 +891,95 @@ impl Load {
     ) {
         let room = images::room_for(self.pixels);
         let picture = picture.map(|(image, vector)| (images::fit(image, room), vector));
-        let picture = picture.filter(|(image, _)| {
-            self.pixels = self.pixels.saturating_add(image.rgba.len());
-            self.pixels <= images::MAX_TOTAL_BYTES
-        });
+        let had = live.res.images.get(&key).map_or(0, |i| i.rgba.len());
+        let others = self.pixels.saturating_sub(had);
+        let picture =
+            picture.filter(|(i, _)| others.saturating_add(i.rgba.len()) <= images::MAX_TOTAL_BYTES);
         let Some((image, vector)) = picture else {
+            // What is here of it, made small, is better than nothing.
+            if had > 0 {
+                return;
+            }
             live.res.lost_pictures.insert(key.clone());
             self.lost.insert(key);
             return;
         };
+        self.pixels = others.saturating_add(image.rgba.len());
+        live.res.small.remove(&key);
         if let Some(v) = vector {
             live.res.vectors.insert(key.clone(), v);
         }
         live.res.images.insert(key, image);
+    }
+
+    /// Whether there are so many pictures that it is worth a look which of them are needed.
+    pub(crate) fn has_many_pictures(&self) -> bool {
+        self.pixels > self.enough.0 || self.pictures.len() >= self.enough.1
+    }
+
+    /// Let go of the pictures that nothing shows any more. They may be asked for again.
+    pub(crate) fn drop_unused(&mut self, live: &mut Live) {
+        let used = live.pictures_in_use();
+        let coming: HashSet<&String> = (self.waiting.values())
+            .filter_map(|w| match &w.what {
+                What::Picture(key, _) => Some(key),
+                _ => None,
+            })
+            .collect();
+        let stays = |key: &String| used.contains_key(key) || coming.contains(key);
+        self.pictures.retain(stays);
+        self.unhurried.retain(stays);
+        let res = &mut live.res;
+        // Stylesheets that did not come are among the lost as well.
+        self.lost
+            .retain(|key| stays(key) || !res.lost_pictures.contains(key));
+        res.lost_pictures.retain(stays);
+        res.own_pictures.retain(stays);
+        res.small.retain(stays);
+        res.vectors.retain(|key, _| stays(key));
+        res.images.retain(|key, _| stays(key));
+        self.pixels = res.images.values().map(|i| i.rgba.len()).sum();
+        self.enough = (
+            images::ENOUGH_BYTES.max(self.pixels.saturating_add(images::MORE_BYTES)),
+            images::MAX_IMAGES.max(self.pictures.len().saturating_add(images::MORE_IMAGES)),
+        );
+    }
+
+    /// Keep little of the pictures that are far from what is seen, if there are too many
+    /// pixels: they come again when they are nearly in sight.
+    pub(crate) fn make_small(&mut self, cx: &mut Around<'_>) {
+        // Without scripts a page does not get to know how far it is read.
+        if self.pixels <= images::ENOUGH_BYTES || cx.scripts.is_none() {
+            return;
+        }
+        for (key, nodes) in cx.live.pictures_far_away() {
+            let Some(image) = cx.live.res.images.get_mut(&key) else {
+                continue;
+            };
+            let small = images::fit(Arc::clone(image), images::FAR_PIXELS);
+            let less = image.rgba.len().saturating_sub(small.rgba.len());
+            if less == 0 {
+                continue;
+            }
+            self.pixels = self.pixels.saturating_sub(less);
+            image.clone_from(&small);
+            if let Some(laid) = &mut cx.live.laid {
+                for node in nodes {
+                    laid.show_small(node, &key, &small);
+                }
+            }
+            self.pictures.remove(&key);
+            cx.live.res.small.insert(key);
+        }
+        self.enough.0 = images::ENOUGH_BYTES.max(self.pixels.saturating_add(images::MORE_BYTES));
+    }
+
+    /// Whether one more picture may come.
+    fn may_have_another(&mut self, live: &mut Live) -> bool {
+        if self.pictures.len() >= self.enough.1 {
+            self.drop_unused(live);
+        }
+        self.pictures.len() < images::MAX_IMAGES + MAX_LATER_PICTURES
     }
 
     /// See whether it is whole now.
@@ -947,6 +1027,7 @@ impl Load {
                 }
                 Stage::Rest => {
                     self.run_what_is_here(cx);
+                    self.see_asked_pictures(cx);
                     self.ask_for_sheets(cx);
                     let due = !self.whenever.is_empty() || !self.ordered.is_empty();
                     // What scripts wait for is nothing the page waits for.
@@ -1791,7 +1872,7 @@ impl Load {
         // Without a script no picture is new, and those there are were asked for.
         let scripted = cx.scripts.is_some();
         for key in wants.into_iter().filter(|_| scripted) {
-            if self.pictures.len() < images::MAX_IMAGES + MAX_LATER_PICTURES {
+            if self.may_have_another(cx.live) {
                 self.fetch_picture(key, cx);
             }
         }
@@ -1805,13 +1886,21 @@ impl Load {
     /// These could wait, and are nearly in sight now. Nothing waits for them.
     pub(crate) fn fetch_near(&mut self, keys: Vec<String>, cx: &mut Around<'_>) {
         for key in keys {
-            if self.stopped || self.pictures.len() >= images::MAX_IMAGES + MAX_LATER_PICTURES {
+            if self.stopped || !self.may_have_another(cx.live) {
                 return;
             }
             if !self.pictures.contains(&key) {
                 self.unhurried.insert(key.clone());
             }
             self.fetch_picture(key, cx);
+        }
+    }
+
+    /// See to the pictures that scripts gave an address since the last time.
+    pub(crate) fn see_asked_pictures(&mut self, cx: &mut Around<'_>) {
+        let asked = cx.scripts.as_mut();
+        for node in asked.map_or_else(Vec::new, |s| s.host_mut().take_asked_pictures()) {
+            self.picture_changed(node, cx);
         }
     }
 
@@ -1828,7 +1917,7 @@ impl Load {
         if !self.loose.contains(&node) {
             self.loose.push(node);
         }
-        if self.pictures.len() < images::MAX_IMAGES + MAX_LATER_PICTURES {
+        if self.may_have_another(cx.live) {
             self.fetch_picture(key, cx);
         }
     }
@@ -1848,6 +1937,7 @@ impl Load {
         if cx.scripts.is_none() {
             return;
         }
+        self.see_asked_pictures(cx);
         let mut news: Vec<(NodeId, String, &'static str)> = Vec::new();
         {
             let live = &*cx.live;

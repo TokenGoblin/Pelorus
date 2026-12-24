@@ -804,6 +804,23 @@ impl Host {
             .unwrap_or_default()
     }
 
+    /// Of those the pictures that were given an address, which come before the rest: what
+    /// became of a picture is not said before the page has heard which it is to be.
+    pub fn take_asked_pictures(&mut self) -> Vec<NodeId> {
+        let Some(p) = self.page() else {
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        p.borrow_mut().asks.retain(|ask| {
+            let Ask::Picture { node } = ask else {
+                return true;
+            };
+            out.push(*node);
+            false
+        });
+        out
+    }
+
     /// What `document.write` wrote since it was last asked.
     pub fn take_written(&mut self) -> String {
         self.page()

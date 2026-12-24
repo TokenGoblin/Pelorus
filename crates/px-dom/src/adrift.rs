@@ -7,6 +7,11 @@ use std::collections::HashMap;
 use crate::{Arena, NodeId};
 
 impl Arena {
+    /// All that there are, in whatever tree.
+    pub fn all(&self) -> impl Iterator<Item = NodeId> {
+        self.nodes().map(|(id, _)| id)
+    }
+
     /// Every tree that is not the document's, with all that hangs on it: its shadow trees and
     /// what is in its templates. The first of each is its root.
     #[must_use]

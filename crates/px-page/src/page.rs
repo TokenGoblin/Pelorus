@@ -249,6 +249,8 @@ pub struct Resources {
     /// Decoded pictures by key (see [`Resources::key`]): what the image loader
     /// fetched and `px-image` decoded. A picture that failed is simply absent.
     pub images: HashMap<String, Arc<px_paint::ImageData>>,
+    /// The keys of those that were made small since nobody was near them.
+    pub small: HashSet<String>,
     /// The keys of those that will not come.
     pub lost_pictures: HashSet<String>,
     /// The keys of those that the page's scripts may read.
@@ -932,7 +934,7 @@ pub(crate) fn is_picture(node: &px_dom::Node) -> bool {
 }
 
 /// An element that shows a picture: also a video, whose poster it is.
-fn shows_picture(node: &px_dom::Node) -> bool {
+pub(crate) fn shows_picture(node: &px_dom::Node) -> bool {
     is_picture(node) || node.is_html("video")
 }
 
@@ -1046,8 +1048,11 @@ fn image_tables(
         }
         let found = keys
             .iter()
-            .find_map(|k| Some((res.images.get(k)?, res.vectors.get(k))));
-        if let Some((img, doc)) = found {
+            .find_map(|k| Some((res.images.get(k)?, res.vectors.get(k), k)));
+        if let Some((img, doc, key)) = found {
+            if res.small.contains(key) {
+                lazy.push((id, key.clone()));
+            }
             sizes.insert(id, img.natural);
             set.elements.insert(id, img.clone());
             if let Some(doc) = doc {
@@ -1530,6 +1535,31 @@ impl Laid {
     /// The element around a node.
     fn parent(&self, node: px_dom::NodeId) -> Option<px_dom::NodeId> {
         self.kept.arena.get(node)?.parent()
+    }
+
+    /// Show a picture with fewer pixels, which comes again in full when it is nearly in sight.
+    pub(crate) fn show_small(
+        &mut self,
+        node: px_dom::NodeId,
+        key: &str,
+        now: &Arc<px_paint::ImageData>,
+    ) {
+        if let Some(had) = self.images.elements.get_mut(&node) {
+            let drawn = self.drawn.get_mut();
+            let drawn = drawn.map(|d| &mut Arc::make_mut(d).scene.list.images);
+            for shown in drawn.into_iter().flatten() {
+                if Arc::ptr_eq(shown, had) {
+                    *shown = Arc::clone(now);
+                }
+            }
+            *had = Arc::clone(now);
+        }
+        self.lazy.push((node, key.to_owned()));
+    }
+
+    /// The addresses of the pictures that stylesheets show, as they are written there.
+    pub(crate) fn urls(&self) -> impl Iterator<Item = &String> {
+        self.images.urls.keys()
     }
 
     /// Show something else on a canvas. Whether that could be done: not when it is another

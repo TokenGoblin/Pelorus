@@ -2245,6 +2245,7 @@ ones that sites miss most first:
   sheets; on Linux it waits for a decision about D-Bus or CUPS.
 - What frames show is not on it, and neither are pictures that wait until they are scrolled to
   and were not.
+- Pictures that are kept small because they are far away (ADR 096) are on it as they are kept.
 - What is `fixed` is on the first sheet only, and the head of a table is not said again on the
   next. Lines may stay alone at the end of a sheet (`orphans`, `widows`).
 - `@page :first`, pages with names and boxes in the margins are left out.

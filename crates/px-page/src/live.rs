@@ -5,6 +5,7 @@
 //! ([`crate::run`]): a script that asks where something is has the page laid out there
 //! and then.
 
+use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 use px_css::controls::{Attention, States};
@@ -198,6 +199,56 @@ impl Live {
         let mut keys = all.filter_map(|raw| self.res.key(&raw)).peekable();
         let first = keys.peek().cloned();
         keys.find(|k| self.res.images.contains_key(k)).or(first)
+    }
+
+    /// The pictures that elements and stylesheets show or may show, with the elements. Those
+    /// that a script holds without having put them in the page are among them.
+    pub(crate) fn pictures_in_use(&self) -> HashMap<String, Vec<NodeId>> {
+        let mut out: HashMap<String, Vec<NodeId>> = HashMap::new();
+        if let Some(doc) = &self.doc {
+            let arena = doc.arena.borrow();
+            let window = self.window();
+            for id in arena.all() {
+                if !arena.get(id).is_some_and(crate::page::shows_picture) {
+                    continue;
+                }
+                for raw in crate::images::candidates(&arena, id, window) {
+                    if let Some(key) = self.res.key(&raw) {
+                        out.entry(key).or_default().push(id);
+                    }
+                }
+            }
+        }
+        for url in self.laid.iter().flat_map(crate::page::Laid::urls) {
+            if let Some(key) = self.res.key(url) {
+                out.entry(key).or_default();
+            }
+        }
+        out
+    }
+
+    /// Those of them that elements in the page show, all of them far from what is seen, and
+    /// that can be had again.
+    pub(crate) fn pictures_far_away(&self) -> Vec<(String, Vec<NodeId>)> {
+        let Some(laid) = &self.laid else {
+            return Vec::new();
+        };
+        let high = f64::from(self.view().1) / self.zoom();
+        let far = |node: &NodeId| {
+            let at = self.stands_at(*node);
+            at.is_some_and(|(top, bottom)| top > high * 4.0 || bottom < -high * 3.0)
+        };
+        let of_styles: HashSet<String> = laid.urls().filter_map(|u| self.res.key(u)).collect();
+        let mut out: Vec<_> = (self.pictures_in_use().into_iter())
+            .filter(|(key, nodes)| {
+                let is_made = key
+                    .get(..5)
+                    .is_some_and(|k| k.eq_ignore_ascii_case("blob:"));
+                !is_made && !of_styles.contains(key) && nodes.iter().all(far)
+            })
+            .collect();
+        out.sort_unstable();
+        out
     }
 
     /// The same in the lengths of the page, which are longer when it is zoomed in.
