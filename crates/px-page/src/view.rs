@@ -28,7 +28,7 @@ use crate::ahead::Glance;
 use crate::carry::{Carrying, Grasp};
 use crate::files::in_pieces;
 use crate::forms::{At, Did, Filling};
-use crate::live::{Live, P};
+use crate::live::{Live, P, at_of};
 use crate::load::{Around, Load};
 use crate::marks::{Finding, Marks, Selection};
 use crate::page::{How, Laid, Link, Resources, common_target, px_of};
@@ -42,12 +42,23 @@ const GO_ON: Duration = Duration::from_millis(15);
 /// Two presses this close in time and place are one on a word.
 const DOUBLE: Duration = Duration::from_millis(500);
 const NEAR: i32 = 3;
+/// The reader who has not scrolled for so long is done with it.
+const DONE: Duration = Duration::from_millis(150);
 /// How often a page that changes by itself is drawn.
 const FRAME: Duration = Duration::from_millis(16);
 /// How long its scripts may keep everything else waiting before it is drawn again.
 const TURN: Duration = Duration::from_millis(12);
 /// How often a page that nobody sees may do something.
 const UNSEEN: Duration = Duration::from_secs(1);
+
+/// What the reader has scrolled by hand, until it has come to rest.
+struct Settling {
+    /// The box; none for the page.
+    node: Option<NodeId>,
+    /// Where it was before.
+    from: P,
+    since: Instant,
+}
 
 /// A scrollbar's thumb being dragged.
 struct Drag {
@@ -134,6 +145,7 @@ pub struct View {
     pressed: Option<Link>,
     pub(crate) cursor: Cursor,
     drag: Option<Drag>,
+    settling: Option<Settling>,
     growing: Option<Growing>,
     /// In a text that is edited in place.
     pub(crate) caret: Caret,
@@ -233,6 +245,7 @@ impl View {
             pressed: None,
             cursor: Cursor::Default,
             drag: None,
+            settling: None,
             growing: None,
             caret: Caret::default(),
             selecting: None,
@@ -530,6 +543,8 @@ impl View {
             }
         });
         let still = self.carries_until();
+        let settled = self.settling.as_ref().filter(|_| self.drag.is_none());
+        let settled = settled.map(|s| DONE.saturating_sub(s.since.elapsed()));
         let rests = self.scrolling_ends().filter(|_| self.live.look.is_some());
         [
             on,
@@ -539,6 +554,7 @@ impl View {
             moved,
             rests,
             still,
+            settled,
         ]
         .into_iter()
         .flatten()
@@ -552,6 +568,7 @@ impl View {
         self.loading(Load::late);
         self.select_on();
         self.carry_still();
+        self.come_to_rest();
     }
 
     // -- scripts ------------------------------------------------------------------
@@ -649,10 +666,53 @@ impl View {
         self.live.scroll_with(f);
     }
 
+    /// The same when the reader does it. What the page has places for comes to rest at one of
+    /// them once the reader is done.
+    fn scroll_by_hand(&mut self, f: impl FnOnce(&Laid, &mut px_layout::scroll::Positions, P)) {
+        let before = self.live.scroll.clone();
+        self.scroll_with(f);
+        let now = &self.live.scroll;
+        let boxes = now.boxes.keys().map(|n| Some(*n));
+        let moved = |n: &Option<NodeId>| at_of(&before, *n) != at_of(now, *n);
+        let Some(node) = std::iter::once(None).chain(boxes).find(moved) else {
+            return;
+        };
+        let from = self.settling.take().filter(|s| s.node == node);
+        let laid = self.live.laid.as_ref();
+        if !laid.is_some_and(|l| l.has_places(node)) {
+            return;
+        }
+        self.settling = Some(Settling {
+            node,
+            from: from.map_or(at_of(&before, node), |s| s.from),
+            since: Instant::now(),
+        });
+    }
+
+    /// Bring what the reader has scrolled to a place that the page has for it.
+    fn come_to_rest(&mut self) {
+        let done = |s: &mut Settling| s.since.elapsed() >= DONE;
+        if self.drag.is_some() {
+            return;
+        }
+        let Some(s) = self.settling.take_if(done) else {
+            return;
+        };
+        self.ensure_layout();
+        let node = s.node;
+        self.live
+            .scroll_at(px_script::Pace::Smooth, None, |laid, at, view| {
+                if let Some(space) = laid.space_of(node) {
+                    let now = laid.position(space, at, view);
+                    laid.put(space, laid.snapped(space, now, view, Some(s.from)), at);
+                }
+            });
+    }
+
     /// Scroll what the keyboard scrolls.
     fn scroll_keys(&mut self, by: P) {
         let keys = self.keys;
-        self.scroll_with(|laid, at, view| {
+        self.scroll_by_hand(|laid, at, view| {
             let from = keys.and_then(|n| laid.space_of(Some(n)));
             let from = from.unwrap_or_else(|| laid.main_scroller(view));
             laid.scroll_from(from, by, at, view);
@@ -662,7 +722,7 @@ impl View {
     /// Scroll it all the way up or down.
     fn scroll_keys_to(&mut self, y: i32) {
         let keys = self.keys;
-        self.scroll_with(|laid, at, view| {
+        self.scroll_by_hand(|laid, at, view| {
             let space = keys.and_then(|n| laid.space_of(Some(n)));
             let space = space.unwrap_or_else(|| laid.main_scroller(view));
             let x = laid.position(space, at, view).0;
@@ -684,7 +744,7 @@ impl View {
         let by = i64::from(moved) * 60 * i64::from(bar.limit) / i64::from(bar.travel.0.max(1));
         let by = i32::try_from(by).unwrap_or(0);
         match kind {
-            Pointer::Move => self.scroll_with(|laid, at, view| {
+            Pointer::Move => self.scroll_by_hand(|laid, at, view| {
                 let now = laid.position(bar.space, at, view);
                 let to = if vertical {
                     (now.0, start.1.saturating_add(by))
@@ -1089,7 +1149,7 @@ impl View {
         }
         let by = turned((dx, dy), mods.shift);
         let mut moved = false;
-        self.scroll_with(|laid, at, view| {
+        self.scroll_by_hand(|laid, at, view| {
             moved = laid.scroll_under(point, by, at, view);
         });
         if self.load.within.is_some() && !moved {

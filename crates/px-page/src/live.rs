@@ -23,6 +23,7 @@ use crate::forms::{At, Filling};
 use crate::frames::Frames;
 use crate::load::cannot;
 use crate::page::{self, Document, Laid, Resources, Use};
+use crate::steady::{self, Anchor, Tired};
 
 pub(crate) type P = (i32, i32);
 
@@ -54,6 +55,8 @@ pub(crate) struct Live {
     pub scroll: Positions,
     /// What is on its way to where it is scrolled to.
     glides: Vec<Glide>,
+    /// How often it was scrolled of late so that what is seen stays in its place.
+    tired: Tired,
     /// It has been put where its address says, so from now on that is another place in it.
     arranged: bool,
     /// Where to put it once it is laid out.
@@ -481,6 +484,7 @@ impl Live {
                 return;
             }
         }
+        let held = self.hold_on();
         // Shown larger, the same words are further down.
         if let Some(was) = self.laid.as_ref().map(|l| l.zoom).filter(|z| *z != zoom) {
             let by = |v: &mut i32| {
@@ -515,9 +519,45 @@ impl Live {
             }
         }
         self.arrange();
+        self.stay(&held);
         let size = self.sight_size();
         if let Some(laid) = &self.laid {
             laid.clamp(&mut self.scroll, size);
+        }
+    }
+
+    /// What is to stay where it is seen, and how large it is shown.
+    fn hold_on(&mut self) -> (Vec<Anchor>, u32) {
+        let (Some(laid), Some(doc), Some(_)) = (&self.laid, &self.doc, self.look) else {
+            return (Vec::new(), 100);
+        };
+        let still = self.scroll == Positions::default();
+        if still || !self.arranged || !self.tired.may(&self.scroll) {
+            return (Vec::new(), laid.zoom);
+        }
+        let (_, high) = self.sight_size();
+        let held = steady::hold(&laid.kept, &doc.arena.borrow(), &self.scroll, high);
+        (held, laid.zoom)
+    }
+
+    /// Scroll what has something to hold on to by as much as that has moved.
+    fn stay(&mut self, (held, was): &(Vec<Anchor>, u32)) {
+        let Some(laid) = &self.laid else { return };
+        let mut done = false;
+        for a in held {
+            let Some(by) = a.moved(&laid.kept, (laid.zoom, *was)) else {
+                continue;
+            };
+            let to = |at: P| (at.0, at.1.saturating_add(by).max(0));
+            let now = to(at_of(&self.scroll, a.port));
+            put_at(&mut self.scroll, a.port, now);
+            for g in self.glides.iter_mut().filter(|g| g.node == a.port) {
+                (g.from, g.to) = (to(g.from), to(g.to));
+            }
+            done = true;
+        }
+        if done {
+            self.tired.did(&self.scroll);
         }
     }
 

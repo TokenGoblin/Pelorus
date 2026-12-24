@@ -337,7 +337,7 @@ impl Page {
     /// How far a box is scrolled and how much of it there is: the page's own for the root.
     fn scrolled(&mut self, id: NodeId) -> (f64, f64) {
         if self.is_root(id) {
-            return self.outside.sight().scrolled;
+            return self.outside.scrolled();
         }
         self.boxed(id).unwrap_or_default().scrolled
     }

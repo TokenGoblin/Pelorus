@@ -1164,6 +1164,31 @@ fn view_size(w: i32, h: i32) -> LogicalSize {
     LogicalSize::new(px(w), px(h))
 }
 
+/// A place where something that scrolls may come to rest.
+struct Halt {
+    at: i32,
+    /// From where to where what stands there fills all that is seen. Nowhere if it is
+    /// smaller.
+    fills: std::ops::RangeInclusive<i32>,
+    /// Whether it is not to be passed by (`scroll-snap-stop`).
+    stops: bool,
+}
+
+/// The nearest to `to` for who comes from `from`: past that, and up to the first that is not
+/// to be passed by. Without any it is the nearest of all.
+fn nearest(all: &[Halt], to: i32, from: i32) -> Option<i32> {
+    let way = (to - from).signum();
+    let past = |at: i32| (at - from) * way;
+    let stop = all.iter().filter(|s| s.stops && past(s.at) > 0);
+    let stop = stop.map(|s| past(s.at)).min().unwrap_or(i32::MAX);
+    let on = all.iter().map(|s| s.at);
+    let near = |at: &i32| (at - to).abs();
+    on.clone()
+        .filter(|at| (1..=stop).contains(&past(*at)))
+        .min_by_key(near)
+        .or_else(|| on.min_by_key(near))
+}
+
 /// Whether the text of an element can be selected: the nearest one around it that says so.
 fn can_select(
     arena: &px_dom::Arena,
@@ -2064,9 +2089,26 @@ impl Laid {
         text.eq_ignore_ascii_case("smooth")
     }
 
+    /// Whether there are places in it where it comes to rest.
+    pub(crate) fn has_places(&self, node: Option<px_dom::NodeId>) -> bool {
+        let kept = &self.kept;
+        node.or_else(|| kept.root_element()).is_some_and(|node| {
+            let style = &self.engine.style;
+            let text = style.computed(&kept.arena, &kept.root, node, "scroll-snap-type");
+            !text.is_empty() && !text.eq_ignore_ascii_case("none")
+        })
+    }
+
     /// Where something that is scrolled to `to` comes to rest: at the nearest of the places
-    /// that a page says its parts are to stand at (CSS Scroll Snap 1).
-    pub(crate) fn snapped(&self, space: SpaceId, to: (i32, i32), view: (i32, i32)) -> (i32, i32) {
+    /// that a page says its parts are to stand at (CSS Scroll Snap 1). Who scrolls it by hand
+    /// from `from` wants to get on, so that is at another place, if there is one that way.
+    pub(crate) fn snapped(
+        &self,
+        space: SpaceId,
+        to: (i32, i32),
+        view: (i32, i32),
+        from: Option<(i32, i32)>,
+    ) -> (i32, i32) {
         let kept = &self.kept;
         let value = |node, name: &str| {
             let style = &self.engine.style;
@@ -2094,7 +2136,7 @@ impl Laid {
         });
         let limit = tree.limit(space, view_size(view.0, view.1));
         let pads = self.room_of(node, "scroll-padding", size);
-        let mut best: [Option<i32>; 2] = [None; 2];
+        let mut all: [Vec<Halt>; 2] = [Vec::new(), Vec::new()];
         for part in kept.arena.descendants(node) {
             let align = value(part, "scroll-snap-align");
             if align.is_empty() || align == "none" {
@@ -2104,6 +2146,7 @@ impl Laid {
                 continue;
             };
             let room = self.room_of(part, "scroll-margin", (0, 0));
+            let stops = value(part, "scroll-snap-stop") == "always";
             let mut both = align.split_ascii_whitespace();
             let down = both.next().unwrap_or("none");
             let across = both.next().unwrap_or(down);
@@ -2115,7 +2158,6 @@ impl Laid {
                     px_of(rect.x + rect.width) - left + room[1],
                     (pads[3], size.0 - pads[1]),
                     limit.0,
-                    to.0,
                 ),
                 (
                     down,
@@ -2123,29 +2165,34 @@ impl Laid {
                     px_of(rect.y + rect.height) - top + room[2],
                     (pads[0], size.1 - pads[2]),
                     limit.1,
-                    to.1,
                 ),
             ];
-            for (best, (how, from, end, port, limit, to)) in best.iter_mut().zip(places) {
+            for (all, (how, from, end, port, limit)) in all.iter_mut().zip(places) {
                 let at = match how {
                     "start" => from - port.0,
                     "end" => end - port.1,
                     "center" => (from + end - port.0 - port.1) / 2,
                     _ => continue,
                 };
-                let at = at.clamp(0, limit.max(0));
-                if best.is_none_or(|b| (at - to).abs() < (b - to).abs()) {
-                    *best = Some(at);
-                }
+                all.push(Halt {
+                    at: at.clamp(0, limit.max(0)),
+                    fills: from - port.0..=end - port.1,
+                    stops,
+                });
             }
         }
-        let pick = |on: bool, best: Option<i32>, to: i32, size: i32| match best {
-            Some(at) if on && (must || (at - to).abs() * 3 < size) => at,
-            _ => to,
+        let [across, down] = &all;
+        let from = from.unwrap_or(to);
+        let pick = |on: bool, all: &[Halt], to: i32, from: i32, size: i32| {
+            // One that is larger than what is seen of it can be read as far as it goes.
+            let is_in = |s: &Halt| s.fills.contains(&to) && s.fills.contains(&(to + 1));
+            let best = nearest(all, to, from).filter(|_| on && !all.iter().any(is_in));
+            best.filter(|at| must || (at - to).abs() * 3 < size)
+                .unwrap_or(to)
         };
         (
-            pick(axis.0, best[0], to.0, size.0),
-            pick(axis.1, best[1], to.1, size.1),
+            pick(axis.0, across, to.0, from.0, size.0),
+            pick(axis.1, down, to.1, from.1, size.1),
         )
     }
 

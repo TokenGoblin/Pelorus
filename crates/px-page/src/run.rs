@@ -727,6 +727,16 @@ impl Outside for Around {
         })
     }
 
+    fn scrolled(&mut self) -> (f64, f64) {
+        // At its beginning it stays there.
+        self.page((), |p| {
+            if p.scroll.document != (0, 0) {
+                p.lay_out();
+            }
+        });
+        self.sight().scrolled
+    }
+
     fn scroll(&mut self, node: Option<NodeId>, x: f64, y: f64, pace: Pace) {
         self.page((), |p| {
             p.lay_out();
@@ -734,7 +744,7 @@ impl Outside for Around {
             let to = |v: f64| (v * zoom).round() as i32;
             p.scroll_at(pace, Some(node), |laid, at, view| {
                 if let Some(space) = laid.space_of(node) {
-                    let to = laid.snapped(space, (to(x), to(y)), view);
+                    let to = laid.snapped(space, (to(x), to(y)), view, None);
                     laid.put(space, to, at);
                 }
             });

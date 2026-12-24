@@ -61,7 +61,7 @@ impl Page {
     }
 
     fn scroll_window(&mut self, x: Option<f64>, y: Option<f64>, by: bool, pace: Pace) -> R<()> {
-        let at = self.outside.sight().scrolled;
+        let at = self.outside.scrolled();
         let to = |given: Option<f64>, now: f64| match given.filter(|g| g.is_finite()) {
             Some(g) if by => now + g,
             Some(g) => g,
@@ -339,7 +339,7 @@ impl host::WindowHost for Page {
     }
 
     fn scroll_x(&mut self, _: H<Window>) -> R<f64> {
-        Ok(self.outside.sight().scrolled.0)
+        Ok(self.outside.scrolled().0)
     }
 
     fn page_x_offset(&mut self, this: H<Window>) -> R<f64> {
@@ -347,7 +347,7 @@ impl host::WindowHost for Page {
     }
 
     fn scroll_y(&mut self, _: H<Window>) -> R<f64> {
-        Ok(self.outside.sight().scrolled.1)
+        Ok(self.outside.scrolled().1)
     }
 
     fn page_y_offset(&mut self, this: H<Window>) -> R<f64> {
@@ -846,11 +846,11 @@ impl host::VisualViewportHost for Page {
     }
 
     fn page_left(&mut self, _: Viewport) -> R<f64> {
-        Ok(self.outside.sight().scrolled.0)
+        Ok(self.outside.scrolled().0)
     }
 
     fn page_top(&mut self, _: Viewport) -> R<f64> {
-        Ok(self.outside.sight().scrolled.1)
+        Ok(self.outside.scrolled().1)
     }
 
     fn width(&mut self, _: Viewport) -> R<f64> {
@@ -1110,11 +1110,11 @@ impl host::MouseEventHost for Page {
     }
 
     fn page_x(&mut self, this: H<host::MouseEvent>) -> R<f64> {
-        Ok(self.event_number(this, "clientX")? + self.outside.sight().scrolled.0)
+        Ok(self.event_number(this, "clientX")? + self.outside.scrolled().0)
     }
 
     fn page_y(&mut self, this: H<host::MouseEvent>) -> R<f64> {
-        Ok(self.event_number(this, "clientY")? + self.outside.sight().scrolled.1)
+        Ok(self.event_number(this, "clientY")? + self.outside.scrolled().1)
     }
 
     fn x(&mut self, this: H<host::MouseEvent>) -> R<f64> {

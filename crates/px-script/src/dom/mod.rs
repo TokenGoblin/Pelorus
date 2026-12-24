@@ -551,6 +551,10 @@ pub trait Outside: Easel {
     /// The element seen at a point.
     fn at_point(&mut self, x: f64, y: f64) -> Option<NodeId>;
     fn sight(&mut self) -> Sight;
+    /// How far the page is scrolled, once what has changed above what is seen has moved it.
+    fn scrolled(&mut self) -> (f64, f64) {
+        self.sight().scrolled
+    }
     /// Scroll a box, or the page.
     fn scroll(&mut self, node: Option<NodeId>, x: f64, y: f64, pace: Pace);
     /// Scroll what an element is in until it is where `how` says, down and across.
