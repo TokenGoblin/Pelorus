@@ -40,6 +40,7 @@ use app_units::Au;
 use px_dom::{Arena, NodeId};
 use style::properties::ComputedValues;
 
+use crate::flex::Rest;
 use crate::fragment::{Fragment, FragmentId, FragmentKind, FragmentTree};
 use crate::geom::{LogicalEdges, LogicalSize, au};
 use crate::grid;
@@ -296,6 +297,20 @@ struct Tables {
 }
 
 impl Tables {
+    /// Say where a box that is out of the flow would be in its container.
+    fn rest(&mut self, id: FragmentId, rests: [Rest; 2]) {
+        if let Some(Some(placement)) = self.absolute.get_mut(id.index()) {
+            placement.rests = rests;
+        }
+    }
+
+    /// Whether a box is out of the flow, so that what is around it has nothing from it.
+    fn is_away(&self, id: FragmentId) -> bool {
+        let i = id.index();
+        matches!(self.absolute.get(i), Some(Some(_)))
+            || matches!(self.float_sides.get(i), Some(Some(_)))
+    }
+
     /// One row, for the initial containing block.
     fn new(viewport_inline_size: Au, viewport_block_size: Option<Au>) -> Self {
         Self {
@@ -579,6 +594,8 @@ struct AbsolutePlacement {
     /// The style, when `height`, `min-height` or `max-height` is a percentage: of
     /// the containing block's padding box, whose height only the post-pass knows.
     late: Option<style::servo_arc::Arc<ComputedValues>>,
+    /// Where it would be in a flex or a grid container, along each axis.
+    rests: [Rest; 2],
 }
 
 impl AbsolutePlacement {
@@ -1158,6 +1175,7 @@ fn lay_out(
                             style::values::computed::Size::Auto
                         ),
                         late: None,
+                        rests: [Rest::default(); 2],
                         block_bounds: block_bounds(&style, None, Au(0)),
                     });
                     let inherited = if absolute || side.is_some() || inline_block {
@@ -1711,7 +1729,7 @@ fn lay_out(
                 }
 
                 Step::Exit { fragment } => {
-                    if tstate.finish(&mut tree, fragment) {
+                    if tstate.finish(&mut tree, fragment, &|f| tables.is_away(f)) {
                         if let Some(slot) = tables.collapsed_margins.get_mut(fragment.index()) {
                             let m = tables
                                 .edges
@@ -1781,7 +1799,13 @@ fn lay_out(
                             lay_again(&mut stack, &tables, fragment, again);
                             continue;
                         }
-                        if let Some(crate::flex::Finished::Done(content, kids, first)) = finished {
+                        if let Some(crate::flex::Finished::Done(content, kids, first, away)) =
+                            finished
+                        {
+                            for (id, rests) in away {
+                                tables.rest(id, rests);
+                            }
+
                             if let Some(slot) = tables.self_collapsing.get_mut(fragment.index()) {
                                 *slot = false;
                             }
@@ -2667,14 +2691,22 @@ fn place_absolute(tree: &mut FragmentTree, tables: &Tables, viewport_block: Opti
             (None, Some(right)) => {
                 origin_inline + padding_inline - right - margin.inline_end - size.inline
             }
-            (None, None) => current_inline,
+            (None, None) => {
+                let [rest, _] = placement.rests;
+                let own = size.inline + margin.inline_sum();
+                rest.at(current_inline, own, origin_inline + margin.inline_start)
+            }
         };
         let target_block = match (top, bottom) {
             (Some(top), _) => origin_block + top + margin.block_start,
             (None, Some(bottom)) => {
                 origin_block + padding_block - bottom - margin.block_end - size.block
             }
-            (None, None) => current_block,
+            (None, None) => {
+                let [_, rest] = placement.rests;
+                let own = size.block + margin.block_sum();
+                rest.at(current_block, own, origin_block + margin.block_start)
+            }
         };
 
         let (delta_inline, delta_block) =
@@ -2896,7 +2928,7 @@ fn place_run(
                 },
                 size: tree.get(fragment).map_or(LogicalSize::ZERO, |f| f.size),
                 // No line box (or a clipped box): the bottom margin edge.
-                baseline: atomic_baseline(tree, fragment, clips).unwrap_or_else(|| {
+                baseline: atomic_baseline(tree, tables, fragment, clips).unwrap_or_else(|| {
                     tree.get(fragment).map_or(Au(0), |f| f.size.block)
                         + tables
                             .edges
@@ -2970,7 +3002,12 @@ fn atomic_lookup(
 /// `visible`. Iterative; does not descend into
 /// the children of a line (the inline-blocks sitting on it have lines of their
 /// own, which are not this box's).
-fn atomic_baseline(tree: &FragmentTree, root: FragmentId, clips: bool) -> Option<Au> {
+fn atomic_baseline(
+    tree: &FragmentTree,
+    tables: &Tables,
+    root: FragmentId,
+    clips: bool,
+) -> Option<Au> {
     if clips {
         return None;
     }
@@ -2980,6 +3017,8 @@ fn atomic_baseline(tree: &FragmentTree, root: FragmentId, clips: bool) -> Option
         let Some(f) = tree.get(id) else { continue };
         let here = if id == root {
             top
+        } else if tables.is_away(id) {
+            continue;
         } else {
             top + f.block_offset
         };
@@ -2987,6 +3026,10 @@ fn atomic_baseline(tree: &FragmentTree, root: FragmentId, clips: bool) -> Option
             FragmentKind::Line => last = Some(here + f.baseline),
             // A form control's own, or a flex container's.
             FragmentKind::Block if id == root && f.baseline != Au(0) => return Some(f.baseline),
+            // A control in it that is a block has its line in it, which it draws itself.
+            FragmentKind::Block if f.baseline != Au(0) && tree.children(id).is_empty() => {
+                last = Some(here + f.baseline);
+            }
             FragmentKind::Block | FragmentKind::AnonymousBlock => {
                 for kid in tree.children(id).iter().rev() {
                     stack.push((*kid, here));
@@ -3002,17 +3045,12 @@ fn atomic_baseline(tree: &FragmentTree, root: FragmentId, clips: bool) -> Option
 /// of its first line, or of the first flex container or form control in it. What is out of
 /// the flow has none to give, nor has a picture.
 fn first_baseline(tree: &FragmentTree, tables: &Tables, root: FragmentId) -> Option<Au> {
-    let away = |id: FragmentId| {
-        let i = id.index();
-        matches!(tables.absolute.get(i), Some(Some(_)))
-            || matches!(tables.float_sides.get(i), Some(Some(_)))
-    };
     let mut stack = vec![(root, Au(0))];
     while let Some((id, top)) = stack.pop() {
         let Some(f) = tree.get(id) else { continue };
         let here = if id == root {
             top
-        } else if away(id) {
+        } else if tables.is_away(id) {
             continue;
         } else {
             top + f.block_offset
@@ -3108,7 +3146,7 @@ fn exit_grid(
             .is_some_and(Option::is_some)
         {
             // The static position of an absolutely positioned child of a grid
-            // container is the start of its content box (section 9.1).
+            // container is as if that were one area (section 9.1): from its start here.
             if let Some(f) = tree.get_mut(kid) {
                 f.inline_offset = origin_inline + kid_edges.margin.inline_start;
                 f.block_offset = origin_block + kid_edges.margin.block_start;
@@ -3204,6 +3242,13 @@ fn exit_grid(
         }
         tables.grid_areas.insert(kid, p.area);
         children.push(kid);
+    }
+    let around = owner.and_then(style);
+    for id in &out_of_flow {
+        let own = tree.get(*id).and_then(|f| f.node).and_then(style);
+        if let (Some(around), Some(own), Some(width)) = (&around, own, own_width) {
+            tables.rest(*id, grid::rests(around, &own, (width, content)));
+        }
     }
     children.extend(out_of_flow);
     tree.set_children(fragment, &children);

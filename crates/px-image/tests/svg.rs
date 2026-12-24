@@ -703,3 +703,38 @@ fn a_document_that_draws_everything_many_times_over_is_not_drawn() {
     let r = svg_decode(nested.as_bytes(), &Limits::DEFAULT);
     assert!(matches!(r, Err(DecodeError::LimitExceeded(_))), "{r:?}");
 }
+
+#[test]
+fn a_line_has_an_arrow_at_its_end() {
+    let of = |marker: &str, line: &str| {
+        let arrow = "<path fill='red' d='M0 0L4 2L0 4z'/>";
+        format!(
+            "<g fill='none'><marker id='a' markerWidth='4' markerHeight='4' {marker}>\
+             {arrow}</marker></g><g stroke='black' stroke-width='2'>{line}</g>"
+        )
+    };
+    let user = "markerUnits='userSpaceOnUse' refY='2' orient='auto'";
+    let end = "<path d='M0 8H10' marker-end='url(#a)'/>";
+    assert_eq!(row(&of(user, end), 8), "##########rrrr");
+    // As wide as the line, if nobody says otherwise.
+    assert_eq!(row(&of("refY='2'", end), 9), "..........rrrrrr");
+    // The point that is at the end, and the size of what is in it.
+    let to = "markerUnits='userSpaceOnUse' viewBox='0 0 4 4' refX='4' refY='2'";
+    assert_eq!(row(&of(to, end), 8), "######rr##");
+    // Turned round at the start.
+    let both = "<line x1='6' y1='8' x2='10' y2='8' marker-start='url(#a)' \
+                marker-end='url(#a)'/>";
+    let back = user.replace("auto", "auto-start-reverse");
+    assert_eq!(row(&of(&back, both), 8), "..rrrr####rrrr");
+    // At each corner between, and nowhere else.
+    let mid = "<polyline fill='none' points='0,8 4,8 10,8' style='marker-mid:url(#a)'/>";
+    assert_eq!(row(&of(user, mid), 8), "####rr####");
+    // One that is not there, one that shows itself, and a shape that has no corners.
+    let other = "<path d='M0 8H10' marker-end='url(#b)'/>";
+    assert_eq!(row(&of(user, other), 8), "##########");
+    let itself = "<marker id='b'><path d='M0 0H1' marker-end='url(#b)'/></marker>";
+    let itself = format!("{itself}{other}");
+    assert_eq!(row(&of(user, &itself), 8).get(..10), Some("##########"));
+    let around = "<rect width='4' height='4' marker-end='url(#a)' stroke='none'/>";
+    assert_eq!(row(&of(user, around), 5), "");
+}

@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<title>svg: markers at the corners of lines</title>
+<style>
+body { margin: 8px; background: #fff }
+svg { display: block; width: 480px; height: 300px; border: 1px solid #bbb }
+.flow { fill: none; stroke: #455a64; stroke-width: 2; marker-end: url(#arrow) }
+.chart { fill: none; stroke: #1565c0; stroke-width: 3; marker: url(#dot) }
+.away { fill: red; stroke: red }
+</style>
+<svg viewBox="0 0 480 300">
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#455a64"/></marker>
+    <marker id="dot" viewBox="-5 -5 10 10" markerWidth="4" markerHeight="4"><circle r="4" fill="#fff" stroke="#1565c0" stroke-width="2"/></marker>
+    <marker id="tick" markerUnits="userSpaceOnUse" markerWidth="8" markerHeight="16" refX="1" refY="8" orient="auto"><rect width="2" height="16" fill="#e53935"/></marker>
+    <marker id="fixed" markerUnits="userSpaceOnUse" markerWidth="12" markerHeight="12" refX="6" refY="6" orient="45deg"><rect width="12" height="12" fill="#43a047"/></marker>
+  </defs>
+  <path class="flow" d="M20 30H140"/>
+  <path class="flow" d="M20 60C80 60 80 100 140 100" marker-start="url(#arrow)" style="marker-start: url(#arrow)"/>
+  <path class="flow" d="M200 30A40 40 0 0 1 280 30"/>
+  <path class="flow" d="M200 60A40 40 0 0 0 280 60"/>
+  <line class="flow" x1="440" y1="100" x2="320" y2="30"/>
+  <polyline class="chart" points="20,220 80,160 140,190 200,130 260,170"/>
+  <path d="M300 150H440M300 180Q370 240 440 180" fill="none" stroke="#e53935" stroke-width="2" marker-start="url(#tick)" marker-mid="url(#tick)" marker-end="url(#tick)"/>
+  <polygon points="320,220 440,220 380,280" fill="none" stroke="#43a047" marker-mid="url(#fixed)"/>
+  <path d="M20 270H260" stroke="#90a4ae" stroke-width="2" marker-end="url(#outside)"/>
+</svg>
+<svg class="away" style="height: 0; border: 0"><marker id="outside" viewBox="0 0 10 10" refY="5" refX="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0 5L5 0L10 5L5 10z" stroke="none"/></marker></svg>

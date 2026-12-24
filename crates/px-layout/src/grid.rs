@@ -26,7 +26,7 @@
 //! Orthogonal writing modes and fragmentation are absent. Items whose inline size
 //! depends on their block size (aspect ratios) get no second column pass
 //! (section 11.1 step 3). `grid-area` placement of absolutely positioned
-//! children is not done: they take their static position.
+//! children is not done: they take their static position ([`rests`]).
 //!
 //! # Bounds
 //!
@@ -45,13 +45,14 @@ use px_dom::NodeId;
 use style::properties::ComputedValues;
 
 use crate::block::{Content, Edges, Intrinsic, computed_style, resolve_edges};
+use crate::flex::Rest;
 use crate::relay::{Natural, Relay, Stated, Who};
 use num::{Fuel, narrow, wide};
 use place::ItemPlace;
 pub(crate) use props::asks_lines;
 use props::{
     Align, Aligned, Breadth, ContainerStyle, Content as Distribution, Explicit, ItemStyle,
-    MAX_TRACKS, SizeKind, TrackSpec, resolve,
+    MAX_TRACKS, SizeKind, TrackSpec, resolve, self_align,
 };
 use size::{Avail, Limits, MaxFn, MinFn, Track};
 use sub::{ColumnShare, Lent, Lines, Room, RowShare};
@@ -350,6 +351,25 @@ fn area(pos: &[Au], size: &[Au], start: usize, span: usize) -> (Au, Au) {
         .min(pos.len().saturating_sub(1));
     let end = pos.get(last).copied().unwrap_or(first) + size.get(last).copied().unwrap_or(Au(0));
     (first, (end - first).max(Au(0)))
+}
+
+/// Where a child that is out of the flow would be if the content box of its container, which
+/// is so wide and high, were its area (section 9.1).
+pub(crate) fn rests(around: &ComputedValues, own: &ComputedValues, room: (Au, Au)) -> [Rest; 2] {
+    let halves = |a: Option<Aligned<Align>>, or: Option<Aligned<Align>>| match a.or(or) {
+        Some(a) if a.value == Align::Center => (1, a.safe),
+        Some(a) if a.value == Align::End => (2, a.safe),
+        _ => (0, false),
+    };
+    let across = halves(
+        self_align(own.clone_justify_self().0),
+        self_align(around.clone_justify_items().computed.0.0),
+    );
+    let along = halves(
+        self_align(own.clone_align_self().0),
+        self_align(around.clone_align_items().0),
+    );
+    [(room.0, across), (room.1, along)].map(|(room, (halves, safe))| Rest { room, halves, safe })
 }
 
 /// Position and margins of a box of `size` in an area of `space`.

@@ -5,6 +5,7 @@ use std::rc::Rc;
 use super::css::{Rule, parse_decls};
 use super::doc::{Doc, El};
 use super::fixed::Q;
+use super::marker::Markers;
 use super::stroke::{Cap, Join};
 use super::text::{Anchor, Baseline};
 use super::values::{Color, Len, number_list, parse_color, parse_fraction, parse_length};
@@ -46,6 +47,8 @@ pub struct Style {
     pub keeps_spaces: bool,
     /// `paint-order`: the line around a shape is under what is in it.
     pub stroke_first: bool,
+    /// What is at the corners of a line.
+    pub markers: Markers,
     // Not inherited.
     /// The size of the letters around it, for one that is said in parts of that.
     around: Q,
@@ -92,6 +95,7 @@ impl Style {
             baseline: Baseline::Alphabetic,
             keeps_spaces: false,
             stroke_first: false,
+            markers: [None, None, None],
             same_width: false,
             around: MEDIUM,
             opacity: Q::ONE,
@@ -154,6 +158,9 @@ const PRESENTATION: &[&str] = &[
     "alignment-baseline",
     "paint-order",
     "vector-effect",
+    "marker-start",
+    "marker-mid",
+    "marker-end",
 ];
 
 fn parse_paint(v: &str) -> Option<Paint> {
@@ -424,6 +431,19 @@ pub fn apply(s: &mut Style, name: &str, value: &str) {
         }
         "white-space" => s.keeps_spaces = v.starts_with("pre") || v == "break-spaces",
         "paint-order" => s.stroke_first = v.starts_with("stroke"),
+        "marker" => {
+            let named: Option<Rc<str>> = clip_ref(v).map(Rc::from);
+            s.markers = [named.clone(), named.clone(), named];
+        }
+        "marker-start" | "marker-mid" | "marker-end" => {
+            let [start, mid, end] = &mut s.markers;
+            let which = match name {
+                "marker-start" => start,
+                "marker-mid" => mid,
+                _ => end,
+            };
+            *which = clip_ref(v).map(Rc::from);
+        }
         "vector-effect" => s.same_width = v == "non-scaling-stroke",
         "stop-color" => {
             if let Some(c) = parse_color(v) {

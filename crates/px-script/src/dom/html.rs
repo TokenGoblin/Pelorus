@@ -315,7 +315,7 @@ impl Page {
 
     /// What a control holds: what the page knows of it, or what script gave it before it
     /// was in the page.
-    fn held(&mut self, id: NodeId, what: Holds) -> Option<Held> {
+    pub(super) fn held(&mut self, id: NodeId, what: Holds) -> Option<Held> {
         if !self.is_shown(id) {
             return self.loose.get(&(id, what)).cloned();
         }

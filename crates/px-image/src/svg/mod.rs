@@ -5,7 +5,8 @@
 //! It never runs script, never reads an event attribute, and never loads
 //! anything: `<image>`, `<foreignObject>`, `<script>`, `<animate>` and
 //! friends are not rendered; `href` and `url()` are followed only when they
-//! name an element of the same document (`#id`); stylesheet at-rules are
+//! name an element of the same document (`#id`; what a page puts into it from another one is
+//! part of it by then, see [`Document::lend`]); stylesheet at-rules are
 //! skipped, so `@import` fetches nothing. See [`xml`] for the parser's entity
 //! rules and [`render`] for the work bounds.
 //!
@@ -18,14 +19,14 @@
 //! group); `transform`; `viewBox` with `preserveAspectRatio`; solid colours
 //! (hex, `rgb()`, `hsl()`, names), `currentColor`; `linearGradient` and
 //! `radialGradient` (units, transform, spread, `href` inheritance, focal
-//! point); `clip-path`, `mask`, `pattern` and `image` ([`over`]);
+//! point); `clip-path`, `mask`, `pattern` and `image` ([`over`]); `marker` ([`marker`]);
 //! presentation attributes, `style=""` and a `<style>` element with simple
 //! selectors; `display` and `visibility`; `text` and `tspan`, with letters of whoever has
 //! fonts ([`text`]).
 //!
 //! # Not (yet)
 //!
-//! `textPath`, `marker`, `filter`, `foreignObject`, nested-`svg` overflow clipping,
+//! `textPath`, `filter`, `foreignObject`, nested-`svg` overflow clipping,
 //! animation, a picture that is somewhere else.
 //! Those are skipped, not approximated.
 //!
@@ -40,6 +41,8 @@ mod css;
 mod doc;
 mod fixed;
 mod geom;
+mod lend;
+mod marker;
 mod over;
 mod paint;
 mod path;
@@ -64,6 +67,7 @@ pub mod vector {
 }
 
 pub use doc::{Builder, MAX_DEPTH, MAX_ELEMENTS};
+pub use lend::MAX_LENT;
 pub use text::{Lettering, Letters, MAX_LETTERS, Step, Written};
 
 use crate::limits::Budget;

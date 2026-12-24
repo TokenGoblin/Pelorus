@@ -29,8 +29,6 @@
 //!   fit-content width. (Heights are another matter: see [`crate::relay`].)
 //! - **Percentage heights** resolve only against a container with a definite
 //!   `height`; otherwise they behave as `auto`.
-//! - **Static position** of an absolutely positioned child is the content-box
-//!   origin, not the position it would have had as the container's sole item.
 //! - **`inline-flex`** is an atomic inline (see `crate::inline`): it shrinks to fit
 //!   and sits on a line, with the baseline of its last line box rather than the
 //!   first item's.
@@ -224,6 +222,8 @@ struct Item {
     ax: [Axis; 2],
     basis: Basis,
     align: Al,
+    /// `safe`, which only what is out of the flow goes by.
+    safe: bool,
     /// `overflow: visible`, which is what makes `min-width: auto` content-based.
     visible: bool,
     /// Intrinsic inner inline sizes.
@@ -254,6 +254,7 @@ impl Item {
             ax: [Axis::EMPTY; 2],
             basis: Basis::Auto,
             align: Al::Stretch,
+            safe: false,
             visible: true,
             min_i: Au(0),
             max_i: Au(0),
@@ -276,6 +277,8 @@ struct Cont {
     justify: Al,
     content: Al,
     items_align: Al,
+    justify_safe: bool,
+    items_safe: bool,
     main_gap: Au,
     cross_gap: Au,
     inner_inline: Au,
@@ -416,6 +419,8 @@ impl Cont {
                 Al::Stretch,
             ),
             items_align,
+            justify_safe: (style.clone_justify_content().primary()).contains(AlignFlags::SAFE),
+            items_safe: items_flags.contains(AlignFlags::SAFE),
             main_gap,
             cross_gap,
             inner_inline,
@@ -527,7 +532,12 @@ fn read_item(
         FlexBasis::Size(s) => size_of(&s, main_basis)
             .map_or(Basis::Auto, |v| Basis::Len(inner(border_box, v, main_bp))),
     };
-    it.align = resolve_al(style.clone_align_self().0, cont.cross_rev, cont.items_align);
+    let own = style.clone_align_self().0;
+    it.align = resolve_al(own, cont.cross_rev, cont.items_align);
+    it.safe = match own.value() {
+        AlignFlags::AUTO => cont.items_safe,
+        _ => own.contains(AlignFlags::SAFE),
+    };
     it.visible = style.clone_overflow_x() == Overflow::Visible
         && style.clone_overflow_y() == Overflow::Visible;
 
@@ -793,15 +803,12 @@ impl FlexState {
             return Some(Finished::Again(again));
         }
 
+        let mut away = Vec::new();
         for (i, spot) in spots.iter().enumerate() {
-            let (Some(spot), Some(frag)) = (
-                spot,
-                slots
-                    .get(i)
-                    .copied()
-                    .flatten()
-                    .and_then(|f| tree.get_mut(f)),
-            ) else {
+            let Some((spot, id)) = spot.zip(slots.get(i).copied().flatten()) else {
+                continue;
+            };
+            let Some(frag) = tree.get_mut(id) else {
                 continue;
             };
             let ((left, top), (x, y)) = (origin, spot.at);
@@ -810,6 +817,8 @@ impl FlexState {
             if let Some((w, h)) = spot.size {
                 frag.size.inline = w;
                 frag.size.block = h;
+            } else {
+                away.push((id, spot.rests));
             }
         }
         let kids = cont
@@ -827,15 +836,15 @@ impl FlexState {
             let known = heights.get(i).copied().flatten().and_then(|h| h.first);
             Some(frag.block_offset + known.unwrap_or(frag.size.block))
         });
-        Some(Finished::Done(content, kids, own.unwrap_or(Au(0))))
+        Some(Finished::Done(content, kids, own.unwrap_or(Au(0)), away))
     }
 }
 
 /// What [`FlexState::finish`] came to.
 pub(crate) enum Finished {
     /// Its inner height, what is in it, and its first baseline from the top of its border
-    /// box.
-    Done(Au, Vec<FragmentId>, Au),
+    /// box; and where those that are out of the flow would be.
+    Done(Au, Vec<FragmentId>, Au, Vec<(FragmentId, [Rest; 2])>),
     /// Slots, with the elements in them.
     Again(Vec<(usize, NodeId)>),
 }
@@ -862,6 +871,45 @@ impl Tall {
 struct Spot {
     at: (Au, Au),
     size: Option<(Au, Au)>,
+    /// Of one that is out of the flow.
+    rests: [Rest; 2],
+}
+
+/// Where a box that is out of the flow would be in its container as the only one there
+/// (section 4.1, and css-grid-1 section 9.1), along an axis. Its size is known later.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Rest {
+    /// The size of the content box of the container.
+    pub room: Au,
+    /// How many halves of what the box leaves of that are before it.
+    pub halves: i32,
+    /// It is not to begin before the box that contains it.
+    pub safe: bool,
+}
+
+impl Rest {
+    /// Where a box goes that is `size` long with its margins and was put at `start`.
+    /// `edge` is where one is that begins with what contains it.
+    pub(crate) fn at(self, start: Au, size: Au, edge: Au) -> Au {
+        let at = start + (self.room - size) * self.halves / 2;
+        match self.safe {
+            true => at.max(edge.min(start)),
+            false => at,
+        }
+    }
+
+    fn new(room: Au, al: Al, reversed: bool, safe: bool) -> Self {
+        let halves = match al {
+            Al::Start | Al::Stretch | Al::Baseline | Al::Between => 0,
+            Al::Center | Al::Around | Al::Evenly => 1,
+            Al::End => 2,
+        };
+        Self {
+            room,
+            halves: if reversed { 2 - halves } else { halves },
+            safe,
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1372,6 +1420,7 @@ fn place(cont: &mut Cont, heights: &[Option<Tall>]) -> (Au, Vec<Option<Spot>>) {
                 *spot = Some(Spot {
                     at: (from_raw(at_x), from_raw(at_y)),
                     size: Some((w, h)),
+                    rests: [Rest::default(); 2],
                 });
             }
         }
@@ -1379,11 +1428,14 @@ fn place(cont: &mut Cont, heights: &[Option<Tall>]) -> (Au, Vec<Option<Spot>>) {
     }
 
     // Absolutely positioned children: out of flow, at the content origin plus
-    // their own margin (the named gap in the module documentation).
+    // their own margin, and from there as far as they are aligned.
+    let (cross, main) = (from_raw(cross_total), main_size);
     for (i, it) in cont.items.iter().enumerate() {
         if !it.absolute {
             continue;
         }
+        let along = Rest::new(main, cont.justify, cont.main_rev, cont.justify_safe);
+        let across = Rest::new(cross, it.align, cont.cross_rev, it.safe);
         if let Some(spot) = spots.get_mut(i) {
             *spot = Some(Spot {
                 at: (
@@ -1391,6 +1443,11 @@ fn place(cont: &mut Cont, heights: &[Option<Tall>]) -> (Au, Vec<Option<Spot>>) {
                     it.ax[1].margin[0].unwrap_or(Au(0)),
                 ),
                 size: None,
+                rests: if cont.row {
+                    [along, across]
+                } else {
+                    [across, along]
+                },
             });
         }
     }

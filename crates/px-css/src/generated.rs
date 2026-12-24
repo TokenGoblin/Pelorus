@@ -183,7 +183,8 @@ impl StyleEngine {
         if !known {
             root.set_played(self.played(&root));
         }
-        if self.motion.end_canceled() || !known || rem {
+        let shown = self.motion.begin_shown(&root);
+        if self.motion.end_canceled() || shown || !known || rem {
             for id in arena.descendants(arena.document()) {
                 if let Some(mut data) = root.data().mutate(id) {
                     data.hint = RestyleHint::restyle_subtree();

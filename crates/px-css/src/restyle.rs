@@ -252,7 +252,13 @@ pub(crate) fn same(arena: &Arena, a: &StyleRoot, b: &StyleRoot) {
         let (x, y) = (x.as_ref().map(|d| &d.styles), y.as_ref().map(|d| &d.styles));
         let own = |s: Option<&style::data::ElementStyles>| s.and_then(|s| s.primary.clone());
         let mut pairs = vec![(own(x), own(y))];
-        if let (Some(x), Some(y)) = (x, y) {
+        // Not of an element that is not displayed: those that would move have begun to for a
+        // moment, and nothing shows them.
+        let shown = |s: &&style::data::ElementStyles| {
+            let own = s.primary.as_ref();
+            own.is_some_and(|s| !s.get_box().clone_display().is_none())
+        };
+        if let (Some(x), Some(y)) = (x.filter(shown), y) {
             let (x, y) = (x.pseudos.as_array(), y.pseudos.as_array());
             pairs.extend(x.iter().cloned().zip(y.iter().cloned()));
         }

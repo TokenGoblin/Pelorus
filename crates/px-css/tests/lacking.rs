@@ -80,6 +80,8 @@ fn a_page_can_ask_for_them() {
         "column-rule: solid #ccc",
         "-webkit-mask-composite: xor, source-over",
         "text-anchor: middle",
+        "marker: url(#a)",
+        "marker-end: none",
     ] {
         assert!(supports(yes), "{yes}");
     }

@@ -197,6 +197,11 @@ fn pictures(
             arena,
             &|n| px_css::image_style::text_color(dom, n),
             &|n, place| px_css::svg_style::declarations(dom, n, place),
+            &|file| {
+                Some(px_paint::svg::File::There(
+                    picture_with_vector(page, file)?.1?,
+                ))
+            },
         ) {
             sizes.insert(item.node, item.image.natural);
             if item.ratio_only {

@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use px_paint::svg::{Inline, inline_images};
+use px_paint::svg::{File, Inline, inline_images};
 
 const UA: &str = "html, body, div { display: block } head, style { display: none }";
 
@@ -26,6 +26,13 @@ fn pictures(html: &str) -> Vec<Inline> {
             &arena,
             &|n| px_css::image_style::text_color(dom, n),
             &|n, place| px_css::svg_style::declarations(dom, n, place),
+            &|file| match file {
+                "icons.svg" => px_image::svg::Document::parse(ICONS.as_bytes())
+                    .ok()
+                    .map(|d| File::There(Arc::new(d))),
+                "/this/page" => Some(File::Here),
+                _ => None,
+            },
         )
     })
     .expect("a tree")
@@ -39,6 +46,48 @@ fn middle(html: &str) -> [u8; 4] {
     let img = v.doc.render(10, 10, v.color, &limits).expect("drawn");
     let at = (5 * 10 + 5) * 4;
     img.rgba[at..at + 4].try_into().expect("four")
+}
+
+/// A file of icons.
+const ICONS: &str = "<svg xmlns='http://www.w3.org/2000/svg' width='10' height='10'>\
+    <style>.g { fill: green }</style>\
+    <linearGradient id='c'><stop stop-color='red'/></linearGradient>\
+    <symbol id='plain' viewBox='0 0 1 1'><path d='M0 0h1v1h-1z'/></symbol>\
+    <symbol id='ruled'><rect class='g' width='10' height='10'/></symbol>\
+    <symbol id='shaded'><rect fill='url(#c)' width='10' height='10'/></symbol>\
+    <g id='again'><use href='#shaded'/></g>\
+    <circle r='1'/></svg>";
+
+#[test]
+fn a_use_shows_what_is_in_a_file_of_icons() {
+    let of = |css: &str, name: &str| middle(&page(css, &format!("<use href='{name}' />")));
+    assert_eq!(of("", "icons.svg#plain"), [0, 0, 0, 255]);
+    assert_eq!(of(".i{fill:red}", "icons.svg#plain"), RED, "it inherits");
+    let page_has = "path{fill:green}#plain{display:none}";
+    assert_eq!(of(page_has, "icons.svg#plain"), [0, 0, 0, 255], "no more");
+    assert_eq!(of("", "icons.svg#ruled"), GREEN, "a rule of the file's");
+    assert_eq!(of("", " icons.svg#shaded "), RED, "what it names there");
+    assert_eq!(of("", "icons.svg#again"), RED);
+    assert_eq!(of("", "icons.svg"), RED, "the whole of it");
+    assert_eq!(of("", "icons.svg#none"), NONE);
+    assert_eq!(of("", "others.svg#plain"), NONE);
+}
+
+#[test]
+fn a_name_in_a_file_is_not_one_of_the_page() {
+    let inside = "<linearGradient id=c><stop stop-color=green /></linearGradient>\
+                  <symbol id=plain></symbol><use href='icons.svg#shaded' />";
+    assert_eq!(middle(&page("", inside)), RED);
+    let inside = "<rect id=c fill=green width=10 height=10 />\
+                  <use x=20 href='icons.svg#shaded' />";
+    assert_eq!(middle(&page("", inside)), GREEN);
+}
+
+#[test]
+fn the_page_may_be_named_by_its_address() {
+    let inside = "<defs><rect id=r fill=red width=10 height=10 /></defs>\
+                  <use xlink:href='/this/page#r' />";
+    assert_eq!(middle(&page("", inside)), RED);
 }
 
 const RED: [u8; 4] = [255, 0, 0, 255];
@@ -250,4 +299,28 @@ fn words_look_as_the_page_says() {
     );
     let said = "<text x=9 y=4 font-size=3 text-anchor=end letter-spacing=1>x\n x</text>";
     assert_eq!(page("", said), ".....###..");
+}
+
+#[test]
+fn a_rule_puts_an_arrow_at_the_end_of_a_line() {
+    let arrows = "<svg style='fill:none'><marker id=a markerWidth=9 markerHeight=9 refY=5 \
+                  markerUnits=userSpaceOnUse orient=auto><path d='M0 0H9V9H0z' /></marker></svg>";
+    let with = |css: &str| {
+        let line = "<path class=l d='M0 5H3' stroke=green />";
+        middle(&(page(css, line) + arrows))
+    };
+    assert_eq!(with(""), NONE);
+    assert_eq!(with("marker path{fill:red}.l{marker-end:url(#a)}"), RED);
+    assert_eq!(with("#a{fill:red}.i{marker:url(#a)}"), RED, "inherited");
+    assert_eq!(with(".l{marker:url(#a)}"), NONE, "from where it is written");
+    let none = "#a{fill:red}.i{marker:url(#a)}.l{marker:none}";
+    assert_eq!(with(none), NONE);
+}
+
+#[test]
+fn a_rule_puts_a_mask_on_a_shape() {
+    let inside = "<mask id=m><rect width=2 height=2 fill=white /></mask>\
+                  <rect class=r width=10 height=10 fill=red />";
+    assert_eq!(middle(&page("", inside)), RED);
+    assert_eq!(middle(&page(".r{mask:url(#m)}", inside)), NONE);
 }

@@ -248,6 +248,26 @@ fn layout_table_in_a_line_sits_on_the_line_of_its_first_row() {
     assert_eq!(top(cell, tall), (20, 40));
 }
 
+// What is out of the flow has no line for what is around it: neither for the cells beside it
+// nor for the line that a box is on.
+#[test]
+fn layout_table_and_boxes_take_no_line_from_what_is_out_of_the_flow() {
+    let away = "<div style='position:absolute;top:90px'>x<br>y<br>z</div>";
+    let html = format!(
+        "<table><tr><td style='height:40px'>{away}a<td style='font-size:20px;line-height:20px'>b</table>"
+    );
+    let r = t(
+        &html,
+        "table { position: relative } td { vertical-align: baseline }",
+    );
+    assert_eq!((r[0].2, r[0].3), (30, 48));
+    let html = format!("<div style='display:inline-block;position:relative'>a{away}</div>b");
+    let html = format!("<div>{html}</div><p style='display:block;margin:0'>c</p>");
+    let r = t(&html, "");
+    assert_eq!(r.iter().map(|r| r.1).max(), Some(90));
+    assert_eq!(r[0], (0, 0, 800, 10));
+}
+
 // Margins `auto` on a table centre it, whatever its width: (800 - 120) / 2.
 #[test]
 fn layout_table_auto_margins_centre_it() {
@@ -377,4 +397,15 @@ fn layout_table_random_display_trees_do_not_panic() {
         let _ = t(&html, &format!("div {{ {collapse} }}"));
         let _ = t(&html, "div { table-layout:fixed; width:300px }");
     }
+}
+
+#[test]
+fn layout_boxes_take_their_line_from_a_control_that_is_a_block() {
+    let css = "input { display: block; width: 100px; height: 30px; border: 0; padding: 0 }";
+    let html = "<div>a<span style='display:inline-block'><input value=b></span></div>";
+    let alone = t(
+        "<div>a<input style='display:inline-block' value=b></div>",
+        css,
+    );
+    assert_eq!(t(html, css)[0].3, alone[0].3);
 }

@@ -33,7 +33,7 @@ pub const MAX_EDGES: usize = 2_000_000;
 pub const MAX_SHAPE_POINTS: usize = 400_000;
 const MAX_TOTAL_POINTS: usize = 4_000_000;
 pub const MAX_LAYER_DEPTH: usize = 4;
-const MAX_USE_DEPTH: u32 = 12;
+pub const MAX_USE_DEPTH: u32 = 12;
 
 /// `1 / sqrt(2)` in Q16.
 const FRAC_1_SQRT_2: Q = Q(46_341);
@@ -222,6 +222,8 @@ pub struct Renderer<'a> {
     visits: u32,
     points: usize,
     pub layers: usize,
+    /// The markers that are being drawn, one in the other.
+    pub drawn_in: Vec<u32>,
     pub w: usize,
     pub h: usize,
     pub aim: Aim,
@@ -247,6 +249,7 @@ impl<'a> Renderer<'a> {
             visits: 0,
             points: 0,
             layers: 0,
+            drawn_in: Vec::new(),
             w,
             h,
             aim: Aim::Draw,
@@ -392,7 +395,14 @@ impl<'a> Renderer<'a> {
             "use" => self.use_element(id, el, env, layer),
             "text" => self.text(id, env, layer),
             "image" => self.picture(id, el, env, layer),
-            k if is_shape(k) => self.shape(&geometry(k, el, env.vp), env, layer),
+            k if is_shape(k) => {
+                let segs = geometry(k, el, env.vp);
+                self.shape(&segs, env, layer)?;
+                if super::marker::has_corners(k) && matches!(self.aim, Aim::Draw) {
+                    self.markers(&segs, env, layer)?;
+                }
+                Ok(())
+            }
             _ => self.children(id, env, layer),
         }
     }
