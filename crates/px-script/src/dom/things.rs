@@ -47,6 +47,10 @@ pub(crate) enum Thing {
     },
     /// `new EventTarget()`.
     Target,
+    /// What there is one of, by its interface ([`super::asks`]).
+    Single(&'static str),
+    /// A `PermissionStatus`, by its name.
+    Permission(&'static str),
     Controller {
         signal: Key,
     },
@@ -151,7 +155,8 @@ impl Thing {
             Thing::Effect(_) => "KeyframeEffect",
             Thing::Timed(t) => t.interface(),
             Thing::Attr { .. } => "Attr",
-            Thing::Flow(name) => name,
+            Thing::Flow(name) | Thing::Single(name) => name,
+            Thing::Permission(_) => "PermissionStatus",
             Thing::Blob(b) if b.file.is_some() => "File",
             _ => return None,
         })
@@ -163,6 +168,8 @@ impl Thing {
         matches!(
             self,
             Thing::Target
+                | Thing::Single(_)
+                | Thing::Permission(_)
                 | Thing::Controller { .. }
                 | Thing::Signal { .. }
                 | Thing::Observer(_)

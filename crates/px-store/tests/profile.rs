@@ -226,4 +226,34 @@ mod profile {
         ));
         assert_eq!(std::fs::read(&log).unwrap(), b"something else entirely");
     }
+
+    #[test]
+    fn programs_are_let_in_only_when_that_is_turned_on_and_what_they_do_is_noted() {
+        let d = TempDir::new("programs");
+        let p = Profile::open(d.path()).unwrap();
+        assert!(!p.settings().let_programs);
+        p.set_let_programs(true).unwrap();
+        // One line each, whatever is in it.
+        p.note_program("a\nb").unwrap();
+        p.note_program(&"\u{e9}".repeat(5000)).unwrap();
+        drop(p);
+        let p = Profile::open(d.path()).unwrap();
+        assert!(p.settings().let_programs);
+        let dir = d.path().join(px_brand::CONFIG_DIR);
+        let read = |name: &str| std::fs::read_to_string(dir.join(name)).unwrap();
+        let log = read("programs.log");
+        let lines: Vec<&str> = log.lines().collect();
+        assert_eq!(lines.len(), 2);
+        assert!(lines[0].ends_with(" UTC  a b"), "{}", lines[0]);
+        assert!(lines[1].len() < 2200);
+        // It does not grow for ever.
+        for _ in 0..1100 {
+            p.note_program(&"x".repeat(2000)).unwrap();
+        }
+        assert!(read("programs.log").len() < 2 << 20);
+        assert!(read("programs.old.log").len() < (1 << 20) + 4096);
+        p.set_let_programs(false).unwrap();
+        assert!(!everything(&d).contains(&"settings".to_string()));
+        assert!(everything(&d).contains(&"programs.log".to_string()));
+    }
 }

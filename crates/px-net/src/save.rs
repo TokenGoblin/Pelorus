@@ -41,6 +41,8 @@ pub trait Taker: Send + Sync {
 pub struct Take {
     pub(crate) url: String,
     pub(crate) plaintext: bool,
+    /// The link was for saving, under this name if it is not empty.
+    pub(crate) named: Option<String>,
     pub(crate) by: Arc<dyn Taker>,
 }
 
@@ -60,10 +62,16 @@ impl Take {
             return None;
         }
         let content_type = head.header("content-type");
-        let disposition = head
+        let mut disposition = head
             .header("content-disposition")
             .map(Disposition::parse)
             .unwrap_or_default();
+        if let Some(name) = &self.named {
+            disposition.attachment = true;
+            // What the site calls it goes first.
+            let theirs = disposition.name.take();
+            disposition.name = theirs.or_else(|| Some(name.clone()).filter(|n| !n.is_empty()));
+        }
         let length = match head.framing {
             crate::http1::Framing::Length(n) if !is_coded(head) => Some(n),
             _ => None,

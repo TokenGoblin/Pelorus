@@ -162,7 +162,7 @@ impl Doc {
     }
 }
 
-fn origin_of(url: &str) -> Option<String> {
+pub(super) fn origin_of(url: &str) -> Option<String> {
     let origin = Origin::from_url(&Url::parse(url)?);
     (!origin.is_opaque()).then(|| origin.serialize())
 }
@@ -268,6 +268,13 @@ impl Shell {
     /// Whether a page is one of those that the reader is looking at.
     pub(super) fn is_in_active(&self, doc: DocId) -> bool {
         self.active_doc_id() == Some(self.root_of(doc))
+    }
+
+    /// Whether somebody is there who can have meant what a page asks for: the reader in the
+    /// tab that they see, or a program in the one that it used last.
+    pub(super) fn is_attended(&self, doc: DocId) -> bool {
+        let of = self.docs.get(&doc).map(|d| d.tab);
+        self.is_in_active(doc) || of.is_some_and(|t| self.programs.is_driven(t))
     }
 
     /// The page that the reader has last pressed something in.
@@ -514,8 +521,15 @@ impl Shell {
             frame: Some(made),
             ..ask
         };
-        let load = self.loads.start(ask, &cancel);
+        let load = self.loads.start(ask, self.how_for(page), &cancel);
         self.expect(page, frame, Some(load), cancel);
+    }
+
+    /// How something is fetched for what is in a page.
+    fn how_for(&self, page: DocId) -> crate::loads::How {
+        let of = self.docs.get(&page).map(|d| d.tab);
+        let tab = self.tabs.iter().position(|t| Some(t.id) == of);
+        tab.map(|t| self.how(t)).unwrap_or_default()
     }
 
     fn expect(&mut self, page: DocId, frame: FrameNo, load: Option<u64>, cancel: Cancel) {
@@ -538,7 +552,8 @@ impl Shell {
         let source = made.written();
         let base = self.docs.get(&page).and_then(|d| d.base.clone());
         let cancel = Cancel::default();
-        let load = self.loads.stand_in(Arc::clone(&source), &cancel);
+        let how = self.how_for(page);
+        let load = self.loads.stand_in(Arc::clone(&source), how, &cancel);
         self.expect(page, frame, Some(load), cancel);
         self.arrive_in(page, frame, Arrived::written(source, base, text));
     }
@@ -554,7 +569,8 @@ impl Shell {
         };
         let source = made.written();
         let cancel = Cancel::default();
-        let load = self.loads.stand_in(Arc::clone(&source), &cancel);
+        let how = self.how_for(page);
+        let load = self.loads.stand_in(Arc::clone(&source), how, &cancel);
         self.expect(page, frame, Some(load), cancel);
         self.arrive_in(page, frame, Arrived::work(source, work));
     }
@@ -749,7 +765,13 @@ impl Shell {
 
     /// Have a frame show something else, because the page in it or one around it says so.
     pub(super) fn send_frame(&mut self, (page, frame): (DocId, FrameNo), by: DocId, trip: Trip) {
-        let Trip { at, post, form, .. } = trip;
+        let Trip {
+            at,
+            post,
+            form,
+            alone,
+            ..
+        } = trip;
         let now = self.nest(page, frame).and_then(|n| n.shown);
         let shown = now.and_then(|d| Some((d, self.docs.get(&d)?.at.clone()?)));
         if let Some((doc, here)) = shown
@@ -771,6 +793,7 @@ impl Shell {
             post,
             from,
             form,
+            acted: !alone,
             ..Ask::default()
         };
         self.fill(page, frame, ask);

@@ -1869,7 +1869,10 @@ fn a_page_hears_what_a_server_has_to_say() {
     let once = "open1 x4site.test price5 over0";
     let all = format!("0/bits?atrue {once} {} 2", once);
     assert_eq!(w.title(), all);
-    assert_eq!(w.asked(), ["/", "/bits?a", "/page", "/bits?a"]);
+    // The two are asked for at once, so either may be there first.
+    let mut asked = w.asked();
+    asked.sort_unstable();
+    assert_eq!(asked, ["/", "/bits?a", "/bits?a", "/page"]);
 }
 
 #[test]
@@ -2039,4 +2042,40 @@ fn what_tab_does_not_stop_at_can_have_the_keyboard() {
     assert_eq!(w.title(), "out c,in l|l", "a link too");
     w.click(20, 300);
     assert_eq!(w.title(), "out l|");
+}
+
+/// A drawer that is put away with `inert` is there to be looked at only, and what the
+/// address names looks as the page wants it to.
+#[test]
+fn what_is_put_away_is_not_reached_and_what_the_address_names_is_shown() {
+    const PAGE: Route = (
+        "/",
+        "",
+        "<!doctype html><style>body { margin: 0; font: 10px/20px Ahem } button { height: 20px; display: block } \
+         section { display: none } section:target { display: block; height: 40px }</style>\
+         <div id=away inert><button id=in onclick='said(\"in\")'>in</button></div>\
+         <button id=out onclick='said(\"out\")'>out</button>\
+         <a id=l href='#two'>two</a><section id=one>1</section><section id=two>2</section>\
+         <script>var all = []; function said(x) { all.push(x); document.title = all.join() }\
+         const f = id => { const e = document.getElementById(id); e.focus(); \
+           said(document.activeElement.id || 'none'); };\
+         f('in'); f('out'); document.getElementById('out').blur();\
+         const high = id => document.getElementById(id).offsetHeight;\
+         const all2 = () => said([high('one'), high('two')].join('/'));\
+         addEventListener('hashchange', () => requestAnimationFrame(all2));</script>",
+    );
+    let mut p = open(&[PAGE], "/");
+    p.settle();
+    assert_eq!(
+        p.title(),
+        "none,out",
+        "a script cannot give it the keyboard"
+    );
+    p.click(5, 10);
+    assert_eq!(p.title(), "none,out", "nor can it be pressed");
+    p.click(5, 30);
+    assert_eq!(p.title(), "none,out,out");
+    p.click(5, 50);
+    p.settle();
+    assert_eq!(p.title(), "none,out,out,0/40");
 }

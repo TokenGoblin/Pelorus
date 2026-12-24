@@ -81,3 +81,7 @@ Full specification: `docs/build-spec.md`. Root working agreement:
   A page cannot probe for an installed font by name (`local()` is ignored); it
   can only see what a generic keyword resolves to.
 - 100% Rust, workspace-path dependencies only.
+- Programs that use the browser (`shell/programs.rs`, ADR 078): nothing is done that
+  `px_broker::grants` does not have a yes for, looked at again when it is done. A tab of theirs
+  is `apart`: whatever is fetched or kept for a tab must ask `Shell::how` or `Keeper` whose it is.
+  A build without the feature `mcp` has `no_programs.rs` in its place; keep the two alike.

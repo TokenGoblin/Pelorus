@@ -1,0 +1,4 @@
+{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","clientInfo":{"name":"\u00e9"}}}
+{"jsonrpc":"2.0","id":"x","method":"tools/call","params":{"name":"click","arguments":{"tab":2,"element":7}}}
+{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"type","arguments":{"tab":2,"text":"a","then":"enter"}}}
+{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":3}}

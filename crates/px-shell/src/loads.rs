@@ -59,6 +59,25 @@ pub enum Step {
 /// Told of what a load has.
 pub type Tell = Arc<dyn Fn(Step) + Send + Sync>;
 
+/// For whom something is loaded.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct How {
+    /// With cookies and connections of their own, which are those of the tabs that programs
+    /// open (ADR 078).
+    pub apart: bool,
+    /// What is not a page may be saved.
+    pub saves: bool,
+}
+
+impl Default for How {
+    fn default() -> How {
+        How {
+            apart: false,
+            saves: true,
+        }
+    }
+}
+
 /// The loads of one window.
 pub struct Loads {
     net: Arc<Net>,
@@ -103,18 +122,18 @@ impl Loads {
 
     /// Fetch what `ask` asks for on a thread of its own. The number returned names the
     /// load in [`Loads::finished`].
-    pub fn start(&mut self, ask: Ask, cancel: &Cancel) -> u64 {
+    pub fn start(&mut self, ask: Ask, how: How, cancel: &Cancel) -> u64 {
         let url = ask.url.clone();
         let work = move |net: &Net, stop: &Cancel, tell: &Tell, asked: &Wants| {
-            net.serve(&ask, stop, tell, asked);
+            net.serve(&ask, how, stop, tell, asked);
         };
         self.begin(&url, cancel, work)
     }
 
     /// Answer for the document `source`, whose page is here already.
-    pub fn stand_in(&mut self, source: Arc<Source>, cancel: &Cancel) -> u64 {
+    pub fn stand_in(&mut self, source: Arc<Source>, how: How, cancel: &Cancel) -> u64 {
         let work = move |net: &Net, stop: &Cancel, tell: &Tell, asked: &Wants| {
-            net.stand_in(&source, stop, tell, asked);
+            net.stand_in(&source, how, stop, tell, asked);
         };
         self.begin("", cancel, work)
     }
@@ -156,6 +175,31 @@ impl Loads {
             let _ = self.out.send((id, Step::Page(page)));
         }
         id
+    }
+
+    /// Put a file that a page made in the downloads folder, on a thread of its own:
+    /// [`Step::Saved`] says when it is there. `None` when there is no such folder.
+    pub fn save(
+        &mut self,
+        name: &str,
+        kind: &str,
+        bytes: Vec<u8>,
+        cancel: &Cancel,
+    ) -> Option<(u64, Arc<Saving>)> {
+        let folder = self.net.downloads()?.to_path_buf();
+        let id = self.next;
+        self.next += 1;
+        let what = Arc::new(Saving::made(name, kind, bytes.len() as u64));
+        let (out, stop) = (self.out.clone(), cancel.clone());
+        let file = Arc::clone(&what);
+        let work = move || {
+            let end = file.write(&folder, &bytes, &stop);
+            let _ = out.send((id, Step::Saved(end)));
+        };
+        let started = std::thread::Builder::new()
+            .name("save".to_string())
+            .spawn(work);
+        started.is_ok().then_some((id, what))
     }
 
     /// Wait until the cookies that the page of load `id` has set are in the jar.

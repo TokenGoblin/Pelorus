@@ -47,7 +47,7 @@ fn address_of(at: &Target) -> Option<String> {
 impl Shell {
     /// The tab that a page is in: it is shown there, or on its way. One that was put
     /// aside is in none.
-    fn tab_of(&self, page: DocId) -> Option<usize> {
+    pub(super) fn tab_of(&self, page: DocId) -> Option<usize> {
         self.tabs.iter().position(|t| {
             t.doc == Some(page) || t.loading.as_ref().is_some_and(|l| l.doc == Some(page))
         })
@@ -165,10 +165,25 @@ impl Shell {
         if trip.alone || !from.is_none_or(|f| f.may_open()) {
             return;
         }
-        let next = self.active + 1;
-        let tab = self.new_tab(next);
+        // It is whose the first one is, and comes to the front only from there.
+        let of = self.docs.get(&by).map(|d| d.tab);
+        let from = self.tabs.iter().position(|t| Some(t.id) == of);
+        let from = from.unwrap_or(self.active);
+        let (apart, owner) = self
+            .tabs
+            .get(from)
+            .map_or((false, None), |t| (t.apart, t.owner));
+        let is_seen = from == self.active;
+        let tab = self.new_tab(from + 1);
+        if let Some(t) = self.tabs.get_mut(tab) {
+            (t.apart, t.owner) = (apart, owner);
+        }
         self.navigate(tab, trip);
-        self.active = tab;
+        if is_seen {
+            self.active = tab;
+        } else if tab <= self.active {
+            self.active += 1;
+        }
         self.sync();
     }
 
@@ -288,6 +303,7 @@ impl Shell {
         let Some(t) = self.tabs.get_mut(tab) else {
             return;
         };
+        let apart = t.apart;
         let shown = t.doc == Some(page) && t.history.get(t.pos).is_some_and(|e| e.doc == page);
         let going = t.loading.as_ref().filter(|l| l.doc != Some(page));
         if replace || !shown || going.is_some() {
@@ -313,7 +329,7 @@ impl Shell {
             };
             t.put(entry, false);
             let visited = match (self.place_of(page), self.docs.get(&page)) {
-                (Some(at), Some(d)) if !alone => Some((at.loc, d.title.clone())),
+                (Some(at), Some(d)) if !alone && !apart => Some((at.loc, d.title.clone())),
                 _ => None,
             };
             if let Some((Location::Web(url), title)) = visited {

@@ -174,3 +174,53 @@ fn a_page_writes_to_the_console_and_nobody_minds() {
     let said = p.host.console();
     assert_eq!((said.len(), said[0].len()), (100, 500));
 }
+
+#[test]
+fn a_page_is_told_no_and_the_same_as_everybody() {
+    let mut p = Page::new("<button id=b>x</button>");
+    p.run(
+        "var log = []; \
+         for (const n of ['geolocation', 'notifications', 'camera', 'clipboard-write']) \
+           navigator.permissions.query({name: n}).then(s => log.push(s.name + s.state + (s instanceof PermissionStatus) + s.onchange)); \
+         navigator.permissions.query({name: 'shoes'}).catch(e => log.push(e.name)); \
+         navigator.permissions.query().catch(e => log.push(e.name)); \
+         navigator.storage.persist().then(v => log.push(v)); \
+         navigator.storage.estimate().then(v => log.push(v.usage, v.quota)); \
+         b.requestFullscreen().catch(e => log.push(e.name)); \
+         document.exitFullscreen().catch(e => log.push(e.name)); \
+         screen.orientation.lock('any').catch(e => log.push(e.name))",
+    );
+    finish(&mut p);
+    assert_eq!(
+        p.run("log.sort().join()"),
+        "0,1073741824,NotSupportedError,TypeError,TypeError,TypeError,TypeError,\
+         cameradeniedtruenull,clipboard-writedeniedtruenull,false,geolocationdeniedtruenull,\
+         notificationsdeniedtruenull"
+            .replace(' ', "")
+    );
+    check(
+        "[screen.orientation.type, screen.orientation.angle, screen.orientation === screen.orientation, \
+         screen.orientation instanceof EventTarget, navigator.userActivation.hasBeenActive, \
+         navigator.storage === navigator.storage, new DragEvent('drop', {dataTransfer: new DataTransfer}).dataTransfer.types.length].join()",
+        "landscape-primary,0,true,true,false,true,0",
+    );
+}
+
+#[test]
+fn a_page_puts_off_work() {
+    let mut p = Page::new("");
+    p.run(
+        "var log = []; let c = new AbortController, late = new AbortController; \
+         scheduler.postTask(() => { log.push('a'); return 1 }).then(v => log.push(v)); \
+         scheduler.postTask(async () => 2, {delay: 20, priority: 'background'}).then(v => log.push(v)); \
+         scheduler.postTask(() => { throw 3 }).catch(e => log.push(e)); \
+         c.abort('no'); \
+         scheduler.postTask(() => log.push('never'), {signal: c.signal}).catch(e => log.push(e)); \
+         scheduler.postTask(() => log.push('never'), {delay: 10, signal: late.signal}).catch(e => log.push(e.name)); \
+         late.abort(); \
+         (async () => { log.push('b'); await scheduler.yield(); log.push('c') })(); \
+         scheduler.postTask(5).catch(e => log.push(e.name))",
+    );
+    finish(&mut p);
+    assert_eq!(p.run("log.join()"), "b,TypeError,a,1,3,no,c,AbortError,2");
+}

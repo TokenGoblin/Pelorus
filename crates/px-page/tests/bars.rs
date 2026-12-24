@@ -54,3 +54,19 @@ fn a_page_says_what_they_are_drawn_in() {
     let clear = "body{--t:rgba(0, 0, 0, 0)}.a{scrollbar-color:var(--t) var(--t)}";
     assert_eq!(color(clear), [0; 4]);
 }
+
+#[test]
+fn a_fixed_background_stays_in_the_window() {
+    let page = "<!doctype html><style>body{margin:0;height:4000px;\
+         background:#fff linear-gradient(#f00 50%,#00f 50%) fixed}</style>";
+    let laid = layout(page, &Resources::default(), 100, 200).expect("laid out");
+    for down in [0, 1500] {
+        let at = px_layout::scroll::Positions {
+            document: (0, down),
+            ..Default::default()
+        };
+        let drawn = laid.render(&at, 100, 200).expect("drawn");
+        assert_eq!(drawn.pixel(50, 40), Some([255, 0, 0, 255]), "{down}");
+        assert_eq!(drawn.pixel(50, 160), Some([0, 0, 255, 255]), "{down}");
+    }
+}

@@ -154,6 +154,19 @@ where
                                 .map(Into::into),
                         }
                     }
+                    // The parameters of an arrow function, or the arguments of a call.
+                    Some(TokenKind::Punctuator(Punctuator::OpenParen))
+                        if !is_line_terminator && !contain_escaped_char =>
+                    {
+                        let name = IdentifierReference::new(self.allow_yield, self.allow_await)
+                            .parse(cursor, interner)?;
+                        let mut cover = CoverParenthesizedExpressionAndArrowParameterList::new(
+                            self.allow_yield,
+                            self.allow_await,
+                        );
+                        (cover.is_async, cover.name) = (true, Some(name));
+                        cover.parse(cursor, interner)
+                    }
                     _ => IdentifierReference::new(self.allow_yield, self.allow_await)
                         .parse(cursor, interner)
                         .map(Into::into),
@@ -287,6 +300,9 @@ where
 pub(super) struct CoverParenthesizedExpressionAndArrowParameterList {
     allow_yield: AllowYield,
     allow_await: AllowAwait,
+    /// `async` stands before it, and this is what it is if that is the name of a function.
+    is_async: bool,
+    name: Option<Identifier>,
 }
 
 impl CoverParenthesizedExpressionAndArrowParameterList {
@@ -299,6 +315,8 @@ impl CoverParenthesizedExpressionAndArrowParameterList {
         Self {
             allow_yield: allow_yield.into(),
             allow_await: allow_await.into(),
+            is_async: false,
+            name: None,
         }
     }
 }
@@ -457,6 +475,29 @@ where
             false
         };
 
+        // Without one, what stands behind `async` are the arguments of a function of that name.
+        if !is_arrow && let Some(name) = self.name {
+            let mut args = Vec::new();
+            for expression in expressions {
+                match expression {
+                    InnerExpression::Expression(node) => list(node, &mut args),
+                    InnerExpression::SpreadBinding(ident) => {
+                        args.push(ast::expression::Spread::new(ident.into(), ident.span()).into());
+                    }
+                    InnerExpression::SpreadObject(_) | InnerExpression::SpreadArray(_) => {
+                        return Err(Error::unexpected(
+                            Punctuator::CloseParen,
+                            span,
+                            "arguments with spread patterns",
+                        ));
+                    }
+                }
+            }
+            let args_span = Span::new(span_start.start(), span.end());
+            let call = ast::expression::Call::new(name.into(), args.into_boxed_slice(), args_span);
+            return Ok(ast::Expression::from(call).into());
+        }
+
         // If the next token is not an arrow, we know that we must parse a parenthesized expression.
         if !is_arrow {
             if let Some(span) = tailing_comma {
@@ -548,7 +589,22 @@ where
         Ok(FormalParameterListOrExpression::FormalParameterList {
             fpl: parameters,
             span_start: span.start(),
+            is_async: self.is_async,
         })
+    }
+}
+
+/// What is between the commas of an expression, in order.
+fn list(node: ast::Expression, out: &mut Vec<ast::Expression>) {
+    let mut rest = vec![node];
+    while let Some(node) = rest.pop() {
+        match node {
+            ast::Expression::Binary(b) if b.op() == BinaryOp::Comma => {
+                rest.push(b.rhs().clone());
+                rest.push(b.lhs().clone());
+            }
+            other => out.push(other),
+        }
     }
 }
 

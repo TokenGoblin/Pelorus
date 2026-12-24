@@ -104,6 +104,21 @@ fn answer(path: &str) -> (&'static str, &'static [u8], &'static [u8]) {
               <a href='/file.zip'>a file a file</a>",
             b"",
         ),
+        "/made" => (
+            "200 OK\r\nContent-Type: text/html",
+            b"<title>made</title><body style='margin:0'>\
+              <div id=go style='height:40px'>Download the invoice</div>\
+              <a style='display:block;height:40px' download=list.json href='/data'>list</a>\
+              <a style='display:block;height:40px' download='../run.exe' \
+                 href='data:text/plain,hi%20you'>run</a><script>\
+              const save = n => { const a = document.createElement('a');\
+                a.href = URL.createObjectURL(new Blob(['id,', 'sum\\n'], {type: 'text/csv'}));\
+                a.download = n; a.click(); URL.revokeObjectURL(a.href); };\
+              save('nobody pressed.csv');\
+              document.getElementById('go').onclick = () => { save('bill.csv'); save('more.csv') };\
+              </script>",
+            b"",
+        ),
         "/file.zip" => (
             "200 OK\r\nContent-Type: application/zip",
             b"first",
@@ -275,6 +290,30 @@ fn a_link_to_a_file_saves_it_and_the_page_stays() {
     t.until(|s| s.downloads().len() == 2 && state(s) == Some(DownloadState::Saved));
     assert_eq!(t.rows()[0].0, "file (1).zip");
     assert_eq!(t.names(), ["file (1).zip", "file.zip"]);
+}
+
+/// What a page made itself, and what it could have shown (ADR 081).
+#[test]
+fn a_page_saves_a_file_that_it_made_once_for_each_press() {
+    let mut t = site("made");
+    t.go("/made");
+    t.until(|s| title(s) == "made" && !s.is_loading());
+    let v = t.s.view();
+    click(&mut t.s, &mut t.w, v.x + 10, v.y + 8);
+    t.until(|s| state(s) == Some(DownloadState::Saved));
+    t.until(|s| !s.is_loading());
+    assert_eq!(t.names(), ["bill.csv"]);
+    let bill = std::fs::read(t.folder.join("bill.csv")).unwrap();
+    assert_eq!(bill, b"id,sum\n");
+    // This one the window would show.
+    click(&mut t.s, &mut t.w, v.x + 5, v.y + 48);
+    t.until(|s| s.downloads().len() == 2 && state(s) == Some(DownloadState::Saved));
+    assert_eq!(t.names(), ["bill.csv", "list.json"]);
+    // What could be run is asked about, wherever it is from.
+    click(&mut t.s, &mut t.w, v.x + 5, v.y + 88);
+    t.until(|s| state(s) == Some(DownloadState::Asking));
+    assert_eq!(t.rows()[0].0, "run.exe");
+    assert_eq!((title(&t.s).as_str(), t.s.history_len()), ("made", 2));
 }
 
 #[test]

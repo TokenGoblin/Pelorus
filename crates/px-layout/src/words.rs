@@ -32,8 +32,19 @@ pub struct Line {
 /// can look at what it draws, and is not to learn from it which computer this is.
 #[must_use]
 pub fn style_of(font: &str, spacing: &str) -> Option<TextStyle> {
+    let css = format!("font: {font}; letter-spacing: {spacing}");
+    fontset::without_installed(|| written_in(&css))
+}
+
+/// The same among all fonts, for what no page can look at.
+#[must_use]
+pub fn style_among_all(font: &str) -> Option<TextStyle> {
+    written_in(&format!("font: {font}"))
+}
+
+fn written_in(css: &str) -> Option<TextStyle> {
     let mut html = String::from("<html style=\"");
-    for c in format!("font: {font}; letter-spacing: {spacing}").chars() {
+    for c in css.chars() {
         match c {
             '"' => html.push_str("&quot;"),
             '&' => html.push_str("&amp;"),
@@ -51,7 +62,7 @@ pub fn style_of(font: &str, spacing: &str) -> Option<TextStyle> {
         .find(|n| arena.get(*n).is_some_and(px_dom::Node::is_element))?;
     let style = px_css::view::with_dom(&arena, &root, |dom| {
         let style = crate::block::computed_style(dom, top)?;
-        Some(fontset::without_installed(|| TextStyle::of(&style)))
+        Some(TextStyle::of(&style))
     });
     style.flatten()
 }

@@ -1570,9 +1570,7 @@ sites showed, none of it fixed here:
 - Cookies come back in the store's order, not the order they were set in, which decides
   the order of equal paths in a `Cookie` header.
 - **No HTTP/2.** Deliberate (ADR 015). Compression, `User-Agent`, `Accept` and
-  `Accept-Language` came with ADR 053. Still not sent: `Sec-Fetch-*`, which servers use
-  to refuse forged cross-site requests; it needs to know whether the user caused the
-  navigation. A gzip body is decoded whole after it arrives, not as it does.
+  `Accept-Language` came with ADR 053. `Sec-Fetch-*` came with ADR 079. A gzip body is decoded whole after it arrives, not as it does.
 - An imported stylesheet is requested with the document's referrer, not the importing
   sheet's address, which is what Fetch asks for (`Loader::stylesheet` has no client but
   the document). Page CSS reaches inline `<svg>` without the sheets it imports.
@@ -1701,10 +1699,11 @@ translate-only `transform`, `z-index` on flex/grid items. Still open:
 - A ratio-only `<svg>`/`<img>` fills the containing block width minus its own border
   and padding; a horizontal margin is not subtracted, so it overflows by the margin.
   Its min-content contribution is the intrinsic size.
-- Page CSS inside inline `<svg>` is the small subset only: no `@media`, pseudo-classes,
-  attribute or sibling selectors, `!important`, `inherit`; `<use>` shadow trees are
-  styled as the document itself.
-- Not drawn: `text`, `image`, `mask`, `pattern`, `marker`, `filter`, bounding-box
+- A `<style>` in an SVG that is a picture is the small subset only: no `@media`,
+  pseudo-classes, attribute or sibling selectors, `!important`, `inherit`.
+- Words are drawn (ADR 082) but not selected, found with Ctrl+F or underlined, and
+  `textPath`, `rotate`, `textLength` and `baseline-shift` do nothing.
+- Not drawn: `image`, `mask`, `pattern`, `marker`, `filter`, bounding-box
   `clipPath` units, nested-`svg` overflow clipping, radial focal points, animation.
 - On a screen that draws larger, photos and canvases are those meant for one to one (ADR 071).
   On Linux the scale is read as the window opens, and Wayland's own is not asked for.
@@ -1731,8 +1730,7 @@ translate-only `transform`, `z-index` on flex/grid items. Still open:
 - `overflow-y: hidden` on the root or `<body>` does not stop the page from scrolling. That
   was so that a page that starts so could be read without scripts. They run now, and a page
   still uses it to keep the reader from what is behind a demand; decide with ADR 055.
-- `scrollbar-gutter`, `scrollbar-color`, `overscroll-behavior` and `scroll-behavior` do
-  nothing. Bars take no room, which is what `scrollbar-gutter: auto` means for overlay bars,
+- `scrollbar-gutter`, `scrollbar-color` and `scroll-behavior` do nothing. Bars take no room, which is what `scrollbar-gutter: auto` means for overlay bars,
   and a smooth scroll arrives at once.
 - `scroll-snap-*` counts for what scripts scroll and not for the wheel, whose steps are
   shorter than a card: it would never get to the next one. `scroll-snap-stop` is not read.
@@ -1748,16 +1746,14 @@ translate-only `transform`, `z-index` on flex/grid items. Still open:
 
 - Collapsed table borders are still filled rectangles, one per edge, whatever their style:
   `border-collapse: collapse` with `dashed` draws a solid line. `border-image` is not drawn.
-- `text-decoration-style` (`wavy`, `dotted`, `double`) is drawn solid.
+- `text-underline-position` is not read, and a line goes through the letters it meets
+  (`text-decoration-skip-ink`).
 - `text-overflow` marks only the end edge of left-to-right lines. An overflowing
   right-to-left line is clipped without a mark, and a first value (`ellipsis clip`) is
   ignored. The background of an inline box that is cut still reaches as far as it did.
 
 ## Forms (px-dom `form`, px-layout and px-paint `control`, px-shell `forms`)
 
-- **A file cannot be chosen.** The button is drawn and does nothing; it is sent as no
-  file. It needs the system's dialog, which phase 18's window layer does not have, and
-  `px-broker` to hand over what was chosen.
 - `type=date`, `time`, `month`, `week`, `datetime-local` and `color` are fields of text,
   checked for their form when sent. There are no pickers.
 - `<datalist>` suggests nothing. A `<progress>` that does not say how far it is stands
@@ -1775,7 +1771,8 @@ translate-only `transform`, `z-index` on flex/grid items. Still open:
 - What moves (`px_css::motion`) is styled and laid out as a whole page for every picture of
   it, even an `opacity` alone; a page that takes long to lay out has fewer pictures and
   never waits for them. Scroll-driven animations and `@starting-style` are not there. A hidden page's clock goes on. The reader's wish for
-  less movement (`prefers-reduced-motion`) is not asked of the system yet.
+  less movement (`prefers-reduced-motion`) is not asked of the system yet: every site is
+  told that there is none (`px_css::media`), as the wish would tell readers apart.
 - The caret moves by character and not by what the reader sees as one (an accent on its
   own, most emoji sequences). `px-text` has no grapheme segmentation yet.
 - A tab in a field is always eight spaces wide.
@@ -1783,8 +1780,6 @@ translate-only `transform`, `z-index` on flex/grid items. Still open:
   back further than that asks the site again and the form is empty.
 - Nothing says so when a form on an `https` page is sent to an `http` address, and nothing
   marks a password field on an `http` page.
-- `Sec-Fetch-Site`, `-Mode`, `-Dest` and `-User` are not sent. Some sites check a form's
-  origin with them; `Origin` is sent, which is what the rest use.
 - Percentages in the padding of a control are resolved against zero when its text is
   placed.
 - A password cannot be shown, generated or remembered.
@@ -1853,8 +1848,8 @@ What an address answers with is saved when the engine cannot show it or its site
 - The list is of this window and is forgotten with it. One that is cut off cannot be
   taken up again (`Range`). Closing the window gives up on what is still arriving, without
   asking.
-- `<a download>` is followed like any link, so what can be shown is shown. There is no
-  "save as" for a link, a picture or the page.
+- There is no "save as" for a link, a picture or the page. A file that a page makes is held
+  whole until it is written, 60 MiB at most (ADR 081).
 - A body with a `Content-Encoding` is held whole to be decoded, so one over 32 MiB is
   refused; `px-compress` has no streaming form.
 - What has no `Content-Type` is taken for a page (MIME Sniffing would look at it).
@@ -1930,8 +1925,6 @@ that sites miss most first:
   one page and forgotten with it.
 - Bounce tracking (a link that goes by way of a tracker) is followed like any redirect.
   The tracker has its cookies only for itself, but it does see the visit.
-- The Settings panel does not scroll. Three switches fit in a window 560 high; a fourth
-  will not.
 
 ## What stylo's Servo half lacks (px-css `lacking`, `container`)
 
@@ -1944,7 +1937,10 @@ that sites miss most first:
   shows what they were rewritten to.
 - `scrollbar-width` says `thin` is `auto`, and that the page itself has no scrollbar is not
   heeded: the reader would not know that there is more.
-- `subgrid` and anchors are not read, and `text-wrap: balance` is `wrap`.
+- Anchors are not read, and `text-wrap: pretty` is `wrap`.
+- `subgrid` (px-layout `grid/sub`): one in another one gets its lines, but counts as a whole
+  for the size of the tracks two further out. A gutter that is a share of the height is
+  nothing. Nothing in a grid goes by its baseline, here or elsewhere.
 - Columns (px-layout `multicol`): a box with a border, a background or room around what is in
   it is never cut, `column-rule` is not drawn, `column-fill` and `orphans`/`widows` are not
   read, and `column-span: all` only counts for a child of the box with the columns.
@@ -1969,7 +1965,8 @@ that sites miss most first:
 ## Over the page (px-dom `top`, px-script `dom::over`)
 
 - What is under a modal dialog is not `inert`: the pointer and Tab do not get to it, but a
-  script that puts the focus there does. `inert` itself does nothing.
+  script that puts the focus there does. What has the keyboard when it becomes `inert` keeps
+  it, and those who hear the page are read what is.
 - `::backdrop` is a color over the whole window: no picture, filter or transition.
 - A page whose policy forbids scripts has dialogs and popovers that never open.
 - `getSelection()` is what the page selected. What the reader selects is not told to it, and
@@ -2021,8 +2018,8 @@ ones that sites miss most first:
 - **Answers that go on** (ADR 073) are those that say so by their type or by `no-store`,
   and only for `fetch` and `EventSource`: an `XMLHttpRequest` is told of its progress once,
   and a packed answer is read whole. A `WebSocket` (ADR 074) has no compression. An
-  address from `URL.createObjectURL` cannot be saved to a file or opened in a tab or a
-  frame; `keepalive`, and what `sendBeacon` says, ends with its page.
+  address from `URL.createObjectURL` cannot be opened in a tab or a frame when it is of a
+  page; `keepalive`, and what `sendBeacon` says, ends with its page.
 - A paste is told to the page with its text (`DataTransfer`); a copy and a cut are not, so
   what the reader copies is what is selected. `<input type=file>` has no files yet.
 - **A page cannot put text on the clipboard** (`navigator.clipboard`, `execCommand('copy')`),
@@ -2127,3 +2124,25 @@ ones that sites miss most first:
   engine with a panic, which is repaired.
 - **Why deferred:** no page seen so far ships it without taking it apart first, and it would
   be a feature in the copies of Boa, which ADR 070 leaves to Boa's makers.
+
+## What programs that use the browser cannot do yet (ADR 078)
+
+- What is in the frames of a page is not read. It is in pictures, and can be pressed by its
+  place.
+- No list of who is connected and of what they may do, with a way to take back one of them.
+  Turning the switch off takes back everything.
+- Picking files, dialogs and the clipboard are not to be had, by design. Back and forward are not
+  there because nobody has missed them: a program can go to an address.
+- The other direction: the browser as a client of servers that others run (build-spec §7.2).
+- `programs.log` has no page of its own. It is a text file in the profile.
+
+## Patterns with the `v` flag refuse two different signs next to each other in a set
+
+- **Found in:** the pattern crate the script engine uses (`regress` 0.12.0), while reading
+  about 90,000 published script files and comparing with another engine
+- **Belongs to:** unassigned
+- **What:** in a set of a pattern with the `v` flag, only a doubled sign (`::`, `;;`) is
+  kept back. `regress` refuses any two such signs in a row, so `/[:;]/v` is a syntax error
+  and the whole file does not run. Three of the 90,000 files have one.
+- **Why deferred:** `regress` is not one of the crates that ADR 070 keeps a copy of, and
+  0.12.0 is the newest that Boa 0.22.0 takes.

@@ -19,3 +19,5 @@ Full specification: `docs/build-spec.md`. Root working agreement:
   mixed-script labels. Mark the absence of security, not its presence — no
   padlock theatre.
 - Keyboard first.
+- `asking` is the question whether a program may do something (ADR 078). Both answers look
+  alike, no is first, and it takes neither keys nor a press that was on its way.

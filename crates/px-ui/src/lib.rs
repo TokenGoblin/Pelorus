@@ -15,6 +15,7 @@
 //! emphasised; no padlock.
 
 pub mod address;
+pub mod asking;
 pub mod chrome;
 pub mod downloads;
 pub mod edit;

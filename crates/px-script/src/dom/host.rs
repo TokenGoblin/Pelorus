@@ -2672,6 +2672,25 @@ impl ::std::default::Default for WorkerOptions {
     }
 }
 
+/// IDL dictionary `DragEventInit`.
+/// Script-object conversion order: EventInit.bubbles, EventInit.cancelable, EventInit.composed, UIEventInit.detail, UIEventInit.view, EventModifierInit.altKey, EventModifierInit.ctrlKey, EventModifierInit.metaKey, EventModifierInit.shiftKey, MouseEventInit.button, MouseEventInit.buttons, MouseEventInit.clientX, MouseEventInit.clientY, MouseEventInit.movementX, MouseEventInit.movementY, MouseEventInit.relatedTarget, MouseEventInit.screenX, MouseEventInit.screenY, DragEventInit.dataTransfer.
+#[allow(non_camel_case_types)]
+#[derive(Debug, Clone, PartialEq)]
+pub struct DragEventInit {
+    /// Members inherited from `MouseEventInit`.
+    pub parent: MouseEventInit,
+    /// `dataTransfer`
+    pub data_transfer: ::std::option::Option<rt::Handle<DataTransfer>>,
+}
+impl ::std::default::Default for DragEventInit {
+    fn default() -> Self {
+        DragEventInit {
+            parent: ::std::default::Default::default(),
+            data_transfer: ::std::option::Option::None,
+        }
+    }
+}
+
 /// IDL dictionary `PointerEventInit`.
 /// Script-object conversion order: EventInit.bubbles, EventInit.cancelable, EventInit.composed, UIEventInit.detail, UIEventInit.view, EventModifierInit.altKey, EventModifierInit.ctrlKey, EventModifierInit.metaKey, EventModifierInit.shiftKey, MouseEventInit.button, MouseEventInit.buttons, MouseEventInit.clientX, MouseEventInit.clientY, MouseEventInit.movementX, MouseEventInit.movementY, MouseEventInit.relatedTarget, MouseEventInit.screenX, MouseEventInit.screenY, PointerEventInit.height, PointerEventInit.isPrimary, PointerEventInit.pointerId, PointerEventInit.pointerType, PointerEventInit.pressure, PointerEventInit.tangentialPressure, PointerEventInit.tiltX, PointerEventInit.tiltY, PointerEventInit.twist, PointerEventInit.width.
 #[allow(non_camel_case_types)]
@@ -2931,6 +2950,8 @@ pub trait ScreenHost {
     fn color_depth(&mut self, this: rt::Handle<Screen>) -> rt::HostResult<u32>;
     /// Getter for `pixelDepth`.
     fn pixel_depth(&mut self, this: rt::Handle<Screen>) -> rt::HostResult<u32>;
+    /// Getter for `orientation`.
+    fn orientation(&mut self, this: rt::Handle<Screen>) -> rt::HostResult<rt::Handle<ScreenOrientation>>;
 }
 
 /// Interface `VisualViewport`, exposed in Window.
@@ -6842,6 +6863,8 @@ pub trait WindowHost: EventTargetHost {
     fn statusbar(&mut self, this: rt::Handle<Window>) -> rt::HostResult<rt::Handle<BarProp>>;
     /// Getter for `toolbar`.
     fn toolbar(&mut self, this: rt::Handle<Window>) -> rt::HostResult<rt::Handle<BarProp>>;
+    /// Getter for `scheduler`.
+    fn scheduler(&mut self, this: rt::Handle<Window>) -> rt::HostResult<rt::Handle<Scheduler>>;
     /// Getter for `origin`.
     fn origin(&mut self, this: rt::Handle<Window>) -> rt::HostResult<USVString>;
     /// Getter for `isSecureContext`.
@@ -7139,6 +7162,12 @@ pub trait NavigatorHost {
     fn plugins(&mut self, this: rt::Handle<Navigator>) -> rt::HostResult<rt::Handle<PluginArray>>;
     /// Getter for `mimeTypes`. [SameObject]: return the same object each time
     fn mime_types(&mut self, this: rt::Handle<Navigator>) -> rt::HostResult<rt::Handle<MimeTypeArray>>;
+    /// Getter for `permissions`.
+    fn permissions(&mut self, this: rt::Handle<Navigator>) -> rt::HostResult<rt::Handle<Permissions>>;
+    /// Getter for `storage`.
+    fn storage(&mut self, this: rt::Handle<Navigator>) -> rt::HostResult<rt::Handle<StorageManager>>;
+    /// Getter for `userActivation`.
+    fn user_activation(&mut self, this: rt::Handle<Navigator>) -> rt::HostResult<rt::Handle<UserActivation>>;
     /// Getter for `maxTouchPoints`.
     fn max_touch_points(&mut self, this: rt::Handle<Navigator>) -> rt::HostResult<i32>;
     /// Getter for `appCodeName`.
@@ -10536,6 +10565,113 @@ pub trait WorkerHost: EventTargetHost {
     /// Operation.
     fn terminate(&mut self, this: rt::Handle<Worker>) -> rt::HostResult<()>;
 }
+
+/// Interface `ScreenOrientation`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum ScreenOrientation {}
+impl ScreenOrientation {
+    pub const NAME: &'static str = "ScreenOrientation";
+}
+impl rt::Upcast<EventTarget> for ScreenOrientation {}
+
+/// What the host implements for `ScreenOrientation`.
+#[allow(non_camel_case_types)]
+pub trait ScreenOrientationHost: EventTargetHost {
+    /// Getter for `type`.
+    fn r#type(&mut self, this: rt::Handle<ScreenOrientation>) -> rt::HostResult<DOMString>;
+    /// Getter for `angle`.
+    fn angle(&mut self, this: rt::Handle<ScreenOrientation>) -> rt::HostResult<u16>;
+    /// Operation.
+    fn unlock(&mut self, this: rt::Handle<ScreenOrientation>) -> rt::HostResult<()>;
+}
+
+/// Interface `Permissions`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum Permissions {}
+impl Permissions {
+    pub const NAME: &'static str = "Permissions";
+}
+
+/// What the host implements for `Permissions`.
+#[allow(non_camel_case_types)]
+pub trait PermissionsHost {
+}
+impl<T> PermissionsHost for T {}
+
+/// Interface `PermissionStatus`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum PermissionStatus {}
+impl PermissionStatus {
+    pub const NAME: &'static str = "PermissionStatus";
+}
+impl rt::Upcast<EventTarget> for PermissionStatus {}
+
+/// What the host implements for `PermissionStatus`.
+#[allow(non_camel_case_types)]
+pub trait PermissionStatusHost: EventTargetHost {
+    /// Getter for `state`.
+    fn state(&mut self, this: rt::Handle<PermissionStatus>) -> rt::HostResult<DOMString>;
+    /// Getter for `name`.
+    fn name(&mut self, this: rt::Handle<PermissionStatus>) -> rt::HostResult<DOMString>;
+}
+
+/// Interface `StorageManager`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum StorageManager {}
+impl StorageManager {
+    pub const NAME: &'static str = "StorageManager";
+}
+
+/// What the host implements for `StorageManager`.
+#[allow(non_camel_case_types)]
+pub trait StorageManagerHost {
+}
+impl<T> StorageManagerHost for T {}
+
+/// Interface `UserActivation`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum UserActivation {}
+impl UserActivation {
+    pub const NAME: &'static str = "UserActivation";
+}
+
+/// What the host implements for `UserActivation`.
+#[allow(non_camel_case_types)]
+pub trait UserActivationHost {
+    /// Getter for `hasBeenActive`.
+    fn has_been_active(&mut self, this: rt::Handle<UserActivation>) -> rt::HostResult<bool>;
+    /// Getter for `isActive`.
+    fn is_active(&mut self, this: rt::Handle<UserActivation>) -> rt::HostResult<bool>;
+}
+
+/// Interface `DragEvent`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum DragEvent {}
+impl DragEvent {
+    pub const NAME: &'static str = "DragEvent";
+}
+impl rt::Upcast<MouseEvent> for DragEvent {}
+impl rt::Upcast<UIEvent> for DragEvent {}
+impl rt::Upcast<Event> for DragEvent {}
+
+/// What the host implements for `DragEvent`.
+#[allow(non_camel_case_types)]
+pub trait DragEventHost: MouseEventHost {
+}
+impl<T: MouseEventHost> DragEventHost for T {}
+
+/// Interface `Scheduler`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum Scheduler {}
+impl Scheduler {
+    pub const NAME: &'static str = "Scheduler";
+}
+
+/// What the host implements for `Scheduler`.
+#[allow(non_camel_case_types)]
+pub trait SchedulerHost {
+}
+impl<T> SchedulerHost for T {}
 
 /// Interface `PointerEvent`, exposed in Window.
 #[allow(non_camel_case_types)]

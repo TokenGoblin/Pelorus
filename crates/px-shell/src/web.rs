@@ -13,7 +13,7 @@
 
 use std::collections::HashMap;
 use std::io::Write;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, Sender};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
@@ -39,7 +39,7 @@ use px_websec::cors::{CredentialsMode, Header, RequestMode, Tainting};
 use px_websec::referrer::ReferrerPolicy;
 
 use crate::arrive::Arrived;
-use crate::loads::{Step, Tell};
+use crate::loads::{How, Step, Tell};
 use crate::saving::{Basket, shown_as, why_not};
 
 /// How many of the things one page needs are fetched at the same time: what browsers
@@ -55,6 +55,8 @@ pub const AT_ONCE: usize = 6;
 pub struct Net {
     wire: Option<Arc<dyn Wire>>,
     session: OnceLock<Result<WebSession, ()>>,
+    /// That of the tabs that programs open. It has nothing of the other and is kept nowhere.
+    apart: OnceLock<Result<WebSession, ()>>,
     /// Opened with the session, or when the reader looks at the settings.
     profile: OnceLock<Result<Arc<Profile>, &'static str>>,
     /// The directory the profile is in. Without one nothing is remembered once the
@@ -95,13 +97,13 @@ impl Net {
     /// Fetch what `ask` asks for, until `cancel` says to stop, and then what the page that
     /// comes needs, for as long as it may need anything. What is not a page is saved, if
     /// there is somewhere to.
-    pub fn serve(&self, ask: &Ask, cancel: &Cancel, tell: &Tell, wants: &Wants) {
-        let Ok(session) = self.session.get_or_init(|| self.begin()) else {
+    pub fn serve(&self, ask: &Ask, how: How, cancel: &Cancel, tell: &Tell, wants: &Wants) {
+        let Some(session) = self.session_for(how) else {
             tell(Step::Page(failed(&ask.url, &LoadError::Setup.reason())));
             return;
         };
         let mut loader = self.loader(session, cancel);
-        let step = self.navigate(&mut loader, ask, tell);
+        let step = self.navigate(&mut loader, ask, how, tell);
         session.save_cookies();
         let is_page = matches!(&step, Step::Page(a) if !a.failed);
         tell(step);
@@ -113,13 +115,35 @@ impl Net {
 
     /// Answer for the document `source`, which was not fetched by itself, for as long as it
     /// may need anything.
-    pub fn stand_in(&self, source: &Arc<Source>, cancel: &Cancel, tell: &Tell, wants: &Wants) {
-        if let Ok(session) = self.session.get_or_init(|| self.begin()) {
+    pub fn stand_in(
+        &self,
+        source: &Arc<Source>,
+        how: How,
+        cancel: &Cancel,
+        tell: &Tell,
+        wants: &Wants,
+    ) {
+        if let Some(session) = self.session_for(how) {
             let mut loader = self.loader(session, cancel);
             loader.stand_in(source);
             answer_wants(&loader, session, cancel, tell, wants);
             session.save_cookies();
         }
+    }
+
+    fn session_for(&self, how: How) -> Option<&WebSession> {
+        let session = if how.apart {
+            self.apart.get_or_init(|| self.begin(true))
+        } else {
+            self.session.get_or_init(|| self.begin(false))
+        };
+        session.as_ref().ok()
+    }
+
+    /// Those that there are.
+    fn sessions(&self) -> impl Iterator<Item = &WebSession> {
+        let all = [self.session.get(), self.apart.get()];
+        all.into_iter().flatten().filter_map(|s| s.as_ref().ok())
     }
 
     fn loader<'a>(&self, session: &'a WebSession, cancel: &Cancel) -> Loader<'a> {
@@ -143,7 +167,8 @@ impl Net {
             }
         });
         let (_, wants) = std::sync::mpsc::sync_channel(0);
-        self.serve(&Ask::for_url(url), &Cancel::default(), &tell, &wants);
+        let ask = Ask::for_url(url);
+        self.serve(&ask, How::default(), &Cancel::default(), &tell, &wants);
         page.lock().unwrap_or_else(PoisonError::into_inner).take()
     }
 
@@ -154,6 +179,11 @@ impl Net {
             wire: Some(wire),
             ..Net::default()
         }
+    }
+
+    /// The folder that files are saved in.
+    pub(crate) fn downloads(&self) -> Option<&Path> {
+        self.downloads.as_deref()
     }
 
     /// Save files in `folder` from here on.
@@ -208,10 +238,26 @@ impl Net {
     pub fn set_block_trackers(&self, on: bool) -> Result<(), &'static str> {
         let profile = self.profile().as_ref().map_err(|e| *e)?;
         let done = profile.set_block_trackers(on);
-        if let Some(Ok(s)) = self.session.get() {
+        for s in self.sessions() {
             s.set_blocking(profile.settings().block_trackers);
         }
         done.map_err(|e| not_set(&e))
+    }
+
+    /// Let programs use the browser, or no longer, as far as the profile goes.
+    #[cfg(feature = "mcp")]
+    pub(crate) fn set_let_programs(&self, on: bool) -> Result<(), &'static str> {
+        let profile = self.profile().as_ref().map_err(|e| *e)?;
+        profile.set_let_programs(on).map_err(|e| not_set(&e))
+    }
+
+    /// Note down what a program did, for the reader.
+    #[cfg(feature = "mcp")]
+    pub(crate) fn note_program(&self, what: &str) {
+        if let Ok(p) = self.profile() {
+            // A full disk is no reason to stop the reader's work.
+            let _ = p.note_program(what);
+        }
     }
 
     /// Whether pages do without it, as far as the reader has said. A window with no
@@ -222,13 +268,12 @@ impl Net {
 
     /// Whether the site at `url` may have everything until the window closes.
     pub fn is_spared(&self, url: &str) -> bool {
-        let session = self.session.get().and_then(|s| s.as_ref().ok());
-        session.is_some_and(|s| s.is_spared(url))
+        self.sessions().any(|s| s.is_spared(url))
     }
 
     /// Let it, or no longer.
     pub fn spare(&self, url: &str, everything: bool) {
-        if let Some(Ok(s)) = self.session.get() {
+        for s in self.sessions() {
             s.spare(url, everything);
         }
     }
@@ -280,7 +325,7 @@ impl Net {
         done.map_err(|e| not_set(&e))
     }
 
-    fn begin(&self) -> Result<WebSession, ()> {
+    fn begin(&self, apart: bool) -> Result<WebSession, ()> {
         let session = match &self.wire {
             Some(wire) => WebSession::over(Arc::clone(wire)),
             None => WebSession::new(),
@@ -289,7 +334,8 @@ impl Net {
         session.set_blocking(self.blocks_trackers());
         // A profile that cannot be used, or that another window has, is no reason not
         // to open the page.
-        if let Ok(p) = self.profile()
+        if !apart
+            && let Ok(p) = self.profile()
             && p.settings().remember_sites
         {
             session.set_keep(Some(Arc::clone(p) as Arc<dyn Keep>));
@@ -297,11 +343,12 @@ impl Net {
         Ok(session)
     }
 
-    fn navigate(&self, loader: &mut Loader<'_>, ask: &Ask, tell: &Tell) -> Step {
+    fn navigate(&self, loader: &mut Loader<'_>, ask: &Ask, how: How, tell: &Tell) -> Step {
         let url = ask.url.as_str();
         let begun = Arc::new(AtomicBool::new(false));
         // What is in a frame puts nothing in the reader's folder.
-        let folder = self.downloads.as_deref().filter(|_| ask.frame.is_none());
+        let saves = ask.frame.is_none() && how.saves;
+        let folder = self.downloads.as_deref().filter(|_| saves);
         let basket = folder.map(|folder| {
             let from_safe = ask.from.as_ref().is_some_and(|f| f.is_secure());
             let (tell, begun) = (Arc::clone(tell), Arc::clone(&begun));

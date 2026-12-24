@@ -54,6 +54,20 @@ fn media_and_descriptors_are_lists() {
         media_of("screen,(min-width:1px) and (max-width: 2px) , PRINT"),
         ["screen", "(min-width: 1px) and (max-width: 2px)", "print"]
     );
+    let known = "not (prefers-reduced-motion), (min-width: -1px) and (color: 8), (scripting: none)";
+    assert_eq!(
+        media_of(known),
+        known.split(", ").collect::<Vec<_>>(),
+        "what was asked is told"
+    );
+    let rules = rules_of(
+        "@media (PREFERS-reduced-motion:reduce) and (min-width:2px) { a { top: 1px } }",
+        "about:x",
+    );
+    assert_eq!(
+        &*rules[0].head,
+        "(prefers-reduced-motion: reduce) and (min-width: 2px)"
+    );
     assert_eq!(media_of(""), Vec::<String>::new());
     assert_eq!(media_of("("), ["not all"]);
     assert_eq!(media_of("a{} b"), ["not all"]);

@@ -5,6 +5,8 @@ pub(crate) enum FormalParameterListOrExpression {
     FormalParameterList {
         fpl: FormalParameterList,
         span_start: Position,
+        /// `async` stands before it.
+        is_async: bool,
     },
     Expression(ast::Expression),
 }

@@ -142,6 +142,8 @@ pub struct View {
     /// What the scripts asked for is being done.
     pub(crate) obeying: bool,
     pub(crate) out: Vec<FromPage>,
+    /// What had a number when it was last read to a program.
+    pub(crate) numbers: Vec<NodeId>,
 }
 
 /// How far a wheel goes: Shift turns it sideways, unless it already is.
@@ -221,6 +223,7 @@ impl View {
             obeying: false,
             out: Vec::new(),
             coming: None,
+            numbers: Vec::new(),
         }
     }
 
@@ -377,7 +380,7 @@ impl View {
             // The reader followed a link within the page.
             self.with_scripts(|h| h.travel(&address, None, false));
         }
-        self.live.seek = fragment;
+        self.live.go_to(fragment);
         self.live.dirty = true;
     }
 
@@ -388,6 +391,8 @@ impl View {
             self.with_scripts(|h| h.travel(&address, mark, true));
         }
         self.mark = mark;
+        let fragment = address.split_once('#').map(|(_, f)| f.to_owned());
+        self.live.aim_at(fragment);
         self.load.address = address;
     }
 
@@ -677,13 +682,43 @@ impl View {
             }
             return;
         }
+        if self.save_made(&link.href, link.save.as_deref()) {
+            return;
+        }
         if let Ok(href) = UrlText::new(link.href) {
             self.out.push(FromPage::Follow {
                 page: self.id,
                 href,
                 into,
+                save: link.save.map(ShortText::truncated),
             });
         }
+    }
+
+    /// Have a file saved that is in the page itself, if this address is of one: `name` is
+    /// what a link for saving calls it. One that is a page is shown when it is not for
+    /// saving, and so is what only an address holds. Returns whether it was such a one.
+    pub(crate) fn save_made(&mut self, address: &str, name: Option<&str>) -> bool {
+        if !crate::page::is_inside(address) {
+            return false;
+        }
+        let Some((kind, bytes)) = self.live.res.file(address) else {
+            return false;
+        };
+        let is_data = px_websec::data_url::is_data_url(address);
+        if name.is_none() && (is_data || kind == "text/html") {
+            return false;
+        }
+        if let Some((mut before, bytes)) = crate::files::in_pieces(self.id, bytes) {
+            self.out.append(&mut before);
+            self.out.push(FromPage::Save {
+                page: self.id,
+                name: ShortText::truncated(name.unwrap_or_default().to_owned()),
+                kind: ShortText::truncated(kind),
+                bytes,
+            });
+        }
+        true
     }
 
     /// The window that goes by a name (HTML, "choosing a navigable"), as far as the page

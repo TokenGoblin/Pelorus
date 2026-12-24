@@ -7,6 +7,7 @@
 
 pub mod block;
 pub mod control;
+pub mod features;
 pub mod flex;
 pub mod float;
 pub mod fontset;

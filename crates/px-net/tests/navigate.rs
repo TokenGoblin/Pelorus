@@ -137,9 +137,11 @@ fn form(from: &Document, url: &str, body: &str) -> Ask {
             body: body.as_bytes().to_vec(),
         })),
         from: Some(Arc::clone(&from.source)),
+        acted: false,
         form: true,
         taker: None,
         anew: false,
+        named: None,
     }
 }
 
@@ -148,6 +150,7 @@ fn link(from: &Document, url: &str) -> Ask {
         frame: None,
         url: url.to_string(),
         from: Some(Arc::clone(&from.source)),
+        acted: false,
         ..Ask::default()
     }
 }
@@ -292,6 +295,7 @@ fn framed(of: &Arc<Source>, url: &str) -> Ask {
     Ask {
         url: url.to_string(),
         from: Some(Arc::clone(of)),
+        acted: false,
         frame: Some(frame_in(of, None)),
         ..Ask::default()
     }
@@ -336,6 +340,7 @@ fn a_page_in_a_frame_of_another_site_does_not_act_for_the_reader() {
     assert!(!s.last().header("Cookie").unwrap_or("").contains("strict"));
     let sent = Ask {
         from: Some(Arc::clone(&evil.source)),
+        acted: false,
         ..framed(&bank.source, "http://bank.test/pay")
     };
     s.go(&sent).unwrap();
@@ -385,6 +390,7 @@ fn a_page_says_what_may_be_in_its_frames_whoever_sends_them() {
     let good = s.go(&framed(&page.source, "http://good.test/")).unwrap();
     let on = |url: &str| Ask {
         from: Some(Arc::clone(&good.source)),
+        acted: false,
         ..framed(&page.source, url)
     };
     assert!(s.go(&on("http://good.test/2")).is_ok());

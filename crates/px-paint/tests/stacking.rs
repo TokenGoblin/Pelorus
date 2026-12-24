@@ -131,3 +131,25 @@ fn px_paint_stacking_clips_stay_balanced_across_reordered_phases() {
     );
     assert!(list.clips_balanced());
 }
+
+#[test]
+fn px_paint_stacking_a_box_turned_away_with_a_hidden_back_is_not_there() {
+    // A card with two sides, as it is and turned over.
+    let card = |turn: &str| {
+        let list = list_for(&format!(
+            "<style>.c {{ transform-style: preserve-3d; transform: {turn} }} \
+             .c > div {{ backface-visibility: hidden }} \
+             #f {{ background: #010000 }} #f p {{ background: #030000 }} \
+             #b {{ background: #020000; transform: rotateY(180deg) }}</style>\
+             <div class='p c'><div class=p id=f><p>a</p></div><div class=p id=b></div></div>"
+        ));
+        order(&list)
+    };
+    assert_eq!(card("none"), "1,3,T");
+    assert_eq!(card("rotateY(60deg)"), "1,3,T");
+    assert_eq!(card("rotateY(180deg)"), "2");
+    // Mirrored in its plane it still shows its front.
+    assert_eq!(card("scaleX(-1)"), "1,3,T");
+    // What is turned flat does not take what is in it along.
+    assert_eq!(card("rotateY(180deg); transform-style: flat"), "1,3,T");
+}

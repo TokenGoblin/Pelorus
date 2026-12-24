@@ -655,3 +655,100 @@ fn layout_a_clamped_block_ends_after_its_lines_with_an_ellipsis() {
         assert_eq!(runs.len(), 3, "{css}");
     }
 }
+
+/// Nine words of two letters: five on a line and four on the other are as even as it gets,
+/// and 140 is the least room that keeps it at two lines.
+#[test]
+fn layout_the_lines_of_a_heading_are_about_as_long_as_each_other() {
+    let css = "div { width: 200px; text-wrap: balance }";
+    let of = |text: &str, css: &str| widths(&lay(&format!("<div>{text}</div>"), css));
+    let words = |n: usize| vec!["ab"; n].join(" ");
+    // Seven to a line: 7 and 2 would be 200 and 50.
+    assert_eq!(of(&words(9), "div { width: 200px }"), [px(200), px(50)]);
+    assert_eq!(of(&words(9), css), [px(140), px(110)]);
+    // One line is one, and a text of many lines is left as it is.
+    assert_eq!(of(&words(5), css), [px(140)]);
+    let many = of(&words(7 * 7 + 1), css);
+    assert_eq!((many.len(), many[0]), (8, px(200)));
+    // It is where its box has it, not where a narrower one would have.
+    let tree = lay(
+        &format!("<div>{}</div>", words(9)),
+        "div { width: 200px; text-wrap: balance; text-align: center }",
+    );
+    assert_eq!(rects(&tree)[0].0, px(30));
+    // What was broken by hand stays so.
+    assert_eq!(
+        of("ab<br>ab ab ab ab ab ab ab ab", css),
+        [px(20), px(200), px(20)]
+    );
+}
+
+#[test]
+fn layout_text_align_last_is_for_lines_that_end() {
+    let at = |css: &str, text: &str| {
+        let tree = lay(&format!("<div style='width:100px;{css}'>{text}</div>"), "");
+        rects(&tree).iter().map(|r| (r.0, r.2)).collect::<Vec<_>>()
+    };
+    let text = "aaaa bbbb cccc d<br>ee f";
+    assert_eq!(
+        at("text-align-last:right", text),
+        [(px(0), px(90)), (px(40), px(60)), (px(60), px(40))]
+    );
+    assert_eq!(
+        at(
+            "text-align:right;text-align-last:justify",
+            "aaaa bbbb cccc d"
+        ),
+        [(px(10), px(90)), (px(0), px(100))]
+    );
+    assert_eq!(
+        at("text-align:justify;text-align-last:center", "aa"),
+        [(px(40), px(20))]
+    );
+}
+
+#[test]
+fn layout_text_a_tab_goes_to_the_next_stop() {
+    let wide = |css: &str, text: &str| {
+        widths(&lay(
+            &format!("<div style='white-space:pre;{css}'>{text}</div>"),
+            "",
+        ))
+    };
+    assert_eq!(wide("", "a\tb"), [px(90)]);
+    assert_eq!(
+        wide("tab-size:4", "\ta\naaaa\tb\naaa\tb"),
+        [px(50), px(90), px(50)]
+    );
+    assert_eq!(wide("tab-size:0", "a\tb"), [px(20)]);
+}
+
+#[test]
+fn layout_text_asks_the_font_for_what_the_style_says() {
+    let wide = |css: &str, text: &str| {
+        let css = format!("font:100px/1 'Noto Sans';{css}");
+        widths(&lay(&format!("<div style=\"{css}\">{text}</div>"), ""))[0]
+    };
+    let same = |css: &str| wide(css, "1111") == wide(css, "0000");
+    assert!(same("font-variant-numeric:tabular-nums"));
+    assert!(!same("font-variant-numeric:proportional-nums"));
+    assert!(!same("font-variant:proportional-nums"));
+    assert!(!same("font-feature-settings:'pnum'"));
+    // The settings have the last word.
+    assert!(same(
+        "font-variant-numeric:proportional-nums;font-feature-settings:'pnum' 0"
+    ));
+    assert_ne!(wide("", "AVAVA"), wide("font-kerning:none", "AVAVA"));
+    let glyphs = |css: &str| {
+        let css = format!("font:100px/1 'Noto Sans';{css}");
+        let tree = lay(&format!("<div style=\"{css}\">ffi</div>"), "");
+        run_glyph_ids(&tree, lines(&tree)[0]).concat().len()
+    };
+    let joined = glyphs("");
+    assert_eq!(glyphs("font-variant-ligatures:none"), 3);
+    assert_eq!(glyphs("letter-spacing:1px"), 3);
+    assert_eq!(
+        glyphs("letter-spacing:1px;font-variant-ligatures:common-ligatures"),
+        joined
+    );
+}

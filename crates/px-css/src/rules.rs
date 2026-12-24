@@ -7,10 +7,9 @@ use cssparser::ToCss as _;
 use px_dom::rule::{Rule, RuleKind};
 use style::context::QuirksMode;
 use style::media_queries::MediaList;
-use style::parser::ParserContext;
 use style::shared_lock::{SharedRwLock, SharedRwLockReadGuard, ToCssWithGuard};
-use style::stylesheets::{CssRule, CssRuleType, CssRules, Origin, StylesheetInDocument};
-use style_traits::{ParsingMode, ToCss as _};
+use style::stylesheets::{CssRule, CssRules, Origin, StylesheetInDocument};
+use style_traits::ToCss as _;
 
 /// The rules in a text, whose addresses are relative to `url`. What cannot be read is left
 /// out, and no import is followed.
@@ -151,24 +150,12 @@ fn read_one(rule: &CssRule, guard: &SharedRwLockReadGuard<'_>) -> Rule {
 /// `not all`.
 #[must_use]
 pub fn media_of(text: &str) -> Vec<String> {
-    let url = crate::script::nowhere();
-    let mut context = ParserContext::new(
-        Origin::Author,
-        &url,
-        Some(CssRuleType::Media),
-        ParsingMode::DEFAULT,
-        QuirksMode::NoQuirks,
-        Default::default(),
-        None,
-        None,
-        Default::default(),
-    );
-    let mut input = cssparser::ParserInput::new(text);
-    let list = MediaList::parse(&mut context, &mut cssparser::Parser::new(&mut input));
+    let readable = crate::media::readable(text);
+    let list = crate::media::read(&readable, QuirksMode::NoQuirks, MediaList::parse);
     // One that does not end would take what comes after it in the sheet along.
     let is_whole = |q: &String| q.matches('(').count() == q.matches(')').count();
     let all = list.media_queries.iter();
-    all.map(style_traits::ToCss::to_css_string)
+    all.map(|q| crate::media::written(style_traits::ToCss::to_css_string(q)))
         .map(|q| Some(q).filter(is_whole).unwrap_or("not all".to_owned()))
         .collect()
 }

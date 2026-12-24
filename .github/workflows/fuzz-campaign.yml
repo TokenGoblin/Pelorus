@@ -102,6 +102,9 @@ jobs:
           - { target: page_vocab, shard: 1 }
           - { target: parcel, shard: 1 }
           - { target: net_talk, shard: 1 }
+          # ADR 078: what programs that use the browser say, and the process that reads it.
+          - { target: mcp_talk, shard: 1 }
+          - { target: mcp_vocab, shard: 1 }
           # XPath from a page on a document from a page.
           - { target: xpath_eval, shard: 1 }
           # ADR 053: gzip, zlib, DEFLATE and Brotli from servers, fonts and pictures.

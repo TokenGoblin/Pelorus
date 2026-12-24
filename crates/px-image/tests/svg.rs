@@ -4,7 +4,7 @@
 
 mod common;
 use common::*;
-use px_image::svg::{Document, decode as svg_decode};
+use px_image::svg::{Document, Lettering, Letters, Step, Written, decode as svg_decode};
 use px_image::{DecodeError, Decoded, Format, Image, Limits, decode, sniff};
 
 const NS: &str = "xmlns='http://www.w3.org/2000/svg'";
@@ -444,4 +444,144 @@ fn rendering_larger_is_sharp_and_reruns_preserve_aspect_ratio() {
     assert_eq!(px(&wide, 10, 10)[3], 255);
     assert_eq!(px(&wide, 19, 10)[3], 255);
     assert_eq!(px(&wide, 20, 10)[3], 0);
+}
+
+// -- words --------------------------------------------------------------------
+
+/// Letters that are squares of half an em, and a space that is as wide.
+struct Squares;
+
+impl Letters for Squares {
+    fn write(&self, words: &str, how: &Lettering, spacing: i64) -> Option<Written> {
+        let half = 1 << 15;
+        let mut out = Written::default();
+        for c in words.chars() {
+            let (a, b) = (out.advance, out.advance + half);
+            if c != ' ' && how.family.as_ref() != "none" {
+                let corners = [Step::Line(b, 0), Step::Line(b, -half), Step::Line(a, -half)];
+                out.steps.push(Step::Move(a, 0));
+                out.steps.extend(corners);
+                out.steps.push(Step::Close);
+            }
+            out.advance = b + spacing;
+        }
+        Some(out)
+    }
+}
+
+/// Which pixels of the row have ink: `#` for black, `r` for red.
+fn row(svg: &str, y: u32) -> String {
+    let svg = format!("<svg {NS} width='40' height='20' font-size='4'>{svg}</svg>");
+    let doc = Document::parse(svg.as_bytes()).unwrap();
+    let img = doc
+        .render_written(40, 20, [0, 0, 0, 255], &Limits::DEFAULT, Some(&Squares))
+        .unwrap();
+    let ink = (0..40).map(|x| match px(&img, x, y) {
+        [_, _, _, 0] => '.',
+        [255, 0, 0, _] => 'r',
+        _ => '#',
+    });
+    ink.collect::<String>().trim_end_matches('.').to_owned()
+}
+
+#[test]
+fn words_stand_where_they_are_put() {
+    for (svg, y, want) in [
+        ("<text x='2' y='10'>ab c</text>", 9, "..####..##"),
+        ("<text x='2' y='10'>ab c</text>", 10, ""),
+        ("<text x='2' y='10'>ab c</text>", 7, ""),
+        // Spaces at the ends and more than one are none.
+        ("<text y='10'>\n  a \n b  </text>", 9, "##..##"),
+        (
+            "<text y='10' xml:space='preserve'> a  b</text>",
+            9,
+            "..##....##",
+        ),
+        // The end and the middle, of all that has no place of its own.
+        (
+            "<text x='20' y='10' text-anchor='end'>ab</text>",
+            9,
+            "................####",
+        ),
+        (
+            "<text x='20' y='10' text-anchor='middle'>a<tspan fill='red'>b</tspan></text>",
+            9,
+            "..................##rr",
+        ),
+        (
+            "<text x='0 10 14' y='10'>abcd</text>",
+            9,
+            "##........##..####",
+        ),
+        (
+            "<text y='10'>a<tspan dx='2'>b</tspan>c</text>",
+            9,
+            "##..####",
+        ),
+        (
+            "<text y='10'>a<tspan x='8' y='16'>b</tspan></text>",
+            15,
+            "........##",
+        ),
+        ("<text y='10' letter-spacing='2'>ab</text>", 9, "##..##"),
+        (
+            "<text y='10'><tspan font-size='2em'>a</tspan>b</text>",
+            7,
+            "####",
+        ),
+        (
+            "<text y='10' style='font: bold 8px/2 x'>a</text>",
+            7,
+            "####",
+        ),
+        // Half an x below, for the middle.
+        ("<text y='8' dominant-baseline='hanging'>a</text>", 10, "##"),
+        (
+            "<text y='10'>a<tspan display='none'>b</tspan>c</text>",
+            9,
+            "####",
+        ),
+        ("<text y='10' visibility='hidden'>a</text>", 9, ""),
+        ("<text y='10' font-family='none'>a</text>", 9, ""),
+        ("<text y='10' font-size='0'>a</text>", 9, ""),
+        (
+            "<defs><text id='t' y='10'>a</text></defs><use href='#t' x='4'/>",
+            9,
+            "....##",
+        ),
+        (
+            "<text y='10'>a<title>b</title><tspan>c<a>d</a></tspan></text>",
+            9,
+            "######",
+        ),
+    ] {
+        assert_eq!(row(svg, y), want, "{svg}");
+    }
+    // Without letters there are no words, and nothing else is missing.
+    let svg = format!("<svg {NS} width='4' height='4'><text y='4'>a</text></svg>");
+    assert!(render(&svg).rgba.iter().all(|b| *b == 0));
+}
+
+#[test]
+fn a_line_is_under_the_shape_or_as_wide_at_every_size() {
+    let around = "<rect x='4' y='4' width='8' height='8' fill='red' stroke='black' \
+                  stroke-width='4' PAINT/>";
+    assert_eq!(row(&around.replace("PAINT", ""), 8), "..####rrrr####");
+    let under = around.replace("PAINT", "paint-order='stroke'");
+    assert_eq!(row(&under, 8), "..##rrrrrrrr##");
+    let line = "<g transform='scale(4)'><path d='M0 0V5' stroke='black' stroke-width='4' W/></g>";
+    assert_eq!(row(&line.replace('W', ""), 8), "########");
+    let same = line.replace('W', "vector-effect='non-scaling-stroke'");
+    assert_eq!(row(&same, 8), "##");
+}
+
+#[test]
+fn a_book_in_a_picture_is_not_drawn_to_its_end() {
+    let many = "ab ".repeat(200_000);
+    let mut all = String::from("<svg xmlns='http://www.w3.org/2000/svg' width='9' height='9'>");
+    all.push_str(&format!("<text y='5'>{many}</text></svg>"));
+    let doc = Document::parse(all.as_bytes()).unwrap();
+    let limits = Limits::DEFAULT;
+    let img = doc.render_written(9, 9, [0, 0, 0, 255], &limits, Some(&Squares));
+    assert!(img.is_ok_and(|i| px(&i, 0, 4)[3] == 255));
 }

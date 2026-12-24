@@ -155,7 +155,7 @@ fn at(html: &str, places: &[(usize, usize)]) -> Vec<[u8; 4]> {
     let limits = px_image::Limits::DEFAULT;
     let img = v
         .doc
-        .render_on_page(10, 10, 100, v.color, &limits)
+        .render_on_page(10, 10, 100, v.color, &limits, None)
         .expect("drawn");
     let one = |&(x, y): &(usize, usize)| {
         let i = (y * 10 + x) * 4;
@@ -214,4 +214,40 @@ fn a_shape_can_be_cut_by_a_polygon() {
         cut("polygon(5px 0, 10px 0, 10px 10px, 5px 10px)"),
         [NONE, RED]
     );
+}
+
+/// Words are set as the page says, by an attribute, a rule or what is around it.
+#[test]
+fn words_look_as_the_page_says() {
+    // Every letter of Ahem fills its em, a fifth of it below the line.
+    let page = |css: &str, inside: &str| {
+        let html = format!(
+            "<style>svg{{font:5px Ahem}}{css}</style><div class=i>\
+             <svg viewBox='0 0 10 10'>{inside}</svg></div>"
+        );
+        let all = pictures(&html);
+        let v = &all.first().expect("a picture").vector;
+        let limits = px_image::Limits::DEFAULT;
+        let letters = px_paint::svg_words::Writer::default();
+        let img = v
+            .doc
+            .render_on_page(10, 10, 100, v.color, &limits, Some(&letters));
+        let img = img.expect("drawn").rgba;
+        let row = (0..10).map(|x| match img[(3 * 10 + x) * 4..][..4] {
+            [_, _, _, 0] => '.',
+            [255, 0, 0, _] => 'r',
+            _ => '#',
+        });
+        row.collect::<String>()
+    };
+    let x = "<text class=t y=4>x</text>";
+    assert_eq!(page("", x), "#####.....");
+    assert_eq!(page(".t{fill:red;font-size:3px}", x), "rrr.......");
+    assert_eq!(page(".i{font:1px Ahem}svg{font:inherit}", x), "#.........");
+    assert_eq!(
+        page(".t{text-anchor:middle}", &x.replace("y=4", "x=5 y=4")),
+        "..######.."
+    );
+    let said = "<text x=9 y=4 font-size=3 text-anchor=end letter-spacing=1>x\n x</text>";
+    assert_eq!(page("", said), ".....###..");
 }

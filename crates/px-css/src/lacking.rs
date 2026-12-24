@@ -40,7 +40,10 @@ const ACCENT: &str = "accent-color";
 
 const INSIDE: &str = "break-inside";
 
-const ALL: [Lacking; 19] = [
+const WRAP: &str = "text-wrap-style";
+
+const ALL: [Lacking; 28] = [
+    any(WRAP, true, "auto"),
     any(INSIDE, false, "auto"),
     any("break-before", false, "auto"),
     any("break-after", false, "auto"),
@@ -60,6 +63,15 @@ const ALL: [Lacking; 19] = [
     room("scroll-padding-right"),
     room("scroll-padding-bottom"),
     room("scroll-padding-left"),
+    // Of what is in an `<svg>`; `px-image` reads their values.
+    any("text-anchor", true, "start"),
+    any("dominant-baseline", true, "auto"),
+    any("alignment-baseline", false, "baseline"),
+    any("paint-order", true, "normal"),
+    any("clip-rule", true, "nonzero"),
+    any("stop-color", false, "black"),
+    any("stop-opacity", false, "1"),
+    any("vector-effect", false, "none"),
 ];
 
 /// One whose value is only read here.
@@ -82,13 +94,24 @@ const fn room(name: &'static str) -> Lacking {
     }
 }
 
+/// What sizes were called before the names were settled.
+const OLD_SIZES: [(&str, &str); 7] = [
+    ("-webkit-fit-content", "fit-content"),
+    ("-moz-fit-content", "fit-content"),
+    ("-webkit-max-content", "max-content"),
+    ("-moz-max-content", "max-content"),
+    ("-webkit-min-content", "min-content"),
+    ("-moz-min-content", "min-content"),
+    ("-moz-available", "-webkit-fill-available"),
+];
+
 /// `background-clip: text`, which no page asks for by this name.
 const ON_TEXT: Lacking = any("background-on-text", false, "no");
 
 /// Values that stylo does not know, and what they come to where they are used today: a
 /// `-webkit-box` is a block whose lines are counted, `break-word` breaks as `anywhere`
 /// does (CSS Text 3, section 5.2), and `sticky` once had a prefix.
-const VALUES: [(&str, &str, &str); 23] = [
+const VALUES: [(&str, &str, &str); 25] = [
     ("display", "-webkit-box", "display:flow-root"),
     ("display", "-webkit-inline-box", "display:inline-block"),
     ("position", "-webkit-sticky", "position:sticky"),
@@ -103,16 +126,57 @@ const VALUES: [(&str, &str, &str); 23] = [
         "text",
         "--\u{F8FF}background-on-text:yes",
     ),
-    // Where the lines of a text break is not looked at twice here, so what is about how even
-    // they are comes to the same.
-    ("text-wrap", "wrap", "text-wrap-mode:wrap"),
-    ("text-wrap", "nowrap", "text-wrap-mode:nowrap"),
-    ("text-wrap", "auto", "text-wrap-mode:wrap"),
-    ("text-wrap", "balance", "text-wrap-mode:wrap"),
-    ("text-wrap", "stable", "text-wrap-mode:wrap"),
-    ("text-wrap", "pretty", "text-wrap-mode:wrap"),
-    ("text-wrap", "initial", "text-wrap-mode:initial"),
-    ("text-wrap", "inherit", "text-wrap-mode:inherit"),
+    // The last lines of a text are not looked at twice here, so `pretty` is as `auto`.
+    (
+        "text-wrap",
+        "wrap",
+        "text-wrap-mode:wrap;--\u{F8FF}text-wrap-style:auto",
+    ),
+    (
+        "text-wrap",
+        "nowrap",
+        "text-wrap-mode:nowrap;--\u{F8FF}text-wrap-style:auto",
+    ),
+    (
+        "text-wrap",
+        "auto",
+        "text-wrap-mode:wrap;--\u{F8FF}text-wrap-style:auto",
+    ),
+    (
+        "text-wrap",
+        "balance",
+        "text-wrap-mode:wrap;--\u{F8FF}text-wrap-style:balance",
+    ),
+    (
+        "text-wrap",
+        "wrap balance",
+        "text-wrap-mode:wrap;--\u{F8FF}text-wrap-style:balance",
+    ),
+    (
+        "text-wrap",
+        "balance wrap",
+        "text-wrap-mode:wrap;--\u{F8FF}text-wrap-style:balance",
+    ),
+    (
+        "text-wrap",
+        "stable",
+        "text-wrap-mode:wrap;--\u{F8FF}text-wrap-style:auto",
+    ),
+    (
+        "text-wrap",
+        "pretty",
+        "text-wrap-mode:wrap;--\u{F8FF}text-wrap-style:auto",
+    ),
+    (
+        "text-wrap",
+        "initial",
+        "text-wrap-mode:initial;--\u{F8FF}text-wrap-style:initial",
+    ),
+    (
+        "text-wrap",
+        "inherit",
+        "text-wrap-mode:inherit;--\u{F8FF}text-wrap-style:inherit",
+    ),
     // Which part of a drawing takes the pointer. Anything else has only one that does.
     ("pointer-events", "all", "pointer-events:auto"),
     ("pointer-events", "fill", "pointer-events:auto"),
@@ -125,8 +189,17 @@ const VALUES: [(&str, &str, &str); 23] = [
     ("pointer-events", "bounding-box", "pointer-events:auto"),
 ];
 
+/// The first line of a list of tracks that stands for `subgrid`: stylo has the word only in
+/// its other half. The names of lines that come after it are kept, with a track of nothing
+/// after each, since a list has to have tracks. Whoever lays grids out looks for this.
+pub const SUBGRID: &str = "--\u{F8FF}subgrid";
+
 /// Names from before a property had one of its own.
-const OLD_NAMES: [(&str, &str); 8] = [
+const OLD_NAMES: [(&str, &str); 12] = [
+    ("-webkit-margin-start", "margin-inline-start"),
+    ("-webkit-margin-end", "margin-inline-end"),
+    ("-webkit-padding-start", "padding-inline-start"),
+    ("-webkit-padding-end", "padding-inline-end"),
     ("-webkit-columns", "columns"),
     ("-webkit-column-count", "column-count"),
     ("-webkit-column-width", "column-width"),
@@ -179,6 +252,16 @@ pub(crate) fn written(mut text: String) -> String {
         let name = name.split(',').next().unwrap_or_default().to_owned();
         text.replace_range(start..end + 2, &(number + &name));
     }
+    let marked = format!("[{SUBGRID}] 0px");
+    while let Some(at) = text.find(&marked) {
+        let after = at + marked.len();
+        let end = text.get(after..).and_then(|t| t.find(['/', ';', '}']));
+        let end = end.map_or(text.len(), |n| after + n);
+        let names = text.get(after..end).unwrap_or_default();
+        let names = names.replace(" 0px", "");
+        text.replace_range(at..end, &format!("subgrid{names}"));
+    }
+    let text = crate::media::written(text);
     if text.contains(MARK) {
         text.replace(MARK, "")
     } else {
@@ -595,6 +678,14 @@ pub(crate) fn readable(css: &str) -> Cow<'_, str> {
                     states.clear();
                 }
             }
+            if *b == b';'
+                && to.copied <= head
+                && let Some(rule) = css.get(head..at)
+                && rule.trim_start().starts_with("@import")
+                && let Cow::Owned(known) = crate::media::readable(rule)
+            {
+                to.put(head, at, &known);
+            }
             at += 1;
             if matches!(b, b'{' | b'}' | b';') {
                 head = at;
@@ -614,7 +705,14 @@ pub(crate) fn readable(css: &str) -> Cow<'_, str> {
             } else if let Some(now) = OLD_NAMES.iter().find(|o| o.0.eq_ignore_ascii_case(name)) {
                 to.put(at, end, &name_of(now.1));
             } else if let Some((now, until)) = value_at(css, name, colon + 1) {
-                to.put(at, until, &now);
+                let before = css.get(..at).unwrap_or_default().trim_end();
+                if before.ends_with('(') && now.contains(';') {
+                    // A condition, which asks for all of them.
+                    let all = now.split(';').collect::<Vec<_>>().join(") and (");
+                    to.put(at, until, &format!("({all})"));
+                } else {
+                    to.put(at, until, &now);
+                }
                 at = until;
                 continue;
             }
@@ -682,6 +780,11 @@ fn opened(
             &*name,
             "media" | "supports" | "layer" | "scope" | "starting-style"
         );
+        if name == "media"
+            && let Cow::Owned(known) = crate::media::readable(prelude)
+        {
+            put(&known);
+        }
         if name == "supports"
             && let Cow::Owned(known) = selectors(prelude)
         {
@@ -718,6 +821,18 @@ fn value_at(css: &str, name: &str, at: usize) -> Option<(Cow<'static, str>, usiz
     if name.eq_ignore_ascii_case("content") {
         return without_words(css, at);
     }
+    if name
+        .get(..4)
+        .is_some_and(|n| n.eq_ignore_ascii_case("grid"))
+    {
+        return with_subgrid(css, name, at);
+    }
+    let old = css.get(at..).map(str::trim_start);
+    if old.is_some_and(|v| v.starts_with("-webkit-") || v.starts_with("-moz-"))
+        && let Some(size) = old_size(css, name, at)
+    {
+        return Some(size);
+    }
     let rooms = sides_of(name);
     let both = name.eq_ignore_ascii_case("container");
     if of.peek().is_none() && !both && rooms.is_none() {
@@ -752,6 +867,58 @@ fn without_words(css: &str, at: usize) -> Option<(Cow<'static, str>, usize)> {
     });
     let shown = css.get(at..slash?)?.trim();
     Some((format!("content:{shown}").into(), end))
+}
+
+/// A size that is one of [`OLD_SIZES`].
+fn old_size(css: &str, name: &str, at: usize) -> Option<(Cow<'static, str>, usize)> {
+    let sizes = ["width", "height", "inline-size", "block-size"];
+    let name = name.to_ascii_lowercase();
+    let of = name.strip_prefix("min-").or(name.strip_prefix("max-"));
+    let of = of.unwrap_or(&name);
+    if !sizes.contains(&of) {
+        return None;
+    }
+    let end = end_of_value(css, at);
+    let value = css.get(at..end)?.trim();
+    let now = OLD_SIZES.iter().find(|o| o.0.eq_ignore_ascii_case(value))?;
+    Some((format!("{name}:{}", now.1).into(), end))
+}
+
+/// `subgrid [a] [b]`, on either side of a `/`, as a list of tracks: see [`SUBGRID`].
+fn with_subgrid(css: &str, name: &str, at: usize) -> Option<(Cow<'static, str>, usize)> {
+    let end = end_of_value(css, at);
+    let value = css.get(at..end)?;
+    let mut any = false;
+    let one = |list: &str| {
+        let word = "subgrid";
+        let list = list.trim();
+        let after = list
+            .get(..word.len())
+            .filter(|w| w.eq_ignore_ascii_case(word))
+            .and_then(|_| list.get(word.len()..))
+            .filter(|t| !t.bytes().next().is_some_and(is_name));
+        let Some(names) = after else {
+            return list.to_owned();
+        };
+        // Nothing but names, and how often.
+        let bare = names.split('[');
+        let mut bare = bare.map(|n| n.split_once(']').map_or(n, |(_, after)| after));
+        let sizes = |b: &str| {
+            let mut words = b.split(|c: char| !(c.is_ascii_alphanumeric() || c == '-'));
+            let known = |w: &str| {
+                let digits = w.bytes().all(|b| b.is_ascii_digit());
+                digits || w.eq_ignore_ascii_case("repeat") || w.eq_ignore_ascii_case("auto-fill")
+            };
+            !words.all(known)
+        };
+        if bare.any(sizes) {
+            return list.to_owned();
+        }
+        any = true;
+        format!("[{SUBGRID}] 0px{}", names.replace(']', "] 0px"))
+    };
+    let lists: Vec<String> = value.split('/').map(one).collect();
+    any.then(|| (format!("{name}:{}", lists.join("/")).into(), end))
 }
 
 /// Where the value that starts here ends. What is in it and not in brackets, a string or
@@ -857,6 +1024,30 @@ pub(crate) fn computed(style: &ComputedValues, name: &str) -> Option<String> {
         return Some(c.to_css_string());
     }
     Some(value(style, p.name).unwrap_or_else(|| p.initial.to_owned()))
+}
+
+/// What an element in an `<svg>` has of the properties that are for those, where `around`
+/// is what it is in: the inherited ones when they are another than there, the others when
+/// they are said.
+pub(crate) fn in_svg(
+    style: &ComputedValues,
+    around: Option<&ComputedValues>,
+) -> Vec<(&'static str, String)> {
+    let mut out = Vec::new();
+    for p in ALL.iter().skip_while(|p| p.name != "text-anchor") {
+        let now = value(style, p.name);
+        if p.inherits && now == around.and_then(|a| value(a, p.name)) {
+            continue;
+        }
+        out.extend(now.map(|v| (p.name, v)));
+    }
+    out
+}
+
+/// `text-wrap: balance` (CSS Text 4): the lines are about as long as each other.
+#[must_use]
+pub fn balances(style: &ComputedValues) -> bool {
+    value(style, WRAP).is_some_and(|v| v.eq_ignore_ascii_case("balance"))
 }
 
 /// `-webkit-line-clamp`: after how many lines a block ends, with an ellipsis where there

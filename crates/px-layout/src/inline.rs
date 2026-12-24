@@ -59,8 +59,7 @@
 //!
 //! # What is not done
 //!
-//! `text-decoration-style`, `-thickness` and `text-underline-offset` (every line is
-//! solid, a sixteenth of the font size thick); `text-indent: hanging | each-line`
+//! `text-underline-position` and what `text-decoration-skip-ink` leaves out; `text-indent: hanging | each-line`
 //! and its share of intrinsic widths; `text-transform: full-width | full-size-kana`;
 //! `unicode-bidi` embeds and overrides on spans (the paragraph direction is the
 //! block's); a span's own `white-space` collapses its text but the breaking options
@@ -255,7 +254,7 @@ impl InlineRunData {
                     }
                 }
             }
-            other => self.text.push_str(&collapse_for(raw, other)),
+            other => self.text.push_str(&collapse_for(raw, other, style.tab)),
         }
         self.extend_range(start, style, node, raise, deco);
     }
@@ -605,6 +604,41 @@ fn mark_width(mark: &str, style: TextStyle) -> Au {
 /// text and belongs to none of the paragraph's ranges.
 const MARK_STYLE: usize = usize::MAX;
 
+/// The most lines of a text that are made about as long as each other: it is for headings.
+const MOST_EVEN: usize = 6;
+
+/// How narrow the lines of a text can be broken without there being more of them
+/// (css-text-4, `text-wrap: balance`), if that is any narrower than they may be.
+fn evenly(prepared: &Prepared<'_>, context: &InlineContext<'_>) -> Option<Au> {
+    // How many lines there are in this room, if all fit in it.
+    let lines = |room: Au| {
+        let (mut from, mut n, mut indent) = (0, 0, context.indent);
+        while !prepared.is_done(from) {
+            let line = prepared.next_line(from, room - indent)?;
+            if line.next <= from || line.forced || line.width > room - indent {
+                return None;
+            }
+            (from, indent) = (line.next, Au(0));
+            n += 1;
+            if n > MOST_EVEN {
+                return None;
+            }
+        }
+        Some(n)
+    };
+    let all = lines(context.available).filter(|n| *n > 1)?;
+    let (mut less, mut enough) = (Au(0), context.available);
+    while enough - less > px(1) {
+        let half = less + (enough - less) / 2;
+        if lines(half) == Some(all) {
+            enough = half;
+        } else {
+            less = half;
+        }
+    }
+    Some(enough)
+}
+
 /// Lay `context` out into line fragments, appended to `tree`.
 ///
 /// Returns the line fragments in order, and the total block size they occupy.
@@ -690,6 +724,11 @@ pub(crate) fn layout_lines(
     // The text, kept once there is a line of it.
     let mut paragraph: Option<usize> = None;
 
+    // The room that lines are broken for, when that is less than they have.
+    let even = (style.balance && context.floats.is_none() && context.clamp.is_none())
+        .then(|| evenly(&prepared, context))
+        .flatten();
+
     while !prepared.is_done(from) {
         // The band is asked for with the strut's height: the line's own height is
         // not known until its content is (see the module documentation).
@@ -713,7 +752,7 @@ pub(crate) fn layout_lines(
         }
 
         let room = end - start;
-        let Some(line) = prepared.next_line(from, room - indent) else {
+        let Some(line) = prepared.next_line(from, even.unwrap_or(room) - indent) else {
             break;
         };
         // §9.5: "If a shortened line box is too small to contain any content,
@@ -764,12 +803,16 @@ pub(crate) fn layout_lines(
             .text
             .get(line.start..line.content_end)
             .map_or(0, |s| s.bytes().filter(|b| *b == b' ').count());
-        let justify = style.align == Align::Justify && !line.last && !line.forced && spaces > 0;
+        let ended = line.last || line.forced;
+        let align = style.align_last.filter(|_| ended).unwrap_or(style.align);
+        let justify = align == Align::Justify
+            && (!ended || style.align_last == Some(Align::Justify))
+            && spaces > 0;
         // Justification spreads the slack over the spaces in whole app units: every
         // space gets `each`, and the first one also what did not divide, so the line
         // is exactly full.
         let n = i32::try_from(spaces).unwrap_or(i32::MAX).max(1);
-        let (shift, extra_space, remainder) = match style.align {
+        let (shift, extra_space, remainder) = match align {
             Align::Justify if justify => {
                 let each = slack / n;
                 (Au(0), each, slack - each * n)
@@ -1135,10 +1178,10 @@ pub fn collect_text(arena: &Arena, node: NodeId) -> String {
 ///   leading and trailing space is removed (see [`collapse_whitespace`]).
 /// - `pre-line`: spaces and tabs collapse and are removed around newlines;
 ///   newlines stay and force breaks.
-/// - `pre`, `pre-wrap`, `break-spaces`: everything is kept. Tabs become eight
-///   spaces (`tab-size` is not implemented) and CR LF becomes LF.
+/// - `pre`, `pre-wrap`, `break-spaces`: everything is kept. A tab becomes the
+///   spaces up to the next place that `tab` spaces are between, and CR LF becomes LF.
 #[must_use]
-pub fn collapse_for(text: &str, white_space: WhiteSpace) -> String {
+pub fn collapse_for(text: &str, white_space: WhiteSpace, tab: u8) -> String {
     match white_space {
         WhiteSpace::Normal | WhiteSpace::Nowrap => collapse_whitespace(text),
         WhiteSpace::PreLine => {
@@ -1170,9 +1213,22 @@ pub fn collapse_for(text: &str, white_space: WhiteSpace) -> String {
         WhiteSpace::Pre | WhiteSpace::PreWrap | WhiteSpace::BreakSpaces => {
             let mut out = String::with_capacity(text.len());
             let mut chars = text.chars().peekable();
+            // How far it is from the start of the line.
+            let mut column = 0_usize;
+            let tab = usize::from(tab);
             while let Some(ch) = chars.next() {
+                column = if matches!(ch, '\n' | '\r') {
+                    0
+                } else {
+                    column + 1
+                };
                 match ch {
-                    '\t' => out.push_str("        "),
+                    '\t' if tab == 0 => {}
+                    '\t' => {
+                        let to = (column - 1) / tab * tab + tab;
+                        out.extend(std::iter::repeat_n(' ', to + 1 - column));
+                        column = to;
+                    }
                     '\r' => {
                         if chars.peek() != Some(&'\n') {
                             out.push('\n');

@@ -283,6 +283,9 @@ pub enum AppRequest {
     /// This is typed in the address field so far: answer with what the reader's own
     /// lists have for it ([`crate::Chrome::set_offers`]).
     Offer(String),
+    /// The reader's answer to the question that is there
+    /// ([`crate::Chrome::set_question`]).
+    Answer(bool),
     /// The reader did this in the panel where files are picked
     /// ([`crate::Chrome::set_picker`]).
     Files(PickerAct),

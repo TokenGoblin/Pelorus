@@ -125,6 +125,29 @@ pub(super) fn menu(p: &mut Painter, r: Rect, col: Color) {
     }
 }
 
+/// A plug: programs may use the browser. It is filled while one does.
+pub(super) fn programs(p: &mut Painter, r: Rect, col: Color, used: bool) {
+    let (cx, cy) = centre(r);
+    let body = [
+        (-5 * U, -2 * U),
+        (5 * U, -2 * U),
+        (5 * U, U),
+        (2 * U, 4 * U),
+        (-2 * U, 4 * U),
+        (-5 * U, U),
+        (-5 * U, -2 * U),
+    ];
+    p.path(cx, cy, &body, 7, col);
+    for x in [-3 * U, 3 * U] {
+        p.path(cx, cy, &[(x, -6 * U), (x, -2 * U)], 7, col);
+    }
+    p.path(cx, cy, &[(0, 4 * U), (0, 7 * U)], 7, col);
+    if used {
+        p.path(cx, cy, &[(-3 * U, 0), (3 * U, 0)], 14, col);
+        p.path(cx, cy, &[(-U, 2 * U), (U, 2 * U)], 10, col);
+    }
+}
+
 /// Three quarters of a 6.5 px circle in 15 degree steps, then an arrowhead at
 /// its start, upper right.
 pub(super) fn reload(p: &mut Painter, r: Rect, col: Color) {

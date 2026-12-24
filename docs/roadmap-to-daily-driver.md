@@ -20,7 +20,7 @@ In the shell today:
   one that changes many times a second is still slow.
 - **Cookies and history are remembered only if that is turned on.** Bookmarks are kept
   when they are made.
-- `px-update` and `px-a11y` are libraries nobody calls. `px-mcp` is empty.
+- `px-update` is a library nobody calls.
 
 ## The order
 
@@ -62,7 +62,7 @@ owns the window and the user's files is the one thing not to do on the way.
 | # | Work | Size |
 |---|---|---|
 | 16 | Signed updates and releases, Windows code signing (Phase 20; nothing ships before it) | M |
-| 17 | The MCP subsystem, off by default (Phase 21) | M |
+| 17 | The MCP subsystem, off by default (Phase 21) (done, ADR 078; what is left is in `docs/backlog.md`) | M |
 | 18 | Screen readers, input methods on Linux. Screens that draw larger are done, without telling pages of it (ADR 071): photos are those for ordinary screens | L |
 | 19 | Dark mode, animation, transforms, the long tail of CSS | L |
 | 20 | The forty sites, fixed one at a time; then the thirty days | XL |

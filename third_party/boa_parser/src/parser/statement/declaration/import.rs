@@ -108,7 +108,10 @@ where
                 ImportClause::Namespace(None, alias)
             }
             TokenKind::IdentifierName(_)
-            | TokenKind::Keyword((Keyword::Await | Keyword::Yield, _)) => {
+            | TokenKind::Keyword((
+                Keyword::Await | Keyword::Yield | Keyword::Async | Keyword::Of | Keyword::Using,
+                _,
+            )) => {
                 let imported_binding = ImportedBinding.parse(cursor, interner)?;
 
                 let tok = cursor.peek(0, interner).or_abrupt()?;
@@ -342,6 +345,15 @@ where
             }
             TokenKind::Keyword((kw, _)) => {
                 let export_name = kw.to_sym();
+
+                // Words that are also names need no other.
+                if matches!(kw, Keyword::Async | Keyword::Of | Keyword::Using)
+                    && cursor.peek(1, interner)?.map(crate::lexer::Token::kind)
+                        != Some(&TokenKind::identifier(Sym::AS))
+                {
+                    let binding = ImportedBinding.parse(cursor, interner)?;
+                    return Ok(AstImportSpecifier::new(binding, export_name));
+                }
 
                 cursor.advance(interner);
 

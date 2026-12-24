@@ -29,7 +29,7 @@ pub const CORPUS_FLOOR: usize = 10_000;
 /// 10233 graded tests. Two runs gave identical counts. The ratchet already
 /// forbids any recorded pass from regressing; this is the second wall, so a
 /// `RESULTS` file edited down cannot lower the bar.
-pub const MATCH_FLOOR: usize = 10_077;
+pub const MATCH_FLOOR: usize = 10_078;
 
 /// How a test is run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

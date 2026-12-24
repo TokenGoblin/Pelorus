@@ -44,9 +44,7 @@
 //! initial `manual` is used), forced breaks, emergency breaks, bidi reordering at
 //! each line, per-run shaping, mirroring of right-to-left runs.
 //!
-//! Not done, and named: `letter-spacing`, `word-spacing`, `text-transform`,
-//! `text-indent`, `tab-size` (a tab is eight spaces), font features and
-//! `font-variant`, `hyphens: auto`, script itemisation finer than a bidi run
+//! Not done, and named: `hyphens: auto`, small capitals for a font that has none, script itemisation finer than a bidi run
 //! (one script per run, taken from its first strong character; now per face
 //! segment), and shaping across an inline element boundary (a paragraph is
 //! shaped one piece per element, directional run and face, so a ligature or a
@@ -87,6 +85,7 @@ use px_text::sysfonts::GenericFamily;
 use px_text::{Font, FontId, FontRegistry};
 use style::properties::ComputedValues;
 
+use crate::features::Features;
 use crate::fontset::{self, Cand, ChainId, FaceStyle, Want};
 use crate::fragment::GlyphPos;
 use crate::geom::{au, px};
@@ -439,6 +438,12 @@ pub struct TextStyle {
     pub plaintext: bool,
     /// `text-align`.
     pub align: Align,
+    /// `text-align-last`, where it says another thing.
+    pub align_last: Option<Align>,
+    /// `tab-size`, in spaces.
+    pub tab: u8,
+    /// What is asked of the features of the font.
+    pub features: Features,
     /// `letter-spacing`, added after every glyph; zero for `normal`.
     pub letter_spacing: Au,
     /// `word-spacing`, added to every word separator (U+0020 and U+00A0).
@@ -447,6 +452,8 @@ pub struct TextStyle {
     pub transform: Transform,
     /// Bold and italic, for the characters another font has to be found for.
     pub heavy: bool,
+    /// `text-wrap: balance`: its lines are about as long as each other.
+    pub balance: bool,
     pub slanted: bool,
 }
 
@@ -592,10 +599,14 @@ impl TextStyle {
             rtl: false,
             plaintext: false,
             align: Align::Left,
+            align_last: None,
+            tab: 8,
+            features: Features::NONE,
             letter_spacing: Au(0),
             word_spacing: Au(0),
             transform: Transform::None,
             heavy: false,
+            balance: false,
             slanted: false,
         };
         s.line_height = s.metrics().normal_line_height();
@@ -618,6 +629,7 @@ impl TextStyle {
 
         let rtl = matches!(style.clone_direction(), Direction::Rtl);
         let plaintext = matches!(style.clone_unicode_bidi(), UnicodeBidi::Plaintext);
+        let letter_spacing = style.clone_letter_spacing().0.to_used_value(size);
 
         let mut out = TextStyle {
             font,
@@ -628,9 +640,13 @@ impl TextStyle {
             rtl,
             plaintext,
             align: align_of(style, rtl),
-            letter_spacing: style.clone_letter_spacing().0.to_used_value(size),
+            align_last: align_last_of(style, rtl),
+            tab: tab_of(style, size),
+            features: Features::of(style, letter_spacing != Au(0)),
+            letter_spacing,
             word_spacing: style.clone_word_spacing().to_used_value(size),
             transform: transform_of(style),
+            balance: px_css::lacking::balances(style),
             heavy: style.clone_font_weight().value() >= 600.0,
             slanted: style.clone_font_style() != style::values::computed::FontStyle::NORMAL,
         };
@@ -759,6 +775,28 @@ fn align_of(style: &ComputedValues, rtl: bool) -> Align {
             }
         }
     }
+}
+
+/// `text-align-last`, which is for the last line and for those that a break ends.
+fn align_last_of(style: &ComputedValues, rtl: bool) -> Option<Align> {
+    use style::values::specified::text::TextAlignLast as L;
+    Some(match (style.clone_text_align_last(), rtl) {
+        (L::Auto, _) => return None,
+        (L::Left, _) | (L::Start, false) | (L::End, true) => Align::Left,
+        (L::Right, _) | (L::End, false) | (L::Start, true) => Align::Right,
+        (L::Center, _) => Align::Center,
+        (L::Justify, _) => Align::Justify,
+    })
+}
+
+/// How many spaces `tab-size` is. A length counts as those that are about as wide.
+fn tab_of(style: &ComputedValues, size: Au) -> u8 {
+    use style::values::generics::length::LengthOrNumber as T;
+    let spaces = match style.clone_tab_size() {
+        T::Number(n) => n.0.round() as i32,
+        T::Length(l) => Au::from(l.0).to_nearest_px() * 5 / (size.to_nearest_px() * 3).max(1),
+    };
+    u8::try_from(spaces.clamp(0, 100)).unwrap_or(8)
 }
 
 /// A font's vertical metrics at a size, in app units.
@@ -1051,6 +1089,7 @@ fn shape_piece(
     // The primary face must exist; fallback faces are looked up per segment.
     font_of(style.font)?;
     let chain = fontset::chain(style.chain);
+    let features = style.features.list();
     let size = style.size.0;
     let slice = text.get(piece.clone())?;
     let shaped_text: std::borrow::Cow<'_, str> = if rtl {
@@ -1082,8 +1121,7 @@ fn shape_piece(
             continue;
         };
         let upem = sfont.units_per_em();
-        // A tab is eight spaces wide (`tab-size` is not implemented). Only the text of a
-        // field still has any here.
+        // Only the text of a field still has any tab here.
         let spaced = if seg_text.contains('\t') {
             std::borrow::Cow::Owned(seg_text.replace('\t', " "))
         } else {
@@ -1098,7 +1136,7 @@ fn shape_piece(
             } else {
                 Direction::LeftToRight
             },
-            features: &[],
+            features: &features,
         };
         let Ok(out) = sshaper.shape(&input) else {
             continue;
@@ -1131,7 +1169,11 @@ fn shape_piece(
                             Some(a) => a.width,
                             None => {
                                 let own = au(font_units_to_au(g.x_advance, upem, size)) + spacing;
-                                if from == Some('\t') { own * 8 } else { own }
+                                if from == Some('\t') {
+                                    own * i32::from(style.tab)
+                                } else {
+                                    own
+                                }
                             }
                         },
                         x_offset: au(font_units_to_au(g.x_offset, upem, size)),

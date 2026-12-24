@@ -104,6 +104,8 @@ pub struct BgLayer {
     pub clip: RefBox,
     /// `image-rendering` asks for no smoothing (`pixelated`, `crisp-edges`).
     pub nearest: bool,
+    /// `background-attachment: fixed`: it stays where it is in the window.
+    pub fixed: bool,
 }
 
 impl BgLayer {
@@ -224,6 +226,7 @@ fn layers(style: &ComputedValues, images: &Images, lists: &Lists<'_>) -> Vec<(us
             origin: at(&lists.origins, i).copied().unwrap_or(RefBox::Border),
             clip: at(&lists.clips, i).copied().unwrap_or(RefBox::Border),
             nearest: nearest_of(style),
+            fixed: false,
         };
         out.push((i, layer));
     }
@@ -262,7 +265,17 @@ pub fn background_layers_of(style: &ComputedValues) -> Vec<BgLayer> {
         clips: bg.background_clip.0.iter().map(clip_box).collect(),
     };
     let all = layers(style, &bg.background_image.0, &lists);
-    all.into_iter().map(|(_, l)| l).collect()
+    let fixed = |i: usize| {
+        use style::computed_values::background_attachment::single_value::T as A;
+        let all = &bg.background_attachment.0;
+        all.get(i % all.len().max(1)) == Some(&A::Fixed)
+    };
+    all.into_iter()
+        .map(|(i, l)| BgLayer {
+            fixed: fixed(i),
+            ..l
+        })
+        .collect()
 }
 
 /// The image layers of `mask-image`, with their places in it.

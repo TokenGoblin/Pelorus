@@ -13,10 +13,13 @@
 //! give its items before it lays them out, and a box inside many others is not laid out
 //! twice for every one of them.
 
+use std::rc::Rc;
+
 use app_units::Au;
 use px_dom::NodeId;
 use style::properties::ComputedValues;
 
+use crate::grid::sub::{Lent, Lines, RowShare};
 use crate::quick::{Map, Set};
 
 /// The height of a content box that was decided from outside.
@@ -50,6 +53,8 @@ pub(crate) struct Relay {
     stated: Map<NodeId, Stated>,
     natural: Map<(Who, Au), Natural>,
     minds: Set<NodeId>,
+    lines: Map<NodeId, Lines>,
+    shares: Map<(Who, Au), Rc<Vec<RowShare>>>,
 }
 
 impl Relay {
@@ -70,6 +75,33 @@ impl Relay {
 
     pub(crate) fn natural(&self, who: Who, width: Au) -> Option<Natural> {
         self.natural.get(&(who, width)).copied()
+    }
+
+    /// What is in `who`, a grid that has the rows of the one around it, wants of those.
+    pub(crate) fn note_shares(&mut self, node: NodeId, width: Au, shares: Vec<RowShare>) {
+        let key = (Who::Element(node), width);
+        self.shares.insert(key, Rc::new(shares));
+    }
+
+    pub(crate) fn shares(&self, who: Who, width: Au) -> Option<Rc<Vec<RowShare>>> {
+        self.shares.get(&(who, width)).cloned()
+    }
+
+    /// The lines that `node` gets from the grid around it.
+    pub(crate) fn lend(&mut self, node: NodeId, lines: Lines) {
+        self.lines.insert(node, lines);
+    }
+
+    /// Where the rows of those are. Whether that is news.
+    pub(crate) fn lend_rows(&mut self, node: NodeId, rows: Lent) -> bool {
+        let lines = self.lines.entry(node).or_default();
+        let news = lines.rows.as_ref() != Some(&rows);
+        lines.rows = Some(rows);
+        news
+    }
+
+    pub(crate) fn lines(&self, node: NodeId) -> Option<&Lines> {
+        self.lines.get(&node)
     }
 
     /// There is something in `node` whose height or place is a share of its height.

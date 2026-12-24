@@ -1659,6 +1659,7 @@ pub static INTERFACES: &[Interface] = &[
     Interface { name: "PerformanceObserver", chain: &["PerformanceObserver"] },
     Interface { name: "PerformanceObserverEntryList", chain: &["PerformanceObserverEntryList"] },
     Interface { name: "PerformanceTiming", chain: &["PerformanceTiming"] },
+    Interface { name: "Permissions", chain: &["Permissions"] },
     Interface { name: "Plugin", chain: &["Plugin"] },
     Interface { name: "PluginArray", chain: &["PluginArray"] },
     Interface { name: "ReadableByteStreamController", chain: &["ReadableByteStreamController"] },
@@ -1680,9 +1681,11 @@ pub static INTERFACES: &[Interface] = &[
     Interface { name: "SVGPointList", chain: &["SVGPointList"] },
     Interface { name: "SVGTransform", chain: &["SVGTransform"] },
     Interface { name: "SVGTransformList", chain: &["SVGTransformList"] },
+    Interface { name: "Scheduler", chain: &["Scheduler"] },
     Interface { name: "Screen", chain: &["Screen"] },
     Interface { name: "Selection", chain: &["Selection"] },
     Interface { name: "Storage", chain: &["Storage"] },
+    Interface { name: "StorageManager", chain: &["StorageManager"] },
     Interface { name: "StyleSheet", chain: &["StyleSheet"] },
     Interface { name: "StyleSheetList", chain: &["StyleSheetList"] },
     Interface { name: "SubtleCrypto", chain: &["SubtleCrypto"] },
@@ -1697,6 +1700,7 @@ pub static INTERFACES: &[Interface] = &[
     Interface { name: "TreeWalker", chain: &["TreeWalker"] },
     Interface { name: "URL", chain: &["URL"] },
     Interface { name: "URLSearchParams", chain: &["URLSearchParams"] },
+    Interface { name: "UserActivation", chain: &["UserActivation"] },
     Interface { name: "ValidityState", chain: &["ValidityState"] },
     Interface { name: "WritableStream", chain: &["WritableStream"] },
     Interface { name: "WritableStreamDefaultController", chain: &["WritableStreamDefaultController"] },
@@ -1748,10 +1752,12 @@ pub static INTERFACES: &[Interface] = &[
     Interface { name: "PerformanceMark", chain: &["PerformanceMark", "PerformanceEntry"] },
     Interface { name: "PerformanceMeasure", chain: &["PerformanceMeasure", "PerformanceEntry"] },
     Interface { name: "PerformanceNavigationTiming", chain: &["PerformanceNavigationTiming", "PerformanceEntry"] },
+    Interface { name: "PermissionStatus", chain: &["PermissionStatus", "EventTarget"] },
     Interface { name: "PopStateEvent", chain: &["PopStateEvent", "Event"] },
     Interface { name: "ProgressEvent", chain: &["ProgressEvent", "Event"] },
     Interface { name: "PromiseRejectionEvent", chain: &["PromiseRejectionEvent", "Event"] },
     Interface { name: "RadioNodeList", chain: &["RadioNodeList", "NodeList"] },
+    Interface { name: "ScreenOrientation", chain: &["ScreenOrientation", "EventTarget"] },
     Interface { name: "StorageEvent", chain: &["StorageEvent", "Event"] },
     Interface { name: "SubmitEvent", chain: &["SubmitEvent", "Event"] },
     Interface { name: "TextTrack", chain: &["TextTrack", "EventTarget"] },
@@ -1785,6 +1791,7 @@ pub static INTERFACES: &[Interface] = &[
     Interface { name: "CSSMediaRule", chain: &["CSSMediaRule", "CSSConditionRule", "CSSGroupingRule", "CSSRule"] },
     Interface { name: "CSSSupportsRule", chain: &["CSSSupportsRule", "CSSConditionRule", "CSSGroupingRule", "CSSRule"] },
     Interface { name: "Comment", chain: &["Comment", "CharacterData", "Node", "EventTarget"] },
+    Interface { name: "DragEvent", chain: &["DragEvent", "MouseEvent", "UIEvent", "Event"] },
     Interface { name: "HTMLElement", chain: &["HTMLElement", "Element", "Node", "EventTarget"] },
     Interface { name: "MathMLElement", chain: &["MathMLElement", "Element", "Node", "EventTarget"] },
     Interface { name: "PointerEvent", chain: &["PointerEvent", "MouseEvent", "UIEvent", "Event"] },
@@ -1908,7 +1915,7 @@ pub static UNSUPPORTED: &[&str] = &[
 
 /// Everything the glue needs from the embedder: all the host traits, what
 /// runs script, and the questions a handle cannot answer for itself.
-pub trait ScriptHost: AbortControllerHost + AbstractRangeHost + AnimationEffectHost + AnimationTimelineHost + BarPropHost + BlobHost + ByteLengthQueuingStrategyHost + CSSHost + CSSRuleHost + CSSRuleListHost + CSSStyleDeclarationHost + CanvasGradientHost + CanvasPatternHost + CanvasRenderingContext2DHost + CountQueuingStrategyHost + CryptoHost + CryptoKeyHost + CustomElementRegistryHost + CustomStateSetHost + DOMImplementationHost + DOMMatrixReadOnlyHost + DOMParserHost + DOMPointReadOnlyHost + DOMRectListHost + DOMRectReadOnlyHost + DOMStringMapHost + DOMTokenListHost + DataTransferHost + DataTransferItemHost + DataTransferItemListHost + ElementInternalsHost + EventHost + EventTargetHost + FileListHost + FontFaceHost + FormDataHost + FramedLocationHost + FramedWindowHost + HTMLCollectionHost + HeadersHost + HistoryHost + IdleDeadlineHost + ImageDataHost + IntersectionObserverHost + IntersectionObserverEntryHost + LocationHost + MediaErrorHost + MediaListHost + MessageChannelHost + MimeTypeHost + MimeTypeArrayHost + MutationObserverHost + MutationRecordHost + NamedNodeMapHost + NavigatorHost + NodeIteratorHost + NodeListHost + Path2DHost + PerformanceEntryHost + PerformanceNavigationHost + PerformanceObserverHost + PerformanceObserverEntryListHost + PerformanceTimingHost + PluginHost + PluginArrayHost + ReadableByteStreamControllerHost + ReadableStreamHost + ReadableStreamDefaultControllerHost + ReadableStreamDefaultReaderHost + RequestHost + ResizeObserverHost + ResizeObserverEntryHost + ResizeObserverSizeHost + ResponseHost + SVGAnimatedLengthHost + SVGAnimatedNumberHost + SVGAnimatedRectHost + SVGAnimatedStringHost + SVGAnimatedTransformListHost + SVGLengthHost + SVGNumberHost + SVGPointListHost + SVGTransformHost + SVGTransformListHost + ScreenHost + SelectionHost + StorageHost + StyleSheetHost + StyleSheetListHost + SubtleCryptoHost + TextDecoderHost + TextDecoderStreamHost + TextEncoderHost + TextEncoderStreamHost + TextMetricsHost + TimeRangesHost + TransformStreamHost + TransformStreamDefaultControllerHost + TreeWalkerHost + URLHost + URLSearchParamsHost + ValidityStateHost + WritableStreamHost + WritableStreamDefaultControllerHost + WritableStreamDefaultWriterHost + XMLSerializerHost + XPathEvaluatorHost + XPathExpressionHost + XPathResultHost + ConsoleHost + AbortSignalHost + AnimationHost + AnimationEventHost + AnimationPlaybackEventHost + BeforeUnloadEventHost + BroadcastChannelHost + CSSFontFaceRuleHost + CSSGroupingRuleHost + CSSImportRuleHost + CSSKeyframeRuleHost + CSSKeyframesRuleHost + CSSNamespaceRuleHost + CSSNestedDeclarationsHost + CSSStyleSheetHost + ClipboardEventHost + CloseEventHost + CommandEventHost + CustomEventHost + DOMMatrixHost + DOMPointHost + DOMRectHost + DocumentTimelineHost + ErrorEventHost + EventSourceHost + FileHost + FileReaderHost + FontFaceSetHost + HTMLFormControlsCollectionHost + HTMLOptionsCollectionHost + HashChangeEventHost + KeyframeEffectHost + MediaQueryListHost + MediaQueryListEventHost + MessageEventHost + MessagePortHost + NodeHost + NodeRangeHost + PageTransitionEventHost + PerformanceHost + PerformanceMarkHost + PerformanceMeasureHost + PerformanceNavigationTimingHost + PopStateEventHost + ProgressEventHost + PromiseRejectionEventHost + RadioNodeListHost + StorageEventHost + SubmitEventHost + TextTrackHost + ToggleEventHost + TransitionEventHost + UIEventHost + VisualViewportHost + WebSocketHost + WindowHost + WorkerHost + XMLHttpRequestEventTargetHost + AttrHost + CSSConditionRuleHost + CSSLayerBlockRuleHost + CSSStartingStyleRuleHost + CSSStyleRuleHost + CharacterDataHost + CompositionEventHost + DocumentHost + DocumentFragmentHost + DocumentTypeHost + ElementHost + FocusEventHost + InputEventHost + KeyboardEventHost + MouseEventHost + RangeHost + XMLHttpRequestHost + XMLHttpRequestUploadHost + CSSContainerRuleHost + CSSMediaRuleHost + CSSSupportsRuleHost + CommentHost + HTMLElementHost + MathMLElementHost + PointerEventHost + ProcessingInstructionHost + SVGElementHost + ShadowRootHost + TextHost + WheelEventHost + XMLDocumentHost + CDATASectionHost + HTMLAnchorElementHost + HTMLAreaElementHost + HTMLBRElementHost + HTMLBaseElementHost + HTMLBodyElementHost + HTMLButtonElementHost + HTMLCanvasElementHost + HTMLDListElementHost + HTMLDataElementHost + HTMLDataListElementHost + HTMLDetailsElementHost + HTMLDialogElementHost + HTMLDirectoryElementHost + HTMLDivElementHost + HTMLEmbedElementHost + HTMLFieldSetElementHost + HTMLFontElementHost + HTMLFormElementHost + HTMLHRElementHost + HTMLHeadElementHost + HTMLHeadingElementHost + HTMLHtmlElementHost + HTMLIFrameElementHost + HTMLImageElementHost + HTMLInputElementHost + HTMLLIElementHost + HTMLLabelElementHost + HTMLLegendElementHost + HTMLLinkElementHost + HTMLMapElementHost + HTMLMediaElementHost + HTMLMenuElementHost + HTMLMetaElementHost + HTMLMeterElementHost + HTMLModElementHost + HTMLOListElementHost + HTMLObjectElementHost + HTMLOptGroupElementHost + HTMLOptionElementHost + HTMLOutputElementHost + HTMLParagraphElementHost + HTMLParamElementHost + HTMLPictureElementHost + HTMLPreElementHost + HTMLProgressElementHost + HTMLQuoteElementHost + HTMLScriptElementHost + HTMLSelectElementHost + HTMLSlotElementHost + HTMLSourceElementHost + HTMLSpanElementHost + HTMLStyleElementHost + HTMLTableCaptionElementHost + HTMLTableCellElementHost + HTMLTableColElementHost + HTMLTableElementHost + HTMLTableRowElementHost + HTMLTableSectionElementHost + HTMLTemplateElementHost + HTMLTextAreaElementHost + HTMLTimeElementHost + HTMLTitleElementHost + HTMLUListElementHost + HTMLUnknownElementHost + SVGClipPathElementHost + SVGDescElementHost + SVGGradientElementHost + SVGGraphicsElementHost + SVGMarkerElementHost + SVGMaskElementHost + SVGMetadataElementHost + SVGPatternElementHost + SVGScriptElementHost + SVGStopElementHost + SVGStyleElementHost + SVGTitleElementHost + HTMLAudioElementHost + HTMLVideoElementHost + SVGAElementHost + SVGDefsElementHost + SVGForeignObjectElementHost + SVGGElementHost + SVGGeometryElementHost + SVGImageElementHost + SVGLinearGradientElementHost + SVGRadialGradientElementHost + SVGSVGElementHost + SVGSwitchElementHost + SVGSymbolElementHost + SVGTextContentElementHost + SVGUseElementHost + SVGCircleElementHost + SVGEllipseElementHost + SVGLineElementHost + SVGPathElementHost + SVGPolygonElementHost + SVGPolylineElementHost + SVGRectElementHost + SVGTextPathElementHost + SVGTextPositioningElementHost + SVGTSpanElementHost + SVGTextElementHost + AudioHost + ImageHost + OptionHost + Sized + 'static {
+pub trait ScriptHost: AbortControllerHost + AbstractRangeHost + AnimationEffectHost + AnimationTimelineHost + BarPropHost + BlobHost + ByteLengthQueuingStrategyHost + CSSHost + CSSRuleHost + CSSRuleListHost + CSSStyleDeclarationHost + CanvasGradientHost + CanvasPatternHost + CanvasRenderingContext2DHost + CountQueuingStrategyHost + CryptoHost + CryptoKeyHost + CustomElementRegistryHost + CustomStateSetHost + DOMImplementationHost + DOMMatrixReadOnlyHost + DOMParserHost + DOMPointReadOnlyHost + DOMRectListHost + DOMRectReadOnlyHost + DOMStringMapHost + DOMTokenListHost + DataTransferHost + DataTransferItemHost + DataTransferItemListHost + ElementInternalsHost + EventHost + EventTargetHost + FileListHost + FontFaceHost + FormDataHost + FramedLocationHost + FramedWindowHost + HTMLCollectionHost + HeadersHost + HistoryHost + IdleDeadlineHost + ImageDataHost + IntersectionObserverHost + IntersectionObserverEntryHost + LocationHost + MediaErrorHost + MediaListHost + MessageChannelHost + MimeTypeHost + MimeTypeArrayHost + MutationObserverHost + MutationRecordHost + NamedNodeMapHost + NavigatorHost + NodeIteratorHost + NodeListHost + Path2DHost + PerformanceEntryHost + PerformanceNavigationHost + PerformanceObserverHost + PerformanceObserverEntryListHost + PerformanceTimingHost + PermissionsHost + PluginHost + PluginArrayHost + ReadableByteStreamControllerHost + ReadableStreamHost + ReadableStreamDefaultControllerHost + ReadableStreamDefaultReaderHost + RequestHost + ResizeObserverHost + ResizeObserverEntryHost + ResizeObserverSizeHost + ResponseHost + SVGAnimatedLengthHost + SVGAnimatedNumberHost + SVGAnimatedRectHost + SVGAnimatedStringHost + SVGAnimatedTransformListHost + SVGLengthHost + SVGNumberHost + SVGPointListHost + SVGTransformHost + SVGTransformListHost + SchedulerHost + ScreenHost + SelectionHost + StorageHost + StorageManagerHost + StyleSheetHost + StyleSheetListHost + SubtleCryptoHost + TextDecoderHost + TextDecoderStreamHost + TextEncoderHost + TextEncoderStreamHost + TextMetricsHost + TimeRangesHost + TransformStreamHost + TransformStreamDefaultControllerHost + TreeWalkerHost + URLHost + URLSearchParamsHost + UserActivationHost + ValidityStateHost + WritableStreamHost + WritableStreamDefaultControllerHost + WritableStreamDefaultWriterHost + XMLSerializerHost + XPathEvaluatorHost + XPathExpressionHost + XPathResultHost + ConsoleHost + AbortSignalHost + AnimationHost + AnimationEventHost + AnimationPlaybackEventHost + BeforeUnloadEventHost + BroadcastChannelHost + CSSFontFaceRuleHost + CSSGroupingRuleHost + CSSImportRuleHost + CSSKeyframeRuleHost + CSSKeyframesRuleHost + CSSNamespaceRuleHost + CSSNestedDeclarationsHost + CSSStyleSheetHost + ClipboardEventHost + CloseEventHost + CommandEventHost + CustomEventHost + DOMMatrixHost + DOMPointHost + DOMRectHost + DocumentTimelineHost + ErrorEventHost + EventSourceHost + FileHost + FileReaderHost + FontFaceSetHost + HTMLFormControlsCollectionHost + HTMLOptionsCollectionHost + HashChangeEventHost + KeyframeEffectHost + MediaQueryListHost + MediaQueryListEventHost + MessageEventHost + MessagePortHost + NodeHost + NodeRangeHost + PageTransitionEventHost + PerformanceHost + PerformanceMarkHost + PerformanceMeasureHost + PerformanceNavigationTimingHost + PermissionStatusHost + PopStateEventHost + ProgressEventHost + PromiseRejectionEventHost + RadioNodeListHost + ScreenOrientationHost + StorageEventHost + SubmitEventHost + TextTrackHost + ToggleEventHost + TransitionEventHost + UIEventHost + VisualViewportHost + WebSocketHost + WindowHost + WorkerHost + XMLHttpRequestEventTargetHost + AttrHost + CSSConditionRuleHost + CSSLayerBlockRuleHost + CSSStartingStyleRuleHost + CSSStyleRuleHost + CharacterDataHost + CompositionEventHost + DocumentHost + DocumentFragmentHost + DocumentTypeHost + ElementHost + FocusEventHost + InputEventHost + KeyboardEventHost + MouseEventHost + RangeHost + XMLHttpRequestHost + XMLHttpRequestUploadHost + CSSContainerRuleHost + CSSMediaRuleHost + CSSSupportsRuleHost + CommentHost + DragEventHost + HTMLElementHost + MathMLElementHost + PointerEventHost + ProcessingInstructionHost + SVGElementHost + ShadowRootHost + TextHost + WheelEventHost + XMLDocumentHost + CDATASectionHost + HTMLAnchorElementHost + HTMLAreaElementHost + HTMLBRElementHost + HTMLBaseElementHost + HTMLBodyElementHost + HTMLButtonElementHost + HTMLCanvasElementHost + HTMLDListElementHost + HTMLDataElementHost + HTMLDataListElementHost + HTMLDetailsElementHost + HTMLDialogElementHost + HTMLDirectoryElementHost + HTMLDivElementHost + HTMLEmbedElementHost + HTMLFieldSetElementHost + HTMLFontElementHost + HTMLFormElementHost + HTMLHRElementHost + HTMLHeadElementHost + HTMLHeadingElementHost + HTMLHtmlElementHost + HTMLIFrameElementHost + HTMLImageElementHost + HTMLInputElementHost + HTMLLIElementHost + HTMLLabelElementHost + HTMLLegendElementHost + HTMLLinkElementHost + HTMLMapElementHost + HTMLMediaElementHost + HTMLMenuElementHost + HTMLMetaElementHost + HTMLMeterElementHost + HTMLModElementHost + HTMLOListElementHost + HTMLObjectElementHost + HTMLOptGroupElementHost + HTMLOptionElementHost + HTMLOutputElementHost + HTMLParagraphElementHost + HTMLParamElementHost + HTMLPictureElementHost + HTMLPreElementHost + HTMLProgressElementHost + HTMLQuoteElementHost + HTMLScriptElementHost + HTMLSelectElementHost + HTMLSlotElementHost + HTMLSourceElementHost + HTMLSpanElementHost + HTMLStyleElementHost + HTMLTableCaptionElementHost + HTMLTableCellElementHost + HTMLTableColElementHost + HTMLTableElementHost + HTMLTableRowElementHost + HTMLTableSectionElementHost + HTMLTemplateElementHost + HTMLTextAreaElementHost + HTMLTimeElementHost + HTMLTitleElementHost + HTMLUListElementHost + HTMLUnknownElementHost + SVGClipPathElementHost + SVGDescElementHost + SVGGradientElementHost + SVGGraphicsElementHost + SVGMarkerElementHost + SVGMaskElementHost + SVGMetadataElementHost + SVGPatternElementHost + SVGScriptElementHost + SVGStopElementHost + SVGStyleElementHost + SVGTitleElementHost + HTMLAudioElementHost + HTMLVideoElementHost + SVGAElementHost + SVGDefsElementHost + SVGForeignObjectElementHost + SVGGElementHost + SVGGeometryElementHost + SVGImageElementHost + SVGLinearGradientElementHost + SVGRadialGradientElementHost + SVGSVGElementHost + SVGSwitchElementHost + SVGSymbolElementHost + SVGTextContentElementHost + SVGUseElementHost + SVGCircleElementHost + SVGEllipseElementHost + SVGLineElementHost + SVGPathElementHost + SVGPolygonElementHost + SVGPolylineElementHost + SVGRectElementHost + SVGTextPathElementHost + SVGTextPositioningElementHost + SVGTSpanElementHost + SVGTextElementHost + AudioHost + ImageHost + OptionHost + Sized + 'static {
     /// The most derived interface of the object `index`/`generation`, when it
     /// is more specific than the static type of the place it was returned
     /// from (a `Node` that is an `Element`). It must name `static_interface`
@@ -2038,6 +2045,7 @@ pub trait ScriptHost: AbortControllerHost + AbstractRangeHost + AnimationEffectH
     fn path2d_addpath(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<Path2D>, path: rt::Handle<Path2D>, transform: JsValue) -> JsResult<()>;
     fn path2d_roundrect(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<Path2D>, x: f64, y: f64, w: f64, h: f64, radii: JsValue) -> JsResult<()>;
     fn performanceentry_tojson(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<PerformanceEntry>) -> JsResult<JsValue>;
+    fn permissions_query(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<Permissions>, permission_desc: JsValue) -> JsResult<JsValue>;
     /// The supported property names of a `Plugin`.
     fn plugin_supported_names(&mut self, this: rt::Handle<Plugin>) -> rt::HostResult<::std::vec::Vec<DOMString>>;
     /// The supported property names of a `PluginArray`.
@@ -2086,8 +2094,13 @@ pub trait ScriptHost: AbortControllerHost + AbstractRangeHost + AnimationEffectH
     fn response_formdata(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<Response>) -> JsResult<JsValue>;
     fn response_json(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<Response>) -> JsResult<JsValue>;
     fn response_text(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<Response>) -> JsResult<JsValue>;
+    fn scheduler_posttask(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<Scheduler>, callback: JsValue, options: JsValue) -> JsResult<JsValue>;
+    fn scheduler_yield(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<Scheduler>) -> JsResult<JsValue>;
     /// The supported property names of a `Storage`.
     fn storage_supported_names(&mut self, this: rt::Handle<Storage>) -> rt::HostResult<::std::vec::Vec<DOMString>>;
+    fn storagemanager_persisted(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<StorageManager>) -> JsResult<JsValue>;
+    fn storagemanager_persist(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<StorageManager>) -> JsResult<JsValue>;
+    fn storagemanager_estimate(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<StorageManager>) -> JsResult<JsValue>;
     fn subtlecrypto_digest(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<SubtleCrypto>, algorithm: JsValue, data: rt::Bytes) -> JsResult<JsValue>;
     fn subtlecrypto_importkey(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<SubtleCrypto>, format: DOMString, key_data: JsValue, algorithm: JsValue, extractable: bool, key_usages: ::std::vec::Vec<DOMString>) -> JsResult<JsValue>;
     fn subtlecrypto_exportkey(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<SubtleCrypto>, format: DOMString, key: rt::Handle<CryptoKey>) -> JsResult<JsValue>;
@@ -2191,6 +2204,7 @@ pub trait ScriptHost: AbortControllerHost + AbstractRangeHost + AnimationEffectH
     fn keyframeeffect_setkeyframes(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<KeyframeEffect>, keyframes: JsValue) -> JsResult<()>;
     fn messageevent_get_ports(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<MessageEvent>) -> JsResult<JsValue>;
     fn messageport_postmessage(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<MessagePort>, message: JsValue, options: JsValue) -> JsResult<()>;
+    fn screenorientation_lock(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<ScreenOrientation>, orientation: DOMString) -> JsResult<JsValue>;
     fn websocket_construct(ctx: &mut Context, host: &Rc<RefCell<Self>>, url: USVString, protocols: JsValue) -> JsResult<rt::Handle<WebSocket>>;
     /// The supported property names of a `Window`.
     fn window_supported_names(&mut self, this: rt::Handle<Window>) -> rt::HostResult<::std::vec::Vec<DOMString>>;
@@ -2203,9 +2217,11 @@ pub trait ScriptHost: AbortControllerHost + AbstractRangeHost + AnimationEffectH
     fn worker_postmessage(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<Worker>, message: JsValue, options: JsValue) -> JsResult<()>;
     fn document_get_adoptedstylesheets(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<Document>) -> JsResult<JsValue>;
     fn document_set_adoptedstylesheets(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<Document>, value: JsValue) -> JsResult<()>;
+    fn document_exitfullscreen(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<Document>) -> JsResult<JsValue>;
     fn document_createexpression(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<Document>, expression: DOMString, resolver: JsValue) -> JsResult<rt::Handle<XPathExpression>>;
     fn document_evaluate(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<Document>, expression: DOMString, context_node: rt::Handle<Node>, resolver: JsValue, r#type: u16, result: JsValue) -> JsResult<rt::Handle<XPathResult>>;
     fn element_animate(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<Element>, keyframes: JsValue, options: JsValue) -> JsResult<rt::Handle<Animation>>;
+    fn element_requestfullscreen(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<Element>, options: JsValue) -> JsResult<JsValue>;
     fn xmlhttprequest_get_response(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<XMLHttpRequest>) -> JsResult<JsValue>;
     fn xmlhttprequest_open(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<XMLHttpRequest>, method: ByteString, url: USVString) -> JsResult<()>;
     fn xmlhttprequest_open_1(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<XMLHttpRequest>, method: ByteString, url: USVString, r#async: bool, username: ::std::option::Option<USVString>, password: ::std::option::Option<USVString>) -> JsResult<()>;
@@ -3201,6 +3217,21 @@ fn dict_workeroptions<H: ScriptHost>(ctx: &mut Context, v: &JsValue) -> JsResult
         r#type: m1,
         credentials: m2,
     })
+}
+#[allow(dead_code)]
+fn dict_drageventinit<H: ScriptHost>(ctx: &mut Context, v: &JsValue) -> JsResult<DragEventInit> {
+    must_be_dictionary(v)?;
+    let p_parent = dict_mouseeventinit::<H>(ctx, v)?;
+    let m0 = { let m = member(ctx, v, "dataTransfer")?; if m.is_undefined() { ::std::option::Option::None } else { if (&m).is_null_or_undefined() { None } else { Some(arg_handle::<H, DataTransfer>(ctx, (&m), DataTransfer::NAME)?) } } };
+    Ok(DragEventInit {
+        parent: p_parent,
+        data_transfer: m0,
+    })
+}
+#[allow(dead_code)]
+fn members_drageventinit(d: DragEventInit, out: &mut ::std::vec::Vec<(&'static str, rt::ScriptValue)>) {
+    members_mouseeventinit(d.parent, out);
+    let x = d.data_transfer; out.push(("dataTransfer", match x { None => rt::ScriptValue::Null, Some(y) => rt::ScriptValue::Platform(y.index(), y.generation(), DataTransfer::NAME) }));
 }
 #[allow(dead_code)]
 fn dict_pointereventinit<H: ScriptHost>(ctx: &mut Context, v: &JsValue) -> JsResult<PointerEventInit> {
@@ -7217,6 +7248,27 @@ fn navigator_get_mimetypes<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx:
     let r = wrap::<H, _>(ctx, MimeTypeArray::NAME, r)?;
     Ok(r)
 }
+fn navigator_get_permissions<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, Navigator>(ctx, this, Navigator::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as NavigatorHost>::permissions(h, this))?;
+    let r = wrap::<H, _>(ctx, Permissions::NAME, r)?;
+    Ok(r)
+}
+fn navigator_get_storage<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, Navigator>(ctx, this, Navigator::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as NavigatorHost>::storage(h, this))?;
+    let r = wrap::<H, _>(ctx, StorageManager::NAME, r)?;
+    Ok(r)
+}
+fn navigator_get_useractivation<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, Navigator>(ctx, this, Navigator::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as NavigatorHost>::user_activation(h, this))?;
+    let r = wrap::<H, _>(ctx, UserActivation::NAME, r)?;
+    Ok(r)
+}
 fn navigator_get_maxtouchpoints<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     let _ = args;
     let this = this_handle::<H, Navigator>(ctx, this, Navigator::NAME)?;
@@ -7831,6 +7883,20 @@ fn performancetiming_get_loadeventend<H: ScriptHost>(this: &JsValue, args: &[JsV
     let r = with_host::<H, _>(ctx, |h| <H as PerformanceTimingHost>::load_event_end(h, this))?;
     let r = JsValue::from(r as f64);
     Ok(r)
+}
+fn permissions_query_begin<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, Permissions>(ctx, this, Permissions::NAME)?;
+    let a0 = args.get(0).cloned().unwrap_or_default();
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::permissions_query(ctx, &host, this, a0)?;
+    let r = r;
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn permissions_query<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let done = permissions_query_begin::<H>(this, args, ctx);
+    or_reject(ctx, done)
 }
 fn plugin_get_name<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     let _ = args;
@@ -9034,6 +9100,34 @@ fn svgtransformlist_consolidate<H: ScriptHost>(this: &JsValue, args: &[JsValue],
     settle::<H>(ctx)?;
     Ok(r)
 }
+fn scheduler_posttask_begin<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, Scheduler>(ctx, this, Scheduler::NAME)?;
+    let a0 = args.get(0).cloned().unwrap_or_default();
+    let a1 = args.get(1).cloned().unwrap_or_default();
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::scheduler_posttask(ctx, &host, this, a0, a1)?;
+    let r = r;
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn scheduler_posttask<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let done = scheduler_posttask_begin::<H>(this, args, ctx);
+    or_reject(ctx, done)
+}
+fn scheduler_yield_begin<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, Scheduler>(ctx, this, Scheduler::NAME)?;
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::scheduler_yield(ctx, &host, this)?;
+    let r = r;
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn scheduler_yield<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let done = scheduler_yield_begin::<H>(this, args, ctx);
+    or_reject(ctx, done)
+}
 fn screen_get_availwidth<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     let _ = args;
     let this = this_handle::<H, Screen>(ctx, this, Screen::NAME)?;
@@ -9074,6 +9168,13 @@ fn screen_get_pixeldepth<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &
     let this = this_handle::<H, Screen>(ctx, this, Screen::NAME)?;
     let r = with_host::<H, _>(ctx, |h| <H as ScreenHost>::pixel_depth(h, this))?;
     let r = JsValue::from(r as f64);
+    Ok(r)
+}
+fn screen_get_orientation<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, Screen>(ctx, this, Screen::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as ScreenHost>::orientation(h, this))?;
+    let r = wrap::<H, _>(ctx, ScreenOrientation::NAME, r)?;
     Ok(r)
 }
 fn selection_get_anchornode<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
@@ -9328,6 +9429,45 @@ fn storage_clear<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Cont
     let r = { let () = r; JsValue::undefined() };
     settle::<H>(ctx)?;
     Ok(r)
+}
+fn storagemanager_persisted_begin<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, StorageManager>(ctx, this, StorageManager::NAME)?;
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::storagemanager_persisted(ctx, &host, this)?;
+    let r = r;
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn storagemanager_persisted<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let done = storagemanager_persisted_begin::<H>(this, args, ctx);
+    or_reject(ctx, done)
+}
+fn storagemanager_persist_begin<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, StorageManager>(ctx, this, StorageManager::NAME)?;
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::storagemanager_persist(ctx, &host, this)?;
+    let r = r;
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn storagemanager_persist<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let done = storagemanager_persist_begin::<H>(this, args, ctx);
+    or_reject(ctx, done)
+}
+fn storagemanager_estimate_begin<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, StorageManager>(ctx, this, StorageManager::NAME)?;
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::storagemanager_estimate(ctx, &host, this)?;
+    let r = r;
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn storagemanager_estimate<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let done = storagemanager_estimate_begin::<H>(this, args, ctx);
+    or_reject(ctx, done)
 }
 fn stylesheet_get_type<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     let _ = args;
@@ -10371,6 +10511,20 @@ fn urlsearchparams_values<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: 
 fn urlsearchparams_for_each<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     let pairs = urlsearchparams_pairs::<H>(this, args, ctx)?;
     for_each_pair(ctx, this, &pairs, args)
+}
+fn useractivation_get_hasbeenactive<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, UserActivation>(ctx, this, UserActivation::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as UserActivationHost>::has_been_active(h, this))?;
+    let r = JsValue::from(r);
+    Ok(r)
+}
+fn useractivation_get_isactive<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, UserActivation>(ctx, this, UserActivation::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as UserActivationHost>::is_active(h, this))?;
+    let r = JsValue::from(r);
+    Ok(r)
 }
 fn validitystate_get_valuemissing<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     let _ = args;
@@ -13243,6 +13397,20 @@ fn performancenavigationtiming_get_redirectcount<H: ScriptHost>(this: &JsValue, 
     let r = JsValue::from(r as f64);
     Ok(r)
 }
+fn permissionstatus_get_state<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, PermissionStatus>(ctx, this, PermissionStatus::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as PermissionStatusHost>::state(h, this))?;
+    let r = JsValue::from(JsString::from(r.as_str()));
+    Ok(r)
+}
+fn permissionstatus_get_name<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, PermissionStatus>(ctx, this, PermissionStatus::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as PermissionStatusHost>::name(h, this))?;
+    let r = JsValue::from(JsString::from(r.as_str()));
+    Ok(r)
+}
 fn popstateevent_construct<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     must_be_new(this)?;
     let Some(kind) = args.first() else { return Err(type_error("not enough arguments")); };
@@ -13321,6 +13489,42 @@ fn radionodelist_set_value<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx:
     let this = this_handle::<H, RadioNodeList>(ctx, this, RadioNodeList::NAME)?;
     let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_string(v, ctx, false)? };
     let r = with_host::<H, _>(ctx, |h| <H as RadioNodeListHost>::set_value(h, this, a0))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn screenorientation_get_type<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, ScreenOrientation>(ctx, this, ScreenOrientation::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as ScreenOrientationHost>::r#type(h, this))?;
+    let r = JsValue::from(JsString::from(r.as_str()));
+    Ok(r)
+}
+fn screenorientation_get_angle<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, ScreenOrientation>(ctx, this, ScreenOrientation::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as ScreenOrientationHost>::angle(h, this))?;
+    let r = JsValue::from(r as f64);
+    Ok(r)
+}
+fn screenorientation_lock_begin<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let this = this_handle::<H, ScreenOrientation>(ctx, this, ScreenOrientation::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_string(v, ctx, false)? };
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::screenorientation_lock(ctx, &host, this, a0)?;
+    let r = r;
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn screenorientation_lock<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let done = screenorientation_lock_begin::<H>(this, args, ctx);
+    or_reject(ctx, done)
+}
+fn screenorientation_unlock<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, ScreenOrientation>(ctx, this, ScreenOrientation::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as ScreenOrientationHost>::unlock(h, this))?;
     let r = { let () = r; JsValue::undefined() };
     settle::<H>(ctx)?;
     Ok(r)
@@ -13951,6 +14155,13 @@ fn window_get_toolbar<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut
     let this = this_handle::<H, Window>(ctx, this, Window::NAME)?;
     let r = with_host::<H, _>(ctx, |h| <H as WindowHost>::toolbar(h, this))?;
     let r = wrap::<H, _>(ctx, BarProp::NAME, r)?;
+    Ok(r)
+}
+fn window_get_scheduler<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, Window>(ctx, this, Window::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as WindowHost>::scheduler(h, this))?;
+    let r = wrap::<H, _>(ctx, Scheduler::NAME, r)?;
     Ok(r)
 }
 fn window_get_origin<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
@@ -15257,6 +15468,19 @@ fn document_getanimations<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: 
     settle::<H>(ctx)?;
     Ok(r)
 }
+fn document_exitfullscreen_begin<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, Document>(ctx, this, Document::NAME)?;
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::document_exitfullscreen(ctx, &host, this)?;
+    let r = r;
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn document_exitfullscreen<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let done = document_exitfullscreen_begin::<H>(this, args, ctx);
+    or_reject(ctx, done)
+}
 fn document_getelementbyid<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     if args.len() < 1 { return Err(type_error("not enough arguments")); }
     let this = this_handle::<H, Document>(ctx, this, Document::NAME)?;
@@ -16121,6 +16345,19 @@ fn element_getanimations<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &
     settle::<H>(ctx)?;
     Ok(r)
 }
+fn element_requestfullscreen_begin<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let this = this_handle::<H, Element>(ctx, this, Element::NAME)?;
+    let a0 = args.get(0).cloned().unwrap_or_default();
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::element_requestfullscreen(ctx, &host, this, a0)?;
+    let r = r;
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn element_requestfullscreen<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let done = element_requestfullscreen_begin::<H>(this, args, ctx);
+    or_reject(ctx, done)
+}
 fn element_setpointercapture<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     if args.len() < 1 { return Err(type_error("not enough arguments")); }
     let this = this_handle::<H, Element>(ctx, this, Element::NAME)?;
@@ -16948,6 +17185,23 @@ fn comment_construct<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut 
     let r = wrap::<H, _>(ctx, Comment::NAME, r)?;
     subclass(ctx, this, &r)?;
     Ok(r)
+}
+fn dragevent_construct<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    must_be_new(this)?;
+    let Some(kind) = args.first() else { return Err(type_error("not enough arguments")); };
+    let kind = conv_string(kind, ctx, false)?;
+    let init = dict_drageventinit::<H>(ctx, &args.get(1).cloned().unwrap_or_default())?;
+    let mut members = ::std::vec::Vec::new();
+    members_drageventinit(init, &mut members);
+    let (index, generation) = with_host::<H, _>(ctx, |h| h.new_event(DragEvent::NAME, kind, members))?;
+    let made = wrap::<H, DragEvent>(ctx, DragEvent::NAME, rt::Handle::new(index, generation))?;
+    subclass(ctx, this, &made)?;
+    Ok(made)
+}
+fn dragevent_get_datatransfer<H: ScriptHost>(this: &JsValue, _: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let this = this_handle::<H, Event>(ctx, this, DragEvent::NAME)?;
+    let v = with_host::<H, _>(ctx, |h| h.event_member(this, "dataTransfer"))?;
+    platform_value::<H>(ctx, v.unwrap_or_else(|| rt::ScriptValue::Null))
 }
 fn htmlelement_construct<H: ScriptHost>(this: &JsValue, _args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     must_be_new(this)?;
@@ -22349,6 +22603,9 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     def_accessor(ctx, &o_navigator, "webdriver", Some(native(navigator_get_webdriver::<H>)), None)?;
     def_accessor(ctx, &o_navigator, "plugins", Some(native(navigator_get_plugins::<H>)), None)?;
     def_accessor(ctx, &o_navigator, "mimeTypes", Some(native(navigator_get_mimetypes::<H>)), None)?;
+    def_accessor(ctx, &o_navigator, "permissions", Some(native(navigator_get_permissions::<H>)), None)?;
+    def_accessor(ctx, &o_navigator, "storage", Some(native(navigator_get_storage::<H>)), None)?;
+    def_accessor(ctx, &o_navigator, "userActivation", Some(native(navigator_get_useractivation::<H>)), None)?;
     def_accessor(ctx, &o_navigator, "maxTouchPoints", Some(native(navigator_get_maxtouchpoints::<H>)), None)?;
     def_accessor(ctx, &o_navigator, "appCodeName", Some(native(navigator_get_appcodename::<H>)), None)?;
     def_accessor(ctx, &o_navigator, "appName", Some(native(navigator_get_appname::<H>)), None)?;
@@ -22481,6 +22738,13 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     def_accessor(ctx, &o_performancetiming, "loadEventStart", Some(native(performancetiming_get_loadeventstart::<H>)), None)?;
     def_accessor(ctx, &o_performancetiming, "loadEventEnd", Some(native(performancetiming_get_loadeventend::<H>)), None)?;
     ctx.register_global_property(js_string!("PerformanceTiming"), o_performancetiming_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
+    // Permissions
+    let o_permissions = make_proto(ctx, "Permissions", None)?;
+    let o_permissions_ctor = make_constructor(ctx, "Permissions", illegal_constructor, 0, &o_permissions, None)?;
+    protos.insert(Permissions::NAME, o_permissions.clone());
+    ctors.insert(Permissions::NAME, o_permissions_ctor.clone());
+    def_method(ctx, &o_permissions, "query", permissions_query::<H>, 1)?;
+    ctx.register_global_property(js_string!("Permissions"), o_permissions_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
     // Plugin
     let o_plugin = make_proto(ctx, "Plugin", None)?;
     let o_plugin_ctor = make_constructor(ctx, "Plugin", illegal_constructor, 0, &o_plugin, None)?;
@@ -22778,6 +23042,14 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     def_method(ctx, &o_svgtransformlist, "consolidate", svgtransformlist_consolidate::<H>, 0)?;
     def_array_methods(ctx, &o_svgtransformlist, &["@@iterator"])?;
     ctx.register_global_property(js_string!("SVGTransformList"), o_svgtransformlist_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
+    // Scheduler
+    let o_scheduler = make_proto(ctx, "Scheduler", None)?;
+    let o_scheduler_ctor = make_constructor(ctx, "Scheduler", illegal_constructor, 0, &o_scheduler, None)?;
+    protos.insert(Scheduler::NAME, o_scheduler.clone());
+    ctors.insert(Scheduler::NAME, o_scheduler_ctor.clone());
+    def_method(ctx, &o_scheduler, "postTask", scheduler_posttask::<H>, 1)?;
+    def_method(ctx, &o_scheduler, "yield", scheduler_yield::<H>, 0)?;
+    ctx.register_global_property(js_string!("Scheduler"), o_scheduler_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
     // Screen
     let o_screen = make_proto(ctx, "Screen", None)?;
     let o_screen_ctor = make_constructor(ctx, "Screen", illegal_constructor, 0, &o_screen, None)?;
@@ -22789,6 +23061,7 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     def_accessor(ctx, &o_screen, "height", Some(native(screen_get_height::<H>)), None)?;
     def_accessor(ctx, &o_screen, "colorDepth", Some(native(screen_get_colordepth::<H>)), None)?;
     def_accessor(ctx, &o_screen, "pixelDepth", Some(native(screen_get_pixeldepth::<H>)), None)?;
+    def_accessor(ctx, &o_screen, "orientation", Some(native(screen_get_orientation::<H>)), None)?;
     ctx.register_global_property(js_string!("Screen"), o_screen_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
     // Selection
     let o_selection = make_proto(ctx, "Selection", None)?;
@@ -22832,6 +23105,15 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     def_method(ctx, &o_storage, "removeItem", storage_removeitem_deleter::<H>, 1)?;
     def_method(ctx, &o_storage, "clear", storage_clear::<H>, 0)?;
     ctx.register_global_property(js_string!("Storage"), o_storage_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
+    // StorageManager
+    let o_storagemanager = make_proto(ctx, "StorageManager", None)?;
+    let o_storagemanager_ctor = make_constructor(ctx, "StorageManager", illegal_constructor, 0, &o_storagemanager, None)?;
+    protos.insert(StorageManager::NAME, o_storagemanager.clone());
+    ctors.insert(StorageManager::NAME, o_storagemanager_ctor.clone());
+    def_method(ctx, &o_storagemanager, "persisted", storagemanager_persisted::<H>, 0)?;
+    def_method(ctx, &o_storagemanager, "persist", storagemanager_persist::<H>, 0)?;
+    def_method(ctx, &o_storagemanager, "estimate", storagemanager_estimate::<H>, 0)?;
+    ctx.register_global_property(js_string!("StorageManager"), o_storagemanager_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
     // StyleSheet
     let o_stylesheet = make_proto(ctx, "StyleSheet", None)?;
     let o_stylesheet_ctor = make_constructor(ctx, "StyleSheet", illegal_constructor, 0, &o_stylesheet, None)?;
@@ -23019,6 +23301,14 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     def_method(ctx, &o_urlsearchparams, "values", urlsearchparams_values::<H>, 0)?;
     def_method(ctx, &o_urlsearchparams, "forEach", urlsearchparams_for_each::<H>, 1)?;
     ctx.register_global_property(js_string!("URLSearchParams"), o_urlsearchparams_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
+    // UserActivation
+    let o_useractivation = make_proto(ctx, "UserActivation", None)?;
+    let o_useractivation_ctor = make_constructor(ctx, "UserActivation", illegal_constructor, 0, &o_useractivation, None)?;
+    protos.insert(UserActivation::NAME, o_useractivation.clone());
+    ctors.insert(UserActivation::NAME, o_useractivation_ctor.clone());
+    def_accessor(ctx, &o_useractivation, "hasBeenActive", Some(native(useractivation_get_hasbeenactive::<H>)), None)?;
+    def_accessor(ctx, &o_useractivation, "isActive", Some(native(useractivation_get_isactive::<H>)), None)?;
+    ctx.register_global_property(js_string!("UserActivation"), o_useractivation_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
     // ValidityState
     let o_validitystate = make_proto(ctx, "ValidityState", None)?;
     let o_validitystate_ctor = make_constructor(ctx, "ValidityState", illegal_constructor, 0, &o_validitystate, None)?;
@@ -23692,6 +23982,15 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     def_accessor(ctx, &o_performancenavigationtiming, "type", Some(native(performancenavigationtiming_get_type::<H>)), None)?;
     def_accessor(ctx, &o_performancenavigationtiming, "redirectCount", Some(native(performancenavigationtiming_get_redirectcount::<H>)), None)?;
     ctx.register_global_property(js_string!("PerformanceNavigationTiming"), o_performancenavigationtiming_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
+    // PermissionStatus
+    let o_permissionstatus = make_proto(ctx, "PermissionStatus", protos.get("EventTarget").cloned())?;
+    let o_permissionstatus_ctor = make_constructor(ctx, "PermissionStatus", illegal_constructor, 0, &o_permissionstatus, ctors.get("EventTarget").cloned())?;
+    protos.insert(PermissionStatus::NAME, o_permissionstatus.clone());
+    ctors.insert(PermissionStatus::NAME, o_permissionstatus_ctor.clone());
+    def_accessor(ctx, &o_permissionstatus, "state", Some(native(permissionstatus_get_state::<H>)), None)?;
+    def_accessor(ctx, &o_permissionstatus, "name", Some(native(permissionstatus_get_name::<H>)), None)?;
+    def_handler::<H>(ctx, &o_permissionstatus, PermissionStatus::NAME, "onchange", "change")?;
+    ctx.register_global_property(js_string!("PermissionStatus"), o_permissionstatus_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
     // PopStateEvent
     let o_popstateevent = make_proto(ctx, "PopStateEvent", protos.get("Event").cloned())?;
     let o_popstateevent_ctor = make_constructor(ctx, "PopStateEvent", popstateevent_construct::<H>, 1, &o_popstateevent, ctors.get("Event").cloned())?;
@@ -23723,6 +24022,17 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     ctors.insert(RadioNodeList::NAME, o_radionodelist_ctor.clone());
     def_accessor(ctx, &o_radionodelist, "value", Some(native(radionodelist_get_value::<H>)), Some(native(radionodelist_set_value::<H>)))?;
     ctx.register_global_property(js_string!("RadioNodeList"), o_radionodelist_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
+    // ScreenOrientation
+    let o_screenorientation = make_proto(ctx, "ScreenOrientation", protos.get("EventTarget").cloned())?;
+    let o_screenorientation_ctor = make_constructor(ctx, "ScreenOrientation", illegal_constructor, 0, &o_screenorientation, ctors.get("EventTarget").cloned())?;
+    protos.insert(ScreenOrientation::NAME, o_screenorientation.clone());
+    ctors.insert(ScreenOrientation::NAME, o_screenorientation_ctor.clone());
+    def_accessor(ctx, &o_screenorientation, "type", Some(native(screenorientation_get_type::<H>)), None)?;
+    def_accessor(ctx, &o_screenorientation, "angle", Some(native(screenorientation_get_angle::<H>)), None)?;
+    def_handler::<H>(ctx, &o_screenorientation, ScreenOrientation::NAME, "onchange", "change")?;
+    def_method(ctx, &o_screenorientation, "lock", screenorientation_lock::<H>, 1)?;
+    def_method(ctx, &o_screenorientation, "unlock", screenorientation_unlock::<H>, 0)?;
+    ctx.register_global_property(js_string!("ScreenOrientation"), o_screenorientation_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
     // StorageEvent
     let o_storageevent = make_proto(ctx, "StorageEvent", protos.get("Event").cloned())?;
     let o_storageevent_ctor = make_constructor(ctx, "StorageEvent", storageevent_construct::<H>, 1, &o_storageevent, ctors.get("Event").cloned())?;
@@ -23897,6 +24207,8 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     def_replaceable(ctx, &o_window, "statusbar")?;
     def_accessor(ctx, &o_window, "toolbar", Some(native(window_get_toolbar::<H>)), None)?;
     def_replaceable(ctx, &o_window, "toolbar")?;
+    def_accessor(ctx, &o_window, "scheduler", Some(native(window_get_scheduler::<H>)), None)?;
+    def_replaceable(ctx, &o_window, "scheduler")?;
     def_handler::<H>(ctx, &o_window, Window::NAME, "onabort", "abort")?;
     def_handler::<H>(ctx, &o_window, Window::NAME, "onauxclick", "auxclick")?;
     def_handler::<H>(ctx, &o_window, Window::NAME, "onbeforeinput", "beforeinput")?;
@@ -23981,6 +24293,8 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     def_handler::<H>(ctx, &o_window, Window::NAME, "ontransitionstart", "transitionstart")?;
     def_handler::<H>(ctx, &o_window, Window::NAME, "ontransitionend", "transitionend")?;
     def_handler::<H>(ctx, &o_window, Window::NAME, "ontransitioncancel", "transitioncancel")?;
+    def_handler::<H>(ctx, &o_window, Window::NAME, "onfullscreenchange", "fullscreenchange")?;
+    def_handler::<H>(ctx, &o_window, Window::NAME, "onfullscreenerror", "fullscreenerror")?;
     def_handler::<H>(ctx, &o_window, Window::NAME, "onpointerover", "pointerover")?;
     def_handler::<H>(ctx, &o_window, Window::NAME, "onpointerenter", "pointerenter")?;
     def_handler::<H>(ctx, &o_window, Window::NAME, "onpointerdown", "pointerdown")?;
@@ -24276,6 +24590,8 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     def_handler::<H>(ctx, &o_document, Document::NAME, "ontransitionstart", "transitionstart")?;
     def_handler::<H>(ctx, &o_document, Document::NAME, "ontransitionend", "transitionend")?;
     def_handler::<H>(ctx, &o_document, Document::NAME, "ontransitioncancel", "transitioncancel")?;
+    def_handler::<H>(ctx, &o_document, Document::NAME, "onfullscreenchange", "fullscreenchange")?;
+    def_handler::<H>(ctx, &o_document, Document::NAME, "onfullscreenerror", "fullscreenerror")?;
     def_handler::<H>(ctx, &o_document, Document::NAME, "onpointerover", "pointerover")?;
     def_handler::<H>(ctx, &o_document, Document::NAME, "onpointerenter", "pointerenter")?;
     def_handler::<H>(ctx, &o_document, Document::NAME, "onpointerdown", "pointerdown")?;
@@ -24319,6 +24635,7 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     def_method(ctx, &o_document, "getSelection", document_getselection::<H>, 0)?;
     def_method(ctx, &o_document, "elementsFromPoint", document_elementsfrompoint::<H>, 2)?;
     def_method(ctx, &o_document, "getAnimations", document_getanimations::<H>, 0)?;
+    def_method(ctx, &o_document, "exitFullscreen", document_exitfullscreen::<H>, 0)?;
     def_method(ctx, &o_document, "getElementById", document_getelementbyid::<H>, 1)?;
     def_method(ctx, &o_document, "prepend", document_prepend::<H>, 0)?;
     def_method(ctx, &o_document, "append", document_append::<H>, 0)?;
@@ -24477,6 +24794,7 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     def_method(ctx, &o_element, "setHTMLUnsafe", element_sethtmlunsafe::<H>, 1)?;
     def_method(ctx, &o_element, "animate", element_animate::<H>, 1)?;
     def_method(ctx, &o_element, "getAnimations", element_getanimations::<H>, 0)?;
+    def_method(ctx, &o_element, "requestFullscreen", element_requestfullscreen::<H>, 0)?;
     def_method(ctx, &o_element, "setPointerCapture", element_setpointercapture::<H>, 1)?;
     def_method(ctx, &o_element, "releasePointerCapture", element_releasepointercapture::<H>, 1)?;
     def_method(ctx, &o_element, "hasPointerCapture", element_haspointercapture::<H>, 1)?;
@@ -24668,6 +24986,13 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     protos.insert(Comment::NAME, o_comment.clone());
     ctors.insert(Comment::NAME, o_comment_ctor.clone());
     ctx.register_global_property(js_string!("Comment"), o_comment_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
+    // DragEvent
+    let o_dragevent = make_proto(ctx, "DragEvent", protos.get("MouseEvent").cloned())?;
+    let o_dragevent_ctor = make_constructor(ctx, "DragEvent", dragevent_construct::<H>, 1, &o_dragevent, ctors.get("MouseEvent").cloned())?;
+    protos.insert(DragEvent::NAME, o_dragevent.clone());
+    ctors.insert(DragEvent::NAME, o_dragevent_ctor.clone());
+    def_accessor(ctx, &o_dragevent, "dataTransfer", Some(native(dragevent_get_datatransfer::<H>)), None)?;
+    ctx.register_global_property(js_string!("DragEvent"), o_dragevent_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
     // HTMLElement
     let o_htmlelement = make_proto(ctx, "HTMLElement", protos.get("Element").cloned())?;
     let o_htmlelement_ctor = make_constructor(ctx, "HTMLElement", htmlelement_construct::<H>, 0, &o_htmlelement, ctors.get("Element").cloned())?;
@@ -24779,6 +25104,8 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     def_handler::<H>(ctx, &o_htmlelement, HTMLElement::NAME, "ontransitionstart", "transitionstart")?;
     def_handler::<H>(ctx, &o_htmlelement, HTMLElement::NAME, "ontransitionend", "transitionend")?;
     def_handler::<H>(ctx, &o_htmlelement, HTMLElement::NAME, "ontransitioncancel", "transitioncancel")?;
+    def_handler::<H>(ctx, &o_htmlelement, HTMLElement::NAME, "onfullscreenchange", "fullscreenchange")?;
+    def_handler::<H>(ctx, &o_htmlelement, HTMLElement::NAME, "onfullscreenerror", "fullscreenerror")?;
     def_handler::<H>(ctx, &o_htmlelement, HTMLElement::NAME, "onpointerover", "pointerover")?;
     def_handler::<H>(ctx, &o_htmlelement, HTMLElement::NAME, "onpointerenter", "pointerenter")?;
     def_handler::<H>(ctx, &o_htmlelement, HTMLElement::NAME, "onpointerdown", "pointerdown")?;
@@ -24895,6 +25222,8 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     def_handler::<H>(ctx, &o_mathmlelement, MathMLElement::NAME, "ontransitionstart", "transitionstart")?;
     def_handler::<H>(ctx, &o_mathmlelement, MathMLElement::NAME, "ontransitionend", "transitionend")?;
     def_handler::<H>(ctx, &o_mathmlelement, MathMLElement::NAME, "ontransitioncancel", "transitioncancel")?;
+    def_handler::<H>(ctx, &o_mathmlelement, MathMLElement::NAME, "onfullscreenchange", "fullscreenchange")?;
+    def_handler::<H>(ctx, &o_mathmlelement, MathMLElement::NAME, "onfullscreenerror", "fullscreenerror")?;
     def_handler::<H>(ctx, &o_mathmlelement, MathMLElement::NAME, "onpointerover", "pointerover")?;
     def_handler::<H>(ctx, &o_mathmlelement, MathMLElement::NAME, "onpointerenter", "pointerenter")?;
     def_handler::<H>(ctx, &o_mathmlelement, MathMLElement::NAME, "onpointerdown", "pointerdown")?;
@@ -25033,6 +25362,8 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     def_handler::<H>(ctx, &o_svgelement, SVGElement::NAME, "ontransitionstart", "transitionstart")?;
     def_handler::<H>(ctx, &o_svgelement, SVGElement::NAME, "ontransitionend", "transitionend")?;
     def_handler::<H>(ctx, &o_svgelement, SVGElement::NAME, "ontransitioncancel", "transitioncancel")?;
+    def_handler::<H>(ctx, &o_svgelement, SVGElement::NAME, "onfullscreenchange", "fullscreenchange")?;
+    def_handler::<H>(ctx, &o_svgelement, SVGElement::NAME, "onfullscreenerror", "fullscreenerror")?;
     def_handler::<H>(ctx, &o_svgelement, SVGElement::NAME, "onpointerover", "pointerover")?;
     def_handler::<H>(ctx, &o_svgelement, SVGElement::NAME, "onpointerenter", "pointerenter")?;
     def_handler::<H>(ctx, &o_svgelement, SVGElement::NAME, "onpointerdown", "pointerdown")?;

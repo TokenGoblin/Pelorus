@@ -1798,12 +1798,13 @@ impl Load {
             let live = &*cx.live;
             let Some(doc) = &live.doc else { return };
             let arena = doc.arena.borrow();
-            let width = images::PLAN_WIDTH.min(live.sight_size().0.unsigned_abs());
+            let seen = live.sight_size();
+            let window = (images::PLAN.0.min(seen.0.unsigned_abs()), images::PLAN.1);
             let all = arena.with_shadows(arena.document());
             for id in all.chain(self.loose.iter().copied()) {
                 let Some(node) = arena.get(id) else { continue };
                 let (key, became) = if page::is_picture(node) {
-                    let mut raw = images::candidates(&arena, id, width).into_iter();
+                    let mut raw = images::candidates(&arena, id, window).into_iter();
                     let Some(key) = raw.find_map(|raw| live.res.key(&raw)) else {
                         continue;
                     };
@@ -1852,6 +1853,6 @@ fn is_hint(node: &Node) -> bool {
 
 fn key_of_picture(live: &Live, node: NodeId) -> Option<String> {
     let arena = live.doc.as_ref()?.arena.borrow();
-    let mut raw = images::candidates(&arena, node, images::PLAN_WIDTH).into_iter();
+    let mut raw = images::candidates(&arena, node, images::PLAN).into_iter();
     raw.find_map(|raw| live.res.key(&raw))
 }

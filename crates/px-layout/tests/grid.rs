@@ -1156,3 +1156,155 @@ fn layout_grid_spanning_items_across_huge_grids_are_bounded() {
     assert_eq!(grid(&tree).1.len(), 3000);
     assert!(started.elapsed() < std::time::Duration::from_secs(60));
 }
+
+// --- The lines of the grid around (css-grid-2 section 9) ---------------------
+
+/// What is in each of the grids in `#g`, from the border box of that grid.
+fn inside(tree: &FragmentTree) -> Vec<Vec<Rect>> {
+    let kids = |id| tree.children(id).to_vec();
+    let of = at_depth(tree, 4);
+    of.into_iter()
+        .map(|c| {
+            let (left, top, ..) = rect_of(tree, c);
+            let from = |(x, y, w, h): Rect| (x - left, y - top, w, h);
+            kids(c).iter().map(|k| from(rect_of(tree, *k))).collect()
+        })
+        .collect()
+}
+
+/// Two cards with a picture, a name and a price, of different heights.
+///
+/// The rows are as tall as the taller of the two: 40, 60 and 20. The gutter is 10, which the
+/// cards take over, so the rows start at 0, 50 and 120 and the cards are 140 tall.
+#[test]
+fn layout_grid_cards_share_the_rows_around_them() {
+    let card = |a, b, c| {
+        format!("<div class=c>{}</div>", {
+            let one = |h| format!("<div style=height:{h}px></div>");
+            one(a) + &one(b) + &one(c)
+        })
+    };
+    let tree = lay(
+        &wrap(&(card(40, 20, 20) + &card(30, 60, 10))),
+        "#g { grid-template-columns: 1fr 1fr; gap: 10px 0 } \
+         .c { display: grid; grid-row: span 3; grid-template-rows: subgrid }",
+    );
+    let (container, cards) = grid(&tree);
+    assert_eq!(container, r(0, 0, 800, 140));
+    assert_eq!(cards, [r(0, 0, 400, 140), r(400, 0, 400, 140)]);
+    let at = [r(0, 0, 400, 40), r(0, 50, 400, 20), r(0, 120, 400, 20)];
+    let and = [r(0, 0, 400, 30), r(0, 50, 400, 60), r(0, 120, 400, 10)];
+    assert_eq!(inside(&tree), [at, and]);
+}
+
+/// A border of 2 and room of 8 are part of the first and the last row, and a gutter of its
+/// own is made of the tracks beside it.
+///
+/// Rows around: 10 + 40 - 0, 20 and 10 + 20, with a gutter of 10, of which the card wants 30.
+/// Each of its rows gives up 10 on each side that has a gutter: so they want 60, 40 and 40.
+#[test]
+fn layout_grid_a_card_has_its_own_edges_and_gutter() {
+    let one = |h| format!("<div style=height:{h}px></div>");
+    let card = format!("<div class=c>{}</div>", one(40) + &one(20) + &one(20));
+    let tree = lay(
+        &wrap(&card),
+        "#g { row-gap: 10px } .c { display: grid; grid-row: span 3; row-gap: 30px; \
+         grid-template-rows: subgrid; border: 2px solid; padding: 8px }",
+    );
+    let (container, cards) = grid(&tree);
+    assert_eq!(container, r(0, 0, 800, 160));
+    assert_eq!(cards, [r(0, 0, 800, 160)]);
+    let want = [r(10, 10, 780, 40), r(10, 80, 780, 20), r(10, 130, 780, 20)];
+    assert_eq!(inside(&tree), [want]);
+}
+
+/// What stretches gets the row that it is in, and not the one it wanted.
+#[test]
+fn layout_grid_what_is_in_a_card_is_stretched_to_its_row() {
+    let tree = lay(
+        "<div id=g><div class=c><p>a</p><p>b</p></div>\
+         <div class=c><p>a<br>a</p><p>b<br>b<br>b</p></div></div>",
+        "#g { grid-template-columns: 1fr 1fr } p { display: block; margin: 0 } \
+         .c { display: grid; grid-row: span 2; grid-template-rows: subgrid }",
+    );
+    let both = vec![r(0, 0, 400, 40), r(0, 40, 400, 60)];
+    assert_eq!(inside(&tree), [both.clone(), both]);
+}
+
+/// A list of facts: what is in the rows makes the first column as wide as its longest name.
+///
+/// `abcd` is 20 wide, and the row it is in has 5 before it.
+#[test]
+fn layout_grid_rows_share_the_columns_around_them() {
+    let tree = lay(
+        "<div id=g><div class=c><p>ab</p><p>x</p></div>\
+         <div class=\"c d\"><p>abcd</p><p>y</p></div></div>",
+        "#g { grid-template-columns: auto 1fr; column-gap: 15px } \
+         p { display: block; margin: 0 } .d { padding-left: 5px } \
+         .c { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid }",
+    );
+    assert_eq!(
+        inside(&tree),
+        [
+            [r(0, 0, 25, 20), r(40, 0, 760, 20)],
+            [r(5, 0, 20, 20), r(40, 0, 760, 20)]
+        ]
+    );
+}
+
+/// The same in a grid that is only as wide as what is in it: 20, a gutter of 10 and 5.
+#[test]
+fn layout_grid_what_is_inside_says_how_wide_it_all_is() {
+    let tree = lay(
+        "<div id=g><div class=c><p>ab</p><p>x</p></div>\
+         <div class=c><p>abcd</p><p>y</p></div></div>",
+        "#g { float: left; grid-template-columns: auto auto; column-gap: 10px } \
+         p { display: block; margin: 0 } \
+         .c { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid }",
+    );
+    assert_eq!(grid(&tree).0, r(0, 0, 35, 40));
+}
+
+/// Lines are found by the names they have around, and by the ones that the grid inside
+/// gives them. No track is made that is not there.
+#[test]
+fn layout_grid_lines_that_are_shared_keep_their_names() {
+    let tree = lay(
+        "<div id=g><div class=c><p id=a></p><p id=b></p><p id=d></p></div></div>",
+        "#g { grid-template-columns: [side] 100px [main] 200px [end] 300px } \
+         p { display: block; margin: 0; height: 10px } \
+         .c { display: grid; grid-column: main / span 2; \
+              grid-template-columns: subgrid [mine] repeat(auto-fill, [x]) } \
+         #a { grid-area: 1 / end } #b { grid-area: 1 / mine } #d { grid-area: 2 / x 2 / 3 / 9 }",
+    );
+    assert_eq!(grid(&tree).1, [r(100, 0, 500, 20)]);
+    let (first, second) = (r(0, 0, 200, 10), r(200, 0, 300, 10));
+    assert_eq!(inside(&tree), [[second, first, r(200, 10, 300, 10)]]);
+}
+
+/// Without a grid around it, it is one like any other.
+#[test]
+fn layout_grid_nobody_to_have_lines_from() {
+    let tree = lay(
+        &wrap(&boxes(2, "height:10px")),
+        "#g { grid-template: subgrid / subgrid }",
+    );
+    assert_eq!(grid(&tree).1, [r(0, 0, 800, 10), r(0, 10, 800, 10)]);
+}
+
+/// One in the other for as deep as a document may be: every one gets the row of the last.
+#[test]
+fn layout_grid_lines_handed_down_many_times() {
+    let deep = 60;
+    let body = "<div class=n>".repeat(deep) + "<div class=i></div>" + &"</div>".repeat(deep);
+    let started = std::time::Instant::now();
+    let tree = lay(
+        &body,
+        ".n { display: grid; grid-template: subgrid / subgrid } .i { height: 30px }",
+    );
+    for depth in 3..3 + deep {
+        let all = at_depth(&tree, depth);
+        assert_eq!(rect_of(&tree, all[0]), r(0, 0, 800, 30), "{depth}");
+    }
+    assert!(started.elapsed() < std::time::Duration::from_secs(10));
+}

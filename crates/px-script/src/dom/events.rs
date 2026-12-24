@@ -195,6 +195,7 @@ pub(crate) struct Listening {
 const OF_THE_READER: &[&str] = &[
     "ClipboardEvent",
     "CompositionEvent",
+    "DragEvent",
     "FocusEvent",
     "InputEvent",
     "KeyboardEvent",
@@ -514,6 +515,10 @@ pub(crate) fn fire(
     fired: &Fired,
     from_script: bool,
 ) -> JsResult<bool> {
+    let presses = ["pointerdown", "mousedown", "pointerup", "keydown", "click"];
+    if !from_script && OF_THE_READER.contains(&fired.interface) && presses.contains(&&*fired.kind) {
+        page.borrow_mut().note_press();
+    }
     // Nobody would hear it.
     if !page.borrow().heard(at, &fired.kind) {
         return Ok(true);

@@ -339,7 +339,9 @@ impl Live {
             let arena = d.arena.borrow();
             arena.attribute(node, "tabindex").is_some() && {
                 let disabled = arena.attribute(node, "disabled").is_some();
-                !disabled
+                let mut around = std::iter::once(node).chain(arena.on_the_way(node));
+                let is_inert = |n: NodeId| arena.attribute(n, "inert").is_some();
+                !disabled && !around.any(is_inert)
             }
         });
         marked || self.controls().is_some_and(|f| f.takes_focus(node))
@@ -524,9 +526,8 @@ impl Outside for Around {
 
     fn picture(&mut self, node: NodeId) -> Option<(u32, u32)> {
         self.page(None, |p| {
-            let wide = (f64::from(p.sight_size().0) / p.zoom()) as u32;
             let arena = p.doc.as_ref()?.arena.borrow();
-            let all = crate::images::candidates(&arena, node, wide).into_iter();
+            let all = crate::images::candidates(&arena, node, p.window()).into_iter();
             let keys: Vec<String> = all.filter_map(|raw| p.res.key(&raw)).collect();
             let here = keys.iter().find_map(|k| p.res.images.get(k));
             let lost = |k: &String| p.res.lost_pictures.contains(k);
@@ -632,10 +633,11 @@ impl Outside for Around {
 
     fn made(&mut self, address: String, what: Option<(String, Arc<[u8]>)>) {
         self.page((), |p| {
-            match what {
-                Some(what) => p.res.made.insert(address, what),
-                None => p.res.made.remove(&address),
-            };
+            if let Some(what) = what {
+                p.res.made.insert(address, what);
+            } else if let Some(was) = p.res.made.remove(&address) {
+                p.res.gone.insert(address, was);
+            }
         });
     }
 

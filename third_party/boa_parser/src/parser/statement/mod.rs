@@ -439,8 +439,15 @@ where
             }
             // `using` is a word like any other, unless a name follows it on the same line.
             TokenKind::Keyword((Keyword::Using, false))
-                if cursor
-                    .peek_no_skip_line_term(1, interner)?
+                if {
+                    // A line may end before it.
+                    let next = if cursor.peek_is_line_terminator(0, interner).or_abrupt()? {
+                        2
+                    } else {
+                        1
+                    };
+                    cursor.peek_no_skip_line_term(next, interner)?
+                }
                     .is_some_and(|next| {
                         matches!(next.kind(), TokenKind::IdentifierName(_))
                             || matches!(next.kind(), TokenKind::Keyword((

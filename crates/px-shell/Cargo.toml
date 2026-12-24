@@ -39,6 +39,10 @@ name = "px-shell"
 path = "src/main.rs"
 
 [features]
+default = ["mcp"]
+# Programs of this computer that use the browser (ADR 078). It is off until the reader
+# turns it on; a build without this has none of it.
+mcp = ["px-broker/mcp"]
 # Test-only: lets live-web checks run behind an egress proxy (px-net/testing).
 # Never in a shipping build; scanned for by cargo xtask network.
 testing = ["px-net/testing"]

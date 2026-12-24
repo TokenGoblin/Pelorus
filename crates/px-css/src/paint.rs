@@ -19,6 +19,8 @@ use style::computed_values::position::T as Position;
 use style::properties::ComputedValues;
 use style::properties::longhands::visibility::computed_value::T as Visibility;
 use style::values::computed::{BorderStyle, ZIndex};
+use style::values::generics::length::GenericLengthPercentageOrAuto as OrAuto;
+use style::values::generics::text::GenericTextDecorationLength as Thickness;
 
 use crate::image_style::{LenPct, len_pct};
 use crate::view::Dom;
@@ -146,6 +148,11 @@ pub struct PaintStyle {
     pub decoration_color: Rgba,
     /// `text-decoration-style`: how that line is drawn.
     pub decoration_style: Decoration,
+    /// `text-decoration-thickness`, unless the font says it.
+    pub decoration_thickness: Option<Au>,
+    /// `text-underline-offset`: how far below the baseline an underline is, unless the font
+    /// says that.
+    pub underline_offset: Option<Au>,
     /// `background-color`, `currentcolor` resolved.
     pub background: Rgba,
     /// The clip of the last background layer, which is the one the colour layer
@@ -178,6 +185,9 @@ pub struct PaintStyle {
     pub has_background_image: bool,
     /// How the box is turned, unless it is not.
     pub turned: Option<Turned>,
+    /// `backface-visibility: hidden`, and it is turned so that its back is in front:
+    /// neither it nor what is in it is there.
+    pub turned_away: bool,
     /// Something is done to it once it is drawn ([`crate::effects::effects`]).
     pub has_effects: bool,
     /// `text-shadow` is not `none`.
@@ -461,6 +471,18 @@ pub fn contains_fixed(style: &ComputedValues) -> bool {
 /// that order (css-transforms-2, section 5): the four factors, and how far it moves, in px.
 /// What is turned out of the plane is seen from straight in front. `None` for nothing.
 fn matrix(style: &ComputedValues, w: Au, h: Au) -> Option<([f64; 4], (f64, f64))> {
+    let m = in_space(style, w, h)?;
+    let finite = [m.m11, m.m12, m.m21, m.m22, m.m41, m.m42];
+    if !finite.iter().all(|v| v.is_finite()) {
+        return None;
+    }
+    Some(([m.m11, m.m12, m.m21, m.m22], (m.m41, m.m42)))
+}
+
+type InSpace = euclid::default::Transform3D<f64>;
+
+/// The same with the depth that it has.
+fn in_space(style: &ComputedValues, w: Au, h: Au) -> Option<InSpace> {
     use style::values::computed::Length;
     use style::values::computed::transform::TransformOperation as Op;
     use style::values::generics::transform::{
@@ -494,11 +516,31 @@ fn matrix(style: &ComputedValues, w: Au, h: Au) -> Option<([f64; 4], (f64, f64))
     let (m, _) = all
         .to_transform_3d_matrix_f64(Some(&size.cast_unit()))
         .ok()?;
-    let finite = [m.m11, m.m12, m.m21, m.m22, m.m41, m.m42];
-    if !finite.iter().all(|v| v.is_finite()) {
-        return None;
+    Some(m)
+}
+
+/// Whether the back of an element is in front (css-transforms-2, section 6): by how it is
+/// turned itself, and by how all are turned that it is in one space with.
+fn turned_away(dom: Dom<'_>, node: NodeId, style: &ComputedValues) -> bool {
+    use style::computed_values::transform_style::T as Space;
+    let mut whole = in_space(style, Au(0), Au(0)).unwrap_or_else(InSpace::identity);
+    let around = dom.arena().ancestors(node);
+    for up in around {
+        let Some(element) = dom.node(up).and_then(crate::dom::StyleElement::new) else {
+            break;
+        };
+        let Some(data) = style::dom::TElement::borrow_data(&element) else {
+            break;
+        };
+        let style = data.styles.primary();
+        if style.clone_transform_style() != Space::Preserve3d {
+            break;
+        }
+        if let Some(m) = in_space(style, Au(0), Au(0)) {
+            whole = whole.then(&m);
+        }
     }
-    Some(([m.m11, m.m12, m.m21, m.m22], (m.m41, m.m42)))
+    whole.is_backface_visible()
 }
 
 /// How far a border box of this size moves.
@@ -609,6 +651,7 @@ pub fn paint_style_of(style: &ComputedValues) -> PaintStyle {
         }
     }
     // css-position-3 section 2.1 and css-transforms-1 section 3.
+    let em = style.get_font().clone_font_size().computed_size().into();
     let context = matches!(style.clone_position(), Position::Fixed | Position::Sticky)
         || contains_fixed(style)
         || crate::effects::context(style);
@@ -665,10 +708,20 @@ pub fn paint_style_of(style: &ComputedValues) -> PaintStyle {
                 T::Solid | T::MozNone => Decoration::Solid,
             }
         },
+        decoration_thickness: match &style.get_text().text_decoration_thickness {
+            Thickness::LengthPercentage(l) => Some(l.to_used_value(em).max(Au(0))),
+            Thickness::Auto | Thickness::FromFont => None,
+        },
+        underline_offset: match &style.get_inherited_text().text_underline_offset {
+            OrAuto::LengthPercentage(l) => Some(l.to_used_value(em)),
+            OrAuto::Auto => None,
+        },
         background: rgba(style.resolve_color(&style.get_background().clone_background_color())),
         background_clip: clip,
         borders,
         turned: turned(style),
+        // For the element to say, which knows what it is in.
+        turned_away: false,
         positioned: context || !matches!(style.clone_position(), Position::Static),
         z_index: match style.clone_z_index() {
             ZIndex::Integer(n) => Some(n),
@@ -699,7 +752,11 @@ pub fn paint_style(dom: Dom<'_>, node: NodeId) -> Option<PaintStyle> {
     let view = dom.node(node)?;
     let element = crate::dom::StyleElement::new(view)?;
     let data = style::dom::TElement::borrow_data(&element)?;
-    let mut paint = paint_style_of(data.styles.primary());
+    let style = data.styles.primary();
+    let mut paint = paint_style_of(style);
+    paint.turned_away = style.clone_backface_visibility()
+        == style::computed_values::backface_visibility::T::Hidden
+        && turned_away(dom, node, style);
     // css-flexbox-1 section 4.3 and css-grid-1 section 6: a flex or grid item
     // honours `z-index` although it is not positioned, and with one other than
     // `auto` it is a stacking context. Treating it as positioned is how paint

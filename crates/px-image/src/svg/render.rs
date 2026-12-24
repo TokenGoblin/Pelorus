@@ -19,6 +19,7 @@ use super::path::{Poly, Seg, ellipse_segs, flatten, parse_path, rect_segs};
 use super::raster::{Edges, fill};
 use super::stroke::{StrokeStyle, dash, stroke};
 use super::style::{self, Clip, Paint, Style, numbers};
+use super::text::{self, Letters};
 use super::values::{Color, Len, number_list, parse_fraction, parse_length, parse_transform};
 use crate::DecodeError;
 use crate::limits::Budget;
@@ -206,10 +207,18 @@ pub struct Renderer<'a> {
     layers: usize,
     w: usize,
     h: usize,
+    letters: Option<&'a dyn Letters>,
 }
 
 impl<'a> Renderer<'a> {
-    pub fn new(doc: &'a Doc, rules: &'a [Rule], budget: Budget, w: usize, h: usize) -> Self {
+    pub fn new(
+        doc: &'a Doc,
+        rules: &'a [Rule],
+        budget: Budget,
+        w: usize,
+        h: usize,
+        letters: Option<&'a dyn Letters>,
+    ) -> Self {
         Renderer {
             doc,
             rules,
@@ -220,6 +229,7 @@ impl<'a> Renderer<'a> {
             layers: 0,
             w,
             h,
+            letters,
         }
     }
 
@@ -267,7 +277,7 @@ impl<'a> Renderer<'a> {
         let doc = self.doc;
         let Some(el) = doc.get(id) else { return Ok(()) };
         let kind = el.name.as_str();
-        if !(is_shape(kind) || matches!(kind, "g" | "a" | "switch" | "svg" | "use")) {
+        if !(is_shape(kind) || matches!(kind, "g" | "a" | "switch" | "svg" | "use" | "text")) {
             return Ok(());
         }
         let style = style::compute(doc, self.rules, id, &env.style);
@@ -329,7 +339,8 @@ impl<'a> Renderer<'a> {
                 self.children(id, &inner, layer)
             }
             "use" => self.use_element(id, el, env, layer),
-            k if is_shape(k) => self.shape(el, env, layer),
+            "text" => self.text(id, env, layer),
+            k if is_shape(k) => self.shape(&geometry(k, el, env.vp), env, layer),
             _ => self.children(id, env, layer),
         }
     }
@@ -389,22 +400,41 @@ impl<'a> Renderer<'a> {
         self.element(target, &inner, layer)
     }
 
-    fn shape(&mut self, el: &El, env: &Env, layer: &mut Layer) -> Result<(), DecodeError> {
-        let st = &env.style;
-        if !st.visible {
+    /// The words at `id`, as shapes.
+    fn text(&mut self, id: u32, env: &Env, layer: &mut Layer) -> Result<(), DecodeError> {
+        let Some(letters) = self.letters else {
             return Ok(());
+        };
+        let (doc, rules) = (self.doc, self.rules);
+        let style_of = |id: u32, around: &Style| style::compute(doc, rules, id, around);
+        for piece in text::set(
+            text::pieces(doc, id, &env.style, env.vp, &style_of),
+            letters,
+        ) {
+            let env = Env {
+                style: piece.style,
+                ..env.clone()
+            };
+            self.shape(&piece.segs, &env, layer)?;
         }
-        let segs = geometry(el.name.as_str(), el, env.vp);
-        if segs.is_empty() {
+        Ok(())
+    }
+
+    fn shape(&mut self, segs: &[Seg], env: &Env, layer: &mut Layer) -> Result<(), DecodeError> {
+        let st = &env.style;
+        if !st.visible || segs.is_empty() {
             return Ok(());
         }
         let scale = env.ctm.max_scale();
-        let polys = flatten(&segs, scale, MAX_SHAPE_POINTS)?;
+        let polys = flatten(segs, scale, MAX_SHAPE_POINTS)?;
         self.points += polys.iter().map(|q| q.pts.len()).sum::<usize>();
         if self.points > MAX_TOTAL_POINTS {
             return Err(DecodeError::LimitExceeded("svg path points"));
         }
         let bb = bbox(&polys);
+        if st.stroke_first {
+            self.line(&polys, bb, env, layer)?;
+        }
         if let Some(src) = self.resolve(&st.fill, st, bb, env) {
             let mut edges = Edges::new(MAX_EDGES);
             for poly in &polys {
@@ -412,32 +442,59 @@ impl<'a> Renderer<'a> {
             }
             self.fill_edges(&mut edges, st.fill_even_odd, &src, st.fill_opacity, layer)?;
         }
-        let sw = st.stroke_width.resolve(diag(env.vp));
-        if sw.0 > 0
-            && let Some(src) = self.resolve(&st.stroke, st, bb, env)
-        {
-            let pattern = self.dash_pattern(st, env.vp);
-            let dashed;
-            let source: &[Poly] = if pattern.is_empty() {
-                &polys
-            } else {
-                let off = st.dash_offset.resolve(diag(env.vp));
-                dashed = dash(&polys, &pattern, off)?;
-                &dashed
-            };
-            let ss = StrokeStyle {
-                width: sw,
-                cap: st.cap,
-                join: st.join,
-                miter_limit: st.miter_limit,
-            };
-            let mut edges = Edges::new(MAX_EDGES);
-            stroke(source, &ss, scale, &mut |pts| {
-                edges.add_poly(pts, &env.ctm, true)
-            })?;
-            self.fill_edges(&mut edges, false, &src, st.stroke_opacity, layer)?;
+        if !st.stroke_first {
+            self.line(&polys, bb, env, layer)?;
         }
         Ok(())
+    }
+
+    /// The line around a shape.
+    fn line(
+        &mut self,
+        polys: &[Poly],
+        bb: Option<(Q, Q, Q, Q)>,
+        env: &Env,
+        layer: &mut Layer,
+    ) -> Result<(), DecodeError> {
+        let st = &env.style;
+        let width = st.stroke_width.resolve(diag(env.vp));
+        if width.0 <= 0 {
+            return Ok(());
+        }
+        let Some(src) = self.resolve(&st.stroke, st, bb, env) else {
+            return Ok(());
+        };
+        let (mut ctm, mut scale) = (env.ctm, env.ctm.max_scale());
+        let moved: Vec<Poly>;
+        let mut source = polys;
+        if st.same_width {
+            // It is drawn where the shape has come to.
+            let to = |q: &Poly| Poly {
+                pts: q.pts.iter().map(|p| ctm.apply(*p)).collect(),
+                closed: q.closed,
+            };
+            moved = polys.iter().map(to).collect();
+            source = &moved;
+            (ctm, scale) = (Mat::scaling(Q::ONE, Q::ONE), Q::ONE);
+        }
+        let pattern = self.dash_pattern(st, env.vp);
+        let dashed;
+        if !pattern.is_empty() {
+            let off = st.dash_offset.resolve(diag(env.vp));
+            dashed = dash(source, &pattern, off)?;
+            source = &dashed;
+        }
+        let ss = StrokeStyle {
+            width,
+            cap: st.cap,
+            join: st.join,
+            miter_limit: st.miter_limit,
+        };
+        let mut edges = Edges::new(MAX_EDGES);
+        stroke(source, &ss, scale, &mut |pts| {
+            edges.add_poly(pts, &ctm, true)
+        })?;
+        self.fill_edges(&mut edges, false, &src, st.stroke_opacity, layer)
     }
 
     fn dash_pattern(&self, st: &Style, vp: Vp) -> Vec<Q> {

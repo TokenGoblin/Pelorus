@@ -10,6 +10,8 @@ pub enum ToolButton {
     /// Reload, or stop while a load is in progress.
     Reload,
     Overflow,
+    /// Programs may use the browser: to the settings, where that is switched off.
+    Programs,
 }
 
 impl ToolButton {
@@ -19,6 +21,7 @@ impl ToolButton {
             Region::Forward => Some(ToolButton::Forward),
             Region::Reload => Some(ToolButton::Reload),
             Region::Overflow => Some(ToolButton::Overflow),
+            Region::Programs => Some(ToolButton::Programs),
             _ => None,
         }
     }
@@ -60,7 +63,7 @@ impl Toolbar {
         match b {
             ToolButton::Back => self.can_back,
             ToolButton::Forward => self.can_forward,
-            ToolButton::Reload | ToolButton::Overflow => true,
+            ToolButton::Reload | ToolButton::Overflow | ToolButton::Programs => true,
         }
     }
 
@@ -72,6 +75,7 @@ impl Toolbar {
             ToolButton::Reload if self.loading => px_brand::ui::STOP,
             ToolButton::Reload => px_brand::ui::RELOAD,
             ToolButton::Overflow => px_brand::ui::MORE,
+            ToolButton::Programs => px_brand::ui::PROGRAMS,
         }
     }
 
@@ -86,6 +90,7 @@ impl Toolbar {
             ToolButton::Reload if self.loading => AppRequest::Stop,
             ToolButton::Reload => AppRequest::Reload,
             ToolButton::Overflow => AppRequest::OpenMenu(layout.overflow),
+            ToolButton::Programs => AppRequest::OpenSettings,
         };
         vec![Effect::App(req)]
     }
@@ -132,6 +137,7 @@ mod tests {
             tab_count: 1,
             active: Some(0),
             isolated: true,
+            programs: false,
             scroll: 0,
             grips: false,
         })

@@ -12,9 +12,10 @@ use std::time::{Duration, Instant};
 
 use px_ipc::page::{
     Base, Chunk, Cursor, FrameNo, FromPage, LongText, Look, MAX_CHUNK_BYTES, MAX_SENT_BYTES, Need,
-    NeedId, News, PageId, Raw, Scrolled, SendAs, ToPage, UrlText, Whom,
+    NeedId, News, PageId, Raw, Scrolled, SendAs, ShortText, ToPage, UrlText, Whom,
 };
 use px_net::browse::{Post, Source};
+use px_net::transport::Cancel;
 use px_paint::raster::Canvas;
 use px_ui::geom::Rect;
 use px_ui::input::CursorShape;
@@ -61,6 +62,8 @@ pub(super) struct Grants {
     pub paste: bool,
     /// Have the reader pick files for it.
     pub choose: bool,
+    /// Have a file that it made saved.
+    pub save: bool,
 }
 
 impl Grants {
@@ -68,6 +71,7 @@ impl Grants {
     pub(super) fn acted(&mut self) {
         self.go = true;
         self.choose = true;
+        self.save = true;
     }
 }
 
@@ -311,9 +315,15 @@ impl Shell {
                 coming.into_iter().chain(shown).map(look).collect()
             })
             .unwrap_or_default();
+        // Those that programs look at, as large as if the reader did.
+        let used: Vec<TabId> = self.programs.looks_at().collect();
+        let theirs = self.tabs.iter().filter(|t| used.contains(&t.id));
+        let theirs = theirs.filter_map(|t| Some((t.doc?, self.look_at(t.loc(), false))));
+        let mut looks: BTreeMap<DocId, Look> = theirs.collect();
+        looks.extend(zooms);
         let focused = self.focused_id();
-        let mut looks: BTreeMap<DocId, Look> = zooms.iter().copied().collect();
-        for (top, look) in zooms {
+        let tops: Vec<(DocId, Look)> = looks.iter().map(|(d, l)| (*d, *l)).collect();
+        for (top, look) in tops {
             for (doc, size) in self.sizes_in(top) {
                 looks.insert(doc, Look { size, ..look });
             }
@@ -459,6 +469,7 @@ impl Shell {
             && let Some(e) = t.history.get_mut(t.pos).filter(|e| e.doc == doc)
             && !std::mem::replace(&mut e.seen, true)
             && let Location::Web(url) = &e.at.loc
+            && !t.apart
         {
             self.library.visit(&self.net, url, &d.title);
         }
@@ -623,6 +634,7 @@ impl Shell {
             return;
         };
         let is_active = self.is_in_active(id);
+        let is_attended = self.is_attended(id);
         let is_pointed = self.pointed == Some(id);
         let Some(d) = self.docs.get_mut(&id) else {
             // It has been closed.
@@ -709,16 +721,28 @@ impl Shell {
             FromPage::Sends { bytes, .. } => {
                 d.sends.more(bytes.as_slice());
             }
-            FromPage::Follow { href, into, .. } => {
-                if std::mem::take(&mut d.grants.go) && is_active {
-                    self.follow(id, into, href.as_str());
+            FromPage::Follow {
+                href, into, save, ..
+            } => {
+                if std::mem::take(&mut d.grants.go) && is_attended {
+                    self.follow(id, into, href.as_str(), save);
+                }
+            }
+            FromPage::Save {
+                name, kind, bytes, ..
+            } => {
+                let bytes = d.sends.whole(bytes.as_slice());
+                // What is in a frame puts nothing in the reader's folder.
+                let may = std::mem::take(&mut d.grants.save) && d.inside.is_none();
+                if may && is_active {
+                    self.save_made(id, name.as_str(), kind.as_str(), bytes);
                 }
             }
             FromPage::Submit {
                 action, send, into, ..
             } => {
                 let before = std::mem::take(&mut d.sends);
-                let alone = !(std::mem::take(&mut d.grants.go) && is_active);
+                let alone = !(std::mem::take(&mut d.grants.go) && is_attended);
                 self.submit(id, into, action.as_str(), (send, before), alone);
             }
             FromPage::Go {
@@ -727,7 +751,7 @@ impl Shell {
                 whom,
                 ..
             } => {
-                let alone = !(std::mem::take(&mut d.grants.go) && is_active);
+                let alone = !(std::mem::take(&mut d.grants.go) && is_attended);
                 self.go(id, whom, address.as_str(), replace, alone);
             }
             FromPage::Frame { frame, said, .. } => self.frame_said(id, frame, *said),
@@ -754,10 +778,13 @@ impl Shell {
                 mark,
                 ..
             } => {
-                let alone = !(replace || std::mem::take(&mut d.grants.go) && is_active);
+                let alone = !(replace || std::mem::take(&mut d.grants.go) && is_attended);
                 self.moved(id, address.as_str(), replace, mark, alone);
             }
             FromPage::Astir { astir, .. } => d.astir = astir,
+            FromPage::Told {
+                bytes, last, fine, ..
+            } => self.told(id, bytes.as_slice(), last, fine),
             FromPage::Keep { store, change, .. } => self.keep(id, store, change),
             FromPage::Broadcast { name, data, .. } => self.broadcast(id, &name, &data),
             FromPage::SetCookie { cookie, .. } => {
@@ -790,10 +817,34 @@ impl Shell {
         }
     }
 
-    fn follow(&mut self, page: DocId, into: Whom, href: &str) {
+    fn follow(&mut self, page: DocId, into: Whom, href: &str, save: Option<ShortText>) {
         if let Some(at) = self.link_target(page, href) {
-            self.send(into, Trip::from_page(at, page));
+            // For saving no other window is needed.
+            let into = if save.is_some() { Whom::Own } else { into };
+            let trip = Trip {
+                save: save.map(ShortText::into_string),
+                ..Trip::from_page(at, page)
+            };
+            self.send(into, trip);
             self.point(Cursor::Default);
+        }
+    }
+
+    /// Put a file that a page made in the downloads folder.
+    fn save_made(&mut self, page: DocId, name: &str, kind: &str, bytes: Option<Vec<u8>>) {
+        let tab = self.tab_of(page);
+        if !tab.is_some_and(|t| self.how(t).saves) {
+            return;
+        }
+        let Some(bytes) = bytes else {
+            self.words = Some(px_brand::ui::TOO_LARGE_TO_SAVE.to_string());
+            return;
+        };
+        let cancel = Cancel::default();
+        if let Some((id, what)) = self.loads.save(name, kind, bytes, &cancel) {
+            self.saves.begin(id, what, cancel);
+            self.tell_downloads();
+            self.chrome.show_downloads();
         }
     }
 

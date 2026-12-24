@@ -57,6 +57,11 @@ pub fn window(net: Net, start: &[Target]) -> (Shell, Local) {
     (s, pages)
 }
 
+/// Look once at what is new.
+pub fn poll(s: &mut Shell) {
+    s.poll(&mut Nothing);
+}
+
 /// Go on until everything of the page is here.
 pub fn settle(s: &mut Shell) {
     let since = Instant::now();

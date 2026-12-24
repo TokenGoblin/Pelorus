@@ -50,7 +50,7 @@ mod squircle {
         let number = 1300 + (std::process::id() % 400) + NEXT.fetch_add(1, Ordering::SeqCst) * 400;
         let child = Command::new("Xvfb")
             .arg(format!(":{number}"))
-            .args(["-screen", "0", "800x600x24", "-nolisten", "tcp"])
+            .args(["-screen", "0", "800x600x24", "-nolisten", "tcp", "-noreset"])
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .spawn()

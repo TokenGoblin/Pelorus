@@ -17,12 +17,12 @@
 11|50|Bindings
 12|80|Web security
 13|45|Navigation & storage
-14|30|Out-of-process iframes
+14|80|Out-of-process iframes
 15|40|Media
-16|30|Accessibility
+16|40|Accessibility
 17|60|Sandbox hardening
 18|60|Chrome
 19|15|Privacy
 20|15|Release engineering
-21|0|MCP
+21|80|MCP
 22|5|Extensions

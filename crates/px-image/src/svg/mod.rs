@@ -20,11 +20,12 @@
 //! `radialGradient` (units, transform, spread, `href` inheritance; the focal
 //! point is the centre); `clip-path` to a user-space `<clipPath>`;
 //! presentation attributes, `style=""` and a `<style>` element with simple
-//! selectors; `display` and `visibility`.
+//! selectors; `display` and `visibility`; `text` and `tspan`, with letters of whoever has
+//! fonts ([`text`]).
 //!
 //! # Not (yet)
 //!
-//! `text`, `image`, `mask`, `pattern`, `marker`, `filter`, `foreignObject`,
+//! `textPath`, `image`, `mask`, `pattern`, `marker`, `filter`, `foreignObject`,
 //! `clipPath` in bounding-box units, nested-`svg` overflow clipping, animation.
 //! Those are skipped, not approximated.
 //!
@@ -45,6 +46,7 @@ mod raster;
 mod render;
 mod stroke;
 mod style;
+mod text;
 mod values;
 mod xml;
 
@@ -61,6 +63,7 @@ pub mod vector {
 }
 
 pub use doc::{Builder, MAX_DEPTH, MAX_ELEMENTS};
+pub use text::{Lettering, Letters, MAX_LETTERS, Step, Written};
 
 use crate::limits::Budget;
 use crate::{DecodeError, Image, Limits};
@@ -193,7 +196,20 @@ impl Document {
         current_color: [u8; 4],
         limits: &Limits,
     ) -> Result<Image, DecodeError> {
-        self.render_in(width, height, self.intrinsic_q(), current_color, limits)
+        self.render_written(width, height, current_color, limits, None)
+    }
+
+    /// The same, with its words, when somebody has letters for them.
+    pub fn render_written(
+        &self,
+        width: u32,
+        height: u32,
+        current_color: [u8; 4],
+        limits: &Limits,
+        letters: Option<&dyn Letters>,
+    ) -> Result<Image, DecodeError> {
+        let own = self.intrinsic_q();
+        self.render_in((width, height), own, current_color, limits, letters)
     }
 
     /// The same for one that is a part of a page, which is shown at `zoom` percent. Without
@@ -206,26 +222,22 @@ impl Document {
         zoom: u32,
         current_color: [u8; 4],
         limits: &Limits,
+        letters: Option<&dyn Letters>,
     ) -> Result<Image, DecodeError> {
         let zoom = if zoom == 0 { 100 } else { zoom };
         let of = |v: u32| Q::int(i64::from(v)).scale(100, i64::from(zoom));
-        self.render_in(
-            width,
-            height,
-            (of(width), of(height)),
-            current_color,
-            limits,
-        )
+        let room = (of(width), of(height));
+        self.render_in((width, height), room, current_color, limits, letters)
     }
 
     /// The third is what it is drawn in when it has no `viewBox`.
     fn render_in(
         &self,
-        width: u32,
-        height: u32,
+        (width, height): (u32, u32),
         (iw, ih): (Q, Q),
         current_color: [u8; 4],
         limits: &Limits,
+        letters: Option<&dyn Letters>,
     ) -> Result<Image, DecodeError> {
         let budget = Budget::new(limits);
         budget.check_dims(u64::from(width), u64::from(height))?;
@@ -234,7 +246,7 @@ impl Document {
             .and_then(view_box)
             .unwrap_or((Q::ZERO, Q::ZERO, iw, ih));
         let (w, h) = (width as usize, height as usize);
-        let mut r = Renderer::new(&self.doc, &self.rules, budget, w, h);
+        let mut r = Renderer::new(&self.doc, &self.rules, budget, w, h, letters);
         let layer = r.render(view, current_color)?;
         Ok(Image {
             width,

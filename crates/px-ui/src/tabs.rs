@@ -27,6 +27,8 @@ pub struct Tab {
     /// Sanitised page title.
     pub title: String,
     pub loading: bool,
+    /// A program opened it, and it shares nothing with the others.
+    pub apart: bool,
 }
 
 impl Tab {
@@ -37,6 +39,7 @@ impl Tab {
             id,
             title: text::sanitize(title),
             loading,
+            apart: false,
         }
     }
 
@@ -338,6 +341,7 @@ mod tests {
             tab_count: s.tabs().len(),
             active: s.active_index(),
             isolated: true,
+            programs: false,
             scroll: 0,
             grips: false,
         })

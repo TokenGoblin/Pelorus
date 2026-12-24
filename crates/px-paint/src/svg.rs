@@ -43,6 +43,11 @@ fn is_svg(arena: &Arena, id: NodeId) -> bool {
         .is_some_and(|q| &*q.ns == SVG_NS && &*q.local == "svg")
 }
 
+/// Whether it matters what is written in an element of this name.
+fn shows_text(name: &str) -> bool {
+    matches!(name, "style" | "text" | "tspan" | "a")
+}
+
 /// The style of an element inside, and where it is drawn.
 type StyleOf<'a> = dyn Fn(NodeId, Place) -> Option<px_css::svg_style::Declarations> + 'a;
 
@@ -152,7 +157,7 @@ fn build(
                     stack.extend(kids.into_iter().rev().map(|kid| Step::Enter(kid, user)));
                 } else if let Some(t) = node.text()
                     && let Some(up) = node.parent().and_then(|p| arena.get(p))
-                    && up.element_name().is_some_and(|q| &*q.local == "style")
+                    && up.element_name().is_some_and(|q| shows_text(&q.local))
                 {
                     let _ = write!(key, "{t:?}");
                     b.text(t);

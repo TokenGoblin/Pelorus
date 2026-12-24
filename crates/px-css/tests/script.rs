@@ -117,6 +117,12 @@ fn declarations_are_read_changed_and_written_again() {
     assert!(!d.set("color", "red !important", false));
     assert!(!d.set("no-such", "1", false));
     assert!(d.set("--own", " a b ", false));
+    let mut wraps = Declarations::parse("");
+    assert!(wraps.set("text-wrap", "nowrap", true));
+    assert_eq!(wraps.get("text-wrap-mode"), ("nowrap".to_owned(), true));
+    assert!(wraps.set("scroll-margin", "1px 2px", false));
+    assert_eq!(wraps.get("scroll-margin-left").0, "2px");
+    assert!(!wraps.set("text-wrap", "sideways", false));
     assert_eq!(d.get("--own").0, "a b");
     d.remove("margin");
     assert_eq!(d.text(), "color: rgb(0, 0, 255) !important; --own: a b;");
@@ -171,9 +177,70 @@ fn media_queries_are_asked_of_the_window() {
         ("(min-width: 801px), (max-height: 599px)", false),
         ("(prefers-color-scheme: dark)", false),
         ("(nonsense", false),
+        ("(hover: hover) and (pointer: fine)", true),
+        ("(any-hover: none), (pointer: coarse)", false),
+        ("(hover)", true),
+        // Asked of everybody with the same answer, and nothing of the system.
+        ("(prefers-reduced-motion: no-preference)", true),
+        ("(prefers-reduced-motion: reduce)", false),
+        ("(prefers-reduced-motion)", false),
+        (
+            "not all and (prefers-reduced-motion:reduce) and (min-width: 1px)",
+            true,
+        ),
+        ("not (Prefers-Reduced-Motion: Reduce)", true),
+        (
+            "screen and (forced-colors: none) and (display-mode: browser)",
+            true,
+        ),
+        ("(display-mode: standalone)", false),
+        ("(update: fast) and (scripting: enabled)", true),
+        ("(color) and (min-color: 8) and (monochrome: 0)", true),
+        ("(prefers-contrast: more) or (forced-colors: active)", false),
+        ("(color-gamut: p3)", false),
+        // Not a value of it, so neither it nor its opposite.
+        ("(prefers-reduced-motion: maybe)", false),
+        ("not (prefers-reduced-motion: maybe)", false),
     ] {
         assert_eq!(engine.matches_media(query), expected, "{query}");
     }
+}
+
+#[test]
+fn what_a_sheet_asks_of_the_reader_has_an_answer() {
+    let dom = px_dom::parse(PAGE);
+    let mut engine = StyleEngine::new(800.0, 600.0, quirks_mode_of(&dom));
+    engine.add_author_stylesheet_with_imports(
+        "@import url(calm.css) (prefers-reduced-motion: reduce);\n\
+         @import 'lively.css' screen and (prefers-reduced-motion: no-preference); \
+         @media (hover: hover) { div { color: rgb(1, 2, 3) } } \
+         @media (hover:none) { div { color: red } } \
+         @media screen and (forced-colors:active) , (prefers-contrast: more) { div { top: 1px } } \
+         @media not (prefers-reduced-motion) { div { left: 2px } }",
+        "https://x.test/a.css",
+        "(update: fast)",
+        &|url| {
+            Some(match url {
+                "https://x.test/calm.css" => "div { right: 3px }".into(),
+                _ => "div { bottom: 4px }".into(),
+            })
+        },
+    );
+    engine.add_author_stylesheet_for_media("div { z-index: 5 }", "about:x", "(grid)");
+    let root = engine.style_root_for(&dom.arena);
+    engine.resolve(&dom.arena, &root).expect("a root element");
+    let of = |p: &str| engine.computed(&dom.arena, &root, id(&dom.arena, "a"), p);
+    assert_eq!(of("color"), "rgb(1, 2, 3)");
+    assert_eq!(
+        [
+            of("top"),
+            of("left"),
+            of("right"),
+            of("bottom"),
+            of("z-index")
+        ],
+        ["auto", "2px", "auto", "4px", "auto"]
+    );
 }
 
 #[test]

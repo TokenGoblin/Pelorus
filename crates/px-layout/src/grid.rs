@@ -21,7 +21,7 @@
 //!
 //! # Not implemented
 //!
-//! Subgrid (css-grid-2) and masonry are out of scope (ADR 031). Baseline
+//! Masonry is out of scope (ADR 031). `subgrid` is in [`sub`]. Baseline
 //! alignment falls back to `start` because baselines need fonts (Phase 9).
 //! Orthogonal writing modes and fragmentation are absent. Items whose inline size
 //! depends on their block size (aspect ratios) get no second column pass
@@ -38,6 +38,7 @@ mod num;
 mod place;
 mod props;
 mod size;
+pub(crate) mod sub;
 
 use app_units::Au;
 use px_dom::NodeId;
@@ -47,11 +48,13 @@ use crate::block::{Content, Edges, Intrinsic, computed_style, resolve_edges};
 use crate::relay::{Natural, Relay, Stated, Who};
 use num::{Fuel, narrow, wide};
 use place::ItemPlace;
+pub(crate) use props::asks_lines;
 use props::{
     Align, Aligned, Breadth, ContainerStyle, Content as Distribution, Explicit, ItemStyle,
     MAX_TRACKS, SizeKind, TrackSpec, resolve,
 };
 use size::{Avail, Limits, MaxFn, MinFn, Track};
+use sub::{ColumnShare, Lent, Lines, Room, RowShare};
 
 /// Whether `style` makes a grid container.
 #[must_use]
@@ -76,6 +79,10 @@ pub(crate) struct Inputs<'d, 's> {
     /// The container's text style: what its anonymous text items are measured
     /// with.
     pub text: crate::text::TextStyle,
+    /// What the grid around it lends it.
+    pub lines: Option<&'s Lines>,
+    /// Splits up what is in a grid inside.
+    pub inside: &'s dyn Fn(NodeId) -> Vec<Content>,
 }
 
 /// What `Enter` needs to lay a grid item out: the inline-axis facts, which depend
@@ -109,6 +116,10 @@ struct Measure {
 #[derive(Clone)]
 struct ItemData {
     style: ItemStyle,
+    /// Whether it is a grid that has these columns, and these rows.
+    asks: (bool, bool),
+    /// What is in it, where it has these columns.
+    shares: Vec<ColumnShare>,
     computed: Option<style::servo_arc::Arc<ComputedValues>>,
     slot: usize,
     /// Start track and span, per axis.
@@ -122,6 +133,11 @@ struct ItemData {
 
 #[derive(Clone)]
 struct Axis {
+    /// What its lines are called, and which of them is the first.
+    names: place::Names,
+    first: i32,
+    /// It is the one of the grid around.
+    lent: Option<Lent>,
     specs: Vec<TrackSpec>,
     collapsed: Vec<bool>,
 }
@@ -145,17 +161,21 @@ pub(crate) struct Container {
 }
 
 /// What `finish` needs to know about each laid-out item.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub(crate) struct Kid {
     pub slot: usize,
+    /// What is in it, for a grid that has the rows of this one.
+    pub shares: Option<std::rc::Rc<Vec<RowShare>>>,
     /// How tall it is by itself.
     pub natural: Natural,
 }
 
 /// Where a laid-out item goes: its border box from the container's.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub(crate) struct Placed {
     pub slot: usize,
+    /// The rows of a grid that has these.
+    pub rows: Option<Lent>,
     pub at: (Au, Au),
     pub block: Au,
     /// The height of its content box.
@@ -378,6 +398,7 @@ impl Container {
         raw: &mut dyn FnMut(NodeId) -> Intrinsic,
     ) -> Self {
         let mut this = Self::build(inp, children, raw);
+        this.ask_inside(inp, children, raw);
         this.size_columns(inp);
         this
     }
@@ -390,6 +411,7 @@ impl Container {
         raw: &mut dyn FnMut(NodeId) -> Intrinsic,
     ) -> (Au, Au) {
         let mut this = Self::build(inp, children, raw);
+        this.ask_inside(inp, children, raw);
         let mut out = [Au(0); 2];
         for (slot, avail) in out.iter_mut().zip([Avail::MinContent, Avail::MaxContent]) {
             let (tracks, gaps) = this.run_columns(None, avail);
@@ -413,16 +435,30 @@ impl Container {
         let basis_inline = inp.content_inline;
         let mut fuel = Fuel::new();
 
-        let col_gap = cs
-            .column_gap
-            .as_ref()
-            .and_then(|l| resolve(l, basis_inline))
-            .map_or(Au(0), floor0);
-        let row_gap = cs
-            .row_gap
-            .as_ref()
-            .and_then(|l| resolve(l, inp.definite_block))
-            .map_or(Au(0), floor0);
+        let (asks_cols, asks_rows) = asks_lines(inp.style);
+        let lines = |asks: bool, of: fn(&Lines) -> &Option<Lent>| {
+            let lent = inp.lines.filter(|_| asks)?;
+            of(lent).clone()
+        };
+        let lent_cols = lines(asks_cols, |l| &l.columns);
+        let lent_rows = lines(asks_rows, |l| &l.rows);
+        // One that has no grid around it has no lines of its own then.
+        let mut cs = cs;
+        if asks_cols && lent_cols.is_none() {
+            cs.columns = None;
+        }
+        if asks_rows && lent_rows.is_none() {
+            cs.rows = None;
+        }
+
+        let gutter = |own: &Option<_>, lent: &Option<Lent>, basis| {
+            let own = own
+                .as_ref()
+                .map(|l| resolve(l, basis).map_or(Au(0), floor0));
+            own.or(lent.as_ref().map(|l| l.gap)).unwrap_or(Au(0))
+        };
+        let col_gap = gutter(&cs.column_gap, &lent_cols, basis_inline);
+        let row_gap = gutter(&cs.row_gap, &lent_rows, inp.definite_block);
 
         // The explicit grid, with auto-repeat counts resolved against the space.
         let col_count = props::auto_repeat_of(&cs.columns).map_or(1, |rep| {
@@ -443,16 +479,29 @@ impl Container {
                 inp.definite_block,
             )
         });
-        let col_explicit = props::expand(&cs.columns, col_count);
-        let row_explicit = props::expand(&cs.rows, row_count);
-        let ecols = i32::try_from(col_explicit.tracks.len())
-            .unwrap_or(0)
-            .max(cs.area_columns);
-        let erows = i32::try_from(row_explicit.tracks.len())
-            .unwrap_or(0)
-            .max(cs.area_rows);
-        let col_names = cs.names(&col_explicit, false);
-        let row_names = cs.names(&row_explicit, true);
+        let axis = |lent: &Option<Lent>, count, rows: bool| {
+            let (list, areas) = if rows {
+                (&cs.rows, cs.area_rows)
+            } else {
+                (&cs.columns, cs.area_columns)
+            };
+            match lent {
+                None => {
+                    let explicit = props::expand(list, count);
+                    let n = i32::try_from(explicit.tracks.len()).unwrap_or(0).max(areas);
+                    let names = cs.names(&explicit, rows);
+                    (explicit, n, names)
+                }
+                Some(lent) => {
+                    let explicit = cs.lent(lent.count, rows);
+                    let names = cs.names(&explicit, rows);
+                    let names = sub::names_in(&lent.names, 1, lent.count, names);
+                    (explicit, lent.count, names)
+                }
+            }
+        };
+        let (col_explicit, ecols, col_names) = axis(&lent_cols, col_count, false);
+        let (row_explicit, erows, row_names) = axis(&lent_rows, row_count, true);
 
         // Items, in order-modified document order (section 6.? `order`).
         let mut items: Vec<ItemData> = Vec::new();
@@ -485,8 +534,14 @@ impl Container {
                     }
                 }
             };
+            let asks = match (&computed, content) {
+                (Some(c), Content::Block(_)) if is_grid_container(c) => asks_lines(c),
+                _ => (false, false),
+            };
             items.push(ItemData {
                 style: st,
+                asks,
+                shares: Vec::new(),
                 computed,
                 slot,
                 col: (0, 1),
@@ -510,6 +565,8 @@ impl Container {
                 let c =
                     place::resolve_axis(&i.style.columns.0, &i.style.columns.1, ecols, &col_names);
                 let r = place::resolve_axis(&i.style.rows.0, &i.style.rows.1, erows, &row_names);
+                let c = lent_cols.as_ref().map_or(c, |l| sub::within(c, l.count));
+                let r = lent_rows.as_ref().map_or(r, |l| sub::within(r, l.count));
                 if cs.column_flow {
                     ItemPlace { major: c, minor: r }
                 } else {
@@ -529,7 +586,9 @@ impl Container {
             (placement.minor_lines, placement.major_lines)
         };
         let clip = |lines: (i32, i32)| (lines.0, lines.1.min(lines.0.saturating_add(10_000)));
-        let (col_lines, row_lines) = (clip(col_lines), clip(row_lines));
+        let whole = |lent: &Option<Lent>, lines| lent.as_ref().map_or(lines, |l| (1, l.count + 1));
+        let col_lines = whole(&lent_cols, clip(col_lines));
+        let row_lines = whole(&lent_rows, clip(row_lines));
         let ncols = usize::try_from(col_lines.1 - col_lines.0).unwrap_or(0);
         let nrows = usize::try_from(row_lines.1 - row_lines.0).unwrap_or(0);
 
@@ -555,10 +614,16 @@ impl Container {
 
         // The implicit grid's tracks.
         let mut cols = Axis {
+            names: col_names,
+            first: col_lines.0,
+            lent: lent_cols,
             specs: axis_specs(&col_explicit, &cs.auto_columns, col_lines.0, col_lines.1),
             collapsed: vec![false; ncols],
         };
         let mut rows = Axis {
+            names: row_names,
+            first: row_lines.0,
+            lent: lent_rows,
             specs: axis_specs(&row_explicit, &cs.auto_rows, row_lines.0, row_lines.1),
             collapsed: vec![false; nrows],
         };
@@ -592,6 +657,110 @@ impl Container {
         }
     }
 
+    /// What a grid in here gets of an axis, but for where its tracks are.
+    fn lend(&self, it: &ItemData, rows: bool) -> Lent {
+        let (axis, at, gap) = if rows {
+            (&self.rows, it.row, self.row_gap)
+        } else {
+            (&self.cols, it.col, self.col_gap)
+        };
+        let count = i32::try_from(at.1).unwrap_or(1).max(1);
+        let first = axis.first + i32::try_from(at.0).unwrap_or(0);
+        Lent {
+            count,
+            names: sub::names_in(&axis.names, first, count, place::Names::new()),
+            gap,
+            tracks: None,
+        }
+    }
+
+    /// What the grids that are in here get before anything in here is laid out, by slot.
+    pub(crate) fn lines(&self) -> impl Iterator<Item = (usize, Lines)> + '_ {
+        let asking = self.items.iter().filter(|it| it.asks.0 || it.asks.1);
+        asking.map(|it| {
+            let columns = it.asks.0.then(|| {
+                let mut lent = self.lend(it, false);
+                let (_, width) = area(&self.col_pos, &self.col_size, it.col.0, it.col.1);
+                let room = room_of(it, false, width, self.col_gap);
+                let pos = self.col_pos.get(it.col.0..).unwrap_or_default();
+                let size = self.col_size.get(it.col.0..).unwrap_or_default();
+                lent.tracks = Some(room.tracks(pos, size));
+                lent
+            });
+            let rows = it.asks.1.then(|| self.lend(it, true));
+            (it.slot, Lines { columns, rows })
+        })
+    }
+
+    /// Ask the grids in here that have these columns what is in them.
+    fn ask_inside(
+        &mut self,
+        inp: &Inputs<'_, '_>,
+        children: &[Content],
+        raw: &mut dyn FnMut(NodeId) -> Intrinsic,
+    ) {
+        for i in 0..self.items.len() {
+            let Some(it) = self.items.get(i).filter(|it| it.asks.0) else {
+                continue;
+            };
+            let (Some(Content::Block(node)), Some(style)) = (children.get(it.slot), &it.computed)
+            else {
+                continue;
+            };
+            let lines = Lines {
+                columns: Some(self.lend(it, false)),
+                rows: it.asks.1.then(|| self.lend(it, true)),
+            };
+            let contents = (inp.inside)(*node);
+            let inner = Self::build(
+                &Inputs {
+                    dom: inp.dom,
+                    style,
+                    content_inline: None,
+                    inline_definite: false,
+                    definite_block: None,
+                    min_block: Au(0),
+                    max_block: None,
+                    text: crate::text::TextStyle::of(style),
+                    lines: Some(&lines),
+                    inside: inp.inside,
+                },
+                &contents,
+                raw,
+            );
+            let room = room_of(it, false, Au(0), self.col_gap);
+            let mut shares: Vec<ColumnShare> = inner
+                .items
+                .iter()
+                .map(|inside| {
+                    let mut measure = inside.measure;
+                    measure.margin += room.of(inside.col);
+                    ColumnShare {
+                        at: inside.col,
+                        measure,
+                        scrolls: inside.style.scrolls,
+                    }
+                })
+                .collect();
+            // Its edges are there with nothing in it too.
+            for at in 0..room.count {
+                if at == 0 || at + 1 == room.count {
+                    shares.push(ColumnShare {
+                        at: (at, 1),
+                        measure: Measure {
+                            margin: room.of((at, 1)),
+                            ..Measure::default()
+                        },
+                        scrolls: false,
+                    });
+                }
+            }
+            if let Some(it) = self.items.get_mut(i) {
+                it.shares = shares;
+            }
+        }
+    }
+
     /// Size the columns under `avail`; returns the tracks and their gutters.
     fn run_columns(&mut self, basis: Option<Au>, avail: Avail) -> (Vec<Track>, Vec<Au>) {
         let mut tracks: Vec<Track> = self.cols.specs.iter().map(|s| to_track(s, basis)).collect();
@@ -602,15 +771,26 @@ impl Container {
         }
         let gaps = gaps_for(&self.cols.collapsed, self.col_gap);
 
-        let sizing: Vec<size::Item> = self
-            .items
-            .iter()
+        let asked = self.items.iter().flat_map(|it| {
+            let whole = ColumnShare {
+                at: it.col,
+                measure: it.measure,
+                scrolls: it.style.scrolls,
+            };
+            let inside = it.shares.iter().map(|s| ColumnShare {
+                at: sub::inside(it.col, s.at),
+                ..*s
+            });
+            let whole = it.shares.is_empty().then_some(whole);
+            whole.into_iter().chain(inside)
+        });
+        let sizing: Vec<size::Item> = asked
             .map(|it| {
                 let m = &it.measure;
-                let spans = tracks.iter().skip(it.col.0).take(it.col.1);
+                let spans = tracks.iter().skip(it.at.0).take(it.at.1);
                 let auto_min_track = spans.clone().any(|t| matches!(t.min, MinFn::Auto));
                 let flex = spans.clone().any(|t| matches!(t.max, MaxFn::Flex(_)));
-                let automatic = !it.style.scrolls && auto_min_track && (it.col.1 == 1 || !flex);
+                let automatic = !it.scrolls && auto_min_track && (it.at.1 == 1 || !flex);
                 let mut minimum = if let Some(d) = m.definite {
                     d
                 } else if let Some(e) = m.explicit_min {
@@ -624,7 +804,7 @@ impl Container {
                 if m.definite.is_none() && m.explicit_min.is_none() && automatic {
                     let mut total = Au(0);
                     let mut all_fixed = true;
-                    for t in tracks.iter().skip(it.col.0).take(it.col.1) {
+                    for t in tracks.iter().skip(it.at.0).take(it.at.1) {
                         match t.max {
                             MaxFn::Fixed(a) => total += a,
                             _ => all_fixed = false,
@@ -632,15 +812,15 @@ impl Container {
                     }
                     if all_fixed {
                         let mut gap = Au(0);
-                        for g in gaps.iter().skip(it.col.0).take(it.col.1.saturating_sub(1)) {
+                        for g in gaps.iter().skip(it.at.0).take(it.at.1.saturating_sub(1)) {
                             gap += *g;
                         }
                         minimum = minimum.min(floor0(total + gap - m.margin));
                     }
                 }
                 size::Item {
-                    start: it.col.0,
-                    span: it.col.1,
+                    start: it.at.0,
+                    span: it.at.1,
                     min_content: floor0(m.min + m.margin),
                     max_content: floor0(m.max + m.margin),
                     minimum: floor0(minimum + m.margin),
@@ -670,22 +850,26 @@ impl Container {
     /// Section 11.1 step 1: column sizes, then each item's inline-axis geometry.
     fn size_columns(&mut self, inp: &Inputs<'_, '_>) {
         let content = inp.content_inline.unwrap_or(Au(0));
-        let (tracks, gaps) = self.run_columns(Some(content), Avail::Definite(content));
-        self.col_size = tracks.iter().map(|t| t.base).collect();
-        let mut total = Au(0);
-        for s in &self.col_size {
-            total += *s;
+        if let Some((pos, size)) = self.cols.lent.as_ref().and_then(|l| l.tracks.clone()) {
+            (self.col_pos, self.col_size) = (pos, size);
+        } else {
+            let (tracks, gaps) = self.run_columns(Some(content), Avail::Definite(content));
+            self.col_size = tracks.iter().map(|t| t.base).collect();
+            let mut total = Au(0);
+            for s in &self.col_size {
+                total += *s;
+            }
+            for g in &gaps {
+                total += *g;
+            }
+            self.col_pos = positions(
+                &self.col_size,
+                &gaps,
+                &self.cols.collapsed,
+                self.cs.justify_content,
+                content - total,
+            );
         }
-        for g in &gaps {
-            total += *g;
-        }
-        self.col_pos = positions(
-            &self.col_size,
-            &gaps,
-            &self.cols.collapsed,
-            self.cs.justify_content,
-            content - total,
-        );
 
         for it in &mut self.items {
             let (start, width) = area(&self.col_pos, &self.col_size, it.col.0, it.col.1);
@@ -719,10 +903,95 @@ impl Container {
                     _ => Who::Text(owner, slot),
                 };
                 let natural = relay.natural(who, width)?;
-                Some(Kid { slot, natural })
+                Some(Kid {
+                    slot,
+                    shares: relay.shares(who, width),
+                    natural,
+                })
             })
             .collect();
         kids.unwrap_or_default()
+    }
+
+    /// Which of `kids` is in each slot.
+    fn kid_of(&self, kids: &[Kid]) -> Vec<Option<usize>> {
+        let mut out: Vec<Option<usize>> = vec![None; self.slot_item.len()];
+        for (i, k) in kids.iter().enumerate() {
+            if let Some(entry) = out.get_mut(k.slot) {
+                *entry = Some(i);
+            }
+        }
+        out
+    }
+
+    /// What everything in here wants of the rows: the height it was laid out with.
+    fn wanted(&self, kids: &[Kid], kid_of: &[Option<usize>]) -> Vec<RowShare> {
+        let mut out = Vec::with_capacity(self.items.len());
+        for it in &self.items {
+            let kid = kid_of.get(it.slot).copied().flatten();
+            let kid = kid.and_then(|k| kids.get(k));
+            if let Some(inside) = kid.and_then(|k| k.shares.as_ref()) {
+                let room = room_of(it, true, self.width_of(it), self.row_gap);
+                let edge = |at| RowShare {
+                    at: (at, 1),
+                    outer: Au(0),
+                    margins: Au(0),
+                    explicit_min: None,
+                    definite: false,
+                    scrolls: false,
+                };
+                let edges = [edge(0), edge(room.count.saturating_sub(1))];
+                out.extend(inside.iter().chain(&edges).map(|s| {
+                    let more = room.of(s.at);
+                    RowShare {
+                        at: sub::inside(it.row, s.at),
+                        outer: floor0(s.outer + more),
+                        margins: s.margins + more,
+                        explicit_min: s.explicit_min.map(|m| floor0(m + more)),
+                        ..*s
+                    }
+                }));
+                continue;
+            }
+            let (natural, margins) = kid.map_or((Au(0), Au(0)), |k| {
+                let (above, below) = k.natural.margin;
+                (k.natural.height, above + below)
+            });
+            let bp = kid.map_or(Au(0), |k| k.natural.border_padding);
+            let adj = |v: Au| {
+                if it.style.border_box {
+                    floor0(v).max(bp)
+                } else {
+                    floor0(v) + bp
+                }
+            };
+            let said = |k: &SizeKind| match k {
+                SizeKind::Len(l) => resolve(l, None).map(adj),
+                _ => None,
+            };
+            let definite = said(&it.style.height);
+            out.push(RowShare {
+                at: it.row,
+                outer: floor0(definite.unwrap_or(natural) + margins),
+                margins,
+                explicit_min: said(&it.style.min_height).map(|e| floor0(e + margins)),
+                definite: definite.is_some(),
+                scrolls: it.style.scrolls,
+            });
+        }
+        out
+    }
+
+    /// What is in here wants this of the rows of the grid around, if those are the ones
+    /// that it has.
+    pub(crate) fn shares(&self, kids: &[Kid]) -> Option<Vec<RowShare>> {
+        self.rows.lent.as_ref()?;
+        Some(self.wanted(kids, &self.kid_of(kids)))
+    }
+
+    /// How wide the area of an item is.
+    fn width_of(&self, it: &ItemData) -> Au {
+        area(&self.col_pos, &self.col_size, it.col.0, it.col.1).1
     }
 
     /// Row sizing, alignment and positioning. Called from the container's `Exit`.
@@ -731,12 +1000,7 @@ impl Container {
     /// order-modified order.
     pub(crate) fn finish(&mut self, kids: &[Kid], origin: (Au, Au)) -> (Au, Vec<Placed>) {
         let (origin_inline, origin_block) = origin;
-        let mut kid_of: Vec<Option<usize>> = vec![None; self.slot_item.len()];
-        for (i, k) in kids.iter().enumerate() {
-            if let Some(entry) = kid_of.get_mut(k.slot) {
-                *entry = Some(i);
-            }
-        }
+        let kid_of = self.kid_of(kids);
 
         let basis = self.definite_block;
         let mut tracks: Vec<Track> = self.rows.specs.iter().map(|s| to_track(s, basis)).collect();
@@ -747,55 +1011,28 @@ impl Container {
         }
         let gaps = gaps_for(&self.rows.collapsed, self.row_gap);
 
-        // Block-axis contributions: the item's laid-out height.
         let sizing: Vec<size::Item> = self
-            .items
-            .iter()
+            .wanted(kids, &kid_of)
+            .into_iter()
             .map(|it| {
-                let kid = kid_of
-                    .get(it.slot)
-                    .copied()
-                    .flatten()
-                    .and_then(|k| kids.get(k));
-                let (natural, margins) = kid.map_or((Au(0), Au(0)), |k| {
-                    let (above, below) = k.natural.margin;
-                    (k.natural.height, above + below)
-                });
-                let bp = kid.map_or(Au(0), |k| k.natural.border_padding);
-                let adj = |v: Au| {
-                    if it.style.border_box {
-                        floor0(v).max(bp)
-                    } else {
-                        floor0(v) + bp
-                    }
-                };
-                let definite = match &it.style.height {
-                    SizeKind::Len(l) => resolve(l, None).map(adj),
-                    _ => None,
-                };
-                let outer = floor0(definite.unwrap_or(natural) + margins);
-                let spans = tracks.iter().skip(it.row.0).take(it.row.1);
+                let spans = tracks.iter().skip(it.at.0).take(it.at.1);
                 let auto_min_track = spans.clone().any(|t| matches!(t.min, MinFn::Auto));
                 let flex = spans.clone().any(|t| matches!(t.max, MaxFn::Flex(_)));
-                let automatic = !it.style.scrolls && auto_min_track && (it.row.1 == 1 || !flex);
-                let explicit_min = match &it.style.min_height {
-                    SizeKind::Len(l) => resolve(l, None).map(adj),
-                    _ => None,
-                };
-                let minimum = if definite.is_some() {
-                    outer
-                } else if let Some(e) = explicit_min {
-                    floor0(e + margins)
+                let automatic = !it.scrolls && auto_min_track && (it.at.1 == 1 || !flex);
+                let minimum = if it.definite {
+                    it.outer
+                } else if let Some(e) = it.explicit_min {
+                    e
                 } else if automatic {
-                    outer
+                    it.outer
                 } else {
-                    floor0(margins)
+                    floor0(it.margins)
                 };
                 size::Item {
-                    start: it.row.0,
-                    span: it.row.1,
-                    min_content: outer,
-                    max_content: outer,
+                    start: it.at.0,
+                    span: it.at.1,
+                    min_content: it.outer,
+                    max_content: it.outer,
                     minimum,
                 }
             })
@@ -850,12 +1087,14 @@ impl Container {
         // rows are sized (the percentage is cyclic) and resolves against the
         // resulting height afterwards (css-sizing-3 section 5.2.1): it moves the
         // rows, not the container's height.
+        let mut resolved_gap = self.row_gap;
         let (gaps, total) = match &self.cs.row_gap {
             Some(l) if self.definite_block.is_none() => {
                 let gap = resolve(l, Some(height)).map_or(Au(0), floor0);
                 if gap == self.row_gap {
                     (gaps, total)
                 } else {
+                    resolved_gap = gap;
                     let gaps = gaps_for(&self.rows.collapsed, gap);
                     let mut total = Au(0);
                     for s in &row_size {
@@ -876,6 +1115,9 @@ impl Container {
             self.cs.align_content,
             height - total,
         );
+        let lent = self.rows.lent.as_ref().and_then(|l| l.tracks.clone());
+        let (row_pos, row_size) = lent.unwrap_or((row_pos, row_size));
+        let gap = resolved_gap;
 
         let mut order = Vec::with_capacity(self.items.len());
         for it in &self.items {
@@ -902,13 +1144,16 @@ impl Container {
             let stretchable = matches!(it.style.align.value, Align::Normal | Align::Stretch)
                 && !auto_a
                 && !auto_b;
+            let whole = it.asks.1;
+            let stretchable = stretchable || whole;
             let mut block = match &it.style.height {
+                _ if whole => floor0(space - ma - mb),
                 SizeKind::Len(l) => resolve(l, Some(space)).map_or(natural, adj),
                 SizeKind::Auto if stretchable => floor0(space - ma - mb),
                 _ => natural,
             };
             let bound = |k: &SizeKind| match k {
-                SizeKind::Len(l) => resolve(l, Some(space)).map(adj),
+                SizeKind::Len(l) if !whole => resolve(l, Some(space)).map(adj),
                 _ => None,
             };
             if let Some(max) = bound(&it.style.max_height) {
@@ -921,13 +1166,23 @@ impl Container {
             let (offset, _, _) =
                 align_in_area(space, block, (ma, mb), (auto_a, auto_b), it.style.align);
             let (start, width) = area(&self.col_pos, &self.col_size, it.col.0, it.col.1);
+            let rows = whole.then(|| {
+                let mut lent = self.lend(it, true);
+                lent.gap = gap;
+                let pos = row_pos.get(it.row.0..).unwrap_or_default();
+                let size = row_size.get(it.row.0..).unwrap_or_default();
+                lent.tracks = Some(room_of(it, true, width, gap).tracks(pos, size));
+                lent
+            });
             order.push(Placed {
                 slot: kid.slot,
+                rows,
                 at: (origin_inline + it.x, origin_block + top + offset),
                 block,
                 stated: Stated {
                     height: block - bp,
                     definite: match &it.style.height {
+                        _ if whole => true,
                         SizeKind::Len(l) => resolve(l, Some(space)).is_some(),
                         SizeKind::Auto => stretchable,
                         _ => false,
@@ -942,6 +1197,38 @@ impl Container {
             });
         }
         (height, order)
+    }
+}
+
+/// What is between the lines here and what is in `it`, a grid that has them. Its area is
+/// `width` wide, and the gutter here is `gap`.
+fn room_of(it: &ItemData, rows: bool, width: Au, gap: Au) -> Room {
+    let Some(c) = &it.computed else {
+        return Room::default();
+    };
+    let e = resolve_edges(c, width);
+    let own = if rows {
+        c.clone_row_gap()
+    } else {
+        c.clone_column_gap()
+    };
+    // A share of a height that is not known yet is nothing.
+    let basis = (!rows).then_some(width);
+    let own = props::gap(own).map(|l| resolve(&l, basis).map_or(Au(0), floor0));
+    Room {
+        edges: if rows {
+            (
+                e.margin.block_start + e.border.block_start + e.padding.block_start,
+                e.margin.block_end + e.border.block_end + e.padding.block_end,
+            )
+        } else {
+            (
+                e.margin.inline_start + e.border.inline_start + e.padding.inline_start,
+                e.margin.inline_end + e.border.inline_end + e.padding.inline_end,
+            )
+        },
+        wider: own.map_or(Au(0), |own| own - gap),
+        count: if rows { it.row.1 } else { it.col.1 },
     }
 }
 
@@ -1058,9 +1345,11 @@ fn inline_geometry(it: &ItemData, area_start: Au, area_width: Au) -> (Au, ItemIn
         }
     };
     let fit = |a: Au| m.max.min(m.min.max(a));
+    let whole = it.asks.0;
     let stretchable =
         matches!(it.style.justify.value, Align::Normal | Align::Stretch) && !auto_s && !auto_e;
     let mut width = match &it.style.width {
+        _ if whole => avail,
         SizeKind::Len(l) => resolve(l, Some(area_width)).map_or_else(|| avail, adj),
         SizeKind::MinContent => m.min,
         SizeKind::MaxContent => m.max,
@@ -1080,7 +1369,7 @@ fn inline_geometry(it: &ItemData, area_start: Au, area_width: Au) -> (Au, ItemIn
         }
     };
     let bound = |k: &SizeKind| match k {
-        SizeKind::Len(l) => resolve(l, Some(area_width)).map(adj),
+        SizeKind::Len(l) if !whole => resolve(l, Some(area_width)).map(adj),
         _ => None,
     };
     if let Some(max) = bound(&it.style.max_width) {

@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<title>Cards that share the rows of the grid around them, and what goes with them</title>
+<style>
+body { margin: 10px; font: 14px/1.4 "Noto Sans"; color: #222 }
+h1 { margin: 0 0 10px; width: 330px; font-size: 22px; line-height: 1.2; text-align: center;
+  text-wrap: balance }
+.all { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px 10px; width: 380px }
+.card { display: grid; grid-row: span 3; grid-template-rows: subgrid;
+  border: 2px solid #ccd; border-radius: 8px; padding: 6px; margin-bottom: 8px }
+.card div { background: #cfe3f5 }
+.card p { margin: 0; background: #f5efcf }
+.card a { color: #036; text-decoration: underline 2px #c30; text-underline-offset: 4px }
+dl { display: grid; grid-template-columns: auto 1fr; gap: 2px 12px; width: 380px; margin: 0 }
+dl div { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid }
+dl div:nth-child(2n) { background: #eee; padding-left: 8px }
+dd { margin: 0 }
+</style>
+<h1>Everything that you need for a week on the road</h1>
+<div class="all">
+<div class="card"><div style="height: 40px"></div><p>Lamp</p><a>12</a></div>
+<div class="card"><div style="height: 60px"></div><p>A bag that is made for rain and for snow</p><a>140</a></div>
+<div class="card"><div style="height: 20px"></div><p>Two bottles</p><a>9</a></div>
+</div>
+<dl><div><dt>Weight</dt><dd>2 kg</dd></div><div><dt>Made of</dt><dd>steel</dd></div>
+<div><dt>Largest load</dt><dd>25 kg</dd></div></dl>

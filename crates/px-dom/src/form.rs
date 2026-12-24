@@ -846,6 +846,8 @@ struct Above {
     aside: bool,
     /// In a link or a button, which a click belongs to and not to a label outside it.
     taken: bool,
+    /// In something that is there to be looked at only (`inert`).
+    inert: bool,
     /// The nearest that can have the keyboard, itself included.
     near: Option<NodeId>,
 }
@@ -919,6 +921,8 @@ impl Forms {
             }
             let tab_index = attr(node, "tabindex").and_then(|t| t.trim().parse::<i32>().ok());
             let kind = kind_of(node);
+            here.inert |= attr(node, "inert").is_some();
+            let had = stops.len();
             match name {
                 "form" => {
                     here.form = Some(id);
@@ -1019,6 +1023,10 @@ impl Forms {
             {
                 here.near = Some(id);
                 stops.push((0, id));
+            }
+            if here.inert {
+                here.near = None;
+                stops.truncate(had);
             }
             if let Some(near) = here.near {
                 out.near.insert(id, near);

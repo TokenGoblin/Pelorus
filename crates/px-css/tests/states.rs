@@ -126,6 +126,7 @@ fn the_pointer_is_on_an_element_and_all_around_it() {
         over: Some(p.id("b")),
         pressed: Some(p.id("a")),
         focus: None,
+        ..Attention::default()
     };
     for (selector, want) in [
         (".x:hover", vec!["menu", "a", "b", "c"]),

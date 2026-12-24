@@ -165,6 +165,7 @@ impl Host {
                 v.posted(reply_to, of.as_str(), data.as_slice());
             }),
             ToPage::Stop { page } => on(page, &mut View::stop),
+            ToPage::Guest { page, ask } => on(page, &mut |v| v.guest(&ask)),
             ToPage::Show { page, look } => on(page, &mut |v| v.show(look)),
             ToPage::Place {
                 page,
