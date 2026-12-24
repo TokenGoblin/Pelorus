@@ -150,6 +150,8 @@ pub struct View {
     late: Vec<Late>,
     /// The window has been told that something is going on in it.
     astir: bool,
+    /// It has said that it wants to be heard before the reader leaves it.
+    holds: bool,
     /// What its scripts have been told of the pointer.
     pub(crate) acts: Acts,
     told: Told,
@@ -234,6 +236,7 @@ impl View {
             asleep: false,
             late: Vec::new(),
             astir: false,
+            holds: false,
             acts: Acts::default(),
             told: Told::default(),
             obeying: false,
@@ -434,6 +437,15 @@ impl View {
                 }
             }
         }
+    }
+
+    /// The reader is about to leave it.
+    pub(crate) fn leaves(&mut self) {
+        let stays = self.with_scripts(px_script::Host::stays);
+        self.out.push(FromPage::Stays {
+            page: self.id,
+            stays: stays == Some(true),
+        });
     }
 
     pub(crate) fn is_asleep(&self) -> bool {
@@ -1338,6 +1350,11 @@ impl View {
         }
         self.live.tell_cookies(self.id, &mut self.out);
         let astir = self.wakes().is_some();
+        let holds = self.scripts.as_ref().is_some_and(|s| s.host().holds());
+        if std::mem::replace(&mut self.holds, holds) != holds {
+            let page = self.id;
+            self.out.push(FromPage::Holds { page, holds });
+        }
         if std::mem::replace(&mut self.astir, astir) != astir {
             let page = self.id;
             self.out.push(FromPage::Astir { page, astir });

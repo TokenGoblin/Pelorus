@@ -2053,8 +2053,7 @@ ones that sites miss most first:
 - **There is no switch for scripts,** for one site or for all.
 - `setTimeout` with text does nothing.
 - While a page waits for the reader (`alert`, ADR 083) its other tabs of the same process wait
-  too, as the standard has it. A page that is left is not asked whether it minds
-  (`beforeunload`).
+  too, as the standard has it.
 - `MutationObserver` is not told of what the parser adds, and has no transient observers.
 - A cookie that another tab, or the answer to another request, sets is seen by a page's
   scripts only once something of the page's own is answered.

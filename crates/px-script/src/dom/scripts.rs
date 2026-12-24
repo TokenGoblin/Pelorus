@@ -347,6 +347,25 @@ impl Host {
         out
     }
 
+    /// Whether the page wants to be heard before the reader leaves it.
+    pub fn holds(&self) -> bool {
+        let at = |p: &Page| p.heard(key::<EventTarget>(Kind::Window.only()), "beforeunload");
+        self.page().is_some_and(|p| at(&p.borrow()))
+    }
+
+    /// The reader is about to leave the page. Whether it would have them asked first (HTML,
+    /// "steps to fire beforeunload").
+    pub fn stays(&mut self) -> bool {
+        !self.fire(
+            Target::Window,
+            &Fired {
+                interface: "BeforeUnloadEvent",
+                cancelable: true,
+                ..Fired::plain("beforeunload")
+            },
+        )
+    }
+
     /// Send a click. Returns the element that is to do what it does when clicked, unless
     /// the page stopped it or there is none.
     pub fn click(&mut self, at: NodeId, event: &Fired) -> Option<NodeId> {

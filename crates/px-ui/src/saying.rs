@@ -38,6 +38,8 @@ pub enum Wanted {
     Word,
     /// Some text, and what is there already.
     Text(String),
+    /// Whether they mean to leave it. These words are the window's, not the page's.
+    Leave,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

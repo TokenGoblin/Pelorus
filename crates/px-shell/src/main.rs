@@ -139,6 +139,7 @@ fn real_main(args: Args) -> Result<(), String> {
             shell.frame()
         },
         |w| shell.borrow_mut().poll(w),
+        |w| shell.borrow_mut().closing(w),
     );
     shell.borrow_mut().close();
     ended.map_err(|e| e.to_string())

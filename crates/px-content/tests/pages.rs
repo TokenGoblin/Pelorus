@@ -594,8 +594,17 @@ mod hostile {
         until(&mut s, &mut w, "it goes on", |s| says(s).is_none());
         s.open_tab(Location::welcome().into());
         key(&mut s, &mut w, Key::Tab, true);
+        // It has said without end that the reader is to stay, and answers nothing. They go
+        // all the same.
+        key(&mut s, &mut w, Key::Char('a'), false);
         key(&mut s, &mut w, Key::Char('w'), true);
-        assert_eq!(s.tab_ids().len(), 1);
+        assert_eq!(s.tab_ids().len(), 2);
+        std::thread::sleep(Duration::from_millis(600));
+        key(&mut s, &mut w, Key::Char('w'), true);
+        until(&mut s, &mut w, "it holds the reader", |s| {
+            s.tab_ids().len() == 1
+        });
+        assert!(says(&s).is_none());
         drop(pages);
     }
 

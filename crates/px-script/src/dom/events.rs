@@ -82,7 +82,7 @@ impl Event {
         };
     }
 
-    fn cancel(&mut self) {
+    pub(super) fn cancel(&mut self) {
         if self.cancelable && !self.passive {
             self.canceled = true;
         }

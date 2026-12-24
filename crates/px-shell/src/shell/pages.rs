@@ -52,6 +52,7 @@ pub(super) enum Errand {
     Paste,
     /// Whether text is typed, in a panel.
     Ime(bool),
+    Window(px_ui::input::WindowAction),
 }
 
 /// What the reader's last act in a page lets that page ask for, once.
@@ -172,6 +173,10 @@ pub(super) struct Doc {
     /// What it says to the reader, while it waits for them.
     pub(super) waiting: Option<Waiting>,
     pub(super) sayings: Sayings,
+    /// It wants to be heard before the reader leaves it, and they have done something in it
+    /// that it was not asked about since.
+    pub(super) holds: bool,
+    pub(super) touched: bool,
     /// The reader pasted, and the clipboard has been asked.
     pub awaits_paste: bool,
     /// The first pieces of what it sends next.
@@ -505,6 +510,9 @@ impl Shell {
     /// Show `doc` in a tab, putting aside what was there if the history can come back to
     /// it.
     pub(super) fn swap_doc(&mut self, tab: usize, doc: DocId) {
+        if let Some(t) = self.tabs.get(tab).filter(|t| t.doc != Some(doc)) {
+            self.forget_leaving(t.id);
+        }
         let Some(t) = self.tabs.get_mut(tab) else {
             return;
         };
@@ -821,6 +829,8 @@ impl Shell {
                 self.moved(id, address.as_str(), replace, mark, alone);
             }
             FromPage::Astir { astir, .. } => d.astir = astir,
+            FromPage::Holds { holds, .. } => d.holds = holds,
+            FromPage::Stays { stays, .. } => self.has_answered(id, stays),
             FromPage::Told {
                 bytes, last, fine, ..
             } => self.told(id, bytes.as_slice(), last, fine),
@@ -1006,6 +1016,7 @@ impl Shell {
                 Errand::Cursor(shape) => window.set_cursor(shape),
                 Errand::Copy(text) => window.clipboard_write(&text),
                 Errand::Ime(on) => window.set_ime_allowed(on),
+                Errand::Window(action) => window.window_action(action),
                 Errand::Paste => window.clipboard_request_read(),
             }
         }
@@ -1087,6 +1098,8 @@ impl Doc {
             grants: Grants::default(),
             waiting: None,
             sayings: Sayings::default(),
+            holds: false,
+            touched: false,
             awaits_paste: false,
             sends: Sends::default(),
         }

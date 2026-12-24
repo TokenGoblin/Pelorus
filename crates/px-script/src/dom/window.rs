@@ -1154,6 +1154,10 @@ impl host::BeforeUnloadEventHost for Page {
 
     fn set_return_value(&mut self, this: H<host::BeforeUnloadEvent>, value: String) -> R<()> {
         let e = self.event(this)?;
+        // How pages said that they mind before they could cancel it.
+        if !value.is_empty() {
+            e.cancel();
+        }
         e.members.retain(|m| m.0 != "returnValue");
         e.members
             .push(("returnValue", rt::ScriptValue::String(value)));

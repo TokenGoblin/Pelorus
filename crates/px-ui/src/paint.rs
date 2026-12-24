@@ -744,12 +744,16 @@ fn paint_saying(p: &mut Painter, chrome: &Chrome) {
         Wanted::Nothing => (ui::PAGE_SAYS, ui::OK, ""),
         Wanted::Word => (ui::PAGE_ASKS, ui::OK, ui::CANCEL),
         Wanted::Text(_) => (ui::PAGE_WANTS_TEXT, ui::OK, ui::CANCEL),
+        Wanted::Leave => (ui::LEAVE_PAGE, ui::LEAVE, ui::STAY),
     };
     p.text(head, size, l.head.x, l.head, rgb(c.muted, 255));
     let site = text::fit(p.shaper, &said.site, lay::TEXT_ADDRESS * k, l.site.w * k);
     p.text(&site, lay::TEXT_ADDRESS, l.site.x, l.site, rgb(c.blue, 255));
     if !l.quote.is_empty() {
-        p.squircle(l.quote, 9, rgb(c.surfaces.hairline, 130));
+        // In a box are the page's words only.
+        if said.wanted != Wanted::Leave {
+            p.squircle(l.quote, 9, rgb(c.surfaces.hairline, 130));
+        }
         for (at, line) in &l.lines {
             let line = text::fit(p.shaper, line, size * k, at.w * k);
             p.text(&line, size, at.x, *at, text);

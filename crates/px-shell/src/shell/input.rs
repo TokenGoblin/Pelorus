@@ -107,6 +107,16 @@ impl Shell {
 
     pub(super) fn tell_input(&mut self, doc: DocId, input: Input) {
         let page = doc.page();
+        let acts = !matches!(
+            input,
+            Input::KeyUp(..)
+                | Input::Pointer(Pointer::Move | Pointer::Up | Pointer::Leave, ..)
+                | Input::Wheel(..)
+                | Input::Elsewhere
+        );
+        if let Some(d) = self.docs.get_mut(&doc).filter(|_| acts) {
+            d.touched = true;
+        }
         self.pages.tell(ToPage::Input { page, input });
     }
 

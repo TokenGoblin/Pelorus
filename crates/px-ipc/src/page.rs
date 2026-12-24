@@ -842,6 +842,12 @@ pub enum ToPage {
         /// They are the last.
         last: bool,
     },
+    /// The reader is about to leave it for good, as it is. It says with
+    /// [`FromPage::Stays`] whether they are to be asked first.
+    Leaves {
+        /// The page.
+        page: PageId,
+    },
 }
 
 /// How much of an answer a script may see. The other side has taken the rest away.
@@ -1463,6 +1469,20 @@ pub enum FromPage {
     },
     /// The file of a face. The process waits for [`ToPage::FaceBytes`].
     ReadFace(FaceId),
+    /// It wants to be heard before the reader leaves it, or no more.
+    Holds {
+        /// The page.
+        page: PageId,
+        /// It does.
+        holds: bool,
+    },
+    /// The answer to [`ToPage::Leaves`].
+    Stays {
+        /// The page.
+        page: PageId,
+        /// The reader is to be asked first.
+        stays: bool,
+    },
 }
 
 impl FromPage {
@@ -1509,6 +1529,8 @@ impl FromPage {
             | Self::Shelf { page, .. }
             | Self::Shelve { page, .. }
             | Self::Asks { page, .. }
+            | Self::Holds { page, .. }
+            | Self::Stays { page, .. }
             | Self::Keep { page, .. }
             | Self::SetCookie { page, .. } => Some(*page),
             Self::Tock(_) | Self::FindFace { .. } | Self::ReadFace(_) => None,
@@ -1586,6 +1608,7 @@ impl ToPage {
             | Self::HadItsTurn { page, .. }
             | Self::Answers { page, .. }
             | Self::Sleep { page, .. }
+            | Self::Leaves { page }
             | Self::Input { page, .. }
             | Self::Guest { page, .. }
             | Self::Picked { page, .. }

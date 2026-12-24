@@ -19,9 +19,15 @@ use px_ui::input::{
     AppRequest, Button, CursorShape, Event, Key, KeyEvent, Modifiers, PointerEvent, PointerKind,
 };
 use px_ui::platform::{PlatformError, PlatformWindow};
+use px_ui::saying::Wanted;
 use px_ui::theme::Theme;
 
 struct Mock;
+
+thread_local! {
+    /// The window would close.
+    static CLOSED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
 
 impl PlatformWindow for Mock {
     fn config(&self) -> PlatformConfig {
@@ -38,7 +44,11 @@ impl PlatformWindow for Mock {
     fn set_ime_cursor_area(&mut self, _: Rect) {}
     fn clipboard_write(&mut self, _: &str) {}
     fn clipboard_request_read(&mut self) {}
-    fn window_action(&mut self, _: px_ui::input::WindowAction) {}
+    fn window_action(&mut self, action: px_ui::input::WindowAction) {
+        if action == px_ui::input::WindowAction::Close {
+            CLOSED.with(|c| c.set(true));
+        }
+    }
     fn request_redraw(&mut self) {}
 }
 
@@ -2430,6 +2440,99 @@ fn a_frame_comes_between_two_keys() {
     }
     w.settle();
     assert_eq!(w.title(), "a.b.c.");
+}
+
+/// A page that has something of the reader's to lose has them asked before they go, once they
+/// have done something in it, and they go when they say so (ADR 090).
+#[test]
+fn the_reader_is_asked_before_they_leave_what_they_wrote() {
+    let mut w = open(
+        &[
+            ("/", "", "<title>first</title>"),
+            (
+                "/form",
+                "",
+                "<!doctype html><title>form</title><style>body{margin:0}input{height:40px}</style>\
+                 <input id=i><script>let told = '', minds = true;\
+                 addEventListener('beforeunload', (e) => {\
+                   document.title = told += 'x'; alert('no'); location = '/trap';\
+                   if (minds) e.preventDefault() });\
+                 i.oninput = () => { if (i.value == 'go') location = '/' };\
+                 i.onkeyup = (e) => { if (e.key == 'q') onbeforeunload = null, minds = false }\
+                 </script>",
+            ),
+            (
+                "/old",
+                "",
+                "<title>old</title><input id=i autofocus><script>\
+                 onbeforeunload = () => 'Do not go!'</script>",
+            ),
+            ("/trap", "", "<title>trap</title>"),
+        ],
+        "/",
+    );
+    let asks = |w: &Window| w.s.chrome().saying().said().map(|s| s.wanted.clone());
+    let answer = |w: &mut Window, yes: bool| {
+        assert_eq!(asks(w), Some(Wanted::Leave));
+        std::thread::sleep(Duration::from_millis(520));
+        if yes {
+            w.key(Key::Tab);
+            w.key(Key::Enter);
+        } else {
+            w.key(Key::Escape);
+        }
+        assert_eq!(asks(w), None);
+    };
+    // Nothing was done in it.
+    w.go("/form");
+    w.turn(AppRequest::Back);
+    assert_eq!((asks(&w), w.title()), (None, "first".into()));
+    w.turn(AppRequest::Forward);
+    w.click(20, 20);
+    w.write("a");
+    for (what, title) in [
+        (AppRequest::Back, "x"),
+        (AppRequest::Reload, "xx"),
+        (AppRequest::Navigate("http://site.test/old".into()), "xxx"),
+        (AppRequest::CloseTab(w.s.tab_ids()[0]), "xxxx"),
+    ] {
+        w.turn(what);
+        answer(&mut w, false);
+        assert_eq!(w.title(), title);
+    }
+    // Going again is a yes, but not at the same moment.
+    w.turn(AppRequest::Back);
+    w.turn(AppRequest::Back);
+    assert_eq!(asks(&w), Some(Wanted::Leave));
+    std::thread::sleep(Duration::from_millis(520));
+    w.turn(AppRequest::Back);
+    assert_eq!((asks(&w), w.title()), (None, "first".into()));
+    // What a page does by itself asks too, and a page may not mind after all.
+    w.turn(AppRequest::Forward);
+    w.key(Key::Backspace);
+    w.write("go");
+    answer(&mut w, true);
+    assert_eq!(w.title(), "first");
+    w.turn(AppRequest::Back);
+    w.click(20, 20);
+    w.write("q");
+    w.turn(AppRequest::Reload);
+    assert_eq!((asks(&w), w.title()), (None, "form".into()));
+
+    // The older way, in a tab behind, when the window closes.
+    w.go("/old");
+    w.write("a");
+    w.turn(AppRequest::NewTab);
+    assert!(!w.s.closing(&mut Mock));
+    w.settle();
+    assert_eq!(w.title(), "old");
+    answer(&mut w, false);
+    assert!(!w.s.closing(&mut Mock));
+    w.settle();
+    assert!(!CLOSED.with(std::cell::Cell::get));
+    answer(&mut w, true);
+    assert!(CLOSED.with(std::cell::Cell::get));
+    assert!(w.s.closing(&mut Mock));
 }
 
 /// A menu that a script has show nothing shows nothing, until its options are others.

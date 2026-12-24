@@ -101,6 +101,9 @@ impl Shell {
     fn may_go(&self, page: DocId) -> Option<usize> {
         let tab = self.tab_of(page)?;
         let going = self.tabs.get(tab)?.loading.as_ref();
+        if self.is_leaving(tab) {
+            return None;
+        }
         going
             .is_none_or(|l| l.alone || l.doc == Some(page))
             .then_some(tab)
@@ -210,6 +213,9 @@ impl Shell {
             self.tab_of(page)
         };
         let Some(tab) = tab else { return };
+        if self.is_leaving(tab) {
+            return;
+        }
         let going = self.tabs.get(tab).and_then(|t| t.loading.as_ref());
         if going.is_some_and(|l| l.doc == Some(page) && matches!(l.goal, Goal::Return { .. })) {
             // Its place in the history is there already, and is what it goes on from.

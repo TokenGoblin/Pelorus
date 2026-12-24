@@ -242,7 +242,10 @@ fn act<R: std::io::Read, W: std::io::Write>(
         "asks" => {
             c.send(&FromPage::Ready { page })?;
             c.send(&FromPage::Whole { page, pictures: 0 })?;
+            c.send(&FromPage::Holds { page, holds: true })?;
             for number in 0..500 {
+                // Nobody asked.
+                c.send(&FromPage::Stays { page, stays: true })?;
                 c.send(&FromPage::Asks {
                     page,
                     number: number % 7,
