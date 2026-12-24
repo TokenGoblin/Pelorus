@@ -39,6 +39,18 @@ fn a_change_is_in_the_next_answer_of_either_kind() {
 }
 
 #[test]
+fn what_was_made_before_it_was_put_in_has_its_names() {
+    let out = said(
+        ".k { color: blue } #i { height: 7px }",
+        "<div id=d>x</div>",
+        "const e = document.createElement('p'); e.className = 'k'; e.id = 'i';\
+         e.style.opacity = '.5'; $('#d').title = 'a'; say(css($('#d'), 'opacity'));\
+         document.body.append(e); say(css(e, 'color'), css(e, 'opacity'), e.offsetHeight)",
+    );
+    assert_eq!(out, "1|rgb(0, 0, 255)|0.5|7");
+}
+
+#[test]
 fn a_length_is_as_it_is_written_or_as_it_came_out() {
     let out = said(
         "#o { width: 80px } #i { width: 50%; margin: 5px auto; padding-left: 10% }",

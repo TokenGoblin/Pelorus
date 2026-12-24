@@ -1250,6 +1250,16 @@ pub(crate) fn computed(style: &ComputedValues, name: &str) -> Option<String> {
         let c = text_fill(style).unwrap_or_else(|| style.get_inherited_text().clone_color());
         return Some(c.to_css_string());
     }
+    if p.name == RULE_WIDTH {
+        // One of no style is 0 wide.
+        let line = value(style, RULE_STYLE).unwrap_or_else(|| "none".to_owned());
+        let none = ["none", "hidden"]
+            .iter()
+            .any(|n| line.eq_ignore_ascii_case(n));
+        let wide = wide(style, RULE_WIDTH).unwrap_or(Au::from_px(3));
+        let wide = if none { Au(0) } else { wide };
+        return Some(format!("{}px", wide.to_f32_px()));
+    }
     Some(value(style, p.name).unwrap_or_else(|| p.initial.to_owned()))
 }
 

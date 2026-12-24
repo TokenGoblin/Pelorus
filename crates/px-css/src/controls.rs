@@ -346,10 +346,10 @@ pub struct Part {
 }
 
 /// How a page has a part of a slider drawn that is `room` wide; `None` where it leaves
-/// that to the browser.
-fn part(style: Option<&ComputedValues>, room: Au) -> Option<Part> {
+/// that to the browser, unless this is `bare`.
+fn part(style: Option<&ComputedValues>, room: Au, bare: bool) -> Option<Part> {
     use style::values::computed::Size;
-    let style = style.filter(|s| s.clone_appearance() == Appearance::None)?;
+    let style = style.filter(|s| bare || s.clone_appearance() == Appearance::None)?;
     let rgba = |c: &style::values::computed::Color| crate::paint::rgba(style.resolve_color(c));
     let edge = style.get_border();
     let border = if edge.border_top_style.none_or_hidden() {
@@ -453,7 +453,10 @@ pub fn control_style(dom: Dom<'_>, id: NodeId, room: Au) -> Option<ControlStyle>
         c
     });
     let GenericCaretColor(caret) = style.clone_caret_color();
-    let [thumb, track] = dom.root().slider(id).map(|s| part(s, room));
+    let native = style.clone_appearance() != Appearance::None;
+    // The track of a range that is not drawn by the browser is the page's to draw.
+    let [thumb, track] = dom.root().slider(id);
+    let (thumb, track) = (part(thumb, room, false), part(track, room, !native));
     Some(ControlStyle {
         color,
         placeholder,
@@ -464,7 +467,7 @@ pub fn control_style(dom: Dom<'_>, id: NodeId, room: Au) -> Option<ControlStyle>
             style::values::generics::color::GenericColorOrAuto::Auto => color,
         },
         accent: crate::lacking::accent(&style).map(crate::paint::rgba),
-        native: style.clone_appearance() != Appearance::None,
+        native,
         visible: style.clone_visibility() == Visibility::Visible,
         thumb,
         track,

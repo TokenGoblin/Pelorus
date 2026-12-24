@@ -221,6 +221,10 @@ fn first_baseline(tree: &FragmentTree, root: FragmentId) -> Option<Au> {
         };
         match f.kind {
             FragmentKind::Line => return Some(here + f.baseline),
+            // A flex container's, or that of a table in the cell.
+            FragmentKind::Block if id != root && f.baseline != Au(0) => {
+                return Some(here + f.baseline);
+            }
             FragmentKind::Block | FragmentKind::AnonymousBlock => {
                 for kid in tree.children(id).iter().rev() {
                     stack.push((*kid, here));
@@ -468,8 +472,23 @@ impl Table {
             fragment
         };
         tree.set_children(grid_box, &grid_kids);
+        // The line that a table in a line sits on is that of its first row: where the cells
+        // that go by it have theirs, or else where the contents of the lowest one end (CSS 2.1
+        // section 17.5.3). None is said as 0.
+        let line = self.rows.first().map(|row| {
+            let one = |c: &usize| self.cells[*c].rowspan == 1;
+            let by_it = |c: &usize| one(c) && self.cells[*c].valign == VAlign::Baseline;
+            let of = |c: &usize| {
+                let e = &self.cells[*c].edges;
+                (row.height - e.border.block_end - e.padding.block_end).max(Au(0))
+            };
+            let shared = row.cells.iter().filter(|c| by_it(c)).map(|c| baseline[*c]);
+            let least = || row.cells.iter().map(of).max().unwrap_or(row.height);
+            (row_y[0] + shared.max().unwrap_or_else(least)).max(crate::geom::au(1))
+        });
         if let Some(f) = tree.get_mut(grid_box) {
             f.size = LogicalSize::new(self.grid_inline, height);
+            f.baseline = line.unwrap_or(Au(0));
         }
 
         if !has_caption {
@@ -500,8 +519,10 @@ impl Table {
             }
         }
         tree.set_children(fragment, &kids);
+        let top = tree.get(grid_box).map_or(Au(0), |f| f.block_offset);
         if let Some(f) = tree.get_mut(fragment) {
             f.size = LogicalSize::new(self.wrapper_inline, y);
+            f.baseline = line.map_or(Au(0), |l| top + l);
         }
     }
 

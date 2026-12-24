@@ -222,6 +222,32 @@ fn layout_table_inline_table_sits_on_the_line() {
     assert_eq!(r[0].2, 30);
 }
 
+// CSS 2.1 section 17.5.3: the baseline of a table is that of its first row. 10 px text has
+// its own 8 px down.
+#[test]
+fn layout_table_in_a_line_sits_on_the_line_of_its_first_row() {
+    let top = |cells: &str, more: &str| {
+        let html = format!(
+            "<div>x<span style='display:inline-table'><span style='display:table-row'>{cells}</span>\
+             <span style='display:table-row'><span style='display:table-cell'>b</span></span>\
+             </span>{more}</div>"
+        );
+        let r = t(&html, "");
+        (r[1].1, r[1].3)
+    };
+    // The first line of the first row is the line around it.
+    assert_eq!(
+        top("<span style='display:table-cell'>a</span>", ""),
+        (0, 20)
+    );
+    // Where no cell goes by its text, the end of what is in the row.
+    let cell = "<span style='display:table-cell;vertical-align:bottom;height:30px'>\
+                <span style='display:block;height:0'>a</span></span>";
+    assert_eq!(top(cell, ""), (0, 40));
+    let tall = "<span style='display:inline-block;height:50px;width:1px'></span>";
+    assert_eq!(top(cell, tall), (20, 40));
+}
+
 // Margins `auto` on a table centre it, whatever its width: (800 - 120) / 2.
 #[test]
 fn layout_table_auto_margins_centre_it() {

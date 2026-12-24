@@ -481,3 +481,7 @@ source = "tests/render/pages/legends-and-sideways.html"
 [[page]]
 id = "pictures-as-content"
 source = "tests/render/pages/pictures-as-content.html"
+
+[[page]]
+id = "mixed-apart"
+source = "tests/render/pages/mixed-apart.html"

@@ -112,6 +112,8 @@ struct Slot {
 /// The interned identity attributes of one element.
 #[derive(Debug, Default)]
 struct Names {
+    /// What follows has been read, which it is only of what is in the document.
+    read: bool,
     id: Option<AtomIdent>,
     classes: Vec<AtomIdent>,
     /// The parsed `style` attribute.
@@ -293,12 +295,13 @@ impl StyleData {
                 continue;
             };
             slot.names.pres_hint = hint;
+            slot.names.read = true;
             if attrs.is_empty() {
                 continue;
             }
             let old = was.and_then(|(arena, table)| {
                 let same = arena.get(id)?.attrs()? == attrs;
-                table.slot(id).filter(|_| same)
+                table.slot(id).filter(|s| same && s.names.read)
             });
             if let Some(old) = old {
                 slot.names.id.clone_from(&old.names.id);

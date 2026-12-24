@@ -268,7 +268,7 @@ pub(crate) fn blend_px(px: &mut [u8], c: Color) {
             px[0] = mix(c.r, px[0], a);
             px[1] = mix(c.g, px[1], a);
             px[2] = mix(c.b, px[2], a);
-            px[3] = 255;
+            px[3] = mix(255, px[3], a);
         }
     }
 }
@@ -431,9 +431,20 @@ pub(crate) fn plot_layer(cv: &mut Canvas, clip: &Clip, x: i64, y: i64, mut px: [
     let i = (y as usize * cv.width as usize + x as usize) * 4;
     if let Some(under) = cv.pixels.get_mut(i..i + 4) {
         let through = 255 - u32::from(px[3]);
-        for (u, p) in under.iter_mut().zip(px).take(3) {
+        for (u, p) in under.iter_mut().zip(px) {
             let v = u32::from(p) + (u32::from(*u) * through + 127) / 255;
             *u = v.min(255) as u8;
+        }
+    }
+}
+
+/// Put a pixel in the place of the one at `(x, y)`, as far as the clip's rounded shapes go.
+pub(crate) fn plot_instead(cv: &mut Canvas, clip: &Clip, x: i64, y: i64, px: [u8; 4]) {
+    let f = clip.factor(x, y);
+    let i = (y as usize * cv.width as usize + x as usize) * 4;
+    if let Some(was) = cv.pixels.get_mut(i..i + 4) {
+        for (w, p) in was.iter_mut().zip(px) {
+            *w = mix(p, *w, f);
         }
     }
 }

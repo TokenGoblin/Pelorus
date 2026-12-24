@@ -141,7 +141,8 @@ fn the_properties_have_their_names() {
 fn computed_values_are_what_the_cascade_came_to() {
     let dom = px_dom::parse(
         "<!doctype html><div id=a style='margin: 1em; --k: 7'><i id=b style='color: red; \
-         display: none'><u id=c>x</u></i></div>",
+         display: none'><u id=c>x</u></i></div>\
+         <div id=d style='border-top: 2px solid blue; column-rule-style: solid'></div>",
     );
     let mut engine = StyleEngine::new(800.0, 600.0, quirks_mode_of(&dom));
     engine.add_user_agent_stylesheet("div { display: block }", "about:ua");
@@ -157,6 +158,17 @@ fn computed_values_are_what_the_cascade_came_to() {
         ("a", "no-such", ""),
         ("b", "color", "rgb(255, 0, 0)"),
         ("b", "display", "none"),
+        // A line that is not drawn is 0 wide, however it is asked for.
+        ("a", "border-left-width", "0px"),
+        ("a", "border-left", "0px none rgb(0, 0, 0)"),
+        ("a", "border", "0px none rgb(0, 0, 0)"),
+        ("a", "border-width", "0px"),
+        ("a", "border-inline-start", "0px none rgb(0, 0, 0)"),
+        ("a", "column-rule-width", "0px"),
+        ("d", "border-top", "2px solid rgb(0, 0, 255)"),
+        ("d", "border", ""),
+        ("d", "border-width", "2px 0px 0px"),
+        ("d", "column-rule-width", "3px"),
         // In one that is not displayed.
         ("c", "color", "rgb(0, 0, 255)"),
         ("c", "font-size", "20px"),

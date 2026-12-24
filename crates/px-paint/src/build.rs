@@ -177,6 +177,9 @@ struct Unit {
     backdrop: bool,
     /// Outlines of this unit's boxes (step 10).
     outlines: Vec<Op>,
+    /// Something in it is mixed with what it is on (`mix-blend-mode`), which goes no further
+    /// than this stacking context.
+    apart: bool,
     /// The group alpha when the unit is an `opacity` context.
     opacity: Option<u8>,
     /// The scrollers among this unit's blocks: their bars go over its inline
@@ -290,6 +293,7 @@ fn build_units(tree: &FragmentTree, facts: &Facts, root: FragmentId, top: &[Node
     let faded = |s: &PaintStyle| (s.opacity < 255).then_some(s.opacity);
     let mut contexts = vec![(0usize, root)];
     while let Some((real, ctx_root)) = contexts.pop() {
+        let first = contexts.len();
         // The flag marks an inline-block: a block-level fragment that is a child
         // of a line.
         let mut stack: Vec<(FragmentId, usize, bool)> = tree
@@ -432,6 +436,11 @@ fn build_units(tree: &FragmentTree, facts: &Facts, root: FragmentId, top: &[Node
                 stack.push((*kid, kids_unit, false));
             }
         }
+        // Behind the outermost one is the page's background.
+        let mixes = |(_, r): &(usize, FragmentId)| facts.style[r.index()].is_some_and(|s| s.blends);
+        if real != 0 && contexts[first..].iter().any(mixes) {
+            units[real].apart = true;
+        }
     }
     units
 }
@@ -514,11 +523,11 @@ fn emit(
                     scene.turn(turn, space, node, within);
                     jobs.push(Job::EndTurn(before));
                 }
-                let mut alpha = unit.opacity;
+                let (mut alpha, apart) = (unit.opacity, unit.apart);
                 let done = unit.root_box.and_then(|r| {
                     Some((
                         r,
-                        effects::of(tree, facts, r, alpha.unwrap_or(255), styles)?,
+                        effects::of(tree, facts, r, (alpha.unwrap_or(255), apart), styles)?,
                     ))
                 });
                 if let Some((root, done)) = done {

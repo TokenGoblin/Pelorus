@@ -190,6 +190,8 @@ pub struct PaintStyle {
     pub turned_away: bool,
     /// Something is done to it once it is drawn ([`crate::effects::effects`]).
     pub has_effects: bool,
+    /// One of them is that it is mixed with what is behind it (`mix-blend-mode`).
+    pub blends: bool,
     /// `text-shadow` is not `none`.
     pub has_text_shadows: bool,
     /// `background-clip: text`: the background is seen only where the text is.
@@ -666,6 +668,7 @@ pub fn paint_style_of(style: &ComputedValues) -> PaintStyle {
         || crate::effects::context(style);
     PaintStyle {
         has_effects: crate::effects::any(style),
+        blends: crate::effects::blends(style),
         background_inset: match clip {
             BackgroundClip::ContentBox => crate::image_style::padding_of(style),
             _ => [Au(0); 4],

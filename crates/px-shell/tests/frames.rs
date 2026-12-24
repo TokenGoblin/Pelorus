@@ -780,7 +780,7 @@ fn a_page_is_written_into_a_frame_and_runs_there() {
         "<iframe id=f style='width:200px;height:100px'></iframe><script>\
          var said = []; const w = f.contentWindow, d = w.document;\
          onmessage = e => { said.push(e.data, e.source === w, e.origin === origin); document.title = said };\
-         f.onload = () => said.push('load', w.late);\
+         f.onload = () => { said.push('load', w.late); document.title = said };\
          d.open(); d.write('<!doctype html><link rel=stylesheet href=/s.css><body><p id=p>x</p>\
            <scr' + 'ipt>var a = parent.said.push(\"in\"); parent.postMessage(p.id, \"*\")</scr' + 'ipt>\
            <scr' + 'ipt src=/late.js></scr' + 'ipt>'); d.close();\
@@ -804,10 +804,11 @@ fn a_page_is_written_into_a_frame_and_runs_there() {
     let mut asked = log.lock().unwrap().clone();
     asked.sort();
     assert_eq!(asked, ["a.test/", "a.test/late.js", "a.test/s.css"]);
-    assert_eq!(
-        r.shell.tab_titles(),
-        ["in,1,x,about:blank,p,true,true,load,late,1,true,true,true"]
-    );
+    // What the script says and that the frame has loaded may come in either order.
+    let title = r.shell.tab_titles().remove(0);
+    let rest = title.strip_prefix("in,1,x,about:blank,p,true,true,");
+    let orders = ["load,late,1,true,true,true", "1,true,true,true,load,late"];
+    assert!(rest.is_some_and(|r| orders.contains(&r)), "{title}");
 }
 
 #[test]

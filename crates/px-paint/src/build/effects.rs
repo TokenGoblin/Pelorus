@@ -19,15 +19,17 @@ pub(super) struct Done {
     pub(super) shape: RoundedRect,
 }
 
-/// What is done to `f`, which is as solid as `alpha`.
+/// What is done to `f`, which is as solid as `alpha`. With `apart` it is drawn by itself in any
+/// case.
 pub(super) fn of(
     tree: &FragmentTree,
     facts: &Facts,
     f: FragmentId,
-    alpha: u8,
+    (alpha, apart): (u8, bool),
     styles: &Styles<'_, '_>,
 ) -> Option<Done> {
-    let style = facts.style.get(f.index())?.filter(|s| s.has_effects)?;
+    let style = facts.style.get(f.index())?;
+    let style = style.filter(|s| s.has_effects || apart)?;
     let fragment = tree.get(f)?;
     let node = fragment.node?;
     if fragment.kind != FragmentKind::Block {
@@ -76,11 +78,12 @@ pub(super) fn of(
     effect.blend = own.blend;
     effect.filters = own.filters;
     done.behind = own.behind;
-    if effect
-        != (Effect {
-            alpha,
-            ..Effect::default()
-        })
+    if apart
+        || effect
+            != (Effect {
+                alpha,
+                ..Effect::default()
+            })
     {
         done.effect = Some((effect, at));
     }

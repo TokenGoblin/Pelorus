@@ -11,7 +11,9 @@ use px_layout::geom::Au;
 
 use crate::display_list::{DisplayList, RoundedRect};
 use crate::frame::Layer;
-use crate::raster::{Canvas, Clip, Drawing, PxRect, RasterError, extent, plot_layer, snap_rect};
+use crate::raster::{
+    Canvas, Clip, Drawing, PxRect, RasterError, extent, plot_instead, plot_layer, snap_rect,
+};
 use crate::shadow;
 
 pub use px_css::effects::{Blend, Composite, Filter, Shadow};
@@ -219,7 +221,13 @@ pub(crate) fn draw(
                 Blend::Normal => px,
                 mode => {
                     let under = cv.pixel(x as u32, y as u32).unwrap_or_default();
-                    blended(mode, px, [under[0], under[1], under[2]])
+                    if mode == Blend::PlusLighter {
+                        // Not mixed with it but added to it (compositing-2, section 7.7).
+                        let sum = std::array::from_fn(|i| px[i].saturating_add(under[i]));
+                        plot_instead(cv, clip, x, y, sum);
+                        continue;
+                    }
+                    mixed(mode, px, under)
                 }
             };
             plot_layer(cv, clip, x, y, px);
@@ -249,7 +257,7 @@ pub(crate) fn behind(cv: &mut Canvas, clip: &Clip, shape: &RoundedRect, filters:
         for x in area.x0..area.x1 {
             let (x, y) = (x.clamp(0, most.0), y.clamp(0, most.1));
             let p = cv.pixel(x as u32, y as u32).unwrap_or([255; 4]);
-            pixels.extend_from_slice(&[p[0], p[1], p[2], 255]);
+            pixels.extend_from_slice(&p);
         }
     }
     let mut layer = Layer {
@@ -257,11 +265,16 @@ pub(crate) fn behind(cv: &mut Canvas, clip: &Clip, shape: &RoundedRect, filters:
         height,
         pixels,
     };
+    let solid = pixels_are_solid(&layer);
     apply(&mut layer, filters);
     let clip = clip.within(shape);
     for y in shown.y0..shown.y1 {
         for x in shown.x0..shown.x1 {
             let mut px = layer.at(x - area.x0, y - area.y0);
+            if !solid {
+                plot_instead(cv, &clip, x, y, px);
+                continue;
+            }
             // What is made to show through shows what was there.
             if px[3] > 0 && px[3] < 255 && !filters.iter().any(|f| matches!(f, Filter::Fade(_))) {
                 let a = u32::from(px[3]);
@@ -270,6 +283,11 @@ pub(crate) fn behind(cv: &mut Canvas, clip: &Clip, shape: &RoundedRect, filters:
             plot_layer(cv, &clip, x, y, px);
         }
     }
+}
+
+fn pixels_are_solid(layer: &Layer) -> bool {
+    let pixels = layer.pixels.as_chunks::<4>().0;
+    pixels.iter().all(|p| p[3] == 255)
 }
 
 fn times(solid: &mut [u32], by: &[u8]) {
@@ -441,9 +459,31 @@ fn covered(corners: &[(Au, Au)], even_odd: bool, width: u32, height: u32) -> Vec
     out
 }
 
+/// What a pixel of a picture comes to with what is under it, as far as there is something
+/// (compositing-1, section 10). The colours of both are times how solid they are.
+pub(crate) fn mixed(mode: Blend, px: [u8; 4], under: [u8; 4]) -> [u8; 4] {
+    let there = u32::from(under[3]);
+    if there == 0 || px[3] == 0 {
+        return px;
+    }
+    let div255 = |v: u32| (v + 127) / 255;
+    let of = |c: u8| ((u32::from(c) * 255 + there / 2) / there).min(255) as u8;
+    let with = blended(mode, px, [of(under[0]), of(under[1]), of(under[2])]);
+    let one = |p: u8, m: u8| {
+        let (p, m) = (u32::from(p) * (255 - there), u32::from(m) * there);
+        (div255(p) + div255(m)).min(255) as u8
+    };
+    [
+        one(px[0], with[0]),
+        one(px[1], with[1]),
+        one(px[2], with[2]),
+        px[3],
+    ]
+}
+
 /// What a pixel of a picture comes to with what is under it, which is solid: a pixel that is
 /// put over it as any (compositing-1, section 10).
-pub(crate) fn blended(mode: Blend, px: [u8; 4], under: [u8; 3]) -> [u8; 4] {
+fn blended(mode: Blend, px: [u8; 4], under: [u8; 3]) -> [u8; 4] {
     let a = i32::from(px[3]);
     let own = [px[0], px[1], px[2]].map(|v| ((i32::from(v) * 255 + a / 2) / a.max(1)).min(255));
     let back = under.map(i32::from);

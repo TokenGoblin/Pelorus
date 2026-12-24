@@ -9,8 +9,13 @@ input { display: block; margin: 20px; width: 300px; font: 16px/20px "Noto Sans" 
 .knob::-webkit-slider-runnable-track { -webkit-appearance: none; width: 100%; height: 8px; background: #3071a9; border-radius: 4px; border: 1px solid #010101 }
 .knob::-webkit-slider-thumb { -webkit-appearance: none; border: 1px solid #000; height: 36px; width: 16px; border-radius: 3px; background: #fff; margin-top: -14px }
 .bare { appearance: none; background: #eef }
+.kit { appearance: none; background: transparent; height: 24px }
+.kit::-webkit-slider-runnable-track { height: 8px; background: #e9ecef; border-radius: 16px }
+.kit::-webkit-slider-thumb { appearance: none; width: 16px; height: 16px; margin-top: -4px; border-radius: 16px; background: #0d6efd }
 </style>
 <input type="range" class="line" value="70">
 <input type="range" class="knob" value="30">
 <input type="range">
 <input type="range" class="bare" value="100">
+<!-- The track of one that the browser does not draw needs no word of its own. -->
+<input type="range" class="kit" value="50">

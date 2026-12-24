@@ -339,7 +339,7 @@ fn the_older_way_tells_of_every_step() {
     p.host.answered(a.id, Some(answer("{\"a\":1}")));
     assert_eq!(
         p.says(),
-        "readystatechange2 readystatechange3 progress4 readystatechange4 load4 loadend4"
+        "readystatechange2 readystatechange3 progress3 readystatechange4 load4 loadend4"
     );
     p.run(
         "log(x.status + x.statusText + x.responseURL); log(x.responseText);
@@ -413,6 +413,21 @@ fn the_older_way_fails_stops_and_runs_out_of_time() {
     assert_eq!(p.says(), "readystatechange4 timeout4 loadend4");
     p.host.answered(id, Some(answer("late")));
     assert_eq!(p.says(), "");
+
+    // Stopped as it comes in, by one who only wanted to know what kind it is.
+    p.run(setup);
+    p.run(
+        "x.onprogress = () => { log('progress' + x.readyState + x.status); x.abort() };\
+         x.onload = x.upload.onloadstart = x.upload.onabort = null",
+    );
+    let id = p.one().id;
+    p.host.answered(id, Some(answer("some")));
+    assert_eq!(
+        p.says(),
+        "readystatechange2 readystatechange3 progress3200 readystatechange4 abort4 loadend4"
+    );
+    p.run("log(x.readyState)");
+    assert_eq!(p.says(), "0");
 
     // One that would have everything wait gets nothing.
     p.run(
