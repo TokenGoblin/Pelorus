@@ -21,7 +21,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use px_ipc::mcp::{Act, ActId, FromMcp, GuestId, Outcome, Piece, ToMcp};
 use px_ipc::{Channel, IpcError};
@@ -37,6 +37,9 @@ const MOST: usize = 8;
 const READ: usize = 64 << 10;
 /// How often whoever waits for programs looks whether it is still to.
 const LOOK: Duration = Duration::from_millis(200);
+
+/// How long those that talk with guests are waited for when it is over.
+const GOES: Duration = Duration::from_secs(1);
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
@@ -96,6 +99,8 @@ struct All {
     here: Mutex<Here>,
     news: Mutex<Sender<News>>,
     over: AtomicBool,
+    /// The threads that hold an end of a guest.
+    talks: Mutex<Vec<JoinHandle<()>>>,
 }
 
 #[derive(Default)]
@@ -161,6 +166,7 @@ impl Guests {
             here: Mutex::default(),
             news: Mutex::new(out),
             over: AtomicBool::new(false),
+            talks: Mutex::default(),
         });
         let mut guests = Guests {
             all: Arc::clone(&all),
@@ -245,6 +251,13 @@ impl Drop for Guests {
         // Afterwards there is nothing to connect to.
         if let Some(door) = self.door.take() {
             let _ = door.join();
+        }
+        // On Windows the name is taken for as long as one end of it is open anywhere, and who
+        // switches this off and on again would be told that another window has it. All of them
+        // were hung up on, so this is short.
+        let began = Instant::now();
+        while lock(&self.all.talks).iter().any(|t| !t.is_finished()) && began.elapsed() < GOES {
+            std::thread::sleep(Duration::from_millis(1));
         }
     }
 }
@@ -352,6 +365,9 @@ impl All {
         if reading.is_none() || writing.is_none() {
             self.leaves(guest);
         }
+        let mut talks = lock(&self.talks);
+        talks.retain(|t| !t.is_finished());
+        talks.extend(reading.into_iter().chain(writing));
         Ok(())
     }
 
@@ -503,6 +519,19 @@ mod tests {
         assert_eq!(a.read(&mut [0; 4]).unwrap_or(0), 0);
         assert!(px_sandbox::local::connect(&name).is_err());
         drop(them);
+    }
+
+    #[test]
+    fn mcp_guests_the_name_is_free_as_soon_as_it_is_over() {
+        for _ in 0..3 {
+            let Some((g, _them, name)) = stand_in("again") else {
+                return;
+            };
+            let a = px_sandbox::local::connect(&name).expect("connect");
+            assert_eq!(next(&g), News::Came(GuestId(0)));
+            drop(g);
+            drop(a);
+        }
     }
 
     #[test]
