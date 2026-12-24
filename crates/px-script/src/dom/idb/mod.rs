@@ -773,7 +773,7 @@ fn put_in(
         }
     }
     let record = Record {
-        value: parcel::wrap_up(ctx, page, &value, &[])?.into(),
+        value: parcel::wrap_up(ctx, page, &value, &[], px_websec::parcel::MOST_BYTES)?.into(),
         by: keys_for(ctx, &value, &store)?,
     };
     let put = Put {

@@ -278,6 +278,13 @@ impl Font {
             .filter(|&g| g < self.num_glyphs)
     }
 
+    /// The glyph of each character that the font maps, up to the last plane with letters.
+    pub fn characters(&self) -> Vec<(u32, char)> {
+        let all = ('\u{20}'..='\u{3FFFF}').filter(|c| !c.is_control());
+        all.filter_map(|c| Some((self.glyph_index(c)?.into(), c)))
+            .collect()
+    }
+
     /// The horizontal advance of `glyph` in font units, or `None` for a glyph id
     /// outside the font. Glyphs past `numberOfHMetrics` share the last advance.
     pub fn advance(&self, glyph: u16) -> Option<u16> {

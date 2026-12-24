@@ -42,6 +42,13 @@ impl Shadows {
     }
 }
 
+impl Arena {
+    /// Every shadow root, with its host.
+    pub(crate) fn shadow_roots(&self) -> impl Iterator<Item = (NodeId, NodeId)> {
+        self.shadows.hosts.iter().map(|(root, host)| (*root, *host))
+    }
+}
+
 /// How a node was linked in the document.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Links {

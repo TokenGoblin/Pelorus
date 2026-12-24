@@ -24,6 +24,16 @@ pub(crate) struct Answer {
     version: u64,
 }
 
+impl Answer {
+    pub fn named(&self, say: &mut dyn FnMut(px_dom::NodeId)) {
+        if let Value::Nodes(all) = &self.value {
+            all.iter().for_each(|f| match f {
+                Found::Node(n) | Found::Attribute(n, _) => say(*n),
+            });
+        }
+    }
+}
+
 fn refused<T>(why: Refused) -> R<T> {
     match why {
         Refused::Syntax => dom("SyntaxError", "this is no XPath expression"),

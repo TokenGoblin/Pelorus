@@ -18,6 +18,7 @@ use std::sync::Arc;
 use px_css::controls::Attention;
 use px_css::engine::{QuirksMode, StyleEngine};
 use px_css::font_face::FontFaceDecl;
+use px_css::media::On;
 use px_css::shadow::{Shadows, Sheet};
 use px_css::view::StyleRoot;
 use px_dom::form::Forms;
@@ -218,6 +219,8 @@ pub struct Use<'a> {
     pub played: &'a [px_css::scripted::Scripted],
     /// What its canvases show.
     pub boards: &'a [(px_dom::NodeId, Arc<px_paint::ImageData>)],
+    /// It is put on paper, and nobody sees it.
+    pub paper: bool,
 }
 
 pub(crate) fn attr<'a>(node: &'a px_dom::Node, local: &str) -> Option<&'a str> {
@@ -246,6 +249,8 @@ pub struct Resources {
     /// Decoded pictures by key (see [`Resources::key`]): what the image loader
     /// fetched and `px-image` decoded. A picture that failed is simply absent.
     pub images: HashMap<String, Arc<px_paint::ImageData>>,
+    /// The keys of those that were made small since nobody was near them.
+    pub small: HashSet<String>,
     /// The keys of those that will not come.
     pub lost_pictures: HashSet<String>,
     /// The keys of those that the page's scripts may read.
@@ -501,12 +506,13 @@ impl Engine {
         doc: &Document,
         res: &Resources,
         (width, height, zoom): (u32, u32, u32),
+        on: On,
         kept: &mut Option<Kept>,
         had: Option<Engine>,
     ) -> Engine {
         let arena = &*doc.arena.borrow();
         let mut h = DefaultHasher::new();
-        (width, height, zoom, doc.scripting).hash(&mut h);
+        (width, height, zoom, doc.scripting, on == On::Paper).hash(&mut h);
         core::mem::discriminant(&doc.quirks).hash(&mut h);
         number_of_sheets(res, arena, &mut h);
         doc.sheets.version.hash(&mut h);
@@ -529,11 +535,13 @@ impl Engine {
         };
         // A page shown larger is a page in a smaller window whose every length is longer.
         let media = |px: u32| px as f32 * 100.0 / zoom as f32;
-        let mut style = StyleEngine::new(media(width), media(height), doc.quirks);
+        let mut style = StyleEngine::new_on(on, media(width), media(height), doc.quirks);
         style.motion = motion;
         add_ua_sheets(&mut style, doc.scripting);
         if zoom != 100 {
-            let sheet = format!(":root {{ zoom: {zoom}% }}");
+            // A drawing is made larger as a whole.
+            let back = 10_000.0 / zoom as f32;
+            let sheet = format!(":root {{ zoom: {zoom}% }} svg:not(svg *) > * {{ zoom: {back}% }}");
             style.add_user_agent_stylesheet(&sheet, "about:zoom");
         }
         let all = doc.sheets.all(res, arena, arena.document());
@@ -792,7 +800,8 @@ fn layout_inner(
         ..
     } = copy;
     let (mut kept, had) = had.map_or((None, None), |(k, e)| (k, Some(e)));
-    let mut engine = Engine::of(doc, page, (width, height, zoom), &mut kept, had);
+    let on = if used.paper { On::Paper } else { On::Screen };
+    let mut engine = Engine::of(doc, page, (width, height, zoom), on, &mut kept, had);
     if let Some(now) = used.now {
         engine.style.motion.set_now(now);
     }
@@ -925,7 +934,7 @@ pub(crate) fn is_picture(node: &px_dom::Node) -> bool {
 }
 
 /// An element that shows a picture: also a video, whose poster it is.
-fn shows_picture(node: &px_dom::Node) -> bool {
+pub(crate) fn shows_picture(node: &px_dom::Node) -> bool {
     is_picture(node) || node.is_html("video")
 }
 
@@ -1039,8 +1048,11 @@ fn image_tables(
         }
         let found = keys
             .iter()
-            .find_map(|k| Some((res.images.get(k)?, res.vectors.get(k))));
-        if let Some((img, doc)) = found {
+            .find_map(|k| Some((res.images.get(k)?, res.vectors.get(k), k)));
+        if let Some((img, doc, key)) = found {
+            if res.small.contains(key) {
+                lazy.push((id, key.clone()));
+            }
             sizes.insert(id, img.natural);
             set.elements.insert(id, img.clone());
             if let Some(doc) = doc {
@@ -1096,7 +1108,7 @@ pub fn image_plan(source: &str, res: &Resources) -> Vec<String> {
 /// it, in document order.
 pub(crate) fn plan_of(doc: &Document, res: &Resources) -> (Vec<String>, Vec<FontFaceDecl>) {
     let size = (crate::images::PLAN.0, crate::images::PLAN.1, 100);
-    let mut engine = Engine::of(doc, res, size, &mut None, None);
+    let mut engine = Engine::of(doc, res, size, On::Screen, &mut None, None);
     let mut arena = doc.arena.borrow().clone();
     let shadows = engine.shadows(doc, res, arena.flatten());
     let (arena, engine) = (&arena, engine.style);
@@ -1523,6 +1535,31 @@ impl Laid {
     /// The element around a node.
     fn parent(&self, node: px_dom::NodeId) -> Option<px_dom::NodeId> {
         self.kept.arena.get(node)?.parent()
+    }
+
+    /// Show a picture with fewer pixels, which comes again in full when it is nearly in sight.
+    pub(crate) fn show_small(
+        &mut self,
+        node: px_dom::NodeId,
+        key: &str,
+        now: &Arc<px_paint::ImageData>,
+    ) {
+        if let Some(had) = self.images.elements.get_mut(&node) {
+            let drawn = self.drawn.get_mut();
+            let drawn = drawn.map(|d| &mut Arc::make_mut(d).scene.list.images);
+            for shown in drawn.into_iter().flatten() {
+                if Arc::ptr_eq(shown, had) {
+                    *shown = Arc::clone(now);
+                }
+            }
+            *had = Arc::clone(now);
+        }
+        self.lazy.push((node, key.to_owned()));
+    }
+
+    /// The addresses of the pictures that stylesheets show, as they are written there.
+    pub(crate) fn urls(&self) -> impl Iterator<Item = &String> {
+        self.images.urls.keys()
     }
 
     /// Show something else on a canvas. Whether that could be done: not when it is another
@@ -2173,6 +2210,15 @@ impl Laid {
         }
     }
 
+    /// All of it as it is drawn when nothing is scrolled, and without scrollbars.
+    pub(crate) fn still(
+        &self,
+        inside: &mut dyn FnMut(&mut px_paint::DisplayList, Place<'_>),
+    ) -> px_paint::DisplayList {
+        let view = view_size(self.view.0 as i32, self.view.1 as i32);
+        self.drawn().scene.draw_still(view, inside)
+    }
+
     /// Rasterize the page area, `width` by `view_h`, scrolled to `at`.
     pub fn render(&self, at: &Positions, width: u32, view_h: u32) -> Result<Canvas, String> {
         let filling = Filling::new(self.forms.clone());
@@ -2318,6 +2364,40 @@ mod tests {
         let wide = layout(src, &Resources::default(), 900, 300).unwrap();
         let narrow = layout(src, &Resources::default(), 120, 300).unwrap();
         assert!(narrow.height > wide.height);
+    }
+
+    #[test]
+    fn a_drawing_is_made_larger_once() {
+        // A letter as large as the box beside it, and at twice the size still so.
+        let src = "<!doctype html><body style='margin:0'><svg width=100 height=50 \
+            style='display:block'><text x=0 y=40 font-size=40>\u{2588}</text>\
+            <rect x=50 y=0 width=10 height=50 fill=red></rect></svg>";
+        let doc = Document::read(src, false).unwrap();
+        let right_of_text = |zoom: u32| {
+            let mut copy = doc.copy();
+            let forms = std::mem::take(&mut copy.forms);
+            let used = Use {
+                zoom,
+                ..Use::default()
+            };
+            let size = (2 * zoom, zoom);
+            let res = Resources::default();
+            let l = lay_out(&doc, copy, &forms, &res, size, used, None).unwrap();
+            let drawn = l.render(&Positions::default(), size.0, size.1).unwrap();
+            let dark = |x: &u32| drawn.pixel(*x, zoom / 4) == Some([0, 0, 0, 255]);
+            let red = |x: &u32| drawn.pixel(*x, zoom / 4) == RED;
+            let black = (0..size.0).filter(dark).max();
+            (black.unwrap_or(0), (0..size.0).find(red).unwrap_or(0))
+        };
+        let (black, red) = right_of_text(100);
+        assert!(black > 10 && black < 40, "{black}");
+        assert_eq!(red, 50);
+        let (black_twice, red_twice) = right_of_text(200);
+        assert!(
+            black_twice.abs_diff(2 * black) <= 2,
+            "{black_twice} {black}"
+        );
+        assert_eq!(red_twice, 100);
     }
 
     fn pixel_of(src: &str, x: u32, y: u32) -> Option<[u8; 4]> {

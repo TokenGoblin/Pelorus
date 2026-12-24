@@ -1848,7 +1848,8 @@ What an address answers with is saved when the engine cannot show it or its site
 - The list is of this window and is forgotten with it. One that is cut off cannot be
   taken up again (`Range`). Closing the window gives up on what is still arriving, without
   asking.
-- What is saved from the menu gets no name of the reader's, and a page cannot be saved. A file that a page makes is held
+- What is saved from the menu gets no name of the reader's, and a page can be saved as a PDF
+  file only (ADR 094). A file that a page makes is held
   whole until it is written, 60 MiB at most (ADR 081).
 - A body with a `Content-Encoding` is held whole to be decoded, so one over 32 MiB is
   refused; `px-compress` has no streaming form.
@@ -1900,10 +1901,15 @@ that sites miss most first:
   has for the page that opened it is messages, `location`, `closed` and `close()`. One of the
   same site has no `document` for it, so what a script writes into an empty one is lost.
   `focus()` does nothing. What is posted before the page is there is lost, as elsewhere.
+- **The `User-Agent` names no browser** (ADR 053), and programs that look for one refuse
+  this one. Seen with a text editor that many sites use: it works when its check is passed.
+  What ADR 053 says would reopen this is a count of sites; that is the first.
 - **Pages of one origin in each other** (ADR 093). What one keeps in `localStorage` the other
   has only when the window has passed it on. A script with an address that is written into a
   page runs when it comes, and what is written after it does not wait. A range or a selection
-  has its ends in one page only. An element that another page's scripts still hold when its own
+  has its ends in one page only. What is written into a frame whose page is still on its way
+  is gone when that comes, where the standard stops it from coming. A page whose policy lets no
+  script run, or that is a picture or plain text, cannot be looked into. An element that another page's scripts still hold when its own
   page is gone answers with a `TypeError`.
 - A `MessagePort` cannot be sent to a page in another process.
 - Going back does not go back in a frame, and `history.back()` there does nothing.
@@ -1982,8 +1988,8 @@ that sites miss most first:
 `px_script::dom`, `px_page::{live,run,load,acts}`, `px_shell::shell::going`. Not done, the
 ones that sites miss most first:
 
-- **`<canvas>`**: done (ADR 069), without `filter`, `OffscreenCanvas`, `createImageBitmap`
-  and WebGL. A picture asked for with `crossorigin` still counts as another site's when it is
+- **`<canvas>`**: done (ADR 069), without `filter`, `transferControlToOffscreen`,
+  `bitmaprenderer` and WebGL. A picture asked for with `crossorigin` still counts as another site's when it is
   drawn. `ctx.fillStyle` gives a new object for a gradient each time it is read.
 - Stylesheet objects (`px_script::dom::sheets`): the sheet behind an `@import` cannot be had
   (`CSSImportRule.styleSheet`), `@page`, `@counter-style`, `@property` and the rest are plain
@@ -2232,3 +2238,17 @@ ones that sites miss most first:
 - **Belongs to:** phase 19
 - **What:** it is laid out as one of the items, not on the border.
 - **Why deferred:** the container's algorithm would have to leave one child out.
+
+## What a page on paper does not have yet (ADR 094)
+
+- Nothing is sent to a printer. On Windows that would be GDI in `px-display`, from the same
+  sheets; on Linux it waits for a decision about D-Bus or CUPS.
+- What frames show is not on it, and neither are pictures that wait until they are scrolled to
+  and were not.
+- Pictures that are kept small because they are far away (ADR 096) are on it as they are kept.
+- What is `fixed` is on the first sheet only, and the head of a table is not said again on the
+  next. Lines may stay alone at the end of a sheet (`orphans`, `widows`).
+- `@page :first`, pages with names and boxes in the margins are left out.
+- Effects on what is behind something (`backdrop-filter`, blends with the page) are not drawn.
+- The paper is Letter unless the page says otherwise; there is no choice for it.
+- A script that listens to `matchMedia('print')` hears nothing; `beforeprint` is said.

@@ -138,11 +138,15 @@ pub(crate) fn in_pieces(
     mut body: Vec<u8>,
 ) -> Option<(Vec<FromPage>, Raw<MAX_BODY_BYTES>)> {
     body.truncate(MAX_SENT_BYTES + 1);
+    if body.len() <= MAX_BODY_BYTES {
+        return Some((Vec::new(), Raw::new(body).ok()?));
+    }
+    let mut pieces = body.chunks(MAX_CHUNK_BYTES);
+    let end = Raw::new(pieces.next_back()?.to_vec()).ok()?;
     let mut before = Vec::new();
-    while body.len() > MAX_BODY_BYTES {
-        let rest = body.split_off(MAX_CHUNK_BYTES);
-        let bytes: Chunk = Raw::new(std::mem::replace(&mut body, rest)).ok()?;
+    for piece in pieces {
+        let bytes: Chunk = Raw::new(piece.to_vec()).ok()?;
         before.push(FromPage::Sends { page, bytes });
     }
-    Some((before, Raw::new(body).ok()?))
+    Some((before, end))
 }

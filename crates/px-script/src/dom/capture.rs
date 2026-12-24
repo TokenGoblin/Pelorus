@@ -16,6 +16,10 @@ pub(crate) struct Capture {
 }
 
 impl Capture {
+    pub fn named(&self, say: &mut dyn FnMut(NodeId)) {
+        self.wants.iter().chain(&self.has).for_each(|n| say(*n));
+    }
+
     pub fn held(&mut self, down: bool) {
         self.down = down;
         if !down {

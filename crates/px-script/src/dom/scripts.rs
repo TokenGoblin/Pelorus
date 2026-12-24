@@ -20,6 +20,10 @@ use super::{
 };
 use crate::{Host, HostError, Outcome};
 
+/// How many bytes of pictures scripts may make until it is looked which of them they still
+/// hold.
+const MOST_FRESH: u64 = 64 << 20;
+
 /// What a `<script>` holds (HTML, "prepare the script element").
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ScriptKind {
@@ -275,8 +279,26 @@ impl Host {
 
     /// Between tasks, forget the objects script has let go.
     pub(crate) fn tidy(&mut self) {
-        if boa::wants_sweep(&self.context)
+        let heavy = self.page().is_some_and(|page| {
+            let mut p = page.borrow_mut();
+            let heavy = p.canvases.fresh > MOST_FRESH;
+            if heavy {
+                p.canvases.fresh = 0;
+                p.looks.now = true;
+            }
+            heavy
+        });
+        if heavy {
+            self.context.clear_kept_objects();
+            boa_engine::gc::force_collect();
+        }
+        if (heavy || boa::wants_sweep(&self.context))
             && let Err(error) = boa::sweep::<Page>(&mut self.context)
+        {
+            self.shared.uncaught_error(error, &mut self.context);
+        }
+        if let Some(page) = self.page().filter(|p| p.borrow().wants_look())
+            && let Err(error) = super::gone::look(&mut self.context, &page)
         {
             self.shared.uncaught_error(error, &mut self.context);
         }
@@ -341,6 +363,10 @@ impl Host {
             && matches!(&*event.kind, "load" | "error")
         {
             self.task((), |ctx, page| super::pictures::settle(ctx, page, id));
+            self.task((), |_, page| {
+                page.borrow_mut().pending.remove(&id);
+                Ok(())
+            });
         }
         if let Some(step) = step {
             self.task((), |ctx, page| {
@@ -382,6 +408,13 @@ impl Host {
                 ..Fired::plain("beforeunload")
             },
         )
+    }
+
+    /// The reader has the page put on paper: what [`Ask::Print`] is then about.
+    ///
+    /// [`Ask::Print`]: super::Ask::Print
+    pub fn print(&mut self) {
+        self.task((), super::window::print);
     }
 
     /// Send a click. Returns the element that is to do what it does when clicked, unless
@@ -769,6 +802,23 @@ impl Host {
         self.page()
             .map(|p| std::mem::take(&mut p.borrow_mut().asks))
             .unwrap_or_default()
+    }
+
+    /// Of those the pictures that were given an address, which come before the rest: what
+    /// became of a picture is not said before the page has heard which it is to be.
+    pub fn take_asked_pictures(&mut self) -> Vec<NodeId> {
+        let Some(p) = self.page() else {
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        p.borrow_mut().asks.retain(|ask| {
+            let Ask::Picture { node } = ask else {
+                return true;
+            };
+            out.push(*node);
+            false
+        });
+        out
     }
 
     /// What `document.write` wrote since it was last asked.

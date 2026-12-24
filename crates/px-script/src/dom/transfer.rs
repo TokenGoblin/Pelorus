@@ -46,6 +46,12 @@ pub(crate) struct Transfer {
     image: Option<(NodeId, i32, i32)>,
 }
 
+impl Transfer {
+    pub fn named(&self, say: &mut dyn FnMut(NodeId)) {
+        self.image.iter().for_each(|i| say(i.0));
+    }
+}
+
 /// What script may do with it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum May {

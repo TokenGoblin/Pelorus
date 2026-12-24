@@ -9,9 +9,9 @@ use std::process::ExitCode;
 use px_ipc::gpu::Bounded;
 use px_ipc::page::{
     CookieText, Fetch, FetchCache, FetchCredentials, FetchMode, FetchRedirect, FetchReferrer,
-    FrameNo, FrameSaid, FromPage, Inside, ItemText, Keep, LongText, MAX_CHUNK_BYTES, Need, NeedId,
-    PageId, Placed, Raw, ShortText, Store, TitleText, ToPage, UrlText, Wants, Whom, Word, WordText,
-    Work,
+    Focus, FrameNo, FrameSaid, FromPage, Inside, ItemText, Keep, LongText, MAX_CHUNK_BYTES, Need,
+    NeedId, PageId, Placed, Raw, ShortText, Store, TitleText, ToPage, UrlText, Wants, Whom, Word,
+    WordText, Work,
 };
 use px_ipc::{Channel, FrameId, IpcError, Request, Response};
 
@@ -120,6 +120,12 @@ fn act<R: std::io::Read, W: std::io::Write>(
                 page,
                 name: ShortText::truncated("../../run.exe".to_string()),
                 kind: ShortText::truncated("text/plain".to_string()),
+                bytes: Raw::new(b"planted".to_vec()).map_err(|_| IpcError::Malformed)?,
+            })?;
+            c.send(&FromPage::Print { page })?;
+            c.send(&FromPage::Printed {
+                page,
+                name: ShortText::truncated("../../run.exe".to_string()),
                 bytes: Raw::new(b"planted".to_vec()).map_err(|_| IpcError::Malformed)?,
             })?;
             // Going by itself it may; being called something else it may not.
@@ -339,6 +345,10 @@ fn act<R: std::io::Read, W: std::io::Write>(
                     y: u16::MAX,
                     pixels: Raw::new(vec![7; 70_000]).map_err(|_| IpcError::Malformed)?,
                 })?;
+                // It has not been given it, and nothing is there.
+                for to in [Focus::Own, Focus::Before, Focus::Frame(FrameNo(n))] {
+                    c.send(&FromPage::Focus { page, to })?;
+                }
                 c.send(&FromPage::Frames {
                     page,
                     places: Bounded::truncated((n..n + 256).map(place).collect()),

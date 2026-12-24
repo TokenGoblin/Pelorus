@@ -2313,6 +2313,47 @@ fn a_page_has_work_done_beside_it() {
     );
 }
 
+/// Sites make photos smaller before they send them, most of them beside the page. A photo is
+/// larger than what fits in one message between two processes.
+#[test]
+fn a_photo_is_made_smaller_beside_the_page() {
+    let mut w = open(
+        &[
+            (
+                "/",
+                "",
+                "<script>const c = document.createElement('canvas'); c.width = 900; c.height = 700;\
+                 const x = c.getContext('2d'), d = x.createImageData(900, 700);\
+                 for (let i = 0; i < 90; i++) {\
+                   x.fillStyle = `rgb(${i * 7 % 255} ${i * 31 % 255} ${i * 2})`;\
+                   x.fillRect(i * 10, i * 5, 300, 200) }\
+                 const w = new Worker('/w.js');\
+                 w.onerror = e => document.title = e.message;\
+                 c.toBlob(async photo => {\
+                   const bits = await createImageBitmap(photo, { resizeWidth: 10 });\
+                   w.onmessage = e => { const [small, back, much] = e.data;\
+                     document.title = [small.type, small.size < photo.size,\
+                       bits.width, back.width, back.height, back.data.length, much.length].join() };\
+                   w.postMessage({ photo, bits, d }, [bits]) })</script>",
+            ),
+            (
+                "/w.js",
+                "Content-Type: text/javascript\r\n",
+                "onmessage = async e => { const { photo, bits, d } = e.data;\
+                   const all = await createImageBitmap(photo);\
+                   const o = new OffscreenCanvas(120, 90), x = o.getContext('2d');\
+                   x.drawImage(all, 0, 0, 120, 90); x.drawImage(bits, 0, 0);\
+                   const small = await o.convertToBlob({ type: 'image/jpeg', quality: .7 });\
+                   postMessage([small, x.getImageData(0, 0, all.width / 100, bits.height), \
+                     new Uint8Array(3e6 + d.width)]) }",
+            ),
+        ],
+        "/",
+    );
+    w.settle();
+    assert_eq!(w.title(), "image/jpeg,true,0,9,8,288,3000900");
+}
+
 /// A pop-up that a script gives the keyboard keeps it while the page changes around it, Tab
 /// goes on from there, and a press gives it to whatever is around that can have it.
 #[test]
@@ -2872,4 +2913,23 @@ fn a_page_watches_itself_come_in() {
         "BODY P #text SCRIPT #text #text $5 TABLE #text TBODY TR TD #text SCRIPT #text state loading \
          I SCRIPT #text B"
     );
+}
+
+/// Below the last line of a page that is edited as a whole is still the text.
+#[test]
+fn a_press_below_the_text_of_a_whole_page_goes_to_its_end() {
+    let mut w = open(
+        &[(
+            "/",
+            "",
+            "<!doctype html><title></title><style>body{margin:0}</style><body contenteditable>\
+             <p>one</p><p>two</p><script>\
+             document.addEventListener('mousedown', e => { if (e.target.tagName === 'HTML') document.body.focus() });\
+             document.body.oninput = () => document.title = document.body.innerText.replace(/\\s+/g, ' ')</script>",
+        )],
+        "/",
+    );
+    w.click(200, 300);
+    w.write("!");
+    assert!(w.title().contains("one two!"), "{}", w.title());
 }

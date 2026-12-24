@@ -12,8 +12,12 @@ pub type No = u32;
 /// Text as script has it, whole characters or not.
 pub type Units = Vec<u16>;
 
-/// The most bytes in one message.
+/// The most bytes in what is told everybody or kept.
 pub const MOST_BYTES: usize = 2 << 20;
+
+/// The most bytes in a message to one window or worker, as many as a page can send a site:
+/// photos that a worker makes smaller go this way.
+pub const MOST_POSTED: usize = 60 << 20;
 
 /// The most items in one value.
 pub const MOST: usize = 1 << 20;
@@ -46,6 +50,10 @@ pub enum Item {
     Blob(Units, Option<(Units, f64)>, Vec<u8>),
     /// Whether it can be changed, and x, y, width and height.
     Rect(bool, [f64; 4]),
+    /// The width, the height and the pixels, four bytes each, of an `ImageData`.
+    Pixels((u32, u32), Vec<u8>),
+    /// The same of an `ImageBitmap`.
+    Bitmap((u32, u32), Vec<u8>),
 }
 
 // -- bytes --------------------------------------------------------------------
@@ -177,6 +185,12 @@ pub fn to_bytes(items: &[Item]) -> Vec<u8> {
                 o.push(20 + u8::from(*changes));
                 o.extend(sides.iter().flat_map(|n| n.to_le_bytes()));
             }
+            Item::Pixels((w, h), bytes) | Item::Bitmap((w, h), bytes) => {
+                o.push(22 + u8::from(matches!(item, Item::Bitmap(..))));
+                put(o, *w);
+                put(o, *h);
+                put_bytes(o, bytes);
+            }
         }
     }
     out
@@ -274,6 +288,8 @@ impl Input<'_> {
                 n == 21,
                 [self.float()?, self.float()?, self.float()?, self.float()?],
             ),
+            22 => Item::Pixels((self.number()?, self.number()?), self.bytes()?),
+            23 => Item::Bitmap((self.number()?, self.number()?), self.bytes()?),
             _ => return None,
         })
     }
@@ -314,6 +330,10 @@ pub fn from_bytes(bytes: &[u8]) -> Option<Vec<Item>> {
         Item::Array(_, own) | Item::Object(own) => own.iter().all(|(_, no)| there(no).is_some()),
         Item::Map(own) => own.iter().all(|(a, b)| there(a).and(there(b)).is_some()),
         Item::Set(own) => own.iter().all(|no| there(no).is_some()),
+        Item::Pixels((w, h), b) | Item::Bitmap((w, h), b) => {
+            let all = u64::from(*w).checked_mul(u64::from(*h));
+            all.and_then(|n| n.checked_mul(4)) == Some(b.len() as u64) && !b.is_empty()
+        }
         _ => true,
     });
     (fine && !all.is_empty()).then_some(all)
@@ -366,6 +386,8 @@ mod tests {
             Item::Blob(units("a/b"), Some((units("f"), 3.0)), vec![1]),
             Item::Blob(units(""), None, vec![]),
             Item::Rect(true, [1.0, 2.0, 3.0, 4.0]),
+            Item::Pixels((2, 1), vec![1, 2, 3, 4, 5, 6, 7, 8]),
+            Item::Bitmap((1, 1), vec![1, 2, 3, 4]),
             Item::Text(vec![0xff, 0]),
         ];
         let bytes = to_bytes(&all);
@@ -388,6 +410,15 @@ mod tests {
                 "a view between numbers",
                 vec![Item::View(6, 1, 2, 1), Item::Buffer(vec![0; 8])],
             ),
+            (
+                "more pixels than there are",
+                vec![Item::Pixels((2, 1), vec![0; 4])],
+            ),
+            (
+                "pixels without end",
+                vec![Item::Bitmap((u32::MAX, u32::MAX), vec![0; 4])],
+            ),
+            ("a picture of nothing", vec![Item::Bitmap((0, 7), vec![])]),
             ("a view of no buffer", vec![Item::View(1, 0, 0, 0)]),
             (
                 "a view of no kind",

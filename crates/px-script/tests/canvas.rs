@@ -222,7 +222,20 @@ fn pixels_are_taken_out_and_put_in() {
             "put 32 bytes at (0, 0) in rows of 4, [1, 1, 3, 2]",
         ],
     );
-    says("c.toDataURL('image/jpeg')", "data:image/png;base64,UE5H");
+    says("c.toDataURL('image/webp')", "data:image/png;base64,UE5H");
+    // How good it is to be, and what goes for something else.
+    for (given, is) in [
+        ("'image/jpeg', .8", 80),
+        ("'image/jpeg'", 92),
+        ("'IMAGE/JPEG', 0", 1),
+        ("'image/jpeg', 80", 92),
+        ("'image/jpeg', '.5'", 92),
+    ] {
+        says(
+            &format!("let u = c.toDataURL({given}); u.slice(0, 23) + atob(u.slice(23))"),
+            &format!("data:image/jpeg;base64,JPG{is}"),
+        );
+    }
 }
 
 #[test]
@@ -281,4 +294,137 @@ fn matrices_and_points() {
         "TypeError",
     );
     says("DOMPoint.fromPoint({y: 2}).matrixTransform({f: 1}).y", "3");
+}
+
+#[test]
+fn a_canvas_need_not_be_in_a_page() {
+    let mut p = canvas();
+    let js = "let o = new OffscreenCanvas(30, 20), y = o.getContext('2d'); y.fillRect(1, 2, 3, 4);\
+              let had = o.width; o.width = 40; var got = '';\
+              o.convertToBlob({ type: 'image/jpeg', quality: .5 }).then(b => got += b.type + b.size);\
+              let b = o.transferToImageBitmap(); x.drawImage(b, 5, 6); x.drawImage(o, 0, 0);\
+              [o, y, y.canvas === o, y instanceof CanvasRenderingContext2D, o instanceof EventTarget,\
+               o instanceof Node, o.nodeType, had, o.width, o.height, b, b.width, b.height,\
+               o.getContext('webgl')].join()";
+    assert_eq!(
+        p.run(js),
+        "[object OffscreenCanvas],[object OffscreenCanvasRenderingContext2D],true,true,true,\
+         false,,30,40,20,[object ImageBitmap],40,20,"
+    );
+    while p.host.step() != px_script::Step::Idle {}
+    assert_eq!(p.run("got"), "image/jpeg5");
+    assert_eq!(
+        *p.drawn.borrow(),
+        [
+            "new 30x20",
+            "M1,2 L4,2 L4,6 L1,6 Z M1,2 with [0, 0, 0, 255] 1 source-over",
+            "new 40x20",
+            "new 40x20",
+            "picture [0.0, 0.0, 40.0, 20.0] [5.0, 6.0, 40.0, 20.0] with [0, 0, 0, 255] 1 source-over",
+            "picture [0.0, 0.0, 40.0, 20.0] [0.0, 0.0, 40.0, 20.0] with [0, 0, 0, 255] 1 source-over",
+        ]
+    );
+}
+
+/// What it is of, which part, and how large.
+#[test]
+fn a_picture_is_made_of_anything_that_has_pixels() {
+    let of = |js: &str| {
+        let mut p = canvas();
+        p.run(&format!(
+            "var got = '', of = (...a) => createImageBitmap(...a).then(\
+               b => got += [b.width, b.height], e => got += e.name); {js}; 0"
+        ));
+        while p.host.step() != px_script::Step::Idle {}
+        let drawn = p.drawn.borrow().join(";");
+        (p.run("got"), drawn)
+    };
+    let one = |js: &str| of(js).0;
+    let file = "new Blob([new Uint8Array([8, 6])])";
+    assert_eq!(one(&format!("of({file})")), "8,6");
+    assert_eq!(one("of(new Blob(['']))"), "InvalidStateError");
+    assert_eq!(one("of(new ImageData(3, 2))"), "3,2");
+    assert_eq!(one("of(c)"), "100,50");
+    assert_eq!(one("of(new OffscreenCanvas(0, 2))"), "InvalidStateError");
+    assert_eq!(one("of({})"), "TypeError");
+    assert_eq!(one("of(c, 0, 0, 0, 1)"), "RangeError");
+    assert_eq!(one("of(c, { resizeWidth: 0 })"), "InvalidStateError");
+    assert_eq!(
+        of("of(c, 10, 5, 20, 30)"),
+        (
+            "20,30".to_owned(),
+            "(20, 30): picture [10.0, 5.0, 20.0, 30.0] [0.0, 0.0, 20.0, 30.0] \
+             with [0, 0, 0, 0] 1 source-over"
+                .to_owned()
+        )
+    );
+    // From the other side, and the side that is not said.
+    assert_eq!(
+        of("of(c, 30, 35, -20, -30, { resizeHeight: 15 })"),
+        (
+            "10,15".to_owned(),
+            "(10, 15): picture [10.0, 5.0, 20.0, 30.0] [0.0, 0.0, 10.0, 15.0] \
+             with [0, 0, 0, 0] 1 source-over"
+                .to_owned()
+        )
+    );
+}
+
+#[test]
+fn pictures_are_copied_with_what_they_are_in() {
+    let mut p = canvas();
+    let js = "var got; createImageBitmap(new ImageData(2, 1)).then(b => {\
+                let i = new ImageData(new Uint8ClampedArray([1, 2, 3, 4]), 1);\
+                let copy = structuredClone({ b, i });\
+                let given = structuredClone([b], { transfer: [b] });\
+                let shut = []; for (let f of [() => x.drawImage(b, 0, 0), () => structuredClone(b)])\
+                  try { f(); shut.push('drawn') } catch (e) { shut.push(e.name) }\
+                given[0].close();\
+                got = [copy.b.width, copy.i.data.join('/'), copy.i.data === i.data, b.width,\
+                  given[0].height, shut].join() }); 0";
+    p.run(js);
+    while p.host.step() != px_script::Step::Idle {}
+    assert_eq!(p.host.uncaught_errors(), Vec::<String>::new());
+    assert_eq!(
+        p.run("got"),
+        "2,1/2/3/4,false,0,0,InvalidStateError,DataCloneError"
+    );
+}
+
+#[test]
+fn a_picture_of_another_site_stays_one() {
+    let mut p = canvas();
+    let js = "var got = []; let away = new Image(); away.src = 'https://other.test/a.png';\
+              createImageBitmap(away, 0, 0, 1, 1).then(b => {\
+                try { structuredClone(b) } catch (e) { got.push(e.name) }\
+                x.drawImage(b, 0, 0);\
+                try { c.toDataURL() } catch (e) { got.push(e.name) } }); 0";
+    p.run(js);
+    while p.host.step() != px_script::Step::Idle {}
+    assert_eq!(p.run("got.join()"), "DataCloneError,SecurityError");
+}
+
+/// Pictures are large, and the collector sees only the small object that script has of one.
+#[test]
+fn pictures_that_nobody_holds_go() {
+    let mut p = canvas();
+    p.run("var kept; for (let i = 0; i < 9; i++) createImageBitmap(new ImageData(2000, 2)).then(b => kept = b); 0");
+    while p.host.step() != px_script::Step::Idle {}
+    let there = |p: &Page| {
+        p.pictures
+            .borrow()
+            .iter()
+            .filter(|w| w.strong_count() > 0)
+            .count()
+    };
+    assert_eq!(there(&p), 9);
+    p.run(
+        "for (let i = 0; i < 5; i++) createImageBitmap(new Blob([new Uint8Array([255, 255])]), \
+           { resizeWidth: 2000, resizeHeight: 2000 }); 0",
+    );
+    while p.host.step() != px_script::Step::Idle {}
+    p.run("setTimeout(() => 0); 0");
+    while p.host.step() != px_script::Step::Idle {}
+    assert!(there(&p) <= 2, "{}", there(&p));
+    assert_eq!(p.run("kept.width"), "2000");
 }

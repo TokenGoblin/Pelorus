@@ -1159,7 +1159,8 @@ interface mixin CanvasPath {
 
 [Exposed=Window]
 interface CanvasRenderingContext2D {
-  readonly attribute HTMLCanvasElement canvas;
+  // An `HTMLCanvasElement`, or an `OffscreenCanvas`.
+  [PxEngine] readonly attribute any canvas;
   [PxEngine] any getContextAttributes();
   undefined save();
   undefined restore();
@@ -1251,6 +1252,33 @@ interface Path2D {
   [PxEngine] undefined addPath(Path2D path, optional any transform);
 };
 Path2D includes CanvasPath;
+
+// Canvases that are no part of a page. The context has all that the other has: the standard
+// says it a second time, without what is for elements.
+[Exposed=Window]
+interface OffscreenCanvas : EventTarget {
+  constructor([EnforceRange] unsigned long width, [EnforceRange] unsigned long height);
+  attribute [EnforceRange] unsigned long width;
+  attribute [EnforceRange] unsigned long height;
+  [PxEngine] any getContext(DOMString contextId, optional any options = null);
+  [PxEngine] any transferToImageBitmap();
+  [PxEngine] any convertToBlob(optional any options);
+};
+
+[Exposed=Window]
+interface OffscreenCanvasRenderingContext2D : CanvasRenderingContext2D {
+};
+
+[Exposed=Window]
+interface ImageBitmap {
+  readonly attribute unsigned long width;
+  readonly attribute unsigned long height;
+  undefined close();
+};
+
+partial interface Window {
+  [PxEngine] any createImageBitmap(any... image);
+};
 
 [Exposed=Window]
 interface ImageData {

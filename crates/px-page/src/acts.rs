@@ -238,6 +238,13 @@ impl View {
                 None => return,
             },
         };
+        let mut all = std::mem::take(&mut self.posted);
+        let data = if all.is_empty() {
+            data
+        } else {
+            all.extend_from_slice(data);
+            &all
+        };
         if self.load.hears_later(data) {
             return;
         }
@@ -266,6 +273,7 @@ impl View {
         for _ in 0..PATIENCE {
             self.live.tell_cookies(self.id, &mut self.out);
             self.tell_focus();
+            self.loading(|l, cx| l.see_asked_pictures(cx));
             let asks = self.scripts.as_mut().map(|s| s.host_mut().take_asks());
             let asks = asks.unwrap_or_default();
             if asks.is_empty() {
@@ -344,11 +352,11 @@ impl View {
                 meant_for,
                 data,
             } => {
-                let data = Raw::new(data).ok();
                 let meant_for = ShortText::new(meant_for).ok();
-                if let (Some(whom), Some(data), Some(meant_for)) =
-                    (self.said_of(whom), data, meant_for)
+                if let (Some(whom), Some(meant_for)) = (self.said_of(whom), meant_for)
+                    && let Some((mut before, data)) = crate::files::in_pieces(page, data)
                 {
+                    self.out.append(&mut before);
                     self.out.push(FromPage::Post {
                         page,
                         whom,
@@ -429,6 +437,20 @@ impl View {
                 }
             }
             Ask::Written => self.loading(crate::load::Load::is_written),
+            Ask::Focus { frame } => {
+                let to = match frame {
+                    None => Some(px_ipc::page::Focus::Own),
+                    Some(n) => self
+                        .live
+                        .frames
+                        .number_of(n)
+                        .map(px_ipc::page::Focus::Frame),
+                };
+                if let Some(to) = to {
+                    self.say_focus(to);
+                }
+            }
+            Ask::Print => self.asks_to_print(),
             Ask::Rewrite => {
                 let text = self.scripts.as_mut().map(|s| s.host_mut().take_written());
                 let kept = self.scripts.as_mut().map(|s| s.host_mut().take_stores());
@@ -728,6 +750,12 @@ impl View {
     /// Have the pictures come that waited until they are nearly in sight: no more than the
     /// height of the window away from it.
     pub(crate) fn fetch_what_is_near(&mut self) {
+        if self.load.has_many_pictures() {
+            self.loading(|l, cx| {
+                l.drop_unused(cx.live);
+                l.make_small(cx);
+            });
+        }
         let Some(laid) = self.live.laid.as_ref().filter(|l| !l.lazy.is_empty()) else {
             return;
         };

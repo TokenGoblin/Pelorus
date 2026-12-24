@@ -41,8 +41,8 @@ in to. The page may show it. It may not see what is in it.
    One past that has no pixels, and drawing on it does nothing.
 6. Drawing on a canvas swaps its picture in what is laid out already. The page is laid out
    again only when the canvas has another size.
-7. `toDataURL` and `toBlob` make PNG, whatever is asked for, as the standard has it for a
-   type that a browser cannot make.
+7. `toDataURL` and `toBlob` make PNG, or JPEG when that is asked for (since ADR 094), and
+   PNG for any other type, as the standard has it for one that a browser cannot make.
 
 ## Alternatives rejected
 
@@ -63,8 +63,10 @@ in to. The page may show it. It may not see what is in it.
   reader allow it for a site.
 * How wide a word is in the page itself (`offsetWidth`) still depends on the installed
   fonts. That is the font policy of phase 19, and this does not claim otherwise.
-* There is no `filter`, no `OffscreenCanvas`, no `createImageBitmap` and no WebGL. A page
-  finds that they are missing.
+* There is no `filter`, no `bitmaprenderer` and no WebGL. A page finds that they are missing.
+* An `OffscreenCanvas` is a canvas that nothing can put into a page, and an `ImageBitmap` is
+  the picture alone. Both keep to all of the above, in a worker too: a picture of another site
+  stays one, and cannot leave the page that has it.
 * A tool that works on another site's pictures with their leave (point 4) is refused until
   pictures are asked for with `crossorigin`.
 

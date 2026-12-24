@@ -210,6 +210,7 @@ impl Shell {
                     }
                     PointerKind::Down(Button::Primary) => {
                         self.held = Some(doc);
+                        self.focus_before = self.focused_id().filter(|d| *d != doc);
                         self.focus_on(doc);
                         self.tell_pointer(doc, Pointer::Down, p.pos, p.mods);
                     }

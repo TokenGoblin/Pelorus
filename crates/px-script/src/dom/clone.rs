@@ -25,7 +25,7 @@ use super::blob::Blob;
 use super::host::{self, MessagePort, rt};
 use super::ports::Port;
 use super::things::Thing;
-use super::{H, Page, boa, from_key};
+use super::{H, Page, boa, canvas, from_key, loose};
 
 /// What came out.
 pub(super) struct Sent {
@@ -67,6 +67,7 @@ pub(super) fn send(
 ) -> JsResult<Sent> {
     let mut c = Copier::default();
     let (mut ports, mut moved, mut buffers) = (Vec::new(), Vec::new(), Vec::new());
+    let mut pictures = Vec::new();
     for (i, v) in transfer.iter().enumerate() {
         let twice = transfer.iter().take(i).any(|t| t == v);
         let Some(o) = v.as_object().filter(|_| !twice) else {
@@ -81,6 +82,8 @@ pub(super) fn send(
             c.done.insert(o, new.clone());
             moved.push((from, to));
             ports.push(new);
+        } else if let Some(at) = boa::handle_of::<Page>(ctx, v, "ImageBitmap")? {
+            pictures.push(at);
         } else if let Ok(b) = JsArrayBuffer::from_object(o)
             && b.data().is_some()
         {
@@ -97,6 +100,11 @@ pub(super) fn send(
         b.detach(&JsValue::undefined())?;
     }
     let mut p = page.borrow_mut();
+    for at in pictures {
+        if let Some(Thing::Bitmap(b)) = p.things.get_mut(at) {
+            *b = None;
+        }
+    }
     for (from, to) in moved {
         p.move_port(from, to);
     }
@@ -338,6 +346,15 @@ fn platform(ctx: &mut Context, page: &Rc<RefCell<Page>>, v: &JsValue) -> JsResul
             let new: H<host::Blob> = page.borrow_mut().new_blob(b);
             return boa::wrap::<Page, _>(ctx, "Blob", new);
         }
+    }
+    if let Some((size, bytes)) = canvas::pixels_of(ctx, page, v)? {
+        return canvas::picture(ctx, page, size, Some(bytes));
+    }
+    if let Some(of) = loose::bits_of(ctx, page, v)? {
+        return match of.filter(|b| b.clean) {
+            None => Err(cannot(ctx, "the picture is closed, or of another site")),
+            of => loose::bitmap(ctx, page, of),
+        };
     }
     for name in ["DOMRect", "DOMRectReadOnly"] {
         if let Some(at) = boa::handle_of::<Page>(ctx, v, name)? {

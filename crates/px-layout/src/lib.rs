@@ -16,6 +16,7 @@ pub mod geom;
 pub mod grid;
 pub mod inline;
 mod multicol;
+pub mod paper;
 mod pass;
 pub mod prose;
 mod quick;

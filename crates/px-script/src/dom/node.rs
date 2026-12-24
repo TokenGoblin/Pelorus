@@ -575,6 +575,11 @@ impl Page {
     }
 
     pub fn ask(&mut self, ask: Ask) {
+        if let Ask::Picture { node } | Ask::Script { node, .. } | Ask::ModuleScript { node, .. } =
+            &ask
+        {
+            self.pending.insert(*node);
+        }
         self.asks.push(ask);
     }
 

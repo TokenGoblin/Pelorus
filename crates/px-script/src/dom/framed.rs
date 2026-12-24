@@ -269,7 +269,7 @@ pub(super) fn post(
 ) -> JsResult<()> {
     let (meant_for, transfer) = ports::meant_for(ctx, options, transfer)?;
     let transfer = clone::kept_all(ctx, &transfer)?;
-    let data = parcel::wrap_up(ctx, page, value, &transfer)?;
+    let data = parcel::wrap_up(ctx, page, value, &transfer, px_websec::parcel::MOST_POSTED)?;
     let Ok(to) = whom(to) else { return Ok(()) };
     page.borrow_mut().ask(Ask::Post {
         to,
@@ -359,7 +359,10 @@ impl host::FramedWindowHost for Page {
         Ok(())
     }
 
-    fn focus(&mut self, _: H<FramedWindow>) -> R<()> {
+    fn focus(&mut self, this: H<FramedWindow>) -> R<()> {
+        if let Whom::Frame(node) = whom(this)? {
+            self.ask(Ask::Focus { frame: Some(node) });
+        }
         Ok(())
     }
 

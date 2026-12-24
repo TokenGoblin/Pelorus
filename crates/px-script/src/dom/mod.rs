@@ -40,6 +40,7 @@ mod fonts;
 mod form_data;
 mod framed;
 mod geometry;
+mod gone;
 mod headers;
 mod streams;
 #[allow(warnings, clippy::all)]
@@ -50,6 +51,7 @@ mod idb;
 mod internals;
 mod intl;
 mod kin;
+mod loose;
 mod modules;
 mod node;
 mod observe;
@@ -469,6 +471,17 @@ pub enum Wants {
     Text,
 }
 
+/// An empty page that was put into a frame ([`Outside::blank`]).
+#[derive(Clone, Copy, Debug)]
+pub struct Blank {
+    /// The number of its scripts.
+    pub number: u32,
+    /// The page around it has been told already that the frame has loaded.
+    pub told: bool,
+    /// Something else is on its way there and will take its place.
+    pub early: bool,
+}
+
 /// What a page asks of what is around it, and gets an answer to at once.
 pub trait Outside: Easel {
     /// The elements in `root` a selector matches, in order; the first only where one is
@@ -517,10 +530,10 @@ pub trait Outside: Easel {
     fn adopt(&mut self, root: NodeId, sheets: Vec<u32>);
     /// Put an empty page of the page's own origin into a frame that has nothing in it, with
     /// these around it, and return the number of its scripts ([`crate::Host::number`]).
-    /// `None` when something else is in it or is to be. With it goes whether the page has
-    /// been told already that the frame has loaded.
-    fn blank(&mut self, frame: NodeId, around: Vec<Option<u32>>) -> Option<(u32, bool)> {
-        let _ = (frame, around);
+    /// `None` when something else is in it or, unless `early` says that this will do, is on
+    /// its way there.
+    fn blank(&mut self, frame: NodeId, around: Vec<Option<u32>>, early: bool) -> Option<Blank> {
+        let _ = (frame, around, early);
         None
     }
     /// What the page is now was read in this mode.
@@ -580,6 +593,8 @@ pub trait Outside: Easel {
     /// Say this to the reader and wait: for a yes, or for what they write, which begins as
     /// what is `given`. `None` is a no, and what there is when nobody could be asked.
     fn ask_reader(&mut self, wants: Wants, text: &str, given: &str) -> Option<String>;
+    /// The page is to be on paper as it is now, whatever the script does to it next.
+    fn keep_sight(&mut self) {}
     fn cookies(&mut self) -> String;
     fn set_cookie(&mut self, cookie: &str);
     /// The names the browser goes by: user agent and language.
@@ -711,6 +726,10 @@ pub enum Ask {
     Message,
     /// A page of its origin wrote what is in it now, all of which has been read.
     Written,
+    /// What is typed is to go to the page, or to what is in one of its frames.
+    Focus {
+        frame: Option<NodeId>,
+    },
     /// The page wrote after it was read, so it starts again with what it writes.
     Rewrite,
     /// Send a form.
@@ -726,6 +745,8 @@ pub enum Ask {
     Activate {
         node: NodeId,
     },
+    /// Put the page on paper, as it was when it was last said to be ([`Outside::keep_sight`]).
+    Print,
 }
 
 /// Do what script put off until it let go.
@@ -818,6 +839,8 @@ pub(crate) struct Page {
     pub ready: host::DocumentReadyState,
     /// Somebody can see it.
     pub seen: bool,
+    /// It is being put on paper.
+    pub prints: bool,
     pub script: Option<NodeId>,
     /// What `document.write` wrote and nobody has read yet.
     pub written: String,
@@ -840,6 +863,9 @@ pub(crate) struct Page {
     pub timeline: timing::Timeline,
     pub fonts: fonts::Fonts,
     pub canvases: canvas::Canvases,
+    pub looks: gone::Looks,
+    /// The pictures and scripts that are on their way, which are told of it wherever they are.
+    pub pending: HashSet<NodeId>,
     /// What its scripts play.
     pub(crate) stage: play::Stage,
     pub intl: intl::Intl,
@@ -979,6 +1005,7 @@ impl Page {
             stores: o.stores,
             ready: host::DocumentReadyState::Loading,
             seen: true,
+            prints: false,
             script: None,
             written: String::new(),
             reading: true,
@@ -996,6 +1023,8 @@ impl Page {
             timeline: timing::Timeline::default(),
             fonts: fonts::Fonts::default(),
             canvases: canvas::Canvases::default(),
+            looks: gone::Looks::default(),
+            pending: HashSet::new(),
             stage: play::Stage::default(),
             intl: intl::Intl::default(),
             intl_protos: HashMap::new(),
@@ -1115,6 +1144,9 @@ impl Page {
             Some(false) => return Some("XMLDocument"),
             None => {}
         }
+        if self.is_loose(id) {
+            return Some("OffscreenCanvas");
+        }
         let arena = self.arena.borrow();
         let node = arena.get(id)?;
         Some(match node.data() {
@@ -1162,6 +1194,9 @@ impl ScriptHost for Page {
     ) -> Option<&'static str> {
         let generation = NonZeroU32::new(generation)?;
         match Kind::of(index)? {
+            Kind::Drawing if self.is_loose(node_id(index, generation)?) => {
+                Some("OffscreenCanvasRenderingContext2D")
+            }
             Kind::Node => self.interface_of(node_id(index, generation)?),
             Kind::Thing => match self.things.get((index, generation))? {
                 Thing::Css(part) => self.interface_of_part(*part),
@@ -1262,6 +1297,10 @@ impl ScriptHost for Page {
 
     fn stands_for(&self, index: u32, generation: u32) -> Option<u32> {
         self.stands_in(index, generation)
+    }
+
+    fn look_into(&mut self, index: u32, generation: u32) -> Option<u32> {
+        self.reach_by(index, generation)
     }
 
     fn take_in(
@@ -1692,10 +1731,10 @@ impl ScriptHost for Page {
         ctx: &mut Context,
         page: &Rc<RefCell<Self>>,
         this: H<host::HTMLCanvasElement>,
-        _: String,
-        _: JsValue,
+        kind: String,
+        quality: JsValue,
     ) -> JsResult<String> {
-        canvas::to_data_url(ctx, page, this)
+        canvas::to_data_url(ctx, page, this, &kind, &quality)
     }
 
     fn htmlcanvaselement_toblob(
@@ -1703,10 +1742,10 @@ impl ScriptHost for Page {
         page: &Rc<RefCell<Self>>,
         this: H<host::HTMLCanvasElement>,
         callback: rt::Callback<host::BlobCallback>,
-        _: String,
-        _: JsValue,
+        kind: String,
+        quality: JsValue,
     ) -> JsResult<()> {
-        canvas::to_blob(ctx, page, this, callback.id)
+        canvas::to_blob(ctx, page, this, callback.id, &kind, &quality)
     }
 
     fn canvaspattern_settransform(
@@ -1750,6 +1789,50 @@ impl ScriptHost for Page {
         value: JsValue,
     ) -> JsResult<()> {
         canvas::set_style(ctx, page, this, &value, false)
+    }
+
+    fn canvasrenderingcontext2d_get_canvas(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::CanvasRenderingContext2D>,
+    ) -> JsResult<JsValue> {
+        canvas::canvas(ctx, page, this)
+    }
+
+    fn offscreencanvas_getcontext(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::OffscreenCanvas>,
+        context_id: String,
+        options: JsValue,
+    ) -> JsResult<JsValue> {
+        loose::context(ctx, page, this, &context_id, &options)
+    }
+
+    fn offscreencanvas_converttoblob(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::OffscreenCanvas>,
+        options: JsValue,
+    ) -> JsResult<JsValue> {
+        loose::to_blob(ctx, page, this, &options)
+    }
+
+    fn offscreencanvas_transfertoimagebitmap(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::OffscreenCanvas>,
+    ) -> JsResult<JsValue> {
+        loose::take(ctx, page, this)
+    }
+
+    fn window_createimagebitmap(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        _: H<host::Window>,
+        image: Vec<JsValue>,
+    ) -> JsResult<JsValue> {
+        loose::create(ctx, page, &image)
     }
 
     fn canvasrenderingcontext2d_getcontextattributes(
@@ -2445,6 +2528,14 @@ impl ScriptHost for Page {
         this: H<host::TreeWalker>,
     ) -> JsResult<Option<H<host::Node>>> {
         walk::step(ctx, page, key(this), walk::To::Next)
+    }
+
+    fn window_print(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        _: H<host::Window>,
+    ) -> JsResult<()> {
+        window::print(ctx, page)
     }
 
     fn window_reporterror(

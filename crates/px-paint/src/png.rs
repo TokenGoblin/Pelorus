@@ -330,6 +330,37 @@ fn push_chunk(out: &mut Vec<u8>, kind: &[u8; 4], body: &[u8]) {
     out.extend_from_slice(&crc.to_be_bytes());
 }
 
+/// `data`, packed as in a PNG and a PDF (RFC 1950).
+pub(crate) fn zlib(data: &[u8]) -> Vec<u8> {
+    let mut z = vec![0x78, 0x01]; // deflate, 32K window, no preset dict; 0x7801 % 31 == 0
+    z.extend_from_slice(&deflate(data));
+    z.extend_from_slice(&adler32(data).to_be_bytes());
+    z
+}
+
+/// Each row with the filter that leaves the smallest numbers, and all of it packed.
+pub(crate) fn filtered(row_len: usize, bpp: usize, data: &[u8]) -> Vec<u8> {
+    let mut raw = Vec::with_capacity(data.len() + data.len() / row_len.max(1));
+    let none = vec![0u8; row_len];
+    let mut prev = &none[..];
+    let mut cand = Vec::with_capacity(row_len);
+    for cur in data.chunks_exact(row_len.max(1)) {
+        let mut best = (u64::MAX, 0u8);
+        for ft in 0..5u8 {
+            cand.clear();
+            filter_row(ft, bpp, cur, prev, &mut cand);
+            let score: u64 = cand.iter().map(|&b| (b as i8).unsigned_abs() as u64).sum();
+            if score < best.0 {
+                best = (score, ft);
+            }
+        }
+        raw.push(best.1);
+        filter_row(best.1, bpp, cur, prev, &mut raw);
+        prev = cur;
+    }
+    zlib(&raw)
+}
+
 /// Encode RGBA8 pixels (`width * height * 4` bytes) as a PNG.
 pub fn encode(width: u32, height: u32, rgba: &[u8]) -> Result<Vec<u8>, PngError> {
     if width == 0
@@ -348,41 +379,13 @@ pub fn encode(width: u32, height: u32, rgba: &[u8]) -> Result<Vec<u8>, PngError>
     let bpp = if opaque { 3 } else { 4 };
     let row_len = width as usize * bpp;
 
-    let mut raw = Vec::with_capacity((row_len + 1) * height as usize);
-    let mut prev = vec![0u8; row_len];
-    let mut cur = vec![0u8; row_len];
-    let mut cand = Vec::with_capacity(row_len);
-    for y in 0..height as usize {
-        let src = &rgba[y * width as usize * 4..(y + 1) * width as usize * 4];
-        if opaque {
-            for (d, s) in cur
-                .as_chunks_mut::<3>()
-                .0
-                .iter_mut()
-                .zip(src.as_chunks::<4>().0)
-            {
-                *d = [s[0], s[1], s[2]];
-            }
-        } else {
-            cur.copy_from_slice(src);
-        }
-        let mut best = (u64::MAX, 0u8);
-        for ft in 0..5u8 {
-            cand.clear();
-            filter_row(ft, bpp, &cur, &prev, &mut cand);
-            let score: u64 = cand.iter().map(|&b| (b as i8).unsigned_abs() as u64).sum();
-            if score < best.0 {
-                best = (score, ft);
-            }
-        }
-        raw.push(best.1);
-        filter_row(best.1, bpp, &cur, &prev, &mut raw);
-        std::mem::swap(&mut prev, &mut cur);
-    }
-
-    let mut z = vec![0x78, 0x01]; // deflate, 32K window, no preset dict; 0x7801 % 31 == 0
-    z.extend_from_slice(&deflate(&raw));
-    z.extend_from_slice(&adler32(&raw).to_be_bytes());
+    let z = if opaque {
+        let px = rgba.as_chunks::<4>().0;
+        let rgb: Vec<u8> = px.iter().flat_map(|p| [p[0], p[1], p[2]]).collect();
+        filtered(row_len, bpp, &rgb)
+    } else {
+        filtered(row_len, bpp, rgba)
+    };
 
     let mut out = Vec::with_capacity(z.len() + 64);
     out.extend_from_slice(&SIGNATURE);
@@ -597,7 +600,7 @@ fn read_dynamic(r: &mut BitReader) -> Result<(Huffman, Huffman), PngError> {
 }
 
 /// Inflate a raw DEFLATE stream, refusing to produce more than `limit` bytes.
-fn inflate(data: &[u8], limit: usize) -> Result<Vec<u8>, PngError> {
+pub(crate) fn inflate(data: &[u8], limit: usize) -> Result<Vec<u8>, PngError> {
     let mut r = BitReader::new(data);
     let mut out: Vec<u8> = Vec::with_capacity(limit.min(1 << 16));
     loop {

@@ -16,8 +16,8 @@ use boa_engine::{Context, JsBigInt, JsResult, JsString, JsValue, js_string};
 use super::blob::Blob;
 use super::host::{self, rt};
 use super::things::Thing;
-use super::{H, Page, boa, clone, from_key};
-use px_websec::parcel::{Item, KINDS, MOST, MOST_BYTES, No, Units, to_bytes};
+use super::{H, Page, boa, canvas, clone, from_key, loose};
+use px_websec::parcel::{Item, KINDS, MOST, No, Units, to_bytes};
 
 // -- out of the page ----------------------------------------------------------
 
@@ -28,12 +28,13 @@ struct Packer {
     left: Vec<(JsObject, No)>,
 }
 
-/// Take a value as it is now, to be sent to another process.
+/// Take a value as it is now, to be sent to another process, in at most so many bytes.
 pub(super) fn wrap_up(
     ctx: &mut Context,
     page: &Rc<RefCell<Page>>,
     value: &JsValue,
     transfer: &[JsValue],
+    most: usize,
 ) -> JsResult<Vec<u8>> {
     for v in transfer {
         if boa::handle_of::<Page>(ctx, v, "MessagePort")?.is_some() {
@@ -51,7 +52,7 @@ pub(super) fn wrap_up(
         }
     }
     let bytes = to_bytes(&p.items);
-    if bytes.len() > MOST_BYTES {
+    if bytes.len() > most {
         return Err(clone::cannot(ctx, "that is too much for one message"));
     }
     Ok(bytes)
@@ -216,6 +217,19 @@ fn platform(ctx: &mut Context, page: &Rc<RefCell<Page>>, v: &JsValue) -> JsResul
         let file = b.file.as_ref().map(|(n, at)| (units(n), *at as f64));
         return Ok(Item::Blob(units(&b.kind), file, b.bytes.to_vec()));
     }
+    if let Some((size, bytes)) = canvas::pixels_of(ctx, page, v)? {
+        return Ok(Item::Pixels(size, bytes));
+    }
+    if let Some(of) = loose::bits_of(ctx, page, v)? {
+        let of = of.filter(|b| b.clean);
+        let bytes = of
+            .as_ref()
+            .and_then(|b| page.borrow_mut().outside.pixels(b));
+        return match (of, bytes) {
+            (Some(b), Some(bytes)) => Ok(Item::Bitmap(b.size, bytes)),
+            _ => Err(clone::cannot(ctx, "the picture cannot leave the page")),
+        };
+    }
     for name in ["DOMRect", "DOMRectReadOnly"] {
         if let Some(at) = boa::handle_of::<Page>(ctx, v, name)?
             && let Some(Thing::Rect(r)) = page.borrow().things.get(at)
@@ -326,6 +340,8 @@ fn alone(ctx: &mut Context, page: &Rc<RefCell<Page>>, item: &Item) -> JsResult<J
             let new: H<host::Blob> = page.borrow_mut().new_blob(new);
             boa::wrap::<Page, _>(ctx, "Blob", new)?
         }
+        Item::Pixels(size, bytes) => canvas::picture(ctx, page, *size, Some(bytes.clone()))?,
+        Item::Bitmap(size, bytes) => loose::bitmap_with(ctx, page, *size, bytes.clone())?,
         Item::Rect(changes, sides) => {
             let thing = Thing::Rect(*sides);
             let new: H<host::DOMRectReadOnly> = from_key(page.borrow_mut().things.add(thing));

@@ -53,7 +53,7 @@ pub(super) fn post(
         let e: R<()> = dom("InvalidStateError", "that channel is closed");
         return e.map_err(|e| boa::host_error(ctx, e));
     }
-    let data = parcel::wrap_up(ctx, page, value, &[])?;
+    let data = parcel::wrap_up(ctx, page, value, &[], px_websec::parcel::MOST_BYTES)?;
     let name = page.borrow().channel(from).unwrap_or_default().to_owned();
     came(ctx, page, &name, &data, Some(from));
     page.borrow_mut().ask(Ask::Broadcast { name, data });

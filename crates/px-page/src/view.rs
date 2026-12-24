@@ -118,6 +118,10 @@ pub struct View {
     pub(crate) primary: PrimaryModifier,
     /// Files that the reader is picking for it.
     pub(crate) coming: Option<crate::files::Coming>,
+    /// It is the reader who has it printed.
+    pub(crate) printing: bool,
+    /// What came of a message whose end is still to come.
+    pub(crate) posted: Vec<u8>,
     pub(crate) selection: Selection,
     finding: Option<Finding>,
     /// How often it had been laid out when that was last seen to.
@@ -251,6 +255,8 @@ impl View {
             obeying: false,
             out: Vec::new(),
             coming: None,
+            printing: false,
+            posted: Vec::new(),
             numbers: Vec::new(),
         }
     }
@@ -269,6 +275,13 @@ impl View {
     /// There is a page of its origin in one of its frames, whose scripts may look at it.
     pub(crate) fn has_kin(&mut self) {
         self.loading(Load::has_kin);
+    }
+
+    /// Say where the keyboard is to be, if that could be another page.
+    pub(crate) fn say_focus(&mut self, to: px_ipc::page::Focus) {
+        if self.load.within.is_some() || !self.live.frames.is_none() {
+            self.out.push(FromPage::Focus { page: self.id, to });
+        }
     }
 
     // -- for tests ----------------------------------------------------------------
@@ -969,6 +982,8 @@ impl View {
                     if kind == Pointer::Down && self.drag.is_none() {
                         self.grasp(point, mods);
                     }
+                } else if kind == Pointer::Down {
+                    self.say_focus(px_ipc::page::Focus::Before);
                 }
                 if kind == Pointer::Up {
                     self.grasped = None;

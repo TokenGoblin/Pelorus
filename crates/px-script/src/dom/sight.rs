@@ -178,7 +178,24 @@ pub(crate) struct Measured {
     made: Option<Key>,
 }
 
+impl Crossing {
+    /// It goes by its root. What it watches it does not hold.
+    pub fn named(&self, say: &mut dyn FnMut(NodeId)) {
+        self.root.iter().for_each(|n| say(*n));
+    }
+}
+
+impl Crossed {
+    pub fn named(&self, say: &mut dyn FnMut(NodeId)) {
+        say(self.target);
+    }
+}
+
 impl Measured {
+    pub fn named(&self, say: &mut dyn FnMut(NodeId)) {
+        self.target.iter().for_each(|n| say(*n));
+    }
+
     fn size(&self, of: ResizeObserverBoxOptions) -> (f64, f64) {
         let [_, _, w, h] = self.content;
         match of {

@@ -16,8 +16,8 @@ use std::sync::Arc;
 
 use px_ipc::gpu::Bounded;
 use px_ipc::page::{
-    FrameNo, FrameSaid, Input, Inside, MAX_BODY_BYTES, PageId, Pixels, Placed, Raw, Shown, ToPage,
-    UrlText, Whom, Within, Work,
+    Focus, FrameNo, FrameSaid, Input, Inside, MAX_CHUNK_BYTES, PageId, Pixels, Placed, Raw, Shown,
+    ToPage, UrlText, Whom, Within, Work,
 };
 use px_net::browse::{Ask, Frame, Source};
 use px_net::transport::Cancel;
@@ -827,13 +827,7 @@ impl Shell {
 
     /// A script of a page sends another a message, if that is of the origin it is meant
     /// for (HTML, "window post message steps").
-    pub(super) fn post(
-        &mut self,
-        by: DocId,
-        whom: Whom,
-        meant_for: &str,
-        data: Raw<MAX_BODY_BYTES>,
-    ) {
+    pub(super) fn post(&mut self, by: DocId, whom: Whom, meant_for: &str, data: Vec<u8>) {
         let Some(to) = self.whom(by, whom).filter(|to| *to != by) else {
             return;
         };
@@ -857,13 +851,24 @@ impl Shell {
         if settled {
             d.unread = 0;
         }
-        d.unread = d.unread.saturating_add(data.as_slice().len());
+        d.unread = d.unread.saturating_add(data.len());
         if d.unread > UNREAD {
             // It does not listen, and what it does not take is kept here.
             return;
         }
+        let page = to.page();
+        let mut pieces = data.chunks(MAX_CHUNK_BYTES);
+        let end = pieces.next_back().unwrap_or_default();
+        for piece in pieces {
+            if let Ok(bytes) = Raw::new(piece.to_vec()) {
+                self.pages.tell(ToPage::Sent { page, bytes });
+            }
+        }
+        let Ok(data) = Raw::new(end.to_vec()) else {
+            return;
+        };
         self.pages.tell(ToPage::Posted {
-            page: to.page(),
+            page,
             reply_to,
             of: UrlText::truncated(own.unwrap_or_else(|| "null".to_owned())),
             data,
@@ -953,6 +958,36 @@ impl Shell {
         }
         if let Some(old) = old.filter(|o| *o != doc) {
             self.tell_input(old, Input::Elsewhere);
+        }
+    }
+
+    /// Whether two pages may do with each other what they like: they are in one process, and
+    /// of one origin that is somebody's.
+    pub(super) fn are_near(&self, a: DocId, b: DocId) -> bool {
+        let (Some(x), Some(y)) = (self.docs.get(&a), self.docs.get(&b)) else {
+            return false;
+        };
+        let of = |d: &Doc| d.from.as_ref().and_then(|s| s.origin());
+        self.root_of(a) == self.root_of(b) && x.site == y.site && of(x).is_some() && of(x) == of(y)
+    }
+
+    /// A page would have what is typed go somewhere. It can give away only what it has, or
+    /// what one that it may do anything with has.
+    pub(super) fn move_focus(&mut self, page: DocId, to: Focus) {
+        let Some(now) = self.focused_id() else {
+            return;
+        };
+        let to = match to {
+            _ if page != now && !self.are_near(page, now) => None,
+            Focus::Own => Some(page),
+            Focus::Frame(no) => {
+                let nest = self.docs.get(&page).and_then(|d| d.frames.get(&no));
+                nest.and_then(|n| n.shown)
+            }
+            Focus::Before => self.focus_before.take().filter(|_| page == now),
+        };
+        if let Some(to) = to.filter(|d| *d != now && self.is_in_active(*d)) {
+            self.focus_on(to);
         }
     }
 

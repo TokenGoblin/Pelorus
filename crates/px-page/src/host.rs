@@ -165,7 +165,7 @@ impl Host {
             }
             let mut view = View::new(page, opening, primary, means);
             if let Some(made) = made {
-                let mut made = Some(made.scripts);
+                let mut made = Some(made);
                 self.pages.values_mut().for_each(View::lend);
                 if let Some(scripts) = made.take() {
                     view.adopt(scripts);
@@ -216,6 +216,9 @@ impl Host {
             } => on(page, &mut |v| {
                 v.posted(reply_to, of.as_str(), data.as_slice());
             }),
+            ToPage::Sent { page, bytes } => on(page, &mut |v| {
+                v.posted.extend_from_slice(bytes.as_slice());
+            }),
             ToPage::Stop { page } => on(page, &mut View::stop),
             ToPage::Guest { page, ask } => on(page, &mut |v| v.guest(&ask)),
             ToPage::Show { page, look } => on(page, &mut |v| v.show(look)),
@@ -256,6 +259,7 @@ impl Host {
             ToPage::HadItsTurn { page, store } => on(page, &mut |v| v.had_its_turn(store)),
             ToPage::Sleep { page, asleep } => on(page, &mut |v| v.sleep(asleep)),
             ToPage::Leaves { page } => on(page, &mut View::leaves),
+            ToPage::Paper { page, asked } => on(page, &mut |v| v.print(asked)),
             ToPage::Offered {
                 page,
                 point,

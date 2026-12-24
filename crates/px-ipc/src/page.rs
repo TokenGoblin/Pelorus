@@ -688,7 +688,8 @@ pub enum ToPage {
         /// The origin of the other page, which the window knows; empty for one that has
         /// none.
         of: UrlText,
-        /// The message (`px_script`'s copy of a value).
+        /// The message (`px_script`'s copy of a value), or the end of it: what does not fit
+        /// was said before ([`ToPage::Sent`]).
         data: Raw<MAX_BODY_BYTES>,
     },
     /// Make do with what is here: the reader stopped it.
@@ -880,6 +881,20 @@ pub enum ToPage {
         kinds: Bounded<ShortText, MAX_OFFERED>,
         /// What the reader does with them.
         offer: Offer,
+    },
+    /// Put it on paper and say it with [`FromPage::Printed`].
+    Paper {
+        /// The page.
+        page: PageId,
+        /// As it was when it asked ([`FromPage::Print`]); otherwise as it is.
+        asked: bool,
+    },
+    /// A part of what is posted to it next ([`ToPage::Posted`]), which has the rest.
+    Sent {
+        /// The page.
+        page: PageId,
+        /// What.
+        bytes: Chunk,
     },
 }
 
@@ -1396,7 +1411,8 @@ pub enum FromPage {
         whom: Whom,
         /// The origin it is meant for, `*` for any, `/` for the page's own.
         meant_for: ShortText,
-        /// The message.
+        /// The message, or the end of it: what does not fit was said before
+        /// ([`FromPage::Sends`]).
         data: Raw<MAX_BODY_BYTES>,
     },
     /// A script would have the page loaded again.
@@ -1526,6 +1542,42 @@ pub enum FromPage {
         /// They have been let go of.
         last: bool,
     },
+    /// A script says where what is typed is to go, which counts only among pages that may do
+    /// with each other what they like, and in the frames of the one that has it.
+    Focus {
+        /// The page.
+        page: PageId,
+        /// Where.
+        to: Focus,
+    },
+    /// A script would have it put on paper. Whether that is done is for the window to say,
+    /// with [`ToPage::Paper`].
+    Print {
+        /// The page.
+        page: PageId,
+    },
+    /// It is on paper: the answer to [`ToPage::Paper`]. What does not fit was said before,
+    /// with [`FromPage::Sends`].
+    Printed {
+        /// The page.
+        page: PageId,
+        /// What the file is to be called; empty for no name.
+        name: ShortText,
+        /// The end of a PDF file; nothing when there is none to be had.
+        bytes: Raw<MAX_BODY_BYTES>,
+    },
+}
+
+/// Where a page would have the keyboard ([`FromPage::Focus`]).
+#[derive(Serialize, Deserialize, Copy, Clone, Debug, PartialEq, Eq)]
+pub enum Focus {
+    /// To itself.
+    Own,
+    /// To what is in this frame.
+    Frame(FrameNo),
+    /// It stays where it was before the reader pressed something in the page: what they
+    /// pressed does not take it.
+    Before,
 }
 
 impl FromPage {
@@ -1575,6 +1627,9 @@ impl FromPage {
             | Self::Holds { page, .. }
             | Self::Stays { page, .. }
             | Self::Takes { page, .. }
+            | Self::Focus { page, .. }
+            | Self::Print { page }
+            | Self::Printed { page, .. }
             | Self::Keep { page, .. }
             | Self::SetCookie { page, .. } => Some(*page),
             Self::Tock(_) | Self::FindFace { .. } | Self::ReadFace(_) => None,
@@ -1653,6 +1708,8 @@ impl ToPage {
             | Self::Answers { page, .. }
             | Self::Sleep { page, .. }
             | Self::Leaves { page }
+            | Self::Paper { page, .. }
+            | Self::Sent { page, .. }
             | Self::Offered { page, .. }
             | Self::Input { page, .. }
             | Self::Guest { page, .. }

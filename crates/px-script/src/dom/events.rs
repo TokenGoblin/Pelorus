@@ -306,15 +306,27 @@ impl Listening {
         self.handlers.retain(|(k, _), _| *k != at);
     }
 
+    pub fn forget_all(&mut self, gone: &dyn Fn(&Key) -> bool) {
+        self.by.retain(|k, _| !gone(k));
+        self.handlers.retain(|(k, _), _| !gone(k));
+    }
+
     pub fn held(&self, held: &mut dyn FnMut(u64)) {
-        for l in self.by.values().flatten() {
-            if let Callee::Callback(id) = l.callee {
-                held(id);
+        self.held_by(&mut |_, id| held(id));
+    }
+
+    /// What is held for whom.
+    pub fn held_by(&self, held: &mut dyn FnMut(Key, u64)) {
+        for (k, all) in &self.by {
+            for l in all {
+                if let Callee::Callback(id) = l.callee {
+                    held(*k, id);
+                }
             }
         }
-        for h in self.handlers.values() {
+        for ((k, _), h) in &self.handlers {
             if let Handler::Function(id) = h {
-                held(*id);
+                held(*k, *id);
             }
         }
     }

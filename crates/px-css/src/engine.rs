@@ -6,8 +6,11 @@
 //! context stylo needs before it will read anything, and drives the cascade.
 
 use px_dom::Arena;
+
 pub use style::context::QuirksMode;
 use style::stylist::Stylist;
+
+use crate::media::On;
 
 /// Font metrics, before there is a font system.
 ///
@@ -101,6 +104,12 @@ impl StyleEngine {
         Self::new_with_color_scheme(width, height, quirks_mode, false)
     }
 
+    /// As [`StyleEngine::new`], for a page that is on paper (`@media print`) or not.
+    #[must_use]
+    pub fn new_on(on: On, width: f32, height: f32, quirks_mode: QuirksMode) -> Self {
+        Self::with(on, (width, height), quirks_mode, false)
+    }
+
     /// As [`StyleEngine::new`], with `prefers-color-scheme` set to dark when
     /// `dark` is true. The product path passes `false` (see the note in the
     /// body); this exists so the render corpus can show the built-in pages in
@@ -112,9 +121,13 @@ impl StyleEngine {
         quirks_mode: QuirksMode,
         dark: bool,
     ) -> Self {
+        Self::with(On::Screen, (width, height), quirks_mode, dark)
+    }
+
+    fn with(on: On, size: (f32, f32), quirks_mode: QuirksMode, dark: bool) -> Self {
         enable_the_css_this_engine_claims_to_support();
 
-        let device = || crate::media::device((width, height), quirks_mode, dark);
+        let device = || crate::media::device(size, quirks_mode, dark, on);
         // One to answer `@container` with, which cannot borrow what is being used.
         let queries = crate::container::Queries::new(device(), quirks_mode);
 

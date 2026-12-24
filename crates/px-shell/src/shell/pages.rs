@@ -70,6 +70,8 @@ pub(super) struct Grants {
     pub choose: bool,
     /// Have a file that it made saved.
     pub save: bool,
+    /// Have itself put on paper, which is a file as well.
+    pub print: bool,
     /// What it follows goes in a tab of its own, and whether that comes to the front.
     pub beside: Option<bool>,
     /// Have a menu at this point of the window.
@@ -82,6 +84,7 @@ impl Grants {
         self.go = true;
         self.choose = true;
         self.save = true;
+        self.print = true;
     }
 }
 
@@ -172,6 +175,10 @@ pub(super) struct Doc {
     pub typing: Option<(i32, i32, i32)>,
     pub selected: (bool, Option<String>),
     pub grants: Grants,
+    /// It would be put on paper, and the reader does not know yet.
+    pub wants_paper: bool,
+    /// It is being put on paper, and what it says next about that counts.
+    pub prints: bool,
     /// What it says to the reader, while it waits for them.
     pub(super) waiting: Option<Waiting>,
     pub(super) sayings: Sayings,
@@ -787,6 +794,28 @@ impl Shell {
                     self.save_made(id, name.as_str(), kind.as_str(), bytes);
                 }
             }
+            FromPage::Print { .. } => {
+                // The reader is told once they see it: a page may want this as it opens.
+                let old = std::mem::replace(&mut d.wants_paper, d.inside.is_none());
+                if is_active && self.may_print(id) {
+                    if let Some(d) = self.docs.get_mut(&id) {
+                        d.wants_paper = old;
+                    }
+                    self.print(id, true);
+                }
+            }
+            FromPage::Printed { name, bytes, .. } => {
+                let bytes = d.sends.whole(bytes.as_slice());
+                if !std::mem::take(&mut d.prints) {
+                    return;
+                }
+                if bytes.as_ref().is_some_and(Vec::is_empty) {
+                    self.words = Some(px_brand::ui::NO_PDF.to_string());
+                } else {
+                    let top = self.root_of(id);
+                    self.save_made(top, name.as_str(), "application/pdf", bytes);
+                }
+            }
             FromPage::Submit {
                 action, send, into, ..
             } => {
@@ -818,7 +847,11 @@ impl Shell {
                 meant_for,
                 data,
                 ..
-            } => self.post(id, whom, meant_for.as_str(), data),
+            } => {
+                if let Some(data) = d.sends.whole(data.as_slice()) {
+                    self.post(id, whom, meant_for.as_str(), data);
+                }
+            }
             FromPage::Reload { .. } => self.reload(id),
             FromPage::Travel { by, .. } => self.go_by(id, by),
             FromPage::Moved {
@@ -833,6 +866,7 @@ impl Shell {
             FromPage::Astir { astir, .. } => d.astir = astir,
             FromPage::Holds { holds, .. } => d.holds = holds,
             FromPage::Stays { stays, .. } => self.has_answered(id, stays),
+            FromPage::Focus { to, .. } => self.move_focus(id, to),
             FromPage::Takes { takes, last, .. } => self.takes(id, takes, last),
             FromPage::Told {
                 bytes, last, fine, ..
@@ -908,6 +942,28 @@ impl Shell {
             };
             // By the page at the top: a frame has nothing to do with it.
             self.leave(self.root_of(page), trip);
+        }
+    }
+
+    /// Whether the reader has pressed something for which this page may have itself printed:
+    /// in it, or in one that may do with it what it likes. Shops put what is to be printed in
+    /// a frame and press nothing there.
+    fn may_print(&mut self, page: DocId) -> bool {
+        let pressed = |d: (&DocId, &Doc)| d.1.grants.print.then_some(*d.0);
+        let mut all = self.docs.iter().filter_map(pressed);
+        let Some(by) = all.find(|d| *d == page || self.are_near(*d, page)) else {
+            return false;
+        };
+        let grants = self.docs.get_mut(&by).map(|d| &mut d.grants.print);
+        grants.is_some_and(std::mem::take)
+    }
+
+    /// Have a page put on paper: as it is, or as it was when it `asked`.
+    pub(super) fn print(&mut self, page: DocId, asked: bool) {
+        if let Some(d) = self.docs.get_mut(&page) {
+            d.prints = true;
+            let page = page.page();
+            self.pages.tell(ToPage::Paper { page, asked });
         }
     }
 
@@ -1100,6 +1156,8 @@ impl Doc {
             typing: None,
             selected: (false, None),
             grants: Grants::default(),
+            prints: false,
+            wants_paper: false,
             waiting: None,
             sayings: Sayings::default(),
             holds: false,

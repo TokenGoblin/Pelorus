@@ -813,7 +813,8 @@ fn run_put(
         if let Some(path) = &put.inject {
             let value = value_in(ctx, page, &put.record.value)?;
             keys::put_in(ctx, &value, path, n)?;
-            put.record.value = parcel::wrap_up(ctx, page, &value, &[])?.into();
+            put.record.value =
+                parcel::wrap_up(ctx, page, &value, &[], px_websec::parcel::MOST_BYTES)?.into();
             let store = {
                 let p = page.borrow();
                 let c = p.contents_of(at).ok();

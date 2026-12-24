@@ -54,6 +54,21 @@ struct Watch {
     only: Option<Vec<String>>,
 }
 
+impl Record {
+    pub fn named(&self, say: &mut dyn FnMut(NodeId)) {
+        say(self.target);
+        self.change.named(say);
+    }
+}
+
+impl Observers {
+    /// What was watched is not there any more.
+    pub fn forget(&mut self, gone: &dyn Fn(&NodeId) -> bool) {
+        self.watches.retain(|w| !gone(&w.node));
+        self.slots.retain(|n, _| !gone(n));
+    }
+}
+
 impl Watch {
     /// Whether it is about this change, and if so whether it wants what was there before.
     fn wants(&self, change: &Change) -> Option<bool> {

@@ -7098,8 +7098,6 @@ pub trait WindowHost: EventTargetHost {
     /// Operation.
     fn stop(&mut self, this: rt::Handle<Window>) -> rt::HostResult<()>;
     /// Operation.
-    fn print(&mut self, this: rt::Handle<Window>) -> rt::HostResult<()>;
-    /// Operation.
     fn open(&mut self, this: rt::Handle<Window>, url: USVString, target: DOMString, features: DOMString) -> rt::HostResult<::std::option::Option<WindowOrFramedWindow>>;
     /// Operation. [NewObject]: returns a fresh object.
     fn match_media(&mut self, this: rt::Handle<Window>, query: DOMString) -> rt::HostResult<rt::Handle<MediaQueryList>>;
@@ -9390,8 +9388,6 @@ impl CanvasRenderingContext2D {
 /// What the host implements for `CanvasRenderingContext2D`.
 #[allow(non_camel_case_types)]
 pub trait CanvasRenderingContext2DHost {
-    /// Getter for `canvas`.
-    fn canvas(&mut self, this: rt::Handle<CanvasRenderingContext2D>) -> rt::HostResult<rt::Handle<HTMLCanvasElement>>;
     /// Getter for `globalAlpha`.
     fn global_alpha(&mut self, this: rt::Handle<CanvasRenderingContext2D>) -> rt::HostResult<f64>;
     /// Setter for `globalAlpha`.
@@ -9625,6 +9621,61 @@ pub trait Path2DHost {
     fn arc(&mut self, this: rt::Handle<Path2D>, x: f64, y: f64, radius: f64, start_angle: f64, end_angle: f64, counterclockwise: bool) -> rt::HostResult<()>;
     /// Operation.
     fn ellipse(&mut self, this: rt::Handle<Path2D>, x: f64, y: f64, radius_x: f64, radius_y: f64, rotation: f64, start_angle: f64, end_angle: f64, counterclockwise: bool) -> rt::HostResult<()>;
+}
+
+/// Interface `OffscreenCanvas`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum OffscreenCanvas {}
+impl OffscreenCanvas {
+    pub const NAME: &'static str = "OffscreenCanvas";
+}
+impl rt::Upcast<EventTarget> for OffscreenCanvas {}
+
+/// What the host implements for `OffscreenCanvas`.
+#[allow(non_camel_case_types)]
+pub trait OffscreenCanvasHost: EventTargetHost {
+    /// Constructor.
+    fn construct(&mut self, width: u32, height: u32) -> rt::HostResult<rt::Handle<OffscreenCanvas>>;
+    /// Getter for `width`.
+    fn width(&mut self, this: rt::Handle<OffscreenCanvas>) -> rt::HostResult<u32>;
+    /// Setter for `width`.
+    fn set_width(&mut self, this: rt::Handle<OffscreenCanvas>, value: u32) -> rt::HostResult<()>;
+    /// Getter for `height`.
+    fn height(&mut self, this: rt::Handle<OffscreenCanvas>) -> rt::HostResult<u32>;
+    /// Setter for `height`.
+    fn set_height(&mut self, this: rt::Handle<OffscreenCanvas>, value: u32) -> rt::HostResult<()>;
+}
+
+/// Interface `OffscreenCanvasRenderingContext2D`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum OffscreenCanvasRenderingContext2D {}
+impl OffscreenCanvasRenderingContext2D {
+    pub const NAME: &'static str = "OffscreenCanvasRenderingContext2D";
+}
+impl rt::Upcast<CanvasRenderingContext2D> for OffscreenCanvasRenderingContext2D {}
+
+/// What the host implements for `OffscreenCanvasRenderingContext2D`.
+#[allow(non_camel_case_types)]
+pub trait OffscreenCanvasRenderingContext2DHost: CanvasRenderingContext2DHost {
+}
+impl<T: CanvasRenderingContext2DHost> OffscreenCanvasRenderingContext2DHost for T {}
+
+/// Interface `ImageBitmap`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum ImageBitmap {}
+impl ImageBitmap {
+    pub const NAME: &'static str = "ImageBitmap";
+}
+
+/// What the host implements for `ImageBitmap`.
+#[allow(non_camel_case_types)]
+pub trait ImageBitmapHost {
+    /// Getter for `width`.
+    fn width(&mut self, this: rt::Handle<ImageBitmap>) -> rt::HostResult<u32>;
+    /// Getter for `height`.
+    fn height(&mut self, this: rt::Handle<ImageBitmap>) -> rt::HostResult<u32>;
+    /// Operation.
+    fn close(&mut self, this: rt::Handle<ImageBitmap>) -> rt::HostResult<()>;
 }
 
 /// Interface `ImageData`, exposed in Window.

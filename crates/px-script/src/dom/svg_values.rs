@@ -33,6 +33,16 @@ pub(crate) enum Value {
     Transform(Text, usize),
 }
 
+impl Value {
+    pub fn named(&self, say: &mut dyn FnMut(NodeId)) {
+        match self {
+            Value::Of(n, _) => say(*n),
+            Value::Length(t) | Value::Transform(t, _) => t.at.iter().for_each(|(n, _)| say(*n)),
+            Value::Number(_) => {}
+        }
+    }
+}
+
 /// A value as it is written, by itself or in an attribute of an element.
 pub(crate) struct Text {
     at: Spot,

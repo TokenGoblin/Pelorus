@@ -23,12 +23,14 @@
 //!
 //! # Limits
 //!
-//! At most [`MAX_IMAGES`] distinct images are requested per page, and at most
+//! At most [`MAX_IMAGES`] distinct images are requested for a page as it comes, and at most
 //! [`MAX_INLINE_IMAGES`] more are decoded from `data:` URLs, each at most
 //! [`crate::load::MAX_PICTURE_BYTES`] compressed, decoded under [`limits`] (a
 //! pixel cap, so a decompression bomb is refused before it allocates), and at
 //! most [`MAX_TOTAL_BYTES`] of decoded pixels are kept in all. Large ones are kept
-//! smaller than they are ([`fit`]). Anything that
+//! smaller than they are ([`fit`]). In a page that scripts change, what nothing shows any
+//! more goes, and with many pixels little is kept of what is far from what is seen (ADR
+//! 096). Anything that
 //! fails (refused by policy, a bad status, an unknown or unsupported format, a
 //! corrupt body, a limit) simply produces no picture, and the layout shows the
 //! `alt` text.
@@ -63,6 +65,16 @@ pub const MAX_TOTAL_BYTES: usize = 512 << 20;
 /// Most pixels kept of one picture. A larger one is kept at a half of its size, or a
 /// quarter: more than this is hardly ever shown.
 pub const MAX_KEPT_PIXELS: u64 = 4 << 20;
+
+/// Once the pictures of a page have so many bytes it is looked which of them it needs. Those
+/// that nothing shows go, and those far from what is seen are kept at so many pixels, until
+/// the reader comes near them.
+pub const ENOUGH_BYTES: usize = 256 << 20;
+pub const FAR_PIXELS: u64 = 1 << 12;
+
+/// How many more bytes or pictures there have to be until it looks again.
+pub const MORE_BYTES: usize = 32 << 20;
+pub const MORE_IMAGES: usize = 256;
 
 /// The window assumed when planning fetches (it may change its size later; layout
 /// then falls back on what was fetched).

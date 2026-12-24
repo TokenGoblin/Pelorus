@@ -132,6 +132,29 @@ fn whole(n: f64) -> i32 {
     n.round() as i32
 }
 
+/// `print()` (HTML, "printing steps"). Pages change themselves for it and back again right
+/// after, so what they are in between is what is kept.
+pub(crate) fn print(ctx: &mut Context, page: &Rc<RefCell<Page>>) -> JsResult<()> {
+    if page.borrow().prints {
+        return Ok(());
+    }
+    page.borrow_mut().prints = true;
+    let window = key::<Window>(Kind::Window.only());
+    let tell = |ctx: &mut Context, what| {
+        super::events::fire(ctx, page, window, &super::events::Fired::plain(what), false)
+            .map(|_| ())
+    };
+    let done = tell(ctx, "beforeprint").and_then(|()| {
+        let mut p = page.borrow_mut();
+        p.outside.keep_sight();
+        p.ask(Ask::Print);
+        drop(p);
+        tell(ctx, "afterprint")
+    });
+    page.borrow_mut().prints = false;
+    done
+}
+
 impl host::WindowHost for Page {
     fn indexed_db(&mut self, _: H<Window>) -> R<H<host::IDBFactory>> {
         Ok(Page::idb_factory())
@@ -269,10 +292,6 @@ impl host::WindowHost for Page {
         Ok(())
     }
 
-    fn print(&mut self, _: H<Window>) -> R<()> {
-        Ok(())
-    }
-
     fn open(
         &mut self,
         _: H<Window>,
@@ -400,6 +419,7 @@ impl host::WindowHost for Page {
     }
 
     fn focus(&mut self, _: H<Window>) -> R<()> {
+        self.ask(super::Ask::Focus { frame: None });
         Ok(())
     }
 

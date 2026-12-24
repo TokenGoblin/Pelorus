@@ -490,7 +490,7 @@ fn pages_tell_each_other_what_they_mean_to() {
     let titles = r.shell.tab_titles();
     assert_eq!(
         titles[0],
-        "1,true,true,,true,true,\
+        "1,true,true,[object Document],true,true,\
          http://b.test:{\"hello\":[\"SecurityError\",\"SecurityError\",\"DataCloneError\",\
          \"SyntaxError\"]},\
          http://b.test:{\"got\":3,\"hole\":false,\"date\":5,\"same\":true,\"name\":\"inner\"}"
@@ -755,6 +755,24 @@ fn a_page_fills_a_frame_of_its_own_and_hears_of_what_is_pressed_there() {
     assert_eq!(r.shell.tab_titles(), ["2,50,0,false,200,true,40px"]);
 }
 
+/// The window hears of an empty frame when there is something in it, and where it is then.
+#[test]
+fn a_frame_that_was_drawn_empty_shows_what_is_written_into_it_later() {
+    let outer = page(
+        "<iframe id=f style='width:200px;height:100px' src=''></iframe><script>f.onload = () => { f.onload = null; setTimeout(() => {\
+           const d = f.contentDocument; d.open(); d.write('<body style=\"background:#f00\">'); d.close();\
+           setTimeout(() => document.title = f.contentWindow.innerWidth, 20) }, 50) }</script>",
+    );
+    let (addr, _) = serve(&[("a.test/", "", &outer)]);
+    let mut r = Reader::at(addr, "http://a.test/");
+    std::thread::sleep(Duration::from_millis(60));
+    r.settle();
+    std::thread::sleep(Duration::from_millis(30));
+    r.settle();
+    assert_eq!(r.colour(10, 10), RED);
+    assert_eq!(r.shell.tab_titles(), ["200"]);
+}
+
 /// An editor of the older kind, whose page is written into its frame.
 #[test]
 fn a_page_is_written_into_a_frame_and_runs_there() {
@@ -867,4 +885,87 @@ fn a_frame_of_another_origin_stays_shut() {
         let part = part.trim_start_matches(',').trim_end_matches("null");
         assert_eq!(part, shut, "{title}");
     }
+}
+
+/// Scripts keep the window of a frame that they have just made, and look into it before and
+/// after its page has come.
+#[test]
+fn the_window_of_a_frame_is_that_of_whatever_comes() {
+    let outer = page(
+        "<p id=x></p><script>const said = []; const say = (...a) => { said.push(a.join()); document.title = said.join('|') };\
+         const put = (o) => { const f = Object.assign(document.createElement('iframe'), o); x.append(f); return f };\
+         const look = (w) => { try { return w.document.body.textContent + w.location.pathname + (w.mine || '') } catch (e) { return e.name } };\
+         for (const o of [{ src: '/in' }, { srcdoc: '<b>doc</b><script>var mine = 3</scr' + 'ipt>' }, { srcdoc: 'still' }, { src: '//b.test/' }]) {\
+           const f = put(o), w = f.contentWindow;\
+           w.document.body.textContent = 'early';\
+           const before = w.document.body.textContent;\
+           f.onload = () => say(o.src || 'srcdoc', before, look(w), w === f.contentWindow, !!f.contentDocument) }\
+         onmessage = e => say('message', e.data, [...x.children].findIndex(f => f.contentWindow === e.source))</script>",
+    );
+    let (addr, _) = serve(&[
+        ("a.test/", "", &outer),
+        (
+            "a.test/in",
+            "",
+            &page("in<script>var mine = 7; parent.postMessage('hi', '*')</script>"),
+        ),
+        ("b.test/", "", &page("b<script>var mine = 8</script>")),
+    ]);
+    let r = Reader::at(addr, "http://a.test/");
+    let title = r.shell.tab_titles()[0].clone();
+    let mut parts: Vec<&str> = title.split('|').collect();
+    parts.sort_unstable();
+    assert_eq!(
+        parts,
+        [
+            "//b.test/,early,SecurityError,true,false",
+            "/in,early,invar mine = 7; parent.postMessage('hi', '*')/in7,true,true",
+            "message,hi,0",
+            "srcdoc,early,docvar mine = 3srcdoc3,true,true",
+            "srcdoc,early,stillsrcdoc,true,true",
+        ]
+    );
+}
+
+/// A button beside an editor that is in a frame: what is typed goes on into the editor, and a
+/// page of another origin does not get hold of it.
+#[test]
+fn what_is_typed_goes_where_pages_of_one_origin_agree_on() {
+    let outer = page(
+        "<script>const keys = []; const hear = (w, name) => w.addEventListener('keydown', e => {\
+           keys.push(name + e.key); document.title = keys.join() })</script>\
+         <iframe id=f style='width:200px;height:40px'></iframe>\
+         <a onmousedown='event.preventDefault()'>stays</a><a onclick='f.contentDocument.body.focus()'>goes</a>\
+         <a>takes</a><iframe id=g src=//b.test/ style='height:40px'></iframe><a onclick='g.focus()'>gives</a><script>\
+         f.contentDocument.body.contentEditable = 'true'; hear(window, 'o'); hear(f.contentWindow, 'f');\
+         onmessage = e => { keys.push(e.data); document.title = keys.join() }</script>",
+    );
+    let (addr, _) = serve(&[
+        ("a.test/", "", &outer),
+        (
+            "b.test/",
+            "",
+            "<input id=i autofocus><script>let n = 0; const t = setInterval(() => { if (++n > 20) clearInterval(t); window.focus(); i.focus() }, 1);\
+             onkeydown = e => top.postMessage('g' + e.key, '*')</script>",
+        ),
+    ]);
+    let mut r = Reader::at(addr, "http://a.test/");
+    let say = |r: &mut Reader, y: i32, c: char| {
+        r.click(10, y);
+        std::thread::sleep(Duration::from_millis(10));
+        r.settle();
+        r.shell
+            .handle(&mut r.hand, Event::Key(KeyEvent::new(Key::Char(c))));
+        r.settle();
+    };
+    say(&mut r, 20, '1');
+    // It keeps the keyboard out of the page around the editor.
+    say(&mut r, 50, '2');
+    // That one takes it, and gives it away again.
+    say(&mut r, 90, '3');
+    say(&mut r, 70, '4');
+    // One of another origin has it once it is given it, and not before.
+    say(&mut r, 90, '5');
+    say(&mut r, 150, '6');
+    assert_eq!(r.shell.tab_titles(), ["f1,f2,o3,f4,o5,g6"]);
 }

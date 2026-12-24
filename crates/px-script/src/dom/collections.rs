@@ -266,7 +266,7 @@ impl Page {
             (frame, ids)
         };
         if let Some(f) = frame {
-            self.reach(f);
+            self.reach(f, false);
             return Ok(self.window_in(f).map(Named::FramedWindow));
         }
         Ok(match all.as_slice() {

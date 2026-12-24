@@ -613,6 +613,8 @@ pub struct Forms {
     reached: Vec<NodeId>,
     /// What has it after a press on each node.
     near: BTreeMap<NodeId, NodeId>,
+    /// The `<body>`, when all of the page is edited.
+    whole: Option<NodeId>,
     disabled_sets: BTreeSet<NodeId>,
     sets: BTreeSet<NodeId>,
     options: BTreeMap<NodeId, (NodeId, usize)>,
@@ -1147,6 +1149,20 @@ impl Forms {
             above.insert(id, here);
         }
 
+        // A page that is edited as a whole is so below its last line too.
+        let of = |n: NodeId, name: &str| {
+            let is = |c: &NodeId| arena.get(*c).is_some_and(|c| c.is_html(name));
+            arena.child_ids(n).find(is)
+        };
+        if let Some(root) = of(arena.document(), "html")
+            && let Some(body) = of(root, "body")
+            && crate::is_editing_host(arena, body)
+            && out.near.get(&body) == Some(&body)
+        {
+            out.near.entry(root).or_insert(body);
+            out.whole = Some(body);
+        }
+
         for (i, form) in named_forms {
             if let Some(c) = out.controls.get_mut(i) {
                 let form = ids.get(&(c.tree, form)).copied();
@@ -1309,6 +1325,12 @@ impl Forms {
     #[must_use]
     pub fn focus_near(&self, node: NodeId) -> Option<NodeId> {
         self.near.get(&node).copied()
+    }
+
+    /// What has the keyboard after a press where nothing is.
+    #[must_use]
+    pub fn focus_beside_all(&self) -> Option<NodeId> {
+        self.whole
     }
 
     /// Those of `stops` that come before and after something Tab does not stop at, but that

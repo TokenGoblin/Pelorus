@@ -873,7 +873,7 @@ interface mixin PopoverTargetAttributes {
   readonly attribute Window frames;
   getter (FramedWindow or Element or HTMLCollection)? (DOMString name);
   undefined stop();
-  undefined print();
+  [PxEngine] undefined print();
   (Window or FramedWindow)? open(optional USVString url = "", optional DOMString target = "_blank", optional DOMString features = "");
 };
 

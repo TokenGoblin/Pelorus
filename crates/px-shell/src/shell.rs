@@ -286,6 +286,8 @@ pub struct Shell {
     held: Option<DocId>,
     /// The page that the middle button is down in, and where.
     pressed_middle: Option<(DocId, px_ui::geom::Point)>,
+    /// Who had the keyboard before something was pressed in another page.
+    focus_before: Option<DocId>,
     /// What the menu in a page is about.
     here: Option<here::Pressed>,
     /// The page that the pointer is over.
@@ -348,6 +350,7 @@ impl Shell {
             errands: vec![Errand::Redraw],
             held: None,
             pressed_middle: None,
+            focus_before: None,
             here: None,
             pointed: None,
             wheel_at: None,
@@ -542,6 +545,10 @@ impl Shell {
                 t.step(t.pos, false).is_some(),
                 t.loading.is_some(),
             );
+        }
+        let seen = self.active_doc_id().and_then(|d| self.docs.get_mut(&d));
+        if seen.is_some_and(|d| std::mem::take(&mut d.wants_paper)) {
+            self.words = Some(px_brand::ui::WANTS_PDF.to_string());
         }
         self.errands.push(Errand::Redraw);
     }
@@ -1066,6 +1073,11 @@ impl Shell {
                     let title = title.unwrap_or_default();
                     self.library.toggle(&self.net, &url, &title);
                     self.show_places(PlacesTab::Bookmarks);
+                }
+            }
+            AppRequest::Paper => {
+                if let Some(id) = self.active_doc_id() {
+                    self.print(id, false);
                 }
             }
             AppRequest::ToggleTrackers => {
