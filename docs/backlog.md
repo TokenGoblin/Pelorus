@@ -1700,8 +1700,9 @@ translate-only `transform`, `z-index` on flex/grid items. Still open:
   pseudo-classes, attribute or sibling selectors, `!important`, `inherit`.
 - Words are drawn (ADR 082) but not selected, found with Ctrl+F or underlined, and
   `textPath`, `rotate`, `textLength` and `baseline-shift` do nothing.
-- Not drawn: `image`, `mask`, `pattern`, `marker`, `filter`, bounding-box
-  `clipPath` units, nested-`svg` overflow clipping, radial focal points, animation.
+- Not drawn: an `image` that the document doesn't hold itself (`data:`), one that is an SVG,
+  `marker`, `filter`, nested-`svg` overflow clipping, animation. A `mask` counts as an
+  attribute and in the document's own rules, not in the page's.
 - On a screen that draws larger, photos and canvases are those meant for one to one (ADR 071).
   On Linux the scale is read as the window opens, and Wayland's own is not asked for.
 
@@ -1818,9 +1819,7 @@ translate-only `transform`, `z-index` on flex/grid items. Still open:
 - Text in the window's own frame (tab titles, the address) finds characters in other fonts
   and is not shaped: Arabic there is not joined, and nothing runs right to left.
 - A word that is in a closed `<details>` is not found by the find bar.
-- `::first-letter`, `text-decoration-thickness` and `text-underline-offset` do nothing: the
-  first is not in stylo's Servo half, the others are behind a preference that turns on much
-  else.
+- `::first-letter` does nothing: it is not in stylo's Servo half.
 - `<pre>` and `<code>` are 16px where other browsers make a font that is only
   `monospace` 13px.
 - `<body vlink alink>`, `<table background>` and the size of `<video>` say nothing.

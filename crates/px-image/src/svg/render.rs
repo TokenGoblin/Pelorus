@@ -6,39 +6,45 @@
 //! visits (a `<use>` bomb stops here), flattened points, edges, and the
 //! rasterizer's edge-sample count. Passing any bound fails the whole render.
 //!
-//! Never done, whatever the document says: scripts, event attributes,
-//! `<image>`, `<foreignObject>`, `<animate>`, external `href`s and `url()`s,
+//! Never done, whatever the document says: scripts, event attributes, loading an `<image>`,
+//! `<foreignObject>`, `<animate>`, external `href`s and `url()`s,
 //! `@import`. Those elements are simply not rendered.
 
 use super::css::Rule;
 use super::doc::{Doc, El};
 use super::fixed::Q;
 use super::geom::{Mat, P, p};
+use super::over::Tile;
 use super::paint::{Gradient, Kind, Layer, Spread};
 use super::path::{Poly, Seg, ellipse_segs, flatten, parse_path, rect_segs};
 use super::raster::{Edges, fill};
 use super::stroke::{StrokeStyle, dash, stroke};
-use super::style::{self, Clip, Paint, Style, numbers};
+use super::style::{self, Paint, Style, numbers};
 use super::text::{self, Letters};
-use super::values::{Color, Len, number_list, parse_fraction, parse_length, parse_transform};
+use super::values::{Color, number_list, parse_fraction, parse_length, parse_transform};
 use crate::DecodeError;
 use crate::limits::Budget;
+use std::collections::BTreeMap;
+use std::rc::Rc;
 
 const MAX_VISITS: u32 = 200_000;
 const MAX_WORK: u64 = 600_000_000;
-const MAX_EDGES: usize = 2_000_000;
-const MAX_SHAPE_POINTS: usize = 400_000;
+pub const MAX_EDGES: usize = 2_000_000;
+pub const MAX_SHAPE_POINTS: usize = 400_000;
 const MAX_TOTAL_POINTS: usize = 4_000_000;
-const MAX_LAYER_DEPTH: usize = 4;
+pub const MAX_LAYER_DEPTH: usize = 4;
 const MAX_USE_DEPTH: u32 = 12;
 
 /// `1 / sqrt(2)` in Q16.
 const FRAC_1_SQRT_2: Q = Q(46_341);
 
-type Vp = (Q, Q);
+pub type Vp = (Q, Q);
 
 /// A viewBox: `(min_x, min_y, width, height)`.
-pub type ViewBox = (Q, Q, Q, Q);
+pub type ViewBox = Box4;
+
+/// `(x, y, width, height)`.
+pub type Box4 = (Q, Q, Q, Q);
 
 pub fn view_box(el: &El) -> Option<ViewBox> {
     match numbers(el.attr("viewBox")).as_slice() {
@@ -79,30 +85,30 @@ pub fn viewport_transform(vb: ViewBox, par: Option<&str>, vw: Q, vh: Q) -> Mat {
     Mat::translate(tx, ty).mul(&Mat::scaling(s, s)).mul(&to_vb)
 }
 
-fn is_shape(kind: &str) -> bool {
+pub fn is_shape(kind: &str) -> bool {
     matches!(
         kind,
         "rect" | "circle" | "ellipse" | "line" | "polyline" | "polygon" | "path"
     )
 }
 
-fn len_attr(el: &El, name: &str, basis: Q) -> Q {
+pub fn len_attr(el: &El, name: &str, basis: Q) -> Q {
     el.attr(name)
         .and_then(parse_length)
         .map_or(Q::ZERO, |l| l.resolve(basis))
 }
 
-fn opt_len(el: &El, name: &str, basis: Q) -> Option<Q> {
+pub fn opt_len(el: &El, name: &str, basis: Q) -> Option<Q> {
     el.attr(name)
         .and_then(parse_length)
         .map(|l| l.resolve(basis))
 }
 
-fn diag(vp: Vp) -> Q {
+pub fn diag(vp: Vp) -> Q {
     Q::hypot(vp.0, vp.1) * FRAC_1_SQRT_2
 }
 
-fn geometry(kind: &str, el: &El, vp: Vp) -> Vec<Seg> {
+pub fn geometry(kind: &str, el: &El, vp: Vp) -> Vec<Seg> {
     let (bx, by, br) = (vp.0, vp.1, diag(vp));
     match kind {
         "rect" => {
@@ -167,7 +173,7 @@ fn geometry(kind: &str, el: &El, vp: Vp) -> Vec<Seg> {
     }
 }
 
-fn bbox(polys: &[Poly]) -> Option<(Q, Q, Q, Q)> {
+pub fn bbox(polys: &[Poly]) -> Option<Box4> {
     let mut it = polys.iter().flat_map(|q| q.pts.iter());
     let first = it.next()?;
     let (mut x0, mut y0, mut x1, mut y1) = (first.x, first.y, first.x, first.y);
@@ -180,33 +186,47 @@ fn bbox(polys: &[Poly]) -> Option<(Q, Q, Q, Q)> {
     Some((x0, y0, x1 - x0, y1 - y0))
 }
 
-fn to255(q: Q) -> u32 {
+pub fn to255(q: Q) -> u32 {
     (q * Q::int(255)).round().clamp(0, 255) as u32
 }
 
-enum Src {
+pub enum Src {
     Solid([u8; 4]),
     Grad(Box<Gradient>),
+    Tile(Box<Tile>),
+}
+
+/// What the walk is for.
+pub enum Aim {
+    /// To draw.
+    Draw,
+    /// To know how large it is, in the space that `inv` leads to: the box around it.
+    Size { inv: Mat, seen: Option<(P, P)> },
+    /// To cut something else out: what shapes cover, whatever their colors.
+    Cut(Vec<u8>),
 }
 
 #[derive(Clone)]
-struct Env {
-    ctm: Mat,
-    vp: Vp,
-    style: Style,
-    use_depth: u32,
+pub struct Env {
+    pub ctm: Mat,
+    pub vp: Vp,
+    pub style: Style,
+    pub use_depth: u32,
 }
 
 pub struct Renderer<'a> {
-    doc: &'a Doc,
-    rules: &'a [Rule],
-    budget: Budget,
+    pub doc: &'a Doc,
+    pub rules: &'a [Rule],
+    pub budget: Budget,
     work: u64,
     visits: u32,
     points: usize,
-    layers: usize,
-    w: usize,
-    h: usize,
+    pub layers: usize,
+    pub w: usize,
+    pub h: usize,
+    pub aim: Aim,
+    /// The pictures that have been read, by their elements, and how high they are.
+    pub pictures: BTreeMap<u32, Option<(Rc<Layer>, usize)>>,
     letters: Option<&'a dyn Letters>,
 }
 
@@ -229,6 +249,8 @@ impl<'a> Renderer<'a> {
             layers: 0,
             w,
             h,
+            aim: Aim::Draw,
+            pictures: BTreeMap::new(),
             letters,
         }
     }
@@ -260,7 +282,27 @@ impl<'a> Renderer<'a> {
         Ok(layer)
     }
 
-    fn children(&mut self, id: u32, env: &Env, layer: &mut Layer) -> Result<(), DecodeError> {
+    /// A layer as large as what is drawn on. Each one costs, and many are too many.
+    pub fn fresh(&mut self) -> Result<Layer, DecodeError> {
+        self.pay()?;
+        Layer::new(self.w, self.h, &mut self.budget)
+    }
+
+    /// A mask as large as what is drawn on, that lets nothing through.
+    pub fn shut(&mut self) -> Result<Vec<u8>, DecodeError> {
+        self.pay()?;
+        self.budget.zeroed(self.w * self.h)
+    }
+
+    fn pay(&mut self) -> Result<(), DecodeError> {
+        self.work += (self.w * self.h) as u64;
+        if self.work > MAX_WORK {
+            return Err(DecodeError::LimitExceeded("svg layers"));
+        }
+        Ok(())
+    }
+
+    pub fn children(&mut self, id: u32, env: &Env, layer: &mut Layer) -> Result<(), DecodeError> {
         let doc = self.doc;
         let Some(el) = doc.get(id) else { return Ok(()) };
         for &kid in &el.kids {
@@ -269,7 +311,7 @@ impl<'a> Renderer<'a> {
         Ok(())
     }
 
-    fn element(&mut self, id: u32, env: &Env, layer: &mut Layer) -> Result<(), DecodeError> {
+    pub fn element(&mut self, id: u32, env: &Env, layer: &mut Layer) -> Result<(), DecodeError> {
         self.visits += 1;
         if self.visits > MAX_VISITS {
             return Err(DecodeError::LimitExceeded("svg element visits"));
@@ -277,7 +319,12 @@ impl<'a> Renderer<'a> {
         let doc = self.doc;
         let Some(el) = doc.get(id) else { return Ok(()) };
         let kind = el.name.as_str();
-        if !(is_shape(kind) || matches!(kind, "g" | "a" | "switch" | "svg" | "use" | "text")) {
+        if !(is_shape(kind)
+            || matches!(
+                kind,
+                "g" | "a" | "switch" | "svg" | "use" | "text" | "image"
+            ))
+        {
             return Ok(());
         }
         let style = style::compute(doc, self.rules, id, &env.style);
@@ -294,20 +341,18 @@ impl<'a> Renderer<'a> {
             style: style.clone(),
             use_depth: env.use_depth,
         };
-        let layered =
-            (style.opacity < Q::ONE || style.clip_path.is_some()) && self.layers < MAX_LAYER_DEPTH;
+        let layered = (style.opacity < Q::ONE || style.clip_path.is_some() || style.mask.is_some())
+            && self.layers < MAX_LAYER_DEPTH
+            && matches!(self.aim, Aim::Draw);
         if !layered {
             return self.draw(id, el, &inner, layer);
         }
-        let mut sub = Layer::new(self.w, self.h, &mut self.budget)?;
+        let mut sub = self.fresh()?;
         self.layers += 1;
         let drawn = self.draw(id, el, &inner, &mut sub);
         self.layers -= 1;
         let result = drawn.and_then(|()| {
-            if let Some(mask) = self.clip_mask(el, &style, &inner)? {
-                sub.mask(&mask);
-                self.budget.release(mask.len());
-            }
+            self.seen_of(id, el, &style, &inner, &mut sub)?;
             layer.over(&sub, to255(style.opacity));
             Ok(())
         });
@@ -315,7 +360,13 @@ impl<'a> Renderer<'a> {
         result
     }
 
-    fn draw(&mut self, id: u32, el: &El, env: &Env, layer: &mut Layer) -> Result<(), DecodeError> {
+    pub fn draw(
+        &mut self,
+        id: u32,
+        el: &El,
+        env: &Env,
+        layer: &mut Layer,
+    ) -> Result<(), DecodeError> {
         let kind = el.name.as_str();
         match kind {
             "svg" => {
@@ -340,6 +391,7 @@ impl<'a> Renderer<'a> {
             }
             "use" => self.use_element(id, el, env, layer),
             "text" => self.text(id, env, layer),
+            "image" => self.picture(id, el, env, layer),
             k if is_shape(k) => self.shape(&geometry(k, el, env.vp), env, layer),
             _ => self.children(id, env, layer),
         }
@@ -431,16 +483,20 @@ impl<'a> Renderer<'a> {
         if self.points > MAX_TOTAL_POINTS {
             return Err(DecodeError::LimitExceeded("svg path points"));
         }
+        if !matches!(self.aim, Aim::Draw) {
+            return self.aside(&polys, env);
+        }
         let bb = bbox(&polys);
         if st.stroke_first {
             self.line(&polys, bb, env, layer)?;
         }
-        if let Some(src) = self.resolve(&st.fill, st, bb, env) {
+        if let Some(src) = self.resolve(&st.fill, st, bb, env)? {
             let mut edges = Edges::new(MAX_EDGES);
             for poly in &polys {
                 edges.add_poly(&poly.pts, &env.ctm, false)?;
             }
             self.fill_edges(&mut edges, st.fill_even_odd, &src, st.fill_opacity, layer)?;
+            self.done_with(src);
         }
         if !st.stroke_first {
             self.line(&polys, bb, env, layer)?;
@@ -452,7 +508,7 @@ impl<'a> Renderer<'a> {
     fn line(
         &mut self,
         polys: &[Poly],
-        bb: Option<(Q, Q, Q, Q)>,
+        bb: Option<Box4>,
         env: &Env,
         layer: &mut Layer,
     ) -> Result<(), DecodeError> {
@@ -461,7 +517,7 @@ impl<'a> Renderer<'a> {
         if width.0 <= 0 {
             return Ok(());
         }
-        let Some(src) = self.resolve(&st.stroke, st, bb, env) else {
+        let Some(src) = self.resolve(&st.stroke, st, bb, env)? else {
             return Ok(());
         };
         let (mut ctm, mut scale) = (env.ctm, env.ctm.max_scale());
@@ -494,7 +550,33 @@ impl<'a> Renderer<'a> {
         stroke(source, &ss, scale, &mut |pts| {
             edges.add_poly(pts, &ctm, true)
         })?;
-        self.fill_edges(&mut edges, false, &src, st.stroke_opacity, layer)
+        self.fill_edges(&mut edges, false, &src, st.stroke_opacity, layer)?;
+        self.done_with(src);
+        Ok(())
+    }
+
+    /// A pattern's picture takes room no longer.
+    fn done_with(&mut self, src: Src) {
+        if let Src::Tile(tile) = src {
+            self.budget.release(tile.layer.bytes());
+        }
+    }
+
+    /// A shape that is not to be drawn but measured, or cut out along.
+    fn aside(&mut self, polys: &[Poly], env: &Env) -> Result<(), DecodeError> {
+        for poly in polys {
+            self.saw(&poly.pts, &env.ctm);
+        }
+        if let Aim::Cut(mask) = &mut self.aim {
+            let mut mask = std::mem::take(mask);
+            let mut edges = Edges::new(MAX_EDGES);
+            for poly in polys {
+                edges.add_poly(&poly.pts, &env.ctm, false)?;
+            }
+            self.cover(&mut edges, env.style.clip_even_odd, &mut mask)?;
+            self.aim = Aim::Cut(mask);
+        }
+        Ok(())
     }
 
     fn dash_pattern(&self, st: &Style, vp: Vp) -> Vec<Q> {
@@ -509,7 +591,7 @@ impl<'a> Renderer<'a> {
         v
     }
 
-    fn fill_edges(
+    pub fn fill_edges(
         &mut self,
         edges: &mut Edges,
         even_odd: bool,
@@ -531,32 +613,36 @@ impl<'a> Renderer<'a> {
             |y, x0, cov| match src {
                 Src::Solid(c) => layer.paint_solid(y, x0, cov, *c, alpha),
                 Src::Grad(g) => layer.paint_gradient(y, x0, cov, g, alpha),
+                Src::Tile(t) => layer.paint_tile(y, x0, cov, t, alpha),
             },
         )
     }
 
     fn resolve(
-        &self,
+        &mut self,
         paint: &Paint,
         st: &Style,
-        bb: Option<(Q, Q, Q, Q)>,
+        bb: Option<Box4>,
         env: &Env,
-    ) -> Option<Src> {
+    ) -> Result<Option<Src>, DecodeError> {
         let color = |c: &Color| match c {
             Color::Rgba(v) => Src::Solid(*v),
             Color::Current => Src::Solid(st.color),
         };
-        match paint {
+        Ok(match paint {
             Paint::None => None,
             Paint::Color(c) => Some(color(c)),
-            Paint::Url(id, fallback) => self.gradient(id, st, bb, env).or_else(|| match fallback {
-                Some(Some(c)) => Some(color(c)),
-                _ => None,
-            }),
-        }
+            Paint::Url(id, fallback) => match self.gradient(id, st, bb, env) {
+                Some(src) => Some(src),
+                None => self.pattern(id, st, bb, env)?.or(match fallback {
+                    Some(Some(c)) => Some(color(c)),
+                    _ => None,
+                }),
+            },
+        })
     }
 
-    fn gradient(&self, id: &str, st: &Style, bb: Option<(Q, Q, Q, Q)>, env: &Env) -> Option<Src> {
+    fn gradient(&self, id: &str, st: &Style, bb: Option<Box4>, env: &Env) -> Option<Src> {
         let doc = self.doc;
         let mut chain: Vec<u32> = Vec::new();
         let mut cur = doc.by_id(id)?;
@@ -663,10 +749,16 @@ impl<'a> Renderer<'a> {
                 y2: get("y2", 0, by),
             }
         } else {
-            Kind::Radial {
-                cx: get("cx", 50, bx),
-                cy: get("cy", 50, by),
-                r: get("r", 50, br),
+            let (cx, cy, r) = (get("cx", 50, bx), get("cy", 50, by), get("r", 50, br));
+            let off = |name: &str, c: Q, basis: Q| match attr(name) {
+                Some(_) => get(name, 50, basis),
+                None => c,
+            };
+            let (fx, fy) = (off("fx", cx, bx), off("fy", cy, by));
+            if (fx, fy) == (cx, cy) || r <= Q::ZERO {
+                Kind::Radial { cx, cy, r }
+            } else {
+                Kind::Focal { cx, cy, r, fx, fy }
             }
         };
         let spread = match attr("spreadMethod") {
@@ -682,43 +774,8 @@ impl<'a> Renderer<'a> {
         })))
     }
 
-    /// The coverage mask of a `polygon()` on a shape. One on a group is not looked at.
-    fn polygon_mask(
-        &mut self,
-        el: &El,
-        (even_odd, points): (bool, &[[Len; 2]]),
-        env: &Env,
-    ) -> Result<Option<Vec<u8>>, DecodeError> {
-        let scale = env.ctm.max_scale();
-        let of = flatten(&geometry(&el.name, el, env.vp), scale, MAX_SHAPE_POINTS)?;
-        let Some((x, y, w, h)) = bbox(&of) else {
-            return Ok(None);
-        };
-        // The reference box is the one around the stroke (CSS Masking 1 section 5.1).
-        let st = &env.style;
-        let wide = match st.stroke {
-            Paint::None => Q::ZERO,
-            _ => st.stroke_width.resolve(diag(env.vp)),
-        };
-        let (x, y, w, h) = (x - wide.half(), y - wide.half(), w + wide, h + wide);
-        let corner = |[a, b]: &[Len; 2]| P {
-            x: x + a.resolve(w),
-            y: y + b.resolve(h),
-        };
-        let corners: Vec<P> = points.iter().map(corner).collect();
-        let mut edges = Edges::new(MAX_EDGES);
-        edges.add_poly(&corners, &env.ctm, false)?;
-        let mut mask = self.budget.zeroed(self.w * self.h)?;
-        let r = self.cover(&mut edges, even_odd, &mut mask);
-        if let Err(e) = r {
-            self.budget.release(mask.len());
-            return Err(e);
-        }
-        Ok(Some(mask))
-    }
-
     /// Add what `edges` cover to a mask.
-    fn cover(
+    pub fn cover(
         &mut self,
         edges: &mut Edges,
         even_odd: bool,
@@ -743,64 +800,6 @@ impl<'a> Renderer<'a> {
             MAX_WORK,
             add,
         )
-    }
-
-    /// The coverage mask of the element's `clip-path`, if it names a usable
-    /// `<clipPath>` in user-space units.
-    fn clip_mask(
-        &mut self,
-        el: &El,
-        st: &Style,
-        env: &Env,
-    ) -> Result<Option<Vec<u8>>, DecodeError> {
-        let doc = self.doc;
-        let named = match &st.clip_path {
-            Some(Clip::Named(id)) => id,
-            Some(Clip::Polygon { even_odd, points }) => {
-                return self.polygon_mask(el, (*even_odd, points), env);
-            }
-            None => return Ok(None),
-        };
-        let Some(cp) = doc.by_id(named).and_then(|i| doc.get(i)).filter(|e| {
-            e.name == "clipPath" && e.attr("clipPathUnits") != Some("objectBoundingBox")
-        }) else {
-            return Ok(None);
-        };
-        let mut mask = self.budget.zeroed(self.w * self.h)?;
-        let mut base = env.ctm;
-        if let Some(t) = cp.attr("transform").and_then(parse_transform) {
-            base = base.mul(&t);
-        }
-        for &k in &cp.kids {
-            let Some(kel) = doc.get(k).filter(|e| is_shape(&e.name)) else {
-                continue;
-            };
-            self.visits += 1;
-            if self.visits > MAX_VISITS {
-                self.budget.release(mask.len());
-                return Err(DecodeError::LimitExceeded("svg element visits"));
-            }
-            let ks = style::compute(doc, self.rules, k, &Style::initial(st.color));
-            if !ks.display {
-                continue;
-            }
-            let mut m = base;
-            if let Some(t) = kel.attr("transform").and_then(parse_transform) {
-                m = m.mul(&t);
-            }
-            let segs = geometry(kel.name.as_str(), kel, env.vp);
-            let polys = flatten(&segs, m.max_scale(), MAX_SHAPE_POINTS)?;
-            let mut edges = Edges::new(MAX_EDGES);
-            for poly in &polys {
-                edges.add_poly(&poly.pts, &m, false)?;
-            }
-            let r = self.cover(&mut edges, ks.clip_even_odd, &mut mask);
-            if let Err(e) = r {
-                self.budget.release(mask.len());
-                return Err(e);
-            }
-        }
-        Ok(Some(mask))
     }
 }
 

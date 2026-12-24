@@ -17,16 +17,16 @@
 //! width, cap, join, miter limit, dash array and offset; `opacity` (as a
 //! group); `transform`; `viewBox` with `preserveAspectRatio`; solid colours
 //! (hex, `rgb()`, `hsl()`, names), `currentColor`; `linearGradient` and
-//! `radialGradient` (units, transform, spread, `href` inheritance; the focal
-//! point is the centre); `clip-path` to a user-space `<clipPath>`;
+//! `radialGradient` (units, transform, spread, `href` inheritance, focal
+//! point); `clip-path`, `mask`, `pattern` and `image` ([`over`]);
 //! presentation attributes, `style=""` and a `<style>` element with simple
 //! selectors; `display` and `visibility`; `text` and `tspan`, with letters of whoever has
 //! fonts ([`text`]).
 //!
 //! # Not (yet)
 //!
-//! `textPath`, `image`, `mask`, `pattern`, `marker`, `filter`, `foreignObject`,
-//! `clipPath` in bounding-box units, nested-`svg` overflow clipping, animation.
+//! `textPath`, `marker`, `filter`, `foreignObject`, nested-`svg` overflow clipping,
+//! animation, a picture that is somewhere else.
 //! Those are skipped, not approximated.
 //!
 //! # Numbers
@@ -40,6 +40,7 @@ mod css;
 mod doc;
 mod fixed;
 mod geom;
+mod over;
 mod paint;
 mod path;
 mod raster;

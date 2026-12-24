@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<title>svg: masks, clips, patterns and pictures</title>
+<style>
+body { margin: 8px; background: #fff }
+svg { vertical-align: top; margin: 0 10px 10px 0; background: #f4f4f4 }
+</style>
+<!-- A mark, the way drawing programs save one: cut by a mask. -->
+<svg width="96" height="60" viewBox="0 0 48 30" fill="none">
+  <rect width="48" height="30" rx="4" fill="#0b2a6f"/>
+  <mask id="m" style="mask-type:luminance" maskUnits="userSpaceOnUse" x="6" y="6" width="36" height="18"><path d="M42 6H6v18h36z" fill="#fff"/></mask>
+  <g mask="url(#m)"><path d="M0 30L16 2l16 28z" fill="#26a69a"/><path d="M18 30L32 8l16 22z" fill="#80cbc4"/><circle cx="37" cy="9" r="4" fill="#fff59d"/></g></svg>
+<!-- A mask that fades, and one by how much is there. -->
+<svg width="120" height="60"><defs><linearGradient id="fade"><stop stop-color="#fff"/><stop offset="1" stop-color="#000"/></linearGradient>
+  <mask id="f"><rect width="120" height="60" fill="url(#fade)"/></mask>
+  <mask id="holes" mask-type="alpha"><path fill-rule="evenodd" d="M0 0h120v60H0zM20 40a8 8 0 1 0 16 0a8 8 0 1 0-16 0M52 40a8 8 0 1 0 16 0a8 8 0 1 0-16 0"/></mask></defs>
+  <rect x="6" y="6" width="108" height="18" fill="#2e7d32" mask="url(#f)"/><rect x="6" y="28" width="108" height="26" rx="6" fill="#6a1b9a" mask="url(#holes)"/></svg>
+<!-- A clip by way of use, cut by another. -->
+<svg width="100" height="60"><defs><path id="star" d="M50 2l12 20 24 5-17 17 3 24-22-11-22 11 3-24L14 27l24-5z"/><clipPath id="low"><rect y="0" width="100" height="44"/></clipPath>
+  <clipPath id="s" clip-path="url(#low)"><use href="#star"/></clipPath><clipPath id="round" clipPathUnits="objectBoundingBox"><circle cx=".5" cy=".5" r=".5"/></clipPath></defs>
+  <g clip-path="url(#s)"><rect width="100" height="60" fill="#ffb300"/><path d="M0 60L100 0" stroke="#fff" stroke-width="8"/></g>
+  <g clip-path="url(#round)"><rect x="78" y="38" width="20" height="20" fill="#00838f"/></g></svg>
+<!-- Patterns: stripes, dots that are turned, and one that has all from another. -->
+<svg width="200" height="60"><defs><pattern id="stripes" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="4" height="8" fill="#1565c0"/></pattern>
+  <pattern id="dots" width=".25" height=".25"><circle cx="6" cy="6" r="4" fill="#ad1457"/></pattern><pattern id="more" href="#stripes" patternTransform="scale(.5)"/></defs>
+  <rect x="4" y="6" width="56" height="48" fill="url(#stripes)"/><rect x="72" y="6" width="48" height="48" fill="url(#dots)"/><circle cx="160" cy="30" r="22" fill="none" stroke="url(#more)" stroke-width="12"/></svg>
+<br>
+<!-- A picture in the document, as it is, in a shape, and larger than its room. -->
+<svg width="230" height="70"><defs><image id="i" width="4" height="2" href="data:image/bmp;base64,Qk1OAAAAAAAAADYAAAAoAAAABAAAAAIAAAABABgAAAAAABgAAAAAAAAAAAAAAAAAAAAAAAAAQEBAgICAwMDA////AAD/AP8A/wAAAP//"/>
+  <pattern id="photo" patternContentUnits="objectBoundingBox" width="1" height="1"><use href="#i" transform="scale(.25 .5)"/></pattern></defs>
+  <use href="#i" transform="translate(6 6) scale(14)"/><circle cx="106" cy="35" r="28" fill="url(#photo)"/>
+  <image x="150" y="6" width="30" height="58" preserveAspectRatio="xMidYMid slice" href="data:image/bmp;base64,Qk1OAAAAAAAAADYAAAAoAAAABAAAAAIAAAABABgAAAAAABgAAAAAAAAAAAAAAAAAAAAAAAAAQEBAgICAwMDA////AAD/AP8A/wAAAP//"/>
+  <image x="190" y="6" width="30" height="58" opacity=".5" href="data:image/bmp;base64,Qk1OAAAAAAAAADYAAAAoAAAABAAAAAIAAAABABgAAAAAABgAAAAAAAAAAAAAAAAAAAAAAAAAQEBAgICAwMDA////AAD/AP8A/wAAAP//"/></svg>
+<!-- Light that is not in the middle. -->
+<svg width="80" height="70"><radialGradient id="ball" cx=".5" cy=".5" r=".5" fx=".3" fy=".25"><stop stop-color="#fff"/><stop offset=".4" stop-color="#ff7043"/><stop offset="1" stop-color="#7f1d00"/></radialGradient><circle cx="40" cy="35" r="30" fill="url(#ball)"/></svg>
