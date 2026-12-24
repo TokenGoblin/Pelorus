@@ -5,7 +5,7 @@
 //! page is told of what was picked. That somebody looked, where files are and what else
 //! there is stays here.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, channel};
 
 use px_ipc::page::{Chunk, FileFacts, MAX_CHUNK_BYTES, Raw, ShortText, TitleText, ToPage};
@@ -382,7 +382,7 @@ impl Shell {
 
     /// Where the reader is taken to pick files, instead of their own folders.
     #[cfg(feature = "testing")]
-    pub fn pick_files_from(&mut self, folder: &Path) {
+    pub fn pick_files_from(&mut self, folder: &std::path::Path) {
         self.files_from = Some(folder.to_path_buf());
     }
 }
