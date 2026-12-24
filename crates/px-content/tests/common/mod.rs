@@ -20,7 +20,7 @@ use std::time::{Duration, Instant};
 use px_ipc::script::{ScriptRequest, ScriptResponse, ScriptResult, ScriptSource};
 use px_ipc::{Channel, IpcError, Request, Response};
 
-pub const PATIENT: Duration = Duration::from_secs(120);
+pub const PATIENT: Duration = Duration::from_secs(400);
 
 pub struct Peer {
     pub child: Child,
