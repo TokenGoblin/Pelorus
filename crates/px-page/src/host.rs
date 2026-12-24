@@ -257,6 +257,8 @@ impl Host {
                 v.broadcast(name.as_str(), data.as_slice());
             }),
             ToPage::HadItsTurn { page, store } => on(page, &mut |v| v.had_its_turn(store)),
+            ToPage::Locked { page, number, got } => on(page, &mut |v| v.locked(number, got)),
+            ToPage::Locks { page, all } => on(page, &mut |v| v.locks(all.clone())),
             ToPage::Sleep { page, asleep } => on(page, &mut |v| v.sleep(asleep)),
             ToPage::Leaves { page } => on(page, &mut View::leaves),
             ToPage::Paper { page, asked } => on(page, &mut |v| v.print(asked)),

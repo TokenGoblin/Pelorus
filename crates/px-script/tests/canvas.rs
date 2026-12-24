@@ -284,7 +284,10 @@ fn matrices_and_points() {
         "new WebKitCSSMatrix(getComputedStyle(c).transform || 'none').m41",
         "0",
     );
-    says("DOMMatrix.fromFloat64Array ? 1 : 0", "0");
+    says(
+        "DOMMatrix.fromFloat64Array(new Float64Array([1, 2, 3, 4, 5, 6])).e",
+        "5",
+    );
     says(
         "new DOMMatrix().multiply({a: 3}).inverse().a.toFixed(3)",
         "0.333",

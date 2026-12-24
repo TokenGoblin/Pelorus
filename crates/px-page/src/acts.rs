@@ -11,8 +11,8 @@ use px_css::controls::Focus;
 use px_dom::form::Kind;
 use px_dom::{Node, NodeId};
 use px_ipc::page::{
-    Beneath, FromPage, Input, ItemText, Keep, Key, Mods, Other, Pointer, Raw, Shelved, ShortText,
-    Store, UrlText, Whom,
+    Beneath, FromPage, Input, ItemText, Keep, Key, LockThere, LockWish, Mods, Other, Pointer, Raw,
+    Shelved, ShortText, Store, UrlText, Whom,
 };
 use px_layout::scroll::Positions;
 use px_script::{Ask, Fired, Member, Target, Writing};
@@ -171,6 +171,25 @@ impl View {
         if !self.is_asleep() {
             self.with_scripts(|h| h.broadcast(name, data));
         }
+    }
+
+    /// It has a lock that it asked for, or has it not.
+    pub(crate) fn locked(&mut self, number: u32, got: bool) {
+        self.with_scripts(|h| h.locked(number, got));
+    }
+
+    /// Which locks there are in the site.
+    pub(crate) fn locks(&mut self, all: Vec<LockThere>) {
+        let all: Vec<px_script::LockThere> = all
+            .into_iter()
+            .map(|l| px_script::LockThere {
+                name: l.name.into_string(),
+                shared: l.shared,
+                held: l.held,
+                who: l.whose,
+            })
+            .collect();
+        self.with_scripts(|h| h.locks(&all));
     }
 
     /// Another page of the site changed what is kept.
@@ -437,6 +456,28 @@ impl View {
                     self.out.push(FromPage::Broadcast { page, name, data });
                 }
             }
+            Ask::Lock {
+                number,
+                name,
+                shared,
+                wish,
+            } => match ShortText::new(name) {
+                Ok(name) => self.out.push(FromPage::Lock {
+                    page,
+                    number,
+                    name,
+                    shared,
+                    wish: match wish {
+                        px_script::LockWish::Wait => LockWish::Wait,
+                        px_script::LockWish::IfFree => LockWish::IfFree,
+                        px_script::LockWish::Take => LockWish::Take,
+                    },
+                }),
+                // Nobody has one with a name like that.
+                Err(_) => self.locked(number, false),
+            },
+            Ask::Unlock { number } => self.out.push(FromPage::Unlock { page, number }),
+            Ask::Locks => self.out.push(FromPage::Locks { page }),
             Ask::Written => self.loading(crate::load::Load::is_written),
             Ask::Focus { frame } => {
                 let to = match frame {

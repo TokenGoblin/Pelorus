@@ -51,6 +51,7 @@ mod idb;
 mod internals;
 mod intl;
 mod kin;
+mod locks;
 mod loose;
 mod modules;
 mod node;
@@ -109,6 +110,7 @@ pub use fetch::{Answer, AnswerKind, Asked, Cached, Redirect, Referrer};
 pub use framed::Whom;
 pub use host::{CanvasLineCap, CanvasLineJoin};
 pub use idb::Shelf;
+pub use locks::{There as LockThere, Wish as LockWish};
 pub use modules::{How, Import};
 pub(crate) use modules::{Loader, Modules};
 pub(crate) use observe::notify;
@@ -552,6 +554,17 @@ pub trait Outside: Easel {
     fn cut_by(&mut self, node: NodeId) -> Vec<NodeId>;
     /// The element seen at a point.
     fn at_point(&mut self, x: f64, y: f64) -> Option<NodeId>;
+    /// Where the text of a node is seen from one byte to another: a box for each line, or a
+    /// caret of no width if they are the same.
+    fn text_rects(&mut self, node: NodeId, from: usize, to: usize) -> Vec<[f64; 4]> {
+        let _ = (node, from, to);
+        Vec::new()
+    }
+    /// Where the text nearest to a point is: what has it, and how many bytes are before it.
+    fn text_at_point(&mut self, x: f64, y: f64) -> Option<(NodeId, usize)> {
+        let _ = (x, y);
+        None
+    }
     fn sight(&mut self) -> Sight;
     /// How far the page is scrolled, once what has changed above what is seen has moved it.
     fn scrolled(&mut self) -> (f64, f64) {
@@ -624,6 +637,18 @@ pub enum Ask {
         name: String,
         steps: Vec<Vec<u8>>,
     },
+    /// Have one of the locks of the site, for [`crate::Host::locked`]; let go of it, or
+    /// wait for it no more; and say which there are, for [`crate::Host::locks`].
+    Lock {
+        number: u32,
+        name: String,
+        shared: bool,
+        wish: locks::Wish,
+    },
+    Unlock {
+        number: u32,
+    },
+    Locks,
     /// Load a script that was put into the page. `ordered` ones run in the order they were
     /// asked for.
     Script {
@@ -884,6 +909,9 @@ pub(crate) struct Page {
     /// What waits for the page to have nothing better to do.
     pub idle: Vec<(u32, u64)>,
     pub chores: Vec<asks::Chore>,
+    /// The locks of the site that it waits for or has, and who asked which there are.
+    pub claims: Vec<locks::Claim>,
+    pub asks_of_locks: std::collections::VecDeque<u64>,
     /// What there is one of, by its interface.
     pub singles: HashMap<&'static str, Key>,
     /// When the reader pressed something last.
@@ -1040,6 +1068,8 @@ impl Page {
             sheets: sheets::Sheets::default(),
             idle: Vec::new(),
             chores: Vec::new(),
+            claims: Vec::new(),
+            asks_of_locks: std::collections::VecDeque::new(),
             singles: HashMap::new(),
             pressed_at: None,
             loose: HashMap::new(),
@@ -1280,6 +1310,8 @@ impl ScriptHost for Page {
         self.messages.iter().for_each(|m| m.held(held));
         self.idle.iter().for_each(|(_, id)| held(*id));
         self.chores.iter().for_each(|c| c.held(held));
+        self.claims.iter().for_each(|c| c.held(held));
+        self.asks_of_locks.iter().for_each(|id| held(*id));
         self.custom.held(held);
         self.sheets.held(held);
         self.timeline.held(held);
@@ -2067,6 +2099,70 @@ impl ScriptHost for Page {
         geometry::from_point(ctx, page, &other, true)
     }
 
+    fn domrectreadonly_fromrect(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        other: JsValue,
+    ) -> JsResult<JsValue> {
+        geometry::from_rect(ctx, page, &other, "DOMRectReadOnly")
+    }
+
+    fn domrect_fromrect(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        other: JsValue,
+    ) -> JsResult<JsValue> {
+        geometry::from_rect(ctx, page, &other, "DOMRect")
+    }
+
+    fn dommatrixreadonly_fromfloat32array(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        numbers: JsValue,
+    ) -> JsResult<JsValue> {
+        geometry::from_numbers(ctx, page, &numbers, true)
+    }
+
+    fn dommatrixreadonly_fromfloat64array(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        numbers: JsValue,
+    ) -> JsResult<JsValue> {
+        geometry::from_numbers(ctx, page, &numbers, true)
+    }
+
+    fn dommatrix_fromfloat32array(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        numbers: JsValue,
+    ) -> JsResult<JsValue> {
+        geometry::from_numbers(ctx, page, &numbers, false)
+    }
+
+    fn dommatrix_fromfloat64array(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        numbers: JsValue,
+    ) -> JsResult<JsValue> {
+        geometry::from_numbers(ctx, page, &numbers, false)
+    }
+
+    fn document_hasstorageaccess(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        _: H<host::Document>,
+    ) -> JsResult<JsValue> {
+        asks::stored(ctx, page, false)
+    }
+
+    fn document_requeststorageaccess(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        _: H<host::Document>,
+    ) -> JsResult<JsValue> {
+        asks::stored(ctx, page, true)
+    }
+
     fn dompoint_frompoint(
         ctx: &mut Context,
         page: &Rc<RefCell<Self>>,
@@ -2407,6 +2503,25 @@ impl ScriptHost for Page {
         options: JsValue,
     ) -> JsResult<JsValue> {
         asks::post(ctx, page, Some(&work), &options)
+    }
+
+    fn lockmanager_request(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        _: H<host::LockManager>,
+        name: String,
+        second: JsValue,
+        third: JsValue,
+    ) -> JsResult<JsValue> {
+        locks::request(ctx, page, name, &second, &third)
+    }
+
+    fn lockmanager_query(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        _: H<host::LockManager>,
+    ) -> JsResult<JsValue> {
+        locks::query(ctx, page)
     }
 
     fn scheduler_yield(

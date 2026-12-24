@@ -2100,6 +2100,7 @@ pub static INTERFACES: &[Interface] = &[
     Interface { name: "CanvasGradient", chain: &["CanvasGradient"] },
     Interface { name: "CanvasPattern", chain: &["CanvasPattern"] },
     Interface { name: "CanvasRenderingContext2D", chain: &["CanvasRenderingContext2D"] },
+    Interface { name: "CaretPosition", chain: &["CaretPosition"] },
     Interface { name: "CountQueuingStrategy", chain: &["CountQueuingStrategy"] },
     Interface { name: "Crypto", chain: &["Crypto"] },
     Interface { name: "CryptoKey", chain: &["CryptoKey"] },
@@ -2139,6 +2140,8 @@ pub static INTERFACES: &[Interface] = &[
     Interface { name: "IntersectionObserver", chain: &["IntersectionObserver"] },
     Interface { name: "IntersectionObserverEntry", chain: &["IntersectionObserverEntry"] },
     Interface { name: "Location", chain: &["Location"] },
+    Interface { name: "Lock", chain: &["Lock"] },
+    Interface { name: "LockManager", chain: &["LockManager"] },
     Interface { name: "MediaError", chain: &["MediaError"] },
     Interface { name: "MediaList", chain: &["MediaList"] },
     Interface { name: "MessageChannel", chain: &["MessageChannel"] },
@@ -2291,6 +2294,7 @@ pub static INTERFACES: &[Interface] = &[
     Interface { name: "KeyboardEvent", chain: &["KeyboardEvent", "UIEvent", "Event"] },
     Interface { name: "MouseEvent", chain: &["MouseEvent", "UIEvent", "Event"] },
     Interface { name: "Range", chain: &["Range", "NodeRange", "AbstractRange"] },
+    Interface { name: "StaticRange", chain: &["StaticRange", "NodeRange", "AbstractRange"] },
     Interface { name: "XMLHttpRequest", chain: &["XMLHttpRequest", "XMLHttpRequestEventTarget", "EventTarget"] },
     Interface { name: "XMLHttpRequestUpload", chain: &["XMLHttpRequestUpload", "XMLHttpRequestEventTarget", "EventTarget"] },
     Interface { name: "CSSContainerRule", chain: &["CSSContainerRule", "CSSConditionRule", "CSSGroupingRule", "CSSRule"] },
@@ -2421,7 +2425,7 @@ pub static UNSUPPORTED: &[&str] = &[
 
 /// Everything the glue needs from the embedder: all the host traits, what
 /// runs script, and the questions a handle cannot answer for itself.
-pub trait ScriptHost: AbortControllerHost + AbstractRangeHost + AnimationEffectHost + AnimationTimelineHost + BarPropHost + BlobHost + ByteLengthQueuingStrategyHost + CSSHost + CSSRuleHost + CSSRuleListHost + CSSStyleDeclarationHost + CanvasGradientHost + CanvasPatternHost + CanvasRenderingContext2DHost + CountQueuingStrategyHost + CryptoHost + CryptoKeyHost + CustomElementRegistryHost + CustomStateSetHost + DOMImplementationHost + DOMMatrixReadOnlyHost + DOMParserHost + DOMPointReadOnlyHost + DOMRectListHost + DOMRectReadOnlyHost + DOMStringListHost + DOMStringMapHost + DOMTokenListHost + DataTransferHost + DataTransferItemHost + DataTransferItemListHost + ElementInternalsHost + EventHost + EventTargetHost + FileListHost + FontFaceHost + FormDataHost + FramedLocationHost + FramedWindowHost + HTMLCollectionHost + HeadersHost + HistoryHost + IDBCursorHost + IDBFactoryHost + IDBIndexHost + IDBKeyRangeHost + IDBObjectStoreHost + IdleDeadlineHost + ImageBitmapHost + ImageDataHost + IntersectionObserverHost + IntersectionObserverEntryHost + LocationHost + MediaErrorHost + MediaListHost + MessageChannelHost + MimeTypeHost + MimeTypeArrayHost + MutationObserverHost + MutationRecordHost + NamedNodeMapHost + NavigatorHost + NodeIteratorHost + NodeListHost + Path2DHost + PerformanceEntryHost + PerformanceNavigationHost + PerformanceObserverHost + PerformanceObserverEntryListHost + PerformanceTimingHost + PermissionsHost + PluginHost + PluginArrayHost + ReadableByteStreamControllerHost + ReadableStreamHost + ReadableStreamDefaultControllerHost + ReadableStreamDefaultReaderHost + RequestHost + ResizeObserverHost + ResizeObserverEntryHost + ResizeObserverSizeHost + ResponseHost + SVGAnimatedLengthHost + SVGAnimatedNumberHost + SVGAnimatedRectHost + SVGAnimatedStringHost + SVGAnimatedTransformListHost + SVGLengthHost + SVGNumberHost + SVGPointListHost + SVGTransformHost + SVGTransformListHost + SchedulerHost + ScreenHost + SelectionHost + StorageHost + StorageManagerHost + StyleSheetHost + StyleSheetListHost + SubtleCryptoHost + TextDecoderHost + TextDecoderStreamHost + TextEncoderHost + TextEncoderStreamHost + TextMetricsHost + TimeRangesHost + TransformStreamHost + TransformStreamDefaultControllerHost + TreeWalkerHost + URLHost + URLSearchParamsHost + UserActivationHost + ValidityStateHost + WritableStreamHost + WritableStreamDefaultControllerHost + WritableStreamDefaultWriterHost + XMLSerializerHost + XPathEvaluatorHost + XPathExpressionHost + XPathResultHost + ConsoleHost + AbortSignalHost + AnimationHost + AnimationEventHost + AnimationPlaybackEventHost + BeforeUnloadEventHost + BroadcastChannelHost + CSSFontFaceRuleHost + CSSGroupingRuleHost + CSSImportRuleHost + CSSKeyframeRuleHost + CSSKeyframesRuleHost + CSSNamespaceRuleHost + CSSNestedDeclarationsHost + CSSStyleSheetHost + ClipboardEventHost + CloseEventHost + CommandEventHost + CustomEventHost + DOMMatrixHost + DOMPointHost + DOMRectHost + DocumentTimelineHost + ErrorEventHost + EventSourceHost + FileHost + FileReaderHost + FontFaceSetHost + FormDataEventHost + HTMLFormControlsCollectionHost + HTMLOptionsCollectionHost + HashChangeEventHost + IDBCursorWithValueHost + IDBDatabaseHost + IDBRequestHost + IDBTransactionHost + IDBVersionChangeEventHost + KeyframeEffectHost + MediaQueryListHost + MediaQueryListEventHost + MessageEventHost + MessagePortHost + NodeHost + NodeRangeHost + OffscreenCanvasHost + OffscreenCanvasRenderingContext2DHost + PageTransitionEventHost + PerformanceHost + PerformanceMarkHost + PerformanceMeasureHost + PerformanceNavigationTimingHost + PermissionStatusHost + PopStateEventHost + ProgressEventHost + PromiseRejectionEventHost + RadioNodeListHost + ScreenOrientationHost + StorageEventHost + SubmitEventHost + TextTrackHost + ToggleEventHost + TransitionEventHost + UIEventHost + VisualViewportHost + WebSocketHost + WindowHost + WorkerHost + XMLHttpRequestEventTargetHost + AttrHost + CSSConditionRuleHost + CSSLayerBlockRuleHost + CSSStartingStyleRuleHost + CSSStyleRuleHost + CharacterDataHost + CompositionEventHost + DocumentHost + DocumentFragmentHost + DocumentTypeHost + ElementHost + FocusEventHost + IDBOpenDBRequestHost + InputEventHost + KeyboardEventHost + MouseEventHost + RangeHost + XMLHttpRequestHost + XMLHttpRequestUploadHost + CSSContainerRuleHost + CSSMediaRuleHost + CSSSupportsRuleHost + CommentHost + DragEventHost + HTMLElementHost + MathMLElementHost + PointerEventHost + ProcessingInstructionHost + SVGElementHost + ShadowRootHost + TextHost + WheelEventHost + XMLDocumentHost + CDATASectionHost + HTMLAnchorElementHost + HTMLAreaElementHost + HTMLBRElementHost + HTMLBaseElementHost + HTMLBodyElementHost + HTMLButtonElementHost + HTMLCanvasElementHost + HTMLDListElementHost + HTMLDataElementHost + HTMLDataListElementHost + HTMLDetailsElementHost + HTMLDialogElementHost + HTMLDirectoryElementHost + HTMLDivElementHost + HTMLEmbedElementHost + HTMLFieldSetElementHost + HTMLFontElementHost + HTMLFormElementHost + HTMLHRElementHost + HTMLHeadElementHost + HTMLHeadingElementHost + HTMLHtmlElementHost + HTMLIFrameElementHost + HTMLImageElementHost + HTMLInputElementHost + HTMLLIElementHost + HTMLLabelElementHost + HTMLLegendElementHost + HTMLLinkElementHost + HTMLMapElementHost + HTMLMediaElementHost + HTMLMenuElementHost + HTMLMetaElementHost + HTMLMeterElementHost + HTMLModElementHost + HTMLOListElementHost + HTMLObjectElementHost + HTMLOptGroupElementHost + HTMLOptionElementHost + HTMLOutputElementHost + HTMLParagraphElementHost + HTMLParamElementHost + HTMLPictureElementHost + HTMLPreElementHost + HTMLProgressElementHost + HTMLQuoteElementHost + HTMLScriptElementHost + HTMLSelectElementHost + HTMLSlotElementHost + HTMLSourceElementHost + HTMLSpanElementHost + HTMLStyleElementHost + HTMLTableCaptionElementHost + HTMLTableCellElementHost + HTMLTableColElementHost + HTMLTableElementHost + HTMLTableRowElementHost + HTMLTableSectionElementHost + HTMLTemplateElementHost + HTMLTextAreaElementHost + HTMLTimeElementHost + HTMLTitleElementHost + HTMLUListElementHost + HTMLUnknownElementHost + SVGClipPathElementHost + SVGDescElementHost + SVGGradientElementHost + SVGGraphicsElementHost + SVGMarkerElementHost + SVGMaskElementHost + SVGMetadataElementHost + SVGPatternElementHost + SVGScriptElementHost + SVGStopElementHost + SVGStyleElementHost + SVGTitleElementHost + HTMLAudioElementHost + HTMLVideoElementHost + SVGAElementHost + SVGDefsElementHost + SVGForeignObjectElementHost + SVGGElementHost + SVGGeometryElementHost + SVGImageElementHost + SVGLinearGradientElementHost + SVGRadialGradientElementHost + SVGSVGElementHost + SVGSwitchElementHost + SVGSymbolElementHost + SVGTextContentElementHost + SVGUseElementHost + SVGCircleElementHost + SVGEllipseElementHost + SVGLineElementHost + SVGPathElementHost + SVGPolygonElementHost + SVGPolylineElementHost + SVGRectElementHost + SVGTextPathElementHost + SVGTextPositioningElementHost + SVGTSpanElementHost + SVGTextElementHost + AudioHost + ImageHost + OptionHost + Sized + 'static {
+pub trait ScriptHost: AbortControllerHost + AbstractRangeHost + AnimationEffectHost + AnimationTimelineHost + BarPropHost + BlobHost + ByteLengthQueuingStrategyHost + CSSHost + CSSRuleHost + CSSRuleListHost + CSSStyleDeclarationHost + CanvasGradientHost + CanvasPatternHost + CanvasRenderingContext2DHost + CaretPositionHost + CountQueuingStrategyHost + CryptoHost + CryptoKeyHost + CustomElementRegistryHost + CustomStateSetHost + DOMImplementationHost + DOMMatrixReadOnlyHost + DOMParserHost + DOMPointReadOnlyHost + DOMRectListHost + DOMRectReadOnlyHost + DOMStringListHost + DOMStringMapHost + DOMTokenListHost + DataTransferHost + DataTransferItemHost + DataTransferItemListHost + ElementInternalsHost + EventHost + EventTargetHost + FileListHost + FontFaceHost + FormDataHost + FramedLocationHost + FramedWindowHost + HTMLCollectionHost + HeadersHost + HistoryHost + IDBCursorHost + IDBFactoryHost + IDBIndexHost + IDBKeyRangeHost + IDBObjectStoreHost + IdleDeadlineHost + ImageBitmapHost + ImageDataHost + IntersectionObserverHost + IntersectionObserverEntryHost + LocationHost + LockHost + LockManagerHost + MediaErrorHost + MediaListHost + MessageChannelHost + MimeTypeHost + MimeTypeArrayHost + MutationObserverHost + MutationRecordHost + NamedNodeMapHost + NavigatorHost + NodeIteratorHost + NodeListHost + Path2DHost + PerformanceEntryHost + PerformanceNavigationHost + PerformanceObserverHost + PerformanceObserverEntryListHost + PerformanceTimingHost + PermissionsHost + PluginHost + PluginArrayHost + ReadableByteStreamControllerHost + ReadableStreamHost + ReadableStreamDefaultControllerHost + ReadableStreamDefaultReaderHost + RequestHost + ResizeObserverHost + ResizeObserverEntryHost + ResizeObserverSizeHost + ResponseHost + SVGAnimatedLengthHost + SVGAnimatedNumberHost + SVGAnimatedRectHost + SVGAnimatedStringHost + SVGAnimatedTransformListHost + SVGLengthHost + SVGNumberHost + SVGPointListHost + SVGTransformHost + SVGTransformListHost + SchedulerHost + ScreenHost + SelectionHost + StorageHost + StorageManagerHost + StyleSheetHost + StyleSheetListHost + SubtleCryptoHost + TextDecoderHost + TextDecoderStreamHost + TextEncoderHost + TextEncoderStreamHost + TextMetricsHost + TimeRangesHost + TransformStreamHost + TransformStreamDefaultControllerHost + TreeWalkerHost + URLHost + URLSearchParamsHost + UserActivationHost + ValidityStateHost + WritableStreamHost + WritableStreamDefaultControllerHost + WritableStreamDefaultWriterHost + XMLSerializerHost + XPathEvaluatorHost + XPathExpressionHost + XPathResultHost + ConsoleHost + AbortSignalHost + AnimationHost + AnimationEventHost + AnimationPlaybackEventHost + BeforeUnloadEventHost + BroadcastChannelHost + CSSFontFaceRuleHost + CSSGroupingRuleHost + CSSImportRuleHost + CSSKeyframeRuleHost + CSSKeyframesRuleHost + CSSNamespaceRuleHost + CSSNestedDeclarationsHost + CSSStyleSheetHost + ClipboardEventHost + CloseEventHost + CommandEventHost + CustomEventHost + DOMMatrixHost + DOMPointHost + DOMRectHost + DocumentTimelineHost + ErrorEventHost + EventSourceHost + FileHost + FileReaderHost + FontFaceSetHost + FormDataEventHost + HTMLFormControlsCollectionHost + HTMLOptionsCollectionHost + HashChangeEventHost + IDBCursorWithValueHost + IDBDatabaseHost + IDBRequestHost + IDBTransactionHost + IDBVersionChangeEventHost + KeyframeEffectHost + MediaQueryListHost + MediaQueryListEventHost + MessageEventHost + MessagePortHost + NodeHost + NodeRangeHost + OffscreenCanvasHost + OffscreenCanvasRenderingContext2DHost + PageTransitionEventHost + PerformanceHost + PerformanceMarkHost + PerformanceMeasureHost + PerformanceNavigationTimingHost + PermissionStatusHost + PopStateEventHost + ProgressEventHost + PromiseRejectionEventHost + RadioNodeListHost + ScreenOrientationHost + StorageEventHost + SubmitEventHost + TextTrackHost + ToggleEventHost + TransitionEventHost + UIEventHost + VisualViewportHost + WebSocketHost + WindowHost + WorkerHost + XMLHttpRequestEventTargetHost + AttrHost + CSSConditionRuleHost + CSSLayerBlockRuleHost + CSSStartingStyleRuleHost + CSSStyleRuleHost + CharacterDataHost + CompositionEventHost + DocumentHost + DocumentFragmentHost + DocumentTypeHost + ElementHost + FocusEventHost + IDBOpenDBRequestHost + InputEventHost + KeyboardEventHost + MouseEventHost + RangeHost + StaticRangeHost + XMLHttpRequestHost + XMLHttpRequestUploadHost + CSSContainerRuleHost + CSSMediaRuleHost + CSSSupportsRuleHost + CommentHost + DragEventHost + HTMLElementHost + MathMLElementHost + PointerEventHost + ProcessingInstructionHost + SVGElementHost + ShadowRootHost + TextHost + WheelEventHost + XMLDocumentHost + CDATASectionHost + HTMLAnchorElementHost + HTMLAreaElementHost + HTMLBRElementHost + HTMLBaseElementHost + HTMLBodyElementHost + HTMLButtonElementHost + HTMLCanvasElementHost + HTMLDListElementHost + HTMLDataElementHost + HTMLDataListElementHost + HTMLDetailsElementHost + HTMLDialogElementHost + HTMLDirectoryElementHost + HTMLDivElementHost + HTMLEmbedElementHost + HTMLFieldSetElementHost + HTMLFontElementHost + HTMLFormElementHost + HTMLHRElementHost + HTMLHeadElementHost + HTMLHeadingElementHost + HTMLHtmlElementHost + HTMLIFrameElementHost + HTMLImageElementHost + HTMLInputElementHost + HTMLLIElementHost + HTMLLabelElementHost + HTMLLegendElementHost + HTMLLinkElementHost + HTMLMapElementHost + HTMLMediaElementHost + HTMLMenuElementHost + HTMLMetaElementHost + HTMLMeterElementHost + HTMLModElementHost + HTMLOListElementHost + HTMLObjectElementHost + HTMLOptGroupElementHost + HTMLOptionElementHost + HTMLOutputElementHost + HTMLParagraphElementHost + HTMLParamElementHost + HTMLPictureElementHost + HTMLPreElementHost + HTMLProgressElementHost + HTMLQuoteElementHost + HTMLScriptElementHost + HTMLSelectElementHost + HTMLSlotElementHost + HTMLSourceElementHost + HTMLSpanElementHost + HTMLStyleElementHost + HTMLTableCaptionElementHost + HTMLTableCellElementHost + HTMLTableColElementHost + HTMLTableElementHost + HTMLTableRowElementHost + HTMLTableSectionElementHost + HTMLTemplateElementHost + HTMLTextAreaElementHost + HTMLTimeElementHost + HTMLTitleElementHost + HTMLUListElementHost + HTMLUnknownElementHost + SVGClipPathElementHost + SVGDescElementHost + SVGGradientElementHost + SVGGraphicsElementHost + SVGMarkerElementHost + SVGMaskElementHost + SVGMetadataElementHost + SVGPatternElementHost + SVGScriptElementHost + SVGStopElementHost + SVGStyleElementHost + SVGTitleElementHost + HTMLAudioElementHost + HTMLVideoElementHost + SVGAElementHost + SVGDefsElementHost + SVGForeignObjectElementHost + SVGGElementHost + SVGGeometryElementHost + SVGImageElementHost + SVGLinearGradientElementHost + SVGRadialGradientElementHost + SVGSVGElementHost + SVGSwitchElementHost + SVGSymbolElementHost + SVGTextContentElementHost + SVGUseElementHost + SVGCircleElementHost + SVGEllipseElementHost + SVGLineElementHost + SVGPathElementHost + SVGPolygonElementHost + SVGPolylineElementHost + SVGRectElementHost + SVGTextPathElementHost + SVGTextPositioningElementHost + SVGTSpanElementHost + SVGTextElementHost + AudioHost + ImageHost + OptionHost + Sized + 'static {
     /// The most derived interface of the object `index`/`generation`, when it
     /// is more specific than the static type of the place it was returned
     /// from (a `Node` that is an `Element`). It must name `static_interface`
@@ -2541,12 +2545,15 @@ pub trait ScriptHost: AbortControllerHost + AbstractRangeHost + AnimationEffectH
     fn customelementregistry_whendefined(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<CustomElementRegistry>, name: DOMString) -> JsResult<JsValue>;
     fn dommatrixreadonly_construct(ctx: &mut Context, host: &Rc<RefCell<Self>>, init: JsValue) -> JsResult<rt::Handle<DOMMatrixReadOnly>>;
     fn dommatrixreadonly_frommatrix(ctx: &mut Context, host: &Rc<RefCell<Self>>, other: JsValue) -> JsResult<JsValue>;
+    fn dommatrixreadonly_fromfloat32array(ctx: &mut Context, host: &Rc<RefCell<Self>>, numbers: JsValue) -> JsResult<JsValue>;
+    fn dommatrixreadonly_fromfloat64array(ctx: &mut Context, host: &Rc<RefCell<Self>>, numbers: JsValue) -> JsResult<JsValue>;
     fn dommatrixreadonly_multiply(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<DOMMatrixReadOnly>, other: JsValue) -> JsResult<JsValue>;
     fn dommatrixreadonly_transformpoint(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<DOMMatrixReadOnly>, point: JsValue) -> JsResult<JsValue>;
     fn dommatrixreadonly_tofloat32array(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<DOMMatrixReadOnly>) -> JsResult<JsValue>;
     fn dommatrixreadonly_tofloat64array(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<DOMMatrixReadOnly>) -> JsResult<JsValue>;
     fn dompointreadonly_frompoint(ctx: &mut Context, host: &Rc<RefCell<Self>>, other: JsValue) -> JsResult<JsValue>;
     fn dompointreadonly_matrixtransform(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<DOMPointReadOnly>, matrix: JsValue) -> JsResult<JsValue>;
+    fn domrectreadonly_fromrect(ctx: &mut Context, host: &Rc<RefCell<Self>>, other: JsValue) -> JsResult<JsValue>;
     /// The supported property names of a `DOMStringMap`, which also say what it has.
     fn domstringmap_supported_names(&mut self, this: rt::Handle<DOMStringMap>) -> rt::HostResult<::std::vec::Vec<DOMString>>;
     fn datatransferitem_getasstring(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<DataTransferItem>, callback: ::std::option::Option<rt::Callback<FunctionStringCallback>>) -> JsResult<()>;
@@ -2602,6 +2609,8 @@ pub trait ScriptHost: AbortControllerHost + AbstractRangeHost + AnimationEffectH
     fn idbobjectstore_createindex(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<IDBObjectStore>, name: DOMString, key_path: JsValue, options: IDBIndexParameters) -> JsResult<rt::Handle<IDBIndex>>;
     fn imagedata_construct(ctx: &mut Context, host: &Rc<RefCell<Self>>, data: ::std::vec::Vec<JsValue>) -> JsResult<rt::Handle<ImageData>>;
     fn imagedata_get_data(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<ImageData>) -> JsResult<JsValue>;
+    fn lockmanager_request(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<LockManager>, name: DOMString, second: JsValue, third: JsValue) -> JsResult<JsValue>;
+    fn lockmanager_query(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<LockManager>) -> JsResult<JsValue>;
     /// The supported property names of a `MimeTypeArray`.
     fn mimetypearray_supported_names(&mut self, this: rt::Handle<MimeTypeArray>) -> rt::HostResult<::std::vec::Vec<DOMString>>;
     /// The supported property names of a `NamedNodeMap`.
@@ -2750,9 +2759,12 @@ pub trait ScriptHost: AbortControllerHost + AbstractRangeHost + AnimationEffectH
     fn cssstylesheet_replace(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<CSSStyleSheet>, text: USVString) -> JsResult<JsValue>;
     fn dommatrix_construct(ctx: &mut Context, host: &Rc<RefCell<Self>>, init: JsValue) -> JsResult<rt::Handle<DOMMatrix>>;
     fn dommatrix_frommatrix(ctx: &mut Context, host: &Rc<RefCell<Self>>, other: JsValue) -> JsResult<JsValue>;
+    fn dommatrix_fromfloat32array(ctx: &mut Context, host: &Rc<RefCell<Self>>, numbers: JsValue) -> JsResult<JsValue>;
+    fn dommatrix_fromfloat64array(ctx: &mut Context, host: &Rc<RefCell<Self>>, numbers: JsValue) -> JsResult<JsValue>;
     fn dommatrix_multiplyself(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<DOMMatrix>, other: JsValue) -> JsResult<JsValue>;
     fn dommatrix_premultiplyself(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<DOMMatrix>, other: JsValue) -> JsResult<JsValue>;
     fn dompoint_frompoint(ctx: &mut Context, host: &Rc<RefCell<Self>>, other: JsValue) -> JsResult<JsValue>;
+    fn domrect_fromrect(ctx: &mut Context, host: &Rc<RefCell<Self>>, other: JsValue) -> JsResult<JsValue>;
     fn eventsource_construct(ctx: &mut Context, host: &Rc<RefCell<Self>>, url: USVString, event_source_init_dict: EventSourceInit) -> JsResult<rt::Handle<EventSource>>;
     fn filereader_get_result(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<FileReader>) -> JsResult<::std::option::Option<DomStringOrArrayBuffer>>;
     fn filereader_get_error(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<FileReader>) -> JsResult<JsValue>;
@@ -2802,6 +2814,8 @@ pub trait ScriptHost: AbortControllerHost + AbstractRangeHost + AnimationEffectH
     fn document_get_adoptedstylesheets(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<Document>) -> JsResult<JsValue>;
     fn document_set_adoptedstylesheets(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<Document>, value: JsValue) -> JsResult<()>;
     fn document_exitfullscreen(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<Document>) -> JsResult<JsValue>;
+    fn document_hasstorageaccess(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<Document>) -> JsResult<JsValue>;
+    fn document_requeststorageaccess(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<Document>) -> JsResult<JsValue>;
     fn document_createexpression(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<Document>, expression: DOMString, resolver: JsValue) -> JsResult<rt::Handle<XPathExpression>>;
     fn document_evaluate(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<Document>, expression: DOMString, context_node: rt::Handle<Node>, resolver: JsValue, r#type: u16, result: JsValue) -> JsResult<rt::Handle<XPathResult>>;
     fn element_animate(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<Element>, keyframes: JsValue, options: JsValue) -> JsResult<rt::Handle<Animation>>;
@@ -3918,6 +3932,20 @@ fn dict_drageventinit<H: ScriptHost>(ctx: &mut Context, v: &JsValue) -> JsResult
 fn members_drageventinit(d: DragEventInit, out: &mut ::std::vec::Vec<(&'static str, rt::ScriptValue)>) {
     members_mouseeventinit(d.parent, out);
     let x = d.data_transfer; out.push(("dataTransfer", match x { None => rt::ScriptValue::Null, Some(y) => rt::ScriptValue::Platform(y.index(), y.generation(), DataTransfer::NAME) }));
+}
+#[allow(dead_code)]
+fn dict_staticrangeinit<H: ScriptHost>(ctx: &mut Context, v: &JsValue) -> JsResult<StaticRangeInit> {
+    must_be_dictionary(v)?;
+    let m2 = { let m = member(ctx, v, "endContainer")?; if m.is_undefined() { return Err(type_error("StaticRangeInit.endContainer is required")) } else { arg_handle::<H, Node>(ctx, (&m), Node::NAME)? } };
+    let m3 = { let m = member(ctx, v, "endOffset")?; if m.is_undefined() { return Err(type_error("StaticRangeInit.endOffset is required")) } else { conv_int((&m), ctx, 32, false, ConvMode::Wrap)? as u32 } };
+    let m0 = { let m = member(ctx, v, "startContainer")?; if m.is_undefined() { return Err(type_error("StaticRangeInit.startContainer is required")) } else { arg_handle::<H, Node>(ctx, (&m), Node::NAME)? } };
+    let m1 = { let m = member(ctx, v, "startOffset")?; if m.is_undefined() { return Err(type_error("StaticRangeInit.startOffset is required")) } else { conv_int((&m), ctx, 32, false, ConvMode::Wrap)? as u32 } };
+    Ok(StaticRangeInit {
+        start_container: m0,
+        start_offset: m1,
+        end_container: m2,
+        end_offset: m3,
+    })
 }
 #[allow(dead_code)]
 fn dict_formdataeventinit<H: ScriptHost>(ctx: &mut Context, v: &JsValue) -> JsResult<FormDataEventInit> {
@@ -5571,6 +5599,31 @@ fn canvasrenderingcontext2d_ellipse<H: ScriptHost>(this: &JsValue, args: &[JsVal
     settle::<H>(ctx)?;
     Ok(r)
 }
+fn caretposition_get_offsetnode<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    if let Some(realm) = elsewhere(ctx, this)? { return there(ctx, realm, caretposition_get_offsetnode::<H>, this, args); }
+    let this = this_handle::<H, CaretPosition>(ctx, this, CaretPosition::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as CaretPositionHost>::offset_node(h, this))?;
+    let r = wrap::<H, _>(ctx, Node::NAME, r)?;
+    Ok(r)
+}
+fn caretposition_get_offset<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    if let Some(realm) = elsewhere(ctx, this)? { return there(ctx, realm, caretposition_get_offset::<H>, this, args); }
+    let this = this_handle::<H, CaretPosition>(ctx, this, CaretPosition::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as CaretPositionHost>::offset(h, this))?;
+    let r = JsValue::from(r as f64);
+    Ok(r)
+}
+fn caretposition_getclientrect<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    if let Some(realm) = elsewhere(ctx, this)? { return there(ctx, realm, caretposition_getclientrect::<H>, this, args); }
+    let this = this_handle::<H, CaretPosition>(ctx, this, CaretPosition::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as CaretPositionHost>::get_client_rect(h, this))?;
+    let r = match r { None => JsValue::null(), Some(x0) => wrap::<H, _>(ctx, DOMRect::NAME, x0)? };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
 fn countqueuingstrategy_construct<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     must_be_new(this)?;
     if args.len() < 1 { return Err(type_error("not enough arguments")); }
@@ -6015,6 +6068,26 @@ fn dommatrixreadonly_frommatrix<H: ScriptHost>(this: &JsValue, args: &[JsValue],
     settle::<H>(ctx)?;
     Ok(r)
 }
+fn dommatrixreadonly_fromfloat32array<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let _ = this;
+    let a0 = args.get(0).cloned().unwrap_or_default();
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::dommatrixreadonly_fromfloat32array(ctx, &host, a0)?;
+    let r = r;
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn dommatrixreadonly_fromfloat64array<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let _ = this;
+    let a0 = args.get(0).cloned().unwrap_or_default();
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::dommatrixreadonly_fromfloat64array(ctx, &host, a0)?;
+    let r = r;
+    settle::<H>(ctx)?;
+    Ok(r)
+}
 fn dommatrixreadonly_translate<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     if let Some(realm) = elsewhere(ctx, this)? { return there(ctx, realm, dommatrixreadonly_translate::<H>, this, args); }
     let this = this_handle::<H, DOMMatrixReadOnly>(ctx, this, DOMMatrixReadOnly::NAME)?;
@@ -6361,6 +6434,15 @@ fn domrectreadonly_get_left<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx
     let this = this_handle::<H, DOMRectReadOnly>(ctx, this, DOMRectReadOnly::NAME)?;
     let r = with_host::<H, _>(ctx, |h| <H as DOMRectReadOnlyHost>::left(h, this))?;
     let r = JsValue::from(r as f64);
+    Ok(r)
+}
+fn domrectreadonly_fromrect<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = this;
+    let a0 = args.get(0).cloned().unwrap_or_default();
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::domrectreadonly_fromrect(ctx, &host, a0)?;
+    let r = r;
+    settle::<H>(ctx)?;
     Ok(r)
 }
 fn domstringlist_get_length<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
@@ -8710,6 +8792,53 @@ fn location_reload<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Co
     settle::<H>(ctx)?;
     Ok(r)
 }
+fn lock_get_name<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    if let Some(realm) = elsewhere(ctx, this)? { return there(ctx, realm, lock_get_name::<H>, this, args); }
+    let this = this_handle::<H, Lock>(ctx, this, Lock::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as LockHost>::name(h, this))?;
+    let r = JsValue::from(JsString::from(r.as_str()));
+    Ok(r)
+}
+fn lock_get_mode<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    if let Some(realm) = elsewhere(ctx, this)? { return there(ctx, realm, lock_get_mode::<H>, this, args); }
+    let this = this_handle::<H, Lock>(ctx, this, Lock::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as LockHost>::mode(h, this))?;
+    let r = JsValue::from(JsString::from(r.as_str()));
+    Ok(r)
+}
+fn lockmanager_request_begin<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 2 { return Err(type_error("not enough arguments")); }
+    if let Some(realm) = elsewhere(ctx, this)? { return there(ctx, realm, lockmanager_request_begin::<H>, this, args); }
+    let this = this_handle::<H, LockManager>(ctx, this, LockManager::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_string(v, ctx, false)? };
+    let a1 = args.get(1).cloned().unwrap_or_default();
+    let a2 = args.get(2).cloned().unwrap_or_default();
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::lockmanager_request(ctx, &host, this, a0, a1, a2)?;
+    let r = r;
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn lockmanager_request<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let done = lockmanager_request_begin::<H>(this, args, ctx);
+    or_reject(ctx, done)
+}
+fn lockmanager_query_begin<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    if let Some(realm) = elsewhere(ctx, this)? { return there(ctx, realm, lockmanager_query_begin::<H>, this, args); }
+    let this = this_handle::<H, LockManager>(ctx, this, LockManager::NAME)?;
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::lockmanager_query(ctx, &host, this)?;
+    let r = r;
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn lockmanager_query<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let done = lockmanager_query_begin::<H>(this, args, ctx);
+    or_reject(ctx, done)
+}
 fn mediaerror_get_code<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     let _ = args;
     if let Some(realm) = elsewhere(ctx, this)? { return there(ctx, realm, mediaerror_get_code::<H>, this, args); }
@@ -9104,6 +9233,14 @@ fn navigator_get_useractivation<H: ScriptHost>(this: &JsValue, args: &[JsValue],
     let this = this_handle::<H, Navigator>(ctx, this, Navigator::NAME)?;
     let r = with_host::<H, _>(ctx, |h| <H as NavigatorHost>::user_activation(h, this))?;
     let r = wrap::<H, _>(ctx, UserActivation::NAME, r)?;
+    Ok(r)
+}
+fn navigator_get_locks<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    if let Some(realm) = elsewhere(ctx, this)? { return there(ctx, realm, navigator_get_locks::<H>, this, args); }
+    let this = this_handle::<H, Navigator>(ctx, this, Navigator::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as NavigatorHost>::locks(h, this))?;
+    let r = wrap::<H, _>(ctx, LockManager::NAME, r)?;
     Ok(r)
 }
 fn navigator_get_maxtouchpoints<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
@@ -14494,6 +14631,26 @@ fn dommatrix_frommatrix<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &m
     settle::<H>(ctx)?;
     Ok(r)
 }
+fn dommatrix_fromfloat32array<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let _ = this;
+    let a0 = args.get(0).cloned().unwrap_or_default();
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::dommatrix_fromfloat32array(ctx, &host, a0)?;
+    let r = r;
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn dommatrix_fromfloat64array<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let _ = this;
+    let a0 = args.get(0).cloned().unwrap_or_default();
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::dommatrix_fromfloat64array(ctx, &host, a0)?;
+    let r = r;
+    settle::<H>(ctx)?;
+    Ok(r)
+}
 fn dommatrix_multiplyself<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     if let Some(realm) = elsewhere(ctx, this)? { return there(ctx, realm, dommatrix_multiplyself::<H>, this, args); }
     let this = this_handle::<H, DOMMatrix>(ctx, this, DOMMatrix::NAME)?;
@@ -14722,6 +14879,15 @@ fn domrect_construct<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut 
     let r = with_host::<H, _>(ctx, |h| <H as DOMRectHost>::construct(h, a0, a1, a2, a3))?;
     let r = wrap::<H, _>(ctx, DOMRect::NAME, r)?;
     subclass(ctx, this, &r)?;
+    Ok(r)
+}
+fn domrect_fromrect<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = this;
+    let a0 = args.get(0).cloned().unwrap_or_default();
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::domrect_fromrect(ctx, &host, a0)?;
+    let r = r;
+    settle::<H>(ctx)?;
     Ok(r)
 }
 fn documenttimeline_construct<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
@@ -18675,6 +18841,55 @@ fn document_exitfullscreen<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx:
     let done = document_exitfullscreen_begin::<H>(this, args, ctx);
     or_reject(ctx, done)
 }
+fn document_hasstorageaccess_begin<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    if let Some(realm) = elsewhere(ctx, this)? { return there(ctx, realm, document_hasstorageaccess_begin::<H>, this, args); }
+    let this = this_handle::<H, Document>(ctx, this, Document::NAME)?;
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::document_hasstorageaccess(ctx, &host, this)?;
+    let r = r;
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn document_hasstorageaccess<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let done = document_hasstorageaccess_begin::<H>(this, args, ctx);
+    or_reject(ctx, done)
+}
+fn document_requeststorageaccess_begin<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    if let Some(realm) = elsewhere(ctx, this)? { return there(ctx, realm, document_requeststorageaccess_begin::<H>, this, args); }
+    let this = this_handle::<H, Document>(ctx, this, Document::NAME)?;
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::document_requeststorageaccess(ctx, &host, this)?;
+    let r = r;
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn document_requeststorageaccess<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let done = document_requeststorageaccess_begin::<H>(this, args, ctx);
+    or_reject(ctx, done)
+}
+fn document_caretpositionfrompoint<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 2 { return Err(type_error("not enough arguments")); }
+    if let Some(realm) = elsewhere(ctx, this)? { return there(ctx, realm, document_caretpositionfrompoint::<H>, this, args); }
+    let this = this_handle::<H, Document>(ctx, this, Document::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, true, false)? };
+    let a1 = { let v = args.get(1).cloned().unwrap_or_default(); let v = &v; conv_float(v, ctx, true, false)? };
+    let r = with_host::<H, _>(ctx, |h| <H as DocumentHost>::caret_position_from_point(h, this, a0, a1))?;
+    let r = match r { None => JsValue::null(), Some(x0) => wrap::<H, _>(ctx, CaretPosition::NAME, x0)? };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn document_caretrangefrompoint<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if let Some(realm) = elsewhere(ctx, this)? { return there(ctx, realm, document_caretrangefrompoint::<H>, this, args); }
+    let this = this_handle::<H, Document>(ctx, this, Document::NAME)?;
+    let a0 = match args.get(0) { Some(v) if !v.is_undefined() => conv_int(v, ctx, 32, true, ConvMode::Wrap)? as i32, _ => 0 };
+    let a1 = match args.get(1) { Some(v) if !v.is_undefined() => conv_int(v, ctx, 32, true, ConvMode::Wrap)? as i32, _ => 0 };
+    let r = with_host::<H, _>(ctx, |h| <H as DocumentHost>::caret_range_from_point(h, this, a0, a1))?;
+    let r = match r { None => JsValue::null(), Some(x0) => wrap::<H, _>(ctx, Range::NAME, x0)? };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
 fn document_clear<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     let _ = args;
     if let Some(realm) = elsewhere(ctx, this)? { return there(ctx, realm, document_clear::<H>, this, args); }
@@ -20452,6 +20667,15 @@ fn range_createcontextualfragment<H: ScriptHost>(this: &JsValue, args: &[JsValue
     let r = with_host::<H, _>(ctx, |h| <H as RangeHost>::create_contextual_fragment(h, this, a0))?;
     let r = wrap::<H, _>(ctx, DocumentFragment::NAME, r)?;
     settle::<H>(ctx)?;
+    Ok(r)
+}
+fn staticrange_construct<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    must_be_new(this)?;
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; dict_staticrangeinit::<H>(ctx, v)? };
+    let r = with_host::<H, _>(ctx, |h| <H as StaticRangeHost>::construct(h, a0))?;
+    let r = wrap::<H, _>(ctx, StaticRange::NAME, r)?;
+    subclass(ctx, this, &r)?;
     Ok(r)
 }
 fn xmlhttprequest_construct<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
@@ -26236,6 +26460,15 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     def_method(ctx, &o_canvasrenderingcontext2d, "arc", canvasrenderingcontext2d_arc::<H>, 5)?;
     def_method(ctx, &o_canvasrenderingcontext2d, "ellipse", canvasrenderingcontext2d_ellipse::<H>, 7)?;
     ctx.register_global_property(js_string!("CanvasRenderingContext2D"), o_canvasrenderingcontext2d_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
+    // CaretPosition
+    let o_caretposition = make_proto(ctx, "CaretPosition", None)?;
+    let o_caretposition_ctor = make_constructor(ctx, "CaretPosition", illegal_constructor, 0, &o_caretposition, None)?;
+    protos.insert(CaretPosition::NAME, o_caretposition.clone());
+    ctors.insert(CaretPosition::NAME, o_caretposition_ctor.clone());
+    def_accessor(ctx, &o_caretposition, "offsetNode", Some(native(caretposition_get_offsetnode::<H>)), None)?;
+    def_accessor(ctx, &o_caretposition, "offset", Some(native(caretposition_get_offset::<H>)), None)?;
+    def_method(ctx, &o_caretposition, "getClientRect", caretposition_getclientrect::<H>, 0)?;
+    ctx.register_global_property(js_string!("CaretPosition"), o_caretposition_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
     // CountQueuingStrategy
     let o_countqueuingstrategy = make_proto(ctx, "CountQueuingStrategy", None)?;
     let o_countqueuingstrategy_ctor = make_constructor(ctx, "CountQueuingStrategy", countqueuingstrategy_construct::<H>, 1, &o_countqueuingstrategy, None)?;
@@ -26325,6 +26558,8 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     def_accessor(ctx, &o_dommatrixreadonly, "is2D", Some(native(dommatrixreadonly_get_is2d::<H>)), None)?;
     def_accessor(ctx, &o_dommatrixreadonly, "isIdentity", Some(native(dommatrixreadonly_get_isidentity::<H>)), None)?;
     def_method(ctx, &o_dommatrixreadonly_ctor, "fromMatrix", dommatrixreadonly_frommatrix::<H>, 0)?;
+    def_method(ctx, &o_dommatrixreadonly_ctor, "fromFloat32Array", dommatrixreadonly_fromfloat32array::<H>, 1)?;
+    def_method(ctx, &o_dommatrixreadonly_ctor, "fromFloat64Array", dommatrixreadonly_fromfloat64array::<H>, 1)?;
     def_method(ctx, &o_dommatrixreadonly, "translate", dommatrixreadonly_translate::<H>, 0)?;
     def_method(ctx, &o_dommatrixreadonly, "scale", dommatrixreadonly_scale::<H>, 0)?;
     def_method(ctx, &o_dommatrixreadonly, "scaleNonUniform", dommatrixreadonly_scalenonuniform::<H>, 0)?;
@@ -26387,6 +26622,7 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     def_accessor(ctx, &o_domrectreadonly, "right", Some(native(domrectreadonly_get_right::<H>)), None)?;
     def_accessor(ctx, &o_domrectreadonly, "bottom", Some(native(domrectreadonly_get_bottom::<H>)), None)?;
     def_accessor(ctx, &o_domrectreadonly, "left", Some(native(domrectreadonly_get_left::<H>)), None)?;
+    def_method(ctx, &o_domrectreadonly_ctor, "fromRect", domrectreadonly_fromrect::<H>, 0)?;
     def_json(ctx, &o_domrectreadonly, &["x", "y", "width", "height", "top", "right", "bottom", "left"])?;
     ctx.register_global_property(js_string!("DOMRectReadOnly"), o_domrectreadonly_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
     // DOMStringList
@@ -26786,6 +27022,22 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     def_method(ctx, &o_location, "replace", location_replace::<H>, 1)?;
     def_method(ctx, &o_location, "reload", location_reload::<H>, 0)?;
     ctx.register_global_property(js_string!("Location"), o_location_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
+    // Lock
+    let o_lock = make_proto(ctx, "Lock", None)?;
+    let o_lock_ctor = make_constructor(ctx, "Lock", illegal_constructor, 0, &o_lock, None)?;
+    protos.insert(Lock::NAME, o_lock.clone());
+    ctors.insert(Lock::NAME, o_lock_ctor.clone());
+    def_accessor(ctx, &o_lock, "name", Some(native(lock_get_name::<H>)), None)?;
+    def_accessor(ctx, &o_lock, "mode", Some(native(lock_get_mode::<H>)), None)?;
+    ctx.register_global_property(js_string!("Lock"), o_lock_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
+    // LockManager
+    let o_lockmanager = make_proto(ctx, "LockManager", None)?;
+    let o_lockmanager_ctor = make_constructor(ctx, "LockManager", illegal_constructor, 0, &o_lockmanager, None)?;
+    protos.insert(LockManager::NAME, o_lockmanager.clone());
+    ctors.insert(LockManager::NAME, o_lockmanager_ctor.clone());
+    def_method(ctx, &o_lockmanager, "request", lockmanager_request::<H>, 2)?;
+    def_method(ctx, &o_lockmanager, "query", lockmanager_query::<H>, 0)?;
+    ctx.register_global_property(js_string!("LockManager"), o_lockmanager_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
     // MediaError
     let o_mediaerror = make_proto(ctx, "MediaError", None)?;
     let o_mediaerror_ctor = make_constructor(ctx, "MediaError", illegal_constructor, 0, &o_mediaerror, None)?;
@@ -26893,6 +27145,7 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     def_accessor(ctx, &o_navigator, "permissions", Some(native(navigator_get_permissions::<H>)), None)?;
     def_accessor(ctx, &o_navigator, "storage", Some(native(navigator_get_storage::<H>)), None)?;
     def_accessor(ctx, &o_navigator, "userActivation", Some(native(navigator_get_useractivation::<H>)), None)?;
+    def_accessor(ctx, &o_navigator, "locks", Some(native(navigator_get_locks::<H>)), None)?;
     def_accessor(ctx, &o_navigator, "maxTouchPoints", Some(native(navigator_get_maxtouchpoints::<H>)), None)?;
     def_accessor(ctx, &o_navigator, "appCodeName", Some(native(navigator_get_appcodename::<H>)), None)?;
     def_accessor(ctx, &o_navigator, "appName", Some(native(navigator_get_appname::<H>)), None)?;
@@ -27940,6 +28193,8 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     def_accessor(ctx, &o_dommatrix, "m43", Some(native(dommatrix_get_m43::<H>)), Some(native(dommatrix_set_m43::<H>)))?;
     def_accessor(ctx, &o_dommatrix, "m44", Some(native(dommatrix_get_m44::<H>)), Some(native(dommatrix_set_m44::<H>)))?;
     def_method(ctx, &o_dommatrix_ctor, "fromMatrix", dommatrix_frommatrix::<H>, 0)?;
+    def_method(ctx, &o_dommatrix_ctor, "fromFloat32Array", dommatrix_fromfloat32array::<H>, 1)?;
+    def_method(ctx, &o_dommatrix_ctor, "fromFloat64Array", dommatrix_fromfloat64array::<H>, 1)?;
     def_method(ctx, &o_dommatrix, "multiplySelf", dommatrix_multiplyself::<H>, 0)?;
     def_method(ctx, &o_dommatrix, "preMultiplySelf", dommatrix_premultiplyself::<H>, 0)?;
     def_method(ctx, &o_dommatrix, "translateSelf", dommatrix_translateself::<H>, 0)?;
@@ -27971,6 +28226,7 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     let o_domrect_ctor = make_constructor(ctx, "DOMRect", domrect_construct::<H>, 0, &o_domrect, ctors.get("DOMRectReadOnly").cloned())?;
     protos.insert(DOMRect::NAME, o_domrect.clone());
     ctors.insert(DOMRect::NAME, o_domrect_ctor.clone());
+    def_method(ctx, &o_domrect_ctor, "fromRect", domrect_fromrect::<H>, 0)?;
     ctx.register_global_property(js_string!("DOMRect"), o_domrect_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
     // DocumentTimeline
     let o_documenttimeline = make_proto(ctx, "DocumentTimeline", protos.get("AnimationTimeline").cloned())?;
@@ -29024,6 +29280,10 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     def_method(ctx, &o_document, "elementsFromPoint", document_elementsfrompoint::<H>, 2)?;
     def_method(ctx, &o_document, "getAnimations", document_getanimations::<H>, 0)?;
     def_method(ctx, &o_document, "exitFullscreen", document_exitfullscreen::<H>, 0)?;
+    def_method(ctx, &o_document, "hasStorageAccess", document_hasstorageaccess::<H>, 0)?;
+    def_method(ctx, &o_document, "requestStorageAccess", document_requeststorageaccess::<H>, 0)?;
+    def_method(ctx, &o_document, "caretPositionFromPoint", document_caretpositionfrompoint::<H>, 2)?;
+    def_method(ctx, &o_document, "caretRangeFromPoint", document_caretrangefrompoint::<H>, 0)?;
     def_method(ctx, &o_document, "clear", document_clear::<H>, 0)?;
     def_method(ctx, &o_document, "captureEvents", document_captureevents::<H>, 0)?;
     def_method(ctx, &o_document, "releaseEvents", document_releaseevents::<H>, 0)?;
@@ -29324,6 +29584,12 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     def_method(ctx, &o_range, "getBoundingClientRect", range_getboundingclientrect::<H>, 0)?;
     def_method(ctx, &o_range, "createContextualFragment", range_createcontextualfragment::<H>, 1)?;
     ctx.register_global_property(js_string!("Range"), o_range_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
+    // StaticRange
+    let o_staticrange = make_proto(ctx, "StaticRange", protos.get("NodeRange").cloned())?;
+    let o_staticrange_ctor = make_constructor(ctx, "StaticRange", staticrange_construct::<H>, 1, &o_staticrange, ctors.get("NodeRange").cloned())?;
+    protos.insert(StaticRange::NAME, o_staticrange.clone());
+    ctors.insert(StaticRange::NAME, o_staticrange_ctor.clone());
+    ctx.register_global_property(js_string!("StaticRange"), o_staticrange_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
     // XMLHttpRequest
     let o_xmlhttprequest = make_proto(ctx, "XMLHttpRequest", protos.get("XMLHttpRequestEventTarget").cloned())?;
     let o_xmlhttprequest_ctor = make_constructor(ctx, "XMLHttpRequest", xmlhttprequest_construct::<H>, 0, &o_xmlhttprequest, ctors.get("XMLHttpRequestEventTarget").cloned())?;

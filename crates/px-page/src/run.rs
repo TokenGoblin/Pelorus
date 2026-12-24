@@ -732,6 +732,41 @@ impl Outside for Around {
         })
     }
 
+    fn text_rects(&mut self, node: NodeId, from: usize, to: usize) -> Vec<[f64; 4]> {
+        self.page(Vec::new(), |p| {
+            p.lay_out();
+            let zoom = p.zoom();
+            let view = p.sight_size();
+            let Some(laid) = p.laid.as_ref() else {
+                return Vec::new();
+            };
+            let places = [from, to].map(|at| laid.text_place(node, at));
+            let [Some(a), Some(b)] = places else {
+                return Vec::new();
+            };
+            if from < to && a >= b {
+                return Vec::new();
+            }
+            let own = |v: px_layout::geom::Au| f64::from(v.to_f32_px()) / zoom;
+            let all = laid.text_boxes(&(a..b), &p.scroll, view).into_iter();
+            all.map(|r| [r.x, r.y, r.width, r.height].map(own))
+                .collect()
+        })
+    }
+
+    fn text_at_point(&mut self, x: f64, y: f64) -> Option<(NodeId, usize)> {
+        self.page(None, |p| {
+            p.lay_out();
+            let zoom = p.zoom();
+            let view = p.sight_size();
+            let point = ((x * zoom) as i32, (y * zoom) as i32);
+            let within = p.root()?;
+            let laid = p.laid.as_ref()?;
+            let at = laid.text_at(point, &p.scroll, view)?;
+            laid.document_place(at, within)
+        })
+    }
+
     fn sight(&mut self) -> Sight {
         self.page(Sight::default(), |p| {
             let zoom = p.zoom();

@@ -9,9 +9,9 @@ use std::process::ExitCode;
 use px_ipc::gpu::Bounded;
 use px_ipc::page::{
     CookieText, Fetch, FetchCache, FetchCredentials, FetchMode, FetchRedirect, FetchReferrer,
-    Focus, FrameNo, FrameSaid, FromPage, Inside, ItemText, Keep, LongText, MAX_CHUNK_BYTES, Need,
-    NeedId, PageId, Placed, Raw, ShortText, Store, TitleText, ToPage, UrlText, Wants, Whom, Word,
-    WordText, Work,
+    Focus, FrameNo, FrameSaid, FromPage, Inside, ItemText, Keep, LockWish, LongText,
+    MAX_CHUNK_BYTES, Need, NeedId, PageId, Placed, Raw, ShortText, Store, TitleText, ToPage,
+    UrlText, Wants, Whom, Word, WordText, Work,
 };
 use px_ipc::{Channel, FrameId, IpcError, Request, Response};
 
@@ -208,6 +208,21 @@ fn act<R: std::io::Read, W: std::io::Write>(
                 name: ShortText::truncated("a".to_string()),
                 data: Raw::new(vec![0; 3]).map_err(|_| IpcError::Malformed)?,
             })?;
+            // Every lock that it can think of, whoever has it, and the end of others.
+            for number in 0..2000 {
+                c.send(&FromPage::Lock {
+                    page,
+                    number: number % 1500,
+                    name: ShortText::truncated("a".to_string()),
+                    shared: number % 2 == 0,
+                    wish: LockWish::Take,
+                })?;
+                c.send(&FromPage::Unlock {
+                    page,
+                    number: number + 7,
+                })?;
+            }
+            c.send(&FromPage::Locks { page })?;
             // What is no database, in one that it did not ask for.
             let name = ShortText::truncated("a".to_string());
             c.send(&FromPage::Shelve {

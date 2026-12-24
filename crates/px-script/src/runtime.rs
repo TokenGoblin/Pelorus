@@ -21,11 +21,13 @@ use std::sync::Arc;
 use boa_engine::error::EngineError;
 use boa_engine::job::{GenericJob, Job, JobExecutor, NativeAsyncJob, PromiseJob};
 use boa_engine::native_function::NativeFunction;
-use boa_engine::{Context, JsArgs, JsError, JsNativeError, JsObject, JsResult, JsValue, js_string};
+use boa_engine::{
+    Context, JsArgs, JsError, JsNativeError, JsObject, JsResult, JsString, JsValue, js_string,
+};
 
 use boa_engine::context::time::{Clock, JsInstant};
 use boa_engine::object::{FunctionObjectBuilder, ObjectInitializer};
-use boa_engine::property::Attribute;
+use boa_engine::property::{Attribute, PropertyDescriptor};
 
 use crate::clock::{CoarseClock, RawClock, mix};
 use crate::dom::{Modules, Page};
@@ -512,7 +514,56 @@ pub(crate) fn install(context: &mut Context, host: u64) -> JsResult<()> {
         NativeFunction::from_copy_closure(move |_this, args, _ctx| queue_microtask(host, args)),
     )?;
     install_performance(context, host)?;
+    install_capture(context)?;
     install_random(context, host)
+}
+
+/// `Error.captureStackTrace(object)`: the object gets a `stack` that says where the script
+/// is, as an error does that is made here.
+fn install_capture(context: &mut Context) -> JsResult<()> {
+    let capture = NativeFunction::from_copy_closure(|_this, args, ctx| {
+        let Some(to) = args.first().and_then(JsValue::as_object) else {
+            let why = JsNativeError::typ().with_message("that is no object");
+            return Err(why.into());
+        };
+        let made = ctx.intrinsics().constructors().error().constructor();
+        let error = made.construct(&[], None, ctx)?;
+        let said = error.get(js_string!("stack"), ctx)?;
+        let said = said.to_string(ctx)?.to_std_string_escaped();
+        let lines = said.split_once('\n').map_or("", |(_, rest)| rest);
+        // What it says of itself comes first, where it says anything.
+        let mut first = String::from("Error");
+        let name = to.get(js_string!("name"), ctx)?;
+        if !name.is_undefined() {
+            first = name.to_string(ctx)?.to_std_string_escaped();
+        }
+        let message = to.get(js_string!("message"), ctx)?;
+        if !message.is_undefined() {
+            let message = message.to_string(ctx)?.to_std_string_escaped();
+            if !message.is_empty() {
+                first = format!("{first}: {message}");
+            }
+        }
+        let stack = PropertyDescriptor::builder()
+            .value(JsString::from(format!("{first}\n{lines}")))
+            .writable(true)
+            .enumerable(false)
+            .configurable(true);
+        to.define_property_or_throw(js_string!("stack"), stack, ctx)?;
+        Ok(JsValue::undefined())
+    });
+    let capture = FunctionObjectBuilder::new(context.realm(), capture)
+        .name(js_string!("captureStackTrace"))
+        .length(2)
+        .build();
+    let error = context.intrinsics().constructors().error().constructor();
+    let capture = PropertyDescriptor::builder()
+        .value(capture)
+        .writable(true)
+        .enumerable(false)
+        .configurable(true);
+    error.define_property_or_throw(js_string!("captureStackTrace"), capture, context)?;
+    Ok(())
 }
 
 /// `performance.now()`: milliseconds on the coarse clock since the host began.

@@ -6,7 +6,7 @@ use px_dom::{BoundaryPoint, Node, NodeData, NodeId, Position, RangeId};
 use super::host::{self, AbstractRange, NodeRange, Range, rt};
 use super::node::{bytes, length, units};
 use super::things::Thing;
-use super::{H, Page, R, cast, dom, from_key, key, on, refused};
+use super::{H, Page, R, dom, from_key, key, on, refused};
 
 fn wrong_offset<T>() -> R<T> {
     dom("IndexSizeError", "the offset is after the end of the node")
@@ -27,6 +27,13 @@ impl Page {
         Ok(from_key(
             self.things.add(Thing::Range(id.map_err(refused)?)),
         ))
+    }
+
+    fn still<T>(&self, h: H<T>) -> Option<[(NodeId, u32); 2]> {
+        match self.things.get(key(h)) {
+            Some(Thing::Still(ends)) => Some(*ends),
+            _ => None,
+        }
     }
 
     fn range_id<T>(&self, h: H<T>) -> R<RangeId> {
@@ -288,16 +295,25 @@ impl Page {
 
 impl host::AbstractRangeHost for Page {
     fn start_offset(&mut self, this: H<AbstractRange>) -> R<u32> {
+        if let Some([start, _]) = self.still(this) {
+            return Ok(start.1);
+        }
         let (start, _) = self.ends(this)?;
         self.told(start)
     }
 
     fn end_offset(&mut self, this: H<AbstractRange>) -> R<u32> {
+        if let Some([_, end]) = self.still(this) {
+            return Ok(end.1);
+        }
         let (_, end) = self.ends(this)?;
         self.told(end)
     }
 
     fn collapsed(&mut self, this: H<AbstractRange>) -> R<bool> {
+        if let Some([start, end]) = self.still(this) {
+            return Ok(start == end);
+        }
         let (start, end) = self.ends(this)?;
         Ok(start == end)
     }
@@ -305,11 +321,82 @@ impl host::AbstractRangeHost for Page {
 
 impl host::NodeRangeHost for Page {
     fn start_container(&mut self, this: H<NodeRange>) -> R<H<host::Node>> {
-        Ok(on(self.ends(this)?.0.node()))
+        Ok(on(match self.still(this) {
+            Some([start, _]) => start.0,
+            None => self.ends(this)?.0.node(),
+        }))
     }
 
     fn end_container(&mut self, this: H<NodeRange>) -> R<H<host::Node>> {
-        Ok(on(self.ends(this)?.1.node()))
+        Ok(on(match self.still(this) {
+            Some([_, end]) => end.0,
+            None => self.ends(this)?.1.node(),
+        }))
+    }
+}
+
+impl host::StaticRangeHost for Page {
+    fn construct(&mut self, init: host::StaticRangeInit) -> R<H<host::StaticRange>> {
+        let of = |p: &Page, node, offset| {
+            let id = p.node(node)?;
+            let is = |n: &Node| matches!(n.data(), NodeData::Doctype { .. });
+            match p.look(id, is)? {
+                true => dom("InvalidNodeTypeError", "that has no inside"),
+                false => Ok((id, offset)),
+            }
+        };
+        let ends = [
+            of(self, init.start_container, init.start_offset)?,
+            of(self, init.end_container, init.end_offset)?,
+        ];
+        Ok(from_key(self.things.add(Thing::Still(ends))))
+    }
+}
+
+/// Where text is at a point of the window.
+impl Page {
+    pub(super) fn caret_seen(&mut self, x: f64, y: f64) -> R<Option<(NodeId, u32)>> {
+        if !self.is_in_sight(x, y) {
+            return Ok(None);
+        }
+        let Some((node, offset)) = self.outside.text_at_point(x, y) else {
+            return Ok(None);
+        };
+        // What is inside of another tree is its host, for the page.
+        let document = self.document_node();
+        let seen = self.retarget(node, document);
+        if seen != node {
+            return Ok(Some((seen, 0)));
+        }
+        Ok(Some((node, self.told(BoundaryPoint::new(node, offset))?)))
+    }
+
+    fn caret(&self, this: H<host::CaretPosition>) -> R<(NodeId, u32)> {
+        match self.things.get(key(this)) {
+            Some(Thing::Caret(node, offset)) => Ok((*node, *offset)),
+            _ => Err(rt::HostError::Stale),
+        }
+    }
+}
+
+impl host::CaretPositionHost for Page {
+    fn offset_node(&mut self, this: H<host::CaretPosition>) -> R<H<host::Node>> {
+        Ok(on(self.caret(this)?.0))
+    }
+
+    fn offset(&mut self, this: H<host::CaretPosition>) -> R<u32> {
+        Ok(self.caret(this)?.1)
+    }
+
+    fn get_client_rect(&mut self, this: H<host::CaretPosition>) -> R<Option<H<host::DOMRect>>> {
+        let (node, offset) = self.caret(this)?;
+        let at = self.point(on(node), offset)?;
+        let range = self.range_between(at, at)?;
+        let rect = host::RangeHost::get_bounding_client_rect(self, range);
+        if let Some(Thing::Range(id)) = self.things.remove(key(range)) {
+            self.arena.borrow_mut().drop_range(id);
+        }
+        rect.map(Some)
     }
 }
 
@@ -584,29 +671,71 @@ impl host::RangeHost for Page {
 }
 
 impl Page {
-    /// The boxes of what is in a range: those of its elements, and of the elements its
-    /// text is in.
+    /// The boxes of what is in a range: those of the elements that are in it whole, and
+    /// where the text of others is that is in it (CSSOM View, "Extensions to the Range
+    /// Interface").
     fn rects(&mut self, this: H<Range>) -> R<Vec<[f64; 4]>> {
         let (start, end) = self.ends(this)?;
-        let top = self.common(start.node(), end.node());
-        let mut elements: Vec<NodeId> = if self.is_text(top) {
-            Vec::new()
-        } else {
-            let all: Vec<NodeId> = self.element_children(top);
-            all.into_iter()
-                .filter(|c| {
-                    host::RangeHost::intersects_node(self, cast(this), on(*c)).unwrap_or(false)
-                })
-                .collect()
-        };
-        if elements.is_empty() {
-            elements.extend(self.element_from(Some(top), Node::parent));
+        if start == end {
+            return Ok(match self.is_text(start.node()) {
+                true => {
+                    let at = start.offset();
+                    self.outside.text_rects(start.node(), at, at)
+                }
+                false => Vec::new(),
+            });
         }
-        Ok(elements
-            .into_iter()
-            .filter_map(|e| self.boxed(e))
-            .map(|b| b.placed)
-            .collect())
+        let top = self.common(start.node(), end.node());
+        // An element whole, or a text from here to there.
+        let mut all: Vec<(NodeId, Option<(usize, usize)>)> = Vec::new();
+        {
+            let arena = self.arena.borrow();
+            let is = |a, b, want| arena.compare_boundaries(a, b) == Some(want);
+            let mut next = vec![top];
+            while let Some(id) = next.pop() {
+                let Some(node) = arena.get(id) else { continue };
+                if let Some(text) = node.text() {
+                    let from = match id == start.node() {
+                        true => start.offset(),
+                        false => 0,
+                    };
+                    let to = match id == end.node() {
+                        true => end.offset(),
+                        false => text.len(),
+                    };
+                    let (first, last) = (BoundaryPoint::new(id, from), BoundaryPoint::new(id, to));
+                    let before = is(last, start, Position::Before);
+                    if from < to && !before && !is(first, end, Position::After) {
+                        all.push((id, Some((from, to))));
+                    }
+                    continue;
+                }
+                let kids = arena.children(id).unwrap_or_default();
+                let (first, last) = (
+                    BoundaryPoint::new(id, 0),
+                    BoundaryPoint::new(id, kids.len()),
+                );
+                if is(last, start, Position::Before) || is(first, end, Position::After) {
+                    continue;
+                }
+                let whole = !is(first, start, Position::Before) && !is(last, end, Position::After);
+                // One that holds an end of the range is not in it whole.
+                let holds = [start, end].iter().any(|p| p.node() == id);
+                if whole && !holds && id != top && node.element_name().is_some() {
+                    all.push((id, None));
+                    continue;
+                }
+                next.extend(kids.iter().rev());
+            }
+        }
+        let mut out = Vec::new();
+        for (id, text) in all {
+            match text {
+                Some((from, to)) => out.extend(self.outside.text_rects(id, from, to)),
+                None => out.extend(self.boxed(id).map(|b| b.placed)),
+            }
+        }
+        Ok(out)
     }
 }
 

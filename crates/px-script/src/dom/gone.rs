@@ -134,7 +134,9 @@ fn name_all(thing: &Thing, say: &mut dyn FnMut(NodeId)) {
         Thing::Live { root: n, .. }
         | Thing::Radios { form: n, .. }
         | Thing::Computed(n, _)
+        | Thing::Caret(n, _)
         | Thing::Worker(n) => say(*n),
+        Thing::Still(ends) => ends.iter().for_each(|(n, _)| say(*n)),
         Thing::Attr { owner, .. } => owner.iter().for_each(|n| say(*n)),
         Thing::Iterator(i) => i.named(say),
         Thing::Walker(w) => w.named(say),
