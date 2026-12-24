@@ -881,6 +881,13 @@ pub enum ToPage {
         /// What the reader does with them.
         offer: Offer,
     },
+    /// Put it on paper and say it with [`FromPage::Printed`].
+    Paper {
+        /// The page.
+        page: PageId,
+        /// As it was when it asked ([`FromPage::Print`]); otherwise as it is.
+        asked: bool,
+    },
 }
 
 /// How much of an answer a script may see. The other side has taken the rest away.
@@ -1534,6 +1541,22 @@ pub enum FromPage {
         /// Where.
         to: Focus,
     },
+    /// A script would have it put on paper. Whether that is done is for the window to say,
+    /// with [`ToPage::Paper`].
+    Print {
+        /// The page.
+        page: PageId,
+    },
+    /// It is on paper: the answer to [`ToPage::Paper`]. What does not fit was said before,
+    /// with [`FromPage::Sends`].
+    Printed {
+        /// The page.
+        page: PageId,
+        /// What the file is to be called; empty for no name.
+        name: ShortText,
+        /// The end of a PDF file; nothing when there is none to be had.
+        bytes: Raw<MAX_BODY_BYTES>,
+    },
 }
 
 /// Where a page would have the keyboard ([`FromPage::Focus`]).
@@ -1596,6 +1619,8 @@ impl FromPage {
             | Self::Stays { page, .. }
             | Self::Takes { page, .. }
             | Self::Focus { page, .. }
+            | Self::Print { page }
+            | Self::Printed { page, .. }
             | Self::Keep { page, .. }
             | Self::SetCookie { page, .. } => Some(*page),
             Self::Tock(_) | Self::FindFace { .. } | Self::ReadFace(_) => None,
@@ -1674,6 +1699,7 @@ impl ToPage {
             | Self::Answers { page, .. }
             | Self::Sleep { page, .. }
             | Self::Leaves { page }
+            | Self::Paper { page, .. }
             | Self::Offered { page, .. }
             | Self::Input { page, .. }
             | Self::Guest { page, .. }

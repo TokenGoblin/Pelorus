@@ -976,6 +976,7 @@ impl Chrome {
             Command::ZoomOut => vec![Effect::App(AppRequest::Zoom(ZoomStep::Out))],
             Command::ZoomReset => vec![Effect::App(AppRequest::Zoom(ZoomStep::Reset))],
             Command::Downloads => self.toggle_downloads(),
+            Command::Paper => vec![Effect::App(AppRequest::Paper)],
             Command::Bookmark => vec![Effect::App(AppRequest::ToggleBookmark)],
             Command::Here(what) => vec![Effect::App(AppRequest::Here(what))],
             Command::Own(what) => self.do_own(what),

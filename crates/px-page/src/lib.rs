@@ -27,6 +27,7 @@ mod live;
 pub mod load;
 pub mod marks;
 pub mod page;
+mod paper;
 pub mod policy;
 mod run;
 mod sheets;

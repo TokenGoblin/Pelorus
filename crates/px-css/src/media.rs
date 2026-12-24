@@ -196,11 +196,22 @@ pub(crate) fn written(mut text: String) -> String {
     text
 }
 
-/// A window of this size, with nothing in it.
-pub(crate) fn device(size: (f32, f32), quirks_mode: QuirksMode, dark: bool) -> Device {
+/// What a page is shown on.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum On {
+    #[default]
+    Screen,
+    Paper,
+}
+
+/// A window of this size, or a sheet of paper, with nothing in it.
+pub(crate) fn device(size: (f32, f32), quirks_mode: QuirksMode, dark: bool, on: On) -> Device {
     let size = euclid::Size2D::new(size.0, size.1);
     Device::new(
-        style::media_queries::MediaType::screen(),
+        match on {
+            On::Screen => style::media_queries::MediaType::screen(),
+            On::Paper => style::media_queries::MediaType::print(),
+        },
         quirks_mode,
         size,
         // Device pixels equal CSS pixels: no HiDPI scaling to model before
@@ -263,7 +274,12 @@ fn with_window<T>(size: (u32, u32), ask: impl FnOnce(&Device) -> T) -> T {
     crate::engine::enable_the_css_this_engine_claims_to_support();
     LAST.with_borrow_mut(|last| {
         if last.as_ref().is_none_or(|l| l.0 != size) {
-            let of = device((size.0 as f32, size.1 as f32), QuirksMode::NoQuirks, false);
+            let of = device(
+                (size.0 as f32, size.1 as f32),
+                QuirksMode::NoQuirks,
+                false,
+                On::Screen,
+            );
             *last = Some((size, of));
         }
         let (_, device) = last.as_ref().expect("it was put there");

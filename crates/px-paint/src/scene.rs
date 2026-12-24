@@ -322,8 +322,28 @@ impl Scene {
         viewport: LogicalSize,
         inside: &mut dyn FnMut(&mut DisplayList, Place<'_>),
     ) -> DisplayList {
-        let offsets = self.scroll.offsets(positions, viewport);
         let bars = self.bars(positions, viewport);
+        self.drawn_with(positions, viewport, &bars, inside)
+    }
+
+    /// The same, not scrolled and without anything to scroll it by.
+    #[must_use]
+    pub fn draw_still(
+        &self,
+        viewport: LogicalSize,
+        inside: &mut dyn FnMut(&mut DisplayList, Place<'_>),
+    ) -> DisplayList {
+        self.drawn_with(&Positions::default(), viewport, &[], inside)
+    }
+
+    fn drawn_with(
+        &self,
+        positions: &Positions,
+        viewport: LogicalSize,
+        bars: &[Bar],
+        inside: &mut dyn FnMut(&mut DisplayList, Place<'_>),
+    ) -> DisplayList {
+        let offsets = self.scroll.offsets(positions, viewport);
         let mut out = DisplayList {
             items: Vec::with_capacity(self.list.items.len() + bars.len()),
             ..self.list.clone()

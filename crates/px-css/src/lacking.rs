@@ -48,6 +48,18 @@ const INSIDE: &str = "break-inside";
 
 const WRAP: &str = "text-wrap-style";
 
+/// What `@page` rules say of the paper. Stylo has them in its other half only, so they are
+/// read as rules for the root, whose cascade is the one that they have among themselves.
+/// Nothing says to a page that there are such properties.
+const PAPER: [Lacking; 6] = [
+    any("page-size", false, "auto"),
+    any("page-margin", false, "auto"),
+    any("page-margin-top", false, "auto"),
+    any("page-margin-right", false, "auto"),
+    any("page-margin-bottom", false, "auto"),
+    any("page-margin-left", false, "auto"),
+];
+
 /// The widths of a line.
 const WIDTH: &str = "<length>|thin|medium|thick";
 
@@ -159,10 +171,13 @@ const ON_TEXT: Lacking = any("background-on-text", false, "no");
 /// Values that stylo does not know, and what they come to where they are used today: a
 /// `-webkit-box` is a block whose lines are counted, `break-word` breaks as `anywhere`
 /// does (CSS Text 3, section 5.2), and `sticky` once had a prefix.
-const VALUES: [(&str, &str, &str); 25] = [
+const VALUES: [(&str, &str, &str); 27] = [
     ("display", "-webkit-box", "display:flow-root"),
     ("display", "-webkit-inline-box", "display:inline-block"),
     ("position", "-webkit-sticky", "position:sticky"),
+    // `always` was about pages when it had this name.
+    ("page-break-before", "always", "--\u{F8FF}break-before:page"),
+    ("page-break-after", "always", "--\u{F8FF}break-after:page"),
     ("word-break", "break-word", "overflow-wrap:anywhere"),
     (
         "background-clip",
@@ -243,7 +258,7 @@ const VALUES: [(&str, &str, &str); 25] = [
 pub const SUBGRID: &str = "--\u{F8FF}subgrid";
 
 /// Names from before a property had one of its own.
-const OLD_NAMES: [(&str, &str); 15] = [
+const OLD_NAMES: [(&str, &str); 17] = [
     ("-webkit-margin-start", "margin-inline-start"),
     ("-webkit-margin-end", "margin-inline-end"),
     ("-webkit-padding-start", "padding-inline-start"),
@@ -257,6 +272,8 @@ const OLD_NAMES: [(&str, &str); 15] = [
     ("-webkit-column-rule-color", RULE_COLOR),
     ("-webkit-column-break-inside", "break-inside"),
     ("page-break-inside", "break-inside"),
+    ("page-break-before", "break-before"),
+    ("page-break-after", "break-after"),
     ("-webkit-backdrop-filter", "backdrop-filter"),
     ("-moz-tab-size", "tab-size"),
 ];
@@ -271,7 +288,11 @@ pub(crate) fn registrations() -> String {
         };
         format!("@property {MARK}{name}{{syntax:\"{syntax}\";inherits:{inherits}{initial}}}")
     };
-    ALL.iter().chain([&ON_TEXT]).map(one).collect()
+    ALL.iter()
+        .chain([&ON_TEXT])
+        .chain(&PAPER)
+        .map(one)
+        .collect()
 }
 
 /// The name under which the cascade has a property.
@@ -367,6 +388,8 @@ enum Block {
     Rules(usize),
     /// Declarations, and rules nested in them.
     Style,
+    /// What sheets of paper are like (`@page`).
+    Page,
     /// Something that has no elements, like `@keyframes`.
     Other,
 }
@@ -755,13 +778,13 @@ pub(crate) fn readable(css: &str) -> Cow<'_, str> {
         let space = bytes.get(end..).unwrap_or_default().iter();
         let colon = end + space.take_while(|b| b.is_ascii_whitespace()).count();
         if std::mem::replace(&mut may_start, false) && bytes.get(colon) == Some(&b':') {
-            if ALL.iter().any(|p| p.name.eq_ignore_ascii_case(name)) {
+            if open.last() == Some(&Block::Page) {
+                to.put(at, end, &on_page(name));
+            } else if ALL.iter().any(|p| p.name.eq_ignore_ascii_case(name)) {
                 let name = format!("{MARK}{}", name.to_ascii_lowercase());
                 to.put(at, end, &name);
             } else if is_not_done(name) {
                 to.put(at, at, NOBODYS);
-            } else if let Some(now) = OLD_NAMES.iter().find(|o| o.0.eq_ignore_ascii_case(name)) {
-                to.put(at, end, &name_of(now.1));
             } else if let Some((now, until)) = value_at(css, name, colon + 1) {
                 let before = css.get(..at).unwrap_or_default().trim_end();
                 if before.ends_with('(') && now.contains(';') {
@@ -773,6 +796,8 @@ pub(crate) fn readable(css: &str) -> Cow<'_, str> {
                 }
                 at = until;
                 continue;
+            } else if let Some(now) = OLD_NAMES.iter().find(|o| o.0.eq_ignore_ascii_case(name)) {
+                to.put(at, end, &name_of(now.1));
             }
         } else if b.is_ascii_digit()
             && !matches!(open.last(), Some(Block::Rules(_)))
@@ -803,6 +828,25 @@ pub(crate) fn readable(css: &str) -> Cow<'_, str> {
         at = end;
     }
     to.done()
+}
+
+/// The name that a declaration in an `@page` rule has as one of the root.
+fn on_page(name: &str) -> String {
+    let of = |name: &str| format!("{MARK}page-{}", name.to_ascii_lowercase());
+    let name = of(name);
+    if !PAPER
+        .iter()
+        .any(|p| name.ends_with(p.name) && name.len() == MARK.len() + p.name.len())
+    {
+        // Something that the root is not to have.
+        return format!("{NOBODYS}{name}");
+    }
+    if name.ends_with("-margin") {
+        let sides = ["top", "right", "bottom", "left"];
+        let all = sides.map(|s| format!("{name}-{s}:initial;"));
+        return all.concat() + &name;
+    }
+    name
 }
 
 /// The kind of the block after this prelude, which `put` may write in another way:
@@ -849,6 +893,12 @@ fn opened(
             put(&known);
         }
         return match around {
+            Block::Rules(_) if name == "page" => {
+                // Not one that is for some of the sheets.
+                let all = rest.trim().is_empty();
+                put(if all { ":root" } else { ":not(*)" });
+                Block::Page
+            }
             _ if !group => Block::Other,
             Block::Rules(_) => Block::Rules(states.len()),
             other => other,
@@ -1171,7 +1221,11 @@ fn four(kind: &str, sides: &[&str], value: &str) -> String {
 
 /// What the cascade gives a property that is ours, as text.
 fn value(style: &ComputedValues, name: &str) -> Option<String> {
-    let p = ALL.iter().chain([&ON_TEXT]).find(|p| p.name == name)?;
+    let p = ALL
+        .iter()
+        .chain([&ON_TEXT])
+        .chain(&PAPER)
+        .find(|p| p.name == name)?;
     let all = style.custom_properties();
     let map = if p.inherits {
         &all.inherited
@@ -1300,6 +1354,29 @@ pub fn breaks(style: &ComputedValues) -> (Break, Break) {
         _ => Break::Auto,
     };
     (read("break-before"), read("break-after"))
+}
+
+/// What the `@page` rules say of this: of the root and of nothing else.
+pub(crate) fn of_paper(style: &ComputedValues, what: &str) -> Option<String> {
+    value(style, &format!("page-{what}"))
+}
+
+/// As [`breaks`], for sheets of paper.
+#[must_use]
+pub fn sheet_breaks(style: &ComputedValues) -> (Break, Break) {
+    let read = |name| match value(style, name).as_deref() {
+        Some("avoid" | "avoid-page") => Break::Avoid,
+        Some("page" | "always" | "all" | "left" | "right" | "recto" | "verso") => Break::Always,
+        _ => Break::Auto,
+    };
+    (read("break-before"), read("break-after"))
+}
+
+/// `break-inside`: whether a box is to be on one sheet of paper.
+#[must_use]
+pub fn stays_on_sheet(style: &ComputedValues) -> bool {
+    let said = value(style, INSIDE);
+    matches!(said.as_deref(), Some("avoid" | "avoid-page"))
 }
 
 /// `break-inside`: whether a box is to be in one column.

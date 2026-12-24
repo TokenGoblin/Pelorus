@@ -119,6 +119,37 @@ fn answer(path: &str) -> (&'static str, &'static [u8], &'static [u8]) {
               </script>",
             b"",
         ),
+        // Three sheets for as long as it is printed.
+        "/label" => (
+            "200 OK\r\nContent-Type: text/html",
+            b"<title>Return label</title><style>@page { size: 4in 6in; margin: 0 }\
+              @media screen { .sheet { display: none } } .sheet { break-after: page }</style>\
+              <body style='margin:0'><div id=go style='height:40px'>Print the label</div><script>\
+              const heard = []; onbeforeprint = onafterprint = e => heard.push(e.type);\
+              document.getElementById('go').onclick = () => { const was = document.body.innerHTML;\
+                document.body.innerHTML = '<p class=sheet>1</p>'.repeat(3) + '<p>4</p>'; print();\
+                document.body.innerHTML = was; document.title = heard.join(' '); };\
+              </script>",
+            b"",
+        ),
+        "/eager" => (
+            "200 OK\r\nContent-Type: text/html",
+            b"<title>eager</title><body style='margin:0'><p>I print myself<script>\
+              onload = () => { print(); print() }</script>",
+            b"",
+        ),
+        // As scripts do that print a part of a page: in a frame that nobody sees.
+        "/part" => (
+            "200 OK\r\nContent-Type: text/html",
+            b"<title>part</title><body style='margin:0'>\
+              <div id=go style='height:40px'>Print the bill</div>\
+              <iframe src='//other.test/eager' style='height:40px'></iframe><script>\
+              document.getElementById('go').onclick = () => {\
+                const f = document.createElement('iframe'); f.style.display = 'none';\
+                f.srcdoc = '<title>The bill</title><p>$12'; document.body.append(f);\
+                f.onload = () => f.contentWindow.print() };</script>",
+            b"",
+        ),
         "/menu" => (
             "200 OK\r\nContent-Type: text/html",
             b"<title>menu</title><body style='margin:0'>\
@@ -428,4 +459,55 @@ fn what_is_pressed_is_saved_from_the_menu() {
     t.until(|s| s.downloads().len() == 2 && state(s) == Some(DownloadState::Saved));
     assert_eq!(t.names(), ["data.json", "dot.svg"]);
     assert_eq!((title(&t.s).as_str(), t.s.tab_titles().len()), ("menu", 1));
+}
+
+/// The file of this name, as text.
+fn pdf(t: &Site, name: &str) -> String {
+    let file = std::fs::read(t.folder.join(name)).unwrap();
+    assert!(file.starts_with(b"%PDF-") && file.ends_with(b"%%EOF\n"));
+    String::from_utf8_lossy(&file).into_owned()
+}
+
+#[test]
+fn a_page_that_is_pressed_has_itself_put_on_paper() {
+    let mut t = site("label");
+    t.go("/label");
+    t.until(|s| title(s) == "Return label" && !s.is_loading());
+    let v = t.s.view();
+    click(&mut t.s, &mut t.w, v.x + 10, v.y + 8);
+    t.until(|s| state(s) == Some(DownloadState::Saved));
+    assert_eq!(t.names(), ["Return label.pdf"]);
+    let file = pdf(&t, "Return label.pdf");
+    // On the paper that it asks for, and as it was when it asked.
+    assert!(file.contains("/Count 4 "), "{file}");
+    assert_eq!(file.matches("/MediaBox [0 0 288 432]").count(), 4);
+    t.until(|s| title(s) == "beforeprint afterprint");
+}
+
+#[test]
+fn nobody_gets_a_file_for_what_nobody_pressed() {
+    let mut t = site("eager");
+    t.go("/eager");
+    t.until(|s| s.words() == Some(px_brand::ui::WANTS_PDF));
+    assert!(t.s.downloads().is_empty());
+    t.key(Key::Char('p'), true);
+    t.until(|s| state(s) == Some(DownloadState::Saved));
+    assert_eq!(t.names(), ["eager.pdf"]);
+    assert!(pdf(&t, "eager.pdf").contains("/MediaBox [0 0 612 792]"));
+}
+
+#[test]
+fn a_frame_of_the_page_can_be_put_on_paper_and_no_other() {
+    let mut t = site("part");
+    t.go("/part");
+    t.until(|s| title(s) == "part" && !s.is_loading());
+    assert_eq!((t.s.downloads().len(), t.s.words()), (0, None));
+    let v = t.s.view();
+    click(&mut t.s, &mut t.w, v.x + 10, v.y + 8);
+    t.until(|s| state(s) == Some(DownloadState::Saved));
+    assert_eq!(t.names(), ["The bill.pdf"]);
+    // What the reader presses in one is for that one.
+    click(&mut t.s, &mut t.w, v.x + 10, v.y + 55);
+    t.until(|s| !s.is_loading());
+    assert_eq!(t.names(), ["The bill.pdf"]);
 }

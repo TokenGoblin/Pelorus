@@ -7098,8 +7098,6 @@ pub trait WindowHost: EventTargetHost {
     /// Operation.
     fn stop(&mut self, this: rt::Handle<Window>) -> rt::HostResult<()>;
     /// Operation.
-    fn print(&mut self, this: rt::Handle<Window>) -> rt::HostResult<()>;
-    /// Operation.
     fn open(&mut self, this: rt::Handle<Window>, url: USVString, target: DOMString, features: DOMString) -> rt::HostResult<::std::option::Option<WindowOrFramedWindow>>;
     /// Operation. [NewObject]: returns a fresh object.
     fn match_media(&mut self, this: rt::Handle<Window>, query: DOMString) -> rt::HostResult<rt::Handle<MediaQueryList>>;

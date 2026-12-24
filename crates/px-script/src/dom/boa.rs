@@ -2700,6 +2700,7 @@ pub trait ScriptHost: AbortControllerHost + AbstractRangeHost + AnimationEffectH
     fn window_get_frameelement(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<Window>) -> JsResult<JsValue>;
     /// The supported property names of a `Window`.
     fn window_supported_names(&mut self, this: rt::Handle<Window>) -> rt::HostResult<::std::vec::Vec<DOMString>>;
+    fn window_print(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<Window>) -> JsResult<()>;
     fn window_postmessage(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<Window>, message: JsValue, options: WindowPostMessageOptionsOrUsvString, transfer: ::std::vec::Vec<rt::ObjectHandle>) -> JsResult<()>;
     fn window_requestidlecallback(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<Window>, callback: rt::Callback<IdleRequestCallback>, options: IdleRequestOptions) -> JsResult<u32>;
     fn window_reporterror(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<Window>, e: JsValue) -> JsResult<()>;
@@ -17033,7 +17034,8 @@ fn window_print<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Conte
     let _ = args;
     if let Some(realm) = elsewhere(ctx, this)? { return there(ctx, realm, window_print::<H>, this, args); }
     let this = this_handle::<H, Window>(ctx, this, Window::NAME)?;
-    let r = with_host::<H, _>(ctx, |h| <H as WindowHost>::print(h, this))?;
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::window_print(ctx, &host, this)?;
     let r = { let () = r; JsValue::undefined() };
     settle::<H>(ctx)?;
     Ok(r)

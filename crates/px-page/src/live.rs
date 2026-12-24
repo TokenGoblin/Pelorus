@@ -44,6 +44,10 @@ pub(crate) struct Live {
     pub laid: Option<Laid>,
     /// How often it has been laid out.
     pub times: u64,
+    /// How it was when a script had it printed that still runs.
+    pub sight_kept: Option<crate::paper::Sight>,
+    /// The same, once the window has been asked whether it may.
+    pub sight_asked: Option<crate::paper::Sight>,
     /// The controls as the reader and the scripts left them.
     pub filling: Option<Filling>,
     pub scroll: Positions,
@@ -494,6 +498,7 @@ impl Live {
             now: self.look.map(|_| seconds(&mut self.begun)),
             played: &self.played,
             boards: &boards,
+            paper: false,
         };
         // What was worked out the last time goes first: it holds on to the rules.
         let had = self.laid.take().map(|l| (Some(l.kept), l.engine));

@@ -902,6 +902,10 @@ impl Outside for Around {
         });
     }
 
+    fn keep_sight(&mut self) {
+        self.page((), Live::keep_sight);
+    }
+
     fn ask_reader(&mut self, wants: Wants, text: &str, given: &str) -> Option<String> {
         let (page, ask) = self.1.asker.as_ref()?;
         if !self.page(false, |p| p.res.rules.asks_the_reader()) {

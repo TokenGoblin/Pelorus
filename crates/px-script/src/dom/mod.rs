@@ -591,6 +591,8 @@ pub trait Outside: Easel {
     /// Say this to the reader and wait: for a yes, or for what they write, which begins as
     /// what is `given`. `None` is a no, and what there is when nobody could be asked.
     fn ask_reader(&mut self, wants: Wants, text: &str, given: &str) -> Option<String>;
+    /// The page is to be on paper as it is now, whatever the script does to it next.
+    fn keep_sight(&mut self) {}
     fn cookies(&mut self) -> String;
     fn set_cookie(&mut self, cookie: &str);
     /// The names the browser goes by: user agent and language.
@@ -741,6 +743,8 @@ pub enum Ask {
     Activate {
         node: NodeId,
     },
+    /// Put the page on paper, as it was when it was last said to be ([`Outside::keep_sight`]).
+    Print,
 }
 
 /// Do what script put off until it let go.
@@ -833,6 +837,8 @@ pub(crate) struct Page {
     pub ready: host::DocumentReadyState,
     /// Somebody can see it.
     pub seen: bool,
+    /// It is being put on paper.
+    pub prints: bool,
     pub script: Option<NodeId>,
     /// What `document.write` wrote and nobody has read yet.
     pub written: String,
@@ -994,6 +1000,7 @@ impl Page {
             stores: o.stores,
             ready: host::DocumentReadyState::Loading,
             seen: true,
+            prints: false,
             script: None,
             written: String::new(),
             reading: true,
@@ -2464,6 +2471,14 @@ impl ScriptHost for Page {
         this: H<host::TreeWalker>,
     ) -> JsResult<Option<H<host::Node>>> {
         walk::step(ctx, page, key(this), walk::To::Next)
+    }
+
+    fn window_print(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        _: H<host::Window>,
+    ) -> JsResult<()> {
+        window::print(ctx, page)
     }
 
     fn window_reporterror(

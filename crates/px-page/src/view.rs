@@ -118,6 +118,8 @@ pub struct View {
     pub(crate) primary: PrimaryModifier,
     /// Files that the reader is picking for it.
     pub(crate) coming: Option<crate::files::Coming>,
+    /// It is the reader who has it printed.
+    pub(crate) printing: bool,
     pub(crate) selection: Selection,
     finding: Option<Finding>,
     /// How often it had been laid out when that was last seen to.
@@ -251,6 +253,7 @@ impl View {
             obeying: false,
             out: Vec::new(),
             coming: None,
+            printing: false,
             numbers: Vec::new(),
         }
     }

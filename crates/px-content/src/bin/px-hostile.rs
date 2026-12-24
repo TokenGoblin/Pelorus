@@ -122,6 +122,12 @@ fn act<R: std::io::Read, W: std::io::Write>(
                 kind: ShortText::truncated("text/plain".to_string()),
                 bytes: Raw::new(b"planted".to_vec()).map_err(|_| IpcError::Malformed)?,
             })?;
+            c.send(&FromPage::Print { page })?;
+            c.send(&FromPage::Printed {
+                page,
+                name: ShortText::truncated("../../run.exe".to_string()),
+                bytes: Raw::new(b"planted".to_vec()).map_err(|_| IpcError::Malformed)?,
+            })?;
             // Going by itself it may; being called something else it may not.
             c.send(&FromPage::Moved {
                 page,

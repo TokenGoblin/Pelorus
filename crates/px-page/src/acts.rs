@@ -442,6 +442,7 @@ impl View {
                     self.say_focus(to);
                 }
             }
+            Ask::Print => self.asks_to_print(),
             Ask::Rewrite => {
                 let text = self.scripts.as_mut().map(|s| s.host_mut().take_written());
                 let kept = self.scripts.as_mut().map(|s| s.host_mut().take_stores());

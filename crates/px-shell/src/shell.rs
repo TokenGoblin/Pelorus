@@ -546,6 +546,10 @@ impl Shell {
                 t.loading.is_some(),
             );
         }
+        let seen = self.active_doc_id().and_then(|d| self.docs.get_mut(&d));
+        if seen.is_some_and(|d| std::mem::take(&mut d.wants_paper)) {
+            self.words = Some(px_brand::ui::WANTS_PDF.to_string());
+        }
         self.errands.push(Errand::Redraw);
     }
 
@@ -1069,6 +1073,11 @@ impl Shell {
                     let title = title.unwrap_or_default();
                     self.library.toggle(&self.net, &url, &title);
                     self.show_places(PlacesTab::Bookmarks);
+                }
+            }
+            AppRequest::Paper => {
+                if let Some(id) = self.active_doc_id() {
+                    self.print(id, false);
                 }
             }
             AppRequest::ToggleTrackers => {

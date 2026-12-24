@@ -50,6 +50,7 @@ pub mod lacking;
 pub mod media;
 pub mod motion;
 pub mod paint;
+pub mod paper;
 pub mod restyle;
 pub mod rules;
 pub mod script;

@@ -384,6 +384,13 @@ impl Host {
         )
     }
 
+    /// The reader has the page put on paper: what [`Ask::Print`] is then about.
+    ///
+    /// [`Ask::Print`]: super::Ask::Print
+    pub fn print(&mut self) {
+        self.task((), super::window::print);
+    }
+
     /// Send a click. Returns the element that is to do what it does when clicked, unless
     /// the page stopped it or there is none.
     pub fn click(&mut self, at: NodeId, event: &Fired) -> Option<NodeId> {

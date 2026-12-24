@@ -32,6 +32,8 @@ pub enum Command {
     ZoomReset,
     Settings,
     Downloads,
+    /// Put the page on paper, in a file.
+    Paper,
     /// Bookmark the page, or take its bookmark away.
     Bookmark,
     Bookmarks,
@@ -128,6 +130,7 @@ pub fn resolve(ev: KeyEvent, primary: PrimaryModifier) -> Option<Command> {
         Key::Char('d') if cmd && !m.alt && !m.shift => Some(Command::Bookmark),
         Key::Char('o') if cmd && !m.alt && m.shift => Some(Command::Bookmarks),
         Key::Char('h') if cmd && !m.alt && !m.shift => Some(Command::History),
+        Key::Char('p') if cmd && !m.alt && !m.shift => Some(Command::Paper),
         Key::Char('j') if cmd && !m.alt && !m.shift => Some(Command::Downloads),
         Key::Char('0') if cmd && !m.alt && !m.shift => Some(Command::ZoomReset),
         _ => None,
@@ -149,6 +152,7 @@ pub fn keys_of(command: Command, primary: PrimaryModifier) -> String {
         Command::NewTab => "T",
         Command::Find => "F",
         Command::Downloads => "J",
+        Command::Paper => "P",
         Command::Bookmark => "D",
         Command::Bookmarks => "Shift+O",
         Command::History => "H",

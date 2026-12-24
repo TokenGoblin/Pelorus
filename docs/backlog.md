@@ -1848,7 +1848,8 @@ What an address answers with is saved when the engine cannot show it or its site
 - The list is of this window and is forgotten with it. One that is cut off cannot be
   taken up again (`Range`). Closing the window gives up on what is still arriving, without
   asking.
-- What is saved from the menu gets no name of the reader's, and a page cannot be saved. A file that a page makes is held
+- What is saved from the menu gets no name of the reader's, and a page can be saved as a PDF
+  file only (ADR 094). A file that a page makes is held
   whole until it is written, 60 MiB at most (ADR 081).
 - A body with a `Content-Encoding` is held whole to be decoded, so one over 32 MiB is
   refused; `px-compress` has no streaming form.
@@ -2237,3 +2238,17 @@ ones that sites miss most first:
 - **Belongs to:** phase 19
 - **What:** it is laid out as one of the items, not on the border.
 - **Why deferred:** the container's algorithm would have to leave one child out.
+
+## What a page on paper does not have yet (ADR 094)
+
+- Nothing is sent to a printer. On Windows that would be GDI in `px-display`, from the same
+  sheets; on Linux it waits for a decision about D-Bus or CUPS.
+- What frames show is not on it, and neither are pictures that wait until they are scrolled to
+  and were not.
+- What is `fixed` is on the first sheet only, and the head of a table is not said again on the
+  next. Lines may stay alone at the end of a sheet (`orphans`, `widows`).
+- `@page :first`, pages with names and boxes in the margins are left out.
+- Photos are kept without loss, where a JPEG file could go in as it is.
+- Effects on what is behind something (`backdrop-filter`, blends with the page) are not drawn.
+- The paper is Letter unless the page says otherwise; there is no choice for it.
+- A script that listens to `matchMedia('print')` hears nothing; `beforeprint` is said.

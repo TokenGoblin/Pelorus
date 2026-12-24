@@ -106,6 +106,14 @@ pub trait GlyphSource {
     fn sprite(&self, _: FontId, _glyph: u32, _size64: u32, _text: [u8; 3]) -> Option<Arc<Sprite>> {
         None
     }
+    /// How far the next glyph is, in font units.
+    fn advance(&self, _: FontId, _glyph: u32) -> Option<u32> {
+        None
+    }
+    /// Which glyph each character has that the font knows.
+    fn characters(&self, _: FontId) -> Vec<(u32, char)> {
+        Vec::new()
+    }
 }
 
 /// A source with no fonts: every glyph run draws nothing.
@@ -573,7 +581,7 @@ pub(crate) fn extent(list: &DisplayList) -> PxRect {
 /// The extent of each opacity group's and each turn's items, by the index of its push, and
 /// the index of its pop. That of a turn's are as they are in it. One pass, whatever the
 /// nesting. With `whole`, those of the list are at the very end.
-fn group_bounds(list: &DisplayList, whole: bool) -> BTreeMap<usize, (PxRect, usize)> {
+pub(crate) fn group_bounds(list: &DisplayList, whole: bool) -> BTreeMap<usize, (PxRect, usize)> {
     let mut done = BTreeMap::new();
     let mut open: Vec<(usize, PxRect)> = Vec::new();
     if whole {

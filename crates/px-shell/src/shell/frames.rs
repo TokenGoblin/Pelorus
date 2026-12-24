@@ -958,7 +958,7 @@ impl Shell {
 
     /// Whether two pages may do with each other what they like: they are in one process, and
     /// of one origin that is somebody's.
-    fn are_near(&self, a: DocId, b: DocId) -> bool {
+    pub(super) fn are_near(&self, a: DocId, b: DocId) -> bool {
         let (Some(x), Some(y)) = (self.docs.get(&a), self.docs.get(&b)) else {
             return false;
         };

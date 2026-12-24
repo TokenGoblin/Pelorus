@@ -77,4 +77,14 @@ impl GlyphSource for LayoutFonts {
         }
         s
     }
+
+    fn advance(&self, font: FontId, glyph: u32) -> Option<u32> {
+        let f = font_of(px_text::FontId(font.0))?;
+        f.advance(u16::try_from(glyph).ok()?).map(u32::from)
+    }
+
+    fn characters(&self, font: FontId) -> Vec<(u32, char)> {
+        let f = font_of(px_text::FontId(font.0));
+        f.map(|f| f.characters()).unwrap_or_default()
+    }
 }

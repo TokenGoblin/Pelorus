@@ -29,6 +29,12 @@ pub const TOO_MANY_PAGES: &str = "Too many pages are open to show another. Closi
 
 /// The find bar and the overflow menu.
 pub const FIND: &str = "Find in page";
+/// Puts the page on sheets of paper, in a file.
+pub const SAVE_AS_PDF: &str = "Save as PDF";
+/// A page would have that done, and the reader has not pressed anything in it.
+pub const WANTS_PDF: &str = "This page wants to be printed. Save as PDF is in the menu.";
+/// When there is no such file to be had.
+pub const NO_PDF: &str = "This page can't be saved as a PDF";
 pub const FULL_SCREEN: &str = "Full screen";
 pub const LEAVE_FULL_SCREEN: &str = "Leave full screen";
 /// What opens a folded section of a page that does not say itself.
