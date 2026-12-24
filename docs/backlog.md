@@ -1808,10 +1808,11 @@ translate-only `transform`, `z-index` on flex/grid items. Still open:
 
 ## What pages take for granted (px-shell `ua`, px-dom `fold`, px-layout `fontset`)
 
-- **Emoji are drawn in one colour, or not at all.** `px-text` reads outlines only, and the
-  colour emoji fonts of Linux are pictures (`CBDT`); Windows' are layers (`COLR`), of which
-  the plain outline is drawn. Sequences (flags, families, skin tones) fall apart into
-  their characters.
+- **Emoji** have their colours (px-text `colour`, px-paint `coloured`), with these limits.
+  Words in an SVG picture and on a `<canvas>` are outlines, so an emoji of a font of pictures
+  is not there. The shadow of an emoji has its colours instead of the shadow's. A layer that
+  is to make what is under it lighter or darker lies over it. `font-palette` and
+  `font-variant-emoji` do nothing.
 - Chinese, Japanese and Korean share characters that each draws its own way. The font is
   chosen by what is installed and not by the page's `lang`.
 - The other fonts of the machine are opened one at a time by the thread that lays out, so

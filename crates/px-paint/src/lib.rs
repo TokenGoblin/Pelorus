@@ -10,6 +10,7 @@
 pub mod board;
 mod border;
 pub mod build;
+pub mod coloured;
 pub mod control;
 pub mod display_list;
 pub mod effects;

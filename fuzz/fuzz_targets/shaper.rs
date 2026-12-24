@@ -35,6 +35,7 @@ fuzz_target!(|data: &[u8]| {
         for glyph in 0..font.num_glyphs().min(8) {
             let _ = cut.outline(glyph);
             let _ = cut.advance(glyph);
+            let _ = cut.coloured(glyph);
         }
     }
     let Ok(shaper) = HarfrustShaper::new(Arc::from(font_bytes), 0) else {

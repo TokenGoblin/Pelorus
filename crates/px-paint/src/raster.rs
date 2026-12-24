@@ -78,6 +78,7 @@
 //! clips are unbalanced is rejected with [`RasterError::UnbalancedClips`]
 //! before anything is drawn.
 
+use crate::coloured::Sprite;
 use crate::display_list::{Color, DisplayList, FontId, Item, ListError, Rect, RoundedRect};
 use crate::glyph::{self, Mask, PathCmd, Scale};
 use crate::png;
@@ -86,6 +87,7 @@ use crate::shadow;
 use px_layout::geom::Au;
 use std::collections::BTreeMap;
 use std::fmt;
+use std::sync::Arc;
 
 /// Most bytes of cached glyph masks held during one rasterize call.
 pub const MASK_CACHE_BYTES: usize = 32 * 1024 * 1024;
@@ -99,6 +101,11 @@ pub trait GlyphSource {
     /// glyph is unknown or the glyph cannot be outlined. An empty outline (a
     /// space) is `Some(vec![])`.
     fn outline(&self, font: FontId, glyph: u32) -> Option<Vec<PathCmd>>;
+    /// `glyph` in this size, if it has colours of its own. `text` is the colour of the
+    /// text, which some of its parts may have.
+    fn sprite(&self, _: FontId, _glyph: u32, _size64: u32, _text: [u8; 3]) -> Option<Arc<Sprite>> {
+        None
+    }
 }
 
 /// A source with no fonts: every glyph run draws nothing.
@@ -380,6 +387,31 @@ pub(crate) fn plot_layer(cv: &mut Canvas, clip: &Clip, x: i64, y: i64, mut px: [
     }
 }
 
+/// Draw a glyph with colours of its own, whose origin is at `at`, this solid.
+fn draw_sprite(cv: &mut Canvas, clip: &Clip, s: &Sprite, at: (i32, i32), alpha: u8) {
+    let x0 = i64::from(at.0) + i64::from(s.left);
+    let y0 = i64::from(at.1) + i64::from(s.top);
+    let all = PxRect {
+        x0,
+        y0,
+        x1: x0 + i64::from(s.width),
+        y1: y0 + i64::from(s.height),
+    };
+    let vis = all.intersect(clip.rect);
+    for y in vis.y0..vis.y1 {
+        for x in vis.x0..vis.x1 {
+            let i = ((y - y0) * i64::from(s.width) + x - x0) as usize * 4;
+            let Some(&[r, g, b, a]) = s.rgba.get(i..i + 4) else {
+                continue;
+            };
+            if a > 0 {
+                let by = |v: u8| ((u32::from(v) * u32::from(alpha) + 127) / 255) as u8;
+                plot_layer(cv, clip, x, y, [r, g, b, a].map(by));
+            }
+        }
+    }
+}
+
 fn fill_rounded(cv: &mut Canvas, clip: &Clip, shape: &Shape, color: Color) {
     if color.a == 0 {
         return;
@@ -648,9 +680,18 @@ fn size64_of(size: i32) -> Option<u32> {
     u32::try_from(v).ok().filter(|&v| v > 0)
 }
 
+/// How a glyph is drawn in a size.
+enum Drawn {
+    /// In the colour of the text.
+    Mask(Mask),
+    /// In its own, each time for a text of this colour.
+    Sprite([u8; 3], Arc<Sprite>),
+    Nothing,
+}
+
 #[derive(Default)]
 struct MaskCache {
-    masks: BTreeMap<(u32, u32, u32), Option<Mask>>,
+    glyphs: BTreeMap<(u32, u32, u32), Drawn>,
     bytes: usize,
 }
 
@@ -661,29 +702,50 @@ impl MaskCache {
         font: FontId,
         size64: u32,
         glyph_id: u32,
-    ) -> Option<&Mask> {
+        text: [u8; 3],
+    ) -> &Drawn {
         let key = (font.0, size64, glyph_id);
-        if !self.masks.contains_key(&key) {
-            let mask = source
-                .units_per_em(font)
-                .zip(source.outline(font, glyph_id))
-                .and_then(|(units_per_em, outline)| {
-                    let scale = Scale {
-                        size64,
-                        units_per_em,
-                    };
-                    glyph::rasterize_glyph(&outline, scale, (0, 0)).ok()
-                });
-            let cost = mask.as_ref().map_or(0, |m| m.data.len()) + 64;
+        let fits = |d: &Drawn| !matches!(d, Drawn::Sprite(of, _) if *of != text);
+        if !self.glyphs.get(&key).is_some_and(fits) {
+            let drawn = draw_glyph(source, font, size64, glyph_id, text);
+            let cost = 64
+                + match &drawn {
+                    Drawn::Mask(m) => m.data.len(),
+                    Drawn::Sprite(_, s) => s.rgba.len(),
+                    Drawn::Nothing => 0,
+                };
             if self.bytes.saturating_add(cost) > MASK_CACHE_BYTES {
-                self.masks.clear();
+                self.glyphs.clear();
                 self.bytes = 0;
             }
             self.bytes = self.bytes.saturating_add(cost);
-            self.masks.insert(key, mask);
+            self.glyphs.insert(key, drawn);
         }
-        self.masks.get(&key).and_then(Option::as_ref)
+        self.glyphs.get(&key).unwrap_or(&Drawn::Nothing)
     }
+}
+
+fn draw_glyph(
+    source: &dyn GlyphSource,
+    font: FontId,
+    size64: u32,
+    glyph_id: u32,
+    text: [u8; 3],
+) -> Drawn {
+    let Some(units_per_em) = source.units_per_em(font) else {
+        return Drawn::Nothing;
+    };
+    let scale = Scale {
+        size64,
+        units_per_em,
+    };
+    if let Some(s) = source.sprite(font, glyph_id, size64, text) {
+        return Drawn::Sprite(text, s);
+    }
+    source
+        .outline(font, glyph_id)
+        .and_then(|o| glyph::rasterize_glyph(&o, scale, (0, 0)).ok())
+        .map_or(Drawn::Nothing, Drawn::Mask)
 }
 
 /// [`rasterize`] with glyph outlines from `source`.
@@ -805,10 +867,14 @@ impl Drawing<'_> {
                         ) else {
                             continue;
                         };
-                        if let Some(mask) = self.cache.get(self.source, *font, size64, g.glyph_id) {
-                            glyph::composite_mask_shaped(
+                        let text = [color.r, color.g, color.b];
+                        let id = g.glyph_id;
+                        match self.cache.get(self.source, *font, size64, id, text) {
+                            Drawn::Mask(mask) => glyph::composite_mask_shaped(
                                 cv, mask, ox, oy, *color, clip_t, shape_fn,
-                            );
+                            ),
+                            Drawn::Sprite(_, s) => draw_sprite(cv, &clip, s, (ox, oy), color.a),
+                            Drawn::Nothing => {}
                         }
                     }
                 }

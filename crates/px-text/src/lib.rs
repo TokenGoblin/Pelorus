@@ -20,6 +20,8 @@
 
 mod cff;
 mod cmap;
+pub mod colour;
+pub mod emoji;
 pub mod font;
 pub mod glyf;
 pub mod registry;

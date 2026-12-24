@@ -235,4 +235,13 @@ fn unsupported_flavours_are_named_not_misread() {
 fn files_over_the_cap_are_refused_unread() {
     let big = vec![0u8; woff::MAX_FILE_BYTES + 1];
     assert!(woff::to_sfnt(&big).is_err());
+    // One that is not compressed gets no larger than it is: those for emoji and for Chinese
+    // are.
+    let padded = |n: usize| {
+        let mut f = ICONS_TTF.to_vec();
+        f.resize(n, 0);
+        f
+    };
+    assert!(woff::load_font(&padded(woff::MAX_FILE_BYTES + 1)).is_ok());
+    assert!(woff::to_sfnt(&padded(woff::MAX_SFNT_BYTES + 1)).is_err());
 }
