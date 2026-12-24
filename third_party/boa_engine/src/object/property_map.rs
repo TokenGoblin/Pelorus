@@ -857,15 +857,6 @@ impl PropertyMap {
         }
     }
 
-    /// Returns the vec of dense indexed properties if they exist.
-    pub(crate) fn dense_indexed_properties_mut(&mut self) -> Option<&mut ThinVec<JsValue>> {
-        if let IndexedProperties::DenseElement(properties) = &mut self.indexed_properties {
-            Some(properties)
-        } else {
-            None
-        }
-    }
-
     /// An iterator visiting all indexed key-value pairs in arbitrary order. The iterator element type is `(&'a u32, &'a Property)`.
     ///
     /// This iterator does not recurse down the prototype chain.

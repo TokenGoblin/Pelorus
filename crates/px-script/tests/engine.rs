@@ -855,3 +855,46 @@ fn json_is_read_for_what_it_is() {
         "0=1.0,1=\"x\",b=-0,2=-,a=-,c=1e2,d=-,=-{\"a\":[1,7,{\"b\":0}],\"d\":{}}",
     );
 }
+
+/// Lists are changed and copied all at once where nobody can tell, and by the letter of the
+/// language where a program could.
+#[test]
+fn lists_change_in_one_go_only_where_nobody_can_tell() {
+    check(
+        "(function(){let r=[],a=[1,2,3];r.push(a.splice(1,1,'x',4.5),a.unshift(0,-1),a.shift(),a.pop(),a,a.indexOf('x'),a.includes(4.5),a.slice(-2),[9,...a,...a].length,a.concat([1],2,[[3]]).length);return JSON.stringify(r)})()",
+        r#"[[2],6,0,3,[-1,1,"x",4.5],2,true,["x",4.5],9,7]"#,
+    );
+    // One that is shut, one with a hole, one with a getter, and one of a kind of its own.
+    check(
+        "(function(){let r=[];for(let a of [Object.freeze([1,2]),Object.preventExtensions([1,2]),Object.defineProperty([1,2],'length',{writable:false})]){for(let f of [()=>a.unshift(0),()=>a.splice(0,1),()=>a.pop()]){try{f();r.push('ok')}catch(e){r.push(e.name)}}r.push(a.join())}return r.join('|')})()",
+        "TypeError|TypeError|TypeError|1,2|TypeError|ok|ok||TypeError|TypeError|TypeError|2,",
+    );
+    check(
+        "(function(){let a=[1,,3];a.unshift(0);let b=Object.defineProperty([1,2],0,{get:()=>'g',configurable:true}),c=b.slice();class S extends Array{}let s=S.from([1,2,3]),t=s.splice(0,2);return [2 in a,a.length,c.join(),t instanceof S,t.length,s.length].join()})()",
+        "false,4,g,2,true,2,1",
+    );
+    // What a prototype has says what comes of an element that is not there.
+    check(
+        "(function(){let log=[];Object.defineProperty(Array.prototype,2,{set(v){log.push(v)},configurable:true});let a=[1,2],b=[1,2];a.unshift(0);b.push(3);let has=a.hasOwnProperty(2);delete Array.prototype[2];return [log.join(),a.length,has].join('|')})()",
+        "2,3|3|false",
+    );
+    check(
+        "(function(){let P=Object.getPrototypeOf([][Symbol.iterator]()),next=P.next,n=0;P.next=function(){n++;return next.call(this)};let a=[...[1,2]];P.next=next;return a.join()+n})()",
+        "1,23",
+    );
+}
+
+/// All matches of a pattern are looked for at once where nobody can tell.
+#[test]
+fn a_pattern_is_put_to_a_text_once_only_where_nobody_can_tell() {
+    check(
+        "['aXbXc'.replace(/x/gi,'-'),'abc'.replace(/(b)|z/,'[$1$&$`$\\']'),'abab'.replace(/(a)(z)?/g,(...a)=>a.join('.')),'é漢'.replace(/é/,'漢'),'abc'.replace(/(?:)/g,'-'),'a1b22'.split(/(\\d+)/).join('|'),'abc'.split(/(?:)/,2).join(),''.split(/x/).length,''.split(/x?/).length,'a b'.match(/\\w/g).join(),'😀x'.split(/(?:)/u).length].join(' ')",
+        "a-b-c a[bbac]c a.a..0.ababba.a..2.ababb 漢漢 -a-b-c- a|1|b|22| a,b 1 0 a,b 2",
+    );
+    check(
+        "(function(){let r=[],p=/b/g;p.exec=function(s){r.push('x');return RegExp.prototype.exec.call(this,s)};r.push('abab'.replace(p,'c'));class R extends RegExp{exec(s){r.push('y');return super.exec(s)}}r.push('ab'.split(new R('b')).length);let q=/b/;q.lastIndex={valueOf(){r.push('v');return 0}};r.push('ab'.replace(q,'c'));return r.join()})()",
+        "x,x,x,acac,y,y,2,v,ac",
+    );
+    // A text with no place to part is gone through once and not from every letter.
+    check("'x'.repeat(200000).split(/\\n/).length", "1");
+}

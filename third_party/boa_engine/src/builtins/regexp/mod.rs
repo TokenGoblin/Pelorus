@@ -35,6 +35,7 @@ use super::{BuiltInBuilder, BuiltInConstructor, IntrinsicObject};
 
 mod known;
 mod regexp_string_iterator;
+mod whole;
 pub(crate) use known::KnownPatterns;
 pub(crate) use regexp_string_iterator::RegExpStringIterator;
 #[cfg(test)]
@@ -1504,6 +1505,16 @@ impl RegExp {
         // b. Perform ? Set(rx, "lastIndex", +0𝔽, true).
         rx.set(js_string!("lastIndex"), 0, true, context)?;
 
+        // OPTIMIZATION: all of them at once.
+        if let Some(own) = Self::plain(&rx, &flags, context)? {
+            let all = own.all_in(&arg_str);
+            return Ok(if all.is_empty() {
+                JsValue::null()
+            } else {
+                Array::create_array_from_list(all, context).into()
+            });
+        }
+
         // c. Let A be ! ArrayCreate(0).
         let a = Array::array_create(0, None, context)?;
 
@@ -1724,6 +1735,19 @@ impl RegExp {
         } else {
             false
         };
+
+        // OPTIMIZATION: all of them at once.
+        if let Some(own) = Self::plain(&rx, &flags, context)?
+            && Self::has_plain_index(&rx, context)?
+        {
+            let with = match &replace_value {
+                CallableOrString::FunctionalReplace(f) => whole::With::Function(f),
+                CallableOrString::ReplaceValue(t) => whole::With::Text(t, !t.contains(b'$')),
+            };
+            if let Some(done) = own.replaced(&s, global, with, context)? {
+                return Ok(done.into());
+            }
+        }
 
         // 10. Let results be a new empty List.
         let mut results = Vec::new();
@@ -1996,6 +2020,28 @@ impl RegExp {
         // 6. If flags contains "u", let unicodeMatching be true.
         // 7. Else, let unicodeMatching be false.
         let unicode = flags.contains(b'u');
+
+        // OPTIMIZATION: all parts at once, where nobody sees the pattern that is made for it.
+        let usual = context.intrinsics().constructors().regexp().constructor();
+        let plain = if JsObject::equals(&constructor, &usual) {
+            Self::plain(&rx, &flags, context)?
+        } else {
+            None
+        };
+        if let Some(own) = plain {
+            let limit = args.get_or_undefined(1);
+            let most = if limit.is_undefined() {
+                u32::MAX
+            } else {
+                limit.to_u32(context)?
+            };
+            let parts = if most == 0 || (arg_str.is_empty() && own.is_in_nothing()) {
+                Default::default()
+            } else {
+                own.parts(&arg_str, most)
+            };
+            return Ok(Array::create_array_from_list(parts, context).into());
+        }
 
         // 8. If flags contains "y", let newFlags be flags.
         // 9. Else, let newFlags be the string-concatenation of flags and "y".

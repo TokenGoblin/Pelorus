@@ -52,8 +52,10 @@ Nothing on our side of the engine can put these right.
    between registers that nothing needs, and how often the collector runs and how much of
    the heap it goes over twice, functions that only give something that is there, calls by
    way of `call`, names written in brackets, the methods of a text, the chain of
-   environments, which has no nodes of its own any more, and JSON, which was made into a
-   program that was then run. No feature is added, and no `unsafe`.
+   environments, which has no nodes of its own any more, JSON, which was made into a
+   program that was then run, changing and copying lists, which was done an element at a time
+   by the letter of the language, and putting a pattern to all of a text, which began from
+   the rest of the text at every letter. No feature is added, and no `unsafe`.
 3. **Security updates.** Advisories go by the name and version of a published crate, and the
    tools say nothing about a crate in a folder (tried with `cargo deny` and a crate that has
    an advisory). So `third_party/published/` names the same crates as they were published,
