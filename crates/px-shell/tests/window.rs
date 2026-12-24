@@ -184,6 +184,7 @@ fn the_window_opens_and_is_used_as_the_reader_uses_it() {
     let (left, top, wide, high) = window.place();
     assert_eq!((wide, high), (900, 600));
     assert!(left > 0 && top > 0, "it opens in the middle: {left} {top}");
+    assert!(window.has_icon());
     // Its corners are round: what is behind it is seen there, and the bar beside it.
     let (_, _, pixels) = window.picture().unwrap();
     assert_ne!(pixels[0], pixels[wide as usize * 20 + 20]);

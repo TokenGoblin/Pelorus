@@ -42,6 +42,9 @@ pub trait PlatformWindow {
     /// they are, for the program that they come from to show.
     fn takes_files(&mut self, _: bool) {}
     fn request_redraw(&mut self);
+    /// The picture that stands for the window where the desktop lists what is open, each of
+    /// these the same at another size: square, with the colours not multiplied by the alpha.
+    fn set_icon(&mut self, _sizes: &[Canvas]) {}
     /// How large a logical pixel is on the screen. Backends that cannot tell say one to one.
     fn scale(&self) -> Scale {
         Scale::ONE

@@ -329,3 +329,17 @@ pub fn inline_images(
     }
     out
 }
+
+/// A drawing of ours, `side` pixels wide and high, its colours not multiplied by the alpha.
+#[must_use]
+pub fn drawn(svg: &str, side: u32) -> Option<crate::raster::Canvas> {
+    let doc = Document::parse(svg.as_bytes()).ok()?;
+    let made = doc
+        .render(side, side, [0, 0, 0, 255], &px_image::Limits::DEFAULT)
+        .ok()?;
+    let mut out = crate::raster::Canvas::new(side, side).ok()?;
+    (out.pixels.len() == made.rgba.len()).then(|| {
+        out.pixels = made.rgba;
+        out
+    })
+}

@@ -24,6 +24,9 @@ pub mod ui;
 /// the reservation work due before Phase 3.
 pub const PRODUCT_NAME: &str = "Pelorus";
 
+/// The picture that stands for the product on a task bar and beside a window's name, as SVG.
+pub const LOGO: &str = include_str!("../../../packaging/logo/pelorus.svg");
+
 /// Directory name for the profile and configuration directory.
 ///
 /// Resolving this to an absolute path is `px-store`'s job (Phase 13), not this

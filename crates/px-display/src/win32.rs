@@ -54,7 +54,7 @@ use windows_sys::Win32::System::Memory::{
 };
 use windows_sys::Win32::UI::HiDpi::{
     AdjustWindowRectExForDpi, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForWindow,
-    SetProcessDpiAwarenessContext,
+    GetSystemMetricsForDpi, SetProcessDpiAwarenessContext,
 };
 use windows_sys::Win32::UI::Input::Ime::{
     CANDIDATEFORM, CFS_CANDIDATEPOS, CFS_POINT, COMPOSITIONFORM, GCS_COMPSTR, GCS_RESULTSTR,
@@ -71,24 +71,25 @@ use windows_sys::Win32::UI::Shell::{
     DragAcceptFiles, DragFinish, DragQueryFileW, DragQueryPoint, HDROP,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    CREATESTRUCTW, CS_HREDRAW, CS_VREDRAW, CW_USEDEFAULT, CreateWindowExW, DefWindowProcW,
-    DestroyWindow, DispatchMessageW, GWLP_USERDATA, GetClientRect, GetCursorPos, GetWindowLongPtrW,
-    GetWindowPlacement, GetWindowRect, HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT, HTCAPTION, HTCLIENT,
-    HTLEFT, HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT, HTTRANSPARENT, IDC_ARROW, IDC_CROSS, IDC_HAND,
-    IDC_IBEAM, IDC_NO, IDC_SIZEALL, IDC_SIZENESW, IDC_SIZENS, IDC_SIZENWSE, IDC_SIZEWE, IDC_WAIT,
-    IsZoomed, LoadCursorW, MINMAXINFO, MSG, MsgWaitForMultipleObjects, PM_REMOVE, PeekMessageW,
-    QS_ALLINPUT, RegisterClassExW, SIZE_MAXIMIZED, SIZE_MINIMIZED, SW_MAXIMIZE, SW_MINIMIZE,
-    SW_RESTORE, SW_SHOW, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER, SendMessageW,
-    SetCursor, SetWindowLongPtrW, SetWindowPlacement, SetWindowPos, ShowWindow, TranslateMessage,
-    ULW_ALPHA, UpdateLayeredWindow, WINDOWPLACEMENT, WM_CHAR, WM_CLOSE, WM_DPICHANGED,
-    WM_DROPFILES, WM_ERASEBKGND, WM_GETMINMAXINFO, WM_IME_COMPOSITION, WM_IME_ENDCOMPOSITION,
-    WM_IME_STARTCOMPOSITION, WM_KEYDOWN, WM_KEYUP, WM_KILLFOCUS, WM_LBUTTONDOWN, WM_LBUTTONUP,
-    WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCCALCSIZE,
-    WM_NCCREATE, WM_NCDESTROY, WM_NCHITTEST, WM_NCLBUTTONDOWN, WM_PAINT, WM_QUIT, WM_RBUTTONDOWN,
-    WM_RBUTTONUP, WM_SETCURSOR, WM_SETFOCUS, WM_SIZE, WM_SYSCHAR, WM_SYSKEYDOWN, WM_SYSKEYUP,
-    WNDCLASSEXW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
-    WS_EX_TRANSPARENT, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_OVERLAPPEDWINDOW, WS_POPUP,
-    WS_THICKFRAME,
+    CREATESTRUCTW, CS_HREDRAW, CS_VREDRAW, CW_USEDEFAULT, CreateIcon, CreateWindowExW,
+    DefWindowProcW, DestroyWindow, DispatchMessageW, GWLP_USERDATA, GetClientRect, GetCursorPos,
+    GetWindowLongPtrW, GetWindowPlacement, GetWindowRect, HICON, HTBOTTOM, HTBOTTOMLEFT,
+    HTBOTTOMRIGHT, HTCAPTION, HTCLIENT, HTLEFT, HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT,
+    HTTRANSPARENT, ICON_BIG, ICON_SMALL, IDC_ARROW, IDC_CROSS, IDC_HAND, IDC_IBEAM, IDC_NO,
+    IDC_SIZEALL, IDC_SIZENESW, IDC_SIZENS, IDC_SIZENWSE, IDC_SIZEWE, IDC_WAIT, IsZoomed,
+    LoadCursorW, MINMAXINFO, MSG, MsgWaitForMultipleObjects, PM_REMOVE, PeekMessageW, QS_ALLINPUT,
+    RegisterClassExW, SIZE_MAXIMIZED, SIZE_MINIMIZED, SM_CXICON, SM_CXSMICON, SW_MAXIMIZE,
+    SW_MINIMIZE, SW_RESTORE, SW_SHOW, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER,
+    SendMessageW, SetCursor, SetWindowLongPtrW, SetWindowPlacement, SetWindowPos, ShowWindow,
+    TranslateMessage, ULW_ALPHA, UpdateLayeredWindow, WINDOWPLACEMENT, WM_CHAR, WM_CLOSE,
+    WM_DPICHANGED, WM_DROPFILES, WM_ERASEBKGND, WM_GETMINMAXINFO, WM_IME_COMPOSITION,
+    WM_IME_ENDCOMPOSITION, WM_IME_STARTCOMPOSITION, WM_KEYDOWN, WM_KEYUP, WM_KILLFOCUS,
+    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSEMOVE,
+    WM_MOUSEWHEEL, WM_NCCALCSIZE, WM_NCCREATE, WM_NCDESTROY, WM_NCHITTEST, WM_NCLBUTTONDOWN,
+    WM_PAINT, WM_QUIT, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETCURSOR, WM_SETFOCUS, WM_SETICON,
+    WM_SIZE, WM_SYSCHAR, WM_SYSKEYDOWN, WM_SYSKEYUP, WNDCLASSEXW, WS_EX_LAYERED, WS_EX_NOACTIVATE,
+    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_MAXIMIZEBOX, WS_MINIMIZEBOX,
+    WS_OVERLAPPEDWINDOW, WS_POPUP, WS_THICKFRAME,
 };
 
 use crate::{Display, DisplayError, DisplayEvent, Mask, WindowKind, WindowOptions, WindowShape};
@@ -1113,6 +1114,27 @@ impl Win32Window {
     }
 }
 
+/// A picture as an icon of the system. It is the caller's.
+fn icon_of(c: &Canvas) -> Option<HICON> {
+    let side = i32::try_from(c.width)
+        .ok()
+        .filter(|_| c.width == c.height)?;
+    let mut bgra = Vec::with_capacity(c.pixels.len());
+    for &[r, g, b, a] in c.pixels.as_chunks::<4>().0 {
+        bgra.extend([b, g, r, a]);
+    }
+    let count = c.width as usize * c.height as usize;
+    if bgra.len() != count * 4 {
+        return None;
+    }
+    // Where the picture has alpha of its own the mask says nothing. Its rows end on 16 bits.
+    let mask = vec![0u8; (c.width as usize).div_ceil(16) * 2 * c.height as usize];
+    // SAFETY: the colours are side x side pixels of 32 bits in one plane and the mask as many
+    // of one bit, in rows of whole words, as was made above. Both are copied by the call.
+    let icon = unsafe { CreateIcon(null_mut(), side, side, 1, 32, mask.as_ptr(), bgra.as_ptr()) };
+    (!icon.is_null()).then_some(icon)
+}
+
 /// Where files were let go of in the client area, and which.
 fn dropped(h: HDROP) -> (POINT, Vec<PathBuf>) {
     let mut at = POINT { x: 0, y: 0 };
@@ -1347,6 +1369,26 @@ impl PlatformWindow for Win32Window {
         }
     }
 
+    fn set_icon(&mut self, sizes: &[Canvas]) {
+        // SAFETY: takes two numbers.
+        let wanted = [SM_CXSMICON, SM_CXICON]
+            .map(|which| unsafe { GetSystemMetricsForDpi(which, self.state.dpi.get()) });
+        for (slot, side) in [ICON_SMALL, ICON_BIG].into_iter().zip(wanted) {
+            // The nearest that is no smaller, or the largest.
+            let side = u32::try_from(side).unwrap_or(32);
+            let fits = sizes.iter().filter(|c| c.width >= side);
+            let best = fits.min_by_key(|c| c.width);
+            let Some(c) = best.or_else(|| sizes.iter().max_by_key(|c| c.width)) else {
+                continue;
+            };
+            if let Some(icon) = icon_of(c) {
+                // SAFETY: the message is for our own window, which has the icon from now on.
+                // It is not destroyed: the window has it for as long as the program is.
+                unsafe { SendMessageW(self.hwnd(), WM_SETICON, slot as WPARAM, icon as LPARAM) };
+            }
+        }
+    }
+
     fn is_maximised(&self) -> bool {
         self.state.maximised.get()
     }
@@ -1558,7 +1600,8 @@ pub mod testing {
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         EnumWindows, GetClassNameW, GetCursorPos, GetWindowRect, GetWindowThreadProcessId,
-        IsWindowVisible, IsZoomed, PostMessageW, SetCursorPos, SetForegroundWindow, WM_CLOSE,
+        ICON_BIG, IsWindowVisible, IsZoomed, PostMessageW, SendMessageW, SetCursorPos,
+        SetForegroundWindow, WM_CLOSE, WM_GETICON,
     };
 
     /// A window of another process.
@@ -1629,6 +1672,14 @@ pub mod testing {
         pub fn is_maximised(self) -> bool {
             // SAFETY: takes any window by value.
             unsafe { IsZoomed(self.0) != 0 }
+        }
+
+        /// Whether it has an icon of its own for the task bar.
+        #[must_use]
+        pub fn has_icon(self) -> bool {
+            // SAFETY: a message without pointers in it, answered with a handle that is not
+            // used.
+            unsafe { SendMessageW(self.0, WM_GETICON, ICON_BIG as usize, 0) != 0 }
         }
 
         /// What the reader sees where it is: width, height, and red, green and blue of each

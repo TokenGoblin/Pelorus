@@ -27,7 +27,7 @@ const MAX_CLIPBOARD: u32 = 1 << 20;
 /// The most of the desktop's resources that is read, in words of four bytes.
 const MAX_RESOURCES: u32 = 1 << 16;
 
-const ATOM_NAMES: [&str; 23] = [
+const ATOM_NAMES: [&str; 24] = [
     "WM_PROTOCOLS",
     "WM_DELETE_WINDOW",
     "_NET_WM_NAME",
@@ -52,6 +52,7 @@ const ATOM_NAMES: [&str; 23] = [
     "_NET_WM_WINDOW_TYPE_NORMAL",
     "_NET_WM_STATE_FULLSCREEN",
     "_NET_WM_MOVERESIZE",
+    "_NET_WM_ICON",
 ];
 
 /// How the window outline is realised on this display. Chosen once, at creation.
@@ -104,6 +105,7 @@ struct Atoms {
     wt_normal: u32,
     full_screen: u32,
     move_resize: u32,
+    icon: u32,
     dnd: drop::Names,
 }
 
@@ -964,6 +966,7 @@ fn intern_all(conn: &mut Conn) -> Result<Atoms, DisplayError> {
         wt_normal: g(20),
         full_screen: g(21),
         move_resize: g(22),
+        icon: g(23),
         dnd: drop::Names::of(ids.get(ATOM_NAMES.len()..).unwrap_or_default()),
     };
     if ids.len() != ATOM_NAMES.len() + drop::ATOM_NAMES.len()
@@ -1225,6 +1228,26 @@ impl PlatformWindow for X11Window {
             }
         };
         self.note(r);
+    }
+
+    fn set_icon(&mut self, sizes: &[Canvas]) {
+        // EWMH: for each its width, its height, and its pixels as ARGB.
+        let mut all: Vec<u32> = Vec::new();
+        for c in sizes {
+            all.extend([c.width, c.height]);
+            let pixels = c.pixels.as_chunks::<4>().0.iter();
+            all.extend(pixels.map(|&[r, g, b, a]| u32::from_be_bytes([a, r, g, b])));
+        }
+        let long = u32::try_from(all.len()).unwrap_or(0);
+        let r = self.conn.send(proto::change_property(
+            self.wid,
+            self.atoms.icon,
+            proto::ATOM_CARDINAL,
+            32,
+            long,
+            &proto::words_le(&all),
+        ));
+        self.note(r.map(|_| ()));
     }
 
     fn is_maximised(&self) -> bool {
