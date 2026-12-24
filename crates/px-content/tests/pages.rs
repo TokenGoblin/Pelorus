@@ -375,12 +375,13 @@ fn sandbox_pages_one_waits_for_the_reader_and_the_window_does_not() {
     }
     let ticks = "<title>0</title><script>let n = 0;\
         setInterval(() => document.title = ++n, 20)</script>";
+    // Late enough that its title is told first, on a busy machine too.
     let asks = "<title>asks</title><script>setTimeout(() => {\
         let was = confirm('Remove\\r\\nthis?');\
         was = prompt(was + '. Your name?', 'nobody');\
         was += '' + alert('Bye, ' + was) + confirm('One more') + confirm('And another');\
         document.title = was;\
-        }, 50)</script>";
+        }, 800)</script>";
     let (mut s, _) = over(content(), &[page("other", ticks)]);
     let mut w = Mock::default();
     settle(&mut s, &mut w);

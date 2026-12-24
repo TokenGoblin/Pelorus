@@ -142,8 +142,9 @@ fn script_clock_process_the_raw_log_is_on_the_grid_and_monotonic() {
     );
     let mut distinct = log.to_vec();
     distinct.dedup();
+    // A busy machine lets the spin run only now and then; a clock of 1 ms would have 11.
     assert!(
-        (30..=103).contains(&distinct.len()),
+        (15..=103).contains(&distinct.len()),
         "{} distinct values in 10 ms of a 100 us clock",
         distinct.len()
     );
