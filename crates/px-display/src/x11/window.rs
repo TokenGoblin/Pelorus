@@ -25,7 +25,7 @@ const MAX_CLIPBOARD: u32 = 1 << 20;
 /// The most of the desktop's resources that is read, in words of four bytes.
 const MAX_RESOURCES: u32 = 1 << 16;
 
-const ATOM_NAMES: [&str; 21] = [
+const ATOM_NAMES: [&str; 22] = [
     "WM_PROTOCOLS",
     "WM_DELETE_WINDOW",
     "_NET_WM_NAME",
@@ -48,6 +48,7 @@ const ATOM_NAMES: [&str; 21] = [
     "_NET_WM_WINDOW_TYPE_DROPDOWN_MENU",
     "_NET_WM_WINDOW_TYPE_TOOLTIP",
     "_NET_WM_WINDOW_TYPE_NORMAL",
+    "_NET_WM_STATE_FULLSCREEN",
 ];
 
 /// How the window outline is realised on this display. Chosen once, at creation.
@@ -98,6 +99,7 @@ struct Atoms {
     wt_dropdown: u32,
     wt_tooltip: u32,
     wt_normal: u32,
+    full_screen: u32,
 }
 
 pub struct X11Window {
@@ -108,6 +110,8 @@ pub struct X11Window {
     kind: WindowKind,
     mode: ShapeMode,
     shape: Option<WindowShape>,
+    /// It covers the screen, and has no corners there.
+    full_screen: bool,
     /// Outline coverage at the current size.
     mask: Mask,
     /// Major opcode of the SHAPE extension, when the server has it.
@@ -313,6 +317,7 @@ impl X11Window {
             kind: opts.kind,
             mode,
             shape: opts.shape,
+            full_screen: false,
             mask,
             shape_major,
             pointer_inside: true,
@@ -530,11 +535,12 @@ impl X11Window {
 
     /// Recompute the outline for the current size and re-apply it.
     fn reshape(&mut self) -> Result<(), DisplayError> {
+        let shape = self.shape.filter(|_| !self.full_screen);
         let (w, h) = (
             u32::try_from(self.size.w).unwrap_or(0),
             u32::try_from(self.size.h).unwrap_or(0),
         );
-        self.mask = match self.shape {
+        self.mask = match shape {
             Some(sh) => scaled(sh, self.scale).mask(w, h),
             None => Mask::full(w, h),
         };
@@ -812,6 +818,7 @@ fn intern_all(conn: &mut Conn) -> Result<Atoms, DisplayError> {
         wt_dropdown: g(18),
         wt_tooltip: g(19),
         wt_normal: g(20),
+        full_screen: g(21),
     };
     if ids.len() != ATOM_NAMES.len() || [a.wm_protocols, a.delete, a.utf8, a.clipboard].contains(&0)
     {
@@ -1054,6 +1061,13 @@ impl PlatformWindow for X11Window {
             // EWMH: toggle both maximised axes.
             WindowAction::Maximize => {
                 self.root_client_message(a.net_wm_state, [2, a.max_vert, a.max_horz, 1, 0])
+            }
+            // The same, and which of the two it is to be.
+            WindowAction::FullScreen(on) => {
+                self.full_screen = on;
+                let change = [u32::from(on), a.full_screen, 0, 1, 0];
+                self.root_client_message(a.net_wm_state, change)
+                    .and_then(|()| self.reshape())
             }
         };
         self.note(r);

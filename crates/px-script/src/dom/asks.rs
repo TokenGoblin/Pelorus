@@ -131,8 +131,15 @@ impl host::UserActivationHost for Page {
     }
 
     fn is_active(&mut self, _: H<host::UserActivation>) -> R<bool> {
+        Ok(self.is_pressed())
+    }
+}
+
+impl Page {
+    /// The reader pressed something in the page just now.
+    pub(super) fn is_pressed(&self) -> bool {
         let now = (self.now_ms)();
-        Ok(self.pressed_at.is_some_and(|at| now - at < PRESSED))
+        self.pressed_at.is_some_and(|at| now - at < PRESSED)
     }
 }
 

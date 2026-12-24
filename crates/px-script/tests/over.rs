@@ -4,6 +4,7 @@
 mod page;
 
 use page::Page;
+use px_script::{Fired, Step, Target};
 
 #[track_caller]
 fn check(js: &str, expected: &str) {
@@ -97,5 +98,50 @@ fn events_as_pages_wrote_them_once() {
          e.initMouseEvent('click', true, true, window, 1, 0, 0, 7, 8, false, false, true, false, 0, null); x.dispatchEvent(e); \
          r.push(typeof event); r.join()",
         "undefined,click,7,true,undefined",
+    );
+}
+
+#[test]
+fn a_page_has_all_there_is_for_it_when_the_reader_pressed_something() {
+    let mut p = Page::new("<div id=a><p id=b></p></div><dialog id=d></dialog>");
+    let ask = |of: &str| {
+        format!("{of}.requestFullscreen().then(() => log.push('has'), e => log.push(e.name));")
+    };
+    let end = |p: &mut Page| while p.host.step() == Step::Ran {};
+    p.run(
+        "var log = []; const now = () => (document.fullscreenElement || {}).id;\
+         document.addEventListener('fullscreenchange', e => log.push(e.target.id + '>' + now()));",
+    );
+    p.run(&ask("a"));
+    end(&mut p);
+    let press = Fired::of("PointerEvent", "pointerdown");
+    p.host.fire(Target::Window, &press);
+    p.run(&ask("d"));
+    p.run(&ask("document.createElement('p')"));
+    end(&mut p);
+    assert_eq!(
+        p.run("log.splice(0).join()"),
+        "TypeError,TypeError,TypeError"
+    );
+    p.run(&ask("a"));
+    end(&mut p);
+    p.run(&ask("b"));
+    end(&mut p);
+    assert_eq!(p.run("log.splice(0).join()"), "a>a,has,b>b,has");
+    // One after the other, by the page or by the reader.
+    p.run("document.exitFullscreen().then(() => log.push(now()))");
+    end(&mut p);
+    assert!(p.host.escape());
+    end(&mut p);
+    assert!(!p.host.escape());
+    p.run("document.exitFullscreen().catch(e => log.push(e.name))");
+    end(&mut p);
+    assert_eq!(p.run("log.splice(0).join()"), "b>a,a,a>undefined,TypeError");
+    // What leaves the page has nothing any more.
+    p.run(&ask("b"));
+    end(&mut p);
+    assert_eq!(
+        p.run("a.remove(); [now(), document.fullscreenEnabled].join()"),
+        ",true"
     );
 }

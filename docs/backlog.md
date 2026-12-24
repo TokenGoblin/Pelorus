@@ -2007,7 +2007,7 @@ ones that sites miss most first:
   speaks of cookies only.
 - A `BroadcastChannel` reaches the open pages that share what the site keeps; one that is
   put aside does not hear it later.
-- `navigator.storage` and the Cache API are not there. A lone surrogate in a name or a value
+- The Cache API is not there. A lone surrogate in a name or a value
   of `localStorage` becomes U+FFFD.
 - **`indexedDB` in two tabs at once** (ADR 084): transactions of one page do not wait for
   those of another, so of two changes to one record at the same moment one is lost. It would

@@ -1974,8 +1974,8 @@ partial interface Navigator {
   readonly attribute UserActivation userActivation;
 };
 
-// Fullscreen (https://fullscreen.spec.whatwg.org/): `fullscreenEnabled` is false, and who
-// asks all the same is told so.
+// Fullscreen (https://fullscreen.spec.whatwg.org/): the screen is what there is for the page
+// (ADR 085).
 partial interface Element {
   [PxEngine] Promise<undefined> requestFullscreen(optional any options);
 };

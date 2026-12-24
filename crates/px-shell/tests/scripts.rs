@@ -969,6 +969,43 @@ fn a_site_keeps_things_until_the_window_closes() {
     assert_eq!(w.title(), "1,2,1");
 }
 
+#[test]
+fn an_element_has_all_there_is_for_the_page_and_the_bars_are_the_readers() {
+    const PAGE: &str = "<!doctype html><title></title><body style='margin:0'><button \
+        style='position:absolute;left:0;top:0;width:99px;height:30px'>x</button>\
+        <p id=p style='margin:50px;width:70px;height:40px'><script>\
+        const show = () => { const r = p.getBoundingClientRect(), e = document.fullscreenElement;\
+          document.title = [r.x, r.y, r.width, r.height, innerWidth, innerHeight,\
+            p.matches(':fullscreen'), e && e.id].join() };\
+        document.onfullscreenchange = show; onresize = show; show();\
+        document.querySelector('button').onclick = () => p.requestFullscreen().then(() =>\
+          document.body.dataset.a = 1);\
+        p.onclick = () => document.exitFullscreen()</script>";
+    let mut w = open(&[("/", "", PAGE)], "/");
+    let v = w.s.view();
+    let small = format!("50,50,70,40,{},{}", v.w, v.h);
+    let large = |v: px_ui::geom::Rect| format!("0,0,{0},{1},{0},{1},true,p", v.w, v.h);
+    assert_eq!(w.title(), format!("{small},false,"));
+    w.click(10, 10);
+    assert_eq!(w.title(), large(v));
+    w.key(Key::Escape);
+    assert_eq!(w.title(), format!("{small},false,"));
+    w.click(10, 10);
+    // The reader sends the bars away, and gets them back at the top.
+    w.key(Key::F(11));
+    let all = w.s.view();
+    assert!(all.y == 0 && all.h > v.h);
+    assert_eq!(w.title(), large(all));
+    let up = Event::Pointer(PointerEvent::new(300, 0, PointerKind::Move));
+    w.s.handle(&mut Mock, up);
+    w.settle();
+    assert_eq!((w.s.view().y, w.s.view().h), (v.y, all.h));
+    assert_eq!(w.title(), large(all), "the page is as large as it was");
+    w.key(Key::F(11));
+    w.click(10, 10);
+    assert_eq!(w.title(), format!("{small},false,"), "a press on it");
+}
+
 /// Puts what the address says in a database, and shows all that is in it. A press looks again.
 const SHELVES: &str = "<!doctype html><title></title><body style='height:300px'><script>\
      const log = [], say = x => { log.push(x); document.title = log.join(' ') };\

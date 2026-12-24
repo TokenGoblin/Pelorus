@@ -2164,19 +2164,19 @@ impl ScriptHost for Page {
 
     fn document_exitfullscreen(
         ctx: &mut Context,
-        _: &Rc<RefCell<Self>>,
+        page: &Rc<RefCell<Self>>,
         _: H<host::Document>,
     ) -> JsResult<JsValue> {
-        asks::denied(ctx, "nothing is shown on the whole screen")
+        over::unwhole(ctx, page)
     }
 
     fn element_requestfullscreen(
         ctx: &mut Context,
-        _: &Rc<RefCell<Self>>,
-        _: H<host::Element>,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::Element>,
         _: JsValue,
     ) -> JsResult<JsValue> {
-        asks::denied(ctx, "a page cannot have the whole screen")
+        over::whole(ctx, page, this)
     }
 
     fn htmlimageelement_decode(

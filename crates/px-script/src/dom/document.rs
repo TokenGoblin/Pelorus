@@ -206,11 +206,12 @@ impl host::DocumentHost for Page {
     }
 
     fn fullscreen_enabled(&mut self, _: H<Document>) -> R<bool> {
-        Ok(false)
+        Ok(self.may_be_whole())
     }
 
     fn fullscreen_element(&mut self, _: H<Document>) -> R<Option<H<host::Element>>> {
-        Ok(None)
+        let whole = self.arena.borrow().wholes().last();
+        Ok(whole.map(on))
     }
 
     fn get_selection(&mut self, this: H<Document>) -> R<Option<H<host::Selection>>> {

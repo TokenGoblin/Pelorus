@@ -75,6 +75,8 @@ pub struct LayoutInput {
     pub scroll: i32,
     /// Frameless window: the chrome supplies resize grips round its edge.
     pub grips: bool,
+    /// The tabs and the toolbar are away: all there is shows the page.
+    pub bare: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -129,7 +131,43 @@ const CONTROLS_RESERVE: i32 = 100;
 const EDGE: i32 = 12;
 const BAR_PAD: i32 = 20;
 
+/// Nothing but the page.
+fn bare(input: &LayoutInput) -> Layout {
+    let Size { w, h } = input.size;
+    let none = Rect::default();
+    let away = TabSlot {
+        rect: none,
+        full: none,
+        close: none,
+    };
+    Layout {
+        size: input.size,
+        strip: Rect::new(0, 0, w, 0),
+        toolbar: Rect::new(0, 0, w, 0),
+        page: Rect::new(0, 0, w, h),
+        controls: [none; 3],
+        tabs: vec![away; input.tab_count],
+        tab_view: none,
+        scroll: input.scroll,
+        scroll_max: input.scroll,
+        new_tab: none,
+        back: none,
+        forward: none,
+        reload: none,
+        overflow: none,
+        programs: none,
+        field: none,
+        chip: none,
+        text_x: 0,
+        text_right: 0,
+        grips: false,
+    }
+}
+
 pub fn compute(input: &LayoutInput) -> Layout {
+    if input.bare {
+        return bare(input);
+    }
     let Size { w, h } = input.size;
     let strip = Rect::new(0, 0, w, STRIP_H);
     let toolbar = Rect::new(0, STRIP_H, w, TOOLBAR_H);
@@ -418,6 +456,7 @@ mod tests {
             programs: false,
             scroll: 0,
             grips: false,
+            bare: false,
         }
     }
 

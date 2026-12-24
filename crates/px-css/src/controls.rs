@@ -141,7 +141,11 @@ impl States {
             *out.entry(id).or_insert(E::empty()) |= match why {
                 Top::Modal => E::MODAL,
                 Top::Popover => E::POPOVER_OPEN,
+                Top::Whole => E::FULLSCREEN,
             };
+        }
+        for id in arena.wholes() {
+            *out.entry(id).or_insert(E::empty()) |= E::FULLSCREEN;
         }
         if let Some(f) = on.focus.filter(|f| arena.contains(f.node)) {
             let own = if f.visible {

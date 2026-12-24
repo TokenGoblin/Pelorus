@@ -1077,8 +1077,15 @@ impl Shell {
 
     /// The part of the frame that shows the page. This and all that a page says and is told
     /// is in pixels of the screen, and what the chrome has to do with in logical ones.
+    ///
+    /// On the whole screen it goes on under the end of the screen while the tabs and the
+    /// toolbar are over it.
     pub fn view(&self) -> Rect {
-        let r = self.chrome.in_frame(self.chrome.page_rect());
+        let mut r = self.chrome.in_frame(self.chrome.page_rect());
+        if self.chrome.is_full_screen() {
+            let all = self.chrome.physical_size();
+            (r.w, r.h) = (all.w, all.h);
+        }
         Rect::new(r.x, r.y, r.w.max(1), r.h.max(1))
     }
 
@@ -1123,6 +1130,7 @@ impl Shell {
         }
         let mut over = px_paint::DisplayList::new();
         if let Some(words) = &self.words {
+            let v = self.chrome.in_frame(self.chrome.page_rect());
             let area = px_paint::Rect {
                 x: px(v.x),
                 y: px(v.y),

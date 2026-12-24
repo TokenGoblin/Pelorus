@@ -29,6 +29,8 @@ pub const TOO_MANY_PAGES: &str = "Too many pages are open to show another. Closi
 
 /// The find bar and the overflow menu.
 pub const FIND: &str = "Find in page";
+pub const FULL_SCREEN: &str = "Full screen";
+pub const LEAVE_FULL_SCREEN: &str = "Leave full screen";
 /// What opens a folded section of a page that does not say itself.
 pub const DETAILS: &str = "Details";
 pub const NOT_FOUND: &str = "Not found";

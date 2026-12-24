@@ -344,6 +344,7 @@ mod tests {
             programs: false,
             scroll: 0,
             grips: false,
+            bare: false,
         })
     }
 

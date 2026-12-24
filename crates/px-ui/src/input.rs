@@ -213,6 +213,8 @@ pub enum WindowAction {
     Close,
     Minimize,
     Maximize,
+    /// Cover the whole screen, or be a window again.
+    FullScreen(bool),
 }
 
 /// Requests for the platform layer.

@@ -9,6 +9,8 @@ pub enum Top {
     /// A `<dialog>` that has to be answered before anything else in the page.
     Modal,
     Popover,
+    /// It has all there is for the page (`requestFullscreen`).
+    Whole,
 }
 
 impl Arena {
@@ -43,6 +45,17 @@ impl Arena {
     pub fn top_layer(&self) -> impl Iterator<Item = (NodeId, Top)> + '_ {
         let document = self.document();
         let here = move |id: NodeId| self.on_the_way(id).any(|n| n == document);
-        self.top.iter().copied().filter(move |t| here(t.0))
+        // The page itself is under them, also when it asked for all there is.
+        let is_root = move |id: NodeId| self.get(id).is_some_and(|n| n.parent() == Some(document));
+        let all = self.top.iter().copied();
+        all.filter(move |t| here(t.0) && !is_root(t.0))
+    }
+
+    /// The elements in the page that have all there is for it, the last being the one that
+    /// is seen.
+    pub fn wholes(&self) -> impl Iterator<Item = NodeId> + '_ {
+        let document = self.document();
+        let all = self.top.iter().filter(|t| t.1 == Top::Whole).map(|t| t.0);
+        all.filter(move |id| self.on_the_way(*id).any(|n| n == document))
     }
 }

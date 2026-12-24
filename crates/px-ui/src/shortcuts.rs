@@ -38,6 +38,8 @@ pub enum Command {
     History,
     /// Let the site have its trackers, or no longer.
     Trackers,
+    /// Cover the whole screen, or no longer.
+    FullScreen,
 }
 
 /// The command for `ev`, if it is a chrome shortcut. `primary` is the
@@ -70,6 +72,7 @@ pub fn resolve(ev: KeyEvent, primary: PrimaryModifier) -> Option<Command> {
         Key::Left if m.alt && !cmd && !m.shift => Some(Command::Back),
         Key::Right if m.alt && !cmd && !m.shift => Some(Command::Forward),
         Key::F(5) if !m.alt => Some(Command::Reload),
+        Key::F(11) if !cmd && !m.alt && !m.shift => Some(Command::FullScreen),
         Key::Char('r') if cmd && !m.alt && !m.shift => Some(Command::Reload),
         Key::Char('f') if cmd && !m.alt && !m.shift => Some(Command::Find),
         Key::Char('g') if cmd && !m.alt => Some(find_step(m.shift)),
@@ -106,6 +109,7 @@ pub fn keys_of(command: Command, primary: PrimaryModifier) -> String {
         Command::Bookmarks => "Shift+O",
         Command::History => "H",
         Command::Settings => ",",
+        Command::FullScreen => return "F11".to_string(),
         _ => return String::new(),
     };
     match primary {
