@@ -2055,7 +2055,7 @@ ones that sites miss most first:
 - `setTimeout` with text does nothing.
 - While a page waits for the reader (`alert`, ADR 083) its other tabs of the same process wait
   too, as the standard has it.
-- `MutationObserver` is not told of what the parser adds, and has no transient observers.
+- `MutationObserver` has no transient observers, and hears of what the parser adds at the next script, not node by node.
 - A cookie that another tab, or the answer to another request, sets is seen by a page's
   scripts only once something of the page's own is answered.
 - After Stop a page gets nothing more from the network, whatever its scripts ask.

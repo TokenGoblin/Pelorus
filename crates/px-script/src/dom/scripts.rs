@@ -791,6 +791,22 @@ impl Host {
         }
     }
 
+    /// Whether the page watches what is put into it.
+    pub fn watches(&self) -> bool {
+        self.page().is_some_and(|p| p.borrow().watches_children())
+    }
+
+    /// The parser has put these there. Those who watch hear of it at once: before the script
+    /// that it stopped at.
+    pub fn grew(&mut self, all: Vec<px_dom::Grown>) {
+        if !all.is_empty() {
+            self.task((), |_, page| {
+                page.borrow_mut().grew(all);
+                Ok(())
+            });
+        }
+    }
+
     /// The page's address and title, as they are now.
     pub fn address_and_title(&self) -> (String, String) {
         self.page().map_or_else(Default::default, |p| {

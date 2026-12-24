@@ -2776,3 +2776,28 @@ fn an_empty_text_has_a_line_and_the_page_hears_before_a_field_changes() {
          b:f:deleteContentBackward:null i:f:deleteContentBackward:null a,b,"
     );
 }
+
+/// What the parser puts into a page is told to those who watch it, before the next script runs:
+/// shops change offers this way before anybody has seen them.
+#[test]
+fn a_page_watches_itself_come_in() {
+    let w = open(
+        &[(
+            "/",
+            "",
+            "<!doctype html><script>const seen = []; new MutationObserver((all) => { \
+             for (const r of all) for (const n of r.addedNodes) { seen.push(n.nodeName); \
+               if (n.id == 'price') n.textContent = '$5' } }) \
+             .observe(document, { childList: true, subtree: true })</script><p id=price>$9</p>\
+             <script>seen.push(price.textContent)</script><table>in front<tr><td>x</table>\
+             <script>seen.push('state ' + document.readyState)</script><i></i><script>\
+             addEventListener('DOMContentLoaded', () => document.title = seen.join(' '))</script><b></b>",
+        )],
+        "/",
+    );
+    assert_eq!(
+        w.title(),
+        "BODY P #text SCRIPT #text #text $5 TABLE #text TBODY TR TD #text SCRIPT #text state loading \
+         I SCRIPT #text B"
+    );
+}

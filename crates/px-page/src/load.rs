@@ -1492,12 +1492,21 @@ impl Load {
             let Some(reader) = &mut self.reader else {
                 break;
             };
+            reader.tells(cx.script(|h| h.watches()).unwrap_or(false));
             let pause = reader.read_on();
+            let grown = reader.grown();
             if let Some(doc) = &mut cx.live.doc {
                 doc.quirks = px_css::engine::quirks_mode_from(reader.quirks_mode());
             }
             match pause {
                 Pause::Script(node) => {
+                    if !grown.is_empty() {
+                        cx.live.changed();
+                        cx.script(|h| {
+                            h.changed();
+                            h.grew(grown);
+                        });
+                    }
                     self.met(node, cx);
                 }
                 Pause::End => {
@@ -1511,6 +1520,7 @@ impl Load {
                     self.begin_scripts(cx);
                     cx.script(|h| {
                         h.changed();
+                        h.grew(grown);
                         h.read_so_far(false);
                     });
                 }
