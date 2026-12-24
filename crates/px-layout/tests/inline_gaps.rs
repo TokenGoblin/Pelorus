@@ -241,9 +241,9 @@ fn layout_inline_gaps_white_space_pre_line_collapses_spaces_but_keeps_newlines()
 }
 
 #[test]
-fn layout_inline_gaps_a_tab_in_pre_is_eight_spaces() {
+fn layout_inline_gaps_a_tab_in_pre_ends_at_the_next_eighth_column() {
     let l = lay("<div style='white-space: pre'>a\tb</div>", "");
-    assert_eq!(l.line_rects(), vec![(0, 0, 100, 10)]);
+    assert_eq!(l.line_rects(), vec![(0, 0, 90, 10)]);
 }
 
 #[test]
