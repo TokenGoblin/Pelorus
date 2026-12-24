@@ -17,6 +17,13 @@ impl Inc {
         (dst, src): (RegisterOperand, RegisterOperand),
         context: &mut Context,
     ) -> JsResult<()> {
+        // One that is a number already stays what it is.
+        if let Some(number) = context.vm.get_register(src.into()).as_i32()
+            && number < i32::MAX
+        {
+            context.vm.set_register(dst.into(), (number + 1).into());
+            return Ok(());
+        }
         let value = context.vm.take_register(src.into());
 
         let (numeric, value) = match value.variant() {

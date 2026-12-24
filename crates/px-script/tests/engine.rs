@@ -922,3 +922,30 @@ fn an_object_that_is_made_in_one_go_is_the_same_object() {
         r#"[{"a":1,"c":3},{"a":1,"c":3},{"a":1,"c":3},{"a":1},{"a":1,"d":3},1,1,null,7,1]"#,
     );
 }
+
+#[test]
+fn whose_an_object_is_and_what_a_class_keeps_to_itself() {
+    check(
+        "(() => {
+        const out = [];
+        class A { #own = 1; static has(o) { return #own in o } get own() { return this.#own } }
+        class B extends A { m() { return () => super.own + 1 } }
+        class C { m() { return this instanceof C } }
+        const b = new B;
+        out.push(b instanceof A, b instanceof B, b instanceof C, A.has(b), A.has({}));
+        out.push(b.m()(), new C().m(), 5 instanceof Object);
+        const odd = { [Symbol.hasInstance]: v => v === 7 };
+        out.push(7 instanceof odd, 8 instanceof odd, b instanceof A.bind(null));
+        class D { static [Symbol.hasInstance](v) { return v === 1 } }
+        out.push(1 instanceof D, new D instanceof D);
+        for (const what of [{}, () => 1, 1]) {
+            try { out.push(b instanceof what) } catch (e) { out.push(e.name) }
+        }
+        let n = 2147483647, m = -2147483648, f = 1.5, big = 5n, o = { valueOf: () => 3 };
+        out.push(n++, n, m--, m, f++, f, --big, o++, o);
+        return out.join() })()",
+        "true,true,false,true,false,2,true,false,true,false,true,true,false,\
+         TypeError,TypeError,TypeError,2147483647,2147483648,-2147483648,-2147483649,\
+         1.5,2.5,4,3,4",
+    );
+}

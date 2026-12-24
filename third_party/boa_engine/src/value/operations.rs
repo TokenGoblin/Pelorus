@@ -2,6 +2,8 @@ use crate::{
     Context, JsBigInt, JsResult, JsValue, JsVariant,
     builtins::{
         Number,
+        function::BuiltInFunctionObject,
+        iterable::is_native,
         number::{f64_to_int32, f64_to_uint32},
     },
     error::JsNativeError,
@@ -468,6 +470,11 @@ impl JsValue {
         match target.get_method(JsSymbol::has_instance(), context)? {
             // 3. If instOfHandler is not undefined, then
             Some(instance_of_handler) => {
+                // The one that every function has does what a. to c. of step 5 do.
+                let handler = Self::from(instance_of_handler.clone());
+                if is_native(&handler, BuiltInFunctionObject::has_instance, context) {
+                    return Self::ordinary_has_instance(target, self, context);
+                }
                 // a. Return ! ToBoolean(? Call(instOfHandler, target, « V »)).
                 Ok(instance_of_handler
                     .call(target, std::slice::from_ref(self), context)?
