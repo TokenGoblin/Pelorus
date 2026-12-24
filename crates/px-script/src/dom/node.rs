@@ -1,12 +1,12 @@
 //! The tree: what every node has, and the one way in which it changes (DOM, "mutation
 //! algorithms").
 
-use px_dom::{Node, NodeData, NodeId, QualName};
+use px_dom::{Arena, Node, NodeData, NodeId, QualName};
 
 use super::host::{self, EventTarget, NodeOrDomString, rt};
 use super::observe::Change;
 use super::things::Thing;
-use super::{Ask, Due, H, Kind, Page, R, cast, dom, key, on, refused};
+use super::{Ask, Due, H, Held, Holds, Kind, Page, R, cast, dom, key, on, refused};
 
 /// How many bytes the first `units` UTF-16 units of a text are. In the middle of a
 /// character counts as after it.
@@ -288,9 +288,71 @@ impl Page {
                 self.shown(*n);
                 self.tell_of_coming(*n);
             }
+            if !self.loose.is_empty() {
+                self.hand_over();
+            }
         }
         self.child_text_changed(parent);
         Ok(nodes)
+    }
+
+    /// The controls of a copy hold what the others do: what was written or ticked, and not
+    /// only what their attributes say (HTML section 4.10.5, the cloning steps).
+    fn copy_what_is_held(&mut self, from: NodeId, to: NodeId, subtree: bool) {
+        let controls = |arena: &Arena, top: NodeId| -> Vec<NodeId> {
+            let is = |n: &NodeId| {
+                let node = arena.get(*n);
+                node.is_some_and(|n| n.is_html("input") || n.is_html("textarea"))
+            };
+            let all = std::iter::once(top).chain(
+                subtree
+                    .then(|| arena.descendants(top))
+                    .into_iter()
+                    .flatten(),
+            );
+            all.filter(is).collect()
+        };
+        let pairs: Vec<(NodeId, NodeId)> = {
+            let arena = self.arena.borrow();
+            let copies = controls(&arena, to);
+            if copies.is_empty() {
+                return;
+            }
+            controls(&arena, from).into_iter().zip(copies).collect()
+        };
+        for (old, new) in pairs {
+            let written = self.is_html(old, "textarea") || {
+                let kind = self.input_type(old);
+                !matches!(
+                    kind.as_str(),
+                    "checkbox"
+                        | "radio"
+                        | "file"
+                        | "hidden"
+                        | "submit"
+                        | "reset"
+                        | "button"
+                        | "image"
+                )
+            };
+            for what in [Holds::Text, Holds::On] {
+                if !written && what == Holds::Text {
+                    continue;
+                }
+                let Some(held) = self.held(old, what) else {
+                    continue;
+                };
+                let usual = match &held {
+                    Held::On(on) => *on == self.attribute_of(old, "checked").is_some(),
+                    Held::Text(t) if self.is_html(old, "textarea") => *t == self.child_text(old),
+                    Held::Text(t) => *t == self.attribute_of(old, "value").unwrap_or_default(),
+                    _ => true,
+                };
+                if !usual {
+                    self.loose.insert((new, what), held);
+                }
+            }
+        }
     }
 
     /// Nodes have come into the page: its scripts have their turn.
@@ -835,6 +897,7 @@ impl host::NodeHost for Page {
             };
             copy.map_err(refused)?
         };
+        self.copy_what_is_held(id, copy, subtree);
         // What is in a template has no meaning until it is out of it, and neither has a copy.
         let top = self.arena.borrow().ancestors(id).last().unwrap_or(id);
         if !self.is_fragment(top) {

@@ -1427,9 +1427,14 @@ impl Forms {
         }
     }
 
-    /// Turn a radio button on and the rest of its group off.
+    /// Turn a radio button on and the rest of its group off, or a checkbox on.
     pub fn switch_on(&mut self, node: NodeId) {
-        for n in self.group_of(node) {
+        let is_radio = self.get(node).is_some_and(|c| c.kind == Kind::Radio);
+        let group = match is_radio {
+            true => self.group_of(node),
+            false => vec![node],
+        };
+        for n in group {
             if let Some(c) = self.get_mut(n) {
                 c.checked = n == node;
             }

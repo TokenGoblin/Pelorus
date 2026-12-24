@@ -293,7 +293,7 @@ pub(crate) struct Aligned<T> {
 }
 
 /// `auto` has no meaning here: the caller substitutes the container's default.
-fn self_align(flags: AlignFlags) -> Option<Aligned<Align>> {
+pub(super) fn self_align(flags: AlignFlags) -> Option<Aligned<Align>> {
     let safe = flags.contains(AlignFlags::SAFE);
     let value = match flags.value() {
         AlignFlags::AUTO => return None,

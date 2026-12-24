@@ -1165,3 +1165,77 @@ fn a_container_has_the_baseline_of_its_first_item() {
     // The strut goes 8.5 below it and the second line of text 10, both from 30.
     assert_eq!((g.1, got[0].3), (0, 40 * 60));
 }
+
+/// Where the only child is, that is out of the flow, 20 by 10 in a box of 100 by 50.
+fn away(around: &str, own: &str) -> (i32, i32) {
+    let html = "<div id=o><div id=c><div class=k></div></div></div>";
+    let css = format!(
+        "#c {{ width: 100px; height: 50px; position: relative; {around} }} \
+         .k {{ margin: 0; position: absolute; width: 20px; height: 10px; {own} }}"
+    );
+    let all = run_page(html, &css);
+    let last = all.last().expect("the child");
+    (last.0 / 60, last.1 / 60)
+}
+
+#[test]
+fn layout_flex_a_child_out_of_the_flow_is_where_it_would_be_alone() {
+    for (around, own, want) in [
+        ("display:flex", "", (0, 0)),
+        ("display:flex;align-items:center", "", (0, 20)),
+        ("display:flex;align-items:center", "right:5px", (75, 20)),
+        ("display:flex;align-items:center", "top:3px", (0, 3)),
+        (
+            "display:flex;align-items:center",
+            "align-self:flex-end",
+            (0, 40),
+        ),
+        (
+            "display:flex;align-items:center;justify-content:center",
+            "",
+            (40, 20),
+        ),
+        (
+            "display:flex;justify-content:center",
+            "margin:4px 10px 0 0",
+            (35, 4),
+        ),
+        ("display:flex;justify-content:space-between", "", (0, 0)),
+        ("display:flex;justify-content:flex-end", "", (80, 0)),
+        ("display:flex;flex-direction:row-reverse", "", (80, 0)),
+        (
+            "display:flex;flex-direction:column;align-items:center",
+            "",
+            (40, 0),
+        ),
+        (
+            "display:flex;flex-direction:column;justify-content:end",
+            "",
+            (0, 40),
+        ),
+        ("display:flex;flex-wrap:wrap-reverse", "", (0, 40)),
+        ("display:flex;align-items:center;height:auto", "", (0, -5)),
+        (
+            "display:flex;align-items:safe center;height:auto",
+            "",
+            (0, 0),
+        ),
+        ("display:flex;align-items:safe center", "", (0, 20)),
+        ("display:grid;align-items:safe end;height:5px", "", (0, 0)),
+        ("display:grid", "", (0, 0)),
+        ("display:grid;place-items:center", "", (40, 20)),
+        (
+            "display:grid;place-items:center",
+            "align-self:end",
+            (40, 40),
+        ),
+        ("display:grid", "justify-self:end", (80, 0)),
+        (
+            "display:grid;grid-template-columns:30px 70px;justify-items:center",
+            "",
+            (40, 0),
+        ),
+    ] {
+        assert_eq!(away(around, own), want, "{around} / {own}");
+    }
+}

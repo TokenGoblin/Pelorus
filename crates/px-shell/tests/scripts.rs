@@ -2953,3 +2953,29 @@ fn a_press_below_the_text_of_a_whole_page_goes_to_its_end() {
     w.write("!");
     assert!(w.title().contains("one two!"), "{}", w.title());
 }
+
+/// A script ticks a box and writes in a field, and then puts them into the page, as React
+/// does.
+#[test]
+fn what_a_control_holds_comes_into_the_page_with_it() {
+    let w = open(
+        &[(
+            "/",
+            "",
+            "<!doctype html><title></title><style>i { color: rgb(1, 1, 1) }\
+             :checked ~ i { color: rgb(2, 2, 2) } :placeholder-shown ~ i { color: rgb(3, 3, 3) }\
+             </style><body><script>document.body.getBoundingClientRect(); const all = [];\
+             const put = html => { const d = document.createElement('div');\
+             d.innerHTML = html + '<i>x</i>'; const c = d.firstChild; return [d, c]; };\
+             const color = d => all.push(getComputedStyle(d.lastChild).color.slice(4, 5));\
+             let [d, c] = put('<input type=checkbox name=n>'); c.checked = true;\
+             document.body.append(d); color(d);\
+             const e = d.cloneNode(true); d.after(e); color(e);\
+             [d, c] = put('<input placeholder=p>'); document.body.append(d); color(d); d.remove();\
+             c.value = 'v'; document.body.append(d); color(d);\
+             document.title = all.join()</script>",
+        )],
+        "/",
+    );
+    assert_eq!(w.title(), "2,2,3,1");
+}

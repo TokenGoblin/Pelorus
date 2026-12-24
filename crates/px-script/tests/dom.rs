@@ -796,3 +796,27 @@ fn a_page_is_searched_with_xpath() {
         "InvalidStateError",
     );
 }
+
+#[test]
+fn a_copy_of_a_control_holds_what_the_other_does() {
+    let mut p = Page::new(
+        "<div id=d><input id=t value=a><textarea id=ta>b</textarea><input id=c type=checkbox>\
+         <input id=o type=checkbox checked></div>",
+    );
+    p.run("t.value = 'x'; ta.value = 'y'; c.checked = true; o.checked = false");
+    let all = "[...n.querySelectorAll('input,textarea')].map(e => e.type[0] == 'c' ? e.checked : \
+               e.value).join()";
+    assert_eq!(
+        p.run(&format!("n = d.cloneNode(true); {all}")),
+        "x,y,true,false"
+    );
+    assert_eq!(
+        p.run(&format!("n = n.cloneNode(true); {all}")),
+        "x,y,true,false"
+    );
+    assert_eq!(
+        p.run("t.cloneNode().value + t.cloneNode().defaultValue"),
+        "xa"
+    );
+    assert_eq!(p.run("c.cloneNode().value"), "on");
+}
