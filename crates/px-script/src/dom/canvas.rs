@@ -758,7 +758,7 @@ impl Page {
             CanvasDirection::Ltr => false,
             CanvasDirection::Rtl => true,
             CanvasDirection::Inherit => {
-                self.is_shown(id) && self.outside.computed(id, "direction") == "rtl"
+                self.is_shown(id) && self.outside.computed(id, None, "direction") == "rtl"
             }
         };
         let text = text.replace(['\t', '\n', '\u{b}', '\u{c}', '\r'], " ");
@@ -949,7 +949,7 @@ impl Page {
             if !self.is_shown(id) {
                 return Some(BLACK);
             }
-            let own = self.outside.computed(id, "color");
+            let own = self.outside.computed(id, None, "color");
             return self.outside.color(&own);
         }
         self.outside.color(text)

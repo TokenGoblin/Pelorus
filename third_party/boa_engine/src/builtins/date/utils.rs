@@ -648,7 +648,23 @@ pub(super) fn time_zone_string(t: f64, hooks: &dyn HostHooks) -> JsString {
     // string-concatenation of the code unit 0x0020 (SPACE), the code unit 0x0028 (LEFT PARENTHESIS),
     // an implementation-defined timezone name, and the code unit 0x0029 (RIGHT PARENTHESIS).
     // 10. Return the string-concatenation of offsetSign, offsetHour, offsetMin, and tzName.
-    js_string!(offset_sign, offset_hour, offset_min)
+    //
+    // Other engines all have a name, and pages look for the parentheses.
+    if offset == 0.0 {
+        js_string!(offset_sign, offset_hour, offset_min, js_str!(" (Coordinated Universal Time)"))
+    } else {
+        js_string!(
+            offset_sign,
+            offset_hour,
+            offset_min,
+            js_str!(" (GMT"),
+            offset_sign,
+            offset_hour,
+            js_str!(":"),
+            offset_min,
+            js_str!(")")
+        )
+    }
 }
 
 /// Abstract operation `ToDateString ( tv )`
@@ -749,9 +765,20 @@ pub(super) fn pad_six(t: u32, output: &mut [u8; 6]) -> JsStr<'_> {
 /// - The `toString` format: `Thu Jan 01 1970 00:00:00 GMT+0000`
 /// - The `toUTCString` format: `Thu, 01 Jan 1970 00:00:00 GMT`
 ///
+/// What is in none of them is read as other engines do, see [`parse_loosely`].
+///
 /// [spec]: https://tc39.es/ecma262/#sec-date.parse
 /// [spec-format]: https://tc39.es/ecma262/#sec-date-time-string-format
 pub(super) fn parse_date(date: &JsString, hooks: &dyn HostHooks) -> Option<i64> {
+    parse_exactly(date, hooks).or_else(|| {
+        let text: String = char::decode_utf16(date.iter())
+            .map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER))
+            .collect();
+        parse_loosely(&text, hooks)
+    })
+}
+
+fn parse_exactly(date: &JsString, hooks: &dyn HostHooks) -> Option<i64> {
     // All characters must be ASCII so we can return early if we find a non-ASCII character.
     let owned_js_str = date.as_str();
     let date = match owned_js_str.variant() {
@@ -1033,7 +1060,13 @@ impl<'a> DateParser<'a> {
                 return self.finish();
             }
         };
-        self.millisecond = self.parse_n_ascii_digits::<3>()? as u32;
+        // Of a longer fraction the first three digits count, and a shorter one is one too.
+        let mut unit = 100;
+        self.millisecond = u32::from(self.next_ascii_digit()? - b'0') * unit;
+        while self.input.peek().is_some_and(|c| c.is_ascii_digit()) {
+            unit /= 10;
+            self.millisecond += u32::from(self.next_ascii_digit()? - b'0') * unit;
+        }
         if self.input.peek().is_some() {
             self.parse_timezone()?;
             self.finish()
@@ -1056,7 +1089,10 @@ impl<'a> DateParser<'a> {
                 if self.input.peek().is_none() {
                     return Some(());
                 }
-                self.next_expect(b':')?;
+                // Other engines take it without the colon too.
+                if self.input.peek() == Some(&&b':') {
+                    self.input.next();
+                }
                 let offset_minute = self.parse_n_ascii_digits::<2>()? as i64;
                 if offset_minute > 59 {
                     return None;
@@ -1067,4 +1103,219 @@ impl<'a> DateParser<'a> {
         }
         Some(())
     }
+}
+
+/// A piece of a date in no format of the specification.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Piece {
+    /// A number, and of how many digits.
+    Number(i64, usize),
+    /// `January` is 1.
+    Month(i64),
+    /// How many hours it adds.
+    HalfDay(i64),
+    /// Minutes from UTC.
+    Zone(i64),
+    /// Any other word.
+    Word,
+    Space,
+    /// Any other sign.
+    Sign(char),
+    End,
+}
+
+/// Splits a text into [`Piece`]s, and leaves out what is in parentheses.
+fn pieces(text: &str) -> Vec<Piece> {
+    let mut out = Vec::new();
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c.is_ascii_digit() {
+            let mut digits = String::from(c);
+            while let Some(d) = chars.next_if(char::is_ascii_digit) {
+                digits.push(d);
+            }
+            // More than nine digits are no part of a date, but may be a fraction.
+            let value = digits.get(..9).unwrap_or(&digits).parse().unwrap_or(0);
+            out.push(Piece::Number(value, digits.len()));
+        } else if c.is_whitespace() {
+            out.push(Piece::Space);
+        } else if c == '(' {
+            let mut depth = 1;
+            for c in chars.by_ref() {
+                depth += i32::from(c == '(') - i32::from(c == ')');
+                if depth == 0 {
+                    break;
+                }
+            }
+        } else if c.is_ascii_alphabetic() || !c.is_ascii() {
+            let mut word = String::from(c.to_ascii_lowercase());
+            while let Some(d) = chars.next_if(|c| c.is_ascii_alphabetic()) {
+                word.push(d.to_ascii_lowercase());
+            }
+            const MONTHS: [&str; 12] = [
+                "jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec",
+            ];
+            let month = MONTHS.iter().position(|m| word.starts_with(m));
+            out.push(match (word.as_str(), month) {
+                ("am", _) => Piece::HalfDay(0),
+                ("pm", _) => Piece::HalfDay(12),
+                ("z" | "ut" | "utc" | "gmt", _) => Piece::Zone(0),
+                ("edt", _) => Piece::Zone(-4 * 60),
+                ("est" | "cdt", _) => Piece::Zone(-5 * 60),
+                ("cst" | "mdt", _) => Piece::Zone(-6 * 60),
+                ("mst" | "pdt", _) => Piece::Zone(-7 * 60),
+                ("pst", _) => Piece::Zone(-8 * 60),
+                (_, Some(m)) => Piece::Month(m as i64 + 1),
+                _ => Piece::Word,
+            });
+        } else {
+            out.push(Piece::Sign(c));
+        }
+    }
+    out
+}
+
+/// Reads a date that is in none of the formats that the specification names. It leaves those
+/// to the engine, and pages count on what all engines make of `Dec 25, 2025 23:59:59`,
+/// `12/25/2025` and `2025-12-25 10:00`. This goes by the rules that V8 has for them:
+///
+/// - words before the first number say nothing, after it only months, `AM`, `PM` and zones may
+///   come;
+/// - a number with `:` after it is of the time, and up to three others are of the day: month,
+///   day, year, or year, month, day where the first can be no day;
+/// - a year of two digits is of 1950 to 2049;
+/// - without a zone the time is that of the place.
+fn parse_loosely(text: &str, hooks: &dyn HostHooks) -> Option<i64> {
+    let all = pieces(text);
+    let mut at = 0;
+    let peek = |at: usize| all.get(at).copied().unwrap_or(Piece::End);
+    let mut day: Vec<i64> = Vec::new();
+    let mut month = None;
+    let mut time: Vec<i64> = Vec::new();
+    let mut half = None;
+    // Minutes from UTC, and the hours of one whose minutes are still to come, with its sign.
+    let (mut zone, mut hours) = (None, None);
+    let mut had_number = false;
+    // Whether a number can be the next one of the time.
+    let fits = |time: &[i64], n: i64| match time.len() {
+        1 | 2 => n < 60,
+        _ => false,
+    };
+    while at < all.len() {
+        let piece = peek(at);
+        at += 1;
+        match piece {
+            Piece::Number(n, digits) => {
+                had_number = true;
+                if peek(at) == Piece::Sign(':') {
+                    at += 1;
+                    if time.len() > 2 {
+                        return None;
+                    }
+                    time.push(n);
+                } else if peek(at) == Piece::Sign('.') && fits(&time, n) {
+                    let Piece::Number(part, digits) = peek(at + 1) else {
+                        return None;
+                    };
+                    at += 2;
+                    time.push(n);
+                    time.resize(3, 0);
+                    let digits = digits.min(9) as u32;
+                    time.push(part * 1000 / 10_i64.pow(digits));
+                } else if let Some((sign, h)) = hours.take().filter(|_| n < 60) {
+                    zone = Some(sign * (h * 60 + n));
+                } else if fits(&time, n) {
+                    time.push(n);
+                    time.resize(4, 0);
+                    let after = matches!(
+                        peek(at),
+                        Piece::End | Piece::Space | Piece::Zone(_) | Piece::HalfDay(_) | Piece::Sign('+' | '-')
+                    );
+                    if !after {
+                        return None;
+                    }
+                } else {
+                    if day.len() > 2 || digits > 9 {
+                        return None;
+                    }
+                    day.push(n);
+                    at += usize::from(peek(at) == Piece::Sign('-'));
+                }
+            }
+            Piece::HalfDay(h) if !time.is_empty() => half = Some(h),
+            Piece::Month(m) => {
+                month = Some(m);
+                at += usize::from(peek(at) == Piece::Sign('-'));
+            }
+            Piece::Zone(z) if had_number => zone = Some(z),
+            Piece::Word | Piece::HalfDay(_) | Piece::Zone(_) => {
+                if had_number || matches!(peek(at), Piece::Number(..)) {
+                    return None;
+                }
+            }
+            Piece::Sign(s @ ('+' | '-')) if zone == Some(0) || !time.is_empty() => {
+                let sign = if s == '-' { -1 } else { 1 };
+                let (n, digits) = match peek(at) {
+                    Piece::Number(n, digits) => {
+                        at += 1;
+                        (n, digits)
+                    }
+                    _ => (0, 1),
+                };
+                if peek(at) == Piece::Sign(':') {
+                    zone = Some(sign * n * 60);
+                    hours = Some((sign, n));
+                } else {
+                    zone = Some(match digits {
+                        1 | 2 => sign * n * 60,
+                        3 | 4 => sign * (n / 100 * 60 + n % 100),
+                        _ => return None,
+                    });
+                }
+            }
+            Piece::Sign('+' | '-' | ')') if had_number => return None,
+            Piece::Space | Piece::Sign(_) | Piece::End => {}
+        }
+    }
+
+    if day.is_empty() {
+        return None;
+    }
+    day.resize(3, 1);
+    let is_day = |n: i64| (1..=31).contains(&n);
+    let (year, month, date) = match (month, day[0]) {
+        (Some(m), y) if !is_day(y) => (y, m, day[1]),
+        (Some(m), d) => (day[1], m, d),
+        (None, y) if !is_day(y) => (y, day[1], day[2]),
+        (None, m) => (day[2], m, day[1]),
+    };
+    let year = match year {
+        0..=49 => year + 2000,
+        50..=99 => year + 1900,
+        _ => year,
+    };
+    if !(1..=12).contains(&month) || !is_day(date) {
+        return None;
+    }
+    time.resize(4, 0);
+    let mut hour = time[0];
+    if let Some(half) = half {
+        if hour > 12 {
+            return None;
+        }
+        hour = hour % 12 + half;
+    }
+    let rest = time[1] + time[2] + time[3];
+    if hour > 24 || hour == 24 && rest > 0 || time[1] > 59 || time[2] > 59 {
+        return None;
+    }
+    let t = make_date(
+        make_day(year as f64, (month - 1) as f64, date as f64),
+        make_time(hour as f64, time[1] as f64, time[2] as f64, time[3] as f64),
+    );
+    let t = time_clip(match zone {
+        Some(minutes) => t - minutes as f64 * MS_PER_MINUTE,
+        None => utc_t(t, hooks),
+    });
+    t.is_finite().then_some(t as i64)
 }

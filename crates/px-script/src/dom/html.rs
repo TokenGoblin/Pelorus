@@ -1183,7 +1183,7 @@ impl Page {
             if let Ok(Some(text)) = text {
                 let near = self.element_from(self.parent_of(node), Node::parent);
                 let style = |p: &mut Page, name: &str| {
-                    near.map(|n| p.outside.computed(n, name))
+                    near.map(|n| p.outside.computed(n, None, name))
                         .unwrap_or_default()
                 };
                 if style(self, "visibility") == "hidden" {
@@ -1218,7 +1218,7 @@ impl Page {
             }
             let element = self.look(node, Node::is_element).unwrap_or(false);
             let display = if element {
-                self.outside.computed(node, "display")
+                self.outside.computed(node, None, "display")
             } else {
                 String::new()
             };

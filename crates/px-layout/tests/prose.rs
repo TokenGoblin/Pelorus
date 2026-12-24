@@ -9,7 +9,7 @@ const BASE: &str = "html, body, div, p { display: block; margin: 0 } head, style
      table { display: table; border-spacing: 0 } tbody { display: table-row-group } \
      tr { display: table-row } td { display: table-cell; padding: 0 } \
      .ib { display: inline-block } .f { display: flex } \
-     html { font: 10px/10px Ahem }";
+     html { font: 10px/10px Ahem } .l::first-letter { float: left } .g::first-letter { color: red }";
 
 fn read(body: &str, width: i32) -> PageText {
     read_of(body, width).1
@@ -152,4 +152,31 @@ fn a_place_in_the_text_is_one_in_the_document_and_back() {
     assert_eq!(text.span_of(&arena, d), Some(0..56));
     assert_eq!(text.at_node(&arena, d, 0), Some(0));
     assert_eq!(text.at_node(&arena, d, 99), Some(56));
+}
+
+/// A first letter and small capitals are laid out apart from the rest of their text, and are
+/// of the same node.
+#[test]
+fn a_text_in_parts_is_still_one_text() {
+    let html = "<p class=l id=a>\n (Once) more</p><p class=g>two</p>\
+                <p style='font-variant: small-caps'>One Two</p>";
+    let (arena, text) = read_of(html, 800);
+    assert_eq!(text.text(), "(Once) more\n\ntwo\n\nONE TWO");
+    for (at, node, offset) in [
+        (0, "\n (Once) more", 2),
+        (1, "\n (Once) more", 3),
+        (5, "\n (Once) more", 7),
+        (14, "two", 1),
+        (18, "One Two", 0),
+        (20, "One Two", 2),
+        (23, "One Two", 5),
+    ] {
+        let (n, o) = text.node_at(&arena, at).unwrap();
+        assert_eq!(
+            (&**arena.get(n).unwrap().text().unwrap(), o),
+            (node, offset),
+            "at {at}"
+        );
+        assert_eq!(text.at_node(&arena, n, o), Some(at));
+    }
 }

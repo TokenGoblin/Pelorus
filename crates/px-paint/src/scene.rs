@@ -78,6 +78,8 @@ struct Turned {
     space: SpaceId,
     outer: Option<usize>,
     node: Option<NodeId>,
+    /// It is what is in `node` that is turned, and not that itself.
+    within: bool,
 }
 
 /// A scrollbar, in the window's page area.
@@ -157,13 +159,14 @@ impl Scene {
     }
 
     /// What is added from here on is in a turned box.
-    pub(crate) fn turn(&mut self, turn: Turn, space: SpaceId, node: Option<NodeId>) {
+    pub(crate) fn turn(&mut self, turn: Turn, space: SpaceId, node: Option<NodeId>, within: bool) {
         let outer = self.inner.replace(self.turns.len());
         self.turns.push(Turned {
             turn,
             space,
             outer,
             node,
+            within,
         });
     }
 
@@ -258,15 +261,21 @@ impl Scene {
     #[must_use]
     pub fn turned_around(
         &self,
-        mut nodes: impl Iterator<Item = NodeId>,
+        nodes: impl Iterator<Item = NodeId>,
         rect: Rect,
         offsets: &[(Au, Au)],
     ) -> Rect {
         if self.turns.is_empty() {
             return rect;
         }
-        let of = |n: NodeId| self.turns.iter().position(|t| t.node == Some(n));
-        self.placed(rect, nodes.find_map(of), offsets)
+        let of = |(i, n): (usize, NodeId)| {
+            let by = |within| {
+                let is = |t: &Turned| t.node == Some(n) && t.within == within;
+                self.turns.iter().position(is)
+            };
+            by(true).filter(|_| i > 0).or_else(|| by(false))
+        };
+        self.placed(rect, nodes.enumerate().find_map(of), offsets)
     }
 
     /// What scrolls with what.

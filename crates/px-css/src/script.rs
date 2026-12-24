@@ -8,8 +8,8 @@ use px_dom::{Arena, NodeId};
 use style::context::QuirksMode;
 use style::parser::ParserContext;
 use style::properties::{
-    ComputedValues, Importance, NonCustomPropertyId, PropertyDeclarationBlock, PropertyId,
-    ShorthandId, SourcePropertyDeclaration, declaration_block,
+    ComputedValues, Importance, NonCustomPropertyId, PropertyDeclarationBlock,
+    PropertyDeclarationId, PropertyId, ShorthandId, SourcePropertyDeclaration, declaration_block,
 };
 use style::servo_arc::Arc;
 use style::stylesheets::supports_rule::parse_condition_or_declaration;
@@ -236,6 +236,34 @@ impl StyleEngine {
         match property.as_shorthand() {
             Ok(s) => shorthand(&style, s),
             Err(longhand) => style.computed_value_to_string(longhand),
+        }
+    }
+
+    /// The computed value of a property of a `::before` or `::after` that an element does not
+    /// have: what it would inherit, and otherwise what the property begins with.
+    #[must_use]
+    pub fn computed_of_none(
+        &self,
+        arena: &Arena,
+        root: &StyleRoot,
+        id: NodeId,
+        name: &str,
+    ) -> String {
+        let known = property(name);
+        let longhand = known.as_ref().and_then(|p| p.as_shorthand().err());
+        let inherited = longhand.is_some_and(|l| match l {
+            PropertyDeclarationId::Longhand(l) => l.inherited(),
+            PropertyDeclarationId::Custom(_) => true,
+        });
+        if name.eq_ignore_ascii_case("content") {
+            "none".to_owned()
+        } else if inherited {
+            self.computed(arena, root, id, name)
+        } else {
+            let first = ComputedValues::initial_values_with_font_override(
+                style::properties::style_structs::Font::initial_values(),
+            );
+            longhand.map_or(String::new(), |l| first.computed_value_to_string(l))
         }
     }
 

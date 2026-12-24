@@ -691,9 +691,77 @@ pub(crate) fn layout_document_again(
     before: Option<Before<'_>>,
 ) -> Option<(FragmentTree, Option<Memo>)> {
     let pass = crate::pass::Pass::begin();
-    let done = lay_out(arena, root, view, natures, keep, before);
+    let parts = lay_out_sideways(arena, root, view);
+    if parts.is_empty() {
+        let from = arena.document();
+        let done = lay_out(arena, root, view, natures, keep, before, (from, Vec::new()));
+        drop(pass);
+        return done;
+    }
+    // How wide those elements want to be is something else now.
+    drop(pass);
+    let pass = crate::pass::Pass::begin();
+    let size = |p: &crate::sideways::Part| (p.node, (p.size.block, p.size.inline));
+    crate::replaced::set_sideways(parts.iter().map(size).collect());
+    let done = lay_out(
+        arena,
+        root,
+        view,
+        natures,
+        false,
+        None,
+        (arena.document(), parts),
+    );
+    crate::replaced::set_sideways(std::collections::BTreeMap::new());
     drop(pass);
     done
+}
+
+/// Lay out what is in the elements whose text runs down the page.
+fn lay_out_sideways(
+    arena: &Arena,
+    root: &px_css::view::StyleRoot,
+    view: (Au, Option<Au>),
+) -> Vec<crate::sideways::Part> {
+    let found = px_css::view::with_dom(arena, root, |dom| {
+        let lines = |n| Some((n, crate::sideways::line_length(arena, dom, n, view)?));
+        Some(
+            crate::sideways::roots(arena, dom)
+                .into_iter()
+                .filter_map(lines)
+                .collect::<Vec<_>>(),
+        )
+    });
+    let part = |(node, (long, from_left, middle))| {
+        let window = (long, view.1);
+        let natures = Natures::default();
+        let (tree, _) = lay_out(
+            arena,
+            root,
+            window,
+            natures,
+            false,
+            None,
+            (node, Vec::new()),
+        )?;
+        let deep = tree
+            .root()
+            .and_then(|r| tree.get(r))
+            .map_or(Au(0), |f| f.size.block);
+        Some(crate::sideways::Part {
+            node,
+            tree,
+            size: LogicalSize::new(long, deep),
+            from_left,
+            middle,
+        })
+    };
+    found
+        .flatten()
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(part)
+        .collect()
 }
 
 fn lay_out(
@@ -703,6 +771,7 @@ fn lay_out(
     natures: Natures,
     keep: bool,
     before: Option<Before<'_>>,
+    (from, parts): (NodeId, Vec<crate::sideways::Part>),
 ) -> Option<(FragmentTree, Option<Memo>)> {
     let mut tree = FragmentTree::new();
 
@@ -746,7 +815,7 @@ fn lay_out(
         Step::Exit { fragment: icb },
         Step::Children {
             fragment: icb,
-            node: arena.document(),
+            node: from,
             // The initial containing block is the containing block of last resort
             // (§10.1): an absolutely positioned box with no positioned ancestor
             // resolves against it.
@@ -927,6 +996,8 @@ fn lay_out(
                     // A button is as wide as what it says, whatever its `display`
                     // (HTML section 15.5.3).
                     let button = is_button(arena, node);
+                    // So is what a group of fields is called (section 15.3.13).
+                    let legend = side.is_none() && !absolute && is_legend(arena, node);
                     let content_inline = if let Some(f) = &forced {
                         f.content_inline
                     } else if let Some(p) = &table_plan {
@@ -960,7 +1031,8 @@ fn lay_out(
                             _ if (side.is_some()
                                 || is_inline_grid(&style)
                                 || inline_block
-                                || button)
+                                || button
+                                || legend)
                                 && definite_inline_size(&style, Some(containing), Au(0))
                                     .is_none() =>
                             {
@@ -1127,7 +1199,9 @@ fn lay_out(
                         || flex.is_item(node)
                         || grid_item.is_some()
                         || across
-                        || columns.is_some();
+                        || columns.is_some()
+                        || legend
+                        || is_html(arena, node, "fieldset");
                     let columned = tables.in_columns.get(parent.index()).copied() == Some(true);
                     // What is in one of its own is never cut.
                     tables.in_columns[fragment.index()] = columns.is_some()
@@ -2075,6 +2149,30 @@ fn lay_out(
                             continue;
                         }
 
+                        // What a group of fields is called stands on the border of the
+                        // group, and the rest begins under it.
+                        if first_in_flow
+                            && cursor == Au(0)
+                            && let Some(e) = own_edges
+                            && let Some(kid_fragment) = tree.get_mut(kid)
+                            && kid_fragment.node.is_some_and(|n| is_legend(arena, n))
+                        {
+                            let line = e.border.block_start;
+                            let own = kid_fragment.size.block;
+                            let all = own + kid_margin.block_sum();
+                            kid_fragment.inline_offset =
+                                content_inline_start + kid_margin.inline_start;
+                            kid_fragment.block_offset = if all < line {
+                                (line - own) / 2
+                            } else {
+                                kid_margin.block_start
+                            };
+                            cursor = all - line.min(all);
+                            first_in_flow = false;
+                            kids.push(kid);
+                            continue;
+                        }
+
                         // Margin collapsing between siblings, per CSS 2.1 §8.3.1.
                         // Two adjoining vertical margins collapse into one whose
                         // size is the larger of the two -- or, when they have
@@ -2297,6 +2395,24 @@ fn lay_out(
     apply_relative(&mut tree, &tables);
     place_absolute(&mut tree, &tables, viewport_block_size);
     px_css::view::with_dom(arena, root, |dom| apply_translations(&mut tree, dom))?;
+    for part in parts {
+        let whole = tree
+            .in_layout_order()
+            .into_iter()
+            .map(|(_, f)| f)
+            .find(|f| tree.get(*f).is_some_and(|x| x.node == Some(part.node)));
+        if let Some(whole) = whole {
+            let edges = tables
+                .edges
+                .get(whole.index())
+                .copied()
+                .unwrap_or(Edges::ZERO);
+            let content = crate::scroll::Area::of(&tree, whole)
+                .inset(edges.border)
+                .inset(edges.padding);
+            part.put_into(&mut tree, whole, content);
+        }
+    }
     let scroll = px_css::view::with_dom(arena, root, |dom| {
         let inputs = crate::scroll::Inputs {
             dom,
@@ -2650,10 +2766,44 @@ fn make_offsets_absolute(tree: &mut FragmentTree) {
 
 /// Whether `node` is a `<button>` that is not laid out as a container of another kind.
 fn is_button(arena: &Arena, node: NodeId) -> bool {
+    is_html(arena, node, "button")
+}
+
+fn is_html(arena: &Arena, node: NodeId, name: &str) -> bool {
     arena
         .get(node)
         .and_then(px_dom::Node::element_name)
-        .is_some_and(|q| &*q.ns == "http://www.w3.org/1999/xhtml" && &*q.local == "button")
+        .is_some_and(|q| &*q.ns == "http://www.w3.org/1999/xhtml" && &*q.local == name)
+}
+
+/// Whether an element is a `<legend>` in a `<fieldset>`.
+fn is_legend(arena: &Arena, node: NodeId) -> bool {
+    is_html(arena, node, "legend")
+        && arena
+            .get(node)
+            .and_then(px_dom::Node::parent)
+            .is_some_and(|p| is_html(arena, p, "fieldset"))
+}
+
+/// What a group of fields is called, where it stands on the group's border: `line` is how
+/// thick that is there.
+#[must_use]
+pub fn legend_of(
+    arena: &Arena,
+    tree: &FragmentTree,
+    group: FragmentId,
+    line: Au,
+) -> Option<Fragment> {
+    let own = tree.get(group)?;
+    if !is_html(arena, own.node?, "fieldset") {
+        return None;
+    }
+    tree.children(group)
+        .iter()
+        .filter_map(|k| tree.get(*k))
+        .find(|k| k.node.is_some_and(|n| is_legend(arena, n)))
+        .filter(|k| k.block_offset < own.block_offset + line)
+        .copied()
 }
 
 /// Move what is directly in a box down by `by`.
@@ -3364,6 +3514,12 @@ pub(crate) fn partition_nodes(
         white_space,
     };
     let mut stack: Vec<Visit> = nodes.into_iter().rev().map(Visit::Node).collect();
+    // The text that a first letter is of, and how much of it that is.
+    let lettered = |n: NodeId| {
+        let upto = px_css::generated::letter_of(arena, n)?;
+        let id = arena.get(n)?.next_sibling()?;
+        Some((arena.get(id)?.text()?, id, upto))
+    };
 
     while let Some(visit) = stack.pop() {
         let id = match visit {
@@ -3441,6 +3597,9 @@ pub(crate) fn partition_nodes(
             if opened {
                 stack.push(Visit::Close);
             }
+            if let Some((text, whole, upto)) = lettered(id) {
+                builder.text(text, whole, (0, upto));
+            }
             // An `<img>` whose picture is not available shows its `alt` text.
             if let Some(alt) = crate::replaced::alt_text(id, current) {
                 builder.stands_for(&alt, id);
@@ -3452,8 +3611,15 @@ pub(crate) fn partition_nodes(
         }
 
         if let Some(text) = current.text() {
-            builder.text(text, id);
+            // Its first letter may be an element of its own, right before it.
+            let had = current
+                .prev_sibling()
+                .and_then(|l| px_css::generated::letter_of(arena, l));
+            builder.text(text, id, (had.unwrap_or(0), text.len()));
         }
+    }
+    if let Some((text, id, upto)) = lettered(node) {
+        builder.text(text, id, (0, upto));
     }
     builder.flush(&mut out, drop_blank);
     // An empty text that the reader can write has a line for the caret.
@@ -3549,11 +3715,19 @@ impl RunBuilder {
         }
     }
 
-    fn text(&mut self, raw: &str, whose: NodeId) {
+    /// These bytes of the text of a node.
+    fn text(&mut self, raw: &str, whose: NodeId, (start, end): (usize, usize)) {
         let (style, node, raise, deco) = self.current();
         let ws = style.breaking.white_space;
-        self.run.begin_node(whose, style);
-        self.run.push_text(raw, ws, style, Some(node), raise, deco);
+        let part = raw.get(start..end).unwrap_or_default();
+        let parts = style.parts(part);
+        for (i, (at, style)) in parts.iter().enumerate() {
+            let to = parts.get(i + 1).map_or(part.len(), |n| n.0);
+            self.run.begin_node(whose, *style, (start + at, start + to));
+            let piece = part.get(*at..to).unwrap_or_default();
+            self.run
+                .push_text(piece, ws, *style, Some(node), raise, deco);
+        }
     }
 
     /// The text that stands for a picture.

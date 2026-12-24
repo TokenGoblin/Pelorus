@@ -364,6 +364,26 @@ fn the_older_way_tells_of_every_step() {
 }
 
 #[test]
+fn a_feed_is_read_as_xml() {
+    let mut p = page();
+    let ask = "var x = new XMLHttpRequest; x.open('GET', '/feed'); x.onload = () => \
+        log(x.responseXML && x.responseXML.querySelector('price').textContent); x.send()";
+    for (text, says) in [
+        ("<item><price>9.90</price></item>", "9.90"),
+        ("<item>", "null"),
+    ] {
+        p.run(ask);
+        let id = p.one().id;
+        let feed = Answer {
+            headers: vec![("content-type".into(), "application/rss+xml".into())],
+            ..answer(text)
+        };
+        p.host.answered(id, Some(feed));
+        assert_eq!(p.says(), says);
+    }
+}
+
+#[test]
 fn the_older_way_fails_stops_and_runs_out_of_time() {
     let mut p = page();
     let setup = "var x = new XMLHttpRequest; x.timeout = 50;

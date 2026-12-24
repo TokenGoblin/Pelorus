@@ -11,8 +11,8 @@ use px_dom::form::{Flaw, Sent};
 use px_dom::{Arena, NodeId};
 use px_script::canvas::{Bits, Drawing, Easel, Ink, Measured, Outline, Step, What, Words};
 use px_script::{
-    Boxed, Edit, Held, Holds, Host, HostOptions, Outcome, Outside, Pace, PageOptions, SheetOf,
-    SheetText, Sight, Stride, Wants,
+    Boxed, Edit, Held, Holds, Host, HostOptions, Outcome, Outside, Pace, PageOptions, Pseudo,
+    SheetOf, SheetText, Sight, Stride, Wants,
 };
 
 pub struct Around {
@@ -239,7 +239,7 @@ impl Outside for Around {
     fn properties(&mut self) -> Vec<String> {
         vec!["color".to_owned(), "background-color".to_owned()]
     }
-    fn computed(&mut self, _: NodeId, property: &str) -> String {
+    fn computed(&mut self, _: NodeId, _: Option<Pseudo>, property: &str) -> String {
         if property == "display" { "block" } else { "" }.to_owned()
     }
     fn boxed(&mut self, _: NodeId) -> Option<Boxed> {

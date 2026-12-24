@@ -28,6 +28,8 @@ pub(crate) struct How {
     pub tab: u8,
     /// The character before it in the paragraph.
     pub before: Option<char>,
+    /// Which bytes of the text it is.
+    pub part: (usize, usize),
 }
 
 /// One character that is laid out: where it is in the paragraph, counted from the
@@ -50,6 +52,8 @@ impl How {
     /// The characters that `raw` was laid out as. It says the same as
     /// [`crate::inline::InlineRunData::push_text`], which a test holds it to.
     pub fn places(&self, raw: &str) -> Vec<(char, Place)> {
+        let (start, end) = self.part;
+        let raw = raw.get(start..end.min(raw.len())).unwrap_or_default();
         let mut out: Vec<(char, usize, usize)> = Vec::with_capacity(raw.len());
         let cased = self.cased(raw);
         match self.white_space {
@@ -122,6 +126,7 @@ impl How {
         let mut at = 0;
         out.into_iter()
             .map(|(c, from, to)| {
+                let (from, to) = (from + start, to + start);
                 let place = Place { at, from, to };
                 at += c.len_utf8();
                 (c, place)
@@ -201,6 +206,7 @@ mod tests {
                                 transform,
                                 tab,
                                 before: before.chars().next_back(),
+                                part: (0, usize::MAX),
                             };
                             let places = how.places(raw);
                             let text: String = places.iter().map(|p| p.0).collect();

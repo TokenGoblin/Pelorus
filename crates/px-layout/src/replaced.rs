@@ -58,6 +58,7 @@ const MAX_PX: i64 = 1_000_000;
 thread_local! {
     static TABLE: RefCell<Option<BTreeMap<NodeId, (u32, u32)>>> = const { RefCell::new(None) };
     static RATIO_ONLY: RefCell<BTreeSet<NodeId>> = const { RefCell::new(BTreeSet::new()) };
+    static SIDEWAYS: RefCell<BTreeMap<NodeId, (Au, Au)>> = const { RefCell::new(BTreeMap::new()) };
     static FRAMES: RefCell<BTreeSet<NodeId>> = const { RefCell::new(BTreeSet::new()) };
 }
 
@@ -197,10 +198,23 @@ pub(crate) fn intrinsic(node: NodeId) -> Option<(u32, u32)> {
     TABLE.with(|t| t.borrow().as_ref().and_then(|m| m.get(&node).copied()))
 }
 
+/// Say which elements hold something that was laid out by itself, and how large that is
+/// (see [`crate::sideways`]).
+pub(crate) fn set_sideways(all: BTreeMap<NodeId, (Au, Au)>) {
+    SIDEWAYS.with(|t| *t.borrow_mut() = all);
+}
+
+fn sideways(node: NodeId) -> Option<(Au, Au)> {
+    SIDEWAYS.with(|t| t.borrow().get(&node).copied())
+}
+
 /// Whether what is in `node` is not the page's content: it has a picture, or it is a
 /// form control.
 pub(crate) fn is_replaced(node: NodeId) -> bool {
-    has_picture(node) || is_frame(node) || crate::control::is_control(node)
+    has_picture(node)
+        || is_frame(node)
+        || sideways(node).is_some()
+        || crate::control::is_control(node)
 }
 
 fn is_frame(node: NodeId) -> bool {
@@ -292,6 +306,7 @@ pub(crate) fn used_size(i: &Inputs<'_>) -> Option<(Au, Au)> {
     let (iw, ih) = match intrinsic(i.node_id) {
         Some((w, h)) => (i64::from(w), i64::from(h)),
         None if frame => (i64::from(FRAME.0), i64::from(FRAME.1)),
+        None if sideways(i.node_id).is_some() => (0, 0),
         None => return None,
     };
     let border_box = i.style.clone_box_sizing() == BoxSizing::BorderBox;
@@ -328,6 +343,9 @@ pub(crate) fn used_size(i: &Inputs<'_>) -> Option<(Au, Au)> {
         let zoom = px_css::controls::Zoom::of(i.style);
         w = w.or((h.is_none() || stated.is_none()).then(|| zoom.px(FRAME.0)));
         h = h.or(stated.is_none().then(|| zoom.px(FRAME.1)));
+    }
+    if let Some(own) = sideways(i.node_id) {
+        (w, h) = (w.or(Some(own.0)), h.or(Some(own.1)));
     }
     let (rw, rh) = stated.map_or((iw, ih), |(ratio, _)| ratio);
     // Which box has that shape (CSS Sizing 4, section 4.1).

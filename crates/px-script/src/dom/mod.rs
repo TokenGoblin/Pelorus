@@ -371,6 +371,13 @@ fn refused(e: TreeError) -> rt::HostError {
     }
 }
 
+/// What an element has before and after its contents.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pseudo {
+    Before,
+    After,
+}
+
 /// Where a box is and what is around it, in CSS pixels.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Boxed {
@@ -509,8 +516,8 @@ pub trait Outside: Easel {
     fn adopt(&mut self, root: NodeId, sheets: Vec<u32>);
     /// The names of all properties.
     fn properties(&mut self) -> Vec<String>;
-    /// The computed value of a property.
-    fn computed(&mut self, node: NodeId, property: &str) -> String;
+    /// The computed value of a property, of an element or of its `::before` or `::after`.
+    fn computed(&mut self, node: NodeId, part: Option<Pseudo>, property: &str) -> String;
     /// Where an element's box is, if it has one.
     fn boxed(&mut self, node: NodeId) -> Option<Boxed>;
     /// The elements that cut off what of it is past their padding box, from the inside out.

@@ -463,10 +463,15 @@ impl host::WindowHost for Page {
         &mut self,
         _: H<Window>,
         element: H<host::Element>,
-        _: Option<Option<String>>,
+        pseudo: Option<Option<String>>,
     ) -> R<H<host::CSSStyleDeclaration>> {
         let id = self.node(element)?;
-        Ok(self.computed_style(id))
+        let part = match pseudo.flatten().unwrap_or_default().trim_start_matches(':') {
+            "before" => Some(super::Pseudo::Before),
+            "after" => Some(super::Pseudo::After),
+            _ => None,
+        };
+        Ok(self.computed_style(id, part))
     }
 
     fn session_storage(&mut self, _: H<Window>) -> R<H<host::Storage>> {

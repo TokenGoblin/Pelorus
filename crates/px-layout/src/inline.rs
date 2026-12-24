@@ -200,6 +200,7 @@ impl InlineRunData {
         match self.ranges.last_mut() {
             Some(last)
                 if last.node == node
+                    && last.style.size == style.size
                     && last.end == start
                     && last.raise == raise
                     && last.deco == deco =>
@@ -218,12 +219,13 @@ impl InlineRunData {
     }
 
     /// What comes next is of this text node, whose text will be put in `style`.
-    pub fn begin_node(&mut self, node: NodeId, style: TextStyle) {
+    pub fn begin_node(&mut self, node: NodeId, style: TextStyle, part: (usize, usize)) {
         let how = How {
             white_space: style.breaking.white_space,
             transform: style.transform,
             tab: style.tab,
             before: self.text.chars().next_back(),
+            part,
         };
         self.whence.push(Whence {
             at: self.text.len(),

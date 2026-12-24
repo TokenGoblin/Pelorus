@@ -65,7 +65,7 @@ pub struct Area {
 }
 
 impl Area {
-    fn of(tree: &FragmentTree, f: FragmentId) -> Self {
+    pub(crate) fn of(tree: &FragmentTree, f: FragmentId) -> Self {
         tree.get(f).map_or_else(Self::default, |f| Self {
             left: f.inline_offset,
             top: f.block_offset,
@@ -74,7 +74,7 @@ impl Area {
         })
     }
 
-    fn inset(self, e: LogicalEdges) -> Self {
+    pub(crate) fn inset(self, e: LogicalEdges) -> Self {
         Self {
             left: self.left + e.inline_start,
             top: self.top + e.block_start,
@@ -671,11 +671,22 @@ impl Facts {
         root: FragmentId,
     ) {
         for f in order.iter().rev() {
-            let (Some(fact), Some(fragment)) = (self.of.get(f.index()).copied(), tree.get(*f))
+            let (Some(mut fact), Some(fragment)) = (self.of.get(f.index()).copied(), tree.get(*f))
             else {
                 continue;
             };
-            let own = Area::of(tree, *f);
+            let mut own = Area::of(tree, *f);
+            if let Some(s) = tree.sideways(*f) {
+                fact.inside = None;
+                let [left, top, right, bottom] =
+                    s.turn.around([own.left, own.top, own.right, own.bottom]);
+                own = Area {
+                    left,
+                    top,
+                    right,
+                    bottom,
+                };
+            }
             let mut reach = (own.right, own.bottom);
             let mut flow = reach;
             let mut empty = fragment.size == LogicalSize::ZERO;

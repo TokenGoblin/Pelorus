@@ -1451,7 +1451,7 @@ impl host::AnimationHost for Page {
         }
         let mut style = self.attribute_of(node, "style").unwrap_or_default();
         for name in names {
-            let value = self.outside.computed(node, &name);
+            let value = self.outside.computed(node, None, &name);
             if let Some(now) = self.outside.style_with(&style, &name, &value, false) {
                 style = now;
             }

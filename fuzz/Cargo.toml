@@ -210,6 +210,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "xml_read"
+path = "fuzz_targets/xml_read.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "xpath_eval"
 path = "fuzz_targets/xpath_eval.rs"
 test = false

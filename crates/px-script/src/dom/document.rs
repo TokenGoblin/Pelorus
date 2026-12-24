@@ -148,10 +148,15 @@ impl Page {
     /// A whole document of its own, of text.
     pub fn read_document(&mut self, html: &str) -> R<NodeId> {
         let read = px_dom::parse_with(html, px_dom::ParseOptions { scripting: false });
-        let to = self.new_document(true)?;
-        for c in read.arena.children(read.document()).unwrap_or_default() {
+        self.take_document(&read.arena, true)
+    }
+
+    /// Make a document that was read one of the page's.
+    pub fn take_document(&mut self, read: &px_dom::Arena, html: bool) -> R<NodeId> {
+        let to = self.new_document(html)?;
+        for c in read.children(read.document()).unwrap_or_default() {
             let mut arena = self.arena.borrow_mut();
-            let c = arena.take_from(&read.arena, c).map_err(refused)?;
+            let c = arena.take_from(read, c).map_err(refused)?;
             arena.append_child(to, c).map_err(refused)?;
         }
         Ok(to)
@@ -909,17 +914,22 @@ impl host::DOMParserHost for Page {
         text: String,
         kind: host::DOMParserSupportedType,
     ) -> R<H<Document>> {
-        if kind != host::DOMParserSupportedType::TextHtml {
-            // There is no reader for XML. The standard has a document that says that the
-            // text could not be read, and a script knows it by this element.
-            let id = self.new_document(false)?;
-            let ns = "http://www.mozilla.org/newlayout/xml/parsererror.xml";
-            let e = self.new_element(px_dom::name_of(ns, None, "parsererror"))?;
-            self.set_text_of(e, "XML is not read yet")?;
-            self.insert(id, e, None)?;
-            return Ok(on(id));
+        if kind == host::DOMParserSupportedType::TextHtml {
+            return Ok(on(self.read_document(&text)?));
         }
-        Ok(on(self.read_document(&text)?))
+        match px_dom::xml::read_xml(&text) {
+            Ok(read) => Ok(on(self.take_document(&read, false)?)),
+            Err(e) => {
+                // The document says that the text could not be read, and a script knows it by
+                // this element.
+                let id = self.new_document(false)?;
+                let ns = "http://www.mozilla.org/newlayout/xml/parsererror.xml";
+                let said = self.new_element(px_dom::name_of(ns, None, "parsererror"))?;
+                self.set_text_of(said, &format!("This is no XML: {e}"))?;
+                self.insert(id, said, None)?;
+                Ok(on(id))
+            }
+        }
     }
 }
 
@@ -931,25 +941,7 @@ impl host::XMLSerializerHost for Page {
 
     fn serialize_to_string(&mut self, _: H<host::XMLSerializer>, root: H<host::Node>) -> R<String> {
         let id = self.node(root)?;
-        let arena = self.arena.borrow();
-        let whole = !arena.get(id).is_some_and(Node::is_element);
-        let mut text = if whole && arena.get(id).is_some_and(|n| n.characters().is_none()) {
-            px_dom::html_of(&arena, id)
-        } else {
-            px_dom::outer_html_of(&arena, id)
-        };
-        // What it is in has to be said, as it is in no document.
-        let name = arena.get(id).and_then(Node::element_name);
-        if let Some(name) = name.filter(|n| !n.ns.is_empty())
-            && arena.attribute(id, "xmlns").is_none()
-            && name.prefix.is_none()
-        {
-            let at = 1 + name.local.len();
-            if text.is_char_boundary(at) {
-                text.insert_str(at, &format!(" xmlns=\"{}\"", name.ns));
-            }
-        }
-        Ok(text)
+        Ok(px_dom::xml::xml_of(&self.arena.borrow(), id))
     }
 }
 

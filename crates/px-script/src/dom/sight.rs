@@ -254,7 +254,7 @@ impl Page {
 
     fn cuts_off(&mut self, node: NodeId) -> bool {
         let mut is = |name| {
-            let value = self.outside.computed(node, name);
+            let value = self.outside.computed(node, None, name);
             !matches!(value.as_str(), "" | "visible")
         };
         is("overflow-x") || is("overflow-y")
@@ -391,12 +391,12 @@ impl Page {
         let Some(b) = self.boxed(node) else {
             return nothing;
         };
-        if self.outside.computed(node, "display") == "inline" && !self.is_replaced(node) {
+        if self.outside.computed(node, None, "display") == "inline" && !self.is_replaced(node) {
             return nothing;
         }
         let mut padding = |side: &str| {
             let name = format!("padding-{side}");
-            let value = self.outside.computed(node, &name);
+            let value = self.outside.computed(node, None, &name);
             let number = value.strip_suffix("px").and_then(|n| n.parse::<f64>().ok());
             number.unwrap_or(0.0)
         };

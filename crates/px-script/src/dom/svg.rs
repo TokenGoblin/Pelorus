@@ -285,7 +285,7 @@ impl Page {
 
     /// Words, by the font that they are in.
     fn words_box(&mut self, id: NodeId) -> [f64; 4] {
-        let font = self.outside.computed(id, "font");
+        let font = self.outside.computed(id, None, "font");
         let words = Words {
             text: self
                 .text_of(id)
@@ -371,7 +371,7 @@ impl Page {
             return [0.; 4];
         };
         let mut pad = |side: &str| {
-            let given = self.outside.computed(id, side);
+            let given = self.outside.computed(id, None, side);
             numbers(&given).first().copied().unwrap_or(0.)
         };
         let [left, top] = ["padding-left", "padding-top"].map(&mut pad);

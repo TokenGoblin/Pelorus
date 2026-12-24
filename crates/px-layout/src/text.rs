@@ -451,11 +451,37 @@ pub struct TextStyle {
     pub word_spacing: Au,
     /// `text-transform`'s case mapping, applied when the run's text is built.
     pub transform: Transform,
+    /// `font-variant-caps: small-caps`: small letters are capitals of a smaller size,
+    /// whatever the font has of its own.
+    pub small_caps: bool,
     /// Bold and italic, for the characters another font has to be found for.
     pub heavy: bool,
     /// `text-wrap: balance`: its lines are about as long as each other.
     pub balance: bool,
     pub slanted: bool,
+}
+
+impl TextStyle {
+    /// The parts of a text, by the byte each begins at, and how each is written: small
+    /// capitals are not of the size that the rest is.
+    pub(crate) fn parts(self, raw: &str) -> Vec<(usize, TextStyle)> {
+        if !self.small_caps || self.transform == Transform::Uppercase {
+            return vec![(0, self)];
+        }
+        let small = Self {
+            size: self.size * 4 / 5,
+            transform: Transform::Uppercase,
+            ..self
+        };
+        let mut out: Vec<(usize, TextStyle)> = Vec::new();
+        for (i, c) in raw.char_indices() {
+            let style = if c.is_lowercase() { small } else { self };
+            if out.last().is_none_or(|(_, s)| *s != style) {
+                out.push((i, style));
+            }
+        }
+        out
+    }
 }
 
 /// The case mapping of `text-transform` (`full-width` and `full-size-kana` are
@@ -606,6 +632,7 @@ impl TextStyle {
             letter_spacing: Au(0),
             word_spacing: Au(0),
             transform: Transform::None,
+            small_caps: false,
             heavy: false,
             balance: false,
             slanted: false,
@@ -647,6 +674,8 @@ impl TextStyle {
             letter_spacing,
             word_spacing: style.clone_word_spacing().to_used_value(size),
             transform: transform_of(style),
+            small_caps: style.clone_font_variant_caps()
+                == style::computed_values::font_variant_caps::T::SmallCaps,
             balance: px_css::lacking::balances(style),
             heavy: style.clone_font_weight().value() >= 600.0,
             slanted: style.clone_font_style() != style::values::computed::FontStyle::NORMAL,

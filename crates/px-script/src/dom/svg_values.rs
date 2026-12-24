@@ -206,7 +206,7 @@ impl Page {
     /// How many pixels one of a unit is.
     fn pixels_of(&mut self, unit: u16, at: Spot) -> f64 {
         let em = |page: &mut Self| {
-            let size = at.map(|(id, _)| page.outside.computed(id, "font-size"));
+            let size = at.map(|(id, _)| page.outside.computed(id, None, "font-size"));
             let size = numbers(&size.unwrap_or_default());
             size.first().copied().unwrap_or(16.)
         };

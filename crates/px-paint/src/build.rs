@@ -98,6 +98,7 @@ use px_css::paint::{
 };
 use px_css::view::StyleRoot;
 use px_dom::{Arena, NodeId};
+use px_layout::block::legend_of;
 use px_layout::fragment::{FragmentId, FragmentKind, FragmentTree};
 use px_layout::geom::{Au, px};
 use px_layout::scroll::SpaceId;
@@ -218,6 +219,9 @@ fn clips(tree: &FragmentTree, f: FragmentId, outer: &[FragmentId]) -> Vec<Fragme
 
 /// How the box `f` is turned, if it is.
 fn turn_of(tree: &FragmentTree, facts: &Facts, f: FragmentId) -> Option<Turn> {
+    if let Some(s) = tree.sideways(f) {
+        return Some(s.turn);
+    }
     let t = facts.style.get(f.index())?.as_ref()?.turned?;
     let fragment = tree.get(f)?;
     if !matches!(
@@ -334,6 +338,15 @@ fn build_units(tree: &FragmentTree, facts: &Facts, root: FragmentId, top: &[Node
                         stack.push((*kid, carried, true));
                     }
                 }
+                continue;
+            } else if tree.sideways(id).is_some() {
+                let u = units.len();
+                units.push(Unit {
+                    root_box: Some(id),
+                    ..Unit::default()
+                });
+                units[carried].atomics.push(u);
+                contexts.push((u, id));
                 continue;
             } else if let Some(place) = fragment.node.and_then(|n| {
                 let block = fragment.kind == FragmentKind::Block;
@@ -484,10 +497,12 @@ fn emit(
                     .and_then(|r| Some((r, turn_of(tree, facts, r)?)))
                 {
                     let space = tree.scroll().space_of(root);
-                    let node = tree.get(root).and_then(|f| f.node);
+                    let within = tree.sideways(root).map(|s| s.of);
+                    let node = within.or_else(|| tree.get(root).and_then(|f| f.node));
+                    let within = within.is_some();
                     if turn.determinant() == 0 {
                         // It is known where it is not to be seen.
-                        scene.turn(turn, space, node);
+                        scene.turn(turn, space, node, within);
                         scene.turn_back();
                         continue;
                     }
@@ -496,7 +511,7 @@ fn emit(
                     set_clips(scene, tree, facts, &mut outer, &clips(tree, root, &before));
                     scene.list.push(Item::PushTurn { turn });
                     scene.mark(space);
-                    scene.turn(turn, space, node);
+                    scene.turn(turn, space, node, within);
                     jobs.push(Job::EndTurn(before));
                 }
                 let mut alpha = unit.opacity;
@@ -598,7 +613,7 @@ fn emit_ops(
             scene.line(id);
         }
         let list = &mut scene.list;
-        let rect = frag_rect(fragment);
+        let mut rect = frag_rect(fragment);
         match *op {
             Op::Text(_) => emit_line(list, tree, facts, id, styles, Ink::Own),
             Op::Backdrop(_) => {}
@@ -633,6 +648,15 @@ fn emit_ops(
                     {
                         style = with_alpha(style, styles.inline_alpha(n));
                     }
+                    // The box of a group of fields begins half way up what it is called.
+                    let line = border_widths(&style)[0];
+                    let legend = legend_of(styles.dom.arena(), tree, id, line).map(|f| {
+                        let r = frag_rect(&f);
+                        let by = (r.y + r.height / 2 - line / 2 - rect.y).clamp(Au(0), rect.height);
+                        rect.y += by;
+                        rect.height -= by;
+                        r
+                    });
                     let shadows = match fragment.node {
                         Some(n) if style.has_shadows => px_css::paint::box_shadows(styles.dom, n),
                         _ => Vec::new(),
@@ -696,7 +720,11 @@ fn emit_ops(
                             b.style = LineStyle::None;
                         }
                     }
+                    let at = list.items.len();
                     paint_box(list, rect, &style, skip_bg, (left, right), &layers);
+                    if let Some(legend) = legend {
+                        break_border(list, at, rect, legend);
+                    }
                     list.items.extend(around.unwrap_or_default());
                     list.items.extend(content);
                     if style.resizes && fragment.kind == FragmentKind::Block {
@@ -1207,6 +1235,44 @@ fn canvas_background(
         .children(root)
         .and_then(|k| k.into_iter().find(|k| name_is(*k, "body")))
         .filter(|b| has(*b))
+}
+
+/// Leave out of the border just drawn, from item `at` on, what is behind a legend.
+fn break_border(list: &mut DisplayList, at: usize, rect: Rect, legend: Rect) {
+    let is_border = |i: &Item| matches!(i, Item::Border { .. } | Item::RoundedBorder { .. });
+    if legend.width <= Au(0)
+        || !list
+            .items
+            .get(at..)
+            .is_some_and(|l| l.last().is_some_and(is_border))
+    {
+        return;
+    }
+    let Some(border) = list.items.pop() else {
+        return;
+    };
+    let (left, right) = (rect.x, rect.x + rect.width);
+    let (top, bottom) = (rect.y, rect.y + rect.height);
+    let from = legend.x.clamp(left, right);
+    let to = (legend.x + legend.width).clamp(from, right);
+    let under = (legend.y + legend.height).clamp(top, bottom);
+    for (x, y, x2, y2) in [
+        (left, top, from, bottom),
+        (from, under, to, bottom),
+        (to, top, right, bottom),
+    ] {
+        if x < x2 && y < y2 {
+            let rect = Rect {
+                x,
+                y,
+                width: x2 - x,
+                height: y2 - y,
+            };
+            list.push(Item::PushClip { rect });
+            list.push(border);
+            list.push(Item::PopClip);
+        }
+    }
 }
 
 fn paint_box(

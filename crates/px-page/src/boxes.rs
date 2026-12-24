@@ -189,6 +189,10 @@ impl Kept {
         while let Some(id) = left.pop() {
             for c in self.tree.children(id) {
                 let Some(f) = self.tree.get(*c) else { continue };
+                // What is in it is as large as the box that it is in.
+                if self.tree.sideways(*c).is_some() {
+                    continue;
+                }
                 to.0 = to.0.max(f.inline_offset + f.size.inline);
                 to.1 = to.1.max(f.block_offset + f.size.block);
                 if self.tree.scroll().inside(*c) == self.tree.scroll().inside(id) {
@@ -271,7 +275,7 @@ impl Kept {
         };
         let around = || std::iter::once(node).chain(self.arena.ancestors(node));
         let turned = |n: NodeId| px_css::paint::is_turned(&self.root, n);
-        let placed = if around().any(turned) {
+        let placed = if self.tree.has_sideways() || around().any(turned) {
             scene().turned_around(around(), border, &offsets)
         } else {
             border
