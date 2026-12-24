@@ -539,9 +539,11 @@ impl CodeBlock {
             Instruction::DefineOwnPropertyByName {
                 object,
                 value,
-                name_index,
+                ic_index,
+            } => {
+                format!("object:{object}, value:{value}, ic_index:{ic_index}")
             }
-            | Instruction::SetPropertyGetterByName {
+            Instruction::SetPropertyGetterByName {
                 object,
                 value,
                 name_index,

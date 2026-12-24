@@ -16,7 +16,7 @@ impl ByteCompiler<'_> {
                 PropertyDefinition::IdentifierReference(ident) => {
                     let value = self.register_allocator.alloc();
                     self.access_get(Access::Variable { name: *ident }, &value);
-                    let index = self.get_or_insert_name(ident.sym());
+                    let index = self.cache_of_name(ident.sym());
                     self.bytecode.emit_define_own_property_by_name(
                         dst.variable(),
                         value.variable(),
@@ -32,7 +32,7 @@ impl ByteCompiler<'_> {
                             self.bytecode
                                 .emit_set_prototype(dst.variable(), value.variable());
                         } else {
-                            let index = self.get_or_insert_name(name.sym());
+                            let index = self.cache_of_name(name.sym());
                             self.bytecode.emit_define_own_property_by_name(
                                 dst.variable(),
                                 value.variable(),
@@ -88,6 +88,7 @@ impl ByteCompiler<'_> {
                                     index.into(),
                                 ),
                                 MethodKind::Ordinary => {
+                                    let index = self.cache_of_name(name.sym());
                                     self.bytecode.emit_define_own_property_by_name(
                                         dst.variable(),
                                         method.variable(),

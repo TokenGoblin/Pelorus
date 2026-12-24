@@ -565,6 +565,15 @@ impl NanBoxedValue {
         bits::is_object(self.value())
     }
 
+    /// Whether both are the very same: the same number, or the same place in memory.
+    ///
+    /// Two that are not may still be equal: strings, symbols, big integers and numbers.
+    #[must_use]
+    #[inline(always)]
+    pub(crate) fn is_same(&self, other: &Self) -> bool {
+        self.value() == other.value()
+    }
+
     /// Returns true if a value is a boxed Symbol.
     #[must_use]
     #[inline(always)]

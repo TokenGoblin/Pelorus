@@ -158,6 +158,16 @@ impl SetPropertyByName {
         (value, object, index): (RegisterOperand, RegisterOperand, IndexOperand),
         context: &mut Context,
     ) -> JsResult<()> {
+        if let Some(object) = context.vm.get_register(object.into()).as_object() {
+            let ic = &context.vm.frame().code_block().ic[usize::from(index)];
+            let given = context.vm.get_register(value.into()).clone();
+            // The length of an array takes elements away.
+            if object.vtable().plain_names
+                && !object.is_array()
+                && ic.write(&object, given).is_ok() {
+                return Ok(());
+            }
+        }
         let object = context.vm.get_register(object.into()).clone();
         set_by_name(value, &object, &object, index, context)
     }

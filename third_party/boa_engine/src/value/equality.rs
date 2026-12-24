@@ -1,4 +1,4 @@
-use super::{JsBigInt, JsObject, JsResult, JsValue, PreferredType};
+use super::{JsBigInt, JsObject, JsResult, JsValue, PreferredType, Type};
 #[cfg(feature = "annex-b")]
 use crate::builtins::is_html_dda::IsHTMLDDA;
 use crate::{Context, JsVariant, builtins::Number};
@@ -36,6 +36,16 @@ impl JsValue {
         // 1. If Type(x) is different from Type(y), return false.
         if self.get_type() != other.get_type() {
             return false;
+        }
+
+        // OPTIMIZATION: most are told apart without a look at what they stand for.
+        let (x, y) = (&self.0, &other.0);
+        match self.get_type() {
+            Type::Undefined | Type::Null => return true,
+            Type::Boolean | Type::Object => return x.is_same(y),
+            Type::String | Type::Symbol if x.is_same(y) => return true,
+            Type::Number if x.is_integer32() && y.is_integer32() => return x.is_same(y),
+            _ => {}
         }
 
         match (self.variant(), other.variant()) {

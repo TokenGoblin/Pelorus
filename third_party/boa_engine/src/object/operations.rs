@@ -79,9 +79,14 @@ impl JsObject {
     {
         // 1. Assert: Type(O) is Object.
         // 2. Assert: IsPropertyKey(P) is true.
+        let key = key.into();
+        // OPTIMIZATION: an element of an array is just read.
+        if let Some(element) = self.element_of_array(&key) {
+            return Ok(element);
+        }
         // 3. Return ? O.[[Get]](P, O).
         self.__get__(
-            &key.into(),
+            &key,
             self.clone().into(),
             &mut InternalMethodPropertyContext::new(context),
         )
@@ -137,6 +142,11 @@ impl JsObject {
     {
         // 1. Assert: Type(O) is Object.
         // 2. Assert: IsPropertyKey(P) is true.
+        let (key, value) = (key.into(), value.into());
+        // OPTIMIZATION: the next element of an array just goes behind the last.
+        if self.define_element_of_array(&key, &value, context) {
+            return Ok(true);
+        }
         // 3. Let newDesc be the PropertyDescriptor { [[Value]]: V, [[Writable]]: true, [[Enumerable]]: true, [[Configurable]]: true }.
         let new_desc = PropertyDescriptor::builder()
             .value(value)
@@ -145,7 +155,7 @@ impl JsObject {
             .configurable(true);
         // 4. Return ? O.[[DefineOwnProperty]](P, newDesc).
         self.__define_own_property__(
-            &key.into(),
+            &key,
             new_desc.into(),
             &mut InternalMethodPropertyContext::new(context),
         )
@@ -378,8 +388,13 @@ impl JsObject {
     where
         K: Into<PropertyKey>,
     {
+        let key = key.into();
+        // OPTIMIZATION: an element of an array is just read.
+        if let Some(element) = self.element_of_array(&key) {
+            return Ok(Some(element));
+        }
         self.__try_get__(
-            &key.into(),
+            &key,
             self.clone().into(),
             &mut InternalMethodPropertyContext::new(context),
         )

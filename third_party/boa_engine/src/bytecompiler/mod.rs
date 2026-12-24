@@ -1053,6 +1053,17 @@ impl<'ctx> ByteCompiler<'ctx> {
         }
     }
 
+    /// The place that remembers what defining the property with this name comes to.
+    pub(crate) fn cache_of_name(&mut self, name: Sym) -> u32 {
+        let index = self.ic.len() as u32;
+        let name_index = self.get_or_insert_name(name);
+        let Constant::String(ref name) = self.constants[name_index as usize].clone() else {
+            unreachable!("there should be a string at index")
+        };
+        self.ic.push(InlineCache::new(name.clone()));
+        index
+    }
+
     fn emit_set_property_by_name(
         &mut self,
         value: &Register,

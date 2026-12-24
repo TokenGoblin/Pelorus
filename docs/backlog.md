@@ -2117,3 +2117,13 @@ ones that sites miss most first:
 - `webkitdirectory`: a whole folder. The field takes files as any other.
 - Small pictures of the photos in the list, and sorting it by date.
 - `capture`: no camera is asked, the reader picks a file.
+
+## `using` gives nothing back
+
+- **Found in:** the script engine (`third_party/boa_engine`), while running test262
+- **Belongs to:** phase 15 (what scripts need)
+- **What:** `using x = …` and `await using x = …` name a value the way `let` does, but
+  `Symbol.dispose` is never called when the block is left. In a function they ended the
+  engine with a panic, which is repaired.
+- **Why deferred:** no page seen so far ships it without taking it apart first, and it would
+  be a feature in the copies of Boa, which ADR 070 leaves to Boa's makers.

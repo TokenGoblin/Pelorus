@@ -337,3 +337,103 @@ fn a_variable_that_is_used_in_place_is_the_one_from_then() {
         "1,f,1,1,5,true,1,true",
     );
 }
+
+/// Going through an array is as if its iterator had been asked for every element.
+#[test]
+fn an_array_is_gone_through_as_it_is_then() {
+    check(
+        "(function(){let r=[],a=[1,2,3];for(let x of a){r.push(x);if(x==1)a.push(4);if(x==2)a.length=3}let [b,,c=7,d=8]=[1,2];r.push(b,c,d);let h=[,1];h[3]=2;for(let x of h)r.push(x);Array.prototype[0]='p';for(let x of [,5])r.push(x);delete Array.prototype[0];return r.join()})()",
+        "1,2,3,1,7,8,,1,,2,p,5",
+    );
+}
+
+/// When a program changed how arrays are gone through, that is how it is done.
+#[test]
+fn how_an_array_is_gone_through_can_be_changed() {
+    check(
+        "(function(){let r=[],a=[1,2,3];a[Symbol.iterator]=function*(){yield 9};r.push([...a],(([x])=>x)(a));let p=Array.prototype,v=p[Symbol.iterator];p[Symbol.iterator]=function*(){yield 'z'};let [q]=[1];p[Symbol.iterator]=v;r.push(q);let I=Object.getPrototypeOf([][Symbol.iterator]()),n=I.next;I.next=function(){let o=n.call(this);if(!o.done)o.value+='!';return o};let [s]=['s'];for(let t of ['t'])r.push(t);I.next=n;r.push(s);I.return=function(){r.push('left',typeof this.next);return {}};let [u]=[1,2];for(let w of [1,2])break;let [y,z]=[1];delete I.return;return r.join()})()",
+        "9,9,z,t!,s!,left,function,left,function",
+    );
+}
+
+/// `for`-`in` sees what becomes of the object meanwhile, and what is hidden stays so.
+#[test]
+fn names_are_those_that_are_there_when_it_is_their_turn() {
+    check(
+        "(function(){let r=[],o={a:1,b:2,c:3};for(let k in o){r.push(k);delete o.b;o.d=1}let p=Object.create({x:1,a:0,y:2},{h:{value:1},y:{value:1,enumerable:false}});p.a=5;for(let k in p)r.push(k);for(let k in 'ab')r.push(k);for(let k in [7,8])r.push(k);function* g(){for(let k in {i:1,j:2})yield k}r.push(...g());for(let k in {m:1,n:2})for(let l in {o:1}){r.push(k+l);break}try{for(let k in {t:1})throw k}catch(e){r.push(e)}return r.join()})()",
+        "a,c,a,x,0,1,0,1,i,j,mo,no,t",
+    );
+}
+
+/// Objects written the same way share how they were made and nothing else.
+#[test]
+fn an_object_that_is_written_is_a_new_one() {
+    check(
+        "(function(){let r=[],m=v=>({x:v,y:v+1,'0':2,x2:3}),a=m(1),b=m(2);Object.freeze(a);b.z=1;let c=m(3);r.push(Object.keys(a),Object.keys(b),Object.keys(c),c.x);let s=()=>({x:1,x:2,get g(){return 5},g2(){return super.toString===Object.prototype.toString}}),d=s();s();r.push(d.x,d.g,s().g2(),JSON.stringify(Object.getOwnPropertyDescriptor(s(),'x')));class K{static f=1;static name='n'}r.push(K.f,K.name);Object.defineProperty(Object.prototype,'w',{set(){r.push('no')},configurable:true});let t=()=>({w:4});t();r.push(t().w);delete Object.prototype.w;return r.join('|')})()",
+        r#"0,x,y,x2|0,x,y,x2,z|0,x,y,x2|3|2|5|true|{"value":2,"writable":true,"enumerable":true,"configurable":true}|1|n|4"#,
+    );
+}
+
+/// What `exec` returns is made when somebody sees it.
+#[test]
+fn a_pattern_answers_the_same_whoever_asks() {
+    check(
+        r"(function(){let r=[],x=/(\d)(z)?/g;r.push(x.test('a1b2'),x.lastIndex,x.test('a1b2'),x.lastIndex,x.test('a1b2'),x.lastIndex);let m=/(?<n>b)(c)?/.exec('abd');r.push(Object.keys(m),m.index,m.input,m.groups.n,m[2]);m=/b(c)?/d.exec('abd');r.push(Object.keys(m),m.indices[0],m.groups);m='xay'.match(/a/);r.push(Object.keys(m),JSON.stringify(Object.getOwnPropertyDescriptor(m,'groups')||0));let y=/a/;y.exec=()=>null;r.push(y.test('a'),'a'.replace(y,'b'),'a'.search(y));y.exec=()=>1;try{y.test('a')}catch(e){r.push(e.name)}class R extends RegExp{exec(s){r.push('e'+s);return super.exec(s)}}r.push(new R('q').test('q'),'q1q'.split(new R('1')));let z=/a/y;r.push(z.test('ba'),z.test('ab'),z.lastIndex);return r.join('|')})()",
+        r#"true|2|true|4|false|0|0,1,2,index,input,groups|1|abd|b||0,1,index,input,groups,indices|1,2||0,index,input,groups|{"writable":true,"enumerable":true,"configurable":true}|false|a|-1|TypeError|eq|eq1q|eq1q|eq1q|true|q,q|false|true|1"#,
+    );
+}
+
+/// A list made from another has what each step of it was.
+#[test]
+fn lists_are_made_from_lists_as_they_are_then() {
+    check(
+        "(function(){let r=[],a=[1,2,3,4];r.push(a.map((x,i,l)=>{if(i==0)l[1]=9;if(i==1)l.length=3;return x}).length,a);let h=[1,,3];r.push(h.map(x=>x).length,1 in h.map(x=>x),h.filter(()=>1),h.reduce((p,q)=>p+q));class A extends Array{}let s=A.from([1,2]).map(x=>x*2);r.push(s instanceof A,s.length,s);let f=Object.freeze([1,2]);r.push(f.map(x=>x+.5),f.slice(1));try{'use strict';f.push(1)}catch(e){r.push(e.name)}let g=[];Object.defineProperty(g,'0',{get(){return 'g'},enumerable:true});r.push(g.map(x=>x+x),g.concat([1]));let q=new Array(3);r.push(q.map(()=>1).length,q.fill(-0).map(x=>1/x));return r.join('|')})()",
+        "4|1,9,3|3|false|1,3|4|true|2|2,4|1.5,2.5|2|TypeError|gg|g,1|3|-Infinity,-Infinity,-Infinity",
+    );
+}
+
+/// A function is given its `this` as it is written.
+#[test]
+fn this_is_what_the_kind_of_function_says() {
+    check(
+        "(function(){let r=[];function s(){return typeof this}function t(){'use strict';return typeof this}function u(){return ()=>typeof this}r.push(s(),s.call(1),s.call('a'),s.call(null),t(),t.call(1),t.call(null),u.call(2)(),u.call({})());let o={f(){return this===o},g(){return (()=>this===o)()}};r.push(o.f(),o.g(),[1].map(function(){return this.k},{k:3})[0]);return r.join()})()",
+        "object,object,object,object,undefined,number,object,object,object,true,true,3",
+    );
+}
+
+/// A place that reads or writes a property knows what it did the last time, and not more.
+#[test]
+fn a_place_that_knows_a_property_sees_that_it_changed() {
+    check(
+        "(function(){let r=[],g=o=>o.x,s=(o,v)=>{o.x=v};let a={x:1,y:2},b={x:3,y:4};for(let i=0;i<3;i++){s(a,i);r.push(g(a),g(b))}Object.freeze(a);s(a,9);r.push(g(a));Object.defineProperty(b,'x',{get(){return 'got'},set(v){r.push('set'+v)},configurable:true});s(b,5);r.push(g(b));delete b.x;r.push(g(b));s(b,6);r.push(g(b));class P{get x(){return 'p'}m(){return 1}}let c=new P,m=o=>o.m();r.push(g(c),m(c),m(c));P.prototype.m=()=>2;r.push(m(c));c.m=()=>3;r.push(m(c));let q=[1,2,3];let l=(o,v)=>{o.length=v};l(q,2);l(q,1);r.push(q,q.length);let n=o=>o.length;r.push(n('abc'),n(q),n({length:7}),n(()=>1));let z=new Proxy({},{get:(t,k)=>'z'+String(k)});r.push(g(z),g({}),g(z));Object.prototype.x='far';r.push(g({}));delete Object.prototype.x;r.push(g({}));return r.join()})()",
+        "0,3,1,3,2,3,2,set5,got,,6,p,1,1,2,3,1,1,3,1,7,0,zx,,zx,far,",
+    );
+}
+
+/// What is the same and what an array makes of itself.
+#[test]
+fn the_same_is_the_same_and_an_array_makes_what_it_is_told() {
+    check(
+        "(function(){let r=[],s='a',t=s+'b',u='ab',o={},y=Symbol('y');r.push(t===u,s===u,1===1.0,0===-0,NaN===NaN,0.1+0.2===0.3,1.5===1.5,null===undefined,null===null,o===o,o==={},y===y,y===Symbol('y'),true===true,true===false,true===1,10n===10n,10n===11n,1===1n,2**31===2147483648,(-1>>>0)===4294967295,'1'===1);let a=[1,2,3];r.push(typeof t,typeof s,typeof y,typeof 1n);let C=a.constructor;Object.defineProperty(Array,Symbol.species,{get(){return undefined},configurable:true});r.push(a.map(x=>x)instanceof Array);Object.defineProperty(Array,Symbol.species,{value:function(n){this.n=n},configurable:true,writable:true});r.push(a.map(x=>x).n,a.slice(1).n,a.filter(x=>x>1).n);a.constructor=undefined;r.push(a.map(x=>x).length);return r.join()})()",
+        "true,false,true,true,false,false,true,false,true,true,false,true,false,true,false,false,true,false,false,true,true,false,string,string,symbol,bigint,true,3,2,0,3",
+    );
+}
+
+/// A place that writes knows what may not be written, and one that reads knows whose it is.
+#[test]
+fn a_place_that_knows_a_property_keeps_to_what_may_be_written() {
+    check(
+        "(function(){let r=[],s=(o,v)=>{o.x=v},g=o=>o.x;let a={x:1,y:2};s(a,2);Object.freeze(a);s(a,3);s(a,4);s(a,5);r.push(g(a));let b={w:0,x:1,y:2,z:3};delete b.y;for(let i=0;i<3;i++){s(b,i);r.push(g(b))}delete b.w;r.push(g(b));s(b,7);r.push(g(b),b.z);Object.defineProperty(b,'x',{writable:false});s(b,8);s(b,9);r.push(g(b));Object.setPrototypeOf(b,{q:1});r.push(g(b));let p={x:'p'},c=Object.create(p);r.push(g(c),g(c));p.x='n';r.push(g(c));c.x='o';r.push(g(c));delete c.x;r.push(g(c));delete p.x;r.push(g(c));let u=new Uint8Array(2);u.x=1;s(u,4);r.push(g(u));let f=function(){};s(f,1);s(f,2);r.push(g(f));return r.join()})()",
+        "2,0,1,2,2,7,3,7,7,p,p,n,o,n,,4,2",
+    );
+}
+
+/// `using` in a function ended the engine, and the page with it. What it names is there now;
+/// nothing is given back yet when the function is done.
+#[test]
+fn using_in_a_function_does_not_end_the_engine() {
+    check(
+        "(function(){function f(){using a=undefined,b=null;return [a,b]}let g=()=>{using c=null;return ()=>c};let r=[];r.push(...f(),g()());{using d=undefined;r.push(typeof d)}return JSON.stringify(r)})()",
+        r#"[null,null,null,"undefined"]"#,
+    );
+}

@@ -14,7 +14,10 @@ use thin_vec::ThinVec;
 
 use crate::{
     Context, JsArgs, JsExpect, JsResult, JsString,
-    builtins::{BuiltInObject, Number, iterable::if_abrupt_close_iterator},
+    builtins::{
+        BuiltInObject, Number,
+        iterable::{getter_of, if_abrupt_close_iterator, is_native},
+    },
     context::intrinsics::{Intrinsics, StandardConstructor, StandardConstructors},
     error::JsNativeError,
     js_string,
@@ -469,6 +472,16 @@ impl Array {
         }
         // 3. Let C be ? Get(originalArray, "constructor").
         let c = original_array.get(CONSTRUCTOR, context)?;
+
+        // OPTIMIZATION: the constructor of arrays, with the species that it was made with,
+        // is what makes the ordinary array.
+        let ordinary = context.intrinsics().constructors().array().constructor();
+        if c.as_object().is_some_and(|c| JsObject::equals(&c, &ordinary))
+            && getter_of(&ordinary, &JsSymbol::species().into())
+                .is_some_and(|getter| is_native(&getter, Self::get_species, context))
+        {
+            return Self::array_create(length, None, context);
+        }
 
         // 4. If IsConstructor(C) is true, then
         if let Some(c) = c.as_constructor() {

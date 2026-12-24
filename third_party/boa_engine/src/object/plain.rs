@@ -12,7 +12,7 @@ use super::{
     property_map::IndexedProperties,
     shape::slot::SlotAttributes,
 };
-use crate::{JsValue, property::PropertyKey};
+use crate::{Context, JsValue, property::PropertyKey};
 
 /// What an ordinary write makes.
 const USUAL: SlotAttributes = SlotAttributes::WRITABLE
@@ -34,6 +34,60 @@ impl JsObject {
         fn_addr_eq(own.__set__, ORDINARY.__set__)
             && fn_addr_eq(own.__get_own_property__, ORDINARY.__get_own_property__)
             && fn_addr_eq(own.__define_own_property__, ORDINARY.__define_own_property__)
+    }
+
+    /// The element of an array that is there and has nothing special about it.
+    #[inline]
+    pub(crate) fn element_of_array(&self, key: &PropertyKey) -> Option<JsValue> {
+        let PropertyKey::Index(index) = key else {
+            return None;
+        };
+        self.is_array()
+            .then(|| self.borrow().properties().get_dense_property(index.get()))
+            .flatten()
+    }
+
+    /// Does what `CreateDataProperty` does with an element of an array that has all the
+    /// elements before it and is as it was made. Returns whether it was one.
+    #[inline]
+    pub(crate) fn define_element_of_array(
+        &self,
+        key: &PropertyKey,
+        value: &JsValue,
+        context: &Context,
+    ) -> bool {
+        let PropertyKey::Index(index) = key else {
+            return false;
+        };
+        let index = index.get();
+        if !self.is_array() {
+            return false;
+        }
+        let templates = context.intrinsics().templates();
+        let mut own = self.borrow_mut();
+        if !own.extensible
+            || own.properties().shape.to_addr_usize()
+                != templates.array().shape().to_addr_usize()
+        {
+            return false;
+        }
+        let properties = own.properties_mut();
+        if properties.dense_len() != Some(index as usize) {
+            return properties.set_dense_property(index, value);
+        }
+        let Some(length) = properties.storage[0].as_i32() else {
+            return false;
+        };
+        let Some(after) = i32::try_from(index).ok().and_then(|i| i.checked_add(1)) else {
+            return false;
+        };
+        if !properties.indexed_properties.push_dense(value) {
+            return false;
+        }
+        if after > length {
+            properties.storage[0] = JsValue::new(after);
+        }
+        true
     }
 
     /// Whether it has a property of its own by this name. `None` when that is not for its

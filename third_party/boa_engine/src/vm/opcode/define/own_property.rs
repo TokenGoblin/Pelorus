@@ -2,7 +2,10 @@ use crate::{
     Context, JsNativeError, JsResult,
     object::{internal_methods::InternalMethodPropertyContext, shape::slot::SlotAttributes},
     property::{PropertyDescriptor, PropertyKey},
-    vm::opcode::{IndexOperand, Operation, RegisterOperand},
+    vm::{
+        inline_cache::{Chain, Hit},
+        opcode::{IndexOperand, Operation, RegisterOperand},
+    },
 };
 
 /// `DefineOwnPropertyByName` implements the Opcode Operation for `Opcode::DefineOwnPropertyByName`
@@ -20,28 +23,36 @@ impl DefineOwnPropertyByName {
     ) -> JsResult<()> {
         let object = context.vm.get_register(object.into()).clone();
         let value = context.vm.get_register(value.into()).clone();
-        let name = context
-            .vm
-            .frame()
-            .code_block()
-            .constant_string(index.into());
         let object = object.to_object(context)?;
-        let name: PropertyKey = name.into();
+        let ic = &context.vm.frame().code_block().ic[usize::from(index)];
 
         // OPTIMIZATION: an object that lacks the property just gets it.
-        if !matches!(name, PropertyKey::Index(_)) && object.vtable().plain_names {
+        if object.vtable().plain_names {
             let mut object = object.borrow_mut();
-            if object.extensible && object.shape().lookup(&name).is_none() {
-                object.properties_mut().append(
-                    name,
-                    value,
-                    SlotAttributes::WRITABLE
-                        | SlotAttributes::ENUMERABLE
-                        | SlotAttributes::CONFIGURABLE,
-                );
-                return Ok(());
+            if object.extensible {
+                if let Some(Hit::Grow(grown)) = ic.get(object.shape()) {
+                    let properties = object.properties_mut();
+                    properties.storage.push(value);
+                    properties.shape = grown;
+                    return Ok(());
+                }
+                let name: PropertyKey = ic.name.clone().into();
+                if !matches!(name, PropertyKey::Index(_)) && object.shape().lookup(&name).is_none()
+                {
+                    let before = object.shape().clone();
+                    object.properties_mut().append(
+                        name,
+                        value,
+                        SlotAttributes::WRITABLE
+                            | SlotAttributes::ENUMERABLE
+                            | SlotAttributes::CONFIGURABLE,
+                    );
+                    ic.set_grown(before, Chain::default(), object.shape().clone());
+                    return Ok(());
+                }
             }
         }
+        let name: PropertyKey = ic.name.clone().into();
 
         object.__define_own_property__(
             &name,

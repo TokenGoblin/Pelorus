@@ -31,6 +31,18 @@ pub(crate) struct Link {
     generation: u32,
 }
 
+impl Link {
+    fn is_shape(&self, shape: &Shape) -> bool {
+        shape.to_addr_usize() == self.shape.to_addr_usize()
+            && shape.generation() == self.generation
+    }
+
+    /// Whether the prototype has the properties and the prototype that it had.
+    fn is_as_it_was(&self) -> bool {
+        self.is_shape(self.object.borrow().shape())
+    }
+}
+
 /// The prototypes that a lookup passed, nearest first.
 #[derive(Debug, Default)]
 pub(crate) struct Chain {
@@ -252,6 +264,62 @@ impl InlineCache {
         });
     }
 
+    /// What reading the property of `object` gives, where the site knows and no program has
+    /// to run for it.
+    #[inline]
+    pub(crate) fn read(&self, object: &JsObject) -> Option<JsValue> {
+        let own = object.borrow();
+        let shape = own.shape();
+        let addr = shape.to_addr_usize();
+        let entries = self.entries.borrow();
+        let entry = entries.iter().find(|e| e.shape.to_addr_usize() == addr)?;
+        let slot = entry.slot;
+        if !slot.attributes.contains(SlotAttributes::FOUND)
+            || slot.attributes.is_accessor_descriptor()
+        {
+            return None;
+        }
+        let Some((last, passed)) = entry.chain.split_last() else {
+            return own.properties().storage.get(slot.index as usize).cloned();
+        };
+        if entry.generation != shape.generation() || !passed.iter().all(Link::is_as_it_was) {
+            return None;
+        }
+        let holder = last.object.borrow();
+        last.is_shape(holder.shape())
+            .then(|| holder.properties().storage.get(slot.index as usize).cloned())
+            .flatten()
+    }
+
+    /// Writes the property of `object` where the site knows that it is there and nothing else
+    /// comes of it. Returns the value otherwise.
+    #[inline]
+    pub(crate) fn write(&self, object: &JsObject, value: JsValue) -> Result<(), JsValue> {
+        let mut own = object.borrow_mut();
+        let addr = own.shape().to_addr_usize();
+        let entries = self.entries.borrow();
+        let known = entries.iter().find(|e| e.shape.to_addr_usize() == addr);
+        let Some(entry) = known.filter(|e| {
+            e.chain.is_empty()
+                && e.grown.is_none()
+                && e.slot.attributes.contains(SlotAttributes::FOUND)
+                && !e.slot.attributes.is_accessor_descriptor()
+        }) else {
+            return Err(value);
+        };
+        match own
+            .properties_mut()
+            .storage
+            .get_mut(entry.slot.index as usize)
+        {
+            Some(place) => {
+                *place = value;
+                Ok(())
+            }
+            None => Err(value),
+        }
+    }
+
     /// Where objects of this shape have the property, if the site has seen one and no prototype
     /// on the way has changed since.
     #[inline]
@@ -267,11 +335,7 @@ impl InlineCache {
             return None;
         }
         for link in &entry.chain {
-            let object = link.object.borrow();
-            let shape = object.shape();
-            if shape.to_addr_usize() != link.shape.to_addr_usize()
-                || shape.generation() != link.generation
-            {
+            if !link.is_as_it_was() {
                 return None;
             }
         }

@@ -11,11 +11,14 @@
 
 use crate::{
     Context, JsArgs, JsData, JsResult, JsString,
-    builtins::{BuiltInObject, array::Array, string},
+    builtins::{BuiltInObject, array::Array, iterable::is_native, string},
     context::intrinsics::{Intrinsics, StandardConstructor, StandardConstructors},
     error::JsNativeError,
     js_string,
-    object::{CONSTRUCTOR, JsObject, internal_methods::get_prototype_from_constructor},
+    object::{
+        CONSTRUCTOR, JsObject, internal_methods::get_prototype_from_constructor,
+        shape::slot::SlotAttributes,
+    },
     property::Attribute,
     realm::Realm,
     string::{CodePoint, CommonJsStringBuilder, JsStrVariant, StaticJsStrings},
@@ -1023,14 +1026,17 @@ impl RegExp {
             .to_string(context)?;
 
         // 4. Let match be ? RegExpExec(R, string).
-        let m = Self::abstract_exec(&this, arg_str, context)?;
-
         // 5. If match is not null, return true; else return false.
-        if m.is_some() {
-            Ok(JsValue::new(true))
-        } else {
-            Ok(JsValue::new(false))
+        // OPTIMIZATION: nobody sees what `exec` returns when it is the one of the specification.
+        let exec = this.get(js_string!("exec"), context)?;
+        if is_native(&exec, Self::exec, context)
+            && let Ok(this) = this.clone().downcast::<Self>()
+        {
+            return Ok(Self::find(this, &arg_str, context)?.is_some().into());
         }
+        Ok(Self::exec_with(&exec, &this, arg_str, context)?
+            .is_some()
+            .into())
     }
 
     /// `RegExp.prototype.exec( string )`
@@ -1083,6 +1089,22 @@ impl RegExp {
 
         // 3. Let exec be ? Get(R, "exec").
         let exec = this.get(js_string!("exec"), context)?;
+        Self::exec_with(&exec, this, input, context)
+    }
+
+    /// The steps of `RegExpExec` after `exec` was read.
+    fn exec_with(
+        exec: &JsValue,
+        this: &JsObject,
+        input: JsString,
+        context: &mut Context,
+    ) -> JsResult<Option<JsObject>> {
+        // OPTIMIZATION: what the `exec` of the specification does is known.
+        if is_native(exec, Self::exec, context)
+            && let Ok(this) = this.clone().downcast::<Self>()
+        {
+            return Self::abstract_builtin_exec(this, &input, context);
+        }
 
         // 4. If IsCallable(exec) is true, then
         if let Some(exec) = exec.as_callable() {
@@ -1122,6 +1144,19 @@ impl RegExp {
         input: &JsString,
         context: &mut Context,
     ) -> JsResult<Option<JsObject>> {
+        let has_indices = this.borrow().data().original_flags.contains(b'd');
+        let found = Self::find(this, input, context)?;
+        found
+            .map(|found| Self::result_of(&found, input, has_indices, context))
+            .transpose()
+    }
+
+    /// The steps of `RegExpBuiltinExec` that look for a match and write `lastIndex`.
+    fn find(
+        this: JsObject<RegExp>,
+        input: &JsString,
+        context: &mut Context,
+    ) -> JsResult<Option<regress::Match>> {
         let rx = this.borrow().data().clone();
         let this = this.upcast();
 
@@ -1141,9 +1176,6 @@ impl RegExp {
 
         // 5. If flags contains "y", let sticky be true; else let sticky be false.
         let sticky = flags.contains(b'y');
-
-        // 6. If flags contains "d", let hasIndices be true; else let hasIndices be false.
-        let has_indices = flags.contains(b'd');
 
         // 7. If global is false and sticky is false, set lastIndex to 0.
         if !global && !sticky {
@@ -1234,10 +1266,6 @@ impl RegExp {
             return Ok(None);
         }
 
-        // 13.d.ii. Set lastIndex to AdvanceStringIndex(S, lastIndex, fullUnicode).
-        // NOTE: Calculation of last_index is done in regress.
-        last_index = match_value.start() as u64;
-
         // 14. Let e be r's endIndex value.
         // 15. If fullUnicode is true, set e to GetStringIndex(S, e).
         // NOTE: Step 15 is already taken care of by regress.
@@ -1247,6 +1275,39 @@ impl RegExp {
         if global || sticky {
             // a. Perform ? Set(R, "lastIndex", 𝔽(e), true).
             this.set(js_string!("lastIndex"), e, true, context)?;
+        }
+
+        Ok(Some(match_value))
+    }
+
+    /// The steps of `RegExpBuiltinExec` that make the array of a match.
+    fn result_of(
+        match_value: &regress::Match,
+        input: &JsString,
+        has_indices: bool,
+        context: &mut Context,
+    ) -> JsResult<JsObject> {
+        let (last_index, e) = (match_value.start(), match_value.end());
+
+        // OPTIMIZATION: most have no names and nobody asks for the indices.
+        if !has_indices && match_value.named_groups().next().is_none() {
+            let all = match_value.groups().map(|range| {
+                range.map_or_else(JsValue::undefined, |range| input.get_expect(range).into())
+            });
+            let array = Array::create_array_from_list(all, context);
+            let own = [
+                (js_string!("index"), last_index.into()),
+                (js_string!("input"), input.clone().into()),
+                (js_string!("groups"), JsValue::undefined()),
+            ];
+            for (name, value) in own {
+                let attributes = SlotAttributes::WRITABLE
+                    | SlotAttributes::ENUMERABLE
+                    | SlotAttributes::CONFIGURABLE;
+                let mut array = array.borrow_mut();
+                array.properties_mut().append(name.into(), value, attributes);
+            }
+            return Ok(array);
         }
 
         // 17. Let n be the number of elements in r's captures List.
@@ -1281,7 +1342,7 @@ impl RegExp {
         indices.create_data_property_or_throw(0, match_record, context)?;
 
         // 28. Let matchedSubstr be GetMatchString(S, match).
-        let matched_substr = input.get_expect((last_index as usize)..(e));
+        let matched_substr = input.get_expect(last_index..e);
 
         // 29. Perform ! CreateDataPropertyOrThrow(A, "0", matchedSubstr).
         a.create_data_property_or_throw(0, matched_substr, context)?;
@@ -1396,7 +1457,7 @@ impl RegExp {
         }
 
         // 35. Return A.
-        Ok(Some(a))
+        Ok(a)
     }
 
     /// `RegExp.prototype[ @@match ]( string )`
