@@ -585,3 +585,121 @@ fn a_book_in_a_picture_is_not_drawn_to_its_end() {
     let img = doc.render_written(9, 9, [0, 0, 0, 255], &limits, Some(&Squares));
     assert!(img.is_ok_and(|i| px(&i, 0, 4)[3] == 255));
 }
+
+#[test]
+fn a_mask_lets_through_what_is_light_in_it() {
+    let img = render(
+        "<svg width='12' height='4'>\
+         <mask id='m' maskUnits='userSpaceOnUse' x='0' y='0' width='10' height='4'>\
+         <rect width='4' height='4' fill='#fff'/><rect x='4' width='4' height='4' fill='#f00'/>\
+         <rect x='8' width='4' height='4' fill='#fff'/></mask>\
+         <g mask='url(#m)'><rect width='12' height='4' fill='#00f'/></g></svg>",
+    );
+    assert_eq!(px(&img, 1, 1), [0, 0, 255, 255]);
+    let [_, _, _, red] = px(&img, 5, 1);
+    assert!((52..56).contains(&red), "{red}");
+    assert_eq!(px(&img, 9, 1)[3], 255);
+    assert_eq!(px(&img, 11, 1)[3], 0, "past what it is for");
+
+    // By how much is there, and in parts of the box around what it is on.
+    let img = render(
+        "<svg width='8' height='4'>\
+         <mask id='m' maskContentUnits='objectBoundingBox' style='mask-type:alpha'>\
+         <rect width='.5' height='1' fill='#000'/></mask>\
+         <g mask='url(#m)'><rect x='2' width='4' height='4' fill='#00f'/></g>\
+         <mask id='self'><rect width='8' height='4' mask='url(#self)' fill='#fff'/></mask>\
+         <rect y='3' width='1' height='1' mask='url(#self)'/></svg>",
+    );
+    assert_eq!(px(&img, 3, 1), [0, 0, 255, 255]);
+    assert_eq!(px(&img, 4, 1)[3], 0);
+    // One that names nothing is none.
+    let img = render("<svg width='1' height='1'><rect width='1' height='1' mask='url(#x)'/></svg>");
+    assert_eq!(px(&img, 0, 0)[3], 255);
+}
+
+#[test]
+fn a_clip_may_use_what_is_elsewhere_and_be_cut_itself() {
+    let img = render(
+        "<svg width='10' height='4'><defs><rect id='a' width='6' height='4'/></defs>\
+         <clipPath id='half'><rect x='2' width='8' height='4'/></clipPath>\
+         <clipPath id='b' clip-path='url(#half)'><use href='#a'/></clipPath>\
+         <g clip-path='url(#b)'><rect width='10' height='4' fill='#0f0'/></g></svg>",
+    );
+    let seen = |x| px(&img, x, 1)[3];
+    assert_eq!([0, 2, 5, 6].map(seen), [0, 255, 255, 0]);
+    let img = render(
+        "<svg width='10' height='4'>\
+         <clipPath id='b' clipPathUnits='objectBoundingBox'><rect width='.5' height='1'/></clipPath>\
+         <rect x='2' width='8' height='4' clip-path='url(#b)'/></svg>",
+    );
+    let seen = |x| px(&img, x, 1)[3];
+    assert_eq!([1, 2, 5, 6].map(seen), [0, 255, 255, 0]);
+}
+
+/// Two pixels, red and blue.
+const DOTS: &str = "data:image/bmp;base64,Qk0+AAAAAAAAADYAAAAoAAAAAgAAAAEAAAABABgAAAAAAAgAAAAAAAAAAAAAAAAAAAAAAAAAAAD//wAAAAA=";
+
+#[test]
+fn a_pattern_goes_on_and_a_picture_does_not() {
+    let img = render(
+        "<svg width='12' height='4'>\
+         <pattern id='a' width='4' height='4' patternUnits='userSpaceOnUse'>\
+         <rect width='2' height='4' fill='red'/></pattern>\
+         <pattern id='b' href='#a' x='1'/>\
+         <rect width='8' height='4' fill='url(#a)'/>\
+         <rect x='8' width='4' height='4' fill='url(#b) lime'/></svg>",
+    );
+    let seen: Vec<u8> = (0..12).map(|x| px(&img, x, 2)[3]).collect();
+    assert_eq!(seen, [255, 255, 0, 0, 255, 255, 0, 0, 0, 255, 255, 0]);
+
+    // The way that drawing programs put a photo into a shape.
+    let shown = render(&format!(
+        "<svg width='8' height='4' xmlns:xlink='http://www.w3.org/1999/xlink'>\
+         <rect width='8' height='4' fill='url(#p)'/><defs>\
+         <pattern id='p' patternContentUnits='objectBoundingBox' width='1' height='1'>\
+         <use xlink:href='#i' transform='scale(.5 1)'/></pattern>\
+         <image id='i' width='2' height='1' xlink:href='{DOTS}'/></defs></svg>"
+    ));
+    assert_eq!(px(&shown, 0, 1), [255, 0, 0, 255]);
+    assert_eq!(px(&shown, 7, 1), [0, 0, 255, 255]);
+
+    let img = render(&format!(
+        "<svg width='8' height='4'><image x='1' width='4' height='4' href='{DOTS}'/>\
+         <image x='6' width='2' height='4' preserveAspectRatio='none' href='{DOTS}'/>\
+         <image width='8' height='4' href='https://a.example/a.png'/></svg>"
+    ));
+    assert_eq!(px(&img, 2, 0)[3], 0, "it keeps its shape");
+    assert_eq!(px(&img, 1, 1), [255, 0, 0, 255]);
+    assert_eq!(px(&img, 4, 2), [0, 0, 255, 255]);
+    assert_eq!(px(&img, 5, 2)[3], 0);
+    assert_eq!(
+        (px(&img, 6, 0), px(&img, 7, 3)),
+        ([255, 0, 0, 255], [0, 0, 255, 255])
+    );
+}
+
+#[test]
+fn a_radial_gradient_may_begin_off_its_middle() {
+    let img = render(
+        "<svg width='21' height='21'><radialGradient id='g' fx='.25'>\
+         <stop stop-color='#fff'/><stop offset='1'/></radialGradient>\
+         <circle cx='10.5' cy='10.5' r='10.5' fill='url(#g)'/></svg>",
+    );
+    let light = |x| px(&img, x, 10)[0];
+    assert!(light(5) > 240, "{}", light(5));
+    assert!(light(10) < 200 && light(1) < 90 && light(19) < 25);
+    assert!(light(1) < light(3) && light(15) < light(10));
+}
+
+#[test]
+fn a_document_that_draws_everything_many_times_over_is_not_drawn() {
+    let many = "<rect width='9' height='9' fill='url(#a)' mask='url(#m)'/>".repeat(3000);
+    let nested = format!(
+        "<svg width='2000' height='1000'>\
+         <pattern id='a' width='1' height='1'><rect width='2000' height='900' fill='url(#b)'/></pattern>\
+         <pattern id='b' width='1' height='1'><rect width='2000' height='900' fill='url(#a)'/></pattern>\
+         <mask id='m'><rect width='2000' height='1000' fill='#fff'/></mask>{many}</svg>"
+    );
+    let r = svg_decode(nested.as_bytes(), &Limits::DEFAULT);
+    assert!(matches!(r, Err(DecodeError::LimitExceeded(_))), "{r:?}");
+}

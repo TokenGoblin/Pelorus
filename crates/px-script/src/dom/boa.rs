@@ -2999,6 +2999,7 @@ fn dict_inputeventinit<H: ScriptHost>(ctx: &mut Context, v: &JsValue) -> JsResul
     must_be_dictionary(v)?;
     let p_parent = dict_uieventinit::<H>(ctx, v)?;
     let m0 = { let m = member(ctx, v, "data")?; if m.is_undefined() { ::std::option::Option::None } else { if (&m).is_null_or_undefined() { None } else { Some(conv_string((&m), ctx, false)?) } } };
+    let m3 = { let m = member(ctx, v, "dataTransfer")?; if m.is_undefined() { ::std::option::Option::None } else { if (&m).is_null_or_undefined() { None } else { Some(arg_handle::<H, DataTransfer>(ctx, (&m), DataTransfer::NAME)?) } } };
     let m2 = { let m = member(ctx, v, "inputType")?; if m.is_undefined() { ::std::string::String::from("") } else { conv_string((&m), ctx, false)? } };
     let m1 = { let m = member(ctx, v, "isComposing")?; if m.is_undefined() { false } else { (&m).to_boolean() } };
     Ok(InputEventInit {
@@ -3006,6 +3007,7 @@ fn dict_inputeventinit<H: ScriptHost>(ctx: &mut Context, v: &JsValue) -> JsResul
         data: m0,
         is_composing: m1,
         input_type: m2,
+        data_transfer: m3,
     })
 }
 #[allow(dead_code)]
@@ -3014,6 +3016,7 @@ fn members_inputeventinit(d: InputEventInit, out: &mut ::std::vec::Vec<(&'static
     let x = d.data; out.push(("data", match x { None => rt::ScriptValue::Null, Some(y) => rt::ScriptValue::String(y) }));
     let x = d.is_composing; out.push(("isComposing", rt::ScriptValue::Boolean(x)));
     let x = d.input_type; out.push(("inputType", rt::ScriptValue::String(x)));
+    let x = d.data_transfer; out.push(("dataTransfer", match x { None => rt::ScriptValue::Null, Some(y) => rt::ScriptValue::Platform(y.index(), y.generation(), DataTransfer::NAME) }));
 }
 #[allow(dead_code)]
 fn dict_keyboardeventinit<H: ScriptHost>(ctx: &mut Context, v: &JsValue) -> JsResult<KeyboardEventInit> {
@@ -17596,6 +17599,19 @@ fn inputevent_get_inputtype<H: ScriptHost>(this: &JsValue, _: &[JsValue], ctx: &
     let v = with_host::<H, _>(ctx, |h| h.event_member(this, "inputType"))?;
     platform_value::<H>(ctx, v.unwrap_or_else(|| rt::ScriptValue::String(::std::string::String::from(""))))
 }
+fn inputevent_get_datatransfer<H: ScriptHost>(this: &JsValue, _: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let this = this_handle::<H, Event>(ctx, this, InputEvent::NAME)?;
+    let v = with_host::<H, _>(ctx, |h| h.event_member(this, "dataTransfer"))?;
+    platform_value::<H>(ctx, v.unwrap_or_else(|| rt::ScriptValue::Null))
+}
+fn inputevent_gettargetranges<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let this = this_handle::<H, InputEvent>(ctx, this, InputEvent::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as InputEventHost>::get_target_ranges(h, this))?;
+    let r = { let mut items = ::std::vec::Vec::new(); for x0 in r { items.push(wrap::<H, _>(ctx, Range::NAME, x0)?); } JsValue::from(JsArray::from_iter(items, ctx)) };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
 fn keyboardevent_construct<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     must_be_new(this)?;
     let Some(kind) = args.first() else { return Err(type_error("not enough arguments")); };
@@ -26220,6 +26236,8 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     def_accessor(ctx, &o_inputevent, "data", Some(native(inputevent_get_data::<H>)), None)?;
     def_accessor(ctx, &o_inputevent, "isComposing", Some(native(inputevent_get_iscomposing::<H>)), None)?;
     def_accessor(ctx, &o_inputevent, "inputType", Some(native(inputevent_get_inputtype::<H>)), None)?;
+    def_accessor(ctx, &o_inputevent, "dataTransfer", Some(native(inputevent_get_datatransfer::<H>)), None)?;
+    def_method(ctx, &o_inputevent, "getTargetRanges", inputevent_gettargetranges::<H>, 0)?;
     ctx.register_global_property(js_string!("InputEvent"), o_inputevent_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
     // KeyboardEvent
     let o_keyboardevent = make_proto(ctx, "KeyboardEvent", protos.get("UIEvent").cloned())?;

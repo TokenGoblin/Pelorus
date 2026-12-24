@@ -1567,8 +1567,9 @@ sites showed, none of it fixed here:
   site will not sign in.
 - Cookies come back in the store's order, not the order they were set in, which decides
   the order of equal paths in a `Cookie` header.
-- **No HTTP/2.** Deliberate (ADR 015). Compression, `User-Agent`, `Accept` and
-  `Accept-Language` came with ADR 053. `Sec-Fetch-*` came with ADR 079. A gzip body is decoded whole after it arrives, not as it does.
+- HTTP/2 (ADR 088): a page's priorities (`fetchpriority`) are not passed on, a server that
+  asks for HTTP/1.1 after all is not heeded, and there is no `WebSocket` over it. No HTTP/3.
+  A packed body is decoded whole after it arrives, not as it does.
 - An imported stylesheet is requested with the document's referrer, not the importing
   sheet's address, which is what Fetch asks for (`Loader::stylesheet` has no client but
   the document). Page CSS reaches inline `<svg>` without the sheets it imports.
@@ -1700,8 +1701,9 @@ translate-only `transform`, `z-index` on flex/grid items. Still open:
   pseudo-classes, attribute or sibling selectors, `!important`, `inherit`.
 - Words are drawn (ADR 082) but not selected, found with Ctrl+F or underlined, and
   `textPath`, `rotate`, `textLength` and `baseline-shift` do nothing.
-- Not drawn: `image`, `mask`, `pattern`, `marker`, `filter`, bounding-box
-  `clipPath` units, nested-`svg` overflow clipping, radial focal points, animation.
+- Not drawn: an `image` that the document doesn't hold itself (`data:`), one that is an SVG,
+  `marker`, `filter`, nested-`svg` overflow clipping, animation. A `mask` counts as an
+  attribute and in the document's own rules, not in the page's.
 - On a screen that draws larger, photos and canvases are those meant for one to one (ADR 071).
   On Linux the scale is read as the window opens, and Wayland's own is not asked for.
 
@@ -1727,8 +1729,9 @@ translate-only `transform`, `z-index` on flex/grid items. Still open:
 - `overflow-y: hidden` on the root or `<body>` does not stop the page from scrolling. That
   was so that a page that starts so could be read without scripts. They run now, and a page
   still uses it to keep the reader from what is behind a demand; decide with ADR 055.
-- `scrollbar-gutter`, `scrollbar-color` and `scroll-behavior` do nothing. Bars take no room, which is what `scrollbar-gutter: auto` means for overlay bars,
-  and a smooth scroll arrives at once.
+- `scrollbar-gutter` does nothing. Bars take no room, which is what `auto` means for overlay
+  bars.
+- What the reader scrolls (the wheel, keys, find in page) moves at once and not smoothly.
 - `scroll-snap-*` counts for what scripts scroll and not for the wheel, whose steps are
   shorter than a card: it would never get to the next one. `scroll-snap-stop` is not read.
 - `background-attachment: fixed` scrolls with its box.
@@ -1818,9 +1821,7 @@ translate-only `transform`, `z-index` on flex/grid items. Still open:
 - Text in the window's own frame (tab titles, the address) finds characters in other fonts
   and is not shaped: Arabic there is not joined, and nothing runs right to left.
 - A word that is in a closed `<details>` is not found by the find bar.
-- `::first-letter`, `text-decoration-thickness` and `text-underline-offset` do nothing: the
-  first is not in stylo's Servo half, the others are behind a preference that turns on much
-  else.
+- `::first-letter` does nothing: it is not in stylo's Servo half.
 - `<pre>` and `<code>` are 16px where other browsers make a font that is only
   `monospace` 13px.
 - `<body vlink alink>`, `<table background>` and the size of `<video>` say nothing.
@@ -2051,10 +2052,9 @@ ones that sites miss most first:
   are done to all of it. A page with `:has()` in its rules, with shadow trees or with container
   queries is styled from nothing. The scene is always made from nothing.
 - **There is no switch for scripts,** for one site or for all.
-- `setTimeout` with text and `beforeinput` do nothing or are not there.
+- `setTimeout` with text does nothing.
 - While a page waits for the reader (`alert`, ADR 083) its other tabs of the same process wait
-  too, as the standard has it. A page that is left is not asked whether it minds
-  (`beforeunload`).
+  too, as the standard has it.
 - `MutationObserver` is not told of what the parser adds, and has no transient observers.
 - A cookie that another tab, or the answer to another request, sets is seen by a page's
   scripts only once something of the page's own is answered.
@@ -2168,3 +2168,19 @@ ones that sites miss most first:
   bindings of small environments without a list of their own, frames that borrow what they
   copy now, and in the end code that is made for the machine, which is another engine.
 - **Why deferred:** each of the first three is a few percent.
+
+## What texts edited in place do not do yet
+
+- **Found in:** `px_script::dom::write` and `px_page::write` (ADR 089)
+- **Belongs to:** phase 9b (what is typed) and daily driver, step 15
+- **What:**
+  - What an input method is composing is not shown in the text. It arrives when it is done, and
+    the page hears no composition events.
+  - Copying takes plain text and pasting puts in plain text. Formatting is lost both ways.
+  - `execCommand` says no to lists, links, colors, sizes and alignment, and `designMode` does
+    nothing.
+  - What the reader chooses outside a text that is edited is not told to the page
+    (`selectionchange`, `getSelection`).
+  - `Range.getClientRects` goes by whole elements and not by the letters in it.
+- **Why deferred:** the first needs input methods on Linux, which have a decision of their own
+  to come (ADR 044). The editors that were tried do the rest themselves.

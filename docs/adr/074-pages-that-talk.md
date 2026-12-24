@@ -53,7 +53,7 @@ page that is left or put away has its connections closed at once.
 - The thread that has the socket looks 60 times a second whether the page has something to
   say, since the standard library cannot wait for both.
 - `bufferedAmount` is what was said since the last task, not what the network still has.
-- `wss` over HTTP/2 (RFC 8441) is not there, nor is HTTP/2.
+- `wss` over HTTP/2 (RFC 8441) is not there.
 
 ## Verification
 

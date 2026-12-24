@@ -11,6 +11,7 @@ use rustls::{ClientConfig, RootCertStore};
 
 use crate::fetch::FetchError;
 use crate::http1::{Framing, Header, Http1Error, ResponseHead};
+use crate::http2::Event;
 use crate::talk::Turn;
 use crate::tls;
 
@@ -73,6 +74,7 @@ impl Roots {
 pub fn turn(line: LineId, turn: Turn, answered: bool) -> FromNet {
     let turn = match turn {
         Turn::Ready => net::Turn::Ready,
+        Turn::Many => net::Turn::Many,
         Turn::More => net::Turn::More,
         Turn::Done { reusable } => net::Turn::Done { reusable },
         Turn::Head(h) => {
@@ -108,6 +110,7 @@ fn cut<const MAX: usize>(s: String) -> BoundedStr<MAX> {
 pub fn turn_of(turn: net::Turn) -> Option<Turn> {
     Some(match turn {
         net::Turn::Ready => Turn::Ready,
+        net::Turn::Many => Turn::Many,
         net::Turn::More => Turn::More,
         net::Turn::Done { reusable } => Turn::Done { reusable },
         net::Turn::Head(h) => {
@@ -137,6 +140,17 @@ fn header(name: String, value: String) -> Option<Header> {
     (named && plain).then_some(Header { name, value })
 }
 
+/// What was read of one of many answers, said, but for a piece of its body.
+#[must_use]
+pub fn event(line: LineId, event: Event) -> Option<FromNet> {
+    Some(match event {
+        Event::Head(head) => self::turn(line, Turn::Head(head), true),
+        Event::Done => self::turn(line, Turn::Done { reusable: false }, true),
+        Event::Failed(why, answered) => failed(line, &why, answered),
+        Event::Body(_) => return None,
+    })
+}
+
 /// A failure, said.
 #[must_use]
 pub fn failed(line: LineId, error: &FetchError, answered: bool) -> FromNet {
@@ -146,6 +160,7 @@ pub fn failed(line: LineId, error: &FetchError, answered: bool) -> FromNet {
         FetchError::Protocol(Http1Error::TooLarge { .. }) => Why::TooLarge,
         FetchError::Protocol(_) => Why::Malformed,
         FetchError::Encoding(_) => Why::Encoding,
+        FetchError::Untouched => Why::Untouched,
         _ => Why::Broken,
     };
     FromNet::Failed {
@@ -164,6 +179,7 @@ pub fn error_of(why: Why) -> FetchError {
         Why::TooLarge => FetchError::Protocol(Http1Error::TooLarge { what: "the answer" }),
         Why::Malformed => FetchError::Protocol(Http1Error::BadHeader),
         Why::Encoding => FetchError::Encoding(px_compress::Error::Malformed("content coding")),
+        Why::Untouched => FetchError::Untouched,
         Why::Broken => FetchError::Io(std::io::Error::other("the connection broke")),
     }
 }

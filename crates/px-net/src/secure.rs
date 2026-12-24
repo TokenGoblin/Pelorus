@@ -1687,6 +1687,15 @@ impl<'a> SecureFetcher<'a> {
         }
     }
 
+    /// Which connections a request for `url` goes over, from a page of `top`'s, and whether
+    /// they take many at once. What follows from it is only how many are asked for.
+    #[must_use]
+    pub fn lane(&self, top: &WUrl, url: &WUrl) -> Option<(PartitionKey, bool)> {
+        let key = self.cookie_place(top, url)?;
+        let many = self.state.connections.takes_many(&key);
+        Some((key, many))
+    }
+
     /// The shelf that the cookies of the document at `url` are on, in a page of `top`'s.
     fn cookie_place(&self, top: &WUrl, url: &WUrl) -> Option<PartitionKey> {
         let host = top.host()?.serialize();

@@ -158,6 +158,7 @@ fn real_main(light: bool, stop: Option<Instant>) -> Result<(), String> {
                 .ok()
         },
         |_| None,
+        |_| true,
     )
     .map_err(|e| e.to_string())
 }

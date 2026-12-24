@@ -2357,7 +2357,7 @@ impl ::std::default::Default for EventModifierInit {
 }
 
 /// IDL dictionary `InputEventInit`.
-/// Script-object conversion order: EventInit.bubbles, EventInit.cancelable, EventInit.composed, UIEventInit.detail, UIEventInit.view, InputEventInit.data, InputEventInit.inputType, InputEventInit.isComposing.
+/// Script-object conversion order: EventInit.bubbles, EventInit.cancelable, EventInit.composed, UIEventInit.detail, UIEventInit.view, InputEventInit.data, InputEventInit.dataTransfer, InputEventInit.inputType, InputEventInit.isComposing.
 #[allow(non_camel_case_types)]
 #[derive(Debug, Clone, PartialEq)]
 pub struct InputEventInit {
@@ -2369,6 +2369,8 @@ pub struct InputEventInit {
     pub is_composing: bool,
     /// `inputType`
     pub input_type: DOMString,
+    /// `dataTransfer`
+    pub data_transfer: ::std::option::Option<rt::Handle<DataTransfer>>,
 }
 impl ::std::default::Default for InputEventInit {
     fn default() -> Self {
@@ -2377,6 +2379,7 @@ impl ::std::default::Default for InputEventInit {
             data: ::std::option::Option::None,
             is_composing: false,
             input_type: ::std::string::String::from(""),
+            data_transfer: ::std::option::Option::None,
         }
     }
 }
@@ -7733,8 +7736,9 @@ impl rt::Upcast<Event> for InputEvent {}
 /// What the host implements for `InputEvent`.
 #[allow(non_camel_case_types)]
 pub trait InputEventHost: UIEventHost {
+    /// Operation.
+    fn get_target_ranges(&mut self, this: rt::Handle<InputEvent>) -> rt::HostResult<::std::vec::Vec<rt::Handle<Range>>>;
 }
-impl<T: UIEventHost> InputEventHost for T {}
 
 /// Interface `KeyboardEvent`, exposed in Window.
 #[allow(non_camel_case_types)]

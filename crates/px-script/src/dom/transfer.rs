@@ -172,7 +172,10 @@ impl Page {
         let Some(Thing::Event(e)) = self.things.get(event) else {
             return;
         };
-        let found = e.members.iter().find(|m| m.0 == "clipboardData");
+        let found = e
+            .members
+            .iter()
+            .find(|m| matches!(m.0, "clipboardData" | "dataTransfer"));
         if let Some((_, rt::ScriptValue::Platform(i, g, _))) = found
             && let Some(Thing::Transfer(t)) = self.things.get_mut((*i, *g))
         {

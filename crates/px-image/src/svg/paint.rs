@@ -3,8 +3,10 @@
 
 use super::fixed::Q;
 use super::geom::{Mat, p};
+use super::over::Tile;
 use crate::DecodeError;
 use crate::limits::Budget;
+use std::rc::Rc;
 
 /// `round(x / 255)` for `x` in `0..=65025`.
 pub fn div255(x: u32) -> u32 {
@@ -118,6 +120,75 @@ impl Layer {
         }
     }
 
+    /// Pixels from a tile, where `cov` says so.
+    pub fn paint_tile(&mut self, y: usize, x0: usize, cov: &[u8], t: &Tile, alpha: u32) {
+        let start = (y * self.w + x0) * 4;
+        let Some(row) = self.px.get_mut(start..start + cov.len() * 4) else {
+            return;
+        };
+        for (i, (d, cv)) in row.as_chunks_mut::<4>().0.iter_mut().zip(cov).enumerate() {
+            let by = div255(alpha * u32::from(*cv));
+            if by == 0 {
+                continue;
+            }
+            let c = t.at((x0 + i) as i64, y as i64).map(|c| div255(c * by));
+            let inv = 255 - c[3].min(255);
+            for (dc, sc) in d.iter_mut().zip(c) {
+                *dc = (sc + div255(u32::from(*dc) * inv)).min(255) as u8;
+            }
+        }
+    }
+
+    /// One with no pixels, for a walk that draws none.
+    pub fn nothing() -> Layer {
+        Layer {
+            w: 0,
+            px: Vec::new(),
+        }
+    }
+
+    /// From straight-alpha RGBA8 bytes.
+    pub fn premultiplied(w: usize, rgba: &[u8]) -> Layer {
+        let mut px = Vec::with_capacity(rgba.len());
+        for s in rgba.as_chunks::<4>().0 {
+            let a = u32::from(s[3]);
+            px.extend(s.iter().take(3).map(|c| div255(u32::from(*c) * a) as u8));
+            px.push(s[3]);
+        }
+        Layer { w, px }
+    }
+
+    /// The same with this many pixels across and down put together to one.
+    pub fn smaller(
+        &self,
+        h: usize,
+        (nx, ny): (usize, usize),
+        budget: &mut Budget,
+    ) -> Result<(Rc<Layer>, usize), DecodeError> {
+        let (w, tall) = (self.w.div_ceil(nx), h.div_ceil(ny));
+        let mut out = Layer::new(w, tall, budget)?;
+        for (i, d) in out.px.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+            let (x, y) = ((i % w) * nx, (i / w) * ny);
+            let (mut sum, mut n) = ([0u32; 4], 0u32);
+            for row in y..(y + ny).min(h) {
+                let end = (x + nx).min(self.w);
+                let line = self
+                    .px
+                    .get((row * self.w + x) * 4..(row * self.w + end) * 4);
+                for s in line.unwrap_or_default().as_chunks::<4>().0 {
+                    n += 1;
+                    for (o, c) in sum.iter_mut().zip(s) {
+                        *o += u32::from(*c);
+                    }
+                }
+            }
+            for (o, c) in d.iter_mut().zip(sum) {
+                *o = ((c + n / 2) / n.max(1)).min(255) as u8;
+            }
+        }
+        Ok((Rc::new(out), tall))
+    }
+
     /// Straight-alpha RGBA8 bytes.
     pub fn unpremultiplied(&self) -> Vec<u8> {
         let mut out = Vec::with_capacity(self.px.len());
@@ -144,8 +215,25 @@ pub enum Spread {
 
 #[derive(Clone, Copy, Debug)]
 pub enum Kind {
-    Linear { x1: Q, y1: Q, x2: Q, y2: Q },
-    Radial { cx: Q, cy: Q, r: Q },
+    Linear {
+        x1: Q,
+        y1: Q,
+        x2: Q,
+        y2: Q,
+    },
+    Radial {
+        cx: Q,
+        cy: Q,
+        r: Q,
+    },
+    /// One whose middle, where it begins, is not that of its circle.
+    Focal {
+        cx: Q,
+        cy: Q,
+        r: Q,
+        fx: Q,
+        fy: Q,
+    },
 }
 
 /// A resolved gradient: `inv` maps device pixels to gradient space.
@@ -176,6 +264,25 @@ impl Gradient {
                     return self.stops.last().map_or([0; 4], |s| s.1);
                 }
                 Q::hypot(g.x - cx, g.y - cy) / r
+            }
+            Kind::Focal { cx, cy, r, fx, fy } => {
+                // In parts of the radius: how far along the line from the focus through the
+                // point the circle is.
+                let (px, py) = ((g.x - fx) / r, (g.y - fy) / r);
+                let (dx, dy) = ((cx - fx) / r, (cy - fy) / r);
+                let off = Q::hypot(dx, dy);
+                // One outside its circle counts as on it, just.
+                let most = Q::ratio(99, 100);
+                let (dx, dy) = if off > most {
+                    (dx * most / off, dy * most / off)
+                } else {
+                    (dx, dy)
+                };
+                let left = Q::ONE - ((dx * dx) + (dy * dy));
+                let along = (px * dx) + (py * dy);
+                let far = (px * px) + (py * py);
+                let root = ((along * along) + (left * far)).sqrt();
+                (root - along) / left
             }
         };
         let t = match self.spread {

@@ -1,11 +1,13 @@
 //! `getSelection()` (the Selection API): what script has selected of the page's text.
 //!
 //! What the reader selects with the mouse is not told here yet, so to a page nothing is
-//! selected until it selects something itself.
+//! selected until it selects something itself. In a text that is edited in place both are
+//! one ([`super::write`]).
 
 use px_dom::{BoundaryPoint, NodeId, Position, RangeId};
 
 use super::host::{self, Range, Selection, rt};
+use super::write::Stride;
 use super::{Ask, H, Page, R, dom, on};
 
 /// A selection: a range of its own, and whether it was made from its end to its start.
@@ -16,7 +18,7 @@ pub(crate) struct Selected {
 }
 
 impl Page {
-    fn selected_ends(&self) -> Option<(BoundaryPoint, BoundaryPoint, bool)> {
+    pub(super) fn selected_ends(&self) -> Option<(BoundaryPoint, BoundaryPoint, bool)> {
         let s = self.selected?;
         let r = self.arena.borrow().range(s.range)?;
         // One whose nodes have left the page selects nothing.
@@ -25,7 +27,7 @@ impl Page {
     }
 
     /// Where it was begun, and where it goes to.
-    fn anchor_and_focus(&self) -> Option<(BoundaryPoint, BoundaryPoint)> {
+    pub(super) fn anchor_and_focus(&self) -> Option<(BoundaryPoint, BoundaryPoint)> {
         let (start, end, backward) = self.selected_ends()?;
         Some(if backward { (end, start) } else { (start, end) })
     }
@@ -38,7 +40,7 @@ impl Page {
     }
 
     /// Select from one point to another. Points that are not in the page change nothing.
-    fn select_from(&mut self, anchor: BoundaryPoint, focus: BoundaryPoint) -> R<()> {
+    pub(super) fn select_from(&mut self, anchor: BoundaryPoint, focus: BoundaryPoint) -> R<()> {
         if !self.is_shown(anchor.node()) || !self.is_shown(focus.node()) {
             return Ok(());
         }
@@ -224,15 +226,41 @@ impl host::SelectionHost for Page {
         self.select_from(BoundaryPoint::new(id, 0), end)
     }
 
-    // There is no caret to move.
     fn modify(
         &mut self,
         _: H<Selection>,
-        _: Option<String>,
-        _: Option<String>,
-        _: Option<String>,
+        alter: Option<String>,
+        direction: Option<String>,
+        granularity: Option<String>,
     ) -> R<()> {
-        Ok(())
+        let is = |s: &Option<String>, all: &[&str]| {
+            let s = s.as_deref().unwrap_or_default();
+            all.iter().any(|a| a.eq_ignore_ascii_case(s))
+        };
+        let back = is(&direction, &["backward", "left"]);
+        let by = match granularity
+            .unwrap_or_default()
+            .to_ascii_lowercase()
+            .as_str()
+        {
+            "character" => Stride::Letter,
+            "word" => Stride::Word,
+            "line" => Stride::Line,
+            "lineboundary" => Stride::LineEdge,
+            "documentboundary" => Stride::All,
+            _ => return Ok(()),
+        };
+        let extend = is(&alter, &["extend"]);
+        if !extend && !is(&alter, &["move"]) || !back && !is(&direction, &["forward", "right"]) {
+            return Ok(());
+        }
+        let Some((anchor, _)) = self.anchor_and_focus() else {
+            return Ok(());
+        };
+        match self.caret_beyond(by, back) {
+            Some(to) => self.select_from(if extend { anchor } else { to }, to),
+            None => Ok(()),
+        }
     }
 
     fn delete_from_document(&mut self, _: H<Selection>) -> R<()> {

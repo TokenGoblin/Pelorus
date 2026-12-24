@@ -40,6 +40,7 @@ use px_block::known::Known;
 
 use crate::hsts::PreloadList;
 use crate::live::Live;
+use crate::partition::PartitionKey;
 use crate::psl::PublicSuffixList;
 use crate::save::Taker;
 pub use crate::secure::RedirectMode;
@@ -189,7 +190,7 @@ impl LoadError {
                 FetchError::Protocol(_) | FetchError::Encoding(_) => {
                     "The site replied in a way this browser does not accept.".to_string()
                 }
-                FetchError::Io(_) => "The connection ended before the page arrived.".to_string(),
+                FetchError::Io(_) | FetchError::Untouched => "The connection ended before the page arrived.".to_string(),
                 FetchError::Reader(why) => (*why).to_string(),
                 FetchError::Save(e) => format!("The file could not be saved ({e})."),
                 FetchError::BadRequest(_) => "The address could not be turned into a request."
@@ -820,6 +821,15 @@ impl Loader<'_> {
             return None;
         }
         Some((WUrl::parse(doc.top())?, WUrl::parse(&doc.url)?))
+    }
+
+    /// Which connections something that the document needs goes over, and whether they take
+    /// many requests at once ([`SecureFetcher::lane`]).
+    #[must_use]
+    pub fn lane(&self, href: &str) -> Option<(PartitionKey, bool)> {
+        let doc = self.document.as_ref()?;
+        let url = WUrl::parse(&resolve(&doc.url, href)?)?;
+        self.fetcher.lane(&WUrl::parse(doc.top())?, &url)
     }
 
     /// The cookies a script of the document may see.

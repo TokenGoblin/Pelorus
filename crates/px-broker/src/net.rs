@@ -255,7 +255,45 @@ pub struct NetLine {
     said: Receiver<FromNet>,
 }
 
+/// Speaks for a line while somebody else listens to it.
+#[derive(Clone)]
+pub struct Teller {
+    live: Arc<Live>,
+    id: LineId,
+}
+
+impl Teller {
+    /// The number of the line.
+    #[must_use]
+    pub fn id(&self) -> LineId {
+        self.id
+    }
+
+    pub fn tell(&self, message: &ToNet) -> Result<(), Lost> {
+        self.live.tell(message)
+    }
+
+    /// One more line in the same process, which reads this one too.
+    pub fn line(&self) -> Result<NetLine, Lost> {
+        self.live.line()
+    }
+
+    /// See [`NetLine::give_up`].
+    pub fn give_up(&self) {
+        self.live.end();
+    }
+}
+
 impl NetLine {
+    /// Whoever speaks for it from another thread.
+    #[must_use]
+    pub fn teller(&self) -> Teller {
+        Teller {
+            live: Arc::clone(&self.live),
+            id: self.id,
+        }
+    }
+
     /// The number messages about it are to have.
     #[must_use]
     pub fn id(&self) -> LineId {

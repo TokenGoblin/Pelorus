@@ -94,7 +94,9 @@ impl At<'_> {
     }
 
     fn node(&self, point: (i32, i32)) -> Option<NodeId> {
-        self.laid.node_at(point, self.scroll, self.view)
+        // What a style puts there (`::before`) is of the element that it puts it in.
+        let node = self.laid.node_at(point, self.scroll, self.view)?;
+        self.laid.live(node)
     }
 
     fn area(&self) -> Rect {
@@ -1117,8 +1119,11 @@ impl Filling {
     /// The summary of a `<details>` that a click at `point` is for: not one on a link in it.
     #[must_use]
     pub fn summary_at(&self, point: (i32, i32), at: At<'_>) -> Option<NodeId> {
+        // One that the page does not have has been put into what is laid out.
+        let own = at.laid.node_at(point, at.scroll, at.view)?;
         let node = at.node(point).filter(|n| at.laid.link(*n).is_none())?;
-        self.forms.folds.summary_at(node)
+        let folds = &self.forms.folds;
+        folds.summary_at(own).or_else(|| folds.summary_at(node))
     }
 
     fn fold(&mut self, summary: NodeId) -> Did {

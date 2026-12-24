@@ -66,6 +66,9 @@ impl Shell {
         let Some(tab) = self.tab_of(top) else {
             return false;
         };
+        if self.is_leaving(tab) {
+            return false;
+        }
         let enough = self.docs.get(&top).is_none_or(|d| d.sayings.enough);
         let alone = tab != self.active
             && self
@@ -76,7 +79,7 @@ impl Shell {
     }
 
     /// Who a page belongs to, as the panel names them.
-    fn site_saying(&mut self, doc: DocId) -> String {
+    pub(super) fn site_saying(&mut self, doc: DocId) -> String {
         let at = self.place_of(doc).map(|t| t.loc);
         match at {
             Some(Location::Web(url)) => {
@@ -137,6 +140,7 @@ impl Shell {
             })
         });
         self.saying = says.filter(|_| said.is_some());
+        let said = said.or_else(|| self.leaving_said());
         if self.chrome.saying().said() != said.as_ref() {
             let effects = self.chrome.set_saying(said, &self.font);
             for e in effects {
@@ -150,6 +154,9 @@ impl Shell {
 
     /// The reader has answered what is there.
     pub(super) fn answer_page(&mut self, reply: Reply) {
+        if self.saying.is_none() && self.answer_leaving(&reply) {
+            return;
+        }
         let Some(doc) = self.saying.take() else {
             return;
         };

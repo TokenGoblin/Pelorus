@@ -23,6 +23,7 @@ use crate::fragment::{FragmentId, FragmentKind, FragmentTree};
 use crate::geom::Au;
 use crate::scroll::SpaceId;
 use crate::text::Slot;
+use crate::whence::Whence;
 
 /// The room of one cluster on a line.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -133,6 +134,16 @@ impl Piece {
             .map_or(self.range.start, |(_, at)| at)
     }
 
+    /// Where a caret before this byte is, from the left of the page.
+    #[must_use]
+    pub fn caret(&self, at: usize) -> Option<Au> {
+        if self.cells.is_empty() {
+            return (at == self.range.start).then_some(self.x);
+        }
+        let on = self.range.start <= at && at <= self.range.end;
+        caret_in(&self.cells, at).filter(|_| on).map(|x| self.x + x)
+    }
+
     /// After its last character that is shown.
     fn end(&self) -> usize {
         self.range.end
@@ -153,6 +164,22 @@ impl Piece {
     }
 }
 
+/// A part of the text that is of one node.
+#[derive(Clone, Debug, PartialEq)]
+struct Stretch {
+    range: Range<usize>,
+    whence: Whence,
+    /// How many bytes of what was laid out of the node are before it, on other lines.
+    before: usize,
+}
+
+/// The place right before or after a node in what it is in.
+fn beside(arena: &Arena, node: NodeId, after: bool) -> Option<(NodeId, usize)> {
+    let parent = arena.get(node)?.parent()?;
+    let index = arena.children(parent)?.iter().position(|c| *c == node)?;
+    Some((parent, index + usize::from(after)))
+}
+
 /// How two stretches of text are kept apart, weakest first.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Gap {
@@ -168,6 +195,8 @@ pub struct PageText {
     text: String,
     pieces: Vec<Piece>,
     lines: BTreeMap<FragmentId, Vec<usize>>,
+    /// The nodes it is of, in order.
+    stretches: Vec<Stretch>,
     /// What the page does not let be selected, in order.
     apart: Vec<Range<usize>>,
     folded: OnceLock<Folded>,
@@ -312,6 +341,29 @@ impl PageText {
         if shown.len() < text.len() {
             self.text.push('\n');
         }
+        let whence = tree.whence(t.paragraph).map_or(&[][..], |w| w);
+        let first = whence.partition_point(|w| w.at <= range.start).max(1) - 1;
+        let nodes = whence.iter().enumerate().skip(first);
+        for (i, w) in nodes.take_while(|(_, w)| w.at < range.end) {
+            let next = whence.get(i + 1).map_or(usize::MAX, |n| n.at);
+            let (from, to) = (w.at.max(range.start), next.min(range.end));
+            // One that nothing was laid out of.
+            if from >= to {
+                continue;
+            }
+            // The line break at the end is one byte here, whatever it is there.
+            let end = self.text.len();
+            let here = |at: usize| (at - range.start + start).min(end);
+            self.stretches.push(Stretch {
+                range: if from - range.start >= shown.len() {
+                    end - 1..end
+                } else {
+                    here(from)..if to == range.end { end } else { here(to) }
+                },
+                whence: *w,
+                before: from - w.at,
+            });
+        }
         let cells: Vec<Cell> = t
             .cells
             .iter()
@@ -410,6 +462,18 @@ impl PageText {
             .filter_map(|i| self.pieces.get(*i))
     }
 
+    /// Whether a piece ends at a byte only because its line does, so that the byte is at the
+    /// start of the next.
+    #[must_use]
+    pub fn is_wrapped(&self, piece: &Piece, at: usize) -> bool {
+        piece.range.end == at
+            && !piece.range.is_empty()
+            && self
+                .pieces
+                .iter()
+                .any(|p| p.range.start == at && p.line != piece.line)
+    }
+
     /// The byte of the text nearest to a point, among the pieces that `among` takes.
     /// `moved` says how far a piece is from where it is laid out.
     #[must_use]
@@ -443,6 +507,114 @@ impl PageText {
             })
             .min_by_key(|(far, ..)| *far)
             .map(|(_, p, x)| p.at(x))
+    }
+
+    /// The place in the document of a byte of the text: a text node and a byte of it, or an
+    /// element and how many of its children are before. Between two nodes on one line it is
+    /// the end of the first.
+    #[must_use]
+    pub fn node_at(&self, arena: &Arena, at: usize) -> Option<(NodeId, usize)> {
+        let i = self.stretches.partition_point(|s| s.range.end < at);
+        let near = self.stretches.get(i..)?;
+        let ends = near.first()?;
+        // The end of a line that is broken, and what is between two blocks, is no place
+        // to be after.
+        let next = near.get(1).filter(|n| n.range.start == at);
+        let broken = self.text.as_bytes().get(at.wrapping_sub(1)) == Some(&b'\n');
+        let s = match next {
+            Some(n) if ends.range.end == at && (broken || ends.whence.how.is_none()) => n,
+            _ => ends,
+        };
+        let node = s.whence.node;
+        let Some(how) = s.whence.how else {
+            // The line of an empty text that is edited is of the element that it is in.
+            if arena.get(node)?.first_child().is_none() && px_dom::is_editing_host(arena, node) {
+                return Some((node, 0));
+            }
+            let after = at > s.range.start;
+            return beside(arena, node, after);
+        };
+        let raw = arena.get(node)?.text()?;
+        let want = at.saturating_sub(s.range.start) + s.before;
+        let places = how.places(raw);
+        let found = places.iter().find(|p| p.1.at >= want).map(|p| p.1.from);
+        // After the last character comes its end, and not the space behind it.
+        let last = || places.last().map_or(0, |p| p.1.to);
+        Some((node, found.unwrap_or_else(last)))
+    }
+
+    /// The byte of the text that a place in the document is at. White space that is not
+    /// shown is at what comes after it.
+    #[must_use]
+    pub fn at_node(&self, arena: &Arena, node: NodeId, offset: usize) -> Option<usize> {
+        let data = arena.get(node)?;
+        if let Some(raw) = data.text() {
+            let mut last = None;
+            let mut places = None;
+            for s in self.stretches.iter().filter(|s| s.whence.node == node) {
+                let how = s.whence.how?;
+                let places = places.get_or_insert_with(|| how.places(raw));
+                let len = s.range.len();
+                let on = places.iter().map(|p| p.1).find(|p| p.to > offset);
+                match on {
+                    Some(p) if p.at < s.before + len => {
+                        return Some(s.range.start + p.at.saturating_sub(s.before));
+                    }
+                    _ => last = Some(s.range.end),
+                }
+            }
+            return last;
+        }
+        if data.first_child().is_none() {
+            return self.span_of(arena, node).map(|r| r.start);
+        }
+        // The first thing that is there in or after the child, or the last before it.
+        let mut inside = arena.children(node)?.into_iter().skip(offset);
+        let after = inside
+            .find_map(|kid| self.span_of(arena, kid))
+            .map(|r| r.start);
+        after.or_else(|| {
+            let kids = arena.children(node)?;
+            let mut before = kids.into_iter().take(offset).rev();
+            before
+                .find_map(|kid| self.span_of(arena, kid))
+                .map(|r| r.end)
+        })
+    }
+
+    /// The part of the text that is in an element, or of a text node.
+    #[must_use]
+    pub fn span_of(&self, arena: &Arena, node: NodeId) -> Option<Range<usize>> {
+        let is_in = |n: NodeId| n == node || arena.ancestors(n).any(|a| a == node);
+        let mut all = self.stretches.iter().filter(|s| is_in(s.whence.node));
+        let first = all.next()?;
+        let last = all.next_back().unwrap_or(first);
+        Some(first.range.start..last.range.end)
+    }
+
+    /// Every place in a part of the text that a caret can be at, in order.
+    #[must_use]
+    pub fn stops(&self, within: &Range<usize>) -> Vec<usize> {
+        let mut all: Vec<usize> = self
+            .pieces
+            .iter()
+            .filter(|p| p.range.start >= within.start && p.range.end <= within.end)
+            .flat_map(|p| {
+                // The space that a line is broken at has no room on it, and is there.
+                let shown = p.cells.iter().map(|c| c.at).max();
+                let rest = shown.unwrap_or(p.range.start)..p.range.end;
+                let left = self.text.get(rest.clone()).unwrap_or_default();
+                let behind = left.char_indices().map(move |(i, _)| rest.start + i);
+                p.cells
+                    .iter()
+                    .map(|c| c.at)
+                    .chain(behind)
+                    .chain([p.range.end])
+            })
+            .collect();
+        all.sort_unstable();
+        all.dedup();
+        all
     }
 
     /// The word at a byte, or what is there in place of one.

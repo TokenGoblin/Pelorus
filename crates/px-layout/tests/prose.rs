@@ -12,6 +12,10 @@ const BASE: &str = "html, body, div, p { display: block; margin: 0 } head, style
      html { font: 10px/10px Ahem }";
 
 fn read(body: &str, width: i32) -> PageText {
+    read_of(body, width).1
+}
+
+fn read_of(body: &str, width: i32) -> (px_dom::Arena, PageText) {
     let dom = px_dom::parse(&format!("<!doctype html><body>{body}"));
     let quirks = px_css::engine::quirks_mode_of(&dom);
     let mut arena = dom.arena;
@@ -19,7 +23,8 @@ fn read(body: &str, width: i32) -> PageText {
     engine.add_author_stylesheet(BASE, "https://example.invalid/a.css");
     let root = engine.style_document(&mut arena).unwrap();
     let tree = px_layout::block::layout_document(&arena, &root, px(width)).unwrap();
-    PageText::read(&arena, &tree)
+    let text = PageText::read(&arena, &tree);
+    (arena, text)
 }
 
 #[test]
@@ -92,4 +97,59 @@ fn prose_is_searched_across_elements_lines_and_case() {
     assert_eq!(found("x"), ["x", "x"]);
     assert_eq!((found(" "), found("")), (vec![], vec![]));
     assert_eq!(t.find("o", 1).len(), 1);
+}
+
+#[test]
+fn a_place_in_the_text_is_one_in_the_document_and_back() {
+    let html = "<div id=d style='width:200px;font:10px/10px Ahem'>\n  one  <b>two</b> \
+                <i>three</i><br>four five six seven eight<p> nine </p><p><br></p>\
+                <p>ten<img src=x style='display:inline-block;width:5px'>end</p></div>";
+    let (arena, text) = read_of(html, 800);
+    assert_eq!(
+        text.text(),
+        "one two three\nfour five six seven eight\n\nnine\n\n\n\n\ntenend"
+    );
+    let told = |at: usize| {
+        let (node, offset) = text.node_at(&arena, at).unwrap();
+        let n = arena.get(node).unwrap();
+        let name = n.text().map_or_else(
+            || n.element_name().unwrap().local.to_string(),
+            |t| format!("{:?}", &**t),
+        );
+        format!("{name} {offset}")
+    };
+    // The white space before a word belongs to the node that keeps it.
+    for (at, want) in [
+        (0, "\"\\n  one  \" 3"),
+        (2, "\"\\n  one  \" 5"),
+        (4, "\"\\n  one  \" 8"),
+        (5, "\"two\" 1"),
+        (7, "\"two\" 3"),
+        (13, "\"three\" 5"),
+        (14, "\"four five six seven eight\" 0"),
+        (39, "\"four five six seven eight\" 25"),
+        (41, "\" nine \" 1"),
+        (45, "\" nine \" 5"),
+        (47, "p 0"),
+        (50, "\"ten\" 0"),
+        (53, "\"ten\" 3"),
+        (56, "\"end\" 3"),
+    ] {
+        assert_eq!(told(at), want, "at {at}");
+    }
+    // Every place that a caret can be at comes back to itself.
+    for piece in text.pieces() {
+        for at in piece.range.clone().chain([piece.range.end]) {
+            let (node, offset) = text.node_at(&arena, at).unwrap();
+            let back = text.at_node(&arena, node, offset);
+            assert_eq!(back, Some(at), "{at} is {}", told(at));
+        }
+    }
+    let d = arena
+        .descendants(arena.document())
+        .find(|n| arena.attribute(*n, "id").is_some_and(|i| i == "d"));
+    let d = d.unwrap();
+    assert_eq!(text.span_of(&arena, d), Some(0..56));
+    assert_eq!(text.at_node(&arena, d, 0), Some(0));
+    assert_eq!(text.at_node(&arena, d, 99), Some(56));
 }

@@ -22,11 +22,9 @@
 //!
 //! # The protocol component
 //!
-//! Entries are keyed by protocol as well, and it takes exactly one value
-//! today (ADR 015 defers HTTP/2). It is here anyway because a pool that
-//! assumes one connection per origin is a pool that gets rewritten when
-//! multiplexing arrives — and rewriting a security boundary later is how the
-//! boundary moves without anyone deciding it should.
+//! Entries are keyed by protocol as well, and it takes one value: a connection that many
+//! requests go over at once is never idle in here, and has a place of its own, keyed by the
+//! partition like this one ([`crate::shared`], ADR 088).
 
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
@@ -36,7 +34,7 @@ use crate::partition::PartitionKey;
 /// Which wire protocol a pooled connection speaks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Protocol {
-    /// HTTP/1.1. The only value today; see ADR 015.
+    /// HTTP/1.1: one request after another.
     Http11,
 }
 

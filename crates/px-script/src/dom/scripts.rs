@@ -6,13 +6,16 @@ use std::rc::Rc;
 
 use boa_engine::{Context, JsResult, JsValue, Script, Source};
 use px_dom::form::Sent;
-use px_dom::{Arena, NodeId};
+use px_dom::{Arena, BoundaryPoint, NodeId};
 use px_websec::storage::{Change, Store};
 
 use super::events::{self, Fired, Member};
 use super::host::{self, EventTarget, rt};
 use super::things::Thing;
-use super::{Ask, Key, Kind, Page, PageOptions, Whom, boa, form_data, html, key, modules, over};
+use super::{
+    Ask, Key, Kind, Page, PageOptions, Whom, boa, form_data, html, key, modules, over, write,
+    write::Writing,
+};
 use crate::{Host, HostError, Outcome};
 
 /// What a `<script>` holds (HTML, "prepare the script element").
@@ -344,6 +347,25 @@ impl Host {
         out
     }
 
+    /// Whether the page wants to be heard before the reader leaves it.
+    pub fn holds(&self) -> bool {
+        let at = |p: &Page| p.heard(key::<EventTarget>(Kind::Window.only()), "beforeunload");
+        self.page().is_some_and(|p| at(&p.borrow()))
+    }
+
+    /// The reader is about to leave the page. Whether it would have them asked first (HTML,
+    /// "steps to fire beforeunload").
+    pub fn stays(&mut self) -> bool {
+        !self.fire(
+            Target::Window,
+            &Fired {
+                interface: "BeforeUnloadEvent",
+                cancelable: true,
+                ..Fired::plain("beforeunload")
+            },
+        )
+    }
+
     /// Send a click. Returns the element that is to do what it does when clicked, unless
     /// the page stopped it or there is none.
     pub fn click(&mut self, at: NodeId, event: &Fired) -> Option<NodeId> {
@@ -363,6 +385,73 @@ impl Host {
     /// The reader pressed something, or nothing: a popover that it is not in goes.
     pub fn touched(&mut self, at: Option<NodeId>, point: (f64, f64)) {
         self.task((), |ctx, page| over::touched(ctx, page, at, point));
+    }
+
+    /// The button of the mouse went down or up. An element can have the pointer to itself
+    /// while it is down.
+    pub fn held(&mut self, down: bool) {
+        if let Some(page) = self.page() {
+            page.borrow_mut().capture.held(down);
+        }
+    }
+
+    /// Before the page is told anything of the pointer: what has it to itself now, once
+    /// those that got it and lost it have heard so by an event like this one (Pointer
+    /// Events 3, 4.1.3.2).
+    pub fn captured(&mut self, like: &Fired) -> Option<NodeId> {
+        let page = self.page()?;
+        let there = |n| page.borrow().is_connected_node(n);
+        let mut capture = std::mem::take(&mut page.borrow_mut().capture);
+        let told = capture.settle(there);
+        page.borrow_mut().capture = capture;
+        for (node, kind) in told
+            .into_iter()
+            .zip(["lostpointercapture", "gotpointercapture"])
+        {
+            let Some(node) = node else { continue };
+            // One that is gone cannot hear it.
+            let at = if there(node) {
+                Target::Node(node)
+            } else {
+                Target::Document
+            };
+            let event = Fired {
+                kind: kind.to_owned(),
+                cancelable: false,
+                ..like.clone()
+            };
+            self.fire(at, &event);
+        }
+        page.borrow().capture.has()
+    }
+
+    /// The reader edits what is in this element. `keeps` says whether white space is shown
+    /// there as it is. Returns whether the document was changed.
+    pub fn write(&mut self, to: NodeId, what: &Writing, keeps: bool) -> bool {
+        self.task(false, |ctx, page| write::write(ctx, page, to, what, keeps))
+    }
+
+    /// Tell a field of what is about to be typed in it or taken away. Returns whether the
+    /// page leaves it to the browser.
+    pub fn before_input(&mut self, field: NodeId, what: &Writing) -> bool {
+        self.fire(Target::Node(field), &what.event("beforeinput"))
+    }
+
+    /// The reader selects from one place to another: nodes, and bytes or children in them.
+    pub fn choose(&mut self, from: (NodeId, usize), to: (NodeId, usize)) {
+        let at = |(node, offset)| BoundaryPoint::new(node, offset);
+        self.task((), |_, page| {
+            let _ = page.borrow_mut().select_from(at(from), at(to));
+            Ok(())
+        });
+    }
+
+    /// What is selected, from where to where.
+    #[must_use]
+    pub fn chosen(&self) -> Option<[(NodeId, usize); 2]> {
+        let page = self.page()?;
+        let (from, to) = page.borrow().anchor_and_focus()?;
+        Some([from, to].map(|p| (p.node(), p.offset())))
     }
 
     /// The reader pressed Escape. Returns whether that was for a dialog or a popover.

@@ -24,6 +24,7 @@ mod going;
 mod here;
 mod input;
 mod keeping;
+mod leaving;
 mod pages;
 mod picking;
 #[cfg(feature = "mcp")]
@@ -59,6 +60,7 @@ use px_ui::{Chrome, PlatformConfig};
 
 pub use self::reading::Seeking;
 
+use self::leaving::{Leave, Leaving};
 use self::pages::{Doc, DocId, Errand};
 use crate::arrive::Arrived;
 use crate::fonts::ChromeFont;
@@ -271,6 +273,8 @@ pub struct Shell {
     /// The page whose words are in the panel, and how many there have been.
     saying: Option<DocId>,
     next_saying: u64,
+    /// The reader is about to leave a page that may mind.
+    leaving: Option<Leaving>,
     /// The processes that hold the pages, and what is known of each page.
     pages: Box<dyn Pages>,
     docs: BTreeMap<DocId, Doc>,
@@ -335,6 +339,7 @@ impl Shell {
             next_doc: 1,
             saying: None,
             next_saying: 0,
+            leaving: None,
             pages,
             docs: BTreeMap::new(),
             patience: PATIENCE,
@@ -611,7 +616,20 @@ impl Shell {
     /// Go to `at` in the active tab (HTML "navigate"): within the page already
     /// shown when only the fragment differs, by loading it otherwise. Going to
     /// the very address shown replaces its history entry and does not add one.
-    fn navigate(&mut self, tab: usize, trip: Trip) {
+    fn navigate(&mut self, tab: usize, mut trip: Trip) {
+        // What is saved, and another place in the page, take nothing away.
+        let stays = |s: &Self| {
+            let t = s.tabs.get(tab)?;
+            let e = t.history.get(t.pos)?;
+            let here = e.at.loc == trip.at.loc && Some(e.doc) == t.doc;
+            Some(here && trip.at.fragment.is_some() && trip.post.is_none())
+        };
+        if trip.save.is_none() && stays(self) != Some(true) {
+            match self.let_leave(tab, Leave::Go(Box::new(trip))) {
+                Some(Leave::Go(same)) => trip = *same,
+                _ => return self.sync(),
+            }
+        }
         let typed = trip.typed;
         let mut entry = self.new_entry(trip.at);
         entry.post = trip.post;
@@ -737,6 +755,13 @@ impl Shell {
     /// again unless it is the one already there. Reload is this with the current
     /// entry, after which the page is a new one.
     fn show(&mut self, tab: usize, to: usize) {
+        let elsewhere = self.tabs.get(tab).is_some_and(|t| {
+            let doc = t.history.get(to).map(|e| e.doc);
+            to == t.pos || t.doc != doc
+        });
+        if elsewhere && self.let_leave(tab, Leave::Show(to)).is_none() {
+            return;
+        }
         self.give_up(tab);
         let Some(t) = self.tabs.get_mut(tab) else {
             return;
@@ -796,6 +821,7 @@ impl Shell {
         news |= self.look_at_files();
         news |= self.turn();
         news |= self.look_at_programs();
+        let to_leave = self.wait_for_leave();
         self.show_saying();
         if news {
             self.heard = Instant::now();
@@ -828,10 +854,8 @@ impl Shell {
             let mut docs = self.tabs.iter().filter_map(|t| t.doc);
             docs.any(|d| self.may_say_more(d)).then_some(BEHIND)
         };
-        match (wait, self.programs_wait()) {
-            (Some(a), Some(b)) => Some(a.min(b)),
-            (a, b) => a.or(b),
-        }
+        let waits = [wait, self.programs_wait(), to_leave];
+        waits.into_iter().flatten().min()
     }
 
     fn is_astir(&self, doc: DocId) -> bool {
@@ -943,6 +967,9 @@ impl Shell {
             }
             AppRequest::CloseTab(id) => {
                 if let Some(i) = self.tabs.iter().position(|t| t.id == id) {
+                    if self.let_leave(i, Leave::Tab).is_none() {
+                        return;
+                    }
                     self.give_up(i);
                     let back = self.back_from(i);
                     let t = self.tabs.remove(i);

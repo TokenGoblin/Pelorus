@@ -112,7 +112,7 @@ impl Page {
         }
     }
 
-    fn common(&self, a: NodeId, b: NodeId) -> NodeId {
+    pub(super) fn common(&self, a: NodeId, b: NodeId) -> NodeId {
         let mut at = a;
         while !self.is_in(b, at) {
             match self.parent_of(at) {
@@ -160,7 +160,7 @@ impl Page {
 
     /// What is between two points, taken out of the page when `take`, copied into a
     /// fragment when `keep`. Goes down the two edges with a list of what is left to do.
-    fn contents(
+    pub(super) fn contents(
         &mut self,
         start: BoundaryPoint,
         end: BoundaryPoint,

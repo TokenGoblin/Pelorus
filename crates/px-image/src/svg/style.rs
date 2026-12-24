@@ -54,6 +54,8 @@ pub struct Style {
     pub opacity: Q,
     pub display: bool,
     pub clip_path: Option<Clip>,
+    /// The `<mask>` with this id.
+    pub mask: Option<String>,
     pub stop_color: Color,
     pub stop_opacity: Q,
 }
@@ -95,6 +97,7 @@ impl Style {
             opacity: Q::ONE,
             display: true,
             clip_path: None,
+            mask: None,
             stop_color: Color::Rgba([0, 0, 0, 255]),
             stop_opacity: Q::ONE,
         }
@@ -106,6 +109,7 @@ impl Style {
             opacity: Q::ONE,
             display: true,
             clip_path: None,
+            mask: None,
             stop_color: Color::Rgba([0, 0, 0, 255]),
             stop_opacity: Q::ONE,
             around: self.font_size,
@@ -137,6 +141,7 @@ const PRESENTATION: &[&str] = &[
     "opacity",
     "display",
     "clip-path",
+    "mask",
     "stop-color",
     "stop-opacity",
     "font-family",
@@ -383,6 +388,7 @@ pub fn apply(s: &mut Style, name: &str, value: &str) {
         "visibility" => s.visible = v == "visible" || v == "inherit",
         "display" => s.display = v != "none",
         "clip-path" => s.clip_path = clip_ref(v).map(Clip::Named).or_else(|| polygon(v)),
+        "mask" => s.mask = clip_ref(v),
         "font" => {
             let _ = font(s, v);
         }
@@ -444,7 +450,10 @@ pub fn compute(doc: &Doc, rules: &[Rule], el: u32, parent: &Style) -> Style {
     let mut s = parent.child_of();
     let Some(e) = doc.get(el) else { return s };
     if let Some(all) = &e.cascaded {
-        // The page's cascade has been through its attributes and its rules.
+        // The page's cascade has been through its attributes and its rules, but for this one.
+        if let Some(v) = e.attr("mask") {
+            apply(&mut s, "mask", v);
+        }
         for (n, v) in all {
             apply(&mut s, n, v);
         }

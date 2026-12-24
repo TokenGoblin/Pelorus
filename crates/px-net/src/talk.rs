@@ -1,4 +1,4 @@
-//! What a server says, read: TLS, HTTP/1.1 and content codings over bytes that somebody
+//! What a server says, read: TLS, HTTP and content codings over bytes that somebody
 //! else moves.
 //!
 //! [`Talk`] is one connection's worth of that and touches no socket. It is given what
@@ -14,12 +14,14 @@
 
 use std::io::{Error, ErrorKind, Read, Write};
 use std::sync::{Arc, OnceLock};
+use std::time::Duration;
 
 use rustls::{ClientConfig, ClientConnection};
 
 use crate::coding;
 use crate::fetch::FetchError;
 use crate::http1::{self, ChunkedDecoder, Framing, Http1Error, ResponseHead};
+use crate::http2::{Event, Session, Who};
 use crate::tls;
 use crate::transport::Cancel;
 
@@ -63,6 +65,8 @@ pub type Take<'a> = dyn FnMut(Out) -> Result<(), FetchError> + 'a;
 pub enum Turn {
     /// A request.
     Ready,
+    /// Many requests, each on a line of its own ([`Line::share`]).
+    Many,
     /// More from the server.
     More,
     /// To be told what to do with the body of this answer.
@@ -83,13 +87,50 @@ pub trait Line: Send {
 
     /// Whether any of an answer has come since the last request.
     fn answered(&self) -> bool;
+
+    /// How long the server may say nothing, for a line that waits for it itself.
+    fn patience(&mut self, _: Duration) {}
+
+    /// The connection as one for many requests, once a turn has said that it is.
+    fn share(self: Box<Self>) -> Option<Arc<dyn Many>> {
+        None
+    }
+}
+
+/// A connection that many requests go over at once (ADR 088).
+pub trait Many: Send + Sync {
+    /// This came from the server, or nothing more will.
+    fn came(&self, bytes: Option<&[u8]>) -> Result<(), FetchError>;
+
+    /// What is to be done, if that is known in time. An error is the end of it.
+    fn next(&self, at_most: Duration) -> Result<Next, FetchError>;
+
+    /// A line for one more request. It says by itself what the server says to it, and its
+    /// turn is never [`Turn::More`].
+    fn stream(&self) -> Result<Box<dyn Line>, FetchError>;
+}
+
+/// See [`Many::next`].
+#[derive(Debug, PartialEq, Eq)]
+pub enum Next {
+    /// Nothing yet.
+    Wait,
+    /// To send this to the server.
+    Send(Vec<u8>),
+    /// To ask no more on it.
+    Leave,
 }
 
 /// Where lines come from.
 pub trait Wire: Send + Sync {
     /// One for a new connection: over TLS with whoever proves to be `name`, or in the
-    /// clear.
-    fn open(&self, name: Option<&str>) -> Result<Box<dyn Line>, FetchError>;
+    /// clear. With `many` the server may choose to take many requests at once.
+    fn open(&self, name: Option<&str>, many: bool) -> Result<Box<dyn Line>, FetchError>;
+
+    /// Whether it can read more than one answer at once.
+    fn takes_many(&self) -> bool {
+        false
+    }
 }
 
 /// Lines in this process.
@@ -101,7 +142,7 @@ pub struct Here {
 }
 
 impl Wire for Here {
-    fn open(&self, name: Option<&str>) -> Result<Box<dyn Line>, FetchError> {
+    fn open(&self, name: Option<&str>, _: bool) -> Result<Box<dyn Line>, FetchError> {
         let Some(name) = name else {
             return Ok(Box::new(Talk::new(None)?));
         };
@@ -166,6 +207,21 @@ pub struct Talk {
     raw: Vec<u8>,
     ended: bool,
     answered: bool,
+    /// The server has chosen to take many at once.
+    many: Option<Box<Session>>,
+}
+
+/// What is said of one of many answers.
+#[derive(Clone, Copy, Debug)]
+pub enum Say<'a> {
+    /// See [`Tell::Ask`].
+    Ask { request: &'a [u8], bodiless: bool },
+    /// See [`Tell::Body`].
+    Body { decode: bool },
+    /// This much of its body has been taken.
+    Took(usize),
+    /// Nobody wants it any more.
+    Close,
 }
 
 /// The connection closed with more to come.
@@ -194,7 +250,72 @@ impl Talk {
             raw: Vec::new(),
             ended: false,
             answered: false,
+            many: None,
         })
+    }
+
+    /// Say something of the answer with this number, on a connection that takes many.
+    pub fn say(&mut self, who: Who, what: Say<'_>, out: &mut Take<'_>) -> Result<(), FetchError> {
+        let many = self.many.as_mut().ok_or_else(out_of_turn)?;
+        match what {
+            Say::Ask { request, bodiless } => many.ask(who, request, bodiless),
+            Say::Body { decode } => many.body(who, decode),
+            Say::Took(bytes) => many.took(who, bytes),
+            Say::Close => many.close(who),
+        }
+        self.pass_on(out)
+    }
+
+    /// What has been read of many answers.
+    pub fn events(&mut self) -> Vec<(Who, Event)> {
+        self.many
+            .as_mut()
+            .map(|m| m.take_events())
+            .unwrap_or_default()
+    }
+
+    /// The connection is gone. What that means for the answers on it.
+    pub fn hang_up(&mut self) -> Vec<(Who, Event)> {
+        if let Some(many) = &mut self.many {
+            many.end();
+        }
+        self.events()
+    }
+
+    /// Send what those have to say.
+    fn pass_on(&mut self, out: &mut Take<'_>) -> Result<(), FetchError> {
+        let bytes = self.many.as_mut().map(|m| m.take_out());
+        match bytes {
+            Some(bytes) if !bytes.is_empty() => self.send(&bytes, out),
+            _ => Ok(()),
+        }
+    }
+
+    /// A connection that takes many, as far as what has come goes.
+    fn go_on_with_many(&mut self, out: &mut Take<'_>) -> Result<Turn, FetchError> {
+        let Some(many) = &mut self.many else {
+            return Err(out_of_turn());
+        };
+        let raw = std::mem::take(&mut self.raw);
+        let came = many.came(&raw);
+        if self.ended {
+            many.end();
+        }
+        let leaving = many.is_leaving();
+        // What is wrong is said to the server too.
+        self.pass_on(out)?;
+        came?;
+        Ok(if leaving {
+            Turn::Done { reusable: false }
+        } else {
+            Turn::More
+        })
+    }
+
+    /// Whether the server, now that it can be spoken to, has chosen to take many.
+    fn takes_many(&self) -> bool {
+        let tls = self.tls.as_ref();
+        tls.is_some_and(|t| !t.is_handshaking() && t.alpn_protocol() == Some(tls::H2))
     }
 
     fn step(&mut self, what: Tell<'_>, out: &mut Take<'_>) -> Result<Turn, FetchError> {
@@ -205,7 +326,7 @@ impl Talk {
                     self.send(request, out)?;
                     return self.go_on(out);
                 }
-                if !matches!(self.at, At::Idle) || self.is_handshaking() {
+                if !matches!(self.at, At::Idle) || self.is_handshaking() || self.many.is_some() {
                     return Err(out_of_turn());
                 }
                 self.at = At::Head {
@@ -220,6 +341,14 @@ impl Talk {
             Tell::Body { decode } => self.choose(decode)?,
         }
         self.flush(out)?;
+        if self.many.is_some() {
+            return self.go_on_with_many(out);
+        }
+        if matches!(self.at, At::Idle) && self.takes_many() {
+            self.many = Some(Box::default());
+            self.go_on_with_many(out)?;
+            return Ok(Turn::Many);
+        }
         self.go_on(out)
     }
 

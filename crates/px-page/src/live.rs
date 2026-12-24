@@ -13,6 +13,7 @@ use px_dom::NodeId;
 use px_dom::form::Forms;
 use px_ipc::page::{CookieText, FromPage, Look, PageId, Scrolled};
 use px_layout::scroll::Positions;
+use px_script::Pace;
 use px_websec::reference::percent_decode;
 
 use crate::ahead::Ahead;
@@ -46,6 +47,10 @@ pub(crate) struct Live {
     /// The controls as the reader and the scripts left them.
     pub filling: Option<Filling>,
     pub scroll: Positions,
+    /// What is on its way to where it is scrolled to.
+    glides: Vec<Glide>,
+    /// It has been put where its address says, so from now on that is another place in it.
+    arranged: bool,
     /// Where to put it once it is laid out.
     pub place: Option<Scrolled>,
     /// The fragment to scroll to then.
@@ -99,6 +104,51 @@ pub(crate) struct Live {
     /// Who may be drawing it meanwhile, and which page that knows it as.
     pub ahead: Ahead,
     pub page: Option<PageId>,
+}
+
+/// The page, or a box in it, on its way to where it is scrolled to.
+#[derive(Debug)]
+struct Glide {
+    node: Option<NodeId>,
+    from: P,
+    to: P,
+    begun: Instant,
+    lasts: Duration,
+}
+
+impl Glide {
+    /// Where it is now, and whether that is where it goes: slowly at first and at the end.
+    fn now(&self) -> (P, bool) {
+        let t = self.begun.elapsed().as_secs_f64() / self.lasts.as_secs_f64();
+        if t >= 1.0 {
+            return (self.to, true);
+        }
+        let done = if t < 0.5 {
+            4.0 * t * t * t
+        } else {
+            1.0 - (2.0 - 2.0 * t).powi(3) / 2.0
+        };
+        let at = |from: i32, to: i32| from + (f64::from(to - from) * done).round() as i32;
+        let (from, to) = (self.from, self.to);
+        ((at(from.0, to.0), at(from.1, to.1)), false)
+    }
+}
+
+/// Where something is scrolled to.
+fn at_of(all: &Positions, node: Option<NodeId>) -> P {
+    match node {
+        Some(n) => all.boxes.get(&n).copied().unwrap_or_default(),
+        None => all.document,
+    }
+}
+
+fn put_at(all: &mut Positions, node: Option<NodeId>, to: P) {
+    match node {
+        Some(n) => {
+            all.boxes.insert(n, to);
+        }
+        None => all.document = to,
+    }
 }
 
 /// Seconds on the clock of a page that was first shown then, or is now.
@@ -271,6 +321,13 @@ impl Live {
             self.renew(forms);
         }
         self.filling.as_mut()
+    }
+
+    /// The element that the whole page is in.
+    pub fn root(&self) -> Option<NodeId> {
+        let arena = self.doc.as_ref()?.arena.borrow();
+        let mut top = arena.children(arena.document())?.into_iter();
+        top.find(|n| arena.get(*n).is_some_and(px_dom::Node::is_element))
     }
 
     /// Run `f` on the selectors of the page, with the state its controls are in.
@@ -457,6 +514,9 @@ impl Live {
         let Some(laid) = self.laid.as_ref().filter(|_| self.look.is_some()) else {
             return false;
         };
+        if !self.glides.is_empty() {
+            return true;
+        }
         let (w, h) = self.sight_size();
         let on = (f64::from(w), f64::from(h));
         let seen = |node: NodeId| {
@@ -472,6 +532,7 @@ impl Live {
 
     /// Go on with what moves. Returns what the page is to be told of it.
     pub fn go_on(&mut self) -> Vec<px_css::motion::Told> {
+        self.glide_on();
         let now = seconds(&mut self.begun);
         let Some(laid) = &self.laid else {
             return Vec::new();
@@ -486,6 +547,9 @@ impl Live {
     /// How long until something that moves begins or ends.
     pub fn next_move(&self) -> Option<Duration> {
         let laid = self.laid.as_ref().filter(|_| self.look.is_some())?;
+        if !self.glides.is_empty() {
+            return Some(Duration::ZERO);
+        }
         let at = laid.engine.style.motion.next()?;
         let now = self.begun.map_or(0.0, |b| b.elapsed().as_secs_f64());
         Some(Duration::try_from_secs_f64(at - now).unwrap_or(Duration::ZERO))
@@ -511,9 +575,17 @@ impl Live {
             self.dirty = true;
         }
         if let Some(fragment) = self.seek.take() {
-            laid.seek(&fragment, &mut self.scroll, view);
+            let pace = if self.arranged {
+                Pace::Auto
+            } else {
+                Pace::Instant
+            };
+            self.scroll_at(pace, None, |laid, at, view| {
+                laid.seek(&fragment, at, view);
+            });
             self.dirty = true;
         }
+        self.arranged = true;
     }
 
     // -- scrolling ------------------------------------------------------------------
@@ -526,6 +598,78 @@ impl Live {
         f(laid, &mut self.scroll, view);
         laid.clamp(&mut self.scroll, view);
         self.dirty |= before != self.scroll;
+    }
+
+    /// The same at a pace of its own. What has one is there after a while. `node` is what is
+    /// scrolled even if it is at that place already.
+    pub fn scroll_at(
+        &mut self,
+        pace: Pace,
+        node: Option<Option<NodeId>>,
+        f: impl FnOnce(&Laid, &mut Positions, P),
+    ) {
+        let before = self.scroll.clone();
+        self.scroll_with(f);
+        let seen = self.look.is_some();
+        let Some(laid) = &self.laid else { return };
+        let boxes = self.scroll.boxes.keys().chain(before.boxes.keys());
+        let mut all: Vec<Option<NodeId>> = boxes.map(|n| Some(*n)).collect();
+        all.push(None);
+        all.sort_unstable();
+        all.dedup();
+        for at in all {
+            let (from, to) = (at_of(&before, at), at_of(&self.scroll, at));
+            if from == to && node != Some(at) {
+                continue;
+            }
+            let smooth = match pace {
+                Pace::Auto => laid.scrolls_smoothly(at),
+                Pace::Instant => false,
+                Pace::Smooth => true,
+            };
+            let before = self.glides.iter().position(|g| g.node == at);
+            let on_its_way = before.map(|i| self.glides.swap_remove(i));
+            if !smooth || !seen || from == to {
+                continue;
+            }
+            put_at(&mut self.scroll, at, from);
+            let far = (to.0 - from.0).abs().max((to.1 - from.1).abs());
+            let millis = u64::try_from(far / 4).unwrap_or(0).clamp(100, 400) + 100;
+            self.glides
+                .push(on_its_way.filter(|g| g.to == to).unwrap_or(Glide {
+                    node: at,
+                    from,
+                    to,
+                    begun: Instant::now(),
+                    lasts: Duration::from_millis(millis),
+                }));
+        }
+    }
+
+    /// Go on with what is on its way.
+    fn glide_on(&mut self) {
+        let mut left = std::mem::take(&mut self.glides);
+        if left.is_empty() {
+            return;
+        }
+        self.scroll_with(|_, at, _| {
+            left.retain(|g| {
+                let (now, there) = g.now();
+                put_at(at, g.node, now);
+                !there
+            });
+        });
+        self.glides = left;
+    }
+
+    /// The reader scrolls: they and not the page say where it goes.
+    pub fn halt(&mut self) {
+        self.glides.clear();
+    }
+
+    /// Whether something is on its way.
+    pub fn glides(&self, node: Option<NodeId>) -> bool {
+        self.glides.iter().any(|g| g.node == node)
     }
 
     /// Run `f` on what the reader has filled in, where the page is laid out.

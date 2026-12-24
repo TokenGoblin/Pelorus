@@ -25,6 +25,7 @@ mod asks;
 mod blob;
 mod broadcast;
 mod canvas;
+mod capture;
 mod character;
 mod clone;
 mod collections;
@@ -76,6 +77,7 @@ mod validity;
 mod walk;
 mod window;
 pub(crate) mod worker;
+mod write;
 mod xhr;
 mod xpath;
 
@@ -114,6 +116,7 @@ pub use sheets::{Edit, SheetOf, SheetText};
 pub use socket::Word;
 pub use storage::Stores;
 pub use worker::{Began, Worked};
+pub use write::{Deleted, Look, Stride, Writing};
 
 /// What a member answers.
 pub(crate) type R<T> = rt::HostResult<T>;
@@ -384,6 +387,25 @@ pub struct Boxed {
     pub offset: (f64, f64),
 }
 
+/// How something gets to where it is scrolled to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pace {
+    /// As its style says (`scroll-behavior`).
+    Auto,
+    Instant,
+    Smooth,
+}
+
+impl From<host::ScrollBehavior> for Pace {
+    fn from(b: host::ScrollBehavior) -> Pace {
+        match b {
+            host::ScrollBehavior::Auto => Pace::Auto,
+            host::ScrollBehavior::Instant => Pace::Instant,
+            host::ScrollBehavior::Smooth => Pace::Smooth,
+        }
+    }
+}
+
 /// Where something is to come to stand that is scrolled into sight.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Stand {
@@ -443,6 +465,16 @@ pub trait Outside: Easel {
     /// The elements in `root` a selector matches, in order; the first only where one is
     /// enough. `None` when it is no selector.
     fn select(&mut self, root: NodeId, selector: &str, first: bool) -> Option<Vec<NodeId>>;
+    /// Where a caret at a place goes by a step, in an element or in all of the page.
+    fn beyond(
+        &mut self,
+        _within: Option<NodeId>,
+        _from: (NodeId, usize),
+        _by: Stride,
+        _back: bool,
+    ) -> Option<(NodeId, usize)> {
+        None
+    }
     /// Whether it matches this element.
     fn matches(&mut self, node: NodeId, selector: &str) -> Option<bool>;
     /// The document has changed since it was last asked.
@@ -486,9 +518,9 @@ pub trait Outside: Easel {
     fn at_point(&mut self, x: f64, y: f64) -> Option<NodeId>;
     fn sight(&mut self) -> Sight;
     /// Scroll a box, or the page.
-    fn scroll(&mut self, node: Option<NodeId>, x: f64, y: f64);
+    fn scroll(&mut self, node: Option<NodeId>, x: f64, y: f64, pace: Pace);
     /// Scroll what an element is in until it is where `how` says, down and across.
-    fn scroll_to_show(&mut self, node: NodeId, how: [Stand; 2]);
+    fn scroll_to_show(&mut self, node: NodeId, how: [Stand; 2], pace: Pace);
     /// These animations of scripts show now, in the place of those before. The later ones
     /// count for more.
     fn play(&mut self, all: Vec<Animated>);
@@ -818,6 +850,10 @@ pub(crate) struct Page {
     pub targets: HashMap<(NodeId, &'static str), NodeId>,
     /// What script has selected of the text, and what it reads of it.
     pub selected: Option<selection::Selected>,
+    /// What the reader did to the texts that are edited in place.
+    pub edits: write::Edits,
+    /// What has the pointer to itself.
+    pub capture: capture::Capture,
     /// The event that is being told of now, for `window.event`.
     pub telling: Option<Key>,
     pub opener: Option<rt::ScriptValue>,
@@ -897,6 +933,8 @@ impl Page {
             arena: o.arena,
             outside: o.outside,
             things: Things::default(),
+            edits: write::Edits::default(),
+            capture: capture::Capture::default(),
             events: events::Listening::default(),
             version: 0,
             made: 0,

@@ -148,12 +148,16 @@ pub trait Display: PlatformWindow {
 /// `idle` is called once each time round, before the loop waits, and says how long
 /// it may wait: an embedder with work finishing on other threads collects it there
 /// and asks to be called again soon. `None` waits for the next event.
+///
+/// `closing` is asked when the reader closes the window, and says whether it goes. One that
+/// says no closes it later by itself, with `WindowAction::Close`.
 pub fn run<D: Display>(
     window: &mut D,
     stop_at: Option<std::time::Instant>,
     mut input: impl FnMut(&mut D, Event),
     mut frame: impl FnMut(&mut D) -> Option<px_paint::raster::Canvas>,
     mut idle: impl FnMut(&mut D) -> Option<Duration>,
+    mut closing: impl FnMut(&mut D) -> bool,
 ) -> Result<(), DisplayError> {
     let mut dirty = Some(full(window));
     loop {
@@ -177,7 +181,8 @@ pub fn run<D: Display>(
         };
         for ev in window.wait_events(timeout)? {
             match ev {
-                DisplayEvent::Close => return Ok(()),
+                DisplayEvent::Close if closing(window) => return Ok(()),
+                DisplayEvent::Close => {}
                 DisplayEvent::Redraw(r) => dirty = Some(union(dirty, r)),
                 DisplayEvent::Ui(e) => {
                     if let Event::Resize(_) = e {

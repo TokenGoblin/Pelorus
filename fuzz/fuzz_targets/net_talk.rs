@@ -43,7 +43,7 @@ fn read(data: &[u8], cut: usize, bodiless: bool, decode: bool) -> Answer {
                 tell(Tell::Body { decode })?
             }
             Turn::Done { .. } => break,
-            Turn::Ready => unreachable!("nothing asks it twice"),
+            Turn::Ready | Turn::Many => unreachable!("nothing asks it twice"),
         };
     }
     head.map(|h| (h, body))

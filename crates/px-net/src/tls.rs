@@ -88,7 +88,8 @@ fn bundled_floor() -> (RootCertStore, AnchorSource) {
     (store, AnchorSource::BundledFloor)
 }
 
-/// The client configuration: TLS 1.2 and 1.3, ALPN offering HTTP/1.1 only.
+/// The client configuration: TLS 1.2 and 1.3, ALPN offering HTTP/1.1. See
+/// [`offering_many`] for the other.
 pub fn client_config() -> Result<Arc<ClientConfig>, FetchError> {
     let (roots, _source) = root_store();
     Ok(config_for(roots))
@@ -100,15 +101,24 @@ pub fn config_for(roots: RootCertStore) -> Arc<ClientConfig> {
         .with_root_certificates(roots)
         .with_no_client_auth();
 
-    // ADR 015: HTTP/2 is not implemented, so it is not offered. Advertising
-    // `h2` and then speaking HTTP/1.1 is how a connection desynchronises on
-    // the first byte.
+    // Whoever can speak HTTP/2 asks for it: see `offering_many`.
     config.alpn_protocols = vec![b"http/1.1".to_vec()];
     // One configuration serves every partition, and a ticket is filed by host.
     // See `crate::transport`.
     config.resumption = rustls::client::Resumption::disabled();
     Arc::new(config)
 }
+
+/// The same, that offers HTTP/2 first (ADR 088). What the server picks is what is spoken.
+#[must_use]
+pub fn offering_many(config: &ClientConfig) -> Arc<ClientConfig> {
+    let mut config = config.clone();
+    config.alpn_protocols.insert(0, H2.to_vec());
+    Arc::new(config)
+}
+
+/// HTTP/2, by the name that TLS has for it.
+pub const H2: &[u8] = b"h2";
 
 /// Open a TLS session to `host` over an established stream.
 pub fn connect<S: Read + Write>(

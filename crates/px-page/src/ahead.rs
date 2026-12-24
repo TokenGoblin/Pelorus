@@ -41,6 +41,8 @@ pub(crate) struct Glance {
     pub look: Look,
     /// The text that the reader has selected.
     pub chosen: Option<(usize, usize)>,
+    /// The caret of a text that is edited in place.
+    pub caret: Option<(usize, px_paint::display_list::Color)>,
 }
 
 /// A turn of the wheel that the page has not heard of.

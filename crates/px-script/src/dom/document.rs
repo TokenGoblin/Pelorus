@@ -8,6 +8,7 @@ use super::element::{extract, is_element_name, is_name, parent_node, words};
 use super::events::Event;
 use super::host::{self, Document, NodeOrDomString, rt};
 use super::things::{Thing, Which};
+use super::write::Writing;
 use super::{Ask, H, Kind, Page, R, cast, dom, on, refused};
 
 /// The elements a label may stand for, and whose names a form knows.
@@ -427,22 +428,27 @@ impl host::DocumentHost for Page {
         Ok(format!("{m:02}/{d:02}/{y:04} {h:02}:{min:02}:{s:02}"))
     }
 
-    // Nothing in a page is edited but text in its fields, by typing.
+    // Of texts that are edited in place: those of their commands that pages still use.
 
-    fn exec_command(&mut self, _: H<Document>, _: String, _: bool, _: String) -> R<bool> {
-        Ok(false)
+    fn exec_command(&mut self, _: H<Document>, name: String, _: bool, value: String) -> R<bool> {
+        self.do_command(&name, &value)
     }
 
-    fn query_command_enabled(&mut self, _: H<Document>, _: String) -> R<bool> {
-        Ok(false)
+    fn query_command_enabled(&mut self, this: H<Document>, name: String) -> R<bool> {
+        Ok(self.can_command() && self.query_command_supported(this, name)?)
     }
 
-    fn query_command_state(&mut self, _: H<Document>, _: String) -> R<bool> {
-        Ok(false)
+    fn query_command_state(&mut self, _: H<Document>, name: String) -> R<bool> {
+        Ok(match Page::command(&name, "") {
+            Some(Writing::Look(look)) => self.has_look(look),
+            _ => false,
+        })
     }
 
-    fn query_command_supported(&mut self, _: H<Document>, _: String) -> R<bool> {
-        Ok(false)
+    fn query_command_supported(&mut self, _: H<Document>, name: String) -> R<bool> {
+        let others = ["inserthtml", "selectall"];
+        let is_other = others.iter().any(|o| name.eq_ignore_ascii_case(o));
+        Ok(is_other || Page::command(&name, "").is_some())
     }
 
     fn ready_state(&mut self, this: H<Document>) -> R<host::DocumentReadyState> {

@@ -21,6 +21,13 @@
 //! Everything the window says of a line but [`ToNet::Close`] is answered by one
 //! [`FromNet::Turn`] or [`FromNet::Failed`], after what there is to send and what there is
 //! of a body.
+//!
+//! # Many answers on one connection
+//!
+//! A server may take many requests at once ([`Turn::Many`], ADR 088). Each then is a line
+//! of its own, made with [`ToNet::Stream`], that is asked, answered and closed as any other.
+//! It has nothing to be sent and is never told what came: that is the business of the line
+//! it is on, whose turns say no more than that it goes on.
 
 use serde::{Deserialize, Serialize};
 
@@ -66,7 +73,13 @@ pub enum ToNet {
     Open {
         line: LineId,
         name: Option<BoundedStr<MAX_NAME_BYTES>>,
+        /// Many requests may go over it at once, if the server likes.
+        many: bool,
     },
+    /// A line for one of many answers on the connection `of`. This has no answer.
+    Stream { line: LineId, of: LineId },
+    /// So much of a body on such a line has been taken. Nor has this.
+    Took { line: LineId, bytes: u32 },
     /// The next piece of a request, and whether it is the last.
     Ask {
         line: LineId,
@@ -114,6 +127,8 @@ pub enum FromNet {
 pub enum Turn {
     /// A request.
     Ready,
+    /// Requests, each on a line of its own.
+    Many,
     /// More from the server.
     More,
     /// To be told what to do with the body of this answer.
@@ -154,6 +169,8 @@ pub enum Why {
     TooLarge,
     /// The body does not decode as its headers say.
     Encoding,
+    /// The server says that it has not looked at the request.
+    Untouched,
     /// Anything else that ends a connection.
     Broken,
 }
@@ -165,6 +182,8 @@ impl ToNet {
         match self {
             Self::Roots { .. } => None,
             Self::Open { line, .. }
+            | Self::Stream { line, .. }
+            | Self::Took { line, .. }
             | Self::Ask { line, .. }
             | Self::Came { line, .. }
             | Self::Ended { line }

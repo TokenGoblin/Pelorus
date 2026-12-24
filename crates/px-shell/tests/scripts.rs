@@ -16,12 +16,19 @@ use px_shell::web::Net;
 use px_ui::PlatformConfig;
 use px_ui::geom::{Rect, Size};
 use px_ui::input::{
-    AppRequest, Button, CursorShape, Event, Key, KeyEvent, PointerEvent, PointerKind,
+    AppRequest, Button, CursorShape, Event, Key, KeyEvent, Modifiers, PointerEvent, PointerKind,
+    WheelEvent,
 };
 use px_ui::platform::{PlatformError, PlatformWindow};
+use px_ui::saying::Wanted;
 use px_ui::theme::Theme;
 
 struct Mock;
+
+thread_local! {
+    /// The window would close.
+    static CLOSED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
 
 impl PlatformWindow for Mock {
     fn config(&self) -> PlatformConfig {
@@ -38,7 +45,11 @@ impl PlatformWindow for Mock {
     fn set_ime_cursor_area(&mut self, _: Rect) {}
     fn clipboard_write(&mut self, _: &str) {}
     fn clipboard_request_read(&mut self) {}
-    fn window_action(&mut self, _: px_ui::input::WindowAction) {}
+    fn window_action(&mut self, action: px_ui::input::WindowAction) {
+        if action == px_ui::input::WindowAction::Close {
+            CLOSED.with(|c| c.set(true));
+        }
+    }
     fn request_redraw(&mut self) {}
 }
 
@@ -446,6 +457,83 @@ fn a_menu_opens_under_the_pointer_and_stays_while_it_is_in_it() {
     // One that goes away from under the pointer goes once, and not to and fro for ever.
     w.point(5, 210);
     assert_eq!(w.title(), "0 false 300");
+}
+
+#[test]
+fn what_took_the_pointer_has_it_until_the_button_is_let_go() {
+    let mut w = open(
+        &[(
+            "/",
+            "",
+            "<!doctype html><style>body{margin:0}div{position:absolute;top:10px;left:10px;\
+             width:300px;height:20px}p{position:absolute;margin:0;left:20px;width:20px;\
+             height:20px}</style><title></title>\
+             <div id=track><p id=knob></p></div><script>\
+             let said = '', over;\
+             for (const kind of ['gotpointercapture', 'lostpointercapture', 'pointermove',\
+                                 'pointerup', 'pointerout', 'mousemove', 'click'])\
+               document.addEventListener(kind, e => {\
+                 if (over) said = '';\
+                 over = kind == 'click';\
+                 said += ` ${kind}:${e.target.id || e.target.tagName}@${e.clientX}`;\
+                 document.title = said });\
+             const tried = f => { try { f(); return 'ok' } catch (e) { return e.name } };\
+             knob.onpointerdown = e => {\
+               knob.setPointerCapture(e.pointerId);\
+               said = [knob.hasPointerCapture(1), track.hasPointerCapture(1),\
+                 tried(() => knob.setPointerCapture(7)),\
+                 tried(() => document.createElement('p').setPointerCapture(1))].join() };\
+             </script>",
+        )],
+        "/",
+    );
+    let mut go = |all: &[(i32, i32, PointerKind)]| {
+        let v = w.s.view();
+        for (x, y, kind) in all {
+            let at = PointerEvent::new(v.x + x, v.y + y, *kind);
+            w.s.handle(&mut Mock, Event::Pointer(at));
+        }
+        w.settle();
+        w.title()
+    };
+    let (down, up) = (
+        PointerKind::Down(Button::Primary),
+        PointerKind::Up(Button::Primary),
+    );
+    go(&[(35, 20, PointerKind::Move)]);
+    let said = go(&[
+        (35, 20, down),
+        (90, 20, PointerKind::Move),
+        // Beside everything, and out of the page.
+        (120, 200, PointerKind::Move),
+        (-30, 200, PointerKind::Move),
+        (150, 20, up),
+    ]);
+    assert_eq!(
+        said,
+        "true,false,NotFoundError,InvalidStateError gotpointercapture:knob@90 \
+         pointermove:knob@90 mousemove:knob@90 pointermove:knob@120 mousemove:knob@120 \
+         pointermove:knob@-30 mousemove:knob@-30 pointerup:knob@150 \
+         lostpointercapture:knob@150 click:knob@150"
+    );
+    // It is over what it is over again.
+    let said = go(&[(200, 20, PointerKind::Move)]);
+    assert_eq!(
+        said,
+        "pointerout:knob@200 pointermove:track@200 mousemove:track@200"
+    );
+    // Without having asked, what is pressed in the page is still moved in it. It is no
+    // click when it is let go beside it.
+    let said = go(&[
+        (200, 100, PointerKind::Move),
+        (200, 100, down),
+        (-40, 100, PointerKind::Move),
+        (-40, 100, up),
+    ]);
+    assert!(
+        said.ends_with(" pointermove:HTML@-40 mousemove:HTML@-40 pointerup:HTML@-40"),
+        "{said}"
+    );
 }
 
 #[test]
@@ -1806,7 +1894,7 @@ fn a_row_of_cards_stops_at_a_card() {
              <div class=r id=b><b></b><b></b><b></b><b></b><b></b></div>\
              <div class=r id=c><b></b><b></b><b></b><b></b><b></b></div>\
              <div class=r id=d><b></b><b></b><b></b><b></b><b></b></div><script>\
-             let out = [], go = (e, x) => { e.scrollTo({ left: x, behavior: 'smooth' });\
+             let out = [], go = (e, x) => { e.scrollTo({ left: x, behavior: 'instant' });\
              out.push(e.scrollLeft) };\
              go(a, 100); a.scrollBy(170, 0); out.push(a.scrollLeft); go(a, 9999);\
              go(b, 130); go(b, 70); go(c, 200); go(d, 100);\
@@ -2227,4 +2315,375 @@ fn what_is_put_away_is_not_reached_and_what_the_address_names_is_shown() {
     p.click(5, 50);
     p.settle();
     assert_eq!(p.title(), "none,out,out,0/40");
+}
+
+#[test]
+fn a_text_in_the_page_is_edited_by_keys_and_the_pointer() {
+    let mut w = open(
+        &[(
+            "/",
+            "",
+            "<!doctype html><style>body{margin:0;font:20px/20px 'Noto Sans'}\
+             div{width:150px}p{margin:0}</style><title></title>\
+             <div id=x contenteditable><p>one two</p><p>three four five six seven</p></div>\
+             <button>no</button><script>\
+             let told = '';\
+             const s = getSelection(), say = () => document.title =\
+               `${x.innerHTML.replaceAll('<p>', '/').replaceAll('</p>', '').replaceAll('\\u00a0', '_')\
+                 .replaceAll('&nbsp;', '_')} ${s}|${s.anchorOffset},${s.focusOffset} ${told}`;\
+             document.addEventListener('selectionchange', say); x.addEventListener('input', say);\
+             x.onfocus = () => { told += 'f'; say() }; x.onblur = () => { told += 'b'; say() };\
+             </script>",
+        )],
+        "/",
+    );
+    let mods = |ctrl: bool, shift: bool| Modifiers {
+        ctrl,
+        shift,
+        ..Modifiers::NONE
+    };
+    let press = |w: &mut Window, k: Key, m: Modifiers| {
+        w.s.handle(&mut Mock, Event::Key(KeyEvent::with(k, m)));
+        w.settle();
+        w.title()
+    };
+    let mut all = Vec::new();
+    let keys = |w: &mut Window, all: &mut Vec<String>, keys: &[(Key, bool, bool)]| {
+        for (key, ctrl, shift) in keys {
+            all.push(press(w, *key, mods(*ctrl, *shift)));
+        }
+    };
+    let plain = |k: Key| (k, false, false);
+    w.click(41, 10);
+    all.push(w.title());
+    w.write("X ");
+    all.push(w.title());
+    keys(
+        &mut w,
+        &mut all,
+        &[
+            plain(Key::Backspace),
+            plain(Key::Backspace),
+            // Down, and down the line that is broken in two.
+            plain(Key::Down),
+            plain(Key::Down),
+            plain(Key::Home),
+            plain(Key::Up),
+            // The space at the end of a line stays behind.
+            (Key::End, false, true),
+            plain(Key::Right),
+            (Key::Left, true, false),
+            (Key::Left, true, true),
+            // Two paragraphs are one, and two again.
+            plain(Key::Home),
+            plain(Key::Backspace),
+            (Key::Char('z'), true, false),
+            (Key::End, true, false),
+            plain(Key::Enter),
+        ],
+    );
+    w.write("8");
+    all.push(w.title());
+    // Twice is a word, and what is typed is there in its place.
+    w.click(60, 10);
+    w.click(60, 10);
+    all.push(w.title());
+    w.write("2");
+    all.push(w.title());
+    // Beside it nobody writes.
+    w.click(10, 115);
+    w.write("no");
+    all.push(w.title());
+    let want = [
+        "/one two/three four five six seven |4,4 f",
+        "/one X two/three four five six seven |6,6 f",
+        "/one Xtwo/three four five six seven |5,5 f",
+        "/one two/three four five six seven |4,4 f",
+        "/one two/three four five six seven |4,4 f",
+        "/one two/three four five six seven |21,21 f",
+        "/one two/three four five six seven |16,16 f",
+        "/one two/three four five six seven |0,0 f",
+        "/one two/three four five six seven three four five|0,15 f",
+        "/one two/three four five six seven |15,15 f",
+        "/one two/three four five six seven |11,11 f",
+        "/one two/three four five six seven four |11,6 f",
+        "/one two/three four five six seven |0,0 f",
+        "/one twothree four five six seven |7,7 f",
+        "/one two/three four five six seven |0,0 f",
+        "/one two/three four five six seven |25,25 f",
+        "/one two/three four five six seven/<br> |0,0 f",
+        "/one two/three four five six seven/8 |1,1 f",
+        "/one two/three four five six seven/8 two|4,7 f",
+        "/one 2/three four five six seven/8 |5,5 f",
+        "/one 2/three four five six seven/8 |5,5 fb",
+    ];
+    assert_eq!(all, want);
+}
+
+/// What a page puts off to its next frame is done before the next key, however fast they come.
+#[test]
+fn a_frame_comes_between_two_keys() {
+    let mut w = open(
+        &[(
+            "/",
+            "",
+            "<!doctype html><title></title><input id=i autofocus><script>\
+             let told = '';\
+             i.onkeydown = (e) => { told += e.key; document.title = told;\
+               requestAnimationFrame(() => document.title = told += '.') }</script>",
+        )],
+        "/",
+    );
+    w.settle();
+    for c in ['a', 'b', 'c'] {
+        let key = KeyEvent::with(Key::Char(c), Modifiers::NONE);
+        w.s.handle(&mut Mock, Event::Key(key));
+    }
+    w.settle();
+    assert_eq!(w.title(), "a.b.c.");
+}
+
+/// A page that has something of the reader's to lose has them asked before they go, once they
+/// have done something in it, and they go when they say so (ADR 090).
+#[test]
+fn the_reader_is_asked_before_they_leave_what_they_wrote() {
+    let mut w = open(
+        &[
+            ("/", "", "<title>first</title>"),
+            (
+                "/form",
+                "",
+                "<!doctype html><title>form</title><style>body{margin:0}input{height:40px}</style>\
+                 <input id=i><script>let told = '', minds = true;\
+                 addEventListener('beforeunload', (e) => {\
+                   document.title = told += 'x'; alert('no'); location = '/trap';\
+                   if (minds) e.preventDefault() });\
+                 i.oninput = () => { if (i.value == 'go') location = '/' };\
+                 i.onkeyup = (e) => { if (e.key == 'q') onbeforeunload = null, minds = false }\
+                 </script>",
+            ),
+            (
+                "/old",
+                "",
+                "<title>old</title><input id=i autofocus><script>\
+                 onbeforeunload = () => 'Do not go!'</script>",
+            ),
+            ("/trap", "", "<title>trap</title>"),
+        ],
+        "/",
+    );
+    let asks = |w: &Window| w.s.chrome().saying().said().map(|s| s.wanted.clone());
+    let answer = |w: &mut Window, yes: bool| {
+        assert_eq!(asks(w), Some(Wanted::Leave));
+        std::thread::sleep(Duration::from_millis(520));
+        if yes {
+            w.key(Key::Tab);
+            w.key(Key::Enter);
+        } else {
+            w.key(Key::Escape);
+        }
+        assert_eq!(asks(w), None);
+    };
+    // Nothing was done in it.
+    w.go("/form");
+    w.turn(AppRequest::Back);
+    assert_eq!((asks(&w), w.title()), (None, "first".into()));
+    w.turn(AppRequest::Forward);
+    w.click(20, 20);
+    w.write("a");
+    for (what, title) in [
+        (AppRequest::Back, "x"),
+        (AppRequest::Reload, "xx"),
+        (AppRequest::Navigate("http://site.test/old".into()), "xxx"),
+        (AppRequest::CloseTab(w.s.tab_ids()[0]), "xxxx"),
+    ] {
+        w.turn(what);
+        answer(&mut w, false);
+        assert_eq!(w.title(), title);
+    }
+    // Going again is a yes, but not at the same moment.
+    w.turn(AppRequest::Back);
+    w.turn(AppRequest::Back);
+    assert_eq!(asks(&w), Some(Wanted::Leave));
+    std::thread::sleep(Duration::from_millis(520));
+    w.turn(AppRequest::Back);
+    assert_eq!((asks(&w), w.title()), (None, "first".into()));
+    // What a page does by itself asks too, and a page may not mind after all.
+    w.turn(AppRequest::Forward);
+    w.key(Key::Backspace);
+    w.write("go");
+    answer(&mut w, true);
+    assert_eq!(w.title(), "first");
+    w.turn(AppRequest::Back);
+    w.click(20, 20);
+    w.write("q");
+    w.turn(AppRequest::Reload);
+    assert_eq!((asks(&w), w.title()), (None, "form".into()));
+
+    // The older way, in a tab behind, when the window closes.
+    w.go("/old");
+    w.write("a");
+    w.turn(AppRequest::NewTab);
+    assert!(!w.s.closing(&mut Mock));
+    w.settle();
+    assert_eq!(w.title(), "old");
+    answer(&mut w, false);
+    assert!(!w.s.closing(&mut Mock));
+    w.settle();
+    assert!(!CLOSED.with(std::cell::Cell::get));
+    answer(&mut w, true);
+    assert!(CLOSED.with(std::cell::Cell::get));
+    assert!(w.s.closing(&mut Mock));
+}
+
+/// What is scrolled smoothly is on its way for a while, and the reader can stop it.
+#[test]
+fn a_smooth_scroll_takes_its_time() {
+    let mut w = open(
+        &[(
+            "/",
+            "",
+            "<!doctype html><title></title><style>body { margin: 0; height: 3000px }\
+             html, #b { scroll-behavior: smooth } div { width: 100px; height: 50px; overflow: auto }\
+             i { display: block; height: 900px } a { display: block; height: 50px }\
+             #c { position: absolute; top: 1000px; margin: 0 }</style>\
+             <div id=a><i></i></div><div id=b><i></i></div><a href='#c'>c</a>\
+             <p id=c>c</p><script>\
+             const all = new Map, ends = [];\
+             const say = () => document.title = ends.join(' ');\
+             for (const e of [a, b, document]) { \
+               const at = () => e.scrollTop ?? scrollY; all.set(e, []);\
+               e.onscroll = () => all.get(e).push(at());\
+               e.onscrollend = () => { const l = all.get(e), up = l.every((v, i) => !i || v >= l[i - 1]);\
+                 ends.push(`${e.id || 'page'}${at()}${l.length > 3 ? 'slowly' : ''}${up ? '' : '?'}`);\
+                 all.set(e, []); say() } }\
+             a.scrollTop = 40; ends.push(a.scrollTop); b.scrollTop = 300; ends.push(b.scrollTop);\
+             a.onclick = () => a.scrollTo({ top: a.scrollTop > 400 ? 0 : 800, behavior: 'smooth' });\
+             </script>",
+        )],
+        "/",
+    );
+    assert_eq!(w.title(), "40 0 a40 b300slowly");
+    w.click(20, 110);
+    assert!(w.title().ends_with(" page1000slowly"), "{}", w.title());
+    w.key(Key::Home);
+    w.click(20, 20);
+    assert!(w.title().ends_with(" a800slowly"), "{}", w.title());
+    // On its way back the reader turns the wheel.
+    let v = w.s.view();
+    for kind in [
+        PointerKind::Down(Button::Primary),
+        PointerKind::Up(Button::Primary),
+    ] {
+        let at = PointerEvent::new(v.x + 20, v.y + 20, kind);
+        w.s.handle(&mut Mock, Event::Pointer(at));
+    }
+    w.s.handle(
+        &mut Mock,
+        Event::Wheel(WheelEvent::new(v.x + 20, v.y + 20, 0, 20)),
+    );
+    w.settle();
+    let title = w.title();
+    let last = title.rsplit(" a").next().unwrap();
+    let last = last.split(|c: char| !c.is_ascii_digit()).next().unwrap();
+    assert!(last.parse::<i32>().is_ok_and(|n| n > 700), "{title}");
+}
+
+/// A menu that a script has show nothing shows nothing, until its options are others.
+#[test]
+fn a_menu_can_show_none_of_its_options() {
+    let mut w = open(
+        &[(
+            "/",
+            "",
+            "<!doctype html><title></title><form id=f><select id=s name=s><option>a<option>b\
+             </select></form><p id=p></p><script>\
+             const told = [], say = () => told.push(s.selectedIndex + '/' + s.value + '/' +\
+               s.selectedOptions.length + '/' + new URLSearchParams(new FormData(f)));\
+             onload = () => {\
+             say(); s.selectedIndex = -1; say(); p.textContent = 'x'; p.offsetTop; say();\
+             s.value = 'b'; say(); s.value = 'zz'; say(); s.add(new Option('c')); say();\
+             s.value = null; say(); f.reset(); say();\
+             document.title = told.join(' ') }</script>",
+        )],
+        "/",
+    );
+    w.settle();
+    assert_eq!(
+        w.title(),
+        "0/a/1/s=a -1//0/ -1//0/ 1/b/1/s=b -1//0/ 0/a/1/s=a -1//0/ 0/a/1/s=a"
+    );
+}
+
+/// A page moves the ends of what is chosen itself, by letters, words and lines as they are
+/// laid out: some editors delete that way.
+#[test]
+fn a_page_moves_what_is_chosen_by_letters_words_and_lines() {
+    let mut w = open(
+        &[(
+            "/",
+            "",
+            "<!doctype html><style>body{margin:0;font:20px/20px 'Noto Sans'}\
+             div{width:150px}p{margin:0}</style><title></title>\
+             <div id=x contenteditable><p>one two</p><p>three four five six seven</p></div>\
+             <p>out</p><script>\
+             const s = getSelection(), told = [], [a, b] = x.children;\
+             const go = (n, i, ...by) => { s.collapse(n.firstChild, i);\
+               for (const m of by) s.modify(...m.split(' '));\
+               told.push(`${s}|${s.focusOffset}`) };\
+             onload = () => {\
+             go(a, 3, 'extend backward character', 'extend left character');\
+             go(a, 0, 'extend forward word');\
+             go(b, 0, 'extend backward character');\
+             go(a, 2, 'move forward line', 'extend forward lineboundary');\
+             go(b, 8, 'extend backward lineboundary');\
+             go(b, 0, 'move forward line', 'move backward character', 'extend forward word');\
+             go(b, 2, 'extend forward documentboundary');\
+             go(a, 1, 'extend sideways character', 'grow forward character', 'extend forward mile');\
+             document.title = told.join(' ') }</script>",
+        )],
+        "/",
+    );
+    w.settle();
+    assert_eq!(
+        w.title(),
+        "ne|1 one|3 |7 ee four five|15 three fo|0 six|19 ree four five six seven|25 |1"
+    );
+}
+
+#[test]
+fn an_empty_text_has_a_line_and_the_page_hears_before_a_field_changes() {
+    let mut w = open(
+        &[(
+            "/",
+            "",
+            "<!doctype html><style>body{margin:0;font:20px/20px 'Noto Sans'}\
+             div{width:240px}input{display:block;height:30px;width:200px}\
+             #x:empty::before{content:'Say something'}</style><title></title>\
+             <div id=y contenteditable></div><div id=x contenteditable></div><input id=f><script>\
+             document.title = `${y.offsetHeight} ${x.offsetHeight}`;\
+             let said = [];\
+             for (const kind of ['beforeinput', 'input']) document.addEventListener(kind, e => {\
+               said.push(`${kind[0]}:${e.target.id}:${e.inputType}:${e.data}`);\
+               if (e.data == '7') e.preventDefault();\
+               document.title = `${said.join(' ')} ${y.innerHTML},${x.innerHTML},${f.value}` })\
+             </script>",
+        )],
+        "/",
+    );
+    assert_eq!(w.title(), "20 20");
+    w.click(5, 10);
+    w.write("a");
+    assert_eq!(w.title(), "b:y:insertText:a i:y:insertText:a a,,");
+    w.click(5, 30);
+    w.write("b");
+    w.click(5, 55);
+    w.write("67");
+    w.key(Key::Backspace);
+    assert_eq!(
+        w.title(),
+        "b:y:insertText:a i:y:insertText:a b:x:insertText:b i:x:insertText:b \
+         b:f:insertText:6 i:f:insertText:6 b:f:insertText:7 \
+         b:f:deleteContentBackward:null i:f:deleteContentBackward:null a,b,"
+    );
 }

@@ -52,6 +52,9 @@ pub enum FetchError {
     /// What reads for this process is gone, or cannot be had; why, in words for the
     /// reader (see [`crate::talk`]).
     Reader(&'static str),
+    /// The server did not look at the request, and says so: it may be asked again,
+    /// whatever it is (RFC 9113 section 8.7).
+    Untouched,
     /// The request could not be built — a path with a control character, a
     /// header value that would split the request.
     BadRequest(&'static str),
@@ -82,6 +85,7 @@ impl std::fmt::Display for FetchError {
             Self::Io(error) => write!(f, "transport error: {error}"),
             Self::Save(error) => write!(f, "could not be saved: {error}"),
             Self::Reader(why) => write!(f, "{why}"),
+            Self::Untouched => write!(f, "the server took no more requests"),
             Self::BadRequest(detail) => write!(f, "cannot build the request: {detail}"),
             Self::TooNear => write!(f, "nearer to the reader than this page may reach"),
             Self::NotHere => write!(f, "not here"),

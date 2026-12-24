@@ -15,7 +15,7 @@ use px_ipc::page::{
     Store, UrlText, Whom,
 };
 use px_layout::scroll::Positions;
-use px_script::{Ask, Fired, Member, Target};
+use px_script::{Ask, Fired, Member, Target, Writing};
 use px_ui::input::Modifiers;
 use px_websec::reference::percent_decode;
 use px_websec::storage;
@@ -24,6 +24,9 @@ use crate::forms::{Did, News};
 use crate::live::P;
 use crate::page::{Link, common_target};
 use crate::view::View;
+
+/// How long something is not scrolled any further before it is at rest.
+const RESTS: Duration = Duration::from_millis(100);
 
 /// Two presses this close in time and place are one that counts double.
 const DOUBLE: Duration = Duration::from_millis(500);
@@ -44,9 +47,18 @@ pub(crate) struct Acts {
     quiet: bool,
     /// The page took the press as the pointer's, and is told of no mouse until it is over.
     muted: bool,
+    /// What the reader is typing into a field, for the page to be told how it came to be.
+    pub typed: Option<Writing>,
+    /// The element that has the pointer to itself, and the one that had it when the button
+    /// was let go, for the click.
+    caught: Option<NodeId>,
+    let_go_on: Option<NodeId>,
     /// Where the page was last told that the pointer is.
     told_at: Option<(f64, f64)>,
     scroll: Positions,
+    /// What was scrolled, or the page, and when that was last: nobody has been told yet that
+    /// it is at its end.
+    scrolled: Vec<(Option<NodeId>, Instant)>,
 }
 
 impl Acts {
@@ -603,7 +615,13 @@ impl View {
         }
         for n in news.unwrap_or_default() {
             let (node, event) = match n {
-                News::Input(n) => (n, told("InputEvent", "input")),
+                News::Input(n) => {
+                    let e = told("InputEvent", "input");
+                    (
+                        n,
+                        self.acts.typed.as_ref().map_or(e.clone(), |w| w.told(&e)),
+                    )
+                }
                 News::Change(n) => (n, told("Event", "change")),
             };
             self.with_scripts(|h| h.fire(Target::Node(node), &event));
@@ -618,6 +636,18 @@ impl View {
     }
 
     pub(crate) fn tell_of_scrolling(&mut self) {
+        let over =
+            |(n, at): &(Option<NodeId>, Instant)| at.elapsed() >= RESTS && !self.live.glides(*n);
+        let (ended, on) = self.acts.scrolled.iter().copied().partition(over);
+        self.acts.scrolled = on;
+        let ended: Vec<(Option<NodeId>, Instant)> = ended;
+        for (node, _) in ended {
+            let (at, event) = match node {
+                Some(n) => (Target::Node(n), Fired::plain("scrollend")),
+                None => (Target::Document, told("Event", "scrollend")),
+            };
+            self.with_scripts(|h| h.fire(at, &event));
+        }
         if self.scripts.is_none() || self.acts.scroll == self.live.scroll {
             return;
         }
@@ -629,6 +659,11 @@ impl View {
             .filter(|(n, at)| old.boxes.get(n).copied().unwrap_or_default() != **at)
             .map(|(n, _)| *n)
             .collect();
+        let top = (old.document != new.document).then_some(None);
+        for at in top.into_iter().chain(moved.iter().map(|n| Some(*n))) {
+            self.acts.scrolled.retain(|s| s.0 != at);
+            self.acts.scrolled.push((at, Instant::now()));
+        }
         if old.document != new.document {
             let event = told("Event", "scroll");
             self.with_scripts(|h| h.fire(Target::Document, &event));
@@ -636,6 +671,12 @@ impl View {
         for node in moved {
             self.with_scripts(|h| h.fire(Target::Node(node), &Fired::plain("scroll")));
         }
+    }
+
+    /// How long until what was scrolled is taken to be at rest.
+    pub(crate) fn scrolling_ends(&self) -> Option<Duration> {
+        let all = self.acts.scrolled.iter();
+        all.map(|(_, at)| RESTS.saturating_sub(at.elapsed())).min()
     }
 
     /// The element of the document that the pointer is on.
@@ -703,7 +744,8 @@ impl View {
 
     pub(crate) fn see_pointer(&mut self, kind: Pointer, point: P) {
         self.at = (kind != Pointer::Leave).then_some(point);
-        let over = self.at.and_then(|at| self.under(at));
+        let caught = self.acts.caught.filter(|n| self.is_in_page(*n));
+        let over = caught.or_else(|| self.at.and_then(|at| self.under(at)));
         self.held = match kind {
             Pointer::Down => over,
             Pointer::Move => self.held,
@@ -725,10 +767,22 @@ impl View {
         if self.scripts.is_none() {
             return true;
         }
-        let now = match kind {
+        let mut now = match kind {
             Pointer::Leave => None,
             _ => self.under(point),
         };
+        let held = self.acts.down.is_some();
+        if now.is_none() && held && kind != Pointer::Leave {
+            // What is pressed in the page is moved and let go in it, wherever that is.
+            now = self.live.root();
+        }
+        match kind {
+            Pointer::Leave => {}
+            Pointer::Down => {
+                self.with_scripts(|h| h.held(now.is_some()));
+            }
+            _ => now = self.settle_capture(point, mods, held).or(now),
+        }
         self.tell_over(now, point, mods);
         let what = match kind {
             Pointer::Move => "move",
@@ -786,9 +840,25 @@ impl View {
         }
         if kind == Pointer::Up {
             self.acts.muted = false;
+            self.acts.let_go_on = self.acts.caught;
+            self.with_scripts(|h| h.held(false));
+            self.settle_capture(point, mods, false);
         }
         self.acts.told_at = Some(self.in_page(point));
         left || kind != Pointer::Down
+    }
+
+    /// What has the pointer to itself, after telling who got it or lost it.
+    fn settle_capture(&mut self, point: P, mods: Mods, held: bool) -> Option<NodeId> {
+        let like = Fired::of("PointerEvent", "");
+        let like = self.mouse(like, point, mods, held);
+        self.acts.caught = self.with_scripts(|h| h.captured(&like)).flatten();
+        self.acts.caught
+    }
+
+    fn is_in_page(&self, node: NodeId) -> bool {
+        let doc = self.live.doc.as_ref();
+        doc.is_some_and(|d| d.arena.borrow().contains(node))
     }
 
     /// The pointer is over another element, or none.
@@ -842,10 +912,13 @@ impl View {
     /// The pointer was let go of: that is a click on whatever it was pressed and let go
     /// on.
     pub(crate) fn tell_click(&mut self, point: P, mods: Mods, dragged: bool) {
-        let Some(down) = self.acts.down.take().filter(|_| !dragged) else {
+        let caught = self.acts.let_go_on.take();
+        // Who selects the words of a link does not mean to go there. Others drag the link.
+        let kept = dragged && caught.is_none() && self.link_under(point).is_some();
+        let Some(down) = self.acts.down.take().filter(|_| !kept) else {
             return;
         };
-        let up = self.under(point);
+        let up = caught.or_else(|| self.under(point));
         let on = up.and_then(|up| {
             let arena = self.live.doc.as_ref()?.arena.borrow();
             let around = |n: NodeId| std::iter::once(n).chain(arena.on_the_way(n));
@@ -938,7 +1011,8 @@ impl View {
             self.fill_in(|f, at| f.press(point, Modifiers::NONE, at));
             self.fill_in(|f, at| f.release(point, at));
         }
-        let field = field.flatten().is_some();
+        let edited = self.is_in_edited(point);
+        let field = field.flatten().is_some() || edited;
         if !field && self.fill(|f, _| f.field().is_some()) == Some(true) {
             // What the menu does with text is then for the page.
             self.fill_in(|f, _| {
@@ -958,14 +1032,14 @@ impl View {
         Beneath {
             link: link.and_then(address),
             picture: picture.and_then(address),
-            chosen: if field {
+            chosen: if field && !edited {
                 chosen_in_field == Some(true)
             } else {
                 self.selected_text().is_some()
             },
             field: field
                 .then(|| self.fill(|f, _| f.is_typing()))
-                .map(|w| w == Some(true)),
+                .map(|w| w == Some(true) || edited),
         }
     }
 

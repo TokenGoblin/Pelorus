@@ -553,9 +553,10 @@ impl<'a> Past<'a> {
                 continue;
             };
             let mut line = line.clone();
-            line.paragraph = *paragraphs
-                .entry(line.paragraph)
-                .or_insert_with(|| tree.add_paragraph(text));
+            line.paragraph = *paragraphs.entry(line.paragraph).or_insert_with(|| {
+                let whence = old.whence(line.paragraph).cloned();
+                tree.add_paragraph(text, whence.unwrap_or_default())
+            });
             line.atomics.retain_mut(|(_, f)| {
                 let to = self.went.get(f.index()).copied().flatten();
                 to.is_some_and(|to| {

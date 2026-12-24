@@ -78,6 +78,12 @@ pub const PAGE_WANTS_TEXT: &str = "A page from this site wants an answer:";
 pub const A_FILE_HERE: &str = "a file on this computer";
 pub const OK: &str = "OK";
 pub const CANCEL: &str = "Cancel";
+/// Before the reader leaves a page that says there is something in it to lose.
+pub const LEAVE_PAGE: &str = "Leave this page?";
+pub const LEAVE_WORDS: &str =
+    "The page wants you to be asked first. What you entered here may not be saved.";
+pub const LEAVE: &str = "Leave";
+pub const STAY: &str = "Stay";
 pub const STOP_SAYING: &str = "Don't let this page ask or say anything more";
 /// What a program is told in place of the title of a tab that has no web page in it.
 pub const NOT_ON_THE_WEB: &str = "(not a web page)";

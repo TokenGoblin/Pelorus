@@ -41,12 +41,16 @@ interface InputEvent : UIEvent {
   readonly attribute DOMString? data;
   readonly attribute boolean isComposing;
   readonly attribute DOMString inputType;
+  // Input Events 2. The ranges are live ones here.
+  readonly attribute DataTransfer? dataTransfer;
+  sequence<Range> getTargetRanges();
 };
 
 dictionary InputEventInit : UIEventInit {
   DOMString? data = null;
   boolean isComposing = false;
   DOMString inputType = "";
+  DataTransfer? dataTransfer = null;
 };
 
 [Exposed=Window]

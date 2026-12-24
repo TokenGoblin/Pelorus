@@ -2775,6 +2775,7 @@ fn place_run(
         },
         block_origin,
         content,
+        whence: &run.run.whence,
         indent: run.indent,
         mark: run.mark.as_deref(),
         clamp: run.clamp,
@@ -3425,7 +3426,7 @@ pub(crate) fn partition_nodes(
                 .element_name()
                 .is_some_and(|q| q.local.as_ref() == "br")
             {
-                builder.line_break();
+                builder.line_break(id);
                 continue;
             }
             if style
@@ -3442,7 +3443,7 @@ pub(crate) fn partition_nodes(
             }
             // An `<img>` whose picture is not available shows its `alt` text.
             if let Some(alt) = crate::replaced::alt_text(id, current) {
-                builder.text(&alt);
+                builder.stands_for(&alt, id);
             }
             for kid in children_in_order(arena, id).into_iter().rev() {
                 stack.push(Visit::Node(kid));
@@ -3451,10 +3452,15 @@ pub(crate) fn partition_nodes(
         }
 
         if let Some(text) = current.text() {
-            builder.text(text);
+            builder.text(text, id);
         }
     }
     builder.flush(&mut out, drop_blank);
+    // An empty text that the reader can write has a line for the caret.
+    if out.is_empty() && !drop_blank && px_dom::is_editing_host(arena, node) {
+        builder.line_break(node);
+        builder.flush(&mut out, drop_blank);
+    }
     out
 }
 
@@ -3543,14 +3549,24 @@ impl RunBuilder {
         }
     }
 
-    fn text(&mut self, raw: &str) {
+    fn text(&mut self, raw: &str, whose: NodeId) {
         let (style, node, raise, deco) = self.current();
         let ws = style.breaking.white_space;
+        self.run.begin_node(whose, style);
         self.run.push_text(raw, ws, style, Some(node), raise, deco);
     }
 
-    fn line_break(&mut self) {
+    /// The text that stands for a picture.
+    fn stands_for(&mut self, alt: &str, picture: NodeId) {
         let (style, node, raise, deco) = self.current();
+        let ws = style.breaking.white_space;
+        self.run.begin_thing(picture);
+        self.run.push_text(alt, ws, style, Some(node), raise, deco);
+    }
+
+    fn line_break(&mut self, br: NodeId) {
+        let (style, node, raise, deco) = self.current();
+        self.run.begin_thing(br);
         self.run
             .push_char(crate::inline::LINE_BREAK, style, Some(node), raise, deco);
     }
@@ -3768,6 +3784,57 @@ struct IntrinsicFrame {
     /// one can get is what it and the text around it come to together.
     atoms: std::collections::BTreeMap<NodeId, Intrinsic>,
     runs: Vec<(crate::inline::InlineRunData, crate::text::TextStyle)>,
+    /// What there is in order, when some of it floats: that is beside the rest and not
+    /// below it.
+    beside: Vec<Beside>,
+}
+
+/// A part of a container that floats are in.
+#[derive(Clone, Copy)]
+enum Beside {
+    Float(
+        NodeId,
+        crate::float::FloatSide,
+        Option<crate::float::ClearSide>,
+    ),
+    /// A line, by its number among the runs.
+    Text(usize),
+    /// A block, and whether what floats is beside its box and not only its lines.
+    Block(NodeId, bool, Option<crate::float::ClearSide>),
+}
+
+/// How wide what is in a container can get when nothing in it is broken: what floats is on
+/// one line with the text around it, and one float beside another, up to one that has to be
+/// below them.
+fn widest_beside(parts: &[Beside], width: &dyn Fn(Beside) -> Au) -> Au {
+    use crate::float::{ClearSide, FloatSide};
+    let mut widest = Au(0);
+    // What floats to either side, and the text of the line that is being made.
+    let (mut left, mut right, mut line) = (Au(0), Au(0), Au(0));
+    for part in parts {
+        let own = width(*part);
+        let clear = match part {
+            Beside::Float(_, _, clear) | Beside::Block(_, _, clear) => *clear,
+            Beside::Text(_) => None,
+        };
+        widest = widest.max(left + right + line);
+        if matches!(clear, Some(ClearSide::Start | ClearSide::Both)) {
+            left = Au(0);
+        }
+        if matches!(clear, Some(ClearSide::End | ClearSide::Both)) {
+            right = Au(0);
+        }
+        match part {
+            Beside::Float(_, FloatSide::Start, _) => left += own,
+            Beside::Float(_, FloatSide::End, _) => right += own,
+            Beside::Text(_) => line += own,
+            Beside::Block(_, apart, _) => {
+                widest = widest.max(if *apart { left + right + own } else { own });
+                (left, right, line) = (Au(0), Au(0), Au(0));
+            }
+        }
+    }
+    widest.max(left + right + line)
 }
 
 /// What a grid container's frame collects while its items are measured.
@@ -4072,6 +4139,7 @@ fn intrinsic_walk(
                         waiting: std::collections::VecDeque::new(),
                         atoms: std::collections::BTreeMap::new(),
                         runs: Vec::new(),
+                        beside: Vec::new(),
                     });
                     stack.push(IntrinsicStep::Combine(node, whole));
                     for child in order.into_iter().rev() {
@@ -4091,18 +4159,30 @@ fn intrinsic_walk(
                     waiting: std::collections::VecDeque::new(),
                     atoms: std::collections::BTreeMap::new(),
                     runs: Vec::new(),
+                    beside: Vec::new(),
                 };
                 let own = own_contents.is_some();
                 let mut items = own_contents.unwrap_or_else(|| partition_content(dom, arena, node));
+                // In a flex container nothing floats.
+                let floats =
+                    is_flow(&style) && items.iter().any(|c| matches!(c, Content::Float(_)));
                 for item in &mut items {
                     match item {
-                        // A float contributes to its container's preferred
-                        // *minimum* width -- content cannot be narrower than a
-                        // float it contains -- but not to its preferred width,
-                        // because text flows beside a float rather than after it.
-                        // Both are approximated by the block rule here, which
-                        // overstates the preferred width of a container whose only
-                        // wide thing is a float.
+                        Content::Block(child) | Content::Float(child) if floats => {
+                            let style = computed_style(dom, *child);
+                            let clear = style.as_ref().and_then(|s| clear_side(s));
+                            let side = style.as_ref().and_then(|s| float_side(s));
+                            frame.beside.push(match side {
+                                Some(side) => Beside::Float(*child, side, clear),
+                                None => {
+                                    let apart = style
+                                        .as_ref()
+                                        .is_some_and(|s| establishes_formatting_context(s));
+                                    Beside::Block(*child, apart, clear)
+                                }
+                            });
+                            frame.waiting.push_back((*child, true));
+                        }
                         Content::Block(child) | Content::Float(child) => {
                             frame.waiting.push_back((*child, false));
                         }
@@ -4112,12 +4192,15 @@ fn intrinsic_walk(
                         // (§10.3.7 is solved against the containing block, not
                         // against the content around it).
                         Content::Absolute(_) => {}
-                        Content::InlineRun(run) if run.atomics.is_empty() => {
+                        Content::InlineRun(run) if run.atomics.is_empty() && !floats => {
                             let (min, max) =
                                 crate::inline::run_intrinsic(run, text_style, &|_| Au(0));
                             frame.add(min, max);
                         }
                         Content::InlineRun(run) => {
+                            if floats {
+                                frame.beside.push(Beside::Text(frame.runs.len()));
+                            }
                             frame.runs.push((std::mem::take(run), text_style));
                         }
                     }
@@ -4166,11 +4249,26 @@ fn intrinsic_walk(
                     frame.min = min;
                     frame.max = max;
                 }
+                let mut lines = Vec::new();
                 for (run, style) in std::mem::take(&mut frame.runs) {
                     let size = |n| frame.atoms.get(&n).copied().unwrap_or(Intrinsic::ZERO);
                     let (min, _) = crate::inline::run_intrinsic(&run, style, &|n| size(n).min);
                     let (_, max) = crate::inline::run_intrinsic(&run, style, &|n| size(n).max);
+                    lines.push(max);
                     frame.add(min, max);
+                }
+                if !frame.beside.is_empty() {
+                    let size = |n: &NodeId| frame.atoms.get(n).copied().unwrap_or(Intrinsic::ZERO);
+                    let widest = widest_beside(&frame.beside, &|part| match part {
+                        Beside::Float(n, ..) | Beside::Block(n, ..) => size(&n).max,
+                        Beside::Text(i) => lines.get(i).copied().unwrap_or(Au(0)),
+                    });
+                    let narrow = |b: &Beside| match b {
+                        Beside::Float(n, ..) | Beside::Block(n, ..) => size(n).min,
+                        Beside::Text(_) => Au(0),
+                    };
+                    let least = frame.beside.iter().map(narrow).max().unwrap_or(Au(0));
+                    frame.add(least, widest);
                 }
                 if let Some(style) = computed_style(dom, node).filter(|s| is_flow(s)) {
                     frame.max = Columns::around(&style, frame.max);

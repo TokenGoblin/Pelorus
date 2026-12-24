@@ -10,7 +10,7 @@ use px_websec::storage::Store;
 
 use super::host::{self, Location, Navigator, Window, WindowOrFramedWindow, rt};
 use super::things::Thing;
-use super::{Ask, H, Kind, Page, R, Wants, boa, dom, from_key, key, on};
+use super::{Ask, H, Kind, Pace, Page, R, Wants, boa, dom, from_key, key, on};
 
 impl Page {
     /// Go to an address (HTML, "location-object navigate").
@@ -60,14 +60,14 @@ impl Page {
         }
     }
 
-    fn scroll_window(&mut self, x: Option<f64>, y: Option<f64>, by: bool) -> R<()> {
+    fn scroll_window(&mut self, x: Option<f64>, y: Option<f64>, by: bool, pace: Pace) -> R<()> {
         let at = self.outside.sight().scrolled;
         let to = |given: Option<f64>, now: f64| match given.filter(|g| g.is_finite()) {
             Some(g) if by => now + g,
             Some(g) => g,
             None => now,
         };
-        self.outside.scroll(None, to(x, at.0), to(y, at.1));
+        self.outside.scroll(None, to(x, at.0), to(y, at.1), pace);
         Ok(())
     }
 
@@ -436,27 +436,27 @@ impl host::WindowHost for Page {
     }
 
     fn scroll(&mut self, _: H<Window>, o: host::ScrollToOptions) -> R<()> {
-        self.scroll_window(o.left, o.top, false)
+        self.scroll_window(o.left, o.top, false, o.parent.behavior.into())
     }
 
     fn scroll_1(&mut self, _: H<Window>, x: f64, y: f64) -> R<()> {
-        self.scroll_window(Some(x), Some(y), false)
+        self.scroll_window(Some(x), Some(y), false, Pace::Auto)
     }
 
     fn scroll_to(&mut self, _: H<Window>, o: host::ScrollToOptions) -> R<()> {
-        self.scroll_window(o.left, o.top, false)
+        self.scroll_window(o.left, o.top, false, o.parent.behavior.into())
     }
 
     fn scroll_to_1(&mut self, _: H<Window>, x: f64, y: f64) -> R<()> {
-        self.scroll_window(Some(x), Some(y), false)
+        self.scroll_window(Some(x), Some(y), false, Pace::Auto)
     }
 
     fn scroll_by(&mut self, _: H<Window>, o: host::ScrollToOptions) -> R<()> {
-        self.scroll_window(o.left, o.top, true)
+        self.scroll_window(o.left, o.top, true, o.parent.behavior.into())
     }
 
     fn scroll_by_1(&mut self, _: H<Window>, x: f64, y: f64) -> R<()> {
-        self.scroll_window(Some(x), Some(y), true)
+        self.scroll_window(Some(x), Some(y), true, Pace::Auto)
     }
 
     fn get_computed_style(
@@ -1154,6 +1154,10 @@ impl host::BeforeUnloadEventHost for Page {
 
     fn set_return_value(&mut self, this: H<host::BeforeUnloadEvent>, value: String) -> R<()> {
         let e = self.event(this)?;
+        // How pages said that they mind before they could cancel it.
+        if !value.is_empty() {
+            e.cancel();
+        }
         e.members.retain(|m| m.0 != "returnValue");
         e.members
             .push(("returnValue", rt::ScriptValue::String(value)));
