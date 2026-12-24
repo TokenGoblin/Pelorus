@@ -2,6 +2,7 @@
 
 use px_dom::{Node, QualName};
 
+use super::capture::POINTER;
 use super::character::child_node;
 use super::host::{self, Attr, Element, NodeOrDomString, rt};
 use super::node::length;
@@ -902,17 +903,30 @@ impl host::ElementHost for Page {
         Ok(())
     }
 
-    // There is one pointer, and it is over what it is over.
-    fn set_pointer_capture(&mut self, _: H<Element>, _: i32) -> R<()> {
+    fn set_pointer_capture(&mut self, this: H<Element>, pointer_id: i32) -> R<()> {
+        let id = self.node(this)?;
+        if pointer_id != POINTER {
+            return dom("NotFoundError", "there is no such pointer");
+        }
+        if !self.is_connected_node(id) {
+            return dom("InvalidStateError", "it is not in the page");
+        }
+        self.capture.take(id);
         Ok(())
     }
 
-    fn release_pointer_capture(&mut self, _: H<Element>, _: i32) -> R<()> {
+    fn release_pointer_capture(&mut self, this: H<Element>, pointer_id: i32) -> R<()> {
+        let id = self.node(this)?;
+        if pointer_id != POINTER {
+            return dom("NotFoundError", "there is no such pointer");
+        }
+        self.capture.leave(id);
         Ok(())
     }
 
-    fn has_pointer_capture(&mut self, _: H<Element>, _: i32) -> R<bool> {
-        Ok(false)
+    fn has_pointer_capture(&mut self, this: H<Element>, pointer_id: i32) -> R<bool> {
+        let id = self.node(this)?;
+        Ok(pointer_id == POINTER && self.capture.is_for(id))
     }
 
     parent_node!(Element);

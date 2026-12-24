@@ -449,6 +449,83 @@ fn a_menu_opens_under_the_pointer_and_stays_while_it_is_in_it() {
 }
 
 #[test]
+fn what_took_the_pointer_has_it_until_the_button_is_let_go() {
+    let mut w = open(
+        &[(
+            "/",
+            "",
+            "<!doctype html><style>body{margin:0}div{position:absolute;top:10px;left:10px;\
+             width:300px;height:20px}p{position:absolute;margin:0;left:20px;width:20px;\
+             height:20px}</style><title></title>\
+             <div id=track><p id=knob></p></div><script>\
+             let said = '', over;\
+             for (const kind of ['gotpointercapture', 'lostpointercapture', 'pointermove',\
+                                 'pointerup', 'pointerout', 'mousemove', 'click'])\
+               document.addEventListener(kind, e => {\
+                 if (over) said = '';\
+                 over = kind == 'click';\
+                 said += ` ${kind}:${e.target.id || e.target.tagName}@${e.clientX}`;\
+                 document.title = said });\
+             const tried = f => { try { f(); return 'ok' } catch (e) { return e.name } };\
+             knob.onpointerdown = e => {\
+               knob.setPointerCapture(e.pointerId);\
+               said = [knob.hasPointerCapture(1), track.hasPointerCapture(1),\
+                 tried(() => knob.setPointerCapture(7)),\
+                 tried(() => document.createElement('p').setPointerCapture(1))].join() };\
+             </script>",
+        )],
+        "/",
+    );
+    let mut go = |all: &[(i32, i32, PointerKind)]| {
+        let v = w.s.view();
+        for (x, y, kind) in all {
+            let at = PointerEvent::new(v.x + x, v.y + y, *kind);
+            w.s.handle(&mut Mock, Event::Pointer(at));
+        }
+        w.settle();
+        w.title()
+    };
+    let (down, up) = (
+        PointerKind::Down(Button::Primary),
+        PointerKind::Up(Button::Primary),
+    );
+    go(&[(35, 20, PointerKind::Move)]);
+    let said = go(&[
+        (35, 20, down),
+        (90, 20, PointerKind::Move),
+        // Beside everything, and out of the page.
+        (120, 200, PointerKind::Move),
+        (-30, 200, PointerKind::Move),
+        (150, 20, up),
+    ]);
+    assert_eq!(
+        said,
+        "true,false,NotFoundError,InvalidStateError gotpointercapture:knob@90 \
+         pointermove:knob@90 mousemove:knob@90 pointermove:knob@120 mousemove:knob@120 \
+         pointermove:knob@-30 mousemove:knob@-30 pointerup:knob@150 \
+         lostpointercapture:knob@150 click:knob@150"
+    );
+    // It is over what it is over again.
+    let said = go(&[(200, 20, PointerKind::Move)]);
+    assert_eq!(
+        said,
+        "pointerout:knob@200 pointermove:track@200 mousemove:track@200"
+    );
+    // Without having asked, what is pressed in the page is still moved in it. It is no
+    // click when it is let go beside it.
+    let said = go(&[
+        (200, 100, PointerKind::Move),
+        (200, 100, down),
+        (-40, 100, PointerKind::Move),
+        (-40, 100, up),
+    ]);
+    assert!(
+        said.ends_with(" pointermove:HTML@-40 mousemove:HTML@-40 pointerup:HTML@-40"),
+        "{said}"
+    );
+}
+
+#[test]
 fn a_page_answers_for_what_the_reader_does() {
     let mut w = open(
         &[

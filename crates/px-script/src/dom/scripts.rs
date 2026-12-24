@@ -365,6 +365,44 @@ impl Host {
         self.task((), |ctx, page| over::touched(ctx, page, at, point));
     }
 
+    /// The button of the mouse went down or up. An element can have the pointer to itself
+    /// while it is down.
+    pub fn held(&mut self, down: bool) {
+        if let Some(page) = self.page() {
+            page.borrow_mut().capture.held(down);
+        }
+    }
+
+    /// Before the page is told anything of the pointer: what has it to itself now, once
+    /// those that got it and lost it have heard so by an event like this one (Pointer
+    /// Events 3, 4.1.3.2).
+    pub fn captured(&mut self, like: &Fired) -> Option<NodeId> {
+        let page = self.page()?;
+        let there = |n| page.borrow().is_connected_node(n);
+        let mut capture = std::mem::take(&mut page.borrow_mut().capture);
+        let told = capture.settle(there);
+        page.borrow_mut().capture = capture;
+        for (node, kind) in told
+            .into_iter()
+            .zip(["lostpointercapture", "gotpointercapture"])
+        {
+            let Some(node) = node else { continue };
+            // One that is gone cannot hear it.
+            let at = if there(node) {
+                Target::Node(node)
+            } else {
+                Target::Document
+            };
+            let event = Fired {
+                kind: kind.to_owned(),
+                cancelable: false,
+                ..like.clone()
+            };
+            self.fire(at, &event);
+        }
+        page.borrow().capture.has()
+    }
+
     /// The reader pressed Escape. Returns whether that was for a dialog or a popover.
     pub fn escape(&mut self) -> bool {
         self.task(false, over::escape)

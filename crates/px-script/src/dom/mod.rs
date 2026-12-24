@@ -25,6 +25,7 @@ mod asks;
 mod blob;
 mod broadcast;
 mod canvas;
+mod capture;
 mod character;
 mod clone;
 mod collections;
@@ -818,6 +819,8 @@ pub(crate) struct Page {
     pub targets: HashMap<(NodeId, &'static str), NodeId>,
     /// What script has selected of the text, and what it reads of it.
     pub selected: Option<selection::Selected>,
+    /// What has the pointer to itself.
+    pub capture: capture::Capture,
     /// The event that is being told of now, for `window.event`.
     pub telling: Option<Key>,
     pub opener: Option<rt::ScriptValue>,
@@ -897,6 +900,7 @@ impl Page {
             arena: o.arena,
             outside: o.outside,
             things: Things::default(),
+            capture: capture::Capture::default(),
             events: events::Listening::default(),
             version: 0,
             made: 0,

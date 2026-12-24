@@ -44,6 +44,10 @@ pub(crate) struct Acts {
     quiet: bool,
     /// The page took the press as the pointer's, and is told of no mouse until it is over.
     muted: bool,
+    /// The element that has the pointer to itself, and the one that had it when the button
+    /// was let go, for the click.
+    caught: Option<NodeId>,
+    let_go_on: Option<NodeId>,
     /// Where the page was last told that the pointer is.
     told_at: Option<(f64, f64)>,
     scroll: Positions,
@@ -703,7 +707,8 @@ impl View {
 
     pub(crate) fn see_pointer(&mut self, kind: Pointer, point: P) {
         self.at = (kind != Pointer::Leave).then_some(point);
-        let over = self.at.and_then(|at| self.under(at));
+        let caught = self.acts.caught.filter(|n| self.is_in_page(*n));
+        let over = caught.or_else(|| self.at.and_then(|at| self.under(at)));
         self.held = match kind {
             Pointer::Down => over,
             Pointer::Move => self.held,
@@ -725,10 +730,22 @@ impl View {
         if self.scripts.is_none() {
             return true;
         }
-        let now = match kind {
+        let mut now = match kind {
             Pointer::Leave => None,
             _ => self.under(point),
         };
+        let held = self.acts.down.is_some();
+        if now.is_none() && held && kind != Pointer::Leave {
+            // What is pressed in the page is moved and let go in it, wherever that is.
+            now = self.root();
+        }
+        match kind {
+            Pointer::Leave => {}
+            Pointer::Down => {
+                self.with_scripts(|h| h.held(now.is_some()));
+            }
+            _ => now = self.settle_capture(point, mods, held).or(now),
+        }
         self.tell_over(now, point, mods);
         let what = match kind {
             Pointer::Move => "move",
@@ -786,9 +803,32 @@ impl View {
         }
         if kind == Pointer::Up {
             self.acts.muted = false;
+            self.acts.let_go_on = self.acts.caught;
+            self.with_scripts(|h| h.held(false));
+            self.settle_capture(point, mods, false);
         }
         self.acts.told_at = Some(self.in_page(point));
         left || kind != Pointer::Down
+    }
+
+    /// What has the pointer to itself, after telling who got it or lost it.
+    fn settle_capture(&mut self, point: P, mods: Mods, held: bool) -> Option<NodeId> {
+        let like = Fired::of("PointerEvent", "");
+        let like = self.mouse(like, point, mods, held);
+        self.acts.caught = self.with_scripts(|h| h.captured(&like)).flatten();
+        self.acts.caught
+    }
+
+    fn is_in_page(&self, node: NodeId) -> bool {
+        let doc = self.live.doc.as_ref();
+        doc.is_some_and(|d| d.arena.borrow().contains(node))
+    }
+
+    /// The element that the whole page is in.
+    fn root(&self) -> Option<NodeId> {
+        let arena = self.live.doc.as_ref()?.arena.borrow();
+        let mut top = arena.children(arena.document())?.into_iter();
+        top.find(|n| arena.get(*n).is_some_and(Node::is_element))
     }
 
     /// The pointer is over another element, or none.
@@ -842,10 +882,13 @@ impl View {
     /// The pointer was let go of: that is a click on whatever it was pressed and let go
     /// on.
     pub(crate) fn tell_click(&mut self, point: P, mods: Mods, dragged: bool) {
-        let Some(down) = self.acts.down.take().filter(|_| !dragged) else {
+        let caught = self.acts.let_go_on.take();
+        // Who selects the words of a link does not mean to go there. Others drag the link.
+        let kept = dragged && caught.is_none() && self.link_under(point).is_some();
+        let Some(down) = self.acts.down.take().filter(|_| !kept) else {
             return;
         };
-        let up = self.under(point);
+        let up = caught.or_else(|| self.under(point));
         let on = up.and_then(|up| {
             let arena = self.live.doc.as_ref()?.arena.borrow();
             let around = |n: NodeId| std::iter::once(n).chain(arena.on_the_way(n));
