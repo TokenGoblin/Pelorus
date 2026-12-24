@@ -1533,7 +1533,8 @@ follows.
 - **Opacity of an inline box** multiplies the colours it paints with instead of
   grouping, and does not reach an inline-block inside it (`px_paint::build`).
 - **`-webkit-gradient()`** (the 2008 syntax) is not parsed by stylo here.
-- **Filters and the like (`px_paint::effects`).** `filter: url()`, `clip-path: path()`,
+- **Filters and the like (`px_paint::effects`).** `filter: url()` on a box of the page (what is
+  in a drawing has it), `clip-path: path()`,
   `shape()` and `url()`, `mask-border` and `mask-clip: no-clip` are not read. A filter is
   worked out in sRGB, and a blur is three box blurs. What `clip-path` or `mask` hides can
   still be pressed. An inline box takes none of them, nor does a page in a page, which
@@ -1700,8 +1701,11 @@ translate-only `transform`, `z-index` on flex/grid items. Still open:
 - Words are drawn (ADR 082) but not selected, found with Ctrl+F or underlined, and
   `textPath`, `rotate`, `textLength` and `baseline-shift` do nothing.
 - Not drawn: an `image` that the document doesn't hold itself (`data:`), one that is an SVG,
-  `filter`, `foreignObject`, animation, `context-stroke` in a `marker`. What goes over the edge
+  `foreignObject`, animation, `context-stroke` in a `marker`. What goes over the edge
   of a nested `svg`, a `symbol` or a `marker` isn't cut off.
+- A filter with `feImage`, `feDiffuseLighting`, `feSpecularLighting` or `feConvolveMatrix` is
+  left out as a whole, and `stitchTiles` does nothing. A step's own part of the region is a box
+  of whole pixels, also where the drawing is turned.
 - An address in a `url()` or after an `<img>`'s `#` that names a part of a file of icons (ADR 098
   has it for `<use>`).
 - On a screen that draws larger, photos and canvases are those meant for one to one (ADR 071).
@@ -2107,7 +2111,7 @@ ones that sites miss most first:
 
 - `viewBox.baseVal` and the points of a list are copies: what is written to one does not go
   into the attribute.
-- No interface for `<animate>` and the filters, because neither is drawn. No
+- No interface for `<animate>`, which is not drawn, and none for the filters. No
   `preserveAspectRatio`, `getSubStringLength`, `isPointInFill`.
 
 ## A text that a script makes longer bit by bit is copied each time

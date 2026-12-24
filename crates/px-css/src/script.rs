@@ -76,7 +76,9 @@ impl Declarations {
     #[must_use]
     pub fn names(&self) -> Vec<String> {
         let all = self.0.declarations().iter();
-        all.map(|d| lacking::written(d.id().name().into_owned()))
+        all.map(|d| d.id().name().into_owned())
+            .filter(|n| !lacking::is_second(n))
+            .map(lacking::written)
             .collect()
     }
 
@@ -88,6 +90,10 @@ impl Declarations {
             return (out, false);
         };
         let _ = self.0.property_value_to_css(&id, &mut out);
+        if let Some(id) = lacking::names_filter(&out).and_then(|n| property(&n)) {
+            out.clear();
+            let _ = self.0.property_value_to_css(&id, &mut out);
+        }
         (
             lacking::written(out),
             self.0.property_priority(&id).important(),

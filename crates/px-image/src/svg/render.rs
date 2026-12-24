@@ -298,7 +298,12 @@ impl<'a> Renderer<'a> {
     }
 
     fn pay(&mut self) -> Result<(), DecodeError> {
-        self.work += (self.w * self.h) as u64;
+        self.pay_for(self.w * self.h)
+    }
+
+    /// Count work that is about to be done.
+    pub fn pay_for(&mut self, n: usize) -> Result<(), DecodeError> {
+        self.work = self.work.saturating_add(n as u64);
         if self.work > MAX_WORK {
             return Err(DecodeError::LimitExceeded("svg layers"));
         }
@@ -348,7 +353,10 @@ impl<'a> Renderer<'a> {
         if let Some(m) = of.and_then(|of| style.own.place(el, of)) {
             inner.ctm = env.ctm.mul(&m);
         }
-        let layered = (style.opacity < Q::ONE || style.clip_path.is_some() || style.mask.is_some())
+        let layered = (style.opacity < Q::ONE
+            || style.filter.is_some()
+            || style.clip_path.is_some()
+            || style.mask.is_some())
             && self.layers < MAX_LAYER_DEPTH
             && matches!(self.aim, Aim::Draw);
         if !layered {

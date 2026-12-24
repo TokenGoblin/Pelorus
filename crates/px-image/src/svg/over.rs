@@ -129,7 +129,7 @@ fn held(url: &str) -> Option<Vec<u8>> {
 
 /// `x`, `y`, `width` and `height`, as parts of a box or as lengths. What is not said is the
 /// `usual`, in hundredths of the box or of the room.
-fn region(el: &El, in_box: bool, bb: Option<Box4>, env: &Env, usual: [i64; 4]) -> Option<Box4> {
+pub fn region(el: &El, in_box: bool, bb: Option<Box4>, env: &Env, usual: [i64; 4]) -> Option<Box4> {
     let get = |name: &str, usual: i64, basis: Q| {
         match el.attr(name) {
             Some(v) if in_box => parse_fraction(v).map(|f| f * basis),
@@ -567,6 +567,9 @@ impl<'a> Renderer<'a> {
         env: &Env,
         sub: &mut Layer,
     ) -> Result<(), DecodeError> {
+        if let Some(filter) = &st.filter {
+            self.filtered(id, el, filter, env, sub)?;
+        }
         for mask in [
             self.clip_mask(id, el, st, env)?,
             self.mask_of(id, el, st, env)?,

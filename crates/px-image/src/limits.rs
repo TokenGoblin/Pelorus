@@ -76,6 +76,17 @@ impl Budget {
         self.used = self.used.saturating_sub(n);
     }
 
+    /// How much is reserved.
+    #[must_use]
+    pub fn used(&self) -> usize {
+        self.used
+    }
+
+    /// Return all that was reserved since this much was (all of those buffers were dropped).
+    pub fn give_back_to(&mut self, used: usize) {
+        self.used = self.used.min(used);
+    }
+
     /// A zero-filled buffer of exactly `n` bytes, charged to the budget.
     pub fn zeroed(&mut self, n: usize) -> Result<Vec<u8>, DecodeError> {
         self.charge(n)?;

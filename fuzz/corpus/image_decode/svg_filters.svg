@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="700" height="520" viewBox="0 0 700 520">
+<rect width="700" height="520" fill="#f4f4f4"/>
+<defs>
+<filter id="f0" x="10" y="10" width="120" height="120" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+<feFlood flood-opacity="0" result="BackgroundImageFix"/>
+<feColorMatrix in="SourceAlpha" type="matrix" values="0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 127 0" result="hardAlpha"/>
+<feOffset dy="8"/><feGaussianBlur stdDeviation="8"/><feComposite in2="hardAlpha" operator="out"/>
+<feColorMatrix type="matrix" values="0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0.35 0"/>
+<feBlend mode="normal" in2="BackgroundImageFix" result="effect1"/>
+<feBlend mode="normal" in="SourceGraphic" in2="effect1" result="shape"/></filter>
+<filter id="blur"><feGaussianBlur stdDeviation="6"/></filter>
+<filter id="blurx"><feGaussianBlur stdDeviation="10 0"/></filter>
+<filter id="ds"><feDropShadow dx="4" dy="4" stdDeviation="3" flood-color="#06c" flood-opacity=".8"/></filter>
+<filter id="grain"><feTurbulence type="fractalNoise" baseFrequency="0.65" numOctaves="3" stitchTiles="stitch"/></filter>
+<filter id="cloud"><feTurbulence type="turbulence" baseFrequency="0.02" numOctaves="4" seed="3"/><feColorMatrix type="matrix" values="0 0 0 0 0.2 0 0 0 0 0.4 0 0 0 0 0.8 1 0 0 0 0"/></filter>
+<filter id="grey"><feColorMatrix type="saturate" values="0"/></filter>
+<filter id="hue" color-interpolation-filters="sRGB"><feColorMatrix type="hueRotate" values="120"/></filter>
+<filter id="duo" color-interpolation-filters="sRGB"><feColorMatrix type="saturate" values="0"/><feComponentTransfer><feFuncR type="table" tableValues="0.1 1"/><feFuncG type="table" tableValues="0 .8"/><feFuncB type="table" tableValues=".5 .2"/></feComponentTransfer></filter>
+<filter id="thick"><feMorphology in="SourceAlpha" operator="dilate" radius="4"/><feFlood flood-color="#f60"/><feComposite operator="in" in2="SourceAlpha"/><feMorphology operator="dilate" radius="4" result="o"/><feMerge><feMergeNode in="o"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+<filter id="thin"><feMorphology operator="erode" radius="4"/></filter>
+<filter id="wob" x="-20%" y="-20%" width="140%" height="140%"><feTurbulence type="turbulence" baseFrequency=".05" numOctaves="2" result="n"/><feDisplacementMap in="SourceGraphic" in2="n" scale="20" xChannelSelector="R" yChannelSelector="G"/></filter>
+<filter id="goo"><feGaussianBlur stdDeviation="8" result="b"/><feColorMatrix in="b" values="1 0 0 0 0 0 1 0 0 0 0 0 1 0 0 0 0 0 19 -9"/></filter>
+<filter id="no"><feDiffuseLighting/></filter>
+<linearGradient id="g"><stop stop-color="red"/><stop offset=".5" stop-color="#0a0"/><stop offset="1" stop-color="#00f"/></linearGradient>
+</defs>
+<g filter="url(#f0)"><rect x="30" y="20" width="80" height="80" rx="16" fill="#fff"/><circle cx="70" cy="60" r="20" fill="#e33"/></g>
+<rect filter="url(#blur)" x="160" y="30" width="80" height="80" fill="#393"/>
+<rect filter="url(#blurx)" x="290" y="30" width="80" height="80" fill="#393"/>
+<rect filter="url(#ds)" x="420" y="30" width="80" height="80" fill="#fc0"/>
+<rect filter="url(#grain)" x="560" y="20" width="110" height="110"/>
+<rect filter="url(#cloud)" x="20" y="150" width="110" height="110"/>
+<rect filter="url(#grey)" x="160" y="150" width="110" height="50" fill="url(#g)"/>
+<rect filter="url(#hue)" x="160" y="210" width="110" height="50" fill="url(#g)"/>
+<rect filter="url(#duo)" x="300" y="150" width="110" height="50" fill="url(#g)"/>
+<rect filter="url(#no)" x="300" y="210" width="110" height="50" fill="url(#g)"/>
+<path filter="url(#thick)" d="M440 170 h80 v30 l-40 50 l-40 -50z" fill="#fff"/>
+<path filter="url(#thin)" d="M570 170 h80 v30 l-40 50 l-40 -50z" fill="#333"/>
+<g filter="url(#wob)"><rect x="30" y="300" width="90" height="90" fill="#639"/><path d="M30 345h90M75 300v90" stroke="#fff" stroke-width="5"/></g>
+<g filter="url(#goo)"><circle cx="190" cy="340" r="30" fill="#c06"/><circle cx="245" cy="340" r="24" fill="#c06"/></g>
+<rect style="filter:drop-shadow(0 4px 6px rgba(0,0,0,.5))" x="310" y="300" width="80" height="80" fill="#fff"/>
+<rect style="filter:blur(4px) grayscale(1)" x="430" y="300" width="80" height="80" fill="url(#g)"/>
+<rect filter="sepia(1)" x="550" y="300" width="80" height="35" fill="url(#g)"/>
+<rect filter="invert(1)" x="550" y="345" width="80" height="35" fill="url(#g)"/>
+<g transform="rotate(20 70 460) scale(1.2)"><rect filter="url(#ds)" x="40" y="350" width="40" height="60" fill="#fc0"/></g>
+<g opacity=".5"><rect filter="url(#blur)" x="180" y="420" width="80" height="60" fill="#00c"/></g>
+<rect filter="brightness(1.5)" x="310" y="420" width="80" height="35" fill="#884422"/>
+<rect filter="contrast(.4)" x="310" y="460" width="80" height="35" fill="#884422"/>
+<rect filter="hue-rotate(90deg)" x="430" y="420" width="80" height="35" fill="#884422"/>
+<rect filter="saturate(3)" x="430" y="460" width="80" height="35" fill="#884422"/>
+</svg>

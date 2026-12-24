@@ -22,7 +22,7 @@ use crate::dom::StyleElement;
 use crate::view::Dom;
 
 /// The presentation attributes that are hints to the cascade ([`crate::hints`]).
-pub(crate) const HINTS: [&str; 31] = [
+pub(crate) const HINTS: [&str; 35] = [
     "fill",
     "fill-opacity",
     "fill-rule",
@@ -51,6 +51,10 @@ pub(crate) const HINTS: [&str; 31] = [
     "stop-color",
     "stop-opacity",
     "vector-effect",
+    "filter",
+    "flood-color",
+    "flood-opacity",
+    "color-interpolation-filters",
     "marker-start",
     "marker-mid",
     "marker-end",
@@ -357,6 +361,7 @@ pub fn declarations(dom: Dom<'_>, node: NodeId, place: Place) -> Option<Declarat
         {
             out.push(("clip-path", url));
         }
+        out.extend(crate::lacking::filter(own).map(|f| ("filter", f)));
         // The first of its layers alone.
         if let Some(GenericImage::Url(url)) = own.get_svg().clone_mask_image().0.first()
             && let Some(url) = reference(url)

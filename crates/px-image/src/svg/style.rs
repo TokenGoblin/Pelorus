@@ -48,6 +48,8 @@ pub struct Style {
     pub keeps_spaces: bool,
     /// `paint-order`: the line around a shape is under what is in it.
     pub stroke_first: bool,
+    /// `color-interpolation-filters`: colours are counted by their light.
+    pub linear_filters: bool,
     /// What is at the corners of a line.
     pub markers: Markers,
     // Not inherited.
@@ -60,6 +62,10 @@ pub struct Style {
     pub clip_path: Option<Clip>,
     /// The `<mask>` with this id.
     pub mask: Option<String>,
+    /// `filter`, as it is written.
+    pub filter: Option<Rc<str>>,
+    pub flood_color: Color,
+    pub flood_opacity: Q,
     pub stop_color: Color,
     pub stop_opacity: Q,
     /// Its shape and place, as far as a rule says.
@@ -98,6 +104,7 @@ impl Style {
             baseline: Baseline::Alphabetic,
             keeps_spaces: false,
             stroke_first: false,
+            linear_filters: true,
             markers: [None, None, None],
             same_width: false,
             around: MEDIUM,
@@ -105,6 +112,9 @@ impl Style {
             display: true,
             clip_path: None,
             mask: None,
+            filter: None,
+            flood_color: Color::Rgba([0, 0, 0, 255]),
+            flood_opacity: Q::ONE,
             stop_color: Color::Rgba([0, 0, 0, 255]),
             stop_opacity: Q::ONE,
             own: Own::default(),
@@ -118,6 +128,9 @@ impl Style {
             display: true,
             clip_path: None,
             mask: None,
+            filter: None,
+            flood_color: Color::Rgba([0, 0, 0, 255]),
+            flood_opacity: Q::ONE,
             stop_color: Color::Rgba([0, 0, 0, 255]),
             stop_opacity: Q::ONE,
             own: Own::default(),
@@ -163,6 +176,10 @@ const PRESENTATION: &[&str] = &[
     "alignment-baseline",
     "paint-order",
     "vector-effect",
+    "filter",
+    "flood-color",
+    "flood-opacity",
+    "color-interpolation-filters",
     "marker-start",
     "marker-mid",
     "marker-end",
@@ -401,6 +418,10 @@ pub fn apply(s: &mut Style, name: &str, value: &str) {
         "display" => s.display = v != "none",
         "clip-path" => s.clip_path = clip_ref(v).map(Clip::Named).or_else(|| polygon(v)),
         "mask" => s.mask = clip_ref(v),
+        "filter" => s.filter = (v != "none").then(|| Rc::from(v)),
+        "color-interpolation-filters" => s.linear_filters = v != "sRGB" && v != "srgb",
+        "flood-color" => s.flood_color = parse_color(v).unwrap_or(s.flood_color),
+        "flood-opacity" => s.flood_opacity = parse_fraction(v).map_or(s.flood_opacity, unit),
         "font" => {
             let _ = font(s, v);
         }
