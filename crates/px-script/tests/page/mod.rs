@@ -12,7 +12,7 @@ use px_dom::{Arena, NodeId};
 use px_script::canvas::{Bits, Drawing, Easel, Ink, Measured, Outline, Step, What, Words};
 use px_script::{
     Boxed, Edit, Held, Holds, Host, HostOptions, Outcome, Outside, PageOptions, SheetOf, SheetText,
-    Sight, Wants,
+    Sight, Stride, Wants,
 };
 
 pub struct Around {
@@ -176,6 +176,24 @@ impl Outside for Around {
             return None;
         }
         Some(simple(&self.arena.borrow(), node, selector))
+    }
+    /// Nothing is laid out here: by letters, in one text.
+    fn beyond(
+        &mut self,
+        _: Option<NodeId>,
+        (node, at): (NodeId, usize),
+        by: Stride,
+        back: bool,
+    ) -> Option<(NodeId, usize)> {
+        let long = self
+            .arena
+            .borrow()
+            .get(node)?
+            .text()?
+            .encode_utf16()
+            .count();
+        let to = if back { at.checked_sub(1)? } else { at + 1 };
+        (by == Stride::Letter && to <= long).then_some((node, to))
     }
     fn changed(&mut self) {}
     fn style(&mut self, text: &str) -> Vec<(String, String, bool)> {
