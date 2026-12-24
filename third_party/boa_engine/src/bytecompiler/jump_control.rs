@@ -12,7 +12,7 @@
 use super::Register;
 use crate::{
     bytecompiler::{ByteCompiler, Label},
-    vm::{CallFrame, Handler, opcode::Address},
+    vm::{CallFrame, CodeBlockFlags, Handler, opcode::Address},
 };
 use bitflags::bitflags;
 use boa_interner::Sym;
@@ -210,9 +210,14 @@ impl JumpRecord {
                         );
                     }
                     (false, false) => {
-                        // TODO: We can omit checking for return, when constructing for functions,
-                        // that cannot be constructed, like arrow functions.
-                        compiler.bytecode.emit_check_return();
+                        // What cannot be constructed, like an arrow function, returns what it
+                        // returns.
+                        if compiler
+                            .code_block_flags
+                            .contains(CodeBlockFlags::HAS_PROTOTYPE_PROPERTY)
+                        {
+                            compiler.bytecode.emit_check_return();
+                        }
                     }
                     (false, true) => {}
                 }

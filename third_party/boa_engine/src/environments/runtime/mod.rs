@@ -18,23 +18,20 @@ pub(crate) use self::{
     private::PrivateEnvironment,
 };
 
-/// A single node in the environment chain.
-///
-/// Each node holds one [`Environment`] and a pointer to its parent.
-/// The chain is immutable from the perspective of other holders — pushing
-/// creates a new tip node, leaving existing nodes untouched. This makes
-/// cloning the chain O(1) (a single `Gc` ref-count bump).
-#[derive(Clone, Debug, Trace, Finalize)]
-pub(crate) struct EnvironmentNode {
-    env: Environment,
-    parent: Option<Gc<EnvironmentNode>>,
+/// The object of a `with`, and the environment around it.
+#[derive(Debug, Trace, Finalize)]
+pub(crate) struct ObjectEnvironment {
+    object: JsObject,
+    parent: Option<Environment>,
 }
 
 /// The environment stack holds all environments at runtime.
 ///
-/// Implemented as a singly-linked list of [`EnvironmentNode`]s, where each
-/// node points to its parent (the previous environment). Cloning is O(1) —
-/// just a reference-count bump on the tip pointer plus small scalar copies.
+/// Implemented as a singly-linked list of [`Environment`]s, each of which
+/// points to its parent (the previous environment). An environment is pushed
+/// where it is made and nowhere else, so it has one parent for good and the
+/// chain needs no nodes of its own. Cloning is O(1) — just a reference-count
+/// bump on the tip pointer plus small scalar copies.
 ///
 /// The global declarative environment is NOT stored here — it lives in the
 /// [`crate::realm::Realm`] and is accessed via `frame.realm.environment()`.
@@ -42,7 +39,7 @@ pub(crate) struct EnvironmentNode {
 #[derive(Clone, Debug, Trace, Finalize)]
 pub(crate) struct EnvironmentStack {
     /// The tip (most recently pushed) environment in the chain.
-    tip: Option<Gc<EnvironmentNode>>,
+    tip: Option<Environment>,
 
     /// Number of environments in the chain (not counting global).
     #[unsafe_ignore_trace]
@@ -54,7 +51,7 @@ pub(crate) struct EnvironmentStack {
 /// Saved environment state for `pop_to_global` / `restore_from_saved`.
 /// Used by indirect `eval` and `Function.prototype.toString` recompilation.
 pub(crate) struct SavedEnvironments {
-    tip: Option<Gc<EnvironmentNode>>,
+    tip: Option<Environment>,
     depth: u32,
 }
 
@@ -62,7 +59,7 @@ pub(crate) struct SavedEnvironments {
 #[derive(Clone, Debug, Trace, Finalize)]
 pub(crate) enum Environment {
     Declarative(Gc<DeclarativeEnvironment>),
-    Object(JsObject),
+    Object(Gc<ObjectEnvironment>),
 }
 
 impl Environment {
@@ -71,6 +68,15 @@ impl Environment {
         match self {
             Self::Declarative(env) => Some(env),
             Self::Object(_) => None,
+        }
+    }
+
+    /// The environment around this one.
+    #[inline]
+    fn parent(&self) -> Option<&Self> {
+        match self {
+            Self::Declarative(env) => env.parent(),
+            Self::Object(env) => env.parent.as_ref(),
         }
     }
 }
@@ -129,18 +135,44 @@ impl EnvironmentStack {
             return None;
         }
         let steps = depth - 1 - index;
-        let mut current = self.tip.as_deref()?;
+        let mut current = self.tip.as_ref()?;
         for _ in 0..steps {
-            current = current.parent.as_deref()?;
+            current = current.parent()?;
         }
-        Some(&current.env)
+        Some(current)
+    }
+
+    /// The value of a binding that is where it was when the program was compiled, which is
+    /// nearly every one. `None` says nothing about the binding.
+    #[inline]
+    pub(crate) fn value_in_place(
+        &self,
+        locator: &BindingLocator,
+        global: &Gc<DeclarativeEnvironment>,
+    ) -> Option<JsValue> {
+        let current = self.current_declarative_ref(global)?;
+        if current.with() || current.poisoned() {
+            return None;
+        }
+        match locator.scope() {
+            BindingLocatorScope::GlobalObject => None,
+            BindingLocatorScope::GlobalDeclarative => global.get(locator.binding_index()),
+            BindingLocatorScope::Stack(at) => match self.get(at as usize)? {
+                Environment::Declarative(env)
+                    if !env.is_deleted_binding(locator.binding_index()) =>
+                {
+                    env.get(locator.binding_index())
+                }
+                _ => None,
+            },
+        }
     }
 
     /// Iterate from tip (most recent) toward root (oldest).
     /// Yields `(&Environment, absolute_index)`.
     fn iter_from_tip(&self) -> EnvironmentChainIter<'_> {
         EnvironmentChainIter {
-            current: self.tip.as_deref(),
+            current: self.tip.as_ref(),
             index: self.depth,
         }
     }
@@ -148,14 +180,14 @@ impl EnvironmentStack {
     /// Get the tip (most recently pushed) environment.
     #[inline]
     fn last(&self) -> Option<&Environment> {
-        self.tip.as_deref().map(|node| &node.env)
+        self.tip.as_ref()
     }
 
     /// Truncate current environments to the given depth.
     pub(crate) fn truncate(&mut self, len: usize) {
         while self.depth as usize > len {
-            let node = self.tip.as_ref().expect("depth > 0 implies tip is Some");
-            self.tip = node.parent.clone();
+            let env = self.tip.as_ref().expect("depth > 0 implies tip is Some");
+            self.tip = env.parent().cloned();
             self.depth -= 1;
         }
     }
@@ -204,7 +236,11 @@ impl EnvironmentStack {
 
     /// Push a new object environment on the environments stack.
     pub(crate) fn push_object(&mut self, object: JsObject) {
-        self.push_env(Environment::Object(object));
+        let parent = self.tip.take();
+        self.push_env(Environment::Object(Gc::new(ObjectEnvironment {
+            object,
+            parent,
+        })));
     }
 
     /// Push a lexical environment on the environments stack and return it's index.
@@ -217,11 +253,13 @@ impl EnvironmentStack {
 
         let index = self.depth;
 
+        let parent = self.tip.take();
         self.push_env(Environment::Declarative(Gc::new(
             DeclarativeEnvironment::new(
                 DeclarativeEnvironmentKind::Lexical(LexicalEnvironment::new(bindings_count)),
                 poisoned,
                 with,
+                parent,
             ),
         )));
 
@@ -239,6 +277,7 @@ impl EnvironmentStack {
 
         let (poisoned, with) = self.compute_poisoned_with(global);
 
+        let parent = self.tip.take();
         self.push_env(Environment::Declarative(Gc::new(
             DeclarativeEnvironment::new(
                 DeclarativeEnvironmentKind::Function(FunctionEnvironment::new(
@@ -248,6 +287,7 @@ impl EnvironmentStack {
                 )),
                 poisoned,
                 with,
+                parent,
             ),
         )));
     }
@@ -255,11 +295,13 @@ impl EnvironmentStack {
     /// Push a module environment on the environments stack.
     pub(crate) fn push_module(&mut self, scope: Scope) {
         let num_bindings = scope.num_bindings_non_local();
+        let parent = self.tip.take();
         self.push_env(Environment::Declarative(Gc::new(
             DeclarativeEnvironment::new(
                 DeclarativeEnvironmentKind::Module(ModuleEnvironment::new(num_bindings, scope)),
                 false,
                 false,
+                parent,
             ),
         )));
     }
@@ -267,11 +309,11 @@ impl EnvironmentStack {
     /// Pop environment from the environments stack.
     #[track_caller]
     pub(crate) fn pop(&mut self) {
-        let node = self
+        let env = self
             .tip
             .as_ref()
             .expect("cannot pop empty environment chain");
-        self.tip = node.parent.clone();
+        self.tip = env.parent().cloned();
         self.depth -= 1;
     }
 
@@ -403,12 +445,9 @@ impl EnvironmentStack {
 
     // ---- Private helpers ----
 
-    /// Push an environment onto the chain.
+    /// Push an environment that was made with the tip for its parent.
     fn push_env(&mut self, env: Environment) {
-        self.tip = Some(Gc::new(EnvironmentNode {
-            env,
-            parent: self.tip.take(),
-        }));
+        self.tip = Some(env);
         self.depth += 1;
     }
 
@@ -431,7 +470,7 @@ impl EnvironmentStack {
 /// Iterator from tip (most recent) toward root (oldest).
 /// Yields `(&Environment, absolute_index)`.
 struct EnvironmentChainIter<'a> {
-    current: Option<&'a EnvironmentNode>,
+    current: Option<&'a Environment>,
     index: u32,
 }
 
@@ -439,13 +478,13 @@ impl<'a> Iterator for EnvironmentChainIter<'a> {
     type Item = (&'a Environment, u32);
 
     fn next(&mut self) -> Option<Self::Item> {
-        let node = self.current?;
+        let env = self.current?;
         self.index = self
             .index
             .checked_sub(1)
             .expect("iterator advanced past root");
-        self.current = node.parent.as_deref();
-        Some((&node.env, self.index))
+        self.current = env.parent();
+        Some((env, self.index))
     }
 }
 
@@ -497,7 +536,7 @@ impl Context {
                     }
                 }
                 Environment::Object(o) => {
-                    let o = o.clone();
+                    let o = o.object.clone();
                     let key = locator.name().clone();
                     if o.has_property(key.clone(), self)? {
                         if let Some(unscopables) = o.get(JsSymbol::unscopables(), self)?.as_object()
@@ -575,7 +614,7 @@ impl Context {
                     }
                 }
                 Environment::Object(o) => {
-                    let o = o.clone();
+                    let o = o.object.clone();
                     let key = locator.name().clone();
                     if o.has_property(key.clone(), self)? {
                         if let Some(unscopables) = o.get(JsSymbol::unscopables(), self)?.as_object()
@@ -612,7 +651,7 @@ impl Context {
                 Environment::Declarative(env) => Ok(env.get(locator.binding_index()).is_some()),
                 Environment::Object(obj) => {
                     let key = locator.name().clone();
-                    let obj = obj.clone();
+                    let obj = obj.object.clone();
                     obj.has_property(key, self)
                 }
             },
@@ -645,23 +684,9 @@ impl Context {
     pub(crate) fn binding_in_place(&self, index: usize) -> Option<JsValue> {
         let frame = self.vm.frame();
         let locator = &frame.code_block.bindings[index];
-        let global = frame.realm.environment();
-        let current = frame.environments.current_declarative_ref(global)?;
-        if current.with() || current.poisoned() {
-            return None;
-        }
-        match locator.scope() {
-            BindingLocatorScope::GlobalObject => None,
-            BindingLocatorScope::GlobalDeclarative => global.get(locator.binding_index()),
-            BindingLocatorScope::Stack(at) => match self.environment_expect(at) {
-                Environment::Declarative(env)
-                    if !env.is_deleted_binding(locator.binding_index()) =>
-                {
-                    env.get(locator.binding_index())
-                }
-                _ => None,
-            },
-        }
+        frame
+            .environments
+            .value_in_place(locator, frame.realm.environment())
     }
 
     /// Get the value of a binding.
@@ -685,7 +710,7 @@ impl Context {
                 Environment::Declarative(env) => Ok(env.get(locator.binding_index())),
                 Environment::Object(obj) => {
                     let key = locator.name().clone();
-                    let obj = obj.clone();
+                    let obj = obj.object.clone();
                     obj.get(key, self).map(Some)
                 }
             },
@@ -720,7 +745,7 @@ impl Context {
                 }
                 Environment::Object(obj) => {
                     let key = locator.name().clone();
-                    let obj = obj.clone();
+                    let obj = obj.object.clone();
                     obj.set(key, value, strict, self)?;
                 }
             },
@@ -747,7 +772,7 @@ impl Context {
                 Environment::Declarative(env) => Ok(env.delete_binding(locator.binding_index())),
                 Environment::Object(obj) => {
                     let key = locator.name().clone();
-                    let obj = obj.clone();
+                    let obj = obj.object.clone();
                     obj.__delete__(&key.into(), &mut self.into())
                 }
             },

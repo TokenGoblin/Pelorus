@@ -261,6 +261,31 @@ impl Stack {
         }
     }
 
+    /// Put the result of a call in the place of all that was pushed for it.
+    pub(crate) fn answer(&mut self, argument_count: usize, result: JsValue) {
+        let this = self.stack.len() - argument_count - CallFrame::FUNCTION_PROLOGUE as usize;
+        self.stack.truncate(this + 1);
+        self.stack[this] = result;
+    }
+
+    /// Turn a call of `Function.prototype.call` into the call that it stands for: the function
+    /// is what it was called on, and the first argument is `this`. Gives back the function, if
+    /// it can be called, and how many arguments are left.
+    pub(crate) fn unwrap_call(&mut self, argument_count: usize) -> Option<(JsObject, usize)> {
+        let this = self.stack.len() - argument_count - CallFrame::FUNCTION_PROLOGUE as usize;
+        let function = self.stack[this].as_callable()?;
+        if argument_count == 0 {
+            self.stack[this] = JsValue::undefined();
+            self.stack[this + 1] = function.clone().into();
+            return Some((function, 0));
+        }
+        // this, `call`, first, others: the first two go, and the function comes after the first.
+        self.stack.swap(this, this + 2);
+        self.stack.swap(this + 1, this + 2);
+        self.stack.remove(this + 2);
+        Some((function, argument_count - 1))
+    }
+
     /// Push the function arguments according to the calling convention.
     /// This will push the given values onto the stack.
     pub(crate) fn calling_convention_push_arguments(&mut self, values: &[JsValue]) {

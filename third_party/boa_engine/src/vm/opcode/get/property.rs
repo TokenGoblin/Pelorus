@@ -197,12 +197,19 @@ impl GetPropertyByName {
         (dst, object, index): (RegisterOperand, RegisterOperand, IndexOperand),
         context: &mut Context,
     ) -> JsResult<()> {
-        if let Some(object) = context.vm.get_register(object.into()).as_object() {
-            let ic = &context.vm.frame().code_block().ic[usize::from(index)];
-            if let Some(value) = ic.read(&object) {
-                context.vm.set_register(dst.into(), value);
-                return Ok(());
-            }
+        let of = context.vm.get_register(object.into());
+        let ic = &context.vm.frame().code_block().ic[usize::from(index)];
+        let known = if let Some(object) = of.as_object() {
+            ic.read(&object)
+        } else if of.is_string() {
+            // The methods of a string are those of the prototype of strings.
+            ic.read(context.intrinsics().constructors().string().prototype_in_place())
+        } else {
+            None
+        };
+        if let Some(value) = known {
+            context.vm.set_register(dst.into(), value);
+            return Ok(());
         }
         let object = context.vm.get_register(object.into()).clone();
         get_by_name::<false>((dst, &object, &object, index), context)

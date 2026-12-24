@@ -111,6 +111,12 @@ impl StandardConstructor {
         self.prototype.clone()
     }
 
+    /// The prototype of the constructor object, for a look at it.
+    #[inline]
+    pub(crate) const fn prototype_in_place(&self) -> &JsObject {
+        &self.prototype
+    }
+
     /// Return the constructor object.
     ///
     /// This is the same as `Object`, `Array`, etc.

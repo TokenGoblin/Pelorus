@@ -2148,3 +2148,27 @@ ones that sites miss most first:
   and the whole file does not run. Three of the 90,000 files have one.
 - **Why deferred:** `regress` is not one of the crates that ADR 070 keeps a copy of, and
   0.12.0 is the newest that Boa 0.22.0 takes.
+
+## A page that builds itself again in the browser keeps its process busy for long
+
+- **Found in:** the script engine (`third_party/boa_engine`), with the category page of a
+  complete shop: 25 products, 2,700 elements, about 350 million instructions
+- **Belongs to:** phase 15 (what scripts need)
+- **What:** the page is there and can be scrolled, and its programs then work for about
+  17 seconds on a 2 GHz server in a release build. The time is the programs' own: they build
+  each product nine times, and nothing in the engine stands out. Calls are about a quarter,
+  the collector and asking for memory about a third, reading properties about a tenth.
+- **What would help:** functions that have no `prototype` object until somebody asks for it,
+  bindings of small environments without a list of their own, frames that borrow what they
+  copy now, and in the end code that is made for the machine, which is another engine.
+- **Why deferred:** each of the first three is a few percent.
+
+## A program that calls too deep cannot catch it
+
+- **Found in:** `px-script`, limits of a page (ADR 059)
+- **Belongs to:** phase 15 (what scripts need)
+- **What:** other browsers throw a `RangeError` that a program can catch when calls are
+  about 10,000 deep. Here a page may go 1,024 deep, and the script that goes deeper ends.
+  The page's other scripts go on.
+- **Why deferred:** no page seen so far does it on purpose, and what cannot be caught cannot
+  be tried again for ever.

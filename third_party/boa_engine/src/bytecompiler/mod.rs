@@ -2842,6 +2842,7 @@ impl<'ctx> ByteCompiler<'ctx> {
             this_mode: self.this_mode,
             parameter_length: self.params.as_ref().len() as u32,
             mapped_arguments_binding_indices,
+            gives: None,
             bytecode: self.bytecode.into_bytecode(),
             constants: self.constants,
             bindings: self.bindings.into_boxed_slice(),
@@ -2860,6 +2861,7 @@ impl<'ctx> ByteCompiler<'ctx> {
             #[cfg(feature = "trace")]
             traced: Cell::new(false),
         }
+        .finished()
     }
 
     fn compile_declaration_pattern(

@@ -48,7 +48,9 @@ Nothing on our side of the engine can put these right.
    of operators in the parser, what a place remembers of properties, asking whether two
    values are the same, what an array makes of itself, what a call asks memory for, copies
    between registers that nothing needs, and how often the collector runs and how much of
-   the heap it goes over twice. No feature is added, and no `unsafe`.
+   the heap it goes over twice, functions that only give something that is there, calls by
+   way of `call`, names written in brackets, the methods of a text, and the chain of
+   environments, which has no nodes of its own any more. No feature is added, and no `unsafe`.
 3. **Security updates.** Advisories go by the name and version of a published crate, and the
    tools say nothing about a crate in a folder (tried with `cargo deny` and a crate that has
    an advisory). So `third_party/published/` names the same crates as they were published,

@@ -505,6 +505,212 @@ fn programs_that_are_wrong_are_still_wrong() {
     }
 }
 
+/// A function that only gives something is asked each time, and in its own place.
+#[test]
+fn a_function_that_only_gives_gives_what_is_there() {
+    for (js, expected) in [
+        (
+            "(function(){let x=1,g=()=>x,r=[g()];x=2;r.push(g());return r.join()})()",
+            "1,2",
+        ),
+        (
+            "(function(){let g=()=>x,r;try{r=g()}catch(e){r=e.name}let x=3;return r+g()})()",
+            "ReferenceError3",
+        ),
+        (
+            "(function(){let o={k:1},g=()=>o.k,r=[g()];o.k=2;r.push(g());o={k:3};r.push(g());o={get k(){return 'get'}};r.push(g());o={};r.push(g());o=Object.create({k:4});r.push(g());return r.join()})()",
+            "1,2,3,get,,4",
+        ),
+        (
+            "(function(){let o=null,g=()=>o.k;try{g()}catch(e){return e.name}})()",
+            "TypeError",
+        ),
+        ("(function(){let s='abc',g=()=>s.length;return g()})()", "3"),
+        (
+            "(function(){var x=1,g;with({x:2}){g=()=>x}return g()})()",
+            "2",
+        ),
+        (
+            "(function(){var x=1;function f(){eval('var x=5');return (()=>x)()}return f()+x})()",
+            "6",
+        ),
+        (
+            "(function(){let x=1;function F(){return x}let o=new F;return typeof o+F()})()",
+            "object1",
+        ),
+        (
+            "(function(){let x={a:1};function F(){return x}return new F().a})()",
+            "1",
+        ),
+        (
+            "(function(){let x=7;return [1,2].map(()=>x).join()+Reflect.apply(()=>x,0,[])+(()=>x)(1,2,3)})()",
+            "7,777",
+        ),
+        (
+            "(function(){let x=7;return `${{toString:()=>x}}`+ +{valueOf:()=>x}})()",
+            "77",
+        ),
+        (
+            "(function(){let x=7;let g=async()=>x;return g() instanceof Promise})()",
+            "true",
+        ),
+        (
+            "(function(){let x=7;let g=function*(){return x};return g().next().value})()",
+            "7",
+        ),
+    ] {
+        check(js, expected);
+    }
+}
+
+/// What is called by way of `call` is called as it says.
+#[test]
+fn a_call_by_way_of_call_is_the_call_it_stands_for() {
+    for (js, expected) in [
+        (
+            "(function(){'use strict';function f(){return typeof this+arguments.length}return [f.call(),f.call(1),f.call(null,1,2)].join()})()",
+            "undefined0,number0,object2",
+        ),
+        ("(function(){return this===globalThis}).call()", "true"),
+        ("(function(){return typeof this}).call(1)", "object"),
+        ("[].slice.call({0:'a',1:'b',length:2},1).join()", "b"),
+        ("(function(a,b){return this.x+a+b}).call({x:1},2,3)", "6"),
+        (
+            "(function(){let f=function(){return this.x};return f.call.call(f,{x:9})})()",
+            "9",
+        ),
+        (
+            "(function(){let c=Function.prototype.call.bind([].slice);return c([1,2,3],1).join()})()",
+            "2,3",
+        ),
+        (
+            "(function(){try{Function.prototype.call.call(1)}catch(e){return e.name}})()",
+            "TypeError",
+        ),
+        (
+            "(function(){let o={call:Function.prototype.call};try{o.call(1)}catch(e){return e.name}})()",
+            "TypeError",
+        ),
+        (
+            "(function(){class A{};try{A.call({})}catch(e){return e.name}})()",
+            "TypeError",
+        ),
+        (
+            "(function(){let f=function(){return this.v},p=new Proxy(f,{apply:(t,h,a)=>'p'+a.length});return p.call({v:1},1,2)})()",
+            "p2",
+        ),
+        (
+            "(function(){function f(){throw new Error('x')}try{f.call(0)}catch(e){return e.message}})()",
+            "x",
+        ),
+        (
+            "(function(){let f=function(n){return n?f.call(this,n-1)+1:0};return f.call(0,100)})()",
+            "100",
+        ),
+        (
+            "(function(){let f=function(){return new.target===undefined};return f.call({})})()",
+            "true",
+        ),
+        (
+            "(function(){try{new (function(){}).call()}catch(e){return e.name}})()",
+            "TypeError",
+        ),
+    ] {
+        check(js, expected);
+    }
+}
+
+/// A name in brackets is the name.
+#[test]
+fn a_name_in_brackets_is_the_name() {
+    for (js, expected) in [
+        (
+            "(function(){let o={a:1};o['a']++;o['b']=2;o['c d']=3;return Object.keys(o).join()+o['a']+o.b+o['c d']})()",
+            "a,b,c d223",
+        ),
+        (
+            "(function(){let o=[5,6];o['1']=7;o['-1']=8;o['01']=9;return [o['0'],o[1],o['-1'],o['01'],o.length,o['length']].join()})()",
+            "5,7,8,9,2,2",
+        ),
+        (
+            "(function(){let o={['']:1,a:{b:2}};return o['']+o?.['a']?.['b']+(delete o['a'])+('a' in o)})()",
+            "4",
+        ),
+        (
+            "(function(){let o={__proto__:{x:1}};o['__proto__']={x:2};return o.x})()",
+            "2",
+        ),
+        (
+            r#"(function(){let o={'\ud800':1};return o['\ud800']})()"#,
+            "1",
+        ),
+        (
+            "(function(){let o={f(){return this.k},k:4};return o['f']()+o['f'].call({k:1})})()",
+            "5",
+        ),
+        (
+            "(function(){class A{m(){return 1}}class B extends A{m(){return super['m']()+1}}return new B()['m']()})()",
+            "2",
+        ),
+        (
+            "(function(){let {['a']:x}={a:3};return x+'abc'['length']+'abc'['1']})()",
+            "6b",
+        ),
+    ] {
+        check(js, expected);
+    }
+}
+
+/// What a text has is what the prototype of texts has now.
+#[test]
+fn the_methods_of_a_text_are_those_of_now() {
+    for (js, expected) in [
+        (
+            "(function(){let g=s=>s.tag,r=[];r.push(g('a'));String.prototype.tag=1;r.push(g('a'),g('b'));String.prototype.tag=2;r.push(g('a'));delete String.prototype.tag;r.push(g('a'));Object.prototype.tag=3;r.push(g('a'));delete Object.prototype.tag;r.push(g('a'));return r.join()})()",
+            ",1,1,2,,3,",
+        ),
+        (
+            "(function(){Object.defineProperty(String.prototype,'me',{get(){'use strict';return typeof this},configurable:true});let g=s=>s.me,r=[g('a'),g('b'),g(new String('c'))];delete String.prototype.me;return r.join()})()",
+            "string,string,object",
+        ),
+        (
+            "(function(){let g=s=>s.at,r=[];for(let v of ['a',[1],'b',String.prototype,'c'])r.push(g(v)===String.prototype.at);return r.join()})()",
+            "true,false,true,true,true",
+        ),
+    ] {
+        check(js, expected);
+    }
+}
+
+/// An environment knows the one that is around it, whatever is around that.
+#[test]
+fn what_is_around_a_function_stays_around_it() {
+    for (js, expected) in [
+        (
+            "(function(){let r=[];for(let i=0;i<3;i++){let j=i*2;r.push(()=>()=>i+j)}return r.map(f=>f()()).join()})()",
+            "0,3,6",
+        ),
+        (
+            "(function(){var r=[];with({a:1}){with({b:2}){r.push((()=>a+b)());let c=3;r.push((()=>a+b+c)())}}return r.join()})()",
+            "3,6",
+        ),
+        (
+            "(function(){let f=[];for(let i of [1,2]){try{throw i}catch(e){let k=e+i;f.push(()=>{let z=k;return ()=>z+e})}}return f.map(g=>g()()).join()})()",
+            "3,6",
+        ),
+        (
+            "(function(){function f(){eval('var q=1');let g=()=>q;let d=delete q;let t;try{g()}catch(e){t=e.name}return d+t}return f()})()",
+            "trueReferenceError",
+        ),
+        (
+            "(function(){function f(){eval('var q=1');delete q;eval('var q=2');return q}return f()})()",
+            "2",
+        ),
+    ] {
+        check(js, expected);
+    }
+}
+
 /// What `out` is after a module that may ask for this one other.
 #[track_caller]
 fn run_module(js: &str, other: &str) -> String {
