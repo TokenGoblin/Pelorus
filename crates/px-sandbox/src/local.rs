@@ -691,8 +691,10 @@ mod tests {
             assert_eq!(more.read(&mut [0; 8]).unwrap_or(0), 0);
         }
         drop(here);
-        let _c = connect(&name).expect("connect");
+        // The door is waited at while they come, as the browser does.
+        let comes = std::thread::spawn(move || connect(&name));
         assert!(l.accept(SOON).expect("accept").is_some());
+        assert!(comes.join().expect("comes").is_ok());
     }
 
     #[test]

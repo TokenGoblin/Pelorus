@@ -133,7 +133,7 @@ fn a_link_for_saving_saves_what_would_be_shown_and_only_from_its_own_site() {
         let b = Arc::new(Basket::default());
         let session = WebSession::over(reader::wire(module_path!())).unwrap();
         let mut loader = session.loader();
-        loader.connect_to(serve(head, b"x".to_vec(), 2));
+        loader.connect_to(serve(head, b"x".to_vec(), 1));
         let page = Ask::for_url("http://site.test/file");
         let page = loader.navigate_to(&page).unwrap();
         let doc = loader.navigate_to(&Ask {
