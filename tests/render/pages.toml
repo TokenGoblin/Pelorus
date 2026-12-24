@@ -493,3 +493,7 @@ source = "tests/render/pages/pictures-as-content.html"
 [[page]]
 id = "mixed-apart"
 source = "tests/render/pages/mixed-apart.html"
+
+[[page]]
+id = "badges"
+source = "tests/render/pages/badges.html"

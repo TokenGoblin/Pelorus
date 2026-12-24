@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <title>What stands over a button, and small boxes that are as wide as they are told</title>
+  <meta charset="utf-8">
+  <style>
+    body { margin: 20px; font: 16px/20px Ahem; }
+    .cart { position: relative; display: inline-block; margin-right: 40px; }
+    .button { position: relative; display: inline-block; width: 60px; height: 32px; background: #cde; }
+    .count { position: absolute; top: 0; right: 0; width: 20px; height: 20px;
+             transform: translate(50%, -50%); background: #c33; }
+    .plain { transform: none; }
+    .switch { display: inline-flex; background: #ddd; margin-top: 20px; }
+    .least { min-width: 44px; height: 20px; background: #36c; }
+    .most { max-width: 24px; height: 20px; background: #393; }
+    .pages { display: inline-flex; margin: 20px 0 0 10px; background: #eee; }
+    .pages > span { min-width: 32px; height: 24px; margin: 0 2px; background: #fc6; }
+    .padded { display: inline-flex; box-sizing: border-box; min-width: 60px; height: 24px;
+              padding: 0 10px; background: #939; }
+  </style>
+</head>
+<body>
+  <!-- The count comes after the button, and is over it. -->
+  <div class="cart"><span class="button"></span><span class="count"></span></div>
+  <div class="cart"><span class="button"></span><span class="count plain"></span></div>
+  <!-- Here it comes first, and is under it. -->
+  <div class="cart"><span class="count"></span><span class="button"></span></div>
+  <!-- Between two. -->
+  <div class="cart"><span class="button"></span><span class="count plain"></span><span class="button" style="margin-left:-8px;background:#8ac"></span></div>
+  <br>
+  <div class="switch"><div class="least"></div><div class="most">XXXX</div></div>
+  <div class="pages"><span></span><span></span><span></span></div>
+  <div class="padded"></div>
+</body>
+</html>

@@ -287,7 +287,13 @@ fn gather(
 /// context (it gets its own walk, off the work list). Positioned descendants of a
 /// pseudo unit are registered with the enclosing real context, so tree order among
 /// them survives.
-fn build_units(tree: &FragmentTree, facts: &Facts, root: FragmentId, top: &[NodeId]) -> Vec<Unit> {
+fn build_units(
+    tree: &FragmentTree,
+    facts: &Facts,
+    arena: &px_dom::Arena,
+    root: FragmentId,
+    top: &[NodeId],
+) -> Vec<Unit> {
     let mut units: Vec<Unit> = vec![Unit::default()];
     units[0].root_box = facts.style[root.index()].map(|_| root);
     let faded = |s: &PaintStyle| (s.opacity < 255).then_some(s.opacity);
@@ -296,12 +302,7 @@ fn build_units(tree: &FragmentTree, facts: &Facts, root: FragmentId, top: &[Node
         let first = contexts.len();
         // The flag marks an inline-block: a block-level fragment that is a child
         // of a line.
-        let mut stack: Vec<(FragmentId, usize, bool)> = tree
-            .children(ctx_root)
-            .iter()
-            .rev()
-            .map(|k| (*k, real, false))
-            .collect();
+        let mut stack = inside(tree, facts, arena, ctx_root, real);
         while let Some((id, carried, atomic)) = stack.pop() {
             let Some(fragment) = tree.get(id) else {
                 continue;
@@ -334,13 +335,9 @@ fn build_units(tree: &FragmentTree, facts: &Facts, root: FragmentId, top: &[Node
                     }
                 }
                 units[carried].inline.push(Op::Text(id));
-                for kid in tree.children(id).iter().rev() {
-                    if tree
-                        .get(*kid)
-                        .is_some_and(|k| !matches!(k.kind, FragmentKind::Inline { .. }))
-                    {
-                        stack.push((*kid, carried, true));
-                    }
+                if !atomic {
+                    let kids = atoms(tree, id).into_iter().rev();
+                    stack.extend(kids.map(|k| (k, carried, true)));
                 }
                 continue;
             } else if tree.sideways(id).is_some() {
@@ -432,9 +429,7 @@ fn build_units(tree: &FragmentTree, facts: &Facts, root: FragmentId, top: &[Node
                 // a collapsed table border segment.
                 units[carried].blocks.push(Op::Boxed(id));
             }
-            for kid in tree.children(id).iter().rev() {
-                stack.push((*kid, kids_unit, false));
-            }
+            stack.extend(inside(tree, facts, arena, id, kids_unit));
         }
         // Behind the outermost one is the page's background.
         let mixes = |(_, r): &(usize, FragmentId)| facts.style[r.index()].is_some_and(|s| s.blends);
@@ -443,6 +438,94 @@ fn build_units(tree: &FragmentTree, facts: &Facts, root: FragmentId, top: &[Node
         }
     }
     units
+}
+
+/// What is in a box and is to be painted with `unit`, the last first. A line goes with
+/// `true` when what is in it comes by itself.
+fn inside(
+    tree: &FragmentTree,
+    facts: &Facts,
+    arena: &px_dom::Arena,
+    id: FragmentId,
+    unit: usize,
+) -> Vec<(FragmentId, usize, bool)> {
+    let kids = tree.children(id).iter().rev();
+    let Some(ordered) = beside_lines(tree, facts, arena, id) else {
+        return kids.map(|k| (*k, unit, false)).collect();
+    };
+    let ordered = ordered.into_iter().rev();
+    let ordered = ordered.map(|(k, atomic)| (k, unit, atomic));
+    let lines = kids.filter(|k| is_line(tree, **k));
+    ordered.chain(lines.map(|k| (*k, unit, true))).collect()
+}
+
+fn is_line(tree: &FragmentTree, id: FragmentId) -> bool {
+    tree.get(id).is_some_and(|f| f.kind == FragmentKind::Line)
+}
+
+/// The boxes that stand in a line as letters do.
+fn atoms(tree: &FragmentTree, line: FragmentId) -> Vec<FragmentId> {
+    let kids = tree.children(line).iter().copied();
+    let is_box = |k: &FragmentId| {
+        let kind = tree.get(*k).map(|f| f.kind);
+        kind.is_some_and(|k| !matches!(k, FragmentKind::Inline { .. }))
+    };
+    kids.filter(is_box).collect()
+}
+
+/// What is in a box that has lines and beside them a positioned box, in the order of the
+/// document: a box that is out of the flow is laid out before the line that it is written
+/// in, but is over what comes before it there, as the number on a button for a cart is. With
+/// each is whether it stands in a line. `None` if the order that they have will do.
+fn beside_lines(
+    tree: &FragmentTree,
+    facts: &Facts,
+    arena: &px_dom::Arena,
+    id: FragmentId,
+) -> Option<Vec<(FragmentId, bool)>> {
+    let kids = tree.children(id);
+    let is_over =
+        |k: &FragmentId| !is_line(tree, *k) && facts.style[k.index()].is_some_and(|s| s.positioned);
+    if !kids.iter().any(is_over) || !kids.iter().any(|k| is_line(tree, *k)) {
+        return None;
+    }
+    let mut all: Vec<(FragmentId, bool)> = Vec::new();
+    for k in kids {
+        if is_line(tree, *k) {
+            all.extend(atoms(tree, *k).into_iter().map(|a| (a, true)));
+        } else {
+            all.push((*k, false));
+        }
+    }
+    if !all.iter().any(|k| k.1) {
+        return None;
+    }
+    let node = |k: &FragmentId| tree.get(*k).and_then(|f| f.node);
+    let mut wanted: std::collections::BTreeMap<NodeId, usize> =
+        all.iter().filter_map(|k| Some((node(&k.0)?, 0))).collect();
+    let around = tree.get(id)?.node.or_else(|| {
+        let first = all.iter().find_map(|k| node(&k.0))?;
+        arena.get(first)?.parent()
+    })?;
+    let mut left = wanted.len();
+    let mut next = vec![around];
+    let mut place = 0;
+    while let Some(n) = next.pop() {
+        place += 1;
+        if let Some(at) = wanted.get_mut(&n) {
+            *at = place;
+            left -= 1;
+            if left == 0 {
+                break;
+            }
+        }
+        next.extend(arena.children(n).unwrap_or_default().iter().rev());
+    }
+    if left != 0 {
+        return None;
+    }
+    all.sort_by_key(|k| node(&k.0).and_then(|n| wanted.get(&n)).copied());
+    Some(all)
 }
 
 /// Walk the units in painting order and emit their items.
@@ -1206,7 +1289,7 @@ pub fn build_scene(
 
         let facts = gather(tree, root, |n| paint_style(dom, n));
         let top: Vec<NodeId> = dom.arena().top_layer().map(|t| t.0).collect();
-        let units = build_units(tree, &facts, root, &top);
+        let units = build_units(tree, &facts, dom.arena(), root, &top);
         let style_of = |n| paint_style(dom, n);
         let styles = Styles::new(&style_of, dom, images);
         emit(&mut scene, tree, &facts, units, propagated, &styles);

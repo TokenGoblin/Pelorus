@@ -732,6 +732,18 @@ impl Outside for Around {
         })
     }
 
+    fn parts(&mut self, text: &str, of: px_script::Parts) -> Vec<(usize, bool)> {
+        use px_text::parts::{Parts, ends};
+        ends(
+            text,
+            match of {
+                px_script::Parts::Characters => Parts::Characters,
+                px_script::Parts::Words => Parts::Words,
+                px_script::Parts::Sentences => Parts::Sentences,
+            },
+        )
+    }
+
     fn text_rects(&mut self, node: NodeId, from: usize, to: usize) -> Vec<[f64; 4]> {
         self.page(Vec::new(), |p| {
             p.lay_out();

@@ -485,6 +485,14 @@ pub struct Blank {
 }
 
 /// What a page asks of what is around it, and gets an answer to at once.
+/// Into what a text is taken apart ([`Outside::parts`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Parts {
+    Characters,
+    Words,
+    Sentences,
+}
+
 pub trait Outside: Easel {
     /// The elements in `root` a selector matches, in order; the first only where one is
     /// enough. `None` when it is no selector.
@@ -541,6 +549,13 @@ pub trait Outside: Easel {
     /// What the page is now was read in this mode.
     fn reads_as(&mut self, quirks: bool) {
         let _ = quirks;
+    }
+    /// The byte after each of the parts of a text, and whether that one is a word.
+    fn parts(&mut self, text: &str, of: Parts) -> Vec<(usize, bool)> {
+        let _ = of;
+        text.char_indices()
+            .map(|(i, c)| (i + c.len_utf8(), false))
+            .collect()
     }
     /// The names of all properties.
     fn properties(&mut self) -> Vec<String>;

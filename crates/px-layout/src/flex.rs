@@ -54,8 +54,9 @@ use style::values::specified::align::AlignFlags;
 use style::values::specified::box_::{DisplayInside, DisplayOutside};
 
 use crate::block::{
-    Content, Edges, Intrinsic, children_in_order, computed_style, intrinsic_inline_size_with,
-    is_absolutely_positioned, is_block_level, is_display_none, resolve_edges, shrink_to_fit,
+    Content, Edges, Intrinsic, children_in_order, computed_style, inline_bounds,
+    intrinsic_inline_size_with, is_absolutely_positioned, is_block_level, is_display_none,
+    resolve_edges, shrink_to_fit,
 };
 use crate::fragment::{FragmentId, FragmentTree};
 use crate::geom::au;
@@ -610,9 +611,8 @@ impl FlexState {
                 },
                 available,
             );
-            let min = size_of(&style.clone_min_width(), Some(containing)).unwrap_or(Au(0));
-            let max = max_of(&style.clone_max_width(), Some(containing));
-            return clamp_au(fit, min, max);
+            let around = resolved.border.inline_sum() + resolved.padding.inline_sum();
+            return inline_bounds(style, containing, around).clamp(fit);
         }
         current
     }

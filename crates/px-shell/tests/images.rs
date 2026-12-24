@@ -400,11 +400,14 @@ mod web {
             let loaded = common::web(site(addr), "http://site.test/p.html");
             let cv = draw(&loaded.source, &loaded.res, 20, 50);
             let all = [4, 12, 20, 28, 36].map(|y| cv.pixel(4, y).unwrap());
-            (all, seen.lock().unwrap().clone())
+            // They are asked for together, so either may be first.
+            let mut seen = seen.lock().unwrap().clone();
+            seen.sort_unstable();
+            (all, seen)
         };
         let (all, seen) = shown("");
         assert_eq!(all, [RED, BLUE, WHITE, WHITE, RED]);
-        assert_eq!(seen, ["/p.html", "/icons.svg", "/none.svg"]);
+        assert_eq!(seen, ["/icons.svg", "/none.svg", "/p.html"]);
         let (all, seen) = shown("Content-Security-Policy: img-src 'none'\r\n");
         assert_eq!(all, [WHITE, WHITE, WHITE, WHITE, RED]);
         assert_eq!(seen, ["/p.html"]);

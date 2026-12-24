@@ -1120,6 +1120,24 @@ fn a_page_learns_where_text_is_and_whether_what_it_keeps_is_all_it_has() {
 }
 
 #[test]
+fn a_page_takes_a_text_apart() {
+    const PAGE: &str = "<script>\
+        const words = new Intl.Segmenter('en', { granularity: 'word' });\
+        const parts = words.segment('Hi, you\u{1f468}\u{200d}\u{1f680}!');\
+        const all = [...parts], b = all[3];\
+        const one = new Intl.Segmenter().segment('e\u{301}x');\
+        let bad = ''; try { new Intl.Segmenter('en', { granularity: 'x' }) }\
+        catch (e) { bad = e.name }\
+        document.title = [all.filter(p => p.isWordLike).map(p => p.segment).join('/'),\
+          b.index, b.input.length, parts.containing(5).segment, parts.containing(8).index,\
+          parts.containing(99), parts.containing(-1), [...one].length, one.containing(1).index,\
+          'isWordLike' in one.containing(0), words.resolvedOptions().granularity,\
+          Intl.Segmenter.supportedLocalesOf('en').length, bad].join()</script>";
+    let w = open(&[("/", "", PAGE)], "/");
+    assert_eq!(w.title(), "Hi/you,4,13,you,7,,,2,0,false,word,1,RangeError");
+}
+
+#[test]
 fn a_site_keeps_things_until_the_window_closes() {
     let mut w = open(
         &[

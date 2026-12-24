@@ -49,6 +49,8 @@ enum Made {
         long: String,
         none: bool,
     },
+    /// What takes a text apart.
+    Segments(super::Parts),
     Locale(Tag),
 }
 
@@ -958,6 +960,9 @@ fn resolved(this: &JsValue, _: &[JsValue], ctx: &mut Context) -> JsResult<JsValu
             out.push(("type", text(kind)));
             out.push(("fallback", text(if *none { "none" } else { "code" })));
         }
+        Made::Segments(of) => {
+            out.push(("granularity", text(part_name(*of))));
+        }
         Made::Locale(_) => return wrong("this is none of those"),
     }
     Ok(object(ctx, out))
@@ -1277,6 +1282,110 @@ fn new_names(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<Js
     build(ctx, this, "DisplayNames", new, &taken(&tag, &[]))
 }
 
+const PARTS: &[(&str, super::Parts)] = &[
+    ("grapheme", super::Parts::Characters),
+    ("word", super::Parts::Words),
+    ("sentence", super::Parts::Sentences),
+];
+
+fn part_name(of: super::Parts) -> &'static str {
+    PARTS.iter().find(|p| p.1 == of).map_or("", |p| p.0)
+}
+
+fn new_segmenter(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    needs_new(this)?;
+    let wanted = tags(ctx, &arg(args, 0))?;
+    let (_, tag) = choose(ctx, &wanted)?;
+    let o = Options::strict(&arg(args, 1))?;
+    let of = o.word(ctx, "granularity", PARTS)?;
+    let new = Made::Segments(of.unwrap_or(super::Parts::Characters));
+    build(ctx, this, "Segmenter", new, &taken(&tag, &[]))
+}
+
+/// `segmenter.segment(text)`: all of its parts at once, for a loop and for `containing`.
+fn segment(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let Made::Segments(of) = &*made(ctx, this)?.0 else {
+        return wrong("this is no segmenter");
+    };
+    let whole = arg(args, 0).to_string(ctx)?;
+    let said = whole.to_std_string_lossy();
+    let page = boa::host_of::<Page>(ctx)?;
+    let ends = page.borrow_mut().outside.parts(&said, *of);
+    let (mut from, mut units) = (0, 0_usize);
+    let mut all = Vec::with_capacity(ends.len());
+    for (to, word) in ends {
+        let long = said.get(from..to).map_or(0, |s| s.encode_utf16().count());
+        let part = whole.get(units..units + long).unwrap_or_default();
+        let mut one: Members = vec![
+            ("segment", part.into()),
+            ("index", JsValue::from(units as f64)),
+            ("input", whole.clone().into()),
+        ];
+        if *of == super::Parts::Words {
+            one.push(("isWordLike", word.into()));
+        }
+        all.push(object(ctx, one));
+        (from, units) = (to, units + long);
+    }
+    let all = JsArray::from_iter(all, ctx);
+    let containing = NativeFunction::from_copy_closure_with_captures(
+        |_, args, all: &JsArray, ctx| {
+            let n = arg(args, 0).to_integer_or_infinity(ctx)?;
+            let n = match n {
+                boa_engine::value::IntegerOrInfinity::Integer(n) => n,
+                _ => return Ok(JsValue::undefined()),
+            };
+            let starts = |at: u64, ctx: &mut Context| -> JsResult<i64> {
+                let one = all.get(at, ctx)?;
+                let at = one.as_object().map(|o| o.get(js_string!("index"), ctx));
+                Ok(at.transpose()?.and_then(|v| v.as_number()).unwrap_or(0.0) as i64)
+            };
+            // The last that begins there or before.
+            let (mut low, mut high) = (0, all.length(ctx)?);
+            if n < 0 || high == 0 {
+                return Ok(JsValue::undefined());
+            }
+            while high - low > 1 {
+                let middle = low.midpoint(high);
+                if starts(middle, ctx)? <= n {
+                    low = middle;
+                } else {
+                    high = middle;
+                }
+            }
+            let one = all.get(low, ctx)?;
+            let Some(o) = one.as_object() else {
+                return Ok(JsValue::undefined());
+            };
+            let part = o.get(js_string!("segment"), ctx)?.to_string(ctx)?;
+            let long = i64::try_from(part.len()).unwrap_or(i64::MAX);
+            let is_in = n < starts(low, ctx)?.saturating_add(long);
+            Ok(if is_in { one } else { JsValue::undefined() })
+        },
+        all.clone(),
+    );
+    let each = NativeFunction::from_copy_closure_with_captures(
+        |_, _, all: &JsArray, ctx| all.values(ctx),
+        all,
+    );
+    let out = ObjectInitializer::new(ctx).build();
+    let containing = FunctionObjectBuilder::new(ctx.realm(), containing)
+        .name(js_string!("containing"))
+        .length(1)
+        .build();
+    hidden(ctx, &out, "containing", containing.into())?;
+    let each = FunctionObjectBuilder::new(ctx.realm(), each)
+        .name(js_string!("[Symbol.iterator]"))
+        .build();
+    let each = PropertyDescriptor::builder()
+        .value(each)
+        .writable(true)
+        .enumerable(false)
+        .configurable(true);
+    out.define_property_or_throw(JsSymbol::iterator(), each, ctx)?;
+    Ok(out.into())
+}
+
 fn new_locale(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     needs_new(this)?;
     let first = arg(args, 0);
@@ -1578,6 +1687,7 @@ const CLASSES: &[Class] = &[
         &[("format", 1, format), ("formatToParts", 1, format_to_parts)],
     ),
     ("Collator", new_collator, &[]),
+    ("Segmenter", new_segmenter, &[("segment", 1, segment)]),
     ("DisplayNames", new_names, &[("of", 1, name_of)]),
     (
         "Locale",
