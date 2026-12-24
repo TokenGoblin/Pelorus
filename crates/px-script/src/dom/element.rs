@@ -359,7 +359,30 @@ impl Page {
         if self.is_root(id) {
             return self.outside.scrolled();
         }
+        if let Some([_, at]) = self.overflow(id) {
+            return at;
+        }
         self.boxed(id).unwrap_or_default().scrolled
+    }
+
+    /// See [`super::Outside::overflow`].
+    fn overflow(&mut self, id: NodeId) -> Option<[(f64, f64); 2]> {
+        let control = ["textarea", "input", "select"];
+        (self.is_shown(id) && control.iter().any(|n| self.is_html(id, n)))
+            .then(|| self.outside.overflow(id))
+            .flatten()
+    }
+
+    /// How large what is in a box is, what is not seen of it included.
+    fn how_large(&mut self, id: NodeId) -> (f64, f64) {
+        let of = self.boxed(id).unwrap_or_default();
+        match self.overflow(id) {
+            Some([(x, y), _]) => {
+                let [.., wide, high] = of.client;
+                (wide + x, high + y)
+            }
+            None => of.contents,
+        }
     }
 
     fn scroll_box(&mut self, id: NodeId, x: Option<f64>, y: Option<f64>, by: bool, pace: Pace) {
@@ -517,7 +540,7 @@ impl host::ElementHost for Page {
 
     fn scroll_width(&mut self, this: H<Element>) -> R<i32> {
         let id = self.node(this)?;
-        let wide = self.boxed(id).unwrap_or_default().contents.0;
+        let wide = self.how_large(id).0;
         let seen = if self.is_root(id) {
             self.outside.sight().width
         } else {
@@ -528,7 +551,7 @@ impl host::ElementHost for Page {
 
     fn scroll_height(&mut self, this: H<Element>) -> R<i32> {
         let id = self.node(this)?;
-        let high = self.boxed(id).unwrap_or_default().contents.1;
+        let high = self.how_large(id).1;
         let seen = if self.is_root(id) {
             self.outside.sight().height
         } else {

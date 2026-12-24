@@ -565,6 +565,9 @@ pub trait Outside: Easel {
     fn is_displayed(&mut self, node: NodeId) -> bool;
     /// Where an element's box is, if it has one.
     fn boxed(&mut self, node: NodeId) -> Option<Boxed>;
+    /// Of a control with more in it than it shows: how much more, across and down, and how
+    /// far that is scrolled.
+    fn overflow(&mut self, node: NodeId) -> Option<[(f64, f64); 2]>;
     /// The elements that cut off what of it is past their padding box, from the inside out.
     fn cut_by(&mut self, node: NodeId) -> Vec<NodeId>;
     /// The element seen at a point.

@@ -4,6 +4,7 @@
 //! runs until nothing of theirs is left to run, and then it is the reader's again.
 //! Lengths they are told are in the page's own pixels, however large it is shown.
 
+use crate::forms::At;
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -710,6 +711,22 @@ impl Outside for Around {
         })
     }
 
+    fn overflow(&mut self, node: NodeId) -> Option<[(f64, f64); 2]> {
+        self.page(None, |p| {
+            p.lay_out();
+            let (zoom, view) = (p.zoom(), p.sight_size());
+            let laid = p.laid.as_ref()?;
+            let at = At {
+                laid,
+                scroll: &p.scroll,
+                view,
+            };
+            let own = |v: px_layout::geom::Au| f64::from(v.to_f32_px()) / zoom;
+            let all = p.filling.as_ref()?.beyond(node, at)?;
+            Some(all.map(|(x, y)| (own(x), own(y))))
+        })
+    }
+
     fn cut_by(&mut self, node: NodeId) -> Vec<NodeId> {
         self.page(Vec::new(), |p| {
             p.lay_out();
@@ -807,6 +824,18 @@ impl Outside for Around {
             p.lay_out();
             let zoom = p.zoom();
             let to = |v: f64| (v * zoom).round() as i32;
+            let view = p.sight_size();
+            if let (Some(node), Some(laid), Some(f)) = (node, p.laid.as_ref(), &mut p.filling) {
+                let at = At {
+                    laid,
+                    scroll: &p.scroll,
+                    view,
+                };
+                if f.scroll_inside(node, (px(to(x)), px(to(y))), at) {
+                    p.dirty = true;
+                    return;
+                }
+            }
             p.scroll_at(pace, Some(node), |laid, at, view| {
                 if let Some(space) = laid.space_of(node) {
                     let to = laid.snapped(space, (to(x), to(y)), view, None);
