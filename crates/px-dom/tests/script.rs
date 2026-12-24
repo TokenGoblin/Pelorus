@@ -192,3 +192,48 @@ fn folding_a_section_is_an_attribute_of_it() {
     assert_eq!(a.attribute(id(&a, "d"), "open"), Some(""));
     assert_eq!(px_dom::fold::Folds::read(&a), folds);
 }
+
+#[test]
+fn a_reader_tells_what_it_put_where() {
+    let arena = Rc::new(RefCell::new(Arena::new()));
+    let html = "<p>a<script></script>b<i>c<script></script><table>d<b>e</table>f</b></i></p><em>g<div>h</em>";
+    let mut r = Reader::new(html.to_owned(), Rc::clone(&arena));
+    r.read_on();
+    assert!(r.grown().is_empty());
+    r.tells(true);
+    let mut seen = Vec::new();
+    loop {
+        let pause = r.read_on();
+        let a = arena.borrow();
+        let name = |n| {
+            let n = a.get(n).unwrap();
+            match n.data() {
+                px_dom::NodeData::Text { contents } => contents.to_string(),
+                _ => n.element_name().unwrap().local.to_string(),
+            }
+        };
+        for g in r.grown() {
+            let sides = [g.previous, g.next].map(|n| n.map_or("-".into(), name));
+            let how = if g.left { "from" } else { "in" };
+            seen.push(format!(
+                "{} {how} {} {}",
+                name(g.node),
+                name(g.parent),
+                sides.join(" ")
+            ));
+        }
+        if pause == Pause::End {
+            break;
+        }
+        seen.push("|".into());
+    }
+    assert_eq!(
+        seen.join(", "),
+        "b in p script -, i in p b -, c in i - -, script in i c -, |, \
+         table in i script -, d in i script table, b in i d table, e in b - -, b in i table -, \
+         f in b - -, em in body p -, g in em - -, div in em g -, h in div - -, \
+         div from em g -, div in body em -, h from div - -, h in em - -, em in div - -"
+    );
+    r.tells(false);
+    assert!(r.grown().is_empty());
+}

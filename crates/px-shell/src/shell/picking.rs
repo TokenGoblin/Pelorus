@@ -8,13 +8,17 @@
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, channel};
 
-use px_ipc::page::{Chunk, FileFacts, MAX_CHUNK_BYTES, Raw, ShortText, TitleText, ToPage};
+use px_ipc::gpu::Bounded;
+use px_ipc::page::{
+    Chunk, FileFacts, MAX_CHUNK_BYTES, MAX_OFFERED, Offer, Raw, ShortText, TitleText, ToPage,
+};
 use px_store::files::{self, Found, Whole};
+use px_ui::input::Brought;
 use px_ui::picker::{Item, PickerAct, PickerView};
 use px_ui::text::sanitize;
 
 use super::Shell;
-use super::pages::DocId;
+use super::pages::{DocId, Errand};
 use crate::nav::Location;
 
 /// The most that is read for a page at once.
@@ -116,6 +120,16 @@ impl Kinds {
 enum Done {
     Listed(PathBuf, std::io::Result<Vec<Found>>),
     Read(std::io::Result<Vec<Whole>>),
+}
+
+/// Files that the reader holds over a page, or has let go of there.
+pub(super) struct Held {
+    doc: DocId,
+    paths: Vec<PathBuf>,
+    /// Whether the reader has let go of them, before which nothing of them is a page's.
+    let_go: bool,
+    takes: bool,
+    coming: Option<Receiver<Done>>,
 }
 
 /// Files are being picked for this page.
@@ -310,7 +324,10 @@ impl Shell {
 
     /// Take in what was done beside the window. Returns whether there was anything.
     pub(super) fn look_at_files(&mut self) -> bool {
-        let Some(p) = &self.picking else { return false };
+        let brought = self.look_at_brought();
+        let Some(p) = &self.picking else {
+            return brought;
+        };
         if !self.docs.contains_key(&p.doc) || !self.is_in_active(p.doc) {
             // Its page is gone, or another is in front of it.
             self.no_files();
@@ -319,6 +336,7 @@ impl Shell {
         let Some(p) = &mut self.picking else {
             return false;
         };
+        let doc = p.doc;
         let Some(done) = p.coming.as_ref().and_then(|c| c.try_recv().ok()) else {
             return false;
         };
@@ -328,7 +346,11 @@ impl Shell {
                 (p.folder, p.all) = (folder, all);
                 self.show_files();
             }
-            Done::Read(Ok(all)) => self.give_files(all),
+            Done::Read(Ok(all)) => {
+                self.picking = None;
+                self.chrome.set_picker(None, &self.font);
+                self.give_files(doc, all);
+            }
             Done::Read(Err(e)) => {
                 let too_large = e.kind() == std::io::ErrorKind::FileTooLarge;
                 let words = if too_large {
@@ -343,10 +365,8 @@ impl Shell {
         true
     }
 
-    fn give_files(&mut self, all: Vec<Whole>) {
-        let Some(p) = self.picking.take() else { return };
-        self.chrome.set_picker(None, &self.font);
-        let page = p.doc.page();
+    fn give_files(&mut self, doc: DocId, all: Vec<Whole>) {
+        let page = doc.page();
         for file in all {
             let mut begins = Some(FileFacts {
                 kind: ShortText::truncated(kind_of(&file.name).to_string()),
@@ -375,9 +395,116 @@ impl Shell {
         });
     }
 
+    // -- files of other programs ---------------------------------------------------
+
+    /// The reader brings files from another program (ADR 091).
+    pub(super) fn bring(&mut self, what: &Brought) {
+        // What was let go of is still being read.
+        if self.brought.as_ref().is_some_and(|b| b.coming.is_some()) {
+            return;
+        }
+        let (at, paths, offer) = match what {
+            Brought::Over(at, paths) => (*at, paths, Offer::Over),
+            Brought::LetGo(at, paths) => (*at, paths, Offer::LetGo),
+            Brought::Gone => return self.bring_nothing(),
+        };
+        let busy = self.picking.is_some() || self.chrome.saying().is_open();
+        let top = self.active_doc_id();
+        let on = top.filter(|_| !busy && !paths.is_empty() && self.chrome.is_page_point(at));
+        let Some(top) = on else {
+            return self.bring_nothing();
+        };
+        let (doc, point) = self.page_at(top, self.in_view(at));
+        if self.brought.as_ref().is_some_and(|b| b.doc != doc) {
+            self.bring_nothing();
+        }
+        let kinds = paths.iter().take(MAX_OFFERED).map(|p| {
+            let name = p.file_name().unwrap_or_default().to_string_lossy();
+            ShortText::truncated(kind_of(&name).to_string())
+        });
+        let kinds = Bounded::truncated(kinds.collect());
+        let takes = self.brought.as_ref().is_some_and(|b| b.takes);
+        self.brought = Some(Held {
+            doc,
+            paths: paths.clone(),
+            let_go: offer == Offer::LetGo,
+            takes,
+            coming: None,
+        });
+        self.pages.tell(ToPage::Offered {
+            page: doc.page(),
+            point,
+            kinds,
+            offer,
+        });
+    }
+
+    fn bring_nothing(&mut self) {
+        if let Some(b) = self.brought.take() {
+            self.errands.push(Errand::Takes(false));
+            self.pages.tell(ToPage::Offered {
+                page: b.doc.page(),
+                point: (0, 0),
+                kinds: Bounded::truncated(Vec::new()),
+                offer: Offer::Gone,
+            });
+        }
+    }
+
+    /// A page says whether it would take what is held over it, or does.
+    pub(super) fn takes(&mut self, doc: DocId, takes: bool, last: bool) {
+        let Some(b) = self.brought.as_mut().filter(|b| b.doc == doc) else {
+            return;
+        };
+        if last && !b.let_go {
+            return;
+        }
+        b.takes = takes;
+        if !last {
+            self.errands.push(Errand::Takes(takes));
+            return;
+        }
+        if takes && b.coming.is_none() {
+            let paths = std::mem::take(&mut b.paths);
+            b.coming = beside(move || Done::Read(read_all(&paths)));
+        } else if !takes {
+            self.brought = None;
+            self.words = Some(px_brand::ui::NOT_FOR_FILES.to_string());
+            self.errands.push(Errand::Redraw);
+        }
+    }
+
+    fn look_at_brought(&mut self) -> bool {
+        let coming = self.brought.as_ref().and_then(|b| b.coming.as_ref());
+        let Some(Done::Read(read)) = coming.and_then(|c| c.try_recv().ok()) else {
+            return false;
+        };
+        let Some(b) = self.brought.take() else {
+            return false;
+        };
+        if !self.docs.contains_key(&b.doc) {
+            return true;
+        }
+        let (all, words) = match read {
+            Ok(all) => {
+                // It is said who has them, as the panel does.
+                let who = self.who_asks(b.doc);
+                (all, format!("{who}{}", px_brand::ui::HAS_FILES))
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::FileTooLarge => {
+                (Vec::new(), px_brand::ui::FILES_TOO_LARGE.to_string())
+            }
+            Err(_) => (Vec::new(), px_brand::ui::FILE_UNREADABLE.to_string()),
+        };
+        self.words = Some(words);
+        self.give_files(b.doc, all);
+        true
+    }
+
     /// Whether something is being done with files beside the window.
     pub(super) fn waits_for_files(&self) -> bool {
-        self.picking.as_ref().is_some_and(|p| p.coming.is_some())
+        let brought = self.brought.as_ref().and_then(|b| b.coming.as_ref());
+        brought.is_some() || self.picking.as_ref().is_some_and(|p| p.coming.is_some())
     }
 
     /// Where the reader is taken to pick files, instead of their own folders.

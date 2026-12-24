@@ -519,6 +519,9 @@ fn sandbox_pages_a_page_gets_the_fonts_it_asks_for() {
 /// What a process can do to the window when somebody else has taken it over.
 #[cfg(feature = "testing")]
 mod hostile {
+    use px_ui::geom::Point;
+    use px_ui::input::Brought;
+
     use super::*;
 
     fn try_on(trick: &str) -> (Shell, Watched, Mock) {
@@ -606,6 +609,37 @@ mod hostile {
         });
         assert!(says(&s).is_none());
         drop(pages);
+    }
+
+    /// It gets no file that is only held over it, however often it says that it takes them.
+    #[test]
+    fn sandbox_pages_it_has_no_file_before_the_reader_lets_go_of_it() {
+        if !can_sandbox() {
+            return;
+        }
+        let (mut s, _, mut w) = try_on("grab");
+        settle(&mut s, &mut w);
+        let file = std::env::temp_dir().join(format!("px-grab-{}", std::process::id()));
+        std::fs::write(&file, "of the reader").unwrap();
+        let v = s.view();
+        let at = Point {
+            x: v.x + 9,
+            y: v.y + 9,
+        };
+        let over = Brought::Over(at, vec![file.clone()]);
+        s.handle(&mut w, Event::Files(over));
+        until(&mut s, &mut w, "it heard of nothing", |s| {
+            s.tab_titles()[0] == "Over"
+        });
+        settle(&mut s, &mut w);
+        assert_eq!(s.words(), None);
+        let let_go = Brought::LetGo(at, vec![file.clone()]);
+        s.handle(&mut w, Event::Files(let_go));
+        until(&mut s, &mut w, "it was given nothing", |s| {
+            let has = |w: &str| w.ends_with(px_brand::ui::HAS_FILES);
+            s.words().is_some_and(has)
+        });
+        std::fs::remove_file(file).unwrap();
     }
 
     /// More pixels than a picture has are not kept, and rows from outside it are not

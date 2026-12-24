@@ -42,16 +42,21 @@ const GOES_ON: &[&str] = &[
     "multipart/mixed",
 ];
 
-/// Whether an answer that begins like this is one to hand over as it comes.
-pub(crate) fn goes_on(head: &ResponseHead) -> bool {
+/// Whether an answer to `method` that begins like this is one to hand over as it comes.
+pub(crate) fn goes_on(method: &str, head: &ResponseHead) -> bool {
     let kind = head.header("content-type").unwrap_or_default();
     let kind = kind.split(';').next().unwrap_or_default().trim();
     let known = GOES_ON.iter().any(|k| k.eq_ignore_ascii_case(kind));
     let unkept = || {
         let said = head.header("cache-control").unwrap_or_default();
-        said.to_ascii_lowercase().contains("no-store")
+        // What says none of these is good for no time and cannot be asked about (`cache::put`).
+        let says = ["cache-control", "expires", "etag", "last-modified"];
+        method != "GET"
+            || said.to_ascii_lowercase().contains("no-store")
+            || says.iter().all(|n| head.header(n).is_none())
     };
     let open = !matches!(head.framing, Framing::Length(_) | Framing::Empty);
+    // A packed one has to be here to be opened.
     (200..300).contains(&head.status) && open && !crate::save::is_coded(head) && (known || unkept())
 }
 
@@ -74,5 +79,53 @@ pub type Reader = Arc<dyn Live>;
 impl std::fmt::Debug for dyn Live {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str("Live")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::http1::Header;
+
+    #[test]
+    fn what_cannot_be_kept_is_not_waited_for() {
+        let of = |method: &str, framing, headers: &[(&str, &str)]| {
+            let header = |(n, v): &(&str, &str)| Header {
+                name: (*n).to_owned(),
+                value: (*v).to_owned(),
+            };
+            let head = ResponseHead {
+                status: 200,
+                headers: headers.iter().map(header).collect(),
+                framing,
+                persistent: true,
+            };
+            goes_on(method, &head)
+        };
+        let text = ("content-type", "text/plain; charset=utf-8");
+        assert!(of("POST", Framing::Chunked, &[text, ("etag", "1")]));
+        assert!(of("GET", Framing::Chunked, &[text]));
+        assert!(of(
+            "GET",
+            Framing::Chunked,
+            &[text, ("cache-control", "no-store")]
+        ));
+        assert!(of(
+            "GET",
+            Framing::Chunked,
+            &[("content-type", "text/event-stream"), ("etag", "1")]
+        ));
+        assert!(!of(
+            "GET",
+            Framing::Chunked,
+            &[text, ("cache-control", "max-age=9")]
+        ));
+        assert!(!of("GET", Framing::Chunked, &[text, ("etag", "1")]));
+        assert!(!of("POST", Framing::Length(9), &[text]));
+        assert!(!of(
+            "POST",
+            Framing::Chunked,
+            &[text, ("content-encoding", "br")]
+        ));
     }
 }

@@ -39,17 +39,106 @@ pub(crate) struct Transfer {
     said: Vec<(String, String)>,
     /// And the files, after those.
     files: Files,
-    /// Whether script made it, and may change it.
-    own: bool,
+    may: May,
     effect: &'static str,
     allowed: &'static str,
+    /// What the pointer is to have with it, and where in that it is.
+    image: Option<(NodeId, i32, i32)>,
+}
+
+/// What script may do with it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum May {
+    /// It made it, or something begins to be dragged.
+    Change,
+    Read,
+    /// Hear what there is, and not what it says: it is on its way over the page.
+    Count,
+}
+
+/// What is dragged, between the events that tell of it (HTML, "drag data store").
+#[derive(Clone, Debug)]
+pub struct Carried(Transfer);
+
+/// Where in the course of it an event is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Carry {
+    /// `dragstart`.
+    Begins,
+    /// Over an element, which says what would come of it there.
+    Over,
+    /// Anything else on the way.
+    Goes,
+    /// `drop`.
+    Drops,
+}
+
+impl Default for Carried {
+    fn default() -> Carried {
+        Carried(Transfer {
+            said: Vec::new(),
+            files: Files::default(),
+            may: May::Count,
+            effect: "none",
+            allowed: "uninitialized",
+            image: None,
+        })
+    }
+}
+
+impl Carried {
+    /// Files that the reader brings from another program.
+    pub fn from_outside(files: &[Picked]) -> Carried {
+        let mut c = Carried::default();
+        c.0.files = Files(files.iter().map(|f| (Blob::of(f), None)).collect());
+        c.0.allowed = "all";
+        c
+    }
+
+    /// The same, when the files themselves have come.
+    pub fn give(&mut self, files: &[Picked]) {
+        self.0.files = Carried::from_outside(files).0.files;
+    }
+
+    /// Its words, for a field that it is dropped on.
+    pub fn text(&self) -> Option<&str> {
+        let said = self.0.said.iter().find(|s| s.0 == "text/plain");
+        said.map(|s| s.1.as_str())
+    }
+
+    pub fn image(&self) -> Option<(NodeId, i32, i32)> {
+        self.0.image
+    }
+
+    /// What the page would have come of it, as far as what is dragged allows that.
+    pub fn effect(&self) -> &'static str {
+        let t = &self.0;
+        let may = match t.allowed {
+            "all" | "uninitialized" => true,
+            "none" => false,
+            some => some
+                .to_ascii_lowercase()
+                .contains(&t.effect.to_ascii_lowercase()),
+        };
+        if may { t.effect } else { "none" }
+    }
+
+    /// Nothing comes of it.
+    pub fn give_up(&mut self) {
+        self.0.effect = "none";
+    }
 }
 
 /// One of those, as it was when it was asked for.
 #[derive(Clone, Debug)]
 pub(crate) enum Carries {
-    Text { kind: String, text: String },
+    Text {
+        kind: String,
+        text: String,
+    },
     File(Files),
+    /// A file on its way over the page, of which the kind can be known.
+    Hidden(String),
 }
 
 /// Files, each with the object of it that script has seen.
@@ -160,11 +249,42 @@ impl Page {
         let (i, g) = self.things.add(Thing::Transfer(Box::new(Transfer {
             said: vec![("text/plain".to_owned(), text.to_owned())],
             files: Files::default(),
-            own: false,
+            may: May::Read,
             effect: "none",
             allowed: "uninitialized",
+            image: None,
         })));
         rt::ScriptValue::Platform(i, g, "DataTransfer")
+    }
+
+    /// What is dragged, for an event that tells of it.
+    pub(super) fn carried(&mut self, what: &Carried, how: Carry) -> Key {
+        let mut t = what.0.clone();
+        t.may = match how {
+            Carry::Begins => May::Change,
+            Carry::Drops => May::Read,
+            Carry::Over | Carry::Goes => May::Count,
+        };
+        if how == Carry::Over {
+            t.effect = match t.allowed {
+                "none" => "none",
+                "copy" | "copyLink" | "copyMove" | "all" => "copy",
+                "link" | "linkMove" => "link",
+                _ => "move",
+            };
+        }
+        self.things.add(Thing::Transfer(Box::new(t)))
+    }
+
+    /// It has been told of. What the page has made of it goes on, and nothing stays with
+    /// the page.
+    pub(super) fn carry_on(&mut self, key: Key, what: &mut Carried) {
+        if let Some(Thing::Transfer(t)) = self.things.get_mut(key) {
+            let told = std::mem::replace(&mut **t, Carried::default().0);
+            t.effect = told.effect;
+            t.allowed = told.allowed;
+            what.0 = told;
+        }
     }
 
     /// The page has been told: what was pasted is not there any more.
@@ -190,9 +310,10 @@ impl host::DataTransferHost for Page {
             Transfer {
                 said: Vec::new(),
                 files: Files::default(),
-                own: true,
+                may: May::Change,
                 effect: "none",
                 allowed: "none",
+                image: None,
             },
         )))))
     }
@@ -214,7 +335,10 @@ impl host::DataTransferHost for Page {
 
     fn set_effect_allowed(&mut self, this: H<DataTransfer>, value: String) -> R<()> {
         let t = self.transfer(this)?;
-        if let Some(known) = ALLOWED.iter().find(|e| **e == value && t.own) {
+        if let Some(known) = ALLOWED
+            .iter()
+            .find(|e| **e == value && t.may == May::Change)
+        {
             t.allowed = known;
         }
         Ok(())
@@ -232,25 +356,44 @@ impl host::DataTransferHost for Page {
     }
 
     fn files(&mut self, this: H<DataTransfer>) -> R<H<FileList>> {
-        let files = self.transfer(this)?.files.clone();
+        let t = self.transfer(this)?;
+        let files = if t.may == May::Count {
+            Files::default()
+        } else {
+            t.files.clone()
+        };
         Ok(from_key(self.things.add(Thing::Files(files))))
     }
 
-    // Nothing is dragged out of a page, so there is no picture of it.
-    fn set_drag_image(&mut self, _: H<DataTransfer>, _: H<host::Element>, _: i32, _: i32) -> R<()> {
+    fn set_drag_image(
+        &mut self,
+        this: H<DataTransfer>,
+        image: H<host::Element>,
+        x: i32,
+        y: i32,
+    ) -> R<()> {
+        let node = self.node(image)?;
+        let t = self.transfer(this)?;
+        if t.may == May::Change {
+            t.image = Some((node, x, y));
+        }
         Ok(())
     }
 
     fn get_data(&mut self, this: H<DataTransfer>, format: String) -> R<String> {
         let wanted = format_of(&format);
-        let said = &self.transfer(this)?.said;
+        let t = self.transfer(this)?;
+        if t.may == May::Count {
+            return Ok(String::new());
+        }
+        let said = &t.said;
         let found = said.iter().find(|s| s.0 == wanted);
         Ok(found.map(|s| s.1.clone()).unwrap_or_default())
     }
 
     fn set_data(&mut self, this: H<DataTransfer>, format: String, data: String) -> R<()> {
         let (t, format) = (self.transfer(this)?, format_of(&format));
-        if t.own {
+        if t.may == May::Change {
             t.said.retain(|s| s.0 != format);
             t.said.push((format, data));
         }
@@ -259,7 +402,7 @@ impl host::DataTransferHost for Page {
 
     fn clear_data(&mut self, this: H<DataTransfer>, format: Option<String>) -> R<()> {
         let (t, format) = (self.transfer(this)?, format.map(|f| format_of(&f)));
-        if t.own {
+        if t.may == May::Change {
             t.said
                 .retain(|s| format.as_ref().is_some_and(|f| s.0 != *f));
         }
@@ -279,14 +422,18 @@ impl host::DataTransferItemListHost for Page {
         index: u32,
     ) -> R<Option<H<DataTransferItem>>> {
         let (t, at) = (self.listed(this)?, index as usize);
+        let tells = t.may != May::Count;
         let one = match t.said.get(at) {
             Some((kind, text)) => Some(Carries::Text {
                 kind: kind.clone(),
-                text: text.clone(),
+                text: if tells { text.clone() } else { String::new() },
             }),
             None => {
                 let file = t.files.0.get(at - t.said.len()).cloned();
-                file.map(|f| Carries::File(Files(vec![f])))
+                file.map(|f| match tells {
+                    true => Carries::File(Files(vec![f])),
+                    false => Carries::Hidden(f.0.kind),
+                })
             }
         };
         Ok(one.map(|c| from_key(self.things.add(Thing::Carries(c)))))
@@ -299,7 +446,7 @@ impl host::DataTransferItemListHost for Page {
         kind: String,
     ) -> R<Option<H<DataTransferItem>>> {
         let (t, kind) = (self.listed(this)?, kind.to_ascii_lowercase());
-        if !t.own {
+        if t.may != May::Change {
             return Ok(None);
         }
         if t.said.iter().any(|s| s.0 == kind) {
@@ -320,7 +467,7 @@ impl host::DataTransferItemListHost for Page {
         };
         let one = (Blob::clone(blob), Some(key(data)));
         let t = self.listed(this)?;
-        if !t.own {
+        if t.may != May::Change {
             return Ok(None);
         }
         t.files.0.push(one.clone());
@@ -330,7 +477,7 @@ impl host::DataTransferItemListHost for Page {
 
     fn remove(&mut self, this: H<DataTransferItemList>, index: u32) -> R<()> {
         let (t, at) = (self.listed(this)?, index as usize);
-        if !t.own {
+        if t.may != May::Change {
             return Ok(());
         }
         if at < t.said.len() {
@@ -343,7 +490,7 @@ impl host::DataTransferItemListHost for Page {
 
     fn clear(&mut self, this: H<DataTransferItemList>) -> R<()> {
         let t = self.listed(this)?;
-        if t.own {
+        if t.may == May::Change {
             t.said.clear();
             t.files.0.clear();
         }
@@ -355,7 +502,7 @@ impl host::DataTransferItemHost for Page {
     fn kind(&mut self, this: H<DataTransferItem>) -> R<String> {
         Ok(match self.carries(this)? {
             Carries::Text { .. } => "string".to_owned(),
-            Carries::File(_) => "file".to_owned(),
+            Carries::File(_) | Carries::Hidden(_) => "file".to_owned(),
         })
     }
 
@@ -363,6 +510,7 @@ impl host::DataTransferItemHost for Page {
         Ok(match self.carries(this)? {
             Carries::Text { kind, .. } => kind.clone(),
             Carries::File(f) => f.0.first().map(|f| f.0.kind.clone()).unwrap_or_default(),
+            Carries::Hidden(kind) => kind.clone(),
         })
     }
 
@@ -408,7 +556,7 @@ pub(super) fn tell(
 ) -> JsResult<()> {
     let text = page.borrow().carries(this).map(|c| match c {
         Carries::Text { text, .. } => Some(text.clone()),
-        Carries::File(_) => None,
+        Carries::File(_) | Carries::Hidden(_) => None,
     });
     let Some(text) = text.map_err(|e| boa::host_error(ctx, e))? else {
         return Ok(());

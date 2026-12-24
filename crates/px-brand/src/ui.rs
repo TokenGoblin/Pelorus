@@ -49,6 +49,10 @@ pub const FOLDER_UNREADABLE: &str = "This folder cannot be opened.";
 pub const TOO_LARGE_TO_SEND: &str = "This is too large to send, so nothing was sent.";
 pub const FILES_TOO_LARGE: &str = "Together those are too large to give to a page.";
 pub const FILE_UNREADABLE: &str = "A file could not be read, so nothing was given to the page.";
+/// After the site that files were let go of over.
+pub const HAS_FILES: &str = " has the files now, with their names and dates. A photo can say \
+     where it was taken.";
+pub const NOT_FOR_FILES: &str = "This page does not take files there. It was not given any.";
 pub const FOLDER_ABOVE: &str = "Up";
 pub const EVERY_KIND: &str = "Show every kind of file";
 pub const ONLY_THESE_KINDS: &str = "Show only what it asks for";

@@ -20,7 +20,7 @@
 //! size, so a few bytes claiming a huge image cost nothing.
 
 use crate::limits::{Budget, mul};
-use crate::{Animation, DecodeError, Decoded, Frame, Image, Limits, at, be32, put};
+use crate::{Animation, DecodeError, Decoded, Frame, Image, Limits, at, be32};
 use px_compress::inflate::{crc32, zlib_decompress};
 
 const SIGNATURE: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
@@ -520,6 +520,12 @@ fn decode_pixels(
             prev.clear();
             prev.extend_from_slice(data);
             let y = y0 + ry * dy;
+            if dx == 1
+                && let Some(o) = out.get_mut(y * wu * 4..(y + 1) * wu * 4)
+                && whole_row(ctx, data, o)
+            {
+                continue;
+            }
             for rx in 0..pw {
                 let x = x0 + rx * dx;
                 let px = pixel(ctx, data, rx)?;
@@ -532,6 +538,21 @@ fn decode_pixels(
     }
     budget.release(expect);
     Ok(out)
+}
+
+/// A row of the kinds that nearly all pictures are, all at once. Returns whether it is one.
+fn whole_row(ctx: &Ctx, row: &[u8], out: &mut [u8]) -> bool {
+    match (ctx.hdr.colour, ctx.hdr.depth) {
+        (6, 8) if row.len() == out.len() => out.copy_from_slice(row),
+        (2, 8) if ctx.trns.is_empty() => {
+            let from = row.as_chunks::<3>().0;
+            for (o, [r, g, b]) in out.as_chunks_mut::<4>().0.iter_mut().zip(from) {
+                *o = [*r, *g, *b, 255];
+            }
+        }
+        _ => return false,
+    }
+    true
 }
 
 fn paeth(a: u8, b: u8, c: u8) -> u8 {
@@ -548,25 +569,40 @@ fn paeth(a: u8, b: u8, c: u8) -> u8 {
 }
 
 fn unfilter(ft: u8, bpp: usize, cur: &mut [u8], prev: &[u8]) -> Result<(), DecodeError> {
-    if ft > 4 {
-        return Err(DecodeError::Malformed("bad filter type"));
-    }
-    for i in 0..cur.len() {
-        let left = i.checked_sub(bpp);
-        let a = left.map_or(0, |j| at(cur, j));
-        let b = at(prev, i);
-        let c = left.map_or(0, |j| at(prev, j));
-        let add = match ft {
-            0 => 0,
-            1 => a,
-            2 => b,
-            3 => ((u16::from(a) + u16::from(b)) / 2) as u8,
-            _ => paeth(a, b, c),
-        };
-        let v = at(cur, i).wrapping_add(add);
-        put(cur, i, v);
+    match (ft, bpp) {
+        (0, _) => {}
+        (2, _) => {
+            for (v, up) in cur.iter_mut().zip(prev) {
+                *v = v.wrapping_add(*up);
+            }
+        }
+        (1 | 3 | 4, 1) => unfilter_by::<1>(ft, cur, prev),
+        (1 | 3 | 4, 2) => unfilter_by::<2>(ft, cur, prev),
+        (1 | 3 | 4, 3) => unfilter_by::<3>(ft, cur, prev),
+        (1 | 3 | 4, 4) => unfilter_by::<4>(ft, cur, prev),
+        (1 | 3 | 4, 6) => unfilter_by::<6>(ft, cur, prev),
+        (1 | 3 | 4, 8) => unfilter_by::<8>(ft, cur, prev),
+        _ => return Err(DecodeError::Malformed("bad filter type")),
     }
     Ok(())
+}
+
+/// The filters that look at the pixel to the left, which has `B` bytes. A row is whole pixels.
+fn unfilter_by<const B: usize>(ft: u8, cur: &mut [u8], prev: &[u8]) {
+    let (mut left, mut corner) = ([0u8; B], [0u8; B]);
+    let rows = cur.as_chunks_mut::<B>().0.iter_mut();
+    for (v, up) in rows.zip(prev.as_chunks::<B>().0) {
+        let around = left.iter().zip(up).zip(&corner);
+        for (v, ((a, b), c)) in v.iter_mut().zip(around) {
+            let add = match ft {
+                1 => *a,
+                3 => ((u16::from(*a) + u16::from(*b)) / 2) as u8,
+                _ => paeth(*a, *b, *c),
+            };
+            *v = v.wrapping_add(add);
+        }
+        (left, corner) = (*v, *up);
+    }
 }
 
 /// Sample `idx` (counted in samples across the row) of the given depth.

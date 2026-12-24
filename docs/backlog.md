@@ -1604,7 +1604,7 @@ sites showed, none of it fixed here:
   browser without it would, a bare `<img>` of one shows its `alt`. WebP is, since 2026-12-23
   (ADR 063). SVG is refused by `Loader::image` and by the
   `<source type>` rule. An animated GIF or APNG shows its first frame (no frame
-  clock yet). EXIF orientation and ICC profiles are ignored (ADR 042).
+  clock yet). ICC profiles are ignored (ADR 042), and so is which way up a WebP or a PNG says it is.
 - ~~**`data:` URLs** in `src`, `srcset` and `url()` are not fetched or decoded.~~ Done
   2026-12-22 (`px_net::data_url`): pictures, fonts and `text/css` sheets, under the
   document's CSP, at most 256 inline pictures a page.
@@ -1792,7 +1792,7 @@ translate-only `transform`, `z-index` on flex/grid items. Still open:
 - Only plain text is copied. The primary selection of X11 (select, then press the middle
   button) is not set or pasted.
 - Shift with the arrow keys does not extend a selection, and there is no caret browsing.
-- Selected text cannot be dragged elsewhere, nor a link or a picture.
+- Selected text cannot be dragged elsewhere, nor a link or a picture (ADR 091).
 - No key opens the menu of the second button (ADR 086). A picture that is a background is not offered,
   nor is a file that a page holds itself (`data:`, `blob:`).
 - The size chosen for a site is forgotten with the window, and the gap for a menu's arrow
@@ -2055,7 +2055,7 @@ ones that sites miss most first:
 - `setTimeout` with text does nothing.
 - While a page waits for the reader (`alert`, ADR 083) its other tabs of the same process wait
   too, as the standard has it.
-- `MutationObserver` is not told of what the parser adds, and has no transient observers.
+- `MutationObserver` has no transient observers, and hears of what the parser adds at the next script, not node by node.
 - A cookie that another tab, or the answer to another request, sets is seen by a page's
   scripts only once something of the page's own is answered.
 - After Stop a page gets nothing more from the network, whatever its scripts ask.
@@ -2073,8 +2073,9 @@ ones that sites miss most first:
   it, and more often while it changes. Waking the window from outside would cost nothing
   while nothing is said; `px-display` has no way to.
 - Windows tells of a key that is let go; neither side tells of modifier keys alone.
-- Streams (`px_script::dom::streams`): the body of an answer is one piece, once all of it is
-  here, and nothing is sent piece by piece. There is no reading into the caller's own buffer
+- Streams (`px_script::dom::streams`): an answer whose length is not said is handed over as it
+  comes, but not one that is packed (`px-compress` has no streaming form) or that is kept for
+  the next time. Nothing is sent piece by piece. There is no reading into the caller's own buffer
   (`getReader({mode: 'byob'})`), and a stream cannot be given to another window.
 - `console` has no place to be read in the window. The last 100 lines are kept for tests.
 - Of a slider's thumb and track (`::-webkit-slider-thumb`, `::slider-track`) the size, the
@@ -2118,7 +2119,7 @@ ones that sites miss most first:
 
 ## What picking files does not do yet (ADR 077)
 
-- Dragging files onto a page, and pasting a picture.
+- Pasting a picture.
 - `webkitdirectory`: a whole folder. The field takes files as any other.
 - Small pictures of the photos in the list, and sorting it by date.
 - `capture`: no camera is asked, the reader picks a file.
@@ -2184,3 +2185,14 @@ ones that sites miss most first:
   - `Range.getClientRects` goes by whole elements and not by the letters in it.
 - **Why deferred:** the first needs input methods on Linux, which have a decision of their own
   to come (ADR 044). The editors that were tried do the rest themselves.
+
+## What dragging does not do yet
+
+- **Found in:** `px_page::carry`, `px_display` (ADR 091)
+- **Belongs to:** daily driver, step 15
+- **What:**
+  - Selected text, links and pictures cannot be dragged, and nothing leaves its page.
+  - A page or a box does not scroll when something is held at its edge.
+  - On Windows a page hears of files when they are let go of, and not while they are over it.
+    That takes an `IDropTarget`.
+- **Why deferred:** boards, lists and boxes for files work without it.

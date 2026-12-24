@@ -141,6 +141,20 @@ pub struct Sink {
     /// Whether a `<template shadowrootmode>` makes a shadow tree: only in a document that is
     /// read, and not in markup that a script gives.
     shadows: bool,
+    /// What was put where, for as long as somebody wants to know ([`Reader::tells`]).
+    grown: RefCell<Option<Vec<Grown>>>,
+}
+
+/// A node that the parser put into the document, or took out of where it was.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Grown {
+    pub node: NodeId,
+    pub parent: NodeId,
+    /// What was on either side of it at that moment.
+    pub previous: Option<NodeId>,
+    pub next: Option<NodeId>,
+    /// Whether it left.
+    pub left: bool,
 }
 
 impl Sink {
@@ -169,6 +183,33 @@ impl Sink {
             void,
             form_owners: RefCell::new(Vec::new()),
             shadows: true,
+            grown: RefCell::new(None),
+        }
+    }
+
+    /// Keep that a node is there now, or is about to leave.
+    fn tell(&self, node: NodeId, left: bool) {
+        let mut grown = self.grown.borrow_mut();
+        let Some(grown) = grown.as_mut() else { return };
+        let arena = self.arena.borrow();
+        let Some(n) = arena.get(node) else { return };
+        if let Some(parent) = n.parent() {
+            grown.push(Grown {
+                node,
+                parent,
+                previous: n.prev_sibling(),
+                next: n.next_sibling(),
+                left,
+            });
+        }
+    }
+
+    /// The same of what was put there, if it is new and not more of a text.
+    fn tell_put(&self, put: Result<Option<NodeId>, TreeError>) {
+        match put {
+            Ok(Some(node)) => self.tell(node, false),
+            Ok(None) => {}
+            Err(error) => self.note_refusal(error),
         }
     }
 
@@ -216,16 +257,22 @@ impl Default for Sink {
 /// text node, and a tree with `"a"`,`"b"` where the spec says `"ab"` fails
 /// conformance and, worse, makes `Node.textContent` and range offsets differ
 /// from every other browser.
-fn append_text(arena: &mut Arena, parent: NodeId, text: StrTendril) -> Result<(), TreeError> {
+///
+/// Returns the text node where that is a new one.
+fn append_text(
+    arena: &mut Arena,
+    parent: NodeId,
+    text: StrTendril,
+) -> Result<Option<NodeId>, TreeError> {
     let last = arena.get(parent).and_then(Node::last_child);
     if let Some(NodeData::Text { contents }) =
         last.and_then(|id| arena.get_mut(id)).map(Node::data_mut)
     {
         contents.push_tendril(&text);
-        return Ok(());
+        return Ok(None);
     }
     let id = arena.create(NodeData::Text { contents: text })?;
-    arena.append_child(parent, id)
+    arena.append_child(parent, id).map(|()| Some(id))
 }
 
 impl TreeSink for Sink {
@@ -319,13 +366,11 @@ impl TreeSink for Sink {
         let result = {
             let mut arena = self.arena.borrow_mut();
             match child {
-                NodeOrText::AppendNode(id) => arena.append_child(*parent, id),
+                NodeOrText::AppendNode(id) => arena.append_child(*parent, id).map(|()| Some(id)),
                 NodeOrText::AppendText(text) => append_text(&mut arena, *parent, text),
             }
         };
-        if let Err(error) = result {
-            self.note_refusal(error);
-        }
+        self.tell_put(result);
     }
 
     /// Insert relative to `element` if it has a parent, else append to
@@ -366,9 +411,7 @@ impl TreeSink for Sink {
             system_id,
         });
         let result = self.arena.borrow_mut().append_child(self.document, doctype);
-        if let Err(error) = result {
-            self.note_refusal(error);
-        }
+        self.tell_put(result.map(|()| Some(doctype)));
     }
 
     fn mark_script_already_started(&self, node: &NodeId) {
@@ -449,7 +492,7 @@ impl TreeSink for Sink {
         let result = {
             let mut arena = self.arena.borrow_mut();
             match new_node {
-                NodeOrText::AppendNode(id) => arena.insert_before(*sibling, id),
+                NodeOrText::AppendNode(id) => arena.insert_before(*sibling, id).map(|()| Some(id)),
                 NodeOrText::AppendText(text) => {
                     // Merge into the *preceding* sibling if it is text, for
                     // the same spec reason as `append_text`.
@@ -464,18 +507,16 @@ impl TreeSink for Sink {
                         }
                     });
                     match merged {
-                        Some(()) => Ok(()),
+                        Some(()) => Ok(None),
                         None => match arena.create(NodeData::Text { contents: text }) {
-                            Ok(id) => arena.insert_before(*sibling, id),
+                            Ok(id) => arena.insert_before(*sibling, id).map(|()| Some(id)),
                             Err(error) => Err(error),
                         },
                     }
                 }
             }
         };
-        if let Err(error) = result {
-            self.note_refusal(error);
-        }
+        self.tell_put(result);
     }
 
     /// Through `Arena::add_attributes_if_missing`, not by reaching into the
@@ -503,18 +544,29 @@ impl TreeSink for Sink {
     }
 
     fn remove_from_parent(&self, target: &NodeId) {
+        self.tell(*target, true);
         if let Err(error) = self.arena.borrow_mut().detach(*target) {
             self.note_refusal(error);
         }
     }
 
     fn reparent_children(&self, node: &NodeId, new_parent: &NodeId) {
-        if let Err(error) = self
+        let moved: Vec<NodeId> = match &*self.grown.borrow() {
+            Some(_) => self.arena.borrow().children(*node).unwrap_or_default(),
+            None => Vec::new(),
+        };
+        for n in &moved {
+            self.tell(*n, true);
+        }
+        let result = self
             .arena
             .borrow_mut()
-            .reparent_children(*node, *new_parent)
-        {
+            .reparent_children(*node, *new_parent);
+        if let Err(error) = result {
             self.note_refusal(error);
+        }
+        for n in moved {
+            self.tell(n, false);
         }
     }
 
@@ -791,6 +843,22 @@ impl Reader {
             self.at += end;
             self.parser.input_buffer.push_back(chunk);
         }
+    }
+
+    /// Whether what is read from here on is kept for [`Reader::grown`].
+    pub fn tells(&mut self, on: bool) {
+        let mut grown = self.parser.tokenizer.sink.sink.grown.borrow_mut();
+        match (on, grown.is_some()) {
+            (true, false) => *grown = Some(Vec::new()),
+            (false, true) => *grown = None,
+            _ => {}
+        }
+    }
+
+    /// What was put where since this was last asked, in that order.
+    pub fn grown(&mut self) -> Vec<Grown> {
+        let mut grown = self.parser.tokenizer.sink.sink.grown.borrow_mut();
+        grown.as_mut().map(std::mem::take).unwrap_or_default()
     }
 
     /// The mode of the document as far as it has been read.

@@ -70,7 +70,9 @@ fn matches_pillow_within_tolerance_and_own_golden() {
     let bless = std::env::var("PX_IMAGE_BLESS").is_ok();
     let mut max_dev = 0u8;
     let mut checked = 0;
-    for fx in fixtures().iter().filter(|f| f.supported) {
+    // One of them is turned, which has a test of its own.
+    let straight = |f: &&Fx| f.supported && f.name != "exif_orientation6.jpg";
+    for fx in fixtures().iter().filter(straight) {
         let img = jpeg::decode(&fx.bytes, &Limits::default())
             .unwrap_or_else(|e| panic!("{}: {e}", fx.name));
         assert_eq!(
@@ -128,14 +130,23 @@ fn unsupported_variants_are_rejected_not_misdecoded() {
 }
 
 #[test]
-fn exif_orientation_is_ignored() {
+fn a_photo_that_says_it_was_taken_sideways_is_turned() {
     let fx = fixtures()
         .into_iter()
         .find(|f| f.name == "exif_orientation6.jpg")
         .unwrap();
     let img = jpeg::decode(&fx.bytes, &Limits::default()).unwrap();
-    // Unrotated: dimensions are the stored 33x25, not 25x33.
-    assert_eq!((img.width, img.height), (33, 25));
+    let stored = reference(&fx.name);
+    assert_eq!((stored.width, stored.height), (33, 25));
+    assert_eq!((img.width, img.height), (25, 33));
+    // The first row of the file is on the right, and begins at the top.
+    let at = |i: &Image, x: usize, y: usize| {
+        let at = (y * i.width as usize + x) * 4;
+        i.rgba[at..at + 4].to_vec()
+    };
+    for (x, y) in [(0, 0), (32, 0), (5, 24), (20, 11)] {
+        assert_eq!(at(&img, 24 - y, x), at(&stored, x, y));
+    }
 }
 
 // ---- hand-built JPEG with hand-derived pixels

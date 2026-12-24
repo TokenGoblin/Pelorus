@@ -299,6 +299,8 @@ pub struct Shell {
     words: Option<String>,
     /// Files that are being picked for a page, and the folder the last ones were in.
     picking: Option<picking::Picking>,
+    /// Files that the reader brings from another program.
+    brought: Option<picking::Held>,
     files_from: Option<std::path::PathBuf>,
     seeking: Option<Seeking>,
     /// How large the pages of a site are shown, where that is not their own size.
@@ -353,6 +355,7 @@ impl Shell {
             typing: false,
             words: None,
             picking: None,
+            brought: None,
             files_from: None,
             seeking: None,
             zooms: HashMap::new(),

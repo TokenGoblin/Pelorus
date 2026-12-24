@@ -18,12 +18,14 @@ use px_ipc::page::{
     PageId, Pointer, Scrolled, SendAs, ShortText, TitleText, UrlText, Whom,
 };
 use px_layout::scroll::Positions;
+use px_paint::raster::Canvas;
 use px_paint::scene::Bar;
 use px_script::{Fired, Member, Target, Writing};
 use px_ui::input::{Key, KeyEvent, Modifiers, PrimaryModifier};
 
 use crate::acts::Acts;
 use crate::ahead::Glance;
+use crate::carry::{Carrying, Grasp};
 use crate::files::in_pieces;
 use crate::forms::{At, Did, Filling};
 use crate::live::{Live, P};
@@ -126,7 +128,7 @@ pub struct View {
     hover: Option<Link>,
     /// The one a press started on; letting go on the same one follows it.
     pressed: Option<Link>,
-    cursor: Cursor,
+    pub(crate) cursor: Cursor,
     drag: Option<Drag>,
     growing: Option<Growing>,
     /// In a text that is edited in place.
@@ -152,6 +154,10 @@ pub struct View {
     astir: bool,
     /// It has said that it wants to be heard before the reader leaves it.
     holds: bool,
+    /// What the reader has hold of, and what comes along with the pointer, and where that is.
+    pub(crate) grasped: Option<Grasp>,
+    pub(crate) carrying: Option<Carrying>,
+    pub(crate) carried_at: Option<P>,
     /// What its scripts have been told of the pointer.
     pub(crate) acts: Acts,
     told: Told,
@@ -237,6 +243,9 @@ impl View {
             late: Vec::new(),
             astir: false,
             holds: false,
+            grasped: None,
+            carrying: None,
+            carried_at: None,
             acts: Acts::default(),
             told: Told::default(),
             obeying: false,
@@ -491,6 +500,7 @@ impl View {
                 d.max(glide)
             }
         });
+        let still = self.carries_until();
         let rests = self.scrolling_ends().filter(|_| self.live.look.is_some());
         [
             on,
@@ -499,6 +509,7 @@ impl View {
             drawn,
             moved,
             rests,
+            still,
         ]
         .into_iter()
         .flatten()
@@ -511,6 +522,7 @@ impl View {
         }
         self.loading(Load::late);
         self.select_on();
+        self.carry_still();
     }
 
     // -- scripts ------------------------------------------------------------------
@@ -875,6 +887,15 @@ impl View {
     // -- input --------------------------------------------------------------------
 
     pub(crate) fn input(&mut self, input: Input) {
+        if self.carrying.is_some() {
+            self.ensure_layout();
+            match input {
+                Input::Pointer(kind, point, mods) => return self.carry_on(kind, point, mods),
+                Input::Key(px_ipc::page::Key::Escape, _) => return self.give_back(),
+                Input::Wheel(..) => {}
+                _ => return,
+            }
+        }
         if matches!(input, Input::Key(..) | Input::Pointer(Pointer::Down, ..)) {
             self.frame_first();
         }
@@ -907,12 +928,21 @@ impl View {
             Input::Pointer(kind, point, mods) => {
                 // One that moves or lets go of what is held is not the page's.
                 let ours = self.drag.is_some();
+                if kind == Pointer::Move && !ours && self.drags_along(point) {
+                    return;
+                }
                 if !ours {
                     self.see_pointer(kind, point);
                 }
                 let dragged = self.selecting.as_ref().is_some_and(|s| s.begun);
                 if ours || self.tell_pointer(kind, point, mods) {
                     self.pointer(kind, point, mods_of(mods));
+                    if kind == Pointer::Down && self.drag.is_none() {
+                        self.grasp(point, mods);
+                    }
+                }
+                if kind == Pointer::Up {
+                    self.grasped = None;
                 }
                 if kind == Pointer::Up && !ours {
                     self.tell_click(point, mods, dragged);
@@ -1130,7 +1160,7 @@ impl View {
     }
 
     /// The first button went down on the page, on none of its scrollbars.
-    fn press(&mut self, point: P, mods: Modifiers) {
+    pub(crate) fn press(&mut self, point: P, mods: Modifiers) {
         // A press on a control goes no further. One beside them all may still take the
         // keyboard from one, and is then a press on whatever is there.
         let own = self.fill(|f, at| {
@@ -1164,6 +1194,11 @@ impl View {
     }
 
     /// A press on the page, beside its controls.
+    /// What was pressed is not text that is about to be selected.
+    pub(crate) fn let_go_of_text(&mut self) {
+        self.selecting = None;
+    }
+
     fn begin_selecting(&mut self, point: P, extend: bool) {
         let view = self.view();
         let laid = self.live.laid.as_ref();
@@ -1411,6 +1446,24 @@ impl View {
             .is_some_and(|s| s.host().may_stop("wheel"))
     }
 
+    /// The page area as it looks now, without what a reader has chosen in it.
+    pub(crate) fn picture(&self) -> Option<Canvas> {
+        let look = self.live.look?;
+        let (laid, filling) = (self.live.laid.as_ref()?, self.live.filling.as_ref()?);
+        let marks = Marks {
+            chosen: None,
+            finding: None,
+            caret: None,
+        };
+        let size = (u32::from(look.size.0.max(1)), u32::from(look.size.1.max(1)));
+        let how = How {
+            active: look.active,
+            clear: false,
+        };
+        let drawn = laid.render_with(&self.live.scroll, size, filling, how, marks);
+        drawn.ok().map(|(canvas, _)| canvas)
+    }
+
     fn paint(&mut self) {
         let Some(look) = self.live.look else {
             return;
@@ -1439,7 +1492,10 @@ impl View {
         };
         self.means.ahead.go_on(self.id, on, &mut at);
         let drawn = laid.render_with(&at, (w, h), filling, how, marks);
-        let Ok((canvas, frames)) = drawn else { return };
+        let Ok((mut canvas, frames)) = drawn else {
+            return;
+        };
+        self.draw_carried(&mut canvas);
         let (marks_chosen, marks_caret) = (marks.chosen, marks.caret);
         let filling_hangs = filling.has_something_over();
         let framed = frames.iter().any(|f| !f.shown.seen.is_empty());
@@ -1448,7 +1504,11 @@ impl View {
         let page = self.id;
         // Not while something hangs over it that stays where it is, nor in a frame, which
         // may be see-through.
-        let still = filling_hangs || how.clear || framed || self.listens_to_wheel();
+        let still = self.carrying.is_some()
+            || filling_hangs
+            || how.clear
+            || framed
+            || self.listens_to_wheel();
         let glance = (!still)
             .then(|| {
                 let (laid, filling) = (self.live.laid.as_ref()?, self.live.filling.as_ref()?);

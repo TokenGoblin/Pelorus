@@ -50,6 +50,9 @@ impl Shell {
     }
 
     fn input(&mut self, window: &mut dyn PlatformWindow, ev: &Event) {
+        if let Event::Files(what) = ev {
+            return self.bring(what);
+        }
         // What was pressed in the page is let go in it, wherever the pointer is by then.
         if let (Some(doc), Event::Pointer(p)) = (self.held, ev) {
             match p.kind {
@@ -121,7 +124,7 @@ impl Shell {
     }
 
     /// Where in the page area a point of the window is.
-    fn in_view(&self, at: Point) -> (i32, i32) {
+    pub(super) fn in_view(&self, at: Point) -> (i32, i32) {
         let (v, at) = (self.view(), self.chrome.scale().point(at));
         (at.x - v.x, at.y - v.y)
     }
@@ -235,7 +238,7 @@ impl Shell {
                     _ => {}
                 }
             }
-            Event::WindowFocus(_) | Event::Resize(_) | Event::Scale(_) => {}
+            Event::WindowFocus(_) | Event::Resize(_) | Event::Scale(_) | Event::Files(_) => {}
         }
     }
 

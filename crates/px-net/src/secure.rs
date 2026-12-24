@@ -1384,7 +1384,10 @@ impl<'a> SecureFetcher<'a> {
         };
         let redirected = out.urls.len() > 1;
         let early = |head: &ResponseHead| -> Option<Box<dyn std::io::Write + Send>> {
-            let to = ctx.live.as_ref().filter(|_| live::goes_on(head))?;
+            let to = ctx
+                .live
+                .as_ref()
+                .filter(|_| live::goes_on(&state.method, head))?;
             if ctx.integrity.is_some() || taint == Tainting::Opaque {
                 return None;
             }

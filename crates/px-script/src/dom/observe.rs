@@ -6,7 +6,7 @@ use std::rc::Rc;
 
 use boa_engine::object::builtins::JsArray;
 use boa_engine::{Context, JsResult};
-use px_dom::NodeId;
+use px_dom::{Grown, NodeId};
 
 use super::host::{self, MutationObserver, MutationRecord, rt};
 use super::things::Thing;
@@ -121,6 +121,29 @@ impl Page {
                 None => self.observers.waiting.push((observer, vec![record])),
             }
             self.tell_observers();
+        }
+    }
+
+    /// Whether anybody watches for nodes that come and go.
+    pub fn watches_children(&self) -> bool {
+        self.observers.watches.iter().any(|w| w.children)
+    }
+
+    /// The parser put these where they are.
+    pub fn grew(&mut self, all: Vec<Grown>) {
+        for g in all {
+            let (added, removed) = if g.left {
+                (Vec::new(), vec![g.node])
+            } else {
+                (vec![g.node], Vec::new())
+            };
+            let change = Change::Children {
+                added,
+                removed,
+                previous: g.previous,
+                next: g.next,
+            };
+            self.record(g.parent, change);
         }
     }
 

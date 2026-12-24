@@ -112,14 +112,15 @@ struct Glide {
     node: Option<NodeId>,
     from: P,
     to: P,
-    begun: Instant,
+    /// Since it was first drawn, which on a busy page is a while after it was asked for.
+    begun: Option<Instant>,
     lasts: Duration,
 }
 
 impl Glide {
     /// Where it is now, and whether that is where it goes: slowly at first and at the end.
-    fn now(&self) -> (P, bool) {
-        let t = self.begun.elapsed().as_secs_f64() / self.lasts.as_secs_f64();
+    fn now(&mut self) -> (P, bool) {
+        let t = seconds(&mut self.begun) / self.lasts.as_secs_f64();
         if t >= 1.0 {
             return (self.to, true);
         }
@@ -640,7 +641,7 @@ impl Live {
                     node: at,
                     from,
                     to,
-                    begun: Instant::now(),
+                    begun: None,
                     lasts: Duration::from_millis(millis),
                 }));
         }
@@ -653,7 +654,7 @@ impl Live {
             return;
         }
         self.scroll_with(|_, at, _| {
-            left.retain(|g| {
+            left.retain_mut(|g| {
                 let (now, there) = g.now();
                 put_at(at, g.node, now);
                 !there

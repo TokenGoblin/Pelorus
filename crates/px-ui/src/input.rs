@@ -196,6 +196,19 @@ pub enum Event {
     Scale(u32),
     /// Wheel or touchpad scroll.
     Wheel(WheelEvent),
+    /// Files that the reader brings from another program.
+    Files(Brought),
+}
+
+/// What the reader does with files that they drag over the window.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Brought {
+    /// They are held over this point. Not every system says so.
+    Over(Point, Vec<std::path::PathBuf>),
+    /// They are not over the window any more.
+    Gone,
+    /// They are let go of here.
+    LetGo(Point, Vec<std::path::PathBuf>),
 }
 
 /// What the chrome did with an event. An unconsumed event belongs to the page

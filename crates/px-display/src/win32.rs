@@ -25,15 +25,18 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
+use std::ffi::OsString;
+use std::os::windows::ffi::OsStringExt;
+use std::path::PathBuf;
 use std::ptr::{null, null_mut};
 use std::time::{Duration, Instant};
 
 use px_paint::raster::Canvas;
 use px_ui::chrome::PlatformConfig;
-use px_ui::geom::{Rect, Scale, Size};
+use px_ui::geom::{Point, Rect, Scale, Size};
 use px_ui::input::{
-    Button, CursorShape, Event, Key, KeyEvent, Modifiers, PointerEvent, PointerKind, Preedit,
-    WheelEvent, WindowAction,
+    Brought, Button, CursorShape, Event, Key, KeyEvent, Modifiers, PointerEvent, PointerKind,
+    Preedit, WheelEvent, WindowAction,
 };
 use px_ui::platform::{PlatformError, PlatformWindow};
 
@@ -66,6 +69,9 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     VK_HOME, VK_LEFT, VK_LWIN, VK_MENU, VK_NEXT, VK_PRIOR, VK_RETURN, VK_RIGHT, VK_RWIN, VK_SHIFT,
     VK_TAB, VK_UP,
 };
+use windows_sys::Win32::UI::Shell::{
+    DragAcceptFiles, DragFinish, DragQueryFileW, DragQueryPoint, HDROP,
+};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CREATESTRUCTW, CS_HREDRAW, CS_VREDRAW, CW_USEDEFAULT, CreateWindowExW, DefWindowProcW,
     DestroyWindow, DispatchMessageW, GWLP_USERDATA, GetClientRect, GetWindowLongPtrW,
@@ -76,12 +82,12 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     RegisterClassExW, SIZE_MINIMIZED, SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE, SW_SHOW,
     SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER, SetCursor, SetWindowLongPtrW,
     SetWindowPlacement, SetWindowPos, ShowWindow, TranslateMessage, ULW_ALPHA, UpdateLayeredWindow,
-    WINDOWPLACEMENT, WM_CHAR, WM_CLOSE, WM_DPICHANGED, WM_ERASEBKGND, WM_IME_COMPOSITION,
-    WM_IME_ENDCOMPOSITION, WM_IME_STARTCOMPOSITION, WM_KEYDOWN, WM_KEYUP, WM_KILLFOCUS,
-    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSEMOVE,
-    WM_MOUSEWHEEL, WM_NCCALCSIZE, WM_NCCREATE, WM_NCDESTROY, WM_NCHITTEST, WM_PAINT, WM_QUIT,
-    WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETCURSOR, WM_SETFOCUS, WM_SIZE, WM_SYSKEYDOWN, WM_SYSKEYUP,
-    WNDCLASSEXW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+    WINDOWPLACEMENT, WM_CHAR, WM_CLOSE, WM_DPICHANGED, WM_DROPFILES, WM_ERASEBKGND,
+    WM_IME_COMPOSITION, WM_IME_ENDCOMPOSITION, WM_IME_STARTCOMPOSITION, WM_KEYDOWN, WM_KEYUP,
+    WM_KILLFOCUS, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEHWHEEL,
+    WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCCALCSIZE, WM_NCCREATE, WM_NCDESTROY, WM_NCHITTEST, WM_PAINT,
+    WM_QUIT, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETCURSOR, WM_SETFOCUS, WM_SIZE, WM_SYSKEYDOWN,
+    WM_SYSKEYUP, WNDCLASSEXW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
     WS_EX_TRANSPARENT, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_OVERLAPPEDWINDOW, WS_POPUP,
     WS_THICKFRAME,
 };
@@ -94,6 +100,8 @@ const MAPVK_VK_TO_CHAR: u32 = 2;
 const INFINITE: u32 = u32::MAX;
 const WM_MOUSELEAVE: u32 = 0x02A3;
 const WAIT_TIMEOUT: u32 = 0x102;
+/// The most files that are taken at once.
+const MAX_FILES: u32 = 256;
 const CLASS_NAME: &str = "px_display_window";
 
 struct State {
@@ -824,6 +832,18 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             st.wheel(wp, true);
             0
         }
+        WM_DROPFILES => {
+            // What is said while files are held over the window takes an object that the
+            // system calls (`IDropTarget`), and is not asked for: this comes when they are
+            // let go of.
+            let (at, files) = dropped(wp as HDROP);
+            let at = Point {
+                x: st.logical(at.x),
+                y: st.logical(at.y),
+            };
+            st.push(DisplayEvent::Ui(Event::Files(Brought::LetGo(at, files))));
+            0
+        }
         WM_MOUSELEAVE => {
             st.tracking_leave.set(false);
             st.push(DisplayEvent::Ui(Event::Pointer(PointerEvent::new(
@@ -988,6 +1008,10 @@ impl Win32Window {
         // address field (set_ime_allowed).
         // SAFETY: disassociating the default context from our own window.
         unsafe { ImmAssociateContextEx(hwnd, null_mut(), 0) };
+        if opts.kind == WindowKind::Main {
+            // SAFETY: saying of our own window that files can be dragged there.
+            unsafe { DragAcceptFiles(hwnd, 1) };
+        }
         // SAFETY: showing our own window.
         unsafe {
             ShowWindow(
@@ -1005,6 +1029,29 @@ impl Win32Window {
     fn hwnd(&self) -> HWND {
         self.state.hwnd.get()
     }
+}
+
+/// Where files were let go of in the client area, and which.
+fn dropped(h: HDROP) -> (POINT, Vec<PathBuf>) {
+    let mut at = POINT { x: 0, y: 0 };
+    let mut files = Vec::new();
+    // SAFETY: `h` is the handle that came with WM_DROPFILES, which is ours until DragFinish,
+    // called once and last. Each name is asked for by its length first, into a buffer with
+    // room for it and the NUL.
+    unsafe {
+        DragQueryPoint(h, &mut at);
+        let count = DragQueryFileW(h, u32::MAX, null_mut(), 0).min(MAX_FILES);
+        for i in 0..count {
+            let long = DragQueryFileW(h, i, null_mut(), 0);
+            let mut name = vec![0u16; long as usize + 1];
+            let got = DragQueryFileW(h, i, name.as_mut_ptr(), long + 1);
+            if let Some(name) = name.get(..got as usize).filter(|n| !n.is_empty()) {
+                files.push(PathBuf::from(OsString::from_wide(name)));
+            }
+        }
+        DragFinish(h);
+    }
+    (at, files)
 }
 
 impl Drop for Win32Window {

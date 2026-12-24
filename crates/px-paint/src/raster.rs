@@ -265,6 +265,49 @@ pub(crate) fn blend_px(px: &mut [u8], c: Color) {
     }
 }
 
+/// Pieces of finished pictures.
+impl Canvas {
+    /// What of this is within `width` by `height` px from `(x, y)`, if any.
+    #[must_use]
+    pub fn cut(&self, (x, y): (i32, i32), (width, height): (i32, i32)) -> Option<Canvas> {
+        let within = |at: i32, long: i32, most: u32| {
+            let most = i32::try_from(most).unwrap_or(i32::MAX);
+            let (from, to) = (at.clamp(0, most), at.saturating_add(long).clamp(0, most));
+            Some((from as usize, to as usize)).filter(|(from, to)| from < to)
+        };
+        let (left, right) = within(x, width, self.width)?;
+        let (top, bottom) = within(y, height, self.height)?;
+        let rows = self.pixels.chunks_exact(self.width as usize * 4);
+        let rows = rows.skip(top).take(bottom - top);
+        let pixels = rows.filter_map(|row| row.get(left * 4..right * 4));
+        Some(Canvas {
+            width: (right - left) as u32,
+            height: (bottom - top) as u32,
+            pixels: pixels.flatten().copied().collect(),
+        })
+    }
+
+    /// Lay another over this with its corner at `(x, y)`, so that this is seen through it.
+    pub fn lay(&mut self, other: &Canvas, (x, y): (i32, i32), alpha: u8) {
+        let wide = self.width as usize * 4;
+        let rows = other.pixels.chunks_exact(other.width.max(1) as usize * 4);
+        for (row, y) in rows.zip(y..) {
+            let Ok(y) = usize::try_from(y) else { continue };
+            let Some(under) = self.pixels.get_mut(y * wide..(y + 1) * wide) else {
+                return;
+            };
+            for (from, x) in row.as_chunks::<4>().0.iter().zip(x..) {
+                let to = usize::try_from(x).ok();
+                let to = to.and_then(|x| under.get_mut(x * 4..x * 4 + 4));
+                if let (Some(to), [r, g, b, _]) = (to, from) {
+                    let (r, g, b) = (*r, *g, *b);
+                    blend_px(to, Color { r, g, b, a: alpha });
+                }
+            }
+        }
+    }
+}
+
 impl Canvas {
     /// Blend `c` over the pixels of `r` (already clipped to the canvas by caller).
     fn fill(&mut self, r: PxRect, c: Color) {

@@ -726,7 +726,7 @@ impl Chrome {
             {
                 consumed(Vec::new())
             }
-            Event::KeyUp(_) => Outcome::default(),
+            Event::KeyUp(_) | Event::Files(_) => Outcome::default(),
             Event::Text(s) | Event::Clipboard(s) => {
                 let goes_on = std::mem::take(&mut self.goes_on) && copied;
                 if self.address.is_editing() {

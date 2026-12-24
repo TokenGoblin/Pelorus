@@ -25,6 +25,8 @@ pub enum Writing {
     Text(String),
     /// Put this there from the clipboard.
     Paste(String),
+    /// Text that was dragged there.
+    Drop(String),
     /// Begin a new paragraph, or only a new line.
     Paragraph,
     Line,
@@ -90,6 +92,7 @@ impl Writing {
         match self {
             Writing::Text(_) => "insertText",
             Writing::Paste(_) => "insertFromPaste",
+            Writing::Drop(_) => "insertFromDrop",
             Writing::Paragraph => "insertParagraph",
             Writing::Line => "insertLineBreak",
             Writing::Delete { what, .. } => match what {
@@ -129,7 +132,9 @@ impl Writing {
             .with("inputType", Member::Text(self.input_type().to_owned()))
             .with("data", data);
         match self {
-            Writing::Paste(t) => e.with("dataTransfer", Member::Pasted(t.clone())),
+            Writing::Paste(t) | Writing::Drop(t) => {
+                e.with("dataTransfer", Member::Pasted(t.clone()))
+            }
             _ => e,
         }
     }
@@ -426,7 +431,9 @@ impl Page {
             what => {
                 let at = self.take_away(host, start, end)?;
                 match what {
-                    Writing::Text(t) | Writing::Paste(t) => self.type_text(host, at, t, keeps)?,
+                    Writing::Text(t) | Writing::Paste(t) | Writing::Drop(t) => {
+                        self.type_text(host, at, t, keeps)?
+                    }
                     Writing::Paragraph if !host.plain => self.put_paragraph(host, at, keeps)?,
                     Writing::Paragraph | Writing::Line => self.put_line(host, at, keeps)?,
                     _ => at,

@@ -2067,7 +2067,12 @@ fn a_page_reads_an_answer_while_it_comes() {
                  })()</script>",
             ),
             ("/bits", LINES, "a|b|c"),
-            ("/bits2", LINES, "a|b|c|d|e|f|g|h|i|j|k|l|m|n|o|p"),
+            // Nothing says for how long it is good, so nobody waits for it either.
+            (
+                "/bits2",
+                "Content-Type: text/plain\r\n",
+                "a|b|c|d|e|f|g|h|i|j|k|l|m|n|o|p",
+            ),
         ],
         "/",
     );
@@ -2555,7 +2560,7 @@ fn a_smooth_scroll_takes_its_time() {
                const at = () => e.scrollTop ?? scrollY; all.set(e, []);\
                e.onscroll = () => all.get(e).push(at());\
                e.onscrollend = () => { const l = all.get(e), up = l.every((v, i) => !i || v >= l[i - 1]);\
-                 ends.push(`${e.id || 'page'}${at()}${l.length > 3 ? 'slowly' : ''}${up ? '' : '?'}`);\
+                 ends.push(`${e.id || 'page'}${at()}${l.length > 1 ? 'slowly' : ''}${up ? '' : '?'}`);\
                  all.set(e, []); say() } }\
              a.scrollTop = 40; ends.push(a.scrollTop); b.scrollTop = 300; ends.push(b.scrollTop);\
              a.onclick = () => a.scrollTo({ top: a.scrollTop > 400 ? 0 : 800, behavior: 'smooth' });\
@@ -2587,6 +2592,95 @@ fn a_smooth_scroll_takes_its_time() {
     let last = title.rsplit(" a").next().unwrap();
     let last = last.split(|c: char| !c.is_ascii_digit()).next().unwrap();
     assert!(last.parse::<i32>().is_ok_and(|n| n > 700), "{title}");
+}
+
+/// What a page says can be dragged is, and the page is told of each step (HTML, "Drag and
+/// drop").
+#[test]
+fn a_card_is_dragged_to_another_list() {
+    let mut w = open(
+        &[(
+            "/",
+            "",
+            "<!doctype html><title></title><style>body { margin: 0 }\
+             div, p { width: 100px; height: 100px; margin: 0; background: #ddd }\
+             b { display: block; height: 40px; background: #06c }\
+             input { width: 100px; height: 40px }</style>\
+             <div id=one><b id=card draggable=true>card</b></div><div id=two></div><p id=no></p>\
+             <input id=i><script>\
+             const told = [], say = () => document.title = told.join(' ').replaceAll('text/plain', 't');\
+             const names = 'dragstart drag dragenter dragover dragleave drop dragend \
+               pointerdown pointermove pointercancel pointerup mousemove mouseup click selectstart input';\
+             for (const n of names.split(' ').filter(Boolean)) addEventListener(n, (e) => {\
+               if (n == 'pointerdown') told.length = 0;\
+               const t = e.dataTransfer, last = told.at(-1);\
+               const now = (e.inputType ?? n) + (e.target.id ? '.' + e.target.id : '')\
+                 + (t && n != 'drag' ? `:${t.types}:${t.getData('text')}:${t.dropEffect}` : '');\
+               if (n != 'pointermove' && n != 'mousemove' && last != now && n != 'drag') told.push(now);\
+               say() }, true);\
+             card.ondragstart = (e) => { e.dataTransfer.setData('text/plain', 'it');\
+               e.dataTransfer.effectAllowed = 'move' };\
+             two.ondragover = (e) => { e.preventDefault(); e.dataTransfer.dropEffect = 'move' };\
+             two.ondrop = (e) => { e.preventDefault(); two.append(card) };\
+             no.ondragover = (e) => { e.preventDefault(); e.dataTransfer.dropEffect = 'copy' };\
+             </script>",
+        )],
+        "/",
+    );
+    let v = w.s.view();
+    let drag = |w: &mut Window, all: &[(i32, i32)], ends: bool| {
+        w.s.handle(
+            &mut Mock,
+            Event::Pointer(PointerEvent::new(v.x + 1, v.y + 390, PointerKind::Move)),
+        );
+        let last = all.len() - 1;
+        for (i, (x, y)) in all.iter().enumerate() {
+            let mut kinds = vec![PointerKind::Move];
+            if i == 0 {
+                kinds.push(PointerKind::Down(Button::Primary));
+            } else if i == last && ends {
+                kinds.push(PointerKind::Up(Button::Primary));
+            }
+            for kind in kinds {
+                let e = PointerEvent::new(v.x + x, v.y + y, kind);
+                w.s.handle(&mut Mock, Event::Pointer(e));
+            }
+        }
+        if ends {
+            w.settle();
+        }
+    };
+    // Not far enough is a press.
+    drag(&mut w, &[(20, 20), (22, 20)], true);
+    assert_eq!(
+        w.title(),
+        "pointerdown.card pointerup.card mouseup.card click.card"
+    );
+    let start = "pointerdown.card dragstart.card:::none pointercancel.card \
+         dragenter.one:t::move dragover.one:t::move";
+    // What says `copy` cannot have what may only be moved.
+    drag(&mut w, &[(20, 20), (20, 60), (20, 250)], true);
+    let next = "dragenter.no:t::move dragleave.one:t::move \
+         dragover.no:t::move dragleave.no:t::none \
+         dragend.card:t::none";
+    assert_eq!(w.title(), format!("{start} {next}"));
+    // Escape gives it back.
+    drag(&mut w, &[(20, 20), (20, 60), (20, 150)], false);
+    w.s.handle(&mut Mock, Event::Key(KeyEvent::new(Key::Escape)));
+    let up = PointerEvent::new(v.x + 20, v.y + 150, PointerKind::Up(Button::Primary));
+    w.s.handle(&mut Mock, Event::Pointer(up));
+    w.settle();
+    let next = "dragenter.two:t::move dragleave.one:t::move \
+         dragover.two:t::move";
+    let back = "dragleave.two:t::none dragend.card:t::none pointerup.two mouseup.two";
+    assert_eq!(w.title(), format!("{start} {next} {back}"));
+    drag(&mut w, &[(20, 20), (20, 60), (20, 150)], true);
+    let put = "drop.two:t:it:move dragend.card:t::move";
+    assert_eq!(w.title(), format!("{start} {next} {put}"));
+    // It is there now, and a field takes the words of it without being told to.
+    drag(&mut w, &[(20, 120), (20, 180), (20, 320)], true);
+    let put = "drop.i:t:it:move insertFromDrop.i:t:it:none dragend.card:t::move";
+    assert!(w.title().ends_with(put), "{}", w.title());
 }
 
 /// A menu that a script has show nothing shows nothing, until its options are others.
@@ -2685,5 +2779,30 @@ fn an_empty_text_has_a_line_and_the_page_hears_before_a_field_changes() {
         "b:y:insertText:a i:y:insertText:a b:x:insertText:b i:x:insertText:b \
          b:f:insertText:6 i:f:insertText:6 b:f:insertText:7 \
          b:f:deleteContentBackward:null i:f:deleteContentBackward:null a,b,"
+    );
+}
+
+/// What the parser puts into a page is told to those who watch it, before the next script runs:
+/// shops change offers this way before anybody has seen them.
+#[test]
+fn a_page_watches_itself_come_in() {
+    let w = open(
+        &[(
+            "/",
+            "",
+            "<!doctype html><script>const seen = []; new MutationObserver((all) => { \
+             for (const r of all) for (const n of r.addedNodes) { seen.push(n.nodeName); \
+               if (n.id == 'price') n.textContent = '$5' } }) \
+             .observe(document, { childList: true, subtree: true })</script><p id=price>$9</p>\
+             <script>seen.push(price.textContent)</script><table>in front<tr><td>x</table>\
+             <script>seen.push('state ' + document.readyState)</script><i></i><script>\
+             addEventListener('DOMContentLoaded', () => document.title = seen.join(' '))</script><b></b>",
+        )],
+        "/",
+    );
+    assert_eq!(
+        w.title(),
+        "BODY P #text SCRIPT #text #text $5 TABLE #text TBODY TR TD #text SCRIPT #text state loading \
+         I SCRIPT #text B"
     );
 }

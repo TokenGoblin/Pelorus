@@ -115,6 +115,7 @@ pub use scripts::{ScriptKind, Target, kind_of_script};
 pub use sheets::{Edit, SheetOf, SheetText};
 pub use socket::Word;
 pub use storage::Stores;
+pub use transfer::{Carried, Carry};
 pub use worker::{Began, Worked};
 pub use write::{Deleted, Look, Stride, Writing};
 

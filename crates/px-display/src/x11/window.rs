@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use px_paint::raster::Canvas;
 use px_ui::chrome::PlatformConfig;
-use px_ui::geom::{Rect, Scale, Size};
+use px_ui::geom::{Point, Rect, Scale, Size};
 use px_ui::input::{
     Button, CursorShape, Event, KeyEvent, PointerEvent, PointerKind, WheelEvent, WindowAction,
 };
@@ -12,6 +12,7 @@ use px_ui::platform::{PlatformError, PlatformWindow};
 
 use super::conn::{Conn, RawEvent, Wait};
 use super::discover::Auth;
+use super::drop;
 use super::keys::{self, KeyMap};
 use super::proto::{self, Reader};
 use crate::{Display, DisplayError, DisplayEvent, Mask, WindowKind, WindowOptions, WindowShape};
@@ -100,6 +101,7 @@ struct Atoms {
     wt_tooltip: u32,
     wt_normal: u32,
     full_screen: u32,
+    dnd: drop::Names,
 }
 
 pub struct X11Window {
@@ -128,6 +130,8 @@ pub struct X11Window {
     /// Those of [`GLYPHS`].
     cursors: [u32; GLYPHS.len()],
     out: VecDeque<DisplayEvent>,
+    /// What is dragged over the window from another program.
+    held: drop::Held,
     clip: Option<String>,
     tried_string: bool,
     failed: Option<DisplayError>,
@@ -222,6 +226,18 @@ impl X11Window {
             colormap,
         }))?;
         conn.send(proto::create_gc(gc, wid))?;
+
+        // Files can be dragged here.
+        if opts.kind == WindowKind::Main {
+            conn.send(proto::change_property(
+                wid,
+                atoms.dnd.aware,
+                proto::ATOM_ATOM,
+                32,
+                1,
+                &proto::words_le(&[drop::VERSION]),
+            ))?;
+        }
 
         // Title, class, close protocol.
         let ascii: String = opts
@@ -331,6 +347,7 @@ impl X11Window {
             tried_string: false,
             failed: None,
             released: None,
+            held: drop::Held::default(),
         })
     }
 
@@ -515,6 +532,7 @@ impl X11Window {
                 if ty == self.atoms.wm_protocols && w.first() == Some(&self.atoms.delete) {
                     self.out.push_back(DisplayEvent::Close);
                 }
+                self.dragged(ty, w)?;
             }
             proto::EV_MAPPING_NOTIFY => {
                 if r.u8_at(4) == Some(1) {
@@ -663,11 +681,90 @@ impl X11Window {
         Ok(())
     }
 
+    /// A message about something that is dragged over the window.
+    fn dragged(&mut self, ty: u32, words: [u32; 5]) -> Result<(), DisplayError> {
+        let names = self.atoms.dnd;
+        let mut corner = (0, 0);
+        if names.is_position(ty) {
+            // Where the window is on the screen is asked for each time, since it is moved by
+            // others.
+            let root = self.conn.setup.root;
+            let ask = proto::translate_coordinates(self.wid, root, 0, 0);
+            let r = self.conn.round_trip(ask)?;
+            let both = r.u32_at(12).unwrap_or(0);
+            corner = (both as i16, (both >> 16) as i16);
+        }
+        let scale = self.scale;
+        let local = |x: i32, y: i32| {
+            let back = |v: i32, from: i16| scale.back(v - i32::from(from));
+            Point {
+                x: back(x, corner.0),
+                y: back(y, corner.1),
+            }
+        };
+        let (say, what) = self.held.hear(&names, ty, words, local);
+        for one in say {
+            self.say_of_dragged(one)?;
+        }
+        let what = what.map(|w| DisplayEvent::Ui(Event::Files(w)));
+        self.out.extend(what);
+        Ok(())
+    }
+
+    fn say_of_dragged(&mut self, say: drop::Say) -> Result<(), DisplayError> {
+        let a = self.atoms.dnd;
+        let action = |takes: bool| if takes { a.copy } else { 0 };
+        let (to, ty, words) = match say {
+            drop::Say::Ask => {
+                self.conn.send(proto::convert_selection(
+                    self.wid,
+                    a.selection,
+                    a.list,
+                    a.prop,
+                ))?;
+                return Ok(());
+            }
+            // And have every step said, also within the same place.
+            drop::Say::Status { to, takes } => {
+                let flags = u32::from(takes) | 2;
+                (to, a.status, [self.wid, flags, 0, 0, action(takes)])
+            }
+            drop::Say::Finished { to, takes } => {
+                let words = [self.wid, u32::from(takes), action(takes), 0, 0];
+                (to, a.finished, words)
+            }
+        };
+        let event = proto::client_message_event(to, ty, words);
+        self.conn.send(proto::send_event(to, 0, &event))?;
+        Ok(())
+    }
+
+    fn files_arrived(&mut self, prop: u32) -> Result<(), DisplayError> {
+        let mut list = Vec::new();
+        if prop != 0 {
+            let ask = proto::get_property(self.wid, prop, true, MAX_CLIPBOARD / 4);
+            let rep = self.conn.round_trip(ask)?;
+            let len = rep.u32_at(16).unwrap_or(0) as usize;
+            // One that comes in pieces, or is too long, is none.
+            if rep.u32_at(12) == Some(0) && rep.detail == 8 {
+                let whole = rep.data_from(32).get(..len);
+                list = whole.unwrap_or_default().to_vec();
+            }
+        }
+        let what = self.held.listed(&list);
+        let what = what.map(|w| DisplayEvent::Ui(Event::Files(w)));
+        self.out.extend(what);
+        Ok(())
+    }
+
     fn selection_arrived(&mut self, raw: &[u8; 32]) -> Result<(), DisplayError> {
         let r = Reader::new(raw);
         let target = r.u32_at(16).unwrap_or(0);
         let prop = r.u32_at(20).unwrap_or(0);
         let a = self.atoms;
+        if r.u32_at(12) == Some(a.dnd.selection) {
+            return self.files_arrived(prop);
+        }
         if prop == 0 {
             // Refused. Try the old Latin-1 target once before giving up.
             if target == a.utf8 && !self.tried_string {
@@ -787,7 +884,7 @@ impl X11Window {
 fn intern_all(conn: &mut Conn) -> Result<Atoms, DisplayError> {
     // Pipelined: all requests out, then all replies in order.
     let mut seqs = Vec::new();
-    for n in ATOM_NAMES {
+    for n in ATOM_NAMES.into_iter().chain(drop::ATOM_NAMES) {
         seqs.push(conn.send(proto::intern_atom(n))?);
     }
     let mut ids = Vec::new();
@@ -819,8 +916,10 @@ fn intern_all(conn: &mut Conn) -> Result<Atoms, DisplayError> {
         wt_tooltip: g(19),
         wt_normal: g(20),
         full_screen: g(21),
+        dnd: drop::Names::of(ids.get(ATOM_NAMES.len()..).unwrap_or_default()),
     };
-    if ids.len() != ATOM_NAMES.len() || [a.wm_protocols, a.delete, a.utf8, a.clipboard].contains(&0)
+    if ids.len() != ATOM_NAMES.len() + drop::ATOM_NAMES.len()
+        || [a.wm_protocols, a.delete, a.utf8, a.clipboard].contains(&0)
     {
         return Err(DisplayError::Protocol(
             "server would not intern atoms".into(),
@@ -1047,6 +1146,13 @@ impl PlatformWindow for X11Window {
             ))
             .map(|_| ());
         self.note(r);
+    }
+
+    fn takes_files(&mut self, takes: bool) {
+        if let Some(say) = self.held.takes(takes) {
+            let r = self.say_of_dragged(say);
+            self.note(r);
+        }
     }
 
     fn window_action(&mut self, action: WindowAction) {

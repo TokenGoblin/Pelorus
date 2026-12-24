@@ -13,7 +13,9 @@ use super::events::{self, Fired, Member};
 use super::host::{self, EventTarget, rt};
 use super::things::Thing;
 use super::{
-    Ask, Key, Kind, Page, PageOptions, Whom, boa, form_data, html, key, modules, over, write,
+    Ask, Key, Kind, Page, PageOptions, Whom, boa, form_data, html, key, modules, over,
+    transfer::{Carried, Carry},
+    write,
     write::Writing,
 };
 use crate::{Host, HostError, Outcome};
@@ -345,6 +347,20 @@ impl Host {
             });
         }
         out
+    }
+
+    /// Tell the page of something that is dragged. Returns whether the page has *not*
+    /// stopped what comes of it otherwise.
+    pub fn carry(&mut self, at: NodeId, event: &Fired, what: &mut Carried, how: Carry) -> bool {
+        self.task(true, |ctx, page| {
+            let key = page.borrow_mut().carried(what, how);
+            let event = event
+                .clone()
+                .with("dataTransfer", Member::Of(key, "DataTransfer"));
+            let left = events::fire(ctx, page, Page::target_of(at), &event, false);
+            page.borrow_mut().carry_on(key, what);
+            left
+        })
     }
 
     /// Whether the page wants to be heard before the reader leaves it.
@@ -772,6 +788,22 @@ impl Host {
             p.changed();
             let top = p.document_node();
             p.may_upgrade_all(top);
+        }
+    }
+
+    /// Whether the page watches what is put into it.
+    pub fn watches(&self) -> bool {
+        self.page().is_some_and(|p| p.borrow().watches_children())
+    }
+
+    /// The parser has put these there. Those who watch hear of it at once: before the script
+    /// that it stopped at.
+    pub fn grew(&mut self, all: Vec<px_dom::Grown>) {
+        if !all.is_empty() {
+            self.task((), |_, page| {
+                page.borrow_mut().grew(all);
+                Ok(())
+            });
         }
     }
 

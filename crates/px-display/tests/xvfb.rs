@@ -77,7 +77,7 @@ mod h {
 
     /// Poll `win` until `pred` accepts an event, up to two seconds.
     pub fn wait_for(
-        win: &mut X11Window,
+        win: &mut px_display::x11::X11Window,
         mut pred: impl FnMut(&DisplayEvent) -> bool,
     ) -> Vec<DisplayEvent> {
         let t = Instant::now();
@@ -370,4 +370,108 @@ fn a_dead_server_is_an_error_not_a_hang() {
         }
     }
     assert!(matches!(r, Err(px_display::DisplayError::Closed)), "{r:?}");
+}
+
+/// Another program drags a file over the window and lets go of it (XDND).
+#[test]
+fn a_file_is_dragged_here_from_another_program() {
+    use px_display::x11::conn::{Conn, Wait};
+    use px_display::x11::proto::Message;
+    use px_ui::geom::Point;
+    use px_ui::input::Brought;
+    type Said = (u32, [u32; 5]);
+    type Done<'a> = dyn Fn(&[Said], &[DisplayEvent]) -> bool + 'a;
+
+    let srv = server!();
+    let mut win = open(&srv, 200, 100);
+    let stream = UnixStream::connect(format!("/tmp/.X11-unix/X{}", srv.number)).unwrap();
+    let mut c = Conn::connect(stream, &Auth::default()).unwrap();
+    let mut atom = |name: &str| {
+        let r = c.round_trip(proto::intern_atom(name)).unwrap();
+        r.u32_at(8).unwrap()
+    };
+    let [
+        enter,
+        position,
+        status,
+        dropped,
+        finished,
+        selection,
+        list,
+        copy,
+    ] = [
+        "XdndEnter",
+        "XdndPosition",
+        "XdndStatus",
+        "XdndDrop",
+        "XdndFinished",
+        "XdndSelection",
+        "text/uri-list",
+        "XdndActionCopy",
+    ]
+    .map(&mut atom);
+    let (wid, me) = (win.window_id(), c.alloc_id().unwrap());
+    let own = proto::NewWindow {
+        wid: me,
+        parent: c.setup.root,
+        depth: 24,
+        visual: c.setup.root_visual,
+        pos: (0, 0),
+        size: (1, 1),
+        event_mask: 0,
+        override_redirect: true,
+        colormap: None,
+    };
+    c.send(proto::create_window(&own)).unwrap();
+    c.send(proto::set_selection_owner(me, selection)).unwrap();
+    let say = |c: &mut Conn, kind: u32, words: [u32; 5]| {
+        let e = proto::client_message_event(wid, kind, words);
+        c.send(proto::send_event(wid, 0, &e)).unwrap();
+        c.sync().unwrap();
+    };
+    say(&mut c, enter, [me, 5 << 24, list, 0, 0]);
+    say(&mut c, position, [me, 0, 40 << 16 | 30, 0, copy]);
+
+    // Both go on until what is waited for has been heard.
+    let mut heard: Vec<Said> = Vec::new();
+    let mut seen = Vec::new();
+    let mut go_on = |c: &mut Conn, win: &mut px_display::x11::X11Window, done: &Done<'_>| {
+        let t = Instant::now();
+        while !done(&heard, &seen) {
+            assert!(t.elapsed() < Duration::from_secs(5), "{heard:?} {seen:?}");
+            seen.extend(win.wait_events(Some(Duration::from_millis(20))).unwrap());
+            c.fill(Wait::For(Duration::from_millis(20))).unwrap();
+            while let Some(m) = c.next_message().unwrap() {
+                let Message::Event { raw, .. } = m else {
+                    continue;
+                };
+                let word = |i: usize| u32::from_le_bytes(raw[i..i + 4].try_into().unwrap());
+                if raw[0] & 0x7f == proto::EV_SELECTION_REQUEST {
+                    let (to, target, prop) = (word(12), word(20), word(24));
+                    let files = b"file:///tmp/a%20photo.jpg\r\n";
+                    let n = files.len() as u32;
+                    c.send(proto::change_property(to, prop, target, 8, n, files))
+                        .unwrap();
+                    let e = proto::selection_notify_event(0, to, selection, target, prop);
+                    c.send(proto::send_event(to, 0, &e)).unwrap();
+                } else if raw[0] & 0x7f == proto::EV_CLIENT_MESSAGE {
+                    heard.push(proto::client_message_words(&raw));
+                }
+            }
+        }
+    };
+    let files = vec![std::path::PathBuf::from("/tmp/a photo.jpg")];
+    let at = Point { x: 40, y: 30 };
+    let over = DisplayEvent::Ui(Event::Files(Brought::Over(at, files.clone())));
+    go_on(&mut c, &mut win, &|_, seen| seen.contains(&over));
+    win.takes_files(true);
+    let yes = [wid, 3, 0, 0, copy];
+    go_on(&mut c, &mut win, &|heard, _| heard.contains(&(status, yes)));
+    say(&mut c, dropped, [me, 0, 0, 0, 0]);
+    let let_go = DisplayEvent::Ui(Event::Files(Brought::LetGo(at, files)));
+    let done = (finished, [wid, 1, copy, 0, 0]);
+    go_on(&mut c, &mut win, &|heard, seen| {
+        heard.contains(&done) && seen.contains(&let_go)
+    });
+    assert!(win.take_errors().is_empty());
 }

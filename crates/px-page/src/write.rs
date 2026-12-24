@@ -145,7 +145,7 @@ impl View {
         if self.is_typing() && !self.may_type(&what) {
             return;
         }
-        if let Writing::Text(t) | Writing::Paste(t) = &what {
+        if let Writing::Text(t) | Writing::Paste(t) | Writing::Drop(t) = &what {
             self.fill_in(|f, at| f.insert(t, at));
         }
         self.acts.typed = None;
