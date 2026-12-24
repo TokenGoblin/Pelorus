@@ -14,6 +14,8 @@ Full specification: `docs/build-spec.md`. Root working agreement:
 - `downloads` is the one thing here that is outside the profile and belongs to no
   partition: files the reader saves, in their own downloads folder. It writes only new
   files, never over one, and on Windows marks each as from the internet.
+- `files` only looks: it lists a folder for the panel in which the reader picks files for a
+  page, and reads what was picked (ADR 077). Nothing of it is kept.
 - Reads CONFIG_DIR plus LEGACY_CONFIG_DIRS from px-brand and migrates on
   first run (§2.3). The migration must be exercised against a populated
   profile, not an empty one.

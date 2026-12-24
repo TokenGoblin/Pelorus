@@ -58,7 +58,7 @@ impl Shell {
                 PointerKind::Up(Button::Primary) => {
                     self.held = None;
                     self.words = None;
-                    self.grant(doc, |g| g.go = true);
+                    self.grant(doc, Grants::acted);
                     self.tell_pointer(doc, Pointer::Up, p.pos, p.mods);
                     return;
                 }
@@ -128,7 +128,7 @@ impl Shell {
             }
             Event::Text(t) => {
                 // A space presses a button.
-                self.grant(doc, |g| g.go = true);
+                self.grant(doc, Grants::acted);
                 let text = LongText::truncated(t.clone());
                 self.tell_input(doc, Input::Text(text));
             }
@@ -188,7 +188,7 @@ impl Shell {
     fn allow_key(&mut self, doc: DocId, k: KeyEvent) {
         let cmd = k.mods.primary(self.chrome.config().primary) && !k.mods.alt;
         self.grant(doc, |g| match k.key {
-            Key::Enter | Key::Char(' ') => g.go = true,
+            Key::Enter | Key::Char(' ') => g.acted(),
             Key::Char('c' | 'x') if cmd => g.copy = true,
             Key::Char('v') if cmd => g.paste = true,
             // Shift with Delete and Insert, and Control with Insert, are the old keys for

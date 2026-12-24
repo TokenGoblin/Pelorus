@@ -6077,6 +6077,8 @@ pub trait HTMLInputElementHost: HTMLElementHost {
     fn set_selection_direction(&mut self, this: rt::Handle<HTMLInputElement>, value: ::std::option::Option<DOMString>) -> rt::HostResult<()>;
     /// Getter for `files`.
     fn files(&mut self, this: rt::Handle<HTMLInputElement>) -> rt::HostResult<::std::option::Option<rt::Handle<FileList>>>;
+    /// Setter for `files`.
+    fn set_files(&mut self, this: rt::Handle<HTMLInputElement>, value: ::std::option::Option<rt::Handle<FileList>>) -> rt::HostResult<()>;
     /// Getter for `popoverTargetElement`.
     fn popover_target_element(&mut self, this: rt::Handle<HTMLInputElement>) -> rt::HostResult<::std::option::Option<rt::Handle<Element>>>;
     /// Setter for `popoverTargetElement`.
@@ -6099,6 +6101,8 @@ pub trait HTMLInputElementHost: HTMLElementHost {
     fn set_range_text_1(&mut self, this: rt::Handle<HTMLInputElement>, replacement: DOMString, start: u32, end: u32, selection_mode: SelectionMode) -> rt::HostResult<()>;
     /// Operation.
     fn set_selection_range(&mut self, this: rt::Handle<HTMLInputElement>, start: u32, end: u32, direction: ::std::option::Option<DOMString>) -> rt::HostResult<()>;
+    /// Operation.
+    fn show_picker(&mut self, this: rt::Handle<HTMLInputElement>) -> rt::HostResult<()>;
 }
 
 /// Interface `HTMLButtonElement`, exposed in Window.
@@ -6213,6 +6217,8 @@ pub trait HTMLSelectElementHost: HTMLElementHost {
     fn set_custom_validity(&mut self, this: rt::Handle<HTMLSelectElement>, error: DOMString) -> rt::HostResult<()>;
     /// Operation.
     fn remove(&mut self, this: rt::Handle<HTMLSelectElement>, index: ::std::option::Option<i32>) -> rt::HostResult<()>;
+    /// Operation.
+    fn show_picker(&mut self, this: rt::Handle<HTMLSelectElement>) -> rt::HostResult<()>;
 }
 
 /// Interface `HTMLDataListElement`, exposed in Window.
@@ -9687,6 +9693,10 @@ pub trait DataTransferItemListHost {
     fn length(&mut self, this: rt::Handle<DataTransferItemList>) -> rt::HostResult<u32>;
     /// Special operation: getter.
     fn anonymous_getter(&mut self, this: rt::Handle<DataTransferItemList>, index: u32) -> rt::HostResult<::std::option::Option<rt::Handle<DataTransferItem>>>;
+    /// Operation.
+    fn add(&mut self, this: rt::Handle<DataTransferItemList>, data: DOMString, r#type: DOMString) -> rt::HostResult<::std::option::Option<rt::Handle<DataTransferItem>>>;
+    /// Operation.
+    fn add_1(&mut self, this: rt::Handle<DataTransferItemList>, data: rt::Handle<File>) -> rt::HostResult<::std::option::Option<rt::Handle<DataTransferItem>>>;
     /// Operation.
     fn remove(&mut self, this: rt::Handle<DataTransferItemList>, index: u32) -> rt::HostResult<()>;
     /// Operation.

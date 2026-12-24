@@ -4,6 +4,7 @@
 
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use boa_engine::object::ObjectInitializer;
 use boa_engine::object::builtins::{JsArray, JsPromise};
@@ -50,7 +51,7 @@ impl For {
 /// A `CryptoKey`.
 pub(crate) struct Secret {
     of: For,
-    bytes: Rc<[u8]>,
+    bytes: Arc<[u8]>,
     bits: usize,
     extractable: bool,
     uses: Vec<&'static str>,
@@ -360,7 +361,7 @@ fn usable(
     algorithm: &JsValue,
     at: H<CryptoKey>,
     usage: &str,
-) -> JsResult<(For, Rc<[u8]>)> {
+) -> JsResult<(For, Arc<[u8]>)> {
     let name = name_of(ctx, algorithm)?;
     let known = page.borrow().secret(at).map(|s| {
         let fits = s.of.name().eq_ignore_ascii_case(&name) && s.uses.contains(&usage);

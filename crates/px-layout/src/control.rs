@@ -92,7 +92,7 @@ pub fn naturals(forms: &Forms) -> BTreeMap<NodeId, Natural> {
                 Kind::Submit | Kind::Reset | Kind::Button | Kind::Image | Kind::File
                     if c.is_input =>
                 {
-                    one(vec![c.label.clone()], 0)
+                    one(vec![c.says()], 0)
                 }
                 _ => return None,
             };

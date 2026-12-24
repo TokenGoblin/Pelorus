@@ -258,7 +258,7 @@ pub struct Resources {
     pub fonts: Arc<px_layout::fontset::PageFonts>,
     /// What scripts have given addresses of its own (`URL.createObjectURL`): the kind and
     /// the bytes. Nothing outside the page can be had by one, and nobody else has them.
-    pub made: HashMap<String, (String, Rc<[u8]>)>,
+    pub made: HashMap<String, (String, Arc<[u8]>)>,
 }
 
 /// Whether what an address stands for is in it or in the page already.

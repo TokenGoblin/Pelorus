@@ -15,7 +15,7 @@ use px_dom::NodeId;
 use px_ipc::gpu::Bounded;
 use px_ipc::page::{
     Cursor, FromPage, Head, Input, LongText, Look, MAX_FIND_BYTES, Mods, NeedId, Opening, PageId,
-    Pointer, Raw, Scrolled, SendAs, ShortText, TitleText, UrlText, Whom,
+    Pointer, Scrolled, SendAs, ShortText, TitleText, UrlText, Whom,
 };
 use px_layout::scroll::Positions;
 use px_paint::scene::Bar;
@@ -24,6 +24,7 @@ use px_ui::input::{Key, KeyEvent, Modifiers, PrimaryModifier};
 
 use crate::acts::Acts;
 use crate::ahead::Glance;
+use crate::files::in_pieces;
 use crate::forms::{At, Did, Filling};
 use crate::live::{Live, P};
 use crate::load::{Around, Load};
@@ -102,6 +103,8 @@ pub struct View {
     pub(crate) scripts: Option<Scripts>,
     means: Means,
     primary: PrimaryModifier,
+    /// Files that the reader is picking for it.
+    pub(crate) coming: Option<crate::files::Coming>,
     selection: Selection,
     finding: Option<Finding>,
     /// How often it had been laid out when that was last seen to.
@@ -217,6 +220,7 @@ impl View {
             told: Told::default(),
             obeying: false,
             out: Vec::new(),
+            coming: None,
         }
     }
 
@@ -615,6 +619,9 @@ impl View {
             Did::Follow(link) => self.follow(link),
             Did::Send(s) => self.send(s),
             Did::Click(node) => self.click_on(node),
+            Did::Choose(node) => {
+                self.choose(node);
+            }
             Did::Submit(form) => self.submit(form, None, (0, 0)),
             Did::Copy(text) => self.copy(text),
             Did::Paste => self.out.push(FromPage::Paste { page }),
@@ -631,14 +638,18 @@ impl View {
     /// Have a form sent.
     pub(crate) fn send(&mut self, s: px_dom::form::Submission) {
         let page = self.id;
+        let mut pieces = Vec::new();
         let send = match s.send {
             px_dom::form::Send::Get { query } => LongText::new(query).ok().map(SendAs::Query),
             px_dom::form::Send::Post { content_type, body } => {
-                match (ShortText::new(content_type), Raw::new(body)) {
-                    (Ok(content_type), Ok(bytes)) => Some(SendAs::Body {
-                        content_type,
-                        bytes,
-                    }),
+                match (ShortText::new(content_type), in_pieces(page, body)) {
+                    (Ok(content_type), Some((before, bytes))) => {
+                        pieces = before;
+                        Some(SendAs::Body {
+                            content_type,
+                            bytes,
+                        })
+                    }
                     _ => None,
                 }
             }
@@ -647,6 +658,7 @@ impl View {
         let target = common.map_or(s.target, |d| common_target(&d.arena.borrow()));
         let into = self.window_of(&target);
         if let (Ok(action), Some(send)) = (UrlText::new(s.action), send) {
+            self.out.append(&mut pieces);
             self.out.push(FromPage::Submit {
                 page,
                 action,

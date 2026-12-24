@@ -24,6 +24,7 @@ mod going;
 mod input;
 mod keeping;
 mod pages;
+mod picking;
 mod reading;
 
 use std::collections::{BTreeMap, HashMap};
@@ -252,6 +253,9 @@ pub struct Shell {
     typing: bool,
     /// Something to tell the reader about the page, until they do anything.
     words: Option<String>,
+    /// Files that are being picked for a page, and the folder the last ones were in.
+    picking: Option<picking::Picking>,
+    files_from: Option<std::path::PathBuf>,
     seeking: Option<Seeking>,
     /// How large the pages of a site are shown, where that is not their own size.
     zooms: HashMap<String, u32>,
@@ -296,6 +300,8 @@ impl Shell {
             shape: CursorShape::Default,
             typing: false,
             words: None,
+            picking: None,
+            files_from: None,
             seeking: None,
             zooms: HashMap::new(),
             loads: Loads::new(Arc::clone(&net)),
@@ -702,6 +708,7 @@ impl Shell {
     pub fn poll(&mut self, window: &mut dyn PlatformWindow) -> Option<Duration> {
         let mut news = self.tell_downloads();
         news |= self.look_at_loads();
+        news |= self.look_at_files();
         news |= self.turn();
         if news {
             self.heard = Instant::now();
@@ -713,6 +720,7 @@ impl Shell {
         let shown = active.map(|d| self.tree_of(d)).unwrap_or_default();
         let waits = shown.iter().any(|d| !self.is_settled(*d));
         let loads = self.tabs.iter().any(|t| t.loading.is_some())
+            || self.waits_for_files()
             || self.loads.is_fetching()
             || self.frames_coming();
         if waits {
@@ -890,6 +898,7 @@ impl Shell {
                 self.tell_downloads();
             }
             AppRequest::OpenPlaces(tab) => self.show_places(tab),
+            AppRequest::Files(act) => self.files(act),
             AppRequest::ForgetPlace { tab, url } => {
                 self.library.forget(&self.net, tab, &url);
                 self.show_places(tab);

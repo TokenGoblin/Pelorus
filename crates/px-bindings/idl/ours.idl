@@ -1395,6 +1395,8 @@ interface DataTransfer {
 interface DataTransferItemList {
   readonly attribute unsigned long length;
   getter DataTransferItem? (unsigned long index);
+  DataTransferItem? add(DOMString data, DOMString type);
+  DataTransferItem? add(File data);
   undefined remove(unsigned long index);
   undefined clear();
 };
@@ -1414,7 +1416,12 @@ interface FileList {
 };
 
 partial interface HTMLInputElement {
-  readonly attribute FileList? files;
+  attribute FileList? files;
+  undefined showPicker();
+};
+
+partial interface HTMLSelectElement {
+  undefined showPicker();
 };
 
 [Exposed=Window]

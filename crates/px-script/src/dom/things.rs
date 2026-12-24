@@ -131,6 +131,8 @@ pub(crate) enum Thing {
     Transfer(Box<super::transfer::Transfer>),
     Carried(Key),
     Carries(super::transfer::Carries),
+    /// A `FileList`.
+    Files(super::transfer::Files),
     Lettering(Box<super::canvas::Lettering>),
 }
 

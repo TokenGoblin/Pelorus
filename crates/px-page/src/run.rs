@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use px_css::script::Declarations;
 use px_css::scripted::{Keyframe, Scripted};
-use px_dom::form::{Flaw, Kind};
+use px_dom::form::{Flaw, Kind, Sent};
 use px_dom::{Node, NodeId};
 use px_layout::geom::{LogicalSize, px};
 use px_script::{
@@ -282,6 +282,7 @@ impl Live {
                 Some(Held::Selected(units(&c.value, from), units(&c.value, to)))
             }
             Holds::Wrong => Some(Held::Wrong(c.wrong.clone())),
+            Holds::Files => Some(Held::Files(c.files.clone())),
         }
     }
 
@@ -321,6 +322,11 @@ impl Live {
             Held::Wrong(text) => {
                 if let Some(c) = forms.get_mut(node) {
                     c.wrong.clone_from(text);
+                }
+            }
+            Held::Files(files) => {
+                if let Some(c) = forms.get_mut(node) {
+                    c.take_files(files.clone());
                 }
             }
             Held::Selected(..) => {}
@@ -617,23 +623,14 @@ impl Outside for Around {
         })
     }
 
-    fn entries(&mut self, form: NodeId, by: Option<NodeId>) -> Vec<(String, Option<String>)> {
-        self.page(Vec::new(), |p| {
-            let Some(filling) = p.controls() else {
-                return Vec::new();
-            };
-            let forms = filling.forms();
-            let files = forms.files(form);
-            let all = forms.entries(form, by, (0, 0)).into_iter();
-            all.map(|(name, value)| {
-                let value = (!files.contains(&name)).then_some(value);
-                (name, value)
-            })
-            .collect()
+    fn entries(&mut self, form: NodeId, by: Option<NodeId>) -> Vec<(String, Sent)> {
+        self.page(Vec::new(), |p| match p.controls() {
+            Some(filling) => filling.forms().sent(form, by, (0, 0)),
+            None => Vec::new(),
         })
     }
 
-    fn made(&mut self, address: String, what: Option<(String, Rc<[u8]>)>) {
+    fn made(&mut self, address: String, what: Option<(String, Arc<[u8]>)>) {
         self.page((), |p| {
             match what {
                 Some(what) => p.res.made.insert(address, what),

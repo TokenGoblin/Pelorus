@@ -172,12 +172,12 @@ impl Loads {
     }
 
     /// Have the page of load `id` get something. Whether there is anyone to ask.
-    pub fn want(&mut self, id: u64, need: NeedId, what: Need) -> bool {
+    pub fn want(&mut self, id: u64, need: NeedId, what: Need, body: Vec<u8>) -> bool {
         let Some(l) = self.open.get_mut(&id).filter(|l| l.fetching < MOST) else {
             return false;
         };
         l.fetching += 1;
-        l.wants.send(Want::Need(need, what)).is_ok()
+        l.wants.send(Want::Need(need, what, body)).is_ok()
     }
 
     /// The page of load `id` does without something it asked for.

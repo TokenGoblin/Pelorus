@@ -54,6 +54,8 @@ pub enum Did {
     Send(Submission),
     /// Have this clicked: the page may answer for it.
     Click(NodeId),
+    /// Have files picked for this.
+    Choose(NodeId),
     /// Send this form, if the page lets it go.
     Submit(NodeId),
     Copy(String),
@@ -583,8 +585,9 @@ impl Filling {
 
     // -- menus and lists ------------------------------------------------------------
 
-    fn open_menu(&mut self, node: NodeId) -> Did {
-        let Some(c) = self.forms.get(node).filter(|c| !c.disabled) else {
+    pub(crate) fn open_menu(&mut self, node: NodeId) -> Did {
+        let is_menu = |c: &&Control| !c.disabled && c.kind == Kind::Menu;
+        let Some(c) = self.forms.get(node).filter(is_menu) else {
             return Did::Taken;
         };
         self.note = None;
@@ -1046,6 +1049,7 @@ impl Filling {
                 }
                 Did::Restyle
             }
+            Kind::File => Did::Choose(node),
             // Through its label.
             _ if !direct => {
                 if self.focus_on(Some(node), kind.is_text()) {

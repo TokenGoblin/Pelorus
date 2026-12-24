@@ -363,6 +363,11 @@ impl View {
                 }
             }
             Ask::Activate { node } => self.activate(node, None),
+            Ask::Show { node } => {
+                if !self.choose(node) {
+                    self.fill_in(|f, _| f.open_menu(node));
+                }
+            }
             Ask::Fetch(asked) => self.loading(|l, cx| l.fetch(*asked, cx)),
             Ask::Forget { id } => self.loading(|l, cx| l.forget(id, cx)),
             Ask::Talk {
@@ -387,6 +392,9 @@ impl View {
     /// Do what an element does when it is clicked: at a point of the page area, or by
     /// other means.
     pub(crate) fn activate(&mut self, node: NodeId, point: Option<P>) {
+        if self.choose(node) {
+            return;
+        }
         let Some(doc) = &self.live.doc else { return };
         let (link, label) = {
             let arena = doc.arena.borrow();

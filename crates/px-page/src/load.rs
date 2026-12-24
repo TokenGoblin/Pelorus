@@ -28,8 +28,8 @@ use px_css::import::import_urls;
 use px_dom::{Arena, Node, NodeId, Pause, Reader};
 use px_ipc::page::{
     Base, Chunk, Fetch, FetchCache, FetchCredentials, FetchMode, FetchRedirect, FetchReferrer,
-    FromPage, Head, HeaderLines, MAX_CHUNK_BYTES, Need, NeedId, Opening, PageId, Raw, ReadAs, Seen,
-    ShortText, Shown, UrlText, Whom, Within, Word,
+    FromPage, Head, HeaderLines, MAX_CHUNK_BYTES, MAX_SENT_BYTES, Need, NeedId, Opening, PageId,
+    Raw, ReadAs, Seen, ShortText, Shown, UrlText, Whom, Within, Word,
 };
 use px_layout::fontset::build_page_fonts;
 use px_script::{
@@ -42,6 +42,7 @@ use px_websec::reference::file_url;
 use px_websec::storage::{Area, MAX_ENCODED};
 
 use crate::decode::decode_html;
+use crate::files::in_pieces;
 use crate::images;
 use crate::live::Live;
 use crate::page::{self, Document, inline_sheet, is_inside, sheets_of, stylesheet_href, title_of};
@@ -393,12 +394,16 @@ fn shows(arena: &Arena) -> bool {
 }
 
 /// What a script asks for, as it is said to the other side.
-fn need_of(asked: Asked) -> Option<Fetch> {
-    Some(Fetch {
+fn need_of(page: PageId, asked: Asked) -> Option<(Vec<FromPage>, Fetch)> {
+    if asked.body.len() > MAX_SENT_BYTES {
+        return None;
+    }
+    let (before, body) = in_pieces(page, asked.body)?;
+    let fetch = Fetch {
         method: ShortText::new(asked.method).ok()?,
         url: UrlText::new(asked.address).ok()?,
         headers: HeaderLines::of(&asked.headers)?,
-        body: Raw::new(asked.body).ok()?,
+        body,
         mode: match asked.mode {
             RequestMode::SameOrigin => FetchMode::SameOrigin,
             RequestMode::NoCors => FetchMode::NoCors,
@@ -432,7 +437,8 @@ fn need_of(asked: Asked) -> Option<Fetch> {
             Cached::ForceCache => FetchCache::ForceCache,
             Cached::OnlyIfCached => FetchCache::OnlyIfCached,
         },
-    })
+    };
+    Some((before, fetch))
 }
 
 fn answer_of(head: Head, body: Vec<u8>) -> Answer {
@@ -1119,8 +1125,15 @@ impl Load {
             return;
         }
         // One that is too long to be said is one that cannot be had.
-        let done = need_of(asked)
-            .is_some_and(|need| self.need(What::Data(id, None), Need::Fetch(Box::new(need)), cx));
+        let done = need_of(self.page, asked).is_some_and(|(before, need)| {
+            let done = self.need(What::Data(id, None), Need::Fetch(Box::new(need)), cx);
+            if done {
+                // It was the last thing said.
+                let at = cx.out.len().saturating_sub(1);
+                cx.out.splice(at..at, before);
+            }
+            done
+        });
         if !done {
             cx.script(|h| h.answered(id, None));
         }

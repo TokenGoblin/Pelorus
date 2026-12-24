@@ -3,6 +3,7 @@
 
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use boa_engine::object::builtins::{JsArrayBuffer, JsPromise, JsTypedArray, JsUint8Array};
 use boa_engine::object::{JsObject, ObjectInitializer};
@@ -18,7 +19,7 @@ use super::{H, Key, Page, R, boa, dom, from_key, key};
 /// Bytes that stay as they are, and what they are said to be.
 #[derive(Clone, Debug)]
 pub(crate) struct Blob {
-    pub bytes: Rc<[u8]>,
+    pub bytes: Arc<[u8]>,
     pub kind: String,
     /// The name and the time of a `File`.
     pub file: Option<(String, i64)>,
@@ -50,7 +51,7 @@ impl Page {
         from_key(self.things.add(Thing::Blob(Box::new(blob))))
     }
 
-    fn put_together(&self, parts: Vec<Part>, endings: host::EndingType) -> R<Rc<[u8]>> {
+    fn put_together(&self, parts: Vec<Part>, endings: host::EndingType) -> R<Arc<[u8]>> {
         let mut out = Vec::new();
         for part in parts {
             match part {
@@ -114,7 +115,7 @@ impl host::BlobHost for Page {
         end: Option<i64>,
         kind: Option<String>,
     ) -> R<H<host::Blob>> {
-        let all = Rc::clone(&self.blob(this)?.bytes);
+        let all = Arc::clone(&self.blob(this)?.bytes);
         let from = within(start.unwrap_or(0), all.len());
         let to = end.map_or(all.len(), |e| within(e, all.len())).max(from);
         Ok(self.new_blob(Blob {
@@ -158,7 +159,7 @@ pub(crate) fn read_all(
     what: super::fetch::As,
 ) -> JsResult<JsValue> {
     use super::fetch::As;
-    let bytes = page.borrow().blob(this).map(|b| Rc::clone(&b.bytes));
+    let bytes = page.borrow().blob(this).map(|b| Arc::clone(&b.bytes));
     let bytes = bytes.map_err(|e| boa::host_error(ctx, e))?;
     let value = match what {
         As::Text => JsString::from(px_dom::encoding::utf8(&bytes).as_str()).into(),
@@ -190,7 +191,7 @@ pub(crate) struct Reader {
 #[derive(Clone)]
 enum Read {
     Text(String),
-    Bytes(Rc<[u8]>),
+    Bytes(Arc<[u8]>),
 }
 
 impl Reader {
@@ -290,7 +291,7 @@ fn have_read(ctx: &mut Context, page: &Rc<RefCell<Page>>, at: Key, turn: u32) ->
         }
     }
     let result = match what {
-        ReadAs::Buffer => Read::Bytes(Rc::clone(&blob.bytes)),
+        ReadAs::Buffer => Read::Bytes(Arc::clone(&blob.bytes)),
         ReadAs::Binary => Read::Text(blob.bytes.iter().map(|b| char::from(*b)).collect()),
         ReadAs::Text => {
             let said = label.as_deref().and_then(Encoding::of_label);

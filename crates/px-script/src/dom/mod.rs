@@ -81,9 +81,10 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::num::NonZeroU32;
 use std::rc::{Rc, Weak};
+use std::sync::Arc;
 
 use boa_engine::{Context, JsResult, JsValue};
-use px_dom::form::Flaw;
+use px_dom::form::{Flaw, Picked, Sent};
 use px_dom::{Arena, HTML, MATHML, Node, NodeData, NodeId, SVG, TreeError};
 use px_websec::storage::{Change, Store};
 
@@ -192,10 +193,9 @@ pub(crate) enum Kind {
     /// What a script keeps of an element of its own, and the states that is in.
     Internals,
     States,
-    /// The times that a video has, which are none, why it cannot be played, and no files.
+    /// The times that a video has, which are none, and why it cannot be played.
     Times,
     NotPlayed,
-    NoFiles,
 }
 
 const KINDS: &[Kind] = &[
@@ -260,7 +260,6 @@ const KINDS: &[Kind] = &[
     Kind::States,
     Kind::Times,
     Kind::NotPlayed,
-    Kind::NoFiles,
 ];
 
 /// The attributes that are lists of words, and the kinds of their lists.
@@ -396,6 +395,8 @@ pub enum Held {
     Selected(usize, usize),
     /// What script says is wrong with it; empty for nothing.
     Wrong(String),
+    /// The files picked for it.
+    Files(Vec<Picked>),
 }
 
 /// What a control is asked for.
@@ -406,6 +407,7 @@ pub enum Holds {
     Chosen,
     Selected,
     Wrong,
+    Files,
 }
 
 /// What a page asks of what is around it, and gets an answer to at once.
@@ -483,12 +485,11 @@ pub trait Outside: Easel {
     /// What has the keyboard, and giving it to something else.
     fn focused(&mut self) -> Option<NodeId>;
     fn focus(&mut self, node: Option<NodeId>) -> bool;
-    /// What a form would send if it went now, by this button: names, and values but for a
-    /// file that nobody has chosen.
-    fn entries(&mut self, form: NodeId, by: Option<NodeId>) -> Vec<(String, Option<String>)>;
+    /// What a form would send if it went now, by this button.
+    fn entries(&mut self, form: NodeId, by: Option<NodeId>) -> Vec<(String, Sent)>;
     /// Fill this with what nobody can guess. Whether there is any to be had.
     /// These bytes, of this kind, can be had at an address; or no longer, with `None`.
-    fn made(&mut self, address: String, what: Option<(String, Rc<[u8]>)>);
+    fn made(&mut self, address: String, what: Option<(String, Arc<[u8]>)>);
     fn random(&mut self, bytes: &mut [u8]) -> bool;
     /// The text of a worker at an address that reaches nothing (`blob:`, `data:`), if the
     /// page may have one there.
@@ -608,6 +609,10 @@ pub enum Ask {
     Submit {
         form: NodeId,
         by: Option<NodeId>,
+    },
+    /// Open what is picked from with a control, as the reader does by pressing on it.
+    Show {
+        node: NodeId,
     },
     /// Do what an element does when it is clicked: the page was told and left it to it.
     Activate {
@@ -732,6 +737,8 @@ pub(crate) struct Page {
     pub idle: Vec<(u32, u64)>,
     /// What controls hold that nothing outside knows of, because they are not in the page.
     pub loose: HashMap<(NodeId, Holds), Held>,
+    /// The list of files that script has of a control.
+    pub file_lists: HashMap<NodeId, Key>,
     /// The signals that are aborted when another is (`AbortSignal.any`).
     pub followers: HashMap<Key, Vec<Key>>,
     ids: Option<(u64, HashMap<String, NodeId>)>,
@@ -772,7 +779,7 @@ pub(crate) struct Page {
     /// What it is itself, when it is a worker.
     work: Option<worker::Work>,
     /// What has been said on them and was not told yet, and to which.
-    broadcast: std::collections::VecDeque<(Key, Rc<[u8]>)>,
+    broadcast: std::collections::VecDeque<(Key, Arc<[u8]>)>,
     /// Those that had, oldest first.
     rested: std::collections::VecDeque<Key>,
     pub now_ms: Rc<dyn Fn() -> f64>,
@@ -863,6 +870,7 @@ impl Page {
             sheets: sheets::Sheets::default(),
             idle: Vec::new(),
             loose: HashMap::new(),
+            file_lists: HashMap::new(),
             ids: None,
             names: None,
             next_frame: 0,

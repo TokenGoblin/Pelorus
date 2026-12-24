@@ -7,6 +7,7 @@
 
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use boa_engine::NativeFunction;
 use boa_engine::object::FunctionObjectBuilder;
@@ -142,7 +143,7 @@ impl Fetching {
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Body {
     /// `None` is no body, which cannot be used up.
-    pub bytes: Option<Rc<[u8]>>,
+    pub bytes: Option<Arc<[u8]>>,
     pub used: bool,
     /// The same as a `ReadableStream`, once a script has asked for that.
     pub stream: Option<u64>,
@@ -238,12 +239,12 @@ fn say_kind(list: &headers::Shared, kind: Option<String>) -> R<()> {
 
 impl Page {
     /// Fetch, "extract a body": the bytes, and their type.
-    pub fn body_from(&mut self, init: BodyInit) -> R<(Rc<[u8]>, Option<String>)> {
+    pub fn body_from(&mut self, init: BodyInit) -> R<(Arc<[u8]>, Option<String>)> {
         Ok(match init {
             BodyInit::Blob(b) => {
                 let b = self.blob(b)?;
                 let kind = Some(b.kind.clone()).filter(|k| !k.is_empty());
-                (Rc::clone(&b.bytes), kind)
+                (Arc::clone(&b.bytes), kind)
             }
             BodyInit::BufferSource(b) => (b.0.into(), None),
             BodyInit::FormData(f) => {
@@ -830,7 +831,7 @@ pub(crate) fn consume(
                 return wrong("the body has been read already");
             }
             body.used = body.bytes.is_some();
-            Ok(body.bytes.take().unwrap_or_else(|| Rc::from([])))
+            Ok(body.bytes.take().unwrap_or_else(|| Arc::from([])))
         })
     };
     let bytes = taken.map_err(|e| boa::host_error(ctx, e))?;
@@ -944,7 +945,7 @@ pub(crate) fn new_response(
     let made = {
         let mut p = page.borrow_mut();
         let body = match body {
-            _ if stream.is_some() => Ok(Some((Rc::from([]), String::new()))),
+            _ if stream.is_some() => Ok(Some((Arc::from([]), String::new()))),
             Some(b) => whole(b)
                 .and_then(|b| p.body_from(b))
                 .map(|(b, k)| Some((b, k.unwrap_or_default()))),
@@ -995,7 +996,7 @@ fn made_of(
     page: &Rc<RefCell<Page>>,
     of: Key,
     what: As,
-    bytes: Rc<[u8]>,
+    bytes: Arc<[u8]>,
 ) -> JsResult<JsValue> {
     let kind = {
         let mut p = page.borrow_mut();
@@ -1068,7 +1069,7 @@ pub(crate) fn from_json(
         let e = JsNativeError::typ().with_message("that is nothing in JSON");
         return Err(e.into());
     };
-    let body = (Rc::from(text.into_bytes()), "application/json".to_owned());
+    let body = (Arc::from(text.into_bytes()), "application/json".to_owned());
     let made = page.borrow_mut().make_response(Some(body), init);
     made.map_err(|e| boa::host_error(ctx, e))
 }
@@ -1077,7 +1078,7 @@ impl Page {
     /// Fetch, "initialize a response".
     fn make_response(
         &mut self,
-        body: Option<(Rc<[u8]>, String)>,
+        body: Option<(Arc<[u8]>, String)>,
         init: host::ResponseInit,
     ) -> R<H<host::Response>> {
         if !(200..=599).contains(&init.status) {

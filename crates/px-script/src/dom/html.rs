@@ -4,6 +4,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use boa_engine::{Context, JsResult};
+use px_dom::form::Picked;
 use px_dom::{Node, NodeId};
 
 use super::document::html_name;
@@ -693,6 +694,29 @@ pub(crate) fn focus(
         }
     };
     tell_focus(ctx, page, old, new)
+}
+
+/// The reader has picked files for a field, or nothing.
+pub(crate) fn picked(
+    ctx: &mut Context,
+    page: &Rc<RefCell<Page>>,
+    at: NodeId,
+    files: Vec<Picked>,
+) -> JsResult<()> {
+    let events: &[&str] = if files.is_empty() {
+        &["cancel"]
+    } else {
+        page.borrow_mut().hold(at, Holds::Files, Held::Files(files));
+        &["input", "change"]
+    };
+    for name in events {
+        let event = Fired {
+            bubbles: true,
+            ..Fired::plain(name)
+        };
+        events::fire(ctx, page, Page::target_of(at), &event, true)?;
+    }
+    Ok(())
 }
 
 /// Tell the page that the keyboard has gone from one element to another.
@@ -2165,6 +2189,13 @@ fn value_mode(kind: &str) -> ValueMode {
 type Input = host::HTMLInputElement;
 
 impl Page {
+    fn files_held(&mut self, id: NodeId) -> Vec<Picked> {
+        match self.held(id, Holds::Files) {
+            Some(Held::Files(f)) => f,
+            _ => Vec::new(),
+        }
+    }
+
     /// The text field this is, or an error for a member it has not.
     fn selectable(&self, this: H<Input>) -> R<Option<NodeId>> {
         let id = self.node(this)?;
@@ -2222,13 +2253,35 @@ impl Page {
 impl host::HTMLInputElementHost for Page {
     range_text!(host::HTMLInputElement, must_select);
 
-    // No file can be chosen yet.
     fn files(&mut self, this: H<Input>) -> R<Option<H<host::FileList>>> {
         let id = self.node(this)?;
-        let kind = self.attribute_of(id, "type").unwrap_or_default();
-        Ok(kind
-            .eq_ignore_ascii_case("file")
-            .then(|| Kind::NoFiles.only()))
+        if self.input_type(id) != "file" {
+            return Ok(None);
+        }
+        let held = self.files_held(id);
+        Ok(Some(self.list_of_files(id, &held)))
+    }
+
+    fn set_files(&mut self, this: H<Input>, value: Option<H<host::FileList>>) -> R<()> {
+        let id = self.node(this)?;
+        if let Some(list) = value
+            && self.input_type(id) == "file"
+        {
+            // Files that the reader picked before, or that the page made itself.
+            let files = self.files_in(list)?;
+            self.hold(id, Holds::Files, Held::Files(files));
+        }
+        Ok(())
+    }
+
+    fn show_picker(&mut self, this: H<Input>) -> R<()> {
+        let node = self.node(this)?;
+        if self.attribute_of(node, "disabled").is_some() {
+            return dom("InvalidStateError", "it cannot be changed");
+        }
+        // Whether the reader has done anything is for the window to know.
+        self.ask(Ask::Show { node });
+        Ok(())
     }
 
     fn list(&mut self, this: H<Input>) -> R<Option<H<host::HTMLDataListElement>>> {
@@ -2349,7 +2402,12 @@ impl host::HTMLInputElementHost for Page {
             ValueMode::Value => self.text_held(id),
             ValueMode::Default => given.unwrap_or_default(),
             ValueMode::On => given.unwrap_or_else(|| "on".to_owned()),
-            ValueMode::Files => String::new(),
+            ValueMode::Files => {
+                let held = self.files_held(id);
+                // It has said so since browsers stopped telling where a file is.
+                let first = held.first().map(|f| format!("C:\\fakepath\\{}", f.name));
+                first.unwrap_or_default()
+            }
         })
     }
 
@@ -2366,7 +2424,10 @@ impl host::HTMLInputElementHost for Page {
                 Ok(())
             }
             ValueMode::Default | ValueMode::On => self.set_plain(this, "value", &value),
-            ValueMode::Files if value.is_empty() => Ok(()),
+            ValueMode::Files if value.is_empty() => {
+                self.hold(id, Holds::Files, Held::Files(Vec::new()));
+                Ok(())
+            }
             ValueMode::Files => dom("InvalidStateError", "a page cannot choose a file"),
         }
     }
@@ -2575,6 +2636,15 @@ impl Page {
 }
 
 impl host::HTMLSelectElementHost for Page {
+    fn show_picker(&mut self, this: H<Select>) -> R<()> {
+        let node = self.node(this)?;
+        if self.attribute_of(node, "disabled").is_some() {
+            return dom("InvalidStateError", "it cannot be changed");
+        }
+        self.ask(Ask::Show { node });
+        Ok(())
+    }
+
     constraints!(host::HTMLSelectElement);
 
     fn autocomplete(&mut self, this: H<Select>) -> R<String> {

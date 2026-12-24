@@ -11,8 +11,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use px_ipc::page::{
-    Base, Chunk, Cursor, FrameNo, FromPage, LongText, Look, MAX_CHUNK_BYTES, Need, NeedId, News,
-    PageId, Raw, Scrolled, SendAs, ToPage, UrlText, Whom,
+    Base, Chunk, Cursor, FrameNo, FromPage, LongText, Look, MAX_CHUNK_BYTES, MAX_SENT_BYTES, Need,
+    NeedId, News, PageId, Raw, Scrolled, SendAs, ToPage, UrlText, Whom,
 };
 use px_net::browse::{Post, Source};
 use px_paint::raster::Canvas;
@@ -59,6 +59,42 @@ pub(super) struct Grants {
     pub copy: bool,
     /// Have what is on it.
     pub paste: bool,
+    /// Have the reader pick files for it.
+    pub choose: bool,
+}
+
+impl Grants {
+    /// The reader has pressed on something in it.
+    pub(super) fn acted(&mut self) {
+        self.go = true;
+        self.choose = true;
+    }
+}
+
+/// What a page sends that did not fit in one message.
+#[derive(Default)]
+pub(super) struct Sends {
+    before: Vec<u8>,
+    /// It said more than anybody may, so nothing of it is sent.
+    too_much: bool,
+}
+
+impl Sends {
+    fn more(&mut self, bytes: &[u8]) {
+        self.too_much |= self.before.len().saturating_add(bytes.len()) > MAX_SENT_BYTES;
+        if self.too_much {
+            self.before = Vec::new();
+        } else {
+            self.before.extend_from_slice(bytes);
+        }
+    }
+
+    /// All of it, with its end.
+    fn whole(&mut self, end: &[u8]) -> Option<Vec<u8>> {
+        self.more(end);
+        let all = std::mem::take(self);
+        (!all.too_much).then_some(all.before)
+    }
 }
 
 /// What is known of a page.
@@ -122,6 +158,8 @@ pub(super) struct Doc {
     pub grants: Grants,
     /// The reader pasted, and the clipboard has been asked.
     pub awaits_paste: bool,
+    /// The first pieces of what it sends next.
+    sends: Sends,
 }
 
 impl Shell {
@@ -663,6 +701,14 @@ impl Shell {
                     self.errands.push(Errand::Paste);
                 }
             }
+            FromPage::Choose { many, accept, .. } => {
+                if std::mem::take(&mut d.grants.choose) && is_active {
+                    self.choose(id, many, accept.as_str());
+                }
+            }
+            FromPage::Sends { bytes, .. } => {
+                d.sends.more(bytes.as_slice());
+            }
             FromPage::Follow { href, into, .. } => {
                 if std::mem::take(&mut d.grants.go) && is_active {
                     self.follow(id, into, href.as_str());
@@ -671,8 +717,9 @@ impl Shell {
             FromPage::Submit {
                 action, send, into, ..
             } => {
+                let before = std::mem::take(&mut d.sends);
                 let alone = !(std::mem::take(&mut d.grants.go) && is_active);
-                self.submit(id, into, action.as_str(), send, alone);
+                self.submit(id, into, action.as_str(), (send, before), alone);
             }
             FromPage::Go {
                 address,
@@ -725,9 +772,16 @@ impl Shell {
 
     /// Get a page something it needs, if it may have it.
     fn fetch(&mut self, doc: DocId, need: NeedId, what: Need) {
-        let Some(d) = self.docs.get(&doc) else { return };
+        let Some(d) = self.docs.get_mut(&doc) else {
+            return;
+        };
+        let sends = match &what {
+            Need::Fetch(f) => d.sends.whole(f.body.as_slice()),
+            _ => Some(Vec::new()),
+        };
         if let Some(load) = d.load {
-            if !self.loads.want(load, need, what) {
+            let asked = sends.is_some_and(|body| self.loads.want(load, need, what, body));
+            if !asked {
                 self.give(doc, need, None);
             }
         } else {
@@ -744,7 +798,14 @@ impl Shell {
     }
 
     /// Go where a form goes (HTML "form submission algorithm", from step 12 on).
-    fn submit(&mut self, page: DocId, into: Whom, action: &str, send: SendAs, alone: bool) {
+    fn submit(
+        &mut self,
+        page: DocId,
+        into: Whom,
+        action: &str,
+        (send, mut before): (SendAs, Sends),
+        alone: bool,
+    ) {
         let to = if action.is_empty() {
             self.place_of(page).map(|at| Target::from(at.loc))
         } else {
@@ -769,10 +830,11 @@ impl Shell {
                     if content_type.chars().any(char::is_control) {
                         return;
                     }
-                    post = Some(Arc::new(Post {
-                        content_type,
-                        body: bytes.into_vec(),
-                    }));
+                    let Some(body) = before.whole(bytes.as_slice()) else {
+                        self.words = Some(px_brand::ui::TOO_LARGE_TO_SEND.to_string());
+                        return;
+                    };
+                    post = Some(Arc::new(Post { content_type, body }));
                 }
             }
         }
@@ -895,6 +957,7 @@ impl Doc {
             selected: (false, None),
             grants: Grants::default(),
             awaits_paste: false,
+            sends: Sends::default(),
         }
     }
 

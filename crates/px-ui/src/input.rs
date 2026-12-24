@@ -6,6 +6,7 @@
 
 use crate::downloads::DownloadAct;
 use crate::geom::{Point, Rect, Size};
+use crate::picker::PickerAct;
 use crate::places::PlacesTab;
 use crate::settings::Setting;
 pub use crate::tabs::TabId;
@@ -282,6 +283,9 @@ pub enum AppRequest {
     /// This is typed in the address field so far: answer with what the reader's own
     /// lists have for it ([`crate::Chrome::set_offers`]).
     Offer(String),
+    /// The reader did this in the panel where files are picked
+    /// ([`crate::Chrome::set_picker`]).
+    Files(PickerAct),
     /// Do this with the file of this number in the downloads panel.
     Download {
         id: u64,

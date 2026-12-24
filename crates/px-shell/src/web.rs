@@ -75,8 +75,9 @@ pub(crate) fn failed(url: &str, reason: &str) -> Arrived {
 
 /// Something a page wants of whoever loaded it.
 pub enum Want {
-    /// Something it needs, with the number the answer is to have.
-    Need(NeedId, Need),
+    /// Something it needs, with the number the answer is to have, and the whole body of
+    /// what a script asks for, which may be longer than what it says itself.
+    Need(NeedId, Need, Vec<u8>),
     /// It does not need that any more.
     Forget(NeedId),
     /// To say something to a server that it talks with, and whether the message ends with it.
@@ -371,7 +372,7 @@ fn answer_wants(
     // Those that can be given up by themselves.
     let given: Mutex<HashMap<NeedId, (Cancel, Arc<Mouth>)>> = Mutex::default();
     // Those that wait, and how many threads there are for them.
-    let todo: Mutex<(std::collections::VecDeque<(NeedId, Need)>, usize)> = Mutex::default();
+    let todo: Mutex<(std::collections::VecDeque<Wanted>, usize)> = Mutex::default();
     let next = || {
         let mut t = todo.lock().unwrap_or_else(PoisonError::into_inner);
         let one = t.0.pop_front();
@@ -400,7 +401,7 @@ fn answer_wants(
         }
     };
     let work = || {
-        while let Some((need, what)) = next() {
+        while let Some((need, what, body)) = next() {
             let own = {
                 let given = given.lock().unwrap_or_else(PoisonError::into_inner);
                 given.get(&need).cloned()
@@ -414,7 +415,7 @@ fn answer_wants(
                 })
             });
             let (own_cancel, mouth) = own.as_ref().map_or((cancel, None), |o| (&o.0, Some(&o.1)));
-            let (head, bytes) = match answer(loader, &what, own_cancel, live, mouth) {
+            let (head, bytes) = match answer(loader, (&what, &body), own_cancel, live, mouth) {
                 Ok((head, bytes)) => (head, Some(bytes)),
                 Err(LoadError::Tracker) => {
                     tell(Step::Tracker);
@@ -441,12 +442,12 @@ fn answer_wants(
     std::thread::scope(|s| {
         for want in wants {
             let want = match want {
-                Want::Need(need, what) => {
+                Want::Need(need, what, body) => {
                     if matches!(what, Need::Fetch(_) | Need::Talk { .. }) {
                         let mut given = given.lock().unwrap_or_else(PoisonError::into_inner);
                         given.insert(need, (cancel.within(), Arc::default()));
                     }
-                    (need, what)
+                    (need, what, body)
                 }
                 Want::Forget(need) => {
                     let given = given.lock().unwrap_or_else(PoisonError::into_inner);
@@ -499,13 +500,13 @@ fn answer_wants(
 /// process thinks of it, and what comes back is what it was asked as, or nothing.
 fn answer(
     loader: &Loader<'_>,
-    need: &Need,
+    (need, body): (&Need, &[u8]),
     cancel: &Cancel,
     live: Option<Arc<dyn Live>>,
     mouth: Option<&Arc<Mouth>>,
 ) -> Result<(Option<Box<Head>>, Vec<u8>), LoadError> {
     if let Need::Fetch(f) = need {
-        let got = loader.fetch(&asked(f, live), cancel)?;
+        let got = loader.fetch(&asked(f, body, live), cancel)?;
         if got.went {
             return Ok((None, Vec::new()));
         }
@@ -586,8 +587,11 @@ fn plain_head(own: bool, url: String) -> Head {
     }
 }
 
+/// Something a page needs, with its number and the body of what a script sends.
+type Wanted = (NeedId, Need, Vec<u8>);
+
 /// What a script asks for, as the network is asked.
-fn asked(f: &Fetch, live: Option<Arc<dyn Live>>) -> ScriptFetch<'_> {
+fn asked<'a>(f: &'a Fetch, body: &'a [u8], live: Option<Arc<dyn Live>>) -> ScriptFetch<'a> {
     let headers = f.headers.headers().into_iter();
     ScriptFetch {
         method: f.method.as_str(),
@@ -595,7 +599,7 @@ fn asked(f: &Fetch, live: Option<Arc<dyn Live>>) -> ScriptFetch<'_> {
         headers: headers
             .map(|(name, value)| Header { name, value })
             .collect(),
-        body: f.body.as_slice(),
+        body,
         mode: match f.mode {
             FetchMode::SameOrigin => RequestMode::SameOrigin,
             FetchMode::NoCors => RequestMode::NoCors,

@@ -9,8 +9,8 @@ use std::process::ExitCode;
 use px_ipc::gpu::Bounded;
 use px_ipc::page::{
     CookieText, Fetch, FetchCache, FetchCredentials, FetchMode, FetchRedirect, FetchReferrer,
-    FrameNo, FrameSaid, FromPage, Inside, ItemText, Keep, LongText, Need, NeedId, PageId, Placed,
-    Raw, ShortText, Store, ToPage, UrlText, Whom, Word, Work,
+    FrameNo, FrameSaid, FromPage, Inside, ItemText, Keep, LongText, MAX_CHUNK_BYTES, Need, NeedId,
+    PageId, Placed, Raw, ShortText, Store, ToPage, UrlText, Whom, Word, Work,
 };
 use px_ipc::{Channel, FrameId, IpcError, Request, Response};
 
@@ -75,6 +75,11 @@ fn act<R: std::io::Read, W: std::io::Write>(
                 text: LongText::truncated("planted".to_string()),
             })?;
             c.send(&FromPage::Paste { page })?;
+            c.send(&FromPage::Choose {
+                page,
+                many: true,
+                accept: ShortText::truncated("*/*".to_string()),
+            })?;
             c.send(&FromPage::Follow {
                 page,
                 href: url("about:long"),
@@ -180,6 +185,11 @@ fn act<R: std::io::Read, W: std::io::Write>(
         "flood" => {
             c.send(&FromPage::Ready { page })?;
             c.send(&FromPage::Whole { page, pictures: 0 })?;
+            // Something to send that never ends either.
+            for _ in 0..200 {
+                let bytes = Raw::new(vec![7; MAX_CHUNK_BYTES]).map_err(|_| IpcError::Malformed)?;
+                c.send(&FromPage::Sends { page, bytes })?;
+            }
             let row = usize::from(size.0) * 4;
             for i in 0..400u32 {
                 c.send(&FromPage::Rows {

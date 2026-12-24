@@ -68,6 +68,9 @@ Full specification: `docs/build-spec.md`. Root working agreement:
   shows. A file is `name.part` until all of it is there and, if it can run programs or came
   over plaintext from a safe page, until the reader keeps it. Its name is the site's word
   and goes through `px_net::disposition::safe_name`, on screen too.
+- Files for a page (`shell/picking.rs`, ADR 077): the page asks only on a grant that a press
+  of the reader's gave it, and is told of what was picked. Never tell it of a folder, of
+  a path or of what is listed.
 - Settings (ADR 055): a default is the private side, `px_brand::ui` says what a switch
   costs in words that do not change with it, and only `AppRequest::Set`, a press of the
   reader's, moves one.

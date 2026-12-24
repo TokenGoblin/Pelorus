@@ -7,7 +7,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use px_dom::form::Flaw;
+use px_dom::form::{Flaw, Sent};
 use px_dom::{Arena, NodeId};
 use px_script::canvas::{Bits, Drawing, Easel, Ink, Measured, Outline, Step, What, Words};
 use px_script::{
@@ -262,6 +262,7 @@ impl Outside for Around {
             Held::Chosen(_) => Holds::Chosen,
             Held::Selected(..) => Holds::Selected,
             Held::Wrong(_) => Holds::Wrong,
+            Held::Files(_) => Holds::Files,
         };
         self.held.insert((node, what), held);
     }
@@ -288,14 +289,19 @@ impl Outside for Around {
         self.focused = node;
         true
     }
-    fn entries(&mut self, form: NodeId, _: Option<NodeId>) -> Vec<(String, Option<String>)> {
+    fn entries(&mut self, form: NodeId, _: Option<NodeId>) -> Vec<(String, Sent)> {
         let arena = self.arena.borrow();
         let get = |n: NodeId, a: &str| arena.attribute(n, a).map(str::to_owned);
         let all = arena.descendants(form);
-        all.filter_map(|n| Some((get(n, "name")?, get(n, "value"))))
-            .collect()
+        all.filter_map(|n| {
+            Some((
+                get(n, "name")?,
+                get(n, "value").map_or(Sent::File(None), Sent::Text),
+            ))
+        })
+        .collect()
     }
-    fn made(&mut self, _: String, _: Option<(String, std::rc::Rc<[u8]>)>) {}
+    fn made(&mut self, _: String, _: Option<(String, std::sync::Arc<[u8]>)>) {}
 
     fn random(&mut self, bytes: &mut [u8]) -> bool {
         // Not at all: a test has to know what comes.
