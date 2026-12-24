@@ -505,6 +505,10 @@ impl host::WindowHost for Page {
         Ok(())
     }
 
+    fn scheduler(&mut self, _: H<Window>) -> R<H<host::Scheduler>> {
+        Ok(self.single("Scheduler"))
+    }
+
     fn cancel_idle_callback(&mut self, _: H<Window>, handle: u32) -> R<()> {
         self.idle.retain(|f| f.0 != handle);
         Ok(())
@@ -779,6 +783,18 @@ impl host::NavigatorHost for Page {
         Ok(4)
     }
 
+    fn permissions(&mut self, _: H<Navigator>) -> R<H<host::Permissions>> {
+        Ok(self.single("Permissions"))
+    }
+
+    fn storage(&mut self, _: H<Navigator>) -> R<H<host::StorageManager>> {
+        Ok(self.single("StorageManager"))
+    }
+
+    fn user_activation(&mut self, _: H<Navigator>) -> R<H<host::UserActivation>> {
+        Ok(self.single("UserActivation"))
+    }
+
     fn java_enabled(&mut self, _: H<Navigator>) -> R<bool> {
         Ok(false)
     }
@@ -832,6 +848,10 @@ impl host::ScreenHost for Page {
 
     fn height(&mut self, _: H<host::Screen>) -> R<i32> {
         Ok(whole(self.outside.sight().height))
+    }
+
+    fn orientation(&mut self, _: H<host::Screen>) -> R<H<host::ScreenOrientation>> {
+        Ok(self.single("ScreenOrientation"))
     }
 
     fn color_depth(&mut self, _: H<host::Screen>) -> R<u32> {

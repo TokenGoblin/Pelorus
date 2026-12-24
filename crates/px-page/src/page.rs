@@ -816,6 +816,7 @@ fn layout_inner(
             image_tables(&arena, &style_root, page, window, doc.scripting)
         };
         images.zoom = zoom;
+        images.window = Some((px(width as i32), px(height as i32)));
         images.elements.extend(used.boards.iter().cloned());
         if zoom != 100 {
             for s in sizes.values_mut() {

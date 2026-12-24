@@ -1761,3 +1761,92 @@ dictionary WorkerOptions {
 };
 
 enum WorkerType { "classic", "module" };
+
+// Screen Orientation (https://w3c.github.io/screen-orientation/). The window is not turned,
+// and a page cannot turn it.
+[Exposed=Window]
+interface ScreenOrientation : EventTarget {
+  readonly attribute DOMString type;
+  readonly attribute unsigned short angle;
+  [PxEngine] Promise<undefined> lock(DOMString orientation);
+  undefined unlock();
+  attribute EventHandler onchange;
+};
+
+partial interface Screen {
+  readonly attribute ScreenOrientation orientation;
+};
+
+// Permissions (https://w3c.github.io/permissions/). Nothing that it is about is there to be
+// allowed, so every one of them is denied.
+[Exposed=Window]
+interface Permissions {
+  [PxEngine] Promise<PermissionStatus> query(any permissionDesc);
+};
+
+[Exposed=Window]
+interface PermissionStatus : EventTarget {
+  readonly attribute DOMString state;
+  readonly attribute DOMString name;
+  attribute EventHandler onchange;
+};
+
+// Storage (https://storage.spec.whatwg.org/). What is said is the same for every site and
+// reader.
+[Exposed=Window]
+interface StorageManager {
+  [PxEngine] Promise<boolean> persisted();
+  [PxEngine] Promise<boolean> persist();
+  [PxEngine] Promise<any> estimate();
+};
+
+// HTML, "User activation".
+[Exposed=Window]
+interface UserActivation {
+  readonly attribute boolean hasBeenActive;
+  readonly attribute boolean isActive;
+};
+
+partial interface Navigator {
+  readonly attribute Permissions permissions;
+  readonly attribute StorageManager storage;
+  readonly attribute UserActivation userActivation;
+};
+
+// Fullscreen (https://fullscreen.spec.whatwg.org/): `fullscreenEnabled` is false, and who
+// asks all the same is told so.
+partial interface Element {
+  [PxEngine] Promise<undefined> requestFullscreen(optional any options);
+};
+
+partial interface Document {
+  [PxEngine] Promise<undefined> exitFullscreen();
+};
+
+partial interface mixin GlobalEventHandlers {
+  attribute EventHandler onfullscreenchange;
+  attribute EventHandler onfullscreenerror;
+};
+
+// HTML, "Drag and drop": what a page makes itself.
+[Exposed=Window]
+interface DragEvent : MouseEvent {
+  constructor(DOMString type, optional DragEventInit eventInitDict = {});
+  readonly attribute DataTransfer? dataTransfer;
+};
+
+dictionary DragEventInit : MouseEventInit {
+  DataTransfer? dataTransfer = null;
+};
+
+// Prioritized Task Scheduling (https://wicg.github.io/scheduling-apis/), without signals
+// that change a priority.
+[Exposed=Window]
+interface Scheduler {
+  [PxEngine] Promise<any> postTask(any callback, optional any options);
+  [PxEngine] Promise<undefined> yield();
+};
+
+partial interface Window {
+  [Replaceable] readonly attribute Scheduler scheduler;
+};

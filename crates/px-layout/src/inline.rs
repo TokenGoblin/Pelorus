@@ -254,7 +254,7 @@ impl InlineRunData {
                     }
                 }
             }
-            other => self.text.push_str(&collapse_for(raw, other)),
+            other => self.text.push_str(&collapse_for(raw, other, style.tab)),
         }
         self.extend_range(start, style, node, raise, deco);
     }
@@ -803,12 +803,16 @@ pub(crate) fn layout_lines(
             .text
             .get(line.start..line.content_end)
             .map_or(0, |s| s.bytes().filter(|b| *b == b' ').count());
-        let justify = style.align == Align::Justify && !line.last && !line.forced && spaces > 0;
+        let ended = line.last || line.forced;
+        let align = style.align_last.filter(|_| ended).unwrap_or(style.align);
+        let justify = align == Align::Justify
+            && (!ended || style.align_last == Some(Align::Justify))
+            && spaces > 0;
         // Justification spreads the slack over the spaces in whole app units: every
         // space gets `each`, and the first one also what did not divide, so the line
         // is exactly full.
         let n = i32::try_from(spaces).unwrap_or(i32::MAX).max(1);
-        let (shift, extra_space, remainder) = match style.align {
+        let (shift, extra_space, remainder) = match align {
             Align::Justify if justify => {
                 let each = slack / n;
                 (Au(0), each, slack - each * n)
@@ -1174,10 +1178,10 @@ pub fn collect_text(arena: &Arena, node: NodeId) -> String {
 ///   leading and trailing space is removed (see [`collapse_whitespace`]).
 /// - `pre-line`: spaces and tabs collapse and are removed around newlines;
 ///   newlines stay and force breaks.
-/// - `pre`, `pre-wrap`, `break-spaces`: everything is kept. Tabs become eight
-///   spaces (`tab-size` is not implemented) and CR LF becomes LF.
+/// - `pre`, `pre-wrap`, `break-spaces`: everything is kept. A tab becomes the
+///   spaces up to the next place that `tab` spaces are between, and CR LF becomes LF.
 #[must_use]
-pub fn collapse_for(text: &str, white_space: WhiteSpace) -> String {
+pub fn collapse_for(text: &str, white_space: WhiteSpace, tab: u8) -> String {
     match white_space {
         WhiteSpace::Normal | WhiteSpace::Nowrap => collapse_whitespace(text),
         WhiteSpace::PreLine => {
@@ -1209,9 +1213,22 @@ pub fn collapse_for(text: &str, white_space: WhiteSpace) -> String {
         WhiteSpace::Pre | WhiteSpace::PreWrap | WhiteSpace::BreakSpaces => {
             let mut out = String::with_capacity(text.len());
             let mut chars = text.chars().peekable();
+            // How far it is from the start of the line.
+            let mut column = 0_usize;
+            let tab = usize::from(tab);
             while let Some(ch) = chars.next() {
+                column = if matches!(ch, '\n' | '\r') {
+                    0
+                } else {
+                    column + 1
+                };
                 match ch {
-                    '\t' => out.push_str("        "),
+                    '\t' if tab == 0 => {}
+                    '\t' => {
+                        let to = (column - 1) / tab * tab + tab;
+                        out.extend(std::iter::repeat_n(' ', to + 1 - column));
+                        column = to;
+                    }
                     '\r' => {
                         if chars.peek() != Some(&'\n') {
                             out.push('\n');

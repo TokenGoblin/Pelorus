@@ -21,6 +21,7 @@
 #[allow(warnings, clippy::all)]
 #[rustfmt::skip]
 pub(crate) mod boa;
+mod asks;
 mod blob;
 mod broadcast;
 mod canvas;
@@ -735,6 +736,11 @@ pub(crate) struct Page {
     pub sheets: sheets::Sheets,
     /// What waits for the page to have nothing better to do.
     pub idle: Vec<(u32, u64)>,
+    pub chores: Vec<asks::Chore>,
+    /// What there is one of, by its interface.
+    pub singles: HashMap<&'static str, Key>,
+    /// When the reader pressed something last.
+    pub pressed_at: Option<f64>,
     /// What controls hold that nothing outside knows of, because they are not in the page.
     pub loose: HashMap<(NodeId, Holds), Held>,
     /// The list of files that script has of a control.
@@ -869,6 +875,9 @@ impl Page {
             custom: custom::Registry::default(),
             sheets: sheets::Sheets::default(),
             idle: Vec::new(),
+            chores: Vec::new(),
+            singles: HashMap::new(),
+            pressed_at: None,
             loose: HashMap::new(),
             file_lists: HashMap::new(),
             ids: None,
@@ -1098,6 +1107,7 @@ impl ScriptHost for Page {
         self.frames.iter().for_each(|(_, id)| held(*id));
         self.messages.iter().for_each(|m| m.held(held));
         self.idle.iter().for_each(|(_, id)| held(*id));
+        self.chores.iter().for_each(|c| c.held(held));
         self.custom.held(held);
         self.sheets.held(held);
         self.timeline.held(held);
@@ -2055,6 +2065,83 @@ impl ScriptHost for Page {
         this: H<host::HTMLFormElement>,
     ) -> JsResult<()> {
         html::reset(ctx, page, this)
+    }
+
+    fn permissions_query(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        _: H<host::Permissions>,
+        asked: JsValue,
+    ) -> JsResult<JsValue> {
+        asks::query(ctx, page, &asked)
+    }
+
+    fn storagemanager_persisted(
+        ctx: &mut Context,
+        _: &Rc<RefCell<Self>>,
+        _: H<host::StorageManager>,
+    ) -> JsResult<JsValue> {
+        asks::persists(ctx)
+    }
+
+    fn storagemanager_persist(
+        ctx: &mut Context,
+        _: &Rc<RefCell<Self>>,
+        _: H<host::StorageManager>,
+    ) -> JsResult<JsValue> {
+        asks::persists(ctx)
+    }
+
+    fn storagemanager_estimate(
+        ctx: &mut Context,
+        _: &Rc<RefCell<Self>>,
+        _: H<host::StorageManager>,
+    ) -> JsResult<JsValue> {
+        asks::estimate(ctx)
+    }
+
+    fn scheduler_posttask(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        _: H<host::Scheduler>,
+        work: JsValue,
+        options: JsValue,
+    ) -> JsResult<JsValue> {
+        asks::post(ctx, page, Some(&work), &options)
+    }
+
+    fn scheduler_yield(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        _: H<host::Scheduler>,
+    ) -> JsResult<JsValue> {
+        asks::post(ctx, page, None, &JsValue::undefined())
+    }
+
+    fn screenorientation_lock(
+        ctx: &mut Context,
+        _: &Rc<RefCell<Self>>,
+        _: H<host::ScreenOrientation>,
+        _: String,
+    ) -> JsResult<JsValue> {
+        asks::refused(ctx, "NotSupportedError", "a page cannot turn the window")
+    }
+
+    fn document_exitfullscreen(
+        ctx: &mut Context,
+        _: &Rc<RefCell<Self>>,
+        _: H<host::Document>,
+    ) -> JsResult<JsValue> {
+        asks::denied(ctx, "nothing is shown on the whole screen")
+    }
+
+    fn element_requestfullscreen(
+        ctx: &mut Context,
+        _: &Rc<RefCell<Self>>,
+        _: H<host::Element>,
+        _: JsValue,
+    ) -> JsResult<JsValue> {
+        asks::denied(ctx, "a page cannot have the whole screen")
     }
 
     fn htmlimageelement_decode(

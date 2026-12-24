@@ -632,7 +632,7 @@ impl FlexState {
 
         fn flush(run: &mut String, contents: &mut Vec<Content>, cont: &mut Cont) {
             let ws = cont.text.breaking.white_space;
-            let collapsed = crate::inline::collapse_for(run, ws);
+            let collapsed = crate::inline::collapse_for(run, ws, cont.text.tab);
             run.clear();
             if !collapsed.trim().is_empty() {
                 cont.items.push(anonymous_item(&collapsed, cont));

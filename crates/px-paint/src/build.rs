@@ -297,6 +297,11 @@ fn build_units(tree: &FragmentTree, facts: &Facts, root: FragmentId, top: &[Node
             let Some(fragment) = tree.get(id) else {
                 continue;
             };
+            if fragment.kind != FragmentKind::Line
+                && facts.style[id.index()].is_some_and(|s| s.turned_away)
+            {
+                continue;
+            }
             let mut kids_unit = carried;
             if fragment.kind != FragmentKind::Line
                 && facts.style[id.index()].is_some_and(|s| s.outline.is_some())
@@ -1124,8 +1129,23 @@ pub fn build_scene(
                 });
             }
             let layers = px_css::image_style::background_layers(dom, node);
-            let items = imgpaint::canvas_items(list, canvas, &layers, images);
+            let (stay, move_): (Vec<_>, Vec<_>) = layers.into_iter().partition(|l| l.fixed);
+            let items = imgpaint::canvas_items(list, canvas, &move_, images);
             list.items.extend(items);
+            if !stay.is_empty() {
+                // They are as large as the window, and stay in it.
+                scene.mark(SpaceId::DOCUMENT);
+                let (width, height) = images.window.unwrap_or((viewport_width, viewport_height));
+                let window = Rect {
+                    x: Au(0),
+                    y: Au(0),
+                    width,
+                    height,
+                };
+                let items = imgpaint::canvas_items(&mut scene.list, window, &stay, images);
+                scene.list.items.extend(items);
+                scene.mark(SpaceId::VIEWPORT);
+            }
         }
 
         scene.mark(SpaceId::DOCUMENT);

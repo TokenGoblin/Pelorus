@@ -85,6 +85,8 @@ pub struct ImageSet {
     /// How large the page is shown, in percent of its own size: what a pixel of a picture
     /// is where nothing says how large the picture is. 0 is 100.
     pub zoom: u32,
+    /// How large the window is that the page is seen in, where the page is longer.
+    pub window: Option<(Au, Au)>,
 }
 
 impl ImageSet {

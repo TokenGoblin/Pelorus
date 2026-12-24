@@ -185,6 +185,9 @@ pub struct PaintStyle {
     pub has_background_image: bool,
     /// How the box is turned, unless it is not.
     pub turned: Option<Turned>,
+    /// `backface-visibility: hidden`, and it is turned so that its back is in front:
+    /// neither it nor what is in it is there.
+    pub turned_away: bool,
     /// Something is done to it once it is drawn ([`crate::effects::effects`]).
     pub has_effects: bool,
     /// `text-shadow` is not `none`.
@@ -468,6 +471,18 @@ pub fn contains_fixed(style: &ComputedValues) -> bool {
 /// that order (css-transforms-2, section 5): the four factors, and how far it moves, in px.
 /// What is turned out of the plane is seen from straight in front. `None` for nothing.
 fn matrix(style: &ComputedValues, w: Au, h: Au) -> Option<([f64; 4], (f64, f64))> {
+    let m = in_space(style, w, h)?;
+    let finite = [m.m11, m.m12, m.m21, m.m22, m.m41, m.m42];
+    if !finite.iter().all(|v| v.is_finite()) {
+        return None;
+    }
+    Some(([m.m11, m.m12, m.m21, m.m22], (m.m41, m.m42)))
+}
+
+type InSpace = euclid::default::Transform3D<f64>;
+
+/// The same with the depth that it has.
+fn in_space(style: &ComputedValues, w: Au, h: Au) -> Option<InSpace> {
     use style::values::computed::Length;
     use style::values::computed::transform::TransformOperation as Op;
     use style::values::generics::transform::{
@@ -501,11 +516,31 @@ fn matrix(style: &ComputedValues, w: Au, h: Au) -> Option<([f64; 4], (f64, f64))
     let (m, _) = all
         .to_transform_3d_matrix_f64(Some(&size.cast_unit()))
         .ok()?;
-    let finite = [m.m11, m.m12, m.m21, m.m22, m.m41, m.m42];
-    if !finite.iter().all(|v| v.is_finite()) {
-        return None;
+    Some(m)
+}
+
+/// Whether the back of an element is in front (css-transforms-2, section 6): by how it is
+/// turned itself, and by how all are turned that it is in one space with.
+fn turned_away(dom: Dom<'_>, node: NodeId, style: &ComputedValues) -> bool {
+    use style::computed_values::transform_style::T as Space;
+    let mut whole = in_space(style, Au(0), Au(0)).unwrap_or_else(InSpace::identity);
+    let around = dom.arena().ancestors(node);
+    for up in around {
+        let Some(element) = dom.node(up).and_then(crate::dom::StyleElement::new) else {
+            break;
+        };
+        let Some(data) = style::dom::TElement::borrow_data(&element) else {
+            break;
+        };
+        let style = data.styles.primary();
+        if style.clone_transform_style() != Space::Preserve3d {
+            break;
+        }
+        if let Some(m) = in_space(style, Au(0), Au(0)) {
+            whole = whole.then(&m);
+        }
     }
-    Some(([m.m11, m.m12, m.m21, m.m22], (m.m41, m.m42)))
+    whole.is_backface_visible()
 }
 
 /// How far a border box of this size moves.
@@ -685,6 +720,8 @@ pub fn paint_style_of(style: &ComputedValues) -> PaintStyle {
         background_clip: clip,
         borders,
         turned: turned(style),
+        // For the element to say, which knows what it is in.
+        turned_away: false,
         positioned: context || !matches!(style.clone_position(), Position::Static),
         z_index: match style.clone_z_index() {
             ZIndex::Integer(n) => Some(n),
@@ -715,7 +752,11 @@ pub fn paint_style(dom: Dom<'_>, node: NodeId) -> Option<PaintStyle> {
     let view = dom.node(node)?;
     let element = crate::dom::StyleElement::new(view)?;
     let data = style::dom::TElement::borrow_data(&element)?;
-    let mut paint = paint_style_of(data.styles.primary());
+    let style = data.styles.primary();
+    let mut paint = paint_style_of(style);
+    paint.turned_away = style.clone_backface_visibility()
+        == style::computed_values::backface_visibility::T::Hidden
+        && turned_away(dom, node, style);
     // css-flexbox-1 section 4.3 and css-grid-1 section 6: a flex or grid item
     // honours `z-index` although it is not positioned, and with one other than
     // `auto` it is a stacking context. Treating it as positioned is how paint
