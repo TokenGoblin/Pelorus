@@ -13,8 +13,8 @@ use crate::downloads::{DownloadPart, DownloadRow, Downloads};
 use crate::find::{FindBar, FindPart, Found};
 use crate::geom::{Point, Rect, Scale, Size};
 use crate::input::{
-    AppRequest, Button, CursorShape, Effect, Event, Key, KeyEvent, Outcome, PlatformEffect,
-    PointerEvent, PointerKind, PrimaryModifier, WheelEvent, WindowAction, ZoomStep,
+    AppRequest, Button, CursorShape, Effect, Event, Key, KeyEvent, Modifiers, Outcome,
+    PlatformEffect, PointerEvent, PointerKind, PrimaryModifier, WheelEvent, WindowAction, ZoomStep,
 };
 use crate::layout::{self, ControlsPlacement, Layout, LayoutInput, Region};
 use crate::menu::{Menu, MenuHit, MenuItem};
@@ -22,7 +22,7 @@ use crate::picker::{Picker, PickerPart, PickerView};
 use crate::places::{Offers, Place, Places, PlacesPart, PlacesTab, PlacesView};
 use crate::saying::{Said, Saying, SayingPart};
 use crate::settings::{SettingPart, SettingRow, Settings};
-use crate::shortcuts::{self, Command};
+use crate::shortcuts::{self, Command, OwnText, keys_of};
 use crate::tabs::{Tab, TabId, TabStrip};
 use crate::text::{AU_PER_PX, TextShaper};
 use crate::toolbar::Toolbar;
@@ -113,6 +113,8 @@ pub struct Chrome {
     focus: Option<Stop>,
     find: FindBar,
     menu: Option<Menu>,
+    /// What was copied is on its way to the address field, and is an address to go to.
+    goes_on: bool,
     settings: Settings,
     downloads: Downloads,
     places: Places,
@@ -149,6 +151,7 @@ impl Chrome {
             focus: None,
             find: FindBar::default(),
             menu: None,
+            goes_on: false,
             settings: Settings::default(),
             downloads: Downloads::default(),
             places: Places::default(),
@@ -699,6 +702,7 @@ impl Chrome {
     // -- input -------------------------------------------------------------------
 
     pub fn event(&mut self, ev: Event, shaper: &dyn TextShaper) -> Outcome {
+        let copied = matches!(ev, Event::Clipboard(_));
         let mut out = match ev {
             Event::Resize(size) => {
                 self.size = size;
@@ -724,9 +728,17 @@ impl Chrome {
             }
             Event::KeyUp(_) => Outcome::default(),
             Event::Text(s) | Event::Clipboard(s) => {
+                let goes_on = std::mem::take(&mut self.goes_on) && copied;
                 if self.address.is_editing() {
                     self.address.insert_text(&s);
-                    consumed(Vec::new())
+                    // Nothing was copied, or not a text.
+                    let go = goes_on && !s.trim().is_empty();
+                    consumed(if go {
+                        self.address
+                            .key(KeyEvent::new(Key::Enter), self.config.primary)
+                    } else {
+                        Vec::new()
+                    })
                 } else if self.find.is_focused() {
                     consumed(self.find.insert(&s))
                 } else if self.saying.is_open() {
@@ -791,6 +803,7 @@ impl Chrome {
     }
 
     fn key(&mut self, k: KeyEvent) -> Outcome {
+        self.goes_on = false;
         // F6 goes to a question first, and from there to the address field.
         if k.key == Key::F(6) && self.asking.is_open() && !self.asking.is_focused() {
             let mut e = self.address.blur();
@@ -965,6 +978,7 @@ impl Chrome {
             Command::Downloads => self.toggle_downloads(),
             Command::Bookmark => vec![Effect::App(AppRequest::ToggleBookmark)],
             Command::Here(what) => vec![Effect::App(AppRequest::Here(what))],
+            Command::Own(what) => self.do_own(what),
             Command::Trackers => vec![Effect::App(AppRequest::ToggleTrackers)],
             Command::Bookmarks => self.toggle_places(PlacesTab::Bookmarks),
             Command::History => self.toggle_places(PlacesTab::History),
@@ -977,6 +991,64 @@ impl Chrome {
                 e.push(Effect::Platform(PlatformEffect::Window(action)));
                 e
             }
+        }
+    }
+
+    /// The menu of the field that is typed in, at a point of the window.
+    fn open_own_menu(&mut self, p: Point) {
+        use px_brand::ui;
+        let edit = if self.address.is_editing() {
+            Some(self.address.edit())
+        } else if self.find.is_focused() {
+            Some(self.find.edit())
+        } else {
+            self.saying.edit()
+        };
+        let chosen = edit.is_some_and(|e| e.selection().is_some());
+        let primary = self.config.primary;
+        let row = |label: &str, what: OwnText, enabled: bool| MenuItem::Row {
+            label: label.to_string(),
+            keys: keys_of(Command::Own(what), primary),
+            command: Command::Own(what),
+            enabled,
+        };
+        let mut items = vec![
+            row(ui::CUT, OwnText::Cut, chosen),
+            row(ui::COPY, OwnText::Copy, chosen),
+            row(ui::PASTE, OwnText::Paste, true),
+        ];
+        if self.address.is_editing() {
+            items.push(row(ui::PASTE_AND_GO, OwnText::PasteAndGo, true));
+        }
+        items.push(row(ui::SELECT_ALL, OwnText::SelectAll, true));
+        self.open_menu_at(items, p);
+    }
+
+    /// The same as the keys do.
+    fn do_own(&mut self, what: OwnText) -> Vec<Effect> {
+        let primary = self.config.primary;
+        let press = |key| {
+            let on = |p| primary == p;
+            let mods = Modifiers {
+                ctrl: on(PrimaryModifier::Ctrl),
+                meta: on(PrimaryModifier::Meta),
+                ..Modifiers::NONE
+            };
+            KeyEvent::with(Key::Char(key), mods)
+        };
+        let key = press(what.letter());
+        if self.address.is_editing() {
+            self.goes_on = what == OwnText::PasteAndGo;
+            if self.goes_on {
+                self.address.key(press('a'), primary);
+            }
+            self.address.key(key, primary)
+        } else if self.find.is_focused() {
+            self.find.key(key, primary)
+        } else if self.saying.is_open() {
+            self.saying.key(key, primary)
+        } else {
+            Vec::new()
         }
     }
 
@@ -1117,9 +1189,14 @@ impl Chrome {
                     self.settings.close();
                     self.focus = None;
                     let part = on_saying.unwrap_or(SayingPart::Panel);
-                    if button == Button::Primary {
+                    let menu = button == Button::Secondary && part == SayingPart::Field;
+                    let was = self.saying.focus() == Some(SayingPart::Field);
+                    if button == Button::Primary || menu && !was {
                         let at = self.saying_index_at(ev.pos.x, shaper);
                         e.extend(self.saying.press(part, at, ev.mods.shift));
+                    }
+                    if menu {
+                        self.open_own_menu(ev.pos);
                     }
                     return Some(consumed(e));
                 }
@@ -1186,16 +1263,24 @@ impl Chrome {
                     return Some(out);
                 };
                 self.capture = Capture::Panel;
-                if button != Button::Primary {
+                let menu = button == Button::Secondary && part == FindPart::Field;
+                if button != Button::Primary && !menu {
                     return Some(consumed(Vec::new()));
                 }
                 let mut e = self.address.blur();
                 self.focus = None;
                 let was = self.find.is_focused();
+                if menu && was {
+                    self.open_own_menu(ev.pos);
+                    return Some(consumed(e));
+                }
                 let at = self.find_index_at(ev.pos.x, shaper);
                 e.extend(self.find.press(part, at, ev.mods.shift));
                 if part == FindPart::Field && was {
                     self.capture = Capture::Find;
+                }
+                if menu {
+                    self.open_own_menu(ev.pos);
                 }
                 Some(consumed(e))
             }
@@ -1306,6 +1391,12 @@ impl Chrome {
                         } else {
                             e.extend(self.address.focus());
                         }
+                    }
+                    Region::Field if button == Button::Secondary => {
+                        if !self.address.is_editing() {
+                            e.extend(self.address.focus());
+                        }
+                        self.open_own_menu(ev.pos);
                     }
                     Region::Tab(_) | Region::Close(_) | Region::NewTab => {
                         self.capture = Capture::Strip;
@@ -2031,5 +2122,82 @@ mod tests {
         }
         assert!(!c.is_full_screen() && c.frameless());
         assert_eq!(c.page_size(), Size::new(920, 476));
+    }
+
+    fn second(c: &mut Chrome, p: Point) {
+        let o = c.event(ptr(p.x, p.y, PointerKind::Down(Button::Secondary)), &Mono);
+        assert!(o.consumed);
+        c.event(ptr(p.x, p.y, PointerKind::Up(Button::Secondary)), &Mono);
+    }
+
+    /// The rows of the menu that is open, those that can be taken with a `+`.
+    fn rows(c: &Chrome) -> Vec<String> {
+        let row = |(i, _, _): (&MenuItem, Rect, bool)| match i {
+            MenuItem::Row { label, enabled, .. } => {
+                Some(format!("{}{label}", if *enabled { "+" } else { "-" }))
+            }
+            _ => None,
+        };
+        c.menu().unwrap().rows().filter_map(row).collect()
+    }
+
+    fn pick(c: &mut Chrome, what: &str) -> Vec<Effect> {
+        let is = |i: &MenuItem| matches!(i, MenuItem::Row { label, .. } if label == what);
+        let r = c.menu().unwrap().rows().find(|(i, _, _)| is(i)).unwrap().1;
+        click(c, r.center())
+    }
+
+    #[test]
+    fn the_second_button_has_a_menu_in_the_address_field() {
+        let mut c = chrome();
+        let field = c.layout().field.center();
+        second(&mut c, field);
+        assert!(c.address().is_editing());
+        let all = ["+Cut", "+Copy", "+Paste", "+Paste and go", "+Select all"];
+        assert_eq!(rows(&c), all);
+        let e = pick(&mut c, "Copy");
+        let copied = "https://example.com/a".to_string();
+        let write = Effect::Platform(PlatformEffect::ClipboardWrite(copied));
+        assert!(e.contains(&write), "{e:?}");
+        assert!(c.menu().is_none());
+
+        // What was copied goes in the place of the address, and there.
+        second(&mut c, field);
+        let e = pick(&mut c, "Paste and go");
+        assert!(e.contains(&Effect::Platform(PlatformEffect::ClipboardRead)));
+        let e = c
+            .event(Event::Clipboard(" b.test/x ".into()), &Mono)
+            .effects;
+        let go = Effect::App(AppRequest::Navigate("b.test/x".into()));
+        assert!(e.contains(&go), "{e:?}");
+
+        // By itself it is only put there, also after one that brought nothing.
+        second(&mut c, field);
+        pick(&mut c, "Paste and go");
+        c.event(ctrl(Key::Char('v')), &Mono);
+        let e = c.event(Event::Clipboard("b.test/y".into()), &Mono).effects;
+        assert!(
+            !e.iter()
+                .any(|e| matches!(e, Effect::App(AppRequest::Navigate(_))))
+        );
+        assert!(c.address().text().contains("b.test/y"));
+        second(&mut c, field);
+        let none = ["-Cut", "-Copy", "+Paste", "+Paste and go", "+Select all"];
+        assert_eq!(rows(&c), none);
+    }
+
+    #[test]
+    fn the_second_button_has_a_menu_in_the_find_field() {
+        let mut c = chrome();
+        c.event(ctrl(Key::Char('f')), &Mono);
+        c.event(Event::Text("oak".into()), &Mono);
+        let field = c.find().layout(c.page_rect()).field.center();
+        second(&mut c, field);
+        assert_eq!(rows(&c), ["-Cut", "-Copy", "+Paste", "+Select all"]);
+        pick(&mut c, "Select all");
+        second(&mut c, field);
+        assert_eq!(rows(&c), ["+Cut", "+Copy", "+Paste", "+Select all"]);
+        pick(&mut c, "Cut");
+        assert_eq!(c.find().edit().text(), "");
     }
 }

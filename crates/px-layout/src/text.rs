@@ -79,6 +79,7 @@ use std::sync::OnceLock;
 use app_units::Au;
 use px_dom::NodeId;
 use px_text::bidi::{self, BaseDirection};
+use px_text::emoji;
 use px_text::linebreak::{self, Kind, Opportunity, Options};
 use px_text::shaper::{Direction, HarfrustShaper, ShapeInput, Shaper, font_units_to_au};
 use px_text::sysfonts::GenericFamily;
@@ -1008,6 +1009,9 @@ pub fn face_for(primary: FontId, c: char) -> Option<FontId> {
         .or(Some(primary))
 }
 
+/// What every font of emoji has.
+const EMOJI: char = '\u{1F600}';
+
 /// Split `text` into maximal ranges drawn by one face (per-character fallback).
 ///
 /// The rule, pure and deterministic. With no chain (bundled faces only): start in
@@ -1022,7 +1026,8 @@ pub fn face_for(primary: FontId, c: char) -> Option<FontId> {
 /// character goes to the first candidate that allows and maps it, and failing
 /// that to the same fallback as above. **Ahem is exempt**: it is the test font,
 /// WPT names it explicitly and expects its own box for every character, so a
-/// primary of Ahem is never split.
+/// primary of Ahem is never split. **Emoji** go, each as a whole, to the first of these with
+/// colours of its own that has them.
 fn split_by_font(
     registry: &FontRegistry,
     style: &TextStyle,
@@ -1043,8 +1048,28 @@ fn split_by_font(
             .or_else(|| fontset::fallback(c, style.heavy, style.slanted))
             .unwrap_or(primary)
     };
+    let coloured =
+        |id: FontId, c: char| covers(id, c) && font_of(id).is_some_and(|f| f.has_colours());
     let mut cur = primary;
+    // Up to where an emoji goes, which is one picture of several characters.
+    let mut whole = 0;
     for (i, c) in text.char_indices() {
+        if i < whole {
+            continue;
+        }
+        if let Some(len) = text.get(i..).and_then(emoji::sequence) {
+            let own = chain.iter().filter(|k| k.allows(c)).map(|k| k.font);
+            let known = own.chain([primary]).find(|id| coloured(*id, c));
+            let any = || fontset::fallback(EMOJI, false, false);
+            if let Some(face) = known.or_else(any).filter(|id| coloured(*id, c)) {
+                whole = i + len;
+                match out.last_mut() {
+                    Some((range, font)) if *font == face => range.end = whole,
+                    _ => out.push((i..whole, face)),
+                }
+                continue;
+            }
+        }
         let stay = if is_invisible(c) {
             true
         } else if chain.is_empty() {
@@ -1972,6 +1997,17 @@ mod tests {
         assert_eq!(at, "ab שלום cd".len());
         // Ahem is never split.
         assert_eq!(split_by_font(r, &ahem(10), &[], "ab שלום").len(), 1);
+
+        // An emoji is one piece, in the first font that has its colours.
+        let file = include_bytes!("../../../tests/fonts/PxEmoji.ttf");
+        let id = fontset::register_font(file).unwrap();
+        let chain = [noto(10).font, id].map(|font| Cand { font, ranges: None });
+        let split = |text| split_by_font(r, &noto(10), &chain, text);
+        assert_eq!(
+            split("a⭐b"),
+            [(0..1, noto(10).font), (1..4, id), (4..5, noto(10).font)]
+        );
+        assert_eq!(split("❤\u{fe0f}⭐\u{200d}⛄"), [(0..15, id)]);
     }
 
     #[test]

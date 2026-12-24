@@ -40,6 +40,8 @@ enum Outlines {
         long_loca: bool,
     },
     Cff(Cff),
+    /// Every glyph is a picture.
+    None,
 }
 
 /// An axis of a variable font. Values are in thousandths.
@@ -95,6 +97,8 @@ pub struct Font {
     place: Option<Place>,
     bold: bool,
     slant: bool,
+    /// Whether any of its glyphs may have colours of its own.
+    colours: bool,
 }
 
 /// The font reader over `data`, set to these places on its axes.
@@ -154,7 +158,11 @@ impl Font {
         if hmtx.len < usize::from(num_hmetrics) * 4 {
             return Err(FontError::Malformed("hmtx too short"));
         }
-        let outlines = if has_glyf {
+        let pictures = dir.find(b"CBDT").is_some() || dir.find(b"sbix").is_some();
+        let painted = dir.find(b"COLR").is_some();
+        let outlines = if !has_glyf && pictures && dir.find(b"CFF ").is_none() {
+            Outlines::None
+        } else if has_glyf {
             let loca = dir.require("loca")?;
             let glyf = dir.require("glyf")?;
             let long_loca = match i16_at(h, 50) {
@@ -193,6 +201,7 @@ impl Font {
             place: None,
             bold: false,
             slant: false,
+            colours: painted || pictures,
         })
     }
 
@@ -299,8 +308,23 @@ impl Font {
         Ok(outline)
     }
 
+    /// Whether glyphs of it may have colours of their own.
+    pub fn has_colours(&self) -> bool {
+        self.colours
+    }
+
+    /// Where on its axes it is, for the reader.
+    pub(crate) fn coords(&self) -> Vec<skrifa::instance::NormalizedCoord> {
+        let at = self.place.as_ref().map(|p| p.at.as_slice());
+        let bits = at.unwrap_or_default().iter();
+        bits.map(|v| skrifa::instance::NormalizedCoord::from_bits(*v))
+            .collect()
+    }
+
     fn drawn(&self, glyph: u16) -> Result<Outline, FontError> {
         match &self.outlines {
+            Outlines::None if glyph < self.num_glyphs => Ok(Outline::default()),
+            Outlines::None => Err(FontError::NoSuchGlyph),
             Outlines::Glyf {
                 glyf,
                 loca,

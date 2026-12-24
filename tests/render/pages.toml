@@ -465,3 +465,7 @@ source = "tests/render/pages/svg-text.html"
 [[page]]
 id = "frames-and-lines"
 source = "tests/render/pages/frames-and-lines.html"
+
+[[page]]
+id = "colour-glyphs"
+source = "tests/render/pages/colour-glyphs.html"

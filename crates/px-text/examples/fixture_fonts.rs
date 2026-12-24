@@ -19,6 +19,7 @@
 //! | `PxSerif-Regular.ttf` | Px Serif | solid bars with slab feet and caps |
 //! | `PxMono-Regular.ttf` | Px Mono | thin solid bars, advance 500 |
 //! | `PxIcons-Regular.ttf` | Px Icons | private-use icons U+E000..U+E004 |
+//! | `PxEmoji.ttf` | Px Emoji | squares with colours of their own, for seven emoji |
 //! | `PxVar.ttf` | Px Var | bars, thin at `wght` 100 to wide at 900, that lean to `slnt` -10 |
 
 use std::path::Path;
@@ -236,12 +237,227 @@ fn gvar(all: &[&Glyph]) -> Vec<u8> {
     out
 }
 
+/// The characters of the font with colours, and its glyphs: 2 to 8, then the parts that the
+/// others are made of.
+const COLOURED: [char; 9] = [
+    '⭐', '⌚', '⚡', '⛔', '✅', '❤', '⛄', '\u{E100}', '\u{E101}',
+];
+const DISC: u16 = 9;
+const DOT: u16 = 10;
+
+fn coloured(c: char) -> Glyph {
+    let contours = match c {
+        '\u{E100}' => vec![vec![
+            (250, 0),
+            (50, 200),
+            (50, 500),
+            (250, 700),
+            (550, 700),
+            (750, 500),
+            (750, 200),
+            (550, 0),
+        ]],
+        '\u{E101}' => vec![rect(300, 250, 500, 450)],
+        // What is seen where a reader has no colours.
+        _ => vec![rect(100, 0, 700, 600), rect_ccw(150, 50, 650, 550)],
+    };
+    Glyph {
+        advance: 800,
+        contours,
+    }
+}
+
+/// Red, blue, gold and a green that is half there.
+fn cpal() -> Vec<u8> {
+    let mut v = Vec::new();
+    for x in [0, 4, 1, 4] {
+        be16(&mut v, x);
+    }
+    be32(&mut v, 14);
+    be16(&mut v, 0);
+    // Blue comes first.
+    for c in [
+        [0x20, 0x20, 0xd0, 0xff],
+        [0xd0, 0x50, 0x10, 0xff],
+        [0x20, 0xc0, 0xf0, 0xff],
+        [0x40, 0x90, 0x10, 0x80],
+    ] {
+        v.extend_from_slice(&c);
+    }
+    v
+}
+
+const ONE: i16 = 1 << 14;
+
+fn off24(v: &mut Vec<u8>, x: usize) {
+    v.extend_from_slice(&u32::try_from(x).unwrap_or(0).to_be_bytes()[1..]);
+}
+
+/// `kind`, where what it is about starts right after it, and `rest`; then that.
+fn about(kind: u8, rest: &[i16], inner: &[u8]) -> Vec<u8> {
+    let mut v = vec![kind];
+    off24(&mut v, 4 + 2 * rest.len());
+    for x in rest {
+        bei16(&mut v, *x);
+    }
+    v.extend_from_slice(inner);
+    v
+}
+
+fn solid(colour: u16, alpha: i16) -> Vec<u8> {
+    let mut v = vec![2];
+    be16(&mut v, colour);
+    bei16(&mut v, alpha);
+    v
+}
+
+/// From red to blue, and gold at `last`.
+fn line(extend: u8, last: i16) -> Vec<u8> {
+    let mut v = vec![extend, 0, 3];
+    for (at, colour) in [(0, 0), (last / 2, 1), (last, 2)] {
+        bei16(&mut v, at);
+        be16(&mut v, colour);
+        bei16(&mut v, ONE);
+    }
+    v
+}
+
+fn of_glyph(id: u16, inner: &[u8]) -> Vec<u8> {
+    let mut v = vec![10];
+    off24(&mut v, 6);
+    be16(&mut v, id);
+    v.extend_from_slice(inner);
+    v
+}
+
+fn composite(source: &[u8], mode: u8, under: &[u8]) -> Vec<u8> {
+    let mut v = vec![32];
+    off24(&mut v, 8);
+    v.push(mode);
+    off24(&mut v, 8 + source.len());
+    v.extend_from_slice(source);
+    v.extend_from_slice(under);
+    v
+}
+
+fn colr() -> Vec<u8> {
+    let paints = [
+        (
+            3u16,
+            of_glyph(DISC, &about(4, &[50, 0, 750, 0, 50, 700], &line(0, ONE))),
+        ),
+        (
+            4,
+            of_glyph(
+                DISC,
+                &about(6, &[400, 350, 50, 400, 350, 400], &line(1, ONE / 2)),
+            ),
+        ),
+        // Lying on its side, and all the way round.
+        (
+            5,
+            about(
+                24,
+                &[ONE / 8],
+                &of_glyph(DISC, &about(8, &[400, 350, 0, ONE], &line(0, ONE))),
+            ),
+        ),
+        (6, vec![1, 2, 0, 0, 0, 0]),
+    ];
+    let layers = [
+        // The disc without its middle.
+        composite(
+            &of_glyph(DISC, &solid(1, ONE)),
+            7,
+            &of_glyph(DOT, &solid(0, ONE)),
+        ),
+        // The middle, small, down in a corner, and green over it.
+        about(
+            14,
+            &[300, -200],
+            &about(16, &[ONE / 2, ONE / 2], &of_glyph(DISC, &solid(3, ONE))),
+        ),
+    ];
+    let mut base = Vec::new();
+    be32(&mut base, 4);
+    let mut at = 4 + 6 * paints.len();
+    for (id, p) in &paints {
+        be16(&mut base, *id);
+        be32(&mut base, u32::try_from(at).unwrap_or(0));
+        at += p.len();
+    }
+    for (_, p) in &paints {
+        base.extend_from_slice(p);
+    }
+    let mut list = Vec::new();
+    be32(&mut list, 2);
+    let mut at = 4 + 4 * layers.len();
+    for p in &layers {
+        be32(&mut list, u32::try_from(at).unwrap_or(0));
+        at += p.len();
+    }
+    for p in &layers {
+        list.extend_from_slice(p);
+    }
+    // Two glyphs of the first version: which parts, and which colours. The last is that of
+    // the text.
+    let first = [(2u16, 0u16, 2u16), (8, 2, 1)];
+    let parts = [(DISC, 2), (DOT, 0), (DISC, 0xFFFF)];
+    let mut v = Vec::new();
+    be16(&mut v, 1);
+    be16(&mut v, 2);
+    be32(&mut v, 34);
+    be32(&mut v, 34 + 12);
+    be16(&mut v, 3);
+    let bases = 34 + 12 + 12;
+    be32(&mut v, bases);
+    be32(&mut v, bases + u32::try_from(base.len()).unwrap_or(0));
+    v.extend_from_slice(&[0; 12]);
+    for (a, b, c) in first {
+        for x in [a, b, c] {
+            be16(&mut v, x);
+        }
+    }
+    for (a, b) in parts {
+        be16(&mut v, a);
+        be16(&mut v, b);
+    }
+    v.extend_from_slice(&base);
+    v.extend_from_slice(&list);
+    v
+}
+
+/// One picture, for the heart, where the grid is 20 pixels high.
+fn sbix(glyphs: u16) -> Vec<u8> {
+    let png = include_bytes!("../../../tests/render/pages/img/alpha.png");
+    let mut strike = Vec::new();
+    be16(&mut strike, 20);
+    be16(&mut strike, 72);
+    let start = 4 + 4 * (u32::from(glyphs) + 1);
+    let end = start + 8 + u32::try_from(png.len()).unwrap_or(0);
+    for g in 0..=glyphs {
+        be32(&mut strike, if g > 7 { end } else { start });
+    }
+    bei16(&mut strike, 2);
+    bei16(&mut strike, 0);
+    strike.extend_from_slice(b"png ");
+    strike.extend_from_slice(png);
+    let mut v = Vec::new();
+    be16(&mut v, 1);
+    be16(&mut v, 1);
+    be32(&mut v, 1);
+    be32(&mut v, 12);
+    v.extend_from_slice(&strike);
+    v
+}
+
 struct Spec {
     family: &'static str,
     style: &'static str,
     mac_style: u16,
     glyphs: Vec<(char, Glyph)>,
     variable: bool,
+    coloured: bool,
 }
 
 fn build(spec: &Spec) -> Vec<u8> {
@@ -438,6 +654,11 @@ fn build(spec: &Spec) -> Vec<u8> {
         tables.push((*b"fvar", fvar()));
         tables.push((*b"gvar", gvar(&all)));
     }
+    if spec.coloured {
+        tables.push((*b"COLR", colr()));
+        tables.push((*b"CPAL", cpal()));
+        tables.push((*b"sbix", sbix(n)));
+    }
     tables.sort_by_key(|t| t.0);
     let nt = u16::try_from(tables.len()).unwrap_or(0);
     let mut out = Vec::new();
@@ -495,6 +716,7 @@ fn main() {
                 mac_style: 0,
                 glyphs: letters(Look::Hollow),
                 variable: false,
+                coloured: false,
             },
         ),
         (
@@ -505,6 +727,7 @@ fn main() {
                 mac_style: 1,
                 glyphs: letters(Look::Solid),
                 variable: false,
+                coloured: false,
             },
         ),
         (
@@ -515,6 +738,7 @@ fn main() {
                 mac_style: 2,
                 glyphs: letters(Look::Slanted),
                 variable: false,
+                coloured: false,
             },
         ),
         (
@@ -525,6 +749,7 @@ fn main() {
                 mac_style: 0,
                 glyphs: letters(Look::Serif),
                 variable: false,
+                coloured: false,
             },
         ),
         (
@@ -535,6 +760,7 @@ fn main() {
                 mac_style: 0,
                 glyphs: letters(Look::Thin),
                 variable: false,
+                coloured: false,
             },
         ),
         (
@@ -547,6 +773,18 @@ fn main() {
                     .filter_map(|i| char::from_u32(0xE000 + i).map(|c| (c, icon(i))))
                     .collect(),
                 variable: false,
+                coloured: false,
+            },
+        ),
+        (
+            "PxEmoji.ttf",
+            Spec {
+                family: "Px Emoji",
+                style: "Regular",
+                mac_style: 0,
+                glyphs: COLOURED.into_iter().map(|c| (c, coloured(c))).collect(),
+                variable: false,
+                coloured: true,
             },
         ),
         (
@@ -557,6 +795,7 @@ fn main() {
                 mac_style: 0,
                 glyphs: letters(Look::Thin),
                 variable: true,
+                coloured: false,
             },
         ),
     ];

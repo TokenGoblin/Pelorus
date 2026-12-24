@@ -340,12 +340,19 @@ pub(crate) fn native_function_call(
     argument_count: usize,
     context: &mut InternalMethodCallContext<'_>,
 ) -> JsResult<CallValue> {
-    let is_call = obj
-        .downcast_ref::<NativeFunctionObject>()
-        .is_some_and(|f| f.f.is(BuiltInFunctionObject::call));
-    if is_call && let Some((function, left)) = context.vm.stack.unwrap_call(argument_count) {
-        return Ok(function.__call__(left));
-    }
+    let (function, name, is_constructor, mut other) = {
+        let f = obj
+            .downcast_ref::<NativeFunctionObject>()
+            .expect("the object should be a native function object");
+        if f.f.is(BuiltInFunctionObject::call)
+            && let Some((function, left)) = context.vm.stack.unwrap_call(argument_count)
+        {
+            return Ok(function.__call__(left));
+        }
+        // Nearly all of them are of the realm that calls them.
+        let other = f.realm.as_ref().filter(|r| *r != context.realm());
+        (f.f.clone(), f.name.clone(), f.constructor.is_some(), other.cloned())
+    };
 
     let args = context
         .vm
@@ -357,17 +364,6 @@ pub(crate) fn native_function_call(
     // We technically don't need this since native functions don't push any new frames to the
     // vm, but we'll eventually have to combine the native stack with the vm stack.
     context.check_runtime_limits()?;
-    let this_function_object = obj.clone();
-
-    let NativeFunctionObject {
-        f: function,
-        name,
-        constructor,
-        realm,
-    } = obj
-        .downcast_ref::<NativeFunctionObject>()
-        .expect("the object should be a native function object")
-        .clone();
 
     let pc = context.vm.frame().pc;
     let native_source_info = context.native_source_info();
@@ -376,12 +372,12 @@ pub(crate) fn native_function_call(
         .shadow_stack
         .push_native(pc, name, native_source_info);
 
-    let mut realm = realm.unwrap_or_else(|| context.realm().clone());
+    if let Some(realm) = &mut other {
+        context.swap_realm(realm);
+    }
+    context.vm.native_active_function = Some(obj.clone());
 
-    context.swap_realm(&mut realm);
-    context.vm.native_active_function = Some(this_function_object);
-
-    let result = if constructor.is_some() {
+    let result = if is_constructor {
         function.call(&JsValue::undefined(), &args, context)
     } else {
         function.call(&this, &args, context)
@@ -389,7 +385,9 @@ pub(crate) fn native_function_call(
     .map_err(|err| err.inject_realm(context.realm().clone()));
 
     context.vm.native_active_function = None;
-    context.swap_realm(&mut realm);
+    if let Some(realm) = &mut other {
+        context.swap_realm(realm);
+    }
 
     context.vm.shadow_stack.pop();
 

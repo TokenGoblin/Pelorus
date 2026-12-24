@@ -116,6 +116,23 @@ fn page(path: &str) -> (&'static str, &'static str) {
                addEventListener(k, e => document.title = said += k[0] + e.target.name + ' ');\
              </script>",
         ),
+        "/hints" => (
+            "hints",
+            "<style>input{box-sizing:border-box;width:200px;height:30px}</style>\
+             <form action=/hinted><input name=q list=l style='top:10px'>\
+             <input type=password name=s list=l style='top:50px'>\
+             <button style='top:200px'>Go</button></form>\
+             <datalist id=l><option value='mountain bike'><option>road bike\
+             <option value=helmet>For the head<option disabled>bike off</datalist>\
+             <script>\
+             let said = '';\
+             for (const k of ['input', 'change'])\
+               addEventListener(k, e => document.title = said += k[0] + e.target.name + ' ');\
+             addEventListener('input', e => {\
+               if (e.target.value == 'wa') l.append(new Option('chain wax'));\
+             });\
+             </script>",
+        ),
         "/adds" => (
             "adds",
             "<form id=f action=/added><input name=a value=1 style='top:10px'>\
@@ -729,4 +746,68 @@ fn the_pointer_says_what_is_under_it_and_a_field_grows_by_its_corner() {
     assert_eq!(at(&mut p, 155, 290), CursorShape::Default);
     // Not one that the page says is as large as it is.
     assert_ne!(at(&mut p, 205, 355), both);
+}
+
+#[test]
+fn a_field_shows_what_its_page_suggests_for_what_is_typed() {
+    let mut p = open("/hints");
+    let open = |p: &Window| p.filling(Filling::has_menu);
+    // A row of what is suggested under the field at the top.
+    let row = |i: i32| (60, 40 + 3 + 6 + i * 26 + 13);
+    p.click(50, 25);
+    assert!(open(&p));
+    p.write("bIk");
+    assert!(open(&p), "typing goes on, and it with it");
+    let (x, y) = row(1);
+    p.click(x, y);
+    assert_eq!((open(&p), p.value("q").as_str()), (false, "road bike"));
+
+    // None is marked until an arrow says so: Enter alone sends what is typed.
+    p.key(Key::Char('a'), "c");
+    p.write("hel");
+    p.key(Key::Down, "");
+    p.key(Key::Enter, "");
+    assert_eq!((open(&p), p.value("q").as_str()), (false, "helmet"));
+    assert_eq!(p.asked(), 1, "it is only taken");
+
+    // What none goes with shows none, and what it says of one counts too.
+    p.key(Key::Char('a'), "c");
+    p.write("zz");
+    assert!(!open(&p));
+    p.key(Key::Char('a'), "c");
+    p.write("for the head");
+    assert!(open(&p));
+    p.key(Key::Escape, "");
+    assert_eq!((open(&p), p.value("q").as_str()), (false, "for the head"));
+
+    // The page may have to look for them first.
+    p.key(Key::Char('a'), "c");
+    p.write("wa");
+    p.settle();
+    assert!(open(&p));
+    let (x, y) = row(0);
+    p.click(x, y);
+    assert_eq!((open(&p), p.value("q").as_str()), (false, "chain wax"));
+
+    // Nothing is suggested for a password, and a press beside it is enough.
+    p.key(Key::Char('a'), "c");
+    p.write("h");
+    p.click(400, 500);
+    assert!(!open(&p));
+    p.click(50, 25);
+    p.click(50, 25);
+    assert!(!open(&p), "a press on its own field closes it");
+    p.click(90, 25);
+    assert!(open(&p));
+    p.click(500, 65);
+    assert!(!open(&p));
+    p.click(50, 65);
+    assert!(!open(&p));
+
+    p.click(50, 25);
+    p.key(Key::Char('a'), "c");
+    p.write("hel");
+    p.key(Key::Enter, "");
+    p.settle();
+    assert_eq!(p.last().1, "/hinted?q=hel&s=");
 }

@@ -136,6 +136,10 @@ impl AddressBar {
         self.edit.text()
     }
 
+    pub(crate) fn edit(&self) -> &TextEdit {
+        &self.edit
+    }
+
     pub fn cursor(&self) -> usize {
         self.edit.cursor()
     }

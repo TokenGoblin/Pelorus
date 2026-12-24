@@ -15,9 +15,9 @@ sent. Scripts run, change the page (ADR 059) and fetch data for it (ADR 060).
 
 In the shell today:
 
-- **Every change styles, lays out and draws the whole page again** (step 13). What text
-  measures is remembered, so a page of ten thousand elements takes about a tenth of a second;
-  one that changes many times a second is still slow.
+- **A change styles, lays out and draws again only what it is about** (step 13), where that can
+  be told. A page whose programs are large keeps its process busy for long: see the last
+  entry of `docs/backlog.md`.
 - **Cookies and history are remembered only if that is turned on.** Bookmarks are kept
   when they are made.
 - `px-update` is a library nobody calls.

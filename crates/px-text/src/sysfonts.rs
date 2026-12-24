@@ -407,12 +407,19 @@ impl SystemFonts {
     /// The faces that have `c`, one of a family, in the order to try them.
     pub fn having(&self, c: char, weight: u16, italic: bool) -> Vec<&SystemFace> {
         let mut out: Vec<(usize, &SystemFace)> = Vec::new();
+        let pictured = crate::emoji::is_picture(c);
         for f in self.faces.iter().filter(|f| f.covers.has(c)) {
             let named = FALLBACKS
                 .iter()
                 .position(|n| f.family.eq_ignore_ascii_case(n));
+            // Another font may have a plain drawing of it.
+            let named = if pictured && f.family.contains("Emoji") {
+                Some(0)
+            } else {
+                named.map(|n| n + 1)
+            };
             let last = LAST_RESORTS.iter().any(|n| f.family.starts_with(n));
-            let rank = named.unwrap_or(FALLBACKS.len() + usize::from(last));
+            let rank = named.unwrap_or(FALLBACKS.len() + 1 + usize::from(last));
             let far = |f: &SystemFace| f.distance(weight, italic);
             match out.iter_mut().find(|(_, o)| o.family == f.family) {
                 Some((_, o)) if far(f) < far(o) => *o = f,

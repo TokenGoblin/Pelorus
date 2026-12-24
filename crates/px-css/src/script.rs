@@ -239,6 +239,19 @@ impl StyleEngine {
         }
     }
 
+    /// What `user-select` of an element says of itself: whether its text can be selected.
+    /// `None` leaves it to what is around it.
+    #[must_use]
+    pub fn selects(root: &StyleRoot, id: NodeId) -> Option<bool> {
+        use style::values::computed::UserSelect;
+        let data = root.data().borrow(id)?;
+        match data.styles.get_primary()?.get_ui().clone_user_select() {
+            UserSelect::None => Some(false),
+            UserSelect::Auto => None,
+            _ => Some(true),
+        }
+    }
+
     /// Whether a media query matches here. One that cannot be read does not.
     #[must_use]
     pub fn matches_media(&self, query: &str) -> bool {

@@ -168,6 +168,8 @@ pub struct PageText {
     text: String,
     pieces: Vec<Piece>,
     lines: BTreeMap<FragmentId, Vec<usize>>,
+    /// What the page does not let be selected, in order.
+    apart: Vec<Range<usize>>,
     folded: OnceLock<Folded>,
 }
 
@@ -332,6 +334,61 @@ impl PageText {
         });
     }
 
+    /// Leave out of what is selected the text of each element that `is` takes.
+    pub fn keep_apart(&mut self, tree: &FragmentTree, is: &mut dyn FnMut(NodeId) -> bool) {
+        let mut apart: Vec<Range<usize>> = Vec::new();
+        for p in &self.pieces {
+            let mut ends: Vec<usize> = p.cells.iter().map(|c| c.at).chain([p.end()]).collect();
+            ends.sort_unstable();
+            let runs = tree.text_runs(p.line);
+            for c in &p.cells {
+                let middle = c.x0 + (c.x1 - c.x0) / 2;
+                let has = |r: &&crate::fragment::TextRun| {
+                    (r.inline_offset..=r.inline_offset + r.width).contains(&middle)
+                };
+                let node = runs.iter().find(has).and_then(|r| r.node).or(p.node);
+                if node.is_some_and(&mut *is) {
+                    let next = ends.partition_point(|e| *e <= c.at);
+                    let end = ends.get(next).copied().unwrap_or(p.end());
+                    apart.push(c.at..end);
+                }
+            }
+        }
+        apart.sort_unstable_by_key(|r| r.start);
+        for r in apart {
+            // What is only a break between two such is with them.
+            let joins = |l: &&mut Range<usize>| {
+                let between = self.text.get(l.end..r.start);
+                between.is_none_or(|t| t.trim().is_empty())
+            };
+            match self.apart.last_mut().filter(joins) {
+                Some(last) => last.end = last.end.max(r.end),
+                None => self.apart.push(r),
+            }
+        }
+    }
+
+    /// The parts of a range that can be selected.
+    #[must_use]
+    pub fn chosen(&self, range: &Range<usize>) -> Vec<Range<usize>> {
+        let mut out = Vec::new();
+        let mut from = range.start;
+        let first = self.apart.partition_point(|a| a.end <= range.start);
+        for a in self.apart.iter().skip(first) {
+            if a.start >= range.end {
+                break;
+            }
+            if from < a.start {
+                out.push(from..a.start);
+            }
+            from = a.end;
+        }
+        if from < range.end {
+            out.push(from..range.end);
+        }
+        out
+    }
+
     /// All of it.
     #[must_use]
     pub fn text(&self) -> &str {
@@ -447,14 +504,14 @@ impl PageText {
         from..to
     }
 
-    /// The text of a range as it is copied: without the places where a word may be
-    /// broken, and with common spaces.
+    /// The text of a range as it is copied: without what cannot be selected and the places
+    /// where a word may be broken, and with common spaces.
     #[must_use]
     pub fn copied(&self, range: Range<usize>) -> String {
-        self.text
-            .get(range)
-            .unwrap_or("")
-            .chars()
+        self.chosen(&range)
+            .into_iter()
+            .filter_map(|r| self.text.get(r))
+            .flat_map(str::chars)
             .filter(|c| !matches!(c, '\u{ad}' | '\u{200b}'))
             .map(|c| if c == '\u{a0}' { ' ' } else { c })
             .collect()

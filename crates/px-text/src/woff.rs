@@ -18,7 +18,9 @@ use crate::font::Font;
 use crate::sfnt::{Directory, FontError, u16_at, u32_at};
 use crate::woff2;
 
-/// Most bytes of font file accepted (compressed or not).
+/// Most bytes of compressed font file accepted. One that is not may have
+/// [`MAX_SFNT_BYTES`]: those of emoji, and those of a machine for Chinese and Japanese, are
+/// larger than this.
 pub const MAX_FILE_BYTES: usize = 8 * 1024 * 1024;
 /// Most bytes of unwrapped sfnt produced.
 pub const MAX_SFNT_BYTES: usize = 32 * 1024 * 1024;
@@ -62,10 +64,15 @@ pub fn to_sfnt(data: &[u8]) -> Result<Vec<u8>, FontError> {
 /// everything downstream reads it as face 0. `index` must be 0 for a file that is
 /// not a collection.
 pub fn to_sfnt_face(data: &[u8], index: u32) -> Result<Vec<u8>, FontError> {
-    if data.len() > MAX_FILE_BYTES {
+    let kind = sniff(data);
+    let most = match kind {
+        Some(Container::Sfnt) => MAX_SFNT_BYTES,
+        _ => MAX_FILE_BYTES,
+    };
+    if data.len() > most {
         return Err(FontError::Malformed("font file too large"));
     }
-    match sniff(data) {
+    match kind {
         Some(Container::Sfnt) if u32_at(data, 0) == Some(SIG_TTCF) => extract_face(data, index),
         Some(Container::Sfnt) if index == 0 => Ok(data.to_vec()),
         Some(Container::Sfnt) => Err(FontError::Malformed("collection face index")),

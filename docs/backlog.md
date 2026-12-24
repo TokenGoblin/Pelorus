@@ -1756,8 +1756,7 @@ translate-only `transform`, `z-index` on flex/grid items. Still open:
   under them, `time` and `color` fields of text alone. The calendar speaks English, begins
   its weeks on a Sunday, and does not mark today: a page's process isn't told where the
   reader's clock stands (ADR 066).
-- `<datalist>` suggests nothing. A `<progress>` that does not say how far it is stands
-  still.
+- A `<progress>` that does not say how far it is stands still.
 - `<legend>` is a line inside its box and not in the border.
 - A form is sent in UTF-8 whatever the page's encoding and `accept-charset` say.
 - `:hover` and `:active` lay the whole page out again when a rule may ask about what the
@@ -1784,15 +1783,14 @@ translate-only `transform`, `z-index` on flex/grid items. Still open:
 
 ## Reading a page (px-layout `prose`, px-shell `marks` and `shell/reading`)
 
-- `user-select` is not honoured: everything that is text can be selected, the words on
-  buttons too. What `::marker` and `list-style` draw cannot.
+- `user-select: all` selects as `text` does, and `contain` as well. What `::marker` and
+  `list-style` draw cannot be selected.
 - Text in form fields is not found by the find bar, and an image's `alt` is not copied.
 - Only plain text is copied. The primary selection of X11 (select, then press the middle
   button) is not set or pasted.
 - Shift with the arrow keys does not extend a selection, and there is no caret browsing.
 - Selected text cannot be dragged elsewhere, nor a link or a picture.
-- The menu on the second button (ADR 086) is not there for the address field and other
-  fields of the window, and no key opens it. A picture that is a background is not offered,
+- No key opens the menu of the second button (ADR 086). A picture that is a background is not offered,
   nor is a file that a page holds itself (`data:`, `blob:`).
 - The size chosen for a site is forgotten with the window, and the gap for a menu's arrow
   and the scrollbars stay as they are at every size.
@@ -1808,10 +1806,11 @@ translate-only `transform`, `z-index` on flex/grid items. Still open:
 
 ## What pages take for granted (px-shell `ua`, px-dom `fold`, px-layout `fontset`)
 
-- **Emoji are drawn in one colour, or not at all.** `px-text` reads outlines only, and the
-  colour emoji fonts of Linux are pictures (`CBDT`); Windows' are layers (`COLR`), of which
-  the plain outline is drawn. Sequences (flags, families, skin tones) fall apart into
-  their characters.
+- **Emoji** have their colours (px-text `colour`, px-paint `coloured`), with these limits.
+  Words in an SVG picture and on a `<canvas>` are outlines, so an emoji of a font of pictures
+  is not there. The shadow of an emoji has its colours instead of the shadow's. A layer that
+  is to make what is under it lighter or darker lies over it. `font-palette` and
+  `font-variant-emoji` do nothing.
 - Chinese, Japanese and Korean share characters that each draws its own way. The font is
   chosen by what is installed and not by the page's `lang`.
 - The other fonts of the machine are opened one at a time by the thread that lays out, so

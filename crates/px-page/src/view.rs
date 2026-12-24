@@ -1076,7 +1076,9 @@ impl View {
         // A press on a control goes no further. One beside them all may still take the
         // keyboard from one, and is then a press on whatever is there.
         let own = self.fill(|f, at| {
-            f.has_menu() || f.control_at(point, at).is_some() || f.summary_at(point, at).is_some()
+            f.keeps_press(point, at)
+                || f.control_at(point, at).is_some()
+                || f.summary_at(point, at).is_some()
         }) == Some(true);
         self.fill_in(|f, at| f.press(point, mods, at));
         if own {
@@ -1105,6 +1107,11 @@ impl View {
 
     /// A press on the page, beside its controls.
     fn begin_selecting(&mut self, point: P, extend: bool) {
+        let view = self.view();
+        let laid = self.live.laid.as_ref();
+        if !laid.is_none_or(|l| l.can_select_at(point, &self.live.scroll, view)) {
+            return;
+        }
         let now = Instant::now();
         let near = |a: P| (a.0 - point.0).abs() <= NEAR && (a.1 - point.1).abs() <= NEAR;
         let times = match self.last_press {

@@ -42,6 +42,32 @@ pub enum Command {
     FullScreen,
     /// Something with what the reader pressed in the page.
     Here(Here),
+    /// Something with the text of the field of our own that is typed in.
+    Own(OwnText),
+}
+
+/// What the menu in a field of our own does with its text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OwnText {
+    Cut,
+    Copy,
+    Paste,
+    /// Put what was copied in the place of the address and go there.
+    PasteAndGo,
+    SelectAll,
+}
+
+impl OwnText {
+    /// The letter that does it with the shortcut key.
+    #[must_use]
+    pub fn letter(self) -> char {
+        match self {
+            Self::Cut => 'x',
+            Self::Copy => 'c',
+            Self::Paste | Self::PasteAndGo => 'v',
+            Self::SelectAll => 'a',
+        }
+    }
 }
 
 /// What the menu in a page does with what is there.
@@ -127,10 +153,10 @@ pub fn keys_of(command: Command, primary: PrimaryModifier) -> String {
         Command::Bookmarks => "Shift+O",
         Command::History => "H",
         Command::Settings => ",",
-        Command::Here(Here::Cut) => "X",
-        Command::Here(Here::Copy) => "C",
-        Command::Here(Here::Paste) => "V",
-        Command::Here(Here::SelectAll) => "A",
+        Command::Here(Here::Cut) | Command::Own(OwnText::Cut) => "X",
+        Command::Here(Here::Copy) | Command::Own(OwnText::Copy) => "C",
+        Command::Here(Here::Paste) | Command::Own(OwnText::Paste) => "V",
+        Command::Here(Here::SelectAll) | Command::Own(OwnText::SelectAll) => "A",
         Command::FullScreen => return "F11".to_string(),
         _ => return String::new(),
     };
