@@ -1702,8 +1702,8 @@ translate-only `transform`, `z-index` on flex/grid items. Still open:
 - Words are drawn (ADR 082) but not selected, found with Ctrl+F or underlined, and
   `textPath`, `rotate`, `textLength` and `baseline-shift` do nothing.
 - Not drawn: an `image` that the document doesn't hold itself (`data:`), one that is an SVG,
-  `marker`, `filter`, nested-`svg` overflow clipping, animation. A `mask` counts as an
-  attribute and in the document's own rules, not in the page's.
+  `filter`, `foreignObject`, animation, `context-stroke` in a `marker`. What goes over the edge
+  of a nested `svg`, a `symbol` or a `marker` isn't cut off.
 - An address in a `url()` or after an `<img>`'s `#` that names a part of a file of icons (ADR 098
   has it for `<use>`).
 - On a screen that draws larger, photos and canvases are those meant for one to one (ADR 071).

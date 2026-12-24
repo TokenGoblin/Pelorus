@@ -64,7 +64,7 @@ const PAPER: [Lacking; 6] = [
 /// The widths of a line.
 const WIDTH: &str = "<length>|thin|medium|thick";
 
-const ALL: [Lacking; 37] = [
+const ALL: [Lacking; 40] = [
     any(WRAP, true, "auto"),
     any(INSIDE, false, "auto"),
     any("break-before", false, "auto"),
@@ -113,6 +113,9 @@ const ALL: [Lacking; 37] = [
     any("stop-color", false, "black"),
     any("stop-opacity", false, "1"),
     any("vector-effect", false, "none"),
+    any("marker-start", true, "none"),
+    any("marker-mid", true, "none"),
+    any("marker-end", true, "none"),
 ];
 
 /// Properties that stylo parses for its other half and that nothing here does. Under a name
@@ -938,6 +941,12 @@ fn value_at(css: &str, name: &str, at: usize) -> Option<(Cow<'static, str>, usiz
     if name.eq_ignore_ascii_case("column-rule") || name.eq_ignore_ascii_case("-webkit-column-rule")
     {
         return rule(css, at);
+    }
+    if name.eq_ignore_ascii_case("marker") {
+        let end = end_of_value(css, at);
+        let value = css.get(at..end)?.trim();
+        let one = |which| format!("{MARK}marker-{which}:{value}");
+        return Some((["start", "mid", "end"].map(one).join(";").into(), end));
     }
     if name.eq_ignore_ascii_case("-webkit-mask-composite") {
         return composites(css, at);

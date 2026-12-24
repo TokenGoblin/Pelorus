@@ -19,14 +19,14 @@
 //! group); `transform`; `viewBox` with `preserveAspectRatio`; solid colours
 //! (hex, `rgb()`, `hsl()`, names), `currentColor`; `linearGradient` and
 //! `radialGradient` (units, transform, spread, `href` inheritance, focal
-//! point); `clip-path`, `mask`, `pattern` and `image` ([`over`]);
+//! point); `clip-path`, `mask`, `pattern` and `image` ([`over`]); `marker` ([`marker`]);
 //! presentation attributes, `style=""` and a `<style>` element with simple
 //! selectors; `display` and `visibility`; `text` and `tspan`, with letters of whoever has
 //! fonts ([`text`]).
 //!
 //! # Not (yet)
 //!
-//! `textPath`, `marker`, `filter`, `foreignObject`, nested-`svg` overflow clipping,
+//! `textPath`, `filter`, `foreignObject`, nested-`svg` overflow clipping,
 //! animation, a picture that is somewhere else.
 //! Those are skipped, not approximated.
 //!
@@ -42,6 +42,7 @@ mod doc;
 mod fixed;
 mod geom;
 mod lend;
+mod marker;
 mod over;
 mod paint;
 mod path;

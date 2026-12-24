@@ -14,6 +14,7 @@ use style::properties::ComputedValues;
 use style::values::computed::Color;
 use style::values::computed::url::ComputedUrl;
 use style::values::generics::basic_shape::{GenericBasicShape, GenericClipPath};
+use style::values::generics::image::GenericImage;
 use style::values::generics::svg::{SVGPaintFallback, SVGPaintKind};
 use style_traits::ToCss;
 
@@ -21,7 +22,7 @@ use crate::dom::StyleElement;
 use crate::view::Dom;
 
 /// The presentation attributes that are hints to the cascade ([`crate::hints`]).
-pub(crate) const HINTS: [&str; 28] = [
+pub(crate) const HINTS: [&str; 31] = [
     "fill",
     "fill-opacity",
     "fill-rule",
@@ -50,6 +51,9 @@ pub(crate) const HINTS: [&str; 28] = [
     "stop-color",
     "stop-opacity",
     "vector-effect",
+    "marker-start",
+    "marker-mid",
+    "marker-end",
 ];
 
 /// Declarations: a property and its value.
@@ -295,6 +299,12 @@ pub fn declarations(dom: Dom<'_>, node: NodeId, place: Place) -> Option<Declarat
             && let Some(url) = reference(&url)
         {
             out.push(("clip-path", url));
+        }
+        // The first of its layers alone.
+        if let Some(GenericImage::Url(url)) = own.get_svg().clone_mask_image().0.first()
+            && let Some(url) = reference(url)
+        {
+            out.push(("mask", url));
         }
         if let GenericClipPath::Shape(shape, _) = own.get_svg().clone_clip_path()
             && matches!(*shape, GenericBasicShape::Polygon(_))

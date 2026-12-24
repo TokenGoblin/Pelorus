@@ -300,3 +300,27 @@ fn words_look_as_the_page_says() {
     let said = "<text x=9 y=4 font-size=3 text-anchor=end letter-spacing=1>x\n x</text>";
     assert_eq!(page("", said), ".....###..");
 }
+
+#[test]
+fn a_rule_puts_an_arrow_at_the_end_of_a_line() {
+    let arrows = "<svg style='fill:none'><marker id=a markerWidth=9 markerHeight=9 refY=5 \
+                  markerUnits=userSpaceOnUse orient=auto><path d='M0 0H9V9H0z' /></marker></svg>";
+    let with = |css: &str| {
+        let line = "<path class=l d='M0 5H3' stroke=green />";
+        middle(&(page(css, line) + arrows))
+    };
+    assert_eq!(with(""), NONE);
+    assert_eq!(with("marker path{fill:red}.l{marker-end:url(#a)}"), RED);
+    assert_eq!(with("#a{fill:red}.i{marker:url(#a)}"), RED, "inherited");
+    assert_eq!(with(".l{marker:url(#a)}"), NONE, "from where it is written");
+    let none = "#a{fill:red}.i{marker:url(#a)}.l{marker:none}";
+    assert_eq!(with(none), NONE);
+}
+
+#[test]
+fn a_rule_puts_a_mask_on_a_shape() {
+    let inside = "<mask id=m><rect width=2 height=2 fill=white /></mask>\
+                  <rect class=r width=10 height=10 fill=red />";
+    assert_eq!(middle(&page("", inside)), RED);
+    assert_eq!(middle(&page(".r{mask:url(#m)}", inside)), NONE);
+}

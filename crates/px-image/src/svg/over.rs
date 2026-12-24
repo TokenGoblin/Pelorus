@@ -229,7 +229,7 @@ impl<'a> Renderer<'a> {
             if let Some(t) = cp.attr("transform").and_then(parse_transform) {
                 inner.ctm = inner.ctm.mul(&t);
             }
-            inner.style = style::compute(doc, self.rules, at, &Style::initial(st.color));
+            inner.style = self.style_there(at, st.color);
             let mask = self.shut()?;
             let was = std::mem::replace(&mut self.aim, Aim::Cut(mask));
             let mut drawn = Ok(());
@@ -295,7 +295,7 @@ impl<'a> Renderer<'a> {
             inner.ctm = env.ctm.mul(&Mat::translate(x, y)).mul(&Mat::scaling(w, h));
             inner.vp = (Q::ONE, Q::ONE);
         }
-        inner.style = style::compute(doc, self.rules, at, &Style::initial(st.color));
+        inner.style = self.style_there(at, st.color);
         let mut layer = self.fresh()?;
         self.layers += 1;
         let drawn = self.children(at, &inner, &mut layer);
@@ -386,7 +386,7 @@ impl<'a> Renderer<'a> {
             // What is in it begins where the tile does.
             ctm: grow,
             vp: env.vp,
-            style: style::compute(doc, self.rules, from, &Style::initial(st.color)),
+            style: self.style_there(from, st.color),
             use_depth: env.use_depth,
         };
         let holder = of(&|e| view_box(e).is_some()).and_then(|(_, e)| view_box(e));

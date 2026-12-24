@@ -140,7 +140,7 @@ fn build(
         Step::Named,
         Step::Enter(root, None),
     ];
-    let mut wanted: Vec<(&str, Option<NodeId>)> = Vec::new();
+    let mut wanted: Vec<(String, Option<NodeId>)> = Vec::new();
     let mut had: BTreeSet<NodeId> = BTreeSet::new();
     let mut files: Vec<(&str, Arc<Document>, BTreeSet<&str>)> = Vec::new();
     let mut copied = 0;
@@ -159,7 +159,7 @@ fn build(
             }
             Step::Named => {
                 while let Some((id, user)) = wanted.pop() {
-                    let Some(node) = all.get(id).filter(|n| !had.contains(n)) else {
+                    let Some(node) = all.get(&*id).filter(|n| !had.contains(n)) else {
                         continue;
                     };
                     copied += 1;
@@ -170,6 +170,14 @@ fn build(
                     stack.extend([Step::Named, Step::Exit, Step::Enter(*node, user)]);
                     b.open("defs", false, Vec::new()).ok()?;
                     key.push_str("<defs");
+                    // What nothing puts elsewhere has its style from where it is.
+                    if user.is_none()
+                        && let Some(up) = arena.get(*node).and_then(px_dom::Node::parent)
+                        && let Some(style) = style_of(up, Place::Outermost)
+                    {
+                        let _ = write!(key, "{style:?}");
+                        b.cascaded(style);
+                    }
                     break;
                 }
             }
@@ -181,7 +189,7 @@ fn build(
                     let attrs = attrs.map(|a| (&*a.name.local, &*a.value));
                     let by = (&*q.local == "use").then(|| user.unwrap_or(id));
                     let names = attrs.clone().filter_map(|(n, v)| names_in(n, v));
-                    wanted.extend(names.map(|name| (name, by)));
+                    wanted.extend(names.map(|name| (name.to_owned(), by)));
                     // What it shows is under another name if it is in another file.
                     let mut shown = None;
                     if let Some(file) = shows_of(node)
@@ -190,7 +198,7 @@ fn build(
                         let part = href(node).map_or("", |h| parts(h).1);
                         match what {
                             File::Here => {
-                                wanted.push((part, by));
+                                wanted.push((part.to_owned(), by));
                                 shown = Some(format!("#{part}"));
                             }
                             File::There(doc) => {
@@ -228,6 +236,8 @@ fn build(
                     };
                     if let Some(style) = style_of(id, place) {
                         let _ = write!(key, "{style:?}");
+                        let names = style.iter().filter_map(|(n, v)| names_in(n, v));
+                        wanted.extend(names.map(|name| (name.to_owned(), by)));
                         b.cascaded(style);
                     }
                     let kids: Vec<NodeId> = arena.child_ids(id).collect();
