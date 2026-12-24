@@ -1602,19 +1602,6 @@ impl host::HTMLIFrameElementHost for Page {
     fn set_referrer_policy(&mut self, this: H<host::HTMLIFrameElement>, value: String) -> R<()> {
         self.set_plain(this, "referrerpolicy", &value)
     }
-
-    // What is in a frame is never this page's to look into (ADR 065).
-    fn content_document(&mut self, _: H<host::HTMLIFrameElement>) -> R<Option<H<host::Document>>> {
-        Ok(None)
-    }
-
-    fn content_window(
-        &mut self,
-        this: H<host::HTMLIFrameElement>,
-    ) -> R<Option<H<host::FramedWindow>>> {
-        let id = self.node(this)?;
-        Ok(self.window_in(id))
-    }
 }
 
 impl host::HTMLObjectElementHost for Page {

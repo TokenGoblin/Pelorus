@@ -163,6 +163,10 @@ impl Page {
     }
 
     fn write_text(&mut self, text: Vec<String>, end: &str) {
+        if !self.reading && self.is_written_into() {
+            self.write_into(&(text.concat() + end));
+            return;
+        }
         if !self.reading && self.written.is_empty() {
             self.ask(Ask::Rewrite);
         }
@@ -774,11 +778,16 @@ impl host::DocumentHost for Page {
     }
 
     fn open(&mut self, this: H<Document>, _: Option<String>, _: Option<String>) -> R<H<Document>> {
+        if !self.reading && self.is_written_into() {
+            self.begin_writing();
+            return Ok(this);
+        }
         self.write_text(Vec::new(), "");
         Ok(this)
     }
 
     fn close(&mut self, _: H<Document>) -> R<()> {
+        self.end_writing();
         Ok(())
     }
 

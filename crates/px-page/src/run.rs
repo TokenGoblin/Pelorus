@@ -22,6 +22,7 @@ use px_websec::csp::RequestKind;
 use px_websec::names::{LANGUAGE, USER_AGENT};
 
 use crate::ahead::Ahead;
+use crate::kin::{self, Kin};
 use crate::live::Live;
 use crate::sheets;
 
@@ -63,6 +64,16 @@ pub(crate) struct Means {
     pub heartbeat: Arc<Heartbeat>,
     /// Shows a page further down than it says it is while it is busy.
     pub ahead: Ahead,
+    /// Which pages of the process are in which.
+    pub kin: Kin,
+}
+
+/// Whose scripts reach the page.
+pub(crate) struct Whose {
+    pub address: String,
+    pub origin: Option<String>,
+    /// Nobody on the way could change it, nor what is around it.
+    pub safe: bool,
 }
 
 /// See the module documentation.
@@ -100,9 +111,16 @@ impl Scripts {
         options.spares = SPARES;
         let mut host = Host::with_options(options).ok()?;
         let lent = Lent::default();
+        let whose = Whose {
+            address: place.address.to_owned(),
+            origin: place.origin.cloned(),
+            safe: place
+                .within
+                .map_or_else(|| place.address.starts_with("https:"), |w| w.safe),
+        };
         let opened = host.open(PageOptions {
             arena: Rc::clone(&doc.arena),
-            outside: Box::new(Around(Rc::clone(&lent), means.clone())),
+            outside: Box::new(Around(Rc::clone(&lent), means.clone(), whose)),
             address: place.address.to_owned(),
             origin: place.origin.cloned(),
             base: place.base.cloned(),
@@ -121,7 +139,27 @@ impl Scripts {
             is_worker: place.is_worker,
         });
         opened.ok()?;
+        if !place.is_worker {
+            let of = place.within.and_then(|w| w.of);
+            if let Some((around, frame)) = of.and_then(|of| kin::around(&means.kin, of)) {
+                host.is_within(around, Some(frame));
+            }
+            if let Some(page) = live.page {
+                kin::has_scripts(&means.kin, page, host.around());
+            }
+        }
         Some(Scripts { host, lent })
+    }
+
+    /// Lend the page for as long as the scripts of another run.
+    pub fn lend(&mut self, live: &mut Live) {
+        *self.lent.borrow_mut() = Some(std::mem::take(live));
+    }
+
+    pub fn take_back(&mut self, live: &mut Live) {
+        if let Some(l) = self.lent.borrow_mut().take() {
+            *live = l;
+        }
     }
 
     /// Lend the page to the scripts and have the host do something.
@@ -143,7 +181,7 @@ impl Scripts {
 }
 
 /// The page, as its scripts reach it.
-pub(crate) struct Around(Lent, Means);
+pub(crate) struct Around(Lent, Means, Whose);
 
 impl Around {
     /// `otherwise` when the page is not lent, which it always is while a script runs.
@@ -845,6 +883,22 @@ impl Outside for Around {
 
     fn random(&mut self, bytes: &mut [u8]) -> bool {
         self.1.entropy.is_some_and(|fill| fill(bytes))
+    }
+
+    fn blank(&mut self, frame: NodeId, around: Vec<Option<u32>>) -> Option<(u32, bool)> {
+        self.page(None, |p| kin::blank(p, &self.2, &self.1, frame, around))
+    }
+
+    fn reads_as(&mut self, quirks: bool) {
+        self.page((), |p| {
+            if let Some(doc) = &mut p.doc {
+                doc.quirks = if quirks {
+                    px_css::engine::QuirksMode::Quirks
+                } else {
+                    px_css::engine::QuirksMode::NoQuirks
+                };
+            }
+        });
     }
 
     fn ask_reader(&mut self, wants: Wants, text: &str, given: &str) -> Option<String> {

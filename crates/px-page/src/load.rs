@@ -237,6 +237,8 @@ pub struct Load {
     stage: Stage,
     /// The reader wants no more of it.
     stopped: bool,
+    /// It loads what scripts of another page wrote into it.
+    written: bool,
     next: u32,
     waiting: BTreeMap<NeedId, Waiting>,
     /// What scripts asked for and have the beginning of.
@@ -497,6 +499,7 @@ impl Load {
             body: Vec::new(),
             stage: Stage::Body,
             stopped: false,
+            written: false,
             next: 0,
             waiting: BTreeMap::new(),
             going_on: BTreeMap::new(),
@@ -553,6 +556,34 @@ impl Load {
         if last {
             let body = std::mem::take(&mut self.body);
             self.begin(&body, cx);
+        }
+    }
+
+    /// All of it is here: it was empty.
+    pub(crate) fn is_there(&mut self, cx: &mut Around<'_>) {
+        self.stage = Stage::Whole;
+        cx.live.restyle();
+        self.advance(cx);
+    }
+
+    /// Scripts wrote the page anew where it is, and it loads as any does from here on.
+    pub(crate) fn is_written(&mut self, cx: &mut Around<'_>) {
+        self.written = true;
+        self.stage = Stage::Rest;
+        cx.live.restyle();
+        self.advance(cx);
+    }
+
+    /// See [`crate::view::View::has_kin`].
+    pub(crate) fn has_kin(&mut self, cx: &mut Around<'_>) {
+        if self.scripting && !self.is_work() && cx.live.doc.is_some() {
+            self.begin_scripts(cx);
+            let whole = self.stage == Stage::Whole;
+            cx.script(|h| {
+                if whole {
+                    h.is_blank();
+                }
+            });
         }
     }
 
@@ -933,6 +964,9 @@ impl Load {
                         h.fire(Target::Window, &Fired::plain("load"));
                         h.fire(Target::Window, &Fired::plain("pageshow"));
                     });
+                    if std::mem::take(&mut self.written) {
+                        cx.script(Host::is_written);
+                    }
                 }
                 Stage::Whole if self.is_work() => {
                     self.work(cx);

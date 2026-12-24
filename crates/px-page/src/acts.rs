@@ -428,6 +428,7 @@ impl View {
                     self.out.push(FromPage::Broadcast { page, name, data });
                 }
             }
+            Ask::Written => self.loading(crate::load::Load::is_written),
             Ask::Rewrite => {
                 let text = self.scripts.as_mut().map(|s| s.host_mut().take_written());
                 let kept = self.scripts.as_mut().map(|s| s.host_mut().take_stores());

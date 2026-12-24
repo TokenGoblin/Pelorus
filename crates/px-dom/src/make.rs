@@ -98,13 +98,37 @@ impl Arena {
 
     /// Move a tree of another arena into this one, in no tree here.
     pub fn take_from(&mut self, other: &Arena, id: NodeId) -> Result<NodeId, TreeError> {
+        self.bring(other, id).map(|(root, _)| root)
+    }
+
+    /// [`Arena::take_from`], and what each node there is here. Shadow trees come along.
+    pub fn bring(
+        &mut self,
+        other: &Arena,
+        id: NodeId,
+    ) -> Result<(NodeId, Vec<(NodeId, NodeId)>), TreeError> {
         let mut stack = Vec::new();
         let root = self.copy_node(other, id, &mut stack)?;
-        while let Some((from, to)) = stack.pop() {
-            let copy = self.copy_node(other, from, &mut stack)?;
-            self.append_child(to, copy)?;
+        let mut pairs = vec![(id, root)];
+        let mut at = 0;
+        loop {
+            while let Some((from, to)) = stack.pop() {
+                let copy = self.copy_node(other, from, &mut stack)?;
+                self.append_child(to, copy)?;
+                pairs.push((from, copy));
+            }
+            // The trees that hang on what has come so far.
+            let Some((from, host)) = pairs.get(at).copied() else {
+                return Ok((root, pairs));
+            };
+            at += 1;
+            if let Some(shadow) = other.shadow_of(from) {
+                let new = self.attach_shadow(host, shadow)?;
+                pairs.push((shadow.root, new));
+                let children = other.children(shadow.root).unwrap_or_default();
+                stack.extend(children.into_iter().rev().map(|c| (c, new)));
+            }
         }
-        Ok(root)
     }
 
     fn copy_node(

@@ -174,11 +174,6 @@ impl host::WindowHost for Page {
         Ok(u32::try_from(self.frame_elements().len()).unwrap_or(u32::MAX))
     }
 
-    // The page around this one is not this one's to look at.
-    fn frame_element(&mut self, _: H<Window>) -> R<Option<H<host::Element>>> {
-        Ok(None)
-    }
-
     fn frames(&mut self, this: H<Window>) -> R<H<Window>> {
         Ok(this)
     }

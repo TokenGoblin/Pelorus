@@ -193,6 +193,12 @@ pub(crate) struct Listening {
     reporting: bool,
 }
 
+/// Those who listen to something that goes to another page.
+pub(crate) struct Moved {
+    all: Vec<Listener>,
+    handlers: Vec<(String, Handler)>,
+}
+
 /// The interfaces of what a reader does, which is told out of a shadow tree too.
 const OF_THE_READER: &[&str] = &[
     "ClipboardEvent",
@@ -246,6 +252,36 @@ impl Listening {
     pub fn set_handler(&mut self, at: Key, event: &str, handler: Handler) {
         self.handlers.insert((at, event.to_owned()), handler);
         self.listen_with_handler(at, event);
+    }
+
+    /// Everybody who listens to `at`, who does so no longer.
+    pub fn take(&mut self, at: Key) -> Moved {
+        let all = self.by.remove(&at).unwrap_or_default();
+        let ours = self.handlers.extract_if(|(k, _), _| *k == at);
+        let handlers = ours.map(|((_, event), h)| (event, h)).collect();
+        Moved { all, handlers }
+    }
+
+    /// They listen to this from here on. `renew` gives the numbers that values have here.
+    pub fn have(
+        &mut self,
+        at: Key,
+        moved: Moved,
+        mut renew: impl FnMut(u64) -> JsResult<u64>,
+    ) -> JsResult<()> {
+        for mut l in moved.all {
+            if let Callee::Callback(id) = &mut l.callee {
+                *id = renew(*id)?;
+            }
+            self.add(at, l);
+        }
+        for (event, mut h) in moved.handlers {
+            if let Handler::Function(id) = &mut h {
+                *id = renew(*id)?;
+            }
+            self.handlers.insert((at, event), h);
+        }
+        Ok(())
     }
 
     /// Its place among the listeners is that of the first time there was one.

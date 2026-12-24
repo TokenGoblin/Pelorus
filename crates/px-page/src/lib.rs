@@ -22,6 +22,7 @@ pub mod forms;
 mod frames;
 mod host;
 pub mod images;
+mod kin;
 mod live;
 pub mod load;
 pub mod marks;

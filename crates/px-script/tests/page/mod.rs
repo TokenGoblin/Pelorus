@@ -22,6 +22,8 @@ pub struct Around {
     /// The canvases: how large each is, and what is drawn on it.
     boards: HashMap<NodeId, (u32, u32)>,
     drawn: Rc<RefCell<Vec<String>>>,
+    /// The pages that were put into frames of it.
+    inner: Rc<RefCell<Vec<Page>>>,
 }
 
 fn simple(arena: &Arena, id: NodeId, one: &str) -> bool {
@@ -160,6 +162,25 @@ fn steps(o: &Outline) -> String {
 impl Outside for Around {
     fn worker_at(&mut self, _: &str) -> Option<String> {
         None
+    }
+
+    fn blank(&mut self, frame: NodeId, around: Vec<Option<u32>>) -> Option<(u32, bool)> {
+        if self.arena.borrow().attribute(frame, "src").is_some() {
+            return None;
+        }
+        let mut page = Page::within(
+            "",
+            Some(px_script::Within {
+                name: String::new(),
+                depth: around.len() as u8,
+                safe: true,
+            }),
+        );
+        page.host.is_within(around, None);
+        page.host.is_blank();
+        let number = page.host.number();
+        self.inner.borrow_mut().push(page);
+        Some((number, true))
     }
 
     fn select(&mut self, root: NodeId, selector: &str, first: bool) -> Option<Vec<NodeId>> {
@@ -353,11 +374,17 @@ pub struct Page {
     pub host: Host,
     pub arena: Rc<RefCell<Arena>>,
     pub drawn: Rc<RefCell<Vec<String>>>,
+    pub inner: Rc<RefCell<Vec<Page>>>,
 }
 
 #[cfg(test)]
 impl Page {
     pub fn new(html: &str) -> Page {
+        Page::within(html, None)
+    }
+
+    pub fn within(html: &str, within: Option<px_script::Within>) -> Page {
+        let inner = Rc::default();
         let arena = Rc::new(RefCell::new(px_dom::parse(html).arena));
         let drawn = Rc::default();
         let mut host = Host::with_options(HostOptions::new(1)).expect("a host");
@@ -367,6 +394,7 @@ impl Page {
             held: HashMap::new(),
             boards: HashMap::new(),
             drawn: Rc::clone(&drawn),
+            inner: Rc::clone(&inner),
         };
         host.open(PageOptions {
             is_worker: false,
@@ -375,7 +403,7 @@ impl Page {
             address: "https://example.com/dir/page?q=1#top".to_owned(),
             origin: Some("https://example.com".to_owned()),
             base: None,
-            within: None,
+            within,
             opened: None,
             referrer: String::new(),
             charset: "UTF-8",
@@ -383,7 +411,12 @@ impl Page {
             stores: Some(px_script::Stores::default()),
         })
         .expect("a page");
-        Page { host, arena, drawn }
+        Page {
+            host,
+            arena,
+            drawn,
+            inner,
+        }
     }
 
     pub fn run(&mut self, js: &str) -> String {

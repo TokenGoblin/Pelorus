@@ -277,8 +277,9 @@ impl Page {
         let by_id = |n: &NodeId| self.arena.borrow().attribute(*n, "id") == Some(name);
         // A frame that has the name comes before anything else, by its window.
         let frame = found.and_then(|f| f.iter().filter(framed).find(|n| !by_id(n)).copied());
-        if let Some(w) = frame.and_then(|f| self.window_in(f)) {
-            return Ok(Some(Named::FramedWindow(w)));
+        if let Some(f) = frame {
+            self.reach(f);
+            return Ok(self.window_in(f).map(Named::FramedWindow));
         }
         Ok(match found.map(Vec::as_slice) {
             None | Some([]) => None,

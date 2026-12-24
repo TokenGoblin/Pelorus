@@ -43,6 +43,10 @@ const RANDOM_DOMAIN: u64 = 0x5250_4E44_4F4D_5F31;
 #[cfg(feature = "testing")]
 pub const MAX_CLOCK_LOG: usize = 4096;
 
+/// How often one checkpoint goes round the pages that reach into each other. Two that
+/// always leave something for the other would never let go.
+const MAX_ROUNDS: usize = 1000;
+
 /// Most uncaught-error messages kept for inspection. The count is exact; the
 /// text of later ones is dropped.
 pub const MAX_RECORDED_ERRORS: usize = 32;
@@ -233,7 +237,43 @@ impl Shared {
     /// One microtask checkpoint: drain the queue FIFO, under the budget. An
     /// uncaught error in a job is recorded and the next job still runs (HTML
     /// reports the exception and continues).
+    ///
+    /// Pages that reach into each other ([`crate::dom`], `kin`) have one queue as far as a
+    /// script can tell, so what it left in those of others runs as well.
     pub fn checkpoint(&self, context: &mut Context) {
+        self.drain(context);
+        if !crate::dom::boa::is_let_reach() {
+            return;
+        }
+        for _ in 0..MAX_ROUNDS {
+            if self.terminated() {
+                return;
+            }
+            let all = HOSTS.with(|h| h.borrow().values().cloned().collect::<Vec<_>>());
+            let waits = |s: &Rc<Shared>| {
+                let own = std::ptr::eq(&raw const **s, &raw const *self);
+                !own && !s.terminated() && s.core.borrow().has_microtasks()
+            };
+            let Some(other) = all.into_iter().find(waits) else {
+                return;
+            };
+            let page = other.page.borrow().clone();
+            let number = page.and_then(|p| Some(p.try_borrow().ok()?.number()));
+            let Some(number) = number else {
+                return;
+            };
+            let done = crate::dom::boa::over_there(context, number, |ctx| {
+                other.drain(ctx);
+                Ok(())
+            });
+            if done.is_err() {
+                return;
+            }
+            self.drain(context);
+        }
+    }
+
+    fn drain(&self, context: &mut Context) {
         self.core.borrow_mut().begin_checkpoint();
         loop {
             // The borrow ends before the job runs: the job enqueues.

@@ -5,7 +5,7 @@
 //! and where they are; the window does the rest. So a page knows of a frame that it is
 //! there, and once that something came, whatever it was.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use px_dom::{Arena, NodeId};
 use px_ipc::gpu::Bounded;
@@ -40,9 +40,25 @@ pub(crate) struct Frames {
     /// Where the window was told that they are, and what is over them.
     places: Vec<Placed>,
     over: HashMap<FrameNo, Layer>,
+    /// Those that a script has looked into while they were empty, so that there is a page in
+    /// them.
+    own: HashSet<NodeId>,
 }
 
 impl Frames {
+    /// There is an empty page in this one, which was made here.
+    pub fn holds(&mut self, node: NodeId) {
+        self.own.insert(node);
+    }
+
+    pub fn is_own(&self, node: NodeId) -> bool {
+        self.own.contains(&node)
+    }
+
+    pub fn nodes(&self) -> HashMap<FrameNo, NodeId> {
+        self.all.iter().map(|(no, n)| (*no, n.node)).collect()
+    }
+
     /// Whether the page is not all there because of one.
     pub fn are_awaited(&self) -> bool {
         self.all.values().any(|n| !n.there && !n.lazy)
@@ -115,12 +131,21 @@ impl Live {
             }
             stays
         });
+        frames.own.retain(|n| now.contains(n));
         let mut told = Vec::new();
         for node in now {
-            let said = said_of(&arena, node, self.res.base.as_deref());
+            let mut said = said_of(&arena, node, self.res.base.as_deref());
+            if frames.own.contains(&node) {
+                if said.inside == Inside::Nothing {
+                    said.inside = Inside::Own;
+                } else {
+                    frames.own.remove(&node);
+                }
+            }
             let lazy = arena.attribute(node, "loading");
             let lazy = lazy.is_some_and(|l| l.eq_ignore_ascii_case("lazy"));
-            let nothing = said.inside == Inside::Nothing;
+            let nothing = matches!(said.inside, Inside::Nothing | Inside::Own);
+            let had_nothing = |h: &Nested| matches!(h.said.inside, Inside::Nothing | Inside::Own);
             let no = match frames.number_of(node) {
                 Some(no) => no,
                 None => {
@@ -137,10 +162,15 @@ impl Live {
                 }
                 continue;
             }
-            if nothing {
+            // An empty one is not told again once there is a page in it.
+            if said.inside == Inside::Nothing && !had.is_some_and(had_nothing) {
                 told.push(node);
             }
-            let ask = if nothing { had.is_some() } else { !lazy };
+            let ask = if said.inside == Inside::Nothing {
+                had.is_some()
+            } else {
+                nothing || !lazy
+            };
             if ask {
                 out.push(FromPage::Frame {
                     page,
@@ -191,7 +221,9 @@ pub struct Framed {
 impl View {
     /// See to the frames of the page as it is now.
     pub(crate) fn see_to_frames(&mut self) {
-        for node in self.live.renew_frames(self.id, &mut self.out) {
+        let empty = self.live.renew_frames(self.id, &mut self.out);
+        crate::kin::has_frames(&self.means.kin, self.id, &self.live.frames);
+        for node in empty {
             self.with_scripts(|h| h.fire(Target::Node(node), &Fired::plain("load")));
         }
     }
@@ -251,7 +283,7 @@ impl View {
             return;
         };
         n.there = true;
-        if n.works {
+        if n.works || n.said.inside == Inside::Own {
             return;
         }
         let node = n.node;

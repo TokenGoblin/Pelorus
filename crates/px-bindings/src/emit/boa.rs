@@ -465,8 +465,47 @@ impl<'a> BoaGen<'a> {
             Some(t) => {
                 let _ = writeln!(
                     s,
-                    "    let this = this_handle::<H, {t}>(ctx, this, {t}::NAME)?;"
+                    "{}\n    let this = this_handle::<H, {t}>(ctx, this, {t}::NAME)?;",
+                    away(fname)
                 );
+                match ident_of(fname) {
+                    name if TAKES.contains(&name) => {
+                        s.push_str("    let args = &take_in::<H>(ctx, args, false)?;\n");
+                    }
+                    "importnode" => {
+                        s.push_str("    let args = &take_in::<H>(ctx, args, true)?;\n");
+                    }
+                    // Nothing that is another page's is in one of this one.
+                    name @ ("contains" | "issamenode" | "comparedocumentposition")
+                        if t != "DOMTokenList" =>
+                    {
+                        let says = if name == "comparedocumentposition" {
+                            "37"
+                        } else {
+                            "false"
+                        };
+                        let _ = writeln!(
+                            s,
+                            "    if let Some(v) = args.first() && elsewhere(ctx, v)?.is_some() {{ return Ok(JsValue::from({says})); }}"
+                        );
+                    }
+                    // What watches a node of another page is made anew there.
+                    "observe" | "unobserve" | "disconnect" if t != "PerformanceObserver" => {
+                        let _ = writeln!(
+                            s,
+                            "    if watches_there::<H>(ctx, (this.index(), this.generation()), {t}::NAME, {:?}, args)? {{ return Ok(JsValue::undefined()); }}",
+                            ident_of(fname)
+                        );
+                    }
+                    // A window answers for what is in another too.
+                    "getcomputedstyle" => {
+                        let _ = writeln!(
+                            s,
+                            "    if let Some(v) = args.first() && let Some(realm) = elsewhere(ctx, v)? {{ return there(ctx, realm, {fname}::<H>, &JsValue::undefined(), args); }}"
+                        );
+                    }
+                    _ => {}
+                }
             }
             None if shape.makes => {}
             None => {
@@ -666,10 +705,12 @@ impl<'a> BoaGen<'a> {
             let fname = format!("{prefix}_get_{id}");
             let _ = writeln!(
                 text,
-                "fn {fname}<H: ScriptHost>(this: &JsValue, _: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {{
+                "fn {fname}<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {{
+{}
     let this = this_handle::<H, Event>(ctx, this, {ty}::NAME)?;
     let v = with_host::<H, _>(ctx, |h| h.event_member(this, {:?}))?;
     platform_value::<H>(ctx, v.unwrap_or_else(|| {or}))\n}}",
+                away(&fname),
                 a.name
             );
             let _ = writeln!(
@@ -1083,7 +1124,10 @@ impl<'a> BoaGen<'a> {
         self.collection(i, &names, &prefix, &var, fns);
         if i.global.is_some() {
             if self.exotics.get(&i.name).is_some_and(|e| e.named.is_some()) {
-                let _ = writeln!(self.install, "    def_global_names::<H>(ctx, &{var})?;");
+                let _ = writeln!(
+                    self.install,
+                    "    def_global_names::<H>(ctx, &{var}, number)?;"
+                );
             }
             let _ = writeln!(
                 self.install,
@@ -1174,6 +1218,7 @@ impl<'a> BoaGen<'a> {
         if c.kind == CollectionKind::AsyncIterable {
             // Whatever goes over it runs script, so the engine layer hands it all on.
             let ty = type_ident(&i.name);
+            let away = away(&format!("{prefix}_iterate"));
             let _ = writeln!(
                 self.host_methods,
                 "    /// The asynchronous iterator over one, with the options given for it.\n    fn {prefix}_iterate(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<{ty}>, options: JsValue) -> JsResult<JsValue>;"
@@ -1181,6 +1226,7 @@ impl<'a> BoaGen<'a> {
             let _ = writeln!(
                 fns,
                 "fn {prefix}_iterate<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {{
+{away}
     let this = this_handle::<H, {ty}>(ctx, this, {ty}::NAME)?;
     let host = host_of::<H>(ctx)?;
     <H as ScriptHost>::{prefix}_iterate(ctx, &host, this, args.first().cloned().unwrap_or_default())
@@ -1220,6 +1266,7 @@ impl<'a> BoaGen<'a> {
         let made = self
             .convert_out(key, "k", 0)
             .and_then(|k| Ok((k, self.convert_out(&c.value, "x", 0)?)));
+        let away = away(&format!("{prefix}_pairs"));
         let (k, v) = match made {
             Ok(m) => m,
             Err(e) => {
@@ -1230,7 +1277,7 @@ impl<'a> BoaGen<'a> {
         let _ = writeln!(
             fns,
             "fn {prefix}_pairs<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {{
-    let _ = args;
+{away}
     let this = this_handle::<H, {ty}>(ctx, this, {ty}::NAME)?;
     let mut items = ::std::vec::Vec::new();
     for at in 0..MAX_ITEMS {{
@@ -1571,7 +1618,7 @@ fn {prefix}_for_each<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut 
         for n in named {
             let (ty, prefix) = (type_ident(&n), ident_part(&n));
             self.w(&format!(
-                "fn {prefix}_names<H: ScriptHost>(ctx: &mut Context, this: &JsValue) -> JsResult<::std::vec::Vec<DOMString>> {{\n    let this = this_handle::<H, {ty}>(ctx, this, {ty}::NAME)?;\n    with_host::<H, _>(ctx, |h| h.{prefix}_supported_names(this))\n}}"
+                "fn {prefix}_names<H: ScriptHost>(ctx: &mut Context, this: &JsValue) -> JsResult<::std::vec::Vec<DOMString>> {{\n    if let Some(realm) = elsewhere(ctx, this)? {{\n        let was = ctx.enter_realm(realm);\n        let out = {prefix}_names::<H>(ctx, this);\n        ctx.enter_realm(was);\n        return out;\n    }}\n    let this = this_handle::<H, {ty}>(ctx, this, {ty}::NAME)?;\n    with_host::<H, _>(ctx, |h| h.{prefix}_supported_names(this))\n}}"
             ));
         }
     }
@@ -1693,19 +1740,52 @@ fn {prefix}_for_each<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut 
         self.w("");
         self.w("/// Create the prototypes, constructors, namespaces and globals.");
         self.w("pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResult<()> {");
-        self.w("    ctx.insert_data(HostSlot(host));");
+        self.w("    ctx.insert_data(HostSlot(host.clone()));");
+        self.w("    let number = next_number();");
         self.w("    let mut protos: BTreeMap<&'static str, JsObject> = BTreeMap::new();");
         self.w("    let mut ctors: BTreeMap<&'static str, JsObject> = BTreeMap::new();");
         self.w("    let exception = make_exception(ctx)?;");
         let ins = std::mem::take(&mut self.install);
         self.out.push_str(&ins);
         self.w("    let _ = &ctors;");
-        self.w("    let glue = Glue::new(ctx, protos, exception)?;");
-        self.w("    ctx.insert_data(Rc::new(glue));");
+        self.w("    let glue = Glue::new(ctx, number, protos, exception)?;");
+        self.w("    let glue = Rc::new(glue);");
+        self.w("    ALL.with_borrow_mut(|all| all.push(Near { glue: glue.clone(), host }));");
+        self.w("    ctx.insert_data(glue);");
         self.w("    Ok(())");
         self.w("}");
         self.out
     }
+}
+
+/// The members that make a node, or an event, one of their own document.
+const TAKES: &[&str] = &[
+    "adoptnode",
+    "after",
+    "append",
+    "appendchild",
+    "before",
+    "dispatchevent",
+    "insertadjacentelement",
+    "insertbefore",
+    "insertnode",
+    "prepend",
+    "replacechild",
+    "replacechildren",
+    "replacewith",
+    "surroundcontents",
+];
+
+/// The member's own name in that of its function.
+fn ident_of(fname: &str) -> &str {
+    fname.split('_').nth(1).unwrap_or(fname)
+}
+
+/// The line that has a member run where the object is from that it is called on.
+fn away(fname: &str) -> String {
+    format!(
+        "    if let Some(realm) = elsewhere(ctx, this)? {{ return there(ctx, realm, {fname}::<H>, this, args); }}"
+    )
 }
 
 /// How a native function is put together.
@@ -1948,6 +2028,22 @@ const HOST_QUESTIONS: &str = r#"    /// The most derived interface of the object
     /// Name every script value the host still holds, by the number it was given.
     fn held(&self, held: &mut dyn FnMut(u64)) {
         let _ = held;
+    }
+    /// The number of the glue ([`number`]) whose global object stands for this window.
+    fn stands_for(&self, index: u32, generation: u32) -> Option<u32> {
+        let _ = (index, generation);
+        None
+    }
+    /// A node or an event of another host becomes one of this one, or is copied.
+    fn take_in(ctx: &mut Context, from: (&Rc<RefCell<Self>>, &Glue), to: &Rc<RefCell<Self>>, which: (u32, NonZeroU32), copy: bool) -> JsResult<(u32, NonZeroU32)> {
+        let _ = (ctx, from, to, which, copy);
+        Err(type_error("it is of another page"))
+    }
+    /// An observer of this host is asked about something of the host with that number, or,
+    /// with none given, to let go of all it watches.
+    fn watch_there(ctx: &mut Context, host: &Rc<RefCell<Self>>, observer: (u32, NonZeroU32), interface: &'static str, member: &'static str, there: Option<u32>, args: &[JsValue]) -> JsResult<()> {
+        let _ = (ctx, host, observer, interface, member, there, args);
+        Ok(())
     }
     /// Whether what was just done leaves something for [`ScriptHost::settle`].
     fn unsettled(&self) -> bool {

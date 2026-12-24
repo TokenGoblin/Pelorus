@@ -49,6 +49,7 @@ mod html;
 mod idb;
 mod internals;
 mod intl;
+mod kin;
 mod modules;
 mod node;
 mod observe;
@@ -514,6 +515,18 @@ pub trait Outside: Easel {
     fn edit_sheet(&mut self, of: SheetOf, edit: Edit);
     /// The sheets that script made and put after those of the tree with this root.
     fn adopt(&mut self, root: NodeId, sheets: Vec<u32>);
+    /// Put an empty page of the page's own origin into a frame that has nothing in it, with
+    /// these around it, and return the number of its scripts ([`crate::Host::number`]).
+    /// `None` when something else is in it or is to be. With it goes whether the page has
+    /// been told already that the frame has loaded.
+    fn blank(&mut self, frame: NodeId, around: Vec<Option<u32>>) -> Option<(u32, bool)> {
+        let _ = (frame, around);
+        None
+    }
+    /// What the page is now was read in this mode.
+    fn reads_as(&mut self, quirks: bool) {
+        let _ = quirks;
+    }
     /// The names of all properties.
     fn properties(&mut self) -> Vec<String>;
     /// The computed value of a property, of an element or of its `::before` or `::after`.
@@ -696,6 +709,8 @@ pub enum Ask {
     },
     /// Give the page the first message it has sent itself.
     Message,
+    /// A page of its origin wrote what is in it now, all of which has been read.
+    Written,
     /// The page wrote after it was read, so it starts again with what it writes.
     Rewrite,
     /// Send a form.
@@ -762,6 +777,10 @@ enum Due {
     Said(Key),
     /// Tell an element that script gave its meaning.
     React(NodeId, custom::Reaction),
+    /// Read what was written into the page.
+    Written,
+    /// Tell of a frame that it has loaded, which is empty.
+    Empty(NodeId),
     /// Tell of what the page has timed.
     Timings,
 }
@@ -790,6 +809,8 @@ pub(crate) struct Page {
     within: Option<Within>,
     /// Those that its scripts opened, and the one that opened it.
     pub windows: framed::Windows,
+    /// The pages of its origin around it and in it.
+    pub kin: kin::Kin,
     pub referrer: String,
     pub charset: &'static str,
     pub quirks: bool,
@@ -952,6 +973,7 @@ impl Page {
             fallback: o.base,
             within: o.within,
             windows: framed::Windows::new(o.opened.is_some()),
+            kin: kin::Kin::default(),
             referrer: o.referrer,
             charset: o.charset,
             quirks: o.quirks,
@@ -1223,6 +1245,7 @@ impl ScriptHost for Page {
         self.sheets.held(held);
         self.timeline.held(held);
         self.fonts.held(held);
+        self.kin.held(held);
         self.streams.iter().for_each(|id| held(*id));
         self.stream_sizes.iter().flatten().for_each(|id| held(*id));
         self.intl_protos.values().for_each(|id| held(*id));
@@ -1237,6 +1260,56 @@ impl ScriptHost for Page {
 
     fn unsettled(&self) -> bool {
         !self.due.is_empty()
+    }
+
+    fn stands_for(&self, index: u32, generation: u32) -> Option<u32> {
+        self.stands_in(index, generation)
+    }
+
+    fn take_in(
+        ctx: &mut Context,
+        from: (&Rc<RefCell<Self>>, &boa::Glue),
+        to: &Rc<RefCell<Self>>,
+        which: Key,
+        copy: bool,
+    ) -> JsResult<Key> {
+        kin::take_in(ctx, from, to, which, copy)
+    }
+
+    fn watch_there(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        observer: Key,
+        interface: &'static str,
+        member: &'static str,
+        there: Option<u32>,
+        args: &[JsValue],
+    ) -> JsResult<()> {
+        kin::watch(ctx, page, observer, (interface, member), there, args)
+    }
+
+    fn htmliframeelement_get_contentdocument(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::HTMLIFrameElement>,
+    ) -> JsResult<JsValue> {
+        kin::document_in(ctx, page, this)
+    }
+
+    fn htmliframeelement_get_contentwindow(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::HTMLIFrameElement>,
+    ) -> JsResult<JsValue> {
+        kin::window_in(ctx, page, this)
+    }
+
+    fn window_get_frameelement(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        _: H<host::Window>,
+    ) -> JsResult<JsValue> {
+        kin::frame_of(ctx, page)
     }
 
     fn settle(ctx: &mut Context, page: &Rc<RefCell<Self>>) -> JsResult<()> {
@@ -1259,6 +1332,8 @@ impl ScriptHost for Page {
                         Ok(())
                     }),
                     Due::React(node, what) => custom::react(ctx, page, node, what),
+                    Due::Written => kin::read_on(ctx, page)?,
+                    Due::Empty(frame) => kin::is_loaded(ctx, page, frame)?,
                     Due::Timings => crate::runtime::as_a_task(ctx, page, timing::tell),
                 }
             }
@@ -2722,6 +2797,9 @@ impl ScriptHost for Page {
         options: host::WindowPostMessageOptionsOrUsvString,
         transfer: Vec<rt::ObjectHandle>,
     ) -> JsResult<()> {
+        if kin::post(ctx, page, &message, &options, &transfer)? {
+            return Ok(());
+        }
         ports::to_the_window(ctx, page, &message, options, transfer)
     }
 

@@ -720,3 +720,151 @@ fn a_page_behind_another_is_still_heard() {
     r.click(5, 5);
     assert_eq!(r.tabs().0, ["shop", "in"]);
 }
+
+/// A support chat: an empty frame that the page around it fills (ADR 093).
+#[test]
+fn a_page_fills_a_frame_of_its_own_and_hears_of_what_is_pressed_there() {
+    let outer = page(
+        "<iframe id=f style='width:200px;height:100px'></iframe><b id=n>0</b><script>\
+         const d = f.contentDocument, s = d.createElement('style'), b = document.createElement('button');\
+         s.textContent = 'body { margin: 0; background: #00f } button { display: block; border: 0; \
+           width: 50px; height: 40px; background: #f00 } button.on { background: #0f0 }';\
+         d.head.append(s); d.body.append(b);\
+         b.onclick = () => { n.textContent++; b.className = 'on'; f.style.height = '300px';\
+           document.title = [n.textContent, b.offsetWidth, b.getBoundingClientRect().top, d.activeElement === d.body,\
+             d.defaultView.innerWidth, b.ownerDocument === d, getComputedStyle(b).height] };\
+         document.body.style.background = 'white';\
+         d.defaultView.setTimeout(() => d.body.append(d.createElement('i')), 5);\
+         </script>",
+    );
+    let (addr, _) = serve(&[("a.test/", "", &outer)]);
+    let mut r = Reader::at(addr, "http://a.test/");
+    assert_eq!(r.shell.frame_count(), 1);
+    assert_eq!((r.colour(10, 10), r.colour(80, 10)), (RED, BLUE));
+    assert_eq!(r.colour(210, 10), WHITE);
+    let inner = r.shell.framed_pages()[0];
+    let markup = |r: &Reader| r.pages.look(inner, |v| v.markup());
+    assert!(
+        markup(&r).ends_with("<button></button><i></i></body></html>"),
+        "{}",
+        markup(&r)
+    );
+    r.click(10, 10);
+    r.click(10, 10);
+    assert_eq!((r.colour(10, 10), r.colour(10, 250)), (LIME, BLUE));
+    assert_eq!(r.shell.tab_titles(), ["2,50,0,false,200,true,40px"]);
+}
+
+/// An editor of the older kind, whose page is written into its frame.
+#[test]
+fn a_page_is_written_into_a_frame_and_runs_there() {
+    let outer = page(
+        "<iframe id=f style='width:200px;height:100px'></iframe><script>\
+         var said = []; const w = f.contentWindow, d = w.document;\
+         onmessage = e => { said.push(e.data, e.source === w, e.origin === origin); document.title = said };\
+         f.onload = () => said.push('load', w.late);\
+         d.open(); d.write('<!doctype html><link rel=stylesheet href=/s.css><body><p id=p>x</p>\
+           <scr' + 'ipt>var a = parent.said.push(\"in\"); parent.postMessage(p.id, \"*\")</scr' + 'ipt>\
+           <scr' + 'ipt src=/late.js></scr' + 'ipt>'); d.close();\
+         said.push(w.a, d.getElementById('p').textContent, w.location.href)</script>",
+    );
+    let (addr, log) = serve(&[
+        ("a.test/", "", &outer),
+        (
+            "a.test/s.css",
+            "\r\nContent-Type: text/css",
+            "body { margin: 0; background: #0f0 }",
+        ),
+        (
+            "a.test/late.js",
+            "",
+            "var late = 'late'; parent.postMessage([localStorage.a = 1, parent.f.contentWindow === window], '*')",
+        ),
+    ]);
+    let mut r = Reader::at(addr, "http://a.test/");
+    assert_eq!(r.colour(10, 90), LIME);
+    let mut asked = log.lock().unwrap().clone();
+    asked.sort();
+    assert_eq!(asked, ["a.test/", "a.test/late.js", "a.test/s.css"]);
+    assert_eq!(
+        r.shell.tab_titles(),
+        ["in,1,x,about:blank,p,true,true,load,late,1,true,true,true"]
+    );
+}
+
+#[test]
+fn a_page_and_one_of_its_origin_in_a_frame_have_all_of_each_other() {
+    let outer = page(
+        "<script>var mine = { n: 1 }; function tell(...a) { document.title += '|' + a }</script>\
+         <iframe id=f src=/in style='width:200px;height:50px'></iframe><p id=x></p>\
+         <script>f.onload = () => tell('load', f.contentDocument.title, f.contentWindow.own(2),\
+           f.contentDocument.querySelector('#q') instanceof f.contentWindow.Element)</script>\
+         <iframe src=/deep style='height:50px'></iframe>",
+    );
+    let (addr, _) = serve(&[
+        ("a.test/", "", &outer),
+        (
+            "a.test/in",
+            "",
+            &page(
+                "<title>in</title><b id=q></b><script>parent.mine.n++; parent.tell('first', parent.mine.n, \
+                 frameElement.id, parent === top, parent.document.getElementById('x').tagName); \
+                 function own(n) { parent.x.textContent = n; return n * 2 }\
+                 frameElement.style.height = '80px'; document.body.style.background = 'red'</script>",
+            ),
+        ),
+        ("a.test/deep", "", "<iframe src=//a.test/deepest></iframe>"),
+        (
+            "a.test/deepest",
+            "",
+            "<script>top.tell('deep', parent.parent === top, parent.document.URL)</script>",
+        ),
+    ]);
+    let mut r = Reader::at(addr, "http://a.test/");
+    let title = r.shell.tab_titles()[0].clone();
+    let mut parts: Vec<&str> = title.split('|').skip(1).collect();
+    parts.sort_unstable();
+    assert_eq!(
+        parts,
+        [
+            "deep,true,http://a.test/deep",
+            "first,2,f,true,P",
+            "load,in,4,true"
+        ]
+    );
+    assert_eq!(r.colour(10, 70), RED);
+}
+
+/// What is of another origin, or of nobody's, stays shut, whatever it is and whoever asks.
+#[test]
+fn a_frame_of_another_origin_stays_shut() {
+    let look = "function look(w) { let s = []; for (const f of [() => w.document, () => w.mine, \
+         () => w.location.href, () => w.frameElement, () => w.localStorage, () => w.eval('1')]) \
+         try { s.push((typeof f())[0]) } catch (e) { s.push(e.name[0]) } return s }";
+    let outer = format!(
+        "<script>{look} var mine = 5</script><iframe id=f src=//b.test/></iframe>\
+         <iframe id=g src=/boxed sandbox=allow-scripts></iframe>\
+         <iframe id=h sandbox=allow-scripts></iframe><iframe id=i></iframe><script>\
+         onload = () => {{ document.title = [f, g, h].map(f => [f.contentDocument, look(f.contentWindow)]).join('|'); \
+           i.contentDocument.body.append('mine'); i.src = '//b.test/then'; \
+           i.onload = () => document.title += '|' + [i.contentDocument, look(i.contentWindow)] }}</script>"
+    );
+    let inner = format!(
+        "<script>{look} onload = () => parent.postMessage(look(parent) + '' + frameElement, '*')</script>"
+    );
+    let outer = outer + "<script>onmessage = e => document.title += '|' + e.data</script>";
+    let (addr, _) = serve(&[
+        ("a.test/", "", &outer),
+        ("b.test/", "", &inner),
+        ("a.test/boxed", "", &inner),
+        ("b.test/then", "", "<p>then"),
+    ]);
+    let r = Reader::at(addr, "http://a.test/");
+    let title = r.shell.tab_titles()[0].clone();
+    let shut = "S,u,S,u,u,T";
+    assert!(!title.is_empty());
+    for part in title.split('|') {
+        let part = part.trim_start_matches(',').trim_end_matches("null");
+        assert_eq!(part, shut, "{title}");
+    }
+}
