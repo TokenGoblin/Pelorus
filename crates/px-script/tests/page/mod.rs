@@ -99,8 +99,9 @@ impl Easel for Around {
         let line = format!("put {n} bytes at {at:?} in rows of {width}, {part:?}");
         self.drawn.borrow_mut().push(line);
     }
-    fn board_file(&mut self, _: NodeId, size: (u32, u32)) -> Option<Vec<u8>> {
-        (size.0 * size.1 > 0).then(|| b"PNG".to_vec())
+    fn board_file(&mut self, _: NodeId, size: (u32, u32), jpeg: Option<u8>) -> Option<Vec<u8>> {
+        let file = jpeg.map_or("PNG".to_owned(), |q| format!("JPG{q}"));
+        (size.0 * size.1 > 0).then(|| file.into_bytes())
     }
     /// A picture is of another site when its address says so.
     fn bits(&mut self, node: NodeId) -> Option<Bits> {

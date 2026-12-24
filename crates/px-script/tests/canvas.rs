@@ -222,7 +222,20 @@ fn pixels_are_taken_out_and_put_in() {
             "put 32 bytes at (0, 0) in rows of 4, [1, 1, 3, 2]",
         ],
     );
-    says("c.toDataURL('image/jpeg')", "data:image/png;base64,UE5H");
+    says("c.toDataURL('image/webp')", "data:image/png;base64,UE5H");
+    // How good it is to be, and what goes for something else.
+    for (given, is) in [
+        ("'image/jpeg', .8", 80),
+        ("'image/jpeg'", 92),
+        ("'IMAGE/JPEG', 0", 1),
+        ("'image/jpeg', 80", 92),
+        ("'image/jpeg', '.5'", 92),
+    ] {
+        says(
+            &format!("let u = c.toDataURL({given}); u.slice(0, 23) + atob(u.slice(23))"),
+            &format!("data:image/jpeg;base64,JPG{is}"),
+        );
+    }
 }
 
 #[test]

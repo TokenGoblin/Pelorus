@@ -67,10 +67,15 @@ impl File {
 
     /// The same, of bytes that are packed already.
     pub fn packed(&mut self, dict: &str, bytes: &[u8]) -> usize {
+        self.of(dict, "/FlateDecode", bytes)
+    }
+
+    /// The same, of bytes that are packed in this way.
+    pub fn of(&mut self, dict: &str, how: &str, bytes: &[u8]) -> usize {
         let number = self.reserve();
         self.start(number);
         let long = bytes.len();
-        let head = format!("<< {dict} /Filter /FlateDecode /Length {long} >>\nstream\n");
+        let head = format!("<< {dict} /Filter {how} /Length {long} >>\nstream\n");
         self.out.extend_from_slice(head.as_bytes());
         self.out.extend_from_slice(bytes);
         self.out.extend_from_slice(b"\nendstream\nendobj\n");

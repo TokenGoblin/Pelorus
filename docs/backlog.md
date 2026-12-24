@@ -2248,7 +2248,6 @@ ones that sites miss most first:
 - What is `fixed` is on the first sheet only, and the head of a table is not said again on the
   next. Lines may stay alone at the end of a sheet (`orphans`, `widows`).
 - `@page :first`, pages with names and boxes in the margins are left out.
-- Photos are kept without loss, where a JPEG file could go in as it is.
 - Effects on what is behind something (`backdrop-filter`, blends with the page) are not drawn.
 - The paper is Letter unless the page says otherwise; there is no choice for it.
 - A script that listens to `matchMedia('print')` hears nothing; `beforeprint` is said.

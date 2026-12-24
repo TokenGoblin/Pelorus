@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use crate::display_list::{ImageData, ImageFilter};
-use crate::png;
+use crate::{jpeg, png};
 
 use super::file::File;
 
@@ -75,14 +75,24 @@ impl Pictures {
         };
         let colours: Vec<u8> = all.iter().flat_map(|p| [p[0], p[1], p[2]]).collect();
         let packed = png::filtered(w as usize * 3, 3, &colours);
-        let number = file.packed(&(said(w, h, 3) + &solid), &packed);
+        // What does not get small without loss is a photo.
+        let photo = (packed.len() as u64 > pixels && pixels > 4096)
+            .then(|| {
+                let all: Vec<u8> = all.iter().flat_map(|p| [p[0], p[1], p[2], 255]).collect();
+                jpeg::encode(w, h, &all, 90)
+            })
+            .flatten();
+        let number = match photo {
+            Some(photo) => file.of(&(size_of(w, h, 3) + &solid), "/DCTDecode", &photo),
+            None => file.packed(&(said(w, h, 3) + &solid), &packed),
+        };
         self.numbers.push(number);
         self.drawn.insert(of, number);
         Some(number)
     }
 }
 
-fn said(w: u32, h: u32, colours: usize) -> String {
+fn size_of(w: u32, h: u32, colours: usize) -> String {
     let space = if colours == 1 {
         "/DeviceGray"
     } else {
@@ -90,6 +100,41 @@ fn said(w: u32, h: u32, colours: usize) -> String {
     };
     format!(
         "/Type /XObject /Subtype /Image /Width {w} /Height {h} /ColorSpace {space} \
-         /BitsPerComponent 8 /DecodeParms << /Predictor 15 /Colors {colours} /Columns {w} >>"
+         /BitsPerComponent 8"
     )
+}
+
+fn said(w: u32, h: u32, colours: usize) -> String {
+    size_of(w, h, colours)
+        + &format!(" /DecodeParms << /Predictor 15 /Colors {colours} /Columns {w} >>")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_photo_is_kept_as_one_and_a_drawing_without_loss() {
+        let (w, h) = (100, 100);
+        let mut state = 7u32;
+        let mut noise = || {
+            state = state.wrapping_mul(1_103_515_245).wrapping_add(12345);
+            (state >> 24) as u8
+        };
+        let photo: Vec<u8> = (0..w * h)
+            .flat_map(|_| [noise(), noise(), noise(), 255])
+            .collect();
+        let mut half = photo.clone();
+        half[3] = 100;
+        let drawing = [10, 200, 30, 255].repeat((w * h) as usize);
+        for (rgba, photos, masks) in [(photo, 1, 0), (half, 1, 1), (drawing, 0, 0)] {
+            let mut file = File::new();
+            let number = Pictures::default().add(&mut file, (w, h, rgba));
+            assert!(number.is_some());
+            let info = file.add("<< >>");
+            let out = String::from_utf8_lossy(&file.end(info, info)).into_owned();
+            assert_eq!(out.matches("/DCTDecode").count(), photos);
+            assert_eq!(out.matches("/SMask").count(), masks);
+        }
+    }
 }

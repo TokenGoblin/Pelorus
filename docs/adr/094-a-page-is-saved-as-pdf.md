@@ -62,12 +62,13 @@ D-Bus, which waits for a decision of its own (ADR 044).
 whoever gets the file, with tables that nobody has looked at. The letters used are enough.
 
 **A library.** What is needed of the format fits in a few hundred lines, and `flate2` is not
-needed for it: `px_paint::png` has the same compression.
+needed for it: `px_paint::png` has the same compression, and `px_paint::jpeg` writes photos.
+It does so as well for sites that make a photo smaller before they send it (`toBlob`).
 
 ## Consequences
 
 - One row more in the menu, under "Find in page". The chrome itself stays as it is.
-- A page with many photos makes a large file, since they are kept without loss.
+- Photos are kept as JPEG, made anew at the size that they are shown at, and lose a little.
 - What a page doesn't get on paper yet is in the backlog under "What a page on paper does not
   have yet".
 

@@ -669,14 +669,18 @@ impl Easel for Around {
         });
     }
 
-    fn board_file(&mut self, node: NodeId, size: (u32, u32)) -> Option<Vec<u8>> {
+    fn board_file(&mut self, node: NodeId, size: (u32, u32), jpeg: Option<u8>) -> Option<Vec<u8>> {
+        let file = |w, h, rgba: &[u8]| match jpeg {
+            Some(quality) => px_paint::jpeg::encode(w, h, rgba, quality),
+            None => px_paint::png::encode(w, h, rgba).ok(),
+        };
         self.page(None, |p| {
             if p.boards.all.get(&node).is_some_and(|d| !d.ours) {
                 let shown = p.boards.picture(node)?;
-                return px_paint::png::encode(shown.width, shown.height, &shown.rgba).ok();
+                return file(shown.width, shown.height, &shown.rgba);
             }
             let clear = Board::new(size.0, size.1)?.picture();
-            px_paint::png::encode(size.0, size.1, &clear.rgba).ok()
+            file(size.0, size.1, &clear.rgba)
         })
     }
 

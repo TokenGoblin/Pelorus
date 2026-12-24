@@ -20,6 +20,7 @@ pub mod glyph;
 pub mod gradient;
 pub mod image;
 pub mod imgpaint;
+pub mod jpeg;
 pub mod pdf;
 pub mod png;
 pub mod raster;

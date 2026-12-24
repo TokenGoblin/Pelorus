@@ -1718,10 +1718,10 @@ impl ScriptHost for Page {
         ctx: &mut Context,
         page: &Rc<RefCell<Self>>,
         this: H<host::HTMLCanvasElement>,
-        _: String,
-        _: JsValue,
+        kind: String,
+        quality: JsValue,
     ) -> JsResult<String> {
-        canvas::to_data_url(ctx, page, this)
+        canvas::to_data_url(ctx, page, this, &kind, &quality)
     }
 
     fn htmlcanvaselement_toblob(
@@ -1729,10 +1729,10 @@ impl ScriptHost for Page {
         page: &Rc<RefCell<Self>>,
         this: H<host::HTMLCanvasElement>,
         callback: rt::Callback<host::BlobCallback>,
-        _: String,
-        _: JsValue,
+        kind: String,
+        quality: JsValue,
     ) -> JsResult<()> {
-        canvas::to_blob(ctx, page, this, callback.id)
+        canvas::to_blob(ctx, page, this, callback.id, &kind, &quality)
     }
 
     fn canvaspattern_settransform(

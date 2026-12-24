@@ -41,8 +41,8 @@ in to. The page may show it. It may not see what is in it.
    One past that has no pixels, and drawing on it does nothing.
 6. Drawing on a canvas swaps its picture in what is laid out already. The page is laid out
    again only when the canvas has another size.
-7. `toDataURL` and `toBlob` make PNG, whatever is asked for, as the standard has it for a
-   type that a browser cannot make.
+7. `toDataURL` and `toBlob` make PNG, or JPEG when that is asked for (since ADR 094), and
+   PNG for any other type, as the standard has it for one that a browser cannot make.
 
 ## Alternatives rejected
 
