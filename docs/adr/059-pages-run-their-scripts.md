@@ -61,9 +61,12 @@ time zone is the computer's, because a page with the wrong time is wrong for its
 
 **The limits are those of the web and not of a test.** ADR 040 set 10 million loops in a
 call and calls 256 deep, and stopped all script for good at the first that went over.
-Ordinary programs do. For a page it is 100 million and 1,024 deep, on a thread with 64 MiB
-of stack (`tests/page_limits.rs` goes down every way through the engine on a quarter of
-it), and only the script that went over is ended, three times. The watchdog is what it
+Ordinary programs do. For a page it is 100 million loops, and only the script that went over
+is ended, three times. Calls go 10,000 deep, about as deep as in other browsers, or until
+three quarters of the 64 MiB of stack that the thread has are used, whichever comes first.
+A program that goes deeper gets a `RangeError` that it can catch, like everywhere
+(`tests/page_limits.rs` goes down every way through the engine on a quarter of that
+stack). At first it was 1,024 deep, and the script ended there. The watchdog is what it
 was: ten seconds without a pause ends the process, and the tab says so.
 
 **A page that rests costs nothing.** It says whether anything goes on in it, and the

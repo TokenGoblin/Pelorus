@@ -237,7 +237,7 @@ dictionary GetRootNodeOptions {
   boolean composed = false;
 };
 
-[Exposed=Window] interface Document : Node {
+[Exposed=Window, LegacyWindowAlias=HTMLDocument] interface Document : Node {
   constructor();
   [SameObject] readonly attribute DOMImplementation implementation;
   readonly attribute USVString URL;

@@ -8,7 +8,9 @@ use crate::{
         OrdinaryObject,
         function::{OrdinaryFunction, ThisMode},
     },
+    environments::EnvironmentStack,
     object::JsObject,
+    realm::Realm,
 };
 use bitflags::bitflags;
 use boa_ast::scope::{BindingLocator, Scope};
@@ -68,6 +70,55 @@ impl CodeBlockFlags {
 // SAFETY: Nothing in CodeBlockFlags needs tracing, so this is safe.
 unsafe impl Trace for CodeBlockFlags {
     empty_trace!();
+}
+
+/// What a function gives that does nothing else, such as `() => name` and `() => name.key`.
+///
+/// Programs put together out of modules have one for each name that a module exports, and
+/// ask it each time the name is used.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Gives {
+    /// The value of this binding.
+    Binding(u32),
+    /// What this inline cache reads from the value of the binding.
+    Property(u32, u32),
+}
+
+impl Gives {
+    /// Look for one in the code of a function that has no scope of its own.
+    fn of(code: &CodeBlock) -> Option<Self> {
+        let special = CodeBlockFlags::HAS_FUNCTION_SCOPE
+            | CodeBlockFlags::HAS_BINDING_IDENTIFIER
+            | CodeBlockFlags::IS_CLASS_CONSTRUCTOR
+            | CodeBlockFlags::IN_CLASS_FIELD_INITIALIZER
+            | CodeBlockFlags::IS_ASYNC
+            | CodeBlockFlags::IS_GENERATOR;
+        if code.flags.get().intersects(special) || !code.handlers.is_empty() {
+            return None;
+        }
+        let mut all = InstructionIterator::new(&code.bytecode).map(|(_, _, i)| i);
+        let Some(Instruction::GetName { dst, binding_index }) = all.next() else {
+            return None;
+        };
+        let mut from = u32::from(dst);
+        let mut gives = Self::Binding(u32::from(binding_index));
+        let mut next = all.next()?;
+        if let Instruction::GetPropertyByName {
+            dst,
+            value,
+            ic_index,
+        } = next
+            && u32::from(value) == from
+        {
+            from = u32::from(dst);
+            gives = Self::Property(u32::from(binding_index), u32::from(ic_index));
+            next = all.next()?;
+        }
+        let given = matches!(next, Instruction::SetAccumulator { src } if u32::from(src) == from);
+        let ends = matches!(all.next(), Some(Instruction::CheckReturn))
+            && matches!(all.next(), Some(Instruction::Return));
+        (given && ends).then_some(gives)
+    }
 }
 
 /// This represents a range in the code that handles exception throws.
@@ -144,6 +195,10 @@ pub struct CodeBlock {
     #[unsafe_ignore_trace]
     pub(crate) mapped_arguments_binding_indices: ThinVec<Option<u32>>,
 
+    /// Set when all the function does is give something that is there.
+    #[unsafe_ignore_trace]
+    pub(crate) gives: Option<Gives>,
+
     /// Bytecode
     #[unsafe_ignore_trace]
     pub(crate) bytecode: Bytecode,
@@ -178,12 +233,33 @@ pub struct CodeBlock {
 
 /// ---- `CodeBlock` public API ----
 impl CodeBlock {
+    /// Look for what the code gives, once all of it is there.
+    pub(crate) fn finished(mut self) -> Self {
+        self.gives = Gives::of(&self);
+        self
+    }
+
+    /// What a function with this code and these environments gives, if nothing has to run for
+    /// that.
+    #[inline]
+    pub(crate) fn given(&self, environments: &EnvironmentStack, realm: &Realm) -> Option<JsValue> {
+        let read = |binding: u32| {
+            let locator = &self.bindings[binding as usize];
+            environments.value_in_place(locator, realm.environment())
+        };
+        match self.gives? {
+            Gives::Binding(binding) => read(binding),
+            Gives::Property(binding, ic) => self.ic[ic as usize].read(&read(binding)?.as_object()?),
+        }
+    }
+
     /// Creates a new `CodeBlock`.
     #[must_use]
     pub fn new(name: JsString, length: u32, strict: bool) -> Self {
         let mut flags = CodeBlockFlags::empty();
         flags.set(CodeBlockFlags::STRICT, strict);
         Self {
+            gives: None,
             bytecode: Bytecode::default(),
             constants: ThinVec::default(),
             bindings: Box::default(),

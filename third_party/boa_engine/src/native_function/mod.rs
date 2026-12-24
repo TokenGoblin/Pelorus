@@ -13,7 +13,7 @@ use crate::object::internal_methods::InternalMethodCallContext;
 use crate::value::JsVariant;
 use crate::{
     Context, JsNativeError, JsObject, JsResult, JsValue,
-    builtins::{OrdinaryObject, function::ConstructorKind},
+    builtins::{OrdinaryObject, function::{BuiltInFunctionObject, ConstructorKind}},
     context::intrinsics::StandardConstructors,
     object::{
         FunctionObjectBuilder, JsData, JsFunction, JsPromise,
@@ -145,6 +145,13 @@ unsafe impl Trace for NativeFunction {
             mark(c);
         }
     });
+}
+
+impl NativeFunction {
+    /// Whether this is that function.
+    fn is(&self, pointer: NativeFunctionPointer) -> bool {
+        matches!(self.inner, Inner::PointerFn(f) if std::ptr::fn_addr_eq(f, pointer))
+    }
 }
 
 impl std::fmt::Debug for NativeFunction {
@@ -333,6 +340,13 @@ pub(crate) fn native_function_call(
     argument_count: usize,
     context: &mut InternalMethodCallContext<'_>,
 ) -> JsResult<CallValue> {
+    let is_call = obj
+        .downcast_ref::<NativeFunctionObject>()
+        .is_some_and(|f| f.f.is(BuiltInFunctionObject::call));
+    if is_call && let Some((function, left)) = context.vm.stack.unwrap_call(argument_count) {
+        return Ok(function.__call__(left));
+    }
+
     let args = context
         .vm
         .stack

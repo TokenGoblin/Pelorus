@@ -24,6 +24,8 @@ and through another engine and comparing what came out. The worst of them:
 - What a place in a program remembers of a property it read or wrote stayed the same after a
   prototype changed. A setter that was gone brought the process down.
 - `a - (a = b)` read `a` after it was written.
+- JSON more than 128 levels deep was refused, and so was half of a pair of units in a text.
+- Recursion that went too deep ended a script, which could not catch it.
 - Programs that are written correctly were not read at all: `export { x }` at the very end of
   a file, `import { of }`, a comma at the start of a line of `let`, a call of a function
   named `async`, a parameter like `{[name]: x = 1}`. Of about 90,000 published files 99 were
@@ -48,7 +50,12 @@ Nothing on our side of the engine can put these right.
    of operators in the parser, what a place remembers of properties, asking whether two
    values are the same, what an array makes of itself, what a call asks memory for, copies
    between registers that nothing needs, and how often the collector runs and how much of
-   the heap it goes over twice. No feature is added, and no `unsafe`.
+   the heap it goes over twice, functions that only give something that is there, calls by
+   way of `call`, names written in brackets, the methods of a text, the chain of
+   environments, which has no nodes of its own any more, JSON, which was made into a
+   program that was then run, changing and copying lists, which was done an element at a time
+   by the letter of the language, and putting a pattern to all of a text, which began from
+   the rest of the text at every letter. No feature is added, and no `unsafe`.
 3. **Security updates.** Advisories go by the name and version of a published crate, and the
    tools say nothing about a crate in a folder (tried with `cargo deny` and a crate that has
    an advisory). So `third_party/published/` names the same crates as they were published,
@@ -87,8 +94,8 @@ so it waits for the owner's word.
 - cargo-vet treats the copies like the published crates: nobody has audited them, and the
   exemptions say so.
 - Left as it is, being rare: some uses of a name before its `let` do not throw, an assignment
-  to a function expression's own name in strict code does not throw, and recursion without
-  end cannot be caught.
+  to a function expression's own name in strict code does not throw, and a program whose text
+  has 10,000 brackets inside each other brings its process down.
 
 ## Verification
 

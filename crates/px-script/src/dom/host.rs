@@ -1297,6 +1297,105 @@ impl BinaryType {
     }
 }
 
+/// IDL enum `IDBRequestReadyState`.
+#[allow(non_camel_case_types)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum IDBRequestReadyState {
+    Pending,
+    Done,
+}
+impl IDBRequestReadyState {
+    pub const ALL: &'static [IDBRequestReadyState] = &[
+        IDBRequestReadyState::Pending,
+        IDBRequestReadyState::Done,
+    ];
+    /// The IDL string for this value.
+    pub fn as_idl_str(self) -> &'static str {
+        match self {
+            IDBRequestReadyState::Pending => "pending",
+            IDBRequestReadyState::Done => "done",
+        }
+    }
+    /// Exact, case-sensitive match; `None` means the script layer throws a `TypeError`.
+    pub fn from_idl_str(s: &str) -> ::std::option::Option<IDBRequestReadyState> {
+        match s {
+            "pending" => ::std::option::Option::Some(IDBRequestReadyState::Pending),
+            "done" => ::std::option::Option::Some(IDBRequestReadyState::Done),
+            _ => ::std::option::Option::None,
+        }
+    }
+}
+
+/// IDL enum `IDBTransactionMode`.
+#[allow(non_camel_case_types)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum IDBTransactionMode {
+    Readonly,
+    Readwrite,
+    Versionchange,
+}
+impl IDBTransactionMode {
+    pub const ALL: &'static [IDBTransactionMode] = &[
+        IDBTransactionMode::Readonly,
+        IDBTransactionMode::Readwrite,
+        IDBTransactionMode::Versionchange,
+    ];
+    /// The IDL string for this value.
+    pub fn as_idl_str(self) -> &'static str {
+        match self {
+            IDBTransactionMode::Readonly => "readonly",
+            IDBTransactionMode::Readwrite => "readwrite",
+            IDBTransactionMode::Versionchange => "versionchange",
+        }
+    }
+    /// Exact, case-sensitive match; `None` means the script layer throws a `TypeError`.
+    pub fn from_idl_str(s: &str) -> ::std::option::Option<IDBTransactionMode> {
+        match s {
+            "readonly" => ::std::option::Option::Some(IDBTransactionMode::Readonly),
+            "readwrite" => ::std::option::Option::Some(IDBTransactionMode::Readwrite),
+            "versionchange" => ::std::option::Option::Some(IDBTransactionMode::Versionchange),
+            _ => ::std::option::Option::None,
+        }
+    }
+}
+
+/// IDL enum `IDBCursorDirection`.
+#[allow(non_camel_case_types)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum IDBCursorDirection {
+    Next,
+    Nextunique,
+    Prev,
+    Prevunique,
+}
+impl IDBCursorDirection {
+    pub const ALL: &'static [IDBCursorDirection] = &[
+        IDBCursorDirection::Next,
+        IDBCursorDirection::Nextunique,
+        IDBCursorDirection::Prev,
+        IDBCursorDirection::Prevunique,
+    ];
+    /// The IDL string for this value.
+    pub fn as_idl_str(self) -> &'static str {
+        match self {
+            IDBCursorDirection::Next => "next",
+            IDBCursorDirection::Nextunique => "nextunique",
+            IDBCursorDirection::Prev => "prev",
+            IDBCursorDirection::Prevunique => "prevunique",
+        }
+    }
+    /// Exact, case-sensitive match; `None` means the script layer throws a `TypeError`.
+    pub fn from_idl_str(s: &str) -> ::std::option::Option<IDBCursorDirection> {
+        match s {
+            "next" => ::std::option::Option::Some(IDBCursorDirection::Next),
+            "nextunique" => ::std::option::Option::Some(IDBCursorDirection::Nextunique),
+            "prev" => ::std::option::Option::Some(IDBCursorDirection::Prev),
+            "prevunique" => ::std::option::Option::Some(IDBCursorDirection::Prevunique),
+            _ => ::std::option::Option::None,
+        }
+    }
+}
+
 /// IDL enum `WorkerType`.
 #[allow(non_camel_case_types)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -2650,6 +2749,47 @@ impl ::std::default::Default for CloseEventInit {
     }
 }
 
+/// IDL dictionary `IDBVersionChangeEventInit`.
+/// Script-object conversion order: EventInit.bubbles, EventInit.cancelable, EventInit.composed, IDBVersionChangeEventInit.newVersion, IDBVersionChangeEventInit.oldVersion.
+#[allow(non_camel_case_types)]
+#[derive(Debug, Clone, PartialEq)]
+pub struct IDBVersionChangeEventInit {
+    /// Members inherited from `EventInit`.
+    pub parent: EventInit,
+    /// `oldVersion`
+    pub old_version: u64,
+    /// `newVersion`
+    pub new_version: ::std::option::Option<u64>,
+}
+impl ::std::default::Default for IDBVersionChangeEventInit {
+    fn default() -> Self {
+        IDBVersionChangeEventInit {
+            parent: ::std::default::Default::default(),
+            old_version: 0,
+            new_version: ::std::option::Option::None,
+        }
+    }
+}
+
+/// IDL dictionary `IDBIndexParameters`.
+/// Script-object conversion order: IDBIndexParameters.multiEntry, IDBIndexParameters.unique.
+#[allow(non_camel_case_types)]
+#[derive(Debug, Clone, PartialEq)]
+pub struct IDBIndexParameters {
+    /// `unique`
+    pub unique: bool,
+    /// `multiEntry`
+    pub multi_entry: bool,
+}
+impl ::std::default::Default for IDBIndexParameters {
+    fn default() -> Self {
+        IDBIndexParameters {
+            unique: false,
+            multi_entry: false,
+        }
+    }
+}
+
 /// IDL dictionary `WorkerOptions`.
 /// Script-object conversion order: WorkerOptions.credentials, WorkerOptions.name, WorkerOptions.type.
 #[allow(non_camel_case_types)]
@@ -2689,6 +2829,17 @@ impl ::std::default::Default for DragEventInit {
             data_transfer: ::std::option::Option::None,
         }
     }
+}
+
+/// IDL dictionary `FormDataEventInit`.
+/// Script-object conversion order: EventInit.bubbles, EventInit.cancelable, EventInit.composed, FormDataEventInit.formData.
+#[allow(non_camel_case_types)]
+#[derive(Debug, Clone, PartialEq)]
+pub struct FormDataEventInit {
+    /// Members inherited from `EventInit`.
+    pub parent: EventInit,
+    /// `formData`
+    pub form_data: rt::Handle<FormData>,
 }
 
 /// IDL dictionary `PointerEventInit`.
@@ -3663,6 +3814,26 @@ pub trait DocumentHost: NodeHost {
     fn timeline(&mut self, this: rt::Handle<Document>) -> rt::HostResult<rt::Handle<DocumentTimeline>>;
     /// Getter for `anchors`. [SameObject]: return the same object each time
     fn anchors(&mut self, this: rt::Handle<Document>) -> rt::HostResult<rt::Handle<HTMLCollection>>;
+    /// Getter for `fgColor`.
+    fn fg_color(&mut self, this: rt::Handle<Document>) -> rt::HostResult<DOMString>;
+    /// Setter for `fgColor`.
+    fn set_fg_color(&mut self, this: rt::Handle<Document>, value: DOMString) -> rt::HostResult<()>;
+    /// Getter for `linkColor`.
+    fn link_color(&mut self, this: rt::Handle<Document>) -> rt::HostResult<DOMString>;
+    /// Setter for `linkColor`.
+    fn set_link_color(&mut self, this: rt::Handle<Document>, value: DOMString) -> rt::HostResult<()>;
+    /// Getter for `vlinkColor`.
+    fn vlink_color(&mut self, this: rt::Handle<Document>) -> rt::HostResult<DOMString>;
+    /// Setter for `vlinkColor`.
+    fn set_vlink_color(&mut self, this: rt::Handle<Document>, value: DOMString) -> rt::HostResult<()>;
+    /// Getter for `alinkColor`.
+    fn alink_color(&mut self, this: rt::Handle<Document>) -> rt::HostResult<DOMString>;
+    /// Setter for `alinkColor`.
+    fn set_alink_color(&mut self, this: rt::Handle<Document>, value: DOMString) -> rt::HostResult<()>;
+    /// Getter for `bgColor`.
+    fn bg_color(&mut self, this: rt::Handle<Document>) -> rt::HostResult<DOMString>;
+    /// Setter for `bgColor`.
+    fn set_bg_color(&mut self, this: rt::Handle<Document>, value: DOMString) -> rt::HostResult<()>;
     /// Getter for `styleSheets`. [SameObject]: return the same object each time
     fn style_sheets(&mut self, this: rt::Handle<Document>) -> rt::HostResult<rt::Handle<StyleSheetList>>;
     /// Getter for `activeElement`.
@@ -3739,6 +3910,16 @@ pub trait DocumentHost: NodeHost {
     fn elements_from_point(&mut self, this: rt::Handle<Document>, x: f64, y: f64) -> rt::HostResult<::std::vec::Vec<rt::Handle<Element>>>;
     /// Operation.
     fn get_animations(&mut self, this: rt::Handle<Document>) -> rt::HostResult<::std::vec::Vec<rt::Handle<Animation>>>;
+    /// Operation.
+    fn clear(&mut self, this: rt::Handle<Document>) -> rt::HostResult<()>;
+    /// Operation.
+    fn capture_events(&mut self, this: rt::Handle<Document>) -> rt::HostResult<()>;
+    /// Operation.
+    fn release_events(&mut self, this: rt::Handle<Document>) -> rt::HostResult<()>;
+    /// Operation.
+    fn query_command_indeterm(&mut self, this: rt::Handle<Document>, command_id: DOMString) -> rt::HostResult<bool>;
+    /// Operation.
+    fn query_command_value(&mut self, this: rt::Handle<Document>, command_id: DOMString) -> rt::HostResult<DOMString>;
     /// Operation.
     fn get_element_by_id(&mut self, this: rt::Handle<Document>, element_id: DOMString) -> rt::HostResult<::std::option::Option<rt::Handle<Element>>>;
     /// Operation.
@@ -3878,12 +4059,18 @@ pub trait ShadowRootHost: DocumentFragmentHost {
     fn inner_html(&mut self, this: rt::Handle<ShadowRoot>) -> rt::HostResult<DOMString>;
     /// Setter for `innerHTML`.
     fn set_inner_html(&mut self, this: rt::Handle<ShadowRoot>, value: DOMString) -> rt::HostResult<()>;
+    /// Getter for `slotAssignment`.
+    fn slot_assignment(&mut self, this: rt::Handle<ShadowRoot>) -> rt::HostResult<DOMString>;
     /// Getter for `styleSheets`. [SameObject]: return the same object each time
     fn style_sheets(&mut self, this: rt::Handle<ShadowRoot>) -> rt::HostResult<rt::Handle<StyleSheetList>>;
     /// Getter for `activeElement`.
     fn active_element(&mut self, this: rt::Handle<ShadowRoot>) -> rt::HostResult<::std::option::Option<rt::Handle<Element>>>;
     /// Operation.
     fn element_from_point(&mut self, this: rt::Handle<ShadowRoot>, x: f64, y: f64) -> rt::HostResult<::std::option::Option<rt::Handle<Element>>>;
+    /// Operation.
+    fn get_html(&mut self, this: rt::Handle<ShadowRoot>, options: ::std::option::Option<rt::ScriptValue>) -> rt::HostResult<DOMString>;
+    /// Operation.
+    fn set_html_unsafe(&mut self, this: rt::Handle<ShadowRoot>, html: DOMString) -> rt::HostResult<()>;
 }
 
 /// Interface `Element`, exposed in Window.
@@ -3952,6 +4139,8 @@ pub trait ElementHost: NodeHost {
     fn outer_html(&mut self, this: rt::Handle<Element>) -> rt::HostResult<DOMString>;
     /// Setter for `outerHTML`.
     fn set_outer_html(&mut self, this: rt::Handle<Element>, value: DOMString) -> rt::HostResult<()>;
+    /// Getter for `currentCSSZoom`.
+    fn current_css_zoom(&mut self, this: rt::Handle<Element>) -> rt::HostResult<f64>;
     /// Getter for `children`. [SameObject]: return the same object each time
     fn children(&mut self, this: rt::Handle<Element>) -> rt::HostResult<rt::Handle<HTMLCollection>>;
     /// Getter for `firstElementChild`.
@@ -4733,6 +4922,8 @@ pub trait FileHost: BlobHost {
     fn name(&mut self, this: rt::Handle<File>) -> rt::HostResult<DOMString>;
     /// Getter for `lastModified`.
     fn last_modified(&mut self, this: rt::Handle<File>) -> rt::HostResult<i64>;
+    /// Getter for `webkitRelativePath`.
+    fn webkit_relative_path(&mut self, this: rt::Handle<File>) -> rt::HostResult<USVString>;
 }
 
 /// Interface `FileReader`, exposed in Window, Worker.
@@ -4869,6 +5060,14 @@ pub trait HTMLElementHost: ElementHost {
     fn outer_text(&mut self, this: rt::Handle<HTMLElement>) -> rt::HostResult<DOMString>;
     /// Setter for `outerText`.
     fn set_outer_text(&mut self, this: rt::Handle<HTMLElement>, value: DOMString) -> rt::HostResult<()>;
+    /// Getter for `autocorrect`.
+    fn autocorrect(&mut self, this: rt::Handle<HTMLElement>) -> rt::HostResult<bool>;
+    /// Setter for `autocorrect`.
+    fn set_autocorrect(&mut self, this: rt::Handle<HTMLElement>, value: bool) -> rt::HostResult<()>;
+    /// Getter for `writingSuggestions`.
+    fn writing_suggestions(&mut self, this: rt::Handle<HTMLElement>) -> rt::HostResult<DOMString>;
+    /// Setter for `writingSuggestions`.
+    fn set_writing_suggestions(&mut self, this: rt::Handle<HTMLElement>, value: DOMString) -> rt::HostResult<()>;
     /// Getter for `style`. [SameObject]: return the same object each time
     fn style(&mut self, this: rt::Handle<HTMLElement>) -> rt::HostResult<rt::Handle<CSSStyleDeclaration>>;
     /// Getter for `contentEditable`.
@@ -6100,6 +6299,8 @@ pub trait HTMLInputElementHost: HTMLElementHost {
     fn files(&mut self, this: rt::Handle<HTMLInputElement>) -> rt::HostResult<::std::option::Option<rt::Handle<FileList>>>;
     /// Setter for `files`.
     fn set_files(&mut self, this: rt::Handle<HTMLInputElement>, value: ::std::option::Option<rt::Handle<FileList>>) -> rt::HostResult<()>;
+    /// Getter for `webkitEntries`.
+    fn webkit_entries(&mut self, this: rt::Handle<HTMLInputElement>) -> rt::HostResult<::std::vec::Vec<rt::ScriptValue>>;
     /// Getter for `popoverTargetElement`.
     fn popover_target_element(&mut self, this: rt::Handle<HTMLInputElement>) -> rt::HostResult<::std::option::Option<rt::Handle<Element>>>;
     /// Setter for `popoverTargetElement`.
@@ -6674,6 +6875,10 @@ impl rt::Upcast<EventTarget> for HTMLTemplateElement {}
 pub trait HTMLTemplateElementHost: HTMLElementHost {
     /// Getter for `content`.
     fn content(&mut self, this: rt::Handle<HTMLTemplateElement>) -> rt::HostResult<rt::Handle<DocumentFragment>>;
+    /// Getter for `shadowRootMode`.
+    fn shadow_root_mode(&mut self, this: rt::Handle<HTMLTemplateElement>) -> rt::HostResult<DOMString>;
+    /// Setter for `shadowRootMode`.
+    fn set_shadow_root_mode(&mut self, this: rt::Handle<HTMLTemplateElement>, value: DOMString) -> rt::HostResult<()>;
 }
 
 /// Interface `HTMLSlotElement`, exposed in Window.
@@ -6863,6 +7068,8 @@ pub trait WindowHost: EventTargetHost {
     fn statusbar(&mut self, this: rt::Handle<Window>) -> rt::HostResult<rt::Handle<BarProp>>;
     /// Getter for `toolbar`.
     fn toolbar(&mut self, this: rt::Handle<Window>) -> rt::HostResult<rt::Handle<BarProp>>;
+    /// Getter for `indexedDB`.
+    fn indexed_db(&mut self, this: rt::Handle<Window>) -> rt::HostResult<rt::Handle<IDBFactory>>;
     /// Getter for `scheduler`.
     fn scheduler(&mut self, this: rt::Handle<Window>) -> rt::HostResult<rt::Handle<Scheduler>>;
     /// Getter for `origin`.
@@ -8760,6 +8967,34 @@ pub trait FontFaceHost {
     fn set_display(&mut self, this: rt::Handle<FontFace>, value: DOMString) -> rt::HostResult<()>;
     /// Getter for `status`.
     fn status(&mut self, this: rt::Handle<FontFace>) -> rt::HostResult<DOMString>;
+    /// Getter for `stretch`.
+    fn stretch(&mut self, this: rt::Handle<FontFace>) -> rt::HostResult<DOMString>;
+    /// Setter for `stretch`.
+    fn set_stretch(&mut self, this: rt::Handle<FontFace>, value: DOMString) -> rt::HostResult<()>;
+    /// Getter for `unicodeRange`.
+    fn unicode_range(&mut self, this: rt::Handle<FontFace>) -> rt::HostResult<DOMString>;
+    /// Setter for `unicodeRange`.
+    fn set_unicode_range(&mut self, this: rt::Handle<FontFace>, value: DOMString) -> rt::HostResult<()>;
+    /// Getter for `featureSettings`.
+    fn feature_settings(&mut self, this: rt::Handle<FontFace>) -> rt::HostResult<DOMString>;
+    /// Setter for `featureSettings`.
+    fn set_feature_settings(&mut self, this: rt::Handle<FontFace>, value: DOMString) -> rt::HostResult<()>;
+    /// Getter for `variationSettings`.
+    fn variation_settings(&mut self, this: rt::Handle<FontFace>) -> rt::HostResult<DOMString>;
+    /// Setter for `variationSettings`.
+    fn set_variation_settings(&mut self, this: rt::Handle<FontFace>, value: DOMString) -> rt::HostResult<()>;
+    /// Getter for `ascentOverride`.
+    fn ascent_override(&mut self, this: rt::Handle<FontFace>) -> rt::HostResult<DOMString>;
+    /// Setter for `ascentOverride`.
+    fn set_ascent_override(&mut self, this: rt::Handle<FontFace>, value: DOMString) -> rt::HostResult<()>;
+    /// Getter for `descentOverride`.
+    fn descent_override(&mut self, this: rt::Handle<FontFace>) -> rt::HostResult<DOMString>;
+    /// Setter for `descentOverride`.
+    fn set_descent_override(&mut self, this: rt::Handle<FontFace>, value: DOMString) -> rt::HostResult<()>;
+    /// Getter for `lineGapOverride`.
+    fn line_gap_override(&mut self, this: rt::Handle<FontFace>) -> rt::HostResult<DOMString>;
+    /// Setter for `lineGapOverride`.
+    fn set_line_gap_override(&mut self, this: rt::Handle<FontFace>, value: DOMString) -> rt::HostResult<()>;
 }
 
 /// Interface `AnimationEvent`, exposed in Window.
@@ -9908,6 +10143,215 @@ pub trait BroadcastChannelHost: EventTargetHost {
     fn close(&mut self, this: rt::Handle<BroadcastChannel>) -> rt::HostResult<()>;
 }
 
+/// Interface `DOMStringList`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum DOMStringList {}
+impl DOMStringList {
+    pub const NAME: &'static str = "DOMStringList";
+}
+
+/// What the host implements for `DOMStringList`.
+#[allow(non_camel_case_types)]
+pub trait DOMStringListHost {
+    /// Getter for `length`.
+    fn length(&mut self, this: rt::Handle<DOMStringList>) -> rt::HostResult<u32>;
+    /// Special operation: getter.
+    fn item(&mut self, this: rt::Handle<DOMStringList>, index: u32) -> rt::HostResult<::std::option::Option<DOMString>>;
+    /// Operation.
+    fn contains(&mut self, this: rt::Handle<DOMStringList>, string: DOMString) -> rt::HostResult<bool>;
+}
+
+/// Interface `IDBRequest`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum IDBRequest {}
+impl IDBRequest {
+    pub const NAME: &'static str = "IDBRequest";
+}
+impl rt::Upcast<EventTarget> for IDBRequest {}
+
+/// What the host implements for `IDBRequest`.
+#[allow(non_camel_case_types)]
+pub trait IDBRequestHost: EventTargetHost {
+    /// Getter for `transaction`.
+    fn transaction(&mut self, this: rt::Handle<IDBRequest>) -> rt::HostResult<::std::option::Option<rt::Handle<IDBTransaction>>>;
+    /// Getter for `readyState`.
+    fn ready_state(&mut self, this: rt::Handle<IDBRequest>) -> rt::HostResult<IDBRequestReadyState>;
+}
+
+/// Interface `IDBOpenDBRequest`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum IDBOpenDBRequest {}
+impl IDBOpenDBRequest {
+    pub const NAME: &'static str = "IDBOpenDBRequest";
+}
+impl rt::Upcast<IDBRequest> for IDBOpenDBRequest {}
+impl rt::Upcast<EventTarget> for IDBOpenDBRequest {}
+
+/// What the host implements for `IDBOpenDBRequest`.
+#[allow(non_camel_case_types)]
+pub trait IDBOpenDBRequestHost: IDBRequestHost {
+}
+impl<T: IDBRequestHost> IDBOpenDBRequestHost for T {}
+
+/// Interface `IDBVersionChangeEvent`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum IDBVersionChangeEvent {}
+impl IDBVersionChangeEvent {
+    pub const NAME: &'static str = "IDBVersionChangeEvent";
+}
+impl rt::Upcast<Event> for IDBVersionChangeEvent {}
+
+/// What the host implements for `IDBVersionChangeEvent`.
+#[allow(non_camel_case_types)]
+pub trait IDBVersionChangeEventHost: EventHost {
+}
+impl<T: EventHost> IDBVersionChangeEventHost for T {}
+
+/// Interface `IDBFactory`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum IDBFactory {}
+impl IDBFactory {
+    pub const NAME: &'static str = "IDBFactory";
+}
+
+/// What the host implements for `IDBFactory`.
+#[allow(non_camel_case_types)]
+pub trait IDBFactoryHost {
+}
+impl<T> IDBFactoryHost for T {}
+
+/// Interface `IDBDatabase`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum IDBDatabase {}
+impl IDBDatabase {
+    pub const NAME: &'static str = "IDBDatabase";
+}
+impl rt::Upcast<EventTarget> for IDBDatabase {}
+
+/// What the host implements for `IDBDatabase`.
+#[allow(non_camel_case_types)]
+pub trait IDBDatabaseHost: EventTargetHost {
+    /// Getter for `name`.
+    fn name(&mut self, this: rt::Handle<IDBDatabase>) -> rt::HostResult<DOMString>;
+    /// Getter for `version`.
+    fn version(&mut self, this: rt::Handle<IDBDatabase>) -> rt::HostResult<u64>;
+    /// Getter for `objectStoreNames`.
+    fn object_store_names(&mut self, this: rt::Handle<IDBDatabase>) -> rt::HostResult<rt::Handle<DOMStringList>>;
+}
+
+/// Interface `IDBTransaction`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum IDBTransaction {}
+impl IDBTransaction {
+    pub const NAME: &'static str = "IDBTransaction";
+}
+impl rt::Upcast<EventTarget> for IDBTransaction {}
+
+/// What the host implements for `IDBTransaction`.
+#[allow(non_camel_case_types)]
+pub trait IDBTransactionHost: EventTargetHost {
+    /// Getter for `objectStoreNames`.
+    fn object_store_names(&mut self, this: rt::Handle<IDBTransaction>) -> rt::HostResult<rt::Handle<DOMStringList>>;
+    /// Getter for `mode`.
+    fn mode(&mut self, this: rt::Handle<IDBTransaction>) -> rt::HostResult<IDBTransactionMode>;
+    /// Getter for `durability`.
+    fn durability(&mut self, this: rt::Handle<IDBTransaction>) -> rt::HostResult<DOMString>;
+    /// Getter for `db`.
+    fn db(&mut self, this: rt::Handle<IDBTransaction>) -> rt::HostResult<rt::Handle<IDBDatabase>>;
+    /// Operation.
+    fn object_store(&mut self, this: rt::Handle<IDBTransaction>, name: DOMString) -> rt::HostResult<rt::Handle<IDBObjectStore>>;
+}
+
+/// Interface `IDBObjectStore`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum IDBObjectStore {}
+impl IDBObjectStore {
+    pub const NAME: &'static str = "IDBObjectStore";
+}
+
+/// What the host implements for `IDBObjectStore`.
+#[allow(non_camel_case_types)]
+pub trait IDBObjectStoreHost {
+    /// Getter for `name`.
+    fn name(&mut self, this: rt::Handle<IDBObjectStore>) -> rt::HostResult<DOMString>;
+    /// Getter for `indexNames`.
+    fn index_names(&mut self, this: rt::Handle<IDBObjectStore>) -> rt::HostResult<rt::Handle<DOMStringList>>;
+    /// Getter for `transaction`.
+    fn transaction(&mut self, this: rt::Handle<IDBObjectStore>) -> rt::HostResult<rt::Handle<IDBTransaction>>;
+    /// Getter for `autoIncrement`.
+    fn auto_increment(&mut self, this: rt::Handle<IDBObjectStore>) -> rt::HostResult<bool>;
+    /// Operation.
+    fn index(&mut self, this: rt::Handle<IDBObjectStore>, name: DOMString) -> rt::HostResult<rt::Handle<IDBIndex>>;
+    /// Operation.
+    fn delete_index(&mut self, this: rt::Handle<IDBObjectStore>, name: DOMString) -> rt::HostResult<()>;
+}
+
+/// Interface `IDBIndex`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum IDBIndex {}
+impl IDBIndex {
+    pub const NAME: &'static str = "IDBIndex";
+}
+
+/// What the host implements for `IDBIndex`.
+#[allow(non_camel_case_types)]
+pub trait IDBIndexHost {
+    /// Getter for `name`.
+    fn name(&mut self, this: rt::Handle<IDBIndex>) -> rt::HostResult<DOMString>;
+    /// Getter for `objectStore`.
+    fn object_store(&mut self, this: rt::Handle<IDBIndex>) -> rt::HostResult<rt::Handle<IDBObjectStore>>;
+    /// Getter for `multiEntry`.
+    fn multi_entry(&mut self, this: rt::Handle<IDBIndex>) -> rt::HostResult<bool>;
+    /// Getter for `unique`.
+    fn unique(&mut self, this: rt::Handle<IDBIndex>) -> rt::HostResult<bool>;
+}
+
+/// Interface `IDBKeyRange`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum IDBKeyRange {}
+impl IDBKeyRange {
+    pub const NAME: &'static str = "IDBKeyRange";
+}
+
+/// What the host implements for `IDBKeyRange`.
+#[allow(non_camel_case_types)]
+pub trait IDBKeyRangeHost {
+    /// Getter for `lowerOpen`.
+    fn lower_open(&mut self, this: rt::Handle<IDBKeyRange>) -> rt::HostResult<bool>;
+    /// Getter for `upperOpen`.
+    fn upper_open(&mut self, this: rt::Handle<IDBKeyRange>) -> rt::HostResult<bool>;
+}
+
+/// Interface `IDBCursor`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum IDBCursor {}
+impl IDBCursor {
+    pub const NAME: &'static str = "IDBCursor";
+}
+
+/// What the host implements for `IDBCursor`.
+#[allow(non_camel_case_types)]
+pub trait IDBCursorHost {
+    /// Getter for `direction`.
+    fn direction(&mut self, this: rt::Handle<IDBCursor>) -> rt::HostResult<IDBCursorDirection>;
+    /// Getter for `request`.
+    fn request(&mut self, this: rt::Handle<IDBCursor>) -> rt::HostResult<rt::Handle<IDBRequest>>;
+}
+
+/// Interface `IDBCursorWithValue`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum IDBCursorWithValue {}
+impl IDBCursorWithValue {
+    pub const NAME: &'static str = "IDBCursorWithValue";
+}
+impl rt::Upcast<IDBCursor> for IDBCursorWithValue {}
+
+/// What the host implements for `IDBCursorWithValue`.
+#[allow(non_camel_case_types)]
+pub trait IDBCursorWithValueHost: IDBCursorHost {
+}
+impl<T: IDBCursorHost> IDBCursorWithValueHost for T {}
+
 /// Interface `SVGTextContentElement`, exposed in Window.
 #[allow(non_camel_case_types)]
 pub enum SVGTextContentElement {}
@@ -10673,6 +11117,20 @@ pub trait SchedulerHost {
 }
 impl<T> SchedulerHost for T {}
 
+/// Interface `FormDataEvent`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum FormDataEvent {}
+impl FormDataEvent {
+    pub const NAME: &'static str = "FormDataEvent";
+}
+impl rt::Upcast<Event> for FormDataEvent {}
+
+/// What the host implements for `FormDataEvent`.
+#[allow(non_camel_case_types)]
+pub trait FormDataEventHost: EventHost {
+}
+impl<T: EventHost> FormDataEventHost for T {}
+
 /// Interface `PointerEvent`, exposed in Window.
 #[allow(non_camel_case_types)]
 pub enum PointerEvent {}
@@ -10686,6 +11144,10 @@ impl rt::Upcast<Event> for PointerEvent {}
 /// What the host implements for `PointerEvent`.
 #[allow(non_camel_case_types)]
 pub trait PointerEventHost: MouseEventHost {
+    /// Getter for `altitudeAngle`.
+    fn altitude_angle(&mut self, this: rt::Handle<PointerEvent>) -> rt::HostResult<f64>;
+    /// Getter for `azimuthAngle`.
+    fn azimuth_angle(&mut self, this: rt::Handle<PointerEvent>) -> rt::HostResult<f64>;
     /// Operation.
     fn get_coalesced_events(&mut self, this: rt::Handle<PointerEvent>) -> rt::HostResult<::std::vec::Vec<rt::Handle<PointerEvent>>>;
     /// Operation.
@@ -11004,8 +11466,6 @@ impl FormData {
 /// What the host implements for `FormData`.
 #[allow(non_camel_case_types)]
 pub trait FormDataHost {
-    /// Constructor.
-    fn construct(&mut self, form: ::std::option::Option<rt::Handle<HTMLFormElement>>, submitter: ::std::option::Option<rt::Handle<HTMLElement>>) -> rt::HostResult<rt::Handle<FormData>>;
     /// Operation.
     fn delete(&mut self, this: rt::Handle<FormData>, name: USVString) -> rt::HostResult<()>;
     /// Operation.

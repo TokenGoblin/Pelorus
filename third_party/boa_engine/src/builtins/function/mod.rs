@@ -814,7 +814,11 @@ impl BuiltInFunctionObject {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-function.prototype.call
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Function/call
-    fn call(this: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    pub(crate) fn call(
+        this: &JsValue,
+        args: &[JsValue],
+        context: &mut Context,
+    ) -> JsResult<JsValue> {
         // 1. Let func be the this value.
         // 2. If IsCallable(func) is false, throw a TypeError exception.
         let func = this.as_callable().ok_or_else(|| {
@@ -1004,6 +1008,12 @@ pub(crate) fn function_call(
             .with_message("class constructor cannot be invoked without 'new'")
             .with_realm(realm)
             .into());
+    }
+
+    // What only gives something that is there needs no frame for it.
+    if let Some(given) = function.code.given(&function.environments, &realm) {
+        context.vm.stack.answer(argument_count, given);
+        return Ok(CallValue::Complete);
     }
 
     let code = function.code.clone();

@@ -219,6 +219,14 @@ impl Shell {
                 less: Command::ZoomOut,
                 more: Command::ZoomIn,
             },
+            row(
+                if self.chrome.is_full_screen() {
+                    px_brand::ui::LEAVE_FULL_SCREEN
+                } else {
+                    px_brand::ui::FULL_SCREEN
+                },
+                Command::FullScreen,
+            ),
             MenuItem::Gap,
             trackers,
             row(px_brand::ui::SETTINGS, Command::Settings),

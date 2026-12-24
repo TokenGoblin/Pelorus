@@ -252,6 +252,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "shelf"
+path = "fuzz_targets/shelf.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "parcel"
 path = "fuzz_targets/parcel.rs"
 test = false

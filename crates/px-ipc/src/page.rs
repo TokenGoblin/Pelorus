@@ -198,6 +198,18 @@ pub enum Wants {
 /// What is looked for, or selected.
 pub type ShortText = BoundedStr<MAX_FIND_BYTES>;
 
+/// Why a page is told something of a database.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Shelved {
+    /// It asked for all that is in it.
+    Whole,
+    /// Another page did that.
+    Others,
+    /// The page's oldest [`FromPage::Shelve`] has had its turn. What it heard of others
+    /// before was done before.
+    Yours,
+}
+
 /// The headers of a request or an answer: `name:value` and a line feed for each. Neither
 /// has one of those in it.
 pub type HeaderLines = Raw<MAX_HEADERS_BYTES>;
@@ -660,6 +672,20 @@ pub enum ToPage {
         change: Keep,
         /// The address of the other.
         by: UrlText,
+    },
+    /// Something of a database that the scripts of the site keep, and that the page asked
+    /// for with [`FromPage::Shelf`].
+    Shelf {
+        /// The page.
+        page: PageId,
+        /// The database.
+        name: ShortText,
+        /// Why it is told.
+        why: Shelved,
+        /// What is done to it, in the form that pages gave it.
+        steps: Raw<MAX_BODY_BYTES>,
+        /// Nothing more of this comes.
+        last: bool,
     },
     /// Another page of the site said this on a channel.
     Broadcast {
@@ -1302,6 +1328,24 @@ pub enum FromPage {
         /// What.
         change: Keep,
     },
+    /// The page wants all that is in a database, and to hear what other pages do to it.
+    Shelf {
+        /// The page.
+        page: PageId,
+        /// The database.
+        name: ShortText,
+    },
+    /// A script of the page did this to a database that the page has.
+    Shelve {
+        /// The page.
+        page: PageId,
+        /// The database.
+        name: ShortText,
+        /// What.
+        steps: Raw<MAX_BODY_BYTES>,
+        /// Nothing more comes of what was done at once.
+        last: bool,
+    },
     /// Tell the other open pages of the site this, on a channel. The window knows which
     /// those are.
     Broadcast {
@@ -1378,6 +1422,8 @@ impl FromPage {
             | Self::Moved { page, .. }
             | Self::Astir { page, .. }
             | Self::Broadcast { page, .. }
+            | Self::Shelf { page, .. }
+            | Self::Shelve { page, .. }
             | Self::Asks { page, .. }
             | Self::Keep { page, .. }
             | Self::SetCookie { page, .. } => Some(*page),
@@ -1450,6 +1496,7 @@ impl ToPage {
             | Self::Travel { page, .. }
             | Self::Cookies { page, .. }
             | Self::Broadcast { page, .. }
+            | Self::Shelf { page, .. }
             | Self::Kept { page, .. }
             | Self::HadItsTurn { page, .. }
             | Self::Answers { page, .. }

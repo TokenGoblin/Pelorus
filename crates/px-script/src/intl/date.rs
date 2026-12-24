@@ -5,30 +5,7 @@ use super::locale::English;
 use super::number::{Length, Part};
 use super::zones::{Name, Zone};
 
-/// The year, month and day that is this many days after the first of 1970.
-pub(crate) fn civil(days: i64) -> (i64, i64, i64) {
-    // From March on, so that the day a leap year has more is the last.
-    let since = days + 719_468;
-    let era = since.div_euclid(146_097);
-    let day = since.rem_euclid(146_097);
-    let year = (day - day / 1460 + day / 36_524 - day / 146_096) / 365;
-    let of_year = day - (365 * year + year / 4 - year / 100);
-    let month = (5 * of_year + 2) / 153;
-    let d = of_year - (153 * month + 2) / 5 + 1;
-    let m = if month < 10 { month + 3 } else { month - 9 };
-    (year + era * 400 + i64::from(m <= 2), m, d)
-}
-
-/// The other way about.
-pub(crate) fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
-    let y = if m <= 2 { y - 1 } else { y };
-    let era = y.div_euclid(400);
-    let year = y.rem_euclid(400);
-    let month = if m > 2 { m - 3 } else { m + 9 };
-    let of_year = (153 * month + 2) / 5 + d - 1;
-    let day = year * 365 + year / 4 - year / 100 + of_year;
-    era * 146_097 + day - 719_468
-}
+pub(crate) use px_dom::when::{civil, days_from_civil};
 
 /// A number with as many digits as it has, or with two.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

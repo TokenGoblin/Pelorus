@@ -799,6 +799,10 @@ impl Shell {
                 bytes, last, fine, ..
             } => self.told(id, bytes.as_slice(), last, fine),
             FromPage::Keep { store, change, .. } => self.keep(id, store, change),
+            FromPage::Shelf { name, .. } => self.give_shelf(id, name),
+            FromPage::Shelve {
+                name, steps, last, ..
+            } => self.shelve(id, name, &steps, last),
             FromPage::Broadcast { name, data, .. } => self.broadcast(id, &name, &data),
             FromPage::SetCookie { cookie, .. } => {
                 if let Some(load) = d.load {

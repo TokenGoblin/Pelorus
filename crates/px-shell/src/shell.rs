@@ -32,6 +32,7 @@ pub mod programs;
 mod programs;
 mod reading;
 mod saying;
+mod shelves;
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
@@ -284,6 +285,7 @@ pub struct Shell {
     library: Library,
     /// What the scripts of sites keep.
     kept: keeping::Kept,
+    shelves: shelves::Shelves,
     /// Programs that use the browser.
     programs: programs::Programs,
     /// When a page last said something.
@@ -330,6 +332,7 @@ impl Shell {
             saves: Saves::default(),
             library: Library::default(),
             kept: keeping::Kept::default(),
+            shelves: shelves::Shelves::default(),
             programs: programs::Programs::default(),
             heard: Instant::now(),
             net,
@@ -1074,8 +1077,15 @@ impl Shell {
 
     /// The part of the frame that shows the page. This and all that a page says and is told
     /// is in pixels of the screen, and what the chrome has to do with in logical ones.
+    ///
+    /// On the whole screen it goes on under the end of the screen while the tabs and the
+    /// toolbar are over it.
     pub fn view(&self) -> Rect {
-        let r = self.chrome.in_frame(self.chrome.page_rect());
+        let mut r = self.chrome.in_frame(self.chrome.page_rect());
+        if self.chrome.is_full_screen() {
+            let all = self.chrome.physical_size();
+            (r.w, r.h) = (all.w, all.h);
+        }
         Rect::new(r.x, r.y, r.w.max(1), r.h.max(1))
     }
 
@@ -1120,6 +1130,7 @@ impl Shell {
         }
         let mut over = px_paint::DisplayList::new();
         if let Some(words) = &self.words {
+            let v = self.chrome.in_frame(self.chrome.page_rect());
             let area = px_paint::Rect {
                 x: px(v.x),
                 y: px(v.y),

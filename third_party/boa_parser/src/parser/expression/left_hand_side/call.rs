@@ -7,7 +7,7 @@
 //! [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Guide/Functions
 //! [spec]: https://tc39.es/ecma262/#prod-CallExpression
 
-use super::arguments::Arguments;
+use super::{arguments::Arguments, field_in_brackets};
 use crate::{
     Error,
     lexer::TokenKind,
@@ -177,8 +177,9 @@ where
                     let idx = Expression::new(true, self.allow_yield, self.allow_await)
                         .parse(cursor, interner)?;
                     cursor.expect(Punctuator::CloseBracket, "call expression", interner)?;
-                    lhs =
-                        ast::Expression::PropertyAccess(SimplePropertyAccess::new(lhs, idx).into());
+                    lhs = ast::Expression::PropertyAccess(
+                        SimplePropertyAccess::new(lhs, field_in_brackets(idx, interner)).into(),
+                    );
                 }
                 TokenKind::TemplateNoSubstitution { .. } | TokenKind::TemplateMiddle { .. } => {
                     lhs = TaggedTemplateLiteral::new(

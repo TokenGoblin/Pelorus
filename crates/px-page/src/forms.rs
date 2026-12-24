@@ -28,6 +28,7 @@ use px_paint::{DisplayList, Rect};
 use px_ui::edit::{self, TextEdit};
 use px_ui::input::{Key, KeyEvent, Modifiers, PrimaryModifier};
 
+use crate::calendar::{self, Act, Calendar, Came};
 use crate::page::{Laid, Link};
 
 /// How long letters typed at a list go on being one word.
@@ -145,6 +146,7 @@ pub struct Filling {
     /// How far the text or the rows of each control are scrolled.
     scrolls: BTreeMap<NodeId, (Au, Au)>,
     menu: Option<Menu>,
+    calendar: Option<Calendar>,
     /// What keeps the form from being sent, said under the control it is about.
     note: Option<Problem>,
     held: Option<Held>,
@@ -170,6 +172,7 @@ impl Filling {
             edit: TextEdit::default(),
             scrolls: BTreeMap::new(),
             menu: None,
+            calendar: None,
             note: None,
             held: None,
             last: None,
@@ -191,6 +194,9 @@ impl Filling {
         }
         if self.menu.is_some_and(|m| !there(m.node)) {
             self.menu = None;
+        }
+        if self.calendar.is_some_and(|m| !there(m.node)) {
+            self.calendar = None;
         }
         if self.note.as_ref().is_some_and(|n| !there(n.node)) {
             self.note = None;
@@ -270,17 +276,6 @@ impl Filling {
         self.note = (!text.is_empty()).then_some(Problem { node, text });
     }
 
-    /// What a form sends.
-    #[must_use]
-    pub fn sending(
-        &self,
-        form: NodeId,
-        button: Option<NodeId>,
-        at: (i32, i32),
-    ) -> Option<Submission> {
-        self.forms.submission(form, button, at)
-    }
-
     #[must_use]
     pub fn focus(&self) -> Option<Focus> {
         self.focus
@@ -307,6 +302,7 @@ impl Filling {
     /// Give `node` the keyboard, or take it from whatever has it.
     fn focus_on(&mut self, node: Option<NodeId>, by_key: bool) -> bool {
         self.menu = None;
+        self.calendar = None;
         self.typed.0.clear();
         if self.unsaid.is_some() && self.unsaid != node {
             self.settle_text();
@@ -484,6 +480,8 @@ impl Filling {
 
     /// Text typed, pasted or composed.
     pub fn insert(&mut self, text: &str, at: At<'_>) -> Did {
+        // A calendar is there to help: who types goes on typing.
+        self.calendar = None;
         if self.menu.is_some() || self.focused().is_some_and(|c| !c.kind.is_text()) {
             return self.type_ahead(text, at);
         }
@@ -586,6 +584,9 @@ impl Filling {
     // -- menus and lists ------------------------------------------------------------
 
     pub(crate) fn open_menu(&mut self, node: NodeId) -> Did {
+        if self.open_calendar(node) {
+            return Did::Draw;
+        }
         let is_menu = |c: &&Control| !c.disabled && c.kind == Kind::Menu;
         let Some(c) = self.forms.get(node).filter(is_menu) else {
             return Did::Taken;
@@ -598,6 +599,66 @@ impl Filling {
         });
         self.show_marked();
         Did::Draw
+    }
+
+    // -- the calendar ---------------------------------------------------------------
+
+    /// Open the calendar of a field for a date.
+    fn open_calendar(&mut self, node: NodeId) -> bool {
+        self.calendar = self.forms.get(node).and_then(Calendar::open);
+        if self.calendar.is_some() {
+            self.note = None;
+            self.menu = None;
+        }
+        self.calendar.is_some()
+    }
+
+    fn calendar_rect(&self, at: At<'_>) -> Option<Rect> {
+        let cal = self.calendar?;
+        let (c, slot) = (self.forms.get(cal.node)?, at.slot(cal.node)?);
+        Some(cal.rect(c, slot.frame, at.area(), slot.style.zoom))
+    }
+
+    /// What pressing the open calendar at a point does; `None` outside it.
+    fn calendar_at(&self, point: (i32, i32), at: At<'_>) -> Option<Option<Act>> {
+        let rect = self.calendar_rect(at).filter(|r| inside(*r, point))?;
+        let cal = self.calendar?;
+        let (c, slot) = (self.forms.get(cal.node)?, at.slot(cal.node)?);
+        let parts = cal.parts(c, rect, slot.style.zoom);
+        Some(calendar::part_at(&parts, (px(point.0), px(point.1))))
+    }
+
+    /// Do to the calendar what `f` does, and to its field what comes of it.
+    fn with_calendar(
+        &mut self,
+        at: At<'_>,
+        f: impl FnOnce(&mut Calendar, &Control) -> Option<Came>,
+    ) -> Option<Did> {
+        let cal = self.calendar.as_mut()?;
+        let node = cal.node;
+        match f(cal, self.forms.get(node)?)? {
+            Came::Nothing => Some(Did::Taken),
+            Came::Shows => Some(Did::Draw),
+            Came::Value(text) => {
+                self.calendar = None;
+                let did = self.change(node, at, |f| {
+                    if let Some(c) = f.get_mut(node) {
+                        c.set_text(&text);
+                    }
+                });
+                if self.focused().is_some_and(|c| c.node == node) {
+                    self.edit = TextEdit::new(&text);
+                    // The time beside the day is ready to be typed over.
+                    if let Some(t) = text.find('T') {
+                        self.edit.place(t + 1, false);
+                        self.edit.place(text.len(), true);
+                    }
+                    self.keep_caret(at);
+                }
+                self.settle_text();
+                Some(did)
+            }
+        }
     }
 
     /// The row of option `i`.
@@ -730,6 +791,7 @@ impl Filling {
     #[must_use]
     pub fn is_over_text(&self, point: (i32, i32), at: At<'_>) -> bool {
         self.menu.is_none()
+            && self.calendar_at(point, at).is_none()
             && at
                 .node(point)
                 .and_then(|n| self.forms.control_of(n))
@@ -741,6 +803,7 @@ impl Filling {
     #[must_use]
     pub fn covers(&self, point: (i32, i32), at: At<'_>) -> bool {
         self.menu_rect(at).is_some_and(|(r, _)| inside(r, point))
+            || self.calendar_rect(at).is_some_and(|r| inside(r, point))
     }
 
     /// The byte of the text of the focused field at a point.
@@ -776,6 +839,30 @@ impl Filling {
                 }
             };
         }
+        let had = self.calendar;
+        if had.is_some() {
+            // The next press is no second one of the last on the field.
+            self.last = None;
+            if let Some(act) = self.calendar_at(point, at) {
+                let did = act.and_then(|a| self.with_calendar(at, |cal, c| Some(cal.act(c, a))));
+                return did.unwrap_or(Did::Taken);
+            }
+            // A press beside it closes it and does what it would have done.
+            self.calendar = None;
+        }
+        let did = self.press_on(point, mods, at);
+        // One on its own field stops there: it doesn't open it once more.
+        match (had, did) {
+            (Some(cal), Did::Draw) if self.calendar.is_some_and(|c| c.node == cal.node) => {
+                self.calendar = None;
+                Did::Draw
+            }
+            (Some(_), Did::Nothing | Did::Taken) => Did::Draw,
+            (_, did) => did,
+        }
+    }
+
+    fn press_on(&mut self, point: (i32, i32), mods: Modifiers, at: At<'_>) -> Did {
         let now = Instant::now();
         let near = |a: (i32, i32)| (a.0 - point.0).abs() <= 3 && (a.1 - point.1).abs() <= 3;
         let times = match self.last {
@@ -835,6 +922,9 @@ impl Filling {
                     }
                     self.keep_caret(at);
                 }
+                if times == 1 && !mods.shift {
+                    self.open_calendar(node);
+                }
                 Did::Draw
             }
             Kind::Menu => self.open_menu(node),
@@ -888,6 +978,16 @@ impl Filling {
 
     /// The pointer moved.
     pub fn drag(&mut self, point: (i32, i32), at: At<'_>) -> Did {
+        if self.held.is_none()
+            && let Some(act) = self.calendar_at(point, at)
+        {
+            let moves = |act| self.calendar.as_mut().is_some_and(|cal| cal.point(act));
+            return if act.is_some_and(moves) {
+                Did::Draw
+            } else {
+                Did::Taken
+            };
+        }
         if self.menu.is_some() {
             let to = self.menu_choice_at(point, at).flatten();
             return match &mut self.menu {
@@ -963,6 +1063,17 @@ impl Filling {
     /// The wheel over a list or a page of text that scrolls. `None` when there is
     /// nothing of it left to scroll that way.
     pub fn wheel(&mut self, point: (i32, i32), by: i32, at: At<'_>) -> Option<Did> {
+        if self.calendar.is_some() {
+            if self.calendar_at(point, at).is_none() {
+                // The page goes from under it.
+                self.calendar = None;
+                return None;
+            }
+            if let Some(cal) = &mut self.calendar {
+                cal.turn(i64::from(by.signum()));
+            }
+            return Some(Did::Draw);
+        }
         if let Some(m) = &mut self.menu {
             let c = self.forms.get(m.node)?;
             let most = c.rows().len().saturating_sub(Self::shown_rows(c));
@@ -1099,6 +1210,19 @@ impl Filling {
         let plain = !m.ctrl && !m.alt && !m.meta;
         if self.menu.is_some() {
             return self.key_in_menu(k, at);
+        }
+        if self.calendar.is_some() && !m.ctrl && !m.meta {
+            if k.key == Key::Escape || (m.alt && matches!(k.key, Key::Up | Key::Down)) {
+                self.calendar = None;
+                return Did::Draw;
+            }
+            if !m.alt
+                && let Some(did) = self.with_calendar(at, |cal, c| cal.key(c, k.key, m.shift))
+            {
+                return did;
+            }
+            // Whatever else is typed is for the field.
+            self.calendar = None;
         }
         if k.key == Key::Tab && plain {
             return self.tab(m.shift, at);
@@ -1255,10 +1379,21 @@ impl Filling {
         let many = matches!(kind, Kind::Area { .. });
         let m = k.mods;
         let bare = !m.ctrl && !m.alt && !m.meta;
+        if let Kind::Text(is) = kind
+            && is.is_when()
+        {
+            let along = matches!(k.key, Key::Up | Key::Down);
+            let empty = c.value.is_empty();
+            let opens = k.key == Key::F(4) || (along && (m.alt || empty));
+            if opens && !m.ctrl && !m.meta && self.open_calendar(node) {
+                return Did::Draw;
+            }
+        }
+        let steps = matches!(kind, Kind::Text(k) if k == TextKind::Number || k.is_when());
         match k.key {
             Key::Enter if many && bare => return self.insert("\n", at),
             Key::Enter => return self.enter(node),
-            Key::Up | Key::Down if kind == Kind::Text(TextKind::Number) && bare => {
+            Key::Up | Key::Down if steps && bare => {
                 let by = if k.key == Key::Up { 1 } else { -1 };
                 let did = self.change(node, at, |f| {
                     if let Some(c) = f.get_mut(node) {
@@ -1377,6 +1512,16 @@ impl Filling {
         {
             control::draw_menu(list, rect, &slot, c, m.first, m.at);
         }
+        if let Some(cal) = self.calendar
+            && let (Some(rect), Some(slot), Some(c)) = (
+                self.calendar_rect(at),
+                at.slot(cal.node),
+                self.forms.get(cal.node),
+            )
+        {
+            let parts = cal.parts(c, rect, slot.style.zoom);
+            control::draw_calendar(list, rect, &slot, parts.iter().map(|(t, _)| t));
+        }
         if let Some(p) = &self.note
             && let Some(slot) = at.slot(p.node)
         {
@@ -1398,19 +1543,21 @@ impl Filling {
 
     /// Something outside the page was pressed.
     pub fn close_menu(&mut self) -> bool {
-        self.menu.take().is_some()
+        let had = self.has_menu();
+        (self.menu, self.calendar) = (None, None);
+        had
     }
 
     /// Whether a menu is open.
     #[must_use]
     pub fn has_menu(&self) -> bool {
-        self.menu.is_some()
+        self.menu.is_some() || self.calendar.is_some()
     }
 
     /// Whether anything is drawn over the page ([`Filling::draw_over`]).
     #[must_use]
     pub fn has_something_over(&self) -> bool {
-        self.menu.is_some() || self.note.is_some()
+        self.has_menu() || self.note.is_some()
     }
 
     /// Whether what is at a node may scroll inside a control ([`Filling::wheel`]).

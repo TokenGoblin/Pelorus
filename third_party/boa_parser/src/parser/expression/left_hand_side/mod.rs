@@ -34,10 +34,29 @@ use crate::{
     source::ReadChar,
 };
 use boa_ast::{
-    Keyword, Position, Punctuator, Span, Spanned,
-    expression::{ImportCall, ImportPhase, SuperCall},
+    Expression, Keyword, Position, Punctuator, Span, Spanned,
+    expression::{
+        Identifier, ImportCall, ImportPhase, SuperCall, access::PropertyAccessField,
+        literal::LiteralKind,
+    },
 };
 use boa_interner::{Interner, Sym};
+
+/// The field that `x[inner]` names.
+///
+/// `x["name"]` is `x.name` in every way, and what a name comes to can be remembered. The names
+/// of numbers are left as they are, since those are places in a list.
+fn field_in_brackets(inner: Expression, interner: &Interner) -> PropertyAccessField {
+    if let Expression::Literal(literal) = &inner
+        && let LiteralKind::String(name) = literal.kind()
+        && !interner
+            .resolve_expect(*name)
+            .join(|s| s.starts_with(|c: char| c.is_ascii_digit() || c == '-'), |_| true, true)
+    {
+        return Identifier::new(*name, literal.span()).into();
+    }
+    inner.into()
+}
 
 /// Parses a left hand side expression.
 ///

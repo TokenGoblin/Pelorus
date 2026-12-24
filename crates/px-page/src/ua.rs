@@ -103,4 +103,10 @@ dialog:popover-open { display: block }
 [popover] { position: fixed; inset: 0; width: fit-content; height: fit-content; margin: auto;
   border: 1px solid #c9c9d2; border-radius: 10px; corner-shape: superellipse(2.125); padding: 0.25em;
   overflow: auto; background: #fff; color: #1b1b1f }
+:not(:root):fullscreen { position: fixed !important; inset: 0 !important; margin: 0 !important;
+  box-sizing: border-box !important; width: 100% !important; height: 100% !important;
+  min-width: 0 !important; max-width: none !important; min-height: 0 !important;
+  max-height: none !important; transform: none !important; object-fit: contain }
+iframe:fullscreen { border: none !important; padding: 0 !important }
+:not(:root):fullscreen::backdrop { background: #000 }
 ";

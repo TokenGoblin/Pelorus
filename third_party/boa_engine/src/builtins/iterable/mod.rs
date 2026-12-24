@@ -18,6 +18,7 @@ use crate::{
         inline_cache::{self, Walk},
     },
 };
+use thin_vec::ThinVec;
 use boa_gc::{Finalize, Trace};
 
 mod async_from_sync_iterator;
@@ -581,6 +582,17 @@ impl IteratorRecord {
         self.done = next.is_none();
         self.last_result = Last::Value(next.unwrap_or_default());
         true
+    }
+
+    /// Everything that is still to come, where no program can run meanwhile. It is done then.
+    pub(crate) fn rest_plainly(&mut self) -> Option<ThinVec<JsValue>> {
+        let Some(Unseen::Array(array)) = &mut self.unseen else {
+            return None;
+        };
+        let rest = array.rest_plainly()?;
+        self.done = true;
+        self.last_result = Last::Value(JsValue::undefined());
+        Some(rest)
     }
 
     /// What it got last, when that is no object of a program's.

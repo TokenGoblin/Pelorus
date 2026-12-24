@@ -106,6 +106,10 @@ pub struct Chrome {
     frame: Option<Size>,
     tab_scroll: i32,
     revealed: Option<usize>,
+    /// The window covers the screen, and the tabs and the toolbar are away.
+    full: bool,
+    /// The pointer is where they were, so they are here for now.
+    peeks: bool,
     focus: Option<Stop>,
     find: FindBar,
     menu: Option<Menu>,
@@ -140,6 +144,8 @@ impl Chrome {
             frame: None,
             tab_scroll: 0,
             revealed: None,
+            full: false,
+            peeks: false,
             focus: None,
             find: FindBar::default(),
             menu: None,
@@ -404,7 +410,39 @@ impl Chrome {
     // -- state out -------------------------------------------------------------
 
     pub fn config(&self) -> PlatformConfig {
-        self.config
+        let radius = if self.full {
+            0
+        } else {
+            self.config.window_radius
+        };
+        PlatformConfig {
+            window_radius: radius,
+            ..self.config
+        }
+    }
+
+    /// The window covers the screen because the reader said so.
+    pub fn is_full_screen(&self) -> bool {
+        self.full
+    }
+
+    /// The tabs and the toolbar are away: nobody reaches for them.
+    fn is_bare(&self) -> bool {
+        self.full
+            && !self.peeks
+            && !self.address.is_editing()
+            && self.focus.is_none()
+            && self.menu.is_none()
+    }
+
+    /// How large the page is. On the whole screen that is all of it also while the tabs and
+    /// the toolbar are here for a moment: the page makes way for them and stays as it is.
+    pub fn page_size(&self) -> Size {
+        if self.full {
+            return self.size;
+        }
+        let page = self.page_rect();
+        Size::new(page.w, page.h)
     }
 
     pub fn size(&self) -> Size {
@@ -454,7 +492,7 @@ impl Chrome {
 
     /// Our window is frameless: the chrome supplies move and resize.
     pub fn frameless(&self) -> bool {
-        self.config.controls != ControlsPlacement::None && self.config.window_radius > 0
+        self.config.controls != ControlsPlacement::None && self.config().window_radius > 0
     }
 
     pub fn tabs(&self) -> &TabStrip {
@@ -487,13 +525,26 @@ impl Chrome {
             programs: self.programs.is_some(),
             scroll: self.tab_scroll,
             grips: self.frameless(),
+            bare: self.is_bare(),
         })
+    }
+
+    /// Whether the pointer calls for the tabs and the toolbar: it is at the top of the
+    /// screen, or still on them. One that is on its way there with something from the page
+    /// is not told of here.
+    fn peek(&mut self, p: PointerEvent) -> bool {
+        if !self.full || p.kind != PointerKind::Move || self.capture != Capture::None {
+            return false;
+        }
+        let end = if self.is_bare() { 0 } else { layout::CHROME_H };
+        let was = std::mem::replace(&mut self.peeks, p.pos.y <= end);
+        was != self.peeks
     }
 
     /// Bring the active tab into view, once per change of the active tab.
     fn reveal_active(&mut self) {
         let active = self.tabs.active_index();
-        if active == self.revealed {
+        if active == self.revealed || self.is_bare() {
             return;
         }
         self.revealed = active;
@@ -689,6 +740,7 @@ impl Chrome {
                 }
             }
             Event::Pointer(p) => {
+                let peeked = self.peek(p);
                 let beside =
                     matches!(p.kind, PointerKind::Down(_)) && !self.page_rect().contains(p.pos);
                 let left = if beside {
@@ -701,6 +753,9 @@ impl Chrome {
                     None => self.pointer(p, shaper),
                 };
                 out.effects.splice(0..0, left);
+                if peeked && !out.consumed {
+                    out.effects.push(Effect::Platform(PlatformEffect::Redraw));
+                }
                 out
             }
             Event::Scale(dpi) => {
@@ -902,6 +957,14 @@ impl Chrome {
             Command::Bookmarks => self.toggle_places(PlacesTab::Bookmarks),
             Command::History => self.toggle_places(PlacesTab::History),
             Command::Settings => self.toggle_settings(),
+            Command::FullScreen => {
+                self.full = !self.full;
+                (self.peeks, self.focus) = (false, None);
+                let mut e = self.address.blur();
+                let action = WindowAction::FullScreen(self.full);
+                e.push(Effect::Platform(PlatformEffect::Window(action)));
+                e
+            }
         }
     }
 
@@ -1264,7 +1327,11 @@ impl Chrome {
                                 1 => WindowAction::Minimize,
                                 _ => WindowAction::Maximize,
                             };
-                            e.push(Effect::Platform(PlatformEffect::Window(action)));
+                            if self.full && action == WindowAction::Maximize {
+                                e.extend(self.run(Command::FullScreen));
+                            } else {
+                                e.push(Effect::Platform(PlatformEffect::Window(action)));
+                            }
                         }
                     }
                     Capture::Field | Capture::Find | Capture::Panel | Capture::None => {}
@@ -1894,5 +1961,63 @@ mod tests {
         let p = c.layout().reload.center();
         let e = click(&mut c, p);
         assert_eq!(apps(&e), vec![AppRequest::Reload]);
+    }
+
+    #[test]
+    fn on_the_whole_screen_the_page_has_all_of_it_until_someone_reaches_for_the_bars() {
+        let mut c = chrome();
+        let (whole, all) = (Rect::new(0, 0, 920, 568), Size::new(920, 568));
+        let f11 = |c: &mut Chrome| c.event(Event::Key(KeyEvent::new(Key::F(11))), &Mono);
+        let screen = |on| Effect::Platform(PlatformEffect::Window(WindowAction::FullScreen(on)));
+        let at = |c: &mut Chrome, y, kind| {
+            c.event(Event::Pointer(PointerEvent::new(300, y, kind)), &Mono)
+        };
+        assert!(f11(&mut c).effects.contains(&screen(true)));
+        assert_eq!((c.page_rect(), c.page_size()), (whole, all));
+        assert!(!c.frameless() && c.config().window_radius == 0);
+        assert!(c.is_page_point(Point { x: 300, y: 20 }));
+        at(&mut c, 40, PointerKind::Move);
+        assert_eq!(c.page_rect(), whole);
+        // At the top they are here, and for as long as the pointer is on them. The page is
+        // as large as it was.
+        let out = at(&mut c, 0, PointerKind::Move);
+        assert!(
+            out.effects
+                .contains(&Effect::Platform(PlatformEffect::Redraw))
+        );
+        assert_eq!((c.page_rect().y, c.page_size()), (92, all));
+        at(&mut c, 80, PointerKind::Move);
+        assert_eq!(c.page_rect().y, 92);
+        at(&mut c, 120, PointerKind::Leave);
+        assert_eq!(c.page_rect().y, 92);
+        let out = at(&mut c, 120, PointerKind::Move);
+        assert!(
+            out.effects
+                .contains(&Effect::Platform(PlatformEffect::Redraw))
+        );
+        assert_eq!(c.page_rect(), whole);
+        // So they are for one who types an address, and for one who opens the menu.
+        c.run(Command::FocusAddress);
+        assert_eq!(c.page_rect().y, 92);
+        c.event(Event::Key(KeyEvent::new(Key::Escape)), &Mono);
+        c.event(Event::Key(KeyEvent::new(Key::Escape)), &Mono);
+        assert_eq!(c.page_rect(), whole);
+        c.open_menu(vec![MenuItem::Gap]);
+        assert_eq!(c.page_rect().y, 92);
+        // The third dot is the way out for a pointer.
+        c.menu = None;
+        at(&mut c, 0, PointerKind::Move);
+        let dot = c.layout().controls[2].center();
+        for kind in [
+            PointerKind::Down(Button::Primary),
+            PointerKind::Up(Button::Primary),
+        ] {
+            let out = c.event(Event::Pointer(PointerEvent::new(dot.x, dot.y, kind)), &Mono);
+            if kind == PointerKind::Up(Button::Primary) {
+                assert!(out.effects.contains(&screen(false)));
+            }
+        }
+        assert!(!c.is_full_screen() && c.frameless());
+        assert_eq!(c.page_size(), Size::new(920, 476));
     }
 }

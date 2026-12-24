@@ -41,7 +41,8 @@ use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, SIZE, W
 use windows_sys::Win32::Graphics::Gdi::{
     AC_SRC_ALPHA, AC_SRC_OVER, BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BLENDFUNCTION, BeginPaint,
     CreateCompatibleDC, CreateDIBSection, DIB_RGB_COLORS, DeleteDC, DeleteObject, EndPaint, GetDC,
-    HALFTONE, PAINTSTRUCT, ReleaseDC, SRCCOPY, SelectObject, SetStretchBltMode, StretchDIBits,
+    GetMonitorInfoW, HALFTONE, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow,
+    PAINTSTRUCT, ReleaseDC, SRCCOPY, SelectObject, SetStretchBltMode, StretchDIBits,
 };
 use windows_sys::Win32::System::DataExchange::{
     CloseClipboard, EmptyClipboard, GetClipboardData, OpenClipboard, SetClipboardData,
@@ -68,20 +69,21 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CREATESTRUCTW, CS_HREDRAW, CS_VREDRAW, CW_USEDEFAULT, CreateWindowExW, DefWindowProcW,
     DestroyWindow, DispatchMessageW, GWLP_USERDATA, GetClientRect, GetWindowLongPtrW,
-    GetWindowRect, HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT, HTCLIENT, HTLEFT, HTRIGHT, HTTOP,
-    HTTOPLEFT, HTTOPRIGHT, HTTRANSPARENT, IDC_ARROW, IDC_CROSS, IDC_HAND, IDC_IBEAM, IDC_NO,
-    IDC_SIZEALL, IDC_SIZENESW, IDC_SIZENS, IDC_SIZENWSE, IDC_SIZEWE, IDC_WAIT, IsZoomed,
-    LoadCursorW, MSG, MsgWaitForMultipleObjects, PM_REMOVE, PeekMessageW, QS_ALLINPUT,
+    GetWindowPlacement, GetWindowRect, HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT, HTCLIENT, HTLEFT,
+    HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT, HTTRANSPARENT, IDC_ARROW, IDC_CROSS, IDC_HAND,
+    IDC_IBEAM, IDC_NO, IDC_SIZEALL, IDC_SIZENESW, IDC_SIZENS, IDC_SIZENWSE, IDC_SIZEWE, IDC_WAIT,
+    IsZoomed, LoadCursorW, MSG, MsgWaitForMultipleObjects, PM_REMOVE, PeekMessageW, QS_ALLINPUT,
     RegisterClassExW, SIZE_MINIMIZED, SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE, SW_SHOW,
     SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER, SetCursor, SetWindowLongPtrW,
-    SetWindowPos, ShowWindow, TranslateMessage, ULW_ALPHA, UpdateLayeredWindow, WM_CHAR, WM_CLOSE,
-    WM_DPICHANGED, WM_ERASEBKGND, WM_IME_COMPOSITION, WM_IME_ENDCOMPOSITION,
-    WM_IME_STARTCOMPOSITION, WM_KEYDOWN, WM_KEYUP, WM_KILLFOCUS, WM_LBUTTONDOWN, WM_LBUTTONUP,
-    WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCCALCSIZE,
-    WM_NCCREATE, WM_NCDESTROY, WM_NCHITTEST, WM_PAINT, WM_QUIT, WM_RBUTTONDOWN, WM_RBUTTONUP,
-    WM_SETCURSOR, WM_SETFOCUS, WM_SIZE, WM_SYSKEYDOWN, WM_SYSKEYUP, WNDCLASSEXW, WS_EX_LAYERED,
-    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_MAXIMIZEBOX,
-    WS_MINIMIZEBOX, WS_OVERLAPPEDWINDOW, WS_POPUP, WS_THICKFRAME,
+    SetWindowPlacement, SetWindowPos, ShowWindow, TranslateMessage, ULW_ALPHA, UpdateLayeredWindow,
+    WINDOWPLACEMENT, WM_CHAR, WM_CLOSE, WM_DPICHANGED, WM_ERASEBKGND, WM_IME_COMPOSITION,
+    WM_IME_ENDCOMPOSITION, WM_IME_STARTCOMPOSITION, WM_KEYDOWN, WM_KEYUP, WM_KILLFOCUS,
+    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSEMOVE,
+    WM_MOUSEWHEEL, WM_NCCALCSIZE, WM_NCCREATE, WM_NCDESTROY, WM_NCHITTEST, WM_PAINT, WM_QUIT,
+    WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETCURSOR, WM_SETFOCUS, WM_SIZE, WM_SYSKEYDOWN, WM_SYSKEYUP,
+    WNDCLASSEXW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+    WS_EX_TRANSPARENT, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_OVERLAPPEDWINDOW, WS_POPUP,
+    WS_THICKFRAME,
 };
 
 use crate::{Display, DisplayError, DisplayEvent, Mask, WindowKind, WindowOptions, WindowShape};
@@ -122,6 +124,8 @@ struct State {
     /// The press that started a pointer sequence landed inside the outline.
     pointer_inside: Cell<bool>,
     mask_key: Cell<(u32, u32, u32)>,
+    /// Where the window was before it covered the screen, for as long as it does.
+    before: Cell<Option<WINDOWPLACEMENT>>,
 }
 
 impl State {
@@ -136,11 +140,16 @@ impl State {
         let Ok(mut m) = self.mask.try_borrow_mut() else {
             return;
         };
-        *m = match self.shape {
+        *m = match self.shape.filter(|_| !self.is_full_screen()) {
             Some(s) => s.scaled(key.2).mask(w, h),
             None => Mask::full(w, h),
         };
         self.mask_key.set(key);
+    }
+
+    /// It covers the screen, and has no corners and no edges there.
+    fn is_full_screen(&self) -> bool {
+        self.before.get().is_some()
     }
 
     fn hit(&self, x: i32, y: i32) -> bool {
@@ -576,7 +585,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 return HTTRANSPARENT as LRESULT;
             }
             let (w, h) = (r.right - r.left, r.bottom - r.top);
-            if matches!(st.kind, WindowKind::Main | WindowKind::Dialog) {
+            if matches!(st.kind, WindowKind::Main | WindowKind::Dialog) && !st.is_full_screen() {
                 // Edge and corner grips for resizing, 6 logical px wide. They
                 // are invisible: no hard-edged resize affordance is drawn.
                 let g = (6 * i64::from(st.dpi.get()) / 96) as i32;
@@ -865,6 +874,7 @@ impl Win32Window {
             mask: RefCell::new(Mask::full(0, 0)),
             pointer_inside: Cell::new(true),
             mask_key: Cell::new((u32::MAX, 0, 0)),
+            before: Cell::new(None),
         });
         let class = wide(CLASS_NAME);
         // SAFETY: a null module name asks for the current executable's handle.
@@ -1193,10 +1203,68 @@ impl PlatformWindow for Win32Window {
                 let zoomed = IsZoomed(self.hwnd()) != 0;
                 ShowWindow(self.hwnd(), if zoomed { SW_RESTORE } else { SW_MAXIMIZE });
             },
+            WindowAction::FullScreen(true) => self.cover_the_screen(),
+            WindowAction::FullScreen(false) => {
+                let Some(before) = self.state.before.take() else {
+                    return;
+                };
+                self.state.mask_key.set((0, 0, 0));
+                // SAFETY: `before` is what the system filled in for this window. No borrow
+                // of State is held here.
+                unsafe { SetWindowPlacement(self.hwnd(), &before) };
+                self.state.refresh_mask();
+                self.state.redraw();
+            }
         }
     }
 
     fn request_redraw(&mut self) {
+        self.state.redraw();
+    }
+}
+
+impl Win32Window {
+    /// Be as large as the screen that the window is on, over the task bar too. The system
+    /// takes that from the size alone, but not of a window that is maximised.
+    fn cover_the_screen(&self) {
+        if self.state.is_full_screen() {
+            return;
+        }
+        let hwnd = self.hwnd();
+        // SAFETY: both are plain data for which zeroes are a value, and their first field is
+        // to be their size.
+        let (mut before, mut screen): (WINDOWPLACEMENT, MONITORINFO) =
+            unsafe { (std::mem::zeroed(), std::mem::zeroed()) };
+        before.length = size_of::<WINDOWPLACEMENT>() as u32;
+        screen.cbSize = size_of::<MONITORINFO>() as u32;
+        // SAFETY: `hwnd` is our window, and both point to what is to be filled in.
+        let known = unsafe {
+            let monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+            GetWindowPlacement(hwnd, &mut before) != 0 && GetMonitorInfoW(monitor, &mut screen) != 0
+        };
+        if !known {
+            return;
+        }
+        self.state.before.set(Some(before));
+        self.state.mask_key.set((0, 0, 0));
+        let r = screen.rcMonitor;
+        // SAFETY: our own window. Both may send messages synchronously; no borrow of State
+        // is held here.
+        unsafe {
+            if IsZoomed(hwnd) != 0 {
+                ShowWindow(hwnd, SW_RESTORE);
+            }
+            SetWindowPos(
+                hwnd,
+                null_mut(),
+                r.left,
+                r.top,
+                r.right - r.left,
+                r.bottom - r.top,
+                SWP_NOZORDER,
+            );
+        }
+        self.state.refresh_mask();
         self.state.redraw();
     }
 }

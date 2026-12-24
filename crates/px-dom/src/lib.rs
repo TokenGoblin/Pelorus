@@ -45,6 +45,7 @@ mod sink;
 mod snapshot;
 mod text;
 pub mod top;
+pub mod when;
 mod write;
 pub mod xpath;
 

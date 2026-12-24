@@ -40,6 +40,7 @@ use std::cmp::{Ordering, min};
 use super::{BuiltInBuilder, BuiltInConstructor, IntrinsicObject};
 
 mod array_iterator;
+pub(crate) mod dense;
 use crate::value::JsVariant;
 pub(crate) use array_iterator::ArrayIterator;
 
@@ -812,6 +813,14 @@ impl Array {
                 // i. Let k be 0.
                 // ii. Let len be ? LengthOfArrayLike(E).
                 let len = item.length_of_array_like(context)?;
+                // OPTIMIZATION: elements that lie in a row are taken all at once.
+                if dense::simple_len(&arr, context).is_some_and(|there| u64::from(there) == n)
+                    && let Some(all) = dense::part(&item, 0, len)
+                    && dense::extend(&arr, &all, context)
+                {
+                    n += len;
+                    continue;
+                }
                 // iii. If n + len > 2^53 - 1, throw a TypeError exception.
                 if n + len > Number::MAX_SAFE_INTEGER as u64 {
                     return Err(JsNativeError::typ()
@@ -935,6 +944,10 @@ impl Array {
             // a. Assert: len > 0.
             // b. Let newLen be 𝔽(len - 1).
             let new_len = len - 1;
+            // OPTIMIZATION: the last of elements in a row is taken off.
+            if let Some(mut last) = dense::replace(&o, (new_len, 1), &[], context) {
+                return Ok(last.pop().unwrap_or_default());
+            }
             // c. Let index be ! ToString(newLen).
             let index = new_len;
             // d. Let element be ? Get(O, index).
@@ -1215,37 +1228,9 @@ impl Array {
             return Ok(JsValue::undefined());
         }
 
-        // Small optimization for arrays using dense properties
-        // TODO: this optimization could be generalized to many other objects with
-        // slot-based dense property maps.
-        if o.is_array() {
-            let mut o_borrow = o.borrow_mut();
-            if let IndexedProperties::DenseI32(dense) =
-                &mut o_borrow.properties_mut().indexed_properties
-                && len <= dense.len() as u64
-            {
-                let v = dense.remove(0);
-                drop(o_borrow);
-                Self::set_length(&o, len - 1, context)?;
-                return Ok(v.into());
-            }
-            if let IndexedProperties::DenseF64(dense) =
-                &mut o_borrow.properties_mut().indexed_properties
-                && len <= dense.len() as u64
-            {
-                let v = dense.remove(0);
-                drop(o_borrow);
-                Self::set_length(&o, len - 1, context)?;
-                return Ok(v.into());
-            }
-            if let Some(dense) = o_borrow.properties_mut().dense_indexed_properties_mut()
-                && len <= dense.len() as u64
-            {
-                let v = dense.remove(0);
-                drop(o_borrow);
-                Self::set_length(&o, len - 1, context)?;
-                return Ok(v);
-            }
+        // OPTIMIZATION: the first of elements in a row is taken off.
+        if let Some(mut first) = dense::replace(&o, (0, 1), &[], context) {
+            return Ok(first.pop().unwrap_or_default());
         }
 
         // 4. Let first be ? Get(O, "0").
@@ -1309,6 +1294,10 @@ impl Array {
                 return Err(JsNativeError::typ()
                     .with_message("length + number of arguments exceeds the max safe integer limit")
                     .into());
+            }
+            // OPTIMIZATION: elements in a row are moved on all at once.
+            if dense::replace(&o, (0, 0), args, context).is_some() {
+                return Ok((len + arg_count).into());
             }
             // b. Let k be len.
             let mut k = len;
@@ -1507,6 +1496,11 @@ impl Array {
         let search_element = args.get_or_undefined(0);
 
         // 10. Repeat, while k < len,
+        // OPTIMIZATION: elements in a row are looked through where they are.
+        let same = |v: &JsValue| search_element.strict_equals(v);
+        if let Some(found) = dense::find(&o, (k as u64, len as u64), same) {
+            return Ok(found.map_or_else(|| JsValue::new(-1), JsValue::new));
+        }
         while k < len {
             // a. Let kPresent be ? HasProperty(O, ! ToString(𝔽(k))).
             // b. If kPresent is true, then
@@ -1879,6 +1873,7 @@ impl Array {
         this_arg: &JsValue,
         context: &mut Context,
     ) -> JsResult<u64> {
+        context.check_native_stack()?;
         // 1. Assert target is Object
         // 2. Assert source is Object
 
@@ -2081,6 +2076,11 @@ impl Array {
         let search_element = args.get_or_undefined(0);
 
         // 10. Repeat, while k < len,
+        // OPTIMIZATION: elements in a row are looked through where they are.
+        let same = |v: &JsValue| JsValue::same_value_zero(search_element, v);
+        if let Some(found) = dense::find(&o, (k as u64, len as u64), same) {
+            return Ok(found.is_some().into());
+        }
         while k < len {
             // a. Let elementK be ? Get(O, ! ToString(𝔽(k))).
             let element_k = o.get(k, context)?;
@@ -2137,6 +2137,14 @@ impl Array {
 
         // 12. Let A be ? ArraySpeciesCreate(O, count).
         let a = Self::array_species_create(&o, count, context)?;
+
+        // OPTIMIZATION: elements in a row are taken all at once.
+        if dense::is_new(&a, context)
+            && let Some(all) = dense::part(&o, k, final_)
+        {
+            dense::fill(&a, all);
+            return Ok(a.into());
+        }
 
         // 13. Let n be 0.
         let mut n: u64 = 0;
@@ -2342,6 +2350,16 @@ impl Array {
 
         // 12. Let A be ? ArraySpeciesCreate(O, actualDeleteCount).
         let arr = Self::array_species_create(&o, actual_delete_count, context)?;
+
+        // OPTIMIZATION: elements in a row make place for others all at once.
+        if dense::is_new(&arr, context)
+            && !JsObject::equals(&arr, &o)
+            && let Some(gone) =
+                dense::replace(&o, (actual_start, actual_delete_count), items, context)
+        {
+            dense::fill(&arr, gone);
+            return Ok(JsValue::from(arr));
+        }
 
         // 13. Let k be 0.
         // 14. Repeat, while k < actualDeleteCount,
@@ -3466,41 +3484,12 @@ pub(crate) fn append_to_dense(
     value: &JsValue,
     context: &Context,
 ) -> Option<u32> {
-    if !array.is_array() {
-        return None;
-    }
-    let intrinsics = context.intrinsics();
-    let mut own = array.borrow_mut();
-    let template = intrinsics.templates().array().shape().to_addr_usize();
-    if !own.extensible || own.properties().shape.to_addr_usize() != template {
-        return None;
-    }
-    let old = u32::try_from(own.properties().storage[0].as_i32()?).ok()?;
+    let old = dense::simple_len(array, context)?;
     let len = old.checked_add(1).filter(|len| i32::try_from(*len).is_ok())?;
-    if at.is_some_and(|at| at != old) || own.properties().dense_len() != Some(old as usize) {
+    if at.is_some_and(|at| at != old) {
         return None;
     }
-    // What comes of a write to an element that is not there is for the prototypes to say.
-    let constructors = intrinsics.constructors();
-    let (first, second) = (
-        constructors.array().prototype(),
-        constructors.object().prototype(),
-    );
-    if JsObject::equals(array, &first) {
-        return None;
-    }
-    let plain = |o: &JsObject, next: Option<&JsObject>| {
-        let o = o.borrow();
-        let same = match (o.prototype(), next) {
-            (Some(p), Some(next)) => JsObject::equals(&p, next),
-            (None, None) => true,
-            _ => false,
-        };
-        same && o.properties().dense_len() == Some(0)
-    };
-    if !plain(&first, Some(&second)) || !plain(&second, None) {
-        return None;
-    }
+    let mut own = array.borrow_mut();
     let properties = own.properties_mut();
     if !properties.indexed_properties.push_dense(value) {
         return None;

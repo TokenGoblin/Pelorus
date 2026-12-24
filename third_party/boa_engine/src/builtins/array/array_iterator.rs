@@ -19,6 +19,7 @@ use crate::{
     realm::Realm,
     symbol::JsSymbol,
 };
+use thin_vec::ThinVec;
 use boa_gc::{Finalize, Trace};
 
 /// The Array Iterator object represents an iteration over an array. It implements the iterator protocol.
@@ -159,6 +160,17 @@ impl ArrayIterator {
         let element = properties.get_dense_property(index)?;
         self.next_index += 1;
         Some(Some(element))
+    }
+
+    /// All values that are left, where the array has them there and then.
+    pub(crate) fn rest_plainly(&mut self) -> Option<ThinVec<JsValue>> {
+        if self.done || !self.array.is_array() || !matches!(self.kind, PropertyNameKind::Value) {
+            return None;
+        }
+        let length = self.array.borrow().properties().storage[0].as_i32()?;
+        let rest = super::dense::part(&self.array, self.next_index, u64::try_from(length).ok()?)?;
+        self.done = true;
+        Some(rest)
     }
 
     /// The next value, or `None` when there are no more.

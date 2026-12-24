@@ -4,7 +4,8 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use boa_engine::{Context, JsResult};
+use boa_engine::object::builtins::JsPromise;
+use boa_engine::{Context, JsResult, JsValue};
 use px_dom::NodeId;
 use px_dom::top::Top;
 
@@ -439,7 +440,64 @@ pub(crate) fn escape(ctx: &mut Context, page: &This) -> JsResult<bool> {
             hide(ctx, page, id, None)?;
             Ok(true)
         }
-        _ => Ok(false),
+        _ => match leave(page) {
+            Some(id) => done(ctx, page, id).map(|_| true),
+            None => Ok(false),
+        },
+    }
+}
+
+// -- all there is for the page --------------------------------------------------
+//
+// The Fullscreen standard, but for one thing: "the screen" is the part of the window that
+// shows the page (ADR 085). The tabs and the address stay until the reader sends them away.
+
+/// The page is told that something changed, and then whoever asked for it.
+fn done(ctx: &mut Context, page: &This, id: NodeId) -> JsResult<JsValue> {
+    crate::runtime::as_a_task(ctx, page, move |ctx, page| {
+        let change = Fired {
+            bubbles: true,
+            ..Fired::plain("fullscreenchange")
+        };
+        events::fire(ctx, page, Page::target_of(id), &change, false).map(drop)
+    });
+    let (promise, f) = JsPromise::new_pending(ctx);
+    crate::runtime::tell_later(page, f.resolve.into(), Vec::new());
+    Ok(promise.into())
+}
+
+/// `element.requestFullscreen()`.
+pub(super) fn whole(ctx: &mut Context, page: &This, this: H<host::Element>) -> JsResult<JsValue> {
+    let id = {
+        let p = page.borrow();
+        let id = p.node(this).map_err(|e| super::boa::host_error(ctx, e))?;
+        let fits = p.is_connected_node(id) && p.raised(id).is_none_or(|t| t == Top::Whole);
+        let asked = p.is_pressed() || p.arena.borrow().wholes().next().is_some();
+        (fits && asked && !p.is_html(id, "dialog") && p.may_be_whole()).then_some(id)
+    };
+    let Some(id) = id else {
+        return super::asks::denied(
+            ctx,
+            "the reader did not ask for that, or it cannot be shown",
+        );
+    };
+    page.borrow_mut().raise(id, Top::Whole);
+    done(ctx, page, id)
+}
+
+/// The one that is seen is where it was. Returns which that is.
+fn leave(page: &This) -> Option<NodeId> {
+    let mut p = page.borrow_mut();
+    let id = p.arena.borrow().wholes().last()?;
+    p.lower(id);
+    Some(id)
+}
+
+/// `document.exitFullscreen()`.
+pub(super) fn unwhole(ctx: &mut Context, page: &This) -> JsResult<JsValue> {
+    match leave(page) {
+        Some(id) => done(ctx, page, id),
+        None => super::asks::denied(ctx, "nothing has all there is"),
     }
 }
 
@@ -459,6 +517,12 @@ impl Page {
             self.lower(id);
             self.tell(id, toggle("toggle", false, None));
         }
+    }
+
+    /// Whether something in the page can have all there is for it: not in a frame, which is
+    /// a part of another page.
+    pub(super) fn may_be_whole(&self) -> bool {
+        self.within.is_none()
     }
 
     /// How the reader can close a dialog (`closedby`).

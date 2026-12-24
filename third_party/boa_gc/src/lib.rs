@@ -52,7 +52,7 @@ thread_local!(static BOA_GC: RefCell<BoaGc> = RefCell::new( BoaGc {
 }));
 
 /// The least there is to be allocated before anything is collected.
-const MIN_THRESHOLD: usize = 16 * 1_048_576;
+const MIN_THRESHOLD: usize = 32 * 1_048_576;
 
 #[derive(Debug, Clone, Copy)]
 struct GcConfig {
@@ -71,7 +71,7 @@ impl Default for GcConfig {
             // The nursery size for V8 is ~1-8MB and SM can be up to 16MB. Below this a
             // collection costs more than what it could free is worth.
             threshold: MIN_THRESHOLD,
-            used_space_percentage: 50,
+            used_space_percentage: 40,
         }
     }
 }

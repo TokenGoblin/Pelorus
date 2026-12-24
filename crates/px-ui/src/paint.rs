@@ -208,6 +208,9 @@ pub fn paint(
     p.rect(layout.toolbar, rgb(s.bar, 255));
     let page = Squircle::with_radii(p.at(layout.page), [0, 0, rp, rp]);
     fill(p.list, &page, rgb(s.page, 255));
+    if layout.strip.is_empty() {
+        return;
+    }
     p.rect(
         Rect::new(0, lay::CHROME_H - 1, layout.size.w, 1),
         rgb(s.hairline, 255),

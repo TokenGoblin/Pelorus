@@ -107,6 +107,8 @@ pub enum Member {
     Text(String),
     Node(NodeId),
     Storage(Store),
+    /// One of the page's things, and what it is.
+    Of(Key, &'static str),
     /// What the reader pastes.
     Pasted(String),
     Nothing,
@@ -557,6 +559,7 @@ fn value_of(m: &Member) -> rt::ScriptValue {
         Member::Number(n) => rt::ScriptValue::Number(*n),
         Member::Text(t) => rt::ScriptValue::String(t.clone()),
         Member::Pasted(_) | Member::Nothing => rt::ScriptValue::Null,
+        Member::Of((i, g), name) => rt::ScriptValue::Platform(*i, *g, name),
         Member::Storage(store) => {
             let kind = match store {
                 Store::Tab => Kind::TabStore,
@@ -708,6 +711,7 @@ fn invoke(
         };
         page.borrow_mut().telling = before;
         if let Err(error) = result {
+            page.borrow_mut().threw = true;
             crate::runtime::caught(ctx, page, error);
         }
         let done = {

@@ -346,6 +346,8 @@ fn cursor_title_and_window_actions_are_accepted_by_the_server() {
     }
     win.window_action(WindowAction::Minimize);
     win.window_action(WindowAction::Maximize);
+    win.window_action(WindowAction::FullScreen(true));
+    win.window_action(WindowAction::FullScreen(false));
     win.set_ime_allowed(true);
     win.set_ime_cursor_area(Rect::new(0, 0, 1, 10));
     win.sync().unwrap();

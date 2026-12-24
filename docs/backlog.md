@@ -1752,12 +1752,12 @@ translate-only `transform`, `z-index` on flex/grid items. Still open:
 
 ## Forms (px-dom `form`, px-layout and px-paint `control`, px-shell `forms`)
 
-- `type=date`, `time`, `month`, `week`, `datetime-local` and `color` are fields of text,
-  checked for their form when sent. There are no pickers.
+- `type=date`, `month`, `week` and `datetime-local` are fields of text with a calendar
+  under them, `time` and `color` fields of text alone. The calendar speaks English, begins
+  its weeks on a Sunday, and does not mark today: a page's process isn't told where the
+  reader's clock stands (ADR 066).
 - `<datalist>` suggests nothing. A `<progress>` that does not say how far it is stands
   still.
-- The `pattern` attribute is not checked: it is a script regular expression, and there is
-  no engine for one outside `px-content`. The site checks it again in any case.
 - `<legend>` is a line inside its box and not in the border.
 - A form is sent in UTF-8 whatever the page's encoding and `accept-charset` say.
 - A link is opened in a new tab only when it says so itself (`target`): there is no key or
@@ -2007,8 +2007,13 @@ ones that sites miss most first:
   speaks of cookies only.
 - A `BroadcastChannel` reaches the open pages that share what the site keeps; one that is
   put aside does not hear it later.
-- `indexedDB`, `navigator.storage` and the Cache API are not there. A lone surrogate in a
-  name or a value becomes U+FFFD.
+- The Cache API is not there. A lone surrogate in a name or a value
+  of `localStorage` becomes U+FFFD.
+- **`indexedDB` in two tabs at once** (ADR 084): transactions of one page do not wait for
+  those of another, so of two changes to one record at the same moment one is lost. It would
+  take the window to say who is next. Workers have none, `databases()` is not there, stores
+  and indexes cannot be given another name, and `Error`s that are kept lose what is beside
+  their message.
 - **`Intl` is in English only** (ADR 066), has no `Segmenter` and no `DurationFormat`, and
   a page's clock is UTC. For the owner: a switch for the time zone, and more languages.
 - Form validity (`px_script::dom::validity`): a control that is not in the page is only asked
@@ -2045,7 +2050,7 @@ ones that sites miss most first:
   are done to all of it. A page with `:has()` in its rules, with shadow trees or with container
   queries is styled from nothing. The scene is always made from nothing.
 - **There is no switch for scripts,** for one site or for all.
-- `getSelection`, `setTimeout` with text, and `beforeinput` do nothing or are not there.
+- `setTimeout` with text and `beforeinput` do nothing or are not there.
 - While a page waits for the reader (`alert`, ADR 083) its other tabs of the same process wait
   too, as the standard has it. A page that is left is not asked whether it minds
   (`beforeunload`).
@@ -2148,3 +2153,17 @@ ones that sites miss most first:
   and the whole file does not run. Three of the 90,000 files have one.
 - **Why deferred:** `regress` is not one of the crates that ADR 070 keeps a copy of, and
   0.12.0 is the newest that Boa 0.22.0 takes.
+
+## A page that builds itself again in the browser keeps its process busy for long
+
+- **Found in:** the script engine (`third_party/boa_engine`), with the category page of a
+  complete shop: 25 products, 2,700 elements, about 350 million instructions
+- **Belongs to:** phase 15 (what scripts need)
+- **What:** the page is there and can be scrolled, and its programs then work for about
+  17 seconds on a 2 GHz server in a release build. The time is the programs' own: they build
+  each product nine times, and nothing in the engine stands out. Calls are about a quarter,
+  the collector and asking for memory about a third, reading properties about a tenth.
+- **What would help:** functions that have no `prototype` object until somebody asks for it,
+  bindings of small environments without a list of their own, frames that borrow what they
+  copy now, and in the end code that is made for the machine, which is another engine.
+- **Why deferred:** each of the first three is a few percent.

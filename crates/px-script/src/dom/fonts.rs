@@ -21,8 +21,20 @@ pub(crate) struct Face {
     weight: String,
     display: String,
     range: String,
+    /// What [`MORE`] names.
+    more: [String; MORE.len()],
     asked: bool,
 }
+
+/// The descriptors that are handed on as they are.
+const MORE: [&str; 6] = [
+    "font-stretch",
+    "font-feature-settings",
+    "font-variation-settings",
+    "ascent-override",
+    "descent-override",
+    "line-gap-override",
+];
 
 #[derive(Default)]
 pub(crate) struct Fonts {
@@ -64,9 +76,14 @@ impl Face {
         let clean = |s: &str| s.replace(['{', '}', ';'], "");
         // An address may have a semicolon in it, as one that is data has; it is never
         // outside of the brackets.
+        let more: String = MORE
+            .iter()
+            .zip(&self.more)
+            .map(|(name, value)| format!(";{name}:{}", clean(value)))
+            .collect();
         format!(
             "@font-face{{font-family:{quoted};src:{};font-style:{};font-weight:{};\
-             font-display:{};unicode-range:{}}}",
+             font-display:{};unicode-range:{}{more}}}",
             self.from.replace(['{', '}'], ""),
             clean(&self.style),
             clean(&self.weight),
@@ -89,6 +106,18 @@ impl Page {
             Some(Thing::Face(f)) => Ok(f),
             _ => Err(rt::HostError::Stale),
         }
+    }
+
+    fn face_more(&self, this: H<FontFace>, at: usize) -> R<String> {
+        Ok(self.face(this)?.more.get(at).cloned().unwrap_or_default())
+    }
+
+    fn set_face_more(&mut self, this: H<FontFace>, at: usize, value: String) -> R<()> {
+        self.change_face(this, |f| {
+            if let Some(m) = f.more.get_mut(at) {
+                *m = value;
+            }
+        })
     }
 
     fn change_face(&mut self, this: H<FontFace>, change: impl FnOnce(&mut Face)) -> R<()> {
@@ -281,6 +310,14 @@ impl host::FontFaceHost for Page {
             weight: o.weight,
             display: o.display,
             range: o.unicode_range,
+            more: [
+                o.stretch,
+                o.feature_settings,
+                o.variation_settings,
+                o.ascent_override,
+                o.descent_override,
+                o.line_gap_override,
+            ],
             asked,
         };
         Ok(from_key(self.things.add(Thing::Face(Box::new(face)))))
@@ -316,6 +353,62 @@ impl host::FontFaceHost for Page {
 
     fn set_display(&mut self, this: H<FontFace>, value: String) -> R<()> {
         self.change_face(this, |f| f.display = value)
+    }
+
+    fn unicode_range(&mut self, this: H<FontFace>) -> R<String> {
+        Ok(self.face(this)?.range.clone())
+    }
+
+    fn set_unicode_range(&mut self, this: H<FontFace>, value: String) -> R<()> {
+        self.change_face(this, |f| f.range = value)
+    }
+
+    fn stretch(&mut self, this: H<FontFace>) -> R<String> {
+        self.face_more(this, 0)
+    }
+
+    fn set_stretch(&mut self, this: H<FontFace>, value: String) -> R<()> {
+        self.set_face_more(this, 0, value)
+    }
+
+    fn feature_settings(&mut self, this: H<FontFace>) -> R<String> {
+        self.face_more(this, 1)
+    }
+
+    fn set_feature_settings(&mut self, this: H<FontFace>, value: String) -> R<()> {
+        self.set_face_more(this, 1, value)
+    }
+
+    fn variation_settings(&mut self, this: H<FontFace>) -> R<String> {
+        self.face_more(this, 2)
+    }
+
+    fn set_variation_settings(&mut self, this: H<FontFace>, value: String) -> R<()> {
+        self.set_face_more(this, 2, value)
+    }
+
+    fn ascent_override(&mut self, this: H<FontFace>) -> R<String> {
+        self.face_more(this, 3)
+    }
+
+    fn set_ascent_override(&mut self, this: H<FontFace>, value: String) -> R<()> {
+        self.set_face_more(this, 3, value)
+    }
+
+    fn descent_override(&mut self, this: H<FontFace>) -> R<String> {
+        self.face_more(this, 4)
+    }
+
+    fn set_descent_override(&mut self, this: H<FontFace>, value: String) -> R<()> {
+        self.set_face_more(this, 4, value)
+    }
+
+    fn line_gap_override(&mut self, this: H<FontFace>) -> R<String> {
+        self.face_more(this, 5)
+    }
+
+    fn set_line_gap_override(&mut self, this: H<FontFace>, value: String) -> R<()> {
+        self.set_face_more(this, 5, value)
     }
 
     fn status(&mut self, this: H<FontFace>) -> R<String> {

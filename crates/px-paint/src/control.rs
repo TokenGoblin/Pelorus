@@ -229,6 +229,13 @@ fn sides(width: Au, color: Color) -> [BorderSide; 4] {
 const TICK: &str = "M2 5.3L4.2 7.5L8 2.9";
 const ARROW: &str = "M1.5 3.5L5 7L8.5 3.5";
 
+const BACK: &str = "M6.5 1.5L3 5L6.5 8.5";
+const ON: &str = "M3.5 1.5L7 5L3.5 8.5";
+/// A leaf of a calendar.
+const LEAF: &str = "M1.5 2.5H8.5V8.7H1.5ZM1.5 4.7H8.5M3.4 1.2V3M6.6 1.2V3";
+/// The room a [`LEAF`] takes at the end of its field.
+const LEAF_ROOM: i32 = 20;
+
 const GRIP: &str = "M9 2.5L2.5 9M9 6L6 9";
 
 /// How large the corner is that a box is dragged by, in px.
@@ -349,7 +356,13 @@ pub fn draw(list: &mut DisplayList, slot: &Slot, control: &Control, look: &Look)
     }
     let ink = color(slot.style.color);
     match control.kind {
-        Kind::Text(_) | Kind::Area { .. } => draw_text(list, slot, control, look, ink),
+        Kind::Text(k) => {
+            draw_text(list, slot, control, look, ink);
+            if k.has_calendar() && slot.style.native {
+                draw_leaf(list, slot, ink);
+            }
+        }
+        Kind::Area { .. } => draw_text(list, slot, control, look, ink),
         Kind::Checkbox | Kind::Radio if slot.style.native => draw_check(list, slot, control),
         Kind::Range => draw_range(list, slot, control),
         Kind::Menu => {
@@ -410,6 +423,28 @@ pub fn draw(list: &mut DisplayList, slot: &Slot, control: &Control, look: &Look)
         Kind::Bar(bar) => draw_bar(list, slot, bar),
         Kind::Checkbox | Kind::Radio | Kind::Hidden => {}
     }
+}
+
+/// The mark that says a field opens a calendar, where the longest it is typed leaves room.
+fn draw_leaf(list: &mut DisplayList, slot: &Slot, ink: Color) {
+    let k = |n| slot.style.zoom.px(n);
+    let typed = FieldText::new("0000-00-00 00:00", slot.text, slot.content.width).width;
+    if slot.content.width < typed + k(LEAF_ROOM) {
+        return;
+    }
+    let (inside, size) = (slot.content, k(14));
+    let x = if slot.text.rtl {
+        inside.x
+    } else {
+        inside.x + inside.width - size
+    };
+    let rect = Rect {
+        x,
+        y: slot.frame.y + centred(slot.frame.height, size),
+        width: size,
+        height: size,
+    };
+    mark(list, LEAF, rect, Color { a: 170, ..ink });
 }
 
 fn draw_text(list: &mut DisplayList, slot: &Slot, control: &Control, look: &Look, ink: Color) {
@@ -848,6 +883,95 @@ pub fn draw_menu(
     };
     let done = k(ROW) * i32::try_from(first).unwrap_or(0);
     bar(list, room, whole, done, slot.style.zoom);
+}
+
+/// How a part of a calendar looks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Face {
+    /// The arrows to what is before and after.
+    Back,
+    On,
+    /// What shows, at the top.
+    Title,
+    /// The name of a day of the week.
+    Name,
+    Day,
+    /// A day of the month before or after.
+    Beside,
+    /// One that the page doesn't take.
+    Off,
+    /// The one the field holds.
+    Held,
+    /// The one that Enter would take.
+    Marked,
+    /// The week the field holds.
+    Row,
+    /// Words to press.
+    Link,
+}
+
+/// A part of a calendar: where, what it says, and how it looks.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Tile {
+    pub rect: Rect,
+    pub text: String,
+    pub face: Face,
+}
+
+/// Draw a calendar popped up in `rect`.
+pub fn draw_calendar<'a>(
+    list: &mut DisplayList,
+    rect: Rect,
+    slot: &Slot,
+    tiles: impl Iterator<Item = &'a Tile>,
+) {
+    let k = |n| slot.style.zoom.px(n);
+    panel(list, rect, slot.style.zoom);
+    let mut style = TextStyle::initial();
+    style.font = px_layout::text::resolve_font(["Noto Sans"]);
+    style.line_height = k(20);
+    style.align = Align::Center;
+    for t in tiles {
+        let back = match t.face {
+            Face::Held => Some(ACCENT),
+            Face::Marked => Some(CHOSEN),
+            Face::Row => Some(DULL),
+            _ => None,
+        };
+        if let Some(c) = back {
+            fill(list, soft(inset(t.rect, k(1)), k(8)), c);
+        }
+        let arrow = match t.face {
+            Face::Back => Some(BACK),
+            Face::On => Some(ON),
+            _ => None,
+        };
+        if let Some(path) = arrow {
+            let size = k(12);
+            let rect = Rect {
+                x: t.rect.x + centred(t.rect.width, size),
+                y: t.rect.y + centred(t.rect.height, size),
+                width: size,
+                height: size,
+            };
+            mark(list, path, rect, INK);
+        }
+        style.size = match t.face {
+            Face::Name => k(11),
+            Face::Title => k(14),
+            _ => k(13),
+        };
+        let ink = match t.face {
+            Face::Held => PAPER,
+            Face::Name | Face::Beside => MUTED,
+            Face::Off => FAINT,
+            Face::Link => ACCENT,
+            _ => INK,
+        };
+        if !t.text.is_empty() {
+            label(list, &t.text, &style, t.rect, ink);
+        }
+    }
 }
 
 /// How big the words of a note over the page are, padding included.

@@ -1,6 +1,6 @@
 use crate::{
     Context, JsExpect, JsResult, JsValue,
-    builtins::Array,
+    builtins::{Array, array::dense},
     string::StaticJsStrings,
     vm::opcode::{Operation, RegisterOperand},
 };
@@ -125,6 +125,14 @@ impl PushIteratorToArray {
             .iterators
             .pop()
             .js_expect("iterator stack should have at least an iterator")?;
+        // OPTIMIZATION: elements that lie in a row are taken all at once.
+        if let Some(object) = array.as_object()
+            && dense::simple_len(&object, context).is_some()
+            && let Some(rest) = iterator.rest_plainly()
+            && dense::extend(&object, &rest, context)
+        {
+            return Ok(());
+        }
         while let Some(next) = iterator.step_value(context)? {
             Array::push(&array, &[next], context)?;
         }

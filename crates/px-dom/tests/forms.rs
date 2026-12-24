@@ -280,6 +280,67 @@ fn what_is_not_right_is_said() {
 }
 
 #[test]
+fn a_date_is_held_to_what_the_page_takes() {
+    let of = |field: &str| {
+        let p = page(&format!("<form><input id=d {field}></form>"));
+        p.forms.flaws(p.id("d")).unwrap()
+    };
+    for (field, flaw, says) in [
+        (
+            "type=date min=2026-12-20 value=2026-12-19",
+            Flaw::Under,
+            "This has to be 2026-12-20 or later.",
+        ),
+        (
+            "type=month max=2026-12 value=2027-01",
+            Flaw::Over,
+            "This has to be 2026-12 or earlier.",
+        ),
+        (
+            "type=time max=17:00 value=17:01",
+            Flaw::Over,
+            "This has to be 17:00 or earlier.",
+        ),
+        (
+            "type=date min=2026-12-20 step=7 value=2026-12-28",
+            Flaw::Step,
+            "This page doesn't take that one. Pick another.",
+        ),
+        (
+            "type=datetime-local value=2026-12-24T18:30:01 min=2026-12-24T18:30",
+            Flaw::Step,
+            "This page doesn't take that one. Pick another.",
+        ),
+        // Over midnight: from ten in the evening to two.
+        (
+            "type=time min=22:00 max=02:00 value=03:00",
+            Flaw::Under,
+            "This has to be 22:00 or later.",
+        ),
+    ] {
+        assert_eq!(of(field), (vec![flaw], says.to_string()), "{field}");
+    }
+    for fine in [
+        "type=date min=2026-12-20 step=7 value=2026-12-27",
+        "type=date min=soon max='' value=2026-12-27",
+        "type=time min=22:00 max=02:00 value=01:00",
+        "type=time min=22:00 max=02:00 value=23:00",
+        "type=week value=2026-W52",
+        "type=time step=1 value=10:00:07",
+    ] {
+        assert_eq!(of(fine), (vec![], String::new()), "{fine}");
+    }
+    let mut p = page("<input id=d type=date placeholder=dd/mm/yyyy max=2027-01-01 maxlength=2>");
+    let c = p.forms.get_mut(p.id("d")).unwrap();
+    // Not how it is typed here, and nothing for the page to say.
+    assert_eq!((c.placeholder.as_str(), c.max_length), ("yyyy-mm-dd", None));
+    c.set_text("2026-12-31");
+    c.step_by(1);
+    c.step_by(1);
+    assert_eq!(c.value, "2027-01-01");
+}
+
+#[test]
 fn numbers_and_ranges_move_by_steps() {
     let mut p = page(
         "<input type=range id=r><input type=range id=s min=0 max=1 step=0.1 value=0.35>\

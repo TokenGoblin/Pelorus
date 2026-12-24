@@ -53,7 +53,8 @@ pub mod canvas {
 pub use dom::{
     Animated, Answer, AnswerKind, Ask, Asked, Began, Boxed, Cached, Edit, Fired, Held, Holds, How,
     Import, Keyframe, Member, Outside, PageOptions, Redirect, Referrer, ScriptKind, SheetOf,
-    SheetText, Sight, Stand, Stores, Target, Wants, Whom, Within, Word, Worked, kind_of_script,
+    SheetText, Shelf, Sight, Stand, Stores, Target, Wants, Whom, Within, Word, Worked,
+    kind_of_script,
 };
 pub use queue::TerminateReason;
 #[cfg(feature = "testing")]
@@ -106,6 +107,13 @@ pub struct Limits {
     pub loop_iterations: u64,
     /// Nested call depth. ADR 040: 256.
     pub recursion: usize,
+    /// How much of its thread's stack script may use, in bytes: recursion through functions
+    /// of the engine's own, such as `forEach`, takes of that. `None` leaves it to the
+    /// others.
+    pub native_stack: Option<usize>,
+    /// Whether a script that goes deeper is told by a `RangeError`, as in every browser,
+    /// or ends.
+    pub recursion_throws: bool,
     /// The VM value-stack size, in values. Boa's own default (10,240) is kept:
     /// at the recursion depth above it is not the binding limit for ordinary
     /// code, and it caps a function with a very large number of locals.
@@ -124,13 +132,15 @@ impl Limits {
     pub fn of_a_page() -> Self {
         Self {
             loop_iterations: 100_000_000,
-            recursion: 1024,
-            stack_size: 256 * 1024,
+            recursion: 10_000,
+            native_stack: Some(Self::PAGE_STACK_BYTES / 4 * 3),
+            recursion_throws: true,
+            stack_size: 1024 * 1024,
             ..Self::default()
         }
     }
 
-    /// What recursion through the engine's own functions takes at its deepest, with room.
+    /// The stack of a thread that runs a page's scripts.
     pub const PAGE_STACK_BYTES: usize = 64 << 20;
 }
 
@@ -139,6 +149,8 @@ impl Default for Limits {
         Self {
             loop_iterations: 10_000_000,
             recursion: 256,
+            native_stack: None,
+            recursion_throws: false,
             stack_size: 10 * 1024,
             max_buffer_bytes: 256 * 1024 * 1024,
         }
@@ -310,6 +322,10 @@ impl Host {
         let runtime = self.context.runtime_limits_mut();
         runtime.set_loop_iteration_limit(limits.loop_iterations);
         runtime.set_recursion_limit(limits.recursion);
+        if let Some(bytes) = limits.native_stack {
+            runtime.set_native_stack_limit(bytes);
+        }
+        runtime.set_recursion_throws(limits.recursion_throws);
         runtime.set_stack_size_limit(limits.stack_size);
         self.limits = limits;
     }

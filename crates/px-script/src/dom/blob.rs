@@ -127,6 +127,11 @@ impl host::BlobHost for Page {
 }
 
 impl host::FileHost for Page {
+    fn webkit_relative_path(&mut self, _: H<host::File>) -> R<String> {
+        // Files are picked one by one, and no page is told which folder they were in.
+        Ok(String::new())
+    }
+
     fn construct(
         &mut self,
         parts: Vec<Part>,

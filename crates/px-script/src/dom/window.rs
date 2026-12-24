@@ -133,6 +133,10 @@ fn whole(n: f64) -> i32 {
 }
 
 impl host::WindowHost for Page {
+    fn indexed_db(&mut self, _: H<Window>) -> R<H<host::IDBFactory>> {
+        Ok(Page::idb_factory())
+    }
+
     fn window(&mut self, this: H<Window>) -> R<H<Window>> {
         Ok(this)
     }
@@ -903,7 +907,52 @@ impl Page {
     }
 }
 
+/// How a pen is held, as the angles of a ball around its tip: how far up from the screen,
+/// and which way round (Pointer Events, "Converting between tiltX / tiltY and
+/// altitudeAngle / azimuthAngle").
+fn held(tilt_x: f64, tilt_y: f64) -> (f64, f64) {
+    use std::f64::consts::{FRAC_PI_2, PI, TAU};
+    let (x, y) = (tilt_x.to_radians(), tilt_y.to_radians());
+    let flat = tilt_x.abs() >= 90.0 || tilt_y.abs() >= 90.0;
+    let round = match (tilt_x == 0.0, tilt_y == 0.0) {
+        (true, true) => 0.0,
+        (true, false) => FRAC_PI_2 * if y > 0.0 { 1.0 } else { 3.0 },
+        (false, true) if x < 0.0 => PI,
+        (false, true) => 0.0,
+        (false, false) if flat => 0.0,
+        (false, false) => y.tan().atan2(x.tan()).rem_euclid(TAU),
+    };
+    let up = if flat {
+        0.0
+    } else {
+        (1.0 / x.tan().hypot(y.tan())).atan()
+    };
+    (up, round)
+}
+
+impl Page {
+    fn tilt(&mut self, this: H<host::PointerEvent>) -> R<(f64, f64)> {
+        let e = self.event(this)?;
+        let of = |name: &str| {
+            let found = e.members.iter().find(|m| m.0 == name);
+            match found.map(|m| &m.1) {
+                Some(rt::ScriptValue::Number(n)) => *n,
+                _ => 0.0,
+            }
+        };
+        Ok(held(of("tiltX"), of("tiltY")))
+    }
+}
+
 impl host::PointerEventHost for Page {
+    fn altitude_angle(&mut self, this: H<host::PointerEvent>) -> R<f64> {
+        Ok(self.tilt(this)?.0)
+    }
+
+    fn azimuth_angle(&mut self, this: H<host::PointerEvent>) -> R<f64> {
+        Ok(self.tilt(this)?.1)
+    }
+
     fn get_coalesced_events(
         &mut self,
         this: H<host::PointerEvent>,

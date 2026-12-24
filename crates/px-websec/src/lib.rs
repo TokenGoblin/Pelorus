@@ -22,5 +22,6 @@ pub mod origin;
 pub mod parcel;
 pub mod reference;
 pub mod referrer;
+pub mod shelf;
 pub mod sri;
 pub mod storage;

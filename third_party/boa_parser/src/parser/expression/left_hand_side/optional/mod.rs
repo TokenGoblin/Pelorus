@@ -1,6 +1,7 @@
 #[cfg(test)]
 mod tests;
 
+use super::field_in_brackets;
 use crate::{
     Error,
     lexer::{Token, TokenKind},
@@ -14,7 +15,7 @@ use ast::function::PrivateName;
 use boa_ast::{
     self as ast, Punctuator, Span, Spanned,
     expression::{
-        Identifier, Optional, OptionalOperation, OptionalOperationKind, access::PropertyAccessField,
+        Identifier, Optional, OptionalOperation, OptionalOperationKind,
     },
 };
 use boa_interner::{Interner, Sym};
@@ -153,7 +154,7 @@ where
                         .end();
                     (
                         OptionalOperationKind::SimplePropertyAccess {
-                            field: PropertyAccessField::Expr(Box::new(idx)),
+                            field: field_in_brackets(idx, interner),
                         },
                         Span::new(token_span.start(), end),
                     )

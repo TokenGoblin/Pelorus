@@ -8,6 +8,7 @@ pub(crate) use global::GlobalEnvironment;
 pub(crate) use lexical::LexicalEnvironment;
 pub(crate) use module::ModuleEnvironment;
 
+use super::Environment;
 use crate::{JsResult, JsValue};
 use boa_gc::{Finalize, Trace};
 use std::cell::Cell;
@@ -36,6 +37,8 @@ use std::cell::Cell;
 #[derive(Debug, Trace, Finalize)]
 pub(crate) struct DeclarativeEnvironment {
     kind: DeclarativeEnvironmentKind,
+    /// The environment around this one.
+    parent: Option<Environment>,
     #[unsafe_ignore_trace]
     poisoned: Cell<bool>,
     with: bool,
@@ -46,18 +49,31 @@ impl DeclarativeEnvironment {
     pub(crate) fn global() -> Self {
         Self {
             kind: DeclarativeEnvironmentKind::Global(GlobalEnvironment::new()),
+            parent: None,
             poisoned: Cell::new(false),
             with: false,
         }
     }
 
     /// Creates a new `DeclarativeEnvironment` from its kind and compile environment.
-    pub(crate) fn new(kind: DeclarativeEnvironmentKind, poisoned: bool, with: bool) -> Self {
+    pub(crate) fn new(
+        kind: DeclarativeEnvironmentKind,
+        poisoned: bool,
+        with: bool,
+        parent: Option<Environment>,
+    ) -> Self {
         Self {
             kind,
+            parent,
             poisoned: Cell::new(poisoned),
             with,
         }
+    }
+
+    /// The environment around this one.
+    #[inline]
+    pub(super) const fn parent(&self) -> Option<&Environment> {
+        self.parent.as_ref()
     }
 
     /// Returns a reference to the kind of the environment.
@@ -153,10 +169,6 @@ impl DeclarativeEnvironment {
 }
 
 /// The kind of the declarative environment.
-#[expect(
-    variant_size_differences,
-    reason = "a call makes one of the largest, and asking for memory twice is slower"
-)]
 #[derive(Debug, Trace, Finalize)]
 pub(crate) enum DeclarativeEnvironmentKind {
     /// Only stores lexical bindings.

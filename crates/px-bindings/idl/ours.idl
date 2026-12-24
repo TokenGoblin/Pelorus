@@ -1417,6 +1417,7 @@ interface FileList {
 
 partial interface HTMLInputElement {
   attribute FileList? files;
+  [PxEngine] attribute any valueAsDate;
   undefined showPicker();
 };
 
@@ -1523,6 +1524,167 @@ interface BroadcastChannel : EventTarget {
   undefined close();
   attribute EventHandler onmessage;
   attribute EventHandler onmessageerror;
+};
+
+// Indexed Database API 3.0. A `[PxEngine]` one runs script or makes values: what is kept is
+// copied, and a key is worked out from it. `databases()` is not there.
+partial interface Window {
+  readonly attribute IDBFactory indexedDB;
+};
+
+[Exposed=Window]
+interface DOMStringList {
+  readonly attribute unsigned long length;
+  getter DOMString? item(unsigned long index);
+  boolean contains(DOMString string);
+};
+
+enum IDBRequestReadyState { "pending", "done" };
+
+[Exposed=Window]
+interface IDBRequest : EventTarget {
+  [PxEngine] readonly attribute any result;
+  [PxEngine] readonly attribute any error;
+  [PxEngine] readonly attribute any source;
+  readonly attribute IDBTransaction? transaction;
+  readonly attribute IDBRequestReadyState readyState;
+  attribute EventHandler onsuccess;
+  attribute EventHandler onerror;
+};
+
+[Exposed=Window]
+interface IDBOpenDBRequest : IDBRequest {
+  attribute EventHandler onblocked;
+  attribute EventHandler onupgradeneeded;
+};
+
+[Exposed=Window]
+interface IDBVersionChangeEvent : Event {
+  constructor(DOMString type, optional IDBVersionChangeEventInit eventInitDict = {});
+  readonly attribute unsigned long long oldVersion;
+  readonly attribute unsigned long long? newVersion;
+};
+
+dictionary IDBVersionChangeEventInit : EventInit {
+  unsigned long long oldVersion = 0;
+  unsigned long long? newVersion = null;
+};
+
+[Exposed=Window]
+interface IDBFactory {
+  [PxEngine, NewObject] IDBOpenDBRequest open(DOMString name, optional any version);
+  [PxEngine, NewObject] IDBOpenDBRequest deleteDatabase(DOMString name);
+  [PxEngine] short cmp(any first, any second);
+};
+
+enum IDBTransactionMode { "readonly", "readwrite", "versionchange" };
+
+[Exposed=Window]
+interface IDBDatabase : EventTarget {
+  readonly attribute DOMString name;
+  readonly attribute unsigned long long version;
+  [NewObject] readonly attribute DOMStringList objectStoreNames;
+  [PxEngine, NewObject] IDBTransaction transaction(any storeNames, optional IDBTransactionMode mode = "readonly", optional any options);
+  [PxEngine] undefined close();
+  [PxEngine, NewObject] IDBObjectStore createObjectStore(DOMString name, optional any options);
+  [PxEngine] undefined deleteObjectStore(DOMString name);
+  attribute EventHandler onabort;
+  attribute EventHandler onclose;
+  attribute EventHandler onerror;
+  attribute EventHandler onversionchange;
+};
+
+[Exposed=Window]
+interface IDBTransaction : EventTarget {
+  [NewObject] readonly attribute DOMStringList objectStoreNames;
+  readonly attribute IDBTransactionMode mode;
+  readonly attribute DOMString durability;
+  readonly attribute IDBDatabase db;
+  [PxEngine] readonly attribute any error;
+  IDBObjectStore objectStore(DOMString name);
+  [PxEngine] undefined commit();
+  [PxEngine] undefined abort();
+  attribute EventHandler onabort;
+  attribute EventHandler oncomplete;
+  attribute EventHandler onerror;
+};
+
+[Exposed=Window]
+interface IDBObjectStore {
+  readonly attribute DOMString name;
+  [PxEngine] readonly attribute any keyPath;
+  [NewObject] readonly attribute DOMStringList indexNames;
+  readonly attribute IDBTransaction transaction;
+  readonly attribute boolean autoIncrement;
+  [PxEngine, NewObject] IDBRequest put(any value, optional any key);
+  [PxEngine, NewObject] IDBRequest add(any value, optional any key);
+  [PxEngine, NewObject] IDBRequest delete(any query);
+  [PxEngine, NewObject] IDBRequest clear();
+  [PxEngine, NewObject] IDBRequest get(any query);
+  [PxEngine, NewObject] IDBRequest getKey(any query);
+  [PxEngine, NewObject] IDBRequest getAll(optional any query, optional [EnforceRange] unsigned long count);
+  [PxEngine, NewObject] IDBRequest getAllKeys(optional any query, optional [EnforceRange] unsigned long count);
+  [PxEngine, NewObject] IDBRequest count(optional any query);
+  [PxEngine, NewObject] IDBRequest openCursor(optional any query, optional IDBCursorDirection direction = "next");
+  [PxEngine, NewObject] IDBRequest openKeyCursor(optional any query, optional IDBCursorDirection direction = "next");
+  IDBIndex index(DOMString name);
+  [PxEngine, NewObject] IDBIndex createIndex(DOMString name, any keyPath, optional IDBIndexParameters options = {});
+  undefined deleteIndex(DOMString name);
+};
+
+dictionary IDBIndexParameters {
+  boolean unique = false;
+  boolean multiEntry = false;
+};
+
+[Exposed=Window]
+interface IDBIndex {
+  readonly attribute DOMString name;
+  readonly attribute IDBObjectStore objectStore;
+  [PxEngine] readonly attribute any keyPath;
+  readonly attribute boolean multiEntry;
+  readonly attribute boolean unique;
+  [PxEngine, NewObject] IDBRequest get(any query);
+  [PxEngine, NewObject] IDBRequest getKey(any query);
+  [PxEngine, NewObject] IDBRequest getAll(optional any query, optional [EnforceRange] unsigned long count);
+  [PxEngine, NewObject] IDBRequest getAllKeys(optional any query, optional [EnforceRange] unsigned long count);
+  [PxEngine, NewObject] IDBRequest count(optional any query);
+  [PxEngine, NewObject] IDBRequest openCursor(optional any query, optional IDBCursorDirection direction = "next");
+  [PxEngine, NewObject] IDBRequest openKeyCursor(optional any query, optional IDBCursorDirection direction = "next");
+};
+
+[Exposed=Window]
+interface IDBKeyRange {
+  [PxEngine] readonly attribute any lower;
+  [PxEngine] readonly attribute any upper;
+  readonly attribute boolean lowerOpen;
+  readonly attribute boolean upperOpen;
+  [PxEngine, NewObject] static IDBKeyRange only(any value);
+  [PxEngine, NewObject] static IDBKeyRange lowerBound(any lower, optional boolean open = false);
+  [PxEngine, NewObject] static IDBKeyRange upperBound(any upper, optional boolean open = false);
+  [PxEngine, NewObject] static IDBKeyRange bound(any lower, any upper, optional boolean lowerOpen = false, optional boolean upperOpen = false);
+  [PxEngine] boolean includes(any key);
+};
+
+enum IDBCursorDirection { "next", "nextunique", "prev", "prevunique" };
+
+[Exposed=Window]
+interface IDBCursor {
+  [PxEngine] readonly attribute any source;
+  readonly attribute IDBCursorDirection direction;
+  [PxEngine] readonly attribute any key;
+  [PxEngine] readonly attribute any primaryKey;
+  readonly attribute IDBRequest request;
+  [PxEngine] undefined advance([EnforceRange] unsigned long count);
+  [PxEngine] undefined continue(optional any key);
+  [PxEngine] undefined continuePrimaryKey(any key, any primaryKey);
+  [PxEngine, NewObject] IDBRequest update(any value);
+  [PxEngine, NewObject] IDBRequest delete();
+};
+
+[Exposed=Window]
+interface IDBCursorWithValue : IDBCursor {
+  [PxEngine] readonly attribute any value;
 };
 
 // The elements of SVG 2 that this engine knows but for those that move by themselves, and
@@ -1813,8 +1975,8 @@ partial interface Navigator {
   readonly attribute UserActivation userActivation;
 };
 
-// Fullscreen (https://fullscreen.spec.whatwg.org/): `fullscreenEnabled` is false, and who
-// asks all the same is told so.
+// Fullscreen (https://fullscreen.spec.whatwg.org/): the screen is what there is for the page
+// (ADR 085).
 partial interface Element {
   [PxEngine] Promise<undefined> requestFullscreen(optional any options);
 };
@@ -1849,4 +2011,100 @@ interface Scheduler {
 
 partial interface Window {
   [Replaceable] readonly attribute Scheduler scheduler;
+};
+
+// HTML, "The FormDataEvent interface": what a form sends, before it goes.
+[Exposed=Window]
+interface FormDataEvent : Event {
+  constructor(DOMString type, FormDataEventInit eventInitDict);
+  readonly attribute FormData formData;
+};
+
+dictionary FormDataEventInit : EventInit {
+  required FormData formData;
+};
+
+// Small things that programs look for.
+partial interface HTMLElement {
+  [CEReactions] attribute boolean autocorrect;
+  [CEReactions] attribute DOMString writingSuggestions;
+};
+
+partial interface HTMLInputElement {
+  [CEReactions, Reflect] attribute DOMString capture;
+  [CEReactions, Reflect] attribute boolean webkitdirectory;
+  readonly attribute sequence<any> webkitEntries;
+};
+
+partial interface File {
+  readonly attribute USVString webkitRelativePath;
+};
+
+partial interface Performance {
+  [Default] object toJSON();
+};
+
+partial interface PerformanceTiming {
+  [Default] object toJSON();
+};
+
+partial interface PerformanceNavigation {
+  [Default] object toJSON();
+};
+
+partial interface PointerEvent {
+  readonly attribute double altitudeAngle;
+  readonly attribute double azimuthAngle;
+};
+
+partial interface HTMLTemplateElement {
+  [CEReactions] attribute DOMString shadowRootMode;
+  [CEReactions, Reflect] attribute boolean shadowRootDelegatesFocus;
+  [CEReactions, Reflect] attribute boolean shadowRootClonable;
+  [CEReactions, Reflect] attribute boolean shadowRootSerializable;
+};
+
+partial interface ShadowRoot {
+  readonly attribute DOMString slotAssignment;
+  DOMString getHTML(optional any options);
+  [CEReactions] undefined setHTMLUnsafe(DOMString html);
+};
+
+partial interface Element {
+  readonly attribute double currentCSSZoom;
+};
+
+partial interface Document {
+  attribute [LegacyNullToEmptyString] DOMString fgColor;
+  attribute [LegacyNullToEmptyString] DOMString linkColor;
+  attribute [LegacyNullToEmptyString] DOMString vlinkColor;
+  attribute [LegacyNullToEmptyString] DOMString alinkColor;
+  attribute [LegacyNullToEmptyString] DOMString bgColor;
+  undefined clear();
+  undefined captureEvents();
+  undefined releaseEvents();
+  boolean queryCommandIndeterm(DOMString commandId);
+  DOMString queryCommandValue(DOMString commandId);
+};
+
+partial interface mixin GlobalEventHandlers {
+  attribute EventHandler onselectionchange;
+  attribute EventHandler onselectstart;
+};
+
+partial interface SVGAElement {
+  [Reflect] attribute DOMString download;
+  [Reflect] attribute DOMString hreflang;
+  [Reflect] attribute DOMString rel;
+  [Reflect] attribute DOMString type;
+};
+
+partial interface FontFace {
+  attribute DOMString stretch;
+  attribute DOMString unicodeRange;
+  attribute DOMString featureSettings;
+  attribute DOMString variationSettings;
+  attribute DOMString ascentOverride;
+  attribute DOMString descentOverride;
+  attribute DOMString lineGapOverride;
 };

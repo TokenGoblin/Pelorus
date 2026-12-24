@@ -693,6 +693,25 @@ impl PropertyMap {
         false
     }
 
+    /// Puts a data property like those of a literal, over one of the same name.
+    pub(crate) fn put_plain(&mut self, key: &PropertyKey, value: JsValue) {
+        let plain =
+            SlotAttributes::WRITABLE | SlotAttributes::ENUMERABLE | SlotAttributes::CONFIGURABLE;
+        if matches!(key, PropertyKey::Index(_)) {
+            let property = PropertyDescriptor::builder()
+                .value(value)
+                .writable(true)
+                .enumerable(true)
+                .configurable(true)
+                .build();
+            self.insert(key, property);
+        } else if let Some(slot) = self.shape.lookup(key) {
+            self.storage[slot.index as usize] = value;
+        } else {
+            self.append(key.clone(), value, plain);
+        }
+    }
+
     /// Adds a data property that the map doesn't have yet.
     pub(crate) fn append(&mut self, key: PropertyKey, value: JsValue, attributes: SlotAttributes) {
         debug_assert!(!matches!(key, PropertyKey::Index(_)));
@@ -835,15 +854,6 @@ impl PropertyMap {
             }
             IndexedProperties::DenseElement(properties) => Some(properties.clone()),
             IndexedProperties::SparseProperty(_) | IndexedProperties::SparseElement(_) => None,
-        }
-    }
-
-    /// Returns the vec of dense indexed properties if they exist.
-    pub(crate) fn dense_indexed_properties_mut(&mut self) -> Option<&mut ThinVec<JsValue>> {
-        if let IndexedProperties::DenseElement(properties) = &mut self.indexed_properties {
-            Some(properties)
-        } else {
-            None
         }
     }
 
