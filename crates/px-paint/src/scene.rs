@@ -19,6 +19,7 @@
 //! squircle, in a grey that shows on light and dark alike.
 
 use std::collections::BTreeMap;
+use std::ops::Range;
 use std::sync::OnceLock;
 
 use px_css::controls::Zoom;
@@ -163,6 +164,22 @@ impl Scene {
             Some((e, _)) if *e == end => {}
             _ => self.runs.push((end, space)),
         }
+    }
+
+    /// The items between these moved with the window, among those of a box in `space`.
+    pub(crate) fn mark_still(&mut self, still: Range<usize>, space: SpaceId) {
+        for (end, space) in [(still.start, space), (still.end, SpaceId::VIEWPORT)] {
+            match self.runs.last_mut() {
+                Some((e, s)) if *s == space => *e = end.max(*e),
+                Some((e, _)) if *e >= end => {}
+                _ => self.runs.push((end, space)),
+            }
+        }
+    }
+
+    /// Whether what is added is in a turned box.
+    pub(crate) fn is_turned(&self) -> bool {
+        self.inner.is_some()
     }
 
     /// What is added from here on is in a turned box.

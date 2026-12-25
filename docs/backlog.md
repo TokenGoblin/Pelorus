@@ -1599,7 +1599,7 @@ sites showed, none of it fixed here:
 - There is no image cache across loads.
 - **Background images.** `content-box` does not know a padding that is a percentage; a
   layer that expands to more than 20,000 tiles paints nothing; `background-attachment:
-  fixed` scrolls like `scroll` but for the canvas; a layer with a `background-blend-mode`
+  fixed` scrolls like `scroll` in tables, on letters and on paper; a layer with a `background-blend-mode`
   blends with whatever is under the box where the box has nothing there; the canvas background image is placed against the
   whole canvas, not the root element's box.
 - **Replaced sizing** is the simplified min/max form of CSS 2.1 10.4 (see

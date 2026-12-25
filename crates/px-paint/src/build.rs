@@ -103,6 +103,7 @@ use px_layout::fragment::{FragmentId, FragmentKind, FragmentTree};
 use px_layout::geom::{Au, px};
 use px_layout::scroll::SpaceId;
 use px_layout::turn::Turn;
+use std::ops::Range;
 
 mod effects;
 mod frame;
@@ -771,8 +772,28 @@ fn emit_ops(
                     };
                     let shape = shadow_edge(rect, &style, (left, right));
                     push_shadows(list, &shadows, false, shape);
-                    let (mut layers, content) =
-                        image_items(list, fragment, rect, &style, skip_bg, styles);
+                    let mut stay = Vec::new();
+                    // In a box that is turned it scrolls after all (CSS Transforms 1, section 3).
+                    let scrolls = scene.is_turned()
+                        || style.background_on_text
+                        || !matches!(style.part, TablePart::None);
+                    let window = styles.images.window.filter(|_| !scrolls);
+                    let window = window.map(|(width, height)| Rect {
+                        x: Au(0),
+                        y: Au(0),
+                        width,
+                        height,
+                    });
+                    let list = &mut scene.list;
+                    let (mut layers, content) = image_items(
+                        list,
+                        fragment,
+                        rect,
+                        &style,
+                        skip_bg,
+                        styles,
+                        (window, &mut stay),
+                    );
                     let mut inset = DisplayList::new();
                     push_shadows(
                         &mut inset,
@@ -841,10 +862,15 @@ fn emit_ops(
                         layers.clear();
                         style.background[3] = 0;
                     }
-                    paint_box(list, rect, &style, skip_bg, (left, right), &layers);
+                    let from = paint_box(list, rect, &style, skip_bg, (left, right), &layers);
                     if let Some(legend) = legend {
                         break_border(list, at, rect, legend);
                     }
+                    for r in stay {
+                        let still = from + r.start..from + r.end;
+                        scene.mark_still(still, tree.scroll().space_of(id));
+                    }
+                    let list = &mut scene.list;
                     list.items.extend(around.unwrap_or_default());
                     list.items.extend(content);
                     if style.resizes && fragment.kind == FragmentKind::Block {
@@ -1446,6 +1472,7 @@ fn paint_behind(list: &mut DisplayList, cell: Rect, style: &PaintStyle, layers: 
     }
 }
 
+/// Paint what is behind a box and its border, and say which item the first of its layers is.
 fn paint_box(
     list: &mut DisplayList,
     rect: Rect,
@@ -1453,7 +1480,7 @@ fn paint_box(
     skip_background: bool,
     (left, right): (bool, bool),
     background_images: &[Item],
-) {
+) -> usize {
     let shape = border_shape(rect, style, (left, right));
     if !skip_background && style.background[3] > 0 {
         let border_box = matches!(style.background_clip, BackgroundClip::BorderBox);
@@ -1485,6 +1512,7 @@ fn paint_box(
             }),
         }
     }
+    let from = list.items.len();
     list.items.extend_from_slice(background_images);
     let drawn = |i: usize| {
         style.borders[i].style != LineStyle::None
@@ -1515,6 +1543,7 @@ fn paint_box(
             None => list.push(Item::Border { rect, sides }),
         }
     }
+    from
 }
 
 /// The image items of a box: `(background layers, element content)`. The layers
@@ -1526,6 +1555,7 @@ fn image_items(
     style: &PaintStyle,
     skip_background: bool,
     styles: &Styles<'_, '_>,
+    in_window: (Option<Rect>, &mut Vec<Range<usize>>),
 ) -> (Vec<Item>, Vec<Item>) {
     let images = styles.images;
     let Some(node) = fragment
@@ -1541,7 +1571,8 @@ fn image_items(
         Vec::new()
     } else {
         let l = px_css::image_style::background_layers(styles.dom, node);
-        imgpaint::background_items(list, rect, shape, borders, &l, (images, &styles.vectors))
+        let pictures = (images, &styles.vectors);
+        imgpaint::background_items_in(list, rect, shape, borders, &l, pictures, in_window)
     };
     let content = match images.elements.get(&node) {
         Some(img) if fragment.kind == FragmentKind::Block => {

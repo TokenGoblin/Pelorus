@@ -52,6 +52,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
+use std::ops::Range;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -486,7 +487,30 @@ pub(crate) fn background_items(
     shape: Option<RoundedRect>,
     borders: [Au; 4],
     layers: &[BgLayer],
+    pictures: (&ImageSet, &VectorCache),
+) -> Vec<Item> {
+    let mut none = Vec::new();
+    background_items_in(
+        list,
+        border_box,
+        shape,
+        borders,
+        layers,
+        pictures,
+        (None, &mut none),
+    )
+}
+
+/// As [`background_items`]. What does not scroll is placed in `window`, if there is one, and
+/// seen through the box; which of the items those are goes to `stay`.
+pub(crate) fn background_items_in(
+    list: &mut DisplayList,
+    border_box: Rect,
+    shape: Option<RoundedRect>,
+    borders: [Au; 4],
+    layers: &[BgLayer],
     (images, cache): (&ImageSet, &VectorCache),
+    (window, stay): (Option<Rect>, &mut Vec<Range<usize>>),
 ) -> Vec<Item> {
     let mut out = Vec::new();
     // Bottom layer first.
@@ -514,7 +538,20 @@ pub(crate) fn background_items(
             .flatten();
         let at = (Au(0), Au(0));
         out.extend(blend.map(|effect| Item::PushEffect { effect, at }));
-        layer_items(&mut out, list, border_box, shape, borders, layer, img);
+        let window = window.filter(|_| layer.fixed);
+        let from = out.len() + 1;
+        layer_items(
+            &mut out,
+            list,
+            (border_box, window),
+            shape,
+            borders,
+            layer,
+            img,
+        );
+        if window.is_some() && out.len() > from {
+            stay.push(from..out.len() - 1);
+        }
         out.extend(blend.map(|_| Item::PopEffect));
     }
     out
@@ -574,7 +611,7 @@ impl Picture<'_> {
 fn layer_items(
     out: &mut Vec<Item>,
     list: &mut DisplayList,
-    border_box: Rect,
+    (border_box, window): (Rect, Option<Rect>),
     shape: Option<RoundedRect>,
     borders: [Au; 4],
     layer: &BgLayer,
@@ -582,8 +619,9 @@ fn layer_items(
 ) {
     let (pos_rect, _) = ref_box(layer.origin, border_box, shape, borders, layer.padding);
     let (paint_rect, paint_shape) = ref_box(layer.clip, border_box, shape, borders, layer.padding);
-    let (px0, py0, pw, ph) = r64(pos_rect);
-    let (cx0, cy0, cw, ch) = r64(paint_rect);
+    // What does not scroll goes by the window, all of which the box may come past.
+    let (px0, py0, pw, ph) = r64(window.unwrap_or(pos_rect));
+    let (cx0, cy0, cw, ch) = r64(window.unwrap_or(paint_rect));
     if pw <= 0 || ph <= 0 || cw <= 0 || ch <= 0 {
         return;
     }
