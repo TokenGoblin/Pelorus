@@ -349,6 +349,12 @@ pub enum AppRequest {
         tab: PlacesTab,
         url: String,
     },
+    /// Call a bookmark this, and put it in this folder; in none when it is empty.
+    NameBookmark {
+        url: String,
+        title: String,
+        folder: String,
+    },
     /// Forget what is no longer ago than this.
     ForgetHistory(crate::places::Past),
     /// Let the reader pick a file with bookmarks in it.

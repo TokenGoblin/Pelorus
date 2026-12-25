@@ -13,10 +13,12 @@ fuzz_target!(|data: &[u8]| {
     assert_eq!(came.new, all.list().len());
     let mut again = Bookmarks::default();
     assert_eq!(again.bring(&all.page()).new, came.new);
-    for (one, other) in all.list().iter().zip(again.list()) {
+    // It is written folder by folder.
+    for (one, other) in all.sorted().iter().zip(again.sorted()) {
         let start = one.url.get(..4).unwrap_or_default();
         assert!(start.eq_ignore_ascii_case("http"));
         assert_eq!(one.url, other.url);
+        assert_eq!(one.folder, other.folder);
         let name = if one.title.is_empty() { &one.url } else { &one.title };
         // An address without a name is one without a name in the file too.
         assert!(other.title == *name || one.title.is_empty());

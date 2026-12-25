@@ -19,7 +19,7 @@ use px_ui::input::{
     AppRequest, Button, CursorShape, Event, Key, KeyEvent, Modifiers, PointerEvent, PointerKind,
 };
 use px_ui::picker::PickerAct;
-use px_ui::places::{FootAct, Past, PlacesTab};
+use px_ui::places::{FootAct, Head, Past, PlacesTab};
 use px_ui::platform::{PlatformError, PlatformWindow};
 use px_ui::settings::Setting;
 use px_ui::theme::Theme;
@@ -268,6 +268,22 @@ fn a_bookmark_is_kept_and_offered_while_an_address_is_typed() {
     }
     w.settle();
     assert_eq!(w.s.address_text(), "site.test/other");
+    // It goes by the name that the reader gives it, in a folder too.
+    w.key(Key::Char('d'), true);
+    assert_eq!(w.list(), ["Page other", "Page one"]);
+    w.s.handle(&mut w.w, Event::Key(KeyEvent::new(Key::F(2))));
+    w.write("Another");
+    w.key(Key::Tab, false);
+    w.write("Read later");
+    w.key(Key::Enter, false);
+    assert_eq!(w.list(), ["Page one", "Another"]);
+    let heads = w.s.chrome().places().view().heads.clone();
+    assert_eq!(heads, [(1, Head::Folder("Read later".into()))]);
+    let kept = std::fs::read_to_string(dir.join(px_brand::CONFIG_DIR).join("bookmarks")).unwrap();
+    assert!(kept.contains("/other\tAnother\tRead later\n"), "{kept}");
+    w.key(Key::Escape, false);
+    w.key(Key::Char('d'), true);
+    assert_eq!(w.list(), ["Page one"]);
     // The same key takes a bookmark away.
     w.go("/one");
     w.key(Key::Char('d'), true);
@@ -336,7 +352,7 @@ fn bookmarks_come_from_a_file_of_another_browser_and_go_to_one() {
     });
     assert_eq!(foot(&w), [FootAct::Import, FootAct::Export]);
     let kept = std::fs::read_to_string(dir.join(px_brand::CONFIG_DIR).join("bookmarks")).unwrap();
-    assert_eq!(kept, "https://a.test/?x=1&y=2\tA & B\n");
+    assert_eq!(kept, "https://a.test/?x=1&y=2\tA & B\tShops\n");
 
     // Another browser gets them as a page.
     w.s.apply(AppRequest::ExportBookmarks);

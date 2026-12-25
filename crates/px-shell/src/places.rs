@@ -7,7 +7,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use px_brand::ui as say;
 use px_store::places::{Bookmarks, Brought, History};
-use px_ui::places::{FootAct, OFFERED, Past, Place, PlacesTab, PlacesView};
+use px_ui::places::{FootAct, Head, OFFERED, Past, Place, PlacesTab, PlacesView};
 use px_ui::text::sanitize;
 
 use crate::web::Net;
@@ -145,6 +145,14 @@ impl Library {
         self.trouble = net.save_bookmarks(&self.marks).err();
     }
 
+    /// Call a bookmark `title`, and put it in `folder`, or in none when that is empty.
+    pub(crate) fn name(&mut self, net: &Net, url: &str, title: &str, folder: &str) {
+        self.load(net);
+        if self.can_change() && self.marks.name(url, title, folder) {
+            self.save_marks(net);
+        }
+    }
+
     pub(crate) fn forget(&mut self, net: &Net, tab: PlacesTab, url: &str) {
         self.load(net);
         match tab {
@@ -179,16 +187,25 @@ impl Library {
     /// One of the lists as the panel shows it.
     pub(crate) fn view(&mut self, net: &Net, tab: PlacesTab) -> PlacesView {
         self.load(net);
-        let mut ages: Vec<(usize, Past)> = Vec::new();
+        let mut heads: Vec<(usize, Head)> = Vec::new();
         let (list, about, foot) = match tab {
             PlacesTab::Bookmarks => {
                 let list: Vec<Place> = self
                     .marks
-                    .list()
-                    .iter()
-                    .rev()
-                    .map(|b| place(&b.url, &b.title))
+                    .sorted()
+                    .into_iter()
+                    .map(|b| Place {
+                        folder: sanitize(&b.folder),
+                        ..place(&b.url, &b.title)
+                    })
                     .collect();
+                let mut last = "";
+                for (i, p) in list.iter().enumerate() {
+                    if p.folder != last {
+                        heads.push((i, Head::Folder(p.folder.clone())));
+                    }
+                    last = &p.folder;
+                }
                 let usual = if list.is_empty() {
                     say::NO_BOOKMARKS
                 } else {
@@ -218,11 +235,13 @@ impl Library {
                 };
                 let list: Vec<Place> = all.map(|v| place(&v.url, &v.title)).collect();
                 let now = now();
+                let mut newest = None;
                 for (i, v) in self.history.list().iter().rev().enumerate() {
                     // A clock that was put right does not make what is under a line newer.
                     let age = Past::of(now.saturating_sub(v.last));
-                    if ages.last().is_none_or(|(_, last)| age > *last) {
-                        ages.push((i, age));
+                    if newest.is_none_or(|last| age > last) {
+                        heads.push((i, Head::Past(age)));
+                        newest = Some(age);
                     }
                 }
                 let foot = [Past::All, Past::Day, Past::Hour].map(FootAct::Forget);
@@ -237,7 +256,7 @@ impl Library {
         PlacesView {
             tab,
             list,
-            ages,
+            heads,
             about: about.to_string(),
             foot,
         }
@@ -294,6 +313,7 @@ fn place(url: &str, title: &str) -> Place {
     Place {
         url: url.to_string(),
         title: sanitize(title),
+        folder: String::new(),
     }
 }
 
@@ -358,8 +378,8 @@ mod tests {
         }
         let v = l.view(&net, PlacesTab::History);
         assert_eq!(
-            v.ages,
-            [(0, Past::Hour), (2, Past::Day), (3, Past::All)],
+            v.heads,
+            [(0, Past::Hour), (2, Past::Day), (3, Past::All)].map(|(i, p)| (i, Head::Past(p))),
             "what stands under one is never newer than it says"
         );
         assert_eq!(
@@ -370,7 +390,7 @@ mod tests {
         assert_eq!(l.view(&net, PlacesTab::History).list.len(), 3);
         assert_eq!(l.forget_history(&net, Past::All).len(), 3);
         let v = l.view(&net, PlacesTab::History);
-        assert!(v.list.is_empty() && v.ages.is_empty() && v.foot.is_empty());
+        assert!(v.list.is_empty() && v.heads.is_empty() && v.foot.is_empty());
     }
 
     #[test]

@@ -17,6 +17,7 @@ use crate::input::{
     PlatformEffect, PointerEvent, PointerKind, PrimaryModifier, WheelEvent, WindowAction, ZoomStep,
 };
 use crate::layout::{self, ControlsPlacement, Layout, LayoutInput, Region};
+use crate::marking::MarkPart;
 use crate::menu::{Menu, MenuHit, MenuItem};
 use crate::picker::{Picker, PickerPart, PickerView};
 use crate::places::{Offers, Place, Places, PlacesPart, PlacesTab, PlacesView};
@@ -717,6 +718,7 @@ impl Chrome {
 
     pub fn event(&mut self, ev: Event, shaper: &dyn TextShaper) -> Outcome {
         let copied = matches!(ev, Event::Clipboard(_));
+        let wrote = self.marks();
         let mut out = match ev {
             Event::Resize(size) => {
                 self.size = size;
@@ -733,10 +735,13 @@ impl Chrome {
                 }
                 consumed(Vec::new())
             }
-            Event::Key(k) => self.key(k),
+            Event::Key(k) => self.key(k, shaper),
             // Not what was typed here.
             Event::KeyUp(_)
-                if self.address.is_editing() || self.find.is_focused() || self.saying.is_open() =>
+                if self.address.is_editing()
+                    || self.find.is_focused()
+                    || self.saying.is_open()
+                    || wrote =>
             {
                 consumed(Vec::new())
             }
@@ -762,6 +767,9 @@ impl Chrome {
                 } else if self.saying.is_open() {
                     self.saying.insert(&s);
                     consumed(Vec::new())
+                } else if let Some(form) = self.places.form_mut() {
+                    form.insert(&s);
+                    consumed(Vec::new())
                 } else {
                     Outcome::default()
                 }
@@ -775,6 +783,9 @@ impl Chrome {
                     consumed(Vec::new())
                 } else if self.saying.is_open() {
                     self.saying.set_preedit(p);
+                    consumed(Vec::new())
+                } else if let Some(form) = self.places.form_mut() {
+                    form.set_preedit(p);
                     consumed(Vec::new())
                 } else {
                     Outcome::default()
@@ -807,8 +818,14 @@ impl Chrome {
         };
         self.reveal_active();
         out.effects.extend(self.look_for_offers());
+        let writes = self.marks();
+        let elsewhere = self.address.is_editing() || self.find.is_focused();
+        if writes != wrote && (writes || !elsewhere && self.saying.edit().is_none()) {
+            let ime = PlatformEffect::SetImeAllowed(writes);
+            out.effects.push(Effect::Platform(ime));
+        }
         if out.consumed {
-            let writes = self.saying.focus() == Some(SayingPart::Field);
+            let writes = writes || self.saying.focus() == Some(SayingPart::Field);
             if self.address.is_editing() || self.find.is_focused() || writes {
                 out.effects
                     .push(Effect::Platform(PlatformEffect::SetImeCursorArea(
@@ -820,7 +837,12 @@ impl Chrome {
         out
     }
 
-    fn key(&mut self, k: KeyEvent) -> Outcome {
+    /// Is a bookmark's name or folder typed in?
+    fn marks(&self) -> bool {
+        self.places.form().is_some_and(|f| f.edit().is_some())
+    }
+
+    fn key(&mut self, k: KeyEvent, shaper: &dyn TextShaper) -> Outcome {
         self.goes_on = false;
         // F6 goes to a question first, and from there to the address field.
         if k.key == Key::F(6) && self.asking.is_open() && !self.asking.is_focused() {
@@ -872,7 +894,8 @@ impl Chrome {
         }
         if self.places.is_focused() {
             let page = self.page_rect();
-            return consumed(self.places.key(k, page));
+            let primary = self.config.primary;
+            return consumed(self.places.key(k, page, primary, shaper));
         }
         if self.downloads.is_focused() {
             let page = self.page_rect();
@@ -1023,7 +1046,8 @@ impl Chrome {
         } else if self.find.is_focused() {
             Some(self.find.edit())
         } else {
-            self.saying.edit()
+            let form = self.places.form().and_then(|f| f.edit());
+            self.saying.edit().or(form)
         };
         let chosen = edit.is_some_and(|e| e.selection().is_some());
         let primary = self.config.primary;
@@ -1068,6 +1092,8 @@ impl Chrome {
             self.find.key(key, primary)
         } else if self.saying.is_open() {
             self.saying.key(key, primary)
+        } else if let Some(form) = self.places.form_mut() {
+            form.key(key, primary)
         } else {
             Vec::new()
         }
@@ -1144,6 +1170,13 @@ impl Chrome {
                 let shape = match on_find {
                     Some(FindPart::Field) => CursorShape::Text,
                     _ if on_saying == Some(SayingPart::Field) => CursorShape::Text,
+                    _ if matches!(
+                        on_places,
+                        Some(PlacesPart::Mark(MarkPart::Name | MarkPart::Folder))
+                    ) =>
+                    {
+                        CursorShape::Text
+                    }
                     Some(FindPart::Previous | FindPart::Next | FindPart::Close) => {
                         CursorShape::Pointer
                     }
@@ -1256,8 +1289,23 @@ impl Chrome {
                     let mut e = self.address.blur();
                     self.downloads.blur();
                     self.focus = None;
-                    if button == Button::Primary {
-                        e.extend(self.places.press(part));
+                    let field = match part {
+                        PlacesPart::Mark(p @ (MarkPart::Name | MarkPart::Folder)) => Some(p),
+                        _ => None,
+                    };
+                    let menu = button == Button::Secondary && field.is_some();
+                    let was = self.places.focus() == Some(part);
+                    match (part, field) {
+                        (_, Some(field)) if button == Button::Primary || menu && !was => {
+                            let at = self.mark_index_at(field, ev.pos.x, shaper);
+                            e.extend(self.places.press_in_form(field, at, ev.mods.shift));
+                        }
+                        _ if button != Button::Primary => {}
+                        (PlacesPart::Change(i), _) => self.places.change(i, shaper),
+                        _ => e.extend(self.places.press(part)),
+                    }
+                    if menu {
+                        self.open_own_menu(ev.pos);
                     }
                     return Some(consumed(e));
                 }
@@ -1318,6 +1366,19 @@ impl Chrome {
         let rel = x - self.saying.layout(self.page_rect()).field.x - 10;
         let at = shaped.boundary_at(edit.text(), rel.saturating_mul(AU_PER_PX * self.scale));
         self.saying.place_in(at)
+    }
+
+    /// Byte index in a field of the form for a bookmark nearest to window x.
+    fn mark_index_at(&self, field: MarkPart, x: i32, shaper: &dyn TextShaper) -> usize {
+        let Some(edit) = self.places.form().and_then(|f| f.field(field)) else {
+            return 0;
+        };
+        let Some(l) = self.places.layout(self.page_rect()).form else {
+            return 0;
+        };
+        let shaped = shaper.shape(edit.text(), layout::TEXT_CHROME * self.scale);
+        let rel = x - l.name.x - 10;
+        shaped.boundary_at(edit.text(), rel.saturating_mul(AU_PER_PX * self.scale))
     }
 
     /// Byte index in the find bar's text nearest to window x.
@@ -1508,6 +1569,13 @@ impl Chrome {
             let x = f.x + 10 + shaped.x_at(caret) / (AU_PER_PX * self.scale);
             return Rect::new(x.min(f.right()), f.y + 7, 1, f.h - 14);
         }
+        let form = self.places.typing(layout.page);
+        if let Some((edit, f)) = form.filter(|_| !self.address.is_editing()) {
+            let (visible, caret) = edit.visible_text();
+            let shaped = shaper.shape(&visible, layout::TEXT_CHROME * self.scale);
+            let x = f.x + 10 + shaped.x_at(caret) / (AU_PER_PX * self.scale);
+            return Rect::new(x.min(f.right()), f.y + 7, 1, f.h - 14);
+        }
         let (visible, caret) = self.address.visible_text();
         let shaped = shaper.shape(&visible, layout::TEXT_ADDRESS * self.scale);
         let x = layout.text_x + shaped.x_at(caret) / (AU_PER_PX * self.scale);
@@ -1598,6 +1666,73 @@ mod tests {
         // While editing, keys never leak to the page.
         let o = c.event(Event::Key(KeyEvent::new(Key::Char('q'))), &m);
         assert!(o.consumed);
+    }
+
+    #[test]
+    fn a_bookmark_is_named_and_put_in_a_folder() {
+        let (mut c, m) = (chrome(), Mono);
+        let place = |url: &str, title: &str, folder: &str| Place {
+            url: url.into(),
+            title: title.into(),
+            folder: folder.into(),
+        };
+        let view = PlacesView {
+            tab: PlacesTab::Bookmarks,
+            list: vec![
+                place("https://a.example/", "", ""),
+                place("https://b.example/", "Bread", "Kitchen"),
+            ],
+            ..PlacesView::default()
+        };
+        c.set_places(view.clone(), &m);
+        let press = |c: &mut Chrome, r: Rect| {
+            let p = r.center();
+            let down = PointerKind::Down(Button::Primary);
+            let e = c.event(Event::Pointer(PointerEvent::new(p.x, p.y, down)), &m);
+            let up = PointerKind::Up(Button::Primary);
+            c.event(Event::Pointer(PointerEvent::new(p.x, p.y, up)), &m);
+            e.effects
+        };
+        let key = |c: &mut Chrome, k| c.event(Event::Key(KeyEvent::new(k)), &m).effects;
+        let named = |title: &str, folder: &str| {
+            vec![AppRequest::NameBookmark {
+                url: "https://a.example/".into(),
+                title: title.into(),
+                folder: folder.into(),
+            }]
+        };
+        let ime = |on| Effect::Platform(PlatformEffect::SetImeAllowed(on));
+        let page = c.page_rect();
+        let row = c.places().layout(page).rows[0].change;
+        assert!(press(&mut c, row).contains(&ime(true)));
+        assert!(c.has_keyboard_focus());
+        // What it goes by is there to be typed over, and is no name if it is left.
+        c.event(Event::Text("Apples".into()), &m);
+        let form = c.places().layout(page).form.unwrap();
+        assert!(
+            c.caret_rect(&m).x > form.name.x + 10 && form.name.contains(c.caret_rect(&m).center())
+        );
+        press(&mut c, form.known[0].0);
+        assert_eq!(c.places().typing(page).unwrap().0.text(), "Kitchen");
+        let e = press(&mut c, form.save);
+        assert!(e.contains(&ime(false)));
+        assert_eq!(apps(&e), named("Apples", "Kitchen"));
+        // The keyboard is where it was when the list is back.
+        c.set_places(view.clone(), &m);
+        assert_eq!(c.places().focus(), Some(PlacesPart::Go(0)));
+        key(&mut c, Key::F(2));
+        key(&mut c, Key::Tab);
+        c.event(Event::Text("kitchen".into()), &m);
+        assert_eq!(apps(&key(&mut c, Key::Enter)), named("", "Kitchen"));
+        // And nothing is changed on the way out.
+        c.set_places(view, &m);
+        key(&mut c, Key::Down);
+        key(&mut c, Key::F(2));
+        assert_eq!(c.places().typing(page).unwrap().0.text(), "Bread");
+        c.event(Event::Text("Cake".into()), &m);
+        assert_eq!(key(&mut c, Key::Escape).first(), Some(&ime(false)));
+        assert!(c.places().is_open() && c.places().form().is_none());
+        assert_eq!(c.places().focus(), Some(PlacesPart::Go(1)));
     }
 
     #[test]

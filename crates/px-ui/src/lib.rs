@@ -23,6 +23,7 @@ pub mod find;
 pub mod geom;
 pub mod input;
 pub mod layout;
+pub mod marking;
 pub mod menu;
 pub mod paint;
 pub mod picker;

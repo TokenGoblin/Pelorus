@@ -29,6 +29,7 @@ use crate::edit::TextEdit;
 use crate::find::FindPart;
 use crate::geom::{Point, Rect, Scale, Size};
 use crate::layout::{self as lay, Layout};
+use crate::marking::{MarkLayout, MarkPart, Marking};
 use crate::menu::{Menu, MenuItem};
 use crate::picker::PickerPart;
 use crate::places::{PlacesPart, PlacesTab};
@@ -570,16 +571,21 @@ fn paint_places(p: &mut Painter, chrome: &Chrome) {
     for (at, line) in &l.about {
         p.text(line, small, at.x, *at, rgb(c.muted, 255));
     }
-    for (at, age) in &l.ages {
-        p.text(age.words(), small, at.x, *at, rgb(c.muted, 255));
+    for (at, head) in &l.heads {
+        let words = text::fit(p.shaper, head.words(), small * k, at.w * k);
+        p.text(&words, small, at.x, *at, rgb(c.muted, 255));
+    }
+    if let (Some(at), Some(form)) = (&l.form, places.form()) {
+        paint_marking(p, chrome, at, form);
     }
     for r in &l.rows {
         let Some(place) = places.view().list.get(r.index) else {
             continue;
         };
         let (go, forget) = (PlacesPart::Go(r.index), PlacesPart::Forget(r.index));
+        let change = PlacesPart::Change(r.index);
         let on = |part| places.hover() == Some(part) || places.focus() == Some(part);
-        if places.hover() == Some(forget) {
+        if places.hover() == Some(forget) || places.hover() == Some(change) {
             p.squircle(r.row, 9, rgb(c.surfaces.hairline, 255));
         }
         under(p, r.row, go);
@@ -587,7 +593,13 @@ fn paint_places(p: &mut Painter, chrome: &Chrome) {
         p.text(&title, size, r.title.x, r.title, rgb(c.text, 255));
         let url = text::fit(p.shaper, shown(&place.url), small * k, r.address.w * k);
         p.text(&url, small, r.address.x, r.address, rgb(c.muted, 255));
-        if on(go) || on(forget) {
+        if on(go) || on(change) || on(forget) {
+            if !r.change.is_empty() {
+                if places.focus() == Some(change) {
+                    p.stroke(r.change, 9, 2, rgb(c.blue, 255));
+                }
+                icons::pencil(p, r.change, rgb(c.muted, 255));
+            }
             if places.focus() == Some(forget) {
                 p.stroke(r.forget, 9, 2, rgb(c.blue, 255));
             }
@@ -600,6 +612,57 @@ fn paint_places(p: &mut Painter, chrome: &Chrome) {
         let words = act.words();
         let w = p.shaper.shape(words, size * k).width / (AU_PER_PX * k);
         p.text(words, size, at.x + (at.w - w) / 2, at, rgb(c.text, 255));
+    }
+}
+
+/// The form in which a bookmark is changed (ADR 116).
+fn paint_marking(p: &mut Painter, chrome: &Chrome, l: &MarkLayout, form: &Marking) {
+    use px_brand::ui;
+    let (c, k) = (p.c, p.s);
+    let (size, small) = (lay::TEXT_CHROME, crate::places::TEXT_SMALL);
+    let (text, muted) = (rgb(c.text, 255), rgb(c.muted, 255));
+    let places = chrome.places();
+    let is_on = |part| places.hover() == Some(PlacesPart::Mark(part));
+    for (label, words, field, part) in [
+        (l.name_label, ui::BOOKMARK_NAME, l.name, MarkPart::Name),
+        (
+            l.folder_label,
+            ui::BOOKMARK_FOLDER,
+            l.folder,
+            MarkPart::Folder,
+        ),
+    ] {
+        p.text(words, small, label.x, label, muted);
+        let focused = form.focus() == part;
+        p.squircle(field, 9, rgb(c.surfaces.hairline, 80));
+        let (wide, ring) = if focused {
+            (2, rgb(c.blue, 255))
+        } else {
+            (1, rgb(c.surfaces.hairline, 255))
+        };
+        p.stroke(field, 9, wide, ring);
+        if let Some(edit) = form.field(part) {
+            let inner = Rect::new(field.x + 10, field.y, field.w - 20, field.h);
+            paint_edit(p, edit, inner, 8, focused, "");
+        }
+    }
+    let known = l.known.iter().map(|(r, i)| {
+        let name = form.known(*i).unwrap_or_default();
+        (*r, MarkPart::Known(*i), name, small)
+    });
+    let buttons = [
+        (l.cancel, MarkPart::Cancel, ui::CANCEL, size),
+        (l.save, MarkPart::Save, ui::SAVE, size),
+    ];
+    for (r, part, words, size) in known.chain(buttons) {
+        let deep = if is_on(part) { 255 } else { 150 };
+        p.squircle(r, 9, rgb(c.surfaces.hairline, deep));
+        if form.focus() == part {
+            p.stroke(r, 9, 2, rgb(c.blue, 255));
+        }
+        let words = text::fit(p.shaper, words, size * k, (r.w - 12) * k);
+        let w = p.shaper.shape(&words, size * k).width / (AU_PER_PX * k);
+        p.text(&words, size, r.x + (r.w - w) / 2, r, text);
     }
 }
 

@@ -1841,8 +1841,8 @@ What an address answers with is saved when the engine cannot show it or its site
 Two lists and one panel (`px_store::places`, `px_shell::places`, `px_ui::places`; Ctrl+D,
 Ctrl+Shift+O, Ctrl+H; ADR 056). Not done:
 
-- Bookmarks have no folders, no order but the newest first, and cannot be renamed. Those
-  from another browser come without the folders that they were in (ADR 106).
+- Bookmarks have no order of the reader's own within a folder, and a folder cannot be renamed
+  at once (ADR 116).
 - The panel cannot be searched; typing in the address bar does that.
 - History goes by hours ago and not by the days of a calendar (ADR 107).
 - The two files are not encrypted, like the cookie store (see ADR 054). The words in the

@@ -12,6 +12,12 @@ use std::collections::HashSet;
 const MAX_URL: usize = 4096;
 /// Longest title that is remembered, in characters.
 const MAX_TITLE: usize = 300;
+/// Longest name of a folder, in characters.
+const MAX_FOLDER: usize = 100;
+/// The most folders in each other that a bookmark is brought in with the names of.
+const DEEPEST: usize = 4;
+/// The most lists in each other in a file that are kept apart.
+const MOST_WITHIN: usize = 32;
 /// Most bookmarks.
 pub const MAX_BOOKMARKS: usize = 10_000;
 /// Most addresses history holds. The one that was left alone longest goes first.
@@ -22,6 +28,8 @@ pub const MAX_VISITED: usize = 5_000;
 pub struct Bookmark {
     pub url: String,
     pub title: String,
+    /// What it is under; empty for nothing.
+    pub folder: String,
 }
 
 /// The reader's bookmarks, the newest last.
@@ -57,8 +65,31 @@ impl Bookmarks {
         self.list.push(Bookmark {
             url: url.to_string(),
             title,
+            folder: String::new(),
         });
         true
+    }
+
+    /// Call one something else, and put it under `folder`, or under nothing.
+    pub fn name(&mut self, url: &str, title: &str, folder: &str) -> bool {
+        let Some(b) = self.list.iter_mut().find(|b| b.url == url) else {
+            return false;
+        };
+        b.title = short(title);
+        b.folder = cut(folder, MAX_FOLDER);
+        true
+    }
+
+    /// All of them as they are shown: those under nothing and then folder by folder, the
+    /// newest first.
+    #[must_use]
+    pub fn sorted(&self) -> Vec<&Bookmark> {
+        let mut all: Vec<&Bookmark> = self.list.iter().rev().collect();
+        if all.iter().any(|b| !b.folder.is_empty()) {
+            // One is before another of its folder as it was.
+            all.sort_by_cached_key(|b| (b.folder.to_lowercase(), b.folder.as_str()));
+        }
+        all
     }
 
     pub fn remove(&mut self, url: &str) {
@@ -68,15 +99,20 @@ impl Bookmarks {
     pub(crate) fn to_text(&self) -> String {
         self.list
             .iter()
-            .map(|b| line(&[&b.url, &b.title]))
+            .map(|b| match b.folder.as_str() {
+                "" => line(&[&b.url, &b.title]),
+                folder => line(&[&b.url, &b.title, folder]),
+            })
             .collect()
     }
 
     pub(crate) fn parse(text: &str) -> Bookmarks {
         let mut out = Bookmarks::default();
         for l in text.lines() {
-            if let [url, title] = parts(l).as_slice() {
-                out.add(url, title);
+            match parts(l).as_slice() {
+                [url, title] => _ = out.add(url, title),
+                [url, title, folder] if out.add(url, title) => _ = out.name(url, title, folder),
+                _ => {}
             }
         }
         out
@@ -101,7 +137,7 @@ impl Bookmarks {
         let mut out = Brought::default();
         let mut known: HashSet<String> = self.list.iter().map(|b| b.url.clone()).collect();
         let mut new = Vec::new();
-        for (url, title) in links(page) {
+        for (url, title, folder) in links(page) {
             let is_web = ["http://", "https://"].iter().any(|s| {
                 let start = url.get(..s.len());
                 start.is_some_and(|u| u.eq_ignore_ascii_case(s)) && url.len() > s.len()
@@ -118,6 +154,7 @@ impl Bookmarks {
                 new.push(Bookmark {
                     url,
                     title: short(&title),
+                    folder: cut(&folder, MAX_FOLDER),
                 });
             }
         }
@@ -136,13 +173,31 @@ impl Bookmarks {
              <META HTTP-EQUIV=\"Content-Type\" CONTENT=\"text/html; charset=UTF-8\">\n\
              <TITLE>Bookmarks</TITLE>\n<H1>Bookmarks</H1>\n<DL><p>\n",
         );
-        for b in self.list.iter().rev() {
+        let mut within = "";
+        for b in self.sorted() {
+            if b.folder != within {
+                if !within.is_empty() {
+                    out.push_str("    </DL><p>\n");
+                }
+                out.push_str("    <DT><H3>");
+                escape(&b.folder, &mut out);
+                out.push_str("</H3>\n    <DL><p>\n");
+                within = &b.folder;
+            }
             let name = if b.title.is_empty() { &b.url } else { &b.title };
-            out.push_str("    <DT><A HREF=\"");
+            out.push_str(if within.is_empty() {
+                "    "
+            } else {
+                "        "
+            });
+            out.push_str("<DT><A HREF=\"");
             escape(&b.url, &mut out);
             out.push_str("\">");
             escape(name, &mut out);
             out.push_str("</A>\n");
+        }
+        if !within.is_empty() {
+            out.push_str("    </DL><p>\n");
         }
         out.push_str("</DL><p>\n");
         out
@@ -161,12 +216,59 @@ fn escape(text: &str, out: &mut String) {
     }
 }
 
-/// The addresses of the links on a page, each with the text of its link.
-fn links(page: &str) -> impl Iterator<Item = (String, String)> {
+/// Whether what comes after a `<` is this tag.
+fn is_tag(from: &str, name: &str) -> bool {
+    let (start, next) = (from.get(..name.len()), from.as_bytes().get(name.len()));
+    start.is_some_and(|s| s.eq_ignore_ascii_case(name))
+        && next.is_none_or(|c| c.is_ascii_whitespace() || *c == b'>')
+}
+
+/// The addresses of the links on a page, each with the text of its link and the folder it is
+/// in: the heading before the list around it. One folder in another has the name of both. What
+/// other browsers call the bar and the like is where they keep them, and no name that the
+/// reader gave.
+fn links(page: &str) -> impl Iterator<Item = (String, String, String)> {
     let mut rest = page;
+    let mut named = String::new();
+    let mut within: Vec<String> = Vec::new();
+    // Those that are in too many others to be counted by name.
+    let mut beyond = 0_usize;
     std::iter::from_fn(move || {
         loop {
             let (_, from) = rest.split_once('<')?;
+            if is_tag(from, "h3") {
+                let (tag, after) = from.split_once('>')?;
+                let end = after.find('<').unwrap_or(after.len());
+                let (name, next) = after.split_at_checked(end)?;
+                let tag = tag.to_ascii_uppercase();
+                let theirs = tag.contains("_TOOLBAR_FOLDER") || tag.contains("UNFILED_BOOKMARKS");
+                named = if theirs {
+                    String::new()
+                } else {
+                    short(&plain(name))
+                };
+                rest = next;
+                continue;
+            }
+            if is_tag(from, "dl") {
+                let name = std::mem::take(&mut named);
+                if within.len() < MOST_WITHIN {
+                    within.push(name);
+                } else {
+                    beyond += 1;
+                }
+                rest = from;
+                continue;
+            }
+            if is_tag(from, "/dl") {
+                if beyond > 0 {
+                    beyond -= 1;
+                } else {
+                    within.pop();
+                }
+                rest = from;
+                continue;
+            }
             let is_link = from.starts_with(['a', 'A'])
                 && from.chars().nth(1).is_some_and(|c| c.is_ascii_whitespace());
             if !is_link {
@@ -180,7 +282,13 @@ fn links(page: &str) -> impl Iterator<Item = (String, String)> {
             if let Some(address) = address {
                 // As in any address (URL Standard, "basic URL parser", steps 1 to 3).
                 let address = plain(address).replace(['\t', '\n', '\r'], "");
-                return Some((address.trim().to_string(), plain(name)));
+                let folder: Vec<&str> = (within.iter().rev())
+                    .map(String::as_str)
+                    .filter(|f| !f.is_empty())
+                    .take(DEEPEST)
+                    .collect();
+                let folder: Vec<&str> = folder.into_iter().rev().collect();
+                return Some((address.trim().to_string(), plain(name), folder.join(" / ")));
             }
         }
     })
@@ -411,8 +519,12 @@ impl Tabs {
 
 /// A title in one line, cut where it is too long.
 fn short(title: &str) -> String {
-    let words: Vec<&str> = title.split_whitespace().collect();
-    let cut: String = words.join(" ").chars().take(MAX_TITLE).collect();
+    cut(title, MAX_TITLE)
+}
+
+fn cut(text: &str, most: usize) -> String {
+    let words: Vec<&str> = text.split_whitespace().collect();
+    let cut: String = words.join(" ").chars().take(most).collect();
     cut.trim_end().to_string()
 }
 
@@ -528,6 +640,54 @@ mod tests {
     }
 
     #[test]
+    fn bookmarks_are_in_folders() {
+        let mut b = Bookmarks::default();
+        for n in ["one", "two", "three", "four"] {
+            b.add(&format!("https://{n}.example/"), n);
+        }
+        assert!(b.name("https://one.example/", " First\n one ", "Shops"));
+        assert!(b.name("https://two.example/", "two", "bikes\tand more"));
+        assert!(b.name("https://four.example/", "", "Shops"));
+        assert!(!b.name("https://none.example/", "", "Shops"));
+        let order: Vec<_> = b.sorted().iter().map(|b| b.title.as_str()).collect();
+        assert_eq!(order, ["three", "two", "", "First one"]);
+        assert_eq!(Bookmarks::parse(&b.to_text()), b);
+        // A page visited again keeps its folder.
+        b.add("https://four.example/", "four");
+        assert_eq!(b.list()[3].folder, "Shops");
+
+        let mut other = Bookmarks::default();
+        assert_eq!(other.bring(&b.page()).new, 4);
+        let all = |b: &Bookmarks| -> Vec<_> { b.sorted().into_iter().cloned().collect() };
+        assert_eq!(all(&other), all(&b));
+        b.name("https://one.example/", "one", "");
+        assert_eq!(b.sorted()[0].title, "three");
+    }
+
+    #[test]
+    fn folders_come_from_another_browser_too() {
+        let mut b = Bookmarks::default();
+        b.bring(
+            "<DL><p><DT><H3 PERSONAL_TOOLBAR_FOLDER=\"true\">Bookmarks bar</H3><DL><p>\
+             <DT><A HREF=http://a.test/>a</A><DT><H3 ADD_DATE=1>Bikes &amp; co</H3><DL><p>\
+             <DT><H3>Steel</H3><DL><p><DT><A HREF=http://b.test/>b</A></DL><p>\
+             <DT><A HREF=http://c.test/>c</A></DL><p></DL><p>\
+             <DT><H3>Empty</H3><DL><p></DL><p><DT><A HREF=http://d.test/>d</A></DL>",
+        );
+        let folder = |url: &str| {
+            let of = b.list().iter().find(|b| b.url == url);
+            of.map(|b| b.folder.as_str())
+        };
+        assert_eq!(folder("http://a.test/"), Some(""));
+        assert_eq!(folder("http://b.test/"), Some("Bikes & co / Steel"));
+        assert_eq!(folder("http://c.test/"), Some("Bikes & co"));
+        assert_eq!(folder("http://d.test/"), Some(""));
+        // Lists without end.
+        let many = "<DL>".repeat(100) + "<A HREF=http://e.test/>e</A>" + &"</DL>".repeat(200);
+        assert_eq!(b.bring(&many).new, 1);
+    }
+
+    #[test]
     fn there_is_room_for_so_many() {
         let line = |i| format!("<A HREF='https://{i}.example/'>{i}</A>");
         let page: String = (0..MAX_BOOKMARKS + 3).map(line).collect();
@@ -563,7 +723,7 @@ mod tests {
 
     #[test]
     fn a_line_that_is_none_is_passed_over() {
-        let b = Bookmarks::parse("x\n\nhttps://a.example/\tA\nmore\tthan\ttwo\n\\");
+        let b = Bookmarks::parse("x\n\nhttps://a.example/\tA\nmany\tmore\tthan\ttwo\n\\");
         assert_eq!(b.list().len(), 1);
         let h = History::parse("9\t2\thttps://a.example/\tA\nnine\t1\tu\tt\n9\t-1\tu\tt\n");
         assert_eq!(h.list().len(), 1);

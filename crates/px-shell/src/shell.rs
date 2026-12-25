@@ -1178,6 +1178,10 @@ impl Shell {
                 }
                 self.show_places(tab);
             }
+            AppRequest::NameBookmark { url, title, folder } => {
+                self.library.name(&self.net, &url, &title, &folder);
+                self.show_places(PlacesTab::Bookmarks);
+            }
             AppRequest::ForgetHistory(past) => {
                 for url in self.library.forget_history(&self.net, past) {
                     self.forget_closed(Some(&url));

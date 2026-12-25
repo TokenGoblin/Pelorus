@@ -1,6 +1,7 @@
 # 106 — Bookmarks from another browser, and for one
 
-- **Status:** accepted by the implementer; it follows ADR 055 and 056
+- **Status:** accepted by the implementer; it follows ADR 055 and 056. ADR 116 keeps the
+  folders
 - **Date:** 2026-12-25
 - **Phase:** daily driver, step 8 (`docs/roadmap-to-daily-driver.md`)
 - **Invariants touched:** 3 (the UI does not move): two buttons under the list of bookmarks,

@@ -84,6 +84,25 @@ pub(super) fn new_tab(p: &mut Painter, r: Rect, col: Color) {
     p.path(cx, cy, &[(0, -5 * U), (0, 5 * U)], HALF, col);
 }
 
+/// A pencil: something can be written here.
+pub(super) fn pencil(p: &mut Painter, r: Rect, col: Color) {
+    let (cx, cy) = centre(r);
+    let body = [
+        (-5 * U, 5 * U),
+        (-4 * U, 2 * U),
+        (3 * U, -5 * U),
+        (5 * U, -3 * U),
+    ];
+    p.path(cx, cy, &body, 6, col);
+    p.path(
+        cx,
+        cy,
+        &[(5 * U, -3 * U), (-2 * U, 4 * U), (-5 * U, 5 * U)],
+        6,
+        col,
+    );
+}
+
 pub(super) fn up(p: &mut Painter, r: Rect, col: Color) {
     let (cx, cy) = centre(r);
     p.path(

@@ -130,6 +130,11 @@ pub const BOOKMARKS: &str = "Bookmarks";
 pub const HISTORY: &str = "History";
 pub const ADD_BOOKMARK: &str = "Bookmark this page";
 pub const REMOVE_BOOKMARK: &str = "Remove bookmark";
+/// Calling one something else, and putting it in a folder (ADR 116).
+pub const CHANGE_BOOKMARK: &str = "Rename or move";
+pub const BOOKMARK_NAME: &str = "Name";
+pub const BOOKMARK_FOLDER: &str = "Folder, or empty for none";
+pub const SAVE: &str = "Save";
 /// What a server asks for by itself, before it shows anything (ADR 109).
 pub const WANTS_NAME: &str = "This site asks for a name";
 pub const WANTS_PASSWORD: &str = "This site asks for a password";
@@ -154,8 +159,8 @@ pub const UNDO_IMPORT: &str = "Take them out again";
 pub const EXPORT_BOOKMARKS: &str = "Save to a file";
 pub const PICK_BOOKMARKS: &str = "Choose a file with bookmarks";
 pub const PICK_BOOKMARKS_ABOUT: &str = "In your other browser, save (or \u{201c}export\u{201d}) \
-     the bookmarks to a file first. Only web addresses and their names are taken from it, not \
-     the folders they are in. The file itself stays as it is.";
+     the bookmarks to a file first. Only web addresses, their names and \
+     the folders they are in are taken from it. The file itself stays as it is.";
 pub const NO_BOOKMARKS_THERE: &str = "There are no files here that could have bookmarks in \
      them.";
 pub const NOT_BOOKMARKS: &str = "There are no bookmarks in that file.";
@@ -167,7 +172,7 @@ pub fn brought(new: usize, known: usize, left: usize) -> String {
     let mut out = match new {
         0 => "No new bookmarks.".to_string(),
         1 => "1 new bookmark.".to_string(),
-        n => format!("{n} new bookmarks, below the ones you had."),
+        n => format!("{n} new bookmarks."),
     };
     if known > 0 {
         out += &format!(" {known} you had already.");
