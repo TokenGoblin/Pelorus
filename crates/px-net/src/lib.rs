@@ -15,6 +15,7 @@ pub mod apart;
 pub mod cache;
 pub mod coding;
 pub mod cookie;
+mod dial;
 pub mod disposition;
 pub mod dns;
 pub mod fetch;
