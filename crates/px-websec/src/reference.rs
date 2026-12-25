@@ -5,27 +5,19 @@
 
 use crate::origin::{Origin, Url};
 
+/// Whether a character is not to be in a path as it is.
+fn is_odd(c: char) -> bool {
+    c <= ' ' || !c.is_ascii() || matches!(c, '"' | '<' | '>' | '`' | '{' | '}' | '\u{7f}')
+}
+
 fn encode_path_char(c: char, out: &mut String) {
-    if c <= ' '
-        || c == '"'
-        || c == '<'
-        || c == '>'
-        || c == '`'
-        || c == '{'
-        || c == '}'
-        || c == '\u{7f}'
-    {
+    if is_odd(c) {
         let mut buf = [0u8; 4];
         for b in c.encode_utf8(&mut buf).bytes() {
             out.push_str(&format!("%{b:02X}"));
         }
-    } else if c.is_ascii() {
-        out.push(c);
     } else {
-        let mut buf = [0u8; 4];
-        for b in c.encode_utf8(&mut buf).bytes() {
-            out.push_str(&format!("%{b:02X}"));
-        }
+        out.push(c);
     }
 }
 
@@ -63,14 +55,18 @@ pub fn resolve(base: &str, reference: &str) -> Option<String> {
     if !matches!(base.scheme(), "http" | "https") {
         return None;
     }
+    let reference = reference.trim();
     let mut encoded = String::new();
-    for c in reference.trim().chars() {
-        if matches!(c, '\t' | '\n' | '\r') {
-            continue;
+    let r = if reference.contains(is_odd) {
+        for c in reference.chars() {
+            if !matches!(c, '\t' | '\n' | '\r') {
+                encode_path_char(c, &mut encoded);
+            }
         }
-        encode_path_char(c, &mut encoded);
-    }
-    let r = encoded.as_str();
+        encoded.as_str()
+    } else {
+        reference
+    };
     let origin = Origin::from_url(&base).serialize();
     let (r_no_frag, frag) = match r.split_once('#') {
         Some((a, f)) => (a, Some(f)),
