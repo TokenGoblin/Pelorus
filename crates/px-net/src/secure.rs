@@ -851,8 +851,8 @@ impl State {
     }
 
     /// Put a response's cookie in the jar. A refused one is dropped.
-    fn set_cookie(&self, psl: &PublicSuffixList, key: &PartitionKey, line: &str) {
-        self.put_cookie(psl, key, |jar| jar.store(psl, key, line));
+    fn set_cookie(&self, psl: &PublicSuffixList, key: &PartitionKey, path: &str, line: &str) {
+        self.put_cookie(psl, key, |jar| jar.store_at(psl, key, path, line));
     }
 
     fn put_cookie(
@@ -1456,7 +1456,7 @@ impl<'a> SecureFetcher<'a> {
         let set_cookies = |headers: &[cors::Header]| {
             for line in header_strs(headers, "set-cookie").unwrap_or_default() {
                 // A rejected cookie is dropped, never an error for the fetch.
-                self.state.set_cookie(self.psl, &key, line);
+                self.state.set_cookie(self.psl, &key, url.path(), line);
             }
         };
         let redirected = out.urls.len() > 1;
@@ -1641,7 +1641,8 @@ impl<'a> SecureFetcher<'a> {
             let early = |head: &ResponseHead| {
                 let about = knock.answered(head)?;
                 for line in head.headers.iter().filter(|h| h.name == "set-cookie") {
-                    self.state.set_cookie(self.psl, key, &line.value);
+                    self.state
+                        .set_cookie(self.psl, key, url.path(), &line.value);
                 }
                 let about = (!about.is_empty())
                     .then(|| cors::Header::new("sec-websocket-protocol", &about));
@@ -1827,7 +1828,7 @@ impl<'a> SecureFetcher<'a> {
     pub fn set_script_cookie(&self, top: &WUrl, url: &WUrl, text: &str) {
         if let Some(key) = self.cookie_place(top, url) {
             self.state.put_cookie(self.psl, &key, |jar| {
-                jar.store_from_script(self.psl, &key, text)
+                jar.store_from_script(self.psl, &key, url.path(), text)
             });
         }
     }

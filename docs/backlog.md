@@ -1545,9 +1545,7 @@ sites showed, none of it fixed here:
   encrypted, which the switch says (Phase 19 has that ADR; change the words with it).
   There is one window for each profile (ADR 110): a second one of the same would need one
   process that owns all of them.
-- **A cookie with an unreadable `Path`, `Max-Age` or `SameSite` is refused**, where RFC
-  6265bis ignores the attribute. Deliberate (`px_net::cookie`); look here first when a
-  site will not sign in.
+- A cookie without a name (`Set-Cookie: value`) is refused, which RFC 6265bis keeps.
 - Cookies come back in the store's order, not the order they were set in, which decides
   the order of equal paths in a `Cookie` header.
 - HTTP/2 (ADR 088): a page's priorities (`fetchpriority`) are not passed on, a server that

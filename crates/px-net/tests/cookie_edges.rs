@@ -7,7 +7,7 @@
 
 use std::time::{Duration, Instant};
 
-use px_net::cookie::{Jar, Rejected, SameSite, parse};
+use px_net::cookie::{Jar, Rejected, SameSite, parse, parse_at};
 use px_net::partition::{Origin, PartitionKey};
 use px_net::psl::PublicSuffixList;
 
@@ -115,15 +115,19 @@ fn net_cookie_negative_and_zero_max_age_delete_on_arrival() {
 }
 
 #[test]
-fn net_cookie_unparseable_max_age_is_refused() {
+fn net_cookie_unparseable_max_age_says_nothing() {
     let psl = psl().expect("psl");
     let from = origin("example.com").expect("origin");
-    for bad in ["abc", "", "1.5", "3600s", "0x10"] {
-        let header = format!("a=1; Max-Age={bad}");
-        assert_eq!(
-            parse(&psl, &from, &header),
-            Err(Rejected::BadAttribute("Max-Age")),
-            "{header}"
+    for bad in ["abc", "", "1.5", "3600s", "0x10", "-", "+5"] {
+        let cookie = parse(&psl, &from, &format!("a=1; Max-Age={bad}")).expect(bad);
+        assert_eq!(cookie.expires_at, None, "{bad}: of this session");
+    }
+    for long in ["99999999999999999999999", "1; Max-Age=soon"] {
+        let cookie = parse(&psl, &from, &format!("a=1; Max-Age={long}")).expect(long);
+        assert!(
+            cookie
+                .expires_at
+                .is_some_and(|at| at > Instant::now() || long.len() < 20)
         );
     }
 }
@@ -213,32 +217,30 @@ fn net_cookie_samesite_defaults_to_lax() {
 }
 
 #[test]
-fn net_cookie_samesite_with_an_unknown_value_is_refused() {
+fn net_cookie_samesite_with_an_unknown_value_is_lax() {
     let psl = psl().expect("psl");
     let from = origin("example.com").expect("origin");
     for v in ["", "Relaxed", "lax strict"] {
-        let header = format!("a=1; SameSite={v}");
-        assert_eq!(
-            parse(&psl, &from, &header),
-            Err(Rejected::BadAttribute("SameSite")),
-            "{header}"
-        );
+        let cookie = parse(&psl, &from, &format!("a=1; SameSite={v}")).expect(v);
+        assert_eq!(cookie.same_site, SameSite::Lax, "{v}");
     }
 }
 
 // ---- size --------------------------------------------------------------
 
 #[test]
-fn net_cookie_header_size_limit_is_4096_bytes_inclusive() {
+fn net_cookie_size_limit_is_4096_bytes_of_name_and_value() {
     let psl = psl().expect("psl");
     let from = origin("example.com").expect("origin");
-    let base = "a=";
-    let ok = format!("{base}{}", "x".repeat(4096 - base.len()));
-    assert_eq!(ok.len(), 4096);
-    assert!(parse(&psl, &from, &ok).is_ok());
+    let ok = format!("a={}", "x".repeat(4095));
+    // What is said about it does not count.
+    let more = "; Path=/; Secure; HttpOnly; SameSite=None";
+    assert!(parse(&psl, &from, &format!("{ok}{more}")).is_ok());
 
     let too_big = format!("{ok}x");
     assert_eq!(parse(&psl, &from, &too_big), Err(Rejected::TooLarge));
+    let long = format!("a=1; Path=/{}", "x".repeat(1024));
+    assert_eq!(parse(&psl, &from, &long).expect("cookie").path, "/");
 }
 
 #[test]
@@ -282,16 +284,13 @@ fn net_cookie_domain_attribute_covers_subdomains_on_label_boundaries() {
 }
 
 #[test]
-fn net_cookie_empty_domain_attribute_is_refused() {
+fn net_cookie_empty_domain_attribute_stays_with_the_host() {
     let psl = psl().expect("psl");
     let from = origin("example.com").expect("origin");
     for d in ["", ".", "..."] {
-        let header = format!("a=1; Domain={d}");
-        assert_eq!(
-            parse(&psl, &from, &header),
-            Err(Rejected::BadAttribute("Domain")),
-            "{header}"
-        );
+        let cookie = parse(&psl, &from, &format!("a=1; Domain={d}")).expect(d);
+        assert!(cookie.host_only, "{d}");
+        assert_eq!(cookie.domain, "example.com");
     }
 }
 
@@ -340,20 +339,36 @@ fn net_cookie_path_matching_follows_rfc_6265_section_5_1_4() {
 }
 
 #[test]
-fn net_cookie_missing_path_defaults_to_root_and_relative_path_is_refused() {
+fn net_cookie_without_a_path_is_for_the_directory_of_the_page() {
     let psl = psl().expect("psl");
     let from = origin("example.com").expect("origin");
-    assert_eq!(parse(&psl, &from, "a=1").expect("c").path, "/");
-    // Documented fail-closed behaviour: RFC 6265 would fall back to the
-    // default path; this crate rejects the cookie instead.
-    assert_eq!(
-        parse(&psl, &from, "a=1; Path=foo"),
-        Err(Rejected::BadAttribute("Path"))
-    );
-    assert_eq!(
-        parse(&psl, &from, "a=1; Path="),
-        Err(Rejected::BadAttribute("Path"))
-    );
+    for (at, path) in [
+        ("/", "/"),
+        ("/cart", "/"),
+        ("/shop/cart", "/shop"),
+        ("/shop/cart/?a=/b/c", "/shop/cart"),
+        ("", "/"),
+    ] {
+        for said in ["", "; Path", "; Path=", "; Path=foo", "; Path=/x; Path=y"] {
+            let cookie = parse_at(&psl, &from, at, &format!("a=1{said}")).expect(said);
+            assert_eq!(cookie.path, path, "{at} {said}");
+        }
+    }
+    let cookie = parse_at(&psl, &from, "/shop/cart", "a=1; Path=/").expect("cookie");
+    assert_eq!(cookie.path, "/");
+}
+
+/// They could be taken for its end by who reads it next.
+#[test]
+fn net_cookie_with_what_no_text_has_is_refused() {
+    let psl = psl().expect("psl");
+    let from = origin("example.com").expect("origin");
+    for c in ['\0', '\n', '\r', '\u{1}', '\u{7f}'] {
+        for header in [format!("a=1{c}"), format!("a=1; Path=/{c}")] {
+            assert_eq!(parse(&psl, &from, &header), Err(Rejected::Malformed));
+        }
+    }
+    assert!(parse(&psl, &from, "a=1\t2").is_ok());
 }
 
 #[test]
@@ -500,15 +515,39 @@ fn net_cookie_prefix_comparison_is_case_insensitive() {
 // ---- jar bounds and identity ---------------------------------------------
 
 #[test]
-fn net_cookie_jar_holds_exactly_so_many_per_partition() {
+fn net_cookie_jar_holds_so_many_and_the_oldest_makes_room() {
+    let psl = psl().expect("psl");
+    let k = key(&psl, "example.com").expect("key");
+    let mut jar = Jar::new();
+    jar.store(&psl, &k, "safe=1; Secure").expect("within cap");
+    for i in 0..179 {
+        jar.store(&psl, &k, &format!("c{i}=1")).expect("within cap");
+    }
+    assert_eq!(jar.len(), 180);
+    let has = |jar: &Jar, name: &str| {
+        let all = jar.cookies_for(&k, "/", false);
+        all.iter().any(|c| c.name == name)
+    };
+    jar.store(&psl, &k, "more=1").expect("room is made");
+    assert_eq!(jar.len(), 180);
+    assert!(has(&jar, "more") && has(&jar, "safe") && !has(&jar, "c0") && has(&jar, "c1"));
+}
+
+/// Whoever is on the network between can write over plaintext, and is not to have a site
+/// forget who the reader is.
+#[test]
+fn net_cookie_plaintext_makes_no_room_among_secure_ones() {
     let psl = psl().expect("psl");
     let k = key(&psl, "example.com").expect("key");
     let mut jar = Jar::new();
     for i in 0..180 {
-        jar.store(&psl, &k, &format!("c{i}=1")).expect("within cap");
+        jar.store(&psl, &k, &format!("c{i}=1; Secure"))
+            .expect("within cap");
     }
-    assert_eq!(jar.len(), 180);
-    assert_eq!(jar.store(&psl, &k, "more=1"), Err(Rejected::JarFull));
+    let plain = Origin::new("http", "example.com", 80).expect("origin");
+    let plain = PartitionKey::new(&psl, "example.com", plain).expect("key");
+    assert_eq!(jar.store(&psl, &plain, "more=1"), Err(Rejected::JarFull));
+    jar.store(&psl, &k, "more=1").expect("room is made");
     assert_eq!(jar.len(), 180);
 }
 
