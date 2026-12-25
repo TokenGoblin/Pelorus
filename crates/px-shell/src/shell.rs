@@ -283,6 +283,8 @@ pub struct Shell {
     /// The reader is about to leave a page that may mind.
     leaving: Option<Leaving>,
     unsent: Option<plain::Unsent>,
+    /// The window without a page and panels as it was drawn last, and from what.
+    bare: Option<(px_paint::DisplayList, Canvas)>,
     /// The processes that hold the pages, and what is known of each page.
     pages: Box<dyn Pages>,
     docs: BTreeMap<DocId, Doc>,
@@ -360,6 +362,7 @@ impl Shell {
             next_saying: 0,
             leaving: None,
             unsent: None,
+            bare: None,
             pages,
             docs: BTreeMap::new(),
             patience: PATIENCE,
@@ -1251,14 +1254,27 @@ impl Shell {
             Point::default(),
             &mut list,
         );
-        let mut cv = px_paint::raster::rasterize_with(&list, w, h, &LayoutFonts).ok()?;
+        let is =
+            |f: &&(px_paint::DisplayList, Canvas)| f.0 == list && (f.1.width, f.1.height) == (w, h);
+        let mut cv = if let Some((_, as_it_was)) = self.bare.as_ref().filter(is) {
+            as_it_was.clone()
+        } else {
+            let cv = px_paint::raster::rasterize_with(&list, w, h, &LayoutFonts).ok()?;
+            self.bare = Some((list, cv.clone()));
+            cv
+        };
         let v = self.view();
         let scale = self.chrome.scale();
         let radius = self.chrome.config().window_radius * scale;
         // Where no page is drawn yet it is as white as an empty one.
-        let blank = Canvas::new(v.w as u32, v.h as u32).ok()?;
-        blit(&mut cv, &blank, v.x, v.y, radius);
-        if let Some(page) = self.active_doc_id().and_then(|d| self.picture_of(d)) {
+        let page = self.active_doc_id().and_then(|d| self.picture_of(d));
+        let covers =
+            |p: &std::borrow::Cow<'_, Canvas>| (p.width as i32, p.height as i32) == (v.w, v.h);
+        if !page.as_ref().is_some_and(covers) {
+            let blank = Canvas::new(v.w as u32, v.h as u32).ok()?;
+            blit(&mut cv, &blank, v.x, v.y, radius);
+        }
+        if let Some(page) = page {
             blit(&mut cv, &page, v.x, v.y, radius);
         }
         let mut over = px_paint::DisplayList::new();

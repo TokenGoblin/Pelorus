@@ -1741,9 +1741,9 @@ translate-only `transform`, `z-index` on flex/grid items. Still open:
 - `scroll-snap-*` counts for what scripts scroll and not for the wheel, whose steps are
   shorter than a card: it would never get to the next one. `scroll-snap-stop` is not read.
 - `background-attachment: fixed` scrolls with its box.
-- Every frame copies the page's whole display list and rasterizes it again. A very long
-  page scrolls slowly before it scrolls wrongly; keep the raster of what did not move when
-  it matters.
+- Every frame goes through the page's whole display list and draws all that is in sight again,
+  and the window gets every row of it that changed, which on a page that scrolls are all. What
+  only moved could be moved, on both sides: it matters on screens with four times the pixels.
 - A box's own bar is painted under positioned boxes that scroll in it.
 - Pressing beside a thumb does nothing; it should go a page that way. Middle-click
   scrolling does not exist.

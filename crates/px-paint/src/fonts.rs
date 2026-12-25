@@ -78,6 +78,10 @@ impl GlyphSource for LayoutFonts {
         s
     }
 
+    fn is_lasting(&self) -> bool {
+        true
+    }
+
     fn advance(&self, font: FontId, glyph: u32) -> Option<u32> {
         let f = font_of(px_text::FontId(font.0))?;
         f.advance(u16::try_from(glyph).ok()?).map(u32::from)

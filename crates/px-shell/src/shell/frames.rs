@@ -11,6 +11,7 @@
 //! too, that is found out what the pointer is over. A page could say something false about
 //! its own frames, but only about where they are, which it decides anyway.
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -352,9 +353,9 @@ impl Shell {
     }
 
     /// The picture of a page with what is in its frames.
-    pub(super) fn picture_of(&self, doc: DocId) -> Option<Canvas> {
+    pub(super) fn picture_of(&self, doc: DocId) -> Option<Cow<'_, Canvas>> {
         let d = self.docs.get(&doc)?;
-        let mut out = d.canvas.clone()?;
+        let mut out = Cow::Borrowed(d.canvas.as_ref()?);
         for n in d.order.iter().filter_map(|no| d.frames.get(no)) {
             let Some(p) = n.placed.as_ref().filter(|p| p.seen.2 > 0 && p.seen.3 > 0) else {
                 continue;
@@ -362,9 +363,10 @@ impl Shell {
             let Some(inner) = n.shown.and_then(|d| self.picture_of(d)) else {
                 continue;
             };
-            lay(&mut out, &inner, (p.area.0, p.area.1), p.seen, p.alpha);
+            let out = out.to_mut();
+            lay(out, &inner, (p.area.0, p.area.1), p.seen, p.alpha);
             if let Some(over) = &n.over {
-                lay(&mut out, over, (p.seen.0, p.seen.1), p.seen, 255);
+                lay(out, over, (p.seen.0, p.seen.1), p.seen, 255);
             }
         }
         Some(out)

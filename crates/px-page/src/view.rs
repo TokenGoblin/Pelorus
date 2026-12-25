@@ -1609,8 +1609,8 @@ impl View {
                 self.see_pointer_again();
             }
             self.tell();
-            // A page that takes long to draw leaves as much time for everything else.
-            self.next = now + (now.elapsed() * 2).max(FRAME);
+            // A page that takes long to draw leaves time for everything else.
+            self.next = now + (now.elapsed() * 3 / 2).max(FRAME);
             if wants {
                 self.beat = self.next;
             }

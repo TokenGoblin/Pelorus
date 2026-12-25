@@ -492,16 +492,19 @@ pub fn composite_mask_shaped(
     let (cw, ch) = (i64::from(canvas.width), i64::from(canvas.height));
     let (cx0, cy0) = (clip.0.max(0), clip.1.max(0));
     let (cx1, cy1) = (clip.2.min(cw), clip.3.min(ch));
-    for my in 0..mask.height {
-        let py = i64::from(y) + i64::from(mask.top) + i64::from(my);
-        if py < cy0 || py >= cy1 {
-            continue;
-        }
-        for mx in 0..mask.width {
-            let px = i64::from(x) + i64::from(mask.left) + i64::from(mx);
-            if px < cx0 || px >= cx1 {
-                continue;
-            }
+    let (left, top) = (
+        i64::from(x) + i64::from(mask.left),
+        i64::from(y) + i64::from(mask.top),
+    );
+    let part = |from: i64, to: i64, at: i64, size: u32| {
+        let size = i64::from(size);
+        (from - at).clamp(0, size) as u32..(to - at).clamp(0, size) as u32
+    };
+    let across = part(cx0, cx1, left, mask.width);
+    for my in part(cy0, cy1, top, mask.height) {
+        let py = top + i64::from(my);
+        for mx in across.clone() {
+            let px = left + i64::from(mx);
             let Some(cov) = mask.coverage(mx, my) else {
                 continue;
             };

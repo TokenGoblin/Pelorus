@@ -85,11 +85,12 @@ use crate::png;
 use crate::round::{Curved, Shape};
 use crate::shadow;
 use px_layout::geom::Au;
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::fmt;
 use std::sync::Arc;
 
-/// Most bytes of cached glyph masks held during one rasterize call.
+/// Most bytes of glyph masks that are kept, but for what one run of text adds.
 pub const MASK_CACHE_BYTES: usize = 32 * 1024 * 1024;
 
 /// Where glyph outlines come from. Implemented by whoever owns the fonts
@@ -109,6 +110,10 @@ pub trait GlyphSource {
     /// How far the next glyph is, in font units.
     fn advance(&self, _: FontId, _glyph: u32) -> Option<u32> {
         None
+    }
+    /// Whether a number is the same font for as long as this process is there.
+    fn is_lasting(&self) -> bool {
+        false
     }
     /// Which glyph each character has that the font knows.
     fn characters(&self, _: FontId) -> Vec<(u32, char)> {
@@ -751,39 +756,97 @@ enum Drawn {
     Nothing,
 }
 
+/// The glyphs of one font in one size that have been drawn.
+#[derive(Default)]
+struct Drawings {
+    /// Where each glyph is in `all`, and one more; nought when it has not been drawn.
+    at: Vec<u32>,
+    all: Vec<Drawn>,
+}
+
+impl Drawings {
+    /// How a glyph is drawn, if that is known for text of this colour.
+    fn get(&self, glyph: u32, text: [u8; 3]) -> Option<&Drawn> {
+        let at = self.at.get(glyph as usize)?.checked_sub(1)?;
+        let is = |d: &&Drawn| !matches!(d, Drawn::Sprite(of, _) if *of != text);
+        self.all.get(at as usize).filter(is)
+    }
+
+    /// Remember it. Returns how many bytes that takes.
+    fn put(&mut self, glyph: u32, drawn: Drawn) -> usize {
+        let cost = 64
+            + match &drawn {
+                Drawn::Mask(m) => m.data.len(),
+                Drawn::Sprite(_, s) => s.rgba.len(),
+                Drawn::Nothing => 0,
+            };
+        // No font has more glyphs.
+        let Some(glyph) = usize::try_from(glyph).ok().filter(|g| *g <= 0xffff) else {
+            return 0;
+        };
+        let more = (glyph + 1).saturating_sub(self.at.len());
+        self.at.resize(self.at.len() + more, 0);
+        self.all.push(drawn);
+        if let (Some(at), Ok(n)) = (self.at.get_mut(glyph), u32::try_from(self.all.len())) {
+            *at = n;
+        }
+        cost + more * 4
+    }
+}
+
 #[derive(Default)]
 struct MaskCache {
-    glyphs: BTreeMap<(u32, u32, u32), Drawn>,
+    fonts: BTreeMap<(u32, u32), Drawings>,
     bytes: usize,
 }
 
+thread_local! {
+    /// What was drawn for the last picture, for sources whose fonts are the same as long as
+    /// this process is there. Most of a page is there again in the next.
+    static LAST: RefCell<MaskCache> = RefCell::default();
+}
+
 impl MaskCache {
-    fn get(
+    /// That of the last picture, for as long as this one is drawn.
+    fn begin(source: &dyn GlyphSource) -> MaskCache {
+        if !source.is_lasting() {
+            return MaskCache::default();
+        }
+        LAST.with(|l| l.try_borrow_mut().map(|mut l| std::mem::take(&mut *l)))
+            .unwrap_or_default()
+    }
+
+    /// Keep it for the next.
+    fn end(self, source: &dyn GlyphSource) {
+        if source.is_lasting() {
+            LAST.with(|l| {
+                if let Ok(mut l) = l.try_borrow_mut() {
+                    *l = self;
+                }
+            });
+        }
+    }
+
+    /// Have all these glyphs drawn, and give back how.
+    fn of(
         &mut self,
         source: &dyn GlyphSource,
-        font: FontId,
-        size64: u32,
-        glyph_id: u32,
+        (font, size64): (FontId, u32),
+        glyphs: &[crate::display_list::PositionedGlyph],
         text: [u8; 3],
-    ) -> &Drawn {
-        let key = (font.0, size64, glyph_id);
-        let fits = |d: &Drawn| !matches!(d, Drawn::Sprite(of, _) if *of != text);
-        if !self.glyphs.get(&key).is_some_and(fits) {
-            let drawn = draw_glyph(source, font, size64, glyph_id, text);
-            let cost = 64
-                + match &drawn {
-                    Drawn::Mask(m) => m.data.len(),
-                    Drawn::Sprite(_, s) => s.rgba.len(),
-                    Drawn::Nothing => 0,
-                };
-            if self.bytes.saturating_add(cost) > MASK_CACHE_BYTES {
-                self.glyphs.clear();
-                self.bytes = 0;
-            }
-            self.bytes = self.bytes.saturating_add(cost);
-            self.glyphs.insert(key, drawn);
+    ) -> &Drawings {
+        if self.bytes > MASK_CACHE_BYTES {
+            self.fonts.clear();
+            self.bytes = 0;
         }
-        self.glyphs.get(&key).unwrap_or(&Drawn::Nothing)
+        let of = self.fonts.entry((font.0, size64)).or_default();
+        for g in glyphs {
+            if of.get(g.glyph_id, text).is_none() {
+                let drawn = draw_glyph(source, font, size64, g.glyph_id, text);
+                self.bytes = self.bytes.saturating_add(of.put(g.glyph_id, drawn));
+            }
+        }
+        of
     }
 }
 
@@ -835,11 +898,13 @@ pub fn rasterize_over(
     let clip = Clip::of(cv);
     let mut on = Drawing {
         source,
-        cache: MaskCache::default(),
+        cache: MaskCache::begin(source),
         held: 0,
         depth: 0,
     };
-    on.draw(cv, list, clip)
+    let done = on.draw(cv, list, clip);
+    on.cache.end(source);
+    done
 }
 
 /// What is kept while lists are drawn that are in each other.
@@ -922,6 +987,8 @@ impl Drawing<'_> {
                     } else {
                         Some(&shaped)
                     };
+                    let text = [color.r, color.g, color.b];
+                    let drawn = self.cache.of(self.source, (*font, size64), glyphs, text);
                     for g in glyphs {
                         let (Ok(ox), Ok(oy)) = (
                             i32::try_from(snap(g.x.0 as i64)),
@@ -929,14 +996,14 @@ impl Drawing<'_> {
                         ) else {
                             continue;
                         };
-                        let text = [color.r, color.g, color.b];
-                        let id = g.glyph_id;
-                        match self.cache.get(self.source, *font, size64, id, text) {
-                            Drawn::Mask(mask) => glyph::composite_mask_shaped(
+                        match drawn.get(g.glyph_id, text) {
+                            Some(Drawn::Mask(mask)) => glyph::composite_mask_shaped(
                                 cv, mask, ox, oy, *color, clip_t, shape_fn,
                             ),
-                            Drawn::Sprite(_, s) => draw_sprite(cv, &clip, s, (ox, oy), color.a),
-                            Drawn::Nothing => {}
+                            Some(Drawn::Sprite(_, s)) => {
+                                draw_sprite(cv, &clip, s, (ox, oy), color.a)
+                            }
+                            Some(Drawn::Nothing) | None => {}
                         }
                     }
                 }
