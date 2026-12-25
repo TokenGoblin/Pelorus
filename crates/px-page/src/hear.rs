@@ -14,7 +14,7 @@ use px_dom::NodeId;
 use px_dom::form::{Forms, Kind as Control, TextKind};
 use px_ipc::gpu::Bounded;
 use px_ipc::heard::{Amount, Kind, MAX_GONE, MAX_THINGS, Marks, Thing, Tri, Use};
-use px_ipc::page::{FromPage, Input, Key, LongText, Mods, ShortText, WordText};
+use px_ipc::page::{FromPage, Input, Key, LongText, Mods, ShortText, Stroke, WordText};
 use px_ui::input::Modifiers;
 
 use crate::page::Laid;
@@ -499,9 +499,9 @@ impl View {
                         meta: mods.meta,
                         ..Mods::default()
                     };
-                    self.input(Input::Key(Key::Char('a'), mods));
+                    self.input(Input::Key(Key::Char('a'), mods, Stroke::default()));
                     if words.as_str().is_empty() {
-                        self.input(Input::Key(Key::Delete, Mods::default()));
+                        self.input(Input::Key(Key::Delete, Mods::default(), Stroke::default()));
                     } else {
                         let words = LongText::truncated(words.as_str().to_owned());
                         self.input(Input::Text(words));

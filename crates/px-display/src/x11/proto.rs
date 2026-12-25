@@ -23,6 +23,7 @@ pub const OP_CREATE_GC: u8 = 55;
 pub const OP_PUT_IMAGE: u8 = 72;
 pub const OP_QUERY_EXTENSION: u8 = 98;
 pub const OP_GET_KEYBOARD_MAPPING: u8 = 101;
+pub const OP_GET_MODIFIER_MAPPING: u8 = 119;
 pub const OP_CREATE_GLYPH_CURSOR: u8 = 94;
 
 // Event codes.
@@ -630,6 +631,11 @@ pub fn put_image(
         .u8(depth)
         .zeros(2)
         .padded(data)
+}
+
+/// Which keys hold others in another state: as many for each of the eight as the answer says.
+pub fn get_modifier_mapping() -> Req {
+    Req::new(OP_GET_MODIFIER_MAPPING, 0)
 }
 
 pub fn get_keyboard_mapping(first: u8, count: u8) -> Req {

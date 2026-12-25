@@ -7,8 +7,8 @@ use px_paint::raster::Canvas;
 use px_ui::chrome::PlatformConfig;
 use px_ui::geom::{Point, Rect, Scale, Size};
 use px_ui::input::{
-    Button, CursorShape, Event, KeyEvent, PointerEvent, PointerKind, ResizeEdge, WheelEvent,
-    WindowAction,
+    Button, CursorShape, Event, KeyEvent, PointerEvent, PointerKind, ResizeEdge, Stroke,
+    WheelEvent, WindowAction,
 };
 use px_ui::platform::{PlatformError, PlatformWindow};
 use px_ui::tell::Told;
@@ -154,6 +154,10 @@ pub struct X11Window {
     told: Option<Arc<Shared>>,
     /// A key that was let go, until it is known whether it only repeats.
     released: Option<proto::InputEv>,
+    /// The last key that was pressed, for as long as it is held.
+    held_key: Option<u8>,
+    /// An accent that was typed, until its letter is.
+    typing: keys::Typing,
 }
 
 impl X11Window {
@@ -367,6 +371,8 @@ impl X11Window {
             tried_string: false,
             failed: None,
             released: None,
+            held_key: None,
+            typing: keys::Typing::default(),
             told: None,
             held: drop::Held::default(),
         })
@@ -472,13 +478,9 @@ impl X11Window {
     // -- events ----------------------------------------------------------------------
 
     fn key_up(&mut self, e: proto::InputEv) {
-        let base = self.keymap.lookup(e.detail);
-        let sym = self.keymap.keysym(e.detail, e.state);
-        let key = base
-            .zip(sym)
-            .and_then(|((l0, _), s)| keys::logical_key(l0, s));
-        if let Some(key) = key {
-            let key = KeyEvent::with(key, keys::modifiers(e.state));
+        self.held_key = None;
+        if let Some((key, stroke)) = self.keymap.key(e.detail, e.state) {
+            let key = KeyEvent::with(key, keys::modifiers(e.state)).by(stroke);
             self.out.push_back(DisplayEvent::Ui(Event::KeyUp(key)));
         }
     }
@@ -498,20 +500,15 @@ impl X11Window {
             proto::EV_KEY_RELEASE => self.released = Some(proto::input_event(raw)),
             proto::EV_KEY_PRESS => {
                 let e = proto::input_event(raw);
-                if let (Some((l0, _)), Some(sym)) = (
-                    self.keymap.lookup(e.detail),
-                    self.keymap.keysym(e.detail, e.state),
-                ) {
-                    if let Some(key) = keys::logical_key(l0, sym) {
-                        self.out
-                            .push_back(DisplayEvent::Ui(Event::Key(KeyEvent::with(
-                                key,
-                                keys::modifiers(e.state),
-                            ))));
-                    }
-                    if let Some(t) = keys::text_of(sym, e.state) {
-                        self.out.push_back(DisplayEvent::Ui(Event::Text(t)));
-                    }
+                let repeats = self.held_key.replace(e.detail) == Some(e.detail);
+                if let Some((key, stroke)) = self.keymap.key(e.detail, e.state) {
+                    let stroke = Stroke { repeats, ..stroke };
+                    let key = KeyEvent::with(key, keys::modifiers(e.state)).by(stroke);
+                    self.out.push_back(DisplayEvent::Ui(Event::Key(key)));
+                }
+                let sym = self.keymap.keysym(e.detail, e.state);
+                if let Some(t) = sym.and_then(|sym| self.typing.text_of(sym, e.state)) {
+                    self.out.push_back(DisplayEvent::Ui(Event::Text(t)));
                 }
             }
             proto::EV_BUTTON_PRESS | proto::EV_BUTTON_RELEASE => {
@@ -562,6 +559,7 @@ impl X11Window {
                 let detail = r.u8_at(1).unwrap_or(0);
                 // Normal or WhileGrabbed, and not a pointer-only notification.
                 if matches!(mode, 0 | 3) && !matches!(detail, 4..=6) {
+                    (self.held_key, self.typing) = Default::default();
                     if let Some(told) = &self.told {
                         told.is_active(ev.code == proto::EV_FOCUS_IN);
                     }
@@ -613,7 +611,8 @@ impl X11Window {
                 self.dragged(ty, w)?;
             }
             proto::EV_MAPPING_NOTIFY => {
-                if r.u8_at(4) == Some(1) {
+                // Of the keys, or of those that hold others.
+                if matches!(r.u8_at(4), Some(0 | 1)) {
                     self.keymap = fetch_keymap(&mut self.conn)?;
                 }
             }
@@ -1127,7 +1126,10 @@ fn fetch_keymap(conn: &mut Conn) -> Result<KeyMap, DisplayError> {
         .iter()
         .map(|c| u32::from_le_bytes(*c))
         .collect();
-    Ok(KeyMap::new(min, per, syms))
+    let held = conn.round_trip(proto::get_modifier_mapping())?;
+    let keys = held.data_from(32);
+    let keys = keys.get(..usize::from(held.detail) * 8).unwrap_or(&[]);
+    Ok(KeyMap::new(min, per, syms).held_by(keys))
 }
 
 fn enable_big_requests(conn: &mut Conn) {

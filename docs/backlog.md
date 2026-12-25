@@ -2284,3 +2284,14 @@ ones that sites miss most first:
 - A slider that a page made itself (`role=slider`) can be read and not set.
 - Narrator, NVDA and voice access themselves were not tried. A test uses the window by UI
   Automation as they do.
+
+## What the keyboard does not do yet
+
+- **Found in:** daily driver, step 18, with a German and a Russian keyboard in the window on Linux.
+- On Linux the Compose key does nothing, and of three layouts or more only the first two are known:
+  the table that a server gives to programs without XKB has no more.
+- A page hears nothing of Shift, Control, Alt or the Windows key by themselves, nor of an accent
+  that waits for its letter (`key` is `Dead` elsewhere), nor of Insert, Pause and the menu key.
+  `getModifierState` knows only the four that are said with each key.
+- `key` is what a key types, and `code` where it is, on both systems. For what a program types by
+  the MCP switch there is only the first.

@@ -998,7 +998,7 @@ impl View {
             self.ensure_layout();
             match input {
                 Input::Pointer(kind, point, mods) => return self.carry_on(kind, point, mods),
-                Input::Key(px_ipc::page::Key::Escape, _) => return self.give_back(),
+                Input::Key(px_ipc::page::Key::Escape, ..) => return self.give_back(),
                 Input::Wheel(..) => {}
                 _ => return,
             }
@@ -1012,13 +1012,13 @@ impl View {
             return;
         }
         match input {
-            Input::Key(key, mods) => {
-                if self.tell_key("keydown", key, mods) {
+            Input::Key(key, mods, stroke) => {
+                if self.tell_key("keydown", key, mods, stroke) {
                     self.key(KeyEvent::with(key_of(key), mods_of(mods)));
                 }
             }
-            Input::KeyUp(key, mods) => {
-                self.tell_key("keyup", key, mods);
+            Input::KeyUp(key, mods, stroke) => {
+                self.tell_key("keyup", key, mods, stroke);
             }
             Input::Paste(t) if !self.tell_paste(t.as_str()) => {}
             Input::Text(t) => self.type_in(Writing::Text(t.into_string())),
