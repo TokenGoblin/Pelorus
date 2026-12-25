@@ -2634,6 +2634,18 @@ impl Laid {
             .map_or(SpaceId::DOCUMENT, |(_, id)| id)
     }
 
+    /// The scrollbar that a point of the page area is before or after the thumb of.
+    #[must_use]
+    pub fn beside_bar(
+        &self,
+        point: (i32, i32),
+        at: &Positions,
+        view: (i32, i32),
+    ) -> Option<(Bar, bool)> {
+        self.scene()
+            .beside_bar(point, at, view_size(view.0, view.1))
+    }
+
     /// The scrollbar under a point of the page area.
     #[must_use]
     pub fn bar_at(&self, point: (i32, i32), at: &Positions, view: (i32, i32)) -> Option<Bar> {

@@ -2086,6 +2086,28 @@ mod tests {
     }
 
     #[test]
+    fn pressing_beside_a_thumb_goes_a_page_that_way() {
+        let pages = Local::default();
+        let mut s = over(&[Location::File(tmp("app-beside.html", APP))], &pages);
+        let (v, mut w) = (s.view(), Mock::default());
+        let mut press = |s: &mut Shell, x: i32, y: i32| {
+            for kind in [PointerKind::Down, PointerKind::Up] {
+                let e = PointerEvent::new(x, y, kind(Button::Primary));
+                s.handle(&mut w, Event::Pointer(e));
+            }
+            s.scroll()
+        };
+        let x = v.x + v.w - 8;
+        let on = press(&mut s, x, v.y + v.h - 20);
+        assert!(on > v.h / 2 && on < v.h, "{on} of {}", v.h);
+        let further = press(&mut s, x, v.y + v.h - 20);
+        assert!(further > on);
+        assert_eq!(press(&mut s, x, v.y + 8), further - on);
+        // Not further from it than it is wide.
+        assert_eq!(press(&mut s, v.x + v.w - 20, v.y + v.h - 20), further - on);
+    }
+
+    #[test]
     fn a_fragment_scrolls_every_box_on_the_way_to_it() {
         let mut to = Target::from(Location::File(tmp("app-deep.html", APP)));
         to.fragment = Some("deep".into());

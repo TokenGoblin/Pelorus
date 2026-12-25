@@ -788,6 +788,29 @@ impl View {
         });
     }
 
+    /// A page further along a scrollbar's way, or back: as much as is seen, less a little to
+    /// find the place again.
+    fn page_on(&mut self, bar: &Bar, on: bool) {
+        let bar = *bar;
+        let size = if bar.vertical {
+            bar.thumb.height
+        } else {
+            bar.thumb.width
+        };
+        let seen = (bar.travel + size).to_px();
+        let by = (seen - seen / 8).max(1);
+        let by = if on { by } else { -by };
+        self.scroll_by_hand(|laid, at, view| {
+            let now = laid.position(bar.space, at, view);
+            let to = if bar.vertical {
+                (now.0, now.1.saturating_add(by))
+            } else {
+                (now.0.saturating_add(by), now.1)
+            };
+            laid.put(bar.space, to, at);
+        });
+    }
+
     /// Follow a scrollbar's thumb being dragged. Returns whether there is one.
     fn drag_on(&mut self, kind: Pointer, to: P) -> bool {
         let Some(d) = &self.drag else { return false };
@@ -1369,6 +1392,18 @@ impl View {
             self.pressed = None;
             return;
         }
+        let beside = self
+            .live
+            .laid
+            .as_ref()
+            .filter(|_| inside && !covered && bar.is_none())
+            .and_then(|l| l.beside_bar(point, &self.live.scroll, view));
+        if let (Some((bar, after)), Pointer::Down) = (beside, kind) {
+            self.page_on(&bar, after);
+            self.pressed = None;
+            return;
+        }
+        let bar = bar.or(beside.map(|b| b.0));
         let (mut over, mut text) = (None, false);
         if inside && bar.is_none() && !covered {
             over = self

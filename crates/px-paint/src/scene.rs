@@ -104,6 +104,8 @@ pub struct Bar {
     pub travel: Au,
     /// The scroll position, in px, at the end of that.
     pub limit: i32,
+    /// Where it is on the way there.
+    pub at: i32,
     pub color: Color,
 }
 
@@ -625,6 +627,7 @@ impl Scene {
                     thumb,
                     travel,
                     limit,
+                    at,
                     color,
                 });
             }
@@ -694,8 +697,51 @@ impl Scene {
                 && y < t.y + t.height + outer
         };
         let bar = bars.iter().rev().find(on).copied()?;
-        // Another box may be over it: what is on top there has to scroll with it.
-        let mine = bar.space == SpaceId::DOCUMENT
+        self.is_on_top(&bar, point, positions, viewport)
+            .then_some(bar)
+    }
+
+    /// The scrollbar whose way a point is on, before its thumb or after it, and whether it
+    /// is after. Hardly wider than it looks: beside it is the page.
+    #[must_use]
+    pub fn beside_bar(
+        &self,
+        point: (i32, i32),
+        positions: &Positions,
+        viewport: LogicalSize,
+    ) -> Option<(Bar, bool)> {
+        let (x, y) = (px(point.0), px(point.1));
+        let gap = self.zoom.px(BAR_GAP);
+        let along = |b: &Bar| {
+            let t = b.thumb;
+            let (across, thick, at, start, size) = if b.vertical {
+                (x - t.x, t.width, y, t.y, t.height)
+            } else {
+                (y - t.y, t.height, x, t.x, t.width)
+            };
+            // The thumb is as far along its way as what it scrolls.
+            // The window keeps the outermost pixels for resizing, so some are on the inside.
+            let on = across >= Au(0) - self.zoom.px(4) && across < thick + gap;
+            let far = i64::from(b.travel.0) * i64::from(b.at) / i64::from(b.limit.max(1));
+            let from = start - Au(i32::try_from(far).unwrap_or(0));
+            let within = at >= from && at < from + b.travel + size;
+            (on && within && (at < start || at >= start + size)).then_some(at >= start)
+        };
+        let bars = self.bars(positions, viewport);
+        let (bar, after) = bars.iter().rev().find_map(|b| Some((*b, along(b)?)))?;
+        self.is_on_top(&bar, point, positions, viewport)
+            .then_some((bar, after))
+    }
+
+    /// Whether no other box is over a scrollbar there: what is on top has to scroll with it.
+    fn is_on_top(
+        &self,
+        bar: &Bar,
+        point: (i32, i32),
+        positions: &Positions,
+        viewport: LogicalSize,
+    ) -> bool {
+        bar.space == SpaceId::DOCUMENT
             || self.hit(point, positions, viewport).is_none_or(|h| {
                 std::iter::successors(Some(h.space), |s| {
                     self.scroll.spaces().get(s.index()).and_then(|s| s.parent)
@@ -705,8 +751,7 @@ impl Scene {
                         .scroll
                         .scroller(bar.space)
                         .is_some_and(|b| b.node == h.node)
-            });
-        mine.then_some(bar)
+            })
     }
 }
 
