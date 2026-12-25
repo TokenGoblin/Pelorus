@@ -332,7 +332,12 @@ impl Canvas {
             let start = (y as usize * w + r.x0 as usize) * 4;
             let end = (y as usize * w + r.x1 as usize) * 4;
             if let Some(row) = self.pixels.get_mut(start..end) {
-                for px in row.as_chunks_mut::<4>().0.iter_mut() {
+                let row = row.as_chunks_mut::<4>().0;
+                if c.a == 255 {
+                    row.fill([c.r, c.g, c.b, 255]);
+                    continue;
+                }
+                for px in row {
                     blend_px(px, c);
                 }
             }
@@ -730,8 +735,8 @@ fn draw_shadow(
     let caster = Shape::from_item(shape);
     let blur = i64::from(blur.0);
     if let Some(soft) = shadow::soft(&caster, blur) {
-        draw_soft(cv, clip, vis, &edge, color, inset, |y| {
-            soft.row(y, vis.x0, vis.x1)
+        draw_soft(cv, clip, vis, &edge, color, inset, |y, x0, x1| {
+            soft.row(y, x0, x1)
         });
         return;
     }
@@ -742,14 +747,16 @@ fn draw_shadow(
         y1: vis.y1,
     };
     let mask = shadow::blurred(&caster.curved(), blur, win);
-    let mut rows = mask.chunks((vis.x1 - vis.x0) as usize);
-    draw_soft(cv, clip, vis, &edge, color, inset, |_| {
-        let row = rows.next().unwrap_or_default();
+    let wide = (vis.x1 - vis.x0) as usize;
+    draw_soft(cv, clip, vis, &edge, color, inset, |y, x0, x1| {
+        let at = (y - vis.y0) as usize * wide;
+        let part = at + (x0 - vis.x0) as usize..at + (x1 - vis.x0) as usize;
+        let row = mask.get(part).unwrap_or_default();
         row.iter().map(|v| u32::from(*v))
     });
 }
 
-/// Draw a shadow, of which `row` says how much of each pixel of a row of `vis` it covers.
+/// Draw a shadow, of which `row` says how much of the pixels `[x0, x1)` of a row it covers.
 fn draw_soft<R: Iterator<Item = u32>>(
     cv: &mut Canvas,
     clip: &Clip,
@@ -757,7 +764,7 @@ fn draw_soft<R: Iterator<Item = u32>>(
     edge: &Curved,
     color: Color,
     inset: bool,
-    mut row: impl FnMut(i64) -> R,
+    row: impl Fn(i64, i64, i64) -> R,
 ) {
     for y in vis.y0..vis.y1 {
         // All of these are within the edge.
@@ -766,20 +773,21 @@ fn draw_soft<R: Iterator<Item = u32>>(
         } else {
             (vis.x1, vis.x1)
         };
-        for (x, m) in (vis.x0..vis.x1).zip(row(y)) {
-            let solid = from <= x && x < to;
+        let (from, to) = (from.clamp(vis.x0, vis.x1), to.clamp(vis.x0, vis.x1));
+        for (x0, x1, solid) in [(vis.x0, from, false), (from, to, true), (to, vis.x1, false)] {
             if solid && !inset {
                 continue;
             }
-            let within = if solid { 255 } else { edge.coverage(x, y) };
-            let cov = if inset {
-                (255 - m) * within
-            } else {
-                m * (255 - within)
-            };
-            let cov = (cov + 127) / 255;
-            if cov > 0 {
-                plot(cv, clip, x, y, color, cov);
+            for (x, m) in (x0..x1).zip(row(y, x0, x1)) {
+                let cov = match (solid, inset) {
+                    (true, _) => 255 - m,
+                    (false, true) => ((255 - m) * edge.coverage(x, y) + 127) / 255,
+                    (false, false) if m == 0 => 0,
+                    (false, false) => (m * (255 - edge.coverage(x, y)) + 127) / 255,
+                };
+                if cov > 0 {
+                    plot(cv, clip, x, y, color, cov);
+                }
             }
         }
     }
