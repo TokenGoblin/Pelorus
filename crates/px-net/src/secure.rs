@@ -91,7 +91,7 @@ use px_websec::{coop, frame, mixed, sri};
 use crate::cache::{Cache, CacheMode, Found, Manner};
 use crate::coding;
 use crate::cookie::{Asker, Cookie, Jar};
-use crate::doors::{self, Doors};
+use crate::doors::{Asks, Doors};
 use crate::fetch::{FetchError, RequestSpec, Response};
 use crate::hsts::PreloadList;
 use crate::partition::{Origin as NetOrigin, PartitionKey};
@@ -616,9 +616,8 @@ pub struct FetchOutcome {
     pub place: Place,
     /// For a navigation: what the response establishes for the new document.
     pub document: Option<DocumentFacts>,
-    /// For a page: the server asks for a name and a password, and whether it was given some that
-    /// it did not take.
-    pub asks: Option<bool>,
+    /// For a page: the server asks for a name and a password.
+    pub asks: Option<Asks>,
     /// A transport failure, if that is why there is no response.
     pub error: Option<FetchError>,
 }
@@ -984,6 +983,14 @@ fn header_lines<'h>(headers: &'h [cors::Header], name: &str) -> Vec<&'h [u8]> {
         .iter()
         .filter(|h| h.name.eq_ignore_ascii_case(name))
         .map(|h| h.value.as_slice())
+        .collect()
+}
+
+/// How a server wants to be told who asks.
+fn ways_in(head: &ResponseHead) -> Vec<&str> {
+    let all = head.headers.iter();
+    all.filter(|h| h.name.eq_ignore_ascii_case("www-authenticate"))
+        .map(|h| h.value.as_str())
         .collect()
 }
 
@@ -1389,6 +1396,8 @@ impl<'a> SecureFetcher<'a> {
         let send_credentials = ctx.credentials == CredentialsMode::Include
             || (ctx.credentials == CredentialsMode::SameOrigin && taint == Tainting::Basic);
         let target = target_of(&url);
+        // What the server made up that it is told again, if it hears who asks from here.
+        let mut nonce = None;
         if send_credentials {
             let from = Self::comes_from(self.psl, ctx, &state.method, &url);
             // Bound here so that the jar is free again before the request goes out.
@@ -1407,8 +1416,12 @@ impl<'a> SecureFetcher<'a> {
             let said = wire
                 .iter()
                 .any(|(n, _)| n.eq_ignore_ascii_case("authorization"));
-            if let Some(pass) = held(&self.state.doors).pass(&key).filter(|_| !said) {
-                wire.push(("Authorization".to_string(), pass));
+            let pass = (!said)
+                .then(|| held(&self.state.doors).pass(&key, &state.method, &target))
+                .flatten();
+            if let Some(pass) = pass {
+                wire.push(("Authorization".to_string(), pass.value));
+                nonce = pass.nonce;
             }
         }
 
@@ -1455,6 +1468,10 @@ impl<'a> SecureFetcher<'a> {
             if ctx.integrity.is_some() || taint == Tainting::Opaque {
                 return None;
             }
+            // It may have to be asked once more.
+            if head.status == 401 && nonce.is_some() {
+                return None;
+            }
             let cresp = cors::CorsResponse {
                 status: head.status,
                 headers: to_cors(head),
@@ -1475,7 +1492,24 @@ impl<'a> SecureFetcher<'a> {
                 headers: filtered.headers,
             }))
         };
-        let response = match self.answer(ctx, &key, &spec, manner, &early) {
+        let mut answered = self.answer(ctx, &key, &spec, manner, &early);
+        if let (Ok(r), Some(used)) = (&answered, &nonce)
+            && r.head.status == 401
+        {
+            let mut doors = held(&self.state.doors);
+            let new = doors.renew(&key, used, &ways_in(&r.head));
+            let pass = new.then(|| doors.pass(&key, &state.method, &target));
+            drop(doors);
+            if let Some(pass) = pass.flatten() {
+                for h in &mut spec.headers {
+                    if h.0 == "Authorization" {
+                        h.1.clone_from(&pass.value);
+                    }
+                }
+                answered = self.answer(ctx, &key, &spec, manner, &early);
+            }
+        }
+        let response = match answered {
             Ok(r) => r,
             Err(e) => {
                 out.error = Some(e);
@@ -1579,12 +1613,8 @@ impl<'a> SecureFetcher<'a> {
             return HopResult::Redirect { to: next, status };
         }
 
-        if response.head.status == 401
-            && ctx.destination == Destination::Navigation
-            && header_strs(&headers, "www-authenticate")
-                .is_some_and(|all| all.iter().any(|v| doors::takes_a_password(v)))
-        {
-            out.asks = Some(held(&self.state.doors).shut(&key));
+        if response.head.status == 401 && ctx.destination == Destination::Navigation {
+            out.asks = held(&self.state.doors).shut(&key, &ways_in(&response.head));
         }
 
         // Response-side checks on the final response, which are about the body

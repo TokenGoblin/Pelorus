@@ -4,6 +4,7 @@
 //! that a tab shows: what is in one, or a picture from elsewhere, never brings this up. First the
 //! name and then the password, in the panel that pages ask with (ADR 083).
 
+use px_net::doors::Asks;
 use px_ui::saying::{Reply, Said, Wanted};
 
 use super::Shell;
@@ -13,19 +14,18 @@ use crate::nav::{Location, is_plain};
 /// A page whose server asks who the reader is.
 pub(super) struct Door {
     number: u64,
-    /// It was told and did not take it.
-    again: bool,
+    asks: Asks,
     /// Once the reader has given it.
     name: Option<String>,
 }
 
 impl Shell {
     /// The server of `page` asks.
-    pub(super) fn asks_who(&mut self, page: DocId, again: bool) {
+    pub(super) fn asks_who(&mut self, page: DocId, asks: Asks) {
         self.next_saying += 1;
         let door = Door {
             number: self.next_saying,
-            again,
+            asks,
             name: None,
         };
         if let Some(d) = self.docs.get_mut(&page) {
@@ -48,12 +48,16 @@ impl Shell {
             None => Wanted::Name,
         };
         let mut text = String::new();
-        if door.again {
+        if door.asks.again {
             text += px_brand::ui::NOT_LET_IN;
             text += "\n";
         }
         if is_plain(&url) {
-            text += px_brand::ui::TOLD_PLAIN;
+            text += if door.asks.hidden {
+                px_brand::ui::TOLD_HIDDEN
+            } else {
+                px_brand::ui::TOLD_PLAIN
+            };
         }
         Some(Said {
             number: door.number,
@@ -80,7 +84,10 @@ impl Shell {
             self.next_saying += 1;
             let door = Door {
                 number: self.next_saying,
-                again: false,
+                asks: Asks {
+                    again: false,
+                    ..door.asks
+                },
                 name: Some(said.clone()),
             };
             if let Some(d) = self.docs.get_mut(&page) {

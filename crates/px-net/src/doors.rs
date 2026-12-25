@@ -7,51 +7,170 @@
 
 use std::collections::BTreeMap;
 
+use crate::digest::Digest;
 use crate::partition::PartitionKey;
 use crate::sock::base64;
 
 /// How many origins there are at most.
 const MOST: usize = 200;
 
-/// What goes with each request, by whose page it is for and whom it is to.
-#[derive(Debug, Default)]
-pub(crate) struct Doors(BTreeMap<String, Pass>);
+/// A server that asks who the reader is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Asks {
+    /// It was told and did not take it.
+    pub again: bool,
+    /// The password is not in what it wants to be told, only a number made of it (`Digest`).
+    pub hidden: bool,
+}
 
-/// The value of `Authorization`. It does not say what it is when it is printed.
-struct Pass(String);
+/// How a server wants to be told.
+#[derive(Debug)]
+enum Way {
+    /// The name and the password as they are (`Basic`, RFC 7617).
+    Plain,
+    Digest(Digest),
+}
 
-impl std::fmt::Debug for Pass {
+struct Door {
+    way: Way,
+    /// The name and the password, once the reader has given them.
+    who: Option<(String, String)>,
+}
+
+/// It does not say what they are when it is printed.
+impl std::fmt::Debug for Door {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("Pass")
+        f.debug_struct("Door")
+            .field("way", &self.way)
+            .field("open", &self.who.is_some())
+            .finish()
     }
 }
 
+/// What goes along with a question.
+pub(crate) struct Pass {
+    /// The value of `Authorization`.
+    pub value: String,
+    /// What the server made up that is in it (`Digest`).
+    pub nonce: Option<String>,
+}
+
+/// What goes with each request, by whose page it is for and whom it is to.
+#[derive(Debug, Default)]
+pub(crate) struct Doors(BTreeMap<String, Door>);
+
 impl Doors {
-    /// Have these go with what is asked of `key` from now on.
-    pub(crate) fn open(&mut self, key: &PartitionKey, name: &str, password: &str) {
+    /// A server does not let a page in that says no more than this, and has said how it wants to
+    /// be told in `said`. `None` when that is no way that is known here. Whatever it was told
+    /// before is forgotten.
+    pub(crate) fn shut(&mut self, key: &PartitionKey, said: &[&str]) -> Option<Asks> {
+        let key = key.to_string();
+        let old = self.0.remove(&key);
+        let way = way(said)?;
+        let asks = Asks {
+            again: old.is_some_and(|d| d.who.is_some()),
+            hidden: matches!(way, Way::Digest(_)),
+        };
+        if self.0.len() >= MOST {
+            self.0.retain(|_, d| d.who.is_some());
+        }
         if self.0.len() >= MOST {
             self.0.clear();
         }
-        // A name ends at the first colon, so it has none (RFC 7617, 2).
-        let name = name.replace(':', "");
-        let both = base64(format!("{name}:{password}").as_bytes());
-        self.0
-            .insert(key.to_string(), Pass(format!("Basic {both}")));
+        self.0.insert(key, Door { way, who: None });
+        Some(asks)
     }
 
-    pub(crate) fn pass(&self, key: &PartitionKey) -> Option<String> {
-        self.0.get(&key.to_string()).map(|p| p.0.clone())
+    /// Have these go with what is asked of `key` from now on, in the way that it wanted.
+    pub(crate) fn open(&mut self, key: &PartitionKey, name: &str, password: &str) {
+        if let Some(d) = self.0.get_mut(&key.to_string()) {
+            // A name ends at the first colon, so it has none (RFC 7617, 2; RFC 7616, 3.4.2).
+            d.who = Some((name.replace(':', ""), password.to_owned()));
+        }
     }
 
-    /// They were not taken. Whether there were any.
-    pub(crate) fn shut(&mut self, key: &PartitionKey) -> bool {
-        self.0.remove(&key.to_string()).is_some()
+    /// What says who asks for `method` of `path`.
+    pub(crate) fn pass(&mut self, key: &PartitionKey, method: &str, path: &str) -> Option<Pass> {
+        let door = self.0.get_mut(&key.to_string())?;
+        let (name, password) = door.who.as_ref()?;
+        Some(match &mut door.way {
+            Way::Plain => Pass {
+                value: format!("Basic {}", base64(format!("{name}:{password}").as_bytes())),
+                nonce: None,
+            },
+            Way::Digest(d) => Pass {
+                value: d.answer((name, password), method, path)?,
+                nonce: Some(d.nonce.clone()),
+            },
+        })
+    }
+
+    /// Whether to ask once more what was asked with `used` and not answered: the server has made
+    /// up something new since, as it does now and then. What it says does not have it told more
+    /// than before.
+    pub(crate) fn renew(&mut self, key: &PartitionKey, used: &str, said: &[&str]) -> bool {
+        let Some(Door {
+            way: Way::Digest(now),
+            who: Some(_),
+        }) = self.0.get_mut(&key.to_string())
+        else {
+            return false;
+        };
+        if now.nonce != used {
+            return true;
+        }
+        match way(said) {
+            Some(Way::Digest(new)) if new.nonce != used => {
+                *now = new;
+                true
+            }
+            _ => false,
+        }
     }
 }
 
-/// Whether a server that answers with this `WWW-Authenticate` takes a name and a password in the
-/// one way that is known here. It may name several ways, with commas between them and in them.
-pub(crate) fn takes_a_password(said: &str) -> bool {
+/// The way in which a server is told that says this with `WWW-Authenticate`: one in which the
+/// password is not to be read, if it takes one.
+fn way(said: &[&str]) -> Option<Way> {
+    let all: Vec<Challenge<'_>> = said.iter().flat_map(|s| challenges(s)).collect();
+    let named = |name: &'static str| {
+        let all = all.iter();
+        all.filter(move |c| c.way.eq_ignore_ascii_case(name))
+    };
+    let digest = named("digest").find_map(Digest::of);
+    let plain = || named("basic").next().map(|_| Way::Plain);
+    digest.map(Way::Digest).or_else(plain)
+}
+
+/// One way of being told that a server names, and what it says about it.
+pub(crate) struct Challenge<'a> {
+    way: &'a str,
+    about: Vec<(&'a str, &'a str)>,
+}
+
+impl Challenge<'_> {
+    pub(crate) fn get(&self, name: &str) -> Option<String> {
+        let mut all = self.about.iter();
+        let (_, value) = all.find(|(n, _)| n.eq_ignore_ascii_case(name))?;
+        let Some(inside) = value.strip_prefix('"') else {
+            return Some((*value).to_owned());
+        };
+        let mut out = String::new();
+        let mut inside = inside.chars();
+        while let Some(c) = inside.next() {
+            match c {
+                '"' => break,
+                '\\' => out.extend(inside.next()),
+                c => out.push(c),
+            }
+        }
+        Some(out)
+    }
+}
+
+/// What is named in a `WWW-Authenticate`. There are commas between the ways, between what is said
+/// about one, and in that (RFC 9110, 11.6.1).
+pub(crate) fn challenges(said: &str) -> Vec<Challenge<'_>> {
     let mut quoted = false;
     let mut escaped = false;
     let parts = said.split(|c: char| {
@@ -63,8 +182,32 @@ pub(crate) fn takes_a_password(said: &str) -> bool {
         }
         c == ',' && !quoted
     });
-    let mut first = parts.filter_map(|p| p.split_whitespace().next());
-    first.any(|word| word.eq_ignore_ascii_case("basic"))
+    let mut out: Vec<Challenge<'_>> = Vec::new();
+    for part in parts {
+        let part = part.trim();
+        let end = part.find(|c: char| c == '=' || c.is_ascii_whitespace());
+        let (first, rest) = part
+            .split_at_checked(end.unwrap_or(part.len()))
+            .unwrap_or_default();
+        let rest = rest.trim_start();
+        let about = if rest.starts_with('=') {
+            part
+        } else if first.is_empty() {
+            continue;
+        } else {
+            out.push(Challenge {
+                way: first,
+                about: Vec::new(),
+            });
+            rest
+        };
+        if let Some((name, value)) = about.split_once('=')
+            && let Some(last) = out.last_mut()
+        {
+            last.about.push((name.trim(), value.trim()));
+        }
+    }
+    out
 }
 
 #[cfg(test)]
@@ -73,42 +216,102 @@ mod tests {
     use crate::partition::Origin;
     use crate::psl::PublicSuffixList;
 
+    fn key(top: &str, host: &str) -> PartitionKey {
+        let psl = PublicSuffixList::parse("example\n").unwrap();
+        PartitionKey::new(&psl, top, Origin::new("https", host, 443).unwrap()).unwrap()
+    }
+
     #[test]
     fn a_password_is_for_one_origin_on_the_pages_of_one_site() {
-        let psl = PublicSuffixList::parse("example\n").unwrap();
-        let key = |top: &str, host: &str| {
-            PartitionKey::new(&psl, top, Origin::new("https", host, 443).unwrap()).unwrap()
-        };
         let mut d = Doors::default();
         let here = key("nas.example", "nas.example");
+        // Nobody is told who did not ask.
+        d.open(&here, "Aladdin", "open: sesame");
+        assert!(d.pass(&here, "GET", "/").is_none());
+        let asks = |again| {
+            Some(Asks {
+                again,
+                hidden: false,
+            })
+        };
+        assert_eq!(d.shut(&here, &["Basic realm=\"x\""]), asks(false));
         d.open(&here, "Ala:ddin", "open: sesame");
         assert_eq!(
-            d.pass(&here).as_deref(),
-            Some("Basic QWxhZGRpbjpvcGVuOiBzZXNhbWU=")
+            d.pass(&here, "GET", "/").unwrap().value,
+            "Basic QWxhZGRpbjpvcGVuOiBzZXNhbWU="
         );
-        assert_eq!(d.pass(&key("other.example", "nas.example")), None);
-        assert_eq!(d.pass(&key("nas.example", "a.nas.example")), None);
-        assert!(!format!("{d:?}").contains("QWxh"));
-        assert!(d.shut(&here) && !d.shut(&here));
+        assert!(
+            d.pass(&key("other.example", "nas.example"), "GET", "/")
+                .is_none()
+        );
+        assert!(
+            d.pass(&key("nas.example", "a.nas.example"), "GET", "/")
+                .is_none()
+        );
+        let printed = format!("{d:?}");
+        assert!(!printed.contains("sesame") && !printed.contains("Aladdin"));
+        assert_eq!(d.shut(&here, &["Basic"]), asks(true));
+        assert_eq!(d.shut(&here, &["Basic"]), asks(false));
+        assert_eq!(d.shut(&here, &["Bearer"]), None);
+    }
+
+    #[test]
+    fn a_server_that_has_made_up_something_new_is_told_again_and_no_more_than_before() {
+        let mut d = Doors::default();
+        let cam = key("cam.example", "cam.example");
+        let said = |n: &str| format!("Digest realm=\"cam\", nonce=\"{n}\", qop=\"auth\"");
+        let asks = d.shut(&cam, &["Basic realm=\"cam\"", &said("one")]);
+        assert!(asks.is_some_and(|a| a.hidden && !a.again));
+        assert!(!d.renew(&cam, "one", &[&said("two")]));
+        d.open(&cam, "me", "secret");
+        let used = d.pass(&cam, "GET", "/a").unwrap().nonce.unwrap();
+        assert_eq!(used, "one");
+        // The same again is a no. So is a way in which the password could be read.
+        assert!(!d.renew(&cam, "one", &[&said("one")]));
+        assert!(!d.renew(&cam, "one", &["Basic realm=\"cam\""]));
+        assert!(d.renew(&cam, "one", &[&said("two")]));
+        assert_eq!(d.pass(&cam, "GET", "/a").unwrap().nonce.unwrap(), "two");
+        // One that was asked at the same time goes by what is known now.
+        assert!(d.renew(&cam, "one", &[&said("three")]));
+        assert_eq!(d.pass(&cam, "GET", "/a").unwrap().nonce.unwrap(), "two");
     }
 
     #[test]
     fn a_server_may_name_several_ways() {
-        for said in [
-            "Basic realm=\"x\"",
-            "basic",
-            "Digest realm=\"a, b\", nonce=\"1\", Basic realm=\"c\"",
-            "Negotiate, Basic",
+        let kind = |said: &str| {
+            way(&[said]).map(|w| match w {
+                Way::Plain => "plain",
+                Way::Digest(_) => "digest",
+            })
+        };
+        for (said, takes) in [
+            ("Basic realm=\"x\"", Some("plain")),
+            ("basic", Some("plain")),
+            (
+                "Digest realm=\"a, b\", qop=\"auth-int\", Basic realm=\"c\"",
+                Some("plain"),
+            ),
+            (
+                "Basic realm=\"c\", Digest realm=\"a, b\", nonce=\"1\"",
+                Some("digest"),
+            ),
+            (
+                "Negotiate abc==, Digest nonce = 1 ,realm = x",
+                Some("digest"),
+            ),
+            ("Negotiate, Basic", Some("plain")),
+            ("", None),
+            (", ,=,\"", None),
+            ("Digest realm=\"x, Basic\"", None),
+            ("Digest realm=\"x\\\", Basic y\"", None),
+            ("Bearer basic", None),
         ] {
-            assert!(takes_a_password(said), "{said}");
+            assert_eq!(kind(said), takes, "{said}");
         }
-        for said in [
-            "",
-            "Digest realm=\"x, Basic\"",
-            "Digest realm=\"x\\\", Basic y\"",
-            "Bearer basic",
-        ] {
-            assert!(!takes_a_password(said), "{said}");
-        }
+        let all = challenges("A b=\"c, \\\"d\" , e=f, G");
+        let ways: Vec<&str> = all.iter().map(|c| c.way).collect();
+        assert_eq!(ways, ["A", "G"]);
+        assert_eq!(all[0].get("B").as_deref(), Some("c, \"d"));
+        assert_eq!(all[0].get("e").as_deref(), Some("f"));
     }
 }

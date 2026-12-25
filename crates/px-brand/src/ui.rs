@@ -137,6 +137,8 @@ pub const SIGN_IN: &str = "Sign in";
 pub const NOT_LET_IN: &str = "It did not accept the last name and password.";
 pub const TOLD_PLAIN: &str = "This address is not encrypted, so others on the network can read \
      what you enter.";
+pub const TOLD_HIDDEN: &str = "This address is not encrypted. Others on the network can read the \
+     name and the page. The password is not sent as it is, but a short one could be worked out.";
 pub const FORGET_ALL: &str = "Forget all";
 /// How far back a button goes, and how long ago a visit was (ADR 107).
 pub const FORGET_HOUR: &str = "Forget last hour";

@@ -449,8 +449,8 @@ impl Shell {
         opening.opened = self.still_opened(tab, page.from.as_deref());
         let asks = page.asks;
         self.docs.insert(id, Doc::new(of, page, load));
-        if let Some(again) = asks {
-            self.asks_who(id, again);
+        if let Some(asks) = asks {
+            self.asks_who(id, asks);
         }
         self.pages.open(id.page(), &home, opening);
         // Its scripts ask how large the window is as soon as they run.

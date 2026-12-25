@@ -64,7 +64,11 @@ fn until(s: &mut Shell, w: &mut Mock, done: impl Fn(&Shell) -> bool) {
 /// What was asked for: the host, the path, and what it said of who asks.
 type Seen = Arc<Mutex<Vec<(String, String, String)>>>;
 
-/// Lets in who says `me` and `open: sesame`, but to `/digest`, which wants to be asked otherwise.
+/// What is to be told for `/cam`, and for `/still` once it has made up something new.
+const CAM: &str = "5622fa17ee5475de5d388b43837b0251";
+const STILL: &str = "4ac59ad5515fa250a6792278312d5146";
+
+/// Lets in who says `me` and `open: sesame`, but to `/other`, which wants to be asked otherwise.
 fn serve() -> (SocketAddr, Seen) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = listener.local_addr().unwrap();
@@ -88,7 +92,18 @@ fn serve() -> (SocketAddr, Seen) {
                 .push((said("Host:"), path.clone(), who.clone()));
             // `me:open: sesame`
             let (status, body) = match (path.as_str(), who.as_str()) {
-                ("/digest", _) => ("401 No\r\nWWW-Authenticate: Digest realm=\"x\"", ""),
+                ("/other", _) => ("401 No\r\nWWW-Authenticate: Negotiate", ""),
+                ("/cam", w) if w.contains(CAM) => ("200 OK", "<title>Cam</title><img src=/still>"),
+                ("/cam", _) => (
+                    "401 No\r\nWWW-Authenticate: Basic realm=\"cam\"\r\n\
+                     WWW-Authenticate: Digest realm=\"cam\", nonce=\"one\"",
+                    "",
+                ),
+                ("/still", w) if w.contains(STILL) => ("200 OK", ""),
+                ("/still", _) => (
+                    "401 No\r\nWWW-Authenticate: Digest realm=\"cam\", nonce=\"two\", stale=true",
+                    "",
+                ),
                 (_, "Basic bWU6b3Blbjogc2VzYW1l") => (
                     "200 OK",
                     "<title>In</title><img src=/pic><img src=http://other.test/far>",
@@ -230,7 +245,36 @@ fn who_does_not_say_sees_what_the_server_has_for_them() {
     p.settle();
     assert!(p.asked().is_some());
     // One that wants it another way is not told in this one.
-    p.s.apply(AppRequest::Navigate("http://site.test/digest".into()));
+    p.s.apply(AppRequest::Navigate("http://site.test/other".into()));
     p.settle();
     assert_eq!(p.asked(), None);
+}
+
+/// As cameras do (ADR 114).
+#[test]
+fn a_server_that_does_not_want_the_password_as_it_is_is_told_so() {
+    let hidden = px_brand::ui::TOLD_HIDDEN;
+    let mut p = window("http://site.test/cam");
+    assert_eq!(p.asked(), Some((Wanted::Name, hidden.into())));
+    p.say("me");
+    assert_eq!(p.asked(), Some((Wanted::Password, hidden.into())));
+    p.say("wrong");
+    let (_, text) = p.asked().unwrap();
+    assert_eq!(text, format!("{}\n{hidden}", px_brand::ui::NOT_LET_IN));
+    p.say("me");
+    p.say("open: sesame");
+    assert_eq!(
+        (p.asked(), p.s.tab_titles().remove(0)),
+        (None, "Cam".to_string())
+    );
+    // It wanted something new for the picture, and was told without anybody being asked.
+    let seen = Arc::clone(&p.seen);
+    until(&mut p.s, &mut p.w, |_| {
+        let seen = seen.lock().unwrap();
+        seen.iter()
+            .any(|(_, p, w)| p == "/still" && w.contains(STILL))
+    });
+    let seen = seen.lock().unwrap();
+    assert_eq!(seen.iter().filter(|(_, p, _)| p == "/still").count(), 2);
+    assert!(seen.iter().all(|(_, _, w)| !w.starts_with("Basic")));
 }

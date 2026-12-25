@@ -35,6 +35,7 @@ use px_websec::referrer::ReferrerPolicy;
 
 pub use crate::cache::CacheMode;
 use crate::data_url::{self, DataUrl};
+use crate::doors::Asks;
 use crate::fetch::FetchError;
 use px_block::known::Known;
 
@@ -240,7 +241,7 @@ pub struct Document {
     pub taken: bool,
     /// The server asks who the reader is, and whether it was told and did not take it
     /// ([`WebSession::let_in`]).
-    pub asks: Option<bool>,
+    pub asks: Option<Asks>,
     /// What its links and forms go out with.
     pub source: Arc<Source>,
 }

@@ -12,6 +12,7 @@ use px_ipc::page::{Base, Home, Need, Opening, Shown, TitleText, UrlText, Work};
 use px_net::browse::{
     MAX_FONT_BYTES, MAX_IMAGE_BYTES, MAX_SCRIPT_BYTES, MAX_STYLESHEET_BYTES, Source,
 };
+use px_net::doors::Asks;
 use px_ui::text::sanitize;
 
 /// The beginning of a page.
@@ -32,8 +33,8 @@ pub struct Arrived {
     /// It is the answer to the form that was sent, so asking for it again is sending the
     /// form again.
     pub posted: bool,
-    /// Its server asks who the reader is, and whether it was told and did not take it.
-    pub asks: Option<bool>,
+    /// Its server asks who the reader is.
+    pub asks: Option<Asks>,
     /// It is written in the page around it (`srcdoc`), so it has no address.
     pub written: bool,
 }
