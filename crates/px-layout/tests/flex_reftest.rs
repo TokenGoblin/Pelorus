@@ -94,7 +94,7 @@ const EXPECTED_FAILURES: &[(&str, &str)] = &[];
 ///
 /// 157 once tables lay out (`phase6/tables`): a flex test whose items are
 /// `display: table` elements stopped being laid out as plain blocks.
-const MATCH_FLOOR: usize = 157;
+const MATCH_FLOOR: usize = 182;
 
 /// The corpus size this suite is pinned at (kept pairs in PROVENANCE: 543).
 const MIN_PAIRS: usize = 540;

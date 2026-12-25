@@ -1284,3 +1284,95 @@ fn layout_sizing_what_is_as_wide_as_its_content_goes_by_the_bounds_of_that() {
         assert_eq!(wide(outer, inner), want, "{outer} / {inner}");
     }
 }
+
+// ---------------------------------------------------------------------------
+// What is read from the right, what does not fit, and widths by a word
+// ---------------------------------------------------------------------------
+
+/// `direction: rtl`: a row goes from the right to the left, and what a column stretches or
+/// aligns begins on the right. `left` stays the left.
+#[test]
+fn layout_flex_goes_the_way_that_is_read() {
+    let sizes = "#f { width: 400px; direction: rtl } #a { width: 50px; height: 20px } \
+                 #b { width: 100px; height: 20px }";
+    let row = |css: &str| run(TWO, &format!("{sizes} {css}"))[1..].to_vec();
+    assert_eq!(row(""), [p(350, 0, 50, 20), p(250, 0, 100, 20)]);
+    assert_eq!(
+        row("#f { flex-direction: row-reverse }"),
+        [p(0, 0, 50, 20), p(50, 0, 100, 20)]
+    );
+    // `start` is where one begins to read, `flex-start` where the row begins.
+    assert_eq!(
+        row("#f { flex-direction: row-reverse; justify-content: start }"),
+        [p(250, 0, 50, 20), p(300, 0, 100, 20)]
+    );
+    assert_eq!(
+        row("#f { justify-content: left }"),
+        [p(100, 0, 50, 20), p(0, 0, 100, 20)]
+    );
+    assert_eq!(
+        row("#f { flex-direction: column }"),
+        [p(350, 0, 50, 20), p(300, 20, 100, 20)]
+    );
+    assert_eq!(
+        row("#f { flex-direction: column; align-items: flex-end }"),
+        [p(0, 0, 50, 20), p(0, 20, 100, 20)]
+    );
+}
+
+/// css-align-3 section 4.4: what is `safe`, and equal gaps always, begin where the
+/// container does when there is not enough room. Both items are 100 wide in 150.
+#[test]
+fn layout_flex_what_is_safe_does_not_leave_at_the_start() {
+    let sizes =
+        "#f { width: 150px; height: 10px } #f > div { flex: none; width: 100px; height: 20px }";
+    let first = |css: &str| run(TWO, &format!("{sizes} {css}"))[1];
+    assert_eq!(first("#f { justify-content: center }").0, -25 * 60);
+    assert_eq!(first("#f { justify-content: safe center }").0, 0);
+    assert_eq!(first("#f { justify-content: space-around }").0, 0);
+    assert_eq!(first("#f { justify-content: space-evenly }").0, 0);
+    assert_eq!(first("#f { align-items: center }").1, -5 * 60);
+    assert_eq!(first("#f { align-items: safe center }").1, 0);
+}
+
+/// `min-width: min-content` keeps an item as wide as what is in it, and in a column a
+/// `width` that is a word is not stretched. Six letters of 5 are 30.
+#[test]
+fn layout_flex_widths_can_be_words() {
+    let one = "<div id=a>abc def</div>";
+    let at = |css: &str| run(one, &format!("#f {{ width: 400px }} {css}"))[1];
+    assert_eq!(at("#a { width: min-content }").2, 15 * 60);
+    assert_eq!(
+        at("#a { max-width: 10px; min-width: min-content }").2,
+        15 * 60
+    );
+    assert_eq!(
+        at("#f { flex-direction: column } #a { width: max-content }").2,
+        35 * 60
+    );
+    assert_eq!(
+        at("#f { flex-direction: column } #a { width: fit-content }").2,
+        35 * 60
+    );
+    // Nor is a height that is one.
+    assert_eq!(
+        at("#f { height: 90px } #a { height: fit-content }").3,
+        20 * 60
+    );
+    assert_eq!(
+        at("#f { flex-direction: column; height: 10px } #a { overflow: hidden; min-height: min-content }").3,
+        20 * 60
+    );
+}
+
+/// Section 4.1: what is out of the flow separates the text around it, and `order` does not
+/// move it over or under others.
+#[test]
+fn layout_flex_what_is_out_of_the_flow_ends_a_text() {
+    let got = run(
+        "one <span id=s></span>two",
+        "#f { flex-direction: column } #s { position: absolute }",
+    );
+    let tall: Vec<i32> = got.iter().map(|r| r.3).collect();
+    assert_eq!(tall[0], 40 * 60, "{got:?}");
+}

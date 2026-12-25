@@ -293,6 +293,8 @@ struct Tables {
     /// inline-block but takes no room, hanging left of the line start by its
     /// own width.
     outside_marker: Vec<bool>,
+    /// Whether its `overflow` is not `visible`.
+    cut: Vec<bool>,
     /// Whether what is in it may be cut, as it is in columns.
     in_columns: Vec<bool>,
     /// The floats of the boxes around that it was laid out among ([`beside`]).
@@ -336,6 +338,11 @@ impl Tables {
             None => now.like(&FloatContext::new(), reach),
         };
         (!same).then_some(now)
+    }
+
+    /// Whether a box is out of the flow for `position: absolute`.
+    fn is_aside(&self, id: FragmentId) -> bool {
+        self.absolute.get(id.index()).is_some_and(Option::is_some)
     }
 
     /// What is in an anonymous block, which its container lays out.
@@ -431,6 +438,7 @@ impl Tables {
             edges: vec![Edges::ZERO],
             atomic: vec![None],
             outside_marker: vec![false],
+            cut: vec![false],
             in_columns: vec![false],
             surrounded: vec![None],
             hanging: vec![Vec::new()],
@@ -463,6 +471,7 @@ impl Tables {
         self.edges.reserve(rows);
         self.atomic.reserve(rows);
         self.outside_marker.reserve(rows);
+        self.cut.reserve(rows);
         self.in_columns.reserve(rows);
         self.surrounded.reserve(rows);
         self.hanging.reserve(rows);
@@ -495,6 +504,7 @@ impl Tables {
             self.edges.push(Edges::ZERO);
             self.atomic.push(None);
             self.outside_marker.push(false);
+            self.cut.push(false);
             self.in_columns.push(false);
             self.surrounded.push(None);
             self.hanging.push(Vec::new());
@@ -548,6 +558,7 @@ impl Tables {
         copy(&mut self.edges, &from.edges, was, now);
         copy(&mut self.atomic, &from.atomic, was, now);
         copy(&mut self.outside_marker, &from.outside_marker, was, now);
+        copy(&mut self.cut, &from.cut, was, now);
         copy(&mut self.in_columns, &from.in_columns, was, now);
         copy(&mut self.room, &from.room, was, now);
         self.copy_floats(from, was, now);
@@ -674,7 +685,7 @@ impl Bounds {
     };
 
     /// And with a `min-width` or `max-width` that is told by what is in the box.
-    fn with_words(
+    pub(crate) fn with_words(
         mut self,
         style: &ComputedValues,
         (containing, edges): (Au, &Edges),
@@ -1165,6 +1176,7 @@ fn lay_out(
                             unsized_container: false,
                             containing_block: basis,
                             given,
+                            height: None,
                             surround: around,
                             margin,
                             width_bounds: (wb.min, wb.max),
@@ -1351,13 +1363,14 @@ fn lay_out(
                     tables.float_sides[fragment.index()] = side;
                     tables.outside_marker[fragment.index()] =
                         px_css::generated::is_outside_marker(arena, node);
+                    let shows = style::values::computed::Overflow::Visible;
+                    let cut =
+                        style.clone_overflow_x() != shows || style.clone_overflow_y() != shows;
+                    tables.cut[fragment.index()] = cut;
                     tables.atomic[fragment.index()] = (inline_block && !absolute && side.is_none())
                         .then(|| {
                             (
-                                style.clone_overflow_x()
-                                    != style::values::computed::Overflow::Visible
-                                    || style.clone_overflow_y()
-                                        != style::values::computed::Overflow::Visible,
+                                cut,
                                 crate::inline::vertical_align_of(
                                     &style,
                                     crate::text::TextStyle::of(&style),
@@ -2245,6 +2258,9 @@ fn lay_out(
                             // found: a reference put its square at 51 and the test
                             // put it at 35, the difference being a paragraph's
                             // 16px bottom margin.
+                            //
+                            // That is where a block goes that has no text before it.
+                            // `asides` moves the others.
                             let static_block = if first_in_flow {
                                 cursor + kid_margin.block_start
                             } else {
@@ -2254,6 +2270,17 @@ fn lay_out(
                                 kid_fragment.inline_offset =
                                     content_inline_start + kid_margin.inline_start;
                                 kid_fragment.block_offset = content_block_start + static_block;
+                                let style = |n: NodeId| computed_style(dom, n);
+                                let of = kid_fragment.node.and_then(style);
+                                let own = tree.get(fragment).and_then(|f| f.node);
+                                if let Some((own, of)) = own.and_then(style).zip(of) {
+                                    let on_line = was_inline(&of);
+                                    let (more, rest) = unplaced(&own, on_line, available);
+                                    if let Some(f) = tree.get_mut(kid) {
+                                        f.inline_offset += more;
+                                    }
+                                    tables.rest(kid, [rest, Rest::default()]);
+                                }
                             }
                             kids.push(kid);
                             continue;
@@ -2623,6 +2650,31 @@ fn lay_out(
                         pending_margin = kid_bottom;
                         cleared = false;
                         kids.push(kid);
+                    }
+                    if slots.iter().flatten().any(|k| tables.is_aside(*k)) {
+                        let lines = |of: &[FragmentId]| -> Vec<FragmentId> {
+                            let is = |id: &FragmentId| {
+                                tree.get(*id).is_some_and(|f| f.kind == FragmentKind::Line)
+                            };
+                            of.iter().copied().filter(is).collect()
+                        };
+                        let own = tables.inline_runs.get(fragment.index()).cloned().flatten();
+                        let mut runs: Vec<_> = own
+                            .map(|run| (run, lines(&kids), (Au(0), Au(0))))
+                            .into_iter()
+                            .collect();
+                        for kid in slots.iter().flatten() {
+                            if let Some(run) = tables.anonymous_run(&tree, *kid)
+                                && let Some(f) = tree.get(*kid)
+                            {
+                                let at = (f.inline_offset, f.block_offset);
+                                runs.push((run, lines(tree.children(*kid)), at));
+                            }
+                        }
+                        let edge = (content_inline_start, available);
+                        for (run, lines, at) in runs {
+                            place_asides(&mut tree, &mut tables, &run, &lines, at, edge, &slots);
+                        }
                     }
                     tables.note_floats(fragment, &floats, &kids, cursor, is_context_root);
                     // The last in-flow child's bottom margin, which is either
@@ -3362,6 +3414,96 @@ fn place_run(
     height
 }
 
+/// Where a box that is out of the flow would be in a container of this style with no text
+/// before it, from the start of its content box: a block begins where the container does, and
+/// what would be on a line where an empty one stands.
+fn unplaced(container: &ComputedValues, on_line: bool, room: Au) -> (Au, Rest) {
+    let text = crate::text::TextStyle::of(container);
+    let at = match text.align {
+        _ if !on_line => Au(0),
+        crate::text::Align::Center => room / 2,
+        crate::text::Align::Right if !text.rtl => room,
+        crate::text::Align::Left if text.rtl => Au(0) - room,
+        _ => Au(0),
+    };
+    let halved = text.rtl && on_line && text.align == crate::text::Align::Center;
+    let at = if halved { at - room } else { at };
+    (at, Rest::from_right(room, text.rtl))
+}
+
+/// Put the boxes that are out of the flow and in this run where they would be in it (CSS 2.1,
+/// 10.3.7 and 10.6.4), now that it is on `lines`, whose container is at `at`: one that would
+/// be on a line at its place there, and a block below what stands before it. `edge` is where
+/// the content box begins and how wide it is.
+fn place_asides(
+    tree: &mut FragmentTree,
+    tables: &mut Tables,
+    run: &PendingRun,
+    lines: &[FragmentId],
+    at: (Au, Au),
+    edge: (Au, Au),
+    slots: &[Option<FragmentId>],
+) {
+    let rtl = run.style.rtl;
+    for aside in &run.run.asides {
+        let of = |id: &&FragmentId| tree.get(**id).is_some_and(|f| f.node == Some(aside.node));
+        let Some(id) = slots.iter().flatten().find(of).copied() else {
+            continue;
+        };
+        let begins = |id: &&FragmentId| {
+            let text = tree.line_text(**id);
+            text.is_some_and(|t| t.start <= aside.offset)
+        };
+        let Some(line) = lines.iter().rev().find(begins).copied() else {
+            continue;
+        };
+        let (Some(frag), Some(text)) = (tree.get(line).copied(), tree.line_text(line)) else {
+            continue;
+        };
+        let before = |at: usize| at < aside.offset;
+        let atom = text.atomics.iter().filter(|a| before(a.0)).copied();
+        let atom = atom.max_by_key(|a| a.0);
+        let cell = text.cells.iter().filter(|c| before(c.at));
+        let cell = cell.max_by_key(|c| c.at).map(|c| c.at);
+        // A line that a break ended has nothing after it.
+        let ended = aside.offset > text.start
+            && run
+                .run
+                .text
+                .get(..aside.offset)
+                .is_some_and(|t| t.ends_with(crate::inline::is_forced_break));
+        let has_before = atom.is_some() || cell.is_some() || ended;
+        let margin = tables
+            .edges
+            .get(id.index())
+            .map_or(LogicalEdges::ZERO, |e| e.margin);
+        let below = has_before && (ended || !aside.on_line);
+        let y = at.1 + frag.block_offset + if below { frag.size.block } else { Au(0) };
+        let x = if !aside.on_line || ended {
+            None
+        } else if let Some((_, atom)) = atom.filter(|a| cell.is_none_or(|c| c < a.0)) {
+            let outer = tables.edges.get(atom.index()).map(|e| e.margin);
+            let outer = outer.unwrap_or(LogicalEdges::ZERO);
+            tree.get(atom).map(|f| match rtl {
+                true => f.inline_offset - outer.inline_start,
+                false => f.inline_offset + f.size.inline + outer.inline_end,
+            })
+        } else {
+            let edge = if rtl { frag.size.inline } else { Au(0) };
+            Some(crate::prose::caret_in(&text.cells, aside.offset).unwrap_or(edge))
+        };
+        let x = x.map_or(edge.0, |x| {
+            let x = at.0 + frag.inline_offset + x;
+            if rtl { x - edge.1 } else { x }
+        });
+        if let Some(f) = tree.get_mut(id) {
+            f.inline_offset = x + margin.inline_start;
+            f.block_offset = y + margin.block_start;
+        }
+        tables.rest(id, [Rest::from_right(edge.1, rtl), Rest::default()]);
+    }
+}
+
 /// The inline-blocks among a container's content slots, by element.
 fn atomic_lookup(
     tree: &FragmentTree,
@@ -3412,6 +3554,12 @@ fn atomic_baseline(
             // A control in it that is a block has its line in it, which it draws itself.
             FragmentKind::Block if f.baseline != Au(0) && tree.children(id).is_empty() => {
                 last = Some(here + f.baseline);
+            }
+            // One in it that cuts off what is in it stands for it with its lower margin
+            // (css-inline-3, section 3.4).
+            FragmentKind::Block if id != root && tables.cut.get(id.index()) == Some(&true) => {
+                let margin = tables.edges.get(id.index()).map(|e| e.margin.block_end);
+                last = Some(here + f.size.block + margin.unwrap_or(Au(0)));
             }
             FragmentKind::Block | FragmentKind::AnonymousBlock => {
                 for kid in tree.children(id).iter().rev() {
@@ -3852,6 +4000,12 @@ fn intrinsic_width(keyword: WidthKeyword, sizes: Intrinsic, available: Au) -> Au
     }
 }
 
+/// The width that a word for one gives a box whose content is `sizes` wide.
+pub(crate) fn width_by_word(style: &ComputedValues, sizes: Intrinsic, room: Au) -> Option<Au> {
+    let word = intrinsic_width_keyword(style)?;
+    Some(intrinsic_width(word, sizes, room))
+}
+
 /// An inline-axis inset (`left`, `right`), resolved, or `None` for `auto`.
 ///
 /// The `anchor()` forms return `None` too. They are css-anchor-position-1, they
@@ -4019,7 +4173,12 @@ pub(crate) fn partition_nodes(
             // §9.7 computes `float` to `none` on an absolutely positioned box, and
             // relying on stylo having done that would make the order here look
             // arbitrary when it is not.
-            if style.as_ref().is_some_and(|s| is_absolutely_positioned(s)) {
+            if let Some(s) = style.as_ref().filter(|s| is_absolutely_positioned(s)) {
+                builder.run.asides.push(crate::inline::Aside {
+                    node: id,
+                    offset: builder.run.text.len(),
+                    on_line: was_inline(s),
+                });
                 out.push(Content::Absolute(id));
                 continue;
             }
@@ -4120,6 +4279,12 @@ pub(crate) fn is_inline_block(style: &ComputedValues) -> bool {
                 | DisplayInside::Grid
                 | DisplayInside::Table
         )
+}
+
+/// Whether a box that is out of the flow, which makes a block of it, would be on a line.
+fn was_inline(style: &ComputedValues) -> bool {
+    let display = style.get_box().original_display;
+    display.outside() == style::values::specified::box_::DisplayOutside::Inline
 }
 
 /// The run being accumulated by [`partition_content`].
@@ -4708,6 +4873,10 @@ impl IntrinsicWalk<'_, '_> {
                 edges.border.inline_sum() + edges.padding.inline_sum(),
                 edges.border.block_sum() + edges.padding.block_sum(),
             );
+            // A picture is as wide as its shape makes it from a height that is known.
+            let height = crate::replaced::has_picture(node)
+                .then(|| crate::shape::definite_height(dom, arena, node))
+                .flatten();
             let wide = |unsized_container: bool| {
                 let mut bounds = inline_bounds(&style, Au(0), around.0);
                 if unsized_container && max_width_is_relative(&style) {
@@ -4721,6 +4890,7 @@ impl IntrinsicWalk<'_, '_> {
                     unsized_container,
                     containing_block: None,
                     given: None,
+                    height,
                     surround: around,
                     margin: Au(0),
                     width_bounds: (bounds.min, bounds.max),

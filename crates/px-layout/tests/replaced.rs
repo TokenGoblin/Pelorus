@@ -589,3 +589,108 @@ fn a_height_and_a_shape_make_a_width() {
         assert_eq!(l.size(&format!("b{i}")), *want, "`{own}` in `{around}`");
     }
 }
+
+/// A height that is known makes the width of a picture by its shape, also where the box
+/// around it is as wide as what is in it. A logo of 400 by 100 is 160 wide at 40.
+#[test]
+fn a_height_that_is_known_says_how_wide_a_picture_is_to_what_is_around_it() {
+    let logo = [("i", 400, 100)];
+    let in_a_line = "<div id=o><img id=i></div>";
+    for css in [
+        "#o { display: inline-block; height: 40px } #i { height: 100% }",
+        "#o { float: left; height: 80px } #i { height: 50% }",
+        "#o { float: left; display: flex; height: 40px }",
+        "#o { float: left; display: flex; height: 40px } #i { max-height: 100% }",
+    ] {
+        let l = lay(in_a_line, css, &logo);
+        assert_eq!(l.size("i"), (160, 40), "{css}");
+        assert_eq!(l.size("o").0, 160, "{css}");
+    }
+    // Through boxes that are stretched to it.
+    let l = lay(
+        "<div id=h><div id=o><img id=i></div><div id=n>x</div></div>",
+        "#h { display: flex; height: 40px } #i { height: 100%; display: block }",
+        &logo,
+    );
+    assert_eq!((l.size("i"), l.size("o")), ((160, 40), (160, 40)));
+    // Not where nothing says how high it is.
+    let l = lay(in_a_line, "#o { float: left } #i { height: 100% }", &logo);
+    assert_eq!(l.size("i"), (400, 100));
+}
+
+/// The least width of a picture in a row is by its height, whatever its `width` says, and in
+/// a column its least height is by its width (css-flexbox-1, section 4.5).
+#[test]
+fn a_picture_in_a_flex_container_gives_way_down_to_its_shape() {
+    let html = "<div id=o><img id=i></div>";
+    let square = [("i", 16, 16)];
+    let css = "#o { display: flex; width: 0 } #i { width: 100px; height: 30px }";
+    assert_eq!(lay(html, css, &square).size("i"), (30, 30));
+    let css = "#o { display: flex; flex-direction: column; height: 0 } \
+               #i { width: 30px; height: 100px }";
+    assert_eq!(lay(html, css, &square).size("i"), (30, 30));
+}
+
+/// CSS 2.1, 10.3.7 and 10.6.4: a box that is out of the flow and has no `top` or `left` is
+/// where it would be in the flow. After text that is under the line for a block, as a menu
+/// under its word, and on the line for what is on lines. Letters are 5 wide, lines 20 high.
+#[test]
+fn what_is_out_of_the_flow_is_where_it_would_be_in_the_text() {
+    let at = |body: &str, css: &str| {
+        let css = format!(
+            "#o {{ width: 100px; font: 5px/20px Ahem }} \
+                           #m {{ position: absolute; width: 30px }} {css}"
+        );
+        let (x, y, ..) = lay(body, &css, &[]).frag("m");
+        (x.0 / 60, y.0 / 60)
+    };
+    let after = "<div id=o>word<div id=m>menu</div></div>";
+    let before = "<div id=o><div id=m>menu</div>word</div>";
+    let on_line = "<div id=o>word<span id=m>menu</span> more</div>";
+    assert_eq!(at(after, ""), (0, 20));
+    assert_eq!(at(before, ""), (0, 0));
+    assert_eq!(at(on_line, ""), (20, 0));
+    // The second line, among blocks, after a break and after a box on the line.
+    assert_eq!(
+        at("<div id=o>one<br>two<span id=m>x</span></div>", ""),
+        (15, 20)
+    );
+    assert_eq!(
+        at("<div id=o><div>a</div>one<div id=m>x</div></div>", ""),
+        (0, 30)
+    );
+    assert_eq!(at("<div id=o>one<br><div id=m>x</div></div>", ""), (0, 20));
+    assert_eq!(
+        at(
+            "<div id=o><b>x</b><span id=m>x</span></div>",
+            "b { display: inline-block; width: 40px }"
+        ),
+        (40, 0)
+    );
+    // Centered, and read from the right.
+    assert_eq!(
+        at(on_line, "#o { text-align: center }").0,
+        (100 - 45) / 2 + 20
+    );
+    assert_eq!(
+        at(
+            "<div id=o><span id=m>x</span></div>",
+            "#o { text-align: center }"
+        ),
+        (50, 0)
+    );
+    assert_eq!(at(after, "#o { direction: rtl }"), (70, 20));
+    assert_eq!(
+        at("<div id=o><div id=m>x</div></div>", "#o { direction: rtl }"),
+        (70, 0)
+    );
+    assert_eq!(
+        at(
+            "<div id=o>אבג<span id=m>x</span></div>",
+            "#o { direction: rtl }"
+        ),
+        (100 - 15 - 30, 0)
+    );
+    // Its margin counts from there.
+    assert_eq!(at(after, "#m { margin: 5px 0 0 7px }"), (7, 25));
+}

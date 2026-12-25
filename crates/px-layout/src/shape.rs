@@ -9,11 +9,16 @@
 //! 16.16 fixed point, like the flex factors, so that nothing depends on how floats round.
 
 use app_units::Au;
+use px_dom::{Arena, NodeId};
 use style::properties::ComputedValues;
 use style::values::computed::Size;
 
-use crate::block::{Bounds, Edges, block_bounds, is_border_box, resolve_block_size};
+use crate::block::{
+    Bounds, Edges, block_bounds, computed_style, is_border_box, resolve_block_size, resolve_edges,
+};
 use crate::geom::au;
+
+type Style = style::servo_arc::Arc<ComputedValues>;
 
 /// Width and height of the shape, if the style states one.
 fn ratio(style: &ComputedValues) -> Option<(i64, i64)> {
@@ -50,6 +55,60 @@ fn inner(edges: &Edges) -> (Au, Au) {
         edges.border.inline_sum() + edges.padding.inline_sum(),
         edges.border.block_sum() + edges.padding.block_sum(),
     )
+}
+
+/// How tall the content box of `node` is as far as its style and those of the boxes around it
+/// say, before anything is laid out: a stated height, a share of one, or that of the line of
+/// a flex container that it is stretched to. What it says does not depend on who asks.
+pub(crate) fn definite_height(
+    dom: px_css::view::Dom<'_>,
+    arena: &Arena,
+    node: NodeId,
+) -> Option<Au> {
+    /// More boxes in one another than have a height by each other's.
+    const DEEP: usize = 32;
+    let mut asked = Vec::new();
+    let mut at = node;
+    let mut style = computed_style(dom, at)?;
+    let mut height = loop {
+        let edges = resolve_edges(&style, Au(0));
+        let around = inner(&edges).1;
+        if let Some(own) = resolve_block_size(&style, None, around) {
+            break block_bounds(&style, None, around).clamp(own);
+        }
+        let above = around_it(dom, arena, at)?;
+        let stretched = matches!(style.clone_height(), Size::Auto);
+        if asked.len() == DEEP || stretched && !crate::flex::stretches(&above.1, &style) {
+            return None;
+        }
+        asked.push((style, edges, stretched));
+        (at, style) = above;
+    };
+    while let Some((style, edges, stretched)) = asked.pop() {
+        let around = inner(&edges).1;
+        let own = if stretched {
+            (height - around - edges.margin.block_sum()).max(Au(0))
+        } else {
+            resolve_block_size(&style, Some(height), around)?
+        };
+        height = block_bounds(&style, Some(height), around).clamp(own);
+    }
+    Some(height)
+}
+
+/// The box that `node` is in, with its style. None for what is out of the flow.
+fn around_it(dom: px_css::view::Dom<'_>, arena: &Arena, node: NodeId) -> Option<(NodeId, Style)> {
+    if crate::block::is_absolutely_positioned(&*computed_style(dom, node)?) {
+        return None;
+    }
+    let mut at = arena.get(node)?.parent()?;
+    loop {
+        let style = computed_style(dom, at)?;
+        if !style.clone_display().is_contents() {
+            return Some((at, style));
+        }
+        at = arena.get(at)?.parent()?;
+    }
 }
 
 /// How tall the content box is whose `height` is `auto` and that is `width` wide.
