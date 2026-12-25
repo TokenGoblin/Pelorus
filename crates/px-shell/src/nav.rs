@@ -170,6 +170,13 @@ impl Target {
     }
 }
 
+/// Whether what goes to and fro with an address can be read on the way: it is an `http` one,
+/// and not of this computer.
+pub(crate) fn is_plain(url: &str) -> bool {
+    use px_websec::csp::url::{CspUrl, is_potentially_trustworthy};
+    CspUrl::parse(url).is_some_and(|u| !is_potentially_trustworthy(&u))
+}
+
 /// What follows `scheme` in `s`, whatever the case of the scheme.
 fn strip_scheme<'a>(s: &'a str, scheme: &str) -> Option<&'a str> {
     let head = s.get(..scheme.len())?;
@@ -282,7 +289,17 @@ impl Location {
                 } else {
                     tail
                 };
-                UrlDisplay::from_parts(&format!("{scheme}://"), "", host, &format!("{tail}{mark}"))
+                let shown = UrlDisplay::from_parts(
+                    &format!("{scheme}://"),
+                    "",
+                    host,
+                    &format!("{tail}{mark}"),
+                );
+                if is_plain(u) {
+                    shown.noted(px_brand::ui::NOT_ENCRYPTED)
+                } else {
+                    shown
+                }
             }
             Location::File(p) => {
                 // As a URL, so what is shown can be typed back: only the
@@ -394,6 +411,28 @@ mod tests {
     }
     fn web(u: &str) -> Result<Target, String> {
         Ok(Target::web(u))
+    }
+
+    /// Whether anybody on the way can read it is said, and is no part of the address.
+    #[test]
+    fn an_address_says_when_it_is_not_encrypted() {
+        for (url, plain) in [
+            ("http://shop.example/a", true),
+            ("http://192.0.2.7/a", true),
+            ("https://shop.example/a", false),
+            ("http://localhost:8080/a", false),
+            ("http://127.0.0.1/a", false),
+            ("http://localhost.shop.example/a", true),
+        ] {
+            let shown = Target::web(url).display();
+            let note = if plain {
+                px_brand::ui::NOT_ENCRYPTED
+            } else {
+                ""
+            };
+            assert_eq!((shown.note.as_str(), shown.edit_text.as_str()), (note, url));
+        }
+        assert_eq!(Target::from(Location::welcome()).display().note, "");
     }
 
     #[test]

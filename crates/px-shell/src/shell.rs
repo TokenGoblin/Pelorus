@@ -30,6 +30,7 @@ mod leaving;
 mod locks;
 mod pages;
 mod picking;
+mod plain;
 #[cfg(feature = "mcp")]
 pub mod programs;
 #[cfg(not(feature = "mcp"))]
@@ -281,6 +282,7 @@ pub struct Shell {
     next_saying: u64,
     /// The reader is about to leave a page that may mind.
     leaving: Option<Leaving>,
+    unsent: Option<plain::Unsent>,
     /// The processes that hold the pages, and what is known of each page.
     pages: Box<dyn Pages>,
     docs: BTreeMap<DocId, Doc>,
@@ -356,6 +358,7 @@ impl Shell {
             saying: None,
             next_saying: 0,
             leaving: None,
+            unsent: None,
             pages,
             docs: BTreeMap::new(),
             patience: PATIENCE,

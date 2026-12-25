@@ -1063,7 +1063,7 @@ impl Shell {
             replace: alone,
             ..Trip::from_page(at, page)
         };
-        self.send(into, trip);
+        self.send_form(page, into, trip);
     }
 
     // -- the window ---------------------------------------------------------------
