@@ -187,14 +187,13 @@ pub fn fill(
             let hi = maxx.min(w - 1);
             alpha.clear();
             let mut acc = 0i32;
-            for x in 0..=hi {
-                acc += diff.get(x).copied().unwrap_or(0);
-                if x >= minx {
-                    let c = cov.get(x).copied().unwrap_or(0) + acc;
-                    let a = ((c.clamp(0, 4096) * 255) + 2048) >> 12;
-                    alpha.push(a as u8);
-                }
-            }
+            // Nothing is before the first that was touched.
+            let covered = cov.get(minx..=hi).unwrap_or_default();
+            let changes = diff.get(minx..=hi).unwrap_or_default();
+            alpha.extend(covered.iter().zip(changes).map(|(c, d)| {
+                acc += d;
+                (((c + acc).clamp(0, 4096) * 255 + 2048) >> 12) as u8
+            }));
             *work += alpha.len() as u64;
             if let Some(s) = alpha.get(..) {
                 row(y as usize, minx, s);

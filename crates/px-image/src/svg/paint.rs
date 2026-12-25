@@ -78,6 +78,10 @@ impl Layer {
             return;
         };
         for (d, cv) in row.as_chunks_mut::<4>().0.iter_mut().zip(cov) {
+            if *cv == 255 && a1 == 255 {
+                *d = c;
+                continue;
+            }
             let a = div255(a1 * u32::from(*cv));
             if a == 0 {
                 continue;
@@ -191,16 +195,17 @@ impl Layer {
 
     /// Straight-alpha RGBA8 bytes.
     pub fn unpremultiplied(&self) -> Vec<u8> {
-        let mut out = Vec::with_capacity(self.px.len());
-        for s in self.px.as_chunks::<4>().0 {
-            let a = u32::from(s[3]);
-            for c in s.iter().take(3) {
-                let v = ((u32::from(*c) * 255) + (a / 2))
-                    .checked_div(a)
-                    .unwrap_or(0);
-                out.push(v.min(255) as u8);
+        let mut out = self.px.clone();
+        for [r, g, b, a] in out.as_chunks_mut::<4>().0 {
+            // Nearly all of a drawing is there or is not.
+            if *a == 255 {
+                continue;
             }
-            out.push(s[3]);
+            let of = u32::from(*a);
+            for c in [r, g, b] {
+                let v = ((u32::from(*c) * 255) + (of / 2)).checked_div(of);
+                *c = v.unwrap_or(0).min(255) as u8;
+            }
         }
         out
     }
