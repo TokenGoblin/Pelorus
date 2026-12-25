@@ -612,6 +612,9 @@ impl Page {
         let own = url::Url::parse(own).ok()?;
         let base = {
             let arena = self.arena.borrow();
+            if !arena.may_have_base() {
+                return Some(own);
+            }
             arena
                 .descendants(arena.document())
                 .filter_map(|id| arena.get(id))
