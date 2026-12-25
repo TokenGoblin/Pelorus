@@ -405,6 +405,85 @@ fn layout_inline_a_span_that_does_not_wrap_stays_in_one_line() {
     assert_eq!(lines(&format!("aaaaa bb{button}cc")).len(), 2);
 }
 
+/// `<wbr>` is a place where a line may end, and takes no room and says nothing.
+#[test]
+fn layout_inline_a_wbr_is_where_a_word_may_be_parted() {
+    let css = "div { width: 80px } .n { white-space: nowrap } .n .w { white-space: normal }";
+    let lines = |html: &str| texts(&lay(&format!("<div>{html}</div>"), css));
+    assert_eq!(lines("aaaaaa<wbr>bbbb<wbr>cccc"), ["aaaaaa", "bbbbcccc"]);
+    assert_eq!(lines("aaaa<wbr>bbbb"), ["aaaabbbb"]);
+    assert_eq!(
+        lines("<wbr>aaaaaa<b>bb<wbr></b>cc<wbr>"),
+        ["aaaaaabb", "cc"]
+    );
+    // It goes by its own style.
+    assert_eq!(
+        lines("<span class=n>aaaaaa<wbr>bbbb</span>"),
+        ["aaaaaabbbb"]
+    );
+    assert_eq!(
+        lines("<span class=n>aaaaaa<wbr class=w>bbbb cc</span>"),
+        ["aaaaaa", "bbbb cc"]
+    );
+    // As narrow as it can be.
+    let l = lay(
+        "<div style='width: min-content' id=m>aaaa<wbr>bbbbbb</div>",
+        "",
+    );
+    let m = l.of_kind(|k| k == FragmentKind::Block);
+    assert!(m.into_iter().any(|b| l.rect(b).2 == 60));
+}
+
+/// `position: relative` moves the text of an element, what is painted behind it and what is
+/// in it, and leaves the line as it is (section 9.4.3).
+#[test]
+fn layout_inline_a_relative_span_is_drawn_beside_its_place() {
+    let html = |css: &str| {
+        format!(
+            "<div>aa<span style='{css}; background: red'>bb<b>c<i style='display: inline-block; \
+             width: 10px; height: 5px'></i></b></span>dd</div>"
+        )
+    };
+    let still = lay(&html(""), "");
+    let moved = lay(&html("position: relative; top: -3px; left: 4px"), "");
+    assert_eq!(still.line_rects(), moved.line_rects());
+    let runs = |l: &Laid| -> Vec<(Au, Au)> {
+        let runs = l.tree.text_runs(l.lines()[0]);
+        runs.iter().map(|r| (r.inline_offset, r.baseline)).collect()
+    };
+    let (a, b) = (runs(&still), runs(&moved));
+    assert_eq!((a.len(), b.len()), (4, 4));
+    for (at, (a, b)) in a.iter().zip(&b).enumerate() {
+        let by = if at == 1 || at == 2 {
+            (px(4), Au(0) - px(3))
+        } else {
+            (Au(0), Au(0))
+        };
+        assert_eq!((a.0 + by.0, a.1 + by.1), *b, "{at}");
+    }
+    let boxes = |l: &Laid| -> Vec<(i32, i32, i32, i32)> {
+        l.of_kind(|k| matches!(k, FragmentKind::Inline { .. } | FragmentKind::Block))
+            .into_iter()
+            .map(|f| l.rect(f))
+            .filter(|r| r.2 == 40 || r.2 == 10)
+            .collect()
+    };
+    let (a, b) = (boxes(&still), boxes(&moved));
+    assert_eq!((a.len(), b.len()), (2, 2));
+    for (a, b) in a.iter().zip(&b) {
+        assert_eq!((a.0 + 4, a.1 - 3, a.2, a.3), *b);
+    }
+}
+
+/// Small letters are small capitals, also in a text that is all of one element.
+#[test]
+fn layout_inline_small_caps_need_no_element_of_their_own() {
+    let l = lay("<div style='font-variant: small-caps'>Aabb</div>", "");
+    let runs = l.tree.text_runs(l.lines()[0]);
+    assert_eq!(runs.len(), 2);
+    assert_eq!((runs[0].font_size, runs[1].font_size), (px(10), px(8)));
+}
+
 /// What says how to read a text stands above the middle of it and takes no room in the line.
 /// Where it is the wider the text has room on both sides. The two stay together.
 #[test]

@@ -930,6 +930,9 @@ pub struct StyleRange {
     pub raise: Au,
     /// The `text-decoration` lines drawn over this text.
     pub deco: Deco,
+    /// How far to the right and down it is drawn from its place in the line, which stays as it
+    /// is (`position: relative`).
+    pub moved: (Au, Au),
 }
 
 /// The start or end edge of an inline box: its margin, border and padding on
@@ -953,6 +956,8 @@ pub struct Edge {
     pub owner: usize,
     /// How the text in it breaks.
     pub breaking: Options,
+    /// It is a place where a line may end (`<wbr>`).
+    pub gives: bool,
 }
 
 /// An atomic inline (an `inline-block`): one object character in the text whose
@@ -1448,6 +1453,7 @@ impl<'a> Prepared<'a> {
                 node: None,
                 raise: Au(0),
                 deco: Deco::default(),
+                moved: (Au(0), Au(0)),
             }]
         } else {
             ranges.to_vec()

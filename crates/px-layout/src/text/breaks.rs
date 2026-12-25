@@ -10,6 +10,32 @@ use super::{Asked, OBJECT};
 
 /// The places where a line may end, in order.
 pub(super) fn of(asked: &Asked<'_>) -> Vec<Opportunity> {
+    let mut all = of_text(asked);
+    let had = all.len();
+    let places = asked.edges.iter().filter(|e| e.open && e.gives);
+    for e in places.filter(|e| wraps(e.breaking.white_space)) {
+        if e.offset > 0 && e.offset < asked.text.len() {
+            all.push(Opportunity {
+                offset: e.offset,
+                kind: Kind::Soft,
+                hyphen: false,
+            });
+        }
+    }
+    if all.len() > had {
+        // The strongest of each place goes first, and stays.
+        all.sort_by_key(|o| (o.offset, std::cmp::Reverse(o.kind)));
+        all.dedup_by_key(|o| o.offset);
+    }
+    all
+}
+
+fn wraps(space: WhiteSpace) -> bool {
+    !matches!(space, WhiteSpace::Nowrap | WhiteSpace::Pre)
+}
+
+/// Those that the text itself has.
+fn of_text(asked: &Asked<'_>) -> Vec<Opportunity> {
     let own = asked.style.breaking;
     if asked.ranges.iter().all(|r| r.style.breaking == own) {
         return in_one(asked, &own);
@@ -48,8 +74,7 @@ pub(super) fn of(asked: &Asked<'_>) -> Vec<Opportunity> {
 fn in_one(asked: &Asked<'_>, style: &Options) -> Vec<Opportunity> {
     let text = asked.text;
     let mut all = linebreak::opportunities(text, style);
-    if asked.atomics.is_empty() || matches!(style.white_space, WhiteSpace::Nowrap | WhiteSpace::Pre)
-    {
+    if asked.atomics.is_empty() || !wraps(style.white_space) {
         return all;
     }
     // CSS Inline 3: an atomic inline is a wrap opportunity on both sides, whatever UAX #14

@@ -3671,7 +3671,11 @@ fn place_run(
         .collect();
     let content = (!run.run.boxes.is_empty()
         || !infos.is_empty()
-        || run.run.ranges.iter().any(|r| !r.deco.is_none()))
+        || run
+            .run
+            .ranges
+            .iter()
+            .any(|r| !r.deco.is_none() || r.style != run.style))
     .then_some(crate::inline::RunContent {
         run: &run.run,
         atomics: &infos,
@@ -4230,27 +4234,32 @@ fn inline_relative_shift(
         if !is_in_the_text(&style) {
             break;
         }
-        if is_relatively_positioned(&style) {
-            inline += match (
-                inline_inset(&style.clone_left(), containing),
-                inline_inset(&style.clone_right(), containing),
-            ) {
-                (Some(left), _) => left,
-                (None, Some(right)) => Au(0) - right,
-                (None, None) => Au(0),
-            };
-            block += match (
-                block_inset(&style.clone_top()),
-                block_inset(&style.clone_bottom()),
-            ) {
-                (Some(top), _) => top,
-                (None, Some(bottom)) => Au(0) - bottom,
-                (None, None) => Au(0),
-            };
-        }
+        let own = relative_shift(&style, containing);
+        inline += own.0;
+        block += own.1;
         at = arena.get(id).and_then(|n| n.parent());
     }
     (inline, block)
+}
+
+/// How far an inline element asks to be drawn from its place (§9.4.3).
+fn relative_shift(style: &ComputedValues, containing: Au) -> (Au, Au) {
+    if !is_relatively_positioned(style) {
+        return (Au(0), Au(0));
+    }
+    let of = |start: Option<Au>, end: Option<Au>| match (start, end) {
+        (Some(start), _) => start,
+        (None, Some(end)) => Au(0) - end,
+        (None, None) => Au(0),
+    };
+    let across = |inset| inline_inset(inset, containing);
+    (
+        of(across(&style.clone_left()), across(&style.clone_right())),
+        of(
+            block_inset(&style.clone_top()),
+            block_inset(&style.clone_bottom()),
+        ),
+    )
 }
 
 /// Whether this box is `position: relative`, and so shifted after layout (§9.4.3).
@@ -4570,7 +4579,7 @@ pub(crate) fn partition_nodes(
                 out.push(Content::InlineBlock(id));
                 continue;
             }
-            let opened = builder.open_element(id, style.as_deref());
+            let opened = builder.open_element(id, style.as_deref(), is_html(arena, id, "wbr"));
             if opened {
                 stack.push(Visit::Close);
             }
@@ -4818,7 +4827,12 @@ impl RunBuilder {
 
     /// Open the inline box of `element`. False when it has no style (and so no
     /// box).
-    fn open_element(&mut self, element: NodeId, style: Option<&ComputedValues>) -> bool {
+    fn open_element(
+        &mut self,
+        element: NodeId,
+        style: Option<&ComputedValues>,
+        gives: bool,
+    ) -> bool {
         let Some(style) = style else {
             return false;
         };
@@ -4863,7 +4877,16 @@ impl RunBuilder {
             }
         };
         let raise = base + own;
+        let (across, down) = if contents {
+            (Au(0), Au(0))
+        } else {
+            relative_shift(style, Au(0))
+        };
+        let (left, top) = self.run.moved;
+        let moved = (left + across, top + down);
         let index = self.run.open(crate::inline::InlineBox {
+            moved,
+            gives,
             node: element,
             text,
             raise,
@@ -4876,6 +4899,7 @@ impl RunBuilder {
             end: 0,
         });
         self.open.push(index);
+        self.run.moved = moved;
         let (begin, end) = crate::inline::turning(style);
         self.run.turn(begin, text, raise, deco);
         self.turns.push(end);
@@ -4890,6 +4914,8 @@ impl RunBuilder {
         if let Some(i) = self.open.pop() {
             self.run.close(i);
         }
+        let around = self.open.last().and_then(|i| self.run.boxes.get(*i));
+        self.run.moved = around.map(|b| b.moved).unwrap_or_default();
     }
 
     /// End the run being accumulated, dropping it if it collapses to nothing.
@@ -4935,6 +4961,7 @@ impl RunBuilder {
         for mut t in templates {
             t.no_start = true;
             t.no_end = false;
+            self.run.moved = t.moved;
             let index = self.run.open(t);
             self.open.push(index);
         }
