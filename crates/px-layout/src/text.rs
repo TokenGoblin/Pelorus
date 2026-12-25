@@ -951,6 +951,8 @@ pub struct Edge {
     pub outer: Au,
     /// Which inline box this belongs to, for the caller.
     pub owner: usize,
+    /// How the text in it breaks.
+    pub breaking: Options,
 }
 
 /// An atomic inline (an `inline-block`): one object character in the text whose
@@ -1023,6 +1025,7 @@ struct Measured {
     hyphen: Option<(u32, Au)>,
 }
 
+mod breaks;
 mod memo;
 
 pub(crate) use memo::{begin_pass, end_pass};
@@ -1386,30 +1389,7 @@ impl Asked<'_> {
             ))
         });
 
-        let mut opps = linebreak::opportunities(text, &style.breaking);
-        if !atomics.is_empty()
-            && !matches!(
-                style.breaking.white_space,
-                WhiteSpace::Nowrap | WhiteSpace::Pre
-            )
-        {
-            // CSS Inline 3: an atomic inline is a wrap opportunity on both
-            // sides, whatever UAX #14 says of U+FFFC.
-            for a in atomics {
-                for offset in [a.offset, a.offset + OBJECT.len_utf8()] {
-                    if offset > 0 && offset < text.len() {
-                        opps.push(Opportunity {
-                            offset,
-                            kind: Kind::Soft,
-                            hyphen: false,
-                        });
-                    }
-                }
-            }
-            // Stable, so an existing (possibly stronger) entry wins the dedup.
-            opps.sort_by_key(|o| o.offset);
-            opps.dedup_by_key(|o| o.offset);
-        }
+        let opps = breaks::of(self);
 
         Measured {
             runs,

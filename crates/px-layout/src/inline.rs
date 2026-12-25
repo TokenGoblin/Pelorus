@@ -139,6 +139,9 @@ pub(crate) struct AtomicSpec {
     pub parent: TextStyle,
     /// How far that element's baseline is raised above the line's.
     pub parent_raise: Au,
+    /// It stands above the text before it, which is this wide, and takes no room in the line
+    /// (`<rt>`).
+    pub over: Option<Au>,
 }
 
 /// A run of inline content: the text and the structure it came from.
@@ -237,6 +240,7 @@ impl InlineRunData {
             Some(last)
                 if last.node == node
                     && last.style.size == style.size
+                    && last.style.breaking == style.breaking
                     && last.end == start
                     && last.raise == raise
                     && last.deco == deco =>
@@ -390,6 +394,7 @@ impl InlineRunData {
             offset,
             parent: style,
             parent_raise: raise,
+            over: None,
         });
     }
 
@@ -549,6 +554,7 @@ pub(crate) fn run_edges(run: &InlineRunData) -> Vec<Edge> {
                 width: if absent { Au(0) } else { width },
                 outer: if absent { Au(0) } else { pick(e.margin) },
                 owner: ev.owner,
+                breaking: b.text.breaking,
             })
         })
         .collect()
@@ -1211,7 +1217,11 @@ pub(crate) fn run_intrinsic(
         .iter()
         .map(|a| Atomic {
             offset: a.offset,
-            width: width_of(a.node),
+            width: if a.over.is_some() {
+                Au(0)
+            } else {
+                width_of(a.node)
+            },
         })
         .collect();
     Prepared::paragraph(&run.text, style, &ranges, &edges, &atomics).intrinsic()

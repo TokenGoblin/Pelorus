@@ -332,6 +332,138 @@ fn layout_inline_a_wrapping_break_can_fall_at_a_span_boundary() {
     );
 }
 
+/// The text of each line, without the spaces at its ends.
+fn texts(l: &Laid) -> Vec<String> {
+    let text = px_layout::prose::PageText::read(&l.arena, &l.tree);
+    let of = |id| {
+        let parts = text.on_line(id).map(|p| &text.text()[p.range.clone()]);
+        parts.collect::<String>().trim().to_string()
+    };
+    l.lines().into_iter().map(of).collect()
+}
+
+/// Whether text wraps is said by each element for the text in it. A space belongs to the
+/// element that it is in, and a place between two letters to the one that both are in.
+#[test]
+fn layout_inline_a_span_that_does_not_wrap_stays_in_one_line() {
+    let css = "div { width: 80px } .n { white-space: nowrap } .w { white-space: normal } \
+               .p { white-space: pre } .a { word-break: break-all } \
+               .o { overflow-wrap: anywhere }";
+    let lines = |html: &str| texts(&lay(&format!("<div>{html}</div>"), css));
+    assert_eq!(
+        lines("aa <span class=n>bb cc dd</span> ee"),
+        ["aa", "bb cc dd", "ee"]
+    );
+    // As wide as it is, and beyond.
+    assert_eq!(
+        lines("aa <span class=n>bb cc dd ee</span> f"),
+        ["aa", "bb cc dd ee", "f"]
+    );
+    assert_eq!(
+        lines("aa <span class=n><b>bb</b> <i>cc</i></span> <b class=n>dd</b> ee"),
+        ["aa bb cc", "dd ee"]
+    );
+    // Letters that a line may end between: in it not, and between two of them it may.
+    assert_eq!(
+        lines("aa <span class=n>\u{6f22}\u{5b57}\u{6f22}\u{5b57}\u{6f22}\u{5b57}</span>").len(),
+        2
+    );
+    let two = "aa <span class=n>\u{6f22}\u{5b57}\u{6f22}</span><span class=n>\u{5b57}\u{6f22}\u{5b57}</span>";
+    assert_eq!(
+        lines(two),
+        ["aa \u{6f22}\u{5b57}\u{6f22}", "\u{5b57}\u{6f22}\u{5b57}"]
+    );
+    let within = format!(
+        "aa <span class=n><i>{0}</i><b>{0}</b></span>",
+        "\u{6f22}\u{5b57}\u{6f22}"
+    );
+    assert_eq!(lines(&within).len(), 2);
+    // The other way round.
+    assert_eq!(
+        lines("<div class=n>aa bb <span class=w>cc dd ee</span> ff gg</div>"),
+        ["aa bb cc", "dd", "ee ff gg"]
+    );
+    // What is kept as it is written has its own lines too.
+    assert_eq!(
+        lines("aa <span class=p>bb  cc\ndd ee</span> f"),
+        ["aa", "bb  cc", "dd ee f"]
+    );
+    assert_eq!(
+        lines("aa <span class=a>bbbbbbbb</span>"),
+        ["aa bbbbb", "bbb"]
+    );
+    assert_eq!(
+        lines("aa <span class=o>bbbbbbbbbb</span> c"),
+        ["aa", "bbbbbbbb", "bb c"]
+    );
+    // A box in it stays with the words beside it.
+    let button = "<span style='display:inline-block;width:20px'></span>";
+    assert_eq!(
+        lines(&format!("aaaa <span class=n>bb{button}cc</span>")).len(),
+        2
+    );
+    assert_eq!(lines(&format!("aaaaa bb{button}cc")).len(), 2);
+}
+
+/// What says how to read a text stands above the middle of it and takes no room in the line.
+/// Where it is the wider the text has room on both sides. The two stay together.
+#[test]
+fn layout_inline_a_reading_stands_above_its_text() {
+    let css = "rt { display: inline-block; font-size: 5px; line-height: normal; \
+               white-space: nowrap }";
+    let at = |l: &Laid, id: &str| {
+        let is = |k: &FragmentId| l.tree.get(*k).is_some_and(|f| f.node == Some(l.node(id)));
+        let boxes = l.of_kind(|k| k == FragmentKind::Block).into_iter();
+        l.rect(boxes.rev().find(is).expect("a box"))
+    };
+    let l = lay(
+        "<div>aa<ruby>bbbb<rt id=a>cc</rt></ruby>dd<ruby>e<rt id=b>ffffff</rt></ruby>g</div>",
+        css,
+    );
+    // 40px of text from 20 on, and 10px in the middle of it; 5px high, on the letters of 10px
+    // that begin where the line of the text does.
+    assert_eq!(at(&l, "a"), (35, 0, 10, 5));
+    // 30px from 80 on, over one letter.
+    assert_eq!(at(&l, "b"), (80, 0, 30, 5));
+    let line = l.rect(l.lines()[0]);
+    assert_eq!(
+        (line.0, line.2, line.3),
+        (0, 120, 15),
+        "and the g is after it"
+    );
+    // Two texts in one, and a line that ends between them and not in one.
+    let l = lay(
+        "<div style='width: 50px'>aa <ruby>\u{6f22}\u{5b57}<rt id=a>c</rt>\u{6f22}\u{5b57}\
+         <rt id=b>d</rt></ruby></div>",
+        css,
+    );
+    assert_eq!(l.lines().len(), 4, "two, and one in each reading");
+    let (a, b) = (at(&l, "a"), at(&l, "b"));
+    assert!(a.1 < b.1, "{a:?} {b:?}");
+    // In the middle at 40 and at 10, less the half pixel that is cut off here.
+    assert_eq!((a.0, b.0), (37, 7));
+
+    // One in another, and so on, is text above text; nobody goes down there on their way.
+    let deep = "<ruby>a<rt><b>".repeat(3000);
+    let l = lay(&format!("<div>{deep}</div>"), "");
+    assert!(!l.lines().is_empty());
+}
+
+/// The narrowest that a box can be goes by it as well.
+#[test]
+fn layout_inline_a_span_that_does_not_wrap_is_as_wide_as_its_words() {
+    let l = lay(
+        "<div style='width: min-content' id=a>aa <span style='white-space: nowrap'>bb cc</span></div>",
+        "",
+    );
+    let f = l.tree.in_layout_order().into_iter().map(|(_, id)| id);
+    let wide: Vec<i32> = f
+        .filter(|id| l.tree.get(*id).is_some_and(|f| f.node == Some(l.node("a"))))
+        .map(|id| l.rect(id).2)
+        .collect();
+    assert_eq!(wide, [50]);
+}
+
 #[test]
 fn layout_inline_inline_block_shrinks_to_fit_and_sits_on_the_baseline() {
     // The inline-block holds "bb", a break and "cc": its width is the widest
