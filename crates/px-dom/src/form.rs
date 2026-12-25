@@ -62,6 +62,12 @@ impl TextKind {
         self.is_when() && self != Self::Time
     }
 
+    /// Whether something to pick from hangs open from it: a calendar, or colours.
+    #[must_use]
+    pub fn has_panel(self) -> bool {
+        self.has_calendar() || self == Self::Color
+    }
+
     /// Whether a `pattern` is looked at.
     fn takes_pattern(self) -> bool {
         matches!(
@@ -560,6 +566,7 @@ struct FormFacts {
     method: String,
     enctype: String,
     target: String,
+    quiet: bool,
     no_validate: bool,
 }
 
@@ -588,6 +595,8 @@ pub struct Submission {
     pub send: Send,
     /// The `target`, as written.
     pub target: String,
+    /// Nobody is to hear where it comes from (`rel=noreferrer`).
+    pub quiet: bool,
 }
 
 /// How a control stands, for the selectors that ask (`:checked`, `:disabled`, …).
@@ -1049,6 +1058,9 @@ impl Forms {
                             method: a("method"),
                             enctype: a("enctype"),
                             target: a("target"),
+                            quiet: a("rel")
+                                .split_ascii_whitespace()
+                                .any(|r| r.eq_ignore_ascii_case("noreferrer")),
                             no_validate: attr(node, "novalidate").is_some(),
                         },
                     );
@@ -1144,7 +1156,7 @@ impl Forms {
                 if t >= 0 {
                     stops.push((t, id));
                 }
-            } else if name == "iframe" {
+            } else if matches!(name, "iframe" | "frame") {
                 // Tab goes on in the page that is in it.
                 here.near = Some(id);
                 stops.push((0, id));
@@ -1870,6 +1882,7 @@ impl Forms {
                 .to_string(),
             send,
             target: pick(&facts.target, over.map(|o| &o.target)),
+            quiet: facts.quiet,
         })
     }
 }

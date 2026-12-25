@@ -86,7 +86,7 @@ pub(crate) fn failed(url: &str, reason: &str) -> Arrived {
 pub enum Want {
     /// Something it needs, with the number the answer is to have, and the whole body of
     /// what a script asks for, which may be longer than what it says itself.
-    Need(NeedId, Need, Vec<u8>),
+    Need(NeedId, Need, Vec<u8>, Option<ReferrerPolicy>),
     /// It does not need that any more.
     Forget(NeedId),
     /// To say something to a server that it talks with, and whether the message ends with it.
@@ -106,7 +106,10 @@ impl Net {
     /// there is somewhere to.
     pub fn serve(&self, ask: &Ask, how: How, cancel: &Cancel, tell: &Tell, wants: &Wants) {
         let Some(session) = self.session_for(how) else {
-            tell(Step::Page(failed(&ask.url, &LoadError::Setup.reason())));
+            tell(Step::Page(Box::new(failed(
+                &ask.url,
+                &LoadError::Setup.reason(),
+            ))));
             return;
         };
         let mut loader = self.loader(session, cancel);
@@ -170,7 +173,7 @@ impl Net {
         let out = Arc::clone(&page);
         let tell: Tell = Arc::new(move |step| {
             if let Step::Page(a) = step {
-                *out.lock().unwrap_or_else(PoisonError::into_inner) = Some(a);
+                *out.lock().unwrap_or_else(PoisonError::into_inner) = Some(*a);
             }
         });
         let (_, wants) = std::sync::mpsc::sync_channel(0);
@@ -464,36 +467,38 @@ impl Net {
                     Some(plain) => px_pages::error_page_with_plain(url, &e.reason(), &plain),
                     None => px_pages::error_page(url, &e.reason()),
                 };
-                return Step::Page(Arrived::failed(&page));
+                return Step::Page(Box::new(Arrived::failed(&page)));
             }
-        };
-        let Some(shown) = shown_as(doc.content_type.as_deref()) else {
-            let other = doc.content_type.unwrap_or_default();
-            return Step::Page(failed(
-                &doc.url,
-                &format!("This kind of content ({other}) cannot be shown."),
-            ));
         };
         if matches!(doc.status, 204 | 205) {
             return Step::Nothing;
         }
-        if doc.body.is_empty() {
+        let Some(shown) = shown_as(doc.content_type.as_deref()) else {
+            let other = doc.content_type.unwrap_or_default();
+            return Step::Page(Box::new(failed(
+                &doc.url,
+                &format!("This kind of content ({other}) cannot be shown."),
+            )));
+        };
+        // In a frame it is still a page of its site, whose scripts look for it there, and one
+        // that leads on by itself needs to say no more.
+        if doc.body.is_empty() && ask.frame.is_none() && doc.leads_on.is_none() {
             let reason = if doc.status >= 400 {
                 format!("The site answered with status {} and no page.", doc.status)
             } else {
                 "The site sent an empty page.".to_string()
             };
-            return Step::Page(Arrived {
+            return Step::Page(Box::new(Arrived {
                 asks: doc.asks,
                 ..failed(&doc.url, &reason)
-            });
+            }));
         }
         // A file in a tab is called by the last part of its address.
         let name = match shown {
             Shown::Page | Shown::Work { .. } => String::new(),
             Shown::Text | Shown::Picture => file_name(&Disposition::default(), &doc.url, None),
         };
-        Step::Page(Arrived::web(doc, shown, &name))
+        Step::Page(Box::new(Arrived::web(doc, shown, &name)))
     }
 }
 
@@ -530,9 +535,10 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 /// The address of something that is fetched.
 fn address(need: &Need) -> Option<&str> {
     match need {
-        Need::Sheet(url) | Need::Picture(url) | Need::Font(url) | Need::Script { url, .. } => {
-            Some(url.as_str())
-        }
+        Need::Sheet(url, _)
+        | Need::Picture(url, _)
+        | Need::Font(url)
+        | Need::Script { url, .. } => Some(url.as_str()),
         Need::Fetch(f) => Some(f.url.as_str()),
         // A talk has a connection of its own; the others are questions.
         Need::Talk { .. } | Need::Policy | Need::Cookies | Need::Kept | Need::Base(_) => None,
@@ -545,7 +551,7 @@ impl Fetching<'_> {
     /// The first that waits and whose server is not busy enough.
     fn take(&self, q: &mut Queue) -> Option<Job> {
         let more = self.streams.load(Ordering::Relaxed);
-        let goes = |((_, need, _), lane): &Job| {
+        let goes = |((_, need, ..), lane): &Job| {
             let Some(key) = lane else { return true };
             let busy = q.asked.get(key).copied().unwrap_or(0);
             let many = || self.loader.lane(address(need)?).map(|l| l.1);
@@ -612,7 +618,7 @@ impl Fetching<'_> {
         }
     }
 
-    fn fetch(&self, (need, what, body): &Wanted) {
+    fn fetch(&self, (need, what, body, refers): &Wanted) {
         let need = *need;
         let own = lock(&self.given).get(&need).cloned();
         let room = self.streams.load(Ordering::Relaxed) < MOST_LIVE;
@@ -626,7 +632,7 @@ impl Fetching<'_> {
         let (cancel, mouth) = own
             .as_ref()
             .map_or((self.cancel, None), |o| (&o.0, Some(&o.1)));
-        let (head, bytes) = match answer(self.loader, (what, body), cancel, live, mouth) {
+        let (head, bytes) = match answer(self.loader, (what, body, *refers), cancel, live, mouth) {
             Ok((head, bytes)) => (head, Some(bytes)),
             Err(LoadError::Tracker) => {
                 (self.tell)(Step::Tracker);
@@ -662,12 +668,12 @@ impl Fetching<'_> {
     /// What the page wants, but for something that is to be fetched, which is handed back.
     fn heed(&self, want: Want) -> Option<Wanted> {
         match want {
-            Want::Need(need, what, body) => {
+            Want::Need(need, what, body, refers) => {
                 if matches!(what, Need::Fetch(_) | Need::Talk { .. }) {
                     let given = (self.cancel.within(), Arc::default());
                     lock(&self.given).insert(need, given);
                 }
-                return Some((need, what, body));
+                return Some((need, what, body, refers));
             }
             Want::Forget(need) => {
                 if let Some((c, _)) = lock(&self.given).get(&need) {
@@ -731,7 +737,7 @@ fn answer_wants(
 /// process thinks of it, and what comes back is what it was asked as, or nothing.
 fn answer(
     loader: &Loader<'_>,
-    (need, body): (&Need, &[u8]),
+    (need, body, refers): (&Need, &[u8], Option<ReferrerPolicy>),
     cancel: &Cancel,
     live: Option<Arc<dyn Live>>,
     mouth: Option<&Arc<Mouth>>,
@@ -771,17 +777,26 @@ fn answer(
                 ReadAs::Json => ScriptAs::Json,
                 ReadAs::Work => ScriptAs::Worker,
             },
+            refers,
         })?;
         let named = matches!(read_as, ReadAs::Module | ReadAs::Json);
         let head = named.then(|| Box::new(plain_head(true, got.url)));
         return Ok((head, got.body));
     }
-    if let Need::Sheet(url) = need {
-        let got = loader.stylesheet(url.as_str())?;
+    if let Need::Sheet(url, cors) = need {
+        let how = px_net::browse::As {
+            refers,
+            cors: *cors,
+        };
+        let got = loader.stylesheet_as(url.as_str(), how)?;
         return Ok((Some(Box::new(plain_head(got.own, got.url))), got.body));
     }
-    if let Need::Picture(url) = need {
-        let got = loader.image(url.as_str())?;
+    if let Need::Picture(url, cors) = need {
+        let how = px_net::browse::As {
+            refers,
+            cors: *cors,
+        };
+        let got = loader.image_as(url.as_str(), how)?;
         return Ok((Some(Box::new(plain_head(got.own, got.url))), got.body));
     }
     let bytes = match need {
@@ -800,8 +815,8 @@ fn answer(
         Need::Fetch(_)
         | Need::Talk { .. }
         | Need::Script { .. }
-        | Need::Sheet(_)
-        | Need::Picture(_) => Err(LoadError::NoResponse),
+        | Need::Sheet(..)
+        | Need::Picture(..) => Err(LoadError::NoResponse),
     };
     Ok((None, bytes?))
 }
@@ -819,7 +834,7 @@ fn plain_head(own: bool, url: String) -> Head {
 }
 
 /// Something a page needs, with its number and the body of what a script sends.
-type Wanted = (NeedId, Need, Vec<u8>);
+type Wanted = (NeedId, Need, Vec<u8>, Option<ReferrerPolicy>);
 
 /// What a script asks for, as the network is asked.
 fn asked<'a>(f: &'a Fetch, body: &'a [u8], live: Option<Arc<dyn Live>>) -> ScriptFetch<'a> {

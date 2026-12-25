@@ -24,7 +24,8 @@
 //! (ADR 015). A loader blocks the thread it is called on, in-process; the
 //! content/network process split is Phase 19.
 
-use std::sync::Arc;
+use std::borrow::Cow;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use px_websec::coop;
 use px_websec::cors::{CredentialsMode, RequestMode, Tainting};
@@ -35,6 +36,7 @@ use px_websec::referrer::ReferrerPolicy;
 
 pub use crate::cache::CacheMode;
 use crate::data_url::{self, DataUrl};
+use crate::doors::Asks;
 use crate::fetch::FetchError;
 use px_block::known::Known;
 
@@ -240,7 +242,12 @@ pub struct Document {
     pub taken: bool,
     /// The server asks who the reader is, and whether it was told and did not take it
     /// ([`WebSession::let_in`]).
-    pub asks: Option<bool>,
+    pub asks: Option<Asks>,
+    /// What comes after the `#` of the address that it ended at, which is not in
+    /// [`Document::url`]. Signing in by way of somebody else hands over what it has there.
+    pub fragment: Option<String>,
+    /// Its `Refresh` header: where it leads by itself after a while.
+    pub leads_on: Option<String>,
     /// What its links and forms go out with.
     pub source: Arc<Source>,
 }
@@ -253,6 +260,8 @@ pub struct Source {
     facts: Option<DocumentFacts>,
     /// The documents it is in, when it is in a frame, nearest first.
     within: Vec<Arc<Source>>,
+    /// What a `<meta name=referrer>` in it says.
+    said: Mutex<Option<ReferrerPolicy>>,
 }
 
 impl Source {
@@ -260,6 +269,16 @@ impl Source {
     #[must_use]
     pub fn url(&self) -> &str {
         &self.url
+    }
+
+    /// It says itself how much of its address goes along with what it asks for.
+    pub fn refer(&self, policy: ReferrerPolicy) {
+        *self.said.lock().unwrap_or_else(PoisonError::into_inner) = Some(policy);
+    }
+
+    fn referrer_policy(&self) -> Option<ReferrerPolicy> {
+        let said = *self.said.lock().unwrap_or_else(PoisonError::into_inner);
+        said.or_else(|| self.facts.as_ref()?.referrer_policy)
     }
 
     /// Whether the page came over a connection that nobody on the way could change.
@@ -350,8 +369,8 @@ impl Source {
             ctx.csp = f.csp.clone();
             ctx.embedder_policy = f.embedder_policy.value;
             ctx.place = f.place;
-            ctx.document_referrer_policy = f.referrer_policy;
         }
+        ctx.document_referrer_policy = self.referrer_policy();
         Some(ctx)
     }
 }
@@ -396,12 +415,14 @@ impl Frame {
         if let Some(f) = &mut facts {
             crate::secure::confine(&mut f.csp, self.sandbox.as_deref(), None);
             f.sandbox = f.csp.sandbox_flags();
+            f.referrer_policy = self.of.referrer_policy();
             f.origin = px_websec::frame::sandboxed_origin(f.sandbox, &f.origin);
         }
         Arc::new(Source {
             url: self.of.url.clone(),
             facts,
             within: self.within(),
+            said: Mutex::default(),
         })
     }
 }
@@ -425,6 +446,8 @@ pub struct Ask {
     pub saves: bool,
     /// The frame it is for, if it is for one.
     pub frame: Option<Frame>,
+    /// What the link says about how much of the page's address goes along.
+    pub refers: Option<ReferrerPolicy>,
     /// Who may take the answer to save it. One that is taken comes back with no body and
     /// [`Document::taken`].
     pub taker: Option<Arc<dyn Taker>>,
@@ -472,7 +495,8 @@ pub struct FetchedScript {
 pub struct FetchedSheet {
     /// Where it was in the end, which is what the addresses in it are relative to.
     pub url: String,
-    /// It is of the document's own origin, so the scripts there may read it.
+    /// It is of the document's own origin, or is shared with it, so the scripts there may
+    /// read it.
     pub own: bool,
     pub body: Vec<u8>,
 }
@@ -488,6 +512,31 @@ pub struct ScriptAsk<'a> {
     /// It was in the markup.
     pub parsed: bool,
     pub read_as: ScriptAs,
+    /// `referrerpolicy`.
+    pub refers: Option<ReferrerPolicy>,
+}
+
+/// What the element of a picture or a stylesheet says about how it is asked for.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct As {
+    /// `referrerpolicy`.
+    pub refers: Option<ReferrerPolicy>,
+    /// `crossorigin`: whether with cookies.
+    pub cors: Option<bool>,
+}
+
+impl As {
+    fn say(self, ctx: &mut FetchContext) {
+        ctx.request_referrer_policy = self.refers;
+        if let Some(with_cookies) = self.cors {
+            ctx.mode = RequestMode::Cors;
+            ctx.credentials = if with_cookies {
+                CredentialsMode::Include
+            } else {
+                CredentialsMode::SameOrigin
+            };
+        }
+    }
 }
 
 /// An image body that passed the loader's checks.
@@ -495,7 +544,8 @@ pub struct ScriptAsk<'a> {
 pub struct FetchedImage {
     /// The URL after redirects.
     pub url: String,
-    /// The document's own origin served it, so the scripts there may read its pixels.
+    /// The document's own origin served it, or shares it, so the scripts there may read its
+    /// pixels.
     pub own: bool,
     /// What its first bytes say it is.
     pub kind: ImageKind,
@@ -835,6 +885,7 @@ impl Loader<'_> {
             ctx.outer_sandbox = frame.of.facts.as_ref().and_then(|f| f.sandbox);
             ctx.request_referrer_policy = frame.referrer_policy;
         }
+        ctx.request_referrer_policy = ask.refers.or(ctx.request_referrer_policy);
         match &ask.from {
             Some(_) => {
                 (ctx.form, ctx.acted) = (ask.form, ask.acted);
@@ -865,15 +916,16 @@ impl Loader<'_> {
             return Err(failure(out));
         };
         let final_url = resp.url.serialize(true);
-        let content_type = resp
-            .headers
-            .iter()
-            .find(|h| h.name.eq_ignore_ascii_case("content-type"))
-            .and_then(|h| String::from_utf8(h.value.clone()).ok());
+        let fragment = resp.url.fragment().map(str::to_owned);
+        let content_type = said_type(&resp.headers);
+        let mut headers = resp.headers.iter();
+        let refresh = headers.find(|h| h.name.eq_ignore_ascii_case("refresh"));
+        let leads_on = refresh.map(|h| String::from_utf8_lossy(&h.value).into_owned());
         let source = Arc::new(Source {
             url: final_url.clone(),
             facts: out.document.take(),
             within: ask.frame.as_ref().map(Frame::within).unwrap_or_default(),
+            said: Mutex::default(),
         });
         self.document = Some(Arc::clone(&source));
         let no_store = resp.headers.iter().any(|h| {
@@ -892,6 +944,8 @@ impl Loader<'_> {
             posted: resp.method == "POST",
             taken: out.taken,
             asks: out.asks,
+            fragment,
+            leads_on,
             source,
         })
     }
@@ -978,14 +1032,11 @@ impl Loader<'_> {
         if ask.read_as == ScriptAs::Worker {
             ctx.mode = RequestMode::SameOrigin;
         }
-        if let Some(with_cookies) = ask.cors.or(module.then_some(false)) {
-            ctx.mode = RequestMode::Cors;
-            ctx.credentials = if with_cookies {
-                CredentialsMode::Include
-            } else {
-                CredentialsMode::SameOrigin
-            };
-        }
+        let how = As {
+            refers: ask.refers,
+            cors: ask.cors.or(module.then_some(false)),
+        };
+        how.say(&mut ctx);
         let mut out = self.fetcher.fetch(&ctx, &target);
         let Some(resp) = out.response.take() else {
             return Err(failure(out));
@@ -1160,6 +1211,11 @@ impl Loader<'_> {
     /// from another origin if it says anything: whoever reads the result may not be
     /// trusted with another site's page.
     pub fn stylesheet(&self, href: &str) -> Result<FetchedSheet, LoadError> {
+        self.stylesheet_as(href, As::default())
+    }
+
+    /// The same with what the link says of it.
+    pub fn stylesheet_as(&self, href: &str, how: As) -> Result<FetchedSheet, LoadError> {
         if data_url::is_data_url(href) {
             let d = self.inline_resource(Destination::Style, href, MAX_STYLESHEET_BYTES)?;
             if d.essence != "text/css" {
@@ -1173,9 +1229,9 @@ impl Loader<'_> {
         }
         let doc = self.document.as_ref().ok_or(LoadError::BadAddress)?;
         let target = resolve(&doc.url, href).ok_or(LoadError::BadAddress)?;
-        let ctx = doc
-            .context(Destination::Style)
-            .ok_or(LoadError::BadAddress)?;
+        let ctx = doc.context(Destination::Style);
+        let mut ctx = ctx.ok_or(LoadError::BadAddress)?;
+        how.say(&mut ctx);
         let mut out = self.fetcher.fetch(&ctx, &target);
         let Some(resp) = out.response.take() else {
             return Err(failure(out));
@@ -1195,7 +1251,7 @@ impl Loader<'_> {
         Ok(FetchedSheet {
             url: resp.url.serialize(true),
             // A document in a sandbox is of no origin, wherever it came from.
-            own: same && doc.origin().is_some(),
+            own: same && doc.origin().is_some() || resp.tainting == Tainting::Cors,
             body: body.to_vec(),
         })
     }
@@ -1256,53 +1312,34 @@ impl Loader<'_> {
     /// an `https:` page is upgraded or refused by the fetcher), the document's
     /// referrer policy, and the redirect rules.
     ///
-    /// A body is returned only when it is plausibly a picture: a 2xx response,
-    /// at most [`MAX_IMAGE_BYTES`], a `Content-Type` that is absent,
-    /// `image/*` or `application/octet-stream`, and bytes that start with a
-    /// signature [`sniff_image`] knows. Anything else (HTML, JSON, an
-    /// unknown signature) is refused with [`LoadError::NoResponse`], whatever
-    /// the server called it.
+    /// A body is returned only when it is a picture: at most [`MAX_IMAGE_BYTES`] that start with
+    /// a signature [`sniff_image`] knows. What the server calls it counts only where that is short
+    /// enough to be something else, and SVG is markup. Shops keep pictures where everything is
+    /// `binary/octet-stream`, and show one that says "no picture" with a status of 404.
+    /// Anything else (HTML, JSON, an unknown signature) is refused with
+    /// [`LoadError::NoResponse`], so nothing of another site's pages comes this way.
     ///
     /// A `data:` picture is decoded in place, under the same `img-src` and size
     /// cap, by [`inline_image`].
     pub fn image(&self, src: &str) -> Result<FetchedImage, LoadError> {
+        self.image_as(src, As::default())
+    }
+
+    /// The same with what the element says of it.
+    pub fn image_as(&self, src: &str, how: As) -> Result<FetchedImage, LoadError> {
         if data_url::is_data_url(src) {
             let d = self.inline_resource(Destination::Image, src, MAX_IMAGE_BYTES)?;
             return checked_inline_image(d).ok_or(LoadError::NoResponse);
         }
         let doc = self.document.as_ref().ok_or(LoadError::BadAddress)?;
         let target = resolve(&doc.url, src).ok_or(LoadError::BadAddress)?;
-        let ctx = doc
-            .context(Destination::Image)
-            .ok_or(LoadError::BadAddress)?;
+        let ctx = doc.context(Destination::Image);
+        let mut ctx = ctx.ok_or(LoadError::BadAddress)?;
+        how.say(&mut ctx);
         let mut out = self.fetcher.fetch(&ctx, &target);
         let Some(resp) = out.response.take() else {
             return Err(failure(out));
         };
-        if !(200..300).contains(&resp.embedder_status()) {
-            return Err(LoadError::NoResponse);
-        }
-        let content_type = resp
-            .headers
-            .iter()
-            .find(|h| h.name.eq_ignore_ascii_case("content-type"))
-            .and_then(|h| String::from_utf8(h.value.clone()).ok());
-        if let Some(ct) = content_type.as_deref() {
-            let essence = ct
-                .split(';')
-                .next()
-                .unwrap_or("")
-                .trim()
-                .to_ascii_lowercase();
-            let ok = essence.is_empty()
-                || essence.starts_with("image/")
-                || essence == "application/octet-stream";
-            // `image/svg+xml` is an image type (`image/` above); whether the
-            // body really is SVG is the sniffer's call, below.
-            if !ok {
-                return Err(LoadError::NoResponse);
-            }
-        }
         let body = resp.embedder_body();
         if body.len() > MAX_IMAGE_BYTES {
             return Err(LoadError::NoResponse);
@@ -1310,9 +1347,25 @@ impl Loader<'_> {
         let Some(kind) = sniff_image(body) else {
             return Err(LoadError::NoResponse);
         };
+        // These begin as nothing else does. The others are taken where the server says so, or
+        // says nothing.
+        let is_sure = matches!(
+            kind,
+            ImageKind::Png | ImageKind::Gif | ImageKind::Jpeg | ImageKind::Webp
+        );
+        let said = type_of(&resp.headers);
+        let says_so = said.starts_with("image/")
+            || matches!(
+                said.as_str(),
+                "" | "application/octet-stream" | "binary/octet-stream"
+            );
+        if !is_sure && !says_so {
+            return Err(LoadError::NoResponse);
+        }
         let own = doc
             .origin()
             .is_some_and(|o| o == WOrigin::from_url(&resp.url).serialize());
+        let own = own || resp.tainting == Tainting::Cors;
         Ok(FetchedImage {
             url: resp.url.serialize(true),
             own,
@@ -1346,13 +1399,45 @@ fn checked_inline_image(d: DataUrl) -> Option<FetchedImage> {
     })
 }
 
-/// What an answer calls itself, without what comes after a `;`.
+/// The `Content-Type` that counts (Fetch, "extract a MIME type"): the last that is one, with
+/// the character set of the one before it where the two are the same but for that. Some
+/// servers and what stands before them each say it.
+pub(crate) fn last_type<'a>(values: impl Iterator<Item = Cow<'a, str>>) -> Option<String> {
+    let mut all = Vec::new();
+    for value in values {
+        all.extend(value.split(',').map(|v| v.trim().to_owned()));
+    }
+    let kind = |t: &str| {
+        t.split(';')
+            .next()
+            .unwrap_or("")
+            .trim()
+            .to_ascii_lowercase()
+    };
+    let mut found: Option<&String> = None;
+    for t in &all {
+        let k = kind(t);
+        if !k.contains('/') || k == "*/*" {
+            continue;
+        }
+        let same = found.is_some_and(|f| kind(f) == k);
+        let has_set = t.to_ascii_lowercase().contains("charset");
+        if !same || has_set {
+            found = Some(t);
+        }
+    }
+    found.or(all.first()).cloned()
+}
+
+fn said_type(headers: &[px_websec::cors::Header]) -> Option<String> {
+    let all = headers.iter();
+    let all = all.filter(|h| h.name.eq_ignore_ascii_case("content-type"));
+    last_type(all.map(|h| String::from_utf8_lossy(&h.value)))
+}
+
+/// The type an answer says it is of, without what follows it.
 fn type_of(headers: &[px_websec::cors::Header]) -> String {
-    let found = headers
-        .iter()
-        .find(|h| h.name.eq_ignore_ascii_case("content-type"));
-    let said = found.map(|h| String::from_utf8_lossy(&h.value).to_ascii_lowercase());
-    let said = said.unwrap_or_default();
+    let said = said_type(headers).unwrap_or_default().to_ascii_lowercase();
     said.split(';').next().unwrap_or("").trim().to_owned()
 }
 
@@ -1394,9 +1479,20 @@ fn may_be_script(headers: &[px_websec::cors::Header], body: &[u8], open: bool) -
     if open || is_script {
         return true;
     }
+    // Many are called pages or data by who serves them, so what begins as neither is run, as
+    // elsewhere.
     let data = kind == "text/html" || kind.ends_with("json") || kind.ends_with("xml");
-    let first = body.iter().find(|b| !b.is_ascii_whitespace());
-    !data && first != Some(&b'<')
+    let body = body.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(body);
+    let body = body.trim_ascii_start();
+    match body.first() {
+        Some(b'<') => false,
+        _ if !data => true,
+        None | Some(b'{' | b'[' | b'"' | b')' | b'-' | b'0'..=b'9') => false,
+        // What data begins with so that it does not run.
+        _ => ![&b"for"[..], b"while", b"true", b"false", b"null"]
+            .iter()
+            .any(|w| body.starts_with(w)),
+    }
 }
 
 /// Whether an answer calls itself a stylesheet, or nothing at all.
@@ -1477,6 +1573,58 @@ mod tests {
         );
         assert_eq!(address_from_text("ftp://example.org/x"), None);
         assert_eq!(address_from_text("https://u:p@example.org/"), None);
+    }
+
+    fn typed(values: &[&str]) -> Vec<px_websec::cors::Header> {
+        let one = |v: &&str| px_websec::cors::Header {
+            name: "Content-Type".into(),
+            value: v.as_bytes().to_vec(),
+        };
+        values.iter().map(one).collect()
+    }
+
+    #[test]
+    fn the_last_type_that_is_one_counts() {
+        for (said, meant) in [
+            (&["text/plain", "Text/HTML"][..], Some("Text/HTML")),
+            (
+                &["text/html;charset=x", "text/html"],
+                Some("text/html;charset=x"),
+            ),
+            (
+                &["text/html;charset=x", "text/html;charset=y"],
+                Some("text/html;charset=y"),
+            ),
+            (&["text/html", "*/*", "utf-8"], Some("text/html")),
+            (&["text/css, text/html"], Some("text/html")),
+            (&["utf-8"], Some("utf-8")),
+            (&[], None),
+        ] {
+            assert_eq!(said_type(&typed(said)).as_deref(), meant, "{said:?}");
+        }
+    }
+
+    #[test]
+    fn a_script_of_another_site_may_be_called_anything_but_not_be_a_page_or_data() {
+        for (kind, body, runs) in [
+            ("text/javascript", "<", true),
+            ("text/html", "/**/shop({\"a\":1})", true),
+            ("application/json", " jsonp_1([1])", true),
+            ("application/json", "{\"a\":1}", false),
+            ("application/json", "[1]", false),
+            ("application/json", "\u{feff}\"x\"", false),
+            ("application/json", "for(;;);{\"a\":1}", false),
+            ("application/json", ")]}'\n[1]", false),
+            ("text/html", "\n<!doctype html>", false),
+            ("text/html", "", false),
+            ("text/plain", "<p>", false),
+            ("text/plain", "var a", true),
+            ("image/png", "var a", false),
+            ("", "var a", true),
+        ] {
+            let said = may_be_script(&typed(&[kind]), body.as_bytes(), false);
+            assert_eq!(said, runs, "{kind} {body}");
+        }
     }
 
     #[test]

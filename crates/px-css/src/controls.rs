@@ -68,6 +68,8 @@ pub const SHEET: &str = "@namespace svg url(http://www.w3.org/2000/svg); \
        padding: 0; background: none; border-radius: 4px; margin: 3px 3px 3px 4px } \
      input[type=radio] { border-radius: 50%; corner-shape: round; margin: 3px 3px 0 5px } \
      input[type=range] { border: 0; padding: 0; background: none; margin: 2px } \
+     input[type=color] { box-sizing: border-box; width: 50px; height: 27px; padding: 2px; \
+       cursor: pointer } \
      input[type=image] { border: 0; padding: 0; background: none } \
      meter, progress { width: 10em; height: 1em; vertical-align: -0.2em } \
      input:disabled, select:disabled, textarea:disabled, button:disabled { \

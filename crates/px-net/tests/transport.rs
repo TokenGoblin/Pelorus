@@ -281,3 +281,40 @@ fn stopping_ends_the_wait_for_a_silent_server() {
     assert!(started.elapsed() < Duration::from_secs(5));
     assert_eq!(c.idle(), 0);
 }
+
+/// ADR 115.
+#[test]
+fn a_page_is_whole_with_its_last_tag_however_long_it_was_said_to_be() {
+    let get = |answer: &'static [u8]| {
+        let s = serve(move |_, _, _| (answer, Then::Close));
+        let c = kept();
+        body(&c, &key("a.test", s.port), &RequestSpec::get("/"))
+    };
+    let whole = |kind: &str, end: &str| -> &'static [u8] {
+        let head = format!("HTTP/1.1 200 OK\r\nContent-Type: {kind}\r\n");
+        let answer = format!("{head}Content-Length: 99\r\n\r\n<p>words{end}");
+        Box::leak(answer.into_bytes().into_boxed_slice())
+    };
+    let got = get(whole("text/html; charset=utf-8", "</HTML>\r\n"));
+    assert_eq!(got.unwrap(), b"<p>words</HTML>\r\n");
+    for answer in [
+        whole("text/html", "</htm"),
+        whole("text/html", ""),
+        whole("text/javascript", "</html>"),
+    ] {
+        assert!(matches!(
+            get(answer),
+            Err(FetchError::Protocol(Http1Error::Truncated))
+        ));
+    }
+    // One that says two things is read as the standard has it, and nothing after it is.
+    let both = b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nTransfer-Encoding: chunked\r\n\r\n\
+                 2\r\nok\r\n0\r\n\r\n";
+    let s = serve(move |_, _, _| (both, Then::Stay));
+    let c = kept();
+    for _ in 0..2 {
+        let got = body(&c, &key("a.test", s.port), &RequestSpec::get("/"));
+        assert_eq!(got.unwrap(), b"ok");
+    }
+    assert_eq!((s.connections(), c.idle()), (vec![0, 1], 0));
+}

@@ -540,7 +540,7 @@ impl Filling {
     /// Text typed, pasted or composed.
     pub fn insert(&mut self, text: &str, at: At<'_>) -> Did {
         // A calendar is there to help: who types goes on typing.
-        self.calendar = None;
+        self.type_past_calendar();
         if (self.menu.is_some() && !self.suggests())
             || self.focused().is_some_and(|c| !c.kind.is_text())
         {
@@ -555,12 +555,14 @@ impl Filling {
         };
         let many = matches!(c.kind, Kind::Area { .. });
         let number = c.kind == Kind::Text(TextKind::Number);
+        let colour = c.kind == Kind::Text(TextKind::Color);
         let clean: String = text
             .replace("\r\n", "\n")
             .replace('\r', "\n")
             .chars()
             .filter(|c| match c {
                 '\n' | '\t' => many,
+                c if colour => c.is_ascii_hexdigit(),
                 c if number => c.is_ascii_digit() || matches!(c, '-' | '+' | '.' | 'e' | 'E'),
                 c => !c.is_control(),
             })
@@ -569,7 +571,12 @@ impl Filling {
         let long = |s: &str| s.encode_utf16().count();
         let goes = self.edit.selected_text().map_or(0, long);
         let has = long(self.edit.text()) - goes;
-        let room = c.max_length.unwrap_or(px_dom::form::MAX_TEXT);
+        let most = if colour {
+            Some("#rrggbb".len())
+        } else {
+            c.max_length
+        };
+        let room = most.unwrap_or(px_dom::form::MAX_TEXT);
         let mut room = room.saturating_sub(has);
         let fits: String = clean
             .chars()
@@ -585,7 +592,15 @@ impl Filling {
         if fits.is_empty() {
             return Did::Draw;
         }
-        self.edit.insert(&fits);
+        let chosen = self.edit.selected_text().unwrap_or_default();
+        let whole = colour && (chosen.starts_with('#') || self.edit.text().is_empty());
+        let first = if whole { "#" } else { "" };
+        let fits = if colour {
+            fits.to_ascii_lowercase()
+        } else {
+            fits
+        };
+        self.edit.insert(&format!("{first}{fits}"));
         self.store(at)
     }
 
@@ -716,11 +731,25 @@ impl Filling {
     /// Open the calendar of a field for a date.
     fn open_calendar(&mut self, node: NodeId) -> bool {
         self.calendar = self.forms.get(node).and_then(Calendar::open);
-        if self.calendar.is_some() {
+        if let Some(cal) = self.calendar {
             self.note = None;
             self.menu = None;
+            if cal.is_palette() && self.focused().is_some_and(|c| c.node == node) {
+                // Six digits typed take the place of those that are there.
+                let end = self.edit.text().len();
+                self.edit.place(end.min(1), false);
+                self.edit.place(end, true);
+            }
         }
         self.calendar.is_some()
+    }
+
+    /// The reader types something in the field that it hangs from. Colours stay, and show it.
+    fn type_past_calendar(&mut self) {
+        self.calendar = self.calendar.filter(Calendar::is_palette);
+        if let Some(cal) = &mut self.calendar {
+            cal.unmark();
+        }
     }
 
     fn calendar_rect(&self, at: At<'_>) -> Option<Rect> {
@@ -1433,7 +1462,7 @@ impl Filling {
                 return did;
             }
             // Whatever else is typed is for the field.
-            self.calendar = None;
+            self.type_past_calendar();
         }
         if k.key == Key::Tab && plain {
             return self.tab(m.shift, at);
@@ -1591,11 +1620,13 @@ impl Filling {
         let m = k.mods;
         let bare = !m.ctrl && !m.alt && !m.meta;
         if let Kind::Text(is) = kind
-            && is.is_when()
+            && is.has_panel()
         {
             let along = matches!(k.key, Key::Up | Key::Down);
-            let empty = c.value.is_empty();
-            let opens = k.key == Key::F(4) || (along && (m.alt || empty));
+            let bare = is == TextKind::Color;
+            let opens = k.key == Key::F(4)
+                || (along && (m.alt || bare || c.value.is_empty()))
+                || (bare && k.key == Key::Char(' '));
             if opens && !m.ctrl && !m.meta && self.open_calendar(node) {
                 return Did::Draw;
             }

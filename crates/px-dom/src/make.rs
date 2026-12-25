@@ -174,6 +174,11 @@ impl Node {
             .is_some_and(|n| &*n.local == local && &*n.ns == HTML)
     }
 
+    /// Whether a page can be in it: an `iframe`, or a `frame` of a `frameset`.
+    pub fn is_frame(&self) -> bool {
+        self.is_html("iframe") || self.is_html("frame")
+    }
+
     pub fn is_element(&self) -> bool {
         self.element_name().is_some()
     }

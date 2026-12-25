@@ -20,8 +20,9 @@
 //! - **A target that is not representable** — a scheme this crate does not
 //!   fetch, a Unicode host, a malformed authority. Refusing is failing closed;
 //!   guessing what was meant is how a request lands on the wrong host.
-//! - **A chain longer than [`MAX_HOPS`]**, and any repeat of a URL already
-//!   visited. Length alone does not catch a two-URL ping-pong.
+//! - **A chain longer than [`MAX_HOPS`].** One that comes back to where it was is
+//!   followed up to that: a site that signs its reader in, or that sees whether cookies are
+//!   kept, sends them to the same address again, and there the answer is another one.
 //!
 //! # What it deliberately does not do yet
 //!
@@ -44,10 +45,9 @@ use crate::psl::PublicSuffixList;
 
 /// How many redirects to follow before giving up.
 ///
-/// Browsers converge on twenty; this is lower because nothing here yet needs a
-/// long chain and a smaller number is easier to defend. It is a bound on work
-/// an attacker can make us do, not a compatibility knob.
-pub const MAX_HOPS: usize = 10;
+/// As many as Fetch has ("HTTP-redirect fetch", step 8). Signing in at a shop by way of
+/// somebody else takes more than ten.
+pub const MAX_HOPS: usize = 20;
 
 /// Why a redirect was not followed.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -60,8 +60,6 @@ pub enum RefusedRedirect {
     PreloadedHostOverPlaintext,
     /// The chain exceeded [`MAX_HOPS`].
     TooManyHops,
-    /// The chain revisited a URL it had already been to.
-    Loop,
     /// The top-level site has no registrable domain, so no partition key
     /// exists for the target.
     NotPartitionable,
@@ -79,7 +77,6 @@ impl std::fmt::Display for RefusedRedirect {
                 )
             }
             Self::TooManyHops => write!(f, "more than {MAX_HOPS} redirects"),
-            Self::Loop => write!(f, "the redirect chain revisited a URL"),
             Self::NotPartitionable => {
                 write!(
                     f,
@@ -105,12 +102,11 @@ pub struct Hop {
 
 /// A redirect chain in progress.
 ///
-/// Holds the history, so a loop is detectable. Created per navigation or per
-/// subresource, not shared: two chains sharing a history would refuse each
-/// other's legitimate redirects.
+/// Created per navigation or per subresource, not shared: two that are counted as one
+/// would refuse each other's legitimate redirects.
 #[derive(Debug, Default)]
 pub struct Chain {
-    visited: Vec<(String, String)>,
+    hops: usize,
 }
 
 impl Chain {
@@ -121,7 +117,7 @@ impl Chain {
 
     /// How many hops have been taken.
     pub fn hops(&self) -> usize {
-        self.visited.len()
+        self.hops
     }
 
     /// Decide where a redirect goes, or why it does not.
@@ -137,7 +133,7 @@ impl Chain {
         from: &Origin,
         location: &str,
     ) -> Result<Hop, RefusedRedirect> {
-        if self.visited.len() >= MAX_HOPS {
+        if self.hops >= MAX_HOPS {
             return Err(RefusedRedirect::TooManyHops);
         }
 
@@ -157,17 +153,10 @@ impl Chain {
             return Err(RefusedRedirect::PreloadedHostOverPlaintext);
         }
 
-        // A repeat of somewhere the chain has already been. Length alone does
-        // not catch a two-URL ping-pong, which is the common shape.
-        let step = (origin.to_string(), path.clone());
-        if self.visited.contains(&step) {
-            return Err(RefusedRedirect::Loop);
-        }
-
         let key = PartitionKey::new(psl, top_level_host, origin)
             .ok_or(RefusedRedirect::NotPartitionable)?;
 
-        self.visited.push(step);
+        self.hops += 1;
         Ok(Hop { key, path })
     }
 }
@@ -367,28 +356,19 @@ mod tests {
     }
 
     #[test]
-    fn a_chain_that_repeats_a_url_is_a_loop() {
-        let psl = psl().expect("list");
-        let from = secure("a.example.com").expect("origin");
-        let mut chain = Chain::new();
-        chain
-            .follow(&psl, None, "a.example.com", &from, "/one")
-            .expect("first hop");
-        assert_eq!(
-            chain.follow(&psl, None, "a.example.com", &from, "/one"),
-            Err(RefusedRedirect::Loop),
-            "length alone does not catch a two-URL ping-pong"
-        );
-    }
-
-    #[test]
     fn a_chain_is_bounded_in_length() {
         let psl = psl().expect("list");
         let from = secure("a.example.com").expect("origin");
         let mut chain = Chain::new();
         for index in 0..MAX_HOPS {
             chain
-                .follow(&psl, None, "a.example.com", &from, &format!("/{index}"))
+                .follow(
+                    &psl,
+                    None,
+                    "a.example.com",
+                    &from,
+                    &format!("/{}", index % 2),
+                )
                 .expect("within the bound");
         }
         assert_eq!(

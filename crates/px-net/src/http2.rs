@@ -874,8 +874,9 @@ fn head_of(fields: Vec<(String, String)>) -> Result<ResponseHead, FetchError> {
             && name
                 .bytes()
                 .all(|b| http1::is_token_byte(b) && !b.is_ascii_uppercase());
-        let plain = !value.bytes().any(|b| b < 0x20 && b != b'\t' || b == 0x7f);
-        if !named || !plain {
+        // What there is of these is how one header is put into another (RFC 9113, 8.2.1).
+        let split = value.bytes().any(|b| matches!(b, b'\0' | b'\r' | b'\n'));
+        if !named || split {
             return Err(malformed());
         }
         // How the connection is used is not said here, but some say it. It counts for

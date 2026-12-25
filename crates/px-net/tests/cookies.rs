@@ -183,26 +183,17 @@ fn cookies_enforce_the_name_prefixes() {
     assert!(parse(&psl, &from, "__Host-a=1; Secure; Path=/").is_ok());
 }
 
-/// An unparseable attribute rejects the cookie rather than becoming a default.
-/// Accepting what parses and ignoring the rest is how a Secure flag gets
-/// dropped silently.
+/// An attribute that says nothing is as if it were not there (RFC 6265bis, 5.6), and the
+/// others count.
 #[test]
-fn cookies_with_an_unparseable_attribute_are_refused() {
+fn an_attribute_that_says_nothing_drops_no_other() {
     let psl = psl().expect("list");
     let from = origin("example.com").expect("origin");
-
-    assert!(matches!(
-        parse(&psl, &from, "a=1; SameSite=sideways"),
-        Err(Rejected::BadAttribute("SameSite"))
-    ));
-    assert!(matches!(
-        parse(&psl, &from, "a=1; Max-Age=soon"),
-        Err(Rejected::BadAttribute("Max-Age"))
-    ));
-    assert!(matches!(
-        parse(&psl, &from, "a=1; Path=relative"),
-        Err(Rejected::BadAttribute("Path"))
-    ));
+    let said = "a=1; SameSite=sideways; Max-Age=soon; Path=relative; Secure; HttpOnly";
+    let cookie = parse(&psl, &from, said).expect("cookie");
+    assert!(cookie.secure && cookie.http_only && cookie.host_only);
+    assert_eq!(cookie.same_site, px_net::cookie::SameSite::Lax);
+    assert_eq!((cookie.path.as_str(), cookie.expires_at), ("/", None));
     assert_eq!(parse(&psl, &from, "novalue"), Err(Rejected::Malformed));
 }
 

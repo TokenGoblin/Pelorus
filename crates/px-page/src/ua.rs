@@ -15,7 +15,7 @@ h5, h6, hgroup, nav, section, dir, dd, dl, dt, menu, ol, ul, details, summary, f
 legend { display: block }
 
 area, base, basefont, datalist, head, link, meta, noembed, noframes, param, rp, script,
-style, template, title, source, track, frameset { display: none }
+style, template, title, source, track { display: none }
 slot { display: contents }
 [hidden]:not([hidden=until-found i]) { display: none }
 [inert], [inert] * { pointer-events: none !important; user-select: none !important }
@@ -85,6 +85,9 @@ video { object-fit: contain }
 
 iframe { border: 2px inset }
 iframe:is([frameborder=\"0\"], [frameborder=no i]) { border-width: 0 }
+frameset { overflow: hidden; background: #c4c4cc; grid-auto-rows: 0 }
+html > frameset { height: 100vh }
+frame { width: 100%; height: 100%; box-sizing: border-box; background: #fff }
 iframe[align=left i] { float: left }
 iframe[align=right i] { float: right }
 

@@ -184,6 +184,21 @@ fn a_link_is_followed_when_pressed_and_not_when_dragged_over() {
     assert_eq!(p.s.tab_titles(), ["there"]);
 }
 
+/// As in a page of bookmarks that was saved.
+#[test]
+fn a_file_of_this_computer_leads_to_the_web_when_a_link_is_pressed() {
+    let body = "<p><a href='http://127.0.0.1:9/x#y'>three</a></p>\
+                <script>location = 'http://127.0.0.1:9/z'</script>";
+    let mut p = open("out", body);
+    p.s.poll(&mut p.w);
+    assert_eq!(p.s.tab_titles(), ["out"]);
+    p.click(15, 10);
+    while p.s.is_loading() {
+        p.s.poll(&mut p.w);
+    }
+    assert_eq!(p.s.address_text(), "127.0.0.1:9/x#y");
+}
+
 #[test]
 fn a_selection_is_shown_and_stays_when_the_page_is_laid_out_again() {
     let mut p = open("again", TWO);

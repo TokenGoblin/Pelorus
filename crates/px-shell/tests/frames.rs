@@ -25,6 +25,11 @@ type Log = Arc<Mutex<Vec<String>>>;
 
 /// Sites that answer with what is written here: the address, more headers, and the body.
 fn serve(all: &[(&str, &str, &str)]) -> (SocketAddr, Log) {
+    serve_and_note(all, |at, _| at.to_owned())
+}
+
+/// The same, with something else noted of each request than its address.
+fn serve_and_note(all: &[(&str, &str, &str)], note: fn(&str, &str) -> String) -> (SocketAddr, Log) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = listener.local_addr().unwrap();
     let all: HashMap<String, (String, String)> = all
@@ -45,14 +50,18 @@ fn serve(all: &[(&str, &str, &str)]) -> (SocketAddr, Log) {
                 let host = req.lines().find_map(|l| l.strip_prefix("Host: "));
                 let path = req.split(' ').nth(1).unwrap_or("/");
                 let at = format!("{}{path}", host.unwrap_or("").trim());
-                log.lock().unwrap().push(at.clone());
+                log.lock().unwrap().push(note(&at, &req));
                 let (head, body) = match all.get(&at) {
                     Some((h, b)) => (format!("200 OK{h}"), b.as_str()),
                     None => ("404 Not Found".to_string(), "<p>nothing"),
                 };
+                let kind = match head.contains("Content-Type") {
+                    true => "",
+                    false => "Content-Type: text/html\r\n",
+                };
                 let _ = write!(
                     s,
-                    "HTTP/1.1 {head}\r\nContent-Type: text/html\r\nContent-Length: {}\r\n\
+                    "HTTP/1.1 {head}\r\n{kind}Content-Length: {}\r\n\
                      Connection: close\r\n\r\n{body}",
                     body.len()
                 );
@@ -116,12 +125,16 @@ impl Reader {
         let until = std::time::Instant::now() + Duration::from_secs(30);
         self.shell.frame();
         let mut still = 0;
-        while still < 3 {
+        while still < 60 {
             assert!(std::time::Instant::now() < until, "it never ended");
-            let busy = self.shell.poll(&mut self.hand).is_some_and(|_| {
-                self.shell.is_loading() || self.shell.poll(&mut self.hand).is_some()
-            });
-            still = if busy { 0 } else { still + 1 };
+            // One that only waits for its time is as good as still, if it goes on so.
+            let next = self.shell.poll(&mut self.hand);
+            still = match next.and_then(|_| self.shell.poll(&mut self.hand)) {
+                _ if self.shell.is_loading() => 0,
+                None => still + 20,
+                Some(d) if d >= Duration::from_millis(100) => still + 1,
+                Some(_) => 0,
+            };
             std::thread::sleep(Duration::from_millis(2));
         }
         self.shell.frame();
@@ -1126,4 +1139,269 @@ fn what_is_typed_goes_where_pages_of_one_origin_agree_on() {
     say(&mut r, 90, '5');
     say(&mut r, 150, '6');
     assert_eq!(r.shell.tab_titles(), ["f1,f2,o3,f4,o5,g6"]);
+}
+
+/// As in the pages of older switches, cameras and projectors.
+#[test]
+fn a_frameset_shares_the_window_out_among_pages() {
+    let set = "<title>Device</title><frameset rows='50,*' border=0><frame src=/top scrolling=no>\
+               <frameset cols='100,*'><frame src=/menu name=menu><frame src=/state name=main>\
+               </frameset><noframes><body>No frames</body></noframes></frameset>";
+    let menu = "<body style='margin:0;background:#00f'><a href=/setup target=main \
+                style='display:block;height:100px'>Setup</a><a href=# \
+                onclick='parent.main.document.body.style.background = \"#ff0\"; return false' \
+                style='display:block;height:100px'>Yellow</a><a href=# \
+                onclick='top.frames[2].location = \"/state\"' \
+                style='display:block;height:100px'>State</a>";
+    let (addr, _) = serve(&[
+        ("a.test/", "", set),
+        ("a.test/top", "", "<body bgcolor=red>"),
+        ("a.test/menu", "", menu),
+        ("a.test/state", "", "<body bgcolor=lime>"),
+        ("a.test/setup", "", "<p>words"),
+    ]);
+    let mut r = Reader::at(addr, "http://a.test/");
+    let v = r.shell.view();
+    assert_eq!(r.colour(1, 1), [255, 0, 0]);
+    assert_eq!(r.colour(v.w - 20, 49), [255, 0, 0]);
+    assert_eq!(r.colour(99, 51), [0, 0, 255]);
+    assert_eq!(r.colour(101, 51), [0, 255, 0]);
+    assert_eq!(r.colour(v.w - 20, v.h - 20), [0, 255, 0]);
+    r.click(50, 100);
+    assert_eq!(r.address(), "http://a.test/");
+    assert_eq!(r.colour(300, 300), [255; 3]);
+    r.click(50, 200);
+    assert_eq!(r.colour(300, 300), [255, 255, 0]);
+    r.click(50, 300);
+    assert_eq!(r.colour(300, 300), [0, 255, 0]);
+}
+
+#[test]
+fn a_stranger_in_a_frame_does_not_move_the_one_beside_it() {
+    let page = "<style>body { margin: 0 } iframe { border: 0; width: 200px; height: 200px }</style>\
+                <iframe src=//b.test/ad></iframe><iframe src=/pay name=pay></iframe>";
+    let (addr, _) = serve(&[
+        ("a.test/", "", page),
+        ("a.test/pay", "", "<body bgcolor=lime>"),
+        (
+            "b.test/ad",
+            "",
+            "<body style='margin:0'><a href=/false target=pay \
+             style='display:block;height:200px;background:red'>x",
+        ),
+        ("b.test/false", "", "<body bgcolor=blue>"),
+    ]);
+    let mut r = Reader::at(addr, "http://a.test/");
+    assert_eq!(r.colour(300, 100), [0, 255, 0]);
+    r.click(100, 100);
+    // It is a window of its own, as if there were none of that name.
+    assert_eq!(r.shell.tab_titles().len(), 2);
+    assert_eq!(r.address(), "http://b.test/false");
+    let first = r.shell.tab_ids()[0];
+    r.shell.apply(px_ui::input::AppRequest::ActivateTab(first));
+    r.settle();
+    assert_eq!(r.colour(300, 100), [0, 255, 0]);
+}
+
+/// Shops and sign-in pages lead on this way where a script might not run, and so do the
+/// addresses that search results go by.
+#[test]
+fn a_page_can_lead_on_by_itself() {
+    let framed = page("<iframe src=/in></iframe>");
+    let scripted = page(
+        "<noscript><meta http-equiv=refresh content='0;url=/none'></noscript><p>here\
+         <script>document.title = 1</script>",
+    );
+    let (addr, log) = serve(&[
+        (
+            "a.test/",
+            "",
+            "<meta http-equiv=Refresh content=\"0; URL='/two?a=1&amp;b=2'\"><p>one",
+        ),
+        ("a.test/two?a=1&b=2", "\r\nRefresh: 0;url=/three", ""),
+        // The first that can be made sense of counts, and a script is no place to go.
+        (
+            "a.test/three",
+            "",
+            "<meta http-equiv=refresh content='soon'>\
+             <meta http-equiv=refresh content='0;url=javascript:void(0)'>\
+             <meta http-equiv=refresh content='0;url=/no'><p>three",
+        ),
+        ("a.test/framed", "", &framed),
+        (
+            "a.test/in",
+            "",
+            "<meta http-equiv=refresh content='0;in2'><p>first",
+        ),
+        ("a.test/in2", "", "<p>second"),
+        ("a.test/scripted", "", &scripted),
+        // Not before its time.
+        (
+            "a.test/later",
+            "",
+            "<meta http-equiv=refresh content='3600;url=/no'><p>later",
+        ),
+    ]);
+    let r = Reader::at(addr, "http://a.test/");
+    assert_eq!(r.address(), "http://a.test/three");
+    let mut r = Reader::at(addr, "http://a.test/framed");
+    r.settle();
+    assert_eq!(r.address(), "http://a.test/framed");
+    assert!(r.framed()[0].contains("second"), "{:?}", r.framed());
+    for stays in ["scripted", "later"] {
+        let at = format!("http://a.test/{stays}");
+        assert_eq!(Reader::at(addr, &at).address(), at);
+    }
+    let log = log.lock().unwrap();
+    assert!(!log.iter().any(|l| l.contains("/no")), "{log:?}");
+}
+
+#[test]
+fn an_empty_page_in_a_frame_is_a_page_of_its_site() {
+    let outer = page(
+        "<iframe src=/empty onload=\"let d = this.contentDocument;\
+         d.body.append('mine'); document.title = d.body.textContent + d.URL\"></iframe>",
+    );
+    let (addr, _) = serve(&[("a.test/", "", &outer), ("a.test/empty", "", "")]);
+    let r = Reader::at(addr, "http://a.test/");
+    assert_eq!(r.shell.active_title(), "minehttp://a.test/empty");
+}
+
+/// How much of the page's address goes along is for the page to say, and "nothing" above all.
+#[test]
+fn a_page_can_keep_to_itself_where_a_request_comes_from() {
+    let note = |at: &str, req: &str| {
+        let said = req.lines().find_map(|l| l.strip_prefix("Referer: "));
+        format!("{at} {}", said.unwrap_or("-"))
+    };
+    let links = page(
+        "<a rel='nofollow NoReferrer' href=//b.test/1>1</a>\
+         <a referrerpolicy=origin href=/2>2</a><a href=//b.test/3>3</a>\
+         <a onclick=\"open('//b.test/4', '_blank', 'noreferrer')\">4</a>\
+         <form action=//b.test/5 rel=noreferrer><button style='display:block;margin:0;\
+         height:20px'>5</button></form>\
+         <img referrerpolicy=no-referrer src=//b.test/quiet.png><img src=//b.test/i.png>\
+         <script referrerpolicy=no-referrer src=//b.test/quiet.js></script>\
+         <link rel=stylesheet referrerpolicy=no-referrer href=//b.test/quiet.css>\
+         <script>let i = new Image; i.referrerPolicy = 'no-referrer';\
+         i.src = '//b.test/made.png'</script>",
+    );
+    let quiet = page(
+        "<meta name=Referrer content=never><a href=//b.test/3>3</a><a href=/2>2</a>\
+         <img src=//b.test/i.png><iframe src=//b.test/f></iframe>",
+    );
+    let sites = [
+        ("a.test/", "", links.as_str()),
+        ("a.test/quiet", "", quiet.as_str()),
+    ];
+    let (addr, log) = serve_and_note(&sites, note);
+    let heard = |log: &Log| {
+        let mut all = std::mem::take(&mut *log.lock().unwrap());
+        all.sort();
+        all.join("\n")
+    };
+    let _ = Reader::at(addr, "http://a.test/");
+    assert_eq!(
+        heard(&log),
+        "a.test/ -\nb.test/i.png http://a.test/\nb.test/made.png -\nb.test/quiet.css -\n\
+         b.test/quiet.js -\nb.test/quiet.png -"
+    );
+    for (row, said) in [
+        (0, "b.test/1 -"),
+        (1, "a.test/2 http://a.test/"),
+        (2, "b.test/3 http://a.test/"),
+        (3, "b.test/4 -"),
+        (4, "b.test/5? -"),
+    ] {
+        let mut r = Reader::at(addr, "http://a.test/");
+        heard(&log);
+        r.click(5, row * 20 + 10);
+        assert_eq!(heard(&log), said);
+    }
+    let _ = Reader::at(addr, "http://a.test/quiet");
+    assert_eq!(heard(&log), "a.test/quiet -\nb.test/f -\nb.test/i.png -");
+    for (row, said) in [(0, "b.test/3 -"), (1, "a.test/2 -")] {
+        let mut r = Reader::at(addr, "http://a.test/quiet");
+        heard(&log);
+        r.click(5, row * 20 + 10);
+        assert_eq!(heard(&log), said);
+    }
+}
+
+#[test]
+fn a_picture_may_have_links_in_it() {
+    let picture = "<svg xmlns='http://www.w3.org/2000/svg' width='100' height='60'/>";
+    let outer = page(&format!(
+        "<div style='height:20px'></div><img usemap=#shop style='padding:10px;\
+         display:block' src=\"data:image/svg+xml,{}\"><map name=shop>\
+         <area alt=Road shape=rect coords=0,0,50,60 href=/road>\
+         <area alt=Trail shape=circle coords=75,30,20 href=/trail onclick='document.title=\
+         event.target.alt+event.offsetX'></map>",
+        picture.replace('#', "%23").replace('"', "'")
+    ));
+    let (addr, _) = serve(&[
+        ("a.test/", "", &outer),
+        ("a.test/road", "", "<p>road"),
+        ("a.test/trail", "", "<p>trail"),
+    ]);
+    let mut r = Reader::at(addr, "http://a.test/");
+    for (x, y, hand) in [
+        (5, 60, false),
+        (15, 60, true),
+        (62, 60, false),
+        (90, 60, true),
+    ] {
+        r.pointer(x, y, PointerKind::Move);
+        r.settle();
+        let is = r.hand.cursor == Some(CursorShape::Pointer);
+        assert_eq!(is, hand, "{x} {:?}", r.hand.cursor);
+    }
+    r.click(90, 60);
+    assert_eq!(r.address(), "http://a.test/trail");
+    let mut r = Reader::at(addr, "http://a.test/");
+    r.click(200, 200);
+    for key in [Key::Tab, Key::Enter] {
+        let key = Event::Key(KeyEvent::new(key));
+        r.shell.handle(&mut r.hand, key);
+        r.settle();
+    }
+    assert_eq!(r.address(), "http://a.test/road");
+}
+
+/// Shops have their photos on a server of their own, and what lets the reader design
+/// something reads them from there.
+#[test]
+fn a_picture_that_is_shared_may_be_read_by_scripts() {
+    let svg = "<svg xmlns='http://www.w3.org/2000/svg' width='20' height='20'>\
+               <rect width='20' height='20' fill='#00f'/></svg>";
+    let kind = "\r\nContent-Type: image/svg+xml";
+    let shared = format!("{kind}\r\nAccess-Control-Allow-Origin: *");
+    let outer = page(
+        "<img src=//b.test/shared.svg><img id=own src=//b.test/own.svg crossorigin>\
+         <script>let said = [];\
+         function read(i) { let c = document.createElement('canvas').getContext('2d');\
+         c.drawImage(i, 0, 0);\
+         try { return c.getImageData(5, 5, 1, 1).data.join() } catch (e) { return e.name } }\
+         function say(what) { said.push(what); if (said.length == 3)\
+         document.title = said.sort().join(' ') }\
+         own.onerror = () => say('refused'); own.onload = () => say('no');\
+         onload = () => { say(read(document.images[0]));\
+         let i = new Image; i.crossOrigin = 'anonymous'; i.src = '//b.test/shared.svg';\
+         i.onload = () => say(read(i)); }</script>",
+    );
+    let (addr, log) = serve_and_note(
+        &[
+            ("a.test/", "", &outer),
+            ("b.test/shared.svg", &shared, svg),
+            ("b.test/own.svg", kind, svg),
+        ],
+        |at, req| format!("{at} {}", req.contains("Origin: ")),
+    );
+    let r = Reader::at(addr, "http://a.test/");
+    assert_eq!(
+        r.shell.active_title(),
+        "0,0,255,255 SecurityError refused",
+        "{:?}",
+        log.lock().unwrap()
+    );
 }

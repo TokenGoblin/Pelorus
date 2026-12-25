@@ -19,6 +19,7 @@ use px_ipc::page::{Head, Need, NeedId, Word};
 use px_net::browse::{Ask, Source};
 use px_net::transport::Cancel;
 use px_store::downloads::Part;
+use px_websec::referrer::ReferrerPolicy;
 
 use crate::arrive::Arrived;
 use crate::saving::Saving;
@@ -27,7 +28,7 @@ use crate::web::{Net, Want, Wants};
 /// Something a load has to say.
 pub enum Step {
     /// The page, or one that says why there is none.
-    Page(Arrived),
+    Page(Box<Arrived>),
     /// What the references of the page are relative to, when it says that itself.
     Base(String),
     /// Something the page needed, or that it cannot have it.
@@ -172,7 +173,7 @@ impl Loads {
             .spawn(work);
         if started.is_err() {
             let page = crate::web::failed(url, "The computer has no room for another page.");
-            let _ = self.out.send((id, Step::Page(page)));
+            let _ = self.out.send((id, Step::Page(Box::new(page))));
         }
         id
     }
@@ -216,12 +217,19 @@ impl Loads {
     }
 
     /// Have the page of load `id` get something. Whether there is anyone to ask.
-    pub fn want(&mut self, id: u64, need: NeedId, what: Need, body: Vec<u8>) -> bool {
+    pub fn want(
+        &mut self,
+        id: u64,
+        need: NeedId,
+        what: Need,
+        body: Vec<u8>,
+        refers: Option<ReferrerPolicy>,
+    ) -> bool {
         let Some(l) = self.open.get_mut(&id).filter(|l| l.fetching < MOST) else {
             return false;
         };
         l.fetching += 1;
-        l.wants.send(Want::Need(need, what, body)).is_ok()
+        l.wants.send(Want::Need(need, what, body, refers)).is_ok()
     }
 
     /// The page of load `id` does without something it asked for.

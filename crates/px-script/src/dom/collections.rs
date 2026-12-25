@@ -55,7 +55,7 @@ impl Which {
 }
 
 /// What is on the window by its `name`.
-const NAMED: &[&str] = &["embed", "form", "iframe", "img", "object"];
+const NAMED: &[&str] = &["embed", "form", "frame", "iframe", "img", "object"];
 
 fn is(n: &Node, names: &[&str]) -> bool {
     html_name(n).is_some_and(|l| names.contains(&l))
@@ -253,7 +253,7 @@ impl Page {
             let mut ids = arena.named(By::Id, name);
             let mut named = arena.named(By::Name, name);
             named.retain(|n| arena.get(*n).is_some_and(|n| is(n, NAMED)));
-            let is_frame = |n: &NodeId| arena.get(*n).is_some_and(|n| n.is_html("iframe"));
+            let is_frame = |n: &NodeId| arena.get(*n).is_some_and(|n| n.is_frame());
             // By its number, or by its name, which comes before what anything else has.
             let number = name.parse().ok().filter(|n: &usize| n.to_string() == name);
             let numbered = number.and_then(|at| {
@@ -289,7 +289,7 @@ impl Page {
             let Some(n) = arena.get(id) else {
                 continue;
             };
-            if n.is_html("iframe") {
+            if n.is_frame() {
                 names.push(frames.to_string());
                 frames += 1;
             }

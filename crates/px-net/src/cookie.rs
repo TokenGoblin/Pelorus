@@ -18,16 +18,17 @@
 //! `SameSite` say, over every host of the site (ADR 054). One that asks for no `Domain`
 //! stays with the host that set it.
 //!
-//! # Everything here fails closed
+//! # What an attribute that says nothing does
 //!
-//! An attribute that cannot be parsed does not become a default, it rejects
-//! the cookie. A `Domain` that does not domain-match the origin rejects the
-//! cookie. A cookie is not "mostly stored". The alternative — accept what we
-//! can and ignore the rest — is how a `Secure` flag gets dropped silently.
+//! As the standard has it (RFC 6265bis, 5.6), and that is the closed side each time: a
+//! `Domain` with nothing in it leaves the cookie with its host, a `Path` that is none with
+//! the directory of the page, a `SameSite` that nobody knows with `Lax`, and a lifetime that
+//! cannot be read makes it a cookie of this session. What asks for more than it may have
+//! gets nothing: a `Domain` that does not domain-match the origin rejects the cookie. So do a
+//! `Secure` that did not come over TLS and a name whose promise is not kept.
 //!
-//! `Expires` is the exception, because its failure is already closed: a date that
-//! cannot be read makes a session cookie, forgotten sooner than asked and never
-//! later.
+//! These used to reject the cookie as well, and signing in at a site that writes one of them
+//! went round in circles.
 
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -35,8 +36,11 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use crate::partition::{Origin, PartitionKey};
 use crate::psl::PublicSuffixList;
 
-/// Longest `Set-Cookie` header accepted, in bytes.
+/// Longest name and value together, in bytes (RFC 6265bis 5.7).
 const MAX_COOKIE_BYTES: usize = 4096;
+
+/// Longest value of an attribute, in bytes. A longer one says nothing (RFC 6265bis 5.6).
+const MAX_ATTRIBUTE_BYTES: usize = 1024;
 
 /// Most cookies stored for one domain in one partition. Large sites have more than the 50
 /// that RFC 6265bis asks for at least.
@@ -67,13 +71,10 @@ pub enum SameSite {
 /// Why a `Set-Cookie` was not stored.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Rejected {
-    /// The header was longer than [`MAX_COOKIE_BYTES`].
+    /// The name and the value were longer than [`MAX_COOKIE_BYTES`].
     TooLarge,
-    /// There was no `name=value`.
+    /// There was no `name=value`, or something in it that no text has.
     Malformed,
-    /// An attribute was present but unparseable. Not ignored — see the module
-    /// documentation.
-    BadAttribute(&'static str),
     /// `Domain` named a public suffix. The supercookie.
     PublicSuffixDomain,
     /// `Domain` did not domain-match the origin that sent it.
@@ -82,7 +83,7 @@ pub enum Rejected {
     InsecureSameSiteNone,
     /// A `__Secure-` or `__Host-` prefix whose requirements were not met.
     PrefixViolation(&'static str),
-    /// The jar for this partition is full.
+    /// The jar for this partition is full of `Secure` ones, and this came over plaintext.
     JarFull,
     /// A `Secure` cookie arrived over a connection that is not secure.
     ///
@@ -101,9 +102,8 @@ pub enum Rejected {
 impl std::fmt::Display for Rejected {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::TooLarge => write!(f, "the Set-Cookie header is too large"),
+            Self::TooLarge => write!(f, "the cookie is too large"),
             Self::Malformed => write!(f, "no name=value in the Set-Cookie header"),
-            Self::BadAttribute(which) => write!(f, "unparseable {which} attribute"),
             Self::PublicSuffixDomain => {
                 write!(f, "Domain names a public suffix; that is a supercookie")
             }
@@ -206,6 +206,16 @@ pub struct Jar {
     shelves: BTreeMap<String, Vec<Cookie>>,
 }
 
+/// Whose cookies there are the most of on a shelf.
+fn most_of(shelf: &[Cookie]) -> Option<String> {
+    let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
+    for c in shelf {
+        *counts.entry(&c.domain).or_default() += 1;
+    }
+    let most = counts.into_iter().max_by_key(|(_, n)| *n)?;
+    Some(most.0.to_owned())
+}
+
 /// Put `cookie`, which came from a secure origin or not, on a shelf.
 fn admit(shelf: &mut Vec<Cookie>, cookie: Cookie, secure: bool) -> Result<(), Rejected> {
     if !secure
@@ -232,7 +242,18 @@ fn admit(shelf: &mut Vec<Cookie>, cookie: Cookie, secure: bool) -> Result<(), Re
     shelf.retain(|stored| !stored.is_expired(now));
     let alike = shelf.iter().filter(|c| c.domain == cookie.domain).count();
     if alike >= MAX_PER_DOMAIN || shelf.len() >= MAX_PER_SITE {
-        return Err(Rejected::JarFull);
+        let domain = if alike >= MAX_PER_DOMAIN {
+            cookie.domain.clone()
+        } else {
+            most_of(shelf).ok_or(Rejected::JarFull)?
+        };
+        // The oldest makes room, and first one that is not `Secure` (RFC 6265bis 5.7). Who writes
+        // over plaintext does not get at the others.
+        let mut of = shelf.iter().enumerate().filter(|(_, c)| c.domain == domain);
+        let oldest = of.clone().find(|(_, c)| !c.secure);
+        let gone = oldest.or_else(|| of.next().filter(|_| secure));
+        let (at, _) = gone.ok_or(Rejected::JarFull)?;
+        shelf.remove(at);
     }
     shelf.push(cookie);
     Ok(())
@@ -260,7 +281,18 @@ impl Jar {
         key: &PartitionKey,
         header: &str,
     ) -> Result<(), Rejected> {
-        let cookie = parse(psl, key.origin(), header)?;
+        self.store_at(psl, key, "/", header)
+    }
+
+    /// As [`Jar::store`], from the answer for `path`.
+    pub fn store_at(
+        &mut self,
+        psl: &PublicSuffixList,
+        key: &PartitionKey,
+        path: &str,
+        header: &str,
+    ) -> Result<(), Rejected> {
+        let cookie = parse_at(psl, key.origin(), path, header)?;
 
         let shelf = key.top_level_site().to_owned();
         let shelf = self.shelves.entry(shelf).or_default();
@@ -318,15 +350,16 @@ impl Jar {
             .join("; ")
     }
 
-    /// Store a cookie that a script of `key`'s origin set (RFC 6265bis 5.7, a "non-HTTP"
+    /// Store a cookie that a script of a page at `path` of `key`'s origin set (RFC 6265bis 5.7, a "non-HTTP"
     /// API): it cannot make one that scripts do not see, nor touch one.
     pub fn store_from_script(
         &mut self,
         psl: &PublicSuffixList,
         key: &PartitionKey,
+        path: &str,
         text: &str,
     ) -> Result<(), Rejected> {
-        let cookie = parse(psl, key.origin(), text)?;
+        let cookie = parse_at(psl, key.origin(), path, text)?;
         let shelf = key.top_level_site().to_owned();
         let shelf = self.shelves.entry(shelf).or_default();
         let hidden = |c: &Cookie| {
@@ -373,12 +406,31 @@ impl Jar {
     }
 }
 
-/// Parse one `Set-Cookie` value against the origin that sent it.
-pub fn parse(psl: &PublicSuffixList, origin: &Origin, header: &str) -> Result<Cookie, Rejected> {
-    if header.len() > MAX_COOKIE_BYTES {
-        return Err(Rejected::TooLarge);
+/// The directory of what is at `path` (RFC 6265bis 5.1.4, "default-path").
+fn directory(path: &str) -> &str {
+    let path = path.split(['?', '#']).next().unwrap_or_default();
+    match path.rsplit_once('/') {
+        Some((before, _)) if before.starts_with('/') => before,
+        _ => "/",
     }
+}
 
+/// Parse one `Set-Cookie` value against the origin that sent it, at its root.
+pub fn parse(psl: &PublicSuffixList, origin: &Origin, header: &str) -> Result<Cookie, Rejected> {
+    parse_at(psl, origin, "/", header)
+}
+
+/// Parse one `Set-Cookie` value against the origin that sent it with what is at `at`.
+pub fn parse_at(
+    psl: &PublicSuffixList,
+    origin: &Origin,
+    at: &str,
+    header: &str,
+) -> Result<Cookie, Rejected> {
+    // What no text has could be taken for its end (RFC 6265bis 5.6, step 1).
+    if header.bytes().any(|b| b < 0x20 && b != b'\t' || b == 0x7f) {
+        return Err(Rejected::Malformed);
+    }
     let mut parts = header.split(';');
     let pair = parts.next().unwrap_or_default();
     let (name, value) = pair.split_once('=').ok_or(Rejected::Malformed)?;
@@ -386,6 +438,9 @@ pub fn parse(psl: &PublicSuffixList, origin: &Origin, header: &str) -> Result<Co
     let value = value.trim().to_owned();
     if name.is_empty() {
         return Err(Rejected::Malformed);
+    }
+    if name.len().saturating_add(value.len()) > MAX_COOKIE_BYTES {
+        return Err(Rejected::TooLarge);
     }
 
     let mut domain: Option<String> = None;
@@ -405,6 +460,9 @@ pub fn parse(psl: &PublicSuffixList, origin: &Origin, header: &str) -> Result<Co
             Some((key, val)) => (key.trim().to_ascii_lowercase(), val.trim()),
             None => (attribute.to_ascii_lowercase(), ""),
         };
+        if val.len() > MAX_ATTRIBUTE_BYTES {
+            continue;
+        }
 
         match key.as_str() {
             "domain" => {
@@ -412,29 +470,26 @@ pub fn parse(psl: &PublicSuffixList, origin: &Origin, header: &str) -> Result<Co
                     .trim_start_matches('.')
                     .trim_end_matches('.')
                     .to_ascii_lowercase();
-                if host.is_empty() {
-                    return Err(Rejected::BadAttribute("Domain"));
-                }
-                domain = Some(host);
+                domain = Some(host).filter(|h| !h.is_empty());
             }
-            "path" => {
-                if !val.starts_with('/') {
-                    return Err(Rejected::BadAttribute("Path"));
-                }
-                path = Some(val.to_owned());
-            }
+            "path" => path = Some(val.to_owned()).filter(|p| p.starts_with('/')),
             "secure" => secure = true,
             "httponly" => http_only = true,
             "samesite" => {
                 same_site = match val.to_ascii_lowercase().as_str() {
                     "strict" => SameSite::Strict,
-                    "lax" => SameSite::Lax,
                     "none" => SameSite::None,
-                    _ => return Err(Rejected::BadAttribute("SameSite")),
+                    _ => SameSite::Lax,
                 }
             }
             "max-age" => {
-                max_age = Some(val.parse().map_err(|_| Rejected::BadAttribute("Max-Age"))?);
+                let (sign, digits) = match val.strip_prefix('-') {
+                    Some(digits) => (-1, digits),
+                    None => (1, val),
+                };
+                if !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()) {
+                    max_age = Some(sign * digits.parse().unwrap_or(i64::MAX));
+                }
             }
             "expires" => expires = parse_date(val).or(expires),
             // Unknown attributes are ignored, which the RFC requires.
@@ -522,7 +577,7 @@ pub fn parse(psl: &PublicSuffixList, origin: &Origin, header: &str) -> Result<Co
         value,
         domain,
         host_only,
-        path: path.unwrap_or_else(|| "/".to_owned()),
+        path: path.unwrap_or_else(|| directory(at).to_owned()),
         secure,
         http_only,
         same_site,

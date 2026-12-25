@@ -158,6 +158,14 @@ impl Line {
         let mut hello = [0; 24];
         self.tls.read_exact(&mut hello)?;
         if hello != PREFACE {
+            // One that hangs up without a word to TLS, as many do.
+            for (path, kind) in [("/page", "text/html"), ("/script", "text/javascript")] {
+                if hello[4..].starts_with(path.as_bytes()) {
+                    let head = format!("HTTP/1.1 200 OK\r\nContent-Type: {kind}\r\n\r\nwords");
+                    self.tls.write_all(head.as_bytes())?;
+                    return self.tls.flush();
+                }
+            }
             // HTTP/1.1, of which it knows one word.
             self.tls.write_all(
                 b"HTTP/1.1 200 OK\r\nContent-Length: 3\r\nConnection: close\r\n\r\nold",
@@ -348,6 +356,9 @@ fn sandbox_reader_one_that_takes_one_at_a_time_is_spoken_to_so() {
     });
     // The connection that found it out was used for the first of them.
     assert_eq!((server.had.load(Ordering::SeqCst), c.shared()), (4, 0));
+    // ADR 115: what is looked at may end so, and what runs may not.
+    assert_eq!(get(&c, server.port, "/page"), b"words");
+    assert!(ask(&c, server.port, &RequestSpec::get("/script")).is_err());
 }
 
 #[test]

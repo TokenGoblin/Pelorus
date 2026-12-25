@@ -435,7 +435,7 @@ impl Page {
 
     fn is_replaced(&self, node: NodeId) -> bool {
         let of = [
-            "img", "input", "textarea", "select", "button", "canvas", "iframe", "video",
+            "img", "input", "textarea", "select", "button", "canvas", "iframe", "frame", "video",
         ];
         of.iter().any(|n| self.is_html(node, n))
     }

@@ -3899,7 +3899,7 @@ pub trait DocumentHost: NodeHost {
     /// Operation. [NewObject]: returns a fresh object.
     fn create_tree_walker(&mut self, this: rt::Handle<Document>, root: rt::Handle<Node>, what_to_show: u32, filter: ::std::option::Option<rt::Callback<NodeFilter>>) -> rt::HostResult<rt::Handle<TreeWalker>>;
     /// Operation.
-    fn open(&mut self, this: rt::Handle<Document>, unused1: ::std::option::Option<DOMString>, unused2: ::std::option::Option<DOMString>) -> rt::HostResult<rt::Handle<Document>>;
+    fn open(&mut self, this: rt::Handle<Document>, url: ::std::option::Option<DOMString>, name: ::std::option::Option<DOMString>, features: ::std::option::Option<DOMString>) -> rt::HostResult<::std::option::Option<DocumentOrWindowOrFramedWindow>>;
     /// Operation.
     fn close(&mut self, this: rt::Handle<Document>) -> rt::HostResult<()>;
     /// Operation.
@@ -11683,6 +11683,15 @@ pub enum DocumentOrBlobOrBufferSourceOrFormDataOrURLSearchParamsOrUsvString {
     FormData(rt::Handle<FormData>),
     URLSearchParams(rt::Handle<URLSearchParams>),
     UsvString(USVString),
+}
+
+/// Flattened IDL union.
+#[allow(non_camel_case_types)]
+#[derive(Debug, Clone, PartialEq)]
+pub enum DocumentOrWindowOrFramedWindow {
+    Document(rt::Handle<Document>),
+    Window(rt::Handle<Window>),
+    FramedWindow(rt::Handle<FramedWindow>),
 }
 
 /// Flattened IDL union.

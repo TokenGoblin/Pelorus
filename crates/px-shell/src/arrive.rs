@@ -12,6 +12,7 @@ use px_ipc::page::{Base, Home, Need, Opening, Shown, TitleText, UrlText, Work};
 use px_net::browse::{
     MAX_FONT_BYTES, MAX_IMAGE_BYTES, MAX_SCRIPT_BYTES, MAX_STYLESHEET_BYTES, Source,
 };
+use px_net::doors::Asks;
 use px_ui::text::sanitize;
 
 /// The beginning of a page.
@@ -25,6 +26,8 @@ pub struct Arrived {
     pub failed: bool,
     /// For a web page: the URL after redirects, which becomes the tab's address.
     pub final_url: Option<String>,
+    /// What comes after its `#`, where that is not what was asked for.
+    pub fragment: Option<String>,
     /// For a web page: what its links and forms go out with.
     pub from: Option<Arc<Source>>,
     /// Its site asked for it not to be kept.
@@ -32,8 +35,8 @@ pub struct Arrived {
     /// It is the answer to the form that was sent, so asking for it again is sending the
     /// form again.
     pub posted: bool,
-    /// Its server asks who the reader is, and whether it was told and did not take it.
-    pub asks: Option<bool>,
+    /// Its server asks who the reader is.
+    pub asks: Option<Asks>,
     /// It is written in the page around it (`srcdoc`), so it has no address.
     pub written: bool,
 }
@@ -49,11 +52,13 @@ impl Arrived {
                 scripts_of: None,
                 within: None,
                 opened: None,
+                leads_on: None,
             },
             body,
             site,
             failed: false,
             final_url: None,
+            fragment: None,
             from: None,
             no_store: false,
             posted: false,
@@ -103,8 +108,12 @@ impl Arrived {
                 scripts_of: origin_of(&doc.source),
                 within: None,
                 opened: None,
+                leads_on: doc
+                    .leads_on
+                    .and_then(|t| px_ipc::page::ShortText::new(t).ok()),
             },
             final_url: Some(doc.url.clone()),
+            fragment: doc.fragment,
             from: Some(doc.source),
             no_store: doc.no_store,
             posted: doc.posted,
@@ -172,8 +181,8 @@ fn site_of(url: &str) -> String {
 #[must_use]
 pub fn beside(page: &Path, need: &Need) -> Option<Vec<u8>> {
     let (path, most) = match need {
-        Need::Sheet(p) => (p, MAX_STYLESHEET_BYTES),
-        Need::Picture(p) => (p, MAX_IMAGE_BYTES),
+        Need::Sheet(p, _) => (p, MAX_STYLESHEET_BYTES),
+        Need::Picture(p, _) => (p, MAX_IMAGE_BYTES),
         Need::Font(p) => (p, MAX_FONT_BYTES),
         Need::Script { url, .. } => (url, MAX_SCRIPT_BYTES),
         // A file has no policy to ask.
@@ -216,7 +225,7 @@ mod tests {
         let page = dir.join("site/p.html");
         let ask = |p: std::path::PathBuf| {
             let p = p.to_string_lossy().into_owned();
-            beside(&page, &Need::Sheet(UrlText::new(p).unwrap()))
+            beside(&page, &Need::Sheet(UrlText::new(p).unwrap(), None))
         };
         assert!(ask(dir.join("site/a.css")).is_some());
         assert!(ask(dir.join("site/deep/b.css")).is_some());

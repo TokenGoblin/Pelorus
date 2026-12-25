@@ -90,7 +90,7 @@ impl Mouth {
     }
 }
 
-fn random<const N: usize>() -> Option<[u8; N]> {
+pub(crate) fn random<const N: usize>() -> Option<[u8; N]> {
     let mut bytes = [0; N];
     let from = rustls::crypto::ring::default_provider().secure_random;
     from.fill(&mut bytes).ok()?;

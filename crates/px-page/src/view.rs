@@ -22,6 +22,7 @@ use px_paint::raster::Canvas;
 use px_paint::scene::Bar;
 use px_script::{Fired, Member, Target, Writing};
 use px_ui::input::{Key, KeyEvent, Modifiers, PrimaryModifier};
+use px_websec::referrer::ReferrerPolicy;
 
 use crate::acts::Acts;
 use crate::ahead::Glance;
@@ -194,6 +195,8 @@ pub struct View {
     pub(crate) numbers: Vec<NodeId>,
     /// Somebody hears what is in it.
     pub(crate) hearing: Option<crate::hear::Hearing>,
+    /// Where it leads by itself.
+    pub(crate) onward: Option<crate::onward::Onward>,
 }
 
 /// How far a wheel goes: Shift turns it sideways, unless it already is.
@@ -228,6 +231,15 @@ fn key_of(k: px_ipc::page::Key) -> Key {
         W::PageUp => Key::PageUp,
         W::PageDown => Key::PageDown,
         W::F(n) => Key::F(n),
+    }
+}
+
+/// See [`FromPage::Refers`].
+pub(crate) fn refers(page: PageId, policy: ReferrerPolicy, all: bool) -> FromPage {
+    FromPage::Refers {
+        page,
+        policy: ShortText::truncated(policy.as_str().to_owned()),
+        all,
     }
 }
 
@@ -285,6 +297,7 @@ impl View {
             posted: Vec::new(),
             numbers: Vec::new(),
             hearing: None,
+            onward: None,
         }
     }
 
@@ -408,6 +421,8 @@ impl View {
 
     pub(crate) fn stop(&mut self) {
         self.loading(Load::stop);
+        self.load.leads_on = None;
+        self.onward = None;
     }
 
     pub(crate) fn loading(&mut self, f: impl FnOnce(&mut Load, &mut Around<'_>)) {
@@ -571,6 +586,7 @@ impl View {
             still,
             settled,
             self.says_in(),
+            self.onward.as_ref().map(crate::onward::Onward::wakes),
         ]
         .into_iter()
         .flatten()
@@ -585,6 +601,7 @@ impl View {
         self.select_on();
         self.carry_still();
         self.come_to_rest();
+        self.go_onward();
     }
 
     // -- scripts ------------------------------------------------------------------
@@ -1007,6 +1024,7 @@ impl View {
         let into = self.window_of(&target);
         if let (Ok(action), Some(send)) = (UrlText::new(s.action), send) {
             self.out.append(&mut pieces);
+            self.refers(s.quiet.then_some(ReferrerPolicy::NoReferrer));
             self.out.push(FromPage::Submit {
                 page,
                 action,
@@ -1014,6 +1032,11 @@ impl View {
                 into,
             });
         }
+    }
+
+    /// What comes next has something to say about how much of the page's address goes along.
+    pub(crate) fn refers(&mut self, policy: Option<ReferrerPolicy>) {
+        self.out.extend(policy.map(|p| refers(self.id, p, false)));
     }
 
     pub(crate) fn follow(&mut self, link: Link) {
@@ -1029,6 +1052,7 @@ impl View {
             return;
         }
         if let Ok(href) = UrlText::new(link.href) {
+            self.refers(link.refers);
             self.out.push(FromPage::Follow {
                 page: self.id,
                 href,
@@ -1085,7 +1109,19 @@ impl View {
             }
             // Shops open an empty one and send a form there.
             let opened = self.with_scripts(|h| h.window_called(name)).flatten();
-            opened.map_or(Whom::Beside, Whom::Opened)
+            if let Some(opened) = opened {
+                return Whom::Opened(opened);
+            }
+            // It may be of a frame beside this one, or in one (`frameset`), which is not known
+            // here.
+            if self.load.within.is_none() && !self.live.frames.has_any() {
+                return Whom::Beside;
+            }
+            self.out.push(FromPage::Calls {
+                page: self.id,
+                name: ShortText::truncated(name.to_owned()),
+            });
+            Whom::Called
         }
     }
 
@@ -1837,6 +1873,7 @@ impl View {
         }
         if self.load.is_whole() && !self.told.whole {
             self.told.whole = true;
+            self.lead_on();
             let pictures = u32::try_from(self.live.res.images.len()).unwrap_or(u32::MAX);
             self.out.push(FromPage::Whole { page, pictures });
         }

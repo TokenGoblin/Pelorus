@@ -299,6 +299,28 @@ impl Shell {
         out
     }
 
+    /// The frame in the tab of a page that has the name which the page has said, if it may be
+    /// moved by it: it is in the page, or in one of the page's own origin (HTML, "familiar
+    /// with").
+    pub(super) fn called(&self, by: DocId) -> Option<(DocId, FrameNo)> {
+        let of = |d: DocId| self.docs.get(&d)?.from.as_ref()?.origin();
+        let own = of(by);
+        let up = |d: &DocId| self.docs.get(d)?.inside.map(|(d, _)| d);
+        let may = |around: DocId| {
+            let mut all = std::iter::successors(Some(around), up);
+            all.any(|d| d == by || own.is_some() && of(d) == own)
+        };
+        let name = &self.docs.get(&by)?.calls;
+        if name.as_str().is_empty() {
+            return None;
+        }
+        self.tree_of(self.root_of(by)).into_iter().find_map(|d| {
+            let mut frames = self.docs.get(&d)?.frames.iter();
+            let (no, _) = frames.find(|(_, n)| n.said.name == *name)?;
+            may(d).then_some((d, *no))
+        })
+    }
+
     /// Whether a page is one of those that the reader is looking at.
     pub(super) fn is_in_active(&self, doc: DocId) -> bool {
         self.active_doc_id() == Some(self.root_of(doc))
@@ -623,7 +645,7 @@ impl Shell {
             return Some(step);
         };
         match step {
-            Step::Page(arrived) => self.arrive_in(page, frame, arrived),
+            Step::Page(arrived) => self.arrive_in(page, frame, *arrived),
             Step::Nothing | Step::Saving(_) => {
                 self.forget_coming(page, frame);
                 self.tell_framed(page, frame);
@@ -708,7 +730,11 @@ impl Shell {
             still,
         });
         let url = arrived.final_url.clone();
-        let at = url.map(|u| Target::from(Target::web(&u).loc));
+        let fragment = arrived.fragment.clone();
+        let at = url.map(|u| Target {
+            fragment: fragment.clone(),
+            ..Target::web(&u)
+        });
         let home = arrived.home(tab.0);
         let body = arrived.body.clone();
         let mut doc = Doc::new(tab, arrived, load);
@@ -718,7 +744,7 @@ impl Shell {
         self.docs.insert(id, doc);
         self.pages.open(id.page(), &home, opening);
         self.tell_looks();
-        self.place(id, None, None);
+        self.place(id, None, fragment);
         self.send_body(id, &body);
     }
 
@@ -812,13 +838,7 @@ impl Shell {
 
     /// Have a frame show something else, because the page in it or one around it says so.
     pub(super) fn send_frame(&mut self, (page, frame): (DocId, FrameNo), by: DocId, trip: Trip) {
-        let Trip {
-            at,
-            post,
-            form,
-            alone,
-            ..
-        } = trip;
+        let Trip { at, post, .. } = &trip;
         let now = self.nest(page, frame).and_then(|n| n.shown);
         let shown = now.and_then(|d| Some((d, self.docs.get(&d)?.at.clone()?)));
         if let Some((doc, here)) = shown
@@ -828,12 +848,30 @@ impl Shell {
         {
             let fragment = at.fragment.clone();
             if let Some(d) = self.docs.get_mut(&doc) {
-                d.at = Some(at);
+                d.at = Some(at.clone());
             }
             self.place(doc, None, fragment);
             return;
         }
-        let Location::Web(url) = at.loc else { return };
+        self.fetch_in((page, frame), by, trip);
+    }
+
+    /// Fetch what is to be in a frame, for the page `by`.
+    fn fetch_in(&mut self, (page, frame): (DocId, FrameNo), by: DocId, trip: Trip) {
+        let Trip {
+            at,
+            post,
+            form,
+            alone,
+            refers,
+            ..
+        } = trip;
+        let Location::Web(mut url) = at.loc else {
+            return;
+        };
+        if let Some(f) = at.fragment {
+            url = format!("{url}#{f}");
+        }
         let from = self.docs.get(&by).and_then(|d| d.from.clone());
         let ask = Ask {
             url,
@@ -841,6 +879,7 @@ impl Shell {
             from,
             form,
             acted: !alone,
+            refers,
             ..Ask::default()
         };
         self.fill(page, frame, ask);
@@ -852,8 +891,7 @@ impl Shell {
         let said = self.nest(page, frame).map(|n| n.said.inside.clone());
         match (at, said) {
             (Some(at), _) => {
-                let at = Target::from(at.loc);
-                self.send_frame((page, frame), doc, Trip::from_page(at, doc));
+                self.fetch_in((page, frame), doc, Trip::from_page(at, doc));
             }
             (None, Some(Inside::Written(text))) => self.write_in(page, frame, text.as_str()),
             _ => {}

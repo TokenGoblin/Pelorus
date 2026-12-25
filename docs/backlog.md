@@ -1545,9 +1545,7 @@ sites showed, none of it fixed here:
   encrypted, which the switch says (Phase 19 has that ADR; change the words with it).
   There is one window for each profile (ADR 110): a second one of the same would need one
   process that owns all of them.
-- **A cookie with an unreadable `Path`, `Max-Age` or `SameSite` is refused**, where RFC
-  6265bis ignores the attribute. Deliberate (`px_net::cookie`); look here first when a
-  site will not sign in.
+- A cookie without a name (`Set-Cookie: value`) is refused, which RFC 6265bis keeps.
 - Cookies come back in the store's order, not the order they were set in, which decides
   the order of equal paths in a `Cookie` header.
 - HTTP/2 (ADR 088): a page's priorities (`fetchpriority`) are not passed on, a server that
@@ -1594,12 +1592,16 @@ sites showed, none of it fixed here:
 - **`srcset`/`sizes`** are evaluated at a device pixel ratio of 1; `sizes` knows
   `px`, `vw`, `em` and `(min|max)-width` conditions, not `calc()`. A page resized
   after load falls back on what was fetched for the plan width (1024 px).
-  `loading=lazy`, `decoding`, `crossorigin`, `referrerpolicy` and `image-set()` are
-  not honoured; `<img>` with `usemap` and `<input type=image>` are not images.
+  `decoding` and `image-set()` are not honoured. The areas of an image map
+  can be pressed and reached with Tab, and are not among what an assistant is told.
+- A `referrerpolicy` on `<script type=module>`, and on a stylesheet that a script puts in,
+  is not honoured; one on the page is (`<meta name=referrer>`), and those on links, forms,
+  pictures, frames and other scripts and stylesheets. A `<meta name=referrer>` that a script
+  puts in is not seen.
 - There is no image cache across loads.
 - **Background images.** `content-box` does not know a padding that is a percentage; a
   layer that expands to more than 20,000 tiles paints nothing; `background-attachment:
-  fixed` scrolls like `scroll` but for the canvas; a layer with a `background-blend-mode`
+  fixed` scrolls like `scroll` in tables, on letters and on paper; a layer with a `background-blend-mode`
   blends with whatever is under the box where the box has nothing there; the canvas background image is placed against the
   whole canvas, not the root element's box.
 - **Replaced sizing** is the simplified min/max form of CSS 2.1 10.4 (see
@@ -1760,8 +1762,6 @@ translate-only `transform`, `z-index` on flex/grid items. Still open:
 - A tab in a field is always eight spaces wide.
 - What was typed is kept for the last five pages of a tab, whole pages at a time. Going
   back further than that asks the site again and the form is empty.
-- A server that asks for a name and a password by itself is told them only in the plain way (ADR
-  109). `Digest`, which some cameras and old routers want alone, is not there.
 - Nothing marks a password field on an `http` page by itself (its address is marked, ADR 104).
 - Percentages in the padding of a control are resolved against zero when its text is
   placed.
@@ -1897,7 +1897,10 @@ that sites miss most first:
 - The find bar looks in the page at the top only.
 - Round corners of a frame, or around it, do not cut off what is in it.
 - `transform` and filters of a frame's own do not reach what is in it.
-- `<frameset>`, `<object>` and `<embed>` have no page in them, and `srcdoc` and frames do
+- The edges between the frames of a `frameset` cannot be dragged, and a `frame` is an
+  `HTMLIFrameElement` to scripts. `window.open` with the name of a frame beside the page opens
+  a tab.
+- `<object>` and `<embed>` have no page in them, and `srcdoc` and frames do
   nothing in a page that is a file. `data:` and `javascript:` addresses leave a frame empty.
 - `loading=lazy` looks at how far a frame is from the page area only when a picture is made.
 - Everything of a frame is drawn, also what is not in sight, up to 16 384 pixels high.

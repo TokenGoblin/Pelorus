@@ -19,6 +19,7 @@
 //! squircle, in a grey that shows on light and dark alike.
 
 use std::collections::BTreeMap;
+use std::ops::Range;
 use std::sync::OnceLock;
 
 use px_css::controls::Zoom;
@@ -61,6 +62,13 @@ pub struct Hit {
     pub node: NodeId,
     /// The nearest box that clips it.
     clip: Option<FragmentId>,
+}
+
+/// Where in a box a point is, from its top left corner, and how large that is.
+#[derive(Clone, Copy, Debug)]
+pub struct Spot {
+    pub at: (Au, Au),
+    pub size: (Au, Au),
 }
 
 /// A box that clips what is in it.
@@ -163,6 +171,22 @@ impl Scene {
             Some((e, _)) if *e == end => {}
             _ => self.runs.push((end, space)),
         }
+    }
+
+    /// The items between these moved with the window, among those of a box in `space`.
+    pub(crate) fn mark_still(&mut self, still: Range<usize>, space: SpaceId) {
+        for (end, space) in [(still.start, space), (still.end, SpaceId::VIEWPORT)] {
+            match self.runs.last_mut() {
+                Some((e, s)) if *s == space => *e = end.max(*e),
+                Some((e, _)) if *e >= end => {}
+                _ => self.runs.push((end, space)),
+            }
+        }
+    }
+
+    /// Whether what is added is in a turned box.
+    pub(crate) fn is_turned(&self) -> bool {
+        self.inner.is_some()
     }
 
     /// What is added from here on is in a turned box.
@@ -458,6 +482,17 @@ impl Scene {
         positions: &Positions,
         viewport: LogicalSize,
     ) -> Option<&Hit> {
+        Some(self.hit_at((x, y), positions, viewport)?.0)
+    }
+
+    /// The same, with where in the box of it the point is, and how large that is.
+    #[must_use]
+    pub fn hit_at(
+        &self,
+        (x, y): (i32, i32),
+        positions: &Positions,
+        viewport: LogicalSize,
+    ) -> Option<(&Hit, Spot)> {
         let offsets = self.scroll.offsets(positions, viewport);
         // The point as what is in each turned box has it. The outer ones come first.
         let point = Some((px(x), px(y)));
@@ -467,22 +502,24 @@ impl Scene {
             let turn = self.turned(Some(i), &offsets).next();
             points.push(out.zip(turn).and_then(|(p, t)| t.undo(p)));
         }
-        let covers = |r: &Rect, s: SpaceId, turn: Option<usize>| {
-            let at = turn.map_or(point, |t| points.get(t).copied().flatten());
-            let Some((x, y)) = at else {
-                return false;
-            };
+        let within = |r: &Rect, s: SpaceId, turn: Option<usize>| {
+            let (x, y) = turn.map_or(point, |t| points.get(t).copied().flatten())?;
             let d = offsets.get(s.index()).copied().unwrap_or_default();
-            let (left, top) = (r.x + d.0, r.y + d.1);
-            x >= left && x < left + r.width && y >= top && y < top + r.height
+            let (x, y) = (x - r.x - d.0, y - r.y - d.1);
+            let is_in = x >= Au(0) && x < r.width && y >= Au(0) && y < r.height;
+            is_in.then_some((x, y))
         };
-        self.hits.iter().rev().find(|h| {
+        let covers = |r: &Rect, s: SpaceId, turn: Option<usize>| within(r, s, turn).is_some();
+        let hit = self.hits.iter().rev().find(|h| {
             covers(&h.own, h.space, h.turn)
                 && std::iter::successors(h.clip.and_then(|c| self.clips.get(&c)), |c| {
                     c.outer.and_then(|c| self.clips.get(&c))
                 })
                 .all(|c| covers(&c.rect, c.space, c.turn))
-        })
+        })?;
+        let at = within(&hit.own, hit.space, hit.turn)?;
+        let size = (hit.own.width, hit.own.height);
+        Some((hit, Spot { at, size }))
     }
 
     /// What of the page is in front of the box of `node`, bottom first: where it is in the

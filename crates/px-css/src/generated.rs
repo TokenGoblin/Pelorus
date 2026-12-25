@@ -424,6 +424,7 @@ fn takes_pseudos(local: &str) -> bool {
             | "textarea"
             | "select"
             | "iframe"
+            | "frame"
             | "video"
             | "audio"
             | "canvas"

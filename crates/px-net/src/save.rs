@@ -61,7 +61,8 @@ impl Take {
         if !(200..300).contains(&head.status) {
             return None;
         }
-        let content_type = head.header("content-type");
+        let content_type = head.content_type();
+        let content_type = content_type.as_deref();
         let mut disposition = head
             .header("content-disposition")
             .map(Disposition::parse)
@@ -92,8 +93,8 @@ impl Take {
 /// browsers save it as it is.
 pub(crate) fn is_coded(head: &ResponseHead) -> bool {
     let archive = matches!(
-        head.header("content-type")
-            .and_then(|c| c.split(';').next())
+        head.content_type()
+            .and_then(|c| c.split(';').next().map(str::to_owned))
             .map(|c| c.trim().to_ascii_lowercase())
             .as_deref(),
         Some(

@@ -329,7 +329,7 @@ impl View {
     pub(crate) fn posted(&mut self, by: Whom, of: &str, data: &[u8]) {
         use px_script::Whom as W;
         let by = match by {
-            Whom::Own | Whom::Beside => W::Own,
+            Whom::Own | Whom::Beside | Whom::Called => W::Own,
             Whom::Around(n) => W::Around(n),
             Whom::Known(n) => W::Known(n),
             Whom::Opened(n) => W::Opened(n),
@@ -465,6 +465,9 @@ impl View {
                         data,
                     });
                 }
+            }
+            Ask::Quiet => {
+                self.refers(Some(px_websec::referrer::ReferrerPolicy::NoReferrer));
             }
             Ask::Reload => self.out.push(FromPage::Reload { page }),
             Ask::Travel(by) => self.out.push(FromPage::Travel { page, by }),
@@ -631,6 +634,7 @@ impl View {
                     None => common_target(&arena),
                 },
                 save: n.attribute("download").map(str::to_owned),
+                refers: crate::page::refers_of(n),
             });
             (link, n.is_html("label"))
         };
@@ -1199,8 +1203,9 @@ impl View {
             chosen.is_some_and(|(a, b)| a != b)
         });
         let address = |href: String| UrlText::new(href).ok();
-        let link = self.link_under(point).map(|l| l.href);
-        let link = link.filter(|h| !crate::load::is_script(h));
+        let link = self.link_under(point);
+        self.refers(link.as_ref().and_then(|l| l.refers));
+        let link = link.map(|l| l.href).filter(|h| !crate::load::is_script(h));
         let picture = node.and_then(|n| self.live.picture_address(n));
         let picture = picture.filter(|p| p.starts_with("https:") || p.starts_with("http:"));
         Beneath {

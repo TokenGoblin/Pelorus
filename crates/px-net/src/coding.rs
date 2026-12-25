@@ -8,10 +8,29 @@ pub const ACCEPT_ENCODING: &str = "gzip, deflate, br";
 /// The most codings one response may stack. Each is a chance to expand again.
 const MAX_CODINGS: usize = 3;
 
+/// The words that say how a body is packed: those that are registered (RFC 9110, 18.6), and the
+/// older names of two of them.
+const CODINGS: &[&str] = &[
+    "aes128gcm",
+    "br",
+    "compress",
+    "dcb",
+    "dcz",
+    "deflate",
+    "exi",
+    "gzip",
+    "pack200-gzip",
+    "x-compress",
+    "x-gzip",
+    "zstd",
+];
+
 /// Undo the codings listed in the `Content-Encoding` headers `fields`, in the
 /// order they were applied, producing at most `limit` bytes at every step. A
 /// coding that was not asked for is an error, as is a body that does not decode:
-/// what is left would not be what the server meant to send.
+/// what is left would not be what the server meant to send. Two slips are known for
+/// what they are (ADR 115): a word that is no coding, such as `utf-8` or `none`, says
+/// nothing, and what does not begin as gzip does was never packed.
 pub fn decode<'a>(
     fields: impl Iterator<Item = &'a str>,
     body: Vec<u8>,
@@ -20,7 +39,7 @@ pub fn decode<'a>(
     let codings: Vec<String> = fields
         .flat_map(|f| f.split(','))
         .map(|c| c.trim().to_ascii_lowercase())
-        .filter(|c| !c.is_empty() && c != "identity")
+        .filter(|c| CODINGS.contains(&c.as_str()))
         .collect();
     // Nothing to undo in a response with no body, whatever it says.
     if body.is_empty() {
@@ -32,6 +51,7 @@ pub fn decode<'a>(
     let mut body = body;
     for coding in codings.iter().rev() {
         body = match coding.as_str() {
+            "gzip" | "x-gzip" if codings.len() == 1 && !body.starts_with(&[0x1F, 0x8B]) => body,
             "gzip" | "x-gzip" => gzip::decompress(&body, limit)?,
             "br" => brotli::decompress(&body, limit)?,
             // The name means zlib, and some servers send bare DEFLATE for it.
@@ -83,6 +103,9 @@ mod tests {
             ("deflate", raw()),
             ("identity", PLAIN),
             ("", PLAIN),
+            ("utf-8", PLAIN),
+            ("none", PLAIN),
+            ("gzip", PLAIN),
         ] {
             assert_eq!(undo(&[field], body, 50).as_deref(), Ok(PLAIN), "{field}");
         }
@@ -115,7 +138,6 @@ mod tests {
     fn what_cannot_be_undone_is_an_error() {
         let g = gz(raw(), PLAIN);
         assert_eq!(undo(&["gzip"], &g, 49), Err(Error::TooLarge));
-        assert!(undo(&["gzip"], PLAIN, 50).is_err(), "not compressed at all");
         assert!(undo(&["zstd"], &g, 50).is_err());
         assert!(undo(&["gzip"], &g[..g.len() - 1], 50).is_err());
         assert_eq!(undo(&["gzip"], b"", 50).as_deref(), Ok(&b""[..]));

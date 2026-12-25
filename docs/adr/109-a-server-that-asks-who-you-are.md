@@ -42,7 +42,7 @@ reader got to see was the page that comes with it, if there was one, and no way 
 
 ## Consequences
 
-- `Digest`, which some cameras still want alone, is not there: it is in the backlog.
+- `Digest`, which some cameras still want alone, came with ADR 114.
 - The panel for signing in looks like the one of a page that asks something. What it is headed by
   tells them apart, and the box around a page's words is not there.
 

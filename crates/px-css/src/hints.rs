@@ -89,6 +89,56 @@ fn table_ancestor(arena: &Arena, id: NodeId) -> Option<NodeId> {
     None
 }
 
+/// HTML's "rules for parsing a list of dimensions", as the tracks of a grid. What is not all
+/// taken by them is shared out as the standard says ("the frameset layout").
+fn tracks(value: &str) -> String {
+    /// More than that many are not somebody's page.
+    const MOST: usize = 100;
+    let list = value.trim().trim_end_matches(',');
+    let sizes: Vec<(f64, char)> = list
+        .split(',')
+        .take(MOST)
+        .map(|one| {
+            let one = one.trim();
+            let kind = one.chars().rev().find(|c| matches!(c, '%' | '*'));
+            let number = quantity(one).and_then(|(n, _)| n.parse().ok());
+            match kind {
+                Some('*') => (number.unwrap_or(1.0), '*'),
+                Some(_) => (number.unwrap_or(0.0), '%'),
+                None => (number.unwrap_or(if one.is_empty() { 1.0 } else { 0.0 }), {
+                    if one.is_empty() { '*' } else { 'p' }
+                }),
+            }
+        })
+        .collect();
+    let has = |kind: char| sizes.iter().any(|(n, k)| *k == kind && *n > 0.0);
+    let (shares, parts) = (has('*'), has('%'));
+    let one = |(n, kind): &(f64, char)| match kind {
+        'p' if shares || parts => format!("{n}px"),
+        '%' if shares => format!("{n}%"),
+        _ => format!("minmax(0,{n}fr)"),
+    };
+    sizes.iter().map(one).collect::<Vec<_>>().join(" ")
+}
+
+/// Whether there is something between the frames of a `frameset`: not when it, one that it is in
+/// or one of its frames says so.
+fn has_edges(arena: &Arena, id: NodeId) -> bool {
+    let none = |n: NodeId| {
+        let is = |name: &str| {
+            attr(arena, n, name).is_some_and(|v| matches!(v.trim(), "0" | "no" | "NO" | "No"))
+        };
+        is("frameborder") || is("border") || is("framespacing")
+    };
+    let is_set = |n: &NodeId| arena.get(*n).is_some_and(|n| n.is_html("frameset"));
+    let up = |n: &NodeId| arena.get(*n).and_then(px_dom::Node::parent);
+    let mut around = std::iter::successors(Some(id), up)
+        .take_while(is_set)
+        .take(16);
+    let inside = arena.children(id).unwrap_or_default();
+    !around.any(none) && !inside.into_iter().any(none)
+}
+
 fn align_keyword(value: &str) -> Option<&'static str> {
     match value.trim().to_ascii_lowercase().as_str() {
         "left" => Some("left"),
@@ -349,6 +399,18 @@ fn own_css_for(arena: &Arena, id: NodeId) -> Option<String> {
                 css.push_str("white-space:nowrap;");
             }
         }
+        // HTML section 15.6 ("Frames and framesets"), as a grid.
+        "frameset" => {
+            css.push_str("display:grid;");
+            for name in ["rows", "columns"] {
+                let given = get(if name == "rows" { "rows" } else { "cols" });
+                let tracks = tracks(given.unwrap_or_default());
+                css.push_str(&format!("grid-template-{name}:{tracks};"));
+            }
+            if has_edges(arena, id) {
+                css.push_str("gap:4px;");
+            }
+        }
         // HTML section 15.4.3 ("Attributes for embedded content and images").
         "img" | "video" | "iframe" | "embed" | "object" | "canvas" | "input" => {
             let kind = &*name.local;
@@ -599,6 +661,33 @@ mod tests {
     fn hints_bgcolor_accepts_bare_hex() {
         let css = css_of("<table bgcolor=ff0000><tr><td>x", "table").unwrap();
         assert!(css.contains("background-color:#ff0000"));
+    }
+
+    #[test]
+    fn hints_of_a_frameset() {
+        let css = |h: &str| css_of(h, "frameset").unwrap();
+        let both = |rows: &str, cols: &str| {
+            format!("display:grid;grid-template-rows:{rows};grid-template-columns:{cols};")
+        };
+        let one = "minmax(0,1fr)";
+        assert_eq!(
+            css("<frameset rows='80, *,2*,10%' border=0>"),
+            both("80px minmax(0,1fr) minmax(0,2fr) 10%", one)
+        );
+        // What has nothing beside it that takes the rest is shared out.
+        assert_eq!(
+            css("<frameset cols='100,300'>"),
+            both(one, "minmax(0,100fr) minmax(0,300fr)") + "gap:4px;"
+        );
+        assert_eq!(
+            css("<frameset cols='100,30%,20%,' framespacing=0>"),
+            both(one, "100px minmax(0,30fr) minmax(0,20fr)")
+        );
+        assert_eq!(css("<frameset><frame frameborder=no>"), both(one, one));
+        assert_eq!(
+            css("<frameset cols=',;)x' frameborder=0>"),
+            both(one, "minmax(0,1fr) 0px")
+        );
     }
 
     #[test]

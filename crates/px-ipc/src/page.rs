@@ -304,6 +304,8 @@ pub struct Opening {
     /// A script of another page opened its window, and the two may still reach each other:
     /// the name that was given to the window.
     pub opened: Option<ShortText>,
+    /// Its `Refresh` header: where it leads by itself after a while.
+    pub leads_on: Option<ShortText>,
 }
 
 /// The most frames of one page that have a page in them.
@@ -350,6 +352,9 @@ pub enum Whom {
     Opened(u32),
     /// The one with the script that opened this one ([`Opening::opened`]).
     Opener,
+    /// The one among all in the tab that has the name of the last [`FromPage::Calls`], or a new
+    /// one.
+    Called,
 }
 
 /// What a frame is to have in it.
@@ -1131,10 +1136,12 @@ pub enum ReadAs {
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 pub enum Need {
     /// The stylesheet at this address. Answered with a [`ToPage::Head`] first, that says
-    /// where it was in the end and whether the page's scripts may read it.
-    Sheet(UrlText),
-    /// The picture. Answered as a sheet is.
-    Picture(UrlText),
+    /// where it was in the end and whether the page's scripts may read it. With it whether it
+    /// is asked for as another site may refuse it, and then whether with cookies
+    /// (`crossorigin`).
+    Sheet(UrlText, Option<bool>),
+    /// The picture. Asked for and answered as a sheet is.
+    Picture(UrlText, Option<bool>),
     /// The font.
     Font(UrlText),
     /// The script, or a module of one.
@@ -1715,6 +1722,22 @@ pub enum FromPage {
         /// How much further down they were.
         by: i16,
     },
+    /// The name that it means with [`Whom::Called`], which is of no frame of its own.
+    Calls {
+        /// The page.
+        page: PageId,
+        /// What it says.
+        name: ShortText,
+    },
+    /// How much of its address goes along with a request (Referrer Policy).
+    Refers {
+        /// The page.
+        page: PageId,
+        /// The policy's name.
+        policy: ShortText,
+        /// With all that it asks for from here on, and not only with what it says next.
+        all: bool,
+    },
 }
 
 /// How a page would have a lock ([`FromPage::Lock`]).
@@ -1797,6 +1820,8 @@ impl FromPage {
             | Self::Go { page, .. }
             | Self::Frame { page, .. }
             | Self::Unframe { page, .. }
+            | Self::Calls { page, .. }
+            | Self::Refers { page, .. }
             | Self::Frames { page, .. }
             | Self::Over { page, .. }
             | Self::Unscrolled { page, .. }

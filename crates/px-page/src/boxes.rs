@@ -74,6 +74,11 @@ impl Places {
     }
 }
 
+/// So much of the screen in the page's own pixels, when it is shown so large, in percent.
+pub(crate) fn css_px(a: Au, zoom: u32) -> f64 {
+    a.to_f64_px() * 100.0 / f64::from(zoom.max(1))
+}
+
 /// The document as it was laid out.
 pub(crate) struct Kept {
     // It goes before the engine whose rules it holds.
@@ -223,7 +228,7 @@ impl Kept {
     }
 
     /// The border widths of an element: top, right, bottom, left.
-    fn borders(&self, node: NodeId) -> [Au; 4] {
+    pub fn borders(&self, node: NodeId) -> [Au; 4] {
         let widths = px_css::paint::border_widths(&self.root, node);
         widths.unwrap_or_default()
     }
@@ -259,7 +264,7 @@ impl Kept {
         view: LogicalSize,
         zoom: u32,
     ) -> Option<Boxed> {
-        let own = |a: Au| a.to_f64_px() * 100.0 / f64::from(zoom.max(1));
+        let own = |a: Au| css_px(a, zoom);
         let whole = |n: i32| f64::from(n) * 100.0 / f64::from(zoom.max(1));
         let p = self.place(node)?;
         let scroll = self.tree.scroll();

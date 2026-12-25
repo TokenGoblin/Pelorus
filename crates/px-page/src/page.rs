@@ -44,6 +44,7 @@ use px_paint::frame::Area;
 use px_websec::csp::RequestKind;
 use px_websec::data_url::DataUrl;
 use px_websec::reference::{drive_path, file_url, percent_decode};
+use px_websec::referrer::ReferrerPolicy;
 
 const AU_PER_PX: i64 = 60;
 
@@ -676,6 +677,18 @@ pub struct Link {
     pub target: String,
     /// It is for saving what is there (`download`), under this name if it is not empty.
     pub save: Option<String>,
+    /// How much of the page's address goes along, where it says.
+    pub refers: Option<ReferrerPolicy>,
+}
+
+/// What a link says about how much of the page's address goes along.
+pub(crate) fn refers_of(node: &px_dom::Node) -> Option<ReferrerPolicy> {
+    let rel = attr(node, "rel").unwrap_or_default();
+    let mut rel = rel.split_ascii_whitespace();
+    if rel.any(|r| r.eq_ignore_ascii_case("noreferrer")) {
+        return Some(ReferrerPolicy::NoReferrer);
+    }
+    attr(node, "referrerpolicy").and_then(px_websec::referrer::parse_attribute)
 }
 
 /// The window that everything on a page is for which does not say itself.
@@ -696,13 +709,14 @@ fn links_of(arena: &px_dom::Arena) -> HashMap<px_dom::NodeId, Arc<Link>> {
         let Some(node) = arena.get(id) else { continue };
         let own = node
             .element_name()
-            .filter(|q| &*q.local == "a")
+            .filter(|q| matches!(&*q.local, "a" | "area"))
             .and_then(|_| attr(node, "href"))
             .map(|href| {
                 Arc::new(Link {
                     href: href.to_owned(),
                     target: attr(node, "target").unwrap_or(&common).to_owned(),
                     save: attr(node, "download").map(str::to_owned),
+                    refers: refers_of(node),
                 })
             });
         let link = own.or_else(|| out.get(&node.parent()?).cloned());
@@ -1020,7 +1034,7 @@ fn layout_inner(
             .collect();
         images.frames = arena
             .descendants(arena.document())
-            .filter(|n| arena.get(*n).is_some_and(|n| n.is_html("iframe")))
+            .filter(|n| arena.get(*n).is_some_and(|n| n.is_frame()))
             .collect();
         let before = kept.as_ref().and_then(|k| {
             Some(Before {
@@ -1455,7 +1469,7 @@ impl Drawn {
         let mut known = HashMap::new();
         text.keep_apart(tree, &mut |n| !can_select(arena, root, n, &mut known));
         Drawn {
-            stops: stops_of(arena, &laid.can_stop, &scene),
+            stops: laid.with_areas(stops_of(arena, &laid.can_stop, &scene), &scene),
             anchors,
             links: links_of(arena),
             text,
@@ -1916,11 +1930,74 @@ impl Laid {
         at: &Positions,
         view: (i32, i32),
     ) -> Option<px_dom::NodeId> {
-        let hit = self
-            .drawn()
-            .scene
-            .hit(point, at, view_size(view.0, view.1))?;
-        Some(hit.node)
+        let scene = &self.drawn().scene;
+        let (hit, spot) = scene.hit_at(point, at, view_size(view.0, view.1))?;
+        let area = self.area_in(hit.node, spot.at, spot.size);
+        Some(area.unwrap_or(hit.node))
+    }
+
+    /// The `<area>` of a picture at a point of its box.
+    fn area_in(
+        &self,
+        node: px_dom::NodeId,
+        inside: (Au, Au),
+        size: (Au, Au),
+    ) -> Option<px_dom::NodeId> {
+        attr(self.kept.arena.get(node)?, "usemap")?;
+        let (left, top, size) = self.picture_box(node, size);
+        let own = |a: Au| crate::boxes::css_px(a, self.zoom);
+        let at = (own(inside.0) - left, own(inside.1) - top);
+        crate::maps::area_at(&self.kept.arena, node, at, size)
+    }
+
+    /// Where Tab stops, with the areas of pictures that are seen.
+    fn with_areas(
+        &self,
+        mut stops: HashMap<px_dom::NodeId, (Rect, SpaceId)>,
+        scene: &Scene,
+    ) -> HashMap<px_dom::NodeId, (Rect, SpaceId)> {
+        let arena = &self.kept.arena;
+        let is_area = |n: &px_dom::NodeId| arena.get(*n).is_some_and(|n| n.is_html("area"));
+        if !self.can_stop.iter().any(is_area) {
+            return stops;
+        }
+        for h in scene.hits() {
+            let mapped = arena.get(h.node).and_then(|n| attr(n, "usemap"));
+            if mapped.is_none() {
+                continue;
+            }
+            let (left, top, size) = self.picture_box(h.node, (h.rect.width, h.rect.height));
+            let long = |px: f64| Au::from_f64_px(px * f64::from(self.zoom) / 100.0);
+            for (area, [l, t, r, b]) in crate::maps::boxes(arena, h.node, size) {
+                let rect = Rect {
+                    x: h.rect.x + long(left + l),
+                    y: h.rect.y + long(top + t),
+                    width: long(r - l),
+                    height: long(b - t),
+                };
+                if self.can_stop.contains(&area) {
+                    stops.entry(area).or_insert((rect, h.space));
+                }
+            }
+        }
+        stops
+    }
+
+    /// How far what is in the box of a picture is from the corner of that, and how large it
+    /// is, in the page's own pixels.
+    fn picture_box(&self, node: px_dom::NodeId, size: (Au, Au)) -> (f64, f64, (f64, f64)) {
+        let kept = &self.kept;
+        let own = |a: Au| crate::boxes::css_px(a, self.zoom);
+        let [top, right, bottom, left] = kept.borders(node).map(own);
+        let pad = |side: &str| {
+            let style = &self.engine.style;
+            let said = style.computed(&kept.arena, &kept.root, node, &format!("padding-{side}"));
+            said.trim_end_matches("px").parse::<f64>().unwrap_or(0.)
+        };
+        let (left, top) = (left + pad("left"), top + pad("top"));
+        let (right, bottom) = (right + pad("right"), bottom + pad("bottom"));
+        let size = (own(size.0) - left - right, own(size.1) - top - bottom);
+        (left, top, size)
     }
 
     /// The element or text of the document that something in the layout is of: itself, or

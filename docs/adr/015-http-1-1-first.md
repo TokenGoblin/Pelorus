@@ -1,6 +1,6 @@
 # 015 — HTTP/1.1, written here; HTTP/2 deferred to its own phase
 
-- **Status:** accepted; HTTP/2 is there since ADR 088
+- **Status:** accepted; HTTP/2 is there since ADR 088, and what is refused is less since ADR 115
 - **Date:** 2026-09-09
 - **Phase:** 3
 - **Invariants touched:** none

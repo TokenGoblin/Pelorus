@@ -803,13 +803,28 @@ impl host::DocumentHost for Page {
         Ok(())
     }
 
-    fn open(&mut self, this: H<Document>, _: Option<String>, _: Option<String>) -> R<H<Document>> {
+    fn open(
+        &mut self,
+        this: H<Document>,
+        url: Option<String>,
+        name: Option<String>,
+        features: Option<String>,
+    ) -> R<Option<host::DocumentOrWindowOrFramedWindow>> {
+        use host::DocumentOrWindowOrFramedWindow as Opened;
+        if let (Some(url), Some(name), Some(features)) = (url, name, features) {
+            // As in `onclick="open('/size', 'size', 'width=300')"`, where it is this one.
+            let window = self.open_window(&url, &name, &features)?;
+            return Ok(window.map(|w| match w {
+                host::WindowOrFramedWindow::Window(w) => Opened::Window(w),
+                host::WindowOrFramedWindow::FramedWindow(w) => Opened::FramedWindow(w),
+            }));
+        }
         if !self.reading && self.is_written_into() {
             self.begin_writing();
-            return Ok(this);
+        } else {
+            self.write_text(Vec::new(), "");
         }
-        self.write_text(Vec::new(), "");
-        Ok(this)
+        Ok(Some(Opened::Document(this)))
     }
 
     fn close(&mut self, _: H<Document>) -> R<()> {
