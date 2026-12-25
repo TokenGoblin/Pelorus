@@ -37,6 +37,8 @@ pub enum Key {
     Control,
     Alt,
     Meta,
+    /// The one for a menu, beside the space bar. Shift with F10 is the same.
+    Menu,
 }
 
 impl Key {
@@ -114,6 +116,13 @@ pub struct KeyEvent {
 }
 
 impl KeyEvent {
+    /// Whether it asks for the menu that the second button opens.
+    #[must_use]
+    pub fn wants_menu(&self) -> bool {
+        let bare = !self.mods.ctrl && !self.mods.alt && !self.mods.meta;
+        bare && (self.key == Key::Menu || (self.key == Key::F(10) && self.mods.shift))
+    }
+
     pub fn new(key: Key) -> KeyEvent {
         KeyEvent {
             key,

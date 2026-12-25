@@ -1702,10 +1702,10 @@ translate-only `transform`, `z-index` on flex/grid items. Still open:
 - Text in form fields is not found by the find bar, and an image's `alt` is not copied.
 - Only plain text is copied. The primary selection of X11 (select, then press the middle
   button) is not set or pasted.
-- Shift with the arrow keys does not extend a selection, and there is no caret browsing.
+- There is no caret browsing.
 - Selected text cannot be dragged elsewhere, nor a link or a picture (ADR 091).
-- No key opens the menu of the second button (ADR 086). A picture that is a background is not offered,
-  nor is a file that a page holds itself (`data:`, `blob:`).
+- A picture that is a background is not offered in the menu (ADR 086), nor is a file that a page
+  holds itself (`data:`, `blob:`).
 - The size chosen for a site is forgotten with the window, and the gap for a menu's arrow
   and the scrollbars stay as they are at every size.
 - What is found in a box that scrolls sideways or is cut off may still be out of sight. Who
@@ -1756,8 +1756,7 @@ What an address answers with is saved when the engine cannot show it or its site
 - On Linux the folder of a saved file is shown without the file being marked in it (ADR 119):
   that is asked for over the bus of the desktop (`org.freedesktop.FileManager1`).
 - The list is of this window and is forgotten with it. One that is cut off cannot be
-  taken up again (`Range`). Closing the window gives up on what is still arriving, without
-  asking.
+  taken up again (`Range`).
 - What is saved from the menu gets no name of the reader's, and a page can be saved as a PDF
   file only (ADR 094). A file that a page makes is held
   whole until it is written, 60 MiB at most (ADR 081).
@@ -2209,8 +2208,8 @@ ones that sites miss most first:
   is around the caret, and a page hears nothing of a key that one has taken (`Process` elsewhere).
 - On Linux the Compose key does nothing without an input method, and of three layouts or more only the first two are known:
   the table that a server gives to programs without XKB has no more.
-- A page hears nothing of Shift, Control, Alt or the Windows key by themselves, nor of an accent
-  that waits for its letter (`key` is `Dead` elsewhere), nor of Insert, Pause and the menu key.
+- A page hears nothing of an accent that waits for its letter (`key` is `Dead` elsewhere), nor of
+  Insert and Pause.
   `getModifierState` knows only the four that are said with each key.
 - `key` is what a key types, and `code` where it is, on both systems. For what a program types by
   the MCP switch there is only the first.

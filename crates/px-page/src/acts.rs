@@ -213,6 +213,7 @@ fn names_of_key(key: Key) -> (String, String, u32) {
         Key::Control => ("Control".to_owned(), "ControlLeft".to_owned(), 17),
         Key::Alt => ("Alt".to_owned(), "AltLeft".to_owned(), 18),
         Key::Meta => ("Meta".to_owned(), "MetaLeft".to_owned(), 91),
+        Key::Menu => named("ContextMenu", 93),
     }
 }
 
@@ -1180,6 +1181,50 @@ impl View {
             }
             _ => {}
         }
+    }
+
+    /// The reader asked for the menu with the keyboard: it is about what has that, and below
+    /// it.
+    pub(crate) fn menu_by_key(&mut self) {
+        let px = crate::page::px_of;
+        let caret = self.fill(|f, at| f.is_typing().then(|| f.caret_rect(at)).flatten());
+        let caret = caret.flatten().map(|r| (r.x, r.y, r.height));
+        let caret = caret.map(|(x, y, h)| (px(x), px(y), px(h)));
+        let has = self.fill(|f, _| f.focus().map(|f| f.node)).flatten();
+        let laid = self.live.laid.as_ref();
+        let stop = laid.zip(has).and_then(|(laid, node)| {
+            let (x, y, w, h) = laid.stop_at(node, &self.live.scroll, self.view())?;
+            Some((x + (w / 2).min(8), y, h))
+        });
+        let place = caret.or_else(|| self.caret_on_screen()).or(stop);
+        let (point, below) = match place {
+            Some((x, y, h)) => ((x, y + h / 2), (x, y + h)),
+            None => ((8, 8), (8, 8)),
+        };
+        if let Some(node) = self.keyed() {
+            let e = Fired::of("PointerEvent", "contextmenu");
+            let e = self.mouse(e, point, Mods::default(), false);
+            let e = e.with("button", Member::Number(2.0));
+            if self.with_scripts(|h| h.fire(Target::Node(node), &e)) == Some(false) {
+                return;
+            }
+        }
+        let what = match place {
+            Some(_) => {
+                let on = self.under(point);
+                self.beneath(on, point)
+            }
+            // Nothing has the keyboard but the page.
+            None => Beneath {
+                chosen: self.selected_text().is_some(),
+                ..Beneath::default()
+            },
+        };
+        self.out.push(FromPage::MenuAt {
+            page: self.id,
+            at: below,
+            what: Box::new(what),
+        });
     }
 
     /// The link that a point is on.

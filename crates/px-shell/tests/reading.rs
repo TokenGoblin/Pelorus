@@ -514,6 +514,46 @@ fn a_menu_says_what_can_be_done_with_what_is_pressed() {
     assert_eq!(p.chosen(), "aaaa bbbb");
 }
 
+/// The key for a menu, and Shift with F10, have the menu of what has the keyboard, below it.
+#[test]
+fn a_menu_can_be_had_from_the_keyboard() {
+    open("first", "");
+    let mut p = open(
+        "keyed",
+        "<p><a href=first.html>aaaa</a> bbbb</p><input value=held>\
+         <button oncontextmenu='event.preventDefault(); document.title = \"own\"'>b</button>",
+    );
+    // Nothing has it but the page.
+    p.key(Key::Menu, false, false);
+    p.take(2);
+    assert!(p.chosen().starts_with("aaaa bbbb"));
+    p.key(Key::Escape, false, false);
+    // The link.
+    p.key(Key::Tab, false, false);
+    p.key(Key::F(10), false, true);
+    p.take(3);
+    assert!(p.w.clipboard.ends_with("/first.html"), "{}", p.w.clipboard);
+    // The field, whose text is selected by the key that came there.
+    p.key(Key::Tab, false, false);
+    p.key(Key::Menu, false, false);
+    let menu = p.s.chrome().menu().expect("a menu").panel();
+    let field = p.s.view().y + 312;
+    assert!((menu.y - field).abs() < 20, "{menu:?} {field}");
+    p.take(2);
+    assert_eq!(p.w.clipboard, "held");
+    // A page may see to it itself, and F10 alone is the page's.
+    p.key(Key::Tab, false, false);
+    p.key(Key::Menu, false, false);
+    assert_eq!(p.s.active_title(), "own");
+    assert!(p.s.chrome().menu().is_none());
+    p.key(Key::F(10), false, false);
+    assert!(p.s.chrome().menu().is_none());
+    // The address field has its own.
+    p.key(Key::Char('l'), true, false);
+    p.key(Key::Menu, false, false);
+    assert!(p.s.chrome().menu().is_some());
+}
+
 #[test]
 fn a_page_may_see_to_the_press_itself_but_not_with_shift() {
     open("first", "");

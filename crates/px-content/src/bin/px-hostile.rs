@@ -105,6 +105,11 @@ fn act<R: std::io::Read, W: std::io::Write>(
                 page,
                 what: Box::default(),
             })?;
+            c.send(&FromPage::MenuAt {
+                page,
+                at: (i32::MAX, i32::MIN),
+                what: Box::default(),
+            })?;
             c.send(&FromPage::Adrift { page })?;
             c.send(&FromPage::Choose {
                 page,

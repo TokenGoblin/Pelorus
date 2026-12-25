@@ -94,6 +94,15 @@ pub const LEAVE_WORDS: &str =
     "The page wants you to be asked first. What you entered here may not be saved.";
 pub const LEAVE: &str = "Leave";
 pub const STAY: &str = "Stay";
+/// Before the reader closes a window that is still saving files.
+pub const CLOSE_WINDOW: &str = "Close this window?";
+/// Under its name.
+pub const LOSES_FILE: &str = "This file is not saved yet. It is lost if the window closes now.";
+pub const LOSES_FILES: &str =
+    "These files are not saved yet. They are lost if the window closes now.";
+/// Between the name of the first file and how many more there are.
+pub const AND_MORE: &str = " and ";
+pub const MORE_FILES: &str = " more";
 /// Before the address of a page that came unencrypted.
 pub const NOT_ENCRYPTED: &str = "Not encrypted";
 /// Before a form of a page that came encrypted goes to an address that is not.

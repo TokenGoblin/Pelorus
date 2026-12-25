@@ -44,6 +44,8 @@ pub enum Wanted {
     Password,
     /// Whether they mean to leave it. These words are the window's, not the page's.
     Leave,
+    /// Whether the window may close although files are not saved yet. These as well.
+    Close,
     /// Whether a form may go out unencrypted. These are the window's too.
     Plain,
 }
@@ -54,7 +56,7 @@ impl Wanted {
     pub fn is_ours(&self) -> bool {
         matches!(
             self,
-            Self::Leave | Self::Plain | Self::Name | Self::Password
+            Self::Leave | Self::Close | Self::Plain | Self::Name | Self::Password
         )
     }
 
@@ -74,6 +76,7 @@ impl Wanted {
             Self::Name => [ui::WANTS_NAME, ui::NEXT, ui::CANCEL],
             Self::Password => [ui::WANTS_PASSWORD, ui::SIGN_IN, ui::CANCEL],
             Self::Leave => [ui::LEAVE_PAGE, ui::LEAVE, ui::STAY],
+            Self::Close => [ui::CLOSE_WINDOW, ui::CLOSE, ui::STAY],
             Self::Plain => [ui::SEND_PLAIN, ui::SEND, ui::DO_NOT_SEND],
         }
     }

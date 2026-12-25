@@ -919,6 +919,14 @@ impl Chrome {
         if k.key == Key::Tab && plain && (self.address.is_editing() || self.focus.is_some()) {
             return self.traverse(k.mods.shift);
         }
+        if self.address.is_editing() && k.wants_menu() {
+            let field = self.layout().field;
+            self.open_own_menu(Point {
+                x: field.x + 12,
+                y: field.y + field.h,
+            });
+            return consumed(Vec::new());
+        }
         if self.address.is_editing() {
             if plain && !self.offers.list().is_empty() {
                 match k.key {

@@ -331,6 +331,14 @@ impl Saves {
         self.list.iter().any(|s| matches!(s.state, State::Running))
     }
 
+    /// The names of those that the reader does not have yet: they are arriving, or wait for
+    /// them to say that they want them.
+    pub(crate) fn not_yet(&self) -> Vec<&str> {
+        let open = |s: &&Save| matches!(s.state, State::Running | State::Asking(..));
+        let all = self.list.iter().filter(open);
+        all.map(|s| s.what.name.as_str()).collect()
+    }
+
     /// Give up on all that are.
     pub(crate) fn stop(&mut self) {
         for s in &self.list {

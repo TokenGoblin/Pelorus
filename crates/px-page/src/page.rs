@@ -2125,6 +2125,20 @@ impl Laid {
         }
     }
 
+    /// Where a stop is in the page area: its corner, its width and its height.
+    pub(crate) fn stop_at(
+        &self,
+        node: px_dom::NodeId,
+        at: &Positions,
+        view: (i32, i32),
+    ) -> Option<(i32, i32, i32, i32)> {
+        let (r, space) = self.drawn().stops.get(&node)?;
+        let offsets = self.moves().offsets(at, view_size(view.0, view.1));
+        let by = offsets.get(space.index()).copied().unwrap_or_default();
+        let size = (ceil_px(r.width), ceil_px(r.height));
+        Some((px_of(r.x + by.0), px_of(r.y + by.1), size.0, size.1))
+    }
+
     /// Scroll no further than it takes to have a stretch of the text in sight, clear of
     /// what a page may keep at its edges.
     pub fn reveal_text(&self, range: &Range<usize>, at: &mut Positions, view: (i32, i32)) {

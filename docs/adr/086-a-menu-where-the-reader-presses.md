@@ -1,5 +1,9 @@
 # ADR 086: A menu where the reader presses, and links in tabs behind
 
+> **Note, 2026-12-25:** the key for a menu, and Shift with F10, have it too. Only the page knows
+> where what has the keyboard is, so it says that as well (`FromPage::MenuAt`). It is asked for as
+> a press is: once for each such key, and wherever the page says, it is within the page.
+
 - Status: accepted
 - Date: 2026-12-24
 - Phase: 13 (what sites need), and daily driver

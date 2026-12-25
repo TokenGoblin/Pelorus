@@ -50,6 +50,7 @@ fn key_of(k: Key) -> WireKey {
         Key::Control => WireKey::Control,
         Key::Alt => WireKey::Alt,
         Key::Meta => WireKey::Meta,
+        Key::Menu => WireKey::Menu,
     }
 }
 
@@ -338,6 +339,7 @@ impl Shell {
             // Shift with Delete and Insert, and Control with Insert, are the old keys for
             // it; the page's fields know only the first.
             Key::Delete if k.mods.shift => g.copy = true,
+            _ if k.wants_menu() => g.menu_there = true,
             _ => {}
         });
     }
