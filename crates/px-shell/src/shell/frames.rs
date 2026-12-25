@@ -730,7 +730,11 @@ impl Shell {
             still,
         });
         let url = arrived.final_url.clone();
-        let at = url.map(|u| Target::from(Target::web(&u).loc));
+        let fragment = arrived.fragment.clone();
+        let at = url.map(|u| Target {
+            fragment: fragment.clone(),
+            ..Target::web(&u)
+        });
         let home = arrived.home(tab.0);
         let body = arrived.body.clone();
         let mut doc = Doc::new(tab, arrived, load);
@@ -740,7 +744,7 @@ impl Shell {
         self.docs.insert(id, doc);
         self.pages.open(id.page(), &home, opening);
         self.tell_looks();
-        self.place(id, None, None);
+        self.place(id, None, fragment);
         self.send_body(id, &body);
     }
 
@@ -834,13 +838,7 @@ impl Shell {
 
     /// Have a frame show something else, because the page in it or one around it says so.
     pub(super) fn send_frame(&mut self, (page, frame): (DocId, FrameNo), by: DocId, trip: Trip) {
-        let Trip {
-            at,
-            post,
-            form,
-            alone,
-            ..
-        } = trip;
+        let Trip { at, post, .. } = &trip;
         let now = self.nest(page, frame).and_then(|n| n.shown);
         let shown = now.and_then(|d| Some((d, self.docs.get(&d)?.at.clone()?)));
         if let Some((doc, here)) = shown
@@ -850,12 +848,29 @@ impl Shell {
         {
             let fragment = at.fragment.clone();
             if let Some(d) = self.docs.get_mut(&doc) {
-                d.at = Some(at);
+                d.at = Some(at.clone());
             }
             self.place(doc, None, fragment);
             return;
         }
-        let Location::Web(url) = at.loc else { return };
+        self.fetch_in((page, frame), by, trip);
+    }
+
+    /// Fetch what is to be in a frame, for the page `by`.
+    fn fetch_in(&mut self, (page, frame): (DocId, FrameNo), by: DocId, trip: Trip) {
+        let Trip {
+            at,
+            post,
+            form,
+            alone,
+            ..
+        } = trip;
+        let Location::Web(mut url) = at.loc else {
+            return;
+        };
+        if let Some(f) = at.fragment {
+            url = format!("{url}#{f}");
+        }
         let from = self.docs.get(&by).and_then(|d| d.from.clone());
         let ask = Ask {
             url,
@@ -874,8 +889,7 @@ impl Shell {
         let said = self.nest(page, frame).map(|n| n.said.inside.clone());
         match (at, said) {
             (Some(at), _) => {
-                let at = Target::from(at.loc);
-                self.send_frame((page, frame), doc, Trip::from_page(at, doc));
+                self.fetch_in((page, frame), doc, Trip::from_page(at, doc));
             }
             (None, Some(Inside::Written(text))) => self.write_in(page, frame, text.as_str()),
             _ => {}

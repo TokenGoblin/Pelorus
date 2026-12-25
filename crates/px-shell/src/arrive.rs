@@ -26,6 +26,8 @@ pub struct Arrived {
     pub failed: bool,
     /// For a web page: the URL after redirects, which becomes the tab's address.
     pub final_url: Option<String>,
+    /// What comes after its `#`, where that is not what was asked for.
+    pub fragment: Option<String>,
     /// For a web page: what its links and forms go out with.
     pub from: Option<Arc<Source>>,
     /// Its site asked for it not to be kept.
@@ -55,6 +57,7 @@ impl Arrived {
             site,
             failed: false,
             final_url: None,
+            fragment: None,
             from: None,
             no_store: false,
             posted: false,
@@ -106,6 +109,7 @@ impl Arrived {
                 opened: None,
             },
             final_url: Some(doc.url.clone()),
+            fragment: doc.fragment,
             from: Some(doc.source),
             no_store: doc.no_store,
             posted: doc.posted,

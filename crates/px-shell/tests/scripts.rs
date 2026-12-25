@@ -928,7 +928,7 @@ fn a_page_fetches_what_it_shows() {
             ),
             (
                 "/api/items",
-                "Content-Type: application/json\r\nX-More: 7\r\nSet-Cookie: b=2\r\n",
+                "Content-Type: application/json\r\nX-More: 7\r\nSet-Cookie: b=2; Path=/\r\n",
                 "{\"items\":[\"one\",\"two\"]}",
             ),
             ("/shut", "", "secret"),
@@ -3265,4 +3265,41 @@ fn a_page_can_tell_how_much_text_is_in_a_field() {
     w.click(20, 20);
     w.key(Key::Enter);
     assert_eq!(w.title(), "110");
+}
+
+/// Signing in by way of somebody else hands over what it has behind a `#`, and what is put in a
+/// frame is often told there what it is to be.
+#[test]
+fn what_is_behind_the_hash_goes_along_to_where_a_page_ends() {
+    let mut p = open(
+        &[
+            ("/", "", "<title>x</title>"),
+            ("/enter", "Location: /done#token=1\r\n", ""),
+            ("/old", "Location: /done\r\n", ""),
+            (
+                "/done",
+                "",
+                "<script>document.title = location.hash + innerHeight * 0</script>",
+            ),
+            (
+                "/around",
+                "",
+                "<iframe src='/old#key=2'></iframe><iframe src=/enter></iframe><script>\
+             onload = () => document.title = Array.from(frames, f => f.document.title)</script>",
+            ),
+        ],
+        "/",
+    );
+    p.go("/enter");
+    assert_eq!(
+        (p.title(), p.at()),
+        ("#token=10".into(), "site.test/done#token=1".into())
+    );
+    p.go("/old#here");
+    assert_eq!(
+        (p.title(), p.at()),
+        ("#here0".into(), "site.test/done#here".into())
+    );
+    p.go("/around");
+    assert_eq!(p.title(), "#key=20,#token=10");
 }

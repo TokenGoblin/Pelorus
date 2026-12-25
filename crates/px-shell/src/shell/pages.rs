@@ -430,8 +430,13 @@ impl Shell {
             self.loads.end(l);
             loading.id = None;
         }
-        let (at, fragment) = match &loading.goal {
-            Goal::Go { entry, .. } => (None, entry.at.fragment.clone()),
+        let (at, fragment) = match &mut loading.goal {
+            Goal::Go { entry, .. } => {
+                if page.fragment.is_some() {
+                    entry.at.fragment.clone_from(&page.fragment);
+                }
+                (None, entry.at.fragment.clone())
+            }
             Goal::Return { to } => {
                 let e = t.history.get(*to);
                 // A tab that has shown nothing yet begins where its address says.

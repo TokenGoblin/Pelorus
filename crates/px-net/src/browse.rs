@@ -242,6 +242,9 @@ pub struct Document {
     /// The server asks who the reader is, and whether it was told and did not take it
     /// ([`WebSession::let_in`]).
     pub asks: Option<Asks>,
+    /// What comes after the `#` of the address that it ended at, which is not in
+    /// [`Document::url`]. Signing in by way of somebody else hands over what it has there.
+    pub fragment: Option<String>,
     /// What its links and forms go out with.
     pub source: Arc<Source>,
 }
@@ -866,6 +869,7 @@ impl Loader<'_> {
             return Err(failure(out));
         };
         let final_url = resp.url.serialize(true);
+        let fragment = resp.url.fragment().map(str::to_owned);
         let content_type = resp
             .headers
             .iter()
@@ -893,6 +897,7 @@ impl Loader<'_> {
             posted: resp.method == "POST",
             taken: out.taken,
             asks: out.asks,
+            fragment,
             source,
         })
     }

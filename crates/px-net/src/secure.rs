@@ -1105,6 +1105,10 @@ impl<'a> SecureFetcher<'a> {
                 HopResult::Denied | HopResult::Final => return out,
                 HopResult::Redirect { to, status } => {
                     let from = WOrigin::from_url(&state.url);
+                    // It goes along unless the answer has another (Fetch, "location URL").
+                    let along = state.url.fragment().filter(|_| to.fragment().is_none());
+                    let with = along.map(|f| format!("{}#{f}", to.serialize(true)));
+                    let to = with.and_then(|w| WUrl::parse(&w)).unwrap_or(to);
                     Self::advance(ctx, &mut state, to, status);
                     let to = state.url.clone();
                     state.url = self.unmarked(ctx, &state.method, Some(&from), to);
