@@ -173,6 +173,8 @@ fn selectors_of_other_browsers_take_no_rule_with_them() {
         "input::-webkit-input-placeholder{color:red}",
         "input::-webkit-slider-thumb:hover{color:red}",
         "input::-webkit-slider-runnable-track{color:red}",
+        "progress::-webkit-progress-bar{color:red}",
+        "progress::-moz-progress-bar{color:red}",
         ":-webkit-any(a,b){color:red}",
         "input:in-range,p:dir(rtl) b{color:red}",
         ".x\\:first-line{color:red}",
@@ -268,4 +270,22 @@ fn names_from_before_a_size_had_one_are_read() {
     assert_eq!(d.get("height"), ("max-content".to_owned(), true));
     assert_eq!(d.get("margin-inline-start").0, "3px");
     assert_eq!(d.get("padding-inline-end").0, "4px");
+}
+
+#[test]
+fn a_filter_of_a_drawing_is_named() {
+    let mut d = Declarations::parse("filter: url(#a) blur(2px); color: red");
+    assert_eq!(d.names(), ["filter", "color"]);
+    assert_eq!(d.text(), "filter: url(#a) blur(2px); color: red;");
+    assert!(d.set("filter", "none", false));
+    assert_eq!(d.get("filter").0, "none");
+    assert!(d.set("filter", "url('#b')", false));
+    assert_eq!(d.get("filter").0, "url('#b')");
+    assert!(d.set("filter", "blur(1px)", false));
+    assert_eq!(d.text(), "color: red; filter: blur(1px);");
+    assert!(supports("(filter: url(#a))"));
+    assert!(supports(
+        "(flood-color: red) and (color-interpolation-filters: sRGB)"
+    ));
+    assert!(!supports("(backdrop-filter: url(#a))"));
 }

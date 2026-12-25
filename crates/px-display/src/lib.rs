@@ -133,6 +133,21 @@ impl WindowOptions {
     }
 }
 
+/// Two presses on the bar of a window, one soon after the other.
+#[derive(Clone, Copy, Debug, Default)]
+struct Twice(Option<std::time::Instant>);
+
+impl Twice {
+    /// There was a press. Whether it is the second of two.
+    fn pressed(&mut self) -> bool {
+        let now = std::time::Instant::now();
+        let soon = |was: std::time::Instant| now.duration_since(was) < Duration::from_millis(450);
+        let twice = self.0.take().is_some_and(soon);
+        self.0 = (!twice).then_some(now);
+        twice
+    }
+}
+
 /// A window the chrome can draw into and an embedder can wait on.
 pub trait Display: PlatformWindow {
     /// Wait up to `timeout` (forever for `None`) for events. Returns early with

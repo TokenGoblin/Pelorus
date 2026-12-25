@@ -1,0 +1,29 @@
+<!doctype html>
+<title>The shape and the place of parts of a drawing, by rules</title>
+<style>
+  body { margin: 8px }
+  svg { width: 60px; height: 60px; margin: 2px; outline: 1px solid #999 }
+  .box { width: 20px; height: 50%; fill: #c33 }
+  .place { x: 10px; y: 20px; rx: 6px }
+  .round { r: 12px; cx: 30px; cy: 50%; fill: #36c }
+  .oval { rx: 20px; ry: 8px; cx: 30px; cy: 30px; fill: #393 }
+  .line { d: path("M10 10H50V50"); fill: none; stroke: #c33; stroke-width: 6 }
+  .half { transform: translate(50%, 50%) }
+  .own { transform-box: fill-box; transform-origin: center; transform: rotate(45deg) }
+  .turn { rotate: 90deg }
+  .mid { transform-origin: center; transform: scale(.5) }
+  .tick { width: 2px; height: 9.5px; transform: scaleY(-1) translate(7px, -14px) rotate(45deg) }
+  .tick.short { width: 10px; height: 2px }
+</style>
+<svg><rect class="box"/></svg>
+<svg><rect class="box place" width="50" x="0"/></svg>
+<svg><circle class="round" r="3"/></svg>
+<svg><ellipse class="oval"/></svg>
+<svg><path class="line" d="M0 0H60"/></svg>
+<br>
+<svg><path class="half" fill="orange" d="M-12 0a12 12 0 1 0 24 0a12 12 0 1 0 -24 0"/></svg>
+<svg><rect class="own" x="10" y="10" width="20" height="20" fill="#36c"/></svg>
+<svg><g class="turn" transform="translate(30 -30)"><rect width="20" height="10" fill="#393"/></g></svg>
+<svg><rect class="mid" transform="translate(99 99)" width="60" height="60" fill="#c33"/></svg>
+<svg viewBox="0 0 18 18" style="background: #36c"><g fill="#fff"><rect class="tick"/><rect class="tick short"/></g></svg>
+<svg><use class="half" href="#dot"/><defs><circle id="dot" class="round" style="cx: 0; cy: 0"/></defs></svg>

@@ -47,7 +47,9 @@ pub(crate) fn is_own_corner(style: &ComputedValues, r: crate::paint::RadiusLen) 
 /// no words for (the tick, the dot, the arrow of a menu, the thumb of a range) are
 /// drawn by `px-paint` while `appearance` is `auto`, which is what this sheet sets and
 /// a page's `appearance: none` takes away.
-pub const SHEET: &str = "input, button, select, textarea, meter, progress { \
+pub const SHEET: &str = "@namespace svg url(http://www.w3.org/2000/svg); \
+     svg|svg svg|* { transform-origin: 0 0 } \
+     input, button, select, textarea, meter, progress { \
        display: inline-block; appearance: auto; margin: 0; \
        font: 400 13.3333px/normal system-ui, sans-serif; letter-spacing: normal; \
        word-spacing: normal; text-transform: none; text-indent: 0; text-shadow: none; \
@@ -71,7 +73,7 @@ pub const SHEET: &str = "input, button, select, textarea, meter, progress { \
      input:disabled, select:disabled, textarea:disabled, button:disabled { \
        color: #85858f; border-color: #c9c9d2 } \
      ::placeholder { color: #75757f } \
-     ::slider-thumb, ::slider-track { appearance: auto; box-sizing: border-box } \
+     ::slider-thumb, ::slider-track, ::slider-fill { appearance: auto; box-sizing: border-box } \
      :focus-visible { outline: 2px solid #0b57d0; outline-offset: 1px } \
      fieldset { display: block; margin: 0 2px; padding: 0.35em 0.75em 0.625em; \
        border: 1px solid #c9c9d2; border-radius: 10px; corner-shape: superellipse(2.125); \
@@ -261,34 +263,38 @@ impl StyleEngine {
         .unwrap_or_default()
     }
 
-    /// The styles of the thumbs and of the tracks of the ranges.
+    /// The styles of the thumbs and of the tracks of the ranges, and of what is full of the
+    /// bars and of their tracks.
     pub(crate) fn sliders(
         &self,
         arena: &Arena,
         root: &StyleRoot,
         forms: &Forms,
     ) -> [Placeholders; 2] {
-        let is_range = |c: &&px_dom::form::Control| c.kind == px_dom::form::Kind::Range;
-        let ranges: Vec<NodeId> = forms
-            .controls()
-            .iter()
-            .filter(is_range)
-            .map(|c| c.node)
-            .collect();
-        if ranges.is_empty() {
+        use px_dom::form::Kind;
+        let mut sliders = Vec::new();
+        for c in forms.drawn() {
+            match c.kind {
+                Kind::Range => sliders.push((c.node, PseudoElement::SliderThumb)),
+                Kind::Bar(_) => sliders.push((c.node, PseudoElement::SliderFill)),
+                _ => {}
+            }
+        }
+        if sliders.is_empty() {
             return Default::default();
         }
-        let of = |pseudo: PseudoElement| {
-            crate::view::with_dom(arena, root, |dom| {
-                let of = |id: &NodeId| Some((*id, self.pseudo_of(dom, *id, &pseudo)?));
-                ranges.iter().filter_map(of).collect()
-            })
-            .unwrap_or_default()
-        };
-        [
-            of(PseudoElement::SliderThumb),
-            of(PseudoElement::SliderTrack),
-        ]
+        crate::view::with_dom(arena, root, |dom| {
+            let of = |id: NodeId, part| Some((id, self.pseudo_of(dom, id, part)?));
+            let track = &PseudoElement::SliderTrack;
+            [
+                sliders.iter().filter_map(|(id, p)| of(*id, p)).collect(),
+                sliders
+                    .iter()
+                    .filter_map(|(id, _)| of(*id, track))
+                    .collect(),
+            ]
+        })
+        .unwrap_or_default()
     }
 
     /// What is drawn behind each element of the top layer, over all that is under it.
@@ -430,7 +436,7 @@ pub struct ControlStyle {
     pub native: bool,
     /// `visibility` is `visible`.
     pub visible: bool,
-    /// Of a range, what the page draws itself.
+    /// Of a range, what the page draws itself. The thumb of a bar is what is full of it.
     pub thumb: Option<Part>,
     pub track: Option<Part>,
     pub zoom: Zoom,
@@ -456,7 +462,14 @@ pub fn control_style(dom: Dom<'_>, id: NodeId, room: Au) -> Option<ControlStyle>
     let native = style.clone_appearance() != Appearance::None;
     // The track of a range that is not drawn by the browser is the page's to draw.
     let [thumb, track] = dom.root().slider(id);
-    let (thumb, track) = (part(thumb, room, false), part(track, room, !native));
+    let bar = matches!(element.local_name().as_ref(), "progress" | "meter");
+    let (thumb, track) = if bar {
+        // One that has no colour of its own is not the page's.
+        let of = |s| part(s, room, !native).filter(|p| !native && p.background[3] > 0);
+        (of(thumb), of(track))
+    } else {
+        (part(thumb, room, false), part(track, room, !native))
+    };
     Some(ControlStyle {
         color,
         placeholder,

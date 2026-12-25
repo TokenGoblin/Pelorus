@@ -490,6 +490,27 @@ fn matrix(style: &ComputedValues, w: Au, h: Au) -> Option<([f64; 4], (f64, f64))
     Some(([m.m11, m.m12, m.m21, m.m22], (m.m41, m.m42)))
 }
 
+/// The same for something that parts are of another box for: the four factors, then how far
+/// it moves across and down, each as pixels and as hundredths of that box's width and height.
+pub(crate) fn moves(style: &ComputedValues) -> Option<[f64; 10]> {
+    let wide = Au::from_px(100);
+    let ([a, b, c, d], still) = matrix(style, Au(0), Au(0))?;
+    let (across, down) = (matrix(style, wide, Au(0))?.1, matrix(style, Au(0), wide)?.1);
+    let part = |with: f64, without: f64| with - without;
+    Some([
+        a,
+        b,
+        c,
+        d,
+        still.0,
+        part(across.0, still.0),
+        part(down.0, still.0),
+        still.1,
+        part(across.1, still.1),
+        part(down.1, still.1),
+    ])
+}
+
 type InSpace = euclid::default::Transform3D<f64>;
 
 /// The same with the depth that it has.

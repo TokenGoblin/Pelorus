@@ -738,3 +738,150 @@ fn a_line_has_an_arrow_at_its_end() {
     let around = "<rect width='4' height='4' marker-end='url(#a)' stroke='none'/>";
     assert_eq!(row(&of(user, around), 5), "");
 }
+
+#[test]
+fn a_rule_says_where_a_shape_is_and_how_it_is_moved() {
+    let all = [
+        // Rules go before attributes.
+        (
+            "<rect style='x:2px;width:6px;height:50%' x='9'/>",
+            "..######",
+        ),
+        ("<circle style='r:3px;cx:10%;cy:5px' r='9'/>", ".######"),
+        (
+            "<path style='d: path(\"M3 0h4v20h-4\")' d='M0 0h1'/>",
+            "...####",
+        ),
+        // Parts of a move are of the picture, and around its corner.
+        (
+            "<rect width='4' height='4' style='transform:translate(10%, 25%)'/>",
+            "....####",
+        ),
+        (
+            "<rect width='4' height='4' style='transform:translate3d(100%,0,0);\
+             transform-box:fill-box' y='4'/>",
+            "....####",
+        ),
+        (
+            "<rect x='2' width='8' height='20' style='transform:scale(.5);\
+             transform-box:fill-box;transform-origin:right center'/>",
+            "......####",
+        ),
+        (
+            "<rect x='4' width='2' height='8' style='transform:rotate(-.25turn);\
+             transform-origin:4px 5px'/>",
+            "",
+        ),
+        (
+            "<rect x='4' y='2' width='2' height='6' style='transform:rotate(90deg);\
+             transform-origin:4px 5px'/>",
+            ".######",
+        ),
+        // An attribute counts where no rule says how, around the corner that one says.
+        (
+            "<rect width='4' height='9' transform='translate(9)' style='transform:scale(2)'/>",
+            "########",
+        ),
+        (
+            "<rect width='4' height='9' transform='translate(9)' style='transform:none'/>",
+            ".........####",
+        ),
+        (
+            "<rect width='4' height='9' transform='scale(2)' style='transform-origin:2px 0'/>",
+            "######",
+        ),
+        // What isn't understood changes nothing.
+        (
+            "<rect width='4' height='9' style='transform:fly(3px);x:auto;d:none' x='1'/>",
+            ".####",
+        ),
+    ];
+    for (svg, want) in all {
+        assert_eq!(row(svg, 5), want, "{svg}");
+    }
+}
+
+#[test]
+fn a_filter_changes_what_is_drawn() {
+    let draw = |defs: &str, on: &str| {
+        render(&format!(
+            "<svg {NS} width='40' height='40' color-interpolation-filters='sRGB'>\
+             <filter id='f' {defs}</filter>{on}</svg>"
+        ))
+    };
+    let square = "<rect x='10' y='10' width='10' height='10' fill='#f00' filter='url(#f)'/>";
+    let all = "x='-100%' y='-100%' width='300%' height='300%'>";
+    // What an editor writes for a shadow: it is under the shape and not in it.
+    let img = draw(
+        &format!(
+            "{all}<feFlood flood-opacity='0' result='B'/>\
+             <feColorMatrix in='SourceAlpha' values='0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 127 0' \
+             result='hard'/><feOffset dx='8'/><feComposite in2='hard' operator='out'/>\
+             <feColorMatrix values='0 0 0 0 0 0 0 0 0 0 0 0 0 0 1 0 0 0 .5 0'/>\
+             <feBlend in2='B' result='s'/><feBlend in='SourceGraphic' in2='s'/>"
+        ),
+        square,
+    );
+    assert_eq!(px(&img, 15, 15), [255, 0, 0, 255]);
+    assert_eq!(px(&img, 24, 15), [0, 0, 255, 128]);
+    assert_eq!(px(&img, 15, 24), [0; 4]);
+    // The region cuts off what is outside of it, and one that is no size shows nothing.
+    let img = draw(
+        "x='0' y='0' width='1' height='1'><feOffset dx='4'/>",
+        square,
+    );
+    assert_eq!(
+        (
+            px(&img, 13, 15)[3],
+            px(&img, 19, 15)[3],
+            px(&img, 22, 15)[3]
+        ),
+        (0, 255, 0)
+    );
+    let img = draw("width='0'><feOffset/>", square);
+    assert_eq!(px(&img, 15, 15), [0; 4]);
+    // Blurred it is as much as it was, over more room.
+    let img = draw(&format!("{all}<feGaussianBlur stdDeviation='2'/>"), square);
+    let edge = px(&img, 10, 15)[3];
+    assert!(
+        (90..166).contains(&edge) && px(&img, 7, 15)[3] > 0,
+        "{edge}"
+    );
+    // A step that isn't known here takes the whole filter away, and so does no filter.
+    for none in [
+        "><feOffset dx='30'/><feDiffuseLighting/>",
+        "><feOffset dx='30'/><feImage href='a.png'/>",
+    ] {
+        assert_eq!(px(&draw(none, square), 15, 15), [255, 0, 0, 255], "{none}");
+    }
+    let lost = square.replace("#f)", "#g)");
+    assert_eq!(
+        px(&draw("><feOffset dx='30'/>", &lost), 15, 15),
+        [255, 0, 0, 255]
+    );
+    // Two colours are mixed as light is, unless it is said that they aren't.
+    let half = "><feFlood flood-color='red' result='r'/><feFlood flood-color='lime'/>\
+                <feComposite operator='arithmetic' k2='.5' k3='.5' in2='r'/>";
+    let gives = |space: &str| {
+        let f = format!("color-interpolation-filters='{space}'{half}");
+        px(&draw(&f, square), 15, 15)
+    };
+    assert_eq!(gives("sRGB"), [128, 128, 0, 255]);
+    assert_eq!(gives("linearRGB"), [188, 188, 0, 255]);
+    // Functions do as those of a page do.
+    for (how, want) in [
+        ("invert(1)", [0, 255, 255, 255]),
+        ("opacity(50%)", [255, 0, 0, 128]),
+        ("grayscale()", [54, 54, 54, 255]),
+        ("brightness(.5)", [128, 0, 0, 255]),
+        ("invert(1) invert(1)", [255, 0, 0, 255]),
+        ("fly(1)", [255, 0, 0, 255]),
+    ] {
+        let on = square.replace("url(#f)", how);
+        assert_eq!(px(&draw(">", &on), 15, 15), want, "{how}");
+    }
+    let on = square.replace("url(#f)", "drop-shadow(0 12px 0 lime)");
+    assert_eq!(px(&draw(">", &on), 15, 25), [0, 255, 0, 255]);
+    // A filter without steps shows nothing.
+    assert_eq!(px(&draw(">", square), 15, 15), [0; 4]);
+}

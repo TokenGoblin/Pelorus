@@ -4,9 +4,7 @@
 //! each has a `// SAFETY:` comment, to be reviewed against the Win32
 //! documentation (ADR 044, the same rule as `px-sandbox`).
 //!
-//! **Written on Linux and compile-checked for `x86_64-pc-windows-gnu`; never
-//! run.** CI on Windows is the first execution (as ADR 048 says of the sandbox
-//! profile).
+//! Written on Linux. `crates/px-shell/tests/window.rs` uses it on Windows, in CI.
 //!
 //! Design notes:
 //! - The window procedure receives a pointer to [`State`], stored in
@@ -36,7 +34,7 @@ use px_ui::chrome::PlatformConfig;
 use px_ui::geom::{Point, Rect, Scale, Size};
 use px_ui::input::{
     Brought, Button, CursorShape, Event, Key, KeyEvent, Modifiers, PointerEvent, PointerKind,
-    Preedit, WheelEvent, WindowAction,
+    Preedit, ResizeEdge, WheelEvent, WindowAction,
 };
 use px_ui::platform::{PlatformError, PlatformWindow};
 
@@ -56,7 +54,7 @@ use windows_sys::Win32::System::Memory::{
 };
 use windows_sys::Win32::UI::HiDpi::{
     AdjustWindowRectExForDpi, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForWindow,
-    SetProcessDpiAwarenessContext,
+    GetSystemMetricsForDpi, SetProcessDpiAwarenessContext,
 };
 use windows_sys::Win32::UI::Input::Ime::{
     CANDIDATEFORM, CFS_CANDIDATEPOS, CFS_POINT, COMPOSITIONFORM, GCS_COMPSTR, GCS_RESULTSTR,
@@ -73,23 +71,25 @@ use windows_sys::Win32::UI::Shell::{
     DragAcceptFiles, DragFinish, DragQueryFileW, DragQueryPoint, HDROP,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    CREATESTRUCTW, CS_HREDRAW, CS_VREDRAW, CW_USEDEFAULT, CreateWindowExW, DefWindowProcW,
-    DestroyWindow, DispatchMessageW, GWLP_USERDATA, GetClientRect, GetWindowLongPtrW,
-    GetWindowPlacement, GetWindowRect, HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT, HTCLIENT, HTLEFT,
-    HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT, HTTRANSPARENT, IDC_ARROW, IDC_CROSS, IDC_HAND,
-    IDC_IBEAM, IDC_NO, IDC_SIZEALL, IDC_SIZENESW, IDC_SIZENS, IDC_SIZENWSE, IDC_SIZEWE, IDC_WAIT,
-    IsZoomed, LoadCursorW, MSG, MsgWaitForMultipleObjects, PM_REMOVE, PeekMessageW, QS_ALLINPUT,
-    RegisterClassExW, SIZE_MINIMIZED, SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE, SW_SHOW,
-    SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER, SetCursor, SetWindowLongPtrW,
-    SetWindowPlacement, SetWindowPos, ShowWindow, TranslateMessage, ULW_ALPHA, UpdateLayeredWindow,
-    WINDOWPLACEMENT, WM_CHAR, WM_CLOSE, WM_DPICHANGED, WM_DROPFILES, WM_ERASEBKGND,
-    WM_IME_COMPOSITION, WM_IME_ENDCOMPOSITION, WM_IME_STARTCOMPOSITION, WM_KEYDOWN, WM_KEYUP,
-    WM_KILLFOCUS, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEHWHEEL,
-    WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCCALCSIZE, WM_NCCREATE, WM_NCDESTROY, WM_NCHITTEST, WM_PAINT,
-    WM_QUIT, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETCURSOR, WM_SETFOCUS, WM_SIZE, WM_SYSKEYDOWN,
-    WM_SYSKEYUP, WNDCLASSEXW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
-    WS_EX_TRANSPARENT, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_OVERLAPPEDWINDOW, WS_POPUP,
-    WS_THICKFRAME,
+    CREATESTRUCTW, CS_HREDRAW, CS_VREDRAW, CW_USEDEFAULT, CreateIcon, CreateWindowExW,
+    DefWindowProcW, DestroyWindow, DispatchMessageW, GWLP_USERDATA, GetClientRect, GetCursorPos,
+    GetWindowLongPtrW, GetWindowPlacement, GetWindowRect, HICON, HTBOTTOM, HTBOTTOMLEFT,
+    HTBOTTOMRIGHT, HTCAPTION, HTCLIENT, HTLEFT, HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT,
+    HTTRANSPARENT, ICON_BIG, ICON_SMALL, IDC_ARROW, IDC_CROSS, IDC_HAND, IDC_IBEAM, IDC_NO,
+    IDC_SIZEALL, IDC_SIZENESW, IDC_SIZENS, IDC_SIZENWSE, IDC_SIZEWE, IDC_WAIT, IsZoomed,
+    LoadCursorW, MINMAXINFO, MSG, MsgWaitForMultipleObjects, PM_REMOVE, PeekMessageW, QS_ALLINPUT,
+    RegisterClassExW, SIZE_MAXIMIZED, SIZE_MINIMIZED, SM_CXICON, SM_CXSMICON, SW_MAXIMIZE,
+    SW_MINIMIZE, SW_RESTORE, SW_SHOW, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER,
+    SendMessageW, SetCursor, SetWindowLongPtrW, SetWindowPlacement, SetWindowPos, ShowWindow,
+    TranslateMessage, ULW_ALPHA, UpdateLayeredWindow, WINDOWPLACEMENT, WM_CHAR, WM_CLOSE,
+    WM_DPICHANGED, WM_DROPFILES, WM_ERASEBKGND, WM_GETMINMAXINFO, WM_IME_COMPOSITION,
+    WM_IME_ENDCOMPOSITION, WM_IME_STARTCOMPOSITION, WM_KEYDOWN, WM_KEYUP, WM_KILLFOCUS,
+    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSEMOVE,
+    WM_MOUSEWHEEL, WM_NCCALCSIZE, WM_NCCREATE, WM_NCDESTROY, WM_NCHITTEST, WM_NCLBUTTONDOWN,
+    WM_PAINT, WM_QUIT, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETCURSOR, WM_SETFOCUS, WM_SETICON,
+    WM_SIZE, WM_SYSCHAR, WM_SYSKEYDOWN, WM_SYSKEYUP, WNDCLASSEXW, WS_EX_LAYERED, WS_EX_NOACTIVATE,
+    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_MAXIMIZEBOX, WS_MINIMIZEBOX,
+    WS_OVERLAPPEDWINDOW, WS_POPUP, WS_THICKFRAME,
 };
 
 use crate::{Display, DisplayError, DisplayEvent, Mask, WindowKind, WindowOptions, WindowShape};
@@ -102,6 +102,8 @@ const WM_MOUSELEAVE: u32 = 0x02A3;
 const WAIT_TIMEOUT: u32 = 0x102;
 /// The most files that are taken at once.
 const MAX_FILES: u32 = 256;
+/// The smallest that a window can be made, in logical pixels.
+const LEAST: (i32, i32) = (400, 260);
 const CLASS_NAME: &str = "px_display_window";
 
 struct State {
@@ -134,6 +136,9 @@ struct State {
     mask_key: Cell<(u32, u32, u32)>,
     /// Where the window was before it covered the screen, for as long as it does.
     before: Cell<Option<WINDOWPLACEMENT>>,
+    /// It is as large as the desktop lets it be, and has no corners and no edges there.
+    maximised: Cell<bool>,
+    twice: Cell<crate::Twice>,
 }
 
 impl State {
@@ -148,7 +153,7 @@ impl State {
         let Ok(mut m) = self.mask.try_borrow_mut() else {
             return;
         };
-        *m = match self.shape.filter(|_| !self.is_full_screen()) {
+        *m = match self.shape.filter(|_| !self.fills()) {
             Some(s) => s.scaled(key.2).mask(w, h),
             None => Mask::full(w, h),
         };
@@ -158,6 +163,11 @@ impl State {
     /// It covers the screen, and has no corners and no edges there.
     fn is_full_screen(&self) -> bool {
         self.before.get().is_some()
+    }
+
+    /// It has no corners and no edges.
+    fn fills(&self) -> bool {
+        self.is_full_screen() || self.maximised.get()
     }
 
     fn hit(&self, x: i32, y: i32) -> bool {
@@ -517,6 +527,44 @@ fn blit(st: &State, hdc: windows_sys::Win32::Graphics::Gdi::HDC) {
     }
 }
 
+/// The screen that a window is on, and what of it the task bar leaves.
+fn desktop_of(hwnd: HWND) -> Option<(RECT, RECT)> {
+    // SAFETY: plain data for which zeroes are a value, and its first field is to be its size.
+    let mut info: MONITORINFO = unsafe { std::mem::zeroed() };
+    info.cbSize = size_of::<MONITORINFO>() as u32;
+    // SAFETY: a monitor is there for any window with this flag, and `info` has its size set.
+    let known = unsafe {
+        let monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+        GetMonitorInfoW(monitor, &mut info) != 0
+    };
+    known.then_some((info.rcMonitor, info.rcWork))
+}
+
+/// Put our window in the middle of the desktop, no larger than there is room.
+fn put_in_the_middle(hwnd: HWND) {
+    let mut r = RECT {
+        left: 0,
+        top: 0,
+        right: 0,
+        bottom: 0,
+    };
+    // SAFETY: `r` is a valid RECT; `hwnd` is our window.
+    let known = unsafe { GetWindowRect(hwnd, &mut r) } != 0;
+    let Some((_, work)) = desktop_of(hwnd).filter(|_| known) else {
+        return;
+    };
+    let (room_w, room_h) = (work.right - work.left, work.bottom - work.top);
+    let (w, h) = (
+        (r.right - r.left).min(room_w),
+        (r.bottom - r.top).min(room_h),
+    );
+    let (x, y) = (work.left + (room_w - w) / 2, work.top + (room_h - h) / 2);
+    // SAFETY: moving our own window, which is not shown yet.
+    unsafe {
+        SetWindowPos(hwnd, null_mut(), x, y, w, h, SWP_NOZORDER | SWP_NOACTIVATE);
+    }
+}
+
 fn client_size(hwnd: HWND) -> (i32, i32) {
     let mut r = RECT {
         left: 0,
@@ -571,8 +619,29 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         }
         WM_ERASEBKGND => 1,
         // A squircle window has no non-client area: the client is the window
-        // (WS_THICKFRAME is kept only so the system offers edge resizing).
-        WM_NCCALCSIZE if st.shape.is_some() && wp != 0 => 0,
+        // (WS_THICKFRAME is kept only so the system offers edge resizing). That is so of
+        // both forms of the message, and the window is made with the one without `wParam`.
+        WM_NCCALCSIZE if st.shape.is_some() => 0,
+        WM_GETMINMAXINFO if st.shape.is_some() && st.kind == WindowKind::Main => {
+            // Without a caption the system would have it cover the task bar.
+            if let Some((screen, work)) = desktop_of(hwnd) {
+                // SAFETY: for WM_GETMINMAXINFO `lp` points to a MINMAXINFO that is ours to
+                // change for as long as the message is.
+                if let Some(info) = unsafe { (lp as *mut MINMAXINFO).as_mut() } {
+                    info.ptMaxPosition.x = work.left - screen.left;
+                    info.ptMaxPosition.y = work.top - screen.top;
+                    info.ptMaxSize.x = work.right - work.left;
+                    info.ptMaxSize.y = work.bottom - work.top;
+                    let least = |v: i32| v * st.scale();
+                    info.ptMinTrackSize.x = least(LEAST.0).min(info.ptMaxSize.x);
+                    info.ptMinTrackSize.y = least(LEAST.1).min(info.ptMaxSize.y);
+                }
+            }
+            0
+        }
+        // Alt and a letter are for the page and the chrome. The system would look for a menu,
+        // find none and beep. Alt and the space bar open the window's own menu.
+        WM_SYSCHAR if wp != 0x20 => 0,
         WM_NCHITTEST if st.shape.is_some() => {
             let mut r = RECT {
                 left: 0,
@@ -593,7 +662,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 return HTTRANSPARENT as LRESULT;
             }
             let (w, h) = (r.right - r.left, r.bottom - r.top);
-            if matches!(st.kind, WindowKind::Main | WindowKind::Dialog) && !st.is_full_screen() {
+            if matches!(st.kind, WindowKind::Main | WindowKind::Dialog) && !st.fills() {
                 // Edge and corner grips for resizing, 6 logical px wide. They
                 // are invisible: no hard-edged resize affordance is drawn.
                 let g = (6 * i64::from(st.dpi.get()) / 96) as i32;
@@ -643,7 +712,15 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         WM_SIZE => {
             if wp as u32 != SIZE_MINIMIZED {
                 st.client.set((lo(lp).max(0), hi(lp).max(0)));
+                let maximised = wp as u32 == SIZE_MAXIMIZED;
+                if st.maximised.replace(maximised) != maximised {
+                    st.mask_key.set((0, 0, 0));
+                }
                 st.refresh_mask();
+                // While an edge is dragged nobody draws a new frame: what there is follows it.
+                if st.shape.is_some() {
+                    update_layered(st);
+                }
                 let s = st.logical_size();
                 st.push(DisplayEvent::Ui(Event::Resize(s)));
                 st.redraw();
@@ -895,6 +972,8 @@ impl Win32Window {
             pointer_inside: Cell::new(true),
             mask_key: Cell::new((u32::MAX, 0, 0)),
             before: Cell::new(None),
+            maximised: Cell::new(false),
+            twice: Cell::new(crate::Twice::default()),
         });
         let class = wide(CLASS_NAME);
         // SAFETY: a null module name asks for the current executable's handle.
@@ -1003,6 +1082,10 @@ impl Win32Window {
             };
             state.client.set(client_size(hwnd));
         }
+        if opts.position.is_none() && opts.kind == WindowKind::Main {
+            put_in_the_middle(hwnd);
+            state.client.set(client_size(hwnd));
+        }
         state.refresh_mask();
         // Start with the input method off; the chrome enables it for the
         // address field (set_ime_allowed).
@@ -1029,6 +1112,27 @@ impl Win32Window {
     fn hwnd(&self) -> HWND {
         self.state.hwnd.get()
     }
+}
+
+/// A picture as an icon of the system. It is the caller's.
+fn icon_of(c: &Canvas) -> Option<HICON> {
+    let side = i32::try_from(c.width)
+        .ok()
+        .filter(|_| c.width == c.height)?;
+    let mut bgra = Vec::with_capacity(c.pixels.len());
+    for &[r, g, b, a] in c.pixels.as_chunks::<4>().0 {
+        bgra.extend([b, g, r, a]);
+    }
+    let count = c.width as usize * c.height as usize;
+    if bgra.len() != count * 4 {
+        return None;
+    }
+    // Where the picture has alpha of its own the mask says nothing. Its rows end on 16 bits.
+    let mask = vec![0u8; (c.width as usize).div_ceil(16) * 2 * c.height as usize];
+    // SAFETY: the colours are side x side pixels of 32 bits in one plane and the mask as many
+    // of one bit, in rows of whole words, as was made above. Both are copied by the call.
+    let icon = unsafe { CreateIcon(null_mut(), side, side, 1, 32, mask.as_ptr(), bgra.as_ptr()) };
+    (!icon.is_null()).then_some(icon)
 }
 
 /// Where files were let go of in the client area, and which.
@@ -1265,12 +1369,80 @@ impl PlatformWindow for Win32Window {
         }
     }
 
+    fn set_icon(&mut self, sizes: &[Canvas]) {
+        // SAFETY: takes two numbers.
+        let wanted = [SM_CXSMICON, SM_CXICON]
+            .map(|which| unsafe { GetSystemMetricsForDpi(which, self.state.dpi.get()) });
+        for (slot, side) in [ICON_SMALL, ICON_BIG].into_iter().zip(wanted) {
+            // The nearest that is no smaller, or the largest.
+            let side = u32::try_from(side).unwrap_or(32);
+            let fits = sizes.iter().filter(|c| c.width >= side);
+            let best = fits.min_by_key(|c| c.width);
+            let Some(c) = best.or_else(|| sizes.iter().max_by_key(|c| c.width)) else {
+                continue;
+            };
+            if let Some(icon) = icon_of(c) {
+                // SAFETY: the message is for our own window, which has the icon from now on.
+                // It is not destroyed: the window has it for as long as the program is.
+                unsafe { SendMessageW(self.hwnd(), WM_SETICON, slot as WPARAM, icon as LPARAM) };
+            }
+        }
+    }
+
+    fn is_maximised(&self) -> bool {
+        self.state.maximised.get()
+    }
+
+    fn begin_move(&mut self) {
+        let mut twice = self.state.twice.get();
+        let again = twice.pressed();
+        self.state.twice.set(twice);
+        if again {
+            self.window_action(WindowAction::Maximize);
+        } else {
+            self.hand_over(HTCAPTION);
+        }
+    }
+
+    fn begin_resize(&mut self, edge: ResizeEdge) {
+        self.hand_over(match edge {
+            ResizeEdge::NorthWest => HTTOPLEFT,
+            ResizeEdge::North => HTTOP,
+            ResizeEdge::NorthEast => HTTOPRIGHT,
+            ResizeEdge::East => HTRIGHT,
+            ResizeEdge::SouthEast => HTBOTTOMRIGHT,
+            ResizeEdge::South => HTBOTTOM,
+            ResizeEdge::SouthWest => HTBOTTOMLEFT,
+            ResizeEdge::West => HTLEFT,
+        });
+    }
+
     fn request_redraw(&mut self) {
         self.state.redraw();
     }
 }
 
 impl Win32Window {
+    /// Hand the press that has just been to the system, as if it had been on this part of a
+    /// frame. It moves or sizes the window until the button is let go of, and returns then.
+    fn hand_over(&self, part: u32) {
+        let mut at = POINT { x: 0, y: 0 };
+        // The system hears of the button from now on.
+        self.state.buttons_down.set(0);
+        // SAFETY: `at` is a valid POINT, the capture is ours or nobody's, and the message is
+        // for our own window, with a point of the screen in `lParam` as it is to have. The
+        // window procedure runs until it returns; no borrow of State is held here.
+        unsafe {
+            ReleaseCapture();
+            if GetCursorPos(&mut at) == 0 {
+                return;
+            }
+            let lp = (at.y & 0xffff) << 16 | (at.x & 0xffff);
+            SendMessageW(self.hwnd(), WM_NCLBUTTONDOWN, part as WPARAM, lp as LPARAM);
+        }
+        self.state.redraw();
+    }
+
     /// Be as large as the screen that the window is on, over the task bar too. The system
     /// takes that from the size alone, but not of a window that is maximised.
     fn cover_the_screen(&self) {
@@ -1408,5 +1580,244 @@ mod tests {
             (all, rest) = (all + by, left);
         }
         assert_eq!((all, rest), (-48, 0));
+    }
+}
+
+/// What a test uses a window of ours with that another process has: what is on the screen
+/// where it is, and the mouse and the keyboard as the reader's hands would move them.
+#[cfg(feature = "testing")]
+pub mod testing {
+    use super::{POINT, RECT, null_mut, wide};
+    use windows_sys::Win32::Foundation::{HWND, LPARAM};
+    use windows_sys::Win32::Graphics::Gdi::{
+        BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BitBlt, CAPTUREBLT, CreateCompatibleDC,
+        CreateDIBSection, DIB_RGB_COLORS, DeleteDC, DeleteObject, GdiFlush, GetDC, ReleaseDC,
+        SRCCOPY, SelectObject,
+    };
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+        INPUT, INPUT_KEYBOARD, INPUT_MOUSE, KEYEVENTF_KEYUP, KEYEVENTF_UNICODE,
+        MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEEVENTF_WHEEL, SendInput,
+    };
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        EnumWindows, GetClassNameW, GetCursorPos, GetWindowRect, GetWindowThreadProcessId,
+        ICON_BIG, IsWindowVisible, IsZoomed, PostMessageW, SendMessageW, SetCursorPos,
+        SetForegroundWindow, WM_CLOSE, WM_GETICON,
+    };
+
+    /// A window of another process.
+    #[derive(Clone, Copy)]
+    pub struct Seen(HWND);
+
+    struct Search {
+        process: u32,
+        found: HWND,
+    }
+
+    /// # Safety
+    /// Called only by `EnumWindows`, with a window and the `Search` that it was given.
+    unsafe extern "system" fn look(hwnd: HWND, to: LPARAM) -> i32 {
+        let mut process = 0;
+        let mut class = [0u16; 64];
+        // SAFETY: both are out-buffers of the sizes that are said, and `hwnd` is a window that
+        // the system has just named.
+        let (named, visible) = unsafe {
+            GetWindowThreadProcessId(hwnd, &mut process);
+            (
+                GetClassNameW(hwnd, class.as_mut_ptr(), class.len() as i32),
+                IsWindowVisible(hwnd) != 0,
+            )
+        };
+        let ours = wide(super::CLASS_NAME);
+        // SAFETY: `to` is the address of the `Search` in `of`, which waits for this.
+        let Some(search) = (unsafe { (to as *mut Search).as_mut() }) else {
+            return 0;
+        };
+        let is_ours = class.get(..named.max(0) as usize) == ours.get(..ours.len() - 1);
+        if visible && is_ours && process == search.process {
+            search.found = hwnd;
+            return 0;
+        }
+        1
+    }
+
+    impl Seen {
+        /// The window of this process, once it is there.
+        #[must_use]
+        pub fn of(process: u32) -> Option<Seen> {
+            let mut search = Search {
+                process,
+                found: null_mut(),
+            };
+            // SAFETY: `look` is called with this `Search` before EnumWindows returns, and not
+            // after.
+            unsafe { EnumWindows(Some(look), (&raw mut search) as LPARAM) };
+            (!search.found.is_null()).then_some(Seen(search.found))
+        }
+
+        /// Where it is on the screen: left, top, width and height.
+        #[must_use]
+        pub fn place(self) -> (i32, i32, i32, i32) {
+            let mut r = RECT {
+                left: 0,
+                top: 0,
+                right: 0,
+                bottom: 0,
+            };
+            // SAFETY: `r` is a valid RECT. A window that is gone leaves it as it is.
+            unsafe { GetWindowRect(self.0, &mut r) };
+            (r.left, r.top, r.right - r.left, r.bottom - r.top)
+        }
+
+        #[must_use]
+        pub fn is_maximised(self) -> bool {
+            // SAFETY: takes any window by value.
+            unsafe { IsZoomed(self.0) != 0 }
+        }
+
+        /// Whether it has an icon of its own for the task bar.
+        #[must_use]
+        pub fn has_icon(self) -> bool {
+            // SAFETY: a message without pointers in it, answered with a handle that is not
+            // used.
+            unsafe { SendMessageW(self.0, WM_GETICON, ICON_BIG as usize, 0) != 0 }
+        }
+
+        /// What the reader sees where it is: width, height, and red, green and blue of each
+        /// pixel.
+        #[must_use]
+        pub fn picture(self) -> Option<(usize, usize, Vec<[u8; 3]>)> {
+            let (x, y, w, h) = self.place();
+            if w <= 0 || h <= 0 {
+                return None;
+            }
+            let long = usize::try_from(w).ok()? * usize::try_from(h).ok()?;
+            // SAFETY: plain data for which zeroes are a value.
+            let mut info: BITMAPINFO = unsafe { std::mem::zeroed() };
+            info.bmiHeader.biSize = size_of::<BITMAPINFOHEADER>() as u32;
+            info.bmiHeader.biWidth = w;
+            info.bmiHeader.biHeight = -h; // top-down
+            info.bmiHeader.biPlanes = 1;
+            info.bmiHeader.biBitCount = 32;
+            info.bmiHeader.biCompression = BI_RGB;
+            let mut bits: *mut core::ffi::c_void = null_mut();
+            // SAFETY: the section has w x h pixels of four bytes, which `bits` points to until
+            // it is deleted; they are copied out before, once GDI has written all of them.
+            // Each thing made is checked, and released again.
+            unsafe {
+                let screen = GetDC(null_mut());
+                let dib = CreateDIBSection(screen, &info, DIB_RGB_COLORS, &mut bits, null_mut(), 0);
+                let mem = CreateCompatibleDC(screen);
+                let mut out = None;
+                if !dib.is_null() && !bits.is_null() && !mem.is_null() {
+                    let old = SelectObject(mem, dib);
+                    let done = BitBlt(mem, 0, 0, w, h, screen, x, y, SRCCOPY | CAPTUREBLT);
+                    GdiFlush();
+                    if done != 0 {
+                        let all = std::slice::from_raw_parts(bits.cast::<[u8; 4]>(), long);
+                        let rgb = all.iter().map(|&[b, g, r, _]| [r, g, b]).collect();
+                        out = Some((w as usize, h as usize, rgb));
+                    }
+                    SelectObject(mem, old);
+                }
+                DeleteDC(mem);
+                DeleteObject(dib);
+                ReleaseDC(null_mut(), screen);
+                out
+            }
+        }
+
+        /// Have what is typed go to it.
+        pub fn come_forward(self) -> bool {
+            // SAFETY: takes any window by value.
+            unsafe { SetForegroundWindow(self.0) != 0 }
+        }
+
+        /// Put the pointer on a point of it.
+        pub fn point(self, x: i32, y: i32) {
+            let (left, top, ..) = self.place();
+            // SAFETY: takes two numbers.
+            unsafe { SetCursorPos(left + x, top + y) };
+        }
+
+        /// Ask it to close, as the task bar does.
+        pub fn close(self) {
+            // SAFETY: a message without pointers in it.
+            unsafe { PostMessageW(self.0, WM_CLOSE, 0, 0) };
+        }
+    }
+
+    /// Where the pointer is on the screen.
+    #[must_use]
+    pub fn pointer() -> (i32, i32) {
+        let mut at = POINT { x: 0, y: 0 };
+        // SAFETY: `at` is a valid POINT.
+        unsafe { GetCursorPos(&mut at) };
+        (at.x, at.y)
+    }
+
+    /// Put the pointer there, as the hand that holds a button does.
+    pub fn move_to(x: i32, y: i32) {
+        // SAFETY: takes two numbers.
+        unsafe { SetCursorPos(x, y) };
+    }
+
+    fn send(all: &[INPUT]) -> bool {
+        // SAFETY: `all` is as many as is said, of the size that is said, each wholly made.
+        let sent = unsafe { SendInput(all.len() as u32, all.as_ptr(), size_of::<INPUT>() as i32) };
+        sent as usize == all.len()
+    }
+
+    fn mouse(flags: u32, data: u32) -> INPUT {
+        // SAFETY: plain data for which zeroes are a value.
+        let mut one: INPUT = unsafe { std::mem::zeroed() };
+        one.r#type = INPUT_MOUSE;
+        one.Anonymous.mi.dwFlags = flags;
+        one.Anonymous.mi.mouseData = data;
+        one
+    }
+
+    fn key(code: u16, unit: u16, flags: u32) -> INPUT {
+        // SAFETY: plain data for which zeroes are a value.
+        let mut one: INPUT = unsafe { std::mem::zeroed() };
+        one.r#type = INPUT_KEYBOARD;
+        one.Anonymous.ki.wVk = code;
+        one.Anonymous.ki.wScan = unit;
+        one.Anonymous.ki.dwFlags = flags;
+        one
+    }
+
+    /// Press the left button, or let go of it.
+    pub fn button(down: bool) -> bool {
+        let flags = if down {
+            MOUSEEVENTF_LEFTDOWN
+        } else {
+            MOUSEEVENTF_LEFTUP
+        };
+        send(&[mouse(flags, 0)])
+    }
+
+    /// Turn the wheel towards the reader, by so many notches.
+    pub fn wheel(notches: i32) -> bool {
+        send(&[mouse(MOUSEEVENTF_WHEEL, (-120 * notches).cast_unsigned())])
+    }
+
+    /// Type this.
+    pub fn write(text: &str) -> bool {
+        let both = |u: u16| {
+            [
+                key(0, u, KEYEVENTF_UNICODE),
+                key(0, u, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP),
+            ]
+        };
+        let all: Vec<INPUT> = text.encode_utf16().flat_map(both).collect();
+        send(&all)
+    }
+
+    /// Press a key, with others held, by their virtual-key codes.
+    pub fn press(held: &[u16], code: u16) -> bool {
+        let mut all: Vec<INPUT> = held.iter().map(|k| key(*k, 0, 0)).collect();
+        all.extend([key(code, 0, 0), key(code, 0, KEYEVENTF_KEYUP)]);
+        all.extend(held.iter().rev().map(|k| key(*k, 0, KEYEVENTF_KEYUP)));
+        send(&all)
     }
 }

@@ -63,6 +63,8 @@ pub struct Slot {
     pub style: ControlStyle,
     text: TextStyle,
     many_lines: bool,
+    /// How round the corners are that the parts of a bar are cut to.
+    round: Au,
 }
 
 /// How a control stands, as far as the control itself does not know.
@@ -107,7 +109,14 @@ impl Slot {
             style: px_css::controls::control_style(dom, node, width)?,
             text: style_of(dom, node, many_lines)?,
             many_lines,
+            round: Au(0),
         })
+    }
+
+    /// The same, with its parts cut to corners that are so round.
+    pub(crate) fn rounded(mut self, round: Au) -> Slot {
+        self.round = round;
+        self
     }
 
     /// The same, moved.
@@ -651,6 +660,14 @@ fn draw_bar(list: &mut DisplayList, slot: &Slot, bar: Bar) {
     if slot.style.native {
         fill(list, round(track), FAINT);
     }
+    let is_round = slot.round > Au(0);
+    if is_round {
+        let shape = circular(c, slot.round);
+        list.push(Item::PushRoundedClip { shape });
+    }
+    if let Some(part) = &slot.style.track {
+        draw_part(list, track, part);
+    }
     let of = |thousandths: u16| {
         let w = i64::from(track.width.to_nearest_px()) * i64::from(thousandths);
         // Something of what there is always shows.
@@ -679,18 +696,31 @@ fn draw_bar(list: &mut DisplayList, slot: &Slot, bar: Bar) {
         Tone::Fair => FAIR,
         Tone::Poor => POOR,
     };
-    fill(list, round(done), tone);
+    match &slot.style.thumb {
+        Some(part) if !matches!(bar.tone, Tone::Fair | Tone::Poor) => {
+            draw_part(list, done, part);
+        }
+        _ => fill(list, round(done), tone),
+    }
+    if is_round {
+        list.push(Item::PopClip);
+    }
 }
 
-/// The thumb or the track of a range, as the page has it.
-fn draw_part(list: &mut DisplayList, rect: Rect, part: &Part) {
-    let radius = part.radius.min(rect.width / 2).min(rect.height / 2);
+/// `rect` with corners that are so round, or as round as there is room for.
+fn circular(rect: Rect, radius: Au) -> RoundedRect {
+    let radius = radius.min(rect.width / 2).min(rect.height / 2);
     let corner = Corner {
         rx: radius,
         ry: radius,
         shape: CornerShape::ROUND,
     };
-    let shape = RoundedRect::new(rect, [corner; 4]);
+    RoundedRect::new(rect, [corner; 4])
+}
+
+/// The thumb or the track of a range, as the page has it.
+fn draw_part(list: &mut DisplayList, rect: Rect, part: &Part) {
+    let shape = circular(rect, part.radius);
     fill(list, shape, color(part.background));
     let (width, ink) = part.border;
     if width > Au(0) {

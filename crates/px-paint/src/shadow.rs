@@ -10,6 +10,7 @@
 //! profile, and so is its blur; only a rounded one needs the whole mask blurred.
 
 use crate::round::Curved;
+use px_image::blur;
 
 /// Largest blur radius drawn, in pixels; a larger one is drawn as this. It bounds
 /// the margin around the visible part that has to be computed.
@@ -28,50 +29,16 @@ pub(crate) struct Window {
     pub y1: i64,
 }
 
-/// The box sizes of the three passes as `(before, after)`: how many pixels each
-/// averages on either side of the one it writes.
-fn passes(blur_au: i64) -> Option<[(usize, usize); 3]> {
+/// The three passes for a blur.
+fn passes(blur_au: i64) -> Option<blur::Boxes> {
     let blur = blur_au.clamp(0, MAX_BLUR_PX * 60);
     // sigma = blur / 2; 3 * sqrt(2 pi) / 4 = 1.87997.
-    let d = usize::try_from((blur * 187_997 / 120 + 50_000) / 100_000).unwrap_or(0);
-    if d < 2 {
-        return None;
-    }
-    let h = d / 2;
-    Some(if d % 2 == 1 {
-        [(h, h); 3]
-    } else {
-        [(h, h - 1), (h - 1, h), (h, h)]
-    })
+    blur::boxes(usize::try_from((blur * 187_997 / 120 + 50_000) / 100_000).unwrap_or(0))
 }
 
 /// How far past its edge a shape with this blur reaches, in pixels.
 pub(crate) fn reach(blur_au: i64) -> i64 {
     passes(blur_au).map_or(0, |p| p.iter().map(|(a, b)| a.max(b)).sum::<usize>() as i64)
-}
-
-/// One averaging pass over `line`, with zeros beyond its ends.
-fn average(line: &mut [u32], scratch: &mut Vec<u32>, (before, after): (usize, usize)) {
-    scratch.clear();
-    scratch.extend_from_slice(line);
-    let n = scratch.len();
-    let size = (before + after + 1) as u32;
-    let mut sum: u32 = scratch.iter().take(after).sum();
-    for (i, out) in line.iter_mut().enumerate() {
-        if let Some(v) = scratch.get(i + after).filter(|_| i + after < n) {
-            sum += v;
-        }
-        *out = (sum + size / 2) / size;
-        if let Some(v) = i.checked_sub(before).and_then(|j| scratch.get(j)) {
-            sum -= v;
-        }
-    }
-}
-
-fn blur_line(line: &mut [u32], scratch: &mut Vec<u32>, p: &[(usize, usize); 3]) {
-    for pass in p {
-        average(line, scratch, *pass);
-    }
 }
 
 /// Blur a plane of values, `w` to a row, as much as a shadow with this blur is. There is
@@ -81,26 +48,8 @@ pub(crate) fn blur_plane(plane: &mut [u32], w: usize, blur_au: i64) {
         return;
     };
     let mut scratch = Vec::new();
-    for row in plane.chunks_exact_mut(w) {
-        if row.iter().any(|v| *v > 0) {
-            blur_line(row, &mut scratch, &p);
-        }
-    }
-    let mut column = vec![0u32; plane.len() / w];
-    for x in 0..w {
-        for (v, row) in column.iter_mut().zip(plane.chunks_exact(w)) {
-            *v = row.get(x).copied().unwrap_or(0);
-        }
-        if column.iter().all(|v| *v == 0) {
-            continue;
-        }
-        blur_line(&mut column, &mut scratch, &p);
-        for (v, row) in column.iter().zip(plane.chunks_exact_mut(w)) {
-            if let Some(o) = row.get_mut(x) {
-                *o = *v;
-            }
-        }
-    }
+    blur::rows(plane, w, |row| blur::line(row, &mut scratch, &p));
+    blur::columns(plane, w, |column| blur::line(column, &mut scratch, &p));
 }
 
 /// The coverage (`0..=255`) of `shape` blurred by `blur_au`, for every pixel of
@@ -137,7 +86,7 @@ pub(crate) fn blurred(shape: &Curved, blur_au: i64, win: Window) -> Vec<u8> {
                     }
                 })
                 .collect();
-            blur_line(&mut line, &mut scratch, &p);
+            blur::line(&mut line, &mut scratch, &p);
             line
         };
         let px = profile(win.x0 - m, ex, shape.x0, shape.x1);
@@ -165,7 +114,7 @@ pub(crate) fn blurred(shape: &Curved, blur_au: i64, win: Window) -> Vec<u8> {
         for (i, v) in line.iter_mut().enumerate() {
             *v = shape.coverage(win.x0 - m + i as i64, y) << 8;
         }
-        blur_line(&mut line, &mut scratch, &p);
+        blur::line(&mut line, &mut scratch, &p);
         out.copy_from_slice(line.get(m as usize..m as usize + w).unwrap_or_default());
     }
     // Then columns.
@@ -175,7 +124,7 @@ pub(crate) fn blurred(shape: &Curved, blur_au: i64, win: Window) -> Vec<u8> {
         for (v, row) in column.iter_mut().zip(kept.chunks_exact(w)) {
             *v = row.get(x).copied().unwrap_or(0);
         }
-        blur_line(&mut column, &mut scratch, &p);
+        blur::line(&mut column, &mut scratch, &p);
         for (row, v) in out.chunks_exact_mut(w).zip(column.iter().skip(m as usize)) {
             if let Some(o) = row.get_mut(x) {
                 *o = round(*v);

@@ -880,7 +880,7 @@ fn control_slot(
     let node = tree.get(id)?.node?;
     let kind = *styles.images.controls.get(&node)?;
     let padding = px_css::image_style::replaced_style(styles.dom, node)?.padding;
-    Slot::new(
+    let slot = Slot::new(
         styles.dom,
         node,
         kind,
@@ -888,7 +888,14 @@ fn control_slot(
         frame,
         border_widths(style),
         padding,
-    )
+    )?;
+    let round = matches!(kind, px_dom::form::Kind::Bar(_))
+        .then(|| border_shape(frame, style, (true, true)));
+    let round = round.flatten().map_or(Au(0), |shape| {
+        let [corner, ..] = shape.inset(border_widths(style)).corners;
+        corner.rx.min(corner.ry)
+    });
+    Some(slot.rounded(round))
 }
 
 /// Close and open `overflow` clips until exactly `want` are open.

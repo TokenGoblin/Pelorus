@@ -3113,3 +3113,31 @@ fn what_a_control_holds_comes_into_the_page_with_it() {
     );
     assert_eq!(w.title(), "2,2,3,1");
 }
+
+/// How much there is in a field, and how far it is scrolled: a field that grows with its
+/// text goes by that.
+#[test]
+fn a_page_can_tell_how_much_text_is_in_a_field() {
+    let mut w = open(
+        &[(
+            "/",
+            "",
+            "<!doctype html><title></title><style>body{margin:0}\
+             textarea{height:40px;font:16px/20px sans-serif;border:0;padding:5px;box-sizing:border-box}\
+             </style><textarea id=a>1\n2\n3\n4</textarea><textarea id=b>1</textarea>\
+             <input id=c style='width:50px' value='longer than there is room for it'>\
+             <select id=d multiple size=2><option>1<option>2<option>3<option>4</select><script>\
+             const grow = () => { a.style.height = ''; a.style.height = a.scrollHeight + 'px';\
+             document.title = a.offsetHeight }; a.oninput = grow;\
+             const o = [a.scrollHeight, b.scrollHeight, c.scrollWidth > 100, d.scrollHeight > 50];\
+             a.scrollTop = 999; c.scrollLeft = 20; d.scrollTop = 5; b.scrollTop = 9;\
+             document.title = o.concat(a.scrollTop, c.scrollLeft, d.scrollTop, b.scrollTop).join()\
+             </script>",
+        )],
+        "/",
+    );
+    assert_eq!(w.title(), "90,40,true,true,50,20,5,0");
+    w.click(20, 20);
+    w.key(Key::Enter);
+    assert_eq!(w.title(), "110");
+}

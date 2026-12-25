@@ -42,6 +42,9 @@ pub trait PlatformWindow {
     /// they are, for the program that they come from to show.
     fn takes_files(&mut self, _: bool) {}
     fn request_redraw(&mut self);
+    /// The picture that stands for the window where the desktop lists what is open, each of
+    /// these the same at another size: square, with the colours not multiplied by the alpha.
+    fn set_icon(&mut self, _sizes: &[Canvas]) {}
     /// How large a logical pixel is on the screen. Backends that cannot tell say one to one.
     fn scale(&self) -> Scale {
         Scale::ONE
@@ -51,8 +54,14 @@ pub trait PlatformWindow {
         let (s, k) = (self.size(), self.scale());
         Size::new(s.w * k, s.h * k)
     }
-    /// Start an interactive window move from the current pointer press. A
-    /// backend without frameless windows may ignore it.
+    /// Whether the window is as large as the desktop lets it be, and has no corners and no
+    /// edges to take hold of.
+    fn is_maximised(&self) -> bool {
+        false
+    }
+    /// Start an interactive window move from the current pointer press. A second press soon
+    /// after makes the window as large as it can be, or its own size again. A backend without
+    /// frameless windows may ignore it.
     fn begin_move(&mut self) {}
     /// Start an interactive resize from `edge`.
     fn begin_resize(&mut self, _edge: crate::input::ResizeEdge) {}

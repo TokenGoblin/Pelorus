@@ -990,9 +990,11 @@ impl Forms {
 
         // What is in no slot is not shown, but it is there, and may be sent with a form.
         let unseen = |id: &NodeId| arena.is_in_page(*id);
-        let unseen = whole
-            .descendants(whole.document())
-            .filter(|id| has_shadows && !unseen(id));
+        let unseen = has_shadows
+            .then(|| whole.with_shadows(whole.document()))
+            .into_iter()
+            .flatten()
+            .filter(|id| !unseen(id));
         for id in arena.descendants(arena.document()).chain(unseen) {
             let Some(node) = arena.get(id) else { continue };
             let is_under = |p: NodeId| above.get(&p).copied();

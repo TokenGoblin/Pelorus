@@ -22,7 +22,7 @@ use crate::dom::StyleElement;
 use crate::view::Dom;
 
 /// The presentation attributes that are hints to the cascade ([`crate::hints`]).
-pub(crate) const HINTS: [&str; 31] = [
+pub(crate) const HINTS: [&str; 35] = [
     "fill",
     "fill-opacity",
     "fill-rule",
@@ -51,6 +51,10 @@ pub(crate) const HINTS: [&str; 31] = [
     "stop-color",
     "stop-opacity",
     "vector-effect",
+    "filter",
+    "flood-color",
+    "flood-opacity",
+    "color-interpolation-filters",
     "marker-start",
     "marker-mid",
     "marker-end",
@@ -217,6 +221,62 @@ fn letters(own: &ComputedValues, around: Option<&ComputedValues>, out: &mut Decl
     );
 }
 
+/// What the rules say of its shape and place, where that is another thing than nothing.
+fn shape(own: &ComputedValues, out: &mut Declarations) {
+    use style::values::computed::length_percentage::LengthPercentage as Length;
+    let is = own.get_svg();
+    let none = <Length as style::Zero>::zero();
+    let at = [
+        ("x", is.clone_x()),
+        ("y", is.clone_y()),
+        ("cx", is.clone_cx()),
+        ("cy", is.clone_cy()),
+        ("r", is.clone_r().0),
+    ];
+    for (name, value) in at {
+        if value != none {
+            out.push((name, value.to_css_string()));
+        }
+    }
+    for (name, value) in [("rx", is.clone_rx()), ("ry", is.clone_ry())] {
+        if !value.is_auto() {
+            out.push((name, value.to_css_string()));
+        }
+    }
+    let path = is.clone_d();
+    if path != style::values::computed::DProperty::none() {
+        out.push(("d", path.to_css_string()));
+    }
+    let room = own.get_position();
+    for (name, value) in [
+        ("width", room.clone_width()),
+        ("height", room.clone_height()),
+    ] {
+        if !value.is_auto() {
+            out.push((name, value.to_css_string()));
+        }
+    }
+    let moved = crate::paint::moves(own);
+    let around = own.clone_transform_origin();
+    // Its corner is what it is turned around when nobody says (css-transforms-1, 4.1).
+    let (x, y) = (
+        around.horizontal.to_css_string(),
+        around.vertical.to_css_string(),
+    );
+    if (x.as_str(), y.as_str()) != ("0px", "0px") && moved.is_some() {
+        out.push(("transform-origin", format!("{x} {y}")));
+    }
+    if let Some(m) = moved {
+        let name = if own.clone_transform().0.is_empty() {
+            "moved-with"
+        } else {
+            "moved"
+        };
+        let m = m.map(|n| format!("{n:.6}"));
+        out.push((name, m.join(" ")));
+    }
+}
+
 /// See the module documentation. `None` for an element that has no style, because nothing
 /// around it is shown.
 #[must_use]
@@ -295,11 +355,13 @@ pub fn declarations(dom: Dom<'_>, node: NodeId, place: Place) -> Option<Declarat
         if own.get_box().clone_display().is_none() {
             out.push(("display", "none".to_owned()));
         }
+        shape(own, &mut out);
         if let GenericClipPath::Url(url) = own.get_svg().clone_clip_path()
             && let Some(url) = reference(&url)
         {
             out.push(("clip-path", url));
         }
+        out.extend(crate::lacking::filter(own).map(|f| ("filter", f)));
         // The first of its layers alone.
         if let Some(GenericImage::Url(url)) = own.get_svg().clone_mask_image().0.first()
             && let Some(url) = reference(url)

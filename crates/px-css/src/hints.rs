@@ -175,6 +175,13 @@ fn svg_css_for(arena: &Arena, id: NodeId) -> Option<String> {
         if !one || !known {
             continue;
         }
+        if name == "filter"
+            && let Some(named) = crate::lacking::named_filter(value)
+        {
+            css.push_str(&named);
+            css.push(';');
+            continue;
+        }
         let digits = value.strip_prefix('-').unwrap_or(value);
         let number = digits.bytes().all(|b| b.is_ascii_digit() || b == b'.');
         let lengths = [

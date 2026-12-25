@@ -22,7 +22,7 @@
 //! | BMP    | 1/4/8/16/24/32 bit, RLE4/RLE8, bit fields, top-down and bottom-up, core/V3/V4/V5 headers | JPEG/PNG-in-BMP |
 //! | ICO    | the largest frame, BMP or PNG encoded | cursors |
 //! | WebP   | lossy, lossless, alpha, animations | none known |
-//! | SVG    | static subset, rendered at its intrinsic size (ADR 049, [`svg`]) | text, filters, masks, patterns |
+//! | SVG    | static subset, rendered at its intrinsic size (ADR 049, [`svg`]) | none; what is not drawn is left out |
 //!
 //! # Limits
 //!
@@ -31,6 +31,7 @@
 //! all frames). The 512 MiB covers the worst single-image case, a 16-bit RGBA
 //! PNG at the pixel cap (256 MiB of inflated rows plus 128 MiB of output).
 
+pub mod blur;
 pub mod bmp;
 mod exif;
 pub mod gif;

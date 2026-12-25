@@ -307,6 +307,9 @@ impl Outside for Around {
     fn is_displayed(&mut self, _: NodeId) -> bool {
         true
     }
+    fn overflow(&mut self, _: NodeId) -> Option<[(f64, f64); 2]> {
+        None
+    }
     fn boxed(&mut self, _: NodeId) -> Option<Boxed> {
         Some(Boxed {
             border: [10.0, 20.0, 300.0, 40.0],

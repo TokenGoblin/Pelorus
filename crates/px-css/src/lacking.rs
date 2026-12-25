@@ -64,7 +64,7 @@ const PAPER: [Lacking; 6] = [
 /// The widths of a line.
 const WIDTH: &str = "<length>|thin|medium|thick";
 
-const ALL: [Lacking; 40] = [
+const ALL: [Lacking; 44] = [
     any(WRAP, true, "auto"),
     any(INSIDE, false, "auto"),
     any("break-before", false, "auto"),
@@ -113,6 +113,10 @@ const ALL: [Lacking; 40] = [
     any("stop-color", false, "black"),
     any("stop-opacity", false, "1"),
     any("vector-effect", false, "none"),
+    any("flood-color", false, "black"),
+    any("flood-opacity", false, "1"),
+    any("color-interpolation-filters", true, "linearRGB"),
+    any("transform-box", false, "view-box"),
     any("marker-start", true, "none"),
     any("marker-mid", true, "none"),
     any("marker-end", true, "none"),
@@ -173,6 +177,13 @@ const OLD_SIZES: [(&str, &str); 7] = [
 
 /// `background-clip: text`, which no page asks for by this name.
 const ON_TEXT: Lacking = any("background-on-text", false, "no");
+
+/// A `filter` that names a `<filter>`, as it was written: stylo has none of those in this
+/// half. The property itself is then [`BY_NAME`], so that a later one takes its place.
+const FILTER: Lacking = any("filter-by-name", false, "none");
+
+/// What says so: as many turns as nobody has a reason to write.
+const BY_NAME: &str = "hue-rotate(7200deg)";
 
 /// Values that stylo does not know, and what they come to where they are used today: a
 /// `-webkit-box` is a block whose lines are counted, `break-word` breaks as `anywhere`
@@ -295,7 +306,7 @@ pub(crate) fn registrations() -> String {
         format!("@property {MARK}{name}{{syntax:\"{syntax}\";inherits:{inherits}{initial}}}")
     };
     ALL.iter()
-        .chain([&ON_TEXT])
+        .chain([&ON_TEXT, &FILTER])
         .chain(&PAPER)
         .map(one)
         .collect()
@@ -343,6 +354,22 @@ pub(crate) fn written(mut text: String) -> String {
         let names = text.get(after..end).unwrap_or_default();
         let names = names.replace(" 0px", "");
         text.replace_range(at..end, &format!("subgrid{names}"));
+    }
+    // One declaration of the page's that is two here.
+    let mark = format!("{MARK}{}:", FILTER.name);
+    while let Some(at) = text.find(&mark) {
+        let end = end_of_value(&text, at + mark.len());
+        let named = text.get(at + mark.len()..end).unwrap_or_default();
+        let named = named.trim().to_owned();
+        let after = text.get(end..).unwrap_or_default();
+        let kept = after.trim_start_matches(';').trim_start().len();
+        let end = text.len() - kept;
+        text.replace_range(at..end, "");
+        let before = text.get(..at).and_then(|t| t.rfind(BY_NAME));
+        if let Some(one) = before {
+            text.replace_range(one..one + BY_NAME.len(), &named);
+        }
+        text.truncate(text.trim_end().len());
     }
     let text = crate::media::written(text);
     if text.contains(MARK) || text.contains(NOBODYS) {
@@ -518,7 +545,7 @@ fn only_in(selectors: &str, states: &[String]) -> String {
 
 /// Names of pseudo-classes and pseudo-elements that other browsers have or had, and what
 /// they are called here.
-const NAMES: [(&str, &str); 11] = [
+const NAMES: [(&str, &str); 16] = [
     (":-webkit-any-link", ":any-link"),
     (":-webkit-autofill", ":autofill"),
     (":-webkit-any", ":is"),
@@ -532,6 +559,11 @@ const NAMES: [(&str, &str); 11] = [
     ("::-webkit-file-upload-button", "::file-selector-button"),
     ("::-webkit-slider-thumb", "::slider-thumb"),
     ("::-webkit-slider-runnable-track", "::slider-track"),
+    ("::-webkit-progress-bar", "::slider-track"),
+    ("::-webkit-progress-value", "::slider-fill"),
+    ("::-moz-progress-bar", "::slider-fill"),
+    ("::-webkit-meter-bar", "::slider-track"),
+    ("::-webkit-meter-optimum-value", "::slider-fill"),
     (":host-context", ":not(*):is"),
 ];
 
@@ -932,6 +964,12 @@ fn value_at(css: &str, name: &str, at: usize) -> Option<(Cow<'static, str>, usiz
         .iter()
         .filter(|v| v.0.eq_ignore_ascii_case(name))
         .peekable();
+    if name.eq_ignore_ascii_case("filter") {
+        let end = end_of_value(css, at);
+        let value = css.get(at..end)?.trim();
+        let long = named_filter(value)?;
+        return Some((long.into(), end));
+    }
     if name.eq_ignore_ascii_case("content") {
         return without_words(css, at);
     }
@@ -984,6 +1022,36 @@ fn value_at(css: &str, name: &str, at: usize) -> Option<(Cow<'static, str>, usiz
     }
     let known = of.find(|v| v.1.eq_ignore_ascii_case(value))?;
     Some((known.2.into(), at + end))
+}
+
+/// The declarations for a `filter` that names a `<filter>`.
+pub(crate) fn named_filter(value: &str) -> Option<String> {
+    let start = value.get(..value.find("(")?)?;
+    let names = start.eq_ignore_ascii_case("url") || value.contains(" url(");
+    names.then(|| format!("filter:{BY_NAME};{MARK}{}:{value}", FILTER.name))
+}
+
+/// The name of the property that says which, where a `filter` has this value.
+pub(crate) fn names_filter(value: &str) -> Option<String> {
+    (value == BY_NAME).then(|| format!("{MARK}{}", FILTER.name))
+}
+
+/// Whether it is that property.
+pub(crate) fn is_second(name: &str) -> bool {
+    name.strip_prefix(MARK).is_some_and(|n| n == FILTER.name)
+}
+
+/// The filters of an element in a drawing as `px-image` reads them, where it has any.
+pub(crate) fn filter(style: &ComputedValues) -> Option<String> {
+    let own = &style.get_effects().filter;
+    if own.0.is_empty() {
+        return None;
+    }
+    let text = own.to_css_string();
+    if text == BY_NAME {
+        return value(style, FILTER.name);
+    }
+    Some(text)
 }
 
 /// `content: "\2192" / "Next"` without the words for those who hear the page, which stylo
@@ -1235,7 +1303,7 @@ fn four(kind: &str, sides: &[&str], value: &str) -> String {
 fn value(style: &ComputedValues, name: &str) -> Option<String> {
     let p = ALL
         .iter()
-        .chain([&ON_TEXT])
+        .chain([&ON_TEXT, &FILTER])
         .chain(&PAPER)
         .find(|p| p.name == name)?;
     let all = style.custom_properties();
@@ -1254,6 +1322,9 @@ fn value(style: &ComputedValues, name: &str) -> Option<String> {
 
 /// The computed value of a property that is ours, for script.
 pub(crate) fn computed(style: &ComputedValues, name: &str) -> Option<String> {
+    if name.eq_ignore_ascii_case("filter") {
+        return filter(style);
+    }
     let p = ALL.iter().find(|p| p.name.eq_ignore_ascii_case(name))?;
     if p.name == TEXT_FILL {
         let c = text_fill(style).unwrap_or_else(|| style.get_inherited_text().clone_color());

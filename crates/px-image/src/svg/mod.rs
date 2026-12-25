@@ -20,13 +20,14 @@
 //! (hex, `rgb()`, `hsl()`, names), `currentColor`; `linearGradient` and
 //! `radialGradient` (units, transform, spread, `href` inheritance, focal
 //! point); `clip-path`, `mask`, `pattern` and `image` ([`over`]); `marker` ([`marker`]);
+//! `filter` ([`filter`]);
 //! presentation attributes, `style=""` and a `<style>` element with simple
 //! selectors; `display` and `visibility`; `text` and `tspan`, with letters of whoever has
 //! fonts ([`text`]).
 //!
 //! # Not (yet)
 //!
-//! `textPath`, `filter`, `foreignObject`, nested-`svg` overflow clipping,
+//! `textPath`, `foreignObject`, nested-`svg` overflow clipping,
 //! animation, a picture that is somewhere else.
 //! Those are skipped, not approximated.
 //!
@@ -39,11 +40,14 @@
 
 mod css;
 mod doc;
+mod filter;
 mod fixed;
 mod geom;
 mod lend;
 mod marker;
+mod noise;
 mod over;
+mod own;
 mod paint;
 mod path;
 mod raster;

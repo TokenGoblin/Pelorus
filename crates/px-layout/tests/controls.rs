@@ -345,3 +345,16 @@ fn first_letters_and_small_capitals_have_a_size_of_their_own() {
     assert!((b[5].2 * 5 - b[4].2 * 4).abs() <= 5, "{b:?}");
     assert_eq!(b[6].2, b[4].2);
 }
+
+#[test]
+fn a_field_that_says_it_is_a_flex_container_is_as_high_as_ever() {
+    let html = "<div style='display:flex'><input id=a style='display:flex'></div>\
+                <input id=b><input id=c style='display:inline-flex'>\
+                <textarea id=d style='display:grid'></textarea><textarea id=e></textarea>";
+    let high: Vec<i32> = boxes(html, &["a", "b", "c", "d", "e"])
+        .iter()
+        .map(|b| b.3)
+        .collect();
+    assert_eq!((high[0], high[2], high[3]), (high[1], high[1], high[4]));
+    assert!(high[1] > 15, "{high:?}");
+}

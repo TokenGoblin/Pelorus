@@ -1142,6 +1142,39 @@ impl Filling {
         self.forms.folds.reveal(name)
     }
 
+    /// Of a control with text or options in it, how much more there is of them than it has
+    /// room for, across and down, and how far they are scrolled.
+    #[must_use]
+    pub fn beyond(&self, node: NodeId, at: At<'_>) -> Option<[(Au, Au); 2]> {
+        let c = self.forms.get(node)?;
+        if !(c.kind.is_text() || matches!(c.kind, Kind::List { .. })) {
+            return None;
+        }
+        let slot = at.slot(node)?;
+        let end = (Au::from_px(1 << 20), Au::from_px(1 << 20));
+        let most = if c.kind.is_text() {
+            let text = slot.text(c, None);
+            let (x, y) = slot.scrolled(&text, None, end);
+            // The caret has room of its own at the end.
+            ((x - px(1)).max(Au(0)), y)
+        } else {
+            let rows = i32::try_from(c.rows().len()).unwrap_or(i32::MAX);
+            let whole = slot.row_height() * rows;
+            (Au(0), (whole - slot.content.height).max(Au(0)))
+        };
+        Some([most, self.scrolls.get(&node).copied().unwrap_or_default()])
+    }
+
+    /// Scroll what is in such a control. Returns whether it is one.
+    pub fn scroll_inside(&mut self, node: NodeId, to: (Au, Au), at: At<'_>) -> bool {
+        let Some([most, _]) = self.beyond(node, at) else {
+            return false;
+        };
+        let to = (to.0.min(most.0).max(Au(0)), to.1.min(most.1).max(Au(0)));
+        self.scrolls.insert(node, to);
+        true
+    }
+
     /// The wheel over a list or a page of text that scrolls. `None` when there is
     /// nothing of it left to scroll that way.
     pub fn wheel(&mut self, point: (i32, i32), by: i32, at: At<'_>) -> Option<Did> {

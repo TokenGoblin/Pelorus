@@ -113,6 +113,9 @@ fn real_main(args: Args) -> Result<(), String> {
     };
     let opts = WindowOptions::new(px_brand::PRODUCT_NAME, args.size.0, args.size.1);
     let mut window = open(&opts)?;
+    let sizes = [16, 24, 32, 48, 64, 128];
+    let icon = sizes.map(|side| px_paint::svg::drawn(px_brand::LOGO, side));
+    window.set_icon(&icon.into_iter().flatten().collect::<Vec<_>>());
     let root = args.profile.or_else(px_store::profile::default_root);
     let reader = Arc::new(Reader::new());
     let net = Net::over(Arc::clone(&reader) as Arc<_>);

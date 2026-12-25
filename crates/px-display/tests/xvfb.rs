@@ -348,6 +348,8 @@ fn cursor_title_and_window_actions_are_accepted_by_the_server() {
     win.window_action(WindowAction::Maximize);
     win.window_action(WindowAction::FullScreen(true));
     win.window_action(WindowAction::FullScreen(false));
+    let icons = [16, 128].map(|side| gradient(side, side));
+    win.set_icon(&icons);
     win.set_ime_allowed(true);
     win.set_ime_cursor_area(Rect::new(0, 0, 1, 10));
     win.sync().unwrap();
@@ -474,4 +476,84 @@ fn a_file_is_dragged_here_from_another_program() {
         heard.contains(&done) && seen.contains(&let_go)
     });
     assert!(win.take_errors().is_empty());
+}
+
+/// A window without a frame is moved and made larger by the window manager, which hears of
+/// the press on it, and says how large it made it.
+#[test]
+fn a_press_on_the_bar_or_an_edge_goes_to_the_window_manager() {
+    use px_display::x11::conn::{Conn, Wait};
+    use px_ui::input::ResizeEdge;
+    let srv = server!();
+    let stream = UnixStream::connect(format!("/tmp/.X11-unix/X{}", srv.number)).unwrap();
+    let mut wm = Conn::connect(stream, &Auth::default()).unwrap();
+    // What a window manager asks for (`SubstructureNotify`), so that it hears of messages.
+    let root = wm.setup.root;
+    let listen = proto::Req::new(proto::OP_CHANGE_WINDOW_ATTRIBUTES, 0);
+    wm.send(listen.u32(root).u32(0x800).u32(0x8_0000)).unwrap();
+    wm.sync().unwrap();
+    let mut win = open(&srv, 200, 100);
+    let wid = win.window_id();
+    let atom = |wm: &mut Conn, name: &str| {
+        let a = wm.round_trip(proto::intern_atom(name)).unwrap();
+        a.u32_at(8).unwrap()
+    };
+    let (move_resize, state, vert, horz) = (
+        atom(&mut wm, "_NET_WM_MOVERESIZE"),
+        atom(&mut wm, "_NET_WM_STATE"),
+        atom(&mut wm, "_NET_WM_STATE_MAXIMIZED_VERT"),
+        atom(&mut wm, "_NET_WM_STATE_MAXIMIZED_HORZ"),
+    );
+    let heard = |wm: &mut Conn, ty: u32| -> [u32; 5] {
+        let since = Instant::now();
+        while since.elapsed() < Duration::from_secs(2) {
+            while let Some(m) = wm.next_message().unwrap() {
+                if let proto::Message::Event { code, raw, .. } = m
+                    && code == proto::EV_CLIENT_MESSAGE
+                    && proto::client_message_words(&raw).0 == ty
+                {
+                    return proto::client_message_words(&raw).1;
+                }
+            }
+            let _ = wm.fill(Wait::For(Duration::from_millis(20)));
+        }
+        panic!("nothing was said to the window manager");
+    };
+    let mut press = [0u8; 32];
+    press[0] = proto::EV_BUTTON_PRESS;
+    press[1] = 1;
+    for (at, v) in [(20, 512i16), (22, 40), (24, 112), (26, 20)] {
+        press[at..at + 2].copy_from_slice(&v.to_le_bytes());
+    }
+    wm.send(proto::send_event(wid, 4, &press)).unwrap();
+    wm.sync().unwrap();
+    wait_for(&mut win, |e| {
+        matches!(e, DisplayEvent::Ui(Event::Pointer(_)))
+    });
+    win.begin_move();
+    win.sync().unwrap();
+    assert_eq!(heard(&mut wm, move_resize), [512, 40, 8, 1, 1]);
+    win.begin_resize(ResizeEdge::SouthEast);
+    win.sync().unwrap();
+    assert_eq!(heard(&mut wm, move_resize), [512, 40, 4, 1, 1]);
+    // A second press on the bar soon after the first.
+    win.begin_move();
+    win.sync().unwrap();
+    assert_eq!(heard(&mut wm, state), [2, vert, horz, 1, 0]);
+    assert!(!win.is_maximised());
+    let says = proto::words_le(&[vert, horz]);
+    wm.send(proto::change_property(
+        wid,
+        state,
+        proto::ATOM_ATOM,
+        32,
+        2,
+        &says,
+    ))
+    .unwrap();
+    wm.sync().unwrap();
+    wait_for(&mut win, |e| {
+        matches!(e, DisplayEvent::Ui(Event::Resize(_)))
+    });
+    assert!(win.is_maximised() && win.take_errors().is_empty());
 }
