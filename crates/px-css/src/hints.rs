@@ -221,6 +221,31 @@ fn list_type(local: &str, value: &str) -> Option<&'static str> {
     }
 }
 
+/// What closes all that a value leaves open: its end does (css-syntax-3, section 5.4.8), and
+/// not what is written after it here. `None` for one that would close something around it, or
+/// that hides what comes next.
+fn left_open(value: &str) -> Option<String> {
+    let mut open = Vec::new();
+    let mut quote = None;
+    let mut all = value.chars();
+    while let Some(c) = all.next() {
+        match c {
+            '\\' => {
+                all.next()?;
+            }
+            _ if quote == Some(c) => quote = None,
+            '\n' if quote.is_some() => return None,
+            _ if quote.is_some() => {}
+            '"' | '\'' => quote = Some(c),
+            '(' => open.push(')'),
+            '[' => open.push(']'),
+            ')' | ']' if open.pop() != Some(c) => return None,
+            _ => {}
+        }
+    }
+    (!value.contains("/*")).then(|| quote.into_iter().chain(open.into_iter().rev()).collect())
+}
+
 /// SVG 2, "presentation attributes": a number is a length in pixels.
 fn svg_css_for(arena: &Arena, id: NodeId) -> Option<String> {
     let mut css = String::new();
@@ -260,8 +285,11 @@ fn svg_css_for(arena: &Arena, id: NodeId) -> Option<String> {
         } else {
             ""
         };
+        let Some(end) = left_open(value) else {
+            continue;
+        };
         let name = crate::lacking::name_of(name);
-        css.push_str(&format!("{name}:{value}{unit};"));
+        css.push_str(&format!("{name}:{value}{end}{unit};"));
     }
     (!css.is_empty()).then_some(css)
 }
@@ -638,6 +666,17 @@ mod tests {
             })
             .expect("element");
         css_for(&arena, id)
+    }
+
+    #[test]
+    fn what_a_drawing_leaves_open_ends_with_the_value() {
+        let of = |fill: &str| css_of(&format!("<svg><rect fill='{fill}' opacity=.5>"), "rect");
+        let css = of("rgba(1,2,3,.4").unwrap();
+        assert_eq!(css, "fill:rgba(1,2,3,.4);opacity:.5;");
+        assert_eq!(of("url(\"#a").unwrap(), "fill:url(\"#a\");opacity:.5;");
+        for bad in ["red)", "a[)", "/* red", "red\\"] {
+            assert_eq!(of(bad).unwrap(), "opacity:.5;", "{bad}");
+        }
     }
 
     #[test]
