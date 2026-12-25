@@ -121,16 +121,9 @@ fn net_connects_only_nowhere_when_the_fetch_fails() {
     let (decoy_port, decoy_hits) = decoy().expect("decoy");
     let psl = psl().expect("a valid list");
 
-    // A port with nothing listening. Chosen as the decoy's port plus one and
-    // then verified closed, rather than assumed.
-    let dead_port = decoy_port.checked_add(1).unwrap_or(1);
-    if TcpListener::bind(("127.0.0.1", dead_port)).is_err() {
-        // Something is listening there after all; the test would be
-        // meaningless rather than wrong, so it declines to assert.
-        return;
-    }
-
-    let origin = Origin::new("http", "127.0.0.1", dead_port).expect("origin");
+    // A place where nothing listens: every server of these tests is at 127.0.0.1, and a port that
+    // is free there may be that of the test beside this one a moment later.
+    let origin = Origin::new("http", "127.0.0.2", decoy_port).expect("origin");
     let key = PartitionKey::new(&psl, "localhost.test", origin).expect("key");
 
     let result = px_net::fetch::fetch(&key, "/r/000");
