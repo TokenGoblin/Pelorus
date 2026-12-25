@@ -66,6 +66,12 @@ impl Known {
         strip_tracking_params(url, &self.params).map(|s| s.url)
     }
 
+    /// Where a link leads that goes by way of whoever counts it (ADR 117).
+    #[must_use]
+    pub fn beyond(&self, url: &Url) -> Option<Url> {
+        crate::between::beyond(url)
+    }
+
     /// The referrer policy for a request to `url`, which tells another site no more than
     /// which site this is.
     #[must_use]

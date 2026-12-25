@@ -42,6 +42,7 @@ fn serve() -> (SocketAddr, Seen) {
             let head = match path.as_str() {
                 // One of the site's own addresses that leads to a tracker.
                 "/on.png" => "302 Found\r\nLocation: http://px.ads.linkedin.com/c.gif",
+                "/by" => "302 Found\r\nLocation: http://exit.sc/?url=http://www.next.test/?b=2",
                 "/out" => "302 Found\r\nLocation: http://www.next.test/?gclid=1&a=2",
                 _ => "200 OK\r\nContent-Type: text/html\r\nReferrer-Policy: unsafe-url",
             };
@@ -129,6 +130,34 @@ fn a_link_to_another_site_loses_its_mark_and_one_within_does_not() {
     s.apply(AppRequest::Navigate("http://www.site.test/out".into()));
     common::settle(&mut s);
     assert_eq!(at(&s), "http://www.next.test/?a=2");
+}
+
+#[test]
+fn a_link_that_goes_by_way_of_who_counts_it_goes_straight_there() {
+    let (addr, seen) = serve();
+    let at = |s: &Shell| match s.active_location() {
+        Some(Location::Web(u)) => u.clone(),
+        _ => String::new(),
+    };
+    let by = "http://exit.sc/?url=http%3A%2F%2Fwww.next.test%2F%3Fa%3D1%26gclid%3D2";
+    let mut s = open(addr, None, by);
+    assert_eq!(at(&s), "http://www.next.test/?a=1");
+    assert_eq!(hosts(&seen), ["www.next.test"]);
+    // Also where another address leads to it.
+    s.apply(AppRequest::Navigate("http://www.site.test/by".into()));
+    common::settle(&mut s);
+    assert_eq!(at(&s), "http://www.next.test/?b=2");
+    assert_eq!(hosts(&seen), ["www.next.test", "www.site.test"]);
+    // Not from a site that may have what it wants, nor to one.
+    s.apply(AppRequest::Navigate("http://www.site.test/".into()));
+    common::settle(&mut s);
+    s.apply(AppRequest::ToggleTrackers);
+    common::settle(&mut s);
+    hosts(&seen);
+    s.apply(AppRequest::Navigate("http://www.site.test/by".into()));
+    common::settle(&mut s);
+    assert_eq!(hosts(&seen), ["exit.sc", "www.site.test"]);
+    assert_eq!(at(&s), "http://exit.sc/?url=http://www.next.test/?b=2");
 }
 
 #[test]

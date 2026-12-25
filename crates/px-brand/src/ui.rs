@@ -229,9 +229,10 @@ pub const SAME_SEARCH_ABOUT: &str = "Words in the address bar that are not an ad
      forgets which one you picked.";
 pub const BLOCK_TRACKERS: &str = "Block trackers and ads";
 pub const BLOCK_TRACKERS_ABOUT: &str = "What a page wants from companies known for following \
-     people from site to site is not loaded, and links lose the marks that say who sent you. \
-     Now and then a page misses something it needs. The menu can then allow one site \
-     everything until you close this window.";
+     people from site to site is not loaded, links lose the marks that say who sent you, and \
+     those that go by way of a page that counts them go straight there. Now and then a page \
+     misses something it needs. The menu can then allow one site everything until you close \
+     this window.";
 pub const LET_PROGRAMS: &str = "Let programs use this browser";
 pub const LET_PROGRAMS_ABOUT: &str = "Programs you run on this computer, such as an AI \
      assistant, can then connect and ask to use it. You are asked before one opens tabs, and \

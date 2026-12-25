@@ -1916,8 +1916,9 @@ that sites miss most first:
 - The list is short and only as new as the browser. See the ADR for the larger ones.
 - `px_block::stats` and `isolation` are used by nothing. Blocked requests are counted for
   one page and forgotten with it.
-- Bounce tracking (a link that goes by way of a tracker) is followed like any redirect.
-  The tracker has its cookies only for itself, but it does see the visit.
+- A link that goes by way of a tracker is followed like any redirect unless it is on our
+  list and says where it leads (ADR 117). The tracker has its cookies only for itself, but
+  it does see the visit.
 
 ## What stylo's Servo half lacks (px-css `lacking`, `container`)
 
@@ -2059,7 +2060,6 @@ ones that sites miss most first:
 - A `style` attribute is not checked against the page's policy (`style-src-attr`).
 - `<link rel=preload>` and the style sheets for print are said to have loaded and are not
   fetched.
-- Nodes that scripts take out and forget are not freed until the page goes.
 - A form control that the parser ties to a form elsewhere (`<table><form>`) is tied by
   where it is. `labels` gives a new list each time.
 - The engine drops an error now and then: `'' + o`, where turning `o` into text never ends,

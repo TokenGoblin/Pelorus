@@ -105,6 +105,7 @@
 //! to a handful on realistic lists. Everything is `BTreeMap`/sorted `Vec`;
 //! no hash iteration order is observable.
 
+pub mod between;
 pub mod cname;
 pub mod filter;
 pub mod glob;
