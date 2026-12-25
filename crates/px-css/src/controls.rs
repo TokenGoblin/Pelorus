@@ -64,7 +64,7 @@ pub const SHEET: &str = "@namespace svg url(http://www.w3.org/2000/svg); \
        background: #ececf0; border: 1px solid #8a8a94; border-radius: 6px; \
        corner-shape: superellipse(2.125); padding: 2px 7px; text-align: center } \
      select { padding: 2px 6px } \
-     input:is([type=checkbox], [type=radio]) { width: 13px; height: 13px; border: 0; \
+     input:is([type=checkbox], [type=radio]) { border: 0; \
        padding: 0; background: none; border-radius: 4px; margin: 3px 3px 3px 4px } \
      input[type=radio] { border-radius: 50%; corner-shape: round; margin: 3px 3px 0 5px } \
      input[type=range] { border: 0; padding: 0; background: none; margin: 2px } \

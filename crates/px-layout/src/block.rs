@@ -1563,14 +1563,28 @@ fn lay_out(
                         // At least as tall as its shape makes it.
                         let least = crate::shape::height_for(&style, content_inline, &resolved);
                         if let Some(min) = least.filter(|_| replaced_size.is_none()) {
-                            tables.block_bounds[fragment.index()] = Bounds { min, max: None };
+                            if grows(&style) {
+                                tables.block_bounds[fragment.index()] = Bounds { min, max: None };
+                            } else {
+                                tables.specified_block_sizes[fragment.index()] = Some(min);
+                                tables.percent_basis[fragment.index()] = Some(min);
+                            }
                         }
                     } else if !sized_elsewhere || forced.is_some_and(|f| f.honour_height) {
-                        let specified = resolve_block_size(&style, basis, inner).or_else(|| {
-                            crate::shape::height_for(&style, content_inline, &resolved)
-                        });
-                        let bounds = block_bounds(&style, basis, inner);
-                        tables.percent_basis[fragment.index()] = specified.map(|h| bounds.clamp(h));
+                        let own = resolve_block_size(&style, basis, inner);
+                        let shaped = own
+                            .is_none()
+                            .then(|| crate::shape::height_for(&style, content_inline, &resolved));
+                        let mut bounds = block_bounds(&style, basis, inner);
+                        let mut specified = own.or(shaped.flatten());
+                        let known = specified.map(|h| bounds.clamp(h));
+                        tables.percent_basis[fragment.index()] = known;
+                        // What is in a box with a shape makes it taller, unless it scrolls
+                        // (css-sizing-4, section 5.3).
+                        if let Some(h) = known.filter(|_| own.is_none() && grows(&style)) {
+                            bounds.min = h;
+                            specified = None;
+                        }
                         // One that scrolls and is a share of its cell does not make that
                         // taller (css-tables-3, section 3.9.1).
                         let shared = || {
@@ -1761,6 +1775,20 @@ fn lay_out(
                                 .flatten()
                                 .copied()
                                 .flatten(),
+                            // How tall its shape makes it, and at least makes it.
+                            style
+                                .as_ref()
+                                .filter(|s| crate::shape::has_one(s))
+                                .and_then(|_| {
+                                    let i = fragment.index();
+                                    let least = tables.block_bounds.get(i)?.min;
+                                    Some((*tables.percent_basis.get(i)?, least))
+                                })
+                                .unwrap_or_default(),
+                            &|| {
+                                crate::pass::content(node)
+                                    .unwrap_or_else(|| partition_content(dom, arena, node))
+                            },
                             &mut relay,
                         )
                     };
@@ -3740,6 +3768,13 @@ fn first_baseline(tree: &FragmentTree, tables: &Tables, root: FragmentId) -> Opt
     None
 }
 
+/// Whether what is in a box with a shape makes it taller than that says (css-sizing-4,
+/// section 5.3).
+fn grows(style: &ComputedValues) -> bool {
+    use style::values::computed::{Overflow, Size};
+    matches!(style.clone_min_height(), Size::Auto) && style.clone_overflow_y() == Overflow::Visible
+}
+
 /// What the box of a fragment `height` tall was laid out with.
 fn had(tables: &Tables, fragment: FragmentId, height: Au) -> Option<Had> {
     let i = fragment.index();
@@ -4336,6 +4371,10 @@ pub(crate) fn partition_nodes(
             // relying on stylo having done that would make the order here look
             // arbitrary when it is not.
             if let Some(s) = style.as_ref().filter(|s| is_absolutely_positioned(s)) {
+                if drop_blank {
+                    // Text before and after it is not one text (css-flexbox-1, section 4).
+                    builder.flush(&mut out, drop_blank);
+                }
                 builder.run.asides.push(crate::inline::Aside {
                     node: id,
                     offset: builder.run.text.len(),
@@ -4345,7 +4384,19 @@ pub(crate) fn partition_nodes(
                 continue;
             }
             if style.as_ref().is_some_and(|s| float_side(s).is_some()) {
+                if drop_blank {
+                    builder.flush(&mut out, drop_blank);
+                }
                 out.push(Content::Float(id));
+                continue;
+            }
+            // `<br>`: a forced line break (§9.4.2), whatever its `display`. In a flex or
+            // grid container it is part of the text there.
+            if current
+                .element_name()
+                .is_some_and(|q| q.local.as_ref() == "br")
+            {
+                builder.line_break(id);
                 continue;
             }
             if style.as_ref().is_some_and(|s| is_block_level(s)) {
@@ -4362,14 +4413,6 @@ pub(crate) fn partition_nodes(
                     stack.pop();
                 }
                 out.push(Content::Block(id));
-                continue;
-            }
-            // `<br>`: a forced line break (§9.4.2), whatever its `display`.
-            if current
-                .element_name()
-                .is_some_and(|q| q.local.as_ref() == "br")
-            {
-                builder.line_break(id);
                 continue;
             }
             if style
@@ -4649,7 +4692,8 @@ impl RunBuilder {
         let mut done = std::mem::take(&mut self.run);
         done.finish(self.white_space);
         let blank = if drop_blank {
-            done.atomics.is_empty() && done.text.trim().is_empty()
+            let white = |c| matches!(c, ' ' | '\t' | '\n' | '\r' | '\u{c}');
+            done.atomics.is_empty() && done.text.chars().all(white)
         } else {
             done.is_blank(self.white_space)
         };

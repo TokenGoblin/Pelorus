@@ -358,3 +358,15 @@ fn a_field_that_says_it_is_a_flex_container_is_as_high_as_ever() {
     assert_eq!((high[0], high[2], high[3]), (high[1], high[1], high[4]));
     assert!(high[1] > 15, "{high:?}");
 }
+
+/// Nothing says how tall a check box is, so it is as tall as its line, and drawn in the
+/// middle of that beside a name of two lines.
+#[test]
+fn a_check_box_stretches_like_anything_else() {
+    let html = "<style>label { display: flex; width: 100px } #c, #r { margin: 0 }</style>\
+        <label><input type=checkbox id=c>one<br>two</label><p id=x>\
+        <input type=radio id=r style='width: 20px'></p>";
+    let got = boxes(html, &["c", "r"]);
+    assert_eq!(got[0], (0, 0, 13, 40));
+    assert_eq!((got[1].2, got[1].3), (20, 13));
+}

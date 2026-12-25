@@ -252,6 +252,13 @@ pub(crate) fn intrinsic(
             max = w;
         }
     }
+    // One whose columns do not go by what is in them, and that is a share of what is around
+    // it, takes all the room there is (css-tables-3, section 4.1).
+    if matches!(width_spec(style), Spec::Percent(_))
+        && style.get_table().clone_table_layout() == style::computed_values::table_layout::T::Fixed
+    {
+        max = max.max(crate::geom::px(1_000_000));
+    }
     // The caller adds the table's margin, as for any other box.
     let m = resolve_edges(style, Au(0)).margin.inline_sum();
     for c in &t.captions {

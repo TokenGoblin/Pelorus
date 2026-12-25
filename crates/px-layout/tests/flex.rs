@@ -1376,3 +1376,128 @@ fn layout_flex_what_is_out_of_the_flow_ends_a_text() {
     let tall: Vec<i32> = got.iter().map(|r| r.3).collect();
     assert_eq!(tall[0], 40 * 60, "{got:?}");
 }
+
+/// Section 9.4, steps 7 and 11: an item of a column that wraps is as wide as it would like
+/// to be until its line is known, and then as wide as that, and laid out so.
+#[test]
+fn layout_flex_lines_of_a_column_stand_beside_each_other() {
+    let items = "<div id=a><div id=i></div></div><div id=b></div><div id=c></div>";
+    // Two lines, 100px and 60px wide by what is in them, share 40px more.
+    let css = "#f { flex-flow: column wrap; width: 200px; height: 50px } \
+               #a, #b, #c { height: 25px } #i { margin-left: 80px; width: 20px; height: 10px } \
+               #b { width: 30px } #c { padding-left: 60px }";
+    assert_eq!(
+        run(items, css),
+        [
+            p(0, 0, 200, 50),
+            p(0, 0, 120, 25),
+            p(80, 0, 20, 10),
+            p(0, 25, 30, 25),
+            p(120, 0, 80, 25),
+        ]
+    );
+    // What is in the first is laid out in all the 120px.
+    let css = format!("{css} #i {{ width: auto; margin: 0; padding-left: 100px }}");
+    assert_eq!(run(items, &css)[2], p(0, 0, 120, 10));
+    // In a line that keeps to what is in it there is no more to share.
+    let css = format!("{css} #f {{ align-content: flex-start }}");
+    assert_eq!(run(items, &css)[1], p(0, 0, 100, 25));
+}
+
+/// css-sizing-4, section 5: a container with a shape is as tall as that makes it, for what
+/// is in it to be in the middle of; more in it makes it taller, unless it scrolls.
+#[test]
+fn layout_flex_a_container_has_a_shape() {
+    let css = "#f { width: 200px; aspect-ratio: 4; align-items: center } \
+               #a { width: 20px; height: 10px }";
+    let item = "<div id=a></div>";
+    assert_eq!(run(item, css), [p(0, 0, 200, 50), p(0, 20, 20, 10)]);
+    let more = |more: &str| run(item, &format!("{css} {more}"));
+    assert_eq!(more("#a { height: 50% }")[1], q(0, 50, 80, 100));
+    assert_eq!(more("#a { height: 70px }")[0], p(0, 0, 200, 70));
+    assert_eq!(
+        more("#a { height: 70px } #f { min-height: 0 }")[0],
+        p(0, 0, 200, 50)
+    );
+    assert_eq!(
+        more("#a { height: 70px } #f { overflow: hidden }")[0],
+        p(0, 0, 200, 50)
+    );
+    assert_eq!(
+        more("#a { height: 70px } #f { max-height: 60px }")[0],
+        p(0, 0, 200, 60)
+    );
+    // Of a column too, and where the container is an item itself.
+    let column = "#f { flex-direction: column; justify-content: center }";
+    assert_eq!(more(column)[1], p(90, 20, 20, 10));
+    let outer = |css: &str| {
+        let page = "<html><body><div id=o><div id=f><div id=a></div></div></div></body></html>";
+        run_page(
+            page,
+            &format!(
+                "#f {{ aspect-ratio: 4; align-items: center; width: 200px }} \
+                                 #a {{ width: 20px; height: 10px }} #o {{ {css} }}"
+            ),
+        )
+    };
+    for css in [
+        "display: flex",
+        "display: flex; flex-direction: column",
+        "display: grid",
+    ] {
+        assert_eq!(
+            outer(css)[1..],
+            [p(0, 0, 200, 50), p(0, 20, 20, 10)],
+            "{css}"
+        );
+    }
+}
+
+/// An item with a shape that scrolls is as tall as that says, too.
+#[test]
+fn layout_flex_an_item_with_a_shape_scrolls() {
+    let css = "#f { align-items: flex-start } #a { width: 80px; aspect-ratio: 2 } \
+               #i { height: 70px }";
+    let items = "<div id=a><div id=i></div></div>";
+    assert_eq!(run(items, css)[1], p(0, 0, 80, 70));
+    let css = format!("{css} #a {{ overflow: hidden }}");
+    assert_eq!(run(items, &css)[1], p(0, 0, 80, 40));
+}
+
+/// css-align-3, section 9.3: nothing in a column shares a baseline; it goes where it is
+/// read from.
+#[test]
+fn layout_flex_a_column_has_no_baselines() {
+    let css = "#f { flex-direction: column; align-items: baseline; width: 100px } \
+               #a, #b { width: 20px; height: 10px } #b { direction: rtl }";
+    let got = run("<div id=a></div><div id=b></div>", css);
+    assert_eq!(got[1..], [p(0, 0, 20, 10), p(80, 10, 20, 10)]);
+}
+
+/// A share of the height of a container that is as tall as its line is of that height.
+#[test]
+fn layout_flex_a_basis_is_a_share_of_a_line() {
+    let page = "<html><body><div id=o><div id=f><div id=a></div></div><div id=t></div></div>";
+    let got = run_page(
+        page,
+        "#o { display: flex } #f { flex-direction: column } #a { flex: none; flex-basis: 50% } \
+         #t { height: 80px }",
+    );
+    assert_eq!(got[1..3], [p(0, 0, 0, 80), p(0, 0, 0, 40)]);
+}
+
+/// Section 4: the text of a container goes on over a `<br>`, which is a line of it, and one
+/// of nothing but a space that does not go away is an item too.
+#[test]
+fn layout_flex_a_line_break_is_part_of_the_text() {
+    let texts = |html: &str| -> Vec<R> {
+        let got = run(html, "#f { width: 200px; gap: 10px } b { display: block }");
+        got[1..].to_vec()
+    };
+    assert_eq!(
+        texts("one<br> three <b>x</b>"),
+        [p(0, 0, 25, 40), p(35, 0, 5, 40)]
+    );
+    assert_eq!(texts("&nbsp;<b>x</b>"), [p(0, 0, 5, 20), p(15, 0, 5, 20)]);
+    assert_eq!(texts(" \n <b>x</b> "), [p(0, 0, 5, 20)]);
+}

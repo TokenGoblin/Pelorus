@@ -189,6 +189,7 @@ pub(crate) fn is_forced_break(c: char) -> bool {
 impl InlineRunData {
     /// A run of one style and no structure.
     #[must_use]
+    #[cfg(test)]
     pub fn plain(text: String) -> Self {
         Self {
             text,
