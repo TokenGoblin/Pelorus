@@ -239,6 +239,7 @@ impl Pages for Remote {
     fn news(&mut self) -> Vec<News> {
         let mut out: Vec<News> = self.gone.drain(..).map(News::Gone).collect();
         let mut faults = Vec::new();
+        let mut answered = false;
         self.processes.retain_mut(|p| {
             loop {
                 match p.process.hear() {
@@ -248,6 +249,7 @@ impl Pages for Remote {
                             break;
                         }
                         p.ticks.1 = n;
+                        answered = true;
                     }
                     Ok(Some(message)) => {
                         if let FromPage::Asks { page, number, .. } = &message {
@@ -277,6 +279,11 @@ impl Pages for Remote {
                 Lost::Unconfined => Some(px_brand::ui::NO_SANDBOX),
                 Lost::Ended | Lost::Protocol => None,
             };
+        }
+        if answered {
+            // What waited for that goes now: nobody comes back for it when that was all that
+            // was said.
+            self.flush();
         }
         out
     }
