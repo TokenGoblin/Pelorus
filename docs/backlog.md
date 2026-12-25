@@ -1161,9 +1161,12 @@ built"). Left:
 - **Why deferred:** each needs inline boxes (the box tree has none) or a style-engine change;
   neither fits a unit that replaces the text metric.
 
-## A script memory bomb: contained on Linux (Phase 17), NOT on Windows
+## A script memory bomb: contained on Linux and on Windows (Phase 17)
 
-- **Status, Phase 17 unit 2 (Linux closed, Windows open):** `px_sandbox::spawn` now
+- **On Windows** the job's limit does it: a doubling string and `repeat(2**30)` end the page
+  in under a second and leave the one beside it as it was
+  (`sandbox_escape_windows_a_page_that_takes_ever_more_memory_ends_alone`).
+- **Status, Phase 17 unit 2 (Linux):** `px_sandbox::spawn` now
   applies `RLIMIT_AS` (1 GiB, the specification's figure) between fork and exec and the
   parent confirms it from `/proc/<pid>/limits` (ADR 043). Proven against the real content
   binary by `sandbox_memory_cap_*` (crates/px-content/tests/sandbox_memory.rs, in the
@@ -1171,13 +1174,7 @@ built"). Left:
   was unrunnable on a shared runner) end by allocation failure, the process dies by
   SIGABRT with its address space never past the cap, and the broker, a broker-held frame
   and a second content process are untouched. **What is contained:** a content process
-  cannot map more than 1 GiB on Linux. **What is not:**
-  - **Windows: written, never run (ADR 048).** The job's `JOB_OBJECT_LIMIT_PROCESS_MEMORY`
-    commit cap, kill-on-close, one-process limit and UI restrictions are applied before the
-    process exists and read back by the parent; `memory_limit()` is `Some` only after that.
-    It cross-compiles and has Windows tests, but has not been executed, and the runaway-tab
-    test (`sandbox_memory_*`) is Linux-only. See `docs/research/phase-17-windows-unverified.md`.
-    Phase 17's gate is not met on Windows until CI shows it.
+  cannot map more than 1 GiB. **What is not:**
   - **The cap is address space, not resident memory.** A tab that maps 1 GiB and touches
     little of it is within policy; a host short of RAM can still OOM before the cap. The
     cgroup `memory.max` the spec also names is not done (unprivileged cgroup delegation is

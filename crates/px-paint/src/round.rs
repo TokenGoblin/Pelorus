@@ -505,6 +505,68 @@ impl Curved {
     }
 }
 
+/// The rings that are remembered: at most this many, of at most this many pixels each.
+const RINGS: usize = 64;
+const RING_PIXELS: i64 = 1 << 13;
+
+/// The coverage of a ring at each pixel of its rectangle.
+#[derive(Clone, Debug)]
+pub struct Ring {
+    width: i64,
+    cover: Rc<[u8]>,
+}
+
+impl Ring {
+    /// At a pixel of the rectangle, from its corner.
+    pub fn at(&self, x: i64, y: i64) -> u32 {
+        let at = usize::try_from(y * self.width + x).ok();
+        at.and_then(|i| self.cover.get(i))
+            .map_or(0, |c| u32::from(*c))
+    }
+}
+
+impl Curved {
+    /// The whole ring between this shape and `inner`, if it is a small one: a page has the
+    /// same ones over and over, around its buttons, its boxes to tick and its colours.
+    pub fn small_ring(&self, inner: Option<&Curved>) -> Option<Ring> {
+        type Known = BTreeMap<(Shape, Option<Shape>), Rc<[u8]>>;
+        thread_local! {
+            static KNOWN: RefCell<Known> = const { RefCell::new(Known::new()) };
+        }
+        let (width, height) = (self.x1 - self.x0, self.y1 - self.y0);
+        if width <= 0 || height <= 0 || width * height > RING_PIXELS {
+            return None;
+        }
+        let from_corner = |s: &Shape| Shape {
+            x0: s.x0 - self.x0,
+            x1: s.x1 - self.x0,
+            y0: s.y0 - self.y0,
+            y1: s.y1 - self.y0,
+            c: s.c,
+        };
+        let key = (
+            from_corner(&self.shape),
+            inner.map(|s| from_corner(&s.shape)),
+        );
+        let known = KNOWN.with(|k| k.borrow().get(&key).cloned());
+        let cover = known.unwrap_or_else(|| {
+            let rows = (self.y0..self.y1).flat_map(|y| (self.x0..self.x1).map(move |x| (x, y)));
+            let made: Rc<[u8]> = rows
+                .map(|(x, y)| self.ring_coverage(inner, x, y) as u8)
+                .collect();
+            KNOWN.with(|k| {
+                let known = &mut *k.borrow_mut();
+                if known.len() >= RINGS {
+                    known.clear();
+                }
+                known.insert(key, made.clone());
+            });
+            made
+        });
+        Some(Ring { width, cover })
+    }
+}
+
 fn to_cov(hits: u32) -> u32 {
     (hits * 255 + (N * N) as u32 / 2) / (N * N) as u32
 }
