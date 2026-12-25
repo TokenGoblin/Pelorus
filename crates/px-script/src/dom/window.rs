@@ -832,6 +832,10 @@ impl host::NavigatorHost for Page {
         Ok(self.single("UserActivation"))
     }
 
+    fn geolocation(&mut self, _: H<Navigator>) -> R<H<host::Geolocation>> {
+        Ok(self.single("Geolocation"))
+    }
+
     fn java_enabled(&mut self, _: H<Navigator>) -> R<bool> {
         Ok(false)
     }

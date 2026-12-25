@@ -160,6 +160,23 @@ impl host::NotificationHost for Page {
     }
 }
 
+impl host::GeolocationHost for Page {
+    // Nothing is watched, so there is nothing to stop.
+    fn clear_watch(&mut self, _: H<host::Geolocation>, _: i32) -> R<()> {
+        Ok(())
+    }
+}
+
+impl host::GeolocationPositionErrorHost for Page {
+    fn code(&mut self, _: H<host::GeolocationPositionError>) -> R<u16> {
+        Ok(host::GeolocationPositionError::PERMISSION_DENIED)
+    }
+
+    fn message(&mut self, _: H<host::GeolocationPositionError>) -> R<String> {
+        Ok("No site is told where the reader is".to_owned())
+    }
+}
+
 impl host::UserActivationHost for Page {
     fn has_been_active(&mut self, _: H<host::UserActivation>) -> R<bool> {
         Ok(self.pressed_at.is_some())
@@ -241,6 +258,29 @@ pub(super) fn may_notify(
         crate::runtime::tell_later(page, f.clone(), vec![answer.clone()]);
     }
     soon(ctx, answer)
+}
+
+/// `navigator.geolocation.getCurrentPosition(found, failed)` and `watchPosition`: no site is
+/// told where the reader is.
+pub(super) fn where_is_it(
+    ctx: &mut Context,
+    page: &Rc<RefCell<Page>>,
+    found: &JsValue,
+    failed: &JsValue,
+) -> JsResult<()> {
+    let is_function = |v: &JsValue| v.as_object().is_some_and(|f| f.is_callable());
+    if !is_function(found) || !(failed.is_null_or_undefined() || is_function(failed)) {
+        return Err(JsNativeError::typ()
+            .with_message("a function is needed here")
+            .into());
+    }
+    if let Some(f) = failed.as_object() {
+        let error: H<host::GeolocationPositionError> =
+            page.borrow_mut().single("GeolocationPositionError");
+        let error = boa::wrap::<Page, _>(ctx, "GeolocationPositionError", error)?;
+        crate::runtime::tell_later(page, f.clone(), vec![error]);
+    }
+    Ok(())
 }
 
 /// `navigator.storage.persisted()` and `persist()`: nothing is kept for longer than the

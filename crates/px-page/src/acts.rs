@@ -1136,7 +1136,7 @@ impl View {
             Other::Middle => (1.0, 4.0),
             Other::Second => (2.0, 2.0),
         };
-        let mut goes = true;
+        let (mut goes, mut drifts) = (true, true);
         if let Some(node) = now {
             let mut tell = |interface: &'static str, kind: &str, held: f64| {
                 let mut e = self.mouse(Fired::of(interface, kind), point, mods, false);
@@ -1147,7 +1147,7 @@ impl View {
                 self.with_scripts(|h| h.fire(Target::Node(node), &e)) != Some(false)
             };
             tell("PointerEvent", "pointerdown", held);
-            tell("MouseEvent", "mousedown", held);
+            drifts = tell("MouseEvent", "mousedown", held);
             tell("PointerEvent", "pointerup", 0.0);
             tell("MouseEvent", "mouseup", 0.0);
             goes = tell("PointerEvent", "auxclick", 0.0);
@@ -1159,6 +1159,8 @@ impl View {
             Other::Middle if goes => {
                 if let Some(link) = self.link_under(point) {
                     self.follow(link);
+                } else if drifts && self.can_drift(point) {
+                    self.out.push(FromPage::Adrift { page: self.id });
                 }
             }
             Other::Second if goes || mods.shift => {

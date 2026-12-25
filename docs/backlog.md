@@ -1680,7 +1680,8 @@ translate-only `transform`, `z-index` on flex/grid items. Still open:
   pixels that is half of what a page that scrolls costs. Pictures in the size they are drawn
   in, shadows and letters are kept from one frame to the next.
 - A box's own bar is painted under positioned boxes that scroll in it.
-- Middle-click scrolling does not exist.
+- Middle-click scrolling (ADR 125) puts no mark where the button was pressed: only the pointer
+  says that the page goes on.
 
 ## Borders and `text-overflow` (px-paint, px-layout)
 

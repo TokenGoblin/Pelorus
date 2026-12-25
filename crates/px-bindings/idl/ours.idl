@@ -2015,6 +2015,29 @@ dictionary NotificationOptions {
   DOMString tag = "";
 };
 
+// Geolocation (https://w3c.github.io/geolocation/). No site is told where the reader is, and
+// nobody is asked: a page that looks for the nearest shop hears so at once, and shows its field
+// for a town.
+[Exposed=Window]
+interface Geolocation {
+  [PxEngine] undefined getCurrentPosition(any successCallback, optional any errorCallback, optional any options);
+  [PxEngine] long watchPosition(any successCallback, optional any errorCallback, optional any options);
+  undefined clearWatch(long watchId);
+};
+
+[Exposed=Window]
+interface GeolocationPositionError {
+  const unsigned short PERMISSION_DENIED = 1;
+  const unsigned short POSITION_UNAVAILABLE = 2;
+  const unsigned short TIMEOUT = 3;
+  readonly attribute unsigned short code;
+  readonly attribute DOMString message;
+};
+
+partial interface Navigator {
+  readonly attribute Geolocation geolocation;
+};
+
 // Storage (https://storage.spec.whatwg.org/). What is said is the same for every site and
 // reader.
 [Exposed=Window]

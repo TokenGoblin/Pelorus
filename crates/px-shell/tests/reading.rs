@@ -541,6 +541,40 @@ fn a_page_may_see_to_the_press_itself_but_not_with_shift() {
 }
 
 #[test]
+fn a_page_that_goes_on_by_itself_goes_on_with_what_was_pressed() {
+    let mut p = open(
+        "drift",
+        "<style>body{margin:0} div{height:100px;overflow:auto;background:#eee} \
+         p{margin:0;height:900px}</style><p>one<div id=a><p>two</div><p>three\
+         <script>addEventListener('wheel',()=>document.title='wheel');\
+         document.querySelector('div').onscroll=()=>document.title='box';\
+         addEventListener('mousedown',e=>{if(e.clientY<50)e.preventDefault()})</script>",
+    );
+    p.s.set_drifts(true);
+    let goes = |p: &mut Window, to: (i32, i32)| {
+        let before = p.s.scroll();
+        p.pointer(to.0, to.1, PointerKind::Move, false);
+        for _ in 0..10 {
+            std::thread::sleep(std::time::Duration::from_millis(16));
+            p.s.poll(&mut p.w);
+        }
+        p.click(to.0, to.1);
+        p.s.poll(&mut p.w);
+        p.s.scroll() - before
+    };
+    // The page keeps the button to itself there.
+    p.press(200, 20, Button::Middle, PLAIN);
+    assert_eq!(goes(&mut p, (200, 400)), 0);
+    p.press(200, 200, Button::Middle, PLAIN);
+    assert!(goes(&mut p, (200, 400)) > 50);
+    // What is in a box goes on, and the page around it does not.
+    p.s.set_scroll(700);
+    p.press(200, 250, Button::Middle, PLAIN);
+    assert_eq!(goes(&mut p, (200, 400)), 0);
+    assert_eq!(p.s.tab_titles(), ["box"]);
+}
+
+#[test]
 fn what_a_page_does_not_let_be_selected_is_left_out_and_begins_nothing() {
     let mut p = open(
         "apart",

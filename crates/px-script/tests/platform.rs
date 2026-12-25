@@ -225,6 +225,26 @@ fn a_page_may_put_nothing_on_the_screen_and_nobody_is_asked() {
     );
 }
 
+/// "Shops near me" asks for this, and shows a field for a town when it hears no.
+#[test]
+fn no_site_is_told_where_the_reader_is_and_nobody_is_asked() {
+    let mut p = Page::new("");
+    p.run(
+        "var log = []; const g = navigator.geolocation, no = e => log.push(e.code, \
+             e.code === e.PERMISSION_DENIED, e instanceof GeolocationPositionError, !!e.message); \
+         g.getCurrentPosition(() => log.push('found'), no, {timeout: 5}); \
+         const id = g.watchPosition(() => log.push('found'), no); g.clearWatch(id); \
+         g.getCurrentPosition(() => log.push('found')); \
+         try { g.getCurrentPosition() } catch (e) { log.push(e.name) } \
+         log.push('at first')",
+    );
+    finish(&mut p);
+    assert_eq!(
+        p.run("log.join()"),
+        "TypeError,at first,1,true,true,true,1,true,true,true"
+    );
+}
+
 #[test]
 fn a_page_puts_off_work() {
     let mut p = Page::new("");

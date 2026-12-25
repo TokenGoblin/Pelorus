@@ -7402,6 +7402,8 @@ pub trait NavigatorHost {
     fn plugins(&mut self, this: rt::Handle<Navigator>) -> rt::HostResult<rt::Handle<PluginArray>>;
     /// Getter for `mimeTypes`. [SameObject]: return the same object each time
     fn mime_types(&mut self, this: rt::Handle<Navigator>) -> rt::HostResult<rt::Handle<MimeTypeArray>>;
+    /// Getter for `geolocation`.
+    fn geolocation(&mut self, this: rt::Handle<Navigator>) -> rt::HostResult<rt::Handle<Geolocation>>;
     /// Getter for `permissions`.
     fn permissions(&mut self, this: rt::Handle<Navigator>) -> rt::HostResult<rt::Handle<Permissions>>;
     /// Getter for `storage`.
@@ -11171,6 +11173,39 @@ pub trait NotificationHost: EventTargetHost {
     fn tag(&mut self, this: rt::Handle<Notification>) -> rt::HostResult<DOMString>;
     /// Operation.
     fn close(&mut self, this: rt::Handle<Notification>) -> rt::HostResult<()>;
+}
+
+/// Interface `Geolocation`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum Geolocation {}
+impl Geolocation {
+    pub const NAME: &'static str = "Geolocation";
+}
+
+/// What the host implements for `Geolocation`.
+#[allow(non_camel_case_types)]
+pub trait GeolocationHost {
+    /// Operation.
+    fn clear_watch(&mut self, this: rt::Handle<Geolocation>, watch_id: i32) -> rt::HostResult<()>;
+}
+
+/// Interface `GeolocationPositionError`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum GeolocationPositionError {}
+impl GeolocationPositionError {
+    pub const NAME: &'static str = "GeolocationPositionError";
+    pub const PERMISSION_DENIED: u16 = 1;
+    pub const POSITION_UNAVAILABLE: u16 = 2;
+    pub const TIMEOUT: u16 = 3;
+}
+
+/// What the host implements for `GeolocationPositionError`.
+#[allow(non_camel_case_types)]
+pub trait GeolocationPositionErrorHost {
+    /// Getter for `code`.
+    fn code(&mut self, this: rt::Handle<GeolocationPositionError>) -> rt::HostResult<u16>;
+    /// Getter for `message`.
+    fn message(&mut self, this: rt::Handle<GeolocationPositionError>) -> rt::HostResult<DOMString>;
 }
 
 /// Interface `StorageManager`, exposed in Window.

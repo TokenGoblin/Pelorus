@@ -2494,6 +2494,28 @@ impl ScriptHost for Page {
         asks::query(ctx, page, &asked)
     }
 
+    fn geolocation_getcurrentposition(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        _: H<host::Geolocation>,
+        found: JsValue,
+        failed: JsValue,
+        _: JsValue,
+    ) -> JsResult<()> {
+        asks::where_is_it(ctx, page, &found, &failed)
+    }
+
+    fn geolocation_watchposition(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        _: H<host::Geolocation>,
+        found: JsValue,
+        failed: JsValue,
+        _: JsValue,
+    ) -> JsResult<i32> {
+        asks::where_is_it(ctx, page, &found, &failed).map(|()| 1)
+    }
+
     fn notification_construct(
         ctx: &mut Context,
         page: &Rc<RefCell<Self>>,

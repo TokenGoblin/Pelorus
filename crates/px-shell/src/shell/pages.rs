@@ -90,6 +90,8 @@ pub(super) struct Grants {
     pub beside: Option<Side>,
     /// Have a menu at this point of the window.
     pub menu: Option<Point>,
+    /// Go on by itself from this point of the window (ADR 125).
+    pub drift: Option<Point>,
 }
 
 impl Grants {
@@ -857,6 +859,13 @@ impl Shell {
                 self.open_for(id, number, address.as_str(), name, may);
             }
             FromPage::Close { whom, .. } => self.close_for(id, whom),
+            FromPage::Adrift { .. } => {
+                if let Some(at) = d.grants.drift.take()
+                    && is_attended
+                {
+                    self.drift(id, at, at, false);
+                }
+            }
             FromPage::Menu { what, .. } => {
                 if let Some(at) = d.grants.menu.take()
                     && is_attended
@@ -1170,7 +1179,7 @@ impl Shell {
 
     /// Have the pointer look like this.
     fn point(&mut self, cursor: Cursor) {
-        let shape = match cursor {
+        let shape = match self.drifting().unwrap_or(cursor) {
             Cursor::Default => CursorShape::Default,
             Cursor::Text => CursorShape::Text,
             Cursor::Hand => CursorShape::Pointer,
