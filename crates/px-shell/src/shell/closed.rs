@@ -38,7 +38,7 @@ impl Closed {
             n += 1;
             keeps
         });
-        let is_page = |e: &Entry| e.at.loc != Location::welcome();
+        let is_page = |e: &Entry| e.at.loc != Location::new_tab();
         history.iter().any(is_page).then_some(Closed {
             at,
             pos: pos.min(history.len().saturating_sub(1)),

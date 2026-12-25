@@ -20,7 +20,7 @@ slot { display: contents }
 [hidden]:not([hidden=until-found i]) { display: none }
 [inert], [inert] * { pointer-events: none !important; user-select: none !important }
 
-html { font-family: sans-serif; font-size: 16px; color: #1b1b1f }
+html { font-family: sans-serif; color: #1b1b1f }
 body { margin: 8px }
 
 [dir=ltr i] { direction: ltr; unicode-bidi: isolate }

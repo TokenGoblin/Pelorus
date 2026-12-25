@@ -354,6 +354,36 @@ fn a_field_with_a_pattern_is_sent_once_it_is_written_that_way() {
     assert_eq!(w.title(), "sent");
 }
 
+/// `field-sizing: content`: a control is as large as what is in it, also while it is written.
+#[test]
+fn a_field_grows_with_what_is_written_in_it() {
+    let mut w = open(
+        &[(
+            "/",
+            "",
+            "<!doctype html><style>body{margin:0;font:16px/20px Ahem}\
+             textarea,input,select{field-sizing:content;display:block;margin:0;padding:0;\
+             border:0;font:inherit;appearance:none}textarea{width:80px}</style><title></title>\
+             <textarea></textarea><input placeholder=abc><select><option>x<option>xyz</select>\
+             <script>const [t, i, s] = document.querySelectorAll('textarea,input,select');\
+             const say = () => document.title = [t.clientHeight, i.clientWidth, s.clientWidth,\
+               i.offsetTop];\
+             oninput = say; say(); const was = document.title; s.value = 'xyz'; say();\
+             document.title = was + '|' + document.title</script>",
+        )],
+        "/",
+    );
+    assert_eq!(w.title(), "20,49,16,20|20,49,48,20");
+    w.click(10, 10);
+    w.write("abcd efgh ij");
+    assert_eq!(w.title(), "60,49,48,60");
+    w.click(10, 70);
+    w.write("x");
+    assert_eq!(w.title(), "60,17,48,60");
+    w.write("yz1234");
+    assert_eq!(w.title(), "60,113,48,60");
+}
+
 #[test]
 fn a_page_says_in_its_own_way_what_is_wrong_in_a_form() {
     let mut w = open(

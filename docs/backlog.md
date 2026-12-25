@@ -881,23 +881,11 @@ one, and ADR 009 was not needed for it. What follows is how it was seen before.
   integration works at all, and a version bump measures a different thing. That
   is a reason for sequencing, not for skipping it.
 
-## No computed-value fixture resolves a font-relative unit against real metrics
+## ~~No computed-value fixture resolves a font-relative unit against real metrics~~ — done 2026-12-25
 
-- **Found in:** phase 5
-- **Belongs to:** phase 9, with px-text
-- **What:** `InitialFontMetrics` answers `query_font_metrics` with all-`None` and
-  `base_size_for_generic` with 16px for every family. So `ex`, `ch`, `ic` and
-  `cap` compute against a stub, and `monospace` gets 16px where a real browser
-  uses 13px.
-- **Why it matters:** `em` and `rem` are unaffected — they resolve against
-  `font-size`, which is a computed value this engine has — so the property set can
-  be checked honestly today. But four length units currently compute to numbers
-  nothing stands behind, and a fixture written against them now would bake the
-  stub into the expected values.
-- **What to do:** when `px-text` exists, replace the provider (one trait, two
-  methods) and add fixtures for the four units. Until then, fixtures must use
-  `em`, `rem`, percentages and absolute units, which
-  `crates/px-css/tests/properties.rs` documents at its fixture table.
+`px_css::letters` asks layout how large the letters are of the font that a style has:
+`crates/px-page/tests/letters.rs`. In the tests of px-css alone there is nobody to ask, so
+the fixtures there use `em`, `rem`, percentages and absolute units.
 
 ## ~~The network job still carries continue-on-error~~ — done in Phase 6
 
@@ -1712,8 +1700,7 @@ translate-only `transform`, `z-index` on flex/grid items. Still open:
 - A redirect whose `Location` has its own `#fragment` loses it (`Loader::navigate`
   serializes without one); the fragment asked for is kept, as Fetch says when the redirect
   has none.
-- Text that is no address gets a page saying so. Searching from the address bar needs a
-  search service, which is the owner's choice and not made yet.
+- One word is never the name of a computer at home, unless there is a slash after it (ADR 113).
 
 ## Scrolling (px-layout `scroll`, px-paint `scene`, px-shell)
 
@@ -1818,8 +1805,6 @@ translate-only `transform`, `z-index` on flex/grid items. Still open:
   and is not shaped: Arabic there is not joined, and nothing runs right to left.
 - A word that is in a closed `<details>` is not found by the find bar.
 - `::first-letter` does nothing: it is not in stylo's Servo half.
-- `<pre>` and `<code>` are 16px where other browsers make a font that is only
-  `monospace` 13px.
 - `<body vlink alink>`, `<table background>` and the size of `<video>` say nothing.
 
 ## Said before it is so (ADR 055)
@@ -1862,8 +1847,7 @@ Ctrl+Shift+O, Ctrl+H; ADR 056). Not done:
 - History goes by hours ago and not by the days of a calendar (ADR 107).
 - The two files are not encrypted, like the cookie store (see ADR 054). The words in the
   panel and in Settings change when they are.
-- The address bar offers nothing before something is typed, and never searches. Which
-  search service, if any, is the owner's to say.
+- The address bar offers nothing before something is typed.
 
 ## Pages in processes of their own (ADR 057)
 

@@ -196,6 +196,7 @@ impl Shell {
         };
         vec![
             row(px_brand::ui::NEW_TAB, Command::NewTab),
+            row(px_brand::ui::PRIVATE_WINDOW, Command::PrivateWindow),
             row(px_brand::ui::FIND, Command::Find),
             row(px_brand::ui::SAVE_AS_PDF, Command::Paper),
             row(px_brand::ui::DOWNLOADS, Command::Downloads),

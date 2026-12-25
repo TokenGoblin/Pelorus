@@ -34,7 +34,7 @@ impl Shell {
             .filter_map(|a| Target::from_address(a).ok())
             .collect();
         if all.is_empty() {
-            all.push(Location::welcome().into());
+            all.push(Location::new_tab().into());
         }
         for at in all {
             self.open_tab(at);

@@ -370,9 +370,9 @@ fn what_other_programs_open_comes_in_tabs_of_this_window() {
         "http://site.test/three",
     ];
     assert!(pass_on(&place, &given.map(String::from)));
-    until(&mut w.s, &mut w.w, |s| s.tab_titles().len() == 3);
+    let all = ["Page one", "Page two", "Page three"];
+    until(&mut w.s, &mut w.w, |s| s.tab_titles() == all);
     w.settle();
-    assert_eq!(w.s.tab_titles(), ["Page one", "Page two", "Page three"]);
     assert_eq!(w.s.address_text(), "site.test/three");
     assert_eq!(w.w.front, 1);
     // With nothing to open it is a new tab.
@@ -455,4 +455,126 @@ fn the_tabs_of_the_last_time_come_back_when_that_is_turned_on() {
     assert!(!file.exists());
     drop(w);
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// Where nothing is open an address is written at once, and one of ours says what the window
+/// keeps (ADR 112).
+#[test]
+fn a_new_tab_waits_for_an_address() {
+    let mut w = window(serve(), None);
+    assert_eq!(w.s.address_text(), "site.test/one");
+    w.key(Key::Char('t'), true);
+    w.settle();
+    assert_eq!(w.s.tab_titles(), ["Page one", "New tab"]);
+    assert!(w.s.chrome().address().is_editing());
+    assert_eq!(w.s.address_text(), "");
+    // Left for another tab it is forgotten, and there again.
+    w.write("half");
+    w.key(Key::PageUp, true);
+    assert!(!w.s.chrome().address().is_editing());
+    w.key(Key::PageDown, true);
+    assert_eq!(w.s.chrome().address().text(), "");
+    // A press on the page, which has nothing to press, does no harm.
+    w.key(Key::Escape, false);
+    w.key(Key::Escape, false);
+    assert!(!w.s.chrome().address().is_editing());
+    let v = w.s.view();
+    let at = PointerEvent::new(v.x + 50, v.y + 50, PointerKind::Down(Button::Primary));
+    w.s.handle(&mut w.w, Event::Pointer(at));
+    w.write("http://site.test/two");
+    w.key(Key::Enter, false);
+    w.settle();
+    assert_eq!(w.s.tab_titles(), ["Page one", "Page two"]);
+    assert!(!w.s.chrome().address().is_editing());
+
+    // Another window that keeps nothing is for whoever has the browser to open.
+    let asked = std::rc::Rc::new(std::cell::Cell::new(0));
+    let counts = asked.clone();
+    w.s.open_private_windows(move |_| {
+        counts.set(counts.get() + 1);
+        true
+    });
+    w.s.handle(
+        &mut w.w,
+        Event::Key(KeyEvent::with(
+            Key::Char('n'),
+            Modifiers {
+                ctrl: true,
+                shift: true,
+                ..Modifiers::NONE
+            },
+        )),
+    );
+    assert_eq!(asked.get(), 1);
+}
+
+/// Words are sent to nobody until the reader says who is to be asked, and to that one without
+/// a question if they want it so (ADR 113).
+#[test]
+fn words_go_to_who_the_reader_picks() {
+    let asked = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let log = std::sync::Arc::clone(&asked);
+    let addr = listen(move |p| log.lock().unwrap().push(p.to_owned()));
+    let dir = temp_dir("search");
+    let mut w = window(addr, Some(&dir));
+    let search = |w: &mut Window, words: &str| {
+        w.key(Key::Char('l'), true);
+        w.write(words);
+        w.key(Key::Enter, false);
+        w.settle();
+    };
+    // The second of them.
+    let pick = |w: &mut Window| {
+        let v = w.s.view();
+        for kind in [
+            PointerKind::Down(Button::Primary),
+            PointerKind::Up(Button::Primary),
+        ] {
+            let at = PointerEvent::new(v.x + v.w / 2 - 240, v.y + 324, kind);
+            w.s.handle(&mut w.w, Event::Pointer(at));
+        }
+        w.settle();
+    };
+    let set = |w: &mut Window, on| {
+        w.s.apply(AppRequest::Set {
+            setting: Setting::SameSearch,
+            on,
+        });
+        w.key(Key::Escape, false);
+    };
+    asked.lock().unwrap().clear();
+    search(&mut w, "disc brakes");
+    assert_eq!(w.s.tab_titles(), ["Search the web"]);
+    assert_eq!(w.s.address_text(), "disc brakes");
+    w.s.apply(AppRequest::Back);
+    w.settle();
+    assert_eq!(w.s.address_text(), "site.test/one");
+    w.s.apply(AppRequest::Forward);
+    w.settle();
+    assert!(asked.lock().unwrap().is_empty());
+    pick(&mut w);
+    let brave = "search.brave.com/search?q=";
+    assert_eq!(w.s.address_text(), format!("{brave}disc+brakes"));
+    // Asked again, as nothing else was said.
+    search(&mut w, "saddles");
+    assert_eq!(w.s.tab_titles(), ["Search the web"]);
+
+    set(&mut w, true);
+    search(&mut w, "saddles");
+    assert_eq!(w.s.tab_titles(), ["Search the web"]);
+    pick(&mut w);
+    search(&mut w, "bells");
+    assert_eq!(w.s.address_text(), format!("{brave}bells"));
+    w.s.close();
+    drop(w);
+    let mut w = window(addr, Some(&dir));
+    search(&mut w, "locks");
+    assert_eq!(w.s.address_text(), format!("{brave}locks"));
+    set(&mut w, false);
+    search(&mut w, "pumps");
+    assert_eq!(w.s.tab_titles(), ["Search the web"]);
+    w.s.close();
+    let text = std::fs::read_to_string(dir.join(px_brand::CONFIG_DIR).join("settings"));
+    assert!(!text.unwrap_or_default().contains("brave"));
+    let _ = std::fs::remove_dir_all(&dir);
 }

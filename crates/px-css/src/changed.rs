@@ -61,7 +61,10 @@ pub fn differs(old: &ComputedValues, new: &ComputedValues) -> Differs {
     // the window is not where it is in something that is drawn as one.
     let boxes = |s: &ComputedValues| (is_decorated(s), contains_fixed(s));
     let boxed = !found.damage.is_empty() && boxes(old) != boxes(new);
-    let cut = |s: &ComputedValues| (crate::lacking::breaks(s), crate::lacking::stays_whole(s));
+    let cut = |s: &ComputedValues| {
+        use crate::lacking::{breaks, fits_text, stays_whole};
+        (breaks(s), stays_whole(s), fits_text(s))
+    };
     let relayout = found.damage.contains(RestyleDamage::RELAYOUT);
     if old.effective_zoom != new.effective_zoom
         || relayout

@@ -12,52 +12,6 @@ use style::stylist::Stylist;
 
 use crate::media::On;
 
-/// Font metrics, before there is a font system.
-///
-/// §9 puts text shaping in Phase 9; `px-text` is an empty skeleton. stylo needs
-/// a `FontMetricsProvider` to construct a `Device` because font-relative units
-/// resolve through it, so this answers with the CSS initial values instead of
-/// measuring anything.
-///
-/// **What this makes wrong, precisely.** `ex`, `ch`, `ic` and `cap` units, and
-/// `font-size: xx-small`-style keywords relative to a generic family, are
-/// computed against a 16px base with no real metrics behind it. `em` and `rem`
-/// are *not* affected — they resolve against `font-size` itself, which is a
-/// computed value this engine does have. So the property set in
-/// `crates/px-css/tests/properties.toml` can be checked honestly as long as its
-/// fixtures use `em`, `rem`, percentages and absolute units, which they do.
-///
-/// The day `px-text` exists this is the seam to replace, and it is one trait
-/// with two methods.
-#[derive(Debug)]
-pub(crate) struct InitialFontMetrics;
-
-impl style::device::servo::FontMetricsProvider for InitialFontMetrics {
-    fn query_font_metrics(
-        &self,
-        _vertical: bool,
-        _font: &style::properties::style_structs::Font,
-        _base_size: style::values::computed::CSSPixelLength,
-        _flags: style::values::computed::font::QueryFontMetricsFlags,
-    ) -> style::font_metrics::FontMetrics {
-        // All-`None` metrics. stylo falls back to its own ratios, which is the
-        // same thing it does for a font it cannot measure.
-        style::font_metrics::FontMetrics::default()
-    }
-
-    /// 16 CSS pixels for every generic family.
-    ///
-    /// The conventional default, and the same number for `serif`, `sans-serif`
-    /// and `monospace` — real browsers use 13px for `monospace`, which is a
-    /// deliberate difference this cannot reproduce without a font system.
-    fn base_size_for_generic(
-        &self,
-        _generic: style::values::computed::font::GenericFontFamily,
-    ) -> style::values::computed::Length {
-        style::values::computed::Length::new(16.0)
-    }
-}
-
 /// No Houdini paint worklets, and there never will be in this engine.
 ///
 /// `SharedStyleContext` holds `&dyn RegisteredSpeculativePainters` and does not

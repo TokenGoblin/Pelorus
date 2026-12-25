@@ -607,6 +607,7 @@ impl Engine {
         };
         // A page shown larger is a page in a smaller window whose every length is longer.
         let media = |px: u32| px as f32 * 100.0 / zoom as f32;
+        px_layout::text::measure_letters();
         let mut style = StyleEngine::new_on(on, media(width), media(height), doc.quirks);
         style.motion = motion;
         add_ua_sheets(&mut style, doc.scripting);
@@ -1584,6 +1585,15 @@ impl Glance {
 }
 
 impl Laid {
+    /// Whether a control is as large as what is in it.
+    pub(crate) fn fits_text(&self, node: px_dom::NodeId) -> bool {
+        let data = self.kept.root.data();
+        let style = data
+            .borrow(node)
+            .and_then(|d| d.styles.get_primary().cloned());
+        style.is_some_and(|s| px_css::lacking::fits_text(&s))
+    }
+
     /// What it looks like, for whoever draws it while a script runs.
     pub(crate) fn shared(&self) -> Arc<Drawn> {
         self.drawn();

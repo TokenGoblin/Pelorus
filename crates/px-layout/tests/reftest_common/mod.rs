@@ -350,6 +350,7 @@ fn layout_file_inner(suite: &Suite, path: &Path) -> Option<Laid> {
     let quirks = px_css::engine::quirks_mode_of(&dom);
     let mut arena = dom.arena;
 
+    px_layout::text::measure_letters();
     let mut engine = px_css::engine::StyleEngine::new(VIEWPORT_PX as f32, 600.0, quirks);
     engine.add_author_stylesheet(UA_STYLESHEET, "about:ua");
     let (sheets, missing_support) = stylesheets(suite, path, &arena);

@@ -230,6 +230,59 @@ impl Profile {
         Ok(())
     }
 
+    /// Have words that are no address go to who was picked last, or have the reader asked each
+    /// time and forget who that was. It fails as [`Profile::set_remember_sites`] does.
+    pub fn set_same_search(&self, same: bool) -> Result<(), ProfileError> {
+        let mut open = self.inner();
+        if same == open.settings.same_search {
+            return Ok(());
+        }
+        self.make(&mut open)?;
+        let settings = Settings {
+            same_search: same,
+            search: None,
+            ..open.settings
+        };
+        settings
+            .write(&self.dir.join(SETTINGS_NAME))
+            .map_err(ProfileError::Io)?;
+        open.settings = settings;
+        Ok(())
+    }
+
+    /// Have the window light, or dark. It fails as [`Profile::set_remember_sites`] does.
+    pub fn set_light(&self, light: bool) -> Result<(), ProfileError> {
+        let mut open = self.inner();
+        if light == open.settings.light {
+            return Ok(());
+        }
+        self.make(&mut open)?;
+        let settings = Settings {
+            light,
+            ..open.settings
+        };
+        settings
+            .write(&self.dir.join(SETTINGS_NAME))
+            .map_err(ProfileError::Io)?;
+        open.settings = settings;
+        Ok(())
+    }
+
+    /// The reader has picked who to ask. That is kept with [`Settings::same_search`] only.
+    pub fn picked_search(&self, who: Search) {
+        let mut open = self.inner();
+        if !open.settings.same_search || open.settings.search == Some(who) {
+            return;
+        }
+        let settings = Settings {
+            search: Some(who),
+            ..open.settings
+        };
+        // If it can't be kept they are asked the next time.
+        let _ = settings.write(&self.dir.join(SETTINGS_NAME));
+        open.settings = settings;
+    }
+
     /// Keep the tabs that are open from one window to the next, or delete what is kept and keep
     /// no more. It fails as [`Profile::set_remember_sites`] does.
     pub fn set_keep_tabs(&self, keep: bool) -> Result<(), ProfileError> {
@@ -435,6 +488,43 @@ fn delete(dir: &Path) -> io::Result<()> {
     }
 }
 
+/// Who is asked about words that are no address.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Search {
+    Bing,
+    Brave,
+    DuckDuckGo,
+    Ecosia,
+    Google,
+    Mojeek,
+    Startpage,
+}
+
+impl Search {
+    pub const ALL: [Search; 7] = [
+        Search::Bing,
+        Search::Brave,
+        Search::DuckDuckGo,
+        Search::Ecosia,
+        Search::Google,
+        Search::Mojeek,
+        Search::Startpage,
+    ];
+
+    /// What it is called in the file.
+    fn key(self) -> &'static str {
+        match self {
+            Self::Bing => "bing",
+            Self::Brave => "brave",
+            Self::DuckDuckGo => "duckduckgo",
+            Self::Ecosia => "ecosia",
+            Self::Google => "google",
+            Self::Mojeek => "mojeek",
+            Self::Startpage => "startpage",
+        }
+    }
+}
+
 /// What the reader can choose. The default of each is what tells others least and keeps
 /// least, and a file that says nothing of one, or cannot be read as saying it, means the
 /// default.
@@ -446,10 +536,16 @@ pub struct Settings {
     pub keep_history: bool,
     /// The tabs that are open are there again the next time (ADR 111).
     pub keep_tabs: bool,
+    /// Words that are no address go to who was picked last, without a question (ADR 113).
+    pub same_search: bool,
+    /// Who that is, once somebody was picked.
+    pub search: Option<Search>,
     /// Pages do without what is there to follow the reader (ADR 058).
     pub block_trackers: bool,
     /// Programs on this computer may use the browser (ADR 078).
     pub let_programs: bool,
+    /// The window is light and not dark.
+    pub light: bool,
 }
 
 impl Default for Settings {
@@ -458,8 +554,11 @@ impl Default for Settings {
             remember_sites: false,
             keep_history: false,
             keep_tabs: false,
+            same_search: false,
+            search: None,
             block_trackers: true,
             let_programs: false,
+            light: false,
         }
     }
 }
@@ -484,8 +583,11 @@ impl Settings {
             remember_sites: says("remember-sites", "on"),
             keep_history: says("keep-history", "on"),
             keep_tabs: says("keep-tabs", "on"),
+            same_search: says("same-search", "on"),
+            search: Search::ALL.into_iter().find(|s| says("search", s.key())),
             block_trackers: !says("block-trackers", "off"),
             let_programs: says("let-programs", "on"),
+            light: says("light-window", "on"),
         }
     }
 
@@ -499,12 +601,17 @@ impl Settings {
             ("remember-sites", self.remember_sites),
             ("keep-history", self.keep_history),
             ("keep-tabs", self.keep_tabs),
+            ("same-search", self.same_search),
             ("let-programs", self.let_programs),
+            ("light-window", self.light),
         ] {
             if on {
                 text.push_str(name);
                 text.push_str(" = on\n");
             }
+        }
+        if let Some(who) = self.search {
+            text.push_str(&format!("search = {}\n", who.key()));
         }
         if !self.block_trackers {
             text.push_str("block-trackers = off\n");

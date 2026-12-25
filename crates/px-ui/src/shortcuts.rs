@@ -13,6 +13,8 @@ pub enum Command {
     NewTab,
     /// Open the tab again that was closed last.
     ReopenTab,
+    /// Open a window that keeps nothing.
+    PrivateWindow,
     CloseTab,
     NextTab,
     PrevTab,
@@ -100,6 +102,7 @@ pub fn resolve(ev: KeyEvent, primary: PrimaryModifier) -> Option<Command> {
         Key::F(6) if !cmd && !m.alt => Some(Command::FocusAddress),
         Key::Char('t') if cmd && !m.alt && !m.shift => Some(Command::NewTab),
         Key::Char('t') if cmd && !m.alt => Some(Command::ReopenTab),
+        Key::Char('n') if cmd && !m.alt && m.shift => Some(Command::PrivateWindow),
         Key::Char('w') | Key::F(4) if cmd && !m.alt && !m.shift => Some(Command::CloseTab),
         // Tab cycling is Control+Tab on every OS, including macOS.
         Key::Tab if m.ctrl && !m.alt => Some(if m.shift {
@@ -153,6 +156,7 @@ fn find_step(back: bool) -> Command {
 pub fn keys_of(command: Command, primary: PrimaryModifier) -> String {
     let key = match command {
         Command::NewTab => "T",
+        Command::PrivateWindow => "Shift+N",
         Command::Find => "F",
         Command::Downloads => "J",
         Command::Paper => "P",
@@ -199,6 +203,7 @@ mod tests {
         assert_eq!(r(Key::Char('t'), c, p), Some(Command::NewTab));
         let again = m(true, true, false, false);
         assert_eq!(r(Key::Char('t'), again, p), Some(Command::ReopenTab));
+        assert_eq!(r(Key::Char('n'), again, p), Some(Command::PrivateWindow));
         assert_eq!(r(Key::Char('w'), c, p), Some(Command::CloseTab));
         assert_eq!(r(Key::Char('r'), c, p), Some(Command::Reload));
         assert_eq!(r(Key::Char('1'), c, p), Some(Command::SelectTab(0)));

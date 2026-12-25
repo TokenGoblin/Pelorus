@@ -56,11 +56,12 @@ use px_net::transport::Cancel;
 use px_paint::fonts::LayoutFonts;
 use px_paint::raster::Canvas;
 use px_ui::geom::{Point, Rect, Size};
-use px_ui::input::{AppRequest, CursorShape};
+use px_ui::input::{AppRequest, CursorShape, Effect, PlatformEffect};
 use px_ui::paint;
 use px_ui::places::{Past, PlacesTab};
 use px_ui::platform::PlatformWindow;
 use px_ui::settings::{Setting, SettingRow};
+use px_ui::shortcuts::Command;
 use px_ui::tabs::{Tab, TabId};
 use px_ui::theme::Theme;
 use px_ui::{Chrome, PlatformConfig};
@@ -73,9 +74,10 @@ use self::pages::{Doc, DocId, Errand};
 use crate::arrive::Arrived;
 use crate::fonts::ChromeFont;
 use crate::loads::{How, Loads, Step};
-use crate::nav::{self, Location, Target};
+use crate::nav::{self, Location, NoAddress, Target};
 use crate::places::Library;
 use crate::saving::Saves;
+use crate::search;
 use crate::web::Net;
 
 /// How often the loop looks for finished loads while there are any to wait for.
@@ -303,6 +305,10 @@ pub struct Shell {
     patience: Duration,
     /// What only a window can do.
     errands: Vec<Errand>,
+    /// Opens a window that keeps nothing, and says whether it could.
+    another: Option<Box<dyn Fn(Theme) -> bool>>,
+    /// The tab that was in front when that was last looked at.
+    seen: Option<TabId>,
     /// The page the pointer went down in, until it is let go.
     held: Option<DocId>,
     /// The page that the middle button is down in, and where.
@@ -381,6 +387,8 @@ impl Shell {
             docs: BTreeMap::new(),
             patience: PATIENCE,
             errands: vec![Errand::Redraw],
+            another: None,
+            seen: None,
             held: None,
             pressed_middle: None,
             focus_before: None,
@@ -411,11 +419,49 @@ impl Shell {
             s.open_tab(at.clone());
         }
         if s.tabs.is_empty() {
-            s.open_tab(Location::welcome().into());
+            s.open_tab(Location::new_tab().into());
         }
         s.active = 0;
         s.sync();
         s
+    }
+
+    /// Have the window in these colours, and what is open of our own pages.
+    fn wear(&mut self, theme: Theme) {
+        if std::mem::replace(&mut self.theme, theme) == theme {
+            return;
+        }
+        for i in 0..self.tabs.len() {
+            let to = self.tabs.get(i).filter(|t| t.loading.is_none());
+            let own = to.filter(|t| matches!(t.loc(), Some(Location::About(_))));
+            if let Some(to) = own.map(|t| t.pos) {
+                self.show(i, to);
+            }
+        }
+        self.errands.push(Errand::Redraw);
+    }
+
+    /// How a window is opened that keeps nothing.
+    pub fn open_private_windows(&mut self, open: impl Fn(Theme) -> bool + 'static) {
+        self.another = Some(Box::new(open));
+    }
+
+    /// Where nothing is open an address is what comes next: have it written without a click.
+    pub fn be_ready_for_address(&mut self) {
+        if self.active_location() != Some(&Location::new_tab()) {
+            return;
+        }
+        let effects = self.chrome.run(Command::FocusAddress);
+        self.take_effects(effects);
+    }
+
+    fn take_effects(&mut self, effects: Vec<Effect>) {
+        for e in effects {
+            if let Effect::Platform(PlatformEffect::SetImeAllowed(on)) = e {
+                self.errands.push(Errand::Ime(on));
+            }
+        }
+        self.errands.push(Errand::Redraw);
     }
 
     /// Wait this long for a page before a frame is drawn without it. For tests, which
@@ -572,11 +618,18 @@ impl Shell {
             .collect();
         let active = self.tabs.get(self.active).map(|t| t.id);
         self.chrome.set_tabs(tabs, active);
+        // What was being typed was for the tab that was seen then.
+        let was = std::mem::replace(&mut self.seen, active);
+        let another = was.is_some() && was != active;
+        if another {
+            let effects = self.chrome.leave_address();
+            self.take_effects(effects);
+        }
         if let Some(t) = self.tabs.get(self.active) {
             self.chrome.set_url(
                 t.shown_address()
                     .cloned()
-                    .unwrap_or_else(|| Location::welcome().into())
+                    .unwrap_or_else(|| Location::new_tab().into())
                     .display(),
             );
             self.chrome.set_nav_state(
@@ -588,6 +641,9 @@ impl Shell {
         let seen = self.active_doc_id().and_then(|d| self.docs.get_mut(&d));
         if seen.is_some_and(|d| std::mem::take(&mut d.wants_paper)) {
             self.words = Some(px_brand::ui::WANTS_PDF.to_string());
+        }
+        if another {
+            self.be_ready_for_address();
         }
         self.errands.push(Errand::Redraw);
     }
@@ -1018,9 +1074,12 @@ impl Shell {
         }
         match r {
             AppRequest::ReopenTab => self.reopen_tab(),
-            AppRequest::NewTab => {
-                self.open_tab(Location::welcome().into());
+            AppRequest::PrivateWindow => {
+                if !self.another.as_ref().is_some_and(|open| open(self.theme)) {
+                    self.words = Some(px_brand::ui::NO_PRIVATE_WINDOW.to_string());
+                }
             }
+            AppRequest::NewTab => self.open_tab(Location::new_tab().into()),
             AppRequest::CloseTab(id) => {
                 if let Some(i) = self.tabs.iter().position(|t| t.id == id) {
                     if self.let_leave(i, Leave::Tab).is_none() {
@@ -1044,7 +1103,7 @@ impl Shell {
                     self.programs.forget_tab(id);
                 }
                 if self.tabs.is_empty() {
-                    self.open_tab(Location::welcome().into());
+                    self.open_tab(Location::new_tab().into());
                 }
                 self.active = self.active.min(self.tabs.len() - 1);
             }
@@ -1065,9 +1124,10 @@ impl Shell {
                         .unwrap_or(0);
                 }
             }
-            AppRequest::Navigate(text) => match Target::from_address(&text) {
+            AppRequest::Navigate(text) => match Target::read(&text) {
                 Ok(at) => self.navigate(self.active, Trip::typed(at)),
-                Err(why) => {
+                Err(NoAddress::Words) => self.search(text.trim()),
+                Err(NoAddress::Why(why)) => {
                     // Show the reason in this tab, outside its history.
                     let page = Arrived::failed(&nav::error_page(&why));
                     self.load(self.active, Goal::Aside, None, Some(page));
@@ -1161,6 +1221,14 @@ impl Shell {
                     Setting::RememberSites => self.net.set_remember_sites(on),
                     Setting::BlockTrackers => self.net.set_block_trackers(on),
                     Setting::LetPrograms => self.let_programs(on),
+                    Setting::SameSearch => self.net.set_same_search(on),
+                    Setting::Light => {
+                        let done = self.net.set_light(on);
+                        if done.is_ok() {
+                            self.wear(if on { Theme::Light } else { Theme::Dark });
+                        }
+                        done
+                    }
                     Setting::KeepTabs => {
                         let done = self.net.set_keep_tabs(on);
                         let keeps = self.net.settings().is_ok_and(|s| s.keep_tabs);
@@ -1179,6 +1247,15 @@ impl Shell {
                 self.show_settings(done.err().map(|why| (setting, why)));
             }
         }
+    }
+
+    /// Somebody is to be asked about words that are no address: who the reader always asks, or
+    /// who they pick now.
+    fn search(&mut self, words: &str) {
+        let who = self.net.searches_with();
+        let url = who.and_then(|w| search::address(w, words));
+        let at = url.map_or_else(|| Location::words(words).into(), |u| Target::web(&u));
+        self.navigate(self.active, Trip::typed(at));
     }
 
     /// Have the settings panel say how things are, and what came of the last press.
@@ -1219,6 +1296,18 @@ impl Shell {
                 px_brand::ui::BLOCK_TRACKERS,
                 px_brand::ui::BLOCK_TRACKERS_ABOUT,
                 self.net.blocks_trackers(),
+            ),
+            row(
+                Setting::SameSearch,
+                px_brand::ui::SAME_SEARCH,
+                px_brand::ui::SAME_SEARCH_ABOUT,
+                now.is_ok_and(|s| s.same_search),
+            ),
+            row(
+                Setting::Light,
+                px_brand::ui::LIGHT,
+                px_brand::ui::LIGHT_ABOUT,
+                self.theme == Theme::Light,
             ),
         ];
         if cfg!(feature = "mcp") {
@@ -1319,12 +1408,17 @@ impl Shell {
         };
         let scale = self.chrome.scale();
         let radius = self.chrome.config().window_radius * scale;
-        // Where no page is drawn yet it is as white as an empty one.
+        // Where no page is drawn yet it is as white as an empty one, or as dark as ours.
         let page = self.active_doc_id().and_then(|d| self.picture_of(d));
         let covers =
             |p: &std::borrow::Cow<'_, Canvas>| (p.width as i32, p.height as i32) == (v.w, v.h);
         if !page.as_ref().is_some_and(covers) {
-            let blank = Canvas::new(v.w as u32, v.h as u32).ok()?;
+            let mut blank = Canvas::new(v.w as u32, v.h as u32).ok()?;
+            let ours = matches!(self.active_location(), Some(Location::About(_)));
+            if ours && self.theme == Theme::Dark {
+                let px_brand::palette::Rgb(r, g, b) = px_brand::palette::NAVY;
+                blank.pixels.as_chunks_mut().0.fill([r, g, b, 255]);
+            }
             blit(&mut cv, &blank, v.x, v.y, radius);
         }
         if let Some(page) = page {
@@ -1587,10 +1681,10 @@ mod tests {
     #[test]
     fn unsupported_schemes_are_refused_with_a_page() {
         let pages = Local::default();
-        let mut s = over(&[Location::welcome()], &pages);
+        let mut s = over(&[Location::new_tab()], &pages);
         s.apply(AppRequest::Navigate("ftp://example.com/".into()));
         s.frame();
-        assert_eq!(s.active_location(), Some(&Location::welcome()));
+        assert_eq!(s.active_location(), Some(&Location::new_tab()));
         assert!(source(&s, &pages).contains("web (http, https)"));
     }
 
@@ -1598,7 +1692,7 @@ mod tests {
     fn a_failed_web_load_is_the_error_page() {
         // A closed loopback port: refused at once, no external network.
         let pages = Local::default();
-        let mut s = over(&[Location::welcome()], &pages);
+        let mut s = over(&[Location::new_tab()], &pages);
         s.apply(AppRequest::Navigate("http://127.0.0.1:9/".into()));
         settle(&mut s, &mut Mock::default());
         let src = source(&s, &pages);
@@ -1611,7 +1705,7 @@ mod tests {
     fn a_tab_that_was_closed_comes_back_as_it_was() {
         let p = tmp("closed.html", PARTS);
         let at = Location::File(p.clone());
-        let mut s = shell(&[Location::welcome(), at, Location::About("flex".into())]);
+        let mut s = shell(&[Location::new_tab(), at, Location::About("flex".into())]);
         let mut w = Mock::default();
         let id = s.tabs[1].id;
         s.apply(AppRequest::ActivateTab(id));
@@ -1655,7 +1749,7 @@ mod tests {
 
     #[test]
     fn tabs_open_close_and_switch() {
-        let mut s = shell(&[Location::welcome(), Location::About("flex".into())]);
+        let mut s = shell(&[Location::new_tab(), Location::About("flex".into())]);
         assert_eq!(s.tab_titles().len(), 2);
         s.apply(AppRequest::NewTab);
         assert_eq!(s.tab_titles().len(), 3);
@@ -1714,7 +1808,7 @@ mod tests {
     #[test]
     fn opening_an_address_with_a_fragment_starts_there() {
         let p = tmp("parts2.html", PARTS);
-        let mut s = shell(&[Location::welcome()]);
+        let mut s = shell(&[Location::new_tab()]);
         s.navigate(
             s.active,
             Trip::typed(Target {
@@ -1918,13 +2012,13 @@ mod tests {
     fn a_fragment_scrolls_every_box_on_the_way_to_it() {
         let mut to = Target::from(Location::File(tmp("app-deep.html", APP)));
         to.fragment = Some("deep".into());
-        let mut s = shell(&[Location::welcome()]);
+        let mut s = shell(&[Location::new_tab()]);
         s.navigate(s.active, Trip::typed(to));
         s.frame();
         // In the box, 320 down; and the box starts 60 down the page.
         assert_eq!((boxed(&s), s.scroll()), (320, 60));
         // Going away and back finds everything where it was.
-        s.navigate(s.active, Trip::typed(Location::welcome().into()));
+        s.navigate(s.active, Trip::typed(Location::new_tab().into()));
         s.frame();
         assert_eq!((boxed(&s), s.scroll()), (0, 0));
         s.apply(AppRequest::Back);

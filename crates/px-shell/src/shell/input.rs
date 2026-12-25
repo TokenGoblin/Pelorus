@@ -105,6 +105,10 @@ impl Shell {
             }
             self.sync();
         }
+        // The page of a new tab has nothing of its own to press.
+        if is_page && matches!(ev, Event::Pointer(p) if matches!(p.kind, PointerKind::Down(_))) {
+            self.be_ready_for_address();
+        }
         let (Some(top), Some(doc)) = (self.active_doc_id(), self.focused_id()) else {
             return;
         };

@@ -313,6 +313,7 @@ pub enum AppRequest {
     NewTab,
     /// The tab that was closed last, again.
     ReopenTab,
+    PrivateWindow,
     CloseTab(TabId),
     ActivateTab(TabId),
     /// The strip already shows the new order; the browser should record it.

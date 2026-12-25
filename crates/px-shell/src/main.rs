@@ -132,11 +132,6 @@ fn real_main(args: Args) -> Result<(), String> {
     // serif, sans-serif, monospace, system-ui, cursive, fantasy: the installed
     // faces if there are any, the bundled Noto Sans otherwise.
     px_shell::fonts::install_system_generics();
-    let theme = if args.light {
-        Theme::Light
-    } else {
-        Theme::Dark
-    };
     let opts = WindowOptions::new(px_brand::PRODUCT_NAME, args.size.0, args.size.1);
     let (mut window, wake) = open(&opts)?;
     let sizes = [16, 24, 32, 48, 64, 128];
@@ -154,8 +149,21 @@ fn real_main(args: Args) -> Result<(), String> {
     let net = net.with_downloads(px_store::downloads::default_folder());
     let (size, config) = (window.size(), window.config());
     let pages = Box::new(Remote::new(Arc::new(SystemFaces)));
+    let theme = if args.light || net.settings().is_ok_and(|s| s.light) {
+        Theme::Light
+    } else {
+        Theme::Dark
+    };
     let mut shell = Shell::new(size, config, theme, &args.pages, net, pages);
     shell.bring_tabs_back(!args.pages.is_empty());
+    shell.be_ready_for_address();
+    shell.open_private_windows(|theme| {
+        let more: &[&str] = match theme {
+            Theme::Light => &["--private", "--light"],
+            Theme::Dark => &["--private"],
+        };
+        px_broker::another::start(more).is_ok()
+    });
     shell.begin_programs();
     // Without a place of its own the browser does without: each start is a window then.
     if let (Some(place), Some(wake)) = (place, wake)

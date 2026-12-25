@@ -343,7 +343,7 @@ fn the_menu_opens_runs_and_closes() {
     p.key(Key::Right, false, false);
     assert_eq!(p.s.zoom(), 110);
     p.key(Key::Left, false, false);
-    for _ in 0..4 {
+    for _ in 0..5 {
         p.key(Key::Down, false, false);
     }
     p.key(Key::Enter, false, false);

@@ -49,6 +49,7 @@ const INSIDE: &str = "break-inside";
 
 const WRAP: &str = "text-wrap-style";
 const SKIP: &str = "text-decoration-skip-ink";
+const FIELD: &str = "field-sizing";
 
 /// What `@page` rules say of the paper. Stylo has them in its other half only, so they are
 /// read as rules for the root, whose cascade is the one that they have among themselves.
@@ -65,7 +66,8 @@ const PAPER: [Lacking; 6] = [
 /// The widths of a line.
 const WIDTH: &str = "<length>|thin|medium|thick";
 
-const ALL: [Lacking; 45] = [
+const ALL: [Lacking; 46] = [
+    any(FIELD, false, "fixed"),
     any(SKIP, true, "auto"),
     any(WRAP, true, "auto"),
     any(INSIDE, false, "auto"),
@@ -1417,6 +1419,13 @@ pub(crate) fn resizes(style: &ComputedValues) -> (bool, bool) {
 #[must_use]
 pub fn balances(style: &ComputedValues) -> bool {
     value(style, WRAP).is_some_and(|v| v.eq_ignore_ascii_case("balance"))
+}
+
+/// `field-sizing: content` (CSS Basic User Interface 4): a control is as large as what is in
+/// it.
+#[must_use]
+pub fn fits_text(style: &ComputedValues) -> bool {
+    value(style, FIELD).is_some_and(|v| v.eq_ignore_ascii_case("content"))
 }
 
 /// `text-decoration-skip-ink`: whether a line under text stops for what it meets.

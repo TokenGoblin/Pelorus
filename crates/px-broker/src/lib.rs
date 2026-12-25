@@ -35,6 +35,7 @@
 //! [`ContentProcess`], and every broker-side wait has a deadline. See
 //! [`ContentProcess::next_request`].
 
+pub mod another;
 #[cfg(feature = "mcp")]
 pub mod grants;
 #[cfg(feature = "mcp")]

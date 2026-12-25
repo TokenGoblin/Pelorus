@@ -439,7 +439,13 @@ impl Shell {
             }
             Goal::Aside | Goal::Finish => (None, None),
         };
-        let (mut opening, body) = (page.opening.clone(), page.body.clone());
+        let (mut opening, mut body) = (page.opening.clone(), page.body.clone());
+        if page.site.is_empty()
+            && let Ok(own) = std::str::from_utf8(&body)
+        {
+            let dark = self.theme == px_ui::theme::Theme::Dark;
+            body = px_pages::in_window(own, dark, self.net.is_private()).into_bytes();
+        }
         opening.opened = self.still_opened(tab, page.from.as_deref());
         let asks = page.asks;
         self.docs.insert(id, Doc::new(of, page, load));
@@ -964,6 +970,12 @@ impl Shell {
         beside: Option<bool>,
     ) {
         if let Some(at) = self.link_target(page, href) {
+            if self.docs.get(&page).is_some_and(|d| d.own)
+                && let Location::Web(url) = &at.loc
+                && let Some(who) = crate::search::asked_by(url)
+            {
+                self.net.picked_search(who);
+            }
             // For saving no other window is needed.
             let into = match (&save, beside) {
                 (Some(_), _) => Whom::Own,
