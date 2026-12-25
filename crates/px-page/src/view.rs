@@ -1750,7 +1750,9 @@ impl View {
                 })
             })
             .flatten();
-        self.means.ahead.put(page, canvas, glance, &mut self.out);
+        self.means
+            .ahead
+            .put(page, (canvas, at.document.1), glance, &mut self.out);
     }
 
     fn tell(&mut self) {

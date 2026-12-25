@@ -353,6 +353,14 @@ fn act<R: std::io::Read, W: std::io::Write>(
                 c.send(&FromPage::Sends { page, bytes })?;
             }
             let row = usize::from(size.0) * 4;
+            for (y, rows, by) in [
+                (0, u16::MAX, i16::MAX),
+                (u16::MAX, u16::MAX, 1),
+                (0, 9, -1),
+                (0, u16::MAX, i16::MIN),
+            ] {
+                c.send(&FromPage::Slid { page, y, rows, by })?;
+            }
             for i in 0..400u32 {
                 c.send(&FromPage::Rows {
                     page,

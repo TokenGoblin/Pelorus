@@ -152,7 +152,8 @@ impl Doc {
             let (w, h) = (u32::from(p.seen.2), u32::from(p.seen.3));
             let same = n.over.take().filter(|c| (c.width, c.height) == (w, h));
             let mut canvas = same.unwrap_or_else(|| clear(w, h));
-            put_rows(&mut canvas, &rows);
+            let rows = rows.into_iter().map(|(y, bytes)| Piece::Rows(y, bytes));
+            put_rows(&mut canvas, &rows.collect::<Vec<_>>(), false);
             n.over = Some(canvas);
         }
         for n in self.frames.values_mut() {
@@ -177,14 +178,46 @@ fn clear(width: u32, height: u32) -> Canvas {
     }
 }
 
-/// Put rows where they belong. What is not of this size is left out.
-pub(super) fn put_rows(canvas: &mut Canvas, rows: &[(u16, Vec<u8>)]) {
+/// What comes of a picture of a page.
+pub(super) enum Piece {
+    /// Rows from this one on.
+    Rows(u16, Vec<u8>),
+    /// So many rows from this one on are those that were so much further down.
+    Moved(u16, u16, i16),
+}
+
+/// Put rows where they belong. What is not of this size is left out. `solid` when nothing can be
+/// seen through them.
+pub(super) fn put_rows(canvas: &mut Canvas, pieces: &[Piece], solid: bool) {
     let row = canvas.width as usize * 4;
-    for (y, bytes) in rows {
-        let from = usize::from(*y) * row;
-        let to = from.saturating_add(bytes.len());
-        if let Some(there) = canvas.pixels.get_mut(from..to) {
-            there.copy_from_slice(bytes);
+    for piece in pieces {
+        match piece {
+            Piece::Rows(y, bytes) => {
+                let from = usize::from(*y) * row;
+                let to = from.saturating_add(bytes.len());
+                let Some(there) = canvas.pixels.get_mut(from..to) else {
+                    continue;
+                };
+                there.copy_from_slice(bytes);
+                if solid {
+                    // What is under a page is white, whatever it says of itself.
+                    for p in there.as_chunks_mut::<4>().0 {
+                        p[3] = 255;
+                    }
+                }
+            }
+            Piece::Moved(y, rows, by) => {
+                let to = usize::from(*y);
+                let Some(from) = to.checked_add_signed(isize::from(*by)) else {
+                    continue;
+                };
+                let rows = usize::from(*rows);
+                if from.max(to) + rows <= canvas.height as usize {
+                    canvas
+                        .pixels
+                        .copy_within(from * row..(from + rows) * row, to * row);
+                }
+            }
         }
     }
 }
@@ -1089,6 +1122,35 @@ mod tests {
         let far = (i32::MAX, i32::MAX, u16::MAX, u16::MAX);
         assert_eq!(within(far, size), (100, 50, 0, 0));
         assert_eq!(within((0, 0, u16::MAX, u16::MAX), size), (0, 0, 100, 50));
+    }
+
+    /// Rows move within their picture, one after the other, and nowhere else.
+    #[test]
+    fn rows_are_moved_in_their_picture() {
+        let row = |n: u8| [n; 8].to_vec();
+        let mut c = Canvas {
+            width: 2,
+            height: 6,
+            pixels: (0..6).flat_map(row).collect(),
+        };
+        let rows = |c: &Canvas| c.pixels.iter().step_by(8).copied().collect::<Vec<_>>();
+        put_rows(&mut c, &[Piece::Moved(0, 4, 2)], true);
+        assert_eq!(rows(&c), [2, 3, 4, 5, 4, 5]);
+        put_rows(&mut c, &[Piece::Moved(3, 3, -3)], true);
+        assert_eq!(rows(&c), [2, 3, 4, 2, 3, 4]);
+        for bad in [
+            Piece::Moved(0, 6, 1),
+            Piece::Moved(1, 6, -1),
+            Piece::Moved(0, 1, -1),
+            Piece::Moved(u16::MAX, u16::MAX, i16::MAX),
+            Piece::Rows(6, row(9)),
+            Piece::Rows(u16::MAX, row(9)),
+        ] {
+            put_rows(&mut c, &[bad], true);
+            assert_eq!(rows(&c), [2, 3, 4, 2, 3, 4]);
+        }
+        put_rows(&mut c, &[Piece::Rows(1, row(9))], true);
+        assert_eq!(c.pixels[8..16], [9, 9, 9, 255, 9, 9, 9, 255]);
     }
 
     #[test]

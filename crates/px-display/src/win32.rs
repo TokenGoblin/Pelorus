@@ -42,9 +42,10 @@ use px_ui::platform::{PlatformError, PlatformWindow};
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{
     AC_SRC_ALPHA, AC_SRC_OVER, BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BLENDFUNCTION, BeginPaint,
-    CreateCompatibleDC, CreateDIBSection, DIB_RGB_COLORS, DeleteDC, DeleteObject, EndPaint, GetDC,
-    GetMonitorInfoW, HALFTONE, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow,
-    PAINTSTRUCT, ReleaseDC, SRCCOPY, SelectObject, SetStretchBltMode, StretchDIBits,
+    CreateCompatibleDC, CreateDIBSection, DIB_RGB_COLORS, DeleteDC, DeleteObject, EndPaint,
+    GdiFlush, GetDC, GetMonitorInfoW, HALFTONE, MONITOR_DEFAULTTONEAREST, MONITORINFO,
+    MonitorFromWindow, PAINTSTRUCT, ReleaseDC, SRCCOPY, SelectObject, SetStretchBltMode,
+    StretchDIBits,
 };
 use windows_sys::Win32::System::DataExchange::{
     CloseClipboard, EmptyClipboard, GetClipboardData, OpenClipboard, SetClipboardData,
@@ -120,6 +121,8 @@ struct State {
     queue: RefCell<VecDeque<DisplayEvent>>,
     /// Last presented frame as top-down BGRA, `frame_size` physical pixels.
     bgra: RefCell<Vec<u8>>,
+    /// Where the system reads it from, for a window with corners.
+    section: RefCell<Option<Section>>,
     frame_size: Cell<(i32, i32)>,
     high_surrogate: Cell<Option<u16>>,
     tracking_leave: Cell<bool>,
@@ -497,24 +500,26 @@ fn update_layered(st: &State) {
             rgbReserved: 0,
         }],
     };
-    // SAFETY: GetDC(null) is the screen DC, released below. CreateDIBSection
-    // gets a valid BITMAPINFO (32 bpp top-down, cw x ch) and an out-pointer;
-    // on success `bits` addresses cw*ch*4 writable bytes owned by the section,
-    // and `pixels` was checked above to be exactly that long, so the copy stays
-    // inside both. The section is selected into a memory DC for the duration of
-    // UpdateLayeredWindow, then the old object is restored and the section, the
-    // DC and the screen DC are released, so nothing leaks or dangles.
+    let Ok(mut kept) = st.section.try_borrow_mut() else {
+        return;
+    };
+    // SAFETY: GetDC(null) is the screen DC, released below. A section of the size that is wanted
+    // has cw*ch*4 writable bytes at `bits` for as long as it is there, and `pixels` was checked
+    // above to be exactly that long, so the copy stays inside both. Nothing else writes there,
+    // and GdiFlush ends whatever the system still reads. UpdateLayeredWindow gets a DC that has
+    // the section selected and pointers to locals that outlive the call.
     unsafe {
         let screen = GetDC(null_mut());
         if screen.is_null() {
             return;
         }
-        let mut bits: *mut core::ffi::c_void = null_mut();
-        let dib = CreateDIBSection(screen, &info, DIB_RGB_COLORS, &mut bits, null_mut(), 0);
-        let mem = CreateCompatibleDC(screen);
-        if !dib.is_null() && !bits.is_null() && !mem.is_null() {
-            std::ptr::copy_nonoverlapping(pixels.as_ptr(), bits.cast::<u8>(), pixels.len());
-            let old = SelectObject(mem, dib);
+        if kept.as_ref().is_none_or(|s| s.size != (cw, ch)) {
+            *kept = None;
+            *kept = Section::new(screen, &info, (cw, ch));
+        }
+        if let Some(section) = kept.as_ref() {
+            GdiFlush();
+            std::ptr::copy_nonoverlapping(pixels.as_ptr(), section.bits.cast::<u8>(), pixels.len());
             let size = SIZE { cx: cw, cy: ch };
             let src = POINT { x: 0, y: 0 };
             let blend = BLENDFUNCTION {
@@ -528,21 +533,73 @@ fn update_layered(st: &State) {
                 screen,
                 null(),
                 &size,
-                mem,
+                section.dc,
                 &src,
                 0,
                 &blend,
                 ULW_ALPHA,
             );
-            SelectObject(mem, old);
-        }
-        if !mem.is_null() {
-            DeleteDC(mem);
-        }
-        if !dib.is_null() {
-            DeleteObject(dib);
         }
         ReleaseDC(null_mut(), screen);
+    }
+}
+
+/// Memory that the system reads a layered window's picture from, kept from one to the next:
+/// the system takes longer to give such memory than to read it.
+struct Section {
+    dc: windows_sys::Win32::Graphics::Gdi::HDC,
+    dib: windows_sys::Win32::Graphics::Gdi::HBITMAP,
+    /// What the DC came with, and gets back.
+    old: windows_sys::Win32::Graphics::Gdi::HGDIOBJ,
+    /// The pixels, top-down, four bytes each.
+    bits: *mut core::ffi::c_void,
+    size: (i32, i32),
+}
+
+impl Section {
+    /// One for a screen DC. `info` says 32 bits a pixel, top-down, and this size.
+    fn new(
+        screen: windows_sys::Win32::Graphics::Gdi::HDC,
+        info: &BITMAPINFO,
+        size: (i32, i32),
+    ) -> Option<Section> {
+        let mut bits: *mut core::ffi::c_void = null_mut();
+        // SAFETY: `screen` is a DC of the caller's, `info` a valid BITMAPINFO without a palette,
+        // and `bits` an out-pointer. What was made is let go of if the rest could not be, and
+        // otherwise when this is dropped.
+        unsafe {
+            let dib = CreateDIBSection(screen, info, DIB_RGB_COLORS, &mut bits, null_mut(), 0);
+            let dc = CreateCompatibleDC(screen);
+            if dib.is_null() || bits.is_null() || dc.is_null() {
+                if !dc.is_null() {
+                    DeleteDC(dc);
+                }
+                if !dib.is_null() {
+                    DeleteObject(dib);
+                }
+                return None;
+            }
+            let old = SelectObject(dc, dib);
+            Some(Section {
+                dc,
+                dib,
+                old,
+                bits,
+                size,
+            })
+        }
+    }
+}
+
+impl Drop for Section {
+    fn drop(&mut self) {
+        // SAFETY: all of it was made by `new` and is let go of once, the bitmap after the DC has
+        // back what it came with.
+        unsafe {
+            SelectObject(self.dc, self.old);
+            DeleteDC(self.dc);
+            DeleteObject(self.dib);
+        }
     }
 }
 
@@ -1055,6 +1112,7 @@ impl Win32Window {
             dpi: Cell::new(96),
             queue: RefCell::new(VecDeque::new()),
             bgra: RefCell::new(Vec::new()),
+            section: RefCell::new(None),
             frame_size: Cell::new((0, 0)),
             high_surrogate: Cell::new(None),
             tracking_leave: Cell::new(false),

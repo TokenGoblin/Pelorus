@@ -143,7 +143,7 @@ fn real_main(light: bool, stop: Option<Instant>) -> Result<(), String> {
                 d.apply(r);
             }
         },
-        |w| {
+        |w, _| {
             let d = demo.borrow();
             let s = w.size();
             let mut list = px_paint::DisplayList::new();

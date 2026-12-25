@@ -285,6 +285,8 @@ pub struct Shell {
     unsent: Option<plain::Unsent>,
     /// The window without a page and panels as it was drawn last, and from what.
     bare: Option<(px_paint::DisplayList, Canvas)>,
+    /// The last picture of the window had nothing over the page, which was here.
+    clean: Option<Rect>,
     /// The processes that hold the pages, and what is known of each page.
     pages: Box<dyn Pages>,
     docs: BTreeMap<DocId, Doc>,
@@ -363,6 +365,7 @@ impl Shell {
             leaving: None,
             unsent: None,
             bare: None,
+            clean: None,
             pages,
             docs: BTreeMap::new(),
             patience: PATIENCE,
@@ -1232,6 +1235,12 @@ impl Shell {
 
     /// The whole window: chrome, then the page blitted into its area.
     pub fn frame(&mut self) -> Option<Canvas> {
+        self.frame_over(None)
+    }
+
+    /// The same, on the last one that it gave if that is there: mostly only the page is not as
+    /// it was.
+    pub fn frame_over(&mut self, last: Option<Canvas>) -> Option<Canvas> {
         self.turn();
         // Rather a moment late than at the wrong size.
         let since = Instant::now();
@@ -1256,14 +1265,16 @@ impl Shell {
         );
         let is =
             |f: &&(px_paint::DisplayList, Canvas)| f.0 == list && (f.1.width, f.1.height) == (w, h);
+        let v = self.view();
+        let clean = std::mem::take(&mut self.clean) == Some(v);
         let mut cv = if let Some((_, as_it_was)) = self.bare.as_ref().filter(is) {
-            as_it_was.clone()
+            last.filter(|l| clean && (l.width, l.height) == (w, h))
+                .unwrap_or_else(|| as_it_was.clone())
         } else {
             let cv = px_paint::raster::rasterize_with(&list, w, h, &LayoutFonts).ok()?;
             self.bare = Some((list, cv.clone()));
             cv
         };
-        let v = self.view();
         let scale = self.chrome.scale();
         let radius = self.chrome.config().window_radius * scale;
         // Where no page is drawn yet it is as white as an empty one.
@@ -1297,7 +1308,9 @@ impl Shell {
             Point::default(),
             &mut over,
         );
-        if !over.items.is_empty() {
+        if over.items.is_empty() {
+            self.clean = Some(v);
+        } else {
             px_paint::raster::rasterize_over(&mut cv, &over, &LayoutFonts).ok()?;
         }
         Some(cv)

@@ -1105,10 +1105,8 @@ impl X11Window {
                         &mut buf,
                     );
                 } else {
-                    for &[r, g, b, _] in src.as_chunks::<4>().0 {
-                        // RGBA -> B,G,R,X
-                        buf.extend_from_slice(&[b, g, r, 0]);
-                    }
+                    // RGBA -> B,G,R,X
+                    crate::shape::turn_round(src.as_chunks::<4>().0, 0, &mut buf);
                 }
             }
             if buf.len() != n * row_bytes {

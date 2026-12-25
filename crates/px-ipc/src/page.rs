@@ -1702,6 +1702,19 @@ pub enum FromPage {
         /// Backwards.
         back: bool,
     },
+    /// Rows of the picture of it are as others were in the last one, further up or down: of a
+    /// page that is scrolled these are most. Before the [`FromPage::Rows`] of the same picture,
+    /// one after the other.
+    Slid {
+        /// The page.
+        page: PageId,
+        /// The first of them.
+        y: u16,
+        /// How many there are.
+        rows: u16,
+        /// How much further down they were.
+        by: i16,
+    },
 }
 
 /// How a page would have a lock ([`FromPage::Lock`]).
@@ -1763,6 +1776,7 @@ impl FromPage {
             | Self::Ready { page }
             | Self::Whole { page, .. }
             | Self::Title { page, .. }
+            | Self::Slid { page, .. }
             | Self::Rows { page, .. }
             | Self::Drawn { page, .. }
             | Self::At { page, .. }

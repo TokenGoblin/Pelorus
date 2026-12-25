@@ -198,7 +198,19 @@ impl Mask {
         if fw == 0 || fh == 0 || frame.len() != fw as usize * fh as usize * 4 {
             return out;
         }
+        if (fw, fh) == (self.w, self.h) {
+            // Nearly always, and with every picture of a page that moves.
+            out.copy_from_slice(frame);
+        }
         for y in 0..h {
+            let solid = |row: &[u8]| row.as_chunks::<4>().0.iter().all(|p| p[3] == 255);
+            if (fw, fh) == (self.w, self.h)
+                && let Some(alpha) = self.alpha.get(y * w..(y + 1) * w)
+                && alpha.iter().all(|a| *a == 255)
+                && frame.get(y * w * 4..(y + 1) * w * 4).is_some_and(solid)
+            {
+                continue;
+            }
             let sy = y * fh as usize / h.max(1);
             for x in 0..w {
                 let sx = x * fw as usize / w.max(1);
@@ -224,12 +236,27 @@ impl Mask {
     /// mask (row `y`, starting at column `x0`), the layout compositors and
     /// `UpdateLayeredWindow` expect. Rounding is `(v * a + 127) / 255`.
     pub fn premultiply_row(&self, y: i32, x0: i32, rgba: &[[u8; 4]], out: &mut Vec<u8>) {
+        // Most rows are solid from one side to the other.
+        let whole = |i: usize| self.alpha_at(x0 + i as i32, y) == 255;
+        if (0..rgba.len()).all(whole) && rgba.iter().all(|p| p[3] == 255) {
+            return turn_round(rgba, 255, out);
+        }
         for (i, &[r, g, b, sa]) in rgba.iter().enumerate() {
             let m = u32::from(self.alpha_at(x0 + i as i32, y));
             let a = (m * u32::from(sa) + 127) / 255;
             let p = |c: u8| ((u32::from(c) * a + 127) / 255) as u8;
             out.extend_from_slice(&[p(b), p(g), p(r), a as u8]);
         }
+    }
+}
+
+/// Pixels with their colors the other way round, and `alpha` behind them, added to `out`.
+pub(crate) fn turn_round(rgba: &[[u8; 4]], alpha: u8, out: &mut Vec<u8>) {
+    let from = out.len();
+    out.resize(from + rgba.len() * 4, 0);
+    let there = out.get_mut(from..).unwrap_or_default();
+    for (to, &[r, g, b, _]) in there.as_chunks_mut::<4>().0.iter_mut().zip(rgba) {
+        *to = [b, g, r, alpha];
     }
 }
 
@@ -250,6 +277,33 @@ mod tests {
         for y in 0..80 {
             for x in 0..120 {
                 assert_eq!(a.alpha_at(x, y), coverage(&sq, x, y), "({x},{y})");
+            }
+        }
+    }
+
+    /// Whole rows are done at once, and come out as they would pixel by pixel.
+    #[test]
+    fn a_picture_under_a_mask_is_what_each_pixel_says() {
+        let (w, h) = (90, 60);
+        let m = shape().mask(w, h);
+        let alpha = |x: u32, y: u32| if y == 31 && x > 40 { 128 } else { 255 };
+        let pixel = |x: u32, y: u32| [x as u8, (y * 3) as u8, (x + y) as u8, alpha(x, y)];
+        let frame: Vec<u8> = (0..h)
+            .flat_map(|y| (0..w).flat_map(move |x| pixel(x, y)))
+            .collect();
+        let out = m.compose_bgra(&frame, w, h);
+        for y in 0..h {
+            let row = &frame.as_chunks::<4>().0[(y * w) as usize..][..w as usize];
+            let mut line = Vec::new();
+            m.premultiply_row(y as i32, 0, row, &mut line);
+            for x in 0..w {
+                let [b, g, r, sa] = pixel(x, y);
+                let a = (u32::from(m.alpha_at(x as i32, y as i32)) * u32::from(sa) + 127) / 255;
+                let p = |c: u8| ((u32::from(c) * a + 127) / 255) as u8;
+                let i = ((y * w + x) * 4) as usize;
+                assert_eq!(out[i..i + 4], [p(b), p(g), p(r), a as u8], "({x},{y})");
+                let i = (x * 4) as usize;
+                assert_eq!(line[i..i + 4], [p(r), p(g), p(b), a as u8], "({x},{y})");
             }
         }
     }

@@ -1742,8 +1742,8 @@ translate-only `transform`, `z-index` on flex/grid items. Still open:
   shorter than a card: it would never get to the next one. `scroll-snap-stop` is not read.
 - `background-attachment: fixed` scrolls with its box.
 - Every frame goes through the page's whole display list and draws all that is in sight again,
-  and the window gets every row of it that changed, which on a page that scrolls are all. What
-  only moved could be moved, on both sides: it matters on screens with four times the pixels.
+  also what only moved: only the window is told which rows did. On a screen with four times the
+  pixels that is half of what a page that scrolls costs.
 - A box's own bar is painted under positioned boxes that scroll in it.
 - Pressing beside a thumb does nothing; it should go a page that way. Middle-click
   scrolling does not exist.

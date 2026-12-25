@@ -23,6 +23,8 @@ struct Bench {
     host: Host,
     rows: Vec<Vec<u8>>,
     drawn: usize,
+    /// How many rows came, and how many moved.
+    came: (usize, usize),
     title: String,
 }
 
@@ -40,6 +42,7 @@ impl Bench {
             ahead,
             rows: vec![Vec::new(); usize::from(SIZE.1)],
             drawn: 0,
+            came: (0, 0),
             title: String::new(),
         };
         b.hear(ToPage::Begin {
@@ -83,7 +86,15 @@ impl Bench {
         let row = usize::from(SIZE.0) * 4;
         for m in said {
             match m {
+                FromPage::Slid { y, rows, by, .. } => {
+                    let (y, n) = (usize::from(y), usize::from(rows));
+                    self.came.1 += n;
+                    let from = y.checked_add_signed(isize::from(by)).unwrap();
+                    let there = self.rows[from..from + n].to_vec();
+                    self.rows[y..y + n].clone_from_slice(&there);
+                }
                 FromPage::Rows { y, pixels, .. } => {
+                    self.came.0 += pixels.as_slice().len() / row;
                     for (i, r) in pixels.as_slice().chunks(row).enumerate() {
                         self.rows[usize::from(y) + i] = r.to_vec();
                     }
@@ -239,6 +250,31 @@ fn a_page_that_is_quick_is_left_alone() {
     b.does(ToPage::Close { page: PAGE });
     assert!(!b.ahead.hear(&early(ON_PAGE, 100)));
     assert!(!b.meanwhile());
+}
+
+/// Of a page that is scrolled only the rows come that were not there, and what does not move
+/// with it. The rest is moved, down or up, and the picture is the same whichever way it came.
+#[test]
+fn what_only_moved_does_not_come_again() {
+    let mut b = Bench::new("<style>.box{display:none}</style>");
+    let go = |b: &mut Bench, y: i32| {
+        b.came = (0, 0);
+        b.hear(wheel(ON_PAGE, y));
+        b.settle();
+        b.came
+    };
+    // The header is 20 px high and the bar of the page is beside a few rows.
+    let (came, moved) = go(&mut b, 50);
+    assert!(came < 130 && moved > 80, "{came} {moved}");
+    let down = b.rows.clone();
+    go(&mut b, 90);
+    let (came, moved) = go(&mut b, -90);
+    assert!(came < 170 && moved > 40, "{came} {moved}");
+    assert!(b.rows == down);
+    // Further than it is high, all of it comes.
+    assert_eq!(go(&mut b, 700).1, 0);
+    go(&mut b, -700);
+    assert!(b.rows == down);
 }
 
 /// A button that counts for as long as it is held, on a page that takes long over it.

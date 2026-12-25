@@ -23,7 +23,7 @@ use px_ui::platform::PlatformWindow;
 use px_ui::tabs::TabId;
 use px_ui::text::sanitize;
 
-use super::frames::{Nest, Next, put_rows};
+use super::frames::{Nest, Next, Piece, put_rows};
 use super::keeping::Keeper;
 use super::saying::{Sayings, Waiting};
 use super::{Goal, KEPT, KEPT_IN_ALL, Shell, Trip};
@@ -171,7 +171,7 @@ pub(super) struct Doc {
     /// The most bytes that a picture of it has been told to have.
     largest: usize,
     /// Rows for the next picture of it, and how many bytes they are.
-    rows: (Vec<(u16, Vec<u8>)>, usize),
+    rows: (Vec<Piece>, usize),
     pub canvas: Option<Canvas>,
     cursor: Cursor,
     pub typing: Option<(i32, i32, i32)>,
@@ -710,7 +710,18 @@ impl Shell {
                 let most = d.look.map_or(0, |l| area(l.size).saturating_mul(3));
                 d.rows.1 = d.rows.1.saturating_add(pixels.as_slice().len());
                 if d.rows.1 <= most {
-                    d.rows.0.push((y, pixels.into_vec()));
+                    d.rows.0.push(Piece::Rows(y, pixels.into_vec()));
+                }
+            }
+            FromPage::Slid { y, rows, by, .. } => {
+                // Moving them is as much work as if they had come, and one is something.
+                let (most, row) = d.look.map_or((0, 0), |l| {
+                    (area(l.size).saturating_mul(3), usize::from(l.size.0) * 4)
+                });
+                let work = row.saturating_mul(usize::from(rows)).max(1 << 10);
+                d.rows.1 = d.rows.1.saturating_add(work);
+                if d.rows.1 <= most {
+                    d.rows.0.push(Piece::Moved(y, rows, by));
                 }
             }
             FromPage::Drawn { size, .. } => d.draw(size),
@@ -1220,14 +1231,7 @@ impl Doc {
         let Some(canvas) = &mut self.canvas else {
             return;
         };
-        put_rows(canvas, &rows);
-        if framed {
-            return;
-        }
-        // What is under a page is white, whatever it says of itself.
-        for a in canvas.pixels.iter_mut().skip(3).step_by(4) {
-            *a = 255;
-        }
+        put_rows(canvas, &rows, !framed);
     }
 }
 

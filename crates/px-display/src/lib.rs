@@ -161,7 +161,7 @@ pub trait Display: PlatformWindow {
 }
 
 /// The shared loop. `frame` is called whenever the window needs pixels and
-/// returns the new frame; `input` is called for each chrome event. Returns when
+/// returns the new frame, for which it may use the last, which it gets; `input` is called for each chrome event. Returns when
 /// the window is closed, or at `stop_at` if given (tools and tests).
 ///
 /// `idle` is called once each time round, before the loop waits, and says how long
@@ -174,18 +174,20 @@ pub fn run<D: Display>(
     window: &mut D,
     stop_at: Option<std::time::Instant>,
     mut input: impl FnMut(&mut D, Event),
-    mut frame: impl FnMut(&mut D) -> Option<px_paint::raster::Canvas>,
+    mut frame: impl FnMut(&mut D, Option<px_paint::raster::Canvas>) -> Option<px_paint::raster::Canvas>,
     mut idle: impl FnMut(&mut D) -> Option<Duration>,
     mut closing: impl FnMut(&mut D) -> bool,
 ) -> Result<(), DisplayError> {
     let mut dirty = Some(full(window));
+    let mut last = None;
     loop {
         if let Some(d) = dirty.take()
-            && let Some(canvas) = frame(window)
+            && let Some(canvas) = frame(window, last.take())
         {
             window
                 .present(&canvas, d)
                 .map_err(|e| DisplayError::Protocol(format!("{e:?}")))?;
+            last = Some(canvas);
         }
         let soon = idle(window);
         let until_stop = stop_at.map(|t| t.saturating_duration_since(std::time::Instant::now()));

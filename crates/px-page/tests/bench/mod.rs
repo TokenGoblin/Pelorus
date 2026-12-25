@@ -84,6 +84,12 @@ impl Bench {
     fn see(&mut self, said: Vec<FromPage>) {
         for m in said {
             match m {
+                FromPage::Slid { y, rows, by, .. } => {
+                    let (y, n) = (usize::from(y), usize::from(rows));
+                    let from = y.checked_add_signed(isize::from(by)).unwrap();
+                    let there = self.rows[from..from + n].to_vec();
+                    self.rows[y..y + n].clone_from_slice(&there);
+                }
                 FromPage::Rows { y, pixels, .. } => {
                     let row = usize::from(SIZE.0) * 4;
                     for (i, r) in pixels.as_slice().chunks(row).enumerate() {
