@@ -227,6 +227,11 @@ impl Net {
         })
     }
 
+    /// Whether nothing is kept of this window once it is closed, whatever is chosen elsewhere.
+    pub fn is_private(&self) -> bool {
+        self.profile_root.is_none()
+    }
+
     /// What the reader has chosen, or why it cannot be changed here.
     pub fn settings(&self) -> Result<Settings, &'static str> {
         self.profile()

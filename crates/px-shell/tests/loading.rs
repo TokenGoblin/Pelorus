@@ -268,7 +268,7 @@ fn stopping_leaves_everything_as_it_was() {
     s.open_tab(Target::web("http://site.test/slow"));
     s.apply(AppRequest::Stop);
     s.frame();
-    assert_eq!(title(&s), "Cannot open this page");
+    assert_eq!(title(&s), "This could not be opened");
     // Closing a tab lets go of what it was loading.
     s.apply(AppRequest::Reload);
     let id = s.tab_ids()[1];

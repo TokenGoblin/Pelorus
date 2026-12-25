@@ -11,11 +11,19 @@ use crate::arrive::Arrived;
 
 /// Pages compiled into the binary.
 pub const BUILTIN: &[(&str, &str)] = &[
+    (NEW_TAB, px_pages::NEW_TAB),
+    // What the tests look at.
+    #[cfg(any(test, feature = "testing"))]
     ("welcome", include_str!("builtin/welcome.html")),
+    #[cfg(any(test, feature = "testing"))]
     ("flex", include_str!("builtin/flex.html")),
+    #[cfg(any(test, feature = "testing"))]
     ("long", include_str!("builtin/long.html")),
     ("blank", "<!doctype html>"),
 ];
+
+/// The page of a tab in which nothing is open.
+const NEW_TAB: &str = "newtab";
 
 /// The largest file this shell will read.
 const MAX_FILE: u64 = 8 << 20;
@@ -281,8 +289,10 @@ fn is_loopback(host: &str) -> bool {
 }
 
 impl Location {
-    pub fn welcome() -> Location {
-        Location::About("welcome".into())
+    /// Where a tab is that has nothing open yet.
+    #[must_use]
+    pub fn new_tab() -> Location {
+        Location::About(NEW_TAB.into())
     }
 
     /// A page with nothing in it, for a window that a script fills later.
@@ -293,6 +303,8 @@ impl Location {
     fn display(&self, fragment: Option<&str>) -> UrlDisplay {
         let mark = fragment.map(|f| format!("#{f}")).unwrap_or_default();
         match self {
+            // There is an address to be entered, and none to be read.
+            Location::About(n) if n == NEW_TAB => UrlDisplay::default(),
             Location::About(n) => UrlDisplay::from_parts("about:", "", n, &mark),
             Location::Web(u) => {
                 // The whole host is emphasised and nothing is muted as a
@@ -394,29 +406,13 @@ fn has_scheme(s: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'))
 }
 
-fn escape(s: &str) -> String {
-    s.replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-}
-
 /// A page that says one thing, which is no error.
 pub fn note_page(msg: &str) -> String {
-    format!(
-        "<!doctype html><title>Nothing to show</title>\
-         <body style=\"padding: 32px 40px\"><p>{}</p>",
-        escape(msg)
-    )
+    px_pages::note("Nothing to show", msg)
 }
 
 pub fn error_page(msg: &str) -> String {
-    format!(
-        "<!doctype html><title>Cannot open this page</title>\
-         <body style=\"padding: 32px 40px\"><h2 style=\"color: #a4262c\">Cannot open this page</h2>\
-         <p style=\"width: 560px\">{}</p>\
-         <p><a href=\"about:welcome\">Go to the welcome page</a></p>",
-        escape(msg)
-    )
+    px_pages::note("This could not be opened", msg)
 }
 
 #[cfg(test)]
@@ -449,7 +445,7 @@ mod tests {
             };
             assert_eq!((shown.note.as_str(), shown.edit_text.as_str()), (note, url));
         }
-        assert_eq!(Target::from(Location::welcome()).display().note, "");
+        assert_eq!(Target::from(Location::new_tab()).display().note, "");
     }
 
     #[test]

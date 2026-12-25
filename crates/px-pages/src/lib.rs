@@ -16,7 +16,8 @@
 /// Names of every built-in page, in the order the `about:` index lists them.
 pub const NAMES: &[&str] = &["newtab", "privacy", "version", "error"];
 
-const NEWTAB: &str = include_str!("../pages/newtab.html");
+/// The page of a tab in which nothing is open.
+pub const NEW_TAB: &str = include_str!("../pages/newtab.html");
 const PRIVACY: &str = include_str!("../pages/privacy.html");
 const VERSION: &str = include_str!("../pages/version.html");
 const ERROR: &str = include_str!("../pages/error.html");
@@ -32,12 +33,49 @@ pub const PROGRESS: &str = include_str!("../../../docs/progress.txt");
 #[must_use]
 pub fn page(name: &str) -> Option<&'static str> {
     match name {
-        "newtab" => Some(NEWTAB),
+        "newtab" => Some(NEW_TAB),
         "privacy" => Some(PRIVACY),
         "version" => Some(VERSION),
         "error" => Some(ERROR),
         _ => None,
     }
+}
+
+/// What the page of a new tab says, and in a window that keeps nothing.
+const HINT: &str = "Type in the address bar. Nothing else is on this page.";
+const PRIVATE_HINT: &str = "Type in the address bar. This window keeps nothing once you close \
+     it: no history, no cookies, no tabs. Files that you save stay. Sites, and whoever runs your \
+     network, can still see that you were there.";
+
+/// One of these pages as a window shows it. A site is always told that the window is light,
+/// since what it is says something of its reader; our own pages are as the window is.
+#[must_use]
+pub fn in_window(source: &str, dark: bool, private: bool) -> String {
+    let mut out = source.to_string();
+    if dark {
+        out = out.replace("@media (prefers-color-scheme: dark)", "@media all");
+    }
+    if private {
+        out = out.replace(HINT, PRIVATE_HINT);
+    }
+    out
+}
+
+/// A page that says one thing. Both are escaped.
+#[must_use]
+pub fn note(title: &str, text: &str) -> String {
+    let head = ERROR.split_once("<main>").map_or("", |(head, _)| head);
+    let title = escape_html(title);
+    let head = match (head.split_once("<title>"), head.split_once("</title>")) {
+        (Some((before, _)), Some((_, after))) => {
+            format!("{before}<title>{title}</title>{after}")
+        }
+        _ => head.to_string(),
+    };
+    let text = escape_html(text);
+    format!(
+        "{head}<main>\n  <h1>{title}</h1>\n  <p class=\"lede\">{text}</p>\n</main>\n</body>\n</html>\n"
+    )
 }
 
 fn escape_html(s: &str) -> String {
@@ -104,6 +142,24 @@ mod error_page_tests {
         let p = error_page_with_plain("https://x.test/", "Why", "http://x.test/?a=\"&b");
         assert!(p.contains("<a href=\"http://x.test/?a=&quot;&amp;b\">Open http"));
         assert!(!error_page("https://x.test/", "Why").contains("<a "));
+    }
+
+    #[test]
+    fn a_page_is_as_the_window_is() {
+        let new = super::NEW_TAB;
+        assert_eq!(super::in_window(new, false, false), new);
+        let dark = super::in_window(new, true, true);
+        assert!(dark.contains("@media all") && !dark.contains("prefers-color-scheme"));
+        assert!(dark.contains("keeps nothing") && !dark.contains("Nothing else is on"));
+    }
+
+    #[test]
+    fn a_note_says_one_thing() {
+        let p = super::note("Not <there>", "\u{201c}a&b\u{201d} is no address.");
+        assert!(p.contains("<title>Not &lt;there&gt;</title>"));
+        assert!(p.contains("a&amp;b"));
+        assert!(!p.contains("What you can try") && p.ends_with("</html>\n"));
+        assert_eq!(p.matches("<title>").count(), 1);
     }
 
     #[test]

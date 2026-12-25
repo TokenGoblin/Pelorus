@@ -456,3 +456,54 @@ fn the_tabs_of_the_last_time_come_back_when_that_is_turned_on() {
     drop(w);
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+/// Where nothing is open an address is written at once, and one of ours says what the window
+/// keeps (ADR 112).
+#[test]
+fn a_new_tab_waits_for_an_address() {
+    let mut w = window(serve(), None);
+    assert_eq!(w.s.address_text(), "site.test/one");
+    w.key(Key::Char('t'), true);
+    w.settle();
+    assert_eq!(w.s.tab_titles(), ["Page one", "New tab"]);
+    assert!(w.s.chrome().address().is_editing());
+    assert_eq!(w.s.address_text(), "");
+    // Left for another tab it is forgotten, and there again.
+    w.write("half");
+    w.key(Key::PageUp, true);
+    assert!(!w.s.chrome().address().is_editing());
+    w.key(Key::PageDown, true);
+    assert_eq!(w.s.chrome().address().text(), "");
+    // A press on the page, which has nothing to press, does no harm.
+    w.key(Key::Escape, false);
+    w.key(Key::Escape, false);
+    assert!(!w.s.chrome().address().is_editing());
+    let v = w.s.view();
+    let at = PointerEvent::new(v.x + 50, v.y + 50, PointerKind::Down(Button::Primary));
+    w.s.handle(&mut w.w, Event::Pointer(at));
+    w.write("http://site.test/two");
+    w.key(Key::Enter, false);
+    w.settle();
+    assert_eq!(w.s.tab_titles(), ["Page one", "Page two"]);
+    assert!(!w.s.chrome().address().is_editing());
+
+    // Another window that keeps nothing is for whoever has the browser to open.
+    let asked = std::rc::Rc::new(std::cell::Cell::new(0));
+    let counts = asked.clone();
+    w.s.open_private_windows(move || {
+        counts.set(counts.get() + 1);
+        true
+    });
+    w.s.handle(
+        &mut w.w,
+        Event::Key(KeyEvent::with(
+            Key::Char('n'),
+            Modifiers {
+                ctrl: true,
+                shift: true,
+                ..Modifiers::NONE
+            },
+        )),
+    );
+    assert_eq!(asked.get(), 1);
+}

@@ -312,6 +312,9 @@ pub const RELOAD: &str = "Reload";
 pub const STOP: &str = "Stop loading";
 pub const MORE: &str = "More";
 pub const NEW_TAB: &str = "New tab";
+/// Another window, which keeps nothing once it is closed, whatever is chosen in Settings.
+pub const PRIVATE_WINDOW: &str = "New private window";
+pub const NO_PRIVATE_WINDOW: &str = "Another window could not be opened";
 pub const CLOSE_TAB: &str = "Close tab";
 // What is only a sign on the screen, for those who hear it.
 pub const CLOSE: &str = "Close";

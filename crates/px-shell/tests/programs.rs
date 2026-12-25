@@ -413,7 +413,7 @@ fn no_yes_reaches_files_or_what_is_ours_or_saves_anything() {
         assert_eq!(b.free(A, Act::Go(tab, text(bad))), o, "{bad}");
     }
     // What the reader has open of that kind is not a place either.
-    b.s.open_tab(Location::welcome().into());
+    b.s.open_tab(Location::new_tab().into());
     let ours = b.tab(2);
     for what in [
         Act::Read(ours),

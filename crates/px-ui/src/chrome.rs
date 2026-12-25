@@ -180,6 +180,11 @@ impl Chrome {
         self.address.set_display(display);
     }
 
+    /// Forget what is being typed in the address bar, if anything is.
+    pub fn leave_address(&mut self) -> Vec<Effect> {
+        self.address.blur()
+    }
+
     pub fn set_nav_state(&mut self, can_back: bool, can_forward: bool, loading: bool) {
         self.toolbar.set_nav_state(can_back, can_forward, loading);
     }
@@ -959,6 +964,7 @@ impl Chrome {
             }
             Command::NewTab => vec![Effect::App(AppRequest::NewTab)],
             Command::ReopenTab => vec![Effect::App(AppRequest::ReopenTab)],
+            Command::PrivateWindow => vec![Effect::App(AppRequest::PrivateWindow)],
             Command::CloseTab => self.tabs.close_active(),
             Command::NextTab => self.tabs.select_relative(1),
             Command::PrevTab => self.tabs.select_relative(-1),

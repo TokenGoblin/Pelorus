@@ -156,6 +156,13 @@ fn real_main(args: Args) -> Result<(), String> {
     let pages = Box::new(Remote::new(Arc::new(SystemFaces)));
     let mut shell = Shell::new(size, config, theme, &args.pages, net, pages);
     shell.bring_tabs_back(!args.pages.is_empty());
+    shell.be_ready_for_address();
+    let more: &[&str] = if args.light {
+        &["--private", "--light"]
+    } else {
+        &["--private"]
+    };
+    shell.open_private_windows(|| px_broker::another::start(more).is_ok());
     shell.begin_programs();
     // Without a place of its own the browser does without: each start is a window then.
     if let (Some(place), Some(wake)) = (place, wake)

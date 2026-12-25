@@ -597,7 +597,7 @@ mod hostile {
         assert!(l.panel.bottom() < s.chrome().page_rect().bottom());
         press(&mut s, &mut w, |l| l.stop);
         until(&mut s, &mut w, "it goes on", |s| says(s).is_none());
-        s.open_tab(Location::welcome().into());
+        s.open_tab(Location::new_tab().into());
         key(&mut s, &mut w, Key::Tab, true);
         // It has said without end that the reader is to stay, and answers nothing. They go
         // all the same.
@@ -667,7 +667,7 @@ mod hostile {
         s.frame().unwrap();
         until(&mut s, &mut w, "it never began", |_| pages.ids().len() == 1);
         let hangs = pages.ids();
-        s.open_tab(Location::welcome().into());
+        s.open_tab(Location::new_tab().into());
         s.frame().unwrap();
         key(&mut s, &mut w, Key::Tab, true);
         assert!(s.is_loading());
