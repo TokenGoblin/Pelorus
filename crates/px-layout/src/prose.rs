@@ -466,9 +466,14 @@ impl PageText {
     pub fn keep_apart(&mut self, tree: &FragmentTree, is: &mut dyn FnMut(NodeId) -> bool) {
         let mut apart: Vec<Range<usize>> = Vec::new();
         for p in &self.pieces {
+            // Mostly there is nothing of the kind in a line.
+            let runs = tree.text_runs(p.line);
+            let nodes = runs.iter().filter_map(|r| r.node).chain(p.node);
+            if !nodes.into_iter().any(&mut *is) {
+                continue;
+            }
             let mut ends: Vec<usize> = p.cells.iter().map(|c| c.at).chain([p.end()]).collect();
             ends.sort_unstable();
-            let runs = tree.text_runs(p.line);
             for c in &p.cells {
                 let middle = c.x0 + (c.x1 - c.x0) / 2;
                 let has = |r: &&crate::fragment::TextRun| {
