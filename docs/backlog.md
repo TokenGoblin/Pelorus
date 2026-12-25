@@ -1752,8 +1752,9 @@ translate-only `transform`, `z-index` on flex/grid items. Still open:
 - Collapsed table borders are still filled rectangles, one per edge, whatever their style:
   `border-collapse: collapse` with `dashed` draws a solid line, and so does `column-rule`.
 - `border-image`: an SVG is drawn in its own size and then enlarged.
-- `text-underline-position` is not read, and a line goes through the letters it meets
-  (`text-decoration-skip-ink`).
+- `text-underline-position` is not read. A line under text stops for the letters it meets
+  (px-paint `build/ink`), but for those as wide as they are high, as Chinese and Japanese ones
+  are: `text-decoration-skip-ink: all` is `auto`.
 - `text-overflow` marks only the end edge of left-to-right lines. An overflowing
   right-to-left line is clipped without a mark, and a first value (`ellipsis clip`) is
   ignored. The background of an inline box that is cut still reaches as far as it did.

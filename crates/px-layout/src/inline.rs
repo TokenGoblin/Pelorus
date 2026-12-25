@@ -59,7 +59,7 @@
 //!
 //! # What is not done
 //!
-//! `text-underline-position` and what `text-decoration-skip-ink` leaves out; `text-indent: hanging | each-line`
+//! `text-underline-position` and `text-decoration-skip-ink: all`; `text-indent: hanging | each-line`
 //! and its share of intrinsic widths; `text-transform: full-width | full-size-kana`;
 //! `unicode-bidi` embeds and overrides on spans (the paragraph direction is the
 //! block's); a span's own `white-space` collapses its text but the breaking options

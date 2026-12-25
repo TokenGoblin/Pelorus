@@ -153,6 +153,8 @@ pub struct PaintStyle {
     /// `text-underline-offset`: how far below the baseline an underline is, unless the font
     /// says that.
     pub underline_offset: Option<Au>,
+    /// `text-decoration-skip-ink`: a line under this text stops for the letters it meets.
+    pub skips_ink: bool,
     /// `background-color`, `currentcolor` resolved.
     pub background: Rgba,
     /// The clip of the last background layer, which is the one the colour layer
@@ -759,6 +761,7 @@ pub fn paint_style_of(style: &ComputedValues) -> PaintStyle {
             OrAuto::LengthPercentage(l) => Some(l.to_used_value(em)),
             OrAuto::Auto => None,
         },
+        skips_ink: crate::lacking::skips_ink(style),
         background: rgba(style.resolve_color(&style.get_background().clone_background_color())),
         background_clip: clip,
         borders,
