@@ -84,7 +84,12 @@ use px_text::linebreak::{self, Kind, Opportunity, Options};
 use px_text::shaper::{Direction, HarfrustShaper, ShapeInput, Shaper, font_units_to_au};
 use px_text::sysfonts::GenericFamily;
 use px_text::{Font, FontId, FontRegistry};
+use style::font_metrics::FontMetrics;
 use style::properties::ComputedValues;
+use style::properties::style_structs;
+use style::values::CSSFloat;
+use style::values::computed::CSSPixelLength;
+use style::values::computed::font::QueryFontMetricsFlags;
 
 use crate::features::Features;
 use crate::fontset::{self, Cand, ChainId, FaceStyle, Want};
@@ -222,7 +227,7 @@ fn stands_for(name: &str) -> Option<GenericFamily> {
 }
 
 /// What a style asks of whatever font it gets.
-fn want_of(style: &ComputedValues) -> Want {
+fn want_of(style: &style_structs::Font) -> Want {
     use style::values::computed::font::FontStyle as S;
     let milli = |v: style::values::CSSFloat| (v * 1000.0).round() as i32;
     let slope = match style.clone_font_style() {
@@ -287,7 +292,7 @@ pub fn font_uses(dom: px_css::view::Dom<'_>, arena: &px_dom::Arena) -> Vec<fonts
         if families.is_empty() {
             continue;
         }
-        let want = want_of(&style);
+        let want = want_of(style.get_font());
         let same = |u: &&mut fontset::Use| {
             (u.want.weight, u.want.style) == (want.weight, want.style) && u.families == families
         };
@@ -322,7 +327,7 @@ pub fn font_uses(dom: px_css::view::Dom<'_>, arena: &px_dom::Arena) -> Vec<fonts
 /// left empty when it would hold exactly one bundled face, so a page that never
 /// uses a web font or an installed generic is laid out exactly as it was before
 /// either existed.
-fn resolve_family(style: &ComputedValues) -> (FontId, ChainId) {
+fn resolve_family(style: &style_structs::Font) -> (FontId, ChainId) {
     use style::values::computed::font::SingleFontFamily as F;
     let family = style.clone_font_family();
     let want = want_of(style);
@@ -589,6 +594,57 @@ impl Pin {
     }
 }
 
+/// How far up a letter goes in a font, in the units of that.
+fn top_of(font: &px_text::font::Font, letter: char) -> Option<i16> {
+    let outline = font.outline(font.glyph_index(letter)?).ok()?;
+    let (_, _, _, top) = outline.bounds()?;
+    i16::try_from(top).ok().filter(|top| *top > 0)
+}
+
+/// Have the lengths that are given in letters go by the fonts that text is laid out in.
+pub fn measure_letters() {
+    px_css::letters::are_measured_by(letters_of);
+}
+
+/// See [`px_css::letters::Measure`].
+fn letters_of(
+    of: &style_structs::Font,
+    size: CSSPixelLength,
+    asked: QueryFontMetricsFlags,
+) -> FontMetrics {
+    let (first, chain) = resolve_family(of);
+    let chain = fontset::chain(chain);
+    // The width of a letter is that in the font that it is written in.
+    let wide = |letter: char| {
+        let all = chain.iter().filter(|c| c.allows(letter)).map(|c| c.font);
+        all.chain([first]).find_map(|id| {
+            let font = font_of(id)?;
+            let units = font.advance(font.glyph_index(letter)?)?;
+            Some(in_size(units.into(), font, size))
+        })
+    };
+    let mut out = FontMetrics::default();
+    if asked.contains(QueryFontMetricsFlags::NEEDS_CH) {
+        out.zero_advance_measure = wide('0');
+        return out;
+    }
+    if asked.contains(QueryFontMetricsFlags::NEEDS_IC) {
+        out.ic_width = wide('\u{6C34}');
+        return out;
+    }
+    if let Some(font) = font_of(first) {
+        let high = |letter| Some(in_size(top_of(font, letter)?.into(), font, size));
+        out.x_height = high('x');
+        out.cap_height = high('H');
+        out.ascent = in_size(font.ascent().into(), font, size);
+    }
+    out
+}
+
+fn in_size(units: i32, font: &px_text::font::Font, size: CSSPixelLength) -> CSSPixelLength {
+    size * (units as CSSFloat / CSSFloat::from(font.units_per_em()))
+}
+
 impl Deco {
     /// Whether no line applies.
     #[must_use]
@@ -653,7 +709,7 @@ impl TextStyle {
         use style::values::generics::font::LineHeight;
 
         let size = Au::from(style.clone_font_size().computed_size());
-        let (font, chain) = resolve_family(style);
+        let (font, chain) = resolve_family(style.get_font());
 
         let rtl = matches!(style.clone_direction(), Direction::Rtl);
         let plaintext = matches!(style.clone_unicode_bidi(), UnicodeBidi::Plaintext);
@@ -697,13 +753,7 @@ impl TextStyle {
         let Some(font) = font_of(self.font) else {
             return self.size / 2;
         };
-        let top = font
-            .glyph_index('x')
-            .and_then(|g| font.outline(g).ok())
-            .and_then(|o| o.bounds())
-            .map(|(_, _, _, y1)| y1)
-            .filter(|y| *y > 0)
-            .and_then(|y| i16::try_from(y).ok());
+        let top = top_of(font, 'x');
         match top {
             Some(units) => au(font_units_to_au(
                 i32::from(units),

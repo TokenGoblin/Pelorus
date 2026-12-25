@@ -881,23 +881,11 @@ one, and ADR 009 was not needed for it. What follows is how it was seen before.
   integration works at all, and a version bump measures a different thing. That
   is a reason for sequencing, not for skipping it.
 
-## No computed-value fixture resolves a font-relative unit against real metrics
+## ~~No computed-value fixture resolves a font-relative unit against real metrics~~ — done 2026-12-25
 
-- **Found in:** phase 5
-- **Belongs to:** phase 9, with px-text
-- **What:** `InitialFontMetrics` answers `query_font_metrics` with all-`None` and
-  `base_size_for_generic` with 16px for every family. So `ex`, `ch`, `ic` and
-  `cap` compute against a stub, and `monospace` gets 16px where a real browser
-  uses 13px.
-- **Why it matters:** `em` and `rem` are unaffected — they resolve against
-  `font-size`, which is a computed value this engine has — so the property set can
-  be checked honestly today. But four length units currently compute to numbers
-  nothing stands behind, and a fixture written against them now would bake the
-  stub into the expected values.
-- **What to do:** when `px-text` exists, replace the provider (one trait, two
-  methods) and add fixtures for the four units. Until then, fixtures must use
-  `em`, `rem`, percentages and absolute units, which
-  `crates/px-css/tests/properties.rs` documents at its fixture table.
+`px_css::letters` asks layout how large the letters are of the font that a style has:
+`crates/px-page/tests/letters.rs`. In the tests of px-css alone there is nobody to ask, so
+the fixtures there use `em`, `rem`, percentages and absolute units.
 
 ## ~~The network job still carries continue-on-error~~ — done in Phase 6
 
@@ -1818,8 +1806,6 @@ translate-only `transform`, `z-index` on flex/grid items. Still open:
   and is not shaped: Arabic there is not joined, and nothing runs right to left.
 - A word that is in a closed `<details>` is not found by the find bar.
 - `::first-letter` does nothing: it is not in stylo's Servo half.
-- `<pre>` and `<code>` are 16px where other browsers make a font that is only
-  `monospace` 13px.
 - `<body vlink alink>`, `<table background>` and the size of `<video>` say nothing.
 
 ## Said before it is so (ADR 055)

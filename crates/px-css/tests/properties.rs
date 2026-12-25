@@ -35,9 +35,8 @@ use px_css::engine::StyleEngine;
 /// A property in the defined set, and a declaration that should change it.
 ///
 /// Values are chosen to differ from the initial value and to need no font metrics
-/// — `em`, `rem`, percentages and absolute units only. `InitialFontMetrics` in
-/// `px-css` answers `ex`, `ch`, `ic` and `cap` from a 16px base with nothing
-/// behind it, so a fixture using one of those would be testing the stub.
+/// — `em`, `rem`, percentages and absolute units only. How large
+/// letters are is for layout to say (`px_css::letters`), which is not here.
 const FIXTURES: &[(&str, &str)] = &[
     // Box model and box generation.
     ("display", "inline-block"),

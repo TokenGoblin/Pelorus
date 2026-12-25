@@ -370,9 +370,9 @@ fn what_other_programs_open_comes_in_tabs_of_this_window() {
         "http://site.test/three",
     ];
     assert!(pass_on(&place, &given.map(String::from)));
-    until(&mut w.s, &mut w.w, |s| s.tab_titles().len() == 3);
+    let all = ["Page one", "Page two", "Page three"];
+    until(&mut w.s, &mut w.w, |s| s.tab_titles() == all);
     w.settle();
-    assert_eq!(w.s.tab_titles(), ["Page one", "Page two", "Page three"]);
     assert_eq!(w.s.address_text(), "site.test/three");
     assert_eq!(w.w.front, 1);
     // With nothing to open it is a new tab.

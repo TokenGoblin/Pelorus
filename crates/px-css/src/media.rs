@@ -218,7 +218,7 @@ pub(crate) fn device(size: (f32, f32), quirks_mode: QuirksMode, dark: bool, on: 
         // there is a window (Phase 8 owns the surface).
         euclid::Size2D::new(size.width, size.height),
         euclid::Scale::new(1.0),
-        Box::new(crate::engine::InitialFontMetrics),
+        Box::new(crate::letters::Letters),
         style::properties::ComputedValues::initial_values_with_font_override(
             style::properties::style_structs::Font::initial_values(),
         ),
