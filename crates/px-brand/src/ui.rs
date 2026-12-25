@@ -211,6 +211,10 @@ pub const KEEP_TABS_ABOUT: &str = "The pages that are open when you close the wi
      there again when you start. Each loads once you look at it. Their addresses and names are \
      saved in a file on this computer, which is not encrypted yet, so whoever can use your \
      account here can read it. Turning this off deletes the file.";
+pub const LIGHT: &str = "Light window";
+pub const LIGHT_ABOUT: &str = "The window and the browser's own pages are light instead of \
+     dark. Sites look the way they always do: they are never told which one you use, because \
+     that would help them recognize you.";
 pub const SAME_SEARCH: &str = "Always ask the same search service";
 pub const SAME_SEARCH_ABOUT: &str = "Words in the address bar that are not an address go straight \
      to the search service you pick next. It sees the words and where you connect from. While \

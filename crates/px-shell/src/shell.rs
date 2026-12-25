@@ -306,7 +306,7 @@ pub struct Shell {
     /// What only a window can do.
     errands: Vec<Errand>,
     /// Opens a window that keeps nothing, and says whether it could.
-    another: Option<Box<dyn Fn() -> bool>>,
+    another: Option<Box<dyn Fn(Theme) -> bool>>,
     /// The tab that was in front when that was last looked at.
     seen: Option<TabId>,
     /// The page the pointer went down in, until it is let go.
@@ -426,8 +426,23 @@ impl Shell {
         s
     }
 
+    /// Have the window in these colours, and what is open of our own pages.
+    fn wear(&mut self, theme: Theme) {
+        if std::mem::replace(&mut self.theme, theme) == theme {
+            return;
+        }
+        for i in 0..self.tabs.len() {
+            let to = self.tabs.get(i).filter(|t| t.loading.is_none());
+            let own = to.filter(|t| matches!(t.loc(), Some(Location::About(_))));
+            if let Some(to) = own.map(|t| t.pos) {
+                self.show(i, to);
+            }
+        }
+        self.errands.push(Errand::Redraw);
+    }
+
     /// How a window is opened that keeps nothing.
-    pub fn open_private_windows(&mut self, open: impl Fn() -> bool + 'static) {
+    pub fn open_private_windows(&mut self, open: impl Fn(Theme) -> bool + 'static) {
         self.another = Some(Box::new(open));
     }
 
@@ -1060,7 +1075,7 @@ impl Shell {
         match r {
             AppRequest::ReopenTab => self.reopen_tab(),
             AppRequest::PrivateWindow => {
-                if !self.another.as_ref().is_some_and(|open| open()) {
+                if !self.another.as_ref().is_some_and(|open| open(self.theme)) {
                     self.words = Some(px_brand::ui::NO_PRIVATE_WINDOW.to_string());
                 }
             }
@@ -1207,6 +1222,13 @@ impl Shell {
                     Setting::BlockTrackers => self.net.set_block_trackers(on),
                     Setting::LetPrograms => self.let_programs(on),
                     Setting::SameSearch => self.net.set_same_search(on),
+                    Setting::Light => {
+                        let done = self.net.set_light(on);
+                        if done.is_ok() {
+                            self.wear(if on { Theme::Light } else { Theme::Dark });
+                        }
+                        done
+                    }
                     Setting::KeepTabs => {
                         let done = self.net.set_keep_tabs(on);
                         let keeps = self.net.settings().is_ok_and(|s| s.keep_tabs);
@@ -1270,16 +1292,22 @@ impl Shell {
                 now.is_ok_and(|s| s.keep_tabs),
             ),
             row(
+                Setting::BlockTrackers,
+                px_brand::ui::BLOCK_TRACKERS,
+                px_brand::ui::BLOCK_TRACKERS_ABOUT,
+                self.net.blocks_trackers(),
+            ),
+            row(
                 Setting::SameSearch,
                 px_brand::ui::SAME_SEARCH,
                 px_brand::ui::SAME_SEARCH_ABOUT,
                 now.is_ok_and(|s| s.same_search),
             ),
             row(
-                Setting::BlockTrackers,
-                px_brand::ui::BLOCK_TRACKERS,
-                px_brand::ui::BLOCK_TRACKERS_ABOUT,
-                self.net.blocks_trackers(),
+                Setting::Light,
+                px_brand::ui::LIGHT,
+                px_brand::ui::LIGHT_ABOUT,
+                self.theme == Theme::Light,
             ),
         ];
         if cfg!(feature = "mcp") {
@@ -1380,12 +1408,17 @@ impl Shell {
         };
         let scale = self.chrome.scale();
         let radius = self.chrome.config().window_radius * scale;
-        // Where no page is drawn yet it is as white as an empty one.
+        // Where no page is drawn yet it is as white as an empty one, or as dark as ours.
         let page = self.active_doc_id().and_then(|d| self.picture_of(d));
         let covers =
             |p: &std::borrow::Cow<'_, Canvas>| (p.width as i32, p.height as i32) == (v.w, v.h);
         if !page.as_ref().is_some_and(covers) {
-            let blank = Canvas::new(v.w as u32, v.h as u32).ok()?;
+            let mut blank = Canvas::new(v.w as u32, v.h as u32).ok()?;
+            let ours = matches!(self.active_location(), Some(Location::About(_)));
+            if ours && self.theme == Theme::Dark {
+                let px_brand::palette::Rgb(r, g, b) = px_brand::palette::NAVY;
+                blank.pixels.as_chunks_mut().0.fill([r, g, b, 255]);
+            }
             blit(&mut cv, &blank, v.x, v.y, radius);
         }
         if let Some(page) = page {

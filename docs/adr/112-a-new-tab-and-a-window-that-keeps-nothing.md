@@ -26,7 +26,9 @@ other. The address bar is empty then and says "Enter an address". An address tha
 is forgotten when another tab is looked at: it was not for that one.
 
 **Our own pages have the colours of the window.** Sites are still told that it is a light one,
-which says nothing of the reader.
+which says nothing of the reader. A switch in Settings, "Light window", turns both from dark to
+light at once; until now that was an option on the command line. The switch says that sites are
+not told.
 
 **"New private window" in the menu, and Ctrl+Shift+N,** start the browser once more with
 `--private`. It has no profile, so there is nothing that it could write a history or cookies to,
@@ -54,4 +56,4 @@ check that is not there yet.
 ## Verification
 
 `crates/px-shell/tests/places.rs`: `a_new_tab_waits_for_an_address`. `crates/px-pages/src/lib.rs`:
-`a_page_is_as_the_window_is`. `crates/px-broker/src/another.rs`: `this_program_is_started`.
+`a_page_is_as_the_window_is`. `crates/px-shell/tests/settings.rs`: `the_window_is_light_or_dark`. `crates/px-broker/src/another.rs`: `this_program_is_started`.

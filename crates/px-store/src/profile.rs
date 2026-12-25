@@ -250,6 +250,24 @@ impl Profile {
         Ok(())
     }
 
+    /// Have the window light, or dark. It fails as [`Profile::set_remember_sites`] does.
+    pub fn set_light(&self, light: bool) -> Result<(), ProfileError> {
+        let mut open = self.inner();
+        if light == open.settings.light {
+            return Ok(());
+        }
+        self.make(&mut open)?;
+        let settings = Settings {
+            light,
+            ..open.settings
+        };
+        settings
+            .write(&self.dir.join(SETTINGS_NAME))
+            .map_err(ProfileError::Io)?;
+        open.settings = settings;
+        Ok(())
+    }
+
     /// The reader has picked who to ask. That is kept with [`Settings::same_search`] only.
     pub fn picked_search(&self, who: Search) {
         let mut open = self.inner();
@@ -526,6 +544,8 @@ pub struct Settings {
     pub block_trackers: bool,
     /// Programs on this computer may use the browser (ADR 078).
     pub let_programs: bool,
+    /// The window is light and not dark.
+    pub light: bool,
 }
 
 impl Default for Settings {
@@ -538,6 +558,7 @@ impl Default for Settings {
             search: None,
             block_trackers: true,
             let_programs: false,
+            light: false,
         }
     }
 }
@@ -566,6 +587,7 @@ impl Settings {
             search: Search::ALL.into_iter().find(|s| says("search", s.key())),
             block_trackers: !says("block-trackers", "off"),
             let_programs: says("let-programs", "on"),
+            light: says("light-window", "on"),
         }
     }
 
@@ -581,6 +603,7 @@ impl Settings {
             ("keep-tabs", self.keep_tabs),
             ("same-search", self.same_search),
             ("let-programs", self.let_programs),
+            ("light-window", self.light),
         ] {
             if on {
                 text.push_str(name);

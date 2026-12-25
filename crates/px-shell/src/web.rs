@@ -245,6 +245,12 @@ impl Net {
         }
     }
 
+    /// Have the window light from now on, or dark.
+    pub fn set_light(&self, on: bool) -> Result<(), &'static str> {
+        let profile = self.profile().as_ref().map_err(|e| *e)?;
+        profile.set_light(on).map_err(|e| not_set(&e))
+    }
+
     /// Whether nothing is kept of this window once it is closed, whatever is chosen elsewhere.
     pub fn is_private(&self) -> bool {
         self.profile_root.is_none()

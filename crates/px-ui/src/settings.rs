@@ -37,6 +37,8 @@ pub enum Setting {
     BlockTrackers,
     /// Programs on this computer may use the browser.
     LetPrograms,
+    /// The window is light and not dark.
+    Light,
 }
 
 /// One switch.

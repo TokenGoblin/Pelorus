@@ -95,7 +95,9 @@ fn remembering_sites_is_off_until_the_reader_turns_it_on() {
     let (mut s, mut w) = window(Some(&dir));
     key(&mut s, &mut w, Key::Char(','), true);
     let rows = s.chrome().settings().rows();
-    let private = |r: &SettingRow| r.on == (r.setting == Setting::BlockTrackers);
+    // How the window looks is not told to anybody.
+    let open = [Setting::BlockTrackers, Setting::Light];
+    let private = |r: &SettingRow| r.on == open.contains(&r.setting);
     assert!(rows.iter().all(private), "each on its private side");
     let off = row(&s);
     assert!(!off.on && off.enabled && off.trouble.is_none());
@@ -143,4 +145,45 @@ fn a_window_that_keeps_nothing_says_so() {
     key(&mut s, &mut w, Key::Char(','), true);
     assert!(!row(&s).on && !row(&s).enabled);
     assert_eq!(trouble(&s), [px_brand::ui::SETTINGS_PRIVATE]);
+}
+
+/// The window is as light as the reader wants it, and so are our own pages, which are open or
+/// not. A site is told nothing of it.
+#[test]
+fn the_window_is_light_or_dark() {
+    let dir = temp_dir("light");
+    let (mut s, mut w) = window(Some(&dir));
+    s.apply(px_ui::input::AppRequest::NewTab);
+    let until_dark = |s: &mut Shell, w: &mut Mock, dark: bool| {
+        let since = std::time::Instant::now();
+        loop {
+            s.poll(w);
+            let cv = s.frame().unwrap();
+            let v = s.view();
+            let is = |x: i32, y: i32| cv.pixel(x as u32, y as u32).unwrap()[0] < 100;
+            // The bar above the page, and the page of the new tab.
+            if is(400, 8) == dark && is(v.x + 20, v.y + v.h - 40) == dark {
+                return;
+            }
+            assert!(since.elapsed().as_secs() < 20, "dark: {dark}");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    };
+    let set = |s: &mut Shell, on| {
+        s.apply(px_ui::input::AppRequest::Set {
+            setting: Setting::Light,
+            on,
+        });
+    };
+    until_dark(&mut s, &mut w, false);
+    set(&mut s, true);
+    set(&mut s, false);
+    until_dark(&mut s, &mut w, true);
+    set(&mut s, true);
+    until_dark(&mut s, &mut w, false);
+    s.close();
+    drop(s);
+    let text = std::fs::read_to_string(dir.join(px_brand::CONFIG_DIR).join("settings")).unwrap();
+    assert_eq!(text, "light-window = on\n");
+    std::fs::remove_dir_all(&dir).unwrap();
 }

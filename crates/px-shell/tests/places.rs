@@ -490,7 +490,7 @@ fn a_new_tab_waits_for_an_address() {
     // Another window that keeps nothing is for whoever has the browser to open.
     let asked = std::rc::Rc::new(std::cell::Cell::new(0));
     let counts = asked.clone();
-    w.s.open_private_windows(move || {
+    w.s.open_private_windows(move |_| {
         counts.set(counts.get() + 1);
         true
     });
