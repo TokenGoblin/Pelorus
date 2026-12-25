@@ -29,18 +29,18 @@
 //!
 //! # What this does not do yet
 //!
-//! Floats, positioned boxes, and real text shaping ([`crate::text`] is a stub
-//! metric with its limits written down). Margin collapsing runs between siblings
-//! but not *through* a parent. Inline boxes generate no fragment of their own, so
-//! a `<span>`'s border and padding are not drawn; its text is laid out in the run
-//! around it. Each is a named gap rather than a silent one, and the tests below
-//! assert what is implemented rather than asserting around what is not.
+//! What is missing is in `docs/backlog.md`. Each is a named gap rather than a silent
+//! one, and the tests below assert what is implemented rather than asserting around
+//! what is not.
+
+use std::sync::Arc;
 
 use app_units::Au;
 use px_dom::{Arena, NodeId};
 use style::properties::ComputedValues;
 
 use crate::flex::Rest;
+use crate::float::{FloatContext, PlacedFloat};
 use crate::fragment::{Fragment, FragmentId, FragmentKind, FragmentTree};
 use crate::geom::{LogicalEdges, LogicalSize, au};
 use crate::grid;
@@ -49,6 +49,7 @@ use crate::quick::Map;
 use crate::relay::{Had, Natural, Relay, Stated, Who};
 use px_css::lacking::Break;
 
+mod beside;
 mod graft;
 
 pub(crate) use graft::Natures;
@@ -279,7 +280,7 @@ struct Tables {
     /// A container has at most one of these: `partition_content` ends a run only
     /// at a block-level sibling, and a container with one of those wraps its runs
     /// in anonymous blocks that each hold exactly one.
-    inline_runs: Vec<Option<PendingRun>>,
+    inline_runs: Vec<Option<Arc<PendingRun>>>,
     /// Resolved margins, borders and padding.
     edges: Vec<Edges>,
     /// `Some((clips, align))` for an `inline-block`, which a line places rather
@@ -294,6 +295,16 @@ struct Tables {
     outside_marker: Vec<bool>,
     /// Whether what is in it may be cut, as it is in columns.
     in_columns: Vec<bool>,
+    /// The floats of the boxes around that it was laid out among ([`beside`]).
+    surrounded: Vec<Option<FloatContext>>,
+    /// Those in it that hang out of it, from its content box.
+    hanging: Vec<Vec<PlacedFloat>>,
+    /// How far down its content box floats matter to it.
+    reach: Vec<Au>,
+    /// How wide it was made because of floats.
+    room: Vec<Option<Au>>,
+    /// Whether it comes from the layout before.
+    copied: Vec<bool>,
 }
 
 impl Tables {
@@ -301,6 +312,87 @@ impl Tables {
     fn rest(&mut self, id: FragmentId, rests: [Rest; 2]) {
         if let Some(Some(placement)) = self.absolute.get_mut(id.index()) {
             placement.rests = rests;
+        }
+    }
+
+    /// The floats around the content of `kid`, whose border box starts at `at` in a content
+    /// box with `floats` in it, if those are not the ones that it was laid out among.
+    fn other_floats(
+        &self,
+        floats: &FloatContext,
+        kid: FragmentId,
+        (inline, block): (Au, Au),
+    ) -> Option<FloatContext> {
+        let i = kid.index();
+        let had = self.surrounded.get(i).and_then(Option::as_ref);
+        if floats.is_empty() && had.is_none() {
+            return None;
+        }
+        let (left, top) = self.start_of(kid);
+        let now = floats.seen_from(inline + left, block + top);
+        let reach = self.reach.get(i).copied().unwrap_or(Au(0));
+        let same = match had {
+            Some(had) => now.like(had, reach),
+            None => now.like(&FloatContext::new(), reach),
+        };
+        (!same).then_some(now)
+    }
+
+    /// What is in an anonymous block, which its container lays out.
+    fn anonymous_run(&self, tree: &FragmentTree, of: FragmentId) -> Option<Arc<PendingRun>> {
+        tree.get(of)
+            .filter(|f| f.kind == FragmentKind::AnonymousBlock)?;
+        self.inline_runs.get(of.index())?.clone()
+    }
+
+    /// Where the content box of `kid` starts in its border box.
+    fn start_of(&self, kid: FragmentId) -> (Au, Au) {
+        self.edges.get(kid.index()).map_or((Au(0), Au(0)), |e| {
+            (
+                e.border.inline_start + e.padding.inline_start,
+                e.border.block_start + e.padding.block_start,
+            )
+        })
+    }
+
+    /// Put what floats in `kid`, whose border box starts at `at`, among the `floats` of the
+    /// container it is in.
+    fn hand_on(&self, floats: &mut FloatContext, kid: FragmentId, (inline, block): (Au, Au)) {
+        if let Some(own) = self.hanging.get(kid.index()).filter(|h| !h.is_empty()) {
+            let (left, top) = self.start_of(kid);
+            floats.take_in(own, inline + left, block + top);
+        }
+    }
+
+    /// Write down what the container of a box that is done has to know of its floats.
+    fn note_floats(
+        &mut self,
+        of: FragmentId,
+        floats: &FloatContext,
+        kids: &[FragmentId],
+        high: Au,
+        root: bool,
+    ) {
+        let own = if root { &[] } else { floats.own() };
+        // One that clears looks at all of them, and so does one with floats in it, which
+        // are not to be higher than any before them.
+        let clears = |k: &FragmentId| {
+            let i = k.index();
+            let below = self.reach.get(i) == Some(&beside::ALL)
+                && self.formatting_context_roots.get(i) == Some(&false);
+            below || matches!(self.clear_sides.get(i), Some(Some(_)))
+        };
+        let reach = if !own.is_empty() || kids.iter().any(clears) {
+            beside::ALL
+        } else {
+            // One that is nothing high has a place still.
+            high + au(1)
+        };
+        if let Some(h) = self.hanging.get_mut(of.index()) {
+            own.clone_into(h);
+        }
+        if let Some(r) = self.reach.get_mut(of.index()) {
+            *r = reach;
         }
     }
 
@@ -340,6 +432,11 @@ impl Tables {
             atomic: vec![None],
             outside_marker: vec![false],
             in_columns: vec![false],
+            surrounded: vec![None],
+            hanging: vec![Vec::new()],
+            reach: vec![Au(0)],
+            room: vec![None],
+            copied: vec![false],
         }
     }
 
@@ -367,6 +464,11 @@ impl Tables {
         self.atomic.reserve(rows);
         self.outside_marker.reserve(rows);
         self.in_columns.reserve(rows);
+        self.surrounded.reserve(rows);
+        self.hanging.reserve(rows);
+        self.reach.reserve(rows);
+        self.room.reserve(rows);
+        self.copied.reserve(rows);
     }
 
     /// Extend every table so that `index` is addressable in all of them.
@@ -394,6 +496,11 @@ impl Tables {
             self.atomic.push(None);
             self.outside_marker.push(false);
             self.in_columns.push(false);
+            self.surrounded.push(None);
+            self.hanging.push(Vec::new());
+            self.reach.push(Au(0));
+            self.room.push(None);
+            self.copied.push(false);
         }
     }
 
@@ -442,6 +549,23 @@ impl Tables {
         copy(&mut self.atomic, &from.atomic, was, now);
         copy(&mut self.outside_marker, &from.outside_marker, was, now);
         copy(&mut self.in_columns, &from.in_columns, was, now);
+        copy(&mut self.room, &from.room, was, now);
+        self.copy_floats(from, was, now);
+    }
+
+    /// What of that is about floats, which its container goes by.
+    fn copy_floats(&mut self, from: &Tables, was: usize, now: usize) {
+        fn copy<T: Clone>(to: &mut [T], from: &[T], was: usize, now: usize) {
+            if let (Some(to), Some(from)) = (to.get_mut(now), from.get(was)) {
+                to.clone_from(from);
+            }
+        }
+        copy(&mut self.surrounded, &from.surrounded, was, now);
+        copy(&mut self.hanging, &from.hanging, was, now);
+        copy(&mut self.reach, &from.reach, was, now);
+        if let Some(c) = self.copied.get_mut(now) {
+            *c = true;
+        }
     }
 }
 
@@ -889,8 +1013,13 @@ fn lay_out(
         past.reserve(&mut tree, &mut tables);
     }
 
+    // Containers that wait for a box in them to be done again among other floats.
+    let mut halted: Map<usize, beside::Halt> = Map::default();
+    // How many boxes were begun, those that were begun again included.
+    let mut entered = 0_usize;
+
     px_css::view::with_dom(arena, root, |dom| {
-        while let Some(step) = stack.pop() {
+        'steps: while let Some(step) = stack.pop() {
             match step {
                 Step::Enter {
                     node,
@@ -898,6 +1027,7 @@ fn lay_out(
                     slot,
                     blocks,
                 } => {
+                    entered = entered.saturating_add(1);
                     let Some(style) = computed_style(dom, node) else {
                         continue;
                     };
@@ -955,6 +1085,10 @@ fn lay_out(
                     // its inline size and margins before the item was visited.
                     let grid_item = grids.get(&parent.index()).and_then(|g| g.item_inline(slot));
                     let containing = grid_item.map_or(containing, |g| g.containing);
+                    let among = relay.take_floats(node);
+                    let fresh = among.is_some();
+                    let auto = matches!(style.clone_width(), style::values::computed::Size::Auto);
+                    let room = relay.take_room(node, containing).filter(|_| auto);
                     // What goes across the columns is as wide as all of them.
                     let across = goes_across(&style) && multicol.contains_key(&parent.index());
                     let containing = if across && !absolute {
@@ -992,7 +1126,7 @@ fn lay_out(
                             arena,
                             node,
                             &style,
-                            containing,
+                            room.unwrap_or(containing),
                             resolved.margin,
                             side.is_none() && !absolute,
                         )
@@ -1016,31 +1150,53 @@ fn lay_out(
                     // A replaced element with a picture (an `<img>`): its size
                     // comes from the picture and its attributes, not from the
                     // containing block (§10.3.2, §10.6.2; crate::replaced).
-                    let replaced_size = arena.get(node).and_then(|_| {
-                        let wb = inline_bounds(
-                            &style,
-                            containing,
-                            resolved.border.inline_sum() + resolved.padding.inline_sum(),
-                        );
-                        let hb = block_bounds(
-                            &style,
-                            basis,
-                            resolved.border.block_sum() + resolved.padding.block_sum(),
-                        );
+                    let around = (
+                        resolved.border.inline_sum() + resolved.padding.inline_sum(),
+                        resolved.border.block_sum() + resolved.padding.block_sum(),
+                    );
+                    let margin = resolved.margin.inline_sum();
+                    let sized = |given: Option<Au>| {
+                        let wb = inline_bounds(&style, containing, around.0);
+                        let hb = block_bounds(&style, basis, around.1);
                         crate::replaced::used_size(&crate::replaced::Inputs {
                             node_id: node,
                             style: &style,
                             containing,
                             unsized_container: false,
                             containing_block: basis,
-                            surround: (
-                                resolved.border.inline_sum() + resolved.padding.inline_sum(),
-                                resolved.border.block_sum() + resolved.padding.block_sum(),
-                            ),
+                            given,
+                            surround: around,
+                            margin,
                             width_bounds: (wb.min, wb.max),
                             height_bounds: (hb.min, hb.max),
                         })
-                    });
+                    };
+                    let replaced_size = arena.get(node).and_then(|_| sized(None));
+                    // A box with a shape is as wide as its height makes it (crate::shape).
+                    let shaped = || {
+                        if replaced_size.is_some() || !crate::shape::has_one(&style) {
+                            return None;
+                        }
+                        let left = inline_inset(&style.clone_left(), containing);
+                        let right = inline_inset(&style.clone_right(), containing);
+                        if absolute && left.is_some() && right.is_some() {
+                            return None;
+                        }
+                        let own = crate::shape::own_width(&style, basis, &resolved);
+                        own.or_else(|| {
+                            // Between `top` and `bottom`.
+                            let auto =
+                                matches!(style.clone_height(), style::values::computed::Size::Auto);
+                            let top = block_inset_in(&style.clone_top(), basis)?;
+                            let bottom = block_inset_in(&style.clone_bottom(), basis)?;
+                            let room = basis? - top - bottom - resolved.margin.block_sum();
+                            let tall = block_bounds(&style, basis, around.1);
+                            let tall = tall.clamp((room - around.1).max(Au(0)));
+                            (absolute && auto)
+                                .then(|| crate::shape::width_for(&style, tall, &resolved))?
+                        })
+                    };
+                    let shaped = shaped();
                     // A button is as wide as what it says, whatever its `display`
                     // (HTML section 15.5.3).
                     let button = is_button(arena, node);
@@ -1057,6 +1213,7 @@ fn lay_out(
                     } else {
                         match side {
                             _ if replaced_size.is_some() => replaced_size.map_or(Au(0), |(w, _)| w),
+                            _ if shaped.is_some() => shaped.unwrap_or(Au(0)),
                             // §10.3.7. An absolutely positioned box is solved rather
                             // than filled: its width comes from the equation relating
                             // `left`, `width` and `right` to the containing block,
@@ -1090,7 +1247,10 @@ fn lay_out(
                                     (containing - surround).max(Au(0)),
                                 )
                             }
-                            _ => resolve_inline_size(&style, containing, &resolved),
+                            _ => match room {
+                                Some(w) => (w - around.0).max(Au(0)),
+                                None => resolve_inline_size(&style, containing, &resolved),
+                            },
                         }
                     };
                     // §10.4. Applied to the *used* width rather than by recomputing
@@ -1104,6 +1264,11 @@ fn lay_out(
                         content_inline
                     } else {
                         let around = resolved.border.inline_sum() + resolved.padding.inline_sum();
+                        let content_inline = if replaced_size.is_none() {
+                            crate::shape::carried(&style, basis, &resolved).clamp(content_inline)
+                        } else {
+                            content_inline
+                        };
                         let c = inline_bounds(&style, containing, around)
                             .with_words(&style, (containing, &resolved), &mut || {
                                 intrinsic_inline_size_with(dom, arena, node, true)
@@ -1139,6 +1304,14 @@ fn lay_out(
                             g.content_inline
                         }
                         None => content_inline,
+                    };
+                    // One that a grid or a flex container made wider or narrower keeps its
+                    // shape.
+                    let replaced_size = match replaced_size {
+                        Some((w, _)) if w != content_inline && !sized_elsewhere => {
+                            sized(Some(content_inline))
+                        }
+                        same => same,
                     };
 
                     let fragment = tree.push(Fragment::new(
@@ -1235,6 +1408,10 @@ fn lay_out(
                         content_inline + resolved.padding.inline_sum();
 
                     tables.edges[fragment.index()] = resolved;
+                    tables.room[fragment.index()] = room;
+                    tables.surrounded[fragment.index()] = among.or_else(|| {
+                        relay.foresee(node, tables.padding_box_inline[fragment.index()])
+                    });
                     tables.clear_sides[fragment.index()] =
                         clear_side(&style).filter(|_| !table_part);
                     tables.formatting_context_roots[fragment.index()] = table_part
@@ -1307,17 +1484,24 @@ fn lay_out(
                     if let Some(s) = stated {
                         tables.specified_block_sizes[fragment.index()] = Some(s.height);
                         tables.percent_basis[fragment.index()] = s.definite.then_some(s.height);
-                    } else if !flex.is_item(node)
-                        && (!sized_elsewhere || forced.is_some_and(|f| f.honour_height))
-                    {
-                        let specified = resolve_block_size(&style, basis, inner)
-                            .or_else(|| aspect_ratio_block_size(&style, content_inline, &resolved));
+                    } else if flex.is_item(node) {
+                        // At least as tall as its shape makes it.
+                        let least = crate::shape::height_for(&style, content_inline, &resolved);
+                        if let Some(min) = least.filter(|_| replaced_size.is_none()) {
+                            tables.block_bounds[fragment.index()] = Bounds { min, max: None };
+                        }
+                    } else if !sized_elsewhere || forced.is_some_and(|f| f.honour_height) {
+                        let specified = resolve_block_size(&style, basis, inner).or_else(|| {
+                            crate::shape::height_for(&style, content_inline, &resolved)
+                        });
                         let bounds = block_bounds(&style, basis, inner);
                         tables.specified_block_sizes[fragment.index()] = specified;
                         tables.block_bounds[fragment.index()] = bounds;
                         tables.percent_basis[fragment.index()] = specified.map(|h| bounds.clamp(h));
                     }
-                    if let Some((_, h)) = replaced_size {
+                    if let Some((_, h)) = replaced_size
+                        && stated.is_none()
+                    {
                         // Already within min/max-height.
                         tables.specified_block_sizes[fragment.index()] = Some(h);
                         tables.block_bounds[fragment.index()] = Bounds::NONE;
@@ -1360,7 +1544,7 @@ fn lay_out(
                         if keep {
                             made.enter(fragment, entry);
                         }
-                        let stays = past.as_mut().is_some_and(|p| {
+                        let stays = past.as_mut().filter(|_| !fresh).is_some_and(|p| {
                             p.graft(
                                 &mut tree,
                                 &mut tables,
@@ -1532,7 +1716,7 @@ fn lay_out(
                     // does not.
                     tables.grow_to(fragment.index());
                     tables.pending[fragment.index()] = vec![None; items.len()];
-                    tables.blocks[fragment.index()] = (is_flex || is_grid).then_some(blocks);
+                    tables.blocks[fragment.index()] = Some(blocks);
 
                     if let Some(s) = style.as_ref().filter(|_| is_grid) {
                         let bounds = tables.block_bounds[fragment.index()];
@@ -1633,7 +1817,7 @@ fn lay_out(
                                 // hang directly off this container, and the slot
                                 // stays empty -- `PendingRun::slot` is what tells
                                 // `Exit` where in the sequence to build them.
-                                tables.inline_runs[fragment.index()] = Some(PendingRun {
+                                tables.inline_runs[fragment.index()] = Some(Arc::new(PendingRun {
                                     run,
                                     style: text_style,
                                     node: Some(node),
@@ -1641,7 +1825,7 @@ fn lay_out(
                                     mark: style.as_deref().and_then(overflow_mark),
                                     clamp,
                                     slot,
-                                });
+                                }));
                             }
                             Content::InlineRun(run) => {
                                 let anonymous = tree.push(Fragment::new(
@@ -1657,15 +1841,16 @@ fn lay_out(
                                 {
                                     *reserved = Some(anonymous);
                                 }
-                                tables.inline_runs[anonymous.index()] = Some(PendingRun {
-                                    run,
-                                    style: text_style,
-                                    node: Some(node),
-                                    indent: indent_of(slot),
-                                    mark: style.as_deref().and_then(overflow_mark),
-                                    clamp: None,
-                                    slot,
-                                });
+                                tables.inline_runs[anonymous.index()] =
+                                    Some(Arc::new(PendingRun {
+                                        run,
+                                        style: text_style,
+                                        node: Some(node),
+                                        indent: indent_of(slot),
+                                        mark: style.as_deref().and_then(overflow_mark),
+                                        clamp: None,
+                                        slot,
+                                    }));
                                 // No `Children` step, because an anonymous block
                                 // has no children beyond that run -- and no `Exit`
                                 // either. Its container lays the run out when the
@@ -1678,10 +1863,11 @@ fn lay_out(
                 }
 
                 Step::Settle { fragment } => {
+                    // Kept, for when this is done again among other floats.
                     let waiting = tables
                         .waiting
-                        .get_mut(fragment.index())
-                        .map(std::mem::take)
+                        .get(fragment.index())
+                        .cloned()
                         .unwrap_or_default();
                     let around = tables.edges.get(fragment.index()).copied();
                     let padding_block = tree.get(fragment).map_or(Au(0), |f| f.size.block)
@@ -1780,11 +1966,7 @@ fn lay_out(
                         // flex algorithm gave the item.
                         for (slot, kid) in slots.iter().enumerate() {
                             let Some(kid) = *kid else { continue };
-                            let Some(run) = tables
-                                .inline_runs
-                                .get_mut(kid.index())
-                                .and_then(Option::take)
-                            else {
+                            let Some(run) = tables.anonymous_run(&tree, kid) else {
                                 continue;
                             };
                             let width = flex.anonymous_width(fragment, slot).unwrap_or(Au(0));
@@ -1912,21 +2094,37 @@ fn lay_out(
                         .get(fragment.index())
                         .map_or(Au(0), |e| e.border.block_start + e.padding.block_start);
 
-                    // This container's floats, in its content box's coordinates.
-                    // A float in an *ancestor* context does not reach here, which
-                    // is the named gap in `crate::float`'s module documentation.
-                    let mut floats = crate::float::FloatContext::new();
+                    // The floats this container has to do with, in its content box's
+                    // coordinates: those of the boxes around it, and then its own.
+                    // Where it waited for one of its boxes it goes on from there.
+                    let halt = halted.remove(&fragment.index());
                     let mut own_run = tables
                         .inline_runs
-                        .get_mut(fragment.index())
-                        .and_then(Option::take);
-
-                    let mut kids: Vec<FragmentId> = Vec::new();
-                    let mut cursor = Au(0);
+                        .get(fragment.index())
+                        .cloned()
+                        .flatten()
+                        .filter(|run| halt.as_ref().is_none_or(|h| run.slot > h.place.slot));
+                    let (mut floats, mut kids, mut times) = (FloatContext::new(), Vec::new(), 0);
+                    let mut trial = None;
+                    let mut start = beside::Place {
+                        slot: 0,
+                        cursor: Au(0),
+                        pending_margin: Au(0),
+                        first_in_flow: true,
+                        hoisted_top: Au(0),
+                        cleared: false,
+                    };
+                    if let Some(h) = halt {
+                        (start, floats, kids, times) = (h.place, h.floats, h.kids, h.times);
+                        trial = h.trial;
+                    } else if let Some(Some(around)) = tables.surrounded.get(fragment.index()) {
+                        floats.clone_from(around);
+                    }
+                    let mut cursor = start.cursor;
                     // The margin left over from the previous sibling's bottom
                     // edge, waiting to collapse with the next one's top.
-                    let mut pending_margin = Au(0);
-                    let mut first_in_flow = true;
+                    let mut pending_margin = start.pending_margin;
+                    let mut first_in_flow = start.first_in_flow;
 
                     // §8.3.1: whether this box's own margins are adjoining to its
                     // children's. Two margins are adjoining when nothing separates
@@ -1937,7 +2135,7 @@ fn lay_out(
                     // what `display: flow-root` is for), and a stated `height`
                     // stops the bottom margin collapsing out because the box's
                     // size no longer follows its content.
-                    let own_edges = tables.edges.get(fragment.index());
+                    let own_edges = tables.edges.get(fragment.index()).copied();
                     let is_context_root = tables
                         .formatting_context_roots
                         .get(fragment.index())
@@ -1982,12 +2180,15 @@ fn lay_out(
                         .unwrap_or(Bounds::NONE);
 
                     // The child margins hoisted out of this box and into its own.
-                    let mut hoisted_top = Au(0);
+                    let mut hoisted_top = start.hoisted_top;
                     // Whether the margin that is waiting is one of an empty box that
                     // was moved down past floats.
-                    let mut cleared = false;
+                    let mut cleared = start.cleared;
 
-                    for slot in 0..=slots.len() {
+                    for slot in start.slot..=slots.len() {
+                        if slot != start.slot {
+                            (times, trial) = (0, None);
+                        }
                         // This container's own inline content, at its position in
                         // the sequence rather than always first -- so a float
                         // before the text narrows it and a float after it does
@@ -2101,15 +2302,36 @@ fn lay_out(
                             continue;
                         }
 
+                        let place = beside::Place {
+                            slot,
+                            cursor,
+                            pending_margin,
+                            first_in_flow,
+                            hoisted_top,
+                            cleared,
+                        };
+                        let kid_node = tree.get(kid).and_then(|f| f.node);
+                        // Whether floats are nothing to what is in it.
+                        let guest = tables
+                            .formatting_context_roots
+                            .get(kid.index())
+                            .copied()
+                            .unwrap_or(false)
+                            || kid_node.is_some_and(crate::replaced::is_replaced);
+
                         // An anonymous block box, whose run is laid out here
                         // rather than at a visit of its own -- this is the only
                         // point at which the floats its lines must avoid have
                         // been placed.
-                        if let Some(run) = tables
-                            .inline_runs
-                            .get_mut(kid.index())
-                            .and_then(Option::take)
-                        {
+                        let anonymous = tables.anonymous_run(&tree, kid);
+                        let is_anonymous = anonymous.is_some();
+                        if let Some(run) = anonymous {
+                            let above = if first_in_flow {
+                                Au(0)
+                            } else {
+                                collapse(pending_margin, Au(0))
+                            };
+                            let floats = floats.seen_from(Au(0), cursor + above);
                             let mut wrapped = Vec::new();
                             let height = place_run(
                                 &mut tree,
@@ -2199,6 +2421,37 @@ fn lay_out(
                                 kid_fragment.inline_offset =
                                     content_inline_start + kid_margin.inline_start;
                             }
+                            // It is nothing high, and what is in it may still float.
+                            let at = (kid_margin.inline_start, cursor + position);
+                            if let Some(now) = tables.other_floats(&floats, kid, at)
+                                && times < beside::MOST
+                                && let Some(node) = kid_node
+                            {
+                                halted.insert(
+                                    fragment.index(),
+                                    beside::Halt {
+                                        place,
+                                        floats,
+                                        kids,
+                                        times: times + 1,
+                                        trial: None,
+                                    },
+                                );
+                                stack.push(Step::Exit { fragment });
+                                let style = computed_style(dom, node);
+                                do_among(
+                                    &mut stack,
+                                    &mut tables,
+                                    &mut relay,
+                                    (fragment, slot),
+                                    (kid, node),
+                                    style.as_deref(),
+                                    now,
+                                    keep,
+                                );
+                                continue 'steps;
+                            }
+                            tables.hand_on(&mut floats, kid, at);
                             pending_margin = carried;
                             kids.push(kid);
                             continue;
@@ -2258,6 +2511,105 @@ fn lay_out(
                             cursor = cursor.max(floats.clearance(clear));
                         }
 
+                        let mut inline = kid_margin.inline_start;
+                        let had_room = tables.room.get(kid.index()).copied().flatten();
+                        if guest
+                            && (!floats.is_empty() || had_room.is_some())
+                            && let Some(node) = kid_node
+                            && let Some(style) = computed_style(dom, node)
+                        {
+                            let is_table = crate::table::is_table(&style);
+                            let auto =
+                                matches!(style.clone_width(), style::values::computed::Size::Auto)
+                                    && !crate::replaced::is_replaced(node)
+                                    && !is_button(arena, node);
+                            let own = resolve_edges(&style, available).margin;
+                            let mut least =
+                                || intrinsic_inline_size(dom, arena, node).min - own.inline_sum();
+                            let wanted = beside::Guest {
+                                size: tree.get(kid).map_or(LogicalSize::ZERO, |f| f.size),
+                                margin: (own.inline_start, own.inline_end),
+                                usual: inline,
+                                auto: (
+                                    style.clone_margin_left().is_auto(),
+                                    style.clone_margin_right().is_auto(),
+                                ),
+                                room: had_room,
+                                fills: auto && !is_table,
+                                least: auto.then_some(&mut least),
+                            };
+                            match beside::stand(
+                                &floats,
+                                available,
+                                trial.unwrap_or(beside::Trial::at(cursor)),
+                                wanted,
+                            ) {
+                                beside::Stand::At(x, y) => (inline, cursor) = (x, y),
+                                beside::Stand::Room(room, next)
+                                    if times < beside::PLACES
+                                        && entered < beside::entries(arena.len())
+                                        && let Some(blocks) = tables
+                                            .blocks
+                                            .get(fragment.index())
+                                            .copied()
+                                            .flatten() =>
+                                {
+                                    relay.make_room(node, room, available);
+                                    halted.insert(
+                                        fragment.index(),
+                                        beside::Halt {
+                                            place,
+                                            floats,
+                                            kids,
+                                            times: times + 1,
+                                            trial: Some(next),
+                                        },
+                                    );
+                                    stack.push(Step::Exit { fragment });
+                                    stack.push(Step::Enter {
+                                        node,
+                                        parent: fragment,
+                                        slot,
+                                        blocks,
+                                    });
+                                    continue 'steps;
+                                }
+                                beside::Stand::Room(..) => {}
+                            }
+                        }
+                        let at = (inline, cursor);
+                        if !guest
+                            && !is_anonymous
+                            && let Some(now) = tables.other_floats(&floats, kid, at)
+                            && times < beside::MOST
+                            && let Some(node) = kid_node
+                        {
+                            halted.insert(
+                                fragment.index(),
+                                beside::Halt {
+                                    place,
+                                    floats,
+                                    kids,
+                                    times: times + 1,
+                                    trial: None,
+                                },
+                            );
+                            stack.push(Step::Exit { fragment });
+                            let style = computed_style(dom, node);
+                            do_among(
+                                &mut stack,
+                                &mut tables,
+                                &mut relay,
+                                (fragment, slot),
+                                (kid, node),
+                                style.as_deref(),
+                                now,
+                                keep,
+                            );
+                            continue 'steps;
+                        }
+                        tables.hand_on(&mut floats, kid, at);
+
                         if let Some(kid_fragment) = tree.get_mut(kid) {
                             // Relative to this box's border box. A final pass
                             // converts the whole tree to absolute once every
@@ -2265,14 +2617,14 @@ fn lay_out(
                             // here, because a parent is positioned by *its*
                             // parent's exit visit, which happens later.
                             kid_fragment.block_offset = content_block_start + cursor;
-                            kid_fragment.inline_offset =
-                                content_inline_start + kid_margin.inline_start;
+                            kid_fragment.inline_offset = content_inline_start + inline;
                             cursor += kid_fragment.size.block;
                         }
                         pending_margin = kid_bottom;
                         cleared = false;
                         kids.push(kid);
                     }
+                    tables.note_floats(fragment, &floats, &kids, cursor, is_context_root);
                     // The last in-flow child's bottom margin, which is either
                     // inside this box's content height or adjoining this box's own
                     // bottom margin and therefore outside it.
@@ -3131,6 +3483,48 @@ fn lay_again(
     }));
 }
 
+/// Do the box `kid` again, that of `node` in a slot of a container, with `floats` around it.
+#[allow(clippy::too_many_arguments)]
+fn do_among(
+    stack: &mut Vec<Step>,
+    tables: &mut Tables,
+    relay: &mut Relay,
+    (container, slot): (FragmentId, usize),
+    (kid, node): (FragmentId, NodeId),
+    style: Option<&ComputedValues>,
+    floats: FloatContext,
+    keep: bool,
+) {
+    let i = kid.index();
+    if let Some(width) = tables.padding_box_inline.get(i) {
+        relay.see(node, floats.clone(), *width);
+    }
+    if tables.copied.get(i).copied().unwrap_or(false) {
+        // There is nothing left to break its lines from.
+        let Some(blocks) = tables.blocks.get(container.index()).copied().flatten() else {
+            return;
+        };
+        relay.surround(node, floats);
+        stack.push(Step::Enter {
+            node,
+            parent: container,
+            slot,
+            blocks,
+        });
+        return;
+    }
+    if let Some(s) = tables.surrounded.get_mut(i) {
+        *s = Some(floats);
+    }
+    if keep {
+        stack.push(Step::Done { fragment: kid });
+    }
+    if style.is_some_and(|s| is_positioned(s) || px_css::paint::contains_fixed(s)) {
+        stack.push(Step::Settle { fragment: kid });
+    }
+    stack.push(Step::Exit { fragment: kid });
+}
+
 /// Finish a grid container: lay its anonymous items out, then hand the rest to the
 /// grid, which sizes the rows and positions every item (css-grid-1 section 11).
 ///
@@ -3185,11 +3579,7 @@ fn exit_grid(
             out_of_flow.push(kid);
             continue;
         }
-        if let Some(run) = tables
-            .inline_runs
-            .get_mut(kid.index())
-            .and_then(Option::take)
-        {
+        if let Some(run) = tables.anonymous_run(tree, kid) {
             let width = container
                 .item_inline(slot)
                 .map_or(Au(0), |i| i.content_inline);
@@ -4057,7 +4447,7 @@ enum Beside {
     ),
     /// A line, by its number among the runs.
     Text(usize),
-    /// A block, and whether what floats is beside its box and not only its lines.
+    /// A block, and whether it takes more room for what floats beside it.
     Block(NodeId, bool, Option<crate::float::ClearSide>),
 }
 
@@ -4330,7 +4720,9 @@ impl IntrinsicWalk<'_, '_> {
                     containing: Au(0),
                     unsized_container,
                     containing_block: None,
+                    given: None,
                     surround: around,
+                    margin: Au(0),
                     width_bounds: (bounds.min, bounds.max),
                     height_bounds: (tall.min, tall.max),
                 })
@@ -4372,6 +4764,18 @@ impl IntrinsicWalk<'_, '_> {
             edges.border.inline_sum() + edges.padding.inline_sum(),
         )
         .filter(|_| !(self.ignore_root_width && node == self.root) && own_contents.is_none())
+        {
+            let same = Intrinsic {
+                min: width,
+                max: width,
+            };
+            self.contribute(within(&style, same).around(surround));
+            return None;
+        }
+
+        // Nor one that its height makes as wide as it is.
+        if own_contents.is_none()
+            && let Some(width) = crate::shape::own_width(&style, None, &edges)
         {
             let same = Intrinsic {
                 min: width,
@@ -4457,9 +4861,15 @@ impl IntrinsicWalk<'_, '_> {
                     frame.beside.push(match side {
                         Some(side) => Beside::Float(*child, side, clear),
                         None => {
-                            let apart = style
-                                .as_ref()
-                                .is_some_and(|s| establishes_formatting_context(s));
+                            // Beside its lines, if not beside its box. One whose width
+                            // is stated is no wider for it.
+                            let apart = style.as_ref().is_some_and(|s| {
+                                establishes_formatting_context(s)
+                                    || matches!(
+                                        s.clone_width(),
+                                        style::values::computed::Size::Auto
+                                    )
+                            });
                             Beside::Block(*child, apart, clear)
                         }
                     });
@@ -4672,41 +5082,6 @@ fn intrinsic_width_keyword(style: &ComputedValues) -> Option<WidthKeyword> {
         Size::Stretch | Size::WebkitFillAvailable => Some(WidthKeyword::Fill),
         _ => None,
     }
-}
-
-/// The block size `aspect-ratio` gives a box whose `height` is `auto` and whose
-/// border-box inline size is `border_inline` (css-sizing-4 section 4), as a
-/// content-box size, or `None` without a preferred ratio. 16.16 fixed point, like
-/// the flex factors, so nothing here depends on float rounding order.
-fn aspect_ratio_block_size(
-    style: &ComputedValues,
-    content_inline: Au,
-    edges: &Edges,
-) -> Option<Au> {
-    use style::values::generics::position::PreferredRatio;
-    if !matches!(style.clone_height(), style::values::computed::Size::Auto) {
-        return None;
-    }
-    let ratio = style.clone_aspect_ratio();
-    let PreferredRatio::Ratio(r) = ratio.ratio else {
-        return None;
-    };
-    let fixed = |v: style::values::CSSFloat| (v * 65_536.0) as i64;
-    let (num, den) = (fixed(r.0.0), fixed(r.1.0));
-    if num <= 0 || den <= 0 {
-        return None;
-    }
-    let inline_bp = edges.border.inline_sum() + edges.padding.inline_sum();
-    let block_bp = edges.border.block_sum() + edges.padding.block_sum();
-    // The ratio relates the boxes named by `box-sizing`.
-    let (width, height_bp) = if is_border_box(style) {
-        (content_inline + inline_bp, block_bp)
-    } else {
-        (content_inline, Au(0))
-    };
-    let height = i64::from(width.0) * den / num;
-    let height = crate::geom::au(i32::try_from(height).unwrap_or(i32::MAX));
-    Some((height - height_bp).max(Au(0)))
 }
 
 /// `box-sizing: border-box`: `width`, `height` and their bounds name the border

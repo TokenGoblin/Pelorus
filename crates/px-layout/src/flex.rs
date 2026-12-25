@@ -549,6 +549,30 @@ fn read_item(
         let intr = intrinsic_inline_size_with(dom, arena, node, true);
         it.min_i = (intr.min - s0).max(Au(0));
         it.max_i = (intr.max - s0).max(Au(0));
+        // One with a shape is as wide as its height makes it, also where the line does that.
+        let shaped = if crate::replaced::is_replaced(node) || it.ax[0].size.is_some() {
+            None
+        } else if let Some(h) = it.ax[1].size {
+            let h = h
+                .min(it.ax[1].max.unwrap_or(h))
+                .max(it.ax[1].min.unwrap_or(h.min(Au(0))));
+            crate::shape::width_for(style, h, &edges)
+        } else if cont.row && !cont.wrap && it.align == Al::Stretch {
+            let margins = it.ax[1].margin[0].zip(it.ax[1].margin[1]);
+            hb.zip(margins).and_then(|(h, (a, b))| {
+                crate::shape::width_for(style, (h - a - b - bp_b).max(Au(0)), &edges)
+            })
+        } else {
+            None
+        };
+        if let Some(w) = shaped {
+            (it.min_i, it.max_i) = (w, w);
+        }
+        // A picture with a shape and no size takes the room there is, and gives way.
+        if crate::replaced::fills(node) && it.ax[0].size.is_none() && it.ax[1].size.is_none() {
+            let own = crate::replaced::own_width(node, style, cont.inner_inline, &edges);
+            it.max_i = own.unwrap_or(it.max_i);
+        }
     }
     let _ = (arena, dom);
     it

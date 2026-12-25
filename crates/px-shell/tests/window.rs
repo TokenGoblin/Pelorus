@@ -23,6 +23,7 @@ const PAGE: &str = "<!doctype html><title>One</title><meta charset=utf-8>\
     <button id=b style='top:100px'>Press</button><input id=i style='top:200px'>\
     <script>const say = t => fetch('/heard?' + encodeURIComponent(t));\
     b.onclick = () => say('press'); i.oninput = () => say('text ' + i.value);\
+    onkeydown = e => say('key ' + e.key + ' ' + e.code + ' ' + e.keyCode);\
     onscroll = () => say('scroll'); onload = () => say('ready');\
     onresize = () => say('size ' + innerWidth + ' ' + innerHeight)</script>";
 const TWO: &str = "<!doctype html><title>Two</title><body style='background:#1b3fa0'>\
@@ -354,6 +355,10 @@ fn the_window_opens_and_is_used_as_the_reader_uses_it() {
     click(200, page + 220);
     assert!(write("h\u{e9}llo \u{1f6b2}"));
     run.hears("text h\u{e9}llo \u{1f6b2}");
+    // A key is called by what it types, and by where it is.
+    assert!(press(&[0x10], u16::from(b'2')));
+    run.hears("key @ Digit2 50");
+    run.hears("text h\u{e9}llo \u{1f6b2}@");
     window.point(600, page + 300);
     rest();
     assert!(wheel(2));

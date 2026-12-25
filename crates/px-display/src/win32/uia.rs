@@ -209,6 +209,8 @@ impl Shared {
                 }
                 return;
             }
+            // There is no text pattern that would say where.
+            News::Caret(..) => return,
             News::Name(id, was, now) => (id, UIA_NamePropertyId, Say::Words(was), Say::Words(now)),
             News::Value(id, was, now) => {
                 let id_of = UIA_ValueValuePropertyId;

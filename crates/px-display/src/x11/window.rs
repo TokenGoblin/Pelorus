@@ -1,21 +1,25 @@
 use std::collections::VecDeque;
 use std::os::unix::net::UnixStream;
-use std::time::Duration;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
 use px_paint::raster::Canvas;
 use px_ui::chrome::PlatformConfig;
 use px_ui::geom::{Point, Rect, Scale, Size};
 use px_ui::input::{
-    Button, CursorShape, Event, KeyEvent, PointerEvent, PointerKind, ResizeEdge, WheelEvent,
-    WindowAction,
+    Button, CursorShape, Event, KeyEvent, PointerEvent, PointerKind, Preedit, ResizeEdge, Stroke,
+    WheelEvent, WindowAction,
 };
 use px_ui::platform::{PlatformError, PlatformWindow};
+use px_ui::tell::Told;
 
 use super::conn::{Conn, RawEvent, Wait};
 use super::discover::Auth;
 use super::drop;
 use super::keys::{self, KeyMap};
 use super::proto::{self, Reader};
+use crate::bus::atspi::Shared;
+use crate::bus::ibus::{self, Came, Method};
 use crate::{Display, DisplayError, DisplayEvent, Mask, WindowKind, WindowOptions, WindowShape};
 
 /// Logical pixels one wheel detent scrolls.
@@ -27,7 +31,7 @@ const MAX_CLIPBOARD: u32 = 1 << 20;
 /// The most of the desktop's resources that is read, in words of four bytes.
 const MAX_RESOURCES: u32 = 1 << 16;
 
-const ATOM_NAMES: [&str; 24] = [
+const ATOM_NAMES: [&str; 25] = [
     "WM_PROTOCOLS",
     "WM_DELETE_WINDOW",
     "_NET_WM_NAME",
@@ -53,6 +57,7 @@ const ATOM_NAMES: [&str; 24] = [
     "_NET_WM_STATE_FULLSCREEN",
     "_NET_WM_MOVERESIZE",
     "_NET_WM_ICON",
+    "_PX_USED",
 ];
 
 /// How the window outline is realised on this display. Chosen once, at creation.
@@ -106,8 +111,22 @@ struct Atoms {
     full_screen: u32,
     move_resize: u32,
     icon: u32,
+    used: u32,
     dnd: drop::Names,
 }
+
+/// A key that an input method was asked of.
+struct Asked {
+    key: proto::InputEv,
+    is_down: bool,
+    number: u32,
+    /// Whether it took it, once it has said.
+    took: Option<bool>,
+    since: Instant,
+}
+
+/// How long an input method may take to say whether it takes a key.
+const PATIENCE: Duration = Duration::from_millis(800);
 
 pub struct X11Window {
     conn: Conn,
@@ -145,8 +164,25 @@ pub struct X11Window {
     clip: Option<String>,
     tried_string: bool,
     failed: Option<DisplayError>,
+    /// What programs that read the window to somebody are told (ADR 101).
+    told: Option<Arc<Shared>>,
+    /// The reader's input method, if they have one (ADR 102).
+    method: Option<Arc<Method>>,
+    /// The keys that it has been asked of, in order.
+    asked: VecDeque<Asked>,
+    /// It has not answered in time, and is not asked again before something else is typed in.
+    is_late: bool,
+    is_composing: bool,
+    /// The window has the keyboard, something in it is typed in, and where in logical pixels.
+    is_focused: bool,
+    is_typed_in: bool,
+    caret: Rect,
     /// A key that was let go, until it is known whether it only repeats.
     released: Option<proto::InputEv>,
+    /// The last key that was pressed, for as long as it is held.
+    held_key: Option<u8>,
+    /// An accent that was typed, until its letter is.
+    typing: keys::Typing,
 }
 
 impl X11Window {
@@ -360,8 +396,186 @@ impl X11Window {
             tried_string: false,
             failed: None,
             released: None,
+            held_key: None,
+            typing: keys::Typing::default(),
+            told: None,
+            method: None,
+            asked: VecDeque::new(),
+            is_late: false,
+            is_composing: false,
+            is_focused: false,
+            is_typed_in: false,
+            caret: Rect::default(),
             held: drop::Held::default(),
         })
+    }
+
+    /// Meet what the reader has on their desktop besides: programs that read windows to
+    /// somebody, or use them for somebody (ADR 101), and an input method (ADR 102). Both are
+    /// asked for on the bus of the session, by a line of its own for each. `waking` is another
+    /// connection to the display, by which their threads make this one look up. Without them
+    /// the window is as it is.
+    pub fn join(&mut self, name: &str, [read, keys]: [UnixStream; 2], waking: (UnixStream, Auth)) {
+        let Ok(conn) = Conn::connect(waking.0, &waking.1) else {
+            return;
+        };
+        let (conn, wid, used) = (Mutex::new(conn), self.wid, self.atoms.used);
+        let wake = move || {
+            let mut conn = conn.lock().unwrap_or_else(PoisonError::into_inner);
+            // What the server says to all is not for this one.
+            let _ = conn.fill(Wait::Poll).and_then(|_| conn.drain_buffered());
+            conn.events.clear();
+            conn.errors.clear();
+            let event = proto::client_message_event(wid, used, [0; 5]);
+            let _ = conn.send(proto::send_event(wid, 0, &event));
+        };
+        let wake: Arc<dyn Fn() + Send + Sync> = Arc::new(wake);
+        let shared = Shared::new(name, Arc::clone(&wake));
+        shared.begin(read);
+        self.told = Some(shared);
+        let method = Method::new(wake);
+        method.begin(keys);
+        self.method = Some(method);
+    }
+
+    /// What an input method has said, and what comes of it for the keys that it was asked of.
+    fn hear_method(&mut self) {
+        let Some(method) = self.method.clone() else {
+            return;
+        };
+        for came in method.take() {
+            match came {
+                Came::Answer(number, took) => {
+                    let mut asked = self.asked.iter_mut();
+                    if let Some(one) = asked.find(|a| a.number == number) {
+                        one.took = Some(took);
+                    }
+                    self.go_on_with_keys(false);
+                }
+                Came::Words(words) => {
+                    self.compose(None);
+                    self.out.push_back(DisplayEvent::Ui(Event::Text(words)));
+                }
+                Came::Composing(words) => self.compose(words),
+                Came::Key(sym, code, state) => {
+                    let (is_down, state) = (state & ibus::LET_GO == 0, state as u16);
+                    let e = proto::InputEv {
+                        detail: u8::try_from(code.saturating_add(8)).unwrap_or(0),
+                        state,
+                        ..proto::InputEv::default()
+                    };
+                    // Only the one that it was asked of: it types nothing by itself.
+                    if self.keymap.keysym(e.detail, state) == Some(sym) {
+                        self.key(e, is_down);
+                    }
+                }
+                Came::Gone => {
+                    self.compose(None);
+                    self.go_on_with_keys(true);
+                }
+            }
+        }
+    }
+
+    fn compose(&mut self, words: Option<String>) {
+        if self.is_composing || words.is_some() {
+            self.is_composing = words.is_some();
+            let words = words.map(|text| Preedit { text });
+            self.out.push_back(DisplayEvent::Ui(Event::Preedit(words)));
+        }
+    }
+
+    /// Do what the keys do that were asked of the input method and that it did not take, in the
+    /// order that they were pressed, up to the first that it has not said anything of. Or all,
+    /// when it will not say.
+    fn go_on_with_keys(&mut self, all: bool) {
+        while let Some(one) = self.asked.front()
+            && (all || one.took.is_some())
+        {
+            let Some(one) = self.asked.pop_front() else {
+                return;
+            };
+            if one.took != Some(true) {
+                self.key(one.key, one.is_down);
+            }
+        }
+    }
+
+    /// A key was pressed or let go. The input method has it first, if there is one.
+    fn key_or_ask(&mut self, e: proto::InputEv, is_down: bool) {
+        let method = self.method.as_ref().filter(|_| !self.is_late);
+        let number = method.and_then(|method| {
+            let sym = self.keymap.keysym(e.detail, e.state)?;
+            let state = u32::from(e.state) | if is_down { 0 } else { ibus::LET_GO };
+            let code = u32::from(e.detail.saturating_sub(8));
+            method.ask(sym, code, state)
+        });
+        if number.is_none() && self.asked.is_empty() {
+            return self.key(e, is_down);
+        }
+        self.asked.push_back(Asked {
+            key: e,
+            is_down,
+            number: number.unwrap_or(0),
+            // One that is not asked of waits for those before it.
+            took: number.is_none().then_some(false),
+            since: Instant::now(),
+        });
+    }
+
+    fn key(&mut self, e: proto::InputEv, is_down: bool) {
+        if !is_down {
+            return self.key_up(e);
+        }
+        let repeats = self.held_key.replace(e.detail) == Some(e.detail);
+        if let Some((key, stroke)) = self.keymap.key(e.detail, e.state) {
+            let stroke = Stroke { repeats, ..stroke };
+            let key = KeyEvent::with(key, keys::modifiers(e.state)).by(stroke);
+            self.out.push_back(DisplayEvent::Ui(Event::Key(key)));
+        }
+        let sym = self.keymap.keysym(e.detail, e.state);
+        if let Some(t) = sym.and_then(|sym| self.typing.text_of(sym, e.state)) {
+            self.out.push_back(DisplayEvent::Ui(Event::Text(t)));
+        }
+    }
+
+    /// Say where it is typed, and whether it is.
+    fn tell_method(&mut self) -> Result<(), DisplayError> {
+        let Some(method) = self.method.clone() else {
+            return Ok(());
+        };
+        let on = self.is_focused && self.is_typed_in;
+        if !on {
+            self.is_late = false;
+        }
+        method.is_on(on);
+        if on {
+            let (x, y) = self.corner()?;
+            let r = self.scale.rect(self.caret);
+            let r = Rect::new(r.x + i32::from(x), r.y + i32::from(y), r.w, r.h);
+            method.is_at(r);
+        } else {
+            self.compose(None);
+        }
+        Ok(())
+    }
+
+    /// Say where on the screen the window is, to those who have asked what is in it.
+    fn say_where(&mut self) -> Result<(), DisplayError> {
+        let Some(told) = self.told.clone().filter(|t| t.is_asked()) else {
+            return Ok(());
+        };
+        let (x, y) = self.corner()?;
+        told.is_at((i32::from(x), i32::from(y)));
+        Ok(())
+    }
+
+    /// Where the window is on the screen. Asked for each time, since it is moved by others.
+    fn corner(&mut self) -> Result<(i16, i16), DisplayError> {
+        let root = self.conn.setup.root;
+        let ask = proto::translate_coordinates(self.wid, root, 0, 0);
+        let both = self.conn.round_trip(ask)?.u32_at(12).unwrap_or(0);
+        Ok((both as i16, (both >> 16) as i16))
     }
 
     /// X errors the server reported for requests nobody waited on. Draining
@@ -423,13 +637,9 @@ impl X11Window {
     // -- events ----------------------------------------------------------------------
 
     fn key_up(&mut self, e: proto::InputEv) {
-        let base = self.keymap.lookup(e.detail);
-        let sym = self.keymap.keysym(e.detail, e.state);
-        let key = base
-            .zip(sym)
-            .and_then(|((l0, _), s)| keys::logical_key(l0, s));
-        if let Some(key) = key {
-            let key = KeyEvent::with(key, keys::modifiers(e.state));
+        self.held_key = None;
+        if let Some((key, stroke)) = self.keymap.key(e.detail, e.state) {
+            let key = KeyEvent::with(key, keys::modifiers(e.state)).by(stroke);
             self.out.push_back(DisplayEvent::Ui(Event::KeyUp(key)));
         }
     }
@@ -442,28 +652,14 @@ impl X11Window {
             let e = proto::input_event(raw);
             let repeats = ev.code == proto::EV_KEY_PRESS;
             if !(repeats && (e.detail, e.time) == (up.detail, up.time)) {
-                self.key_up(up);
+                self.key_or_ask(up, false);
             }
         }
         match ev.code {
             proto::EV_KEY_RELEASE => self.released = Some(proto::input_event(raw)),
             proto::EV_KEY_PRESS => {
                 let e = proto::input_event(raw);
-                if let (Some((l0, _)), Some(sym)) = (
-                    self.keymap.lookup(e.detail),
-                    self.keymap.keysym(e.detail, e.state),
-                ) {
-                    if let Some(key) = keys::logical_key(l0, sym) {
-                        self.out
-                            .push_back(DisplayEvent::Ui(Event::Key(KeyEvent::with(
-                                key,
-                                keys::modifiers(e.state),
-                            ))));
-                    }
-                    if let Some(t) = keys::text_of(sym, e.state) {
-                        self.out.push_back(DisplayEvent::Ui(Event::Text(t)));
-                    }
-                }
+                self.key_or_ask(e, true);
             }
             proto::EV_BUTTON_PRESS | proto::EV_BUTTON_RELEASE => {
                 let e = proto::input_event(raw);
@@ -513,6 +709,12 @@ impl X11Window {
                 let detail = r.u8_at(1).unwrap_or(0);
                 // Normal or WhileGrabbed, and not a pointer-only notification.
                 if matches!(mode, 0 | 3) && !matches!(detail, 4..=6) {
+                    (self.held_key, self.typing) = Default::default();
+                    self.is_focused = ev.code == proto::EV_FOCUS_IN;
+                    self.tell_method()?;
+                    if let Some(told) = &self.told {
+                        told.is_active(ev.code == proto::EV_FOCUS_IN);
+                    }
                     self.out.push_back(DisplayEvent::Ui(Event::WindowFocus(
                         ev.code == proto::EV_FOCUS_IN,
                     )));
@@ -528,6 +730,7 @@ impl X11Window {
                 self.out.push_back(DisplayEvent::Redraw(rect));
             }
             proto::EV_CONFIGURE => {
+                self.say_where()?;
                 let size = Size::new(
                     i32::from(r.u16_at(20).unwrap_or(0)),
                     i32::from(r.u16_at(22).unwrap_or(0)),
@@ -546,10 +749,25 @@ impl X11Window {
                 if ty == self.atoms.wm_protocols && w.first() == Some(&self.atoms.delete) {
                     self.out.push_back(DisplayEvent::Close);
                 }
+                if ty == self.atoms.used {
+                    self.hear_method();
+                }
+                if ty == self.atoms.used
+                    && let Some(told) = self.told.clone()
+                {
+                    if told.is_newly_asked() {
+                        self.out.push_back(DisplayEvent::Ui(Event::Listened));
+                        self.say_where()?;
+                    }
+                    for (id, how) in told.take_used() {
+                        self.out.push_back(DisplayEvent::Ui(Event::Used(id, how)));
+                    }
+                }
                 self.dragged(ty, w)?;
             }
             proto::EV_MAPPING_NOTIFY => {
-                if r.u8_at(4) == Some(1) {
+                // Of the keys, or of those that hold others.
+                if matches!(r.u8_at(4), Some(0 | 1)) {
                     self.keymap = fetch_keymap(&mut self.conn)?;
                 }
             }
@@ -735,13 +953,7 @@ impl X11Window {
         let names = self.atoms.dnd;
         let mut corner = (0, 0);
         if names.is_position(ty) {
-            // Where the window is on the screen is asked for each time, since it is moved by
-            // others.
-            let root = self.conn.setup.root;
-            let ask = proto::translate_coordinates(self.wid, root, 0, 0);
-            let r = self.conn.round_trip(ask)?;
-            let both = r.u32_at(12).unwrap_or(0);
-            corner = (both as i16, (both >> 16) as i16);
+            corner = self.corner()?;
         }
         let scale = self.scale;
         let local = |x: i32, y: i32| {
@@ -967,6 +1179,7 @@ fn intern_all(conn: &mut Conn) -> Result<Atoms, DisplayError> {
         full_screen: g(21),
         move_resize: g(22),
         icon: g(23),
+        used: g(24),
         dnd: drop::Names::of(ids.get(ATOM_NAMES.len()..).unwrap_or_default()),
     };
     if ids.len() != ATOM_NAMES.len() + drop::ATOM_NAMES.len()
@@ -1068,7 +1281,10 @@ fn fetch_keymap(conn: &mut Conn) -> Result<KeyMap, DisplayError> {
         .iter()
         .map(|c| u32::from_le_bytes(*c))
         .collect();
-    Ok(KeyMap::new(min, per, syms))
+    let held = conn.round_trip(proto::get_modifier_mapping())?;
+    let keys = held.data_from(32);
+    let keys = keys.get(..usize::from(held.detail) * 8).unwrap_or(&[]);
+    Ok(KeyMap::new(min, per, syms).held_by(keys))
 }
 
 fn enable_big_requests(conn: &mut Conn) {
@@ -1166,9 +1382,19 @@ impl PlatformWindow for X11Window {
     }
 
     /// No input method on X11 yet (XIM or a D-Bus client is its own ADR).
-    fn set_ime_allowed(&mut self, _allowed: bool) {}
+    fn set_ime_allowed(&mut self, allowed: bool) {
+        self.is_typed_in = allowed;
+        let r = self.tell_method();
+        self.note(r);
+    }
 
-    fn set_ime_cursor_area(&mut self, _area: Rect) {}
+    fn set_ime_cursor_area(&mut self, area: Rect) {
+        if self.caret != area {
+            self.caret = area;
+            let r = self.tell_method();
+            self.note(r);
+        }
+    }
 
     fn clipboard_write(&mut self, text: &str) {
         self.clip = Some(text.to_string());
@@ -1250,6 +1476,12 @@ impl PlatformWindow for X11Window {
         self.note(r.map(|_| ()));
     }
 
+    fn tell(&mut self, all: Told) {
+        if let Some(told) = &self.told {
+            told.tell(all);
+        }
+    }
+
     fn is_maximised(&self) -> bool {
         self.maximised
     }
@@ -1299,7 +1531,7 @@ impl Display for X11Window {
                 self.handle(ev)?;
             }
             if let Some(up) = self.released.take() {
-                self.key_up(up);
+                self.key_or_ask(up, false);
             }
             if let Some(e) = self.failed.take() {
                 return Err(e);
@@ -1307,11 +1539,22 @@ impl Display for X11Window {
             if !self.out.is_empty() {
                 return Ok(coalesce(self.out.drain(..).collect()));
             }
-            let wait = match timeout {
+            let late = self.asked.front().map(|a| a.since.elapsed());
+            if late.is_some_and(|late| late >= PATIENCE) {
+                // What was typed is typed, with or without it.
+                self.is_late = true;
+                self.go_on_with_keys(true);
+                continue;
+            }
+            let patience = late.map(|late| PATIENCE - late);
+            let wait = match timeout.into_iter().chain(patience).min() {
                 None => Wait::Block,
                 Some(d) => Wait::For(d),
             };
             if !self.conn.fill(wait)? {
+                if timeout.is_none() || patience.is_some_and(|p| timeout > Some(p)) {
+                    continue;
+                }
                 return Ok(Vec::new());
             }
         }
@@ -1320,6 +1563,12 @@ impl Display for X11Window {
 
 impl Drop for X11Window {
     fn drop(&mut self) {
+        if let Some(told) = &self.told {
+            told.end();
+        }
+        if let Some(method) = &self.method {
+            method.end();
+        }
         let _ = self.conn.send(proto::destroy_window(self.wid));
     }
 }

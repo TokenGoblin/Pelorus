@@ -60,7 +60,7 @@ the same.
 ## Consequences
 
 - Linux has none of it yet. Its way is AT-SPI over D-Bus, which needs a client for that and its own
-  decision (ADR 044).
+  decision (ADR 044). It has come with ADR 101.
 - There is no text pattern: a program reads by things, and not by letters, words and lines within
   them, and it is not told where the caret is. No grid pattern either: a table is rows and cells.
 - What is in a frame is in the document of the page, after everything else, and not at the frame.

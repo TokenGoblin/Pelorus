@@ -43,8 +43,10 @@ fn what_floats_is_beside_what_is_around_it() {
     wide("text<u>abc</u>", 70);
     wide("<i>abc</i><i class=c>de</i>", 30);
     wide("<i>abc</i><u>xy</u><i class=l>de</i>", 50);
-    // The lines of a block flow around it; one with an inside of its own is beside it.
-    wide("<i>abc</i><div>abcde</div>", 50);
+    // The lines of a block flow around it, so it takes more room, unless it says how wide it
+    // is; one with an inside of its own is beside it.
+    wide("<i>abc</i><div>abcde</div>", 80);
+    wide("<i>abc</i><div style='width: 50px'>abcde</div>", 50);
     wide("<i>abc</i><div class=o>abcde</div>", 80);
     wide("<i>abc</i><div class='o c'>abcde</div>", 50);
     wide("<div class=f><i>abc</i>x<i>de</i></div>", 60);

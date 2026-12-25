@@ -19,6 +19,7 @@ pub mod conn;
 pub mod discover;
 mod drop;
 pub mod keys;
+mod letters;
 pub mod proto;
 mod window;
 

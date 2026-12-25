@@ -40,6 +40,9 @@ px-a11y = { path = "../crates/px-a11y" }
 # Phase 20: the update manifest, signature file and Ed25519 verifier read
 # attacker-controlled bytes.
 px-update = { path = "../crates/px-update" }
+# ADR 101: what programs on the reader's bus send to the window on Linux.
+px-display = { path = "../crates/px-display", features = ["testing"] }
+px-ui = { path = "../crates/px-ui" }
 
 [[bin]]
 name = "frame_request"
@@ -282,6 +285,13 @@ bench = false
 [[bin]]
 name = "net_talk"
 path = "fuzz_targets/net_talk.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "bus_message"
+path = "fuzz_targets/bus_message.rs"
 test = false
 doc = false
 bench = false

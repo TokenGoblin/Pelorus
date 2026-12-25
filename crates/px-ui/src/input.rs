@@ -79,11 +79,26 @@ impl Modifiers {
     }
 }
 
+/// What there is to say of a press of a key besides which it is. The window asks for none of
+/// it; pages do.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Stroke {
+    /// The letter that it types with what is held with it, also when it is not typed because it
+    /// is a shortcut.
+    pub types: Option<char>,
+    /// Where on the keyboard, by the number that PC keyboards have for each key and Linux
+    /// goes on from (`KEY_…`). 0 when nobody knows.
+    pub place: u8,
+    /// It is held down and comes again.
+    pub repeats: bool,
+}
+
 /// A key and what was held with it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct KeyEvent {
     pub key: Key,
     pub mods: Modifiers,
+    pub stroke: Stroke,
 }
 
 impl KeyEvent {
@@ -91,11 +106,21 @@ impl KeyEvent {
         KeyEvent {
             key,
             mods: Modifiers::NONE,
+            stroke: Stroke::default(),
         }
     }
 
     pub fn with(key: Key, mods: Modifiers) -> KeyEvent {
-        KeyEvent { key, mods }
+        KeyEvent {
+            key,
+            mods,
+            stroke: Stroke::default(),
+        }
+    }
+
+    #[must_use]
+    pub fn by(self, stroke: Stroke) -> KeyEvent {
+        KeyEvent { stroke, ..self }
     }
 }
 
@@ -278,6 +303,8 @@ pub enum AppRequest {
     Reload,
     Stop,
     NewTab,
+    /// The tab that was closed last, again.
+    ReopenTab,
     CloseTab(TabId),
     ActivateTab(TabId),
     /// The strip already shows the new order; the browser should record it.

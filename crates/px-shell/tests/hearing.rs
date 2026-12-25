@@ -180,6 +180,17 @@ fn what_is_used_does_what_the_reader_would_have_it_do() {
     b.until(|b| b.find(Kind::Text, "Ann").is_some());
     b.until(|b| b.focus() == Some(name));
     assert_eq!(b.named(Kind::Field, "Name").value.as_deref(), Some("Ann"));
+    // Where they are in it, letter by letter.
+    assert_eq!(b.named(Kind::Field, "Name").caret, Some([3, 3]));
+    for shift in [false, true] {
+        let mods = Modifiers {
+            shift,
+            ..Modifiers::default()
+        };
+        let key = KeyEvent::with(Key::Left, mods);
+        b.s.handle(&mut b.ear, Event::Key(key));
+    }
+    b.until(|b| b.named(Kind::Field, "Name").caret == Some([2, 1]));
     b.has(name, Use::Fill(String::new()));
     b.until(|b| b.named(Kind::Field, "Name").value.as_deref() == Some(""));
 
@@ -217,6 +228,8 @@ fn the_chromes_own_is_left_for_what_is_in_the_page() {
     let address = address.unwrap();
     assert_eq!(address.id.whose, 0);
     assert_eq!(b.focus(), Some(address.id));
+    let long = address.value.unwrap().chars().count();
+    assert_eq!(address.caret, Some([0, long]));
     let name = b.named(Kind::Field, "Name").id;
     b.has(name, Use::Focus);
     b.until(|b| b.focus() == Some(name));

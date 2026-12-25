@@ -1,0 +1,37 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Pictures and boxes that keep their shape</title>
+<style>
+  body { margin: 12px; font: 14px/20px sans-serif }
+  section { display: flex; flex-wrap: wrap; gap: 12px; margin-bottom: 14px }
+  section > div { border: 1px solid #789; width: 150px }
+  .g { display: grid }
+  .c { display: flex; flex-direction: column; align-items: flex-start }
+  .r { display: flex; align-items: center }
+  svg { background: #bcd8f0 }
+  .tall { height: 60px }
+  i { display: block; aspect-ratio: 2; background: #e7a6b0 }
+</style>
+<p>Pictures in a grid</p>
+<section>
+  <div class="g"><img alt="" src="img/wide.png"></div>
+  <div class="g"><img alt="" height="30" src="img/wide.png"></div>
+  <div class="g tall" style="justify-items: center"><img alt="" src="img/wide.png"></div>
+  <div class="g" style="justify-items: stretch"><img alt="" src="img/wide.png"></div>
+</section>
+<p>Drawings with a shape and no size</p>
+<section>
+  <div class="c"><svg viewBox="0 0 90 30"><path d="M5 25 45 5 85 25z" fill="#245"/></svg></div>
+  <div class="r"><svg viewBox="0 0 90 30"><path d="M5 25 45 5 85 25z" fill="#245"/></svg></div>
+  <div class="r"><svg viewBox="0 0 90 30" height="24"><path d="M5 25 45 5 85 25z" fill="#245"/></svg> Name</div>
+  <div class="g"><svg viewBox="0 0 90 30"><path d="M5 25 45 5 85 25z" fill="#245"/></svg></div>
+  <div class="c"><svg viewBox="0 0 90 30" style="max-height: 20px"><path d="M5 25 45 5 85 25z" fill="#245"/></svg></div>
+</section>
+<p>Boxes with a height and a shape</p>
+<section>
+  <div><i style="height: 30px"></i></div>
+  <div class="r"><i style="height: 30px"></i> <i style="height: 20px; margin: 4px"></i> Two</div>
+  <div class="tall" style="display: flex"><i></i></div>
+  <div class="tall" style="position: relative"><i style="position: absolute; top: 5px; bottom: 5px; right: 5px"></i></div>
+  <div class="g"><i style="height: 20px"></i></div>
+</section>

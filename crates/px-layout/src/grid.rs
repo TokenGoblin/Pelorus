@@ -117,6 +117,8 @@ struct Measure {
 #[derive(Clone)]
 struct ItemData {
     style: ItemStyle,
+    /// A picture or a frame, which keeps to its own size where nobody says otherwise.
+    picture: Option<NodeId>,
     /// Whether it is a grid that has these columns, and these rows.
     asks: (bool, bool),
     /// What is in it, where it has these columns.
@@ -130,6 +132,15 @@ struct ItemData {
     inline: Option<ItemInline>,
     /// Left edge of the border box, relative to the content box.
     x: Au,
+}
+
+impl ItemData {
+    /// Whether the style gives it a shape (`aspect-ratio`).
+    fn shaped(&self) -> bool {
+        self.computed
+            .as_ref()
+            .is_some_and(|c| crate::shape::has_one(c))
+    }
 }
 
 #[derive(Clone)]
@@ -558,8 +569,15 @@ impl Container {
                 (Some(c), Content::Block(_)) if is_grid_container(c) => asks_lines(c),
                 _ => (false, false),
             };
+            let picture = match content {
+                Content::Block(n) | Content::Float(n) | Content::InlineBlock(n) => {
+                    Some(*n).filter(|n| crate::replaced::keeps_its_size(*n))
+                }
+                _ => None,
+            };
             items.push(ItemData {
                 style: st,
+                picture,
                 asks,
                 shares: Vec::new(),
                 computed,
@@ -1161,9 +1179,13 @@ impl Container {
             };
             let (ma, mb) = kid.natural.margin;
             let (auto_a, auto_b) = it.style.margin_auto_block;
-            let stretchable = matches!(it.style.align.value, Align::Normal | Align::Stretch)
-                && !auto_a
-                && !auto_b;
+            // One with a shape of its own is as tall as that makes it (section 6.2).
+            let fills = match it.style.align.value {
+                Align::Stretch => true,
+                Align::Normal => it.picture.is_none() && !it.shaped(),
+                _ => false,
+            };
+            let stretchable = fills && !auto_a && !auto_b;
             let whole = it.asks.1;
             let stretchable = stretchable || whole;
             let mut block = match &it.style.height {
@@ -1346,6 +1368,22 @@ fn measure_element(
     }
 }
 
+/// How wide the border box of a picture is that nobody stretches, or of a box that has a shape
+/// and a height (section 6.2): what it is anywhere else.
+fn own_width(it: &ItemData, edges: &Edges, area_width: Au) -> Option<Au> {
+    let style = it.computed.as_ref()?;
+    let auto = matches!(it.style.width, SizeKind::Auto | SizeKind::None);
+    let margins = it.style.margin_auto_inline.0 || it.style.margin_auto_inline.1;
+    if !auto || (it.style.justify.value == Align::Stretch && !margins) {
+        return None;
+    }
+    let width = match it.picture {
+        Some(node) => crate::replaced::own_width(node, style, area_width, edges)?,
+        None => crate::shape::own_width(style, None, edges)?,
+    };
+    Some(width + edges.border.inline_sum() + edges.padding.inline_sum())
+}
+
 /// The item's border-box x and inline-axis facts, given its area's start and width.
 fn inline_geometry(it: &ItemData, area_start: Au, area_width: Au) -> (Au, ItemInline) {
     let edges = it
@@ -1388,6 +1426,9 @@ fn inline_geometry(it: &ItemData, area_start: Au, area_width: Au) -> (Au, ItemIn
             }
         }
     };
+    if let Some(own) = own_width(it, &edges, area_width) {
+        width = own;
+    }
     let bound = |k: &SizeKind| match k {
         SizeKind::Len(l) if !whole => resolve(l, Some(area_width)).map(adj),
         _ => None,

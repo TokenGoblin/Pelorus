@@ -353,6 +353,8 @@ fn signing_in_with_the_pointer_and_the_keyboard() {
     let note = p.filling(|f| f.note().unwrap().text.clone());
     assert_eq!((note.as_str(), p.asked()), ("Fill this in.", 1));
     p.write("s3cret");
+    let last = p.w.ime.last();
+    assert_eq!(last, Some(&false), "no input method hears a password");
     assert!(p.filling(|f| f.note().is_none()));
     // The words of a label tick its box.
     p.click(45, 100);

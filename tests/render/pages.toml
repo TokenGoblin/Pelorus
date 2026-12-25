@@ -505,3 +505,11 @@ source = "tests/render/pages/mixed-apart.html"
 [[page]]
 id = "badges"
 source = "tests/render/pages/badges.html"
+
+[[page]]
+id = "shapes"
+source = "tests/render/pages/shapes.html"
+
+[[page]]
+id = "floats-around"
+source = "tests/render/pages/floats-around.html"

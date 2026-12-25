@@ -12,7 +12,7 @@ use px_dom::form::Kind;
 use px_dom::{Node, NodeId};
 use px_ipc::page::{
     Beneath, FromPage, Input, ItemText, Keep, Key, LockThere, LockWish, Mods, Other, Pointer, Raw,
-    Shelved, ShortText, Store, UrlText, Whom,
+    Shelved, ShortText, Store, Stroke, UrlText, Whom,
 };
 use px_layout::scroll::Positions;
 use px_script::{Ask, Fired, Member, Target, Writing};
@@ -84,8 +84,88 @@ fn with_mods(e: Fired, m: Mods) -> Fired {
         .with("metaKey", Member::Flag(m.meta))
 }
 
+/// What pages call the keys that type something, by where they are on the keyboard: those that
+/// are in a row each, from this number on.
+const PLACES: [(u8, &str); 8] = [
+    (
+        2,
+        "Digit1 Digit2 Digit3 Digit4 Digit5 Digit6 Digit7 Digit8 Digit9 Digit0 Minus Equal",
+    ),
+    (
+        16,
+        "KeyQ KeyW KeyE KeyR KeyT KeyY KeyU KeyI KeyO KeyP BracketLeft BracketRight Enter",
+    ),
+    (
+        30,
+        "KeyA KeyS KeyD KeyF KeyG KeyH KeyJ KeyK KeyL Semicolon Quote Backquote",
+    ),
+    (
+        43,
+        "Backslash KeyZ KeyX KeyC KeyV KeyB KeyN KeyM Comma Period Slash",
+    ),
+    (55, "NumpadMultiply"),
+    (
+        71,
+        "Numpad7 Numpad8 Numpad9 NumpadSubtract Numpad4 Numpad5 Numpad6 NumpadAdd Numpad1 \
+          Numpad2 Numpad3 Numpad0 NumpadDecimal",
+    ),
+    (86, "IntlBackslash"),
+    (96, "NumpadEnter ControlRight NumpadDivide"),
+];
+
+fn code_at(place: u8) -> Option<&'static str> {
+    let (first, row) = PLACES.iter().rev().find(|(first, _)| *first <= place)?;
+    row.split_whitespace().nth(usize::from(place - first))
+}
+
+/// The number that old pages know a key by which is there on an American keyboard.
+fn number_at(code: &str) -> u32 {
+    let letter = code
+        .strip_prefix("Key")
+        .or_else(|| code.strip_prefix("Digit"));
+    if let Some(c) = letter.and_then(|l| l.chars().next()) {
+        return u32::from(c);
+    }
+    match code {
+        "Semicolon" => 186,
+        "Equal" => 187,
+        "Comma" => 188,
+        "Minus" => 189,
+        "Period" => 190,
+        "Slash" => 191,
+        "Backquote" => 192,
+        "BracketLeft" => 219,
+        "Backslash" => 220,
+        "BracketRight" => 221,
+        "Quote" => 222,
+        "IntlBackslash" => 226,
+        _ => 0,
+    }
+}
+
 /// What a key is called: `key`, `code` and the number old pages go by.
-fn names_of(key: Key) -> (String, String, u32) {
+fn names_of(key: Key, mods: Mods, stroke: Stroke) -> (String, String, u32) {
+    let (name, code, number) = names_of_key(key);
+    let code = code_at(stroke.place).map_or(code, str::to_owned);
+    let Key::Char(c) = key else {
+        return (name, code, number);
+    };
+    let typed = stroke.types.unwrap_or_else(|| {
+        // Nobody says what it types: a letter is a large one with shift.
+        let mut large = c.to_uppercase();
+        let large = large.next().filter(|_| large.next().is_none());
+        large.filter(|_| mods.shift).unwrap_or(c)
+    });
+    let number = match code.strip_prefix("Numpad") {
+        Some(n) if c.is_ascii_digit() => n.parse().map_or(number, |n: u32| 96 + n),
+        // A letter that no old page knows has the number of the key that it is on.
+        _ if number == 0 => number_at(&code),
+        _ => number,
+    };
+    (typed.to_string(), code, number)
+}
+
+fn names_of_key(key: Key) -> (String, String, u32) {
     let named = |n: &str, code: u32| (n.to_owned(), n.to_owned(), code);
     match key {
         Key::Char(c) => {
@@ -1173,15 +1253,19 @@ impl View {
     }
 
     /// Tell the page of a key. Returns whether it leaves what that does to us.
-    pub(crate) fn tell_key(&mut self, kind: &str, key: Key, mods: Mods) -> bool {
+    pub(crate) fn tell_key(&mut self, kind: &str, key: Key, mods: Mods, stroke: Stroke) -> bool {
         self.acts.quiet = false;
         let Some(node) = self.keyed().filter(|_| self.scripts.is_some()) else {
             return true;
         };
-        let (name, code, number) = names_of(key);
+        let (name, code, number) = names_of(key, mods, stroke);
+        // Of two that do the same, which one.
+        let which = if code.starts_with("Numpad") { 3.0 } else { 0.0 };
         let event = |kind: &str, char_code: u32| {
             with_mods(Fired::of("KeyboardEvent", kind), mods)
                 .with("composed", Member::Flag(true))
+                .with("repeat", Member::Flag(stroke.repeats))
+                .with("location", Member::Number(which))
                 .with("key", Member::Text(name.clone()))
                 .with("code", Member::Text(code.clone()))
                 .with("charCode", Member::Number(f64::from(char_code)))
@@ -1194,7 +1278,9 @@ impl View {
         let mut left = self.with_scripts(|h| h.fire(Target::Node(node), &e)) != Some(false);
         if kind == "keydown" {
             let types = match key {
-                Key::Char(c) if !(mods.ctrl || mods.alt || mods.meta) => Some(u32::from(c)),
+                Key::Char(_) if !(mods.ctrl || mods.alt || mods.meta) => {
+                    name.chars().next().map(u32::from)
+                }
                 Key::Enter => Some(13),
                 _ => None,
             };

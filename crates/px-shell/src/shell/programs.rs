@@ -18,7 +18,7 @@ use px_broker::grants::{Grants, Place, Right, Word};
 use px_broker::guests::{Guests, News, program};
 use px_ipc::gpu::Bounded;
 use px_ipc::mcp::{Act, ActId, After, GuestId, Listed, MAX_TABS, No, Outcome, Piece, Spot, TabNo};
-use px_ipc::page::{GuestAsk, Input, Key, LongText, Mods, Pointer, ToPage};
+use px_ipc::page::{GuestAsk, Input, Key, LongText, Mods, Pointer, Stroke, ToPage};
 use px_ipc::script::BoundedStr;
 use px_ui::asking::Question;
 use px_ui::settings::SettingRow;
@@ -769,8 +769,8 @@ impl Shell {
                     After::Escape => Some(Key::Escape),
                 };
                 if let Some(key) = key {
-                    self.tell_input(doc, Input::Key(key, Mods::default()));
-                    self.tell_input(doc, Input::KeyUp(key, Mods::default()));
+                    self.tell_input(doc, Input::Key(key, Mods::default(), Stroke::default()));
+                    self.tell_input(doc, Input::KeyUp(key, Mods::default(), Stroke::default()));
                 }
                 return Stage::After;
             }

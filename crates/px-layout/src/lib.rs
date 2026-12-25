@@ -23,6 +23,7 @@ mod quick;
 mod relay;
 pub mod replaced;
 pub mod scroll;
+mod shape;
 pub mod sideways;
 pub mod table;
 pub mod text;

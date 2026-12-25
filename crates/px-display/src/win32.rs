@@ -35,7 +35,7 @@ use px_ui::chrome::PlatformConfig;
 use px_ui::geom::{Point, Rect, Scale, Size};
 use px_ui::input::{
     Brought, Button, CursorShape, Event, Key, KeyEvent, Modifiers, PointerEvent, PointerKind,
-    Preedit, ResizeEdge, WheelEvent, WindowAction,
+    Preedit, ResizeEdge, Stroke, WheelEvent, WindowAction,
 };
 use px_ui::platform::{PlatformError, PlatformWindow};
 
@@ -64,9 +64,10 @@ use windows_sys::Win32::UI::Input::Ime::{
     ImmReleaseContext, ImmSetCandidateWindow, ImmSetCompositionWindow,
 };
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-    GetKeyState, MapVirtualKeyW, ReleaseCapture, SetCapture, TME_LEAVE, TRACKMOUSEEVENT,
-    TrackMouseEvent, VK_BACK, VK_CONTROL, VK_DELETE, VK_DOWN, VK_END, VK_ESCAPE, VK_F1, VK_F12,
-    VK_HOME, VK_LEFT, VK_LWIN, VK_MENU, VK_NEXT, VK_PRIOR, VK_RETURN, VK_RIGHT, VK_RWIN, VK_SHIFT,
+    GetKeyState, GetKeyboardState, MapVirtualKeyW, ReleaseCapture, SetCapture, TME_LEAVE,
+    TRACKMOUSEEVENT, ToUnicode, TrackMouseEvent, VIRTUAL_KEY, VK_BACK, VK_CONTROL, VK_DELETE,
+    VK_DOWN, VK_END, VK_ESCAPE, VK_F1, VK_F12, VK_HOME, VK_LCONTROL, VK_LEFT, VK_LMENU, VK_LWIN,
+    VK_MENU, VK_NEXT, VK_PRIOR, VK_RCONTROL, VK_RETURN, VK_RIGHT, VK_RMENU, VK_RWIN, VK_SHIFT,
     VK_TAB, VK_UP,
 };
 use windows_sys::Win32::UI::Shell::{
@@ -100,6 +101,7 @@ mod uia;
 
 const CF_UNICODETEXT: u32 = 13;
 const MAX_CLIPBOARD_UNITS: usize = 1 << 20;
+const MAPVK_VK_TO_VSC: u32 = 0;
 const MAPVK_VK_TO_CHAR: u32 = 2;
 const INFINITE: u32 = u32::MAX;
 const WM_MOUSELEAVE: u32 = 0x02A3;
@@ -309,6 +311,73 @@ fn map_key(vk: u32) -> Option<Key> {
             Key::Char(c.to_lowercase().next().unwrap_or(c))
         }
     })
+}
+
+/// What a press of a key types, where it is on the keyboard, and whether it is only held down.
+fn stroke_of(vk: u32, lp: LPARAM) -> Stroke {
+    let mut scan = (lp >> 16 & 0xff) as u8;
+    if scan == 0 {
+        // A program that types for somebody need not say where.
+        // SAFETY: it takes two numbers and gives one.
+        scan = unsafe { MapVirtualKeyW(vk, MAPVK_VK_TO_VSC) } as u8;
+    }
+    let is_beside = lp >> 24 & 1 == 1;
+    // Those beside the letters have the numbers of others, and a mark. They are told apart here
+    // as Linux has them.
+    let place = match (is_beside, scan) {
+        (false, scan) => scan,
+        (true, 0x1c) => 96,
+        (true, 0x1d) => 97,
+        (true, 0x35) => 98,
+        (true, 0x38) => 100,
+        (true, 0x47..=0x49) => scan - 0x47 + 102,
+        (true, 0x4b) => 105,
+        (true, 0x4d) => 106,
+        (true, 0x4f..=0x53) => scan - 0x4f + 107,
+        (true, _) => 0,
+    };
+    Stroke {
+        types: typed_by(vk, u32::from(scan)),
+        place,
+        repeats: lp >> 30 & 1 == 1,
+    }
+}
+
+/// The letter that a key types with what is held with it, as if no shortcut was meant.
+fn typed_by(vk: u32, scan: u32) -> Option<char> {
+    let mut keys = [0u8; 256];
+    // SAFETY: the buffer has the 256 bytes that the call fills.
+    if unsafe { GetKeyboardState(keys.as_mut_ptr()) } == 0 {
+        return None;
+    }
+    let is_held = |vk: VIRTUAL_KEY| keys.get(usize::from(vk)).is_some_and(|k| k & 0x80 != 0);
+    if is_held(VK_CONTROL) != is_held(VK_MENU) {
+        // Both are AltGr, and one is a shortcut.
+        for vk in [
+            VK_CONTROL,
+            VK_LCONTROL,
+            VK_RCONTROL,
+            VK_MENU,
+            VK_LMENU,
+            VK_RMENU,
+        ] {
+            if let Some(k) = keys.get_mut(usize::from(vk)) {
+                *k = 0;
+            }
+        }
+    }
+    let mut out = [0u16; 8];
+    // Leave what the keyboard keeps of accents as it is.
+    const ONLY_ASKED: u32 = 1 << 2;
+    // SAFETY: the state is 256 bytes long and `out` as long as is said, both for the call only.
+    let n = unsafe {
+        let room = out.len() as i32;
+        ToUnicode(vk, scan, keys.as_ptr(), out.as_mut_ptr(), room, ONLY_ASKED)
+    };
+    let units = out.get(..usize::try_from(n).ok()?)?;
+    let mut all = char::decode_utf16(units.iter().copied());
+    let one = all.next()?.ok().filter(|c| !c.is_control());
+    one.filter(|_| all.next().is_none())
 }
 
 /// UTF-16 from the IME, via `ImmGetCompositionStringW`.
@@ -789,10 +858,8 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         }
         WM_KEYDOWN | WM_SYSKEYDOWN => {
             if let Some(key) = map_key(wp as u32) {
-                st.push(DisplayEvent::Ui(Event::Key(KeyEvent::with(
-                    key,
-                    modifiers(),
-                ))));
+                let key = KeyEvent::with(key, modifiers()).by(stroke_of(wp as u32, lp));
+                st.push(DisplayEvent::Ui(Event::Key(key)));
             }
             if msg == WM_SYSKEYDOWN {
                 // SAFETY: forwarding the system's own arguments (Alt+F4 etc.).
@@ -802,7 +869,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         }
         WM_KEYUP | WM_SYSKEYUP => {
             if let Some(key) = map_key(wp as u32) {
-                let key = KeyEvent::with(key, modifiers());
+                let key = KeyEvent::with(key, modifiers()).by(Stroke {
+                    repeats: false,
+                    ..stroke_of(wp as u32, lp)
+                });
                 st.push(DisplayEvent::Ui(Event::KeyUp(key)));
             }
             if msg == WM_SYSKEYUP {

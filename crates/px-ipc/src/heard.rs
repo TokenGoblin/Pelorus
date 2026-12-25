@@ -135,6 +135,9 @@ pub struct Thing {
     pub chosen: Option<bool>,
     /// For what says how much.
     pub amount: Option<Amount>,
+    /// For the field that is typed in: what is chosen of its value, from where it began to where
+    /// the caret is, in characters.
+    pub caret: Option<[u32; 2]>,
     /// What else is so.
     pub is: Marks,
 }

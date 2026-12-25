@@ -465,3 +465,127 @@ fn an_inline_svg_is_as_large_as_its_attributes_say_in_any_unit() {
     assert_eq!(l.size("b"), (100, 30));
     assert_eq!(l.size("c"), (10, 40));
 }
+
+/// Many boxes with one picture (40 by 20) in each, by the style of the box and the picture.
+fn each(cases: &[(&str, &str, (i32, i32))], ratio_only: bool) {
+    let mut body = String::new();
+    let ids: Vec<String> = (0..cases.len()).map(|i| format!("i{i}")).collect();
+    for ((around, own, _), id) in cases.iter().zip(&ids) {
+        body += &format!("<div style='{around}'><img id={id} style='{own}'></div>");
+    }
+    let images: Vec<(&str, u32, u32)> = ids.iter().map(|i| (i.as_str(), 40, 20)).collect();
+    let marks: Vec<&str> = if ratio_only {
+        ids.iter().map(String::as_str).collect()
+    } else {
+        Vec::new()
+    };
+    let l = lay_ratio(&body, "img { display: block }", &images, &marks);
+    for ((around, own, want), id) in cases.iter().zip(&ids) {
+        assert_eq!(l.size(id), *want, "`{own}` in `{around}`");
+    }
+}
+
+#[test]
+fn a_picture_in_a_grid_keeps_its_size_and_its_shape() {
+    let grid = "display: grid; width: 200px";
+    let stretched = "display: grid; width: 200px; justify-items: stretch";
+    each(
+        &[
+            (grid, "", (40, 20)),
+            (grid, "height: 40px", (80, 40)),
+            (grid, "width: 60px", (60, 30)),
+            (grid, "max-width: 30px", (30, 15)),
+            ("display: grid; width: 200px; height: 90px", "", (40, 20)),
+            (stretched, "", (200, 100)),
+            (stretched, "height: 10px", (200, 10)),
+        ],
+        false,
+    );
+}
+
+#[test]
+fn a_picture_without_a_size_takes_the_room_there_is_in_a_flex_box_or_a_grid() {
+    let column = "display: flex; flex-direction: column; align-items: flex-start; width: 80px";
+    let row = "display: flex; align-items: flex-start; width: 80px";
+    each(
+        &[
+            (column, "", (80, 40)),
+            (column, "height: 10px", (20, 10)),
+            (column, "max-height: 10px", (20, 10)),
+            (column, "margin: 0 10px", (60, 30)),
+            (row, "", (80, 40)),
+            (row, "height: 10px", (20, 10)),
+            ("display: grid; width: 80px", "", (80, 40)),
+            // One as wide as what is in it gets nothing from it.
+            ("display: inline-block", "", (0, 0)),
+            ("display: inline-block", "height: 10px", (20, 10)),
+        ],
+        true,
+    );
+}
+
+#[test]
+fn a_flex_box_that_changes_the_width_of_a_picture_leaves_it_its_shape() {
+    each(
+        &[
+            (
+                "display: flex; flex-direction: column; width: 80px",
+                "",
+                (80, 40),
+            ),
+            (
+                "display: flex; align-items: flex-start; width: 20px",
+                "min-width: 0",
+                (20, 10),
+            ),
+        ],
+        false,
+    );
+}
+
+#[test]
+fn a_height_and_a_shape_make_a_width() {
+    let cases = [
+        ("", "height: 20px", (40, 20)),
+        ("", "max-height: 20px", (40, 20)),
+        ("", "min-height: 20px; max-width: 30px", (30, 20)),
+        ("", "height: 20px; padding: 4px", (48, 28)),
+        (
+            "",
+            "height: 20px; padding: 4px; box-sizing: border-box",
+            (40, 20),
+        ),
+        ("height: 60px", "height: 50%", (60, 30)),
+        ("display: flow-root", "height: 20px; float: left", (40, 20)),
+        ("display: inline-block", "height: 20px", (40, 20)),
+        ("display: flex", "height: 20px", (40, 20)),
+        ("display: flex; height: 36px", "", (72, 36)),
+        (
+            "display: flex; align-items: flex-start",
+            "width: 30px",
+            (30, 15),
+        ),
+        (
+            "display: flex; flex-direction: column; width: 80px",
+            "",
+            (80, 40),
+        ),
+        ("display: grid; width: 80px", "", (80, 40)),
+        ("display: grid; width: 80px", "height: 10px", (20, 10)),
+        (
+            "position: relative; height: 50px",
+            "position: absolute; top: 2px; bottom: 2px",
+            (92, 46),
+        ),
+    ];
+    let mut body = String::new();
+    for (i, (around, own, _)) in cases.iter().enumerate() {
+        body += &format!(
+            "<div style='{around}'><div id=b{i} style='aspect-ratio: 2; {own}'></div></div>"
+        );
+    }
+    let l = lay(&body, "", &[]);
+    for (i, (around, own, want)) in cases.iter().enumerate() {
+        assert_eq!(l.size(&format!("b{i}")), *want, "`{own}` in `{around}`");
+    }
+}

@@ -17,7 +17,7 @@ use px_ui::PlatformConfig;
 use px_ui::geom::{Rect, Size};
 use px_ui::input::{
     AppRequest, Button, CursorShape, Event, Key, KeyEvent, Modifiers, PointerEvent, PointerKind,
-    WheelEvent,
+    Stroke, WheelEvent,
 };
 use px_ui::platform::{PlatformError, PlatformWindow};
 use px_ui::saying::Wanted;
@@ -1378,6 +1378,51 @@ fn a_sites_policy_holds_for_its_modules() {
         "/",
     );
     assert_eq!(w.title(), "a yes there");
+}
+
+/// What a page hears of a key is what it types, where it is, whether it is only held down, and
+/// the number that old pages know it by.
+#[test]
+fn a_key_is_called_by_what_it_types_and_where_it_is() {
+    const PAGE: &str = "<title></title><script>onkeydown = e => document.title = [e.key, e.code, e.keyCode, e.repeat, e.location].join(' ');\
+             onkeypress = e => document.title += ' ' + e.charCode</script>";
+    let mut w = open(&[("/", "", PAGE)], "/");
+    w.click(400, 300);
+    let mut says = |key: Key, shift: bool, types: Option<char>, place: u8| {
+        let mods = Modifiers {
+            shift,
+            ..Modifiers::default()
+        };
+        let stroke = Stroke {
+            types,
+            place,
+            repeats: place == 30,
+        };
+        w.s.handle(&mut Mock, Event::Key(KeyEvent::with(key, mods).by(stroke)));
+        w.settle();
+        w.title()
+    };
+    let c = Key::Char;
+    assert_eq!(says(c('/'), true, Some('?'), 53), "? Slash 191 false 0 63");
+    assert_eq!(says(c('2'), true, Some('@'), 3), "@ Digit2 50 false 0 64");
+    assert_eq!(says(c('a'), true, Some('A'), 30), "A KeyA 65 true 0 65");
+    // Of other keyboards: a German z and ß, and a Russian letter.
+    assert_eq!(says(c('z'), false, Some('z'), 21), "z KeyY 90 false 0 122");
+    assert_eq!(
+        says(c('ß'), false, Some('ß'), 12),
+        "ß Minus 189 false 0 223"
+    );
+    assert_eq!(says(c('й'), false, Some('й'), 16), "й KeyQ 81 false 0 1081");
+    assert_eq!(
+        says(c('7'), false, Some('7'), 71),
+        "7 Numpad7 103 false 3 55"
+    );
+    assert_eq!(
+        says(Key::Enter, false, None, 96),
+        "Enter NumpadEnter 13 false 3 13"
+    );
+    // One of whom nobody says more.
+    assert_eq!(says(c('a'), true, None, 0), "A KeyA 65 false 0 65");
 }
 
 #[test]

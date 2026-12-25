@@ -63,7 +63,7 @@ owns the window and the user's files is the one thing not to do on the way.
 |---|---|---|
 | 16 | Signed updates and releases, Windows code signing (Phase 20; nothing ships before it) | M |
 | 17 | The MCP subsystem, off by default (Phase 21) (done, ADR 078; what is left is in `docs/backlog.md`) | M |
-| 18 | Screen readers on Linux, input methods on Linux. Windows has the first (ADR 100). Screens that draw larger are done, without telling pages of it (ADR 071): photos are those for ordinary screens | L |
+| 18 | Input methods on Linux (ADR 102). Screen readers can read and use the window on Windows and Linux (ADR 100, 101). Screens that draw larger are done, without telling pages of it (ADR 071): photos are those for ordinary screens (done; what is left is in `docs/backlog.md`) | L |
 | 19 | Dark mode, animation, transforms, the long tail of CSS | L |
 | 20 | The forty sites, fixed one at a time; then the thirty days | XL |
 

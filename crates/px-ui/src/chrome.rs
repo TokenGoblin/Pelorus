@@ -958,6 +958,7 @@ impl Chrome {
                 e
             }
             Command::NewTab => vec![Effect::App(AppRequest::NewTab)],
+            Command::ReopenTab => vec![Effect::App(AppRequest::ReopenTab)],
             Command::CloseTab => self.tabs.close_active(),
             Command::NextTab => self.tabs.select_relative(1),
             Command::PrevTab => self.tabs.select_relative(-1),

@@ -2269,14 +2269,41 @@ ones that sites miss most first:
   have a copy of (ADR 070), and what would mend it is `unsafe` there. Few pages make a text
   that long in this way.
 
-## What a screen reader is not told yet (ADR 100)
+## What a screen reader is not told yet (ADR 100, ADR 101)
 
-- On Linux nothing: that is AT-SPI over D-Bus, and its own decision.
 - On Windows there is no text pattern, so nothing is read by the letter, the word or the line,
-  and the caret in a field is not told of. Tables have no grid pattern, lists no selection
-  pattern, and what is in a frame comes after the page and not at the frame.
+  and the caret in a field is not told of, though the window knows it now. Lists have no
+  selection pattern.
+- Tables are rows and cells, with no grid, on both. What is in a frame comes after the page and
+  not at the frame.
+- On Linux it is not told where each letter of a text is, no program can move the caret, and
+  `Cache` answers that there is nothing, so that everything is asked for by itself.
+- Orca has not been tried. The library that it goes by reads and uses a page.
 - The options of a `<select>` are told of and can be taken, and have no place, also while the menu
   is open.
 - A slider that a page made itself (`role=slider`) can be read and not set.
 - Narrator, NVDA and voice access themselves were not tried. A test uses the window by UI
   Automation as they do.
+
+## What the keyboard does not do yet
+
+- **Found in:** daily driver, step 18, with a German and a Russian keyboard in the window on Linux.
+- IBus and Fcitx have not been tried, only one that a test makes. An input method is not told what
+  is around the caret, and a page hears nothing of a key that one has taken (`Process` elsewhere).
+- On Linux the Compose key does nothing without an input method, and of three layouts or more only the first two are known:
+  the table that a server gives to programs without XKB has no more.
+- A page hears nothing of Shift, Control, Alt or the Windows key by themselves, nor of an accent
+  that waits for its letter (`key` is `Dead` elsewhere), nor of Insert, Pause and the menu key.
+  `getModifierState` knows only the four that are said with each key.
+- `key` is what a key types, and `code` where it is, on both systems. For what a program types by
+  the MCP switch there is only the first.
+
+## What floats do not do yet
+
+- `shape-outside`: lines keep away from the box of a float, and not from the shape in it.
+- Boxes that contain their own floats, one in another and each beside a float whose width is a
+  percentage, are laid out again for each of the others, because how much room is left cannot be
+  foreseen. After `beside::entries` boxes nothing is laid out again for that, so below a dozen or
+  so of such levels a box may keep the width it would have without the float.
+- A box that contains its floats and is wider than the room beside one, by a stated width, goes
+  below it as it should. One with `min-width` alone does so only by what it comes to.

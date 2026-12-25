@@ -5,7 +5,7 @@ use px_ipc::page::{
     Edit, Input, Key as WireKey, LongText, Mods, Other, Pointer, ShortText, ToPage,
 };
 use px_ui::geom::Point;
-use px_ui::input::{Button, Event, Key, KeyEvent, Modifiers, PointerKind, ZoomStep};
+use px_ui::input::{Button, Event, Key, KeyEvent, Modifiers, PointerKind, Stroke, ZoomStep};
 use px_ui::platform::{PlatformWindow, pump};
 
 use super::Shell;
@@ -17,6 +17,14 @@ fn mods_of(m: Modifiers) -> Mods {
         alt: m.alt,
         ctrl: m.ctrl,
         meta: m.meta,
+    }
+}
+
+fn stroke_of(s: Stroke) -> px_ipc::page::Stroke {
+    px_ipc::page::Stroke {
+        types: s.types,
+        place: s.place,
+        repeats: s.repeats,
     }
 }
 
@@ -166,10 +174,16 @@ impl Shell {
             Event::Key(k) => {
                 let k = *k;
                 self.allow_key(doc, k);
-                self.tell_input(doc, Input::Key(key_of(k.key), mods_of(k.mods)));
+                self.tell_input(
+                    doc,
+                    Input::Key(key_of(k.key), mods_of(k.mods), stroke_of(k.stroke)),
+                );
             }
             Event::KeyUp(k) => {
-                self.tell_input(doc, Input::KeyUp(key_of(k.key), mods_of(k.mods)));
+                self.tell_input(
+                    doc,
+                    Input::KeyUp(key_of(k.key), mods_of(k.mods), stroke_of(k.stroke)),
+                );
             }
             Event::Text(t) => {
                 // A space presses a button.

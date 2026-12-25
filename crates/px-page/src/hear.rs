@@ -14,7 +14,7 @@ use px_dom::NodeId;
 use px_dom::form::{Forms, Kind as Control, TextKind};
 use px_ipc::gpu::Bounded;
 use px_ipc::heard::{Amount, Kind, MAX_GONE, MAX_THINGS, Marks, Thing, Tri, Use};
-use px_ipc::page::{FromPage, Input, Key, LongText, Mods, ShortText, WordText};
+use px_ipc::page::{FromPage, Input, Key, LongText, Mods, ShortText, Stroke, WordText};
 use px_ui::input::Modifiers;
 
 use crate::page::Laid;
@@ -138,6 +138,8 @@ struct Reader<'a> {
     forms: Option<&'a Forms>,
     /// The menu that is open.
     opened: Option<NodeId>,
+    /// The field that is typed in, and what is chosen in it.
+    typed: Option<(NodeId, [u32; 2])>,
     place: &'a dyn Fn(NodeId, bool) -> Option<[i32; 4]>,
 }
 
@@ -233,6 +235,7 @@ impl Reader<'_> {
             },
             chosen,
             amount,
+            caret: self.typed.filter(|(n, _)| *n == dom).map(|(_, at)| at),
             is: Marks(is),
         })
     }
@@ -255,6 +258,7 @@ impl Reader<'_> {
             open: None,
             chosen: Some(c.selected),
             amount: None,
+            caret: None,
             is: Marks(Marks::PRESSED | if c.disabled { Marks::OFF } else { 0 }),
         };
         (0u32..).zip(nodes.zip(choices)).map(of).collect()
@@ -403,6 +407,7 @@ impl View {
         let forms = self.live.controls().map(|f| f.forms().clone());
         let opened = self.live.controls().and_then(|f| f.opened());
         let focused = self.live.controls().and_then(|f| f.focus()).map(|f| f.node);
+        let typed = self.live.controls().and_then(|f| f.typed_at());
         let (zoom, view) = (self.live.zoom(), self.view());
         let live = &self.live;
         let laid = live.laid.as_ref()?;
@@ -444,6 +449,7 @@ impl View {
             style,
             forms: forms.as_ref(),
             opened,
+            typed,
             place: &place,
         };
         let focus = focused.map_or(0, |n| key_of(reader.active_in(n)));
@@ -493,9 +499,9 @@ impl View {
                         meta: mods.meta,
                         ..Mods::default()
                     };
-                    self.input(Input::Key(Key::Char('a'), mods));
+                    self.input(Input::Key(Key::Char('a'), mods, Stroke::default()));
                     if words.as_str().is_empty() {
-                        self.input(Input::Key(Key::Delete, Mods::default()));
+                        self.input(Input::Key(Key::Delete, Mods::default(), Stroke::default()));
                     } else {
                         let words = LongText::truncated(words.as_str().to_owned());
                         self.input(Input::Text(words));

@@ -442,6 +442,18 @@ pub struct Mods {
     pub meta: bool,
 }
 
+/// What there is to say of a press of a key besides which it is.
+#[derive(Serialize, Deserialize, Copy, Clone, Debug, Default, PartialEq, Eq)]
+pub struct Stroke {
+    /// The letter that it types with what is held with it.
+    pub types: Option<char>,
+    /// Where on the keyboard, by the number that PC keyboards have for each key and Linux
+    /// goes on from. 0 when nobody knows.
+    pub place: u8,
+    /// It is held down and comes again.
+    pub repeats: bool,
+}
+
 /// A key.
 #[derive(Serialize, Deserialize, Copy, Clone, Debug, PartialEq, Eq)]
 #[allow(missing_docs)]
@@ -527,9 +539,9 @@ pub struct FileFacts {
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 pub enum Input {
     /// A key was pressed.
-    Key(Key, Mods),
+    Key(Key, Mods, Stroke),
     /// It was let go.
-    KeyUp(Key, Mods),
+    KeyUp(Key, Mods, Stroke),
     /// Text was typed.
     Text(LongText),
     /// An input method is composing, or has stopped.

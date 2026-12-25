@@ -123,6 +123,9 @@ pub struct Thing {
     /// Whether it is the one that is chosen, for one of several.
     pub chosen: Option<bool>,
     pub amount: Option<Amount>,
+    /// What is chosen in the field that is typed in, from where it began to where the caret is,
+    /// in characters.
+    pub caret: Option<[usize; 2]>,
     pub is: Marks,
 }
 
@@ -267,6 +270,16 @@ impl Teller<'_> {
         t.is = Marks::STOP;
     }
 
+    /// The field that has just been put is typed in, and this is where.
+    fn typed(&mut self, text: &str, caret: usize, chosen: Option<(usize, usize)>) {
+        let (from, to) = chosen.unwrap_or((caret, caret));
+        let from = if from == caret { to } else { from };
+        let count = |at: usize| text.get(..at).map_or(0, |t| t.chars().count());
+        if let Some(t) = self.out.all.last_mut() {
+            t.caret = Some([count(from), count(caret)]);
+        }
+    }
+
     fn focus_when(&mut self, is: bool, id: Id) {
         if is {
             self.out.focus = Some(id);
@@ -311,6 +324,9 @@ impl Teller<'_> {
         one(self, 4, ToolButton::Reload, Stop::Reload, l.reload);
         let address = c.address();
         self.field(bar, FIELD, ui::ADDRESS, &shown(address), l.field);
+        if address.is_editing() {
+            self.typed(address.text(), address.cursor(), address.selection());
+        }
         self.focus_when(address.is_editing(), FIELD);
         if c.programs().is_some() {
             one(self, 5, ToolButton::Programs, Stop::Programs, l.programs);
@@ -378,7 +394,11 @@ impl Teller<'_> {
         let panel = own(FIND, 0);
         self.put(WINDOW, panel, Kind::Dialog, ui::FIND, l.panel);
         let field = own(FIND, 1);
-        self.field(panel, field, ui::FIND, f.edit().text(), l.field);
+        let edit = f.edit();
+        self.field(panel, field, ui::FIND, edit.text(), l.field);
+        if f.is_focused() {
+            self.typed(edit.text(), edit.cursor(), edit.selection());
+        }
         self.focus_when(f.is_focused(), field);
         if let Some(found) = f.found() {
             let words = if found.of == 0 {
@@ -548,6 +568,7 @@ impl Teller<'_> {
         if let (Wanted::Text(_), Some(edit)) = (&said.wanted, s.edit()) {
             let id = own(SAYING, 3);
             self.field(panel, id, head, edit.text(), l.field);
+            self.typed(edit.text(), edit.cursor(), edit.selection());
             self.focus_when(s.focus() == Some(SayingPart::Field), id);
         }
         let (no, yes) = match said.wanted {
