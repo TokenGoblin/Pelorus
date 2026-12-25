@@ -31,6 +31,8 @@ pub enum Setting {
     KeepHistory,
     /// The tabs are there again when the window is opened the next time.
     KeepTabs,
+    /// Words that are no address go to who was picked last.
+    SameSearch,
     /// Pages do without what is there to follow the reader.
     BlockTrackers,
     /// Programs on this computer may use the browser.

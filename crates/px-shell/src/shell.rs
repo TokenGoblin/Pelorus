@@ -74,9 +74,10 @@ use self::pages::{Doc, DocId, Errand};
 use crate::arrive::Arrived;
 use crate::fonts::ChromeFont;
 use crate::loads::{How, Loads, Step};
-use crate::nav::{self, Location, Target};
+use crate::nav::{self, Location, NoAddress, Target};
 use crate::places::Library;
 use crate::saving::Saves;
+use crate::search;
 use crate::web::Net;
 
 /// How often the loop looks for finished loads while there are any to wait for.
@@ -1108,9 +1109,10 @@ impl Shell {
                         .unwrap_or(0);
                 }
             }
-            AppRequest::Navigate(text) => match Target::from_address(&text) {
+            AppRequest::Navigate(text) => match Target::read(&text) {
                 Ok(at) => self.navigate(self.active, Trip::typed(at)),
-                Err(why) => {
+                Err(NoAddress::Words) => self.search(text.trim()),
+                Err(NoAddress::Why(why)) => {
                     // Show the reason in this tab, outside its history.
                     let page = Arrived::failed(&nav::error_page(&why));
                     self.load(self.active, Goal::Aside, None, Some(page));
@@ -1204,6 +1206,7 @@ impl Shell {
                     Setting::RememberSites => self.net.set_remember_sites(on),
                     Setting::BlockTrackers => self.net.set_block_trackers(on),
                     Setting::LetPrograms => self.let_programs(on),
+                    Setting::SameSearch => self.net.set_same_search(on),
                     Setting::KeepTabs => {
                         let done = self.net.set_keep_tabs(on);
                         let keeps = self.net.settings().is_ok_and(|s| s.keep_tabs);
@@ -1222,6 +1225,15 @@ impl Shell {
                 self.show_settings(done.err().map(|why| (setting, why)));
             }
         }
+    }
+
+    /// Somebody is to be asked about words that are no address: who the reader always asks, or
+    /// who they pick now.
+    fn search(&mut self, words: &str) {
+        let who = self.net.searches_with();
+        let url = who.and_then(|w| search::address(w, words));
+        let at = url.map_or_else(|| Location::words(words).into(), |u| Target::web(&u));
+        self.navigate(self.active, Trip::typed(at));
     }
 
     /// Have the settings panel say how things are, and what came of the last press.
@@ -1256,6 +1268,12 @@ impl Shell {
                 px_brand::ui::KEEP_TABS,
                 px_brand::ui::KEEP_TABS_ABOUT,
                 now.is_ok_and(|s| s.keep_tabs),
+            ),
+            row(
+                Setting::SameSearch,
+                px_brand::ui::SAME_SEARCH,
+                px_brand::ui::SAME_SEARCH_ABOUT,
+                now.is_ok_and(|s| s.same_search),
             ),
             row(
                 Setting::BlockTrackers,

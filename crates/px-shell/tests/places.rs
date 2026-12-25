@@ -507,3 +507,74 @@ fn a_new_tab_waits_for_an_address() {
     );
     assert_eq!(asked.get(), 1);
 }
+
+/// Words are sent to nobody until the reader says who is to be asked, and to that one without
+/// a question if they want it so (ADR 113).
+#[test]
+fn words_go_to_who_the_reader_picks() {
+    let asked = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let log = std::sync::Arc::clone(&asked);
+    let addr = listen(move |p| log.lock().unwrap().push(p.to_owned()));
+    let dir = temp_dir("search");
+    let mut w = window(addr, Some(&dir));
+    let search = |w: &mut Window, words: &str| {
+        w.key(Key::Char('l'), true);
+        w.write(words);
+        w.key(Key::Enter, false);
+        w.settle();
+    };
+    // The second of them.
+    let pick = |w: &mut Window| {
+        let v = w.s.view();
+        for kind in [
+            PointerKind::Down(Button::Primary),
+            PointerKind::Up(Button::Primary),
+        ] {
+            let at = PointerEvent::new(v.x + v.w / 2 - 240, v.y + 324, kind);
+            w.s.handle(&mut w.w, Event::Pointer(at));
+        }
+        w.settle();
+    };
+    let set = |w: &mut Window, on| {
+        w.s.apply(AppRequest::Set {
+            setting: Setting::SameSearch,
+            on,
+        });
+        w.key(Key::Escape, false);
+    };
+    asked.lock().unwrap().clear();
+    search(&mut w, "disc brakes");
+    assert_eq!(w.s.tab_titles(), ["Search the web"]);
+    assert_eq!(w.s.address_text(), "disc brakes");
+    w.s.apply(AppRequest::Back);
+    w.settle();
+    assert_eq!(w.s.address_text(), "site.test/one");
+    w.s.apply(AppRequest::Forward);
+    w.settle();
+    assert!(asked.lock().unwrap().is_empty());
+    pick(&mut w);
+    let brave = "search.brave.com/search?q=";
+    assert_eq!(w.s.address_text(), format!("{brave}disc+brakes"));
+    // Asked again, as nothing else was said.
+    search(&mut w, "saddles");
+    assert_eq!(w.s.tab_titles(), ["Search the web"]);
+
+    set(&mut w, true);
+    search(&mut w, "saddles");
+    assert_eq!(w.s.tab_titles(), ["Search the web"]);
+    pick(&mut w);
+    search(&mut w, "bells");
+    assert_eq!(w.s.address_text(), format!("{brave}bells"));
+    w.s.close();
+    drop(w);
+    let mut w = window(addr, Some(&dir));
+    search(&mut w, "locks");
+    assert_eq!(w.s.address_text(), format!("{brave}locks"));
+    set(&mut w, false);
+    search(&mut w, "pumps");
+    assert_eq!(w.s.tab_titles(), ["Search the web"]);
+    w.s.close();
+    let text = std::fs::read_to_string(dir.join(px_brand::CONFIG_DIR).join("settings"));
+    assert!(!text.unwrap_or_default().contains("brave"));
+    let _ = std::fs::remove_dir_all(&dir);
+}

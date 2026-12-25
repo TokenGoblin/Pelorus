@@ -22,6 +22,9 @@ pub const BUILTIN: &[(&str, &str)] = &[
     ("blank", "<!doctype html>"),
 ];
 
+/// What the name of the page begins with that asks who is to search. The words follow.
+const SEARCH: &str = "search?";
+
 /// The page of a tab in which nothing is open.
 const NEW_TAB: &str = "newtab";
 
@@ -51,6 +54,15 @@ impl From<Location> for Target {
             fragment: None,
         }
     }
+}
+
+/// Why something that was typed is no address.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum NoAddress {
+    /// It is words, which somebody may know something about.
+    Words,
+    /// It was meant as one.
+    Why(String),
 }
 
 /// Split `#fragment` off a reference.
@@ -104,9 +116,20 @@ impl Target {
     /// (`example.com/x`, `localhost:8080`). A relative file name is never
     /// guessed at, so no file in the current directory can stand in for a site.
     pub fn from_address(text: &str) -> Result<Target, String> {
+        Target::read(text).map_err(|e| match e {
+            NoAddress::Words => format!(
+                "\u{201c}{}\u{201d} is not an address. One looks like example.com.",
+                text.trim()
+            ),
+            NoAddress::Why(why) => why,
+        })
+    }
+
+    /// As [`Target::from_address`], and whether it is words when it is none.
+    pub fn read(text: &str) -> Result<Target, NoAddress> {
         let t = text.trim();
         if t.is_empty() {
-            return Err("empty address".into());
+            return Err(NoAddress::Why("empty address".into()));
         }
         if let Some(rest) = strip_scheme(t, "about:") {
             let (name, fragment) = split_fragment(rest);
@@ -117,7 +140,7 @@ impl Target {
         }
         if let Some(rest) = strip_scheme(t, "file:") {
             return file_target(rest)
-                .ok_or_else(|| "that file address could not be understood".to_string());
+                .ok_or_else(|| NoAddress::Why("that file address could not be understood".into()));
         }
         if is_path(t) {
             return Ok(Location::File(PathBuf::from(t)).into());
@@ -125,7 +148,7 @@ impl Target {
         let web = |address: &str| {
             px_net::browse::address_from_text(address)
                 .map(|u| Target::web(&u))
-                .ok_or_else(|| "that web address could not be understood".to_string())
+                .ok_or_else(|| NoAddress::Why("that web address could not be understood".into()))
         };
         if strip_scheme(t, "http://").is_some() || strip_scheme(t, "https://").is_some() {
             return web(t);
@@ -135,14 +158,11 @@ impl Target {
             // certificate.
             Some(host) if is_loopback(host) => web(&format!("http://{t}")),
             Some(_) => web(&format!("https://{t}")),
-            None if has_scheme(t) => Err(format!(
+            None if has_scheme(t) => Err(NoAddress::Why(format!(
                 "{} pages are not available: this build opens web (http, https) and local pages only",
                 t.split(':').next().unwrap_or("network")
-            )),
-            None => Err(format!(
-                "\u{201c}{t}\u{201d} is not an address. Searching from the address bar is not \
-                 available yet, so type an address such as example.com."
-            )),
+            ))),
+            None => Err(NoAddress::Words),
         }
     }
 
@@ -173,6 +193,11 @@ impl Target {
                 loc: t.loc,
                 fragment,
             });
+        }
+        // Of ours one says who can be asked to search, and another where a site may be.
+        let is_web = strip_scheme(h, "http://").or_else(|| strip_scheme(h, "https://"));
+        if matches!(self.loc, Location::About(_)) && is_web.is_some() {
+            return px_net::browse::resolve(href, href).map(|u| Target::web(&u));
         }
         // A backslash is a slash in a `file:` URL; two of them name a server.
         let h = h.replace('\\', "/");
@@ -273,7 +298,9 @@ fn typed_host(t: &str) -> Option<&str> {
         // `3.14` is a number and not the address 3.0.0.14 it would parse as.
         host.parse::<std::net::Ipv4Addr>().is_ok()
     } else {
-        !last.is_empty() && (host.contains('.') || port.is_some() || is_loopback(host))
+        // `nas/` is a computer at home, and `and/or` is words.
+        let ends = t.strip_suffix('/') == Some(authority);
+        !last.is_empty() && (host.contains('.') || port.is_some() || ends || is_loopback(host))
     };
     named.then_some(host)
 }
@@ -295,6 +322,12 @@ impl Location {
         Location::About(NEW_TAB.into())
     }
 
+    /// Where words are that are no address, until the reader says who to ask about them.
+    #[must_use]
+    pub fn words(words: &str) -> Location {
+        Location::About(format!("{SEARCH}{words}"))
+    }
+
     /// A page with nothing in it, for a window that a script fills later.
     pub(crate) fn blank() -> Location {
         Location::About("blank".into())
@@ -305,6 +338,9 @@ impl Location {
         match self {
             // There is an address to be entered, and none to be read.
             Location::About(n) if n == NEW_TAB => UrlDisplay::default(),
+            Location::About(n) if n.starts_with(SEARCH) => {
+                UrlDisplay::from_parts("", "", "", n.strip_prefix(SEARCH).unwrap_or(n))
+            }
             Location::About(n) => UrlDisplay::from_parts("about:", "", n, &mark),
             Location::Web(u) => {
                 // The whole host is emphasised and nothing is muted as a
@@ -368,6 +404,10 @@ impl Location {
     pub fn open(&self) -> Option<Arrived> {
         Some(match self {
             Location::Web(_) => return None,
+            Location::About(n) if n.starts_with(SEARCH) => {
+                let words = n.strip_prefix(SEARCH).unwrap_or(n);
+                Arrived::own(&crate::search::page(words))
+            }
             Location::About(n) => match BUILTIN.iter().find(|(name, _)| name == n) {
                 Some((_, source)) => Arrived::own(source),
                 None => Arrived::failed(&error_page(&format!(
@@ -452,6 +492,8 @@ mod tests {
     fn typed_addresses() {
         let t = Target::from_address;
         assert_eq!(t("about:long"), Ok(Location::About("long".into()).into()));
+        assert_eq!(t("nas/"), web("https://nas/"));
+        assert_eq!(Target::read(" nas "), Err(NoAddress::Words));
         assert_eq!(t(" /tmp/a.html "), file("/tmp/a.html"));
         assert_eq!(t("./a.html"), file("./a.html"));
         assert_eq!(t("C:\\pages\\a.html"), file("C:\\pages\\a.html"));
@@ -483,6 +525,7 @@ mod tests {
             "hello",
             "what is example.com",
             "3.14",
+            "and/or",
             "1.2.3.4.5",
             "user@example.com",
             "user:pass@example.com",

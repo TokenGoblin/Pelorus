@@ -1700,8 +1700,7 @@ translate-only `transform`, `z-index` on flex/grid items. Still open:
 - A redirect whose `Location` has its own `#fragment` loses it (`Loader::navigate`
   serializes without one); the fragment asked for is kept, as Fetch says when the redirect
   has none.
-- Text that is no address gets a page saying so. Searching from the address bar needs a
-  search service, which is the owner's choice and not made yet.
+- One word is never the name of a computer at home, unless there is a slash after it (ADR 113).
 
 ## Scrolling (px-layout `scroll`, px-paint `scene`, px-shell)
 
@@ -1848,8 +1847,7 @@ Ctrl+Shift+O, Ctrl+H; ADR 056). Not done:
 - History goes by hours ago and not by the days of a calendar (ADR 107).
 - The two files are not encrypted, like the cookie store (see ADR 054). The words in the
   panel and in Settings change when they are.
-- The address bar offers nothing before something is typed, and never searches. Which
-  search service, if any, is the owner's to say.
+- The address bar offers nothing before something is typed.
 
 ## Pages in processes of their own (ADR 057)
 

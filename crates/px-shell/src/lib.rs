@@ -14,6 +14,7 @@ mod places;
 pub mod reader;
 pub mod remote;
 pub mod saving;
+pub mod search;
 pub mod shell;
 pub mod web;
 

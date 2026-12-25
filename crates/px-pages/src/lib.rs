@@ -78,6 +78,36 @@ pub fn note(title: &str, text: &str) -> String {
     )
 }
 
+/// The page that says who can be asked about `words`: each with a name and the address that
+/// asks. All of it is escaped. Nothing is sent before one is picked (ADR 113).
+#[must_use]
+pub fn who_to_ask(words: &str, all: &[(String, String)]) -> String {
+    use std::fmt::Write as _;
+    let words: String = words.chars().take(120).collect();
+    let page = note(
+        "Search the web",
+        &format!(
+            "\u{201c}{words}\u{201d} is not an address. Pick who to ask about it. They see these \
+             words and where you connect from. Nothing has been sent yet."
+        ),
+    );
+    let mut list = String::from("  <section class=\"card\">\n    <h2>Ask</h2>\n");
+    for (i, (name, url)) in all.iter().enumerate() {
+        let last = if i + 1 == all.len() { " last" } else { "" };
+        let _ = writeln!(
+            list,
+            "    <div class=\"info{last}\"><a href=\"{}\">{}</a></div>",
+            escape_html(url),
+            escape_html(name)
+        );
+    }
+    list.push_str(
+        "  </section>\n  <p class=\"lede\">They are in alphabetical order, and none of them pays \
+         to be here. Settings can keep the one you pick, so that you are not asked again.</p>\n",
+    );
+    page.replace("</main>", &format!("{list}</main>"))
+}
+
 fn escape_html(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for c in s.chars() {

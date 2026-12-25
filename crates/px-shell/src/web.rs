@@ -38,7 +38,7 @@ use px_net::sock::{Kind, Mouth};
 use px_net::talk::Wire;
 use px_net::transport::Cancel;
 use px_store::places::{Bookmarks, History, Tabs};
-use px_store::profile::{Profile, ProfileError, Settings};
+use px_store::profile::{Profile, ProfileError, Search, Settings};
 use px_websec::cors::{CredentialsMode, Header, RequestMode, Tainting};
 use px_websec::referrer::ReferrerPolicy;
 
@@ -225,6 +225,24 @@ impl Net {
                 Some(Err(_)) => Err(px_brand::ui::SETTINGS_UNREADABLE),
             }
         })
+    }
+
+    /// See [`Settings::same_search`].
+    pub fn set_same_search(&self, on: bool) -> Result<(), &'static str> {
+        let profile = self.profile().as_ref().map_err(|e| *e)?;
+        profile.set_same_search(on).map_err(|e| not_set(&e))
+    }
+
+    /// Who is asked about words without a question, if that is what the reader wants.
+    pub fn searches_with(&self) -> Option<Search> {
+        self.settings().ok().filter(|s| s.same_search)?.search
+    }
+
+    /// The reader has picked who to ask.
+    pub fn picked_search(&self, who: Search) {
+        if let Ok(p) = self.profile() {
+            p.picked_search(who);
+        }
     }
 
     /// Whether nothing is kept of this window once it is closed, whatever is chosen elsewhere.

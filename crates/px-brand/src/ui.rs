@@ -7,7 +7,7 @@
 /// Label of the "this page runs in a sandbox" chip (`ui-direction.md`).
 pub const ISOLATED: &str = "Isolated";
 /// Address field placeholder.
-pub const ADDRESS_PLACEHOLDER: &str = "Enter an address";
+pub const ADDRESS_PLACEHOLDER: &str = "Search or enter an address";
 /// Title shown for a tab that has none yet.
 pub const NEW_TAB_TITLE: &str = "New tab";
 /// Typographic ellipsis appended to a truncated title.
@@ -211,6 +211,11 @@ pub const KEEP_TABS_ABOUT: &str = "The pages that are open when you close the wi
      there again when you start. Each loads once you look at it. Their addresses and names are \
      saved in a file on this computer, which is not encrypted yet, so whoever can use your \
      account here can read it. Turning this off deletes the file.";
+pub const SAME_SEARCH: &str = "Always ask the same search service";
+pub const SAME_SEARCH_ABOUT: &str = "Words in the address bar that are not an address go straight \
+     to the search service you pick next. It sees the words and where you connect from. While \
+     this is off, you pick one each time, and nothing is sent until you do. Turning it off \
+     forgets which one you picked.";
 pub const BLOCK_TRACKERS: &str = "Block trackers and ads";
 pub const BLOCK_TRACKERS_ABOUT: &str = "What a page wants from companies known for following \
      people from site to site is not loaded, and links lose the marks that say who sent you. \

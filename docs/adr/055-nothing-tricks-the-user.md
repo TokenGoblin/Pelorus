@@ -37,7 +37,7 @@ The owner's rule holds for every setting, question, message and label:
 Checked on the day of the decision. Three things broke rule 5, and are changed:
 
 - the empty address bar read "Search or enter address", and there is no search. It reads
-  "Enter an address", and so does the new tab page;
+  "Enter an address", and so does the new tab page (there is one since ADR 113);
 - the page for a load that failed said "Nothing is wrong with your browser", which nobody
   had looked into. It gives the reason and says that nothing was run, which is so;
 - it also said that a rule of the reader's could be changed "in settings", where there is
