@@ -46,6 +46,7 @@ impl Bench {
                 scripts_of: Some(UrlText::new("http://a.example".into()).unwrap()),
                 within: None,
                 opened: None,
+                leads_on: None,
             },
         });
         b.hear(ToPage::Show {

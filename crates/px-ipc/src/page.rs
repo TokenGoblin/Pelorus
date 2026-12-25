@@ -304,6 +304,8 @@ pub struct Opening {
     /// A script of another page opened its window, and the two may still reach each other:
     /// the name that was given to the window.
     pub opened: Option<ShortText>,
+    /// Its `Refresh` header: where it leads by itself after a while.
+    pub leads_on: Option<ShortText>,
 }
 
 /// The most frames of one page that have a page in them.

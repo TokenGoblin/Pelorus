@@ -52,6 +52,7 @@ impl Arrived {
                 scripts_of: None,
                 within: None,
                 opened: None,
+                leads_on: None,
             },
             body,
             site,
@@ -107,6 +108,9 @@ impl Arrived {
                 scripts_of: origin_of(&doc.source),
                 within: None,
                 opened: None,
+                leads_on: doc
+                    .leads_on
+                    .and_then(|t| px_ipc::page::ShortText::new(t).ok()),
             },
             final_url: Some(doc.url.clone()),
             fragment: doc.fragment,

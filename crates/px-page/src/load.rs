@@ -232,6 +232,8 @@ pub struct Load {
     scripting: bool,
     /// Where it is.
     pub(crate) address: String,
+    /// Where its server says that it leads by itself (`Refresh`).
+    pub(crate) leads_on: Option<String>,
     /// The origin of its scripts.
     origin: Option<String>,
     /// What it is told of the page around it, when it is in a frame.
@@ -503,6 +505,7 @@ impl Load {
             policy,
             scripting,
             address,
+            leads_on: opening.leads_on.map(ShortText::into_string),
             origin: opening.scripts_of.map(|o| o.into_string()),
             within: opening.within,
             opened: opening.opened.map(ShortText::into_string),
@@ -545,6 +548,11 @@ impl Load {
     #[must_use]
     pub fn is_whole(&self) -> bool {
         self.stage == Stage::Whole
+    }
+
+    /// It is a document of its own, and not a picture, a text or a script at work.
+    pub(crate) fn is_page(&self) -> bool {
+        matches!(self.shown, Shown::Page)
     }
 
     /// When to look at the clock again ([`Load::late`]).

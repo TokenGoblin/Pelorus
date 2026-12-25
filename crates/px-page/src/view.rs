@@ -194,6 +194,8 @@ pub struct View {
     pub(crate) numbers: Vec<NodeId>,
     /// Somebody hears what is in it.
     pub(crate) hearing: Option<crate::hear::Hearing>,
+    /// Where it leads by itself.
+    pub(crate) onward: Option<crate::onward::Onward>,
 }
 
 /// How far a wheel goes: Shift turns it sideways, unless it already is.
@@ -285,6 +287,7 @@ impl View {
             posted: Vec::new(),
             numbers: Vec::new(),
             hearing: None,
+            onward: None,
         }
     }
 
@@ -408,6 +411,8 @@ impl View {
 
     pub(crate) fn stop(&mut self) {
         self.loading(Load::stop);
+        self.load.leads_on = None;
+        self.onward = None;
     }
 
     pub(crate) fn loading(&mut self, f: impl FnOnce(&mut Load, &mut Around<'_>)) {
@@ -571,6 +576,7 @@ impl View {
             still,
             settled,
             self.says_in(),
+            self.onward.as_ref().map(crate::onward::Onward::wakes),
         ]
         .into_iter()
         .flatten()
@@ -585,6 +591,7 @@ impl View {
         self.select_on();
         self.carry_still();
         self.come_to_rest();
+        self.go_onward();
     }
 
     // -- scripts ------------------------------------------------------------------
@@ -1849,6 +1856,7 @@ impl View {
         }
         if self.load.is_whole() && !self.told.whole {
             self.told.whole = true;
+            self.lead_on();
             let pictures = u32::try_from(self.live.res.images.len()).unwrap_or(u32::MAX);
             self.out.push(FromPage::Whole { page, pictures });
         }

@@ -150,7 +150,7 @@ fn what_is_not_a_picture_is_refused_whatever_it_is_called() {
                 "Content-Type: image/png\r\n",
                 b"<html>hi</html>",
             ),
-            // A picture's bytes under a document's label.
+            // A picture's bytes under a document's label are a picture, as everywhere.
             route("/mislabel", "Content-Type: text/plain\r\n", PNG),
             // SVG is drawn by px-image, which never runs or loads anything in it;
             // an SVG label on a page is still just a page.
@@ -172,8 +172,11 @@ fn what_is_not_a_picture_is_refused_whatever_it_is_called() {
             // No label at all is fine when the bytes are right.
             route("/bare", "", PNG),
             route("/octet", "Content-Type: application/octet-stream\r\n", PNG),
+            route("/bucket", "Content-Type: binary/octet-stream\r\n", PNG),
+            // Words may begin like this one.
+            route("/bitmap", "Content-Type: text/plain\r\n", b"BMX and road"),
         ],
-        10,
+        12,
     );
     let session = WebSession::new().unwrap();
     let mut loader = session.loader();
@@ -182,7 +185,7 @@ fn what_is_not_a_picture_is_refused_whatever_it_is_called() {
     for bad in [
         "/html",
         "/lie.png",
-        "/mislabel",
+        "/bitmap",
         "/fake.svg",
         "/svg-as-text",
         "/missing",
@@ -191,7 +194,9 @@ fn what_is_not_a_picture_is_refused_whatever_it_is_called() {
     }
     assert_eq!(loader.image("/v.svg").unwrap().kind, ImageKind::Svg);
     assert!(loader.image("/bare").is_ok());
-    assert!(loader.image("/octet").is_ok());
+    for good in ["/octet", "/bucket", "/mislabel"] {
+        assert!(loader.image(good).is_ok(), "{good}");
+    }
 }
 
 #[test]

@@ -24,6 +24,7 @@
 //! (ADR 015). A loader blocks the thread it is called on, in-process; the
 //! content/network process split is Phase 19.
 
+use std::borrow::Cow;
 use std::sync::Arc;
 
 use px_websec::coop;
@@ -245,6 +246,8 @@ pub struct Document {
     /// What comes after the `#` of the address that it ended at, which is not in
     /// [`Document::url`]. Signing in by way of somebody else hands over what it has there.
     pub fragment: Option<String>,
+    /// Its `Refresh` header: where it leads by itself after a while.
+    pub leads_on: Option<String>,
     /// What its links and forms go out with.
     pub source: Arc<Source>,
 }
@@ -870,11 +873,10 @@ impl Loader<'_> {
         };
         let final_url = resp.url.serialize(true);
         let fragment = resp.url.fragment().map(str::to_owned);
-        let content_type = resp
-            .headers
-            .iter()
-            .find(|h| h.name.eq_ignore_ascii_case("content-type"))
-            .and_then(|h| String::from_utf8(h.value.clone()).ok());
+        let content_type = said_type(&resp.headers);
+        let mut headers = resp.headers.iter();
+        let refresh = headers.find(|h| h.name.eq_ignore_ascii_case("refresh"));
+        let leads_on = refresh.map(|h| String::from_utf8_lossy(&h.value).into_owned());
         let source = Arc::new(Source {
             url: final_url.clone(),
             facts: out.document.take(),
@@ -898,6 +900,7 @@ impl Loader<'_> {
             taken: out.taken,
             asks: out.asks,
             fragment,
+            leads_on,
             source,
         })
     }
@@ -1262,12 +1265,12 @@ impl Loader<'_> {
     /// an `https:` page is upgraded or refused by the fetcher), the document's
     /// referrer policy, and the redirect rules.
     ///
-    /// A body is returned only when it is plausibly a picture: a 2xx response,
-    /// at most [`MAX_IMAGE_BYTES`], a `Content-Type` that is absent,
-    /// `image/*` or `application/octet-stream`, and bytes that start with a
-    /// signature [`sniff_image`] knows. Anything else (HTML, JSON, an
-    /// unknown signature) is refused with [`LoadError::NoResponse`], whatever
-    /// the server called it.
+    /// A body is returned only when it is a picture: at most [`MAX_IMAGE_BYTES`] that start with
+    /// a signature [`sniff_image`] knows. What the server calls it counts only where that is short
+    /// enough to be something else, and SVG is markup. Shops keep pictures where everything is
+    /// `binary/octet-stream`, and show one that says "no picture" with a status of 404.
+    /// Anything else (HTML, JSON, an unknown signature) is refused with
+    /// [`LoadError::NoResponse`], so nothing of another site's pages comes this way.
     ///
     /// A `data:` picture is decoded in place, under the same `img-src` and size
     /// cap, by [`inline_image`].
@@ -1285,30 +1288,6 @@ impl Loader<'_> {
         let Some(resp) = out.response.take() else {
             return Err(failure(out));
         };
-        if !(200..300).contains(&resp.embedder_status()) {
-            return Err(LoadError::NoResponse);
-        }
-        let content_type = resp
-            .headers
-            .iter()
-            .find(|h| h.name.eq_ignore_ascii_case("content-type"))
-            .and_then(|h| String::from_utf8(h.value.clone()).ok());
-        if let Some(ct) = content_type.as_deref() {
-            let essence = ct
-                .split(';')
-                .next()
-                .unwrap_or("")
-                .trim()
-                .to_ascii_lowercase();
-            let ok = essence.is_empty()
-                || essence.starts_with("image/")
-                || essence == "application/octet-stream";
-            // `image/svg+xml` is an image type (`image/` above); whether the
-            // body really is SVG is the sniffer's call, below.
-            if !ok {
-                return Err(LoadError::NoResponse);
-            }
-        }
         let body = resp.embedder_body();
         if body.len() > MAX_IMAGE_BYTES {
             return Err(LoadError::NoResponse);
@@ -1316,6 +1295,21 @@ impl Loader<'_> {
         let Some(kind) = sniff_image(body) else {
             return Err(LoadError::NoResponse);
         };
+        // These begin as nothing else does. The others are taken where the server says so, or
+        // says nothing.
+        let is_sure = matches!(
+            kind,
+            ImageKind::Png | ImageKind::Gif | ImageKind::Jpeg | ImageKind::Webp
+        );
+        let said = type_of(&resp.headers);
+        let says_so = said.starts_with("image/")
+            || matches!(
+                said.as_str(),
+                "" | "application/octet-stream" | "binary/octet-stream"
+            );
+        if !is_sure && !says_so {
+            return Err(LoadError::NoResponse);
+        }
         let own = doc
             .origin()
             .is_some_and(|o| o == WOrigin::from_url(&resp.url).serialize());
@@ -1352,13 +1346,45 @@ fn checked_inline_image(d: DataUrl) -> Option<FetchedImage> {
     })
 }
 
-/// What an answer calls itself, without what comes after a `;`.
+/// The `Content-Type` that counts (Fetch, "extract a MIME type"): the last that is one, with
+/// the character set of the one before it where the two are the same but for that. Some
+/// servers and what stands before them each say it.
+pub(crate) fn last_type<'a>(values: impl Iterator<Item = Cow<'a, str>>) -> Option<String> {
+    let mut all = Vec::new();
+    for value in values {
+        all.extend(value.split(',').map(|v| v.trim().to_owned()));
+    }
+    let kind = |t: &str| {
+        t.split(';')
+            .next()
+            .unwrap_or("")
+            .trim()
+            .to_ascii_lowercase()
+    };
+    let mut found: Option<&String> = None;
+    for t in &all {
+        let k = kind(t);
+        if !k.contains('/') || k == "*/*" {
+            continue;
+        }
+        let same = found.is_some_and(|f| kind(f) == k);
+        let has_set = t.to_ascii_lowercase().contains("charset");
+        if !same || has_set {
+            found = Some(t);
+        }
+    }
+    found.or(all.first()).cloned()
+}
+
+fn said_type(headers: &[px_websec::cors::Header]) -> Option<String> {
+    let all = headers.iter();
+    let all = all.filter(|h| h.name.eq_ignore_ascii_case("content-type"));
+    last_type(all.map(|h| String::from_utf8_lossy(&h.value)))
+}
+
+/// The type an answer says it is of, without what follows it.
 fn type_of(headers: &[px_websec::cors::Header]) -> String {
-    let found = headers
-        .iter()
-        .find(|h| h.name.eq_ignore_ascii_case("content-type"));
-    let said = found.map(|h| String::from_utf8_lossy(&h.value).to_ascii_lowercase());
-    let said = said.unwrap_or_default();
+    let said = said_type(headers).unwrap_or_default().to_ascii_lowercase();
     said.split(';').next().unwrap_or("").trim().to_owned()
 }
 
@@ -1400,9 +1426,20 @@ fn may_be_script(headers: &[px_websec::cors::Header], body: &[u8], open: bool) -
     if open || is_script {
         return true;
     }
+    // Many are called pages or data by who serves them, so what begins as neither is run, as
+    // elsewhere.
     let data = kind == "text/html" || kind.ends_with("json") || kind.ends_with("xml");
-    let first = body.iter().find(|b| !b.is_ascii_whitespace());
-    !data && first != Some(&b'<')
+    let body = body.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(body);
+    let body = body.trim_ascii_start();
+    match body.first() {
+        Some(b'<') => false,
+        _ if !data => true,
+        None | Some(b'{' | b'[' | b'"' | b')' | b'-' | b'0'..=b'9') => false,
+        // What data begins with so that it does not run.
+        _ => ![&b"for"[..], b"while", b"true", b"false", b"null"]
+            .iter()
+            .any(|w| body.starts_with(w)),
+    }
 }
 
 /// Whether an answer calls itself a stylesheet, or nothing at all.
@@ -1483,6 +1520,58 @@ mod tests {
         );
         assert_eq!(address_from_text("ftp://example.org/x"), None);
         assert_eq!(address_from_text("https://u:p@example.org/"), None);
+    }
+
+    fn typed(values: &[&str]) -> Vec<px_websec::cors::Header> {
+        let one = |v: &&str| px_websec::cors::Header {
+            name: "Content-Type".into(),
+            value: v.as_bytes().to_vec(),
+        };
+        values.iter().map(one).collect()
+    }
+
+    #[test]
+    fn the_last_type_that_is_one_counts() {
+        for (said, meant) in [
+            (&["text/plain", "Text/HTML"][..], Some("Text/HTML")),
+            (
+                &["text/html;charset=x", "text/html"],
+                Some("text/html;charset=x"),
+            ),
+            (
+                &["text/html;charset=x", "text/html;charset=y"],
+                Some("text/html;charset=y"),
+            ),
+            (&["text/html", "*/*", "utf-8"], Some("text/html")),
+            (&["text/css, text/html"], Some("text/html")),
+            (&["utf-8"], Some("utf-8")),
+            (&[], None),
+        ] {
+            assert_eq!(said_type(&typed(said)).as_deref(), meant, "{said:?}");
+        }
+    }
+
+    #[test]
+    fn a_script_of_another_site_may_be_called_anything_but_not_be_a_page_or_data() {
+        for (kind, body, runs) in [
+            ("text/javascript", "<", true),
+            ("text/html", "/**/shop({\"a\":1})", true),
+            ("application/json", " jsonp_1([1])", true),
+            ("application/json", "{\"a\":1}", false),
+            ("application/json", "[1]", false),
+            ("application/json", "\u{feff}\"x\"", false),
+            ("application/json", "for(;;);{\"a\":1}", false),
+            ("application/json", ")]}'\n[1]", false),
+            ("text/html", "\n<!doctype html>", false),
+            ("text/html", "", false),
+            ("text/plain", "<p>", false),
+            ("text/plain", "var a", true),
+            ("image/png", "var a", false),
+            ("", "var a", true),
+        ] {
+            let said = may_be_script(&typed(&[kind]), body.as_bytes(), false);
+            assert_eq!(said, runs, "{kind} {body}");
+        }
     }
 
     #[test]

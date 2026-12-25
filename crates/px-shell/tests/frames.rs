@@ -119,7 +119,9 @@ impl Reader {
         while still < 3 {
             assert!(std::time::Instant::now() < until, "it never ended");
             let busy = self.shell.poll(&mut self.hand).is_some_and(|_| {
-                self.shell.is_loading() || self.shell.poll(&mut self.hand).is_some()
+                // One that only waits for its time is as good as still.
+                let soon = |d: Duration| d < Duration::from_millis(100);
+                self.shell.is_loading() || self.shell.poll(&mut self.hand).is_some_and(soon)
             });
             still = if busy { 0 } else { still + 1 };
             std::thread::sleep(Duration::from_millis(2));
@@ -1188,4 +1190,68 @@ fn a_stranger_in_a_frame_does_not_move_the_one_beside_it() {
     r.shell.apply(px_ui::input::AppRequest::ActivateTab(first));
     r.settle();
     assert_eq!(r.colour(300, 100), [0, 255, 0]);
+}
+
+/// Shops and sign-in pages lead on this way where a script might not run, and so do the
+/// addresses that search results go by.
+#[test]
+fn a_page_can_lead_on_by_itself() {
+    let framed = page("<iframe src=/in></iframe>");
+    let scripted = page(
+        "<noscript><meta http-equiv=refresh content='0;url=/none'></noscript><p>here\
+         <script>document.title = 1</script>",
+    );
+    let (addr, log) = serve(&[
+        (
+            "a.test/",
+            "",
+            "<meta http-equiv=Refresh content=\"0; URL='/two?a=1&amp;b=2'\"><p>one",
+        ),
+        ("a.test/two?a=1&b=2", "\r\nRefresh: 0;url=/three", ""),
+        // The first that can be made sense of counts, and a script is no place to go.
+        (
+            "a.test/three",
+            "",
+            "<meta http-equiv=refresh content='soon'>\
+             <meta http-equiv=refresh content='0;url=javascript:void(0)'>\
+             <meta http-equiv=refresh content='0;url=/no'><p>three",
+        ),
+        ("a.test/framed", "", &framed),
+        (
+            "a.test/in",
+            "",
+            "<meta http-equiv=refresh content='0;in2'><p>first",
+        ),
+        ("a.test/in2", "", "<p>second"),
+        ("a.test/scripted", "", &scripted),
+        // Not before its time.
+        (
+            "a.test/later",
+            "",
+            "<meta http-equiv=refresh content='3600;url=/no'><p>later",
+        ),
+    ]);
+    let r = Reader::at(addr, "http://a.test/");
+    assert_eq!(r.address(), "http://a.test/three");
+    let mut r = Reader::at(addr, "http://a.test/framed");
+    r.settle();
+    assert_eq!(r.address(), "http://a.test/framed");
+    assert!(r.framed()[0].contains("second"), "{:?}", r.framed());
+    for stays in ["scripted", "later"] {
+        let at = format!("http://a.test/{stays}");
+        assert_eq!(Reader::at(addr, &at).address(), at);
+    }
+    let log = log.lock().unwrap();
+    assert!(!log.iter().any(|l| l.contains("/no")), "{log:?}");
+}
+
+#[test]
+fn an_empty_page_in_a_frame_is_a_page_of_its_site() {
+    let outer = page(
+        "<iframe src=/empty onload=\"let d = this.contentDocument;\
+         d.body.append('mine'); document.title = d.body.textContent + d.URL\"></iframe>",
+    );
+    let (addr, _) = serve(&[("a.test/", "", &outer), ("a.test/empty", "", "")]);
+    let r = Reader::at(addr, "http://a.test/");
+    assert_eq!(r.shell.active_title(), "minehttp://a.test/empty");
 }

@@ -90,7 +90,9 @@ pub fn shown_as(content_type: Option<&str>) -> Option<Shown> {
         .trim()
         .to_ascii_lowercase();
     match essence.as_str() {
-        "" | "text/html" | "application/xhtml+xml" => Some(Shown::Page),
+        // What is no type says nothing (MIME Sniffing, "parse a MIME type").
+        t if !t.contains('/') => Some(Shown::Page),
+        "text/html" | "application/xhtml+xml" => Some(Shown::Page),
         // Lists for a program that is not this one.
         "text/csv" | "text/calendar" | "text/vcard" | "text/x-vcard" => None,
         "application/json"

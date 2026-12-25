@@ -470,6 +470,9 @@ impl Net {
                 return Step::Page(Box::new(Arrived::failed(&page)));
             }
         };
+        if matches!(doc.status, 204 | 205) {
+            return Step::Nothing;
+        }
         let Some(shown) = shown_as(doc.content_type.as_deref()) else {
             let other = doc.content_type.unwrap_or_default();
             return Step::Page(Box::new(failed(
@@ -477,10 +480,9 @@ impl Net {
                 &format!("This kind of content ({other}) cannot be shown."),
             )));
         };
-        if matches!(doc.status, 204 | 205) {
-            return Step::Nothing;
-        }
-        if doc.body.is_empty() {
+        // In a frame it is still a page of its site, whose scripts look for it there, and one
+        // that leads on by itself needs to say no more.
+        if doc.body.is_empty() && ask.frame.is_none() && doc.leads_on.is_none() {
             let reason = if doc.status >= 400 {
                 format!("The site answered with status {} and no page.", doc.status)
             } else {

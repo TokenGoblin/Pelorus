@@ -192,6 +192,12 @@ impl ResponseHead {
             .find(|header| header.name == name)
             .map(|header| header.value.as_str())
     }
+
+    /// The `Content-Type` that counts where more than one is said.
+    pub(crate) fn content_type(&self) -> Option<String> {
+        let all = self.headers.iter().filter(|h| h.name == "content-type");
+        crate::browse::last_type(all.map(|h| h.value.as_str().into()))
+    }
 }
 
 /// Parse a response head from `bytes`.
