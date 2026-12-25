@@ -1909,6 +1909,47 @@ fn a_computed_style_says_what_is_used() {
     );
 }
 
+/// Sliders read how far they have moved, and count the columns of a grid.
+#[test]
+fn a_computed_style_says_what_moves_and_tracks_come_to() {
+    let w = open(
+        &[(
+            "/",
+            "",
+            over!(
+                "<style>#o { width: 400px; position: relative; height: 100px }\
+                 #a { position: absolute; left: 25%; width: 50%; height: 40px; \
+                 transform: translate(-50%, 10px) }\
+                 #b { transform: rotate(90deg); width: 100px; height: 20px }\
+                 #c { transform: translate3d(0, 0, 5px); transform-origin: left top }\
+                 #d { position: relative; left: 10%; bottom: 3px }\
+                 #e { position: fixed; left: 7px; bottom: 25%; width: 10px; height: 10px }\
+                 #f { display: grid; width: 210px; gap: 10px; grid-auto-rows: 30px; \
+                 grid-template-columns: repeat(auto-fill, minmax(60px, 1fr)) }\
+                 #g { display: none; transform: scale(2) translate(3px) }</style>\
+                 <div id=o><div id=a><i id=i>x</i></div><div id=b></div><div id=c></div><div id=d></div></div>\
+                 <div id=e></div><div id=f><b></b><b></b><b></b><b></b></div><div id=g></div><script>\
+                 const s = getComputedStyle, all = [], say = (e, ...n) => n.map(n => all.push(e[n]));\
+                 say(s(a), 'transform', 'left', 'top', 'transformOrigin');\
+                 say(a, 'offsetLeft', 'offsetTop'); all.push(i.offsetParent.id, a.getBoundingClientRect().x);\
+                 say(s(b), 'webkitTransform'); say(s(c), 'transform', 'transformOrigin');\
+                 say(s(d), 'left', 'right', 'top', 'transform');\
+                 all.push(parseFloat(s(e).top) + parseFloat(s(e).bottom) + 10 == innerHeight);\
+                 say(s(f), 'gridTemplateColumns', 'gridTemplateRows'); say(s(g), 'transform');\
+                 say(s(o), 'gridTemplateColumns'); document.title += ' ' + all.join('|');</script>"
+            ),
+        )],
+        "/",
+    );
+    assert_eq!(
+        w.title(),
+        "matrix(1, 0, 0, 1, -100, 10)|100px|0px|100px 20px|100|0|a|0|\
+         matrix(0, 1, -1, 0, 0, 0)|matrix3d(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 5, 1)|0px 0px|\
+         40px|-40px|-3px|none|true|63.3333px 63.3333px 63.3333px|30px 30px|\
+         matrix(2, 0, 0, 2, 6, 0)|none"
+    );
+}
+
 /// So is what is in a text that runs down the page.
 #[test]
 fn a_text_that_runs_down_is_clicked_where_it_is_seen() {

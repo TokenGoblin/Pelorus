@@ -749,6 +749,8 @@ struct GridTracks {
     /// How far left, right and down it can be scrolled to because of them, from its border
     /// box.
     ends: (Au, Au, Au),
+    /// How wide each column is, and how tall each row.
+    sizes: std::sync::Arc<[Vec<Au>; 2]>,
 }
 
 /// An absolutely positioned box's containing block and its resolved insets.
@@ -3151,6 +3153,8 @@ fn lay_out(
         crate::scroll::build(&tree, &inputs)
     })?;
     tree.set_scroll(scroll);
+    let sizes = |(f, t): (&FragmentId, &GridTracks)| (*f, t.sizes.clone());
+    tree.set_tracks(tables.grid_tracks.iter().map(sizes).collect());
     let memo = memo.map(|fragments| {
         let mut memo = Memo::new(
             fragments,
@@ -4197,6 +4201,7 @@ fn exit_grid(
         placed,
         rows,
         ends,
+        sizes,
         first,
     } = container.finish(&facts, origin);
     let at = |slot: usize| slots.get(slot).copied().flatten();
@@ -4250,6 +4255,7 @@ fn exit_grid(
             origin_inline + right + edges.padding.inline_end,
             origin_block + bottom + edges.padding.block_end,
         ),
+        sizes: std::sync::Arc::new(sizes),
     };
     tables.grid_tracks.insert(fragment, tracks);
     if let Some(f) = tree.get_mut(fragment) {

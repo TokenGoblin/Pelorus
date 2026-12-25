@@ -206,6 +206,8 @@ pub(crate) struct Finished {
     pub(crate) placed: Vec<Placed>,
     /// Where each row starts and ends, from the content box.
     pub(crate) rows: Vec<(Au, Au)>,
+    /// How wide each column is, and how tall each row.
+    pub(crate) sizes: [Vec<Au>; 2],
     /// How far left, right and down its tracks go from there.
     pub(crate) ends: (Au, Au, Au),
     /// Its first baseline, from the content box (section 10.6).
@@ -1408,6 +1410,7 @@ impl Container {
                 rows.iter().map(|r| r.1).max().unwrap_or(Au(0)),
             ),
             rows,
+            sizes: [self.col_size.clone(), row_size],
             first,
         }
     }

@@ -317,6 +317,7 @@ impl Kept {
             Some((p.area.left + left, p.area.top + top))
         });
         let origin = origin.unwrap_or_default();
+        let moved = self.moved_in(node, from);
         let border = Rect {
             x: p.area.left + dx,
             y: p.area.top + dy,
@@ -338,8 +339,44 @@ impl Kept {
             scrolled: (whole(scrolled.0), whole(scrolled.1)),
             contents: (own(contents.0), own(contents.1)),
             offset_parent: from,
-            offset: (own(p.area.left - origin.0), own(p.area.top - origin.1)),
+            offset: (
+                own(p.area.left - moved.0 - origin.0),
+                own(p.area.top - moved.1 - origin.1),
+            ),
         })
+    }
+
+    /// How far an element is from where layout put it in one that is around it, by what it
+    /// and those between say of themselves (`transform`).
+    pub fn moved_in(&self, node: NodeId, around: Option<NodeId>) -> (Au, Au) {
+        let all = std::iter::once(node).chain(self.arena.ancestors(node));
+        let mut sum = (Au(0), Au(0));
+        for n in all.take_while(|n| Some(*n) != around) {
+            let moves = |p: &Piece| {
+                let (w, h) = (p.area.right - p.area.left, p.area.bottom - p.area.top);
+                p.of.and_then(|_| px_css::paint::moves_by(&self.root, n, w, h))
+            };
+            if px_css::paint::is_held_in(&self.root, n)
+                && let Some(by) = self.place(n).as_ref().and_then(moves)
+            {
+                sum = (sum.0 + by.0, sum.1 + by.1);
+            }
+        }
+        sum
+    }
+
+    /// How wide the columns of a grid are, or how tall its rows.
+    pub fn tracks(&self, node: NodeId, rows: bool) -> Option<&[Au]> {
+        let [columns, down] = self.tree.tracks(self.place(node)?.of?)?;
+        Some(if rows { down } else { columns })
+    }
+
+    /// The `transform` of an element as a script reads it.
+    pub fn transform(&self, node: NodeId) -> Option<String> {
+        let place = self.place(node).filter(|p| p.of.is_some());
+        let size = place.map(|p| (p.area.right - p.area.left, p.area.bottom - p.area.top));
+        let (w, h) = size.unwrap_or_default();
+        px_css::paint::transform_text(&self.root, node, w, h)
     }
 
     fn is(&self, node: NodeId, name: &str) -> bool {
@@ -363,7 +400,7 @@ impl Kept {
         }
         self.arena.ancestors(node).find(|n| {
             self.is(*n, "body")
-                || self.is_positioned(engine, *n)
+                || (self.is_positioned(engine, *n) || px_css::paint::is_held_in(&self.root, *n))
                     && self.arena.get(*n).is_some_and(|n| n.is_element())
                 || matches!(own.as_str(), "" | "static")
                     && ["td", "th", "table"].iter().any(|t| self.is(*n, t))

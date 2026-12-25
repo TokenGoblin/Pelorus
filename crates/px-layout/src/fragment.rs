@@ -304,6 +304,8 @@ pub struct FragmentTree {
     scroll: crate::scroll::ScrollTree,
     /// The boxes that hold what is in an element whose text runs down the page.
     sideways: std::collections::BTreeMap<FragmentId, crate::sideways::Sideways>,
+    /// How wide the columns of each grid are, and how tall its rows.
+    tracks: std::collections::BTreeMap<FragmentId, Arc<[Vec<Au>; 2]>>,
 }
 
 impl FragmentTree {
@@ -346,6 +348,19 @@ impl FragmentTree {
     #[must_use]
     pub fn has_sideways(&self) -> bool {
         !self.sideways.is_empty()
+    }
+
+    /// How wide each column of a grid is, and how tall each row.
+    #[must_use]
+    pub fn tracks(&self, id: FragmentId) -> Option<&[Vec<Au>; 2]> {
+        self.tracks.get(&id).map(|t| &**t)
+    }
+
+    pub(crate) fn set_tracks(
+        &mut self,
+        all: std::collections::BTreeMap<FragmentId, Arc<[Vec<Au>; 2]>>,
+    ) {
+        self.tracks = all;
     }
 
     pub(crate) fn set_sideways(&mut self, id: FragmentId, how: crate::sideways::Sideways) {
