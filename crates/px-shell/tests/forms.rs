@@ -65,11 +65,15 @@ impl PlatformWindow for Mock {
 }
 
 /// The site speaks as openly on an `https` address as on another: what is tried here is what
-/// the window makes of the address.
+/// the window makes of the address. A name that begins with `old` is not there at an `https` one.
 struct Bare(Here);
 
 impl Wire for Bare {
-    fn open(&self, _: Option<&str>, many: bool) -> Result<Box<dyn Line>, FetchError> {
+    fn open(&self, name: Option<&str>, many: bool) -> Result<Box<dyn Line>, FetchError> {
+        if name.is_some_and(|n| n.starts_with("old")) {
+            let why = std::io::ErrorKind::ConnectionRefused;
+            return Err(FetchError::Connect(why.into()));
+        }
         self.0.open(None, many)
     }
 }
@@ -901,4 +905,30 @@ fn a_form_is_not_sent_unencrypted_without_asking() {
     p.go("/far");
     fill(&mut p, "x");
     assert_eq!((asked(&p), p.last().3.as_str()), (None, "what=x"));
+}
+
+/// A site that is not there over `https` may be there without. The page that says so has a link,
+/// and what that costs: nobody is taken there by themselves (ADR 105).
+#[test]
+fn a_site_that_only_speaks_openly_is_a_link_away() {
+    let mut p = open("/login");
+    let go = |p: &mut Window, url: &str| {
+        p.s.apply(AppRequest::Navigate(url.into()));
+        p.settle();
+    };
+    let shown = |p: &Window| p.s.chrome().address().display().clone();
+    go(&mut p, "old.shop/many?a=b");
+    // The line was cut before anything was asked for.
+    let asked = |p: &Window| p.seen.lock().unwrap().iter().any(|s| s.1.contains("many"));
+    assert!(!asked(&p));
+    assert_eq!(
+        (shown(&p).note.as_str(), p.title().as_str()),
+        ("", "This page did not load")
+    );
+    p.key(Key::Tab, "");
+    p.key(Key::Enter, "");
+    p.settle();
+    assert_eq!(p.last().1, "/many?a=b");
+    assert_eq!(shown(&p).note, "Not encrypted");
+    assert_eq!(shown(&p).edit_text, "http://old.shop/many?a=b");
 }

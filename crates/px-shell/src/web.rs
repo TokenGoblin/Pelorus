@@ -29,6 +29,7 @@ use px_net::browse::{
     ScriptFetch, Source, WebSession,
 };
 use px_net::disposition::{Disposition, file_name};
+use px_net::fetch::FetchError;
 use px_net::live::{Begun, Live};
 use px_net::partition::PartitionKey;
 use px_net::save::Taker;
@@ -354,6 +355,19 @@ impl Net {
         Ok(session)
     }
 
+    /// The address without encryption of a site that the reader asked for and that turns away or
+    /// lets nobody in at the other. A certificate that is wrong is no reason to go there.
+    fn may_be_plain(&self, ask: &Ask, why: &LoadError) -> Option<String> {
+        use std::io::ErrorKind::{ConnectionRefused, ConnectionReset, TimedOut};
+        let LoadError::Network(FetchError::Connect(e)) = why else {
+            return None;
+        };
+        let silent = matches!(e.kind(), ConnectionRefused | ConnectionReset | TimedOut);
+        let by_reader = ask.from.is_none() && ask.frame.is_none() && ask.post.is_none();
+        let plain = px_net::browse::without_encryption(&ask.url)?;
+        (silent && by_reader && !self.is_always_safe(&plain)).then_some(plain)
+    }
+
     fn navigate(&self, loader: &mut Loader<'_>, ask: &Ask, how: How, tell: &Tell) -> Step {
         let url = ask.url.as_str();
         let begun = Arc::new(AtomicBool::new(false));
@@ -389,7 +403,13 @@ impl Net {
                 tell(Step::Tracker);
                 return Step::Nothing;
             }
-            Err(e) => return Step::Page(failed(url, &e.reason())),
+            Err(e) => {
+                let page = match self.may_be_plain(&ask, &e) {
+                    Some(plain) => px_pages::error_page_with_plain(url, &e.reason(), &plain),
+                    None => px_pages::error_page(url, &e.reason()),
+                };
+                return Step::Page(Arrived::failed(&page));
+            }
         };
         let Some(shown) = shown_as(doc.content_type.as_deref()) else {
             let other = doc.content_type.unwrap_or_default();

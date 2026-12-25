@@ -24,6 +24,10 @@ sent anything else in its place.
   the wait is had once. This is in memory only and no page can find it out.
 - **It never goes the other way.** An `https` address is not asked for over `http`, whatever fails.
   Neither is a host on the list. Invariant 8 is about these, and it stands.
+- When the reader asks for an `https` address, or for a name alone, and the site turns the connection
+  away or says nothing, the page that says so has a link to the `http` one, and says what that
+  costs. It is not there for a certificate that is wrong: that is no old site, but somebody else,
+  or a site that wants to be spoken to safely.
 - As it is written goes: an address that the reader wrote out with `http://`, which is their way
   past this; one that they go back to or load again; what is in a frame; a form with a body, which
   must not be sent twice; another port than 80; an address in numbers; and names that are nobody's
@@ -44,5 +48,6 @@ sent anything else in its place.
 
 ## Verification
 
+- `crates/px-shell/tests/forms.rs`: `a_site_that_only_speaks_openly_is_a_link_away`.
 - `crates/px-net/tests/safer.rs`: which way each kind of address goes, what comes after each way of
   failing, and a server that says nothing.

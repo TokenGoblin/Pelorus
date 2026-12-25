@@ -78,9 +78,33 @@ pub fn error_page(address: &str, reason: &str) -> String {
         )
 }
 
+/// The same, of a site that may be there at `plain`, an address without encryption. Going there
+/// is a link, and what it costs is said beside it (ADR 105).
+#[must_use]
+pub fn error_page_with_plain(address: &str, reason: &str, plain: &str) -> String {
+    let plain = escape_html(plain);
+    error_page(address, reason).replace(
+        "  <section class=\"card\">\n    <h2>What you can try</h2>",
+        &format!(
+            "  <section class=\"card\">\n    <h2>It may be there without encryption</h2>\n    \
+             <p class=\"tip\">Some old sites are. Whoever runs a network on the way could read \
+             and change what such a page shows, and read what you enter.</p>\n    \
+             <p><a href=\"{plain}\">Open {plain}</a></p>\n  </section>\n  \
+             <section class=\"card\">\n    <h2>What you can try</h2>"
+        ),
+    )
+}
+
 #[cfg(test)]
 mod error_page_tests {
-    use super::error_page;
+    use super::{error_page, error_page_with_plain};
+
+    #[test]
+    fn the_plain_address_is_a_link_and_escaped() {
+        let p = error_page_with_plain("https://x.test/", "Why", "http://x.test/?a=\"&b");
+        assert!(p.contains("<a href=\"http://x.test/?a=&quot;&amp;b\">Open http"));
+        assert!(!error_page("https://x.test/", "Why").contains("<a "));
+    }
 
     #[test]
     fn fields_are_filled_and_escaped() {

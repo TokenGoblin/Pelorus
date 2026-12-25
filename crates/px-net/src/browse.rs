@@ -594,6 +594,13 @@ pub enum Referrer {
     Address(String),
 }
 
+/// The address without encryption of what is at an `https` one, if that says no port.
+#[must_use]
+pub fn without_encryption(url: &str) -> Option<String> {
+    let parsed = WUrl::parse(url).filter(|u| u.effective_port() == Some(443))?;
+    (parsed.scheme() == "https").then(|| url.replacen("https:", "http:", 1))
+}
+
 /// What a script asks for, in its own words.
 #[derive(Clone, Debug)]
 pub struct ScriptFetch<'a> {
