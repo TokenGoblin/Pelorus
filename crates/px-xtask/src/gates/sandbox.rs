@@ -350,7 +350,7 @@ pub fn run(g: &mut Gate, root: &Path, _args: &[String]) {
         g.fail("cargo is not on PATH");
         return;
     }
-    suites::check_suites(g, root, &suites_for(cfg!(windows)));
+    suites::check_suites_built_with(g, root, &suites_for(cfg!(windows)), "testing");
 
     g.info(
         "cargo test --workspace --locked --no-fail-fast --features testing (PX_REQUIRE_SANDBOX=1)",
