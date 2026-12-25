@@ -1555,6 +1555,7 @@ fn lay_out(
                         || across
                         || columns.is_some()
                         || legend
+                        || button
                         || is_html(arena, node, "fieldset");
                     let columned = tables.in_columns.get(parent.index()).copied() == Some(true);
                     // What is in one of its own is never cut.
@@ -5635,6 +5636,7 @@ impl IntrinsicWalk<'_, '_> {
                             // is stated is no wider for it.
                             let apart = style.as_ref().is_some_and(|s| {
                                 establishes_formatting_context(s)
+                                    || is_button(arena, *child)
                                     || matches!(
                                         s.clone_width(),
                                         style::values::computed::Size::Auto
