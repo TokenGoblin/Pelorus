@@ -1310,6 +1310,22 @@ pub fn image_plan(source: &str, res: &Resources) -> Vec<String> {
     doc.map_or_else(Vec::new, |d| plan_of(&d, res).0)
 }
 
+/// The pictures that the markup of a document says are in it, whatever its stylesheets and scripts
+/// make of them, but for those that can wait.
+pub(crate) fn pictures_of(doc: &Document, res: &Resources) -> Vec<String> {
+    let arena = doc.arena.borrow();
+    let mut wanted = crate::images::Wanted::default();
+    for id in arena.descendants(arena.document()) {
+        if arena.get(id).is_some_and(shows_picture)
+            && !crate::images::is_lazy(&arena, id)
+            && let Some(key) = (res.pictures_of(&arena, id, crate::images::PLAN).into_iter()).next()
+        {
+            wanted.add(key);
+        }
+    }
+    wanted.keys
+}
+
 /// What a document needs once its stylesheets are here, before it is laid out: its
 /// pictures, and the `@font-face` rules that have a usable `url()` and are for a text of
 /// it, in document order.

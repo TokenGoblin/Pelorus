@@ -24,7 +24,7 @@
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
 
-use crate::coding;
+use crate::coding::Undo;
 use crate::fetch::FetchError;
 use crate::hpack::{Bad, Decoder, Encoder};
 use crate::http1::{self, Framing, Header, Http1Error, ResponseHead};
@@ -174,8 +174,8 @@ enum At {
     Asked(u8),
     /// The head is out, and what is to be done with the body has not been said.
     Head,
-    /// The body goes on, held until it is whole when codings are to be undone.
-    Body(Option<Vec<u8>>),
+    /// The body goes on, with what undoes its codings if they are to be undone.
+    Body(Option<Undo>),
 }
 
 #[derive(Debug)]
@@ -414,8 +414,9 @@ impl Session {
         else {
             return;
         };
-        let undo = decode && s.codings.iter().any(|c| !c.trim().is_empty());
-        s.at = At::Body(undo.then(Vec::new));
+        let codings = s.codings.iter().map(String::as_str);
+        let undo = decode.then(|| Undo::of(codings, http1::MAX_BODY_BYTES));
+        s.at = At::Body(undo.flatten());
         let early = std::mem::take(&mut s.early);
         self.piece(id, early);
         self.finish(id);
@@ -742,21 +743,25 @@ impl Session {
         Ok(())
     }
 
-    /// Hand a piece of a body over, or hold it.
+    /// Hand a piece of a body over, or what it comes to.
     fn piece(&mut self, id: u32, piece: Vec<u8>) {
         let Some(s) = self.streams.get_mut(&id).filter(|_| !piece.is_empty()) else {
             return;
         };
-        let At::Body(held) = &mut s.at else { return };
-        let Some(held) = held else {
+        let At::Body(undo) = &mut s.at else { return };
+        let Some(undo) = undo else {
             self.events.push((s.who, Event::Body(piece)));
             return;
         };
-        if held.len().saturating_add(piece.len()) > http1::MAX_BODY_BYTES {
-            self.fail(id, too_large("body"), Code::Cancel);
-            return;
+        match undo.feed(&piece) {
+            Ok(body) if body.is_empty() => {}
+            Ok(body) => self.events.push((s.who, Event::Body(body))),
+            Err(e) => {
+                self.fail(id, FetchError::Encoding(e), Code::Cancel);
+                return;
+            }
         }
-        held.extend_from_slice(&piece);
+        // Whoever has it takes another number of bytes than came.
         self.took_of(id, piece.len());
     }
 
@@ -769,10 +774,9 @@ impl Session {
             self.fail(id, cut(), Code::Protocol);
             return;
         }
-        let At::Body(held) = &mut s.at else { return };
-        if let Some(held) = held.take() {
-            let codings = s.codings.iter().map(String::as_str);
-            match coding::decode(codings, held, http1::MAX_BODY_BYTES) {
+        let At::Body(undo) = &mut s.at else { return };
+        if let Some(mut undo) = undo.take() {
+            match undo.end() {
                 Ok(body) if body.is_empty() => {}
                 Ok(body) => self.events.push((s.who, Event::Body(body))),
                 Err(e) => {

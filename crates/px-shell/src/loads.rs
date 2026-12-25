@@ -29,6 +29,8 @@ use crate::web::{Net, Want, Wants};
 pub enum Step {
     /// The page, or one that says why there is none.
     Page(Box<Arrived>),
+    /// More of it, where that said that there is more to come, and whether that is the end.
+    Body(Vec<u8>, bool),
     /// What the references of the page are relative to, when it says that itself.
     Base(String),
     /// Something the page needed, or that it cannot have it.

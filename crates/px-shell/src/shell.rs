@@ -1061,6 +1061,7 @@ impl Shell {
                 }
                 // They have been seen to.
                 Step::Saved(_)
+                | Step::Body(..)
                 | Step::Base(_)
                 | Step::Tracker
                 | Step::Got { .. }

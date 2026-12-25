@@ -199,7 +199,7 @@ pub(super) fn read_on(ctx: &mut Context, page: &This) -> JsResult<()> {
         };
         match pause {
             Pause::Script(node) => super::scripts::inserted(ctx, page, node)?,
-            Pause::End => break,
+            Pause::End | Pause::More => break,
         }
     }
     let mut p = page.borrow_mut();

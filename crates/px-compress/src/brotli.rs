@@ -26,6 +26,7 @@
 //! block-type/-count codes, context maps, prefix codes, then the command loop.
 
 use crate::Error;
+use crate::bits::{BitReader, Huffman, Machine, Out, whole};
 use crate::brotli_tables::{CTX_SIGNED, CTX_UTF8, PREFIX_SUFFIX, TRANSFORMS};
 
 const DICT: &[u8] = include_bytes!("../data/brotli-dictionary.bin");
@@ -84,141 +85,11 @@ const CL_FIXED: [(u8, u8); 16] = [
     (4, 5),
 ];
 
-/// Maximum prefix-code length.
-const MAX_BITS: usize = 15;
+/// How many bits of a code are looked up at once: there may be hundreds of codes.
+const LOOK: u32 = 8;
 
-struct Bits<'a> {
-    data: &'a [u8],
-    pos: usize,
-}
-
-impl<'a> Bits<'a> {
-    fn bit(&mut self) -> Result<u32, Error> {
-        let byte = self
-            .data
-            .get(self.pos >> 3)
-            .copied()
-            .ok_or(Error::Truncated)?;
-        let b = (byte >> (self.pos & 7)) & 1;
-        self.pos += 1;
-        Ok(u32::from(b))
-    }
-
-    /// `n <= 24` bits, least significant first.
-    fn read(&mut self, n: u32) -> Result<u32, Error> {
-        let mut v = 0u32;
-        for i in 0..n {
-            v |= self.bit()? << i;
-        }
-        Ok(v)
-    }
-
-    fn peek4(&self) -> u32 {
-        let mut v = 0u32;
-        for i in 0..4usize {
-            let p = self.pos + i;
-            let byte = self.data.get(p >> 3).copied().unwrap_or(0);
-            v |= u32::from((byte >> (p & 7)) & 1) << i;
-        }
-        v
-    }
-
-    fn align(&mut self) {
-        self.pos = (self.pos + 7) & !7;
-    }
-
-    fn bytes_left(&self) -> usize {
-        self.data.len().saturating_sub(self.pos >> 3)
-    }
-}
-
-/// A canonical prefix code. Codes are assigned in (length, symbol) order; the
-/// first bit read is the most significant bit of the code.
-struct Huff {
-    counts: [u16; MAX_BITS + 1],
-    symbols: Vec<u16>,
-    /// A code with one symbol reads no bits.
-    single: Option<u16>,
-}
-
-impl Huff {
-    fn build(lengths: &[u8]) -> Result<Huff, Error> {
-        let mut counts = [0u16; MAX_BITS + 1];
-        for &l in lengths {
-            let c = counts
-                .get_mut(usize::from(l))
-                .ok_or(Error::Malformed("code length"))?;
-            *c += 1;
-        }
-        counts[0] = 0;
-        // Over-subscription check.
-        let mut left: i32 = 1;
-        for len in 1..=MAX_BITS {
-            left <<= 1;
-            left -= i32::from(counts.get(len).copied().unwrap_or(0));
-            if left < 0 {
-                return Err(Error::Malformed("over-subscribed prefix code"));
-            }
-        }
-        let mut offs = [0usize; MAX_BITS + 2];
-        for len in 1..=MAX_BITS {
-            let prev = offs.get(len).copied().unwrap_or(0);
-            let c = usize::from(counts.get(len).copied().unwrap_or(0));
-            if let Some(o) = offs.get_mut(len + 1) {
-                *o = prev + c;
-            }
-        }
-        let used = offs.get(MAX_BITS + 1).copied().unwrap_or(0);
-        let mut symbols = vec![0u16; used];
-        for (sym, &l) in lengths.iter().enumerate() {
-            if l != 0 {
-                let slot = offs
-                    .get_mut(usize::from(l))
-                    .ok_or(Error::Malformed("code length"))?;
-                if let Some(s) = symbols.get_mut(*slot) {
-                    *s = u16::try_from(sym).map_err(|_| Error::Malformed("alphabet"))?;
-                }
-                *slot += 1;
-            }
-        }
-        let single = if used == 1 {
-            symbols.first().copied()
-        } else {
-            None
-        };
-        Ok(Huff {
-            counts,
-            symbols,
-            single,
-        })
-    }
-
-    fn decode(&self, bits: &mut Bits<'_>) -> Result<usize, Error> {
-        if let Some(s) = self.single {
-            return Ok(usize::from(s));
-        }
-        let mut code: i32 = 0;
-        let mut first: i32 = 0;
-        let mut index: i32 = 0;
-        for len in 1..=MAX_BITS {
-            code |= bits.bit()? as i32;
-            let count = i32::from(self.counts.get(len).copied().unwrap_or(0));
-            if code - count < first {
-                let i = usize::try_from(index + (code - first))
-                    .map_err(|_| Error::Malformed("prefix code"))?;
-                return self
-                    .symbols
-                    .get(i)
-                    .map(|&s| usize::from(s))
-                    .ok_or(Error::Malformed("prefix code"));
-            }
-            index += count;
-            first += count;
-            first <<= 1;
-            code <<= 1;
-        }
-        Err(Error::Malformed("invalid prefix code"))
-    }
+fn code(lengths: &[u8]) -> Result<Huffman, Error> {
+    Huffman::new(lengths, LOOK).map(Huffman::may_be_alone)
 }
 
 fn bit_length(n: usize) -> u32 {
@@ -226,15 +97,15 @@ fn bit_length(n: usize) -> u32 {
 }
 
 /// RFC 7932 section 3.4 and 3.5: one prefix code over `alphabet` symbols.
-fn read_prefix_code(bits: &mut Bits<'_>, alphabet: usize) -> Result<Huff, Error> {
-    let hskip = bits.read(2)?;
+fn read_prefix_code(bits: &mut BitReader<'_>, alphabet: usize) -> Result<Huffman, Error> {
+    let hskip = bits.bits(2)?;
     let mut lengths = vec![0u8; alphabet];
     if hskip == 1 {
-        let nsym = bits.read(2)? as usize + 1;
+        let nsym = bits.bits(2)? as usize + 1;
         let sym_bits = bit_length(alphabet.saturating_sub(1));
         let mut syms = [0usize; 4];
         for i in 0..nsym {
-            let s = bits.read(sym_bits)? as usize;
+            let s = bits.bits(sym_bits)? as usize;
             if s >= alphabet {
                 return Err(Error::Malformed("symbol outside alphabet"));
             }
@@ -263,8 +134,8 @@ fn read_prefix_code(bits: &mut Bits<'_>, alphabet: usize) -> Result<Huff, Error>
                 *slot = l;
             }
         }
-        // A one-symbol code is `single`, which `build` derives from `used == 1`.
-        return Huff::build(&lengths);
+        // One symbol alone takes no bits: `may_be_alone`.
+        return code(&lengths);
     }
 
     // Complex prefix code: first the code length code lengths.
@@ -276,7 +147,7 @@ fn read_prefix_code(bits: &mut Bits<'_>, alphabet: usize) -> Result<Huff, Error>
             .get(bits.peek4() as usize)
             .copied()
             .unwrap_or((2, 0));
-        bits.read(u32::from(n))?;
+        bits.bits(u32::from(n))?;
         if let Some(slot) = cl_lengths.get_mut(idx) {
             *slot = v;
         }
@@ -291,7 +162,7 @@ fn read_prefix_code(bits: &mut Bits<'_>, alphabet: usize) -> Result<Huff, Error>
     if !(num_codes == 1 || space == 0) {
         return Err(Error::Malformed("code length code lengths"));
     }
-    let cl_code = Huff::build(&cl_lengths)?;
+    let cl_code = code(&cl_lengths)?;
 
     let mut sym = 0usize;
     let mut prev_len: u8 = 8;
@@ -321,7 +192,7 @@ fn read_prefix_code(bits: &mut Bits<'_>, alphabet: usize) -> Result<Huff, Error>
             if repeat > 0 {
                 repeat = (repeat - 2) << extra_bits;
             }
-            repeat += bits.read(extra_bits)? + 3;
+            repeat += bits.bits(extra_bits)? + 3;
             let delta = repeat - old;
             if sym + delta as usize > alphabet {
                 return Err(Error::Malformed("repeat past the alphabet"));
@@ -340,33 +211,33 @@ fn read_prefix_code(bits: &mut Bits<'_>, alphabet: usize) -> Result<Huff, Error>
     if space != 0 {
         return Err(Error::Malformed("incomplete prefix code"));
     }
-    Huff::build(&lengths)
+    code(&lengths)
 }
 
 /// `VarLenUint8`: 1..=256 as used for NBLTYPES and NTREES (value + 1 form).
-fn read_var_u8(bits: &mut Bits<'_>) -> Result<u32, Error> {
+fn read_var_u8(bits: &mut BitReader<'_>) -> Result<u32, Error> {
     if bits.bit()? == 0 {
         return Ok(0);
     }
-    let n = bits.read(3)?;
+    let n = bits.bits(3)?;
     if n == 0 {
         return Ok(1);
     }
-    Ok((1u32 << n) + bits.read(n)?)
+    Ok((1u32 << n) + bits.bits(n)?)
 }
 
 /// Block-type switching state for one of literals, commands, distances.
 struct Blocks {
     ntypes: usize,
-    type_code: Option<Huff>,
-    count_code: Option<Huff>,
+    type_code: Option<Huffman>,
+    count_code: Option<Huffman>,
     cur: usize,
     rb: [usize; 2],
     remaining: u32,
 }
 
 impl Blocks {
-    fn read(bits: &mut Bits<'_>) -> Result<Blocks, Error> {
+    fn read(bits: &mut BitReader<'_>) -> Result<Blocks, Error> {
         let ntypes = read_var_u8(bits)? as usize + 1;
         let mut b = Blocks {
             ntypes,
@@ -384,26 +255,28 @@ impl Blocks {
         Ok(b)
     }
 
-    fn read_count(&self, bits: &mut Bits<'_>) -> Result<u32, Error> {
+    fn read_count(&self, bits: &mut BitReader<'_>) -> Result<u32, Error> {
         let code = self
             .count_code
             .as_ref()
             .ok_or(Error::Malformed("block count"))?
-            .decode(bits)?;
+            .decode(bits)
+            .map(usize::from)?;
         let base = BLOCK_COUNT_BASE
             .get(code)
             .copied()
             .ok_or(Error::Malformed("block count"))?;
         let extra = BLOCK_COUNT_EXTRA.get(code).copied().unwrap_or(0);
-        Ok(base.saturating_add(bits.read(u32::from(extra))?))
+        Ok(base.saturating_add(bits.bits(u32::from(extra))?))
     }
 
-    fn switch(&mut self, bits: &mut Bits<'_>) -> Result<(), Error> {
+    fn switch(&mut self, bits: &mut BitReader<'_>) -> Result<(), Error> {
         let code = self
             .type_code
             .as_ref()
             .ok_or(Error::Malformed("block switch"))?
-            .decode(bits)?;
+            .decode(bits)
+            .map(usize::from)?;
         self.remaining = self.read_count(bits)?;
         let mut t = match code {
             0 => self.rb[0],
@@ -421,8 +294,19 @@ impl Blocks {
         Ok(())
     }
 
+    /// What [`Self::take`] changes.
+    #[inline]
+    fn mark(&self) -> (usize, [usize; 2], u32) {
+        (self.cur, self.rb, self.remaining)
+    }
+
+    #[inline]
+    fn back(&mut self, to: (usize, [usize; 2], u32)) {
+        (self.cur, self.rb, self.remaining) = to;
+    }
+
     /// Account for one symbol, switching type first when the block is spent.
-    fn take(&mut self, bits: &mut Bits<'_>) -> Result<(), Error> {
+    fn take(&mut self, bits: &mut BitReader<'_>) -> Result<(), Error> {
         if self.remaining == 0 {
             self.switch(bits)?;
         }
@@ -432,25 +316,25 @@ impl Blocks {
 }
 
 /// RFC 7932 section 7.3.
-fn read_context_map(bits: &mut Bits<'_>, size: usize) -> Result<(Vec<u8>, usize), Error> {
+fn read_context_map(bits: &mut BitReader<'_>, size: usize) -> Result<(Vec<u8>, usize), Error> {
     let ntrees = read_var_u8(bits)? as usize + 1;
     let mut map = vec![0u8; size];
     if ntrees == 1 {
         return Ok((map, 1));
     }
     let rle_max = if bits.bit()? == 1 {
-        bits.read(4)? as usize + 1
+        bits.bits(4)? as usize + 1
     } else {
         0
     };
     let code = read_prefix_code(bits, ntrees + rle_max)?;
     let mut i = 0usize;
     while i < size {
-        let s = code.decode(bits)?;
+        let s = usize::from(code.decode(bits)?);
         if s == 0 {
             i += 1;
         } else if s <= rle_max {
-            let run = (1usize << s) + bits.read(s as u32)? as usize;
+            let run = (1usize << s) + bits.bits(s as u32)? as usize;
             if i + run > size {
                 return Err(Error::Malformed("context map run"));
             }
@@ -567,256 +451,404 @@ fn transform(word: &[u8], t: usize) -> Result<Vec<u8>, Error> {
     Ok(out)
 }
 
-/// Decompress a Brotli stream. The output is never larger than `limit`.
-pub fn decompress(input: &[u8], limit: usize) -> Result<Vec<u8>, Error> {
-    let mut bits = Bits {
-        data: input,
-        pos: 0,
-    };
-    // Stream header: WBITS.
-    let wbits = if bits.bit()? == 0 {
-        16
-    } else {
-        let n = bits.read(3)?;
-        if n != 0 {
-            17 + n
-        } else {
-            let m = bits.read(3)?;
-            match m {
-                0 => 17,
-                1 => return Err(Error::Malformed("large window")),
-                m => 8 + m,
-            }
-        }
-    };
-    let window = (1usize << wbits) - 16;
-    let mut out: Vec<u8> = Vec::new();
-    let mut dist_rb: [i64; 4] = [16, 15, 11, 4]; // index 3 is the last distance
+/// The next thing in a meta-block.
+#[derive(Clone, Copy)]
+enum Step {
+    Command,
+    /// So many letters, and then a copy.
+    Letters(usize, Copy),
+    Distance(Copy),
+}
 
-    loop {
-        let is_last = bits.bit()? == 1;
-        if is_last && bits.bit()? == 1 {
-            break;
+#[derive(Clone, Copy)]
+struct Copy {
+    len: usize,
+    /// Its distance is written, and not the last one.
+    explicit: bool,
+}
+
+/// A meta-block that is packed.
+struct Meta {
+    lit: Blocks,
+    cmd: Blocks,
+    dst: Blocks,
+    modes: Vec<u8>,
+    lit_map: Vec<u8>,
+    dist_map: Vec<u8>,
+    lit_codes: Vec<Huffman>,
+    cmd_codes: Vec<Huffman>,
+    dist_codes: Vec<Huffman>,
+    npostfix: u32,
+    ndirect: usize,
+    /// How much is still to be written.
+    left: usize,
+    next: Step,
+}
+
+/// Where a stream is.
+enum At {
+    Head,
+    /// Before a meta-block.
+    Between,
+    /// Bytes as they are, or that mean nothing.
+    Plain {
+        left: usize,
+        skipped: bool,
+    },
+    Meta(Box<Meta>),
+    Over,
+}
+
+pub(crate) struct Brotli {
+    at: At,
+    window: usize,
+    /// The last distances, the newest at the end.
+    distances: [i64; 4],
+    /// This meta-block is the last.
+    last: bool,
+}
+
+impl Brotli {
+    pub(crate) fn new() -> Brotli {
+        Brotli {
+            at: At::Head,
+            window: 0,
+            distances: [16, 15, 11, 4],
+            last: false,
         }
-        let nibbles = bits.read(2)?;
+    }
+
+    /// Stream header: WBITS.
+    fn head(&mut self, bits: &mut BitReader<'_>) -> Result<At, Error> {
+        let wbits = if bits.bit()? == 0 {
+            16
+        } else {
+            let n = bits.bits(3)?;
+            if n != 0 {
+                17 + n
+            } else {
+                match bits.bits(3)? {
+                    0 => 17,
+                    1 => return Err(Error::Malformed("large window")),
+                    m => 8 + m,
+                }
+            }
+        };
+        self.window = (1usize << wbits) - 16;
+        Ok(At::Between)
+    }
+
+    /// The head of a meta-block.
+    fn block(&mut self, bits: &mut BitReader<'_>, out: &Out) -> Result<At, Error> {
+        self.last = bits.bit()? == 1;
+        if self.last && bits.bit()? == 1 {
+            return Ok(At::Over);
+        }
+        let nibbles = bits.bits(2)?;
         if nibbles == 3 {
             // Metadata: skipped.
             if bits.bit()? != 0 {
                 return Err(Error::Malformed("reserved bit"));
             }
-            let nbytes = bits.read(2)?;
+            let nbytes = bits.bits(2)?;
             let mut skip = 0usize;
             for i in 0..nbytes {
-                skip |= (bits.read(8)? as usize) << (8 * i);
+                skip |= (bits.bits(8)? as usize) << (8 * i);
             }
             if nbytes > 0 {
                 skip += 1;
             }
-            bits.align();
-            if skip > bits.bytes_left() {
-                return Err(Error::Truncated);
-            }
-            bits.pos += skip * 8;
-            if is_last {
-                break;
-            }
-            continue;
+            bits.byte_align();
+            return Ok(At::Plain {
+                left: skip,
+                skipped: true,
+            });
         }
         let nibbles = 4 + nibbles;
-        let mlen = bits.read(nibbles * 4)? as usize + 1;
+        let mlen = bits.bits(nibbles * 4)? as usize + 1;
         if nibbles > 4 && (mlen - 1) >> ((nibbles - 1) * 4) == 0 {
             return Err(Error::Malformed("meta-block length has a zero top nibble"));
         }
-        if out.len().saturating_add(mlen) > limit {
+        if !out.may_have(mlen) {
             return Err(Error::TooLarge);
         }
-        if !is_last && bits.bit()? == 1 {
-            bits.align();
-            let start = bits.pos >> 3;
-            let body = input.get(start..start + mlen).ok_or(Error::Truncated)?;
-            out.extend_from_slice(body);
-            bits.pos += mlen * 8;
-            continue;
+        if !self.last && bits.bit()? == 1 {
+            bits.byte_align();
+            return Ok(At::Plain {
+                left: mlen,
+                skipped: false,
+            });
         }
+        Meta::read(bits, mlen).map(|m| At::Meta(Box::new(m)))
+    }
+}
 
-        // Compressed meta-block.
-        let mut lit = Blocks::read(&mut bits)?;
-        let mut cmd = Blocks::read(&mut bits)?;
-        let mut dst = Blocks::read(&mut bits)?;
-        let npostfix = bits.read(2)?;
-        let ndirect = (bits.read(4)? as usize) << npostfix;
-        let mut modes = Vec::with_capacity(lit.ntypes);
-        for _ in 0..lit.ntypes {
-            modes.push(bits.read(2)? as u8);
-        }
-        let (lit_map, nlit_trees) = read_context_map(&mut bits, lit.ntypes * 64)?;
-        let (dist_map, ndist_trees) = read_context_map(&mut bits, dst.ntypes * 4)?;
-        let mut lit_codes = Vec::with_capacity(nlit_trees);
-        for _ in 0..nlit_trees {
-            lit_codes.push(read_prefix_code(&mut bits, 256)?);
-        }
-        let mut cmd_codes = Vec::with_capacity(cmd.ntypes);
-        for _ in 0..cmd.ntypes {
-            cmd_codes.push(read_prefix_code(&mut bits, 704)?);
-        }
-        let dist_alphabet = 16 + ndirect + (48usize << npostfix);
-        let mut dist_codes = Vec::with_capacity(ndist_trees);
-        for _ in 0..ndist_trees {
-            dist_codes.push(read_prefix_code(&mut bits, dist_alphabet)?);
-        }
-
-        let end = out.len() + mlen;
-        while out.len() < end {
-            cmd.take(&mut bits)?;
-            let sym = cmd_codes
-                .get(cmd.cur)
-                .ok_or(Error::Malformed("command tree"))?
-                .decode(&mut bits)?;
-            let cell = sym >> 6;
-            let ic = CELL_INSERT.get(cell).copied().unwrap_or(0) + ((sym >> 3) & 7);
-            let cc = CELL_COPY.get(cell).copied().unwrap_or(0) + (sym & 7);
-            let ins_len =
-                INSERT_BASE.get(ic).copied().unwrap_or(0).saturating_add(
-                    bits.read(u32::from(INSERT_EXTRA.get(ic).copied().unwrap_or(0)))?,
-                ) as usize;
-            let copy_len = COPY_BASE
-                .get(cc)
-                .copied()
-                .unwrap_or(0)
-                .saturating_add(bits.read(u32::from(COPY_EXTRA.get(cc).copied().unwrap_or(0)))?)
-                as usize;
-            if ins_len > end - out.len() {
-                return Err(Error::Malformed("insert past the meta-block"));
-            }
-            for _ in 0..ins_len {
-                lit.take(&mut bits)?;
-                let n = out.len();
-                let p1 = if n >= 1 {
-                    out.get(n - 1).copied().unwrap_or(0)
-                } else {
-                    0
-                };
-                let p2 = if n >= 2 {
-                    out.get(n - 2).copied().unwrap_or(0)
-                } else {
-                    0
-                };
-                let mode = modes.get(lit.cur).copied().unwrap_or(0);
-                let ctx = literal_context(mode, p1, p2);
-                let tree = lit_map
-                    .get(lit.cur * 64 + ctx)
-                    .copied()
-                    .map(usize::from)
-                    .unwrap_or(0);
-                let s = lit_codes
-                    .get(tree)
-                    .ok_or(Error::Malformed("literal tree"))?
-                    .decode(&mut bits)?;
-                out.push(s as u8);
-            }
-            if out.len() >= end {
-                break;
-            }
-
-            // The distance.
-            let mut dist_code = 0usize;
-            let explicit = sym >= 128;
-            if explicit {
-                dst.take(&mut bits)?;
-                let ctx = match copy_len {
-                    2 => 0,
-                    3 => 1,
-                    4 => 2,
-                    _ => 3,
-                };
-                let tree = dist_map
-                    .get(dst.cur * 4 + ctx)
-                    .copied()
-                    .map(usize::from)
-                    .unwrap_or(0);
-                dist_code = dist_codes
-                    .get(tree)
-                    .ok_or(Error::Malformed("distance tree"))?
-                    .decode(&mut bits)?;
-            }
-            let last = |k: usize| dist_rb.get(3 - k).copied().unwrap_or(0);
-            let distance: i64 = if dist_code < 16 {
-                let (base, delta): (i64, i64) = match dist_code {
-                    0 => (last(0), 0),
-                    1 => (last(1), 0),
-                    2 => (last(2), 0),
-                    3 => (last(3), 0),
-                    4 => (last(0), -1),
-                    5 => (last(0), 1),
-                    6 => (last(0), -2),
-                    7 => (last(0), 2),
-                    8 => (last(0), -3),
-                    9 => (last(0), 3),
-                    10 => (last(1), -1),
-                    11 => (last(1), 1),
-                    12 => (last(1), -2),
-                    13 => (last(1), 2),
-                    14 => (last(1), -3),
-                    _ => (last(1), 3),
-                };
-                base + delta
-            } else if dist_code < 16 + ndirect {
-                (dist_code - 15) as i64
-            } else {
-                let d = dist_code - ndirect - 16;
-                let ndistbits = 1 + (d >> (npostfix + 1));
-                let hcode = d >> npostfix;
-                let lcode = d & ((1usize << npostfix) - 1);
-                let offset = ((2 + (hcode & 1)) << ndistbits) - 4;
-                let extra = bits.read(ndistbits as u32)? as usize;
-                (((offset + extra) << npostfix) + lcode + ndirect + 1) as i64
+impl Machine for Brotli {
+    fn run(&mut self, bits: &mut BitReader<'_>, out: &mut Out) -> Result<(), Error> {
+        loop {
+            let mark = bits.mark();
+            let next = match &mut self.at {
+                At::Over => return Ok(()),
+                At::Head => self.head(bits),
+                At::Between => self.block(bits, out),
+                At::Plain { left, skipped } => {
+                    let now = bits.take(*left);
+                    if !*skipped {
+                        out.extend(now)?;
+                    }
+                    *left -= now.len();
+                    if *left > 0 {
+                        return Err(Error::Truncated);
+                    }
+                    Ok(if self.last { At::Over } else { At::Between })
+                }
+                At::Meta(meta) => {
+                    meta.run(bits, out, self.window, &mut self.distances)?;
+                    Ok(if self.last { At::Over } else { At::Between })
+                }
             };
-            if distance <= 0 {
-                return Err(Error::Malformed("non-positive distance"));
+            match next {
+                Ok(next) => self.at = next,
+                Err(Error::Truncated) => {
+                    bits.back(mark);
+                    return Err(Error::Truncated);
+                }
+                Err(e) => return Err(e),
             }
-            let max_distance = i64::try_from(out.len().min(window)).unwrap_or(i64::MAX);
-            if distance <= max_distance {
-                if dist_code != 0 {
-                    dist_rb = [dist_rb[1], dist_rb[2], dist_rb[3], distance];
-                }
-                if copy_len > end - out.len() {
-                    return Err(Error::Malformed("copy past the meta-block"));
-                }
-                let from = out.len() - distance as usize;
-                for k in 0..copy_len {
-                    let b = out.get(from + k).copied().unwrap_or(0);
-                    out.push(b);
-                }
-            } else {
-                // A static dictionary reference.
-                if !(4..=24).contains(&copy_len) {
-                    return Err(Error::Malformed("dictionary word length"));
-                }
-                let word_id = (distance - max_distance - 1) as usize;
-                let nbits = u32::from(NDBITS.get(copy_len).copied().unwrap_or(0));
-                let idx = word_id & ((1usize << nbits) - 1);
-                let t = word_id >> nbits;
-                // The offset of length `n` is the sum of (count * length) below.
-                let mut offset = 0usize;
-                for l in 4..copy_len {
-                    offset += l << NDBITS.get(l).copied().unwrap_or(0);
-                }
-                let start = offset + idx * copy_len;
-                let word = DICT
-                    .get(start..start + copy_len)
-                    .ok_or(Error::Malformed("dictionary word"))?;
-                let w = transform(word, t)?;
-                if w.len() > end - out.len() {
-                    return Err(Error::Malformed("dictionary word past the meta-block"));
-                }
-                out.extend_from_slice(&w);
-            }
-        }
-        if is_last {
-            break;
         }
     }
-    Ok(out)
+
+    fn window(&self) -> usize {
+        self.window
+    }
+}
+
+impl Meta {
+    fn read(bits: &mut BitReader<'_>, left: usize) -> Result<Meta, Error> {
+        let lit = Blocks::read(bits)?;
+        let cmd = Blocks::read(bits)?;
+        let dst = Blocks::read(bits)?;
+        let npostfix = bits.bits(2)?;
+        let ndirect = (bits.bits(4)? as usize) << npostfix;
+        let mut modes = Vec::with_capacity(lit.ntypes);
+        for _ in 0..lit.ntypes {
+            modes.push(bits.bits(2)? as u8);
+        }
+        let (lit_map, nlit_trees) = read_context_map(bits, lit.ntypes * 64)?;
+        let (dist_map, ndist_trees) = read_context_map(bits, dst.ntypes * 4)?;
+        let mut codes = |n: usize, alphabet: usize| -> Result<Vec<Huffman>, Error> {
+            (0..n).map(|_| read_prefix_code(bits, alphabet)).collect()
+        };
+        Ok(Meta {
+            lit_codes: codes(nlit_trees, 256)?,
+            cmd_codes: codes(cmd.ntypes, 704)?,
+            dist_codes: codes(ndist_trees, 16 + ndirect + (48usize << npostfix))?,
+            lit,
+            cmd,
+            dst,
+            modes,
+            lit_map,
+            dist_map,
+            npostfix,
+            ndirect,
+            left,
+            next: Step::Command,
+        })
+    }
+
+    /// Write what there is to write.
+    fn run(
+        &mut self,
+        bits: &mut BitReader<'_>,
+        out: &mut Out,
+        window: usize,
+        distances: &mut [i64; 4],
+    ) -> Result<(), Error> {
+        while self.left > 0 {
+            let mark = bits.mark();
+            let done = match self.next {
+                Step::Command => {
+                    let blocks = self.cmd.mark();
+                    self.command(bits)
+                        .inspect_err(|_| self.cmd.back(blocks))
+                        .map(|next| self.next = next)
+                }
+                Step::Letters(0, then) => {
+                    self.next = Step::Distance(then);
+                    Ok(())
+                }
+                Step::Letters(n, then) => {
+                    let blocks = self.lit.mark();
+                    self.letter(bits, out)
+                        .inspect_err(|_| self.lit.back(blocks))
+                        .map(|()| self.next = Step::Letters(n - 1, then))
+                }
+                Step::Distance(copy) => {
+                    let blocks = self.dst.mark();
+                    let code = self.distance(bits, copy, distances);
+                    let code = code.inspect_err(|_| self.dst.back(blocks));
+                    match code {
+                        Ok((code, distance)) => {
+                            self.copy(out, copy.len, code, distance, window, distances)?;
+                            self.next = Step::Command;
+                            Ok(())
+                        }
+                        Err(e) => Err(e),
+                    }
+                }
+            };
+            if let Err(e) = done {
+                bits.back(mark);
+                return Err(e);
+            }
+        }
+        Ok(())
+    }
+
+    fn command(&mut self, bits: &mut BitReader<'_>) -> Result<Step, Error> {
+        self.cmd.take(bits)?;
+        let codes = self.cmd_codes.get(self.cmd.cur);
+        let codes = codes.ok_or(Error::Malformed("command tree"))?;
+        let sym = usize::from(codes.decode(bits)?);
+        let cell = sym >> 6;
+        let ic = CELL_INSERT.get(cell).copied().unwrap_or(0) + ((sym >> 3) & 7);
+        let cc = CELL_COPY.get(cell).copied().unwrap_or(0) + (sym & 7);
+        let mut length = |base: &[u32], extra: &[u8], code: usize| -> Result<usize, Error> {
+            let more = bits.bits(u32::from(extra.get(code).copied().unwrap_or(0)))?;
+            Ok(base.get(code).copied().unwrap_or(0).saturating_add(more) as usize)
+        };
+        let insert = length(&INSERT_BASE, &INSERT_EXTRA, ic)?;
+        let copy = length(&COPY_BASE, &COPY_EXTRA, cc)?;
+        if insert > self.left {
+            return Err(Error::Malformed("insert past the meta-block"));
+        }
+        let copy = Copy {
+            len: copy,
+            explicit: sym >= 128,
+        };
+        Ok(Step::Letters(insert, copy))
+    }
+
+    #[inline]
+    fn letter(&mut self, bits: &mut BitReader<'_>, out: &mut Out) -> Result<(), Error> {
+        self.lit.take(bits)?;
+        let (p1, p2) = out.last_two();
+        let mode = self.modes.get(self.lit.cur).copied().unwrap_or(0);
+        let at = self.lit.cur * 64 + literal_context(mode, p1, p2);
+        let tree = self.lit_map.get(at).copied().unwrap_or(0);
+        let code = self.lit_codes.get(usize::from(tree));
+        let code = code.ok_or(Error::Malformed("literal tree"))?;
+        out.push(code.decode(bits)? as u8)?;
+        self.left -= 1;
+        Ok(())
+    }
+
+    /// The distance and what it was written as.
+    fn distance(
+        &mut self,
+        bits: &mut BitReader<'_>,
+        copy: Copy,
+        distances: &[i64; 4],
+    ) -> Result<(usize, i64), Error> {
+        let mut code = 0usize;
+        if copy.explicit {
+            self.dst.take(bits)?;
+            let ctx = copy.len.clamp(2, 5) - 2;
+            let tree = self.dist_map.get(self.dst.cur * 4 + ctx).copied();
+            let codes = self.dist_codes.get(usize::from(tree.unwrap_or(0)));
+            let codes = codes.ok_or(Error::Malformed("distance tree"))?;
+            code = usize::from(codes.decode(bits)?);
+        }
+        let last = |k: usize| distances.get(3 - k).copied().unwrap_or(0);
+        let distance: i64 = if code < 16 {
+            let (base, delta): (i64, i64) = match code {
+                0 => (last(0), 0),
+                1 => (last(1), 0),
+                2 => (last(2), 0),
+                3 => (last(3), 0),
+                4 => (last(0), -1),
+                5 => (last(0), 1),
+                6 => (last(0), -2),
+                7 => (last(0), 2),
+                8 => (last(0), -3),
+                9 => (last(0), 3),
+                10 => (last(1), -1),
+                11 => (last(1), 1),
+                12 => (last(1), -2),
+                13 => (last(1), 2),
+                14 => (last(1), -3),
+                _ => (last(1), 3),
+            };
+            base + delta
+        } else if code < 16 + self.ndirect {
+            (code - 15) as i64
+        } else {
+            let d = code - self.ndirect - 16;
+            let ndistbits = 1 + (d >> (self.npostfix + 1));
+            let hcode = d >> self.npostfix;
+            let lcode = d & ((1usize << self.npostfix) - 1);
+            let offset = ((2 + (hcode & 1)) << ndistbits) - 4;
+            let extra = bits.bits(ndistbits as u32)? as usize;
+            (((offset + extra) << self.npostfix) + lcode + self.ndirect + 1) as i64
+        };
+        if distance <= 0 {
+            return Err(Error::Malformed("non-positive distance"));
+        }
+        Ok((code, distance))
+    }
+
+    fn copy(
+        &mut self,
+        out: &mut Out,
+        len: usize,
+        code: usize,
+        distance: i64,
+        window: usize,
+        distances: &mut [i64; 4],
+    ) -> Result<(), Error> {
+        let furthest = i64::try_from(out.len().min(window)).unwrap_or(i64::MAX);
+        if distance <= furthest {
+            if code != 0 {
+                let [_, b, c, d] = *distances;
+                *distances = [b, c, d, distance];
+            }
+            if len > self.left {
+                return Err(Error::Malformed("copy past the meta-block"));
+            }
+            out.copy(distance as usize, len)?;
+            self.left -= len;
+            return Ok(());
+        }
+        // A static dictionary reference.
+        if !(4..=24).contains(&len) {
+            return Err(Error::Malformed("dictionary word length"));
+        }
+        let word_id = (distance - furthest - 1) as usize;
+        let nbits = u32::from(NDBITS.get(len).copied().unwrap_or(0));
+        let idx = word_id & ((1usize << nbits) - 1);
+        // The offset of length `n` is the sum of (count * length) below.
+        let mut offset = 0usize;
+        for l in 4..len {
+            offset += l << NDBITS.get(l).copied().unwrap_or(0);
+        }
+        let start = offset + idx * len;
+        let word = DICT.get(start..start + len);
+        let word = transform(
+            word.ok_or(Error::Malformed("dictionary word"))?,
+            word_id >> nbits,
+        )?;
+        if word.len() > self.left {
+            return Err(Error::Malformed("dictionary word past the meta-block"));
+        }
+        out.extend(&word)?;
+        self.left -= word.len();
+        Ok(())
+    }
+}
+
+/// Decompress a Brotli stream. The output is never larger than `limit`.
+pub fn decompress(input: &[u8], limit: usize) -> Result<Vec<u8>, Error> {
+    whole(Brotli::new(), input, limit).map(|(out, _)| out)
 }
 
 #[cfg(test)]

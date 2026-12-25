@@ -739,7 +739,7 @@ impl Shell {
             ..Target::web(&u)
         });
         let home = arrived.home(tab.0);
-        let body = arrived.body.clone();
+        let (body, more) = (arrived.body.clone(), arrived.more);
         let mut doc = Doc::new(tab, arrived, load);
         doc.inside = Some((page, frame));
         doc.at = at;
@@ -748,7 +748,7 @@ impl Shell {
         self.pages.open(id.page(), &home, opening);
         self.tell_looks();
         self.place(id, None, fragment);
-        self.send_body(id, &body);
+        self.send_body(id, &body, !more);
     }
 
     /// The page of a frame can be shown: it takes the place of what was there. Whether it is

@@ -6,7 +6,7 @@
 //! which the Encoding Standard folds into `windows-1252`). Any other label is
 //! decoded as UTF-8 with replacement characters; no page is refused for it.
 
-use px_dom::encoding::Encoding;
+use px_dom::encoding::{Decoder, Encoding};
 
 fn label(l: &str) -> Option<Encoding> {
     Encoding::of_label(l.trim().trim_matches(['"', '\'']))
@@ -43,9 +43,12 @@ fn prescan(bytes: &[u8]) -> Option<Encoding> {
     None
 }
 
-/// Decode `bytes` as a page. `content_type` is the response header, if any.
+/// How many bytes of a page there have to be to say how it is written, if they are not all.
+pub const ENOUGH: usize = 1024;
+
+/// What reads a page that begins with `bytes`, and how many of those are a mark and no text.
 #[must_use]
-pub fn decode_html(bytes: &[u8], content_type: Option<&str>) -> String {
+pub fn decoder(bytes: &[u8], content_type: Option<&str>) -> (Decoder, usize) {
     let said = || {
         let header = content_type.and_then(header_charset).and_then(label);
         // Markup that says it is UTF-16 is not: it could not have been read.
@@ -54,7 +57,18 @@ pub fn decode_html(bytes: &[u8], content_type: Option<&str>) -> String {
             other => Some(other),
         })
     };
-    said().unwrap_or(Encoding::Utf8).decode(bytes)
+    let (encoding, skip) =
+        Encoding::of_mark(bytes).unwrap_or_else(|| (said().unwrap_or(Encoding::Utf8), 0));
+    (Decoder::new(encoding), skip)
+}
+
+/// Decode `bytes` as a page. `content_type` is the response header, if any.
+#[must_use]
+pub fn decode_html(bytes: &[u8], content_type: Option<&str>) -> String {
+    let (mut decoder, skip) = decoder(bytes, content_type);
+    decoder
+        .decode(bytes.get(skip..).unwrap_or_default(), true)
+        .0
 }
 
 #[cfg(test)]

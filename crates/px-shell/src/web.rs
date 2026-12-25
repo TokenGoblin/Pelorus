@@ -25,8 +25,8 @@ use px_ipc::page::{
     HeaderLines, Need, NeedId, ReadAs, Seen, Shown, UrlText, Word,
 };
 use px_net::browse::{
-    self, Ask, CacheMode, Fetched, LoadError, Loader, RedirectMode, Referrer, ScriptAs, ScriptAsk,
-    ScriptFetch, Source, WebSession,
+    self, Ask, CacheMode, Coming, Document, Fetched, LoadError, Loader, RedirectMode, Referrer,
+    ScriptAs, ScriptAsk, ScriptFetch, Source, WebSession,
 };
 use px_net::disposition::{Disposition, file_name};
 use px_net::fetch::FetchError;
@@ -52,6 +52,9 @@ pub const AT_ONCE: usize = 6;
 
 /// How many of them altogether.
 pub const ALL_AT_ONCE: usize = 24;
+
+/// How many of either pictures leave to what the page cannot go on without.
+const LEFT_BY_PICTURES: usize = 2;
 
 /// The shell's handle on the network: the browsing session, begun on first use and
 /// shared by every load.
@@ -112,15 +115,31 @@ impl Net {
             ))));
             return;
         };
-        let mut loader = self.loader(session, cancel);
-        let step = self.navigate(&mut loader, ask, how, tell);
-        session.save_cookies();
-        let is_page = matches!(&step, Step::Page(a) if !a.failed);
-        tell(step);
-        if is_page {
-            answer_wants(&loader, session, cancel, tell, wants);
-            session.save_cookies();
-        }
+        std::thread::scope(|s| {
+            let (say, begins) = std::sync::mpsc::channel();
+            let going = s.spawn(move || {
+                let mut loader = self.loader(session, cancel);
+                let step = self.navigate(&mut loader, ask, how, (tell, say));
+                session.save_cookies();
+                let is_page = matches!(&step, Step::Page(a) if !a.failed);
+                tell(step);
+                is_page.then_some(loader)
+            });
+            // A page that is on its way needs things before all of it is here.
+            let loader = match begins.recv() {
+                Ok(source) => {
+                    let mut loader = self.loader(session, cancel);
+                    loader.stand_in(&source);
+                    session.save_cookies();
+                    Some(loader)
+                }
+                Err(_) => going.join().ok().flatten(),
+            };
+            if let Some(loader) = loader {
+                answer_wants(&loader, session, cancel, tell, wants);
+                session.save_cookies();
+            }
+        });
     }
 
     /// Answer for the document `source`, which was not fetched by itself, for as long as it
@@ -427,7 +446,14 @@ impl Net {
         (silent && by_reader && !self.is_always_safe(&plain)).then_some(plain)
     }
 
-    fn navigate(&self, loader: &mut Loader<'_>, ask: &Ask, how: How, tell: &Tell) -> Step {
+    /// `say` is told who the page is if it begins before it ends.
+    fn navigate(
+        &self,
+        loader: &mut Loader<'_>,
+        ask: &Ask,
+        how: How,
+        (tell, say): (&Tell, Sender<Arc<Source>>),
+    ) -> Step {
         let url = ask.url.as_str();
         let begun = Arc::new(AtomicBool::new(false));
         // What is in a frame puts nothing in the reader's folder.
@@ -441,11 +467,21 @@ impl Net {
                 tell(Step::Saving(saving));
             }))
         });
+        let coming = Arc::new(Arriving {
+            tell: Arc::clone(tell),
+            say: Mutex::new(Some(say)),
+            begun: Arc::default(),
+        });
         let ask = Ask {
             taker: basket.clone().map(|b| b as Arc<dyn Taker>),
+            coming: Some(Arc::clone(&coming) as Arc<dyn Coming>),
             ..ask.clone()
         };
         let doc = loader.navigate_to(&ask);
+        if coming.begun.load(Ordering::Relaxed) {
+            // What there is of it if the connection broke.
+            return Step::Body(Vec::new(), true);
+        }
         if begun.load(Ordering::Relaxed) {
             // Whole only if every check after the last byte let it be.
             let part = basket.and_then(|b| b.part());
@@ -508,6 +544,65 @@ impl Net {
     }
 }
 
+/// Hands a page over while it comes.
+struct Arriving {
+    tell: Tell,
+    /// Who waits for its beginning.
+    say: Mutex<Option<Sender<Arc<Source>>>>,
+    /// It was handed over.
+    begun: Arc<AtomicBool>,
+}
+
+/// Where the body of one goes. The page is said to be there with the first of it: one without
+/// any gets a note in its place.
+struct Showing {
+    page: Option<(Box<Arrived>, Sender<Arc<Source>>)>,
+    tell: Tell,
+    begun: Arc<AtomicBool>,
+}
+
+impl Coming for Arriving {
+    fn begins(&self, page: Document) -> Option<Box<dyn Write + Send>> {
+        let shown = shown_as(page.content_type.as_deref());
+        if !matches!(shown, Some(Shown::Page)) {
+            return None;
+        }
+        let page = Box::new(Arrived::web(page, Shown::Page, ""));
+        Some(Box::new(Showing {
+            page: Some((page, lock(&self.say).take()?)),
+            tell: Arc::clone(&self.tell),
+            begun: Arc::clone(&self.begun),
+        }))
+    }
+}
+
+impl Write for Showing {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        let step = match self.page.take() {
+            Some((mut page, say)) if !bytes.is_empty() => {
+                self.begun.store(true, Ordering::Relaxed);
+                if let Some(source) = &page.from {
+                    // An error here means that nobody waits any more.
+                    let _ = say.send(Arc::clone(source));
+                }
+                page.body = bytes.to_vec();
+                page.more = true;
+                Step::Page(page)
+            }
+            none => {
+                self.page = none;
+                Step::Body(bytes.to_vec(), false)
+            }
+        };
+        (self.tell)(step);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
 /// What waits to be fetched for a page, and what is on its way.
 #[derive(Default)]
 struct Queue {
@@ -557,13 +652,22 @@ impl Fetching<'_> {
     /// The first that waits and whose server is not busy enough.
     fn take(&self, q: &mut Queue) -> Option<Job> {
         let more = self.streams.load(Ordering::Relaxed);
-        let goes = |((_, need, ..), lane): &Job| {
+        let is_picture = |((_, need, ..), _): &Job| matches!(need, Need::Picture(..));
+        let goes = |job: &Job| {
+            let ((_, need, ..), lane) = job;
+            let left = if is_picture(job) { LEFT_BY_PICTURES } else { 0 };
+            if left > 0 && q.threads + left >= ALL_AT_ONCE + more {
+                return false;
+            }
             let Some(key) = lane else { return true };
             let busy = q.asked.get(key).copied().unwrap_or(0);
             let many = || self.loader.lane(address(need)?).map(|l| l.1);
-            busy < AT_ONCE + more || many() == Some(true)
+            busy + left < AT_ONCE + more || many() == Some(true)
         };
-        let at = q.waiting.iter().position(goes)?;
+        // Pictures come last: a page can be read and used without them.
+        let waits = || q.waiting.iter().enumerate();
+        let first = waits().find(|(_, j)| !is_picture(j) && goes(j));
+        let (at, _) = first.or_else(|| waits().find(|(_, j)| goes(j)))?;
         let job = q.waiting.remove(at)?;
         if let Some(key) = &job.1 {
             *q.asked.entry(key.clone()).or_default() += 1;

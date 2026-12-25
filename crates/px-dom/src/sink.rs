@@ -790,6 +790,8 @@ pub enum Pause {
     Script(NodeId),
     /// Everything there was has been read.
     End,
+    /// All that is here has been read, and there is more to come.
+    More,
 }
 
 /// A document that is read with script running in it (HTML, "parsing", with the
@@ -800,6 +802,8 @@ pub struct Reader {
     truncated: Rc<Cell<usize>>,
     html: String,
     at: usize,
+    /// More of it is to come.
+    more: bool,
     abandoned: bool,
 }
 
@@ -815,8 +819,24 @@ impl Reader {
             truncated,
             html,
             at: 0,
+            more: false,
             abandoned: false,
         }
+    }
+
+    /// This is more of it, after what there was, and whether there is more still. Before the
+    /// first time there is not.
+    pub fn have(&mut self, html: &str, more: bool) {
+        if !self.abandoned {
+            self.html.push_str(html);
+        }
+        self.more = more;
+    }
+
+    /// How much of it has been read.
+    #[must_use]
+    pub fn at(&self) -> usize {
+        self.at
     }
 
     /// Read on, to the next script or the end.
@@ -831,10 +851,11 @@ impl Reader {
             }
             let rest = self.html.get(self.at..).unwrap_or_default();
             if rest.is_empty() {
-                return Pause::End;
+                return if self.more { Pause::More } else { Pause::End };
             }
             if self.truncated.get() >= MAX_REFUSALS_BEFORE_ABANDONING {
                 self.abandoned = true;
+                self.more = false;
                 self.at = self.html.len();
                 return Pause::End;
             }

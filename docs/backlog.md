@@ -2019,8 +2019,7 @@ ones that sites miss most first:
 - `performance` says nothing of what was fetched, nor when anything was drawn. A
   `FontFace` that script makes says it has loaded before it is here.
 - **Answers that go on** (ADR 073) are those that say so by their type or by `no-store`,
-  and only for `fetch` and `EventSource`: an `XMLHttpRequest` is told of its progress once,
-  and a packed answer is read whole. A `WebSocket` (ADR 074) has no compression. An
+  and only for `fetch` and `EventSource`: an `XMLHttpRequest` is told of its progress once. A `WebSocket` (ADR 074) has no compression. An
   address from `URL.createObjectURL` cannot be opened in a tab or a frame when it is of a
   page; `keepalive`, and what `sendBeacon` says, ends with its page.
 - A paste is told to the page with its text (`DataTransfer`); a copy and a cut are not, so
@@ -2071,8 +2070,7 @@ ones that sites miss most first:
   while nothing is said; `px-display` has no way to.
 - Windows tells of a key that is let go; neither side tells of modifier keys alone.
 - Streams (`px_script::dom::streams`): an answer whose length is not said is handed over as it
-  comes, but not one that is packed (`px-compress` has no streaming form) or that is kept for
-  the next time. Nothing is sent piece by piece. There is no reading into the caller's own buffer
+  comes, but not one that is kept for the next time. Nothing is sent piece by piece. There is no reading into the caller's own buffer
   (`getReader({mode: 'byob'})`), and a stream cannot be given to another window.
 - `console` has no place to be read in the window. The last 100 lines are kept for tests.
 - Of a slider's thumb and track (`::-webkit-slider-thumb`, `::slider-track`) the size, the

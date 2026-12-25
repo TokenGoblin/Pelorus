@@ -492,7 +492,11 @@ fn what_goes_on_is_told_of_only_to_who_may_know() {
         assert_eq!((begun[0].status, begun[0].tainting), (200, Tainting::Basic));
         assert_eq!(names(&begun[0]), ["content-type", "x-own", "connection"]);
         let req = asked().remove(0);
-        assert!(req.contains("\r\nAccept-Encoding: identity\r\n"), "{req}");
+        // It may be packed, for it is unpacked as it comes.
+        assert!(
+            req.contains("\r\nAccept-Encoding: gzip, deflate, br\r\n"),
+            "{req}"
+        );
         get(l, &ask("http://site.test/data")).unwrap();
         assert!(asked().remove(0).contains("n=1"), "its cookie is kept");
 

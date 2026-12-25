@@ -78,6 +78,7 @@
 //! attribute over its bounds, a transport error. A denied fetch has no
 //! [`FetchOutcome::response`].
 
+use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
@@ -102,7 +103,7 @@ use px_block::filter::ResourceType;
 use px_block::known::Known;
 
 use crate::http1::ResponseHead;
-use crate::live::{self, Begun, Live};
+use crate::live::{self, Begun, Ear, Live};
 use crate::save::{Take, Taker};
 use crate::sock::{Knock, Mouth};
 use crate::transport::{Cancel, Connections, Early};
@@ -362,6 +363,8 @@ pub struct FetchContext {
     pub taker: Option<Arc<dyn Taker>>,
     /// Who reads an answer that goes on while it comes.
     pub live: Option<Arc<dyn Live>>,
+    /// For a navigation: who shows a page while it comes.
+    pub(crate) page: Option<Arc<dyn live::Page>>,
     /// For a `WebSocket`: what the page says on it, and what it would talk about.
     pub talk: Option<(Arc<Mouth>, String)>,
     /// Whether what the site was answered before will do.
@@ -465,6 +468,7 @@ impl FetchContext {
             cancel: None,
             taker: None,
             live: None,
+            page: None,
             talk: None,
             cache: CacheMode::Default,
         })
@@ -1474,7 +1478,31 @@ impl<'a> SecureFetcher<'a> {
             }
         };
         let redirected = out.urls.len() > 1;
-        let early = |head: &ResponseHead| -> Option<Box<dyn std::io::Write + Send>> {
+        // Whether the cookies that it brings are kept already: by the end of a page its scripts
+        // may have changed them.
+        let kept = Cell::new(false);
+        let early = |head: &ResponseHead, place: Place| -> Option<Ear> {
+            if let Some(to) = &ctx.page
+                && live::is_page(head)
+            {
+                let cresp = cors::CorsResponse {
+                    status: head.status,
+                    headers: to_cors(head),
+                };
+                // What is refused here is refused below, and said there.
+                let mut said = FetchOutcome::new();
+                said.place = place;
+                let facts = self
+                    .may_see(ctx, &creq, taint, &cresp, &mut said)
+                    .then(|| self.navigation(ctx, &url, &cresp.headers, &mut said))?
+                    .ok()?;
+                if send_credentials {
+                    set_cookies(&cresp.headers);
+                    kept.set(true);
+                }
+                let view = view_of(&creq, taint, cresp, Vec::new());
+                return to.begins(view, facts).map(Ear::Also);
+            }
             let to = ctx
                 .live
                 .as_ref()
@@ -1492,19 +1520,20 @@ impl<'a> SecureFetcher<'a> {
             };
             // What is refused here is refused below, and said there.
             if !self.may_see(ctx, &creq, taint, &cresp, &mut FetchOutcome::new()) {
-                return Some(Box::new(live::Nowhere));
+                return Some(Ear::All(Box::new(live::Nowhere)));
             }
             if send_credentials {
                 set_cookies(&cresp.headers);
+                kept.set(true);
             }
             let filtered = cors::filter_response(&creq, taint, &cresp);
-            Some(to.begins(Begun {
+            Some(Ear::All(to.begins(Begun {
                 tainting: taint,
                 status: filtered.status,
                 url: url.serialize(true),
                 redirected,
                 headers: filtered.headers,
-            }))
+            })))
         };
         let mut answered = self.answer(ctx, &key, &spec, manner, &early);
         if let (Ok(r), Some(used)) = (&answered, &nonce)
@@ -1534,7 +1563,7 @@ impl<'a> SecureFetcher<'a> {
         out.place = response.place;
         let status = response.head.status;
         let headers = to_cors(&response.head);
-        if send_credentials {
+        if send_credentials && !kept.get() {
             set_cookies(&headers);
         }
         let cresp = cors::CorsResponse {
@@ -1652,7 +1681,7 @@ impl<'a> SecureFetcher<'a> {
             wire.push(("Accept-Encoding".to_owned(), "identity".to_owned()));
             let mut spec = self.spec(ctx, state, &target_of(url), wire);
             spec.talk = Some(Arc::clone(mouth));
-            let early = |head: &ResponseHead| {
+            let early = |head: &ResponseHead, _: Place| {
                 let about = knock.answered(head)?;
                 for line in head.headers.iter().filter(|h| h.name == "set-cookie") {
                     self.state
@@ -1660,13 +1689,13 @@ impl<'a> SecureFetcher<'a> {
                 }
                 let about = (!about.is_empty())
                     .then(|| cors::Header::new("sec-websocket-protocol", &about));
-                Some(ctx.live.as_ref()?.begins(Begun {
+                Some(Ear::All(ctx.live.as_ref()?.begins(Begun {
                     tainting: Tainting::Basic,
                     status: head.status,
                     url: url.serialize(true),
                     redirected: false,
                     headers: about.into_iter().collect(),
-                }))
+                })))
             };
             let all = &self.state.connections;
             all.request_early(key, &spec, self.preload, Some(&early))
@@ -1781,19 +1810,10 @@ impl<'a> SecureFetcher<'a> {
         target: &str,
         mut headers: Vec<(String, String)>,
     ) -> RequestSpec {
-        // What is packed is unpacked once it is whole, which news never is.
-        let is_news = headers.iter().any(|(n, v)| {
-            n.eq_ignore_ascii_case("accept") && v.eq_ignore_ascii_case("text/event-stream")
-        });
-        let codings = if ctx.live.is_some() && is_news {
-            "identity"
-        } else {
-            coding::ACCEPT_ENCODING
-        };
         for (name, value) in [
             ("User-Agent", USER_AGENT),
             ("Accept-Language", ACCEPT_LANGUAGE),
-            ("Accept-Encoding", codings),
+            ("Accept-Encoding", coding::ACCEPT_ENCODING),
         ] {
             if !headers.iter().any(|(n, _)| n.eq_ignore_ascii_case(name)) {
                 headers.push((name.to_string(), value.to_string()));
@@ -2068,16 +2088,7 @@ impl<'a> SecureFetcher<'a> {
             }
         }
         // r5. filter.
-        let filtered = cors::filter_response(creq, taint, &cresp);
-        out.response = Some(ResponseView {
-            url: url.clone(),
-            status: filtered.status,
-            headers: filtered.headers,
-            tainting: taint,
-            method: creq.method.clone(),
-            body,
-            answered: (cresp.status, cresp.headers),
-        });
+        out.response = Some(view_of(creq, taint, cresp, body));
         HopResult::Final
     }
 
@@ -2267,6 +2278,25 @@ impl<'a> SecureFetcher<'a> {
             sandbox,
             place: out.place,
         })
+    }
+}
+
+/// What whoever asked for it may see of an answer.
+fn view_of(
+    creq: &cors::CorsRequest,
+    taint: Tainting,
+    cresp: cors::CorsResponse,
+    body: Vec<u8>,
+) -> ResponseView {
+    let filtered = cors::filter_response(creq, taint, &cresp);
+    ResponseView {
+        url: creq.url.clone(),
+        status: filtered.status,
+        headers: filtered.headers,
+        tainting: taint,
+        method: creq.method.clone(),
+        body,
+        answered: (cresp.status, cresp.headers),
     }
 }
 

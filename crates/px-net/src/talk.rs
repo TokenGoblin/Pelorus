@@ -18,7 +18,7 @@ use std::time::Duration;
 
 use rustls::{ClientConfig, ClientConnection};
 
-use crate::coding;
+use crate::coding::Undo;
 use crate::fetch::FetchError;
 use crate::http1::{self, ChunkedDecoder, Framing, Http1Error, ResponseHead};
 use crate::http2::{Event, Session, Who};
@@ -186,8 +186,8 @@ enum At {
     Talk,
     Body {
         rest: Rest,
-        /// Held until it is whole, when codings are to be undone.
-        held: Option<(Vec<u8>, Vec<String>)>,
+        /// What undoes its codings, if they are to be undone.
+        undo: Option<Undo>,
         stays: bool,
         /// The end of what has come, of something that is only looked at (`Chosen::seen`): it
         /// may end otherwise than was said.
@@ -467,10 +467,10 @@ impl Talk {
             Framing::Chunked => Rest::Chunks(ChunkedDecoder::new()),
             Framing::UntilClose => Rest::All,
         };
-        let undo = decode && codings.iter().any(|c| !c.trim().is_empty());
+        let undo = || Undo::of(codings.iter().map(String::as_str), http1::MAX_BODY_BYTES);
         self.at = At::Body {
             rest,
-            held: undo.then(|| (Vec::new(), codings)),
+            undo: decode.then(undo).flatten(),
             stays,
             tail: (decode && seen).then(Vec::new),
         };
@@ -544,7 +544,7 @@ impl Talk {
     fn body(&mut self, out: &mut Take<'_>) -> Result<Turn, FetchError> {
         let At::Body {
             rest,
-            held,
+            undo,
             stays,
             tail,
         } = &mut self.at
@@ -566,20 +566,17 @@ impl Talk {
             }
             Rest::All => (std::mem::take(&mut self.raw), self.ended),
         };
+        let piece = match undo {
+            Some(undo) => undo.feed(&piece).map_err(FetchError::Encoding)?,
+            None => piece,
+        };
         if let Some(tail) = tail {
             tail.extend_from_slice(&piece);
             let from = tail.len().saturating_sub(LAST_TAG.len() + 16);
             tail.drain(..from);
         }
-        match held {
-            Some((body, _)) => {
-                if body.len().saturating_add(piece.len()) > http1::MAX_BODY_BYTES {
-                    return Err(too_large("body"));
-                }
-                body.extend_from_slice(&piece);
-            }
-            None if !piece.is_empty() => out(Out::Body(piece))?,
-            None => {}
+        if !piece.is_empty() {
+            out(Out::Body(piece))?;
         }
         if !whole && !self.ended {
             return Ok(Turn::More);
@@ -588,12 +585,10 @@ impl Talk {
         if !whole && !tail.as_deref().is_some_and(ends_a_page) {
             return Err(CUT);
         }
-        if let Some((body, codings)) = held.take() {
-            let fields = codings.iter().map(String::as_str);
-            let body = coding::decode(fields, body, http1::MAX_BODY_BYTES)
-                .map_err(FetchError::Encoding)?;
-            if !body.is_empty() {
-                out(Out::Body(body))?;
+        if let Some(mut undo) = undo.take().filter(|_| whole) {
+            let left = undo.end().map_err(FetchError::Encoding)?;
+            if !left.is_empty() {
+                out(Out::Body(left))?;
             }
         }
         // The next response cannot be mistaken for the rest of this one: its end was

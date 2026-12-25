@@ -231,6 +231,10 @@ impl Shell {
         let found = self.docs.iter_mut().find(|(_, d)| d.load == Some(load));
         match (step, found) {
             (Step::Base(url), Some((_, d))) => d.base = Some(url),
+            (Step::Body(bytes, last), Some((id, _))) => {
+                let id = *id;
+                self.send_body(id, &bytes, last);
+            }
             (Step::Tracker, Some((id, _))) => {
                 let id = *id;
                 self.count_tracker(id);
@@ -262,7 +266,14 @@ impl Shell {
                 cookies: LongText::truncated(all),
             }),
             // It is gone.
-            (Step::Base(_) | Step::Got { .. } | Step::Goes { .. } | Step::Cookies(_), None) => {}
+            (
+                Step::Base(_)
+                | Step::Body(..)
+                | Step::Got { .. }
+                | Step::Goes { .. }
+                | Step::Cookies(_),
+                None,
+            ) => {}
             (other, _) => return Some(other),
         }
         None
@@ -469,7 +480,7 @@ impl Shell {
             body = px_pages::in_window(own, dark, self.net.is_private()).into_bytes();
         }
         opening.opened = self.still_opened(tab, page.from.as_deref());
-        let asks = page.asks;
+        let (asks, more) = (page.asks, page.more);
         self.docs.insert(id, Doc::new(of, page, load));
         if let Some(asks) = asks {
             self.asks_who(id, asks);
@@ -479,12 +490,14 @@ impl Shell {
         self.tell_looks();
         self.tell_size(id);
         self.place(id, at, fragment);
-        self.send_body(id, &body);
+        self.send_body(id, &body, !more);
     }
 
-    pub(super) fn send_body(&mut self, doc: DocId, body: &[u8]) {
+    /// Give a page more of its body, and say whether that is the end of it.
+    pub(super) fn send_body(&mut self, doc: DocId, body: &[u8], ends: bool) {
         for (bytes, last) in pieces(body) {
             let page = doc.page();
+            let last = last && ends;
             self.pages.tell(ToPage::Body { page, bytes, last });
         }
     }

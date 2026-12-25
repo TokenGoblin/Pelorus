@@ -20,6 +20,8 @@ use px_ui::text::sanitize;
 pub struct Arrived {
     pub opening: Opening,
     pub body: Vec<u8>,
+    /// That is only the beginning of it ([`crate::loads::Step::Body`]).
+    pub more: bool,
     /// Which process it goes to, but for the tab.
     pub site: String,
     /// It is one of ours, saying why there is no other.
@@ -55,6 +57,7 @@ impl Arrived {
                 leads_on: None,
             },
             body,
+            more: false,
             site,
             failed: false,
             final_url: None,

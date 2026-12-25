@@ -1,6 +1,7 @@
 //! Content codings: undoing `Content-Encoding` (RFC 9110 section 8.4, ADR 053).
 
-use px_compress::{Error, brotli, gzip, inflate};
+use px_compress::Error;
+use px_compress::stream::{Kind, Stream};
 
 /// What this browser can undo, as the `Accept-Encoding` it sends.
 pub const ACCEPT_ENCODING: &str = "gzip, deflate, br";
@@ -25,48 +26,124 @@ const CODINGS: &[&str] = &[
     "zstd",
 ];
 
-/// Undo the codings listed in the `Content-Encoding` headers `fields`, in the
-/// order they were applied, producing at most `limit` bytes at every step. A
-/// coding that was not asked for is an error, as is a body that does not decode:
-/// what is left would not be what the server meant to send. Two slips are known for
-/// what they are (ADR 115): a word that is no coding, such as `utf-8` or `none`, says
-/// nothing, and what does not begin as gzip does was never packed.
-pub fn decode<'a>(
+/// Undoes the codings listed in the `Content-Encoding` headers of an answer as its body comes,
+/// producing at most so many bytes at every step. A coding that was not asked for is an error,
+/// as is a body that does not decode: what is left would not be what the server meant to send.
+/// Two slips are known for what they are (ADR 115): a word that is no coding, such as `utf-8` or
+/// `none`, says nothing, and what does not begin as gzip does was never packed.
+pub struct Undo {
+    /// The last that was applied comes off first.
+    steps: Vec<Stream>,
+    /// There is a coding nobody here knows. A body with nothing in it has nothing to undo.
+    wrong: Option<Error>,
+    /// The beginning, while it is too short to say whether it is packed at all.
+    first: Option<Vec<u8>>,
+    any: bool,
+}
+
+const GZIP: [u8; 2] = [0x1F, 0x8B];
+
+impl std::fmt::Debug for Undo {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Undo")
+    }
+}
+
+impl Undo {
+    /// In the order they were applied. `None` when there are none.
+    pub fn of<'a>(fields: impl Iterator<Item = &'a str>, limit: usize) -> Option<Undo> {
+        let codings: Vec<String> = fields
+            .flat_map(|f| f.split(','))
+            .map(|c| c.trim().to_ascii_lowercase())
+            .filter(|c| CODINGS.contains(&c.as_str()))
+            .collect();
+        let step = |c: &String| match c.as_str() {
+            "gzip" | "x-gzip" => Ok(Stream::new(Kind::Gzip, limit)),
+            "br" => Ok(Stream::new(Kind::Brotli, limit)),
+            "deflate" => Ok(Stream::new(Kind::Deflate, limit)),
+            _ => Err(Error::Unsupported("content coding")),
+        };
+        let steps = if codings.len() > MAX_CODINGS {
+            Err(Error::Unsupported("too many content codings"))
+        } else {
+            codings.iter().rev().map(step).collect()
+        };
+        let (steps, wrong) = match steps {
+            Ok(steps) => (steps, None),
+            Err(e) => (Vec::new(), Some(e)),
+        };
+        let one = matches!(codings.as_slice(), [c] if c.ends_with("gzip"));
+        (!codings.is_empty()).then(|| Undo {
+            steps,
+            wrong,
+            first: one.then(Vec::new),
+            any: false,
+        })
+    }
+
+    /// The next of the body, and what it comes to.
+    pub fn feed(&mut self, bytes: &[u8]) -> Result<Vec<u8>, Error> {
+        if bytes.is_empty() {
+            return Ok(Vec::new());
+        }
+        self.any = true;
+        if let Some(e) = self.wrong {
+            return Err(e);
+        }
+        let mut body = bytes.to_vec();
+        if let Some(mut first) = self.first.take() {
+            first.append(&mut body);
+            if first.len() < GZIP.len() && GZIP.starts_with(&first) {
+                self.first = Some(first);
+                return Ok(Vec::new());
+            }
+            if !first.starts_with(&GZIP) {
+                self.steps.clear();
+            }
+            body = first;
+        }
+        for step in &mut self.steps {
+            body = step.feed(&body)?;
+        }
+        Ok(body)
+    }
+
+    /// That was all of it. What is left, or an error if it cannot have been.
+    pub fn end(&mut self) -> Result<Vec<u8>, Error> {
+        if let Some(first) = self.first.take() {
+            return Ok(first);
+        }
+        let mut body = Vec::new();
+        for step in self.steps.iter_mut().filter(|_| self.any) {
+            body = step.feed(&body)?;
+            body.append(&mut step.end()?);
+        }
+        Ok(body)
+    }
+}
+
+/// See [`Undo`], for a body that is here.
+#[cfg(test)]
+fn decode<'a>(
     fields: impl Iterator<Item = &'a str>,
     body: Vec<u8>,
     limit: usize,
 ) -> Result<Vec<u8>, Error> {
-    let codings: Vec<String> = fields
-        .flat_map(|f| f.split(','))
-        .map(|c| c.trim().to_ascii_lowercase())
-        .filter(|c| CODINGS.contains(&c.as_str()))
-        .collect();
-    // Nothing to undo in a response with no body, whatever it says.
-    if body.is_empty() {
+    let Some(mut undo) = Undo::of(fields, limit) else {
         return Ok(body);
+    };
+    let mut all = Vec::new();
+    for piece in body.chunks(3) {
+        all.append(&mut undo.feed(piece)?);
     }
-    if codings.len() > MAX_CODINGS {
-        return Err(Error::Unsupported("too many content codings"));
-    }
-    let mut body = body;
-    for coding in codings.iter().rev() {
-        body = match coding.as_str() {
-            "gzip" | "x-gzip" if codings.len() == 1 && !body.starts_with(&[0x1F, 0x8B]) => body,
-            "gzip" | "x-gzip" => gzip::decompress(&body, limit)?,
-            "br" => brotli::decompress(&body, limit)?,
-            // The name means zlib, and some servers send bare DEFLATE for it.
-            "deflate" => match inflate::zlib_decompress(&body, limit) {
-                Err(Error::Malformed("bad zlib header")) => inflate::inflate(&body, limit)?,
-                other => other?,
-            },
-            _ => return Err(Error::Unsupported("content coding")),
-        };
-    }
-    Ok(body)
+    all.append(&mut undo.end()?);
+    Ok(all)
 }
 
 #[cfg(test)]
 mod tests {
+    use px_compress::inflate;
+
     use super::*;
 
     /// "hello" ten times, as each encoder wrote it.

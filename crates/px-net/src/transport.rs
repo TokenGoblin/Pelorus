@@ -42,6 +42,7 @@ use crate::dial;
 use crate::fetch::{FetchError, RequestSpec, Response, build_request};
 use crate::hsts::PreloadList;
 use crate::http1::{self, Framing, Http1Error, ResponseHead};
+use crate::live::Ear;
 use crate::partition::PartitionKey;
 use crate::place::Place;
 use crate::pool::{ConnectionPool, Protocol};
@@ -334,9 +335,10 @@ impl Connections {
                 if self.place(&conn, key, spec) > spec.nearest {
                     return Err(FetchError::TooNear);
                 }
-                match exchange(&mut conn, &request, spec, early) {
+                let place = self.place(&conn, key, spec);
+                match exchange(&mut conn, &request, spec, (early, place)) {
                     Ok((mut response, reusable)) => {
-                        response.place = self.place(&conn, key, spec);
+                        response.place = place;
                         self.put_back(key, conn, reusable);
                         return Ok(response);
                     }
@@ -353,17 +355,19 @@ impl Connections {
             Some(conn) => conn,
             None => self.open(key, spec)?,
         };
-        let (mut response, reusable) = match exchange(&mut conn, &request, spec, early) {
+        let mut place = self.place(&conn, key, spec);
+        let (mut response, reusable) = match exchange(&mut conn, &request, spec, (early, place)) {
             // What reads for us ended before the server said a thing, so it was not this
             // server that ended it: what was read for another page can have. There is
             // another by now, and it is asked once.
             Err(FetchError::Reader(_)) if repeatable && !conn.line.answered() => {
                 conn = self.open(key, spec)?;
-                exchange(&mut conn, &request, spec, early)?
+                place = self.place(&conn, key, spec);
+                exchange(&mut conn, &request, spec, (early, place))?
             }
             other => other?,
         };
-        response.place = self.place(&conn, key, spec);
+        response.place = place;
         self.put_back(key, conn, reusable);
         Ok(response)
     }
@@ -409,7 +413,7 @@ impl Connections {
                 Err(e) => return Err(e),
             };
             let mut conn = Conn { socket: None, line };
-            let error = match exchange(&mut conn, request, spec, early) {
+            let error = match exchange(&mut conn, request, spec, (early, shared.place)) {
                 Ok((mut response, _)) => {
                     response.place = shared.place;
                     return Ok(Over::Answered(Box::new(response)));
@@ -548,9 +552,9 @@ fn too_large(what: &'static str) -> FetchError {
     FetchError::Protocol(Http1Error::TooLarge { what })
 }
 
-/// Asked of an answer that has begun: where its body is to go piece by piece, if not into
-/// memory.
-pub type Early<'a> = dyn Fn(&ResponseHead) -> Option<Box<dyn Write + Send>> + 'a;
+/// Asked of an answer that has begun, at a server that is there: where its body is to go piece
+/// by piece, if not only into memory.
+pub type Early<'a> = dyn Fn(&ResponseHead, Place) -> Option<Ear> + 'a;
 
 /// Send the request and read the answer. The second part is whether the connection can
 /// carry another.
@@ -558,7 +562,7 @@ fn exchange(
     conn: &mut Conn,
     request: &[u8],
     spec: &RequestSpec,
-    early: Option<&Early<'_>>,
+    (early, place): (Option<&Early<'_>>, Place),
 ) -> Result<(Response, bool), FetchError> {
     let cancel = &spec.cancel;
     cancel.check()?;
@@ -573,7 +577,9 @@ fn exchange(
         (None, 101) => return Err(strange()),
         (None, _) => {}
         (Some(mouth), _) => {
-            let mut ear = early.and_then(|e| e(&head)).ok_or_else(strange)?;
+            let Some(Ear::All(mut ear)) = early.and_then(|e| e(&head, place)) else {
+                return Err(strange());
+            };
             converse(conn, mouth, cancel, &mut *ear)?;
             let response = Response {
                 head,
@@ -592,9 +598,14 @@ fn exchange(
         .and_then(|take| take.offer(&head));
     let live = early.filter(|_| !empty && sink.is_none());
     let mut patience = PATIENCE;
-    if let Some(to) = live.and_then(|early| early(&head)) {
-        sink = Some(to);
-        patience = LONG_PATIENCE;
+    let mut also = None;
+    match live.and_then(|early| early(&head, place)) {
+        Some(Ear::All(to)) => {
+            sink = Some(to);
+            patience = LONG_PATIENCE;
+        }
+        Some(Ear::Also(to)) => also = Some(to),
+        None => {}
     }
     let decode = match &sink {
         Some(_) => save::is_coded(&head),
@@ -616,6 +627,10 @@ fn exchange(
         if body.len().saturating_add(piece.len()) > http1::MAX_BODY_BYTES {
             return Err(too_large("body"));
         }
+        // Whoever does not want more of it is not asked again.
+        also = also
+            .take()
+            .and_then(|mut to| to.write_all(&piece).ok().map(|()| to));
         if body.is_empty() {
             body = piece;
         } else {
