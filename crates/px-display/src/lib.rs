@@ -29,6 +29,8 @@ pub use shape::{Mask, WindowKind, WindowShape};
 #[cfg(unix)]
 pub mod x11;
 
+pub mod tree;
+
 #[cfg(windows)]
 pub mod win32;
 

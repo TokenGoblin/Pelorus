@@ -13,7 +13,7 @@
 //! [`Piece`]s are what can be shown of it: the part of one line that is one stretch of
 //! the string, with the place of each character on it.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::ops::Range;
 use std::sync::OnceLock;
 
@@ -541,6 +541,18 @@ impl PageText {
         // After the last character comes its end, and not the space behind it.
         let last = || places.last().map_or(0, |p| p.1.to);
         Some((node, found.unwrap_or_else(last)))
+    }
+
+    /// From where to where the words of each text are, in one go for all of them.
+    #[must_use]
+    pub fn texts(&self) -> HashMap<NodeId, Range<usize>> {
+        let mut out: HashMap<NodeId, Range<usize>> = HashMap::new();
+        for s in &self.stretches {
+            let all = out.entry(s.whence.node).or_insert_with(|| s.range.clone());
+            all.start = all.start.min(s.range.start);
+            all.end = all.end.max(s.range.end);
+        }
+        out
     }
 
     /// The byte of the text that a place in the document is at. White space that is not

@@ -2268,3 +2268,15 @@ ones that sites miss most first:
 - **Why deferred:** texts are made in `boa_string`, which is not among the four crates that we
   have a copy of (ADR 070), and what would mend it is `unsafe` there. Few pages make a text
   that long in this way.
+
+## What a screen reader is not told yet (ADR 100)
+
+- On Linux nothing: that is AT-SPI over D-Bus, and its own decision.
+- On Windows there is no text pattern, so nothing is read by the letter, the word or the line,
+  and the caret in a field is not told of. Tables have no grid pattern, lists no selection
+  pattern, and what is in a frame comes after the page and not at the frame.
+- The options of a `<select>` are told of and can be taken, and have no place, also while the menu
+  is open.
+- A slider that a page made itself (`role=slider`) can be read and not set.
+- Narrator, NVDA and voice access themselves were not tried. A test uses the window by UI
+  Automation as they do.

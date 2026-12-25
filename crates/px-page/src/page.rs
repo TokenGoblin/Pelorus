@@ -1717,7 +1717,16 @@ impl Laid {
         at: &Positions,
         view: (i32, i32),
     ) -> Vec<Rect> {
-        let offsets = self.moves().offsets(at, view_size(view.0, view.1));
+        self.text_boxes_at(range, &self.offsets(at, view))
+    }
+
+    /// How far everything that scrolls is moved.
+    pub(crate) fn offsets(&self, at: &Positions, view: (i32, i32)) -> Vec<(Au, Au)> {
+        self.moves().offsets(at, view_size(view.0, view.1))
+    }
+
+    /// [`Self::text_boxes`] of many: `offsets` is what [`Self::offsets`] says.
+    pub(crate) fn text_boxes_at(&self, range: &Range<usize>, offsets: &[(Au, Au)]) -> Vec<Rect> {
         let all = self.text().pieces();
         let first = all.partition_point(|p| p.range.end < range.start);
         let on = all.iter().skip(first);

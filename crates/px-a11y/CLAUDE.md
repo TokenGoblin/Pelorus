@@ -23,7 +23,8 @@ Full specification: `docs/build-spec.md`. Root working agreement:
 
 ## Not built (do not assume)
 
-UIA and AT-SPI bridges; ARIA 1.3 roles; CSS generated content in names; shadow DOM and slots;
+AT-SPI (UIA is in px-display, over `px-page/src/hear.rs` and `px-shell/src/shell/hearing.rs`,
+ADR 100); ARIA 1.3 roles; CSS generated content in names; shadow DOM and slots;
 SVG/MathML internals (SVG `title`); `aria-activedescendant`, `aria-controls`, `aria-flowto`,
 `aria-details`, `aria-roledescription`, `aria-keyshortcuts`, `aria-autocomplete`,
 `aria-orientation`; required owned/context role repair; table row/column indices; radio

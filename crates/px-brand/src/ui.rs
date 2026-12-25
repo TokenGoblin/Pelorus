@@ -256,6 +256,13 @@ pub const STOP: &str = "Stop loading";
 pub const MORE: &str = "More";
 pub const NEW_TAB: &str = "New tab";
 pub const CLOSE_TAB: &str = "Close tab";
+// What is only a sign on the screen, for those who hear it.
+pub const CLOSE: &str = "Close";
+pub const ADDRESS: &str = "Address";
+pub const REMOVE: &str = "Remove from the list";
+pub const STOP_SAVING: &str = "Stop saving";
+pub const LESS: &str = "Smaller";
+pub const LARGER: &str = "Larger";
 pub const WINDOW_CLOSE: &str = "Close window";
 pub const WINDOW_MINIMIZE: &str = "Minimize window";
 pub const WINDOW_MAXIMIZE: &str = "Maximize window";

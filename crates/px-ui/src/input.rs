@@ -198,6 +198,11 @@ pub enum Event {
     Wheel(WheelEvent),
     /// Files that the reader brings from another program.
     Files(Brought),
+    /// Somebody is there who wants to be told what is in the window
+    /// ([`crate::platform::PlatformWindow::tell`]).
+    Listened,
+    /// They have something in it used.
+    Used(crate::tell::Id, crate::tell::Use),
 }
 
 /// What the reader does with files that they drag over the window.

@@ -1,7 +1,7 @@
 //! The Win32 backend: `windows-sys`, one top-level window, `StretchDIBits`
 //! presentation, per-monitor-v2 DPI, keyboard, mouse, IMM32 composition and the
-//! Unicode text clipboard. This file holds every `unsafe` block in the crate;
-//! each has a `// SAFETY:` comment, to be reviewed against the Win32
+//! Unicode text clipboard. This file and `win32/uia.rs` hold every `unsafe` block in the
+//! crate; each has a `// SAFETY:` comment, to be reviewed against the Win32
 //! documentation (ADR 044, the same rule as `px-sandbox`).
 //!
 //! Written on Linux. `crates/px-shell/tests/window.rs` uses it on Windows, in CI.
@@ -21,12 +21,13 @@
 //! - AltGr arrives as Ctrl+Alt; both are cleared for key events so that the
 //!   `WM_CHAR` text it produces is not also a shortcut.
 
-use std::cell::{Cell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::VecDeque;
 use std::ffi::OsString;
 use std::os::windows::ffi::OsStringExt;
 use std::path::PathBuf;
 use std::ptr::{null, null_mut};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use px_paint::raster::Canvas;
@@ -52,6 +53,7 @@ use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::System::Memory::{
     GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock,
 };
+use windows_sys::Win32::UI::Accessibility::UiaRootObjectId;
 use windows_sys::Win32::UI::HiDpi::{
     AdjustWindowRectExForDpi, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForWindow,
     GetSystemMetricsForDpi, SetProcessDpiAwarenessContext,
@@ -82,17 +84,19 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     SW_MINIMIZE, SW_RESTORE, SW_SHOW, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER,
     SendMessageW, SetCursor, SetWindowLongPtrW, SetWindowPlacement, SetWindowPos, ShowWindow,
     TranslateMessage, ULW_ALPHA, UpdateLayeredWindow, WINDOWPLACEMENT, WM_CHAR, WM_CLOSE,
-    WM_DPICHANGED, WM_DROPFILES, WM_ERASEBKGND, WM_GETMINMAXINFO, WM_IME_COMPOSITION,
-    WM_IME_ENDCOMPOSITION, WM_IME_STARTCOMPOSITION, WM_KEYDOWN, WM_KEYUP, WM_KILLFOCUS,
-    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSEMOVE,
-    WM_MOUSEWHEEL, WM_NCCALCSIZE, WM_NCCREATE, WM_NCDESTROY, WM_NCHITTEST, WM_NCLBUTTONDOWN,
-    WM_PAINT, WM_QUIT, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETCURSOR, WM_SETFOCUS, WM_SETICON,
-    WM_SIZE, WM_SYSCHAR, WM_SYSKEYDOWN, WM_SYSKEYUP, WNDCLASSEXW, WS_EX_LAYERED, WS_EX_NOACTIVATE,
-    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_MAXIMIZEBOX, WS_MINIMIZEBOX,
-    WS_OVERLAPPEDWINDOW, WS_POPUP, WS_THICKFRAME,
+    WM_DESTROY, WM_DPICHANGED, WM_DROPFILES, WM_ERASEBKGND, WM_GETMINMAXINFO, WM_GETOBJECT,
+    WM_IME_COMPOSITION, WM_IME_ENDCOMPOSITION, WM_IME_STARTCOMPOSITION, WM_KEYDOWN, WM_KEYUP,
+    WM_KILLFOCUS, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEHWHEEL,
+    WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCCALCSIZE, WM_NCCREATE, WM_NCDESTROY, WM_NCHITTEST,
+    WM_NCLBUTTONDOWN, WM_PAINT, WM_QUIT, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETCURSOR, WM_SETFOCUS,
+    WM_SETICON, WM_SIZE, WM_SYSCHAR, WM_SYSKEYDOWN, WM_SYSKEYUP, WNDCLASSEXW, WS_EX_LAYERED,
+    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_MAXIMIZEBOX,
+    WS_MINIMIZEBOX, WS_OVERLAPPEDWINDOW, WS_POPUP, WS_THICKFRAME,
 };
 
 use crate::{Display, DisplayError, DisplayEvent, Mask, WindowKind, WindowOptions, WindowShape};
+
+mod uia;
 
 const CF_UNICODETEXT: u32 = 13;
 const MAX_CLIPBOARD_UNITS: usize = 1 << 20;
@@ -139,6 +143,8 @@ struct State {
     /// It is as large as the desktop lets it be, and has no corners and no edges there.
     maximised: Cell<bool>,
     twice: Cell<crate::Twice>,
+    /// What programs that read the window to somebody are told, once one has asked.
+    told: OnceCell<Arc<uia::Shared>>,
 }
 
 impl State {
@@ -610,6 +616,27 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             st.push(DisplayEvent::Close);
             0
         }
+        // No other form of it is answered: the system makes those from this one.
+        WM_GETOBJECT if lp as i32 == UiaRootObjectId && st.kind == WindowKind::Main => {
+            if st.told.get().is_none() {
+                st.push(DisplayEvent::Ui(Event::Listened));
+            }
+            let told = st.told.get_or_init(|| uia::Shared::new(hwnd));
+            told.answer(wp, lp)
+        }
+        uia::WM_USED => {
+            let used = st.told.get().map(|t| t.take_used()).unwrap_or_default();
+            for (id, how) in used {
+                st.push(DisplayEvent::Ui(Event::Used(id, how)));
+            }
+            0
+        }
+        WM_DESTROY => {
+            if let Some(told) = st.told.get() {
+                told.end();
+            }
+            0
+        }
         WM_NCDESTROY => {
             // SAFETY: detaching the pointer so no later message sees it.
             unsafe {
@@ -974,6 +1001,7 @@ impl Win32Window {
             before: Cell::new(None),
             maximised: Cell::new(false),
             twice: Cell::new(crate::Twice::default()),
+            told: OnceCell::new(),
         });
         let class = wide(CLASS_NAME);
         // SAFETY: a null module name asks for the current executable's handle.
@@ -1389,6 +1417,12 @@ impl PlatformWindow for Win32Window {
         }
     }
 
+    fn tell(&mut self, told: px_ui::tell::Told) {
+        if let Some(shared) = self.state.told.get() {
+            shared.tell(told);
+        }
+    }
+
     fn is_maximised(&self) -> bool {
         self.state.maximised.get()
     }
@@ -1652,6 +1686,12 @@ pub mod testing {
             // after.
             unsafe { EnumWindows(Some(look), (&raw mut search) as LPARAM) };
             (!search.found.is_null()).then_some(Seen(search.found))
+        }
+
+        /// The number that the system has for it.
+        #[must_use]
+        pub fn handle(self) -> isize {
+            self.0 as isize
         }
 
         /// Where it is on the screen: left, top, width and height.

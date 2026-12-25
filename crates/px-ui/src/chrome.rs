@@ -24,6 +24,7 @@ use crate::saying::{Said, Saying, SayingPart};
 use crate::settings::{SettingPart, SettingRow, Settings};
 use crate::shortcuts::{self, Command, OwnText, keys_of};
 use crate::tabs::{Tab, TabId, TabStrip};
+use crate::tell::Use;
 use crate::text::{AU_PER_PX, TextShaper};
 use crate::toolbar::Toolbar;
 
@@ -112,7 +113,7 @@ pub struct Chrome {
     maximised: bool,
     /// The pointer is where they were, so they are here for now.
     peeks: bool,
-    focus: Option<Stop>,
+    pub(crate) focus: Option<Stop>,
     find: FindBar,
     menu: Option<Menu>,
     /// What was copied is on its way to the address field, and is an address to go to.
@@ -449,7 +450,7 @@ impl Chrome {
     }
 
     /// The tabs and the toolbar are away: nobody reaches for them.
-    fn is_bare(&self) -> bool {
+    pub(crate) fn is_bare(&self) -> bool {
         self.full
             && !self.peeks
             && !self.address.is_editing()
@@ -734,7 +735,11 @@ impl Chrome {
             {
                 consumed(Vec::new())
             }
-            Event::KeyUp(_) | Event::Files(_) => Outcome::default(),
+            Event::Used(id, how) if id.whose == 0 => self.used(id, &how, shaper),
+            Event::Used(_, how) if how != Use::Show => self.leave_for_page(shaper),
+            Event::KeyUp(_) | Event::Files(_) | Event::Listened | Event::Used(..) => {
+                Outcome::default()
+            }
             Event::Text(s) | Event::Clipboard(s) => {
                 let goes_on = std::mem::take(&mut self.goes_on) && copied;
                 if self.address.is_editing() {

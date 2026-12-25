@@ -7,6 +7,7 @@ use std::io::{BufReader, BufWriter, stdin, stdout};
 use std::process::ExitCode;
 
 use px_ipc::gpu::Bounded;
+use px_ipc::heard::{Amount, Kind, Marks, Thing};
 use px_ipc::page::{
     CookieText, Fetch, FetchCache, FetchCredentials, FetchMode, FetchRedirect, FetchReferrer,
     Focus, FrameNo, FrameSaid, FromPage, Inside, ItemText, Keep, LockWish, LongText,
@@ -223,6 +224,37 @@ fn act<R: std::io::Read, W: std::io::Write>(
                 })?;
             }
             c.send(&FromPage::Locks { page })?;
+            // What is in it, which nobody asked for: things that are in themselves and in each
+            // other, nowhere and everywhere.
+            let thing = |key: u64| Thing {
+                key,
+                parent: key ^ 1,
+                at: u32::MAX,
+                kind: Kind::Heading(255),
+                name: WordText::truncated("\u{202E}a\0".repeat(99)),
+                about: ShortText::truncated("a".to_string()),
+                value: None,
+                place: Some([i32::MIN, i32::MAX, i32::MAX, i32::MIN]),
+                check: None,
+                open: None,
+                chosen: Some(true),
+                amount: Some(Amount {
+                    now: i64::MIN,
+                    least: i64::MAX,
+                    most: i64::MIN,
+                }),
+                is: Marks(u32::MAX),
+            };
+            for _ in 0..99 {
+                c.send(&FromPage::Heard {
+                    page,
+                    begins: false,
+                    things: Bounded::truncated((0..1024).map(thing).collect()),
+                    gone: Bounded::truncated((0..4096).collect()),
+                    focus: u64::MAX,
+                    last: false,
+                })?;
+            }
             // What is no database, in one that it did not ask for.
             let name = ShortText::truncated("a".to_string());
             c.send(&FromPage::Shelve {

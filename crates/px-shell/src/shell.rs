@@ -21,6 +21,7 @@
 
 mod frames;
 mod going;
+mod hearing;
 mod here;
 mod input;
 mod keeping;
@@ -319,6 +320,8 @@ pub struct Shell {
     shelves: shelves::Shelves,
     /// Programs that use the browser.
     programs: programs::Programs,
+    /// Programs that say what is in the window.
+    hearing: hearing::Hearing,
     /// When a page last said something.
     heard: Instant,
 }
@@ -371,6 +374,7 @@ impl Shell {
             locks: locks::Locks::default(),
             shelves: shelves::Shelves::default(),
             programs: programs::Programs::default(),
+            hearing: hearing::Hearing::default(),
             heard: Instant::now(),
             net,
         };
@@ -842,6 +846,7 @@ impl Shell {
         }
         self.run_errands(window);
         self.tell_input_method(window);
+        self.tell_what_there_is(window);
         let active = self.active_doc_id();
         let shown = active.map(|d| self.tree_of(d)).unwrap_or_default();
         // One that waits for the reader is not what the window waits for.

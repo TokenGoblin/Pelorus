@@ -595,6 +595,21 @@ impl Filling {
         did
     }
 
+    /// Take option `i` of a `<select>`: that one, or that one as well where it takes several.
+    pub fn pick(&mut self, node: NodeId, i: usize, at: At<'_>) -> Did {
+        if self.menu.is_some_and(|m| m.node == node) {
+            self.menu = None;
+        }
+        self.change(node, at, |f| {
+            f.choose(node, i, true);
+        })
+    }
+
+    /// The `<select>` whose options are shown.
+    pub fn opened(&self) -> Option<NodeId> {
+        self.menu.filter(|_| !self.suggests()).map(|m| m.node)
+    }
+
     // -- menus and lists ------------------------------------------------------------
 
     pub(crate) fn open_menu(&mut self, node: NodeId) -> Did {
@@ -1037,6 +1052,18 @@ impl Filling {
         self.change(node, at, |f| {
             if let Some(c) = f.get_mut(node) {
                 c.slide_to(to);
+            }
+        })
+    }
+
+    /// Have a range be at a value.
+    pub fn slide_to(&mut self, node: NodeId, value: f64, at: At<'_>) -> Did {
+        if self.forms.get(node).is_none_or(|c| c.kind != Kind::Range) {
+            return Did::Nothing;
+        }
+        self.change(node, at, |f| {
+            if let Some(c) = f.get_mut(node) {
+                c.slide_to_value(value);
             }
         })
     }

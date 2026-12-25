@@ -45,6 +45,9 @@ pub trait PlatformWindow {
     /// The picture that stands for the window where the desktop lists what is open, each of
     /// these the same at another size: square, with the colours not multiplied by the alpha.
     fn set_icon(&mut self, _sizes: &[Canvas]) {}
+    /// What there is in the window, for programs that use it for the reader (ADR 100). It is
+    /// called once one of them asked ([`Event::Listened`]), and then when something changed.
+    fn tell(&mut self, _told: crate::tell::Told) {}
     /// How large a logical pixel is on the screen. Backends that cannot tell say one to one.
     fn scale(&self) -> Scale {
         Scale::ONE

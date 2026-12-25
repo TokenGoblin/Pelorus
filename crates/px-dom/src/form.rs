@@ -396,6 +396,15 @@ impl Control {
         self.set_number(v);
     }
 
+    /// Put a number or a range at a value, on the nearest step that it can be at.
+    pub fn slide_to_value(&mut self, value: f64) {
+        if self.disabled || self.read_only || !value.is_finite() {
+            return;
+        }
+        let (min, max) = self.span();
+        self.set_number(value.clamp(min, max.max(min)));
+    }
+
     /// Move a number or a range by so many steps.
     pub fn step_by(&mut self, steps: i32) {
         if self.disabled || self.read_only {
