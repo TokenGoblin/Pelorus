@@ -114,6 +114,9 @@ impl Memo {
         view: (Au, Option<Au>),
         scroller: Option<NodeId>,
     ) -> Self {
+        let mut tables = tables;
+        // Text that has been laid out.
+        tables.inline_runs = Vec::new();
         Self {
             fragments,
             tables,
@@ -138,15 +141,29 @@ impl Memo {
             let of = self.tables.waited.get(f)?;
             u32::try_from(of.index()).ok()
         };
-        // What is in a box was made after it.
-        for i in (0..self.fragments.len()).rev() {
-            let mut least = u32::MAX;
-            for c in self.kids(tree, i) {
-                let below = lowest.get(c.index()).copied().unwrap_or(0);
-                least = least.min(below).min(waits(c).unwrap_or(u32::MAX));
-            }
-            if let Some(l) = lowest.get_mut(i) {
-                *l = least;
+        // What is in a box comes before it. Most of that was made after it, but not all: the
+        // rows that a table makes up are newer than the cells in them.
+        let mut seen = vec![false; self.fragments.len()];
+        let mut left: Vec<(usize, bool)> = Vec::new();
+        for i in 0..self.fragments.len() {
+            left.push((i, false));
+            while let Some((i, done)) = left.pop() {
+                let kids = self.kids(tree, i);
+                if !done {
+                    if !seen.get_mut(i).is_none_or(|s| std::mem::replace(s, true)) {
+                        left.push((i, true));
+                        left.extend(kids.iter().map(|k| (k.index(), false)));
+                    }
+                    continue;
+                }
+                let mut least = u32::MAX;
+                for c in kids {
+                    let below = lowest.get(c.index()).copied().unwrap_or(0);
+                    least = least.min(below).min(waits(c).unwrap_or(u32::MAX));
+                }
+                if let Some(l) = lowest.get_mut(i) {
+                    *l = least;
+                }
             }
         }
         self.lowest = lowest;
@@ -516,6 +533,7 @@ impl<'a> Past<'a> {
         }
 
         let i = from.index();
+        tables.copy_floats(&memo.tables, i, at.index());
         if let (Some(m), Some(own)) = (
             memo.tables.collapsed_margins.get(i),
             tables.collapsed_margins.get_mut(at.index()),

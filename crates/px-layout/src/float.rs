@@ -20,11 +20,13 @@
 //! what makes the rules above legible next to the spec text they implement, and
 //! `docs/backlog.md` is where the replacement goes when a profile asks for it.
 //!
-//! # What it is not, yet
+//! # Floats of the boxes around
 //!
-//! A float is placed against the floats in **its own containing block**. A float
-//! in an ancestor formatting context does not shorten it, and `clear` is not here
-//! at all. Both are named gaps rather than silent ones.
+//! A formatting context is more than one container: a picture that floats shortens the
+//! lines of the paragraphs after it. So a container that is no root of one begins with the
+//! floats that come before it ([`FloatContext::seen_from`]), and hands its own on to the
+//! one around it ([`FloatContext::own`]). Who asks whom, and when a box has to be done
+//! again, is in `crate::block::beside`.
 
 use app_units::Au;
 
@@ -76,6 +78,16 @@ pub struct PlacedFloat {
     pub block_end: Au,
 }
 
+impl PlacedFloat {
+    fn moved(mut self, inline: Au, block: Au) -> Self {
+        self.inline_start += inline;
+        self.inline_end += inline;
+        self.block_start += block;
+        self.block_end += block;
+        self
+    }
+}
+
 /// The floats placed so far in one block formatting context.
 ///
 /// Coordinates are relative to the content box of the container that owns the
@@ -83,6 +95,8 @@ pub struct PlacedFloat {
 #[derive(Clone, Debug, Default)]
 pub struct FloatContext {
     floats: Vec<PlacedFloat>,
+    /// How many of them, from the first, are of the boxes around.
+    around: usize,
 }
 
 impl FloatContext {
@@ -96,6 +110,51 @@ impl FloatContext {
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.floats.is_empty()
+    }
+
+    /// These floats as they are for a box whose content box starts at `(inline, block)`,
+    /// without those that end above it.
+    #[must_use]
+    pub fn seen_from(&self, inline: Au, block: Au) -> Self {
+        let floats: Vec<PlacedFloat> = self
+            .floats
+            .iter()
+            .filter(|f| f.block_end > block)
+            .map(|f| f.moved(Au(0) - inline, Au(0) - block))
+            .collect();
+        Self {
+            around: floats.len(),
+            floats,
+        }
+    }
+
+    /// These floats as they are when the box is so much wider: those at the end go with it.
+    pub(crate) fn widened(&self, by: Au) -> Self {
+        let mut to = self.clone();
+        for f in to.floats.iter_mut().filter(|f| f.side == FloatSide::End) {
+            *f = f.moved(by, Au(0));
+        }
+        to
+    }
+
+    /// Whether these and `other` are the same down to `reach`.
+    pub(crate) fn like(&self, other: &Self, reach: Au) -> bool {
+        let near = |f: &&PlacedFloat| f.block_start < reach;
+        self.floats
+            .iter()
+            .filter(near)
+            .eq(other.floats.iter().filter(near))
+    }
+
+    /// Those that are not of the boxes around.
+    pub(crate) fn own(&self) -> &[PlacedFloat] {
+        self.floats.get(self.around..).unwrap_or(&[])
+    }
+
+    /// And those of a box whose content box starts at `(inline, block)`.
+    pub(crate) fn take_in(&mut self, of: &[PlacedFloat], inline: Au, block: Au) {
+        self.floats
+            .extend(of.iter().map(|f| f.moved(inline, block)));
     }
 
     /// The free inline range across the block range `[block_start, block_end)`.
@@ -163,7 +222,9 @@ impl FloatContext {
         floor: Au,
         available: Au,
     ) -> PlacedFloat {
-        let mut block_start = floor;
+        // Rule 5: no higher than one that comes before it.
+        let highest = self.floats.iter().map(|f| f.block_start).max();
+        let mut block_start = highest.map_or(floor, |h| h.max(floor));
 
         loop {
             let (start, end) = self.band(block_start, block_start + size.block, available);

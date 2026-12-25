@@ -19,6 +19,7 @@ use app_units::Au;
 use px_dom::NodeId;
 use style::properties::ComputedValues;
 
+use crate::float::FloatContext;
 use crate::grid::sub::{Lent, Lines, RowShare};
 use crate::quick::{Map, Set};
 
@@ -55,9 +56,53 @@ pub(crate) struct Relay {
     minds: Set<NodeId>,
     lines: Map<NodeId, Lines>,
     shares: Map<(Who, Au), Rc<Vec<RowShare>>>,
+    room: Map<NodeId, Option<Au>>,
+    lost: Map<NodeId, Au>,
+    floats: Map<NodeId, FloatContext>,
+    seen: Map<NodeId, (FloatContext, Au)>,
 }
 
 impl Relay {
+    /// Lay `node` out beside floats when it is entered next: its border box is this wide,
+    /// of the `available` width, or as wide as if there were none.
+    pub(crate) fn make_room(&mut self, node: NodeId, width: Option<Au>, available: Au) {
+        self.room.insert(node, width);
+        self.lost
+            .insert(node, width.map_or(Au(0), |w| available - w));
+    }
+
+    /// How wide the border box of `node` is to be because of floats.
+    ///
+    /// When what it is in is laid out again nobody knows yet what will be beside it. Then
+    /// this guesses that floats take from it what they took before: it is laid out again if
+    /// they do not, but each box in a box would be laid out twice as often without.
+    pub(crate) fn take_room(&mut self, node: NodeId, available: Au) -> Option<Au> {
+        self.room.remove(&node).unwrap_or_else(|| {
+            let lost = self.lost.get(&node).filter(|lost| **lost != Au(0))?;
+            Some((available - *lost).max(Au(0)))
+        })
+    }
+
+    /// `node` is among these floats when it is this wide.
+    pub(crate) fn see(&mut self, node: NodeId, floats: FloatContext, width: Au) {
+        self.seen.insert(node, (floats, width));
+    }
+
+    /// Which floats it will be among when it is this wide, as [`Relay::take_room`] guesses.
+    pub(crate) fn foresee(&self, node: NodeId, width: Au) -> Option<FloatContext> {
+        let (floats, then) = self.seen.get(&node).filter(|(f, _)| !f.is_empty())?;
+        Some(floats.widened(width - *then))
+    }
+
+    /// Lay `node` out among these floats of the boxes around it when it is entered next.
+    pub(crate) fn surround(&mut self, node: NodeId, floats: FloatContext) {
+        self.floats.insert(node, floats);
+    }
+
+    pub(crate) fn take_floats(&mut self, node: NodeId) -> Option<FloatContext> {
+        self.floats.remove(&node)
+    }
+
     /// Lay `node` out with this height when it is entered next.
     pub(crate) fn state(&mut self, node: NodeId, stated: Stated) {
         self.stated.insert(node, stated);

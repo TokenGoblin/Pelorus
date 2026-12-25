@@ -2297,3 +2297,13 @@ ones that sites miss most first:
   `getModifierState` knows only the four that are said with each key.
 - `key` is what a key types, and `code` where it is, on both systems. For what a program types by
   the MCP switch there is only the first.
+
+## What floats do not do yet
+
+- `shape-outside`: lines keep away from the box of a float, and not from the shape in it.
+- Boxes that contain their own floats, one in another and each beside a float whose width is a
+  percentage, are laid out again for each of the others, because how much room is left cannot be
+  foreseen. After `beside::entries` boxes nothing is laid out again for that, so below a dozen or
+  so of such levels a box may keep the width it would have without the float.
+- A box that contains its floats and is wider than the room beside one, by a stated width, goes
+  below it as it should. One with `min-width` alone does so only by what it comes to.
