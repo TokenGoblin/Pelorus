@@ -854,6 +854,30 @@ fn a_page_and_one_of_its_origin_in_a_frame_have_all_of_each_other() {
     assert_eq!(r.colour(10, 70), RED);
 }
 
+/// Programs that record a visit take members from a frame that they make for it and remove at
+/// once, so as to have them as the browser made them, and use them on the page from then on.
+#[test]
+fn what_was_taken_from_a_frame_that_is_gone_works_on_the_page() {
+    let outer = page(
+        "<p id=x></p><script>let f = document.createElement('iframe'); document.body.append(f);\
+         let w = f.contentWindow, get = (c, n) => Object.getOwnPropertyDescriptor(w[c].prototype, n).get;\
+         let root = get('Element', 'shadowRoot'), kids = get('Node', 'childNodes'), Seen = w.MutationObserver;\
+         f.remove(); setTimeout(() => {\
+         new Seen(all => document.title = [root.call(x), kids.call(x).length, all.length]).observe(x, { childList: true });\
+         x.append('a', 'b') }, 50)</script>",
+    );
+    let (addr, _) = serve(&[("a.test/", "", &outer)]);
+    let mut r = Reader::at(addr, "http://a.test/");
+    for _ in 0..100 {
+        if r.shell.tab_titles()[0] == ",2,1" {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+        r.settle();
+    }
+    panic!("{:?}", r.shell.tab_titles());
+}
+
 /// What is of another origin, or of nobody's, stays shut, whatever it is and whoever asks.
 #[test]
 fn a_frame_of_another_origin_stays_shut() {

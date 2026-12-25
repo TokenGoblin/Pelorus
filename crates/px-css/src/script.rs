@@ -255,6 +255,16 @@ fn holds(condition: &str) -> bool {
     read.is_ok_and(|c| c.eval(&context))
 }
 
+/// How an element shows ([`StyleEngine::shown`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Shown {
+    /// It is not `display: none`.
+    pub displayed: bool,
+    pub visible: bool,
+    /// The pointer is a hand over it.
+    pub hand: bool,
+}
+
 impl StyleEngine {
     /// The computed value of a property of an element that is in `arena`, which `root` is
     /// the style of. Empty for one that is not, and for no property.
@@ -278,6 +288,23 @@ impl StyleEngine {
             Ok(s) => shorthand(&style, s),
             Err(longhand) => style.computed_value_to_string(longhand),
         }
+    }
+
+    /// What a reader who cannot see it has to know of an element, without the detour of
+    /// [`StyleEngine::computed`]: it is asked of every element of a page. Nothing for one that
+    /// has no style.
+    #[must_use]
+    pub fn shown(&self, arena: &Arena, root: &StyleRoot, id: NodeId) -> Option<Shown> {
+        let data = root.data().borrow(id);
+        let own = data.and_then(|d| d.styles.get_primary().cloned());
+        let style = own.or_else(|| self.undisplayed(arena, root, id))?;
+        let visibility = style.get_inherited_box().clone_visibility();
+        let cursor = style.get_inherited_ui().clone_cursor().keyword;
+        Some(Shown {
+            displayed: !style.clone_display().is_none(),
+            visible: visibility == style::computed_values::visibility::T::Visible,
+            hand: cursor == style::values::specified::ui::CursorKind::Pointer,
+        })
     }
 
     /// Whether an element is displayed: it and all that is around it, up to the document.

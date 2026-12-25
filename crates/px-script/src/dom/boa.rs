@@ -213,9 +213,11 @@ fn elsewhere(ctx: &mut Context, this: &JsValue) -> JsResult<Option<Realm>> {
     let Some(o) = this.as_object() else {
         return Ok(None);
     };
-    let own = number(ctx)?;
+    // None for a member of a window whose frame is gone. Pages keep some of those, to have
+    // them as the browser made them, and use them on what is still there.
+    let own = number(ctx).ok();
     let there = match wrapped(ctx, &o)? {
-        Some((_, _, _, whose)) if whose == own => return Ok(None),
+        Some((_, _, _, whose)) if Some(whose) == own => return Ok(None),
         Some((_, _, _, whose)) => near(|n| n.glue.number == whose).ok_or_else(gone)?,
         None if JsObject::equals(&o, &ctx.global_object()) => return Ok(None),
         None => match near(|n| JsObject::equals(&n.glue.global, &o)) {
@@ -224,6 +226,16 @@ fn elsewhere(ctx: &mut Context, this: &JsValue) -> JsResult<Option<Realm>> {
         },
     };
     Ok(Some(there.glue.realm.clone()))
+}
+
+/// Where a constructor of a window whose frame is gone makes what it makes: among the scripts
+/// that run.
+#[allow(dead_code)]
+fn left_behind(ctx: &Context) -> Option<Realm> {
+    if !REACH.get() || glue(ctx).is_ok() {
+        return None;
+    }
+    ctx.get_data::<Rc<Glue>>().map(|g| g.realm.clone())
 }
 
 /// Run a member where the object is from that it is called on.
@@ -827,7 +839,8 @@ fn wrapped(ctx: &mut Context, o: &JsObject) -> JsResult<Option<Wrapped>> {
     if ::boa_engine::object::builtins::JsProxy::from_object(o.clone()).is_err() {
         return Ok(None);
     }
-    let inside = glue(ctx)?.inside.clone();
+    let inside = INSIDE.with(Clone::clone);
+    let inside = inside.ok_or_else(|| type_error("no more symbols"))?;
     let within = o.get(inside, ctx)?.as_object();
     Ok(within.and_then(|o| o.downcast_ref::<Wrapped>().map(|d| *d)))
 }
@@ -4278,6 +4291,7 @@ fn union_windowpostmessageoptionsorusvstring<H: ScriptHost>(ctx: &mut Context, v
 fn abortcontroller_construct<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     let _ = args;
     must_be_new(this)?;
+    if let Some(realm) = left_behind(ctx) { return there(ctx, realm, abortcontroller_construct::<H>, this, args); }
     let r = with_host::<H, _>(ctx, |h| <H as AbortControllerHost>::construct(h))?;
     let r = wrap::<H, _>(ctx, AbortController::NAME, r)?;
     subclass(ctx, this, &r)?;
@@ -4373,6 +4387,7 @@ fn barprop_get_visible<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mu
 }
 fn blob_construct<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     must_be_new(this)?;
+    if let Some(realm) = left_behind(ctx) { return there(ctx, realm, blob_construct::<H>, this, args); }
     let a0 = match args.get(0) { Some(v) if !v.is_undefined() => Some({ let mut out = ::std::vec::Vec::new(); for item in iterate(ctx, v)? { out.push(union_buffersourceorbloborusvstring::<H>(ctx, (&item))?); } out }), _ => None };
     let a1 = match args.get(1) { Some(v) if !v.is_undefined() => dict_blobpropertybag::<H>(ctx, v)?, _ => ::std::default::Default::default() };
     let r = with_host::<H, _>(ctx, |h| <H as BlobHost>::construct(h, a0, a1))?;
@@ -4461,6 +4476,7 @@ fn blob_stream<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Contex
 }
 fn bytelengthqueuingstrategy_construct<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     must_be_new(this)?;
+    if let Some(realm) = left_behind(ctx) { return there(ctx, realm, bytelengthqueuingstrategy_construct::<H>, this, args); }
     if args.len() < 1 { return Err(type_error("not enough arguments")); }
     let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; dict_queuingstrategyinit::<H>(ctx, v)? };
     let r = with_host::<H, _>(ctx, |h| <H as ByteLengthQueuingStrategyHost>::construct(h, a0))?;
@@ -5626,6 +5642,7 @@ fn caretposition_getclientrect<H: ScriptHost>(this: &JsValue, args: &[JsValue], 
 }
 fn countqueuingstrategy_construct<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     must_be_new(this)?;
+    if let Some(realm) = left_behind(ctx) { return there(ctx, realm, countqueuingstrategy_construct::<H>, this, args); }
     if args.len() < 1 { return Err(type_error("not enough arguments")); }
     let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; dict_queuingstrategyinit::<H>(ctx, v)? };
     let r = with_host::<H, _>(ctx, |h| <H as CountQueuingStrategyHost>::construct(h, a0))?;
@@ -5860,6 +5877,7 @@ fn domimplementation_hasfeature<H: ScriptHost>(this: &JsValue, args: &[JsValue],
 }
 fn dommatrixreadonly_construct<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     must_be_new(this)?;
+    if let Some(realm) = left_behind(ctx) { return there(ctx, realm, dommatrixreadonly_construct::<H>, this, args); }
     let a0 = args.get(0).cloned().unwrap_or_default();
     let host = host_of::<H>(ctx)?;
     let r = <H as ScriptHost>::dommatrixreadonly_construct(ctx, &host, a0)?;
@@ -6265,6 +6283,7 @@ fn dommatrixreadonly_tostring<H: ScriptHost>(this: &JsValue, args: &[JsValue], c
 fn domparser_construct<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     let _ = args;
     must_be_new(this)?;
+    if let Some(realm) = left_behind(ctx) { return there(ctx, realm, domparser_construct::<H>, this, args); }
     let r = with_host::<H, _>(ctx, |h| <H as DOMParserHost>::construct(h))?;
     let r = wrap::<H, _>(ctx, DOMParser::NAME, r)?;
     subclass(ctx, this, &r)?;
@@ -6283,6 +6302,7 @@ fn domparser_parsefromstring<H: ScriptHost>(this: &JsValue, args: &[JsValue], ct
 }
 fn dompointreadonly_construct<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     must_be_new(this)?;
+    if let Some(realm) = left_behind(ctx) { return there(ctx, realm, dompointreadonly_construct::<H>, this, args); }
     let a0 = match args.get(0) { Some(v) if !v.is_undefined() => conv_float(v, ctx, true, true)?, _ => 0.0 };
     let a1 = match args.get(1) { Some(v) if !v.is_undefined() => conv_float(v, ctx, true, true)?, _ => 0.0 };
     let a2 = match args.get(2) { Some(v) if !v.is_undefined() => conv_float(v, ctx, true, true)?, _ => 0.0 };
@@ -6363,6 +6383,7 @@ fn domrectlist_item_getter<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx:
 }
 fn domrectreadonly_construct<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     must_be_new(this)?;
+    if let Some(realm) = left_behind(ctx) { return there(ctx, realm, domrectreadonly_construct::<H>, this, args); }
     let a0 = match args.get(0) { Some(v) if !v.is_undefined() => conv_float(v, ctx, true, true)?, _ => 0.0 };
     let a1 = match args.get(1) { Some(v) if !v.is_undefined() => conv_float(v, ctx, true, true)?, _ => 0.0 };
     let a2 = match args.get(2) { Some(v) if !v.is_undefined() => conv_float(v, ctx, true, true)?, _ => 0.0 };
@@ -6606,6 +6627,7 @@ fn domtokenlist_supports<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &
 fn datatransfer_construct<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     let _ = args;
     must_be_new(this)?;
+    if let Some(realm) = left_behind(ctx) { return there(ctx, realm, datatransfer_construct::<H>, this, args); }
     let r = with_host::<H, _>(ctx, |h| <H as DataTransferHost>::construct(h))?;
     let r = wrap::<H, _>(ctx, DataTransfer::NAME, r)?;
     subclass(ctx, this, &r)?;
@@ -7095,6 +7117,7 @@ fn event_initevent<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Co
 fn eventtarget_construct<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     let _ = args;
     must_be_new(this)?;
+    if let Some(realm) = left_behind(ctx) { return there(ctx, realm, eventtarget_construct::<H>, this, args); }
     let r = with_host::<H, _>(ctx, |h| <H as EventTargetHost>::construct(h))?;
     let r = wrap::<H, _>(ctx, EventTarget::NAME, r)?;
     subclass(ctx, this, &r)?;
@@ -7156,6 +7179,7 @@ fn filelist_item_getter<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &m
 }
 fn fontface_construct<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     must_be_new(this)?;
+    if let Some(realm) = left_behind(ctx) { return there(ctx, realm, fontface_construct::<H>, this, args); }
     if args.len() < 2 { return Err(type_error("not enough arguments")); }
     let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_string(v, ctx, false)? };
     let a1 = { let v = args.get(1).cloned().unwrap_or_default(); let v = &v; union_domstringorbuffersource::<H>(ctx, v)? };
@@ -7392,6 +7416,7 @@ fn fontface_load<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Cont
 }
 fn formdata_construct<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     must_be_new(this)?;
+    if let Some(realm) = left_behind(ctx) { return there(ctx, realm, formdata_construct::<H>, this, args); }
     let a0 = match args.get(0) { Some(v) if !v.is_undefined() => Some(arg_handle::<H, HTMLFormElement>(ctx, v, HTMLFormElement::NAME)?), _ => None };
     let a1 = match args.get(1) { Some(v) if !v.is_undefined() => if v.is_null_or_undefined() { None } else { Some(arg_handle::<H, HTMLElement>(ctx, v, HTMLElement::NAME)?) }, _ => ::std::option::Option::None };
     let host = host_of::<H>(ctx)?;
@@ -7671,6 +7696,7 @@ fn htmlcollection_nameditem_getter<H: ScriptHost>(this: &JsValue, args: &[JsValu
 }
 fn headers_construct<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     must_be_new(this)?;
+    if let Some(realm) = left_behind(ctx) { return there(ctx, realm, headers_construct::<H>, this, args); }
     let a0 = match args.get(0) { Some(v) if !v.is_undefined() => Some(union_sequenceofsequenceofbytestringorrecordofbytestring::<H>(ctx, v)?), _ => None };
     let r = with_host::<H, _>(ctx, |h| <H as HeadersHost>::construct(h, a0))?;
     let r = wrap::<H, _>(ctx, Headers::NAME, r)?;
@@ -8432,6 +8458,7 @@ fn imagebitmap_close<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut 
 }
 fn imagedata_construct<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     must_be_new(this)?;
+    if let Some(realm) = left_behind(ctx) { return there(ctx, realm, imagedata_construct::<H>, this, args); }
     let a0: ::std::vec::Vec<JsValue> = args.iter().skip(0).cloned().collect();
     let host = host_of::<H>(ctx)?;
     let r = <H as ScriptHost>::imagedata_construct(ctx, &host, a0)?;
@@ -8474,6 +8501,7 @@ fn imagedata_get_colorspace<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx
 }
 fn intersectionobserver_construct<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     must_be_new(this)?;
+    if let Some(realm) = left_behind(ctx) { return there(ctx, realm, intersectionobserver_construct::<H>, this, args); }
     if args.len() < 1 { return Err(type_error("not enough arguments")); }
     let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; rt::Callback::new(keep_callback(ctx, v, true)?) };
     let a1 = match args.get(1) { Some(v) if !v.is_undefined() => dict_intersectionobserverinit::<H>(ctx, v)?, _ => ::std::default::Default::default() };
@@ -8914,6 +8942,7 @@ fn medialist_deletemedium<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: 
 fn messagechannel_construct<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     let _ = args;
     must_be_new(this)?;
+    if let Some(realm) = left_behind(ctx) { return there(ctx, realm, messagechannel_construct::<H>, this, args); }
     let r = with_host::<H, _>(ctx, |h| <H as MessageChannelHost>::construct(h))?;
     let r = wrap::<H, _>(ctx, MessageChannel::NAME, r)?;
     subclass(ctx, this, &r)?;
@@ -8997,6 +9026,7 @@ fn mimetypearray_nameditem_getter<H: ScriptHost>(this: &JsValue, args: &[JsValue
 }
 fn mutationobserver_construct<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     must_be_new(this)?;
+    if let Some(realm) = left_behind(ctx) { return there(ctx, realm, mutationobserver_construct::<H>, this, args); }
     if args.len() < 1 { return Err(type_error("not enough arguments")); }
     let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; rt::Callback::new(keep_callback(ctx, v, true)?) };
     let r = with_host::<H, _>(ctx, |h| <H as MutationObserverHost>::construct(h, a0))?;
@@ -9480,6 +9510,7 @@ fn nodelist_item_getter<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &m
 }
 fn path2d_construct<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     must_be_new(this)?;
+    if let Some(realm) = left_behind(ctx) { return there(ctx, realm, path2d_construct::<H>, this, args); }
     let a0 = args.get(0).cloned().unwrap_or_default();
     let host = host_of::<H>(ctx)?;
     let r = <H as ScriptHost>::path2d_construct(ctx, &host, a0)?;
@@ -9692,6 +9723,7 @@ fn performancenavigation_get_redirectcount<H: ScriptHost>(this: &JsValue, args: 
 }
 fn performanceobserver_construct<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     must_be_new(this)?;
+    if let Some(realm) = left_behind(ctx) { return there(ctx, realm, performanceobserver_construct::<H>, this, args); }
     if args.len() < 1 { return Err(type_error("not enough arguments")); }
     let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; rt::Callback::new(keep_callback(ctx, v, true)?) };
     let r = with_host::<H, _>(ctx, |h| <H as PerformanceObserverHost>::construct(h, a0))?;
@@ -10086,6 +10118,7 @@ fn readablebytestreamcontroller_error<H: ScriptHost>(this: &JsValue, args: &[JsV
 }
 fn readablestream_construct<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     must_be_new(this)?;
+    if let Some(realm) = left_behind(ctx) { return there(ctx, realm, readablestream_construct::<H>, this, args); }
     let a0 = args.get(0).cloned().unwrap_or_default();
     let a1 = args.get(1).cloned().unwrap_or_default();
     let host = host_of::<H>(ctx)?;
@@ -10214,6 +10247,7 @@ fn readablestreamdefaultcontroller_error<H: ScriptHost>(this: &JsValue, args: &[
 }
 fn readablestreamdefaultreader_construct<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     must_be_new(this)?;
+    if let Some(realm) = left_behind(ctx) { return there(ctx, realm, readablestreamdefaultreader_construct::<H>, this, args); }
     if args.len() < 1 { return Err(type_error("not enough arguments")); }
     let a0 = args.get(0).cloned().unwrap_or_default();
     let host = host_of::<H>(ctx)?;
@@ -10263,6 +10297,7 @@ fn readablestreamdefaultreader_releaselock<H: ScriptHost>(this: &JsValue, args: 
 }
 fn request_construct<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     must_be_new(this)?;
+    if let Some(realm) = left_behind(ctx) { return there(ctx, realm, request_construct::<H>, this, args); }
     if args.len() < 1 { return Err(type_error("not enough arguments")); }
     let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; union_requestorusvstring::<H>(ctx, v)? };
     let a1 = match args.get(1) { Some(v) if !v.is_undefined() => dict_requestinit::<H>(ctx, v)?, _ => ::std::default::Default::default() };
@@ -10497,6 +10532,7 @@ fn request_text<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Conte
 }
 fn resizeobserver_construct<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     must_be_new(this)?;
+    if let Some(realm) = left_behind(ctx) { return there(ctx, realm, resizeobserver_construct::<H>, this, args); }
     if args.len() < 1 { return Err(type_error("not enough arguments")); }
     let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; rt::Callback::new(keep_callback(ctx, v, true)?) };
     let r = with_host::<H, _>(ctx, |h| <H as ResizeObserverHost>::construct(h, a0))?;
@@ -10595,6 +10631,7 @@ fn resizeobserversize_get_blocksize<H: ScriptHost>(this: &JsValue, args: &[JsVal
 }
 fn response_construct<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     must_be_new(this)?;
+    if let Some(realm) = left_behind(ctx) { return there(ctx, realm, response_construct::<H>, this, args); }
     let a0 = match args.get(0) { Some(v) if !v.is_undefined() => if v.is_null_or_undefined() { None } else { Some(union_readablestreamorbloborbuffersourceorformdataorurlsearchparamsorusvstring::<H>(ctx, v)?) }, _ => ::std::option::Option::None };
     let a1 = match args.get(1) { Some(v) if !v.is_undefined() => dict_responseinit::<H>(ctx, v)?, _ => ::std::default::Default::default() };
     let host = host_of::<H>(ctx)?;
@@ -11998,6 +12035,7 @@ fn subtlecrypto_unwrapkey<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: 
 }
 fn textdecoder_construct<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     must_be_new(this)?;
+    if let Some(realm) = left_behind(ctx) { return there(ctx, realm, textdecoder_construct::<H>, this, args); }
     let a0 = match args.get(0) { Some(v) if !v.is_undefined() => conv_string(v, ctx, false)?, _ => ::std::string::String::from("utf-8") };
     let a1 = match args.get(1) { Some(v) if !v.is_undefined() => dict_textdecoderoptions::<H>(ctx, v)?, _ => ::std::default::Default::default() };
     let r = with_host::<H, _>(ctx, |h| <H as TextDecoderHost>::construct(h, a0, a1))?;
@@ -12041,6 +12079,7 @@ fn textdecoder_decode<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut
 }
 fn textdecoderstream_construct<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     must_be_new(this)?;
+    if let Some(realm) = left_behind(ctx) { return there(ctx, realm, textdecoderstream_construct::<H>, this, args); }
     let a0 = match args.get(0) { Some(v) if !v.is_undefined() => conv_string(v, ctx, false)?, _ => ::std::string::String::from("utf-8") };
     let a1 = match args.get(1) { Some(v) if !v.is_undefined() => dict_textdecoderoptions::<H>(ctx, v)?, _ => ::std::default::Default::default() };
     let host = host_of::<H>(ctx)?;
@@ -12094,6 +12133,7 @@ fn textdecoderstream_get_writable<H: ScriptHost>(this: &JsValue, args: &[JsValue
 fn textencoder_construct<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     let _ = args;
     must_be_new(this)?;
+    if let Some(realm) = left_behind(ctx) { return there(ctx, realm, textencoder_construct::<H>, this, args); }
     let r = with_host::<H, _>(ctx, |h| <H as TextEncoderHost>::construct(h))?;
     let r = wrap::<H, _>(ctx, TextEncoder::NAME, r)?;
     subclass(ctx, this, &r)?;
@@ -12131,6 +12171,7 @@ fn textencoder_encodeinto<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: 
 fn textencoderstream_construct<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     let _ = args;
     must_be_new(this)?;
+    if let Some(realm) = left_behind(ctx) { return there(ctx, realm, textencoderstream_construct::<H>, this, args); }
     let host = host_of::<H>(ctx)?;
     let r = <H as ScriptHost>::textencoderstream_construct(ctx, &host)?;
     let r = wrap::<H, _>(ctx, TextEncoderStream::NAME, r)?;
@@ -12289,6 +12330,7 @@ fn timeranges_end<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Con
 }
 fn transformstream_construct<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     must_be_new(this)?;
+    if let Some(realm) = left_behind(ctx) { return there(ctx, realm, transformstream_construct::<H>, this, args); }
     let a0 = args.get(0).cloned().unwrap_or_default();
     let a1 = args.get(1).cloned().unwrap_or_default();
     let a2 = args.get(2).cloned().unwrap_or_default();
@@ -12469,6 +12511,7 @@ fn treewalker_nextnode<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mu
 }
 fn url_construct<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     must_be_new(this)?;
+    if let Some(realm) = left_behind(ctx) { return there(ctx, realm, url_construct::<H>, this, args); }
     if args.len() < 1 { return Err(type_error("not enough arguments")); }
     let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_string(v, ctx, false)? };
     let a1 = match args.get(1) { Some(v) if !v.is_undefined() => Some(conv_string(v, ctx, false)?), _ => None };
@@ -12722,6 +12765,7 @@ fn url_createobjecturl<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mu
 }
 fn urlsearchparams_construct<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     must_be_new(this)?;
+    if let Some(realm) = left_behind(ctx) { return there(ctx, realm, urlsearchparams_construct::<H>, this, args); }
     let a0 = match args.get(0) { Some(v) if !v.is_undefined() => union_sequenceofsequenceofusvstringorrecordofusvstringorusvstring::<H>(ctx, v)?, _ => SequenceOfSequenceOfUsvStringOrRecordOfUsvStringOrUsvString::UsvString(::std::string::String::from("")) };
     let r = with_host::<H, _>(ctx, |h| <H as URLSearchParamsHost>::construct(h, a0))?;
     let r = wrap::<H, _>(ctx, URLSearchParams::NAME, r)?;
@@ -12952,6 +12996,7 @@ fn validitystate_get_valid<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx:
 }
 fn writablestream_construct<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     must_be_new(this)?;
+    if let Some(realm) = left_behind(ctx) { return there(ctx, realm, writablestream_construct::<H>, this, args); }
     let a0 = args.get(0).cloned().unwrap_or_default();
     let a1 = args.get(1).cloned().unwrap_or_default();
     let host = host_of::<H>(ctx)?;
@@ -13020,6 +13065,7 @@ fn writablestreamdefaultcontroller_error<H: ScriptHost>(this: &JsValue, args: &[
 }
 fn writablestreamdefaultwriter_construct<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     must_be_new(this)?;
+    if let Some(realm) = left_behind(ctx) { return there(ctx, realm, writablestreamdefaultwriter_construct::<H>, this, args); }
     if args.len() < 1 { return Err(type_error("not enough arguments")); }
     let a0 = args.get(0).cloned().unwrap_or_default();
     let host = host_of::<H>(ctx)?;
@@ -13098,6 +13144,7 @@ fn writablestreamdefaultwriter_write<H: ScriptHost>(this: &JsValue, args: &[JsVa
 fn xmlserializer_construct<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     let _ = args;
     must_be_new(this)?;
+    if let Some(realm) = left_behind(ctx) { return there(ctx, realm, xmlserializer_construct::<H>, this, args); }
     let r = with_host::<H, _>(ctx, |h| <H as XMLSerializerHost>::construct(h))?;
     let r = wrap::<H, _>(ctx, XMLSerializer::NAME, r)?;
     subclass(ctx, this, &r)?;
@@ -13117,6 +13164,7 @@ fn xmlserializer_serializetostring<H: ScriptHost>(this: &JsValue, args: &[JsValu
 fn xpathevaluator_construct<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     let _ = args;
     must_be_new(this)?;
+    if let Some(realm) = left_behind(ctx) { return there(ctx, realm, xpathevaluator_construct::<H>, this, args); }
     let r = with_host::<H, _>(ctx, |h| <H as XPathEvaluatorHost>::construct(h))?;
     let r = wrap::<H, _>(ctx, XPathEvaluator::NAME, r)?;
     subclass(ctx, this, &r)?;
@@ -13471,6 +13519,7 @@ fn abortsignal_throwifaborted<H: ScriptHost>(this: &JsValue, args: &[JsValue], c
 }
 fn animation_construct<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     must_be_new(this)?;
+    if let Some(realm) = left_behind(ctx) { return there(ctx, realm, animation_construct::<H>, this, args); }
     let a0 = match args.get(0) { Some(v) if !v.is_undefined() => if v.is_null_or_undefined() { None } else { Some(arg_handle::<H, KeyframeEffect>(ctx, v, KeyframeEffect::NAME)?) }, _ => ::std::option::Option::None };
     let a1 = match args.get(1) { Some(v) if !v.is_undefined() => if v.is_null_or_undefined() { None } else { Some(arg_handle::<H, AnimationTimeline>(ctx, v, AnimationTimeline::NAME)?) }, _ => ::std::option::Option::None };
     let r = with_host::<H, _>(ctx, |h| <H as AnimationHost>::construct(h, a0, a1))?;
@@ -13787,6 +13836,7 @@ fn beforeunloadevent_set_returnvalue<H: ScriptHost>(this: &JsValue, args: &[JsVa
 }
 fn broadcastchannel_construct<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     must_be_new(this)?;
+    if let Some(realm) = left_behind(ctx) { return there(ctx, realm, broadcastchannel_construct::<H>, this, args); }
     if args.len() < 1 { return Err(type_error("not enough arguments")); }
     let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_string(v, ctx, false)? };
     let host = host_of::<H>(ctx)?;
@@ -14018,6 +14068,7 @@ fn cssnesteddeclarations_get_style<H: ScriptHost>(this: &JsValue, args: &[JsValu
 }
 fn cssstylesheet_construct<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     must_be_new(this)?;
+    if let Some(realm) = left_behind(ctx) { return there(ctx, realm, cssstylesheet_construct::<H>, this, args); }
     let a0 = match args.get(0) { Some(v) if !v.is_undefined() => dict_cssstylesheetinit::<H>(ctx, v)?, _ => ::std::default::Default::default() };
     let r = with_host::<H, _>(ctx, |h| <H as CSSStyleSheetHost>::construct(h, a0))?;
     let r = wrap::<H, _>(ctx, CSSStyleSheet::NAME, r)?;
@@ -14219,6 +14270,7 @@ fn customevent_initcustomevent<H: ScriptHost>(this: &JsValue, args: &[JsValue], 
 }
 fn dommatrix_construct<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     must_be_new(this)?;
+    if let Some(realm) = left_behind(ctx) { return there(ctx, realm, dommatrix_construct::<H>, this, args); }
     let a0 = args.get(0).cloned().unwrap_or_default();
     let host = host_of::<H>(ctx)?;
     let r = <H as ScriptHost>::dommatrix_construct(ctx, &host, a0)?;
@@ -14780,6 +14832,7 @@ fn dommatrix_setmatrixvalue<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx
 }
 fn dompoint_construct<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     must_be_new(this)?;
+    if let Some(realm) = left_behind(ctx) { return there(ctx, realm, dompoint_construct::<H>, this, args); }
     let a0 = match args.get(0) { Some(v) if !v.is_undefined() => conv_float(v, ctx, true, true)?, _ => 0.0 };
     let a1 = match args.get(1) { Some(v) if !v.is_undefined() => conv_float(v, ctx, true, true)?, _ => 0.0 };
     let a2 = match args.get(2) { Some(v) if !v.is_undefined() => conv_float(v, ctx, true, true)?, _ => 0.0 };
@@ -14872,6 +14925,7 @@ fn dompoint_frompoint<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut
 }
 fn domrect_construct<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     must_be_new(this)?;
+    if let Some(realm) = left_behind(ctx) { return there(ctx, realm, domrect_construct::<H>, this, args); }
     let a0 = match args.get(0) { Some(v) if !v.is_undefined() => conv_float(v, ctx, true, true)?, _ => 0.0 };
     let a1 = match args.get(1) { Some(v) if !v.is_undefined() => conv_float(v, ctx, true, true)?, _ => 0.0 };
     let a2 = match args.get(2) { Some(v) if !v.is_undefined() => conv_float(v, ctx, true, true)?, _ => 0.0 };
@@ -14892,6 +14946,7 @@ fn domrect_fromrect<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut C
 }
 fn documenttimeline_construct<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     must_be_new(this)?;
+    if let Some(realm) = left_behind(ctx) { return there(ctx, realm, documenttimeline_construct::<H>, this, args); }
     let a0 = match args.get(0) { Some(v) if !v.is_undefined() => Some(conv_any(ctx, v)?), _ => None };
     let r = with_host::<H, _>(ctx, |h| <H as DocumentTimelineHost>::construct(h, a0))?;
     let r = wrap::<H, _>(ctx, DocumentTimeline::NAME, r)?;
@@ -14942,6 +14997,7 @@ fn errorevent_get_error<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &m
 }
 fn eventsource_construct<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     must_be_new(this)?;
+    if let Some(realm) = left_behind(ctx) { return there(ctx, realm, eventsource_construct::<H>, this, args); }
     if args.len() < 1 { return Err(type_error("not enough arguments")); }
     let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_string(v, ctx, false)? };
     let a1 = match args.get(1) { Some(v) if !v.is_undefined() => dict_eventsourceinit::<H>(ctx, v)?, _ => ::std::default::Default::default() };
@@ -14986,6 +15042,7 @@ fn eventsource_close<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut 
 }
 fn file_construct<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     must_be_new(this)?;
+    if let Some(realm) = left_behind(ctx) { return there(ctx, realm, file_construct::<H>, this, args); }
     if args.len() < 2 { return Err(type_error("not enough arguments")); }
     let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; { let mut out = ::std::vec::Vec::new(); for item in iterate(ctx, v)? { out.push(union_buffersourceorbloborusvstring::<H>(ctx, (&item))?); } out } };
     let a1 = { let v = args.get(1).cloned().unwrap_or_default(); let v = &v; conv_string(v, ctx, false)? };
@@ -15022,6 +15079,7 @@ fn file_get_webkitrelativepath<H: ScriptHost>(this: &JsValue, args: &[JsValue], 
 fn filereader_construct<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     let _ = args;
     must_be_new(this)?;
+    if let Some(realm) = left_behind(ctx) { return there(ctx, realm, filereader_construct::<H>, this, args); }
     let r = with_host::<H, _>(ctx, |h| <H as FileReaderHost>::construct(h))?;
     let r = wrap::<H, _>(ctx, FileReader::NAME, r)?;
     subclass(ctx, this, &r)?;
@@ -15528,6 +15586,7 @@ fn idbversionchangeevent_get_newversion<H: ScriptHost>(this: &JsValue, args: &[J
 }
 fn keyframeeffect_construct<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     must_be_new(this)?;
+    if let Some(realm) = left_behind(ctx) { return there(ctx, realm, keyframeeffect_construct::<H>, this, args); }
     if args.len() < 1 { return Err(type_error("not enough arguments")); }
     let a0 = args.get(0).cloned().unwrap_or_default();
     let a1 = args.get(1).cloned().unwrap_or_default();
@@ -16052,6 +16111,7 @@ fn noderange_get_endcontainer<H: ScriptHost>(this: &JsValue, args: &[JsValue], c
 }
 fn offscreencanvas_construct<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     must_be_new(this)?;
+    if let Some(realm) = left_behind(ctx) { return there(ctx, realm, offscreencanvas_construct::<H>, this, args); }
     if args.len() < 2 { return Err(type_error("not enough arguments")); }
     let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_int(v, ctx, 32, false, ConvMode::EnforceRange)? as u32 };
     let a1 = { let v = args.get(1).cloned().unwrap_or_default(); let v = &v; conv_int(v, ctx, 32, false, ConvMode::EnforceRange)? as u32 };
@@ -16271,6 +16331,7 @@ fn performance_setresourcetimingbuffersize<H: ScriptHost>(this: &JsValue, args: 
 }
 fn performancemark_construct<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     must_be_new(this)?;
+    if let Some(realm) = left_behind(ctx) { return there(ctx, realm, performancemark_construct::<H>, this, args); }
     if args.len() < 1 { return Err(type_error("not enough arguments")); }
     let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_string(v, ctx, false)? };
     let a1 = match args.get(1) { Some(v) if !v.is_undefined() => dict_performancemarkoptions::<H>(ctx, v)?, _ => ::std::default::Default::default() };
@@ -16793,6 +16854,7 @@ fn visualviewport_get_scale<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx
 }
 fn websocket_construct<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     must_be_new(this)?;
+    if let Some(realm) = left_behind(ctx) { return there(ctx, realm, websocket_construct::<H>, this, args); }
     if args.len() < 1 { return Err(type_error("not enough arguments")); }
     let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_string(v, ctx, false)? };
     let a1 = args.get(1).cloned().unwrap_or_default();
@@ -17685,6 +17747,7 @@ fn window_cancelanimationframe<H: ScriptHost>(this: &JsValue, args: &[JsValue], 
 }
 fn worker_construct<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     must_be_new(this)?;
+    if let Some(realm) = left_behind(ctx) { return there(ctx, realm, worker_construct::<H>, this, args); }
     if args.len() < 1 { return Err(type_error("not enough arguments")); }
     let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_string(v, ctx, false)? };
     let a1 = match args.get(1) { Some(v) if !v.is_undefined() => dict_workeroptions::<H>(ctx, v)?, _ => ::std::default::Default::default() };
@@ -17983,6 +18046,7 @@ fn compositionevent_get_data<H: ScriptHost>(this: &JsValue, args: &[JsValue], ct
 fn document_construct<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     let _ = args;
     must_be_new(this)?;
+    if let Some(realm) = left_behind(ctx) { return there(ctx, realm, document_construct::<H>, this, args); }
     let r = with_host::<H, _>(ctx, |h| <H as DocumentHost>::construct(h))?;
     let r = wrap::<H, _>(ctx, Document::NAME, r)?;
     subclass(ctx, this, &r)?;
@@ -19041,6 +19105,7 @@ fn document_evaluate<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut 
 fn documentfragment_construct<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     let _ = args;
     must_be_new(this)?;
+    if let Some(realm) = left_behind(ctx) { return there(ctx, realm, documentfragment_construct::<H>, this, args); }
     let r = with_host::<H, _>(ctx, |h| <H as DocumentFragmentHost>::construct(h))?;
     let r = wrap::<H, _>(ctx, DocumentFragment::NAME, r)?;
     subclass(ctx, this, &r)?;
@@ -20401,6 +20466,7 @@ fn mouseevent_initmouseevent<H: ScriptHost>(this: &JsValue, args: &[JsValue], ct
 fn range_construct<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     let _ = args;
     must_be_new(this)?;
+    if let Some(realm) = left_behind(ctx) { return there(ctx, realm, range_construct::<H>, this, args); }
     let r = with_host::<H, _>(ctx, |h| <H as RangeHost>::construct(h))?;
     let r = wrap::<H, _>(ctx, Range::NAME, r)?;
     subclass(ctx, this, &r)?;
@@ -20671,6 +20737,7 @@ fn range_createcontextualfragment<H: ScriptHost>(this: &JsValue, args: &[JsValue
 }
 fn staticrange_construct<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     must_be_new(this)?;
+    if let Some(realm) = left_behind(ctx) { return there(ctx, realm, staticrange_construct::<H>, this, args); }
     if args.len() < 1 { return Err(type_error("not enough arguments")); }
     let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; dict_staticrangeinit::<H>(ctx, v)? };
     let r = with_host::<H, _>(ctx, |h| <H as StaticRangeHost>::construct(h, a0))?;
@@ -20681,6 +20748,7 @@ fn staticrange_construct<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &
 fn xmlhttprequest_construct<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     let _ = args;
     must_be_new(this)?;
+    if let Some(realm) = left_behind(ctx) { return there(ctx, realm, xmlhttprequest_construct::<H>, this, args); }
     let r = with_host::<H, _>(ctx, |h| <H as XMLHttpRequestHost>::construct(h))?;
     let r = wrap::<H, _>(ctx, XMLHttpRequest::NAME, r)?;
     subclass(ctx, this, &r)?;
@@ -20905,6 +20973,7 @@ fn cssmediarule_get_media<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: 
 }
 fn comment_construct<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     must_be_new(this)?;
+    if let Some(realm) = left_behind(ctx) { return there(ctx, realm, comment_construct::<H>, this, args); }
     let a0 = match args.get(0) { Some(v) if !v.is_undefined() => conv_string(v, ctx, false)?, _ => ::std::string::String::from("") };
     let r = with_host::<H, _>(ctx, |h| <H as CommentHost>::construct(h, a0))?;
     let r = wrap::<H, _>(ctx, Comment::NAME, r)?;
@@ -21705,6 +21774,7 @@ fn shadowroot_sethtmlunsafe<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx
 }
 fn text_construct<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     must_be_new(this)?;
+    if let Some(realm) = left_behind(ctx) { return there(ctx, realm, text_construct::<H>, this, args); }
     let a0 = match args.get(0) { Some(v) if !v.is_undefined() => conv_string(v, ctx, false)?, _ => ::std::string::String::from("") };
     let r = with_host::<H, _>(ctx, |h| <H as TextHost>::construct(h, a0))?;
     let r = wrap::<H, _>(ctx, Text::NAME, r)?;
@@ -26216,6 +26286,7 @@ fn svgtextpathelement_get_href<H: ScriptHost>(this: &JsValue, args: &[JsValue], 
 }
 fn audio_construct<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     must_be_new(this)?;
+    if let Some(realm) = left_behind(ctx) { return there(ctx, realm, audio_construct::<H>, this, args); }
     let a0 = match args.get(0) { Some(v) if !v.is_undefined() => Some(conv_string(v, ctx, false)?), _ => None };
     let r = with_host::<H, _>(ctx, |h| <H as AudioHost>::construct(h, a0))?;
     let r = wrap::<H, _>(ctx, HTMLAudioElement::NAME, r)?;
@@ -26224,6 +26295,7 @@ fn audio_construct<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Co
 }
 fn image_construct<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     must_be_new(this)?;
+    if let Some(realm) = left_behind(ctx) { return there(ctx, realm, image_construct::<H>, this, args); }
     let a0 = match args.get(0) { Some(v) if !v.is_undefined() => Some(conv_int(v, ctx, 32, false, ConvMode::Wrap)? as u32), _ => None };
     let a1 = match args.get(1) { Some(v) if !v.is_undefined() => Some(conv_int(v, ctx, 32, false, ConvMode::Wrap)? as u32), _ => None };
     let r = with_host::<H, _>(ctx, |h| <H as ImageHost>::construct(h, a0, a1))?;
@@ -26233,6 +26305,7 @@ fn image_construct<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Co
 }
 fn option_construct<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     must_be_new(this)?;
+    if let Some(realm) = left_behind(ctx) { return there(ctx, realm, option_construct::<H>, this, args); }
     let a0 = match args.get(0) { Some(v) if !v.is_undefined() => conv_string(v, ctx, false)?, _ => ::std::string::String::from("") };
     let a1 = match args.get(1) { Some(v) if !v.is_undefined() => Some(conv_string(v, ctx, false)?), _ => None };
     let a2 = match args.get(2) { Some(v) if !v.is_undefined() => v.to_boolean(), _ => false };

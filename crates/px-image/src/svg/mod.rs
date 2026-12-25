@@ -158,6 +158,11 @@ impl Document {
         !abs("width") && !abs("height") && view_box(root).is_some()
     }
 
+    /// Whether anything is written in it, which looks another way with other fonts.
+    pub fn has_words(&self) -> bool {
+        self.doc.els.iter().any(|e| !e.words.is_empty())
+    }
+
     /// The intrinsic size in CSS pixels: the root's `width` and `height` when
     /// absolute lengths, else derived from the `viewBox` ratio, else 300x150.
     pub fn intrinsic_size(&self) -> (u32, u32) {

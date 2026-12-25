@@ -47,11 +47,18 @@ impl Shell {
         self.turn();
         self.run_errands(window);
         self.tell_input_method(window);
+        // What only goes over the window changes nothing.
+        if !matches!(&ev, Event::Pointer(p) if p.kind == PointerKind::Move) {
+            self.tell_what_there_is(window);
+        }
     }
 
     fn input(&mut self, window: &mut dyn PlatformWindow, ev: &Event) {
         if let Event::Files(what) = ev {
             return self.bring(what);
+        }
+        if *ev == Event::Listened {
+            return self.is_listened_to();
         }
         // What was pressed in the page is let go in it, wherever the pointer is by then.
         if let (Some(doc), Event::Pointer(p)) = (self.held, ev) {
@@ -93,14 +100,16 @@ impl Shell {
         let (Some(top), Some(doc)) = (self.active_doc_id(), self.focused_id()) else {
             return;
         };
-        if is_page {
+        if let (true, Event::Used(id, how)) = (is_page, ev) {
+            self.use_in_page(*id, how.clone());
+        } else if is_page {
             self.page_input(top, doc, ev);
         } else if matches!(ev, Event::Pointer(p) if matches!(p.kind, PointerKind::Down(_))) {
             self.tell_input(doc, Input::Elsewhere);
         }
     }
 
-    fn grant(&mut self, doc: DocId, f: impl FnOnce(&mut Grants)) {
+    pub(super) fn grant(&mut self, doc: DocId, f: impl FnOnce(&mut Grants)) {
         if let Some(d) = self.docs.get_mut(&doc) {
             self.programs.reader_acts(d.tab);
             d.grants = Grants::default();
@@ -239,7 +248,12 @@ impl Shell {
                     _ => {}
                 }
             }
-            Event::WindowFocus(_) | Event::Resize(_) | Event::Scale(_) | Event::Files(_) => {}
+            Event::WindowFocus(_)
+            | Event::Resize(_)
+            | Event::Scale(_)
+            | Event::Files(_)
+            | Event::Listened
+            | Event::Used(..) => {}
         }
     }
 

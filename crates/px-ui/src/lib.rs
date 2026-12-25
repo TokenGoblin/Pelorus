@@ -33,6 +33,7 @@ pub mod settings;
 pub mod shape;
 pub mod shortcuts;
 pub mod tabs;
+pub mod tell;
 pub mod text;
 pub mod theme;
 pub mod toolbar;

@@ -888,6 +888,20 @@ impl Shell {
                 ..
             } => self.lock(id, number, (name, shared), wish),
             FromPage::Unlock { number, .. } => self.unlock(id, number),
+            FromPage::Heard {
+                begins,
+                things,
+                gone,
+                focus,
+                last,
+                ..
+            } => self.heard_of(
+                id,
+                begins,
+                things.into_vec(),
+                gone.as_slice(),
+                (focus, last),
+            ),
             FromPage::Locks { .. } => self.tell_of_locks(id),
             FromPage::Broadcast { name, data, .. } => self.broadcast(id, &name, &data),
             FromPage::SetCookie { cookie, .. } => {

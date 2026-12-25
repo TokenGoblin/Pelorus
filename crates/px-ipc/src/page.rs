@@ -35,6 +35,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::Message;
 use crate::gpu::Bounded;
+use crate::heard::{MAX_GONE, MAX_THINGS, Thing, Use};
 use crate::script::BoundedStr;
 
 /// Most bytes in one [`Raw`]: longer things arrive in several.
@@ -913,6 +914,23 @@ pub enum ToPage {
         /// Those that there are, or the first of them.
         all: Vec<LockThere>,
     },
+    /// Somebody wants to hear what is in it, and what changes, or not any more (ADR 100). The
+    /// answers are [`FromPage::Heard`].
+    Listen {
+        /// The page.
+        page: PageId,
+        /// Whether.
+        on: bool,
+    },
+    /// They have something of what they heard used.
+    Use {
+        /// The page.
+        page: PageId,
+        /// Which.
+        key: u64,
+        /// How.
+        how: Use,
+    },
 }
 
 /// How much of an answer a script may see. The other side has taken the rest away.
@@ -1609,6 +1627,21 @@ pub enum FromPage {
         /// The page.
         page: PageId,
     },
+    /// What there is in it, or what has changed since it last said so ([`ToPage::Listen`]).
+    Heard {
+        /// The page.
+        page: PageId,
+        /// All that was said before does not count any more.
+        begins: bool,
+        /// What there is, or is another now.
+        things: Bounded<Thing, MAX_THINGS>,
+        /// The keys of what is not there any more.
+        gone: Bounded<u64, MAX_GONE>,
+        /// What has the keyboard; 0 is nothing.
+        focus: u64,
+        /// No more of this follows.
+        last: bool,
+    },
 }
 
 /// How a page would have a lock ([`FromPage::Lock`]).
@@ -1691,6 +1724,7 @@ impl FromPage {
             | Self::Lock { page, .. }
             | Self::Unlock { page, .. }
             | Self::Locks { page }
+            | Self::Heard { page, .. }
             | Self::Shelf { page, .. }
             | Self::Shelve { page, .. }
             | Self::Asks { page, .. }
@@ -1774,6 +1808,8 @@ impl ToPage {
             | Self::Broadcast { page, .. }
             | Self::Locked { page, .. }
             | Self::Locks { page, .. }
+            | Self::Listen { page, .. }
+            | Self::Use { page, .. }
             | Self::Shelf { page, .. }
             | Self::Kept { page, .. }
             | Self::HadItsTurn { page, .. }

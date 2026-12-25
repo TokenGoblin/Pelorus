@@ -77,6 +77,8 @@ in two processes, which these are not.
 - `document.domain` does not make two origins one, and is not to.
 - An object whose page is gone answers with an error. Other browsers keep the document as long
   as someone holds it.
+  The members and constructors of its window go on working on what is still there: programs that
+  record a visit take them from a frame that they make for it and remove at once.
 
 ## Verification
 

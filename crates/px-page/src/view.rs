@@ -182,6 +182,8 @@ pub struct View {
     pub(crate) out: Vec<FromPage>,
     /// What had a number when it was last read to a program.
     pub(crate) numbers: Vec<NodeId>,
+    /// Somebody hears what is in it.
+    pub(crate) hearing: Option<crate::hear::Hearing>,
 }
 
 /// How far a wheel goes: Shift turns it sideways, unless it already is.
@@ -271,6 +273,7 @@ impl View {
             printing: false,
             posted: Vec::new(),
             numbers: Vec::new(),
+            hearing: None,
         }
     }
 
@@ -556,6 +559,7 @@ impl View {
             rests,
             still,
             settled,
+            self.says_in(),
         ]
         .into_iter()
         .flatten()
@@ -1498,7 +1502,9 @@ impl View {
             if moves {
                 self.glide = self.next;
             }
+            self.may_be_another(anew);
         }
+        self.say_what_there_is();
         self.live.tell_cookies(self.id, &mut self.out);
         let astir = self.wakes().is_some();
         let holds = self.scripts.as_ref().is_some_and(|s| s.host().holds());

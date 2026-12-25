@@ -28,6 +28,113 @@ const PAGE: &str = "<!doctype html><title>One</title><meta charset=utf-8>\
 const TWO: &str = "<!doctype html><title>Two</title><body style='background:#1b3fa0'>\
     <script>fetch('/heard?two')</script>";
 
+const SAYS: &str = "<!doctype html><title>Say</title><meta charset=utf-8>\
+    <h1>Good shoes</h1><button id=b>Add</button><p id=p role=status>Nothing yet</p>\
+    <label>Name <input id=i></label><label><input type=checkbox id=c>Gift</label>\
+    <input type=range id=r aria-label=Price min=0 max=50 value=10 step=5>\
+    <input type=password aria-label=Key value=secret>\
+    <div style='height:3000px'></div><a href='#' id=a>Far down</a>\
+    <script>const say = t => fetch('/heard?' + encodeURIComponent(t));\
+    b.onclick = () => { p.textContent = 'In the cart'; say('press') };\
+    i.oninput = () => say('text ' + i.value); c.onchange = () => say('gift ' + c.checked);\
+    r.onchange = () => say('price ' + r.value); onload = () => say('ready')</script>";
+
+/// What a program does that uses windows for somebody: it goes by what Windows says of the
+/// window, and says here what it found.
+const HELPER: &str = r#"
+$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+Add-Type -ReferencedAssemblies UIAutomationClient, UIAutomationTypes, WindowsBase @'
+using System.Collections.Generic;
+using System.Windows.Automation;
+public static class Ear {
+    static List<string> all = new List<string>();
+    static void Say(string s) { lock (all) all.Add(s); }
+    public static string[] All() { lock (all) return all.ToArray(); }
+    public static void On(AutomationElement root) {
+        Automation.AddAutomationPropertyChangedEventHandler(root, TreeScope.Subtree,
+            (s, e) => Say(e.Property.ProgrammaticName + " " + e.NewValue),
+            AutomationElement.NameProperty, ValuePattern.ValueProperty,
+            TogglePattern.ToggleStateProperty);
+        Automation.AddStructureChangedEventHandler(root, TreeScope.Subtree,
+            (s, e) => Say("structure"));
+        Automation.AddAutomationFocusChangedEventHandler((s, e) => {
+            try { Say("focus " + ((AutomationElement)s).Current.Name); } catch { }
+        });
+    }
+}
+'@
+$Element = [System.Windows.Automation.AutomationElement]
+$Type = [System.Windows.Automation.ControlType]
+$root = $Element::FromHandle([IntPtr]WINDOW)
+function Until($what, $is) {
+    for ($i = 0; $i -lt 150; $i++) {
+        $got = & $is
+        if ($got) { return $got }
+        Start-Sleep -Milliseconds 100
+    }
+    throw "never: $what, but: $([Ear]::All() -join ' / ')"
+}
+function Find($type, $name) {
+    $a = New-Object System.Windows.Automation.PropertyCondition $Element::ControlTypeProperty, $type
+    $b = New-Object System.Windows.Automation.PropertyCondition $Element::NameProperty, $name
+    $both = New-Object System.Windows.Automation.AndCondition $a, $b
+    Until $name { $root.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $both) }
+}
+function Can($e, $what) { $e.GetCurrentPattern($what::Pattern) }
+
+"document $((Find $Type::Document 'Say').Current.IsEnabled)"
+"heading $((Find $Type::Text 'Good shoes').Current.IsOffscreen)"
+"chrome $((Find $Type::Button 'Reload').Current.Name)"
+[Ear]::On($root)
+
+$add = Find $Type::Button 'Add'
+$r = $add.Current.BoundingRectangle
+"size $($r.Width -gt 20 -and $r.Height -gt 10)"
+$at = New-Object System.Windows.Point ($r.X + $r.Width / 2), ($r.Y + $r.Height / 2)
+"point $($Element::FromPoint($at).Current.Name)"
+(Can $add ([System.Windows.Automation.InvokePattern])).Invoke()
+"status $((Find $Type::Text 'In the cart').Current.Name)"
+
+$name = Find $Type::Edit 'Name'
+$name.SetFocus()
+"focus $(Until 'focus' { if ($name.Current.HasKeyboardFocus) { 'Name' } })"
+$value = Can $name ([System.Windows.Automation.ValuePattern])
+$value.SetValue('Ann')
+"value $(Until 'value' { if ($value.Current.Value -eq 'Ann') { 'Ann' } })"
+
+$gift = Can (Find $Type::CheckBox 'Gift') ([System.Windows.Automation.TogglePattern])
+"was $($gift.Current.ToggleState)"
+$gift.Toggle()
+"is $(Until 'gift' { if ($gift.Current.ToggleState -eq 'On') { 'On' } })"
+
+$price = Can (Find $Type::Slider 'Price') ([System.Windows.Automation.RangeValuePattern])
+"most $($price.Current.Maximum)"
+$price.SetValue(35)
+"price $(Until 'price' { if ($price.Current.Value -eq 35) { 35 } })"
+
+$key = Find $Type::Edit 'Key'
+$hidden = (Can $key ([System.Windows.Automation.ValuePattern])).Current.Value
+"password $($key.Current.IsPassword) $($hidden -like '*secret*')"
+
+$far = Find $Type::Hyperlink 'Far down'
+"far $($far.Current.IsOffscreen)"
+(Can $far ([System.Windows.Automation.ScrollItemPattern])).ScrollIntoView()
+"near $(Until 'near' { if (-not $far.Current.IsOffscreen) { 'yes' } })"
+
+foreach ($want in 'focus Name', 'ValuePatternIdentifiers.ValueProperty Ann',
+    'structure',
+    'TogglePatternIdentifiers.ToggleStateProperty (On|1)') {
+    $got = Until $want { if ([Ear]::All() -match "^$want$") { 'yes' } }
+    "told $got"
+}
+[System.Windows.Automation.Automation]::RemoveAllEventHandlers()
+"done"
+"#;
+
+/// Only one has the desktop.
+static DESKTOP: Mutex<()> = Mutex::new(());
+
 struct Run {
     child: Child,
     heard: Arc<Mutex<Vec<String>>>,
@@ -109,6 +216,7 @@ fn server() -> (String, Arc<Mutex<Vec<String>>>) {
                         ""
                     }
                     _ if path == "/two" => TWO,
+                    _ if path == "/says" => SAYS,
                     _ if path == "/" => PAGE,
                     _ => "",
                 };
@@ -141,31 +249,70 @@ fn plain(text: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-#[test]
-fn the_window_opens_and_is_used_as_the_reader_uses_it() {
+/// Start the browser on a page of the server here, if the programs beside it are there.
+fn start(path: &str, name: &str) -> Option<(Run, String, PathBuf)> {
     let exe = PathBuf::from(env!("CARGO_BIN_EXE_px-shell"));
     let beside = exe.parent().unwrap();
     for other in ["px-content.exe", "px-net.exe"] {
         if !beside.join(other).is_file() {
             eprintln!("SKIPPED: {other} is not beside the browser");
-            return;
+            return None;
         }
     }
     let shots = beside.join("window-shots");
     std::fs::create_dir_all(&shots).unwrap();
-    let profile = std::env::temp_dir().join(format!("px-window-{}", std::process::id()));
+    let profile = std::env::temp_dir().join(format!("px-{name}-{}", std::process::id()));
     let (site, heard) = server();
     let child = Command::new(&exe)
         .args(["--light", "--size", "900x600", "--exit-after-ms", "300000"])
         .arg("--profile")
         .arg(&profile)
-        .arg(&site)
+        .arg(format!("{site}{path}"))
         .spawn()
         .unwrap();
-    let mut run = Run {
+    let run = Run {
         child,
         heard,
         shots,
+    };
+    Some((run, site, profile))
+}
+
+#[test]
+fn a_program_that_reads_the_window_to_somebody_hears_and_uses_it() {
+    let _alone = DESKTOP.lock();
+    let Some((run, _, profile)) = start("/says", "says") else {
+        return;
+    };
+    let id = run.child.id();
+    let window = until("no window came", 60, || Seen::of(id));
+    run.hears("ready");
+    window.come_forward();
+    let script = HELPER.replace("WINDOW", &window.handle().to_string());
+    let out = Command::new("powershell")
+        .args(["-NoProfile", "-NonInteractive", "-Command", &script])
+        .output()
+        .unwrap();
+    run.keep(window, "7-says");
+    let said = String::from_utf8_lossy(&out.stdout).replace('\r', "");
+    let wrong = String::from_utf8_lossy(&out.stderr);
+    let want = "document True\nheading False\nchrome Reload\nsize True\npoint Add\n\
+        status In the cart\nfocus Name\nvalue Ann\nwas Off\nis On\nmost 50\nprice 35\n\
+        password True False\nfar True\nnear yes\ntold yes\ntold yes\ntold yes\ntold yes\n\
+        done\n";
+    assert_eq!(said, want, "{wrong}");
+    for heard in ["press", "text Ann", "gift true", "price 35"] {
+        run.hears(heard);
+    }
+    drop(run);
+    let _ = std::fs::remove_dir_all(&profile);
+}
+
+#[test]
+fn the_window_opens_and_is_used_as_the_reader_uses_it() {
+    let _alone = DESKTOP.lock();
+    let Some((mut run, site, profile)) = start("", "window") else {
+        return;
     };
     let id = run.child.id();
     let window = until("no window came", 60, || Seen::of(id));

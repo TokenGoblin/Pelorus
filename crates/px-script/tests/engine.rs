@@ -1025,3 +1025,15 @@ fn dates_are_read_as_people_write_them() {
         at(none, "none");
     }
 }
+
+#[test]
+fn a_set_that_is_cleared_goes_on_with_what_is_put_in_after() {
+    check(
+        "let s = new Set([1, 2, 3]), i = s.values(), o = [i.next().value]; s.clear(); s.add(9).add(1); \
+         for (const x of i) o.push(x); let m = new Map([[1, 1], [2, 2]]); \
+         m.forEach((v, k) => { o.push(k); if (k < 3) { m.clear(); m.set(k + 2, 0) } }); \
+         let n = 0; const t = new Set([1]); for (const x of t) { if (++n < 5) { t.clear(); t.add(x) } } \
+         [o, s.size, [...s], m.size, n].join()",
+        "1,9,1,1,3,2,9,1,1,5",
+    );
+}

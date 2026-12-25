@@ -37,6 +37,6 @@ pub use display_list::{
     GradientGeometry, GradientStop, ImageData, ImageFilter, Item, ListError, PositionedGlyph, Rect,
     RoundedRect,
 };
-pub use imgpaint::{ImageSet, Vector};
+pub use imgpaint::{ImageSet, Kept, Vector};
 pub use png::{decode, encode};
 pub use raster::{Canvas, rasterize};

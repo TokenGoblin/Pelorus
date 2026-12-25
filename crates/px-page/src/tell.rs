@@ -29,30 +29,30 @@ const VEILED: &str = "(More is shown than this. The page has marked it as not to
      as pages do while a dialog is open.)";
 
 /// Whether an element is displayed, as its style has it.
-struct Style<'a> {
-    laid: &'a Laid,
+pub(crate) struct Style<'a> {
+    pub(crate) laid: &'a Laid,
     /// Whether a press there does something, as far as the page says so with a hand.
-    hands: RefCell<HashMap<NodeId, bool>>,
+    pub(crate) hands: RefCell<HashMap<NodeId, bool>>,
 }
 
 impl Style<'_> {
-    fn computed(&self, node: NodeId, name: &str) -> String {
+    fn shown(&self, node: NodeId) -> Option<px_css::script::Shown> {
         let kept = &self.laid.kept;
         let style = &self.laid.engine.style;
-        style.computed(&kept.arena, &kept.root, node, name)
+        style.shown(&kept.arena, &kept.root, node)
     }
 
     fn has_hand(&self, node: NodeId) -> bool {
         if let Some(known) = self.hands.borrow().get(&node) {
             return *known;
         }
-        let hand = self.computed(node, "cursor") == "pointer";
+        let hand = self.shown(node).is_some_and(|s| s.hand);
         self.hands.borrow_mut().insert(node, hand);
         hand
     }
 
     /// The outermost element around `node` that has the pointer be a hand.
-    fn pressable(&self, node: NodeId) -> Option<NodeId> {
+    pub(crate) fn pressable(&self, node: NodeId) -> Option<NodeId> {
         let arena = &self.laid.kept.arena;
         let up = |n: &NodeId| arena.get(*n)?.parent();
         let around = std::iter::successors(Some(node), up);
@@ -65,15 +65,16 @@ impl StyleSource for Style<'_> {
     fn hints(&self, node: NodeId) -> Option<StyleHints> {
         let arena = &self.laid.kept.arena;
         arena.get(node).filter(|n| n.is_element())?;
+        let shown = self.shown(node);
         Some(StyleHints {
-            display_none: self.computed(node, "display") == "none",
-            visibility_hidden: self.computed(node, "visibility") != "visible",
+            display_none: shown.is_some_and(|s| !s.displayed),
+            visibility_hidden: shown.is_none_or(|s| !s.visible),
         })
     }
 }
 
 /// Those whose names say all there is in them.
-fn is_whole(role: Role) -> bool {
+pub(crate) fn is_whole(role: Role) -> bool {
     matches!(
         role,
         Role::Button
@@ -98,7 +99,7 @@ fn is_whole(role: Role) -> bool {
 }
 
 /// On one line, whatever it is.
-fn on_a_line(text: &str) -> String {
+pub(crate) fn on_a_line(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
@@ -270,7 +271,7 @@ impl Said<'_> {
             let _ = write!(self.text, " <{}>", on_a_line(href));
         }
         self.held(dom, n.props().value.as_deref());
-        let checked = self.forms.and_then(|f| f.get(dom)).map(|c| c.is_checked());
+        let checked = self.forms.and_then(|f| f.get(dom)).map(|c| c.checked);
         let checked = s.checked.map(|was| match (checked, was) {
             (Some(true), _) | (None, Tri::True) => "checked",
             (Some(false), _) | (None, Tri::False) => "not checked",
@@ -427,7 +428,7 @@ impl View {
     /// Press on an element as the reader would: have it in sight, and press where it is. One
     /// that something else is in front of is pressed all the same, as its label or a key
     /// would. Whether there was anything to press.
-    fn press_on(&mut self, node: NodeId) -> bool {
+    pub(crate) fn press_on(&mut self, node: NodeId) -> bool {
         use px_script::Stand::Nearest;
         self.scroll_with(|laid, at, view| laid.reveal_box(node, [Nearest; 2], at, view));
         self.ensure_layout();
@@ -519,6 +520,7 @@ mod tests {
              <input type=password value=secret aria-label=Key>\
              <input placeholder='Where to'>\
              <input type=checkbox checked aria-label=Fast>\
+             <input type=checkbox aria-label=Slow>\
              <select aria-label=Size><option>S<option selected>M</select></form>",
         );
         assert!(!words.contains("secret"), "{words}");
@@ -527,6 +529,7 @@ mod tests {
             "Key (filled in, not said)",
             "= \"\" (hint: Where to)",
             "checkbox: Fast (checked)",
+            "checkbox: Slow (not checked)",
             "Size of S | *M*",
         ] {
             assert!(words.contains(has), "{has} in {words}");

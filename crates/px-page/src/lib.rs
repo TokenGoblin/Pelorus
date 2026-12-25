@@ -20,6 +20,7 @@ pub mod decode;
 mod files;
 pub mod forms;
 mod frames;
+mod hear;
 mod host;
 pub mod images;
 mod kin;

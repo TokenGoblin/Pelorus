@@ -12,8 +12,8 @@ Full specification: `docs/build-spec.md`. Root working agreement:
 
 - Third unsafe-permitted crate, same rule as `px-sandbox`:
   `#![deny(unsafe_op_in_unsafe_fn)]` and a `// SAFETY:` comment on every unsafe
-  block. All unsafe lives in `src/win32.rs`; the `x11` module has none and must
-  stay that way. `cargo xtask unsafe-headers` enforces the header, the comments
+  block. All unsafe lives in `src/win32.rs` and `src/win32/uia.rs`; the `x11`
+  module has none and must stay that way. `cargo xtask unsafe-headers` enforces the header, the comments
   and the next rule.
 - Only the browser binary (`px-broker`) may depend on this crate. A content,
   GPU or network process never holds a display connection (invariant 1).
@@ -28,6 +28,9 @@ Full specification: `docs/build-spec.md`. Root working agreement:
   which CI runs on Windows by itself (`window.yml`): it starts the browser, looks at the
   screen and uses the mouse and the keyboard. Input methods, a second screen of another
   scale and dragged files are not tried by anything.
+- `src/win32/uia.rs` says to Windows what is in the window (ADR 100). It is called on the
+  system's threads: it touches `Shared` and nothing else of the window, holds no lock over a
+  call, and does nothing itself (`WM_USED`). What can be tried without Windows is in `tree.rs`.
 - Tests: `tests/xvfb.rs` starts a real Xvfb per test and skips (loudly) without
   one. `px-chrome-demo` (`--features demo`) shows the chrome in a window.
 - Every window is a squircle (ui-direction.md): `WindowOptions` carries a `WindowShape` by default; `ShapeMode` says how it was realised and nothing falls back to a rectangle silently. See docs/research/phase-18-squircle-windows.md.

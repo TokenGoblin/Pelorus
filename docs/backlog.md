@@ -1690,9 +1690,10 @@ translate-only `transform`, `z-index` on flex/grid items. Still open:
   SVG with a `viewBox` and no size fills its container width, and page CSS
   (`.icon path { fill: red }`, type/class/id with descendant and child combinators)
   reaches inline `<svg>`.
-- SVG in `background-image` is still the intrinsic raster scaled (blurry when
-  enlarged). The tile size is known at paint (`imgpaint::layer_items`); render the
-  document there as `content_items` does.
+- An SVG in a `background-image` or a mask is drawn at the size of its first tile; where tiles
+  are not whole pixels apart, others are up to a pixel larger or smaller than it.
+- What is drawn of a page's SVGs is kept from one display list to the next
+  (`px_paint::Kept`), but for those with words in them: their letters may have come since.
 - A ratio-only `<svg>`/`<img>` fills the containing block width minus its own border
   and padding; a horizontal margin is not subtracted, so it overflows by the margin.
   Its min-content contribution is the intrinsic size.
@@ -2267,3 +2268,15 @@ ones that sites miss most first:
 - **Why deferred:** texts are made in `boa_string`, which is not among the four crates that we
   have a copy of (ADR 070), and what would mend it is `unsafe` there. Few pages make a text
   that long in this way.
+
+## What a screen reader is not told yet (ADR 100)
+
+- On Linux nothing: that is AT-SPI over D-Bus, and its own decision.
+- On Windows there is no text pattern, so nothing is read by the letter, the word or the line,
+  and the caret in a field is not told of. Tables have no grid pattern, lists no selection
+  pattern, and what is in a frame comes after the page and not at the frame.
+- The options of a `<select>` are told of and can be taken, and have no place, also while the menu
+  is open.
+- A slider that a page made itself (`role=slider`) can be read and not set.
+- Narrator, NVDA and voice access themselves were not tried. A test uses the window by UI
+  Automation as they do.
