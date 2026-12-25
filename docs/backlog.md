@@ -1543,8 +1543,6 @@ sites showed, none of it fixed here:
 - **Cookies are kept or not, all of them (ADR 054).** Off in Settings forgets everything;
   forgetting one site, or keeping only some, has no control yet. The file is not
   encrypted, which the switch says (Phase 19 has that ADR; change the words with it).
-  There is one window for each profile (ADR 110): a second one of the same would need one
-  process that owns all of them.
 - A cookie without a name (`Set-Cookie: value`) is refused, which RFC 6265bis keeps.
 - Cookies come back in the store's order, not the order they were set in, which decides
   the order of equal paths in a `Cookie` header.
@@ -2281,6 +2279,17 @@ ones that sites miss most first:
   `getModifierState` knows only the four that are said with each key.
 - `key` is what a key types, and `code` where it is, on both systems. For what a program types by
   the MCP switch there is only the first.
+
+## What several windows do not do yet
+
+- **Found in:** daily driver, step 20 (ADR 121).
+- A tab cannot be moved to another window, by hand or from its menu. Its page is in a process of
+  the window that it is in.
+- A list that is open in one window (bookmarks, history) does not change when another window
+  changes it, until it is opened again. The settings do.
+- There is no "Quit". When the system ends and closes the windows one after the other, the tabs of
+  the last one are those of the last time.
+- Programs that use the browser see one window.
 
 ## What floats do not do yet
 

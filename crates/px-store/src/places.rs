@@ -487,32 +487,47 @@ pub struct Tabs {
     pub active: usize,
 }
 
+/// What stands on a line of its own before the tabs of each window but the first.
+const WINDOW: &str = "window";
+
 impl Tabs {
-    pub(crate) fn to_text(&self) -> String {
-        let all = self.list.iter().take(MAX_TABS).enumerate();
-        all.filter(|(_, t)| t.url.len() <= MAX_URL)
-            .map(|(i, t)| {
-                let front = if i == self.active { "front" } else { "" };
-                line(&[front, &t.url, &short(&t.title)])
-            })
-            .collect()
+    /// Those of every window, one after the other.
+    pub(crate) fn to_text(all: &[Tabs]) -> String {
+        let mut out = String::new();
+        let mut left = MAX_TABS;
+        for of_one in all.iter().filter(|w| !w.list.is_empty()) {
+            if !out.is_empty() {
+                out.push_str(&line(&[WINDOW]));
+            }
+            let tabs = of_one.list.iter().take(left).enumerate();
+            for (i, t) in tabs.filter(|(_, t)| t.url.len() <= MAX_URL) {
+                let front = if i == of_one.active { "front" } else { "" };
+                out.push_str(&line(&[front, &t.url, &short(&t.title)]));
+            }
+            left = left.saturating_sub(of_one.list.len());
+        }
+        out
     }
 
-    pub(crate) fn parse(text: &str) -> Tabs {
-        let mut out = Tabs::default();
-        for l in text.lines().take(MAX_TABS) {
-            if let [front, url, title] = parts(l).as_slice()
-                && !url.is_empty()
-            {
-                if front == "front" {
-                    out.active = out.list.len();
+    pub(crate) fn parse(text: &str) -> Vec<Tabs> {
+        let mut out = vec![Tabs::default()];
+        for l in text.lines().take(2 * MAX_TABS) {
+            let Some(here) = out.last_mut() else { break };
+            match parts(l).as_slice() {
+                [only] if only == WINDOW => out.push(Tabs::default()),
+                [front, url, title] if !url.is_empty() => {
+                    if front == "front" {
+                        here.active = here.list.len();
+                    }
+                    here.list.push(KeptTab {
+                        url: url.clone(),
+                        title: short(title),
+                    });
                 }
-                out.list.push(KeptTab {
-                    url: url.clone(),
-                    title: short(title),
-                });
+                _ => {}
             }
         }
+        out.retain(|w| !w.list.is_empty());
         out
     }
 }

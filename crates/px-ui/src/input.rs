@@ -313,6 +313,9 @@ pub enum AppRequest {
     NewTab,
     /// The tab that was closed last, again.
     ReopenTab,
+    /// Open a window beside this one.
+    NewWindow,
+    /// Open one that keeps nothing.
     PrivateWindow,
     CloseTab(TabId),
     ActivateTab(TabId),

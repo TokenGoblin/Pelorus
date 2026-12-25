@@ -9,7 +9,7 @@ use px_ui::input::{Button, Event, Key, KeyEvent, Modifiers, PointerKind, Stroke,
 use px_ui::platform::{PlatformWindow, pump};
 
 use super::Shell;
-use super::pages::{DocId, Errand, Grants};
+use super::pages::{DocId, Errand, Grants, Side};
 
 fn mods_of(m: Modifiers) -> Mods {
     Mods {
@@ -62,6 +62,9 @@ impl Shell {
     }
 
     fn input(&mut self, window: &mut dyn PlatformWindow, ev: &Event) {
+        if *ev == Event::WindowFocus(true) {
+            self.seat.is_in_front();
+        }
         if let Event::Files(what) = ev {
             return self.bring(what);
         }
@@ -78,11 +81,16 @@ impl Shell {
                 PointerKind::Up(Button::Primary) => {
                     self.held = None;
                     self.words = None;
-                    let beside = p.mods.primary(self.chrome.config().primary);
-                    let front = p.mods.shift;
+                    let primary = p.mods.primary(self.chrome.config().primary);
+                    let beside = match (primary, p.mods.shift) {
+                        (true, true) => Some(Side::Front),
+                        (true, false) => Some(Side::Behind),
+                        (false, true) => Some(Side::Window),
+                        (false, false) => None,
+                    };
                     self.grant(doc, |g| {
                         g.acted();
-                        g.beside = beside.then_some(front);
+                        g.beside = beside;
                     });
                     self.tell_pointer(doc, Pointer::Up, p.pos, p.mods);
                     return;
@@ -258,10 +266,14 @@ impl Shell {
                             *d == doc && near(at.x, p.pos.x) && near(at.y, p.pos.y)
                         });
                         if at.is_some() {
-                            let front = p.mods.shift;
+                            let side = if p.mods.shift {
+                                Side::Front
+                            } else {
+                                Side::Behind
+                            };
                             self.grant(doc, |g| {
                                 g.go = true;
-                                g.beside = Some(front);
+                                g.beside = Some(side);
                             });
                             self.tell_press(doc, Other::Middle, p.pos, p.mods);
                         }

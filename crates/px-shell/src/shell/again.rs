@@ -10,6 +10,7 @@ use px_store::places::{KeptTab, Tabs};
 use px_ui::text::sanitize;
 
 use super::Shell;
+use super::shared::What;
 use crate::nav::{Location, Target};
 
 /// How long a change may wait to be written. The last ones are when the window closes.
@@ -21,7 +22,7 @@ pub(super) struct Again {
     /// The reader wants it.
     is_on: bool,
     /// What was written last.
-    kept: Tabs,
+    kept: Vec<Tabs>,
     /// When something first changed since.
     since: Option<Instant>,
 }
@@ -34,7 +35,17 @@ impl Shell {
         if !self.again.is_on {
             return;
         }
-        let kept = self.net.tabs();
+        let mut kept = self.net.tabs().into_iter();
+        if let Some(first) = kept.next() {
+            self.put_back(&first, given);
+            for tabs in kept {
+                self.open_window(What::Tabs(tabs));
+            }
+        }
+    }
+
+    /// Have these tabs here, before what was given to open.
+    pub(super) fn put_back(&mut self, kept: &Tabs, given: bool) {
         let mut n = 0;
         for tab in &kept.list {
             let Ok(at) = Target::from_address(&tab.url) else {
@@ -61,7 +72,6 @@ impl Shell {
             }
             self.active = kept.active.min(n - 1);
         }
-        self.again.kept = kept;
         self.sync();
     }
 
@@ -69,7 +79,7 @@ impl Shell {
     pub(super) fn keeps_tabs_changed(&mut self, on: bool) {
         self.again = Again {
             is_on: on,
-            kept: Tabs::default(),
+            kept: Vec::new(),
             since: on.then(Instant::now),
         };
     }
@@ -78,18 +88,30 @@ impl Shell {
     pub(super) fn tabs_changed(&mut self) {
         if self.again.is_on {
             self.again.since.get_or_insert_with(Instant::now);
+            // Whichever window writes next has them.
+            self.seat.has_tabs(self.tabs_as_they_are());
         }
     }
 
     /// Write them down when it is time to, or `now`. How long it is until then.
     pub(super) fn write_tabs(&mut self, now: bool) -> Option<Duration> {
+        // The tabs of a window that is closed while there are others are closed.
+        let goes = now && self.again.is_on && self.seat.has_others();
+        if goes {
+            self.again.since.get_or_insert_with(Instant::now);
+        }
         let since = self.again.since?;
         let left = WRITE_AFTER.saturating_sub(since.elapsed());
         if !now && !left.is_zero() {
             return Some(left);
         }
         self.again.since = None;
-        let tabs = self.tabs_as_they_are();
+        self.seat.has_tabs(if goes {
+            Tabs::default()
+        } else {
+            self.tabs_as_they_are()
+        });
+        let tabs = self.seat.tabs();
         if tabs != self.again.kept {
             self.net.save_tabs(&tabs);
             self.again.kept = tabs;

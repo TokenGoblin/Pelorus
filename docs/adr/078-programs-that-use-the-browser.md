@@ -79,7 +79,7 @@ turned on, that reaches nothing by itself, and that the reader allows piece by p
   to does not get the reader's cookies.
 - Nothing can be saved from a program's own tab, by the reader either.
 - What is in frames is not read, though it is in pictures and can be pressed by its place.
-- A second window, and one that keeps no profile, has no switch.
+- One that keeps no profile has no switch. (Of several windows one has the door: ADR 121.)
 - On Linux a session without `XDG_RUNTIME_DIR` has no place that is this user's alone, so nobody
   can connect, and Settings says that it could not be started.
 

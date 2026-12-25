@@ -402,7 +402,7 @@ fn the_menu_opens_runs_and_closes() {
     p.key(Key::Right, false, false);
     assert_eq!(p.s.zoom(), 110);
     p.key(Key::Left, false, false);
-    for _ in 0..5 {
+    for _ in 0..6 {
         p.key(Key::Down, false, false);
     }
     p.key(Key::Enter, false, false);
@@ -488,7 +488,7 @@ fn a_menu_says_what_can_be_done_with_what_is_pressed() {
         "<p><a href=first.html>aaaa</a> bbbb</p><input value=held>",
     );
     p.press(15, 10, Button::Secondary, PLAIN);
-    p.take(2);
+    p.take(3);
     assert!(p.w.clipboard.ends_with("/first.html"), "{}", p.w.clipboard);
     p.press(15, 10, Button::Secondary, PLAIN);
     p.take(1);

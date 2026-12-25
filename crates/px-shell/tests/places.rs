@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 
 use px_page::Local;
 use px_paint::raster::Canvas;
+use px_shell::shell::What;
 use px_shell::web::Net;
 use px_shell::{Shell, Target};
 use px_ui::PlatformConfig;
@@ -379,7 +380,9 @@ fn what_other_programs_open_comes_in_tabs_of_this_window() {
     use px_broker::links::{Links, pass_on};
     let place = format!("px-shell-places-{}", std::process::id());
     let mut w = window(serve(), None);
-    w.s.hear_links(Links::open(&place, std::sync::Arc::new(|| {})).unwrap());
+    let here = place.clone();
+    w.s.hear_links(move || Links::open(&here, std::sync::Arc::new(|| {})).ok());
+    w.s.lead();
     let given = [
         "http://site.test/two",
         "javascript:alert(1)",
@@ -391,7 +394,7 @@ fn what_other_programs_open_comes_in_tabs_of_this_window() {
     w.settle();
     assert_eq!(w.s.address_text(), "site.test/three");
     assert_eq!(w.w.front, 1);
-    // With nothing to open it is a new tab.
+    // With nothing to open it is a new tab where no window can be opened.
     assert!(pass_on(&place, &[]));
     until(&mut w.s, &mut w.w, |s| s.tab_titles().len() == 4);
     assert_eq!(w.w.front, 2);
@@ -506,7 +509,8 @@ fn a_new_tab_waits_for_an_address() {
     // Another window that keeps nothing is for whoever has the browser to open.
     let asked = std::rc::Rc::new(std::cell::Cell::new(0));
     let counts = asked.clone();
-    w.s.open_private_windows(move |_| {
+    w.s.open_windows(move |opening| {
+        assert!(matches!(opening.what, What::Private));
         counts.set(counts.get() + 1);
         true
     });

@@ -28,6 +28,10 @@ impl Programs {
 impl Shell {
     pub fn begin_programs(&mut self) {}
 
+    pub(super) fn has_door(&self) -> bool {
+        false
+    }
+
     pub(super) fn close_door(&mut self) {}
 
     pub(super) fn let_programs(&mut self, _: bool) -> Result<(), &'static str> {

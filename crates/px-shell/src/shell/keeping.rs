@@ -1,6 +1,6 @@
 //! What the scripts of sites keep (`localStorage` and `sessionStorage`).
 //!
-//! It is here for as long as the window is open and is written nowhere. A page has a copy
+//! It is here for as long as a window is open and is written nowhere. A page has a copy
 //! of what its origin keeps, which the window works out from who answered and not from
 //! what the page says. Pages change what is here one after the other, and each hears of
 //! what the others did in the same order.
@@ -13,6 +13,7 @@ use px_websec::storage::{Area, Change};
 
 use super::Shell;
 use super::pages::DocId;
+use super::shared::Sites;
 
 /// The most that all sites together keep; those that were used least lately go first.
 const MOST: usize = 64 << 20;
@@ -122,6 +123,15 @@ impl Kept {
     }
 }
 
+/// The other open pages that have to do with what `who` keeps there, in every window.
+fn others(sites: &Sites, doc: DocId, store: Store, who: &Keeper) -> Vec<DocId> {
+    let here = place(store, who);
+    let same = |(id, (_, k)): (&DocId, &(u64, Keeper))| {
+        (*id != doc && place(store, k) == here).then_some(*id)
+    };
+    sites.pages.iter().filter_map(same).collect()
+}
+
 impl Shell {
     /// Give a page what its scripts have kept.
     pub(super) fn give_kept(&mut self, doc: DocId, need: NeedId) {
@@ -139,8 +149,12 @@ impl Shell {
             top,
             origin,
         });
-        let all = d.keeper.as_ref().map(|who| self.kept.of(who));
-        self.give(doc, need, all);
+        let keeper = d.keeper.clone();
+        self.with_sites(|s, sites| {
+            s.has_keeper(sites, doc, keeper.as_ref());
+            let all = keeper.map(|who| sites.kept.of(&who));
+            s.give(doc, need, all);
+        });
     }
 
     /// A script of a page keeps something, or does not any more.
@@ -148,60 +162,54 @@ impl Shell {
         let Some(who) = self.docs.get(&doc).and_then(|d| d.keeper.clone()) else {
             return;
         };
-        let any = self.kept.apply(store, &who, &change_of(&change));
-        let page = doc.page();
-        self.pages.tell(ToPage::HadItsTurn { page, store });
-        if !any {
-            return;
-        }
-        let docs = &self.docs;
-        self.kept.make_room(|origin| {
-            let mut all = docs.values().filter_map(|d| d.keeper.as_ref());
-            all.any(|k| k.origin == origin)
-        });
         let by = self.address_of(doc).unwrap_or_default();
         let by = UrlText::truncated(by);
-        let here = place(store, &who);
-        for (id, d) in &self.docs {
-            let same = d.keeper.as_ref().is_some_and(|k| place(store, k) == here);
-            if same && *id != doc {
-                self.pages.tell(ToPage::Kept {
+        self.with_sites(|s, sites| {
+            let any = sites.kept.apply(store, &who, &change_of(&change));
+            let page = doc.page();
+            s.pages.tell(ToPage::HadItsTurn { page, store });
+            if !any {
+                return;
+            }
+            let pages = &sites.pages;
+            sites
+                .kept
+                .make_room(|origin| pages.values().any(|(_, k)| k.origin == origin));
+            for id in others(sites, doc, store, &who) {
+                let word = ToPage::Kept {
                     page: id.page(),
                     store,
                     change: change.clone(),
                     by: by.clone(),
-                });
+                };
+                s.tell_page(sites, id, word);
             }
-        }
+        });
     }
 
     /// Tell every other open page of the site this. They are those that share what the site
     /// keeps, so a page in two sites is told apart here too.
     pub(super) fn broadcast(&mut self, doc: DocId, name: &ShortText, data: &Raw<MAX_BODY_BYTES>) {
-        let place_of = |d: &DocId| {
-            let keeper = self.docs.get(d)?.keeper.as_ref();
-            keeper.map(|k| place(Store::Site, k))
+        let Some(who) = self.docs.get(&doc).and_then(|d| d.keeper.clone()) else {
+            return;
         };
-        let Some(here) = place_of(&doc) else { return };
-        let others = self.docs.keys().filter(|d| **d != doc);
-        let others: Vec<DocId> = others
-            .filter(|d| place_of(d).is_some_and(|p| p == here))
-            .copied()
-            .collect();
-        for id in others {
-            self.pages.tell(ToPage::Broadcast {
-                page: id.page(),
-                name: name.clone(),
-                data: data.clone(),
-            });
-        }
+        self.with_sites(|s, sites| {
+            for id in others(sites, doc, Store::Site, &who) {
+                let word = ToPage::Broadcast {
+                    page: id.page(),
+                    name: name.clone(),
+                    data: data.clone(),
+                };
+                s.tell_page(sites, id, word);
+            }
+        });
     }
 
     /// How many places something is kept in.
     #[cfg(feature = "testing")]
     #[must_use]
-    pub fn kept_places(&self) -> usize {
-        self.kept.len()
+    pub fn kept_places(&mut self) -> usize {
+        self.with_sites(|_, sites| sites.kept.len())
     }
 }
 

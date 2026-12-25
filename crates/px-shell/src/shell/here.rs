@@ -12,7 +12,7 @@ use px_websec::referrer::ReferrerPolicy;
 
 use super::Shell;
 use super::going::address_of;
-use super::pages::{DocId, Errand};
+use super::pages::{DocId, Errand, Side};
 
 /// A menu that is open, or was the last: the page that it is about, and what is there.
 #[derive(Debug)]
@@ -62,6 +62,7 @@ impl Shell {
         if on.link.is_some() {
             groups.push(vec![
                 here(ui::OPEN_LINK, Here::OpenLink, true),
+                here(ui::OPEN_LINK_IN_WINDOW, Here::OpenLinkInWindow, true),
                 here(ui::COPY_LINK, Here::CopyLink, true),
                 here(ui::SAVE_LINK, Here::SaveLink, true),
             ]);
@@ -113,8 +114,9 @@ impl Shell {
             return;
         }
         match what {
-            Here::OpenLink => self.go_beside(doc, link, refers),
-            Here::OpenPicture => self.go_beside(doc, picture, None),
+            Here::OpenLink => self.go_beside(doc, link, (Side::Behind, refers)),
+            Here::OpenLinkInWindow => self.go_beside(doc, link, (Side::Window, refers)),
+            Here::OpenPicture => self.go_beside(doc, picture, (Side::Behind, None)),
             Here::CopyLink => self.errands.extend(link.map(Errand::Copy)),
             Here::CopyPicture => self.errands.extend(picture.map(Errand::Copy)),
             Here::SaveLink => self.save_what_is_at(doc, link),
@@ -126,9 +128,14 @@ impl Shell {
         }
     }
 
-    fn go_beside(&mut self, doc: DocId, address: Option<String>, refers: Option<ReferrerPolicy>) {
+    fn go_beside(
+        &mut self,
+        doc: DocId,
+        address: Option<String>,
+        (side, refers): (Side, Option<ReferrerPolicy>),
+    ) {
         if let Some(address) = address {
-            self.follow(doc, Whom::Beside, &address, None, (Some(false), refers));
+            self.follow(doc, Whom::Beside, &address, None, (Some(side), refers));
         }
     }
 

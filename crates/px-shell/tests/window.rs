@@ -29,6 +29,9 @@ const PAGE: &str = "<!doctype html><title>One</title><meta charset=utf-8>\
 const TWO: &str = "<!doctype html><title>Two</title><body style='background:#1b3fa0'>\
     <script>fetch('/heard?two')</script>";
 
+const MORE: &str = "<!doctype html><title>More</title><body style='background:#7a1b8f'>\
+    <script>fetch('/heard?' + location.pathname.slice(1))</script>";
+
 const AGAIN: &str = "<!doctype html><title>Again</title><body style='background:#a03f1b'>\
     <script>fetch('/heard?again')</script>";
 
@@ -221,6 +224,7 @@ fn server() -> (String, Arc<Mutex<Vec<String>>>) {
                     }
                     _ if path == "/two" => TWO,
                     _ if path == "/again" => AGAIN,
+                    _ if path == "/beside" || path == "/last" => MORE,
                     _ if path == "/says" => SAYS,
                     _ if path == "/" => PAGE,
                     _ => "",
@@ -444,7 +448,40 @@ fn the_window_opens_and_is_used_as_the_reader_uses_it() {
     run.hears("again");
     run.keep(window, "7-again");
 
+    // Another window, which is ready for an address and comes in front (ADR 121).
+    window.come_forward();
+    rest();
+    assert!(press(&[ctrl], u16::from(b'N')));
+    let other = until("no other window came", 20, || {
+        Seen::of(id).filter(|w| w.handle() != window.handle())
+    });
+    std::thread::sleep(Duration::from_millis(1000));
+    assert!(write(&format!("{site}/beside")));
+    rest();
+    assert!(press(&[], enter));
+    run.hears("beside");
+    run.keep(other, "8-other");
+    // The first is closed, and the browser is there until the last is. What is opened now comes
+    // in that one.
     window.close();
+    until("it stayed", 20, || {
+        (window.place() == (0, 0, 0, 0)).then_some(())
+    });
+    let start = || {
+        let mut more = Command::new(env!("CARGO_BIN_EXE_px-shell"))
+            .arg("--profile")
+            .arg(&profile)
+            .arg(format!("{site}/last"))
+            .spawn()
+            .unwrap();
+        until("the third did not end", 20, || more.try_wait().unwrap())
+    };
+    assert!(start().success());
+    run.hears("last");
+    assert!(run.child.try_wait().unwrap().is_none());
+    run.keep(other, "9-last");
+
+    other.close();
     let done = until("it did not end", 20, || run.child.try_wait().unwrap());
     assert!(done.success(), "{done:?}");
     let _ = std::fs::remove_dir_all(&profile);

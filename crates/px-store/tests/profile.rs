@@ -194,21 +194,28 @@ mod profile {
             active: 1,
         };
         let p = Profile::open(d.path()).unwrap();
-        p.save_tabs(&open).unwrap();
-        assert!(p.tabs().list.is_empty() && everything(&d).is_empty());
+        let other = Tabs {
+            list: vec![tab("https://b.example/", "window")],
+            active: 0,
+        };
+        let all = [open.clone(), Tabs::default(), other.clone()];
+        p.save_tabs(&all).unwrap();
+        assert!(p.tabs().is_empty() && everything(&d).is_empty());
         p.set_keep_tabs(true).unwrap();
-        p.save_tabs(&open).unwrap();
+        p.save_tabs(&all).unwrap();
         drop(p);
         let p = Profile::open(d.path()).unwrap();
         assert!(p.settings().keep_tabs && !p.settings().keep_history);
         let kept = p.tabs();
+        assert_eq!((kept.len(), &kept[1]), (2, &other));
+        let kept = &kept[0];
         assert_eq!(
             (kept.active, kept.list[1].clone()),
             (1, open.list[1].clone())
         );
         assert_eq!(kept.list[0].title, "A and B");
         p.set_keep_tabs(false).unwrap();
-        assert!(p.tabs().list.is_empty());
+        assert!(p.tabs().is_empty());
         assert!(!everything(&d).contains(&"tabs".to_string()));
     }
 

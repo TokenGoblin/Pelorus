@@ -1,6 +1,7 @@
 # 110 — One window for what other programs open
 
-- **Status:** accepted by the implementer; it follows ADR 054 and 078
+- **Status:** accepted by the implementer; it follows ADR 054 and 078. With several windows it is
+  the one that was in front last, and a start without an address opens another (ADR 121)
 - **Date:** 2026-12-25
 - **Phase:** daily driver, step 20 (`docs/roadmap-to-daily-driver.md`)
 - **Invariants touched:** none changes. 1 (no ambient authority): there is an end now that programs

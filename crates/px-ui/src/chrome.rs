@@ -466,6 +466,10 @@ impl Chrome {
 
     /// How large the page is. On the whole screen that is all of it also while the tabs and
     /// the toolbar are here for a moment: the page makes way for them and stays as it is.
+    pub fn window_size(&self) -> Size {
+        self.size
+    }
+
     pub fn page_size(&self) -> Size {
         if self.full {
             return self.size;
@@ -999,6 +1003,7 @@ impl Chrome {
             }
             Command::NewTab => vec![Effect::App(AppRequest::NewTab)],
             Command::ReopenTab => vec![Effect::App(AppRequest::ReopenTab)],
+            Command::NewWindow => vec![Effect::App(AppRequest::NewWindow)],
             Command::PrivateWindow => vec![Effect::App(AppRequest::PrivateWindow)],
             Command::CloseTab => self.tabs.close_active(),
             Command::NextTab => self.tabs.select_relative(1),

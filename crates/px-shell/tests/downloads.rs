@@ -483,11 +483,11 @@ fn what_is_pressed_is_saved_from_the_menu() {
     assert!(t.names().is_empty());
     t.go("/menu");
     t.until(|s| title(s) == "menu" && !s.is_loading());
-    press(&mut t, 8, 3);
+    press(&mut t, 8, 4);
     t.until(|s| state(s) == Some(DownloadState::Saved));
     assert_eq!(t.names(), ["data.json"]);
     // The picture is what is shown of it, and is in a link.
-    press(&mut t, 50, 6);
+    press(&mut t, 50, 7);
     t.until(|s| s.downloads().len() == 2 && state(s) == Some(DownloadState::Saved));
     assert_eq!(t.names(), ["data.json", "dot.svg"]);
     assert_eq!((title(&t.s).as_str(), t.s.tab_titles().len()), ("menu", 1));

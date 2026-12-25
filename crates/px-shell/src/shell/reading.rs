@@ -8,6 +8,7 @@ use px_ui::shortcuts::{Command, keys_of};
 
 use super::Shell;
 use super::pages::DocId;
+use super::shared::Word;
 use crate::nav::Location;
 
 /// The sizes a page is shown at, in percent.
@@ -149,7 +150,8 @@ impl Shell {
     }
 
     pub(super) fn zoom_of(&self, at: Option<&Location>) -> u32 {
-        self.zooms.get(&Self::zoom_key(at)).copied().unwrap_or(100)
+        let zooms = self.shared.zooms();
+        zooms.get(&Self::zoom_key(at)).copied().unwrap_or(100)
     }
 
     /// How large the active page is shown, in percent.
@@ -168,10 +170,11 @@ impl Shell {
         .unwrap_or(now);
         let key = Self::zoom_key(self.active_location());
         if next == 100 {
-            self.zooms.remove(&key);
+            self.shared.zooms().remove(&key);
         } else {
-            self.zooms.insert(key, next);
+            self.shared.zooms().insert(key, next);
         }
+        self.seat.tell_others(|| Word::Zoom);
         self.words = Some(format!("{next}%"));
         self.errands.push(super::Errand::Redraw);
         if self.chrome.has_main_menu() {
@@ -185,7 +188,9 @@ impl Shell {
 
     pub(super) fn menu_items(&self) -> Vec<MenuItem> {
         let page = self.page_address();
-        let marked = page.as_ref().is_some_and(|u| self.library.is_marked(u));
+        let marked = page
+            .as_ref()
+            .is_some_and(|u| self.shared.library().is_marked(u));
         let primary: PrimaryModifier = self.chrome.config().primary;
         let trackers = self.trackers_item();
         let row = |label: &str, command: Command| MenuItem::Row {
@@ -196,6 +201,7 @@ impl Shell {
         };
         vec![
             row(px_brand::ui::NEW_TAB, Command::NewTab),
+            row(px_brand::ui::NEW_WINDOW, Command::NewWindow),
             row(px_brand::ui::PRIVATE_WINDOW, Command::PrivateWindow),
             row(px_brand::ui::FIND, Command::Find),
             row(px_brand::ui::SAVE_AS_PDF, Command::Paper),

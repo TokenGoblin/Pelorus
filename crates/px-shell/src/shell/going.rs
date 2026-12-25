@@ -388,7 +388,7 @@ impl Shell {
                 _ => None,
             };
             if let Some((Location::Web(url), title)) = visited {
-                self.library.visit(&self.net, &url, &title);
+                self.shared.library().visit(&self.net, &url, &title);
             }
         }
         self.sync();
