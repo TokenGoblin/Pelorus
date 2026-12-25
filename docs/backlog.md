@@ -1825,7 +1825,8 @@ What an address answers with is saved when the engine cannot show it or its site
   Windows' mark. `user.xdg.origin.url` holds the address, which is what the reader was
   doing and not only where the file is from, and setting any takes a system call that no
   crate allowed to touch files may make. A new file is not executable. Needs a decision.
-- A file cannot be opened, or its folder shown, from the panel: that starts a program.
+- On Linux the folder of a saved file is shown without the file being marked in it (ADR 119):
+  that is asked for over the bus of the desktop (`org.freedesktop.FileManager1`).
 - The list is of this window and is forgotten with it. One that is cut off cannot be
   taken up again (`Range`). Closing the window gives up on what is still arriving, without
   asking.

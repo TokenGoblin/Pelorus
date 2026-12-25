@@ -681,6 +681,8 @@ impl Teller<'_> {
                     DownloadAct::Remove => (2, ui::REMOVE),
                     DownloadAct::Keep => (3, ui::KEEP),
                     DownloadAct::Discard => (4, ui::DISCARD),
+                    DownloadAct::Open => (5, ui::OPEN_FILE),
+                    DownloadAct::Folder => (6, ui::SHOW_IN_FOLDER),
                 };
                 let one = own(DOWNLOADS, base + n);
                 self.button(id, one, name, *at, true);

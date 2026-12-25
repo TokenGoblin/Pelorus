@@ -258,6 +258,11 @@ pub const DOWNLOADS: &str = "Downloads";
 pub const NO_DOWNLOADS: &str = "Nothing saved yet";
 pub const KEEP: &str = "Keep";
 pub const DISCARD: &str = "Discard";
+/// What can be done with a file that has been saved (ADR 119).
+pub const OPEN_FILE: &str = "Open";
+pub const SHOW_IN_FOLDER: &str = "Show in folder";
+pub const FILE_GONE: &str = "It is not where it was saved any more";
+pub const NOT_OPENED: &str = "Your system could not open that";
 /// Why the reader is asked before a file is kept.
 pub const CAN_RUN: &str = "It can run programs on this computer";
 pub const COULD_BE_CHANGED: &str = "It came unprotected and could be altered";

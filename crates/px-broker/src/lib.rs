@@ -42,6 +42,7 @@ pub mod grants;
 pub mod guests;
 pub mod links;
 pub mod net;
+pub mod outside;
 pub mod page;
 mod script;
 pub mod site;

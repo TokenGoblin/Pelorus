@@ -302,6 +302,38 @@ fn title(s: &Shell) -> String {
 }
 
 #[test]
+fn a_saved_file_is_handed_to_the_system_when_the_reader_says_so() {
+    use px_broker::outside::Way;
+    let mut t = site("outside");
+    let file = t.folder.join("file.zip");
+    let row = |t: &Site| t.s.downloads()[0].clone();
+    let seen = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let log = std::rc::Rc::clone(&seen);
+    t.s.open_saved_files(move |path, way| {
+        std::fs::metadata(path)?;
+        log.borrow_mut().push((path.to_path_buf(), way));
+        Ok(())
+    });
+    t.go("/file.zip");
+    t.until(|s| state(s) == Some(DownloadState::Saved));
+    // It came up by itself, and takes no keys before the reader has asked for it.
+    t.key(Key::Char('j'), true);
+    t.key(Key::Char('j'), true);
+    assert_eq!(row(&t).outside, Some(true));
+    // The keyboard is on "Open", and "Show in folder" comes after it.
+    t.key(Key::Enter, false);
+    t.key(Key::Down, false);
+    t.key(Key::Enter, false);
+    let both = [(file.clone(), Way::Open), (file.clone(), Way::Folder)];
+    assert_eq!(*seen.borrow(), both);
+    std::fs::remove_file(&file).unwrap();
+    t.key(Key::Enter, false);
+    assert_eq!(row(&t).state, DownloadState::Failed);
+    assert_eq!(row(&t).words, px_brand::ui::FILE_GONE);
+    std::fs::remove_dir_all(&t.folder).unwrap();
+}
+
+#[test]
 fn a_link_to_a_file_saves_it_and_the_page_stays() {
     let mut t = site("link");
     t.gate.hold("/file.zip-end");

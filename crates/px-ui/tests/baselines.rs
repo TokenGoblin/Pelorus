@@ -16,6 +16,7 @@ use std::path::PathBuf;
 
 use px_paint::raster::rasterize_with;
 use px_ui::address::UrlDisplay;
+use px_ui::downloads::{DownloadRow, DownloadState};
 use px_ui::geom::{Point, Scale, Size};
 use px_ui::input::{Button, Event, Key, KeyEvent, PointerEvent, PointerKind};
 use px_ui::paint::paint_preview;
@@ -235,6 +236,40 @@ fn marking() -> Chrome {
     c
 }
 
+/// Files: one that can be opened, one that can run programs, and one on its way (ADR 119).
+fn downloads() -> Chrome {
+    let mut c = base();
+    let row = |id, name: &str, words: &str, state, outside| DownloadRow {
+        id,
+        name: name.into(),
+        words: words.into(),
+        state,
+        outside,
+    };
+    let saved = px_brand::ui::saved_in("Downloads");
+    let half = px_brand::ui::so_far(1 << 20, Some(2 << 20));
+    let rows = vec![
+        row(
+            3,
+            "photos.zip",
+            &half,
+            DownloadState::Running(Some(500)),
+            None,
+        ),
+        row(
+            2,
+            "size chart.pdf",
+            &saved,
+            DownloadState::Saved,
+            Some(true),
+        ),
+        row(1, "setup.exe", &saved, DownloadState::Saved, Some(false)),
+    ];
+    c.set_downloads(rows);
+    c.show_downloads();
+    c
+}
+
 /// The history, by how long ago (ADR 107).
 fn history() -> Chrome {
     let n = Noto::load();
@@ -327,6 +362,11 @@ const SCENES: &[Scene] = &[
         id: "chrome-light-folders",
         theme: Theme::Light,
         build: folders,
+    },
+    Scene {
+        id: "chrome-dark-downloads",
+        theme: Theme::Dark,
+        build: downloads,
     },
     Scene {
         id: "chrome-dark-marking",

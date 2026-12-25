@@ -164,6 +164,7 @@ fn real_main(args: Args) -> Result<(), String> {
         };
         px_broker::another::start(more).is_ok()
     });
+    shell.open_saved_files(px_broker::outside::hand);
     shell.begin_programs();
     // Without a place of its own the browser does without: each start is a window then.
     if let (Some(place), Some(wake)) = (place, wake)

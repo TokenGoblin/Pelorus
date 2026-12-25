@@ -454,6 +454,14 @@ impl Shell {
         self.another = Some(Box::new(open));
     }
 
+    /// How the system is asked to open a file that was saved, or to show it in its folder.
+    pub fn open_saved_files(
+        &mut self,
+        hand: impl Fn(&std::path::Path, px_broker::outside::Way) -> std::io::Result<()> + 'static,
+    ) {
+        self.saves.hand = Some(Box::new(hand));
+    }
+
     /// Where nothing is open an address is what comes next: have it written without a click.
     pub fn be_ready_for_address(&mut self) {
         if self.active_location() != Some(&Location::new_tab()) {
@@ -1177,7 +1185,9 @@ impl Shell {
             AppRequest::FindClosed => self.find_closed(),
             AppRequest::Zoom(step) => self.change_zoom(step),
             AppRequest::Download { id, act } => {
-                self.saves.act(id, act);
+                if let Some(why) = self.saves.act(id, act) {
+                    self.words = Some(why.to_string());
+                }
                 self.tell_downloads();
             }
             AppRequest::OpenPlaces(tab) => self.show_places(tab),

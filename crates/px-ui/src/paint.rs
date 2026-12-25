@@ -515,6 +515,8 @@ fn paint_downloads(p: &mut Painter, chrome: &Chrome) {
             let words = match act {
                 DownloadAct::Keep => px_brand::ui::KEEP,
                 DownloadAct::Discard => px_brand::ui::DISCARD,
+                DownloadAct::Open => px_brand::ui::OPEN_FILE,
+                DownloadAct::Folder => px_brand::ui::SHOW_IN_FOLDER,
                 DownloadAct::Stop | DownloadAct::Remove => {
                     under(p, *at, DownloadPart::Act(row.id, *act));
                     icons::close(p, *at, rgb(c.muted, 255));
